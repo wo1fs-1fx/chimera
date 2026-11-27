@@ -191,7 +191,7 @@ func TestAnEngineChatTurnsItsModelsAndDescribesItsPictures(t *testing.T) {
 		}
 	}
 	msgs := lastRequest(t, logPath)["messages"].([]any)
-	if got := msgs[len(msgs)-1].(map[string]any)["content"].(string); got != "Build a page for the picker\n\n"+m.FilesNote {
+	if got := asTyped(msgs[len(msgs)-1].(map[string]any)["content"].(string)); got != "Build a page for the picker\n\n"+m.FilesNote {
 		t.Fatalf("the engine got %q", got)
 	}
 	joined := strings.Join(statuses, "\n")

@@ -956,7 +956,7 @@ class BuildFilterTests(unittest.TestCase):
         st = self.build(recs)
         self.assertEqual((st["kept"], st["dropped"]), (3, {"ctx_channel": 1}))
         self.assertEqual({m["sid"] for m in self.meta()}, {"s1", "s2", "s3"})
-        self.assertEqual({m["format"] for m in self.meta()}, {T.DATAGEN_FORMAT})  # 6 since the fifth smoke
+        self.assertEqual({m["format"] for m in self.meta()}, {T.DATAGEN_FORMAT})  # 7 since the sixth smoke
         self.assertEqual(st["facts"]["ctx_channel"]["found"], {"variables": 1})
         self.assertEqual(st["facts_examples"], {"ctx_channel": ["n-blender-0001-00 r1 s4"]})
 

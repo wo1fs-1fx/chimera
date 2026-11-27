@@ -2,7 +2,7 @@
 """Make Hydra Worker 1.0's training data (DESIGN.md, "run.py and sizes.py"): seeds, then every seed's task through
 Chimera's own requests, then the training files and the report.
 
-    python3 -m datagen.run --size smoke --data-dir data/gen/smoke6   # a smoke run, in a folder of its own
+    python3 -m datagen.run --size smoke --data-dir data/gen/smoke7   # a smoke run, in a folder of its own
     python3 -m datagen.run --size night                              # the overnight run, resumable, in data/gen/night/
     python3 -m datagen.run --size night --stages build,report        # rebuild the training files and the report only
     touch data/gen/night/STOP                                        # stop after the calls in flight (exit 3)
@@ -17,21 +17,21 @@ why); 4 every stage ran, but some seeds ended in an error (run again to retry th
 Each start that runs the tasks or build stage takes Chimera's fingerprint: a hash of the requests the binary makes
 for fixed inputs and of the names sheets its Blenders print now. Every task record carries it, and the build keeps
 only the records with the current one, so the training input is always what this Chimera sends. Every record also
-carries the data generator's own DATAGEN_FORMAT (task.py's, 6 since the fifth smoke run): a seed made by an older one
+carries the data generator's own DATAGEN_FORMAT (task.py's, 7 since the sixth smoke run): a seed made by an older one
 (the first smoke run's records, which have none, count as 1; the second's are 2, the third's 3, the fourth's 4, the
-fifth's 5) is made again by the tasks stage and dropped by the build (old_format), since its pieces were checked and
-judged by rules that have changed since, while Chimera's requests may not have.
+fifth's 5, the sixth's 6) is made again by the tasks stage and dropped by the build (old_format), since its pieces
+were checked and judged by rules that have changed since, while Chimera's requests may not have.
 
-A start whose data folder holds a run that has finished, made by another data generator format (the first five
+A start whose data folder holds a run that has finished, made by another data generator format (the first six
 smoke runs'), is refused (exit 2, unless --new-binary-ok), whatever its size and whether the folder is the default or
 given as --data-dir: every start there would change that run's folder (the tasks stage would make its seeds again,
 the build would drop all its records and replace sft/ with nothing, the report rewrite REPORT.md, and RUN.json would
 record the start), and this generator can't rebuild it. Re-running the second smoke's own command, --data-dir
 data/gen/smoke2, would have done just that after the bump to format 3 (on a scratch copy: 16 model calls and its sft/
 replaced), and so would the third's, --data-dir data/gen/smoke3, after the bump to 4, and the fourth's, --data-dir
-data/gen/smoke4, after the bump to 5, and the fifth's, --data-dir data/gen/smoke5, after the bump to 6: the sixth
-smoke run goes into data/gen/smoke6. run_datagen.sh refuses such a folder too, and any finished smoke in
-data/gen/smoke/.
+data/gen/smoke4, after the bump to 5, the fifth's, --data-dir data/gen/smoke5, after the bump to 6, and the sixth's,
+--data-dir data/gen/smoke6, after the bump to 7: the seventh smoke run goes into data/gen/smoke7. run_datagen.sh
+refuses such a folder too, and any finished smoke in data/gen/smoke/.
 
 Nothing is written outside --data-dir but the Blender and Python run folders under $WM_SCRATCH, which are removed
 after each run. Unset, it is a folder in $TMPDIR (else /tmp) outside the home folder, as run_datagen.sh sets it
@@ -71,7 +71,7 @@ FINISHED = ("done", "no_plan")  # a seed with one of these statuses is skipped o
 ERRORS_IN_A_ROW = 6  # seeds that end in an error one after another before the run stops (Ollama gone, say)
 ERRORED = 4  # main's exit code when every stage ran but some seeds ended in an error
 CANARY = "wm-canary"  # what the sandbox check's script prints
-DATAGEN_FORMAT = task.DATAGEN_FORMAT  # 6: a record of another (the five smoke runs' are 1-5) is made again
+DATAGEN_FORMAT = task.DATAGEN_FORMAT  # 7: a record of another (the six smoke runs' are 1-6) is made again
 
 # The fixed inputs of fingerprint(): a Blender plan and a code plan of two steps each, with their goals, a names text,
 # a result to review and improve, a critique, and a piece with its crash for a repair. Only the requests Chimera makes
@@ -317,8 +317,8 @@ def finished_run(data):
     --data-dir gives, holds a run that has finished (REPORT.md written, every seed of seeds.jsonl done or no_plan, a
     seed's last record winning, as run_datagen.sh reads it) and whose finished records another data generator format
     made, every one of them (task.record_format: the first smoke run's are 1, the second's 2, the third's 3, the
-    fourth's 4, the fifth's 5). A folder of this format, an unfinished one and a new one are left alone. Read only:
-    Store would mend the file's tail."""
+    fourth's 4, the fifth's 5, the sixth's 6). A folder of this format, an unfinished one and a new one are left
+    alone. Read only: Store would mend the file's tail."""
     if not os.path.isfile(os.path.join(data, "REPORT.md")):
         return None
     last = {}
@@ -335,7 +335,7 @@ def finished_run(data):
             f"{', '.join(map(str, sorted(formats)))}, {DATAGEN_FORMAT} now). A start there would change it: the tasks "
             "stage would make its seeds again, the build would drop all its records (old_format) and replace sft/ "
             "with nothing, the report would rewrite REPORT.md, and RUN.json would record the start. This generator "
-            "can't rebuild that folder's files. Give a new run its own folder (--data-dir data/gen/smoke6, say; "
+            "can't rebuild that folder's files. Give a new run its own folder (--data-dir data/gen/smoke7, say; "
             "--limit N for fewer seeds), or --new-binary-ok to go ahead anyway.")
 
 

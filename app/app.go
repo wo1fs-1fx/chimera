@@ -38,7 +38,9 @@ type App struct {
 	perf     *PerfStore
 	tools    *ToolScanner
 	engines  *EngineManager // models of this computer's own, outside Ollama (engines.go)
+	drives   *DriveManager  // drives and stripes for engines' models (drives.go)
 	previews previewStore   // pages from chats, shown sandboxed (api_chat.go)
+	memory   *MemoryStore   // your memory, which new chats start with (memory.go, chat_notes.go)
 
 	hubMu  sync.Mutex
 	hub    *Hub
@@ -78,6 +80,8 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.perf = NewPerfStore(dataDir)
 	a.tools = NewToolScanner(a)
 	a.engines = NewEngineManager(a, dataDir)
+	a.drives = NewDriveManager(a, dataDir)
+	a.memory = NewMemoryStore(dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -364,6 +368,7 @@ func (a *App) rejoinSomewhere(cfg Config) {
 
 func (a *App) Shutdown() {
 	a.engines.StopAll() // they hold a lot of memory: never leave one running
+	a.drives.StopAll()  // a model being copied: its part files go
 	a.tasks.CancelAll()
 	a.node.Disconnect("now")
 	time.Sleep(300 * time.Millisecond)

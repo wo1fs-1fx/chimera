@@ -60,16 +60,45 @@ needed", "not required", "not used", "unused" or "unneeded" ("s1 (not needed)"),
 but names a failed step or says it failed ("None of s1's output arrived, so ..."; a bare "none" still counts), and a
 lone dash (any of -, – or —) as uses or assumed. Over the 737 stored tries nothing changes.
 
+After the sixth smoke (Nov 10) it also reads the other way round (said_missing): a handoff whose assumed line (or a
+uses item) says, as a fact, that a present dependency's output is missing ("assumed: Acme_Logo missing, stand-in
+created" beside "uses: Acme_Logo from s1", with s1's piece in the request and no stand-in printed in the join: smoke6's
+U01 and U39, both bad), and in Blender mode one that says an input file is missing ("assumed: studio.exr missing,
+fallback to grey background": U06, bad), which the worker can't know: on the person's computer it may well be there.
+A name counts as a present dependency's when that step's handoff, as the request shows it, provides it, or its piece
+writes it as a ctx["objects"] or ctx["values"] key; a step id counts when the clause says the step itself is missing
+or failed. Only a clause that says the name is missing (missing, absent, not found, not present, not available,
+unavailable, does not exist, not provided or supplied, right beside the name: "<name> missing", "missing <name>",
+"<name> is not found") counts, so "empty strings for missing values" or "a placeholder src/sheetService.js" is none,
+and a sentence that says it as a condition (if, when, unless, in case, may, might, could, would, should, alone,
+otherwise, whether, expected) is none either ("if acme.svg is missing from the working directory a 1 m plane is
+built": U18, ok). A dependency's name the joined run printed a stand-in for (stood_in, the gate's stand_in_keys) was
+missing, so it is excused (a file's isn't: the check's folder isn't the person's), and so is a file the step's own words
+call missing. Since the round's checks (Nov 10) a file the piece itself makes (_outputs: under its
+SETTINGS_sN["output"], a render's filepath, a save's or an export's) isn't judged ("Acme_Logo.mp4 does not exist yet;
+Chimera renders it after the last step" is true), and a material, a texture, a font and the like of a dependency's
+object ("Acme_Logo material missing", "missing Acme_Logo texture", "(material missing)") isn't the object said missing
+(_KIND_WORD, _QUALIFIED, _ASIDE). Since the second checks (Nov 11) a dependency's own material, camera, light and the
+like, read from its piece (_kinds_of), is said missing by its own kind's word too ("Cam_Main camera missing",
+"Gold_Metallic material missing", "(the camera is not found)"), and the piece's outputs are read under any SETTINGS key
+that names one and through the names a render's or a save's filepath is made of. reasons "dep_said_missing:<sid>" and
+"file_said_missing", soft (task.SOFT_REASONS,
+as dep_claimed is), each with a tell line (SAID_TELL, FILE_TELL) that quotes the clause and asks for it as a condition
+or not at all.
+
 A stray "(assumed)" on an item games the check, as X70's does, and the title rule could blame an item that echoes a
 generic title a received step shares; the name rule could blame a failed step for a name from an undeclared earlier
 step (17 of 412 code-like items, in 5 of 316 candidates, where no dependency failed).
 """
 from __future__ import annotations
 
+import ast
 import re
 
 from contract import join as cj
 from contract import validate as cv
+from contract.goport import code_blocks, python_lang
+from runner.score import provided_names
 
 FAILED_LINE = "(that step failed; assume what you need and list it under assumed)"  # Go's contractUserDepFailed
 _DEP_HEAD = re.compile(r'^From (s[1-9]\d?), "(.*)" \(you use it\):$', re.M)  # Go's contractUserDepHead
@@ -104,6 +133,52 @@ QUOTES_KEEP = 2
 NAME_CHARS = 32  # of the item in the example
 LINE_CHARS = 240  # hints.FAILURE_CHARS: a longer line would be cut where the next try reads it
 CLAIMED_LINES = 2  # lines for claims at most: a smoke section claimed four failed steps' files
+# said_missing (since Nov 10): the words that say a thing is missing, right beside its name, and those that make a
+# sentence a condition
+_GONE = (r"(?:missing|absent|unavailable|not\s+(?:found|present|available|there|provided|supplied|given|received)|"
+         r"does\s+not\s+exist|doesn['’]t\s+exist|did\s+not\s+exist|didn['’]t\s+exist)")
+_COND = re.compile(r"\b(?:if|when|whenever|unless|in\s+case|in\s+the\s+event|should|otherwise|alone|would|might|may|"
+                   r"could|whether|expected)\b", re.I)
+_SENTENCES = re.compile(r";|(?<=[\w)\]’'\"])[.!?](?:\s+|$)")
+# a file the piece reads in, by its extension (stand_ins.FILE_EXTS'), whole: acme.svg, //textures/studio.exr
+_FILE = re.compile(r"(?<![\w./-])[\w./~-]*\w\.(?:svg|hdri?|exr|png|jpe?g|tiff?|tga|bmp|webp|ttf|otf|woff2?|pfb|obj|fbx|"
+                   r"glb|gltf|stl|ply|abc|usd[acz]?|dae|x3d|wav|mp3|ogg|flac|mp4|mov|avi|mkv|blend|vdb|csv|json|txt)\b",
+                   re.I)
+# What may stand between a name and its missing word ("studio.exr HDRI file is absent", "Acme_Logo object not
+# found"): only words for the thing itself (the round's checks, Nov 10: "Acme_Logo material missing", "missing
+# Acme_Logo texture" or "Acme_Logo from s1 (material missing)" say something s1 never handed on is missing, which is
+# true of bare geometry); for a file, its own kinds too
+_KIND_WORD = r"(?:object|objects|mesh|curve|empty|key|value|values|dict|file)"
+_FILE_KIND_WORD = r"(?:file|image|texture|hdri|hdr|map|environment|font|svg|scene)"
+_KIND = r"(?:\s+%s){0,2}" % _KIND_WORD
+_FILE_KIND = r"(?:\s+%s){0,2}" % _FILE_KIND_WORD
+# ... and what, right after "missing <name>", makes the name a qualifier of another noun ("missing Acme_Logo texture"):
+# each part's word with the kinds of thing it is the name of
+_PARTS = ((r"materials?", "material"), (r"textures?", "texture image"), (r"images?", "image"), (r"fonts?", "font"),
+          (r"data", ""), (r"collections?", "collection"), (r"node\s+groups?", "node_group"), (r"modifiers?", ""),
+          (r"shaders?", ""), (r"colou?rs?", ""), (r"uvs?", ""), (r"maps?", "texture image"), (r"keyframes?", ""),
+          (r"animations?", ""), (r"normals?", ""))
+_QUALIFIED = r"(?!\s+(?:%s)\b)" % "|".join(w for w, _ in _PARTS)
+# Since the second checks (Nov 11): a dependency's own material, camera, light, collection, node group, image,
+# texture, font or world (what its piece makes under that name: _kinds_of) may stand beside its name with its kind's
+# word ("Gold_Metallic material missing", "Cam_Main camera not found", "missing Spot_A light"), where the part words
+# above say something of an object only ("Acme_Logo material missing" is still none)
+_KIND_WORDS = {"material": r"materials?|mat", "camera": r"cameras?|cam", "light": r"lights?|lamps?|spots?|spotlights?|"
+               r"area|sun|key|fill|rim", "collection": r"collections?", "node_group": r"node|groups?|nodegroups?",
+               "image": r"images?|textures?|maps?", "texture": r"textures?|maps?", "font": r"fonts?",
+               "world": r"worlds?"}
+_DATA_KINDS = {"materials": "material", "cameras": "camera", "lights": "light", "lamps": "light",
+               "collections": "collection", "node_groups": "node_group", "images": "image", "textures": "texture",
+               "fonts": "font", "worlds": "world"}
+_OPS_KINDS = {"camera_add": "camera", "light_add": "light"}
+SAID_TELL = ("{quotes}: {sid}'s piece is in this request and hands on {name}, so it is there once joined; say a "
+             "stand-in for running alone only as a condition (if {name} is missing, ...) or not at all.")
+FILE_TELL = ("{quotes}: the piece can't know before it runs whether {name} is on the person's computer; say its "
+             "fallback only as a condition (if {name} is missing, ...) or not at all.")
+# said_missing's lines (since Nov 10), the same way: the runs of 5 words or more between the slots
+SAID_FORMS = tuple(dict.fromkeys(p.strip(" :;,.\"()") for t in (SAID_TELL, FILE_TELL)
+                                 for p in re.split(r"\{(?:quotes|sid|name)\}", t) if len(re.findall(r"\w+", p)) >= 5))
+TELL_FORMS += SAID_FORMS
 
 
 def _norm(s):
@@ -186,18 +261,26 @@ def _admitted(assumed, d, title, item):
     return False
 
 
-def check(messages, text, lenient=False) -> dict:
-    """Does text's handoff claim output of a dependency messages says failed, or list nothing under assumed? ok,
-    reasons ("dep_claimed:<sid>" in sid order, then "dep_unlisted"), tell (the lines for the next try), claims
-    [(sid, item)], missing (the failed dependencies, in the request's order), unlisted. A text with no handoff, or a
-    request with no failed dependency, is ok: the validator judges a missing handoff."""
+def check(messages, text, lenient=False, *, stood_in=(), mode=None) -> dict:
+    """Does text's handoff claim output of a dependency messages says failed, or list nothing under assumed, or (since
+    Nov 10, said_missing) call a present dependency's output or, in Blender mode, an input file missing? ok, reasons
+    ("dep_claimed:<sid>" in sid order, then "dep_unlisted", then "dep_said_missing:<sid>" in sid order, then
+    "file_said_missing"), tell (the lines for the next try), claims [(sid, item)], missing (the failed dependencies,
+    in the request's order), unlisted, said (said_missing's, when it found any). A text with no handoff is ok: the
+    validator judges a missing handoff. stood_in: the keys the joined run printed a stand-in for (excused); mode: the
+    step's worker mode (the files' reading is Blender's only)."""
     deps = deps_of(messages)
     missing = [d for d, v in deps.items() if v["failed"]]
     res = {"ok": True, "reasons": [], "tell": [], "claims": [], "missing": missing, "unlisted": False}
-    if not missing:
-        return res
     h, _, _ = cv.parse_handoff(text or "")
     if h is None:
+        return res
+    said = said_missing(messages, h, stood_in=stood_in, mode=mode, deps=deps,
+                        outputs=_outputs(text) if mode == "blender" else ())
+    if said["present"] or said["files"]:
+        res["said"] = said
+    if not missing:
+        _said_reasons(res, said)
         return res
     got = [v for v in deps.values() if not v["failed"]]
     uses = (h.uses or "").strip()
@@ -234,8 +317,336 @@ def check(messages, text, lenient=False) -> dict:
         res["unlisted"] = True
         res["reasons"].append("dep_unlisted")
         res["tell"].append(unlisted_line(missing))
-    res["ok"] = not res["reasons"]
+    _said_reasons(res, said)
     return res
+
+
+def _said_reasons(res, said):
+    """said_missing's reasons and lines into res, after the claims', and res["ok"]."""
+    by = {}
+    for d, name, clause in said["present"]:
+        by.setdefault(d, []).append((name, clause))
+    for d in sorted(by, key=_num):
+        res["reasons"].append("dep_said_missing:" + d)
+        res["tell"].append(said_line(SAID_TELL, [c for _, c in by[d]], by[d][0][0], sid=d))
+    if said["files"]:
+        res["reasons"].append("file_said_missing")
+        res["tell"].append(said_line(FILE_TELL, [c for _, c in said["files"]], said["files"][0][0]))
+    res["ok"] = not res["reasons"]
+
+
+def _present_names(v):
+    """What a dependency whose piece the request shows hands on: its provides line's names (provided_names and the
+    code-like words the uses reader takes) and the ctx["objects"] and ctx["values"] keys its piece writes."""
+    m = re.search(r"^provides:[ \t]*(.*)$", v["text"], re.M)
+    prov = m.group(1) if m else ""
+    names = set(provided_names(prov)) | set(cj.uses_names(prov))
+    code = "\n".join(b.body for b in code_blocks(v["text"]) if b.closed and python_lang(b.lang))
+    try:
+        tree = ast.parse(code) if code.strip() else None
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        tree = None
+    if tree is not None:
+        for ch in ("objects", "values"):
+            names.update(k for k in cv.ctx_keys(tree, ch)[0] if isinstance(k, str))
+    return {n for n in names if len(n) >= 2 and not n.isdigit() and n.lower() not in _NOT_NAMES}
+
+
+_NOT_NAMES = {"none", "objects", "values", "scene", "collection", "ctx", "nothing", "n/a"}
+
+
+def _settings_of(tree):
+    """{SETTINGS_sN: {key: literal}} of a piece's module-level SETTINGS dicts."""
+    out = {}
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and \
+                n.targets[0].id.startswith("SETTINGS") and isinstance(n.value, ast.Dict):
+            out[n.targets[0].id] = {k.value: v.value for k, v in zip(n.value.keys, n.value.values)
+                                    if isinstance(k, ast.Constant) and isinstance(v, ast.Constant)}
+    return out
+
+
+def _lit_of(node, settings):
+    """A name given as a string: a literal, or SETTINGS_sN["key"] (or .get("key")) of one; else None."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    sub = node.value if isinstance(node, ast.Subscript) else node.func.value if (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get") else None
+    key = node.slice if isinstance(node, ast.Subscript) else node.args[0] if isinstance(node, ast.Call) and \
+        node.args else None
+    if isinstance(sub, ast.Name) and sub.id in settings and isinstance(key, ast.Constant):
+        v = settings[sub.id].get(key.value)
+        return v if isinstance(v, str) else None
+    return None
+
+
+def _kinds_of(text):
+    """{name: {kind}}: what a dependency's piece (the closed python blocks of text, as the request shows it) makes
+    under a name it gives, of the kinds a handoff may call by their own word (_KIND_WORDS): bpy.data.<kind>s.new(name,
+    ...), an object made with such data (bpy.data.objects.new(name, cam_data)) or renamed after a camera_add or
+    light_add, a key it registers such a thing under, and a helper of its own that makes one under a parameter's name,
+    called with a name ('_s3_create_spot("Spot_A", ...)'); since the second checks (Nov 11)."""
+    out = {}
+    for b in code_blocks(text or ""):
+        if not (b.closed and python_lang(b.lang)):
+            continue
+        try:
+            tree = ast.parse(b.body)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        settings = _settings_of(tree)
+        var, helpers = {}, {}  # variable -> kind; helper function -> {parameter index: kind}
+
+        def made(call):
+            """(the name argument, kind) of a call that makes a thing of a kind, else None."""
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
+                return None
+            arg = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "name"), None)
+            base = call.func.value
+            if call.func.attr == "new" and isinstance(base, ast.Attribute) and base.attr in _DATA_KINDS:
+                return arg, _DATA_KINDS[base.attr]
+            if call.func.attr == "new" and isinstance(base, ast.Attribute) and base.attr == "objects":
+                data = call.args[1] if len(call.args) > 1 else next(
+                    (k.value for k in call.keywords if k.arg == "object_data"), None)
+                inner = made(data)
+                kind = inner[1] if inner else var.get(data.id) if isinstance(data, ast.Name) else None
+                return (arg, kind) if kind else None
+            return None
+
+        def kind_of(value):
+            got = made(value)
+            if got:
+                return got[1]
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in helpers:
+                kinds = set(helpers[value.func.id].values())
+                return kinds.pop() if len(kinds) == 1 else None
+            return None
+        funcs = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for _ in range(2):  # variables first, then the helpers that use them, then what calls the helpers
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                    kind = kind_of(n.value)
+                    if kind:
+                        var[n.targets[0].id] = kind
+            for f in funcs:
+                params = [a.arg for a in f.args.args]
+                for c in ast.walk(f):
+                    got = made(c)
+                    if got and isinstance(got[0], ast.Name) and got[0].id in params:
+                        helpers.setdefault(f.name, {})[params.index(got[0].id)] = got[1]
+            for f in funcs:  # bpy.ops.object.camera_add() or light_add(), then the active object
+                pending = None
+                for s in sorted((x for x in ast.walk(f) if isinstance(x, ast.stmt)), key=lambda x: x.lineno):
+                    for c in ast.walk(s):
+                        if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in _OPS_KINDS:
+                            pending = _OPS_KINDS[c.func.attr]
+                    if pending and isinstance(s, ast.Assign) and len(s.targets) == 1 and \
+                            isinstance(s.targets[0], ast.Name) and isinstance(s.value, ast.Attribute) and \
+                            s.value.attr in ("active_object", "object", "active"):
+                        var[s.targets[0].id], pending = pending, None
+        for n in ast.walk(tree):
+            got = made(n)
+            if got and got[0] is not None and _lit_of(got[0], settings):
+                out.setdefault(_lit_of(got[0], settings), set()).add(got[1])
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in helpers:
+                for k, kind in helpers[n.func.id].items():
+                    if k < len(n.args) and _lit_of(n.args[k], settings):
+                        out.setdefault(_lit_of(n.args[k], settings), set()).add(kind)
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.value, ast.Name) and \
+                    n.value.id in var:
+                t = n.targets[0]
+                key = _lit_of(t.slice, settings) if isinstance(t, ast.Subscript) else None
+                if key:  # objects["Spot_A"] = spot_a
+                    out.setdefault(key, set()).add(var[n.value.id])
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Attribute) and \
+                    n.targets[0].attr == "name" and isinstance(n.targets[0].value, ast.Name) and \
+                    n.targets[0].value.id in var and _lit_of(n.value, settings):
+                out.setdefault(_lit_of(n.value, settings), set()).add(var[n.targets[0].value.id])
+    return out
+
+
+def _kind_alt(own=()):
+    """The words that may name the thing itself beside its name: _KIND_WORD's, and those of its own kinds (own:
+    _kinds_of's for that name)."""
+    return "|".join([_KIND_WORD[3:-1]] + [_KIND_WORDS[k] for k in sorted(own or ()) if k in _KIND_WORDS])
+
+
+def _gone_near(name, file=False, own=()):
+    """A regex for name said to be missing right beside it: "<name> missing", "<name> object is not found", "<name>
+    (the logo) absent", "missing <name>", "absent <name>" (for a dependency's name not "missing <name> texture":
+    _QUALIFIED). file: name is a file, which _FILE_KIND's words may follow ("studio.exr HDRI file"). own: the kinds
+    the dependency's piece makes it as (_kinds_of), whose words may stand beside it too ("Cam_Main camera missing",
+    "missing Gold_Metallic material")."""
+    n = re.escape(name)
+    if file:
+        kind, qualified = _FILE_KIND, ""
+    else:
+        kind = r"(?:\s+(?:%s)){0,2}" % _kind_alt(own)
+        parts = [w for w, kinds in _PARTS if not set(kinds.split()) & set(own or ())]
+        qualified = r"(?!\s+(?:%s)\b)" % "|".join(parts) if parts else ""
+    return re.compile(r"(?<![\w.])%s(?![\w])%s\s*(?:\([^)]*\)\s*)?(?:(?:is|was|were|are|being|got)\s+)?%s\b|"
+                      r"\b(?:missing|absent)\s+(?:the\s+)?%s(?![\w])%s" % (n, kind, _GONE, n, qualified), re.I)
+
+
+def _step_gone(sid):
+    """A regex for the step sid itself said to be missing or failed ("s1 failed", "s1's output missing")."""
+    return re.compile(r"\b%s\b(?:['’]s\s+(?:output|outputs|piece|objects?|results?|data|values))?\s+(?:(?:is|was|were|"
+                      r"are|has|have)\s+)?(?:missing|absent|unavailable|not\s+available|failed|did\s+not\s+run|"
+                      r"didn['’]t\s+run|not\s+run)\b|\bmissing\s+%s\b" % (sid, sid), re.I)
+
+
+def _clauses(h):
+    """[(clause, a uses item)]: the assumed line's sentences (cut at ";" and a sentence's end) and the uses line's
+    items."""
+    out = [(c.strip(), False) for c in _SENTENCES.split(h.assumed or "") if c.strip()]
+    if h.uses and not _NONE.match(h.uses):
+        out += [(item, True) for item, _, _ in _items(h.uses)]
+    return out
+
+
+_MARKED = re.compile(r"\(([^()]*)\)")
+
+
+def _said_gone(name, clause, item, own=()):
+    """Whether clause says name is missing: right beside it (_gone_near), or, in a uses item that names it, in the
+    item's own brackets when they open with the missing word, or with it, they, a word for the thing itself or one
+    of its own kinds before it ("bench_frame from s1 (missing)", "(not found, a cube stands in)", "(object missing)",
+    "(it was missing)", "(the camera is not found)" of a camera; not "(material missing)" of an object: something of
+    it, _aside). own: _gone_near's."""
+    if _gone_near(name, own=own).search(clause):
+        return True
+    return item and bool(re.search(r"(?<![\w.])%s(?![\w])" % re.escape(name), clause)) and \
+        any(_aside(own).match(m) for m in _MARKED.findall(clause))
+
+
+def _aside(own=()):
+    """A uses item's bracket that says the item is missing: the missing word first, or after it, they, this, that, or
+    a word for the thing itself (_kind_alt), "the" before it or not (since the second checks, Nov 11)."""
+    alt = _kind_alt(own)
+    return re.compile(r"\s*(?:(?:it|they|this|that|both|all)\s+|(?:the\s+)?(?:%s)(?:\s+(?:%s))?\s+)?"
+                      r"(?:(?:is|was|were|are|now|still)\s+)?%s\b" % (alt, alt, _GONE), re.I)
+
+
+_ASIDE = _aside()  # the brackets' reading for a name of no kind of its own
+
+
+# A SETTINGS_sN key that names what the piece writes ("output", "output_path", "render_output_path",
+# "blend_save_path", "export_file"): the second checks (Nov 11) found only "output" read, so the true "Acme_Logo.mp4
+# does not exist yet" still failed 64 of the 80 stored output pieces, which name it under such keys or set
+# render.filepath from a variable
+_OUT_KEY = re.compile(r"output|save|export|render|result", re.I)
+
+
+def _outputs(text):
+    """The file names (lower case, without folders) a Blender piece's own code makes, which can't be there before
+    Chimera runs it: every file name under a SETTINGS_sN key that names an output (_OUT_KEY: SETTINGS_sN["output"],
+    what Chimera saves or renders after the last step, and "output_path", "blend_save_path" and the like), and what a
+    render's filepath or a save's, an export's or a write's filepath= is set to, through the variables and the
+    SETTINGS_sN values it is made of. A handoff that says one of them doesn't exist yet states a fact the worker
+    knows (the round's checks, Nov 10; the keys and the values read through, the second checks)."""
+    found = []
+    for b in code_blocks(text or ""):
+        if not (b.closed and python_lang(b.lang)):
+            continue
+        try:
+            tree = ast.parse(b.body)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        dicts, binds = {}, {}  # SETTINGS_sN -> {key: value node}; variable -> the values given it
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict):
+                for tg in n.targets:
+                    if isinstance(tg, ast.Name) and re.match(r"SETTINGS_s[1-9]\d?$", tg.id):
+                        dicts[tg.id] = {k.value: v for k, v in zip(n.value.keys, n.value.values)
+                                        if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+                for tg in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    if isinstance(tg, ast.Name):
+                        binds.setdefault(tg.id, []).append(n.value)
+
+        def files(expr, depth=0):
+            out = list(_FILE.findall(ast.unparse(expr)))
+            if depth >= 3:
+                return out
+            for x in ast.walk(expr):
+                if isinstance(x, ast.Name) and x.id in binds:
+                    for v in binds[x.id]:
+                        out += files(v, depth + 1)
+                sub = x.value if isinstance(x, ast.Subscript) else x.func.value if (
+                    isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "get") else None
+                key = x.slice if isinstance(x, ast.Subscript) else x.args[0] if isinstance(x, ast.Call) and x.args \
+                    else None
+                if isinstance(sub, ast.Name) and sub.id in dicts and isinstance(key, ast.Constant) and \
+                        key.value in dicts[sub.id]:
+                    out += files(dicts[sub.id][key.value], depth + 1)
+            return out
+        for d in dicts.values():
+            found += [f for k, v in d.items() if _OUT_KEY.search(k) for f in _FILE.findall(ast.unparse(v))]
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and any(isinstance(tg, ast.Attribute) and tg.attr == "filepath" and
+                                                 isinstance(tg.value, ast.Attribute) and tg.value.attr == "render"
+                                                 for tg in n.targets):
+                found += files(n.value)
+            elif isinstance(n, ast.Call) and re.search(r"save|export|write", ast.unparse(n.func), re.I):
+                found += [f for k in n.keywords if k.arg == "filepath" for f in files(k.value)]
+    return {f.replace("\\", "/").rsplit("/", 1)[-1].lower() for f in found}
+
+
+def said_missing(messages, h, *, stood_in=(), mode=None, deps=None, outputs=()) -> dict:
+    """{"present": [(sid, name, clause)], "files": [(file, clause)]}: the clauses of a handoff h (contract.validate's
+    Handoff, or a reply's text) that say, as a fact, that a dependency whose piece messages (Chimera's request) shows
+    hands on something missing (a name it provides or writes, _present_names, or the step itself), and in Blender mode
+    that an input file is missing, which no worker can know before the piece runs on the person's computer. A
+    sentence with a condition's word (_COND) says nothing so; a dependency's name in stood_in (the joined run's
+    stand-in keys) was missing, and a file the request's own step words call missing is the step's; each is excused.
+    A file's stand-in print excuses nothing: it shows the file missing where the check ran, not on the person's
+    computer. outputs: the file names the piece itself makes (_outputs), never an input it reads."""
+    if isinstance(h, str):
+        h = cv.parse_handoff(h)[0]
+    out = {"present": [], "files": []}
+    if h is None:
+        return out
+    outputs = {o.replace("\\", "/").rsplit("/", 1)[-1].lower() for o in outputs or ()}
+    deps = deps_of(messages) if deps is None else deps
+    present = {d: _present_names(v) for d, v in deps.items() if not v["failed"]}
+    kinds = {d: _kinds_of(v["text"]) for d, v in deps.items() if not v["failed"]}
+    stood = set(stood_in or ())
+    user = next((m.get("content") or "" for m in messages or () if m.get("role") == "user"), "")
+    head = _DEP_HEAD.search(user)
+    asked = user[:head.start()] if head else user
+    for clause, item in _clauses(h):
+        if _COND.search(clause):
+            continue
+        for d, names in present.items():
+            hit = [n for n in sorted(names, key=lambda x: (-len(x), x))
+                   if n not in stood and _said_gone(n, clause, item, kinds[d].get(n, ()))]
+            if hit:
+                out["present"].append((d, hit[0], clause))
+            elif _step_gone(d).search(clause):
+                out["present"].append((d, d, clause))
+        if mode == "blender":
+            for f in dict.fromkeys(_FILE.findall(clause)):
+                if f.replace("\\", "/").rsplit("/", 1)[-1].lower() in outputs:
+                    continue
+                if _gone_near(f, file=True).search(clause) and not _gone_near(f, file=True).search(asked):
+                    out["files"].append((f, clause))
+                    break
+    return out
+
+
+def said_line(form, clauses, name, sid=None):
+    """A said_missing line (form: SAID_TELL or FILE_TELL) quoting the clauses (QUOTE_CHARS each, QUOTES_KEEP at most,
+    fewer and shorter until it fits LINE_CHARS), name being the thing said to be missing (cut at NAME_CHARS)."""
+    name = name if len(name) <= NAME_CHARS else name[:NAME_CHARS]
+    clauses = list(dict.fromkeys(clauses))
+    for k, n in _QUOTE_FITS:
+        if k > len(clauses):
+            continue
+        quotes = ", ".join(_quote(c, n) for c in clauses[:k]) + (" and more" if len(clauses) > k else "")
+        line = form.format(quotes=quotes, sid=sid or "", name=name)
+        if len(line) <= LINE_CHARS:
+            return line
+    return form.format(quotes=_quote(clauses[0], 12), sid=sid or "", name=name)[:LINE_CHARS - 1] + "…"
 
 
 def _num(sid):

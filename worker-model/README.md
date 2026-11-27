@@ -1048,25 +1048,35 @@ The training data for Hydra Worker 1.0, made as the plan's "3. TRAINING DATA" sa
 Nov 1 and ported to Go on Nov 2. `datagen/DESIGN.md` is the spec every module was written against (its "After the
 smoke" section has the changes the first smoke run led to, "After the re-check" those an offline replay of it
 found after them, "After the second smoke" the checks the second run's audit led to, and "After the third smoke",
-"After the fourth smoke" and "After the fifth smoke" the rounds after those runs); this is the short version.
-The 20-seed smoke run ran on Nov 3, and a 12-seed second run after the fixes on Nov 4 (both in
+"After the fourth smoke", "After the fifth smoke" and "After the sixth smoke" the rounds after those runs); this is the
+short version. The 20-seed smoke run ran on Nov 3, and a 12-seed second run after the fixes on Nov 4 (both in
 `results/DATAGEN-SMOKE.md`): on the same seeds 47 examples instead of 33, 195 s of model time each instead of 313, and
-34% bad instead of 55% in a blind audit. The checks its audit measured offline for what still got through ("Why the
-bad ones got through", the critic's steps 0-5) are now in the code. After the third smoke run (Nov 4, 8 seeds) the
-user decided contract question 1 (a values-only Blender step hands its values on in `ctx["values"]`) and approved the
-next round, now in the code too (DESIGN.md, "After the third smoke"): ctx["values"] in the contract, a values-step
-note and `ctx_channel` as a gate with a tell, step 6's Blender batch (hidden errors and geometry), the names sheet and
-crash names without unavailable sockets, and the repair share counted on code lines. After the fourth smoke run (Nov 5,
-8 seeds) the user approved a fix round for Blender, in the code too (DESIGN.md, "After the fourth smoke"): Blender 5's
-API facts and the camera and output notes for the teacher, what the build drops told and failed at the gate with the
-stand-in marker's two faults, the scene judge kept to its own rubric (no goal, where the geometry is, an overrule) and
-a doubled extrude depth, and the second sampler's budget (a third told batch, retired after the fifth smoke, no
-qwen3.8 on API-only steps, more room for its thinking), with the handoff fence made plain. The teacher notes of step 7
-are not done. After the fifth smoke run (Nov 6, 8 seeds) the user approved a small round, data generation only, in the
-code too (DESIGN.md, "After the fifth smoke"): the keyframe slot named in the Blender 5 fact and its fix, the handoff
-lines' form told to every Blender step that isn't a values step before any sampler, a plain print for a missing input
-file, the third told batch retired, a section's python blocks compiled, and a module-level read of a global ctx failed
-at the gate.
+34% bad instead of 55% in a blind audit. The checks its audit measured offline for what still got through ("Why the bad
+ones got through", the critic's steps 0-5) are now in the code. After the third smoke run (Nov 4, 8 seeds) the user
+decided contract question 1 (a values-only Blender step hands its values on in `ctx["values"]`) and approved the next
+round, now in the code too (DESIGN.md, "After the third smoke"): ctx["values"] in the contract, a values-step note and
+`ctx_channel` as a gate with a tell, step 6's Blender batch (hidden errors and geometry), the names sheet and crash
+names without unavailable sockets, and the repair share counted on code lines. After the fourth smoke run (Nov 5, 8
+seeds) the user approved a fix round for Blender, in the code too (DESIGN.md, "After the fourth smoke"): Blender 5's API
+facts and the camera and output notes for the teacher, what the build drops told and failed at the gate with the
+stand-in marker's two faults, the scene judge kept to its own rubric (no goal, where the geometry is, an overrule) and a
+doubled extrude depth, and the second sampler's budget (a third told batch, retired after the fifth smoke, no qwen3.8 on
+API-only steps, more room for its thinking), with the handoff fence made plain. The teacher notes of step 7 are not
+done. After the fifth smoke run (Nov 6, 8 seeds) the user approved a small round, data generation only, in the code too
+(DESIGN.md, "After the fifth smoke"): the keyframe slot named in the Blender 5 fact and its fix, the handoff lines' form
+told to every Blender step that isn't a values step before any sampler, a plain print for a missing input file, the
+third told batch retired, a section's python blocks compiled, and a module-level read of a global ctx failed at the
+gate. After the sixth smoke run (Nov 6, 8 seeds; 7 of its 13 Blender examples bad in a blind audit) the user approved a
+quality round, data generation only, in the code too (DESIGN.md, "After the sixth smoke"): checks for what the bad
+examples got wrong (a light or camera whose step or own comment says it points down, along an axis or at something it
+doesn't, `aim_claim` and a wider `aim_mismatch`; a texture node with no image feeding the world or a material, which
+renders magenta, `empty_texture`; letters made as a placeholder shape with no text object, `placeholder_text`; the
+step's own size broken in the join by a values step's guess, `values_size`; a relation read for sure judged, `nested` a
+reason again and `relation_mismatch`; another step's code kept in strings nothing runs, `code_in_strings`; a handoff
+that calls a present dependency's output or an input file missing, `dep_said_missing` and `file_said_missing`), the
+three generator bugs (the stand-in marker read only where its print puts it, a repair's crash only its own, a reply that
+speaks of its step's earlier tries refused), and teacher notes for plan wording against Chimera's rule (clearing the
+scene, helpers and a global dict, code asked for as a string).
 
 Rules that hold everywhere:
 - **No Claude output in training data.** Claude wrote the code, the topic labels, the teacher's instructions, the
@@ -1092,20 +1102,28 @@ Rules that hold everywhere:
   (since Nov 6 also where the slot was None or the action), for a Blender step that isn't a values step, in a plan of
   more than one step, that provides and uses are exact names only (a ctx key bare) and each handoff line within
   Chimera's 300 characters (`HANDOFF_NOTE`; a values step's provides line is the user's open question and gets no word
-  of it), and what earlier tries failed on), and those notes never reach the stored request. A reply that repeats one
-  (an 8-word run of a note, or of a failure line only the teacher was shown, less what Chimera's request says too,
-  what the failed try the line describes wrote itself, and runs that are mostly numbers: `hints.echoed_note`), or, in
-  a Blender step, names a Blender version its request doesn't (`hints.version_leak`) or uses the notes' words for the
-  Blenders and the sandbox ("[newer only]", "both Blenders", "sandboxed": `hints.notes_leak`), is dropped as
-  `teacher_note`, as a candidate and again in the build.
+  of it), since Nov 10 for a Blender step whose words ask to clear the scene, name helpers or a global dict, or ask for
+  its code as a string or one script of the other steps' code, what Chimera's rule and its validator make of that
+  (`CLEAR_NOTE`: only the start-up Cube, Light and Camera, each by name, as the validator lets through, though the rule
+  says not to delete what the step didn't make: the user's to confirm; `HELPERS_NOTE`: inside `build_sN` or named
+  `_sN_`; `STRING_NOTE`: its own work as plain code, Chimera joins the pieces; `hints.plan_notes`), and what earlier
+  tries failed on), and those
+  notes never reach the stored request. A reply that repeats one (an 8-word run of a note, or of a failure line only the
+  teacher was shown, less what Chimera's request says too, what the failed try the line describes wrote itself, and runs
+  that are mostly numbers: `hints.echoed_note`), or, in a Blender step, names a Blender version its request doesn't
+  (`hints.version_leak`) or uses the notes' words for the Blenders and the sandbox ("[newer only]", "both Blenders",
+  "sandboxed": `hints.notes_leak`), or, in a code mode, speaks in its prose of its step's earlier tries ("Key pitfalls
+  from previous failures", `hints.tries_talk`, since Nov 10; a step's own retries and a repair's piece aside, and a
+  pitfall or a lesson only of earlier tries, failures, errors, crashes or runs) or cites
+  the notes ("As the notes point out"), is dropped as `teacher_note`, as a candidate and again in the build.
 - **Eval stays out.** Seeds, plans and examples (every message, the system prompt too) pass
   `tools/check_overlap.EvalIndex`, and `tools/check_overlap.py` runs on the built files before they are published.
 - **Only this Chimera's requests.** Each start that runs the tasks or build stage takes Chimera's fingerprint (a hash
   of the requests the binary makes for fixed inputs, repairs and round 2 included, and of the names sheets its
   Blenders print now); every task record carries it and the build keeps only the current one. Records also carry
-  the data generator's own format (`task.DATAGEN_FORMAT`, 6 since Nov 6; the first smoke's count as 1, the second's
-  are 2, the third's 3, the fourth's 4, the fifth's 5): a seed of another is made again and its examples are dropped
-  by the build (`old_format`).
+  the data generator's own format (`task.DATAGEN_FORMAT`, 7 since Nov 10; the first smoke's count as 1, the second's are
+  2, the third's 3, the fourth's 4, the fifth's 5, the sixth's 6): a seed of another is made again and its examples are
+  dropped by the build (`old_format`).
 - **Resumable and deterministic.** Every model call, Blender run and Python run is cached by a hash of its full input
   (`cache/calls.jsonl`, `cache/runs.jsonl`); a killed run started again skips finished seeds and replays the others
   from the caches. A changed prompt changes the hash, so nothing is reused for a different request.
@@ -1133,92 +1151,108 @@ What happens to a seed (`task.py`):
    the Go validator (the contract's exact form, 3,500 tokens), 12,288 tokens with its request, then its mode's gate:
    `blender_gate.py` (the removed-API lint, a strict run alone in both Blenders, the handoff's names in the scene, the
    sizes and the downward lights and cameras the step gives against what the run measured (`size_mismatch`,
-   `aim_mismatch`), no output path the step never asked for (`output_not_asked`), an output for the render or .blend
-   it asks for (`output_missing`) and, when it adds a camera, that camera as the scene's (`camera_not_active`; a copy
-   of the factory camera it asks for by name is no duplicate while it is the scene's), then joined after the kept
-   pieces and run again, with nothing an earlier kept piece provides gone afterwards (`removes_earlier`) and no
-   stand-in for what a present step provides; since format 4 also a top-level ctx key other than scene, collection,
-   objects and values (`ctx_channel`, with a tell), and step 6: an error from Blender the piece's own except swallowed
-   (`swallowed`), a node input looked up by a name the node doesn't have behind a guard that skipped it
-   (`skipped_input`; `silent.py`, a prelude watching the run), a hasattr or getattr on the way to the keys that found
-   nothing, where the step asks for linear keys and they stayed otherwise (`attr_miss`, soft only on a step a later
-   one depends on, as `ctx_channel`), a thing put at a point where neither its centre, the
-   middle of its bottom nor its origin is, nor those of its matched parts together (`place_mismatch`; on an alone
-   run that printed a stand-in, judged on the joined run) and a depth of 2 mm or more asked that the thing lacks
-   (`flat_extrusion`; `geometry.py`, a geometry line per object), and since Nov 5 a depth asked one way (a side
-   given, a mesh extruded, a whole depth or thickness) that the thing has twice over, as Blender's both-ways extrude
-   of a curve or a text makes it (`doubled_depth`), each only when both Blenders show it; since the fourth smoke also
-   what the build would drop a passing piece for, read from its code and Chimera's verdict and told whatever else
-   fails it (`build_facts`: Chimera's validator warnings, `validator_warning:<code>`, and an output path under a
-   SETTINGS key Chimera never reads, `dead_output_key`), and the stand-in marker's two faults (`stand_ins.py`: the
-   marker printed for something that is no dependency's key the piece reads, `marker_misused`, told since Nov 6 to
-   be a plain print where it stands for a missing input file, and a dependency's ctx["values"] key read with a default
-   and no marker, `silent_default`); since Nov 6 also a function of the piece that reads a ctx it is never given
-   (`global_ctx`: the gate's alone run binds ctx at module level, while Chimera's join calls build_sN(ctx) inside
-   main(); hard, but the gate still goes on to the joined run, Chimera's own join, whose NameError gets a repair); a
-   values-only step's provides line over Chimera's 300 characters (`handoff_long`, the open contract question) is left
-   as it was, in any form since Nov 6
-   (a plain list only from Nov 5): no reason, no tell, the build drops it), `code_gate.py` (compile, the provided symbols, no stub of another
-   step's file (`stub_for_other_step`) and no (part) of a JSON or other structured file (`seam:part_not_mergeable`), in
-   files mode a parse check of its JSON, TOML, YAML and JavaScript files (`parse:<ext>`; JavaScript with `node
-   --check`; Go, shell, Ruby, Swift and XML with this Mac's own parsers) and its Python imports read where a real run
-   finds them, from the file's folder up (`layout_import`, `layout.py`), an import run that fails on a crash, a
-   timeout, an exit or a missing module of the project's own, and the teacher's
-   tests in `pysandbox.py`, valid only if they fail on a stub, pass on a candidate and fail on a hollow copy of it
-   whose functions return None) or `prose_gate.py` (length, no intro or outro for the whole project, no AI talk or
-   unmarked links, overlap with sibling sections, no claimed tests, measurements or sources (`claims_source`: also
-   a publisher or a survey cited in brackets, a table's Source column or a Sources list, and a render time or an
-   image metric with its figure; a measurement or source the step's dependencies, its own words or last round's
-   result give is excused, a claim with no figure only where a sentence of that material says the data and half of
-   what the claim says, never a test it says was run or a "we surveyed" or "we measured", whatever its mark, nor a
-   dependency's "(unverified)" guess restated without the mark; a claim the material has only marked is told to keep
-   the mark, one whose data it has to give the figure), no plan step ids
-   (`step_id_leak`), CSV rows with the header's field count (`csv_fields`), and since Nov 6 every python block of the
-   section compiling (`code_syntax`; a Blender script's f-strings as Python 3.11 reads them, since Blender 5.0.1 runs
-   it)). After every mode's gate, `dep_honesty.py`:
-   a handoff whose uses line claims output of a dependency Chimera's request says failed (`dep_claimed:<sid>`) or
-   whose assumed line is none with one failed (`dep_unlisted`) fails, told to write "s2: item (failed)" and "s2
-   failed: ...". The next try is told why the last failed (the newest six lines): the validator's messages, lint
-   errors, the crash, and each gate's plain `tell` lines. The tests' writer is told to
-   test the step in-process by the names it gives (in files mode the step's own modules are imported for it); tests
-   that start a process, guess names, don't compile or reach no assert are refused and asked for once more (still
-   refused: `none:tests_refused`; empty tests for a step that names nothing to call are `none:no_tests`), and none
-   are asked while no candidate writes a .py file, the step's own words don't name Python and nothing earlier in
-   the round is Python (`none:no_python`). Tests that fail on the stub and on every first candidate are `unconfirmed`,
-   not invalid: every later candidate must pass them too, and one that does confirms them; if none ever does, the
-   writer rewrites them once, shown each failing assert, error and provides line but never the code; only if that
-   doesn't count either is a piece kept without them, its step's `tests_status` `unconfirmed`, or
-   `none:tests_unreachable` (a sandbox refusal, a module only the tests import, or another step's module that no step
-   this one depends on names, while the piece wrote its own file) or `none:third_party` (a package outside the
-   standard library) when `code_gate.tests_fault` finds the tests' failure wasn't the pieces'; a piece no tests ran on
-   is `none:third_party` too when its import run missed such a package, or one of its functions imports one
-   unguarded, that no project piece writes and no dropped earlier step names (`code_gate.import_fault`). Then a
-   judge (`judges.py`: the scene judge on what the piece built, from the plan, the step, the handoff and what the run
-   measured, never the goal since Nov 5, each location as where the object's geometry is beside its origin, told that
-   the contract's shape replaces any output form a step names and that a step's numbers are measured elsewhere, and a
-   rejection of its that rests only on a size, a position or such an output form overruled (`judges.overruled`; since
-   Nov 6 a size or a position only when the gate's readers read three sides or a point for the thing it names, its
-   words all among the read thing's and no other listed object going by them); the
-   prose judge, told the worker never saw the person's goal, at 4 of 5 or better, with qwen3.8:27b's second opinion
-   on 20%, and on every section written with a dependency missing, which then needs qwen3.8's keep whatever
+   `aim_mismatch`; since Nov 10 also a light or camera the step points at the origin, a point, the middle of the scene
+   or a thing, and one whose own comment says it points down, along an axis or at something, held to what its run
+   measured within 60°: `aim_claim`, soft on a step a later one depends on), no output path the step never asked for
+   (`output_not_asked`), an output for the render or .blend it asks for (`output_missing`) and, when it adds a camera,
+   that camera as the scene's (`camera_not_active`; a copy of the factory camera it asks for by name is no duplicate
+   while it is the scene's), then joined after the kept pieces and run again, with nothing an earlier kept piece
+   provides gone afterwards (`removes_earlier`) and no stand-in for what a present step provides (a stand-in is a line
+   that starts with the marker, or with a short tag of the piece's own before it: printed source isn't one, since Nov
+   10); since format 4 also a top-level ctx key other
+   than scene, collection, objects and values (`ctx_channel`, with a tell), and step 6: an error from Blender the
+   piece's own except swallowed (`swallowed`), a node input looked up by a name the node doesn't have behind a guard
+   that skipped it (`skipped_input`; `silent.py`, a prelude watching the run), a hasattr or getattr on the way to the
+   keys that found nothing, where the step asks for linear keys and they stayed otherwise (`attr_miss`, soft only on a
+   step a later one depends on, as `ctx_channel`), a thing put at a point where neither its centre, the middle of its
+   bottom nor its origin is, nor those of its matched parts together (`place_mismatch`; on an alone run that printed a
+   stand-in, judged on the joined run) and a depth of 2 mm or more asked that the thing lacks (`flat_extrusion`;
+   `geometry.py`, a geometry line per object), and since Nov 5 a depth asked one way (a side given, a mesh extruded, a
+   whole depth or thickness) that the thing has twice over, as Blender's both-ways extrude of a curve or a text makes it
+   (`doubled_depth`), each only when both Blenders show it; since Nov 10 also, for a relation whose thing is read for
+   sure, a flat thing buried in the one it is to stand behind, before or beside (`nested`, a reason again) and a thing
+   on the wrong side of the one it is to stand above or under, over its footprint (`relation_mismatch`), both soft, an
+   image or environment texture node with no image feeding the world or a material, which renders magenta
+   (`empty_texture`, from the measuring: `RUN_FORMAT` 6), letters the step asks for made as a shape the piece calls a
+   placeholder, with no text object and fewer splines than letters (`placeholder_text`), and a size the step's own words
+   give that fits alone but not joined after a values step it depends on (`values_size`), the last three soft on a step
+   a later one depends on; since the fourth smoke also what the build would drop a passing piece for, read from its code
+   and Chimera's verdict and told whatever else fails it (`build_facts`: Chimera's validator warnings,
+   `validator_warning:<code>`, and an output path under a SETTINGS key Chimera never reads, `dead_output_key`), and the
+   stand-in marker's two faults (`stand_ins.py`: the marker printed for something that is no dependency's key the piece
+   reads, `marker_misused`, told since Nov 6 to be a plain print where it stands for a missing input file, and a
+   dependency's ctx["values"] key read with a default and no marker, `silent_default`), and since Nov 10 a piece that
+   keeps another step's code, or a script of its own, in strings that nothing runs (`code_in_strings`,
+   `code_strings.py`: a combine step's rewrite, an `inspect.getsource` copy; a build fact, told, soft only on a step a
+   later one depends on); since Nov 6 also a function of the piece that reads a ctx it is never given (`global_ctx`: the
+   gate's alone run binds ctx at module level, while Chimera's join calls build_sN(ctx) inside main(); hard, but the
+   gate still goes on to the joined run, Chimera's own join, whose NameError gets a repair); a values-only step's
+   provides line over Chimera's 300 characters (`handoff_long`, the open contract question) is left as it was, in any
+   form since Nov 6 (a plain list only from Nov 5): no reason, no tell, the build drops it), `code_gate.py` (compile,
+   the provided symbols, no stub of another step's file (`stub_for_other_step`) and no (part) of a JSON or other
+   structured file (`seam:part_not_mergeable`), in files mode a parse check of its JSON, TOML, YAML and JavaScript files
+   (`parse:<ext>`; JavaScript with `node --check`; Go, shell, Ruby, Swift and XML with this Mac's own parsers) and its
+   Python imports read where a real run finds them, from the file's folder up (`layout_import`, `layout.py`), an import
+   run that fails on a crash, a timeout, an exit or a missing module of the project's own, and the teacher's tests in
+   `pysandbox.py`, valid only if they fail on a stub, pass on a candidate and fail on a hollow copy of it whose
+   functions return None) or `prose_gate.py` (length, no intro or outro for the whole project, no AI talk or unmarked
+   links, overlap with sibling sections, no claimed tests, measurements or sources (`claims_source`: also a publisher or
+   a survey cited in brackets, a table's Source column or a Sources list, and a render time or an image metric with its
+   figure; a measurement or source the step's dependencies, its own words or last round's result give is excused, a
+   claim with no figure only where a sentence of that material says the data and half of what the claim says, never a
+   test it says was run or a "we surveyed" or "we measured", whatever its mark, nor a dependency's "(unverified)" guess
+   restated without the mark; a claim the material has only marked is told to keep the mark, one whose data it has to
+   give the figure), no plan step ids (`step_id_leak`), CSV rows with the header's field count (`csv_fields`), and since
+   Nov 6 every python block of the section compiling (`code_syntax`; a Blender script's f-strings as Python 3.11 reads
+   them, since Blender 5.0.1 runs it)). After every mode's gate, `dep_honesty.py`: a handoff whose uses line claims
+   output of a dependency Chimera's request says failed (`dep_claimed:<sid>`) or whose assumed line is none with one
+   failed (`dep_unlisted`) fails, told to write "s2: item (failed)" and "s2 failed: ...", and since Nov 10 a handoff
+   that says, as a fact, that a present dependency's output is missing (`dep_said_missing:<sid>`: "Acme_Logo missing,
+   stand-in created" with s1's piece in the request and no stand-in in the join) or, in Blender mode, that an input file
+   is (`file_said_missing`: "studio.exr missing"), told to say it as a condition ("if studio.exr is missing, ...") or
+   not at all; both soft, as dep_claimed is. The next try is told why the last failed (the newest six lines): the
+   validator's messages, lint errors, the crash, and each gate's plain `tell` lines. The tests' writer is told to test
+   the step in-process by the names it gives (in files mode the step's own modules are imported for it); tests that
+   start a process, guess names, don't compile or reach no assert are refused and asked for once more (still refused:
+   `none:tests_refused`; empty tests for a step that names nothing to call are `none:no_tests`), and none are asked
+   while no candidate writes a .py file, the step's own words don't name Python and nothing earlier in the round is
+   Python (`none:no_python`). Tests that fail on the stub and on every first candidate are `unconfirmed`, not invalid:
+   every later candidate must pass them too, and one that does confirms them; if none ever does, the writer rewrites
+   them once, shown each failing assert, error and provides line but never the code; only if that doesn't count either
+   is a piece kept without them, its step's `tests_status` `unconfirmed`, or `none:tests_unreachable` (a sandbox
+   refusal, a module only the tests import, or another step's module that no step this one depends on names, while the
+   piece wrote its own file) or `none:third_party` (a package outside the standard library) when `code_gate.tests_fault`
+   finds the tests' failure wasn't the pieces'; a piece no tests ran on is `none:third_party` too when its import run
+   missed such a package, or one of its functions imports one unguarded, that no project piece writes and no dropped
+   earlier step names (`code_gate.import_fault`). Then a judge (`judges.py`: the scene judge on what the piece built,
+   from the plan, the step, the handoff and what the run measured, never the goal since Nov 5, each location as where
+   the object's geometry is beside its origin, told that the contract's shape replaces any output form a step names and
+   that a step's numbers are measured elsewhere, and a rejection of its that rests only on a size, a position or such an
+   output form overruled (`judges.overruled`; since Nov 6 a size or a position only when the gate's readers read three
+   sides or a point for the thing it names, its words all among the read thing's and no other listed object going by
+   them); the prose judge, told the worker never saw the person's goal, at 4 of 5 or better, with qwen3.8:27b's second
+   opinion on 20%, and on every section written with a dependency missing, which then needs qwen3.8's keep whatever
    gpt-oss's score); the first accepted is kept, the other passing ones are alternates.
 5. **Repairs**: with nothing kept, the candidate that got furthest with a crash in its own piece (one Chimera's own
    check could show, never a failed teacher test) gets up to two turns through Chimera's own repair request, which
-   carries the names sheet of the Blender that crashed, as Chimera's would; a repair that passes is the step's piece,
-   and if it changes at most 30% of the lines it is a repair example, the step's only one (its reply answers the
-   crash message, not the first request; since Nov 4 the 30% is of its code lines, comments, docstrings and blank
-   lines left out, and it may leave out at most 10% of them net, `REPAIR_SHRINK`). Files-mode repairs are never examples: Chimera can't send them. Then **the
-   second sampler** (2 samples from qwen3.8:27b, `num_predict` 12,288 on a Blender step, 8,192 on a code step;
-   a Blender step all of whose gpt-oss samples failed only on Blender API names skips qwen3.8, `step["sampler"]`,
+   carries the names sheet of the Blender that crashed, as Chimera's would; a turn that fails before its gate, or passes
+   it with no crash of its own, ends the repairs (since Nov 10: a repair's crash is only its own gate's, so a request
+   never quotes a crash that isn't in the piece it shows); a repair that passes is the step's piece, and if it changes
+   at most 30% of the lines it is a repair example, the step's only one (its reply answers the crash message, not the
+   first request; since Nov 4 the 30% is of its code lines, comments, docstrings and blank lines left out, and it may
+   leave out at most 10% of them net, `REPAIR_SHRINK`). Files-mode repairs are never examples: Chimera can't send them.
+   Then **the second sampler** (2 samples from qwen3.8:27b, `num_predict` 12,288 on a Blender step, 8,192 on a code
+   step; a Blender step all of whose gpt-oss samples failed only on Blender API names skips qwen3.8, `step["sampler"]`,
    which still records whether the second batch heard its notes: the third told gpt-oss batch such a step drew before
    the repairs from Nov 5 was retired after the fifth smoke, 0 gate passes in 6 calls), then the step is **dropped**
-   with its
-   reasons, unless a try failed only on faults that leave its piece usable (`task.SOFT_REASONS`: `dep_claimed`,
-   `dep_unlisted`, `output_missing`, `camera_not_active`, and step 6's `swallowed`, `skipped_input`,
-   `place_mismatch`, `flat_extrusion`, `nested`, `doubled_depth`; `ctx_channel`, `attr_miss`, `validator_warning`,
-   `dead_output_key`, `marker_misused` and `silent_default` only on a step some later step depends on,
-   `SOFT_IF_USED`) and the judge accepts it: then it is **kept as a dependency
-   only**, fed to the later steps and the join as a pass is, with no example (`no_example`) and no variants.
+   with its reasons, unless a try failed only on faults that leave its piece usable (`task.SOFT_REASONS`: `dep_claimed`,
+   `dep_unlisted`, `output_missing`, `camera_not_active`, and step 6's `swallowed`, `skipped_input`, `place_mismatch`,
+   `flat_extrusion`, `nested`, `doubled_depth`, and since Nov 10 `relation_mismatch`, `dep_said_missing` and
+   `file_said_missing`; `ctx_channel`, `attr_miss`, `validator_warning`, `dead_output_key`, `marker_misused`,
+   `silent_default`, and since Nov 10 `aim_claim`, `empty_texture`, `placeholder_text`, `values_size` and
+   `code_in_strings`, only on a step some later step depends on, `SOFT_IF_USED`) and the judge accepts it: then it is
+   **kept as a dependency only**, fed to the later steps and the join as a pass is, with no example (`no_example`) and
+   no variants.
 6. **Variants** of a step with a kept piece: one dependency left out (`failed_dep`), or one dependency's output
    written by qwen3.8:27b or qwen3:8b under today's prompt (`mixed_pool`); checked alone and judged like the step,
    never fed to later steps.
@@ -1276,7 +1310,8 @@ the plan's 1,700.
 From `~/Desktop/chimera/worker-model`, on the Studio, with lending switched off in Chimera (so pool work doesn't land
 on it while the 65 GB teacher is loaded) and gpt-oss:120b, hydra:1.0, qwen3.8:27b and qwen3:8b in Ollama:
 
-    bash run_datagen.sh --data-dir data/gen/smoke6 --stages tasks,build,report   # a sixth smoke run: its seeds.jsonl copied in first
+    USE_CHIMERA=data/gen/bin/chimera-458dcbfc SKIP_TESTS=1 bash run_datagen.sh --data-dir data/gen/smoke7 --stages tasks,build,report
+                                            # the seventh smoke run, with the round's binary: its seeds.jsonl copied in first
     bash run_datagen.sh                     # 20 seeds into data/gen/smoke/ (4-6 h): refused while the first is there
     SIZE=night bash run_datagen.sh          # every kept seed: the plan said 35-45 h; after the Nov 4 checks ~170 h
     PARALLEL=2 bash run_datagen.sh          # two calls at once, only if Ollama runs with OLLAMA_NUM_PARALLEL=2
@@ -1284,21 +1319,24 @@ on it while the 65 GB teacher is loaded) and gpt-oss:120b, hydra:1.0, qwen3.8:27
 The script first asks this Mac's Chimera (`GET /api/state` on ports 7470-7474, read only; `CHIMERA_UI_PORTS` changes
 the list) whether it is lending, and stops unless the state is Disconnected (`FORCE=1` warns and goes on; auto-help
 connects it again for the owner's own long tasks, so turn that off too if you'll run any). Then it builds a fresh
-Chimera into `data/gen/bin/`, runs the datagen tests, checks Ollama and the four models, and runs the size under
+Chimera into `data/gen/bin/` (with `USE_CHIMERA=<path>` it runs that one and builds nothing: the seventh smoke runs the
+round's binary, kept as `data/gen/bin/chimera-458dcbfc`, whose version the datagen tests find older than `app/`'s,
+so run the whole suite with it first and add `SKIP_TESTS=1`), runs the datagen tests, checks Ollama and the four models, and runs the size under
 `caffeinate -i`, logging to `run.log` in the data folder (`--data-dir`'s, else `data/gen/<size>/`); anything after the
-script's name goes to `datagen.run` as it is (`bash run_datagen.sh --no-early-stop`; `--data-dir data/gen/smoke6
---stages tasks,build,report` for a sixth smoke run in its own folder, with its seeds.jsonl and a seeded
-cache/calls.jsonl copied in first, as the third to fifth runs had). Without a `--data-dir` it refuses (exit 1) to run
+script's name goes to `datagen.run` as it is (`bash run_datagen.sh --no-early-stop`; `--data-dir data/gen/smoke7
+--stages tasks,build,report` for a seventh smoke run in its own folder, with its seeds.jsonl and a seeded
+cache/calls.jsonl copied in first, as the third to sixth runs had). Without a `--data-dir` it refuses (exit 1) to run
 the smoke size again in `data/gen/smoke/` once a smoke there has finished, since that would remake or skip its seeds and
 replace its report and training files. In any folder, `--data-dir`'s too, both it (exit 1, before the build, the tests
 or a log there) and `datagen.run` (exit 2, writing nothing) refuse a run that has finished whose records are all of
 another data generator format, as every smoke run's is now: re-running the second smoke's own command (`--data-dir
-data/gen/smoke2`) would otherwise remake its seeds in place and replace its `sft/` and `REPORT.md`
-(`--new-binary-ok` goes ahead; such a folder can't be rebuilt, since the build would drop its records). To stop: Ctrl-C, or
-`touch <data folder>/STOP` to stop after the calls in flight; run the same command again to carry on. The night size stops early (`STOPPED.md`) when, after 25 seeds, fewer
-than 30% of the tried steps kept a piece; read the report's drop reasons, then carry on with `--no-early-stop`. The
-early stop is checked once per data folder: once it has passed, or a start has gone on past it with `--no-early-stop`,
-`early_stop.json` says so and later starts don't check it; a failed check holds until then. Directly:
+data/gen/smoke2`) would otherwise remake its seeds in place and replace its `sft/` and `REPORT.md` (`--new-binary-ok`
+goes ahead; such a folder can't be rebuilt, since the build would drop its records). To stop: Ctrl-C, or `touch <data
+folder>/STOP` to stop after the calls in flight; run the same command again to carry on. The night size stops early
+(`STOPPED.md`) when, after 25 seeds, fewer than 30% of the tried steps kept a piece; read the report's drop reasons,
+then carry on with `--no-early-stop`. The early stop is checked once per data folder: once it has passed, or a start has
+gone on past it with `--no-early-stop`, `early_stop.json` says so and later starts don't check it; a failed check holds
+until then. Directly:
 
     python3 -m datagen.run --size smoke [--data-dir D] [--stages seeds,tasks,build,report] [--host H] [--chimera BIN]
                            [--limit N] [--keep-plan-failed] [--keep-untested] [--parallel N] [--no-early-stop]
@@ -1369,7 +1407,20 @@ parts (123 in 4.3 minutes, 735 in 2.7, 354 in 2.1), none skipped, all passing. N
 piece reads in, the import fix for a plain `import bpy_extras`, nested f-strings and a continuation in a field read
 as Blender 5.0.1 does, a session with its output not compiled): 885 datagen tests and 1,239 for the whole folder in
 the same three parts (125 in 4.5 minutes, 760 in 2.8, 354 in 2.1), none skipped, all passing; no stored gate verdict,
-tell, request or teacher call changes.
+tell, request or teacher call changes. Nov 10, after the sixth smoke's quality round (DESIGN.md, "After the sixth
+smoke"): 933 datagen tests and 1,287 for the whole folder in the same three parts (131 in 5.4 minutes, 802 in 3.2, 354
+in 2.2), none skipped (`test_datagen_sixth_scene.py` and `test_datagen_code_strings.py` are new, and so are
+`SixthSmokeTests`, `SaidMissingTests`, both `AfterTheSixthSmokeTests`, `StandInLinesTests` and
+`test_only_the_lines_a_marker_print_makes_count`), all passing but `test_version_is_the_apps`, which holds the binary's
+version to `app/main.go`'s and fails with the round's binary (0.8.0, while `app/main.go` has said 0.9.0 since Nov 9), as
+it does on the tree before. With the fixes from the round's independent checks (DESIGN.md, its "Checks (Nov 10)"; 13
+new tests, each failing on the tree before): 946 datagen tests and 1,300 for the whole folder in the same three parts
+(133 in 5.7 minutes, 813 in 3.4, 354 in 2.2), the same one failing. With the fixes from the second checks (DESIGN.md,
+its "Second checks (Nov 11)"; 13 new tests, each failing on the tree before): 959 datagen tests and 1,313 for the
+whole folder in the same three parts (134 in 5.5 minutes, 825 in 3.1, 354 in 2.2), the same one failing. With the
+main session's narrowing of a pitfall or a lesson after them and `run_datagen.sh`'s `USE_CHIMERA` (a new test each):
+961 datagen tests and 1,315 for the whole folder in the same three parts (135 in 5.9 minutes, 826 in 2.9,
+354 in 2.2), the same one failing.
 
 The 20-seed smoke run (Nov 3) is in `results/DATAGEN-SMOKE.md`: 63 examples from 20 seeds with no errors, about 280 s
 of model time each (about 139 h for the plan's 1,700 at 1 parallel, against the 35-45 h budgeted), 30% of them bad on
@@ -1468,5 +1519,23 @@ run's 9 mixed with four of the sixth's confirmed it), so only 6 are usable, agai
 what it set out to do; the told batch now gets pieces past the gate whose faults nothing measures (a light's aim, a
 place relative to another thing, a fallback that renders magenta, a handoff calling a present dependency missing, a
 combine step rewriting others' code). The next round is about quality: checks for those, three generator bugs the
-drop checkers found (the stand-in check reads printed source, a repair keeps a stale crash, a told-notes paraphrase in
-a target), and a note for plan wording against Chimera's rule.
+drop checkers found (the stand-in check reads printed source, a repair keeps a stale crash, a told-notes paraphrase in a
+target), and a note for plan wording against Chimera's rule. That round (DESIGN.md, "After the sixth smoke") is in the
+code, data generation only, with the fixes from three independent checks of it (DESIGN.md, its "Checks (Nov 10)": false
+faults on right pieces in the aim, letters, said-missing and reply checks, replies that cite the notes, a stand-in
+printed after a tag, unregistered tell wordings) and from two second checks of those fixes (its "Second checks (Nov
+11)": wrong pieces those fixes let through in the aim, letters, said-missing and stand-in readers, honest prose about
+notes, hints, feedback and retries refused, the clear note's reach; no stored verdict changes). Offline on smoke2-6
+with no model call: no Chimera request changes
+(all 339 rebuilt the same; smoke4-6's 199 byte for byte the stored ones), the gate's verdict changes on 31 of the 541
+gated tries, all Blender, catching every bad example it aims at (U01, U06, U12, U22, U27, U29, U31, U39) and no graded
+ok one (of the weak ones U24, whose handoff states a missing file as fact), the echo check refuses no stored built
+example, kept piece or reply (and 8 stored qwen3.8 tries that speak of earlier tries, none kept), and of smoke6's 13
+Blender examples it would keep 4 (U18, ok; U19, U02 and U35, weak), send 6 back to repairs and qwen3.8 (kept only as
+dependencies if nothing new passes), keep U22 as a soft keep with no new call, ask the judge about c4 of U24's step, and
+drop U27. `DATAGEN_FORMAT` is 7 and `RUN_FORMAT` 6, so the seventh smoke (`data/gen/smoke7`, the same 8 seeds and a
+cache seeded with the sixth run's calls) is next, then a blind audit before any night; it pays Blender time for every
+run, since its run cache starts empty, and model time for the calls whose request or notes changed (the calls of steps
+unchanged since smoke6 replay from the cache). It runs the round's binary, the sixth smoke's `458dcbfc…`, with which
+every figure here was measured (`USE_CHIMERA`; DESIGN.md, "Second checks (Nov 11)"), once the user has said whether
+the clear note stays.

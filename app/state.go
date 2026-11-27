@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 type HostingView struct {
@@ -98,6 +99,13 @@ type UIState struct {
 	Engines []EngineView `json:"engines"`
 	// What a message's files for an engine can get here first (attach_prep.go).
 	AttachTools AttachToolsView `json:"attach_tools"`
+	// What the drives are doing: making a stripe, copying a model (drives.go).
+	DriveJob *DriveJob `json:"drive_job,omitempty"`
+	// Your memory: how many entries a new chat starts with, and what they add to it
+	// (tokens). The entries themselves come from GET /api/memory (memory.go).
+	MemoryEntries int    `json:"memory_entries"`
+	NotesTokens   int    `json:"notes_tokens"`
+	MemoryUpdated string `json:"memory_updated,omitempty"` // when it last changed: the page fetches it again then
 }
 
 type AttachToolsView struct {
@@ -129,6 +137,13 @@ func (a *App) buildState() UIState {
 		Help:      []HelpItem{},
 		MadeHeads: a.tools.MadeHeads(),
 		Engines:   a.engines.Views(),
+		DriveJob:  a.drives.Job(),
+	}
+	if f := a.memory.Get(); !f.Updated.IsZero() {
+		s.MemoryUpdated = f.Updated.Format(time.RFC3339Nano)
+	}
+	if mem := a.memory.Active(); len(mem) > 0 {
+		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
 	s.Ollama.Models = a.annotate(s.Ollama.Models)
 	_, noTurn := a.turntableBlender()

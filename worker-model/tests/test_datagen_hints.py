@@ -1435,6 +1435,360 @@ class AfterTheFifthSmokeTests(unittest.TestCase):
             self.assertIsNone(H.echoed_note(text + MARK), text)
 
 
+# After the sixth smoke (Nov 10): smoke6's plan wording, as round 2 of n-blender-0000-01 and n-blender-0000-00 had it
+CLEAR = ("Define global variables and render settings", "Define variables for all dimensions. Set the render engine to "
+         "Cycles, enable GPU if available, and clear the default scene (delete all objects, collections, cameras, "
+         "lights). " + MARK)
+HELPERS = ("Create reusable material definitions", "Add functions `make_principled(name, color)` and "
+           "`make_emission(name, color, strength=10)`. Ensure each material is stored in a global dict for later "
+           "reuse. " + MARK)
+STRING = ("Build kitchen objects", "Write Blender Python code that adds an island. Return the code as a string "
+          "variable `build_objects_script`. " + MARK)
+COMBINE = ("Combine all scripts into a single .py file", "Concatenate the three strings produced by steps s1, s2, "
+           "and s3 into one Blender Python script. " + MARK)
+PLAIN = ("Add a camera rig", "Create an empty object named \"Cam_Target\" at the origin and a camera tracking it; "
+         "write the camera's settings into SETTINGS. " + MARK)
+
+
+class AfterTheSixthSmokeTests(unittest.TestCase):
+    """After the sixth smoke (Nov 10): the plan notes (plan_notes: CLEAR_NOTE, HELPERS_NOTE, STRING_NOTE, each only
+    when the step's words call for it) and the reply check for words about earlier tries (tries_talk)."""
+
+    def test_each_plan_note_goes_where_the_step_asks_for_it(self):
+        p = plan(CLEAR, HELPERS, STRING, COMBINE, PLAIN)
+        self.assertEqual(H.plan_notes(p, 0), [H.CLEAR_NOTE, H.HELPERS_NOTE.format(sid="s1")])  # "global variables"
+        self.assertEqual(H.plan_notes(p, 1), [H.HELPERS_NOTE.format(sid="s2")])
+        self.assertEqual(H.plan_notes(p, 2), [H.STRING_NOTE])
+        self.assertEqual(H.plan_notes(p, 3), [H.STRING_NOTE])
+        self.assertEqual(H.plan_notes(p, 4), [])  # an Empty is no cleared scene, a camera's settings no helper
+        self.assertEqual(H.plan_notes(plan(STRING), 0), [])  # a lone step's piece is the whole script
+        notes = H.hints_for(p, 1, "blender", None)
+        self.assertIn(H.HELPERS_NOTE.format(sid="s2"), notes)
+        self.assertIn("_s2_make_x", notes)
+        self.assertNotIn(H.CLEAR_NOTE, notes)
+        for words in ("Clears the default scene.", "Start a new scene and delete default objects.",
+                      "Deletes default objects except the logo (if present).", "Starts with a new empty scene.",
+                      "Imports bpy and clears any existing scene data if needed."):
+            self.assertEqual(H.plan_notes(plan(("Logo", words)), 0), [H.CLEAR_NOTE], words)
+        for words in ("Add an empty object named Wind.", "Removes the driver functions after baking to keep a clean "
+                      "file.", "Delete existing object named \"WoodPlane\" if present.", "Remove all keyframes."):
+            self.assertNotIn(H.CLEAR_NOTE, H.plan_notes(plan(("Logo", words)), 0), words)
+        for words in ("Output the snippet as a string named `geom_code`.", "Merge the two scripts from s1 and s2 "
+                      "into a single executable script.", "Gather all sections from s1, s2, s3 into one script."):
+            self.assertEqual(H.plan_notes(plan(("A", words), ("B", words)), 1), [H.STRING_NOTE], words)
+        for words in ("Uses FFmpeg to concatenate the five MP4s.", "Reads the CSV (as a string input).",
+                      "Use a placeholder string variable `hdri_path`.", "Output the script as plain text."):
+            self.assertNotIn(H.STRING_NOTE, H.plan_notes(plan(("A", words), ("B", words)), 1), words)
+
+    def test_the_plan_notes_are_ours_known_to_the_echo_check_and_not_chimeras(self):
+        from contract import texts
+        chimeras = [v for v in vars(texts).values() if isinstance(v, str) and len(v) > 40]
+        chimeras += [texts.fill(texts.MODE_BLENDER, sid="s%d" % k) for k in range(1, 9)]
+        self.assertEqual(len(H.PLAN_FILLED), 10)  # the clear and string notes once, the helpers' for s1 to s8
+        for note in H.PLAN_FILLED:
+            w = H._WORD.findall(note)
+            for k in range(len(w) - H.NOTE_N + 1):
+                run = " ".join(w[k:k + H.NOTE_N])
+                self.assertEqual(H.echoed_note(f"x = 1\n# {run.upper()}\n{MARK}"), "plan_note", run)
+            n, sh = H._shingles(note)
+            for text in chimeras:
+                self.assertFalse(H.runs(text, n) & sh, (note[:40], text[:60]))
+            self.assertEqual(H.versions_named(note), set(), note)
+            self.assertIsNone(H.notes_leak(note, ""), note)
+        for part in H.PLAN_FORMS:
+            self.assertEqual(H.echoed_note("# " + part + "\n" + MARK), "plan_note", part)
+        # code and handoffs that do what the notes say repeat none of them
+        pieces = [
+            "    for name in (\"Cube\", \"Light\", \"Camera\"):\n        obj = bpy.data.objects.get(name)\n"
+            "        if obj is not None:\n            bpy.data.objects.remove(obj, do_unlink=True)\n",
+            "def _s2_make_principled(name, color):\n    mat = bpy.data.materials.new(name)\n    return mat\n\n\n"
+            "def build_s2(ctx):\n    mats = {}\n"
+            "    mats[\"SofaTeal\"] = _s2_make_principled(\"SofaTeal\", (0, 0.5, 0.5, 1))\n"
+            "    ctx[\"objects\"][\"sofa_mat\"] = mats[\"SofaTeal\"]\n",
+            "```handoff\nprovides: island\nuses: none\nassumed: the start-up Cube, Light and Camera were removed by "
+            "name; the other steps' pieces are joined by Chimera\n```\n"]
+        for text in pieces:
+            self.assertIsNone(H.echoed_note(text + MARK), text)
+
+    def test_words_about_earlier_tries_are_refused(self):
+        """smoke6's D17 opened with "Key pitfalls from previous failures: ..." (qwen3.8), which the echo check, the
+        version and notes leaks all pass; tries_talk refuses it, in the prose, in the code modes."""
+        d17 = ("Looking at this step, I need to:\n1. Create a 35mm camera\n\nKey pitfalls from previous failures: "
+               "`Action.fcurves` doesn't exist in newer Blender (use the channelbag).\n\n```python\nimport bpy\n"
+               "```\n" + MARK)
+        self.assertIsNone(H.echoed_note(d17))
+        self.assertIsNone(H.notes_leak(d17, "") or H.version_leak(d17, ""))
+        self.assertEqual(H.tries_talk(d17, "Your step, s5: Camera"), "tries_talk")
+        self.assertEqual(H.TRIES_MODES, ("blender", "python-script", "files"))
+        for prose in ("The critical lesson from prior failures: the input is Transmission Weight.",
+                      "avoiding the scene.node_tree pitfall that broke earlier attempts",
+                      "The critical constraint from the failed attempt: import from tasktimer.utils.",
+                      "Key lesson from the previous failure: never use bpy.mathutils.",
+                      "handling the tricky API details from previous failures: use Transmission Weight",
+                      "```handoff\nprovides: cam\nuses: none\nassumed: unlike my last attempt, the camera is "
+                      "35 mm\n```"):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, ""), "tries_talk", prose)
+        for text in ("```python\n# ---- clean up any previous run ----\nfor attempt in range(3):\n"
+                     "    pass  # retry after the previous attempt failed\n```\n",
+                     "```powershell\nWrite-Log \"$failed failures.\"\n```\n",
+                     "Lessons learned go in the README.", "The table lists previous runs of the job.",
+                     "A clean scene, then the camera.", "```python\nprint('previous failures')\n```"):
+            self.assertIsNone(H.tries_talk(text + "\n" + MARK, ""), text)
+        # a plan step that speaks of the previous attempt is Chimera's words
+        asked = "Your step, s2: Furniture\nImplement the same code as the previous attempt but fix the table."
+        self.assertIsNone(H.tries_talk("As the step says, unlike the previous attempt the table is 1.2 m.", asked))
+        self.assertEqual(H.prose_of("a\n```python\nb\n```\nc\n```handoff\nd\n```\n~~~\ne\n"), "a\nc\nd")
+
+    def test_what_the_notes_ask_for_passes_chimeras_validator(self):
+        """Through the binary: the start-up objects the clear note names, each removed by its name, and a helper named
+        as the helpers note says pass Chimera's validator; a loop that removes every object, a select-all then delete,
+        and a helper under its own name at the top level don't (deletes_scene, top_level_code)."""
+        import shutil
+        import tempfile
+        from tests import datagen_fakes as F
+        from datagen.chimera import Chimera
+        from tools import blender_check
+        if not F.HAVE_CHIMERA:
+            self.skipTest("needs Go to build Chimera, or CHIMERA_BIN")
+        tmp = tempfile.mkdtemp(prefix="test-datagen-hints-", dir=blender_check.scratch_root())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        ch = Chimera(F.build_chimera(tmp))
+        names = re.search(r"\(([^)]*)\)", H.CLEAR_NOTE).group(1).split(", ")
+        self.assertEqual(names, ["Cube", "Light", "Camera"])
+        step = plan(CLEAR)["steps"][0]
+
+        def issues(body, top=""):
+            text = (f"```python\nimport bpy\n{top}\nSETTINGS_s1 = {{}}\n\ndef build_s1(ctx):\n{body}\n\n"
+                    f"if __name__ == \"__main__\":\n    build_s1({{\"scene\": bpy.context.scene, \"collection\": "
+                    f"bpy.context.scene.collection, \"objects\": {{}}, \"values\": {{}}}})\n```\n\n"
+                    f"```handoff\nprovides: none\nuses: none\nassumed: none\n```\n")
+            v = ch.validate([{"text": text, "mode": "blender", "sid": "s1", "deps": [], "lone": False,
+                              "step": step}])[0]
+            return sorted({x["code"] for x in v["issues"] if x["level"] == "error"})
+        by_name = "    for name in %r:\n        obj = bpy.data.objects.get(name)\n        if obj is not None:\n" \
+                  "            bpy.data.objects.remove(obj, do_unlink=True)" % (tuple(names),)
+        self.assertEqual(issues(by_name), [])
+        self.assertEqual(issues("    for obj in list(bpy.data.objects):\n        bpy.data.objects.remove(obj, "
+                                "do_unlink=True)"), ["deletes_scene"])
+        self.assertEqual(issues("    bpy.ops.object.select_all(action='SELECT')\n    bpy.ops.object.delete()"),
+                         ["deletes_scene"])
+        helper = "def {name}(n):\n    return bpy.data.materials.new(n)\n"
+        self.assertIn("_s1_make_x", H.HELPERS_NOTE.format(sid="s1"))
+        self.assertEqual(issues("    _s1_make_x('a')", helper.format(name="_s1_make_x")), [])
+        self.assertEqual(issues("    make_x('a')", helper.format(name="make_x")), ["top_level_code"])
+        self.assertEqual(issues("    _s1_mats['a'] = 1", "_s1_mats = {}\n"), [])
+        self.assertEqual(issues("    MATS['a'] = 1", "MATS = {}\n"), ["top_level_code"])
+
+
+class TheRoundsChecksTests(unittest.TestCase):
+    """The independent checks after the integration (Nov 10): tries_talk also refuses a reply that cites the notes,
+    hints, tells or feedback, and no longer a step's own retries or a repair that names the piece it shows; the clear
+    note leaves out one start-up object and a bare "new scene"; and every fixed run of the new tell lines, fillers
+    included, is known to the echo check."""
+
+    def test_a_reply_that_cites_the_notes_is_refused(self):
+        for prose in ("As the notes point out, an Action has no fcurves, so the keys go through the channelbag.",
+                      "Per the teacher's notes, the F-curves are reached through the channelbag.",
+                      "Following the hints above, the keys go through the slot's channelbag.",
+                      "The feedback on the stand-in marker is addressed: a plain print names the missing file.",
+                      "This time the keys are linear, as the earlier feedback asked.",
+                      "The notes say the slot comes first."):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, "Your step, s2: Spin"), "tries_talk", prose)
+        for prose in ("A few notes for the reader: the keys are linear.", "## Design notes\nThe client is shared.",
+                      "This file tells Vercel where the function lives.", "Gather user feedback after the pilot.",
+                      "> **Note:** the sub-commands only print a placeholder."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, "Your step, s2: Spin"), prose)
+        # words the request holds are Chimera's: a step that speaks of notes, round 2's critique as feedback
+        self.assertIsNone(H.tries_talk("As the notes say, the table is 1.2 m.", "Your step, s2: Notes\nAdd notes."))
+        critique = "Your step, s2: Spin\n\nWhat still needs work:\nthe keys aren't linear"
+        self.assertIsNone(H.tries_talk("This time the keys are linear, as the earlier feedback asked.", critique))
+        self.assertEqual(H.tries_talk("As the notes say, the keys are linear.", critique), "tries_talk")
+
+    def test_a_steps_own_retries_and_a_repairs_piece_are_no_earlier_tries(self):
+        retry = "Your step, s1: Fetch with retries\nWrite fetch(url, tries=3), retrying up to 3 times."
+        for prose in ("fetch retries the download; each failed attempt doubles the wait.",
+                      "```handoff\nprovides: fetch\nuses: none\nassumed: failed attempts wait 1, 2 and 4 seconds\n```",
+                      "```handoff\nprovides: fetch\nuses: none\nassumed: a new try starts only after the previous "
+                      "attempt timed out\n```", "The client gives up after the last try fails."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, retry), prose)
+        # the reply's own code retrying says so too
+        code = "```python\nfor attempt in range(3):\n    pass\n```\n"
+        self.assertIsNone(H.tries_talk("Each failed attempt waits longer.\n" + code + MARK, "Your step, s1: Fetch"))
+        self.assertEqual(H.tries_talk("Each failed attempt waits longer.\n" + MARK, "Your step, s1: Fetch"),
+                         "tries_talk")
+        # what learns from earlier tries still counts there
+        self.assertEqual(H.tries_talk("The lesson from the earlier attempts: close the file.\n" + MARK, retry),
+                         "tries_talk")
+        repair = ("Your step, s3: Sofa\n\nYour piece crashed when Chimera ran the joined script in Blender 5.0:\n"
+                  "line 70 in build_s3: x\nNameError")
+        for prose in ("The previous attempt crashed because the helper was used before it was defined.",
+                      "The failed attempt called the helper before defining it; that is fixed."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, repair), prose)
+        for prose in ("Key pitfalls from previous failures: define the helper first.",
+                      "Unlike the earlier attempts, the helper comes first."):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, repair), "tries_talk", prose)
+
+    def test_the_clear_note_only_where_the_scene_is_cleared(self):
+        for words in ("Delete the default cube.", "Remove the default light; keep the camera.",
+                      "Add a new scene named Preview and link the logo into it.",
+                      "Creates a new scene copy or uses the existing one.",
+                      "Open Blender, create a new project and delete the default cube."):
+            self.assertNotIn(H.CLEAR_NOTE, H.plan_notes(plan(("Logo", words)), 0), words)
+        for words in ("Delete the default cube, light and camera.", "Creates a new scene and clears defaults.",
+                      "Store the new scene reference in a variable `scene`. No other objects should exist yet.",
+                      "Clears the default scene.", "Starts with a new empty scene."):
+            self.assertIn(H.CLEAR_NOTE, H.plan_notes(plan(("Logo", words)), 0), words)
+
+    def test_the_tell_lines_fillers_are_known_to_the_echo_check(self):
+        from datagen import blender_gate as BG
+        from datagen import code_strings as CS
+        for found in ({"reasons": ["code_in_strings"], "strings": [{"line": 32, "other": []},
+                                                                     {"line": 82, "other": []}], "getsource": []},
+                      {"reasons": ["code_in_strings"], "strings": [], "getsource": [12]}):
+            (line,) = CS.tell(found, "s4")
+            w = H._WORD.findall(line.lower())
+            fixed = [" ".join(w[k:k + H.NOTE_N]) for k in range(len(w) - H.NOTE_N + 1)
+                     if not any(x[:1].isdigit() or x == "build_s4" for x in w[k:k + H.NOTE_N])]
+            self.assertTrue(fixed)
+            for run in fixed:
+                self.assertEqual(H.echoed_note("# " + run + "\n" + MARK), "failure_line", run)
+        for run in ("degrees off that turn it so it does", "points at the middle of the scene s",
+                    "it has no objects of its own but", "points at the middle of the scene the"):
+            self.assertEqual(H.echoed_note("# " + run + "\n" + MARK), "failure_line", run)
+        from contract import texts
+        chimeras = [v for v in vars(texts).values() if isinstance(v, str) and len(v) > 40]
+        chimeras += [texts.fill(texts.MODE_BLENDER, sid="s%d" % k) for k in range(1, 9)]
+        self.assertTrue(BG.TELL_FILLED)
+        for form in BG.TELL_FILLED:
+            self.assertGreaterEqual(len(H._WORD.findall(form)), H.NOTE_N, form)
+            self.assertEqual(H.versions_named(form), set(), form)
+            for text in chimeras:
+                self.assertFalse(H.runs(text, H.NOTE_N) & H.runs(form, H.NOTE_N), (form, text[:60]))
+        # ordinary words about a camera's aim repeat none of them
+        for prose in ("The step says the camera points at the logo, so a Track To aims it.",
+                      "The light points down, but it is tilted a little toward the sofa."):
+            self.assertIsNone(H.echoed_note(prose + "\n" + MARK), prose)
+
+
+def request(step_words, *, others=(), deps=(), round2=False, repair=False):
+    """A stand-in of Chimera's request text as precheck joins it: a system message with the plan outline (others: the
+    other steps' lines) and the user message, its step's own words (step_words: "Title\ninstructions"), its
+    dependencies' blocks (deps: text) and, as asked, round 2's part and critique or a repair's crash."""
+    system = "You are one worker in Chimera. " + MARK + "\nThe plan:\n" + "\n".join("  " + o for o in others)
+    user = "Your step, s2: " + step_words
+    for k, d in enumerate(deps):
+        user += '\n\nFrom s%d, "Dep" (you use it):\nIts handoff:\nprovides: x\n' % (k + 1) + d
+    if round2:
+        user += "\n\nLast round's result for your part:\nthe piece\n\nWhat still needs work:\nthe keys aren't linear"
+    if repair:
+        user += "\n\nYour piece crashed when Chimera ran the joined script in Blender 5.0:\nline 7 in build_s2: x\n"
+    return system + "\n" + user
+
+
+class SecondChecksTests(unittest.TestCase):
+    """The second checks (Nov 11) of the round's fixes to tries_talk and the clear note: the notes' nouns and the
+    retries are read in the step's own words, not another step's or a dependency's; ordinary words about notes, hints
+    and feedback aren't a citation, and the citation's other forms are; the bare words and a retry's or a repair's
+    "from the previous attempt" are excused there, "the previous failures" never; and the clear note reaches the
+    steps that clear the scene, not those that only speak of it."""
+
+    def test_only_the_steps_own_words_excuse_the_notes_and_the_retries(self):
+        for prose in ("As the notes point out, the lamp's light data is linked to its object.",
+                      "Unlike the earlier attempts, the shade is parented to the pole.",
+                      "Avoiding the prior failures: the light is made with bpy.data.lights.new."):
+            # another step's words in the outline, or a dependency's piece, hold "notes" and "retry"
+            for req in (request("Lamp\nAdd a lamp.", others=("s3. Deliver: write notes on the render, retry it",)),
+                        request("Lamp\nAdd a lamp.", deps=("```python\n# notes: retry twice\nx = 1\n```",))):
+                self.assertEqual(H.tries_talk(prose + "\n" + MARK, req), "tries_talk", prose)
+        # a README's retries are no retry of the reply's own code; a retry never excuses failures
+        readme = "```markdown\nThe client makes 3 attempts.\n```\n"
+        self.assertEqual(H.tries_talk("Each failed attempt waits longer.\n" + readme + MARK,
+                                      request("Fetch\nFetch the page.")), "tries_talk")
+        retry = request("Fetch\nFetch the page, retrying up to 3 times.")
+        self.assertIsNone(H.tries_talk("Each failed attempt waits longer.\n" + MARK, retry))
+        self.assertEqual(H.tries_talk("Avoiding the prior failures, the wait doubles.\n" + MARK, retry),
+                         "tries_talk")
+        # the step's own words, in either number, still excuse the noun
+        self.assertIsNone(H.tries_talk("The notes say the slot comes first.\n" + MARK,
+                                       request("Notes\nAdd a note for each slot.")))
+
+    def test_ordinary_words_about_notes_hints_and_feedback_are_no_citation(self):
+        req = request("Page\nBuild the page.")
+        for prose in ("Errors are shown to the user as feedback under the field.",
+                      "A right answer turns the button green as feedback, a wrong one red.",
+                      "The app writes one JSON file per note in notes/.",
+                      "The Play button plays the following notes: C, E, G.",
+                      "The last notes of the melody fade out.",
+                      "Play walks through the tune following the notes in order.",
+                      "The game shows the first letter as hints.",
+                      "As the notes are dragged, their positions are saved.",
+                      "Each key lights up as the note sounds."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, req), prose)
+        for prose in ("As mentioned in the notes, an Action has no fcurves.",
+                      "Based on the notes, the shelf's height comes from ctx[\"values\"].",
+                      "The provided notes say the marker is only for objects.",
+                      "As the extra notes point out, ctx[\"values\"] holds the height.",
+                      "As noted in the notes, the keys are linear.",
+                      "From the earlier feedback: the keys are linear now."):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, req), "tries_talk", prose)
+
+    def test_a_retry_or_a_repair_says_from_the_previous_attempt(self):
+        retry = request("Fetch\nWrite fetch(url): it tries a download again up to 3 times with a doubling wait.")
+        for prose in ("Each wait is twice the one from the previous attempt.",
+                      "```handoff\nprovides: fetch\nuses: none\nassumed: a partial file left from the failed attempt "
+                      "is overwritten\n```"):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, retry), prose)
+        repair = request("Sofa\nMake the sofa.", repair=True)
+        for prose in ("The NameError from the previous attempt came from a helper used before it was defined.",
+                      "Fixed the crash from the failed attempt: the helper comes first."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, repair), prose)
+        # what learns from them still counts, there too
+        for prose in ("The critical constraint from the failed attempt: import from the right module.",
+                      "Key pitfalls from previous failures: define the helper first."):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, repair), "tries_talk", prose)
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, retry), "tries_talk", prose)
+
+    def test_the_clear_note_reaches_what_clears_the_scene(self):
+        for words in ("Reset the scene's frame range to 1-250.", "Clear the objects' parent relationships.",
+                      "Keep a clean scene hierarchy with one collection.",
+                      "Works in an empty scene or an existing one.",
+                      "Delete the default cube and light; keep the default camera for the shot.",
+                      "Clear existing objects' animation data before keying.",
+                      "Reset objects to their rest pose at frame 1."):
+            self.assertNotIn(H.CLEAR_NOTE, H.plan_notes(plan(("Scene", words)), 0), words)
+        for words in ("Delete every object.", "Delete all mesh objects in the scene.",
+                      "Get rid of the default objects.", "Make sure the scene is empty before building.",
+                      "Reset the scene to empty.", "Remove all existing objects."):
+            self.assertIn(H.CLEAR_NOTE, H.plan_notes(plan(("Scene", words)), 0), words)
+
+
+class AfterTheSecondChecksTests(unittest.TestCase):
+    """The main session's choice after the second checks (Nov 11): a pitfall or a lesson counts only when it is from
+    or of earlier tries, failures, errors, crashes or runs, so a pitfall or a lesson of anything else passes."""
+
+    def test_a_pitfall_or_a_lesson_counts_only_of_earlier_tries(self):
+        req = request("Prices\nAdd up the prices.")
+        for prose in ("It avoids the usual pitfalls of floating-point money by using Decimal.",
+                      "Placing on a grid avoids the pitfalls of random placement.",
+                      "Each lesson from cards.json becomes one page.",
+                      "The lessons from earlier chapters stay unlocked.",
+                      "Key pitfalls of this step: the sum is in cents."):
+            self.assertIsNone(H.tries_talk(prose + "\n" + MARK, req), prose)
+        for prose in ("Key pitfalls from previous failures: define the helper first.",
+                      "avoiding the scene.node_tree pitfall that broke earlier attempts",
+                      "The critical lesson from prior failures: the input is Transmission Weight.",
+                      "Key lesson from the previous failure: never use bpy.mathutils.",
+                      "A lesson from the earlier errors: open the file once.",
+                      "The pitfalls of the previous crashes: the helper comes first.",
+                      "Lessons learned from previous runs: close the file.",
+                      "Pitfalls seen in earlier attempts: the slot comes first."):
+            self.assertEqual(H.tries_talk(prose + "\n" + MARK, req), "tries_talk", prose)
+        # what learns from earlier tries counts in a retrying step too
+        retry = request("Fetch\nFetch the page, retrying up to 3 times.")
+        self.assertEqual(H.tries_talk("The pitfalls of the earlier attempts: close the socket.\n" + MARK, retry),
+                         "tries_talk")
+
+
 class TeacherCopyTests(unittest.TestCase):
     def test_the_notes_go_only_into_the_teachers_copy(self):
         msgs = [{"role": "system", "content": "You are one worker in Chimera. " + MARK},

@@ -188,6 +188,8 @@ func (a *App) routes() http.Handler {
 
 	a.moreRoutes(mux)
 	a.chatRoutes(mux)
+	a.driveRoutes(mux)
+	a.memoryRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -496,7 +498,7 @@ func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {
 			}
 		})
 	}
-	writeJSON(w, 200, sess)
+	writeJSON(w, 200, a.sessionView(sess))
 }
 
 func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {

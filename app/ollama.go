@@ -63,6 +63,32 @@ type ChatMessage struct {
 	Role     string `json:"role"`
 	Content  string `json:"content"`
 	Thinking string `json:"thinking,omitempty"`
+
+	// For an engine with tools only (engineHistory), never sent over the network. A
+	// pointer, so messages can still be compared.
+	extra *engineExtra
+}
+
+// engineExtra is what an engine with tools is sent of a message besides its words: a
+// reply's tool rounds before its answer, or the line on the room left that a message
+// of yours was first sent with.
+type engineExtra struct {
+	rounds []ToolRound
+	room   string
+}
+
+func (m ChatMessage) toolRounds() []ToolRound {
+	if m.extra == nil {
+		return nil
+	}
+	return m.extra.rounds
+}
+
+func (m ChatMessage) roomLine() string {
+	if m.extra == nil {
+		return ""
+	}
+	return m.extra.room
 }
 
 type ChatStats struct {
@@ -254,10 +280,18 @@ func (c *OllamaClient) ChatStreamKeep(ctx context.Context, model string, msgs []
 // answers straight off, with no thinking: it's a yes-or-no look, and format holds
 // it to that.
 func (c *OllamaClient) ChatImage(ctx context.Context, model, system, user string, image []byte, format json.RawMessage) (string, error) {
-	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m", "format": format,
-		"options": map[string]any{"temperature": 0, "num_predict": 400},
+	return c.ChatImageN(ctx, model, system, user, image, format, 400)
+}
+
+// ChatImageN is ChatImage with room for an answer of up to numPredict tokens.
+func (c *OllamaClient) ChatImageN(ctx context.Context, model, system, user string, image []byte, format json.RawMessage, numPredict int) (string, error) {
+	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m",
+		"options": map[string]any{"temperature": 0, "num_predict": numPredict},
 		"messages": []map[string]any{{"role": "system", "content": system},
 			{"role": "user", "content": user, "images": []string{base64.StdEncoding.EncodeToString(image)}}}}
+	if format != nil {
+		body["format"] = format // a plain answer otherwise
+	}
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/chat", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")

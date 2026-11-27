@@ -782,3 +782,8 @@ as fact, a combine step that rewrites others' code), the three generator bugs, a
 against Chimera's rule. The values steps' provides limit stays the user's decision; the audit adds that both pieces it
 would win guess the person's numbers, because a values step's request shows no goal, which is also Chimera's request
 text and the user's to decide.
+
+The audit's grades by example (U01 to U39 for the 13 Blender examples, each by seed, round and step with what was
+wrong) and the graded entries of the earlier audits that a new check must not fail are in `SIXTH-AUDIT.md`, rebuilt
+from the main session's record after a restart of the Mac lost the audit's folders. The quality round that answers
+it is in `datagen/DESIGN.md`, "After the sixth smoke".

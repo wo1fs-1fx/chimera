@@ -487,10 +487,10 @@ func TestAnEngineChatGetsItsFilesInItsFolder(t *testing.T) {
 	}
 	lastUser := func() string {
 		msgs := lastRequest(t, logPath)["messages"].([]any)
-		return msgs[len(msgs)-1].(map[string]any)["content"].(string)
+		return asTyped(msgs[len(msgs)-1].(map[string]any)["content"].(string))
 	}
 	firstUser := func() string {
-		return lastRequest(t, logPath)["messages"].([]any)[0].(map[string]any)["content"].(string)
+		return lastRequest(t, logPath)["messages"].([]any)[1].(map[string]any)["content"].(string) // after Chimera's note
 	}
 	if got := lastUser(); got != "Build a page with my logo\n\n"+m.FilesNote {
 		t.Fatalf("the engine got %q", got)
@@ -519,10 +519,11 @@ func TestAnEngineChatGetsItsFilesInItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSaved(t, a, g4)
-	if got := firstUser(); !strings.HasSuffix(got, m.FilesNote) {
+	// With tools, an earlier message goes with the line on the room it was first sent with.
+	sess, _ = a.sessions.Get(sess.ID)
+	if got := firstUser(); got != "Build it darker\n\n"+m.FilesNote+"\n\n"+sess.Messages[0].RoomLine || sess.Messages[0].RoomLine == "" {
 		t.Fatalf("later, the first message went as %q", got)
 	}
-	sess, _ = a.sessions.Get(sess.ID)
 	if len(sess.Messages[0].Attached) != 2 || sess.Messages[0].Content != "Build it darker" {
 		t.Fatalf("after the edit: %+v", sess.Messages[0])
 	}

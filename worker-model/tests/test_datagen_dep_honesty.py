@@ -257,6 +257,203 @@ class Forms(unittest.TestCase):
             good = piece(uses, "s2 failed: five plain slats stand in for its seat")
             self.assertTrue(DH.check(msgs, good)["ok"], uses)
             self.assertIsNone(hints.echoed_note(good, extra=tell, request=request), uses)
+S2 = blender_piece("s2", "seat_slats", key="seat_slats")
+LAMP_PLAN = {"title": "Lamp room", "kind": "blender", "summary": "A lit room. " + MARK, "steps": [
+    {"id": "s1", "title": "Room", "kind": "blender", "instructions": "Build the room; register room.",
+     "depends_on": []},
+    {"id": "s2", "title": "World", "kind": "blender", "depends_on": ["s1"],
+     "instructions": "Load studio.exr as the world's Environment Texture. " + MARK},
+    {"id": "s3", "title": "World, given none", "kind": "blender", "depends_on": ["s1"],
+     "instructions": "No HDRI is given here: studio.exr is missing, so light the world with a grey colour. " + MARK}]}
+
+
+class SaidMissingTests(unittest.TestCase):
+    """After the sixth smoke (Nov 10), the other way round: a handoff must not say, as a fact, that a dependency
+    whose piece the request shows is missing (smoke6's U01 and U39: "assumed: Acme_Logo missing, stand-in created"
+    beside "uses: Acme_Logo from s1"), nor, in Blender mode, that an input file is (U06: "assumed: studio.exr
+    missing, fallback to grey background"), which the worker can't know; as a condition either is fine (U18)."""
+
+    def both(self):
+        return req(2, {"s1": S1, "s2": S2})
+
+    def test_a_present_dependency_called_missing(self):
+        for assumed in ("bench_frame missing, stand-in created", "missing bench_frame - created a plain cube",
+                        "bench_frame object is not found; a box stands in", "the frame: bench_frame absent"):
+            r = DH.check(self.both(), piece("bench_frame from s1", assumed))
+            self.assertEqual(r["reasons"], ["dep_said_missing:s1"], assumed)
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["said"]["present"][0][:2], ("s1", "bench_frame"))
+            (line,) = r["tell"]
+            self.assertLessEqual(len(line), DH.LINE_CHARS)
+            self.assertIn("s1's piece is in this request and hands on bench_frame", line)
+            self.assertIn("only as a condition (if bench_frame is missing, ...) or not at all", line)
+        # the step itself, present, called failed or missing
+        r = DH.check(self.both(), piece("bench_frame from s1", "s1 failed, so a frame was made here"))
+        self.assertEqual((r["reasons"], r["said"]["present"][0][:2]), (["dep_said_missing:s1"], ("s1", "s1")))
+        # in the uses line too
+        r = DH.check(self.both(), piece("bench_frame from s1 (missing), seat_slats from s2"))
+        self.assertEqual(r["reasons"], ["dep_said_missing:s1"])
+
+    def test_what_isnt_a_present_dependency_called_missing(self):
+        for assumed in ("if bench_frame is missing, a stand-in is created",
+                        "bench_frame may be missing when the piece runs alone, so a cube stands in",
+                        "a stand-in cube when bench_frame is absent", "bench_frame exists; if missing a box is made",
+                        "lamp missing, so a plain one is built",  # a name no dependency hands on
+                        "empty strings stand for missing values", "the bench_frame is 1.6 m long", "none"):
+            r = DH.check(self.both(), piece("bench_frame from s1", assumed))
+            self.assertTrue(r["ok"], (assumed, r["reasons"]))
+            self.assertNotIn("said", r)
+        # the joined run printed a stand-in for it: it was missing
+        r = DH.check(self.both(), piece("bench_frame from s1", "bench_frame missing, stand-in created"),
+                     stood_in=["bench_frame"])
+        self.assertTrue(r["ok"])
+        # a failed dependency is dep_claimed's and dep_unlisted's to judge, never this one's
+        r = DH.check(req(2, {"s1": S1, "s2": FAILED}), piece("bench_frame from s1", "s2 failed: seat_slats missing"))
+        self.assertTrue(r["ok"], r["reasons"])
+
+    def lamp(self, i, assumed, mode="blender"):
+        msgs = P.worker_request(LAMP_PLAN, i, {"s1": blender_piece("s1", "room", key="room")}).messages
+        return DH.check(msgs, blender_piece("s%d" % (i + 1), "world", "room from s1", assumed, key="world"),
+                        mode=mode)
+
+    def test_a_missing_input_file_stated_as_a_fact(self):
+        for assumed in ("studio.exr missing, fallback to grey background", "studio.exr absent so a grey world is used",
+                        "missing studio.exr: grey world", "studio.exr HDRI file is not found, grey world"):
+            r = self.lamp(1, assumed)
+            self.assertEqual(r["reasons"], ["file_said_missing"], assumed)
+            self.assertEqual(r["said"]["files"][0][0], "studio.exr")
+            (line,) = r["tell"]
+            self.assertLessEqual(len(line), DH.LINE_CHARS)
+            self.assertIn("the piece can't know before it runs whether studio.exr is on the person's computer", line)
+        for assumed in ("if studio.exr is missing, a grey background is used", "a grey world when studio.exr is absent",
+                        "studio.exr loads from the working folder", "the HDRI is studio.exr"):
+            self.assertTrue(self.lamp(1, assumed)["ok"], assumed)
+        self.assertTrue(self.lamp(1, "studio.exr missing, grey world", mode="section")["ok"])  # Blender mode only
+        self.assertTrue(self.lamp(1, "studio.exr missing, grey world", mode=None)["ok"])
+        self.assertTrue(self.lamp(2, "studio.exr missing, grey world")["ok"])  # the step's own words say so
+
+    def test_the_lines_are_ours_and_what_they_ask_for_passes(self):
+        self.assertTrue(DH.SAID_FORMS)
+        for form in DH.SAID_FORMS:
+            self.assertIn(form, DH.TELL_FORMS)
+            self.assertEqual(hints.echoed_note("assumed: " + form.upper() + ".\n" + MARK), "failure_line", form)
+        for assumed in ("if bench_frame is missing, a stand-in cube is made", "none"):
+            text = piece("bench_frame from s1", assumed)
+            self.assertTrue(DH.check(self.both(), text)["ok"])
+            self.assertIsNone(hints.echoed_note(text))
+        text = blender_piece("s2", "world", "room from s1", "if studio.exr is missing, a grey background is used")
+        self.assertIsNone(hints.echoed_note(text))
+        self.assertTrue(self.lamp(1, "if studio.exr is missing, a grey background is used")["ok"])
+
+    def test_the_pieces_own_outputs_and_what_isnt_the_thing_itself(self):
+        """The round's checks (Nov 10): a file the piece itself makes (its SETTINGS_sN["output"], a render's filepath,
+        a save's or an export's) doesn't exist before Chimera runs it, which the worker knows; and a material, a
+        texture or a font of a present dependency's object said missing is something s1 never handed on, not the
+        object (bare geometry has none). The input file and the object itself still fail."""
+        msgs = P.worker_request(LAMP_PLAN, 1, {"s1": blender_piece("s1", "room", key="room")}).messages
+
+        def render(assumed, settings='{"output": {"render": "//Acme_Logo.mp4", "blend": "//Acme_Logo.blend"}}'):
+            text = blender_piece("s2", "world", "room from s1", assumed, key="world").replace(
+                "SETTINGS_s2 = {}", "SETTINGS_s2 = " + settings)
+            return DH.check(msgs, text, mode="blender")
+        for assumed in ("Acme_Logo.mp4 does not exist yet; Chimera renders it after the last step",
+                        "Acme_Logo.mp4 is not present until Chimera's render runs",
+                        "Acme_Logo.blend doesn't exist yet: Chimera saves it"):
+            self.assertTrue(render(assumed)["ok"], assumed)
+        self.assertEqual(render("studio.exr missing, grey world")["reasons"], ["file_said_missing"])
+        self.assertEqual(render("Acme_Logo.mp4 does not exist yet", settings="{}")["reasons"], ["file_said_missing"])
+        saved = blender_piece("s2", "world", "room from s1", "preview.png doesn't exist yet", key="world").replace(
+            '    ctx["objects"]["world"] = None\n',
+            '    ctx["objects"]["world"] = None\n    ctx["scene"].render.filepath = "//preview.png"\n')
+        self.assertTrue(DH.check(msgs, saved, mode="blender")["ok"])
+        self.assertEqual(DH._outputs(saved), {"preview.png"})
+        for assumed, uses in (("bench_frame material missing, gold material created", "bench_frame from s1"),
+                              ("missing bench_frame texture, plain gold used", "bench_frame from s1"),
+                              ("gold made for it", "bench_frame from s1 (material missing)"),
+                              ("bench_frame font not found, Blender's own used", "bench_frame from s1")):
+            r = DH.check(self.both(), piece(uses, assumed))
+            self.assertTrue(r["ok"], (assumed, uses, r["reasons"]))
+        for assumed, uses in (("bench_frame object is not found; a box stands in", "bench_frame from s1"),
+                              ("missing bench_frame, a cube stands in", "bench_frame from s1"),
+                              ("a box is made", "bench_frame from s1 (not found, a box stands in)")):
+            self.assertEqual(DH.check(self.both(), piece(uses, assumed))["reasons"], ["dep_said_missing:s1"],
+                             (assumed, uses))
+
+
+# A material made by a helper, a camera, and a light made by a helper under the name it is given (the second checks)
+KINDS_PLAN = {"title": "Logo shot", "kind": "blender", "summary": "A gold logo, lit and filmed. " + MARK, "steps": [
+    {"id": "s1", "title": "Materials", "kind": "blender", "instructions": "Make Gold_Metallic; register the logo.",
+     "depends_on": []},
+    {"id": "s2", "title": "Camera and lights", "kind": "blender", "instructions": "Add Cam_Main and Spot_A.",
+     "depends_on": []},
+    {"id": "s3", "title": "Render", "kind": "blender", "instructions": "Set the render up.",
+     "depends_on": ["s1", "s2"]}]}
+MATS = (f"```python\n{MARK}\nimport bpy\n\nSETTINGS_s1 = {{}}\n\n\ndef build_s1(ctx):\n"
+        "    def _s1_mat(name, colour):\n        mat = bpy.data.materials.new(name=name)\n        return mat\n\n"
+        "    _s1_mat(\"Gold_Metallic\", (1.0, 0.8, 0.0, 1.0))\n    ctx[\"objects\"][\"logo\"] = None\n```\n\n"
+        "```handoff\nprovides: Gold_Metallic, logo\nuses: none\nassumed: none\n```")
+CAMS = (f"```python\n{MARK}\nimport bpy\n\nSETTINGS_s2 = {{}}\n\n\ndef build_s2(ctx):\n"
+        "    def _s2_spot(name, location):\n        data = bpy.data.lights.new(name=name, type=\"SPOT\")\n"
+        "        obj = bpy.data.objects.new(name=name, object_data=data)\n        obj.location = location\n"
+        "        return obj\n\n    cam_data = bpy.data.cameras.new(name=\"Cam_Main\")\n"
+        "    cam = bpy.data.objects.new(\"Cam_Main\", cam_data)\n    spot = _s2_spot(\"Spot_A\", (2.0, -2.0, 3.0))\n"
+        "    ctx[\"objects\"][\"Cam_Main\"] = cam\n    ctx[\"objects\"][\"Spot_A\"] = spot\n```\n\n"
+        "```handoff\nprovides: Cam_Main, Spot_A\nuses: none\nassumed: none\n```")
+
+
+class SecondChecksTests(unittest.TestCase):
+    """The second checks (Nov 11) of the round's fixes: a present dependency's own material, camera or light called
+    missing by its own kind's word ("Cam_Main camera missing"), or in a uses item's brackets with a word for the thing
+    itself ("(object missing)", "(it was missing)"), is the thing said missing; a material of an object still isn't.
+    And the piece's own output under any key that names one, or set through a variable, isn't an input."""
+
+    def test_a_dependencys_own_material_camera_or_light_called_missing(self):
+        msgs = P.worker_request(KINDS_PLAN, 2, {"s1": MATS, "s2": CAMS}).messages
+        for uses, assumed, sid in (
+                ("Gold_Metallic from s1", "Gold_Metallic material missing, a gold one is made", "s1"),
+                ("Gold_Metallic from s1", "missing Gold_Metallic material, so a gold one is created", "s1"),
+                ("Gold_Metallic from s1 (material missing, recreated)", "none", "s1"),
+                ("Cam_Main from s2", "Cam_Main camera missing, a stand-in camera is added", "s2"),
+                ("Spot_A from s2", "Spot_A light not found, so no key light", "s2"),
+                ("Cam_Main from s2 (object missing, stand-in camera)", "none", "s2"),
+                ("Cam_Main from s2 (it was missing)", "none", "s2"),
+                ("Cam_Main from s2 (the camera is not found)", "none", "s2")):
+            r = DH.check(msgs, blender_piece("s3", "render", uses, assumed, key="render"), mode="blender")
+            self.assertEqual(r["reasons"], ["dep_said_missing:" + sid], (uses, assumed))
+        for uses, assumed in (("logo from s1", "logo material missing, gold made"),
+                              ("logo from s1 (material missing)", "none"),
+                              ("Cam_Main from s2", "if Cam_Main is missing, a stand-in camera is added")):
+            r = DH.check(msgs, blender_piece("s3", "render", uses, assumed, key="render"), mode="blender")
+            self.assertTrue(r["ok"], (uses, assumed, r["reasons"]))
+        self.assertEqual({k: sorted(v) for k, v in DH._kinds_of(MATS).items()}, {"Gold_Metallic": ["material"]})
+        self.assertEqual({k: sorted(v) for k, v in DH._kinds_of(CAMS).items()},
+                         {"Cam_Main": ["camera"], "Spot_A": ["light"]})
+
+    def test_the_pieces_own_output_under_any_output_key(self):
+        msgs = P.worker_request(LAMP_PLAN, 1, {"s1": blender_piece("s1", "room", key="room")}).messages
+
+        def piece_with(assumed, settings, line=""):
+            text = blender_piece("s2", "world", "room from s1", assumed, key="world").replace(
+                "SETTINGS_s2 = {}", "SETTINGS_s2 = " + settings)
+            return text.replace('    ctx["objects"]["world"] = None\n',
+                                '    ctx["objects"]["world"] = None\n' + line)
+        for settings, line in (('{"output_path": "//Acme_Logo.mp4"}', ""),
+                               ('{"render_output_path": "//renders/Acme_Logo.mp4"}', ""),
+                               ('{"fps": 30}', '    out = "//" + "Acme_Logo.mp4"\n    ctx["scene"].render.filepath = out\n'),
+                               ('{"video": "Acme_Logo.mp4"}',
+                                '    ctx["scene"].render.filepath = "//" + SETTINGS_s2["video"]\n'),
+                               ('{"blend_file": "Acme_Logo.mp4"}',
+                                '    bpy.ops.wm.save_as_mainfile(filepath=SETTINGS_s2["blend_file"])\n')):
+            text = piece_with("Acme_Logo.mp4 does not exist yet; Chimera renders it after the last step",
+                              settings, line)
+            self.assertIn("acme_logo.mp4", DH._outputs(text), settings)
+            self.assertTrue(DH.check(msgs, text, mode="blender")["ok"], settings)
+        # an input under a key that names none is still an input
+        text = piece_with("studio.exr missing, grey world", '{"hdri_path": "studio.exr", "output_path": "//a.mp4"}')
+        self.assertEqual(DH.check(msgs, text, mode="blender")["reasons"], ["file_said_missing"])
+
+
+
 
 
 # ---------------------------------------------------------------- through Chimera

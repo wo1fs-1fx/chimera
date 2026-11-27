@@ -2,10 +2,14 @@
 # Make Hydra Worker 1.0's training data on the Studio (datagen/DESIGN.md; the README's "Data generation").
 #
 #   bash run_datagen.sh                  # the 20-seed smoke run (about 4-6 hours), into data/gen/smoke/ (see below)
-#   bash run_datagen.sh --data-dir data/gen/smoke6 --limit 8   # a smaller smoke run, in a folder of its own
+#   bash run_datagen.sh --data-dir data/gen/smoke7 --limit 8   # a smaller smoke run, in a folder of its own
 #   SIZE=night bash run_datagen.sh       # the overnight run, into data/gen/night/ (resumable over 3-4 nights)
 #   PARALLEL=2 bash run_datagen.sh       # two model calls at once (only if Ollama runs with OLLAMA_NUM_PARALLEL=2)
 #   SKIP_TESTS=1 bash run_datagen.sh     # don't run the datagen tests first (about 3 minutes)
+#   USE_CHIMERA=data/gen/bin/chimera-458dcbfc SKIP_TESTS=1 bash run_datagen.sh ...  # run that Chimera (a path under
+#                                        # worker-model, or absolute) instead of building one from ../app; the datagen
+#                                        # tests' version check fails on one older than app/, so run the suite with it
+#                                        # first (one failure, test_version_is_the_apps), then SKIP_TESTS=1
 #   bash run_datagen.sh --no-early-stop  # anything after the script's name goes to datagen.run as it is
 #
 # Before starting, switch lending off in Chimera (Disconnected), so pool work doesn't land on the Studio while the
@@ -16,9 +20,9 @@
 # training files), and this script's log, its run.log. A smoke run that has finished in data/gen/smoke/ (REPORT.md
 # written, every seed of its seeds.jsonl finished) isn't run again there without a --data-dir: that would skip its
 # seeds or make them again and replace its report and training files, the first smoke run's among them. Nor is a
-# finished run of another data generator format, in any folder, --data-dir's too (data/gen/smoke2 to smoke5 hold the
-# second to the fifth smoke runs, formats 2 to 5; the format is 6 since Nov 6, so the sixth goes into
-# data/gen/smoke6), unless --new-binary-ok; a direct python3 -m datagen.run refuses those folders as well.
+# finished run of another data generator format, in any folder, --data-dir's too (data/gen/smoke2 to smoke6 hold the
+# second to the sixth smoke runs, formats 2 to 6; the format is 7 since Nov 10, so the seventh goes into
+# data/gen/smoke7), unless --new-binary-ok; a direct python3 -m datagen.run refuses those folders as well.
 # The Blender and Python run folders go under $WM_SCRATCH, by default a folder in $TMPDIR (else /tmp), outside the
 # home folder: the sandbox they run in can't read /Users, so a tool that resolves its own path there (node, which
 # checks a .js file) can't start in one under data/scratch. Each is removed after its run.
@@ -98,15 +102,15 @@ FINISHED
 if [ "$ENDED" != 0 ] && [ "$SIZE" = smoke ] && [ -z "$DATA_DIR" ]; then
   echo "$DATA/ holds a smoke run that has finished (its REPORT.md is written and every seed is done). A run there"
   echo "would skip those seeds or make them again, and replace that run's report and training files."
-  echo "Give a new run its own folder: bash run_datagen.sh --data-dir data/gen/smoke6 (--limit N for fewer seeds)."
+  echo "Give a new run its own folder: bash run_datagen.sh --data-dir data/gen/smoke7 (--limit N for fewer seeds)."
   echo "To rebuild a run's files, copy its folder and build the copy with its own --data-dir; a folder that another"
-  echo "data generator format made (the first five smoke runs') can't be rebuilt: the build drops its records as old_format."
+  echo "data generator format made (the first six smoke runs') can't be rebuilt: the build drops its records as old_format."
   exit 1
 fi
 if [ "$ENDED" = 11 ] && [ -z "$NEW_OK" ]; then
   echo "$DATA/ holds a run that has finished, made by another version of the data generator (format $FORMATS)."
   echo "A run there would make its seeds again and replace its report and training files, which this generator can't"
-  echo "rebuild. Give a new run its own folder: bash run_datagen.sh --data-dir data/gen/smoke6 (--limit N for fewer"
+  echo "rebuild. Give a new run its own folder: bash run_datagen.sh --data-dir data/gen/smoke7 (--limit N for fewer"
   echo "seeds), or add --new-binary-ok to go ahead in that folder anyway."
   exit 1
 fi
@@ -128,17 +132,23 @@ for p in ${CHIMERA_UI_PORTS:-7470 7471 7472 7473 7474}; do
   fi
 done
 
-GO=$(command -v go || true)
-[ -n "$GO" ] || GO=/opt/homebrew/bin/go
-[ -x "$GO" ] || { echo "Need Go to build Chimera (brew install go)."; exit 1; }
-
 case "${TMPDIR:-}" in ""|/Users/*|/Volumes/*) SCRATCH_BASE=/tmp ;; *) SCRATCH_BASE=${TMPDIR%/} ;; esac
 export WM_SCRATCH=${WM_SCRATCH:-$SCRATCH_BASE/chimera-wm-scratch}  # outside the home folder (see the top)
 mkdir -p data/gen/bin "$WM_SCRATCH"
-BIN=$PWD/data/gen/bin/chimera
-echo "== Building Chimera into $BIN"
-rm -f "$BIN"  # macOS kills a signed binary that was overwritten in place
-(cd ../app && PATH="$(dirname "$GO"):$PATH" "$GO" build -o "$BIN" .)
+if [ -n "${USE_CHIMERA:-}" ]; then  # a given Chimera (the one a round was measured with), nothing built; not
+  # CHIMERA_BIN, which a shell that runs the tests exports and which this script sets for the tests it runs
+  case "$USE_CHIMERA" in /*) BIN=$USE_CHIMERA ;; *) BIN=$PWD/$USE_CHIMERA ;; esac
+  { [ -f "$BIN" ] && [ -x "$BIN" ]; } || { echo "USE_CHIMERA isn't a program: $USE_CHIMERA"; exit 1; }
+  echo "== Using the Chimera at $BIN (USE_CHIMERA: nothing is built from ../app)"
+else
+  GO=$(command -v go || true)
+  [ -n "$GO" ] || GO=/opt/homebrew/bin/go
+  [ -x "$GO" ] || { echo "Need Go to build Chimera (brew install go)."; exit 1; }
+  BIN=$PWD/data/gen/bin/chimera
+  echo "== Building Chimera into $BIN"
+  rm -f "$BIN"  # macOS kills a signed binary that was overwritten in place
+  (cd ../app && PATH="$(dirname "$GO"):$PATH" "$GO" build -o "$BIN" .)
+fi
 "$BIN" --version
 
 if [ -z "${SKIP_TESTS:-}" ]; then

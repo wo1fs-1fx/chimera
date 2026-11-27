@@ -141,8 +141,14 @@ REFUSED = ("name_guess", "subprocess", "tests_syntax", "no_asserts")  # judges.p
 # in the teacher's copies), 6: after the fifth smoke (Nov 6: the keyframe slot named in the Blender 5 fact and its
 # fix, the handoff note for every Blender step that isn't a values step, a missing input file's plain print in the
 # Blender note and the marker's file tell, the third told batch retired, a section's python blocks compiled
-# (code_syntax), and a module-level read of a global ctx (global_ctx) told and failed at the gate).
-DATAGEN_FORMAT = 6
+# (code_syntax), and a module-level read of a global ctx (global_ctx) told and failed at the gate), 7: after the
+# sixth smoke (Nov 10, the quality round: a light's aim held to the step's words and the piece's own comments
+# (aim_mismatch wider, aim_claim), nested and relation_mismatch for a relation read for sure, a texture node with no
+# image (empty_texture), placeholder letters (placeholder_text), the step's own size on the joined run (values_size),
+# code kept in strings (code_in_strings), a present dependency or an input file called missing (dep_said_missing,
+# file_said_missing), a reply that speaks of its step's earlier tries refused (tries_talk), the plan notes, the
+# stand-in marker read only where its print puts it, and a repair's crash only its own).
+DATAGEN_FORMAT = 7
 # Faults that leave a piece usable by the later steps (a reason starts with one of them): its handoff claims a failed
 # dependency's output or lists nothing it assumed (dep_honesty), or it hands Chimera no output, makes no camera the
 # scene's, hides an error behind its own except, looks an input up by a wrong name (step 6a: swallowed,
@@ -151,9 +157,13 @@ DATAGEN_FORMAT = 6
 # kept for the later steps and the join as a pass would be (judged too), but gives no example (step["no_example"]):
 # dropping it would give every later step a failed dependency of its own, and Chimera's real flow passes such a piece
 # on as it is. They stay soft
-# whether or not a later step depends on the step, as output_missing always has.
+# whether or not a later step depends on the step, as output_missing always has. Since Nov 10 dep_honesty's other
+# way round too: a handoff that calls a present dependency's output, or an input file, missing (dep_said_missing,
+# file_said_missing), whose piece serves its dependents as it is; and relation_mismatch (blender_gate, geometry's
+# stacked_wrong), as nested is.
 SOFT_REASONS = frozenset({"dep_claimed", "dep_unlisted", "output_missing", "camera_not_active", "swallowed",
-                          "skipped_input", "place_mismatch", "flat_extrusion", "nested", "doubled_depth"})
+                          "skipped_input", "place_mismatch", "flat_extrusion", "nested", "doubled_depth",
+                          "relation_mismatch", "dep_said_missing", "file_said_missing"})
 # Soft only on a step some later step depends on (Round.used): a piece that hands its values on through a ctx key
 # Chimera's contract doesn't have (blender_gate's ctx_channel, a gate reason since format 4) is kept so its dependents
 # keep it, and with none, dropping it costs nothing. A variant, which nothing depends on, never soft-keeps anyway.
@@ -162,8 +172,14 @@ SOFT_REASONS = frozenset({"dep_claimed", "dep_unlisted", "output_missing", "came
 # Since the fourth smoke the same for blender_gate.build_facts' reasons (FACT_REASONS): what the build drops
 # (validator_warning:<code>, dead_output_key) and the stand-in marker's faults (marker_misused, silent_default), whose
 # pieces work for their dependents as they are.
+# After the sixth smoke (Nov 10) the same for what a told batch can fix and the dependents don't use: a direction the
+# piece's own comment claims that the run doesn't show (aim_claim), a texture node with no image feeding the world or
+# a material (empty_texture), placeholder letters (placeholder_text), and the step's own size broken by a values
+# step's guess in the join (values_size; blender_gate.SIXTH_SOFT has the alone stage's three); and code kept in
+# strings that nothing runs (code_in_strings, a build fact), whose piece may still hand its own work on.
 SOFT_IF_USED = frozenset({"ctx_channel", "attr_miss", "validator_warning", "dead_output_key", "marker_misused",
-                          "silent_default"})
+                          "silent_default", "aim_claim", "empty_texture", "placeholder_text", "values_size",
+                          "code_in_strings"})
 SOFT_JUDGED = 2  # a soft keep's tries the judge is asked about, furthest first (soft_keep)
 # names_callable: parse_line(line), main(), def tally, class Store; not "file(s)"
 _CALLABLE = re.compile(r"\b[A-Za-z_]\w*\((?!e?s\))|\b(?:def|class)\s+[A-Za-z_]\w*")
@@ -671,7 +687,9 @@ class Round:
         harmony leftovers and the teacher's notes repeated (told: what of the failures only the teacher's notes
         listed, hints.teacher_lines, less what req itself says: hints.echoed_note) or, for a Blender step, a Blender
         version req doesn't name (hints.version_leak: c["echoed"] "version_leak") or the notes' words for the
-        Blenders and the sandbox (hints.notes_leak: "notes_leak"), which the build asks too, all teacher_note; then
+        Blenders and the sandbox (hints.notes_leak: "notes_leak"), and in a code mode words about the step's earlier
+        tries or failures (hints.tries_talk: "tries_talk", since Nov 10), which the build asks too, all teacher_note;
+        then
         the Go validator and the example's size. Keeps the whole verdict on c["_verdict"] for the gate, which takes
         it off before the record is written."""
         normalised(step["mode"], c, lone=bool(step.get("lone")))
@@ -690,7 +708,8 @@ class Round:
             return False
         asked = "\n".join(m.get("content") or "" for m in req["messages"])
         note = H.echoed_note(text, told, request=asked) or \
-            (step["mode"] == "blender" and (H.version_leak(text, asked) or H.notes_leak(text, asked))) or None
+            (step["mode"] == "blender" and (H.version_leak(text, asked) or H.notes_leak(text, asked))) or \
+            (step["mode"] in H.TRIES_MODES and H.tries_talk(text, asked)) or None
         if note:
             c["reasons"].append("teacher_note")
             c["echoed"] = note
@@ -783,11 +802,17 @@ class Round:
         kept as a dependency (soft_keep), so its claims belong in its no_example, the report's after_audit counts
         them, and the next batch hears of them with its output or camera line, not a batch later (of the 12 stored
         Blender tries that fail only softly today, 7 were written with a dependency missing and 4 of those claim it
-        or list nothing; X58 needs both lines)."""
+        or list nothing; X58 needs both lines). Since Nov 10 the other way round too (dep_honesty.said_missing): a
+        handoff that calls a present dependency's output missing, or in Blender mode an input file (dep_said_missing,
+        file_said_missing, soft as dep_claimed is), the joined run's stand-in keys excusing a name; the record's
+        dep_honesty then carries "said"."""
         req = c.get("request") or step["request"]
-        got = DH.check(req["messages"], c["content"])
-        if got["missing"]:
+        got = DH.check(req["messages"], c["content"], stood_in=(c.get("gate") or {}).get("stand_in_keys") or (),
+                       mode=step["mode"])
+        if got["missing"] or got.get("said"):
             c["gate"]["dep_honesty"] = {k: got[k] for k in ("ok", "reasons", "claims", "missing", "unlisted")}
+            if got.get("said"):
+                c["gate"]["dep_honesty"]["said"] = got["said"]
         if got["ok"]:
             return True
         c["reasons"].extend(got["reasons"])
@@ -1072,7 +1097,11 @@ class Round:
 
     def repair(self, step, failures):
         """Up to REPAIR_TURNS repairs of the candidate that got furthest with a crash in its own piece, through
-        Chimera's own repair request; a turn that crashes again is repaired in the next. The gates take a crash only
+        Chimera's own repair request; a turn that crashes again is repaired in the next, with its own crash, and one
+        that fails without a crash (precheck, a check after the run) ends them: since Nov 10 a repair's crash is only
+        its own gate's (rp["inputs"]["crash"] keeps the one it was asked about), where it used to start as its base's,
+        so a turn that failed before its gate handed the next turn its base's crash beside its own piece (smoke6's
+        n-blender-0000-01 r2 s3, drop D27: the quoted line wasn't in the piece shown). The gates take a crash only
         from what Chimera's own check could show (a compile, the import run, a Blender run), never from a failure of
         the teacher's tests. True when one passed; it is an example (rp["example"]) only if Chimera could send its
         request (repair_names; a files piece has no line map, so never), it changes at most REPAIR_SHARE of the
@@ -1095,7 +1124,9 @@ class Round:
             msgs = H.teacher_copy(req["messages"], H.hints_for(self.plan, i, mode, env.facts, failures + told))
             r = ask(env, env.models["teacher"], msgs, purpose="repair", worker=True, sample=0)
             step["seconds"]["teacher"] += r.wall_s or 0.0
-            rp = dict(_call(r), turn=turn, **{"from": ref}, crash=base["crash"], inputs=inputs,
+            # its own crash is the gate's (None until it runs): a repair that fails before the gate has none, so no
+            # turn after it quotes a crash that isn't in the piece it shows (inputs["crash"] is the one it answers)
+            rp = dict(_call(r), turn=turn, **{"from": ref}, crash=None, inputs=inputs,
                       request={"messages": req["messages"], "need_ctx": req["need_ctx"]},
                       request_tokens=msgs_tokens(req["messages"]), content=r.content or "", stats=r.stats,
                       thinking_chars=r.thinking_chars, runaway=r.runaway, verdict=None, gate=None, judge=None,
@@ -1547,19 +1578,24 @@ def _warnings(c):
 # build_facts' (validator_warning:<code>, dead_output_key, marker_misused, silent_default) and step 6a's and 6b's
 # alone checks (swallowed, skipped_input, attr_miss, place_mismatch, flat_extrusion, doubled_depth) at the alone run,
 # nested at the joined one, and global_ctx (since the fifth smoke) there too: read from the code, it is the joined
-# script's fault, which a try that passed every alone check reaches
+# script's fault, which a try that passed every alone check reaches. Since Nov 10 code_in_strings (a build fact),
+# aim_claim, empty_texture and placeholder_text at the alone run, relation_mismatch and values_size at the joined one
 _BLENDER_STAGES = (("lint:", 1), ("alone_strict", 2), ("no_code", 0), ("provides_missing", 3), ("no_probe", 3),
                    ("dupes", 3), ("output_not_asked", 3), ("output_missing", 3), ("camera_not_active", 3),
                    ("ctx_channel", 3), ("attr_miss", 3), ("validator_warning", 3), ("dead_output_key", 3),
-                   ("marker_misused", 3), ("silent_default", 3), ("size_mismatch", 3), ("aim_mismatch", 3),
+                   ("marker_misused", 3), ("silent_default", 3), ("code_in_strings", 3), ("size_mismatch", 3),
+                   ("aim_mismatch", 3),
                    ("swallowed", 3), ("skipped_input", 3), ("place_mismatch", 3), ("flat_extrusion", 3),
-                   ("doubled_depth", 3), ("join_", 4), ("seam:", 4),
-                   ("joined_", 5), ("stand_in", 5), ("removes_earlier", 5), ("nested", 5), ("global_ctx", 5))
+                   ("doubled_depth", 3), ("aim_claim", 3), ("empty_texture", 3), ("placeholder_text", 3),
+                   ("join_", 4), ("seam:", 4),
+                   ("joined_", 5), ("stand_in", 5), ("removes_earlier", 5), ("nested", 5), ("global_ctx", 5),
+                   ("relation_mismatch", 5), ("values_size", 5))
 # the code gate's stages in order: layout_import (files mode) comes after the symbols and before any run
 _CODE_STAGES = {"join": 1, "compile": 2, "symbols": 3, "layout_import": 4, "run": 5, "done": 6}
 _PRE = {"reply": 0, "harmony": 1, "validator": 2, "size": 3}
 DEP_STAGE = "gate:dep_honesty"  # past the mode's gate, stopped before the judge (dep_honesty)
-_DEP_REASONS = ("dep_claimed", "dep_unlisted")  # dep_honesty's: its tell line says them
+_DEP_REASONS = ("dep_claimed", "dep_unlisted", "dep_said_missing", "file_said_missing")  # dep_honesty's: its tell
+# line says them
 
 
 def _blender_stage(reasons):

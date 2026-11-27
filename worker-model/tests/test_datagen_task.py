@@ -385,7 +385,7 @@ class PureTests(unittest.TestCase):
         plan = {"steps": [{"title": "Parser", "instructions": "Write parse.py. " + MARK}]}
         self.assertEqual(T.step_words(plan, 0), "Parser\nWrite parse.py. " + MARK)
         self.assertEqual((T.record_format({"format": 2}), T.record_format({}), T.record_format(None)), (2, 1, 1))
-        self.assertEqual(T.DATAGEN_FORMAT, 6)  # since the fifth smoke (Nov 6)
+        self.assertEqual(T.DATAGEN_FORMAT, 7)  # since the sixth smoke (Nov 10)
 
     def test_the_failing_assert_line(self):
         code = (MARK + "\n"
@@ -1668,9 +1668,9 @@ class SoftKeepTests(Base):
         the request Chimera sends for it (a repair's own), never the teacher's copy."""
         real, seen = T.DH.check, []
 
-        def watch(messages, text, lenient=False):
+        def watch(messages, text, lenient=False, **kw):  # since Nov 10 also the joined stand-ins and the mode
             seen.append((json.dumps(messages, ensure_ascii=False), text))
-            return real(messages, text, lenient)
+            return real(messages, text, lenient, **kw)
         with mock.patch.object(T.DH, "check", side_effect=watch):
             recs = [self.run_seed(self.env(blender=StubBlender(plan_ok=True), names={}, size={"mixed_pool": 0.0}),
                                   self.seed(F.BLENDER_PLAN, goal="A lamp room, honest. " + MARK)),
@@ -1914,11 +1914,14 @@ class AuditPureTests(unittest.TestCase):
     def test_the_soft_reasons(self):
         self.assertEqual(T.SOFT_REASONS, {"dep_claimed", "dep_unlisted", "output_missing", "camera_not_active",
                                           "swallowed", "skipped_input", "place_mismatch", "flat_extrusion", "nested",
-                                          "doubled_depth"})
+                                          "doubled_depth", "relation_mismatch", "dep_said_missing",
+                                          "file_said_missing"})  # the last three since the sixth smoke (Nov 10)
         # attr_miss since Nov 5 (the test below), and since the fourth smoke also blender_gate.build_facts' reasons
-        # (FACT_REASONS), the same way
+        # (FACT_REASONS), the same way; since the sixth smoke the round's aim_claim, empty_texture, placeholder_text
+        # and values_size (tests/test_datagen_sixth_scene.py) and code_in_strings (tests/test_datagen_code_strings.py)
         self.assertEqual(T.SOFT_IF_USED, {"ctx_channel", "attr_miss", "validator_warning", "dead_output_key",
-                                          "marker_misused", "silent_default"})
+                                          "marker_misused", "silent_default", "aim_claim", "empty_texture",
+                                          "placeholder_text", "values_size", "code_in_strings"})
         for reasons in (["dep_claimed:s1"], ["dep_claimed:s1", "dep_claimed:s3", "dep_unlisted"],
                         ["output_missing", "camera_not_active"], ["swallowed"], ["skipped_input"],
                         ["place_mismatch"], ["flat_extrusion"], ["nested"], ["swallowed", "output_missing"],
@@ -2309,6 +2312,63 @@ class SamplerBudgetTests(Base):
         self.assertEqual(T._progress(joined), 15)
         self.assertTrue(T.heard([first, lint], [too_long, joined]))  # the best try counts
         self.assertFalse(T.heard([first], [dict(first, reasons=["dead_output_key"])]))  # a fault in common, as before
+
+class AfterTheSixthSmokeTests(Base):
+    """After the sixth smoke (Nov 10): a repair's crash is only its own gate's, so a repair that fails before its gate
+    ends the repairs instead of handing the next turn its base's crash beside its own piece (smoke6's
+    n-blender-0000-01 r2 s3, drop D27); precheck refuses a reply that speaks of its step's earlier tries
+    (hints.tries_talk, D17); and dep_honesty's other way round (said_missing) is a soft fault on the gate's record."""
+
+    def test_a_repair_that_fails_before_its_gate_ends_the_repairs(self):
+        stub = SequenceStub("s2", lambda k: FCURVES)
+        real = T.Round.precheck
+
+        def precheck(self, st, c, req, told=()):
+            if st["sid"] == "s2" and c.get("turn") == 1:  # turn 1's reply breaks Chimera's form: no gate, no crash
+                c["reasons"].append("validator:top_level_code")
+                c["stage"] = "validator"
+                return False
+            return real(self, st, c, req, told)
+        with mock.patch.object(T.Round, "precheck", precheck):
+            rec = self.run_seed(self.env(blender=stub, names={}), self.seed(F.SHELF_PLAN))
+        s2 = rec["rounds"][0]["steps"][1]
+        self.assertEqual(len(s2["repairs"]), 1)  # the tree before asked a second turn, quoting this crash again
+        rp = s2["repairs"][0]
+        self.assertIsNone(rp["crash"])
+        self.assertEqual(rp["inputs"]["crash"], FCURVES["crash"])  # the crash it was asked about
+        self.assertEqual(rp["reasons"], ["validator:top_level_code"])
+        self.assertIsNone(s2["kept"])
+
+    def test_words_about_earlier_tries_fail_precheck(self):
+        r = T.Round(None, {"seed_id": "x", "text": "A camera. " + MARK}, 1, F.SHELF_PLAN, None)
+        req = {"messages": [{"role": "system", "content": "Rules. " + MARK},
+                            {"role": "user", "content": "Your step, s2: Shelf\nA shelf. " + MARK}]}
+        text = "Key pitfalls from previous failures: no fcurves on an Action.\n\n" + F.SHELF_OK
+        for mode in ("blender", "python-script", "files"):
+            c = {"content": text, "runaway": False, "done_reason": "stop", "reasons": [], "stage": "reply"}
+            self.assertFalse(r.precheck({"mode": mode, "lone": False}, c, req))
+            self.assertEqual((c["reasons"], c["echoed"], c["stage"]), (["teacher_note"], "tries_talk", "harmony"))
+        from datagen import build
+        msgs = req["messages"] + [{"role": "assistant", "content": text}]
+        self.assertEqual(build._teacher_note(msgs, "blender"), "tries_talk")
+        self.assertIsNone(build._teacher_note(msgs, "section"))
+
+    def test_a_present_dependency_called_missing_is_a_soft_fault(self):
+        from contract import prompt as P
+        msgs = P.worker_request(F.SHELF_PLAN, 1, {"s1": F.FLOOR}).messages
+        name = "floor"  # what s1 hands on: ctx["objects"]["floor"]
+        text = re.sub(r"^assumed: .*$", f"assumed: {name} missing, stand-in created", F.SHELF_OK, flags=re.M)
+        r = T.Round(None, {"seed_id": "x", "text": "A shelf. " + MARK}, 1, F.SHELF_PLAN, None)
+        step = {"mode": "blender", "request": {"messages": msgs}}
+        c = {"content": text, "reasons": [], "stage": "judge", "gate": {"ok": True, "stand_in_keys": [], "tell": []}}
+        self.assertFalse(r.honest(step, c))
+        self.assertEqual((c["reasons"], c["stage"]), (["dep_said_missing:s1"], T.DEP_STAGE))
+        self.assertEqual(c["gate"]["dep_honesty"]["said"]["present"][0][:2], ("s1", name))
+        self.assertTrue(T.soft(c["reasons"]))
+        self.assertIn(f"s1's piece is in this request and hands on {name}", c["gate"]["tell"][-1])
+        stood = {"content": text, "reasons": [], "stage": "judge",
+                 "gate": {"ok": True, "stand_in_keys": [name], "tell": []}}
+        self.assertTrue(r.honest(step, stood))  # the joined run printed a stand-in for it: it was missing
 
 
 @unittest.skipUnless(HAVE_BLENDER, "needs Blender " + " and ".join(blenders.VERSIONS))

@@ -507,9 +507,10 @@ class AfterTheThirdSmokeTests(unittest.TestCase):
 
     def test_step_six_facts_and_the_readers(self):
         """Excused hidden errors by why, attribute misses, hidden errors found only joined, the floor and above or
-        below readings across the versions, and the faults of a geometry reader that isn't gated (nested this round:
-        recorded, never a reason); a gated reader's fault is a reason, not counted there; a place fault on a run that
-        printed a stand-in (recorded only). The held-out counts are geometry.HELD_OUT's."""
+        below readings across the versions, and the faults of a geometry reader that isn't gated, or of a relation
+        not read for sure (since the sixth smoke: recorded, never a reason); a gated reader's fault is a reason, not
+        counted there; a place fault on a run that printed a stand-in (recorded only). The held-out counts are
+        geometry.HELD_OUT's and HELD_OUT_SURE's."""
         c = step("s1")
         c["candidates"][0]["gate"] = {"measured": {
             "silent": {"swallowed": [], "skipped": [], "attr_miss": [{"line": 3, "attr": "use_nodes", "on": "World"}],
@@ -522,7 +523,8 @@ class AfterTheThirdSmokeTests(unittest.TestCase):
                         "stand_in_fault": "a fault on the stand-in " + MARK}],
             "depths": [{"phrase": "0.1 m deep", "fits": True}],
             "relations": [{"phrase": "above the table", "holds": [False, False]},
-                          {"phrase": "behind the plate", "fits": False, "fault": "a nested fault " + MARK}]}}
+                          {"phrase": "behind the plate", "fits": None, "unmeasured": "recorded",
+                           "unsure_fault": "a nested fault " + MARK}]}}  # not read for sure (since the sixth smoke)
         quiet = step("s2")
         quiet["candidates"][0]["gate"] = {"measured": {"silent": {"swallowed": [], "skipped": [], "attr_miss": [],
                                                                   "excused": []}}}
@@ -540,7 +542,11 @@ class AfterTheThirdSmokeTests(unittest.TestCase):
         self.assertEqual(a["readers"], {"place_mismatch": {"read": 22, "misread": 1, "gated": True},
                                         "flat_extrusion": {"read": 17, "misread": 2, "gated": True},
                                         "nested": {"read": 15, "misread": 8, "gated": False},
-                                        "doubled_depth": {"read": 9, "misread": 1, "gated": True}})
+                                        "doubled_depth": {"read": 9, "misread": 1, "gated": True},
+                                        # since the sixth smoke: the relations read for sure gate their reasons
+                                        "nested (read for sure)": {"read": 2, "misread": 0, "gated": True},
+                                        "relation_mismatch (read for sure)": {"read": 2, "misread": 0,
+                                                                              "gated": True}})
         text = read(os.path.join(self.data, RP.REPORT_FILE))
         self.assertIn("Step 6's facts (no reason of their own): hidden errors excused file 1, gpu 2; tries whose "
                       "hasattr or getattr found no such attribute 1; tries whose joined run found a hidden error at "
@@ -549,8 +555,9 @@ class AfterTheThirdSmokeTests(unittest.TestCase):
                       "faults on runs that printed a stand-in (recorded only) place_mismatch 1.", text)
         self.assertIn("The geometry readers on the held-out steps: place_mismatch read 22, misread 1 (gated); "
                       "flat_extrusion read 17, misread 2 (gated); nested read 15, misread 8 (recorded only); "
-                      "doubled_depth read 9, misread 1 (gated) (gated at "
-                      "2 misreads or fewer).", text)
+                      "doubled_depth read 9, misread 1 (gated); nested (read for sure) read 2, misread 0 (gated); "
+                      "relation_mismatch (read for sure) read 2, misread 0 (gated) (gated at 2 misreads or fewer).",
+                      text)
 
     def test_scene_rejections_overruled_and_doubled_depth(self):
         """After the fourth smoke (Nov 5): the scene judge's rejections overruled for resting only on a size, a

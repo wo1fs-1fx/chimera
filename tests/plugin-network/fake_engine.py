@@ -13,6 +13,9 @@ attached files Chimera adds after them):
   "ponder"  with thinking on, thinks for 30 s before answering
   "long"    finishes with finish_reason "length"
   "crash"   the server exits mid-reply
+  "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
+            read_file, search_files, look_at; "use twice <file>" reads it, then
+            lists the folder), and once the calls are answered, says what they gave
   anything  a short answer with a table and a Python block
 Usage: fake_engine.py --port N [--log FILE] [--start-delay S]"""
 import argparse, html, json, os, re, sys, time
@@ -59,7 +62,9 @@ img.onerror = function () { document.getElementById('state').textContent = 'fail
 
 
 def split_note(text):
-    """A message's own words, and the list of attached files Chimera put after them."""
+    """A message's own words, and the list of attached files Chimera put after them
+    (without the line on the room left that Chimera adds to the newest message)."""
+    text = re.sub(r"\n*\[Chimera: [^\n]*\]$", "", text)
     if text.startswith("Attached file"):
         return "", text
     i = text.find("\n\nAttached file")
@@ -80,6 +85,29 @@ def answer_for(text):
         return "I got these files: " + ", ".join(re.findall(r"^- `([^`]+)`", note, re.M)) + "."
     return ("Short answer.\n\n| Part | Size |\n|---|---:|\n| Boom | 45 ft |\n| Deck | 19 ft |\n\n"
             "```python\nprint('hello')\n```\n\n- one\n  - nested\n- [x] done\n")
+
+
+def tool_calls_for(words, since):
+    """The tool calls "use <tool> <argument>" asks for, given how many calls have
+    been answered since the message."""
+    f = words.split()
+    if len(f) < 2 or f[0] != "use":
+        return []
+    name, arg = f[1], " ".join(f[2:])
+    if name == "twice":
+        if since == 0:
+            return [("read_file", {"path": arg or "notes.txt", "max_lines": 20})]
+        if since == 1:
+            return [("list_files", {})]
+        return []
+    if since > 0:
+        return []
+    return {
+        "list_files": [("list_files", {"path": arg} if arg else {})],
+        "read_file": [("read_file", {"path": arg})],
+        "search_files": [("search_files", {"text": arg})],
+        "look_at": [("look_at", {"path": arg, "question": "What does it show, and what colours are in it?"})],
+    }.get(name, [])
 
 
 class H(BaseHTTPRequestHandler):
@@ -112,10 +140,12 @@ class H(BaseHTTPRequestHandler):
         if a.log:
             with open(a.log, "a") as f:
                 f.write(json.dumps(req) + "\n")
-        last = ""
+        last, since = "", []
         for m in req.get("messages", []):
             if m.get("role") == "user":
-                last = m.get("content", "")
+                last, since = m.get("content", ""), []
+            elif m.get("role") == "tool":
+                since.append(m.get("content", ""))
         words = split_note(last)[0]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -134,6 +164,40 @@ class H(BaseHTTPRequestHandler):
                     self.chunk({"choices": [{"delta": {"reasoning_content": w}}]})
                     n_out += 1
                     time.sleep(0.05)
+            calls = tool_calls_for(words, len(since)) if req.get("tools") else []
+            if calls:
+                text = "Let me check the folder."
+                self.chunk({"choices": [{"delta": {"content": text}}]})
+                for i, (name, args) in enumerate(calls):
+                    raw = json.dumps(args)
+                    half = len(raw) // 2
+                    self.chunk({"choices": [{"delta": {"tool_calls": [{"index": i, "id": "call_%d_%d" % (len(since), i), "type": "function",
+                                                                       "function": {"name": name, "arguments": raw[:half]}}]}}]})
+                    time.sleep(0.05)
+                    self.chunk({"choices": [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": raw[half:]}}]}}]})
+                self.chunk({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+                self.chunk({"choices": [], "usage": {"prompt_tokens": 420, "completion_tokens": n_out + 12},
+                            "timings": {"prompt_n": 420, "prompt_per_second": 30.5, "predicted_n": n_out + 12, "predicted_per_second": 4.25}})
+                done = b"data: [DONE]\n\n"
+                self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(done), done))
+                self.wfile.flush()
+                return
+            if req.get("tools") and since:
+                lines = ["Here's what my tools gave back:", ""]
+                for t in since:
+                    lines.append("- " + t.split("\n", 1)[0])
+                text = "\n".join(lines) + "\n"
+                for i in range(0, len(text), 40):
+                    self.chunk({"choices": [{"delta": {"content": text[i:i + 40]}}]})
+                    n_out += 1
+                    time.sleep(0.01)
+                self.chunk({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+                self.chunk({"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": n_out},
+                            "timings": {"prompt_n": 900, "prompt_per_second": 30.5, "predicted_n": n_out, "predicted_per_second": 4.25}})
+                done = b"data: [DONE]\n\n"
+                self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(done), done))
+                self.wfile.flush()
+                return
             if "slow" in words.lower():
                 for i in range(300):
                     self.chunk({"choices": [{"delta": {"content": "word%d " % i}}]})

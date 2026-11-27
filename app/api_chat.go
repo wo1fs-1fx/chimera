@@ -47,10 +47,30 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			Name      *string `json:"name"`
 			Collapsed *bool   `json:"collapsed"`
 			At        *int    `json:"at"`
+			Notes     *string `json:"notes"`   // what its new chats start with (chat_notes.go)
+			Confirm   bool    `json:"confirm"` // keep notes that read like instructions to a model
 		}
-		if err := readJSON(r, &req, 1<<12); err != nil {
+		if err := readJSON(r, &req, 1<<16); err != nil {
 			writeErr(w, 400, "bad request")
 			return
+		}
+		if req.Notes != nil {
+			if why := plantedText(cleanNoteText(*req.Notes, false)); why != "" && !req.Confirm {
+				writeJSON(w, 200, map[string]any{"warn": why})
+				return
+			}
+			g, err := a.sessions.SetGroupNotes(r.PathValue("id"), *req.Notes)
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, 404, "no such group")
+				return
+			} else if err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			if req.Name == nil && req.Collapsed == nil && req.At == nil {
+				writeJSON(w, 200, g)
+				return
+			}
 		}
 		g, err := a.sessions.UpdateGroup(r.PathValue("id"), req.Name, req.Collapsed, req.At)
 		if errors.Is(err, os.ErrNotExist) {
@@ -79,6 +99,35 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"ok": true, "deleted": deleted})
 	})
 
+	// Update this chat: it starts again with the note, tools and notes a new chat gets
+	// now (chat_notes.go). Its engine reads the whole chat again on the next message.
+	mux.HandleFunc("POST /api/sessions/{id}/update-start", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		cur, err := a.sessions.Get(id)
+		if err != nil {
+			writeErr(w, 404, "no such chat")
+			return
+		}
+		for _, m := range cur.Messages {
+			if m.Status == "pending" && (a.gens.Get(m.GenID) != nil || a.tasks.Get(m.TaskID) != nil) {
+				writeErr(w, 409, "A reply is still being written in this chat: update it when that's done.")
+				return
+			}
+		}
+		notes := a.notesNow(cur) // outside Edit: it reads the groups, which takes the store's lock
+		now := time.Now()
+		sess, err := a.sessions.Edit(id, func(s *Session) {
+			s.Start = &ChatStart{Version: noteVersion, At: now, Notes: notes, ToolsSince: now}
+			for i := range s.Messages { // the new start has the notes as they are: the lines would say less
+				s.Messages[i].NotesLine, s.Messages[i].NotesAfter = "", nil
+			}
+		})
+		if err != nil {
+			writeErr(w, 404, "no such chat")
+			return
+		}
+		writeJSON(w, 200, a.sessionView(sess))
+	})
 	mux.HandleFunc("GET /api/sessions/search", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.sessions.Search(r.URL.Query().Get("q")))
 	})
@@ -144,6 +193,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]int{"deleted": n})
 	})
 	mux.HandleFunc("POST /api/sessions/{id}/save-page", a.handleSavePage)
+	mux.HandleFunc("POST /api/sessions/{id}/save-files", a.handleSaveFiles) // a message's files (save_files.go)
 	mux.HandleFunc("POST /api/sessions/{id}/open-page", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
@@ -224,6 +274,23 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/engines/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
 		a.engines.Stop(r.PathValue("id"))
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// The chat's Context slider: an engine's window in tokens. A running server keeps
+	// its window until the next reply, which starts it again with this one.
+	mux.HandleFunc("POST /api/engines/{id}/settings", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Context int `json:"context"`
+		}
+		if err := readJSON(r, &req, 1<<10); err != nil || req.Context <= 0 {
+			writeErr(w, 400, "say how many tokens")
+			return
+		}
+		v, err := a.engines.SetContext(r.PathValue("id"), req.Context)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, v)
 	})
 }
 

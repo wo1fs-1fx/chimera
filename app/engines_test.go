@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,15 +33,22 @@ func TestFakeEngineServer(t *testing.T) {
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(args) > 3 {
+			req["_context"] = args[3] // the window it was started with
+		}
 		b, _ := json.Marshal(req)
 		if f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			f.Write(append(b, '\n'))
 			f.Close()
 		}
 		last := ""
+		var since []string // what tools gave back since the newest message of yours
 		for _, m := range req["messages"].([]any) {
-			if mm := m.(map[string]any); mm["role"] == "user" {
-				last = mm["content"].(string)
+			switch mm := m.(map[string]any); mm["role"] {
+			case "user":
+				last, since = mm["content"].(string), nil
+			case "tool":
+				since = append(since, mm["content"].(string))
 			}
 		}
 		fl := w.(http.Flusher)
@@ -50,6 +60,77 @@ func TestFakeEngineServer(t *testing.T) {
 		if kw, _ := req["chat_template_kwargs"].(map[string]any); kw != nil && kw["enable_thinking"] == true {
 			delta("reasoning_content", "think ")
 			delta("reasoning_content", "hard. ")
+		}
+		// "use <tool> <argument>" asks for that tool, when it has tools: first the
+		// call, and once it has what the call gave back, an answer quoting it.
+		if _, has := req["tools"]; has {
+			words := asTyped(last)
+			if i := strings.Index(words, "\n\nAttached file"); i >= 0 {
+				words = words[:i]
+			}
+			var calls []map[string]any
+			if f := strings.Fields(words); len(f) >= 2 && f[0] == "use" {
+				arg := strings.Join(f[2:], " ")
+				one := func(name string, args map[string]any) map[string]any { return map[string]any{"name": name, "args": args} }
+				switch {
+				case f[1] == "many" && len(since) == 0:
+					for i := 0; i < 70; i++ {
+						calls = append(calls, one("read_file", map[string]any{"path": "notes.txt"}))
+					}
+				case f[1] == "twice" && len(since) < 2:
+					if len(since) == 0 {
+						calls = append(calls, one("read_file", map[string]any{"path": "notes.txt", "start_line": "2"}))
+					} else {
+						calls = append(calls, one("list_files", map[string]any{}))
+					}
+				case f[1] == "list_files" && len(since) == 0:
+					calls = append(calls, one("list_files", map[string]any{"path": arg}))
+				case f[1] == "read_file" && len(since) == 0:
+					calls = append(calls, one("read_file", map[string]any{"path": arg}))
+				case f[1] == "read_all" && len(since) == 0:
+					calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000}))
+				case f[1] == "search_files" && len(since) == 0:
+					calls = append(calls, one("search_files", map[string]any{"text": arg}))
+				case f[1] == "look_at" && len(since) == 0:
+					calls = append(calls, one("look_at", map[string]any{"path": arg, "question": "What colour is it?"}))
+				}
+			}
+			if len(calls) > 0 {
+				delta("content", "Let me look.")
+				for i, c := range calls {
+					args, _ := json.Marshal(c["args"])
+					half := len(args) / 2
+					call := func(fn map[string]any, head bool) {
+						tc := map[string]any{"index": i, "function": fn}
+						if head {
+							tc["id"], tc["type"] = fmt.Sprintf("call_%d_%d", len(since), i), "function"
+						}
+						send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{tc}}}}})
+					}
+					call(map[string]any{"name": c["name"], "arguments": string(args[:half])}, true)
+					call(map[string]any{"arguments": string(args[half:])}, false)
+				}
+				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 100, "completion_tokens": 7},
+					"timings": map[string]float64{"predicted_n": 7, "predicted_per_second": 4}})
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				fl.Flush()
+				return
+			}
+			if len(since) > 0 {
+				var b strings.Builder
+				for _, s := range since {
+					first, _, _ := strings.Cut(s, "\n")
+					b.WriteString("[" + first + "] ")
+				}
+				delta("content", "Tool said: "+strings.TrimSpace(b.String()))
+				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
+				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 200, "completion_tokens": 5},
+					"timings": map[string]float64{"predicted_n": 5, "predicted_per_second": 4}})
+				fmt.Fprint(w, "data: [DONE]\n\n")
+				fl.Flush()
+				return
+			}
 		}
 		if strings.Contains(last, "slow") {
 			for i := 0; i < 600; i++ {
@@ -101,6 +182,15 @@ func engineApp(t *testing.T, edit func(*EngineSpec)) (*App, string) {
 	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
 	t.Cleanup(a.engines.StopAll)
 	return a, logPath
+}
+
+// asTyped is a message as the person wrote it (with its files' note): what was
+// sent, without the line on the room left that Chimera adds to the newest one.
+func asTyped(s string) string {
+	if i := strings.LastIndex(s, "\n\n[Chimera: "); i >= 0 && strings.HasSuffix(s, "]") {
+		return s[:i]
+	}
+	return s
 }
 
 func lastRequest(t *testing.T, logPath string) map[string]any {
@@ -313,7 +403,7 @@ func TestAChatWithAnEngineIsSavedWithItsThinking(t *testing.T) {
 		t.Fatalf("after regenerate: %+v", sess.Messages)
 	}
 	msgs := lastRequest(t, logPath)["messages"].([]any)
-	if len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "first question" {
+	if len(msgs) != 2 || msgs[0].(map[string]any)["role"] != "system" || asTyped(msgs[1].(map[string]any)["content"].(string)) != "first question" {
 		t.Fatalf("regenerate sent %v", msgs)
 	}
 
@@ -377,5 +467,222 @@ func TestAWindowThatOpensTheChatLaterIsToldWhenThinkingBegan(t *testing.T) {
 	quiet.emit(genEvent{Type: "delta", Content: "no thinking"})
 	if r, _ := quiet.Subscribe(); r[len(r)-1].ThinkAt != "" {
 		t.Fatal("a reply that never thought has no think_at")
+	}
+}
+
+func TestTheContextSliderKeepsItsSettingApartAndRestartsTheServer(t *testing.T) {
+	a, logPath := engineApp(t, func(s *EngineSpec) { s.Command = append(s.Command, "{context}") })
+	jsonPath := filepath.Join(a.dataDir, "engines.json")
+	before, _ := os.ReadFile(jsonPath)
+	msgs := []ChatMessage{{Role: "user", Content: "hi"}}
+	if f := a.engines.Run(context.Background(), "fake", msgs, "off", func(genEvent) {}); f.Type != "done" {
+		t.Fatalf("%+v", f)
+	}
+	if got := lastRequest(t, logPath)["_context"]; got != "32768" {
+		t.Fatalf("started with %v", got)
+	}
+	v, err := a.engines.SetContext("fake", 65536)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Context != 65536 || v.BaseContext != 32768 || v.RunningContext != 32768 || len(v.ContextSteps) == 0 {
+		t.Fatalf("after setting: %+v", v)
+	}
+	if after, _ := os.ReadFile(jsonPath); string(after) != string(before) {
+		t.Fatal("engines.json was rewritten")
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json")); !strings.Contains(string(b), "65536") {
+		t.Fatalf("setting not kept: %s", b)
+	}
+	var statuses []string
+	f := a.engines.Run(context.Background(), "fake", msgs, "off", func(e genEvent) {
+		if e.Type == "status" {
+			statuses = append(statuses, e.Reason)
+		}
+	})
+	if f.Type != "done" {
+		t.Fatalf("the reply that restarted the server ended %+v", f)
+	}
+	req := lastRequest(t, logPath)
+	if req["_context"] != "65536" {
+		t.Fatalf("not restarted with the new window: %v", req["_context"])
+	}
+	if mt := req["max_tokens"].(float64); mt < 60000 {
+		t.Fatalf("a window set by hand should let the answer use the room left: max_tokens %v", mt)
+	}
+	if !strings.Contains(strings.Join(statuses, " | "), "Restarting Fake Flash with a 64K-token window (it had 32K)") {
+		t.Fatalf("statuses: %v", statuses)
+	}
+	if v := a.engines.Views()[0]; v.RunningContext != 65536 {
+		t.Fatalf("%+v", v)
+	}
+	// Back to what engines.json says: the setting goes.
+	if _, err := a.engines.SetContext("fake", 32768); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "engine-settings.json")); strings.Contains(string(b), "fake") {
+		t.Fatalf("setting kept after going back: %s", b)
+	}
+	for _, bad := range []int{100, 4 << 20} {
+		if _, err := a.engines.SetContext("fake", bad); err == nil {
+			t.Errorf("%d tokens accepted", bad)
+		}
+	}
+	if _, err := a.engines.SetContext("nope", 65536); err == nil {
+		t.Error("an unknown engine accepted")
+	}
+}
+
+func TestTheModelsOwnWindowIsReadFromItsGGUF(t *testing.T) {
+	dir := t.TempDir()
+	var b bytes.Buffer
+	w := func(v any) { _ = binary.Write(&b, binary.LittleEndian, v) }
+	str := func(s string) { w(uint64(len(s))); b.WriteString(s) }
+	b.WriteString("GGUF")
+	w(uint32(3))
+	w(uint64(0)) // tensors
+	w(uint64(4)) // key-values
+	str("general.architecture")
+	w(uint32(8))
+	str("deepseek41")
+	str("tokenizer.ggml.tokens") // an array of strings before the answer
+	w(uint32(9))
+	w(uint32(8))
+	w(uint64(3))
+	for _, tok := range []string{"a", "bb", "ccc"} {
+		str(tok)
+	}
+	str("deepseek41.rope.freq_base")
+	w(uint32(6))
+	w(float32(10000))
+	str("deepseek41.context_length")
+	w(uint32(4))
+	w(uint32(1048576))
+	good := filepath.Join(dir, "m.gguf")
+	os.WriteFile(good, b.Bytes(), 0o644)
+	if n := ggufContextLength(good); n != 1048576 {
+		t.Fatalf("read %d", n)
+	}
+	cut := filepath.Join(dir, "cut.gguf")
+	os.WriteFile(cut, b.Bytes()[:b.Len()-6], 0o644)
+	plain := filepath.Join(dir, "x.bin")
+	os.WriteFile(plain, []byte("not a model at all"), 0o644)
+	for _, p := range []string{cut, plain, filepath.Join(dir, "missing.gguf")} {
+		if n := ggufContextLength(p); n != 0 {
+			t.Errorf("%s: %d", filepath.Base(p), n)
+		}
+	}
+}
+
+// Chimera tells the model which model it is, where it runs, its window, that it has
+// no tools and how to hand over files, the same way on every turn (so the server can
+// keep what it read), and how much room the reply has after the newest message only.
+func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
+	a, logPath := engineApp(t, nil)
+	gen, err := a.gens.Start(chatReq{Message: "first question", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	req := lastRequest(t, logPath)
+	msgs := req["messages"].([]any)
+	if len(msgs) != 2 || msgs[0].(map[string]any)["role"] != "system" {
+		t.Fatalf("sent %v", msgs)
+	}
+	note := msgs[0].(map[string]any)["content"].(string)
+	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
+	// size, so the note doesn't, and a Context change leaves it as it was.
+	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
+		"You have four tools, all for this chat's folder", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		"in backticks alone on the line just above it (like `src/main.js`)"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note lacks %q:\n%s", want, note)
+		}
+	}
+	if _, ok := req["tools"]; !ok {
+		t.Fatal("the request didn't offer the tools")
+	}
+	firstSent := msgs[1].(map[string]any)["content"].(string)
+	room := regexp.MustCompile(`^first question\n\n\[Chimera: this chat now takes about ([\d,]+) of your 32,768-token window\. This reply can use up to ([\d,]+) tokens, thinking included; it's cut off after that\.\]$`)
+	user := msgs[1].(map[string]any)["content"].(string)
+	m := room.FindStringSubmatch(user)
+	if m == nil {
+		t.Fatalf("the message went as %q", user)
+	}
+	if m[2] != fmtNum(int(req["max_tokens"].(float64))) {
+		t.Fatalf("the line says up to %s, max_tokens is %v", m[2], req["max_tokens"])
+	}
+	withTools := estimateTokens(note) + toolDefTokens
+	if took, _ := strconv.Atoi(strings.ReplaceAll(m[1], ",", "")); took < withTools || took > withTools+400 {
+		t.Fatalf("the chat takes about %d by the line, the note and the tools alone %d", took, withTools)
+	}
+
+	// The next turn: the same note, the earlier message with the line it went with (so
+	// the server can keep what it read), the newest with its own.
+	gen2, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "second question", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen2)
+	msgs = lastRequest(t, logPath)["messages"].([]any)
+	if len(msgs) != 4 || msgs[0].(map[string]any)["content"] != note {
+		t.Fatalf("the note changed between turns, so the server would read the chat again: %v", msgs)
+	}
+	if got := msgs[1].(map[string]any)["content"]; got != firstSent {
+		t.Fatalf("an earlier message went as %q, first as %q", got, firstSent)
+	}
+	if got := msgs[3].(map[string]any)["content"].(string); asTyped(got) != "second question" || got == "second question" {
+		t.Fatalf("the newest message went as %q", got)
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	for _, sm := range sess.Messages {
+		if strings.Contains(sm.Content, "[Chimera:") {
+			t.Fatalf("the chat keeps the line: %q", sm.Content)
+		}
+	}
+	if v := a.engines.Views()[0]; v.NoteTokens != estimateTokens(note)+roomLineTokens+toolDefTokens || !v.Tools {
+		t.Fatalf("the page counts %d tokens for the note and the tools (tools %v)", v.NoteTokens, v.Tools)
+	}
+
+	// no_note: the chat goes as it is (the tools still go with it).
+	b, logB := engineApp(t, func(s *EngineSpec) { s.NoNote = true })
+	if f := b.engines.Run(context.Background(), "fake", []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {}); f.Type != "done" {
+		t.Fatalf("%+v", f)
+	}
+	if msgs := lastRequest(t, logB)["messages"].([]any); len(msgs) != 1 || msgs[0].(map[string]any)["content"] != "hi" {
+		t.Fatalf("with no_note sent %v", msgs)
+	}
+	if v := b.engines.Views()[0]; v.NoteTokens != toolDefTokens {
+		t.Fatalf("with no_note the page counts %d", v.NoteTokens)
+	}
+
+	// "tools": false: the note as before tools, no tools offered, and an earlier
+	// message as typed (the line on the newest only).
+	c, logC := engineApp(t, func(s *EngineSpec) { off := false; s.Tools = &off })
+	g1, err := c.gens.Start(chatReq{Message: "first question", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, c, g1)
+	g2, err := c.gens.Start(chatReq{SessionID: g1.sessionID, Message: "second question", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, c, g2)
+	req = lastRequest(t, logC)
+	msgs = req["messages"].([]any)
+	plain := msgs[0].(map[string]any)["content"].(string)
+	if _, ok := req["tools"]; ok || !strings.Contains(plain, "You have no tools") || !strings.Contains(plain, "that note is all you get of them") ||
+		!strings.Contains(plain, "The person's newest message ends with a line from Chimera") || strings.Contains(plain, "list_files") {
+		t.Fatalf("without tools the request went with tools %v and the note:\n%s", req["tools"], plain)
+	}
+	if got := msgs[1].(map[string]any)["content"]; got != "first question" {
+		t.Fatalf("without tools an earlier message went as %q", got)
+	}
+	if v := c.engines.Views()[0]; v.NoteTokens != estimateTokens(plain)+roomLineTokens || v.Tools {
+		t.Fatalf("without tools the page counts %d (tools %v)", v.NoteTokens, v.Tools)
+	}
+	if s, _ := c.sessions.Get(g1.sessionID); s.Messages[0].RoomLine != "" {
+		t.Fatalf("without tools the message kept its line: %q", s.Messages[0].RoomLine)
 	}
 }

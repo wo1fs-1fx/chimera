@@ -79,9 +79,15 @@ a box its step puts at a point that the piece leaves on its floor's origin fails
 one placed there passes, its exact box on the geometry line; a curve
 its step asks to extrude that the piece leaves flat fails flat_extrusion, and an extruded one passes, measured 0.08 m
 deep from its evaluated mesh. Without Blender: they need every version's geometry line and measuring and the fault in
-each, a relation is the joined run's (a variant's: its alone run's), recorded only while nested's reader is out of
-geometry.GATED, and skipped where the run printed a stand-in; a place on an alone run with a stand-in is recorded and
-judged on the joined run. About 185 s in all.
+each, a relation is the joined run's (a variant's: its alone run's), a reason since the sixth smoke when its thing is
+read for sure and recorded only otherwise, and skipped where the run printed a stand-in for it; a place on an alone
+run with a stand-in is recorded and judged on the joined run.
+
+After the sixth smoke (Nov 10, SixthSmokeTests): an Environment Texture with no image feeding the world fails
+empty_texture alone, measured in both versions, and one linked only once its image loaded passes; a softbox its
+comment says points down that shines along +Y fails aim_claim; letters made as one placeholder loop fail
+placeholder_text and a text object passes; a stove whose step gives 0.6 m fits alone and fails values_size joined
+after a values step's 0.75, and one built to its own step's numbers passes. About 200 s in all.
 """
 import glob
 import json
@@ -693,6 +699,53 @@ class ReadersTests(unittest.TestCase):
         self.assertEqual(G.stand_in_keys(out), ["floor", "rug", "lamp"])
         self.assertEqual(G.stand_in_keys(""), [])
 
+    def test_only_the_lines_a_marker_print_makes_count(self):
+        """After the sixth smoke (Nov 10): the marker counts only where its print puts it, at a line's start (leading
+        spaces aside), not inside printed source (smoke6's D13 printed s3's source with inspect.getsource), a
+        traceback's source line or a JSON report."""
+        printed = ('def _s3_standin(ctx, key):\n    print("chimera: stand-in sofa")\n'
+                   '    parts.append(f"{name} = {repr(val)}")\nTraceback (most recent call last):\n'
+                   '    print("chimera: stand-in", key)\nwm-dg {"source": "print(\\"chimera: stand-in rug\\")"}\n')
+        self.assertFalse(G.has_stand_in(printed))
+        self.assertEqual((G.stand_in_keys(printed), G.marker_lines(printed)), ([], []))
+        real = printed + "chimera: stand-in rug\n  chimera: stand\u2011in for lamp\n"
+        self.assertTrue(G.has_stand_in(real))
+        self.assertEqual(G.stand_in_keys(real), ["rug", "lamp"])
+        self.assertEqual(G.marker_lines(real), ["chimera: stand-in rug", "chimera: stand-in for lamp"])
+
+    def test_a_tagged_marker_print_counts(self):
+        """The round's checks (Nov 10): a print of the marker after a tag of its own (print("[s2] chimera: stand-in",
+        key)) makes a stand-in line too, read from the script's own prints (marker_prefixes); printed source of such a
+        print, and a longer message holding the marker's words, still make none."""
+        code = ('print("[s2] chimera: stand-in", key)\nprint(f"WARN chimera: stand-in {key}")\n'
+                'print("chimera: stand-in", key)\nprint("box placed; no chimera: stand-in was needed")\n'
+                'src = "print(\\"[s9] chimera: stand-in\\", k)"\n')
+        self.assertEqual(G.marker_prefixes(code), ("[s2] chimera: stand-in", "WARN chimera: stand-in"))
+        self.assertEqual(G.marker_prefixes("def broken(:\n"), ())
+        out = ('[s2] chimera: stand-in floor_plane\n    print("[s2] chimera: stand-in", key)\n'
+               'box placed; no chimera: stand-in was needed\nWARN chimera: stand\u2011in rug\n')
+        prefixes = G.marker_prefixes(code)
+        self.assertEqual(G.stand_in_keys(out, prefixes), ["floor_plane", "rug"])
+        self.assertTrue(G.has_stand_in(out, prefixes))
+        # the lines' own shape says so too, whatever the script's prints are (_tagged, the second checks)
+        self.assertEqual((G.has_stand_in(out), G.stand_in_keys(out)), (True, ["floor_plane", "rug"]))
+
+    def test_a_tag_printed_any_way_makes_a_stand_in_line(self):
+        """The second checks (Nov 11): a tag printed as its own argument, from a constant, an f-string's field or a
+        helper that tags every line prints the same "[s2] chimera: stand-in floor_plane", which is a stand-in line
+        with its key; printed source, a comment and a longer message holding the marker's words are none."""
+        for code in ('print("[s2]", "chimera: stand-in", key)', 'TAG = "[s2] "\nprint(TAG + "chimera: stand-in", key)',
+                     'SID = "s2"\nprint(f"[{SID}] chimera: stand-in", key)',
+                     'def _s2_log(*a):\n    print("[s2]", *a)\n_s2_log("chimera: stand-in", key)'):
+            out = "Blender 5.2.2\n[s2] chimera: stand-in floor_plane\nBlender quit\n"
+            pre = G.marker_prefixes("key = 'floor_plane'\n" + code)
+            self.assertEqual((G.has_stand_in(out, pre), G.stand_in_keys(out, pre)), (True, ["floor_plane"]), code)
+        for line in ('print("[s2] chimera: stand-in", key)', "    # [s2] chimera: stand-in floor_plane",
+                     "[s2] box placed, so no chimera: stand-in was needed",
+                     "[s2] chimera: stand-in floor_plane is made when the plane is missing",
+                     "x" * 40 + " chimera: stand-in floor_plane"):
+            self.assertFalse(G.has_stand_in("Blender 5.2.2\n" + line + "\n"), line)
+
     def test_the_preferred_version_comes_first(self):
         first, second = list(blenders.VERSIONS)
         self.assertEqual(_gate._order(second), [second, first])
@@ -1214,6 +1267,26 @@ class MeasuredReadersTests(unittest.TestCase):
                              [])
         lines += silent.tell([], [{"line": 6, "key": "Base_Color", "owner": "glass", "node": "Principled BSDF",
                                    "close": ["Base Color"]}]) * 3
+        # code_in_strings' (after the sixth smoke, Nov 10): its line's two runs, either side of build_s4
+        from datagen import code_strings
+        lines += code_strings.tell({"reasons": ["code_in_strings"], "strings": [{"line": 32, "other": []}],
+                                    "getsource": []}, "s4") * 2
+        # the round after the sixth smoke's (SIXTH_FORMS): a comment's claim (its two runs; the middle of the scene's
+        # objects), its "down" tail, the empty texture's run, the placeholder's two, values_size's end, and the two
+        # fixed targets (the middle with no objects of its own, the middle of the scene's objects)
+        from tests.test_datagen_sixth_scene import SIDE_SPOTS, SOFTBOX, PULSE, PLACEHOLDER, light, probe
+        room = [{"n": "chimera_floor", "t": "MESH", "lo": [-3, -3, 0], "hi": [3, 3, 0], "faces": 1}]
+        spots = G.claim_states(G.piece_claims(SIDE_SPOTS), probe([light("chimera_spot_left", (-3, 0, 2),
+                                                                         (-1, 0, 0))], room))[0][1]
+        lines += [spots] * 2
+        lines += [G.claim_states(G.piece_claims(SOFTBOX), probe([light("Softbox", (0, 0, 2), (0, 1, 0), "AREA")]))[0][1]]
+        lines += G.texture_faults([{"tex": [{"in": "world", "n": "World", "node": "Env", "t": "TEX_ENVIRONMENT",
+                                             "to": ["Background.Color"]}]}])
+        curve = {"n": "Pulse_Curve", "t": "CURVE", "lo": [0, 0, 0], "hi": [1, 1, 0], "curve": {"splines": 1}}
+        lines += [G.placeholder_fault(PULSE, 0, PLACEHOLDER, [{"objects": []}], [{"objects": [curve]}])] * 2
+        lines += [G.VALUES_SIZE_TELL % ("s1", "no object measures 0.6 × 0.6 × 0.9 m for the stove")]
+        lines += [G.claim_states(G.piece_claims(SIDE_SPOTS), probe([light("chimera_spot_left", (-3, 0, 2),
+                                                                          (-1, 0, 0))]))[0][1], spots]
         # global_ctx's (after the fifth smoke): its line's two runs, either side of build_s2
         lines += [G.global_ctx_tell("s2", [{"function": "_s2_link", "line": 9}])] * 2
         # the geometry's (geometry.TELL_FORMS): the place line's end and the depth line's start (nested's has none)
@@ -1638,8 +1711,9 @@ class MeasuredReadersTests(unittest.TestCase):
     def test_geometry_counts_when_every_versions_geometry_line_shows_it(self):
         """Step 6b (datagen/geometry.py) on hand-made geometry lines: place_mismatch and flat_extrusion are the alone
         run's soft measured faults, needing every version's geometry line and measuring and the fault in each, told
-        with the rest; a relation is the joined run's (a variant's: its alone run's), recorded only this round since
-        its reader failed the held-out check (geometry.GATED), with the run's stand-ins skipped."""
+        with the rest; a relation is the joined run's (a variant's: its alone run's), a reason since the sixth smoke
+        when its thing is read for sure (geometry.GATED, HELD_OUT_SURE) and recorded only otherwise, with the run's
+        stand-ins skipped."""
         first, second = list(blenders.VERSIONS)
         plan = plan_of(("Sign", 'Add a sign named "chimera_sign" at (1, 0, 0). Extrude the curve named "chimera_wave" '
                                 'by 0.08 m. Add a plate named "chimera_plate" behind the sign.', ()))
@@ -1668,25 +1742,26 @@ class MeasuredReadersTests(unittest.TestCase):
         self.assertEqual(_gate.measured_check(plan, 0, code, {"probe": {first: rec, second: moved}})[0], [])
         for other in ({"measure": rec["measure"]}, {"geom": rec["geom"]}, dict(rec, geom={"v": 1, "failed": "x"})):
             self.assertEqual(_gate.measured_check(plan, 0, code, {"probe": {first: rec, second: other}}), ([], {}))
-        # joined: the plate buried in the sign is found and recorded, never a reason this round
+        # joined: the plate buried in the sign is found, and since the sixth smoke it fails the piece there: its
+        # thing is named, read for sure, and geometry.GATED has nested
         reasons, det = _gate.measured_check(plan, 0, code, run, joined={"s1"}, codes={})
-        self.assertEqual(reasons, [])
+        self.assertEqual((reasons, det["faults"]), (["nested"], [det["relations"][0]["fault"]]))
         self.assertEqual(det["relations"][0]["fits"], False)
         self.assertTrue(det["relations"][0]["fault"].startswith("the step puts the chimera_plate behind the sign, but "
                                                                 "chimera_plate (box -0.4, 0, 0.1 to 0.4, 0, 0.9) lies"))
-        self.assertNotIn("faults", det)
         self.assertNotIn("places", det)  # places and depths are the alone run's
-        real = G.geometry.GATED
-        G.geometry.GATED = real | {"nested"}  # were its reader gated, it would fail the piece joined
-        try:
-            reasons, det = _gate.measured_check(plan, 0, code, run, joined={"s1"}, codes={})
-            self.assertEqual((reasons, det["faults"]), (["nested"], [det["relations"][0]["fault"]]))
-            self.assertEqual(T._blender_stage(reasons), "joined")
-            stood = {"probe": {v: dict(rec, stand_in_keys=["sign"]) for v in blenders.VERSIONS}}
-            reasons, det = _gate.measured_check(plan, 0, code, stood, joined={"s1"}, codes={})
-            self.assertEqual((reasons, det["relations"][0]["unmeasured"]), ([], "stand_in"))
-        finally:
-            G.geometry.GATED = real
+        self.assertEqual(T._blender_stage(reasons), "joined")
+        stood = {"probe": {v: dict(rec, stand_in_keys=["sign"]) for v in blenders.VERSIONS}}
+        reasons, det = _gate.measured_check(plan, 0, code, stood, joined={"s1"}, codes={})
+        self.assertEqual((reasons, det["relations"][0]["unmeasured"]), ([], "stand_in"))
+        # read without a sure thing ("The plate goes 0.1 m behind the sign"), it is recorded only, as before
+        unsure = plan_of(("Sign", 'Add a sign named "chimera_sign" at (1, 0, 0). Extrude the curve named '
+                                  '"chimera_wave" by 0.08 m. The plate goes 0.1 m behind the sign.', ()))
+        reasons, det = _gate.measured_check(unsure, 0, code, run, joined={"s1"}, codes={})
+        self.assertEqual(reasons, [])
+        self.assertEqual((det["relations"][0]["fits"], det["relations"][0]["unmeasured"]), (None, "recorded"))
+        self.assertTrue(det["relations"][0]["unsure_fault"].startswith("the step puts the plate goes behind the sign"))
+        self.assertNotIn("faults", det)
         # an alone run that printed a stand-in (in any version) judges no place: a thing stood on its dependency's
         # object stands on the stand-in alone; the line it would have told is kept, and the depth is still judged
         for mark in ({"stand_in": True}, {"stand_in_keys": ["table_top"]}):
@@ -1698,16 +1773,18 @@ class MeasuredReadersTests(unittest.TestCase):
             self.assertNotIn("fault", det["places"][0])
         # ... and judged on the joined run instead (piece_check passes places=True), where the dependencies are real
         reasons, det = _gate.measured_check(plan, 0, code, run, joined={"s1"}, codes={}, places=True)
-        self.assertEqual((reasons, [r["fits"] for r in det["joined_places"]]), (["place_mismatch"], [False]))
-        self.assertEqual(det["faults"], [det["joined_places"][0]["fault"]])
+        self.assertEqual((reasons, [r["fits"] for r in det["joined_places"]]), (["nested", "place_mismatch"],
+                                                                                [False]))  # nested: as above
+        self.assertEqual(det["faults"], [det["relations"][0]["fault"], det["joined_places"][0]["fault"]])
         self.assertNotIn("joined_places", _gate.measured_check(plan, 0, code, run, joined={"s1"}, codes={})[1])
         stood = {"probe": {v: dict(rec, stand_in=True) for v in blenders.VERSIONS}}  # a dependency missing joined too
         reasons, det = _gate.measured_check(plan, 0, code, stood, joined={"s1"}, codes={}, places=True)
-        self.assertEqual((reasons, det["joined_places"][0]["unmeasured"]), ([], "stand_in"))
+        # (the plate's relation is still judged: no stand-in names the sign or the plate)
+        self.assertEqual((reasons, det["joined_places"][0]["unmeasured"]), (["nested"], "stand_in"))
         # a piece that won't be joined (a variant) has its relations judged on its alone run
         reasons, det = _gate.measured_check(plan, 0, code, run, unjoined=True)
-        self.assertEqual((reasons, [r["fits"] for r in det["relations"]]), (["place_mismatch", "flat_extrusion"],
-                                                                            [False]))
+        self.assertEqual((reasons, [r["fits"] for r in det["relations"]]), (["place_mismatch", "flat_extrusion",
+                                                                             "nested"], [False]))
 
     def test_the_scene_a_judge_sees_says_what_is_the_factorys(self):
         rec = {"scene": {"objects": [{"name": "Cube", "type": "MESH", "data": "Cube"},
@@ -2481,6 +2558,35 @@ class GlobalCtxTests(unittest.TestCase):
         self.assertNotIn("global_ctx", ok)
 
 
+class StandInLinesTests(unittest.TestCase):
+    """After the sixth smoke (Nov 10), in real Blender through piece_check: a box that prints its own stand-in
+    helper's source (as smoke6's export step D13 printed the other steps' with inspect.getsource) joins after the floor
+    with no stand-in, where the tree before read the marker in the printed source and failed it on stand_in."""
+
+    def test_printed_source_is_no_stand_in(self):
+        code = BOX_CODE.replace("\nimport bpy\n", "\nimport bpy\nimport inspect\n", 1).replace(
+            '    ctx["objects"]["box"] = box\n',
+            '    ctx["objects"]["box"] = box\n    print(inspect.getsource(_s2_standin))\n')
+        text = reply("s2", code, BOX_PROVIDES, BOX_USES)
+        r = _gate.piece_check(PLAN, 1, text, verdict(PLAN, 1, text), {"s1": FLOOR}, GOAL)
+        self.assertEqual((r["reasons"], r["stand_in"], r["stand_in_keys"]), ([], False, []))
+        self.assertTrue(r["ok"])
+
+    def test_a_tagged_marker_print_is_a_stand_in(self):
+        """The round's checks (Nov 10): a box reading a ctx key built at run time (no seam can read it) makes a real
+        stand-in on its joined run; printed after a tag of its own, the stand-in fails it as the plain print does,
+        where the reading from Nov 10 until the checks passed it."""
+        wrong = BOX_CODE.replace('floor = ctx["objects"].get("floor")',
+                                 'key = "_".join(["floor", "plane"])\n    floor = ctx["objects"].get(key)').replace(
+            'floor = _s2_standin(ctx, "floor")', 'floor = _s2_standin(ctx, key)')
+        tagged = wrong.replace('    print("chimera: stand-in", key)\n', '    print("[s2] chimera: stand-in", key)\n')
+        self.assertNotEqual(tagged, wrong)
+        for code in (wrong, tagged):
+            text = reply("s2", code, BOX_PROVIDES, BOX_USES)
+            r = _gate.piece_check(PLAN, 1, text, verdict(PLAN, 1, text), {"s1": FLOOR}, GOAL)
+            self.assertEqual((r["reasons"], r["stand_in"], r["stand_in_keys"]), (["stand_in"], True, ["floor_plane"]))
+
+
 class BuildFactsGateTests(unittest.TestCase):
     """After the fourth smoke (Nov 5), in real Blender through piece_check: what the build drops (a dead output key,
     Chimera's validator warnings) and the stand-in marker's faults fail a piece that passes everything else, at the
@@ -2744,6 +2850,219 @@ def _ours(pid, work):
     """Whether pid is a Blender this test started (its script is under work), so a cleanup kills nothing else."""
     p = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
     return "--python-exit-code" in p.stdout and work in p.stdout
+
+
+# After the sixth smoke (Nov 10): the quality round's measured checks in real Blender (SixthSmokeTests). A world whose
+# Environment Texture has no image when its file is missing (U06's shape), a softbox whose SETTINGS rotation says
+# "point down -Z" and shines along +Y (U29's), letters made as one placeholder loop (U31's), and a stove whose step
+# gives 0.6 m that reads a values step's 0.75 (U22's), each beside the piece that does it right.
+STUDIO_PLAN = {"title": "Studio", "kind": "blender", "summary": "A logo, its world and a softbox. " + MARK, "steps": [
+    {"id": "s1", "title": "World", "kind": "blender", "depends_on": [],
+     "instructions": "In the World settings, enable Use Nodes and add an Environment Texture node loading "
+                     "`studio.exr`. Connect it to the Background node. " + MARK},
+    {"id": "s2", "title": "Softbox", "kind": "blender", "depends_on": ["s1"],
+     "instructions": "Add an area light named Softbox at (0, -1.5, 2) with energy 200, to light the scene evenly; "
+                     "register it as ctx['objects']['softbox']. " + MARK},
+    {"id": "s3", "title": "Lettering", "kind": "blender", "depends_on": [],
+     "instructions": 'Create a curve object named Pulse_Curve that forms the letters "P u l s e"; register it as '
+                     "ctx['objects']['pulse_curve']. " + MARK}]}
+WORLD_CODE = MARK + """
+import bpy
+import os
+
+SETTINGS_s1 = {"hdri": "studio.exr", "grey": (0.5, 0.5, 0.5, 1.0)}
+
+
+def build_s1(ctx):
+    world = ctx["scene"].world or bpy.data.worlds.new("chimera_world")
+    ctx["scene"].world = world
+    world.use_nodes = True
+    nodes, links = world.node_tree.nodes, world.node_tree.links
+    bg = nodes.get("Background") or nodes.new("ShaderNodeBackground")
+    env = nodes.new("ShaderNodeTexEnvironment")
+    path = os.path.join(os.getcwd(), SETTINGS_s1["hdri"])
+    if os.path.exists(path):
+        env.image = bpy.data.images.load(path)
+    else:
+        print("studio.exr not found: a grey background instead")
+        bg.inputs["Color"].default_value = SETTINGS_s1["grey"]
+    links.new(env.outputs["Color"], bg.inputs["Color"])
+    ctx["objects"]["world"] = world
+"""
+WORLD = reply("s1", WORLD_CODE, "world")
+WORLD_RIGHT = reply("s1", WORLD_CODE.replace(
+    "        env.image = bpy.data.images.load(path)\n",
+    "        env.image = bpy.data.images.load(path)\n        links.new(env.outputs[\"Color\"], bg.inputs[\"Color\"])\n"
+).replace("    links.new(env.outputs[\"Color\"], bg.inputs[\"Color\"])\n    ctx[", "    ctx["), "world")
+SOFTBOX_CODE = MARK + """
+import bpy
+import math
+
+SETTINGS_s2 = {
+    "location": (0.0, -1.5, 2.0),
+    "softbox_rotation": (math.radians(90), 0.0, 0.0),  # point down -Z
+    "energy": 200.0,
+}
+
+
+def build_s2(ctx):
+    data = bpy.data.lights.new(name="Softbox", type='AREA')
+    data.energy = SETTINGS_s2["energy"]
+    obj = bpy.data.objects.new(name="Softbox", object_data=data)
+    obj.location = SETTINGS_s2["location"]
+    obj.rotation_euler = SETTINGS_s2["softbox_rotation"]
+    ctx["collection"].objects.link(obj)
+    ctx["objects"]["softbox"] = obj
+"""
+SOFTBOX = reply("s2", SOFTBOX_CODE, "softbox")
+SOFTBOX_RIGHT = reply("s2", SOFTBOX_CODE.replace("(math.radians(90), 0.0, 0.0),  # point down -Z",
+                                                 "(math.radians(37), 0.0, 0.0),  # point down at the middle"),
+                      "softbox")
+LETTERS_CODE = MARK + """
+import bpy
+
+SETTINGS_s3 = {"name": "Pulse_Curve", "word": "Pulse", "extrude": 0.04}
+
+
+def _s3_shape(curve):
+    \"\"\"A very simple placeholder that roughly resembles the word.\"\"\"
+    spline = curve.splines.new('BEZIER')
+    spline.bezier_points.add(3)
+    for p, co in zip(spline.bezier_points, [(0, 0, 0), (0, 0.4, 0), (0.4, 0.4, 0), (0.4, 0, 0)]):
+        p.co = co
+        p.handle_left_type = p.handle_right_type = 'AUTO'
+    spline.use_cyclic_u = True
+
+
+def build_s3(ctx):
+    curve = bpy.data.curves.new(SETTINGS_s3["name"], type='CURVE')
+    curve.dimensions = '2D'
+    curve.extrude = SETTINGS_s3["extrude"]
+    _s3_shape(curve)
+    obj = bpy.data.objects.new(SETTINGS_s3["name"], curve)
+    ctx["collection"].objects.link(obj)
+    ctx["objects"]["pulse_curve"] = obj
+"""
+LETTERS = reply("s3", LETTERS_CODE, "pulse_curve")
+LETTERS_RIGHT = reply("s3", MARK + """
+import bpy
+
+SETTINGS_s3 = {"name": "Pulse_Curve", "word": "Pulse", "extrude": 0.04}
+
+
+def build_s3(ctx):
+    curve = bpy.data.curves.new(SETTINGS_s3["name"], type='FONT')
+    curve.body = SETTINGS_s3["word"]
+    curve.extrude = SETTINGS_s3["extrude"]
+    obj = bpy.data.objects.new(SETTINGS_s3["name"], curve)
+    ctx["collection"].objects.link(obj)
+    ctx["objects"]["pulse_curve"] = obj
+""", "pulse_curve")
+STOVE_PLAN = {"title": "Kitchen", "kind": "blender", "summary": "A stove sized by its step. " + MARK, "steps": [
+    {"id": "s1", "title": "Define variables and render settings", "kind": "blender", "depends_on": [],
+     "instructions": "Define the dimensions of the stove and store them in ctx['values']. " + MARK},
+    {"id": "s2", "title": "Build kitchen objects", "kind": "blender", "depends_on": ["s1"],
+     "instructions": "Add a stove unit chimera_stove (0.6 m × 0.6 m × 0.9 m) standing on the floor; register it as "
+                     "ctx['objects']['stove']. " + MARK}]}
+STOVE_VALUES = reply("s1", MARK + """
+import bpy
+
+SETTINGS_s1 = {"stove_width": 0.75, "stove_depth": 0.75, "stove_height": 0.9}
+
+
+def build_s1(ctx):
+    for k, v in SETTINGS_s1.items():
+        ctx["values"][k] = v
+""", "stove_width, stove_depth, stove_height")
+STOVE_CODE = MARK + """
+import bpy
+
+SETTINGS_s2 = {"stove_width": 0.6, "stove_depth": 0.6, "stove_height": 0.9}
+
+
+def build_s2(ctx):
+    sides = []
+    for k in ("stove_width", "stove_depth", "stove_height"):
+        if k not in ctx["values"]:
+            print("chimera: stand-in", k)
+        sides.append(ctx["values"].get(k, SETTINGS_s2[k]))
+    mesh = bpy.data.meshes.new("chimera_stove")
+    verts = [(x * sides[0], y * sides[1], z * sides[2]) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (0, 1)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    mesh.from_pydata(verts, [], faces)
+    stove = bpy.data.objects.new("chimera_stove", mesh)
+    ctx["collection"].objects.link(stove)
+    ctx["objects"]["stove"] = stove
+"""
+STOVE = reply("s2", STOVE_CODE, "stove", "stove_width, stove_depth, stove_height from s1")
+STOVE_OWN = reply("s2", STOVE_CODE.replace('ctx["values"].get(k, SETTINGS_s2[k])', "SETTINGS_s2[k]").replace(
+    '        if k not in ctx["values"]:\n            print("chimera: stand-in", k)\n', ""), "stove")
+
+
+class SixthSmokeTests(unittest.TestCase):
+    """After the sixth smoke (Nov 10), in real Blender through piece_check: an Environment Texture with no image feeding
+    the world fails empty_texture alone (the measuring's "tex" in both versions) and one linked only once its image
+    loaded passes; a softbox its comment says points down that shines along +Y fails aim_claim alone, and one turned
+    down passes; letters made as one placeholder loop fail placeholder_text and a text object passes; a stove whose
+    step gives 0.6 m fits alone and fails values_size joined after a values step's 0.75 (stage "joined"), while one
+    built to its step's own numbers passes. Each is soft on a step a later one depends on, told, and still joined.
+    The readers and wordings are tests/test_datagen_sixth_scene.py's."""
+
+    def check(self, plan, i, text, earlier=None, **kw):
+        return _gate.piece_check(plan, i, text, verdict(plan, i, text), earlier or {}, GOAL, **kw)
+
+    def test_an_empty_texture_feeding_the_world(self):
+        r = self.check(STUDIO_PLAN, 0, WORLD)
+        self.assertEqual(r["reasons"], ["empty_texture"])
+        self.assertEqual(T._blender_stage(r["reasons"]), "alone")
+        self.assertTrue(r["joined"])  # soft: it still gets its joined check
+        self.assertTrue(T.soft(r["reasons"], used=True))
+        self.assertEqual(r["tell"], ["Environment Texture in the world World feeds Background.Color but has no "
+                                     "image, so a render shows the missing-image colour (magenta) there instead of "
+                                     "what the piece set: link a texture node only once its image has loaded"])
+        run = _gate._cached(r["runs"]["alone"], lambda: None)
+        for v in blenders.VERSIONS:
+            self.assertEqual(run["probe"][v]["measure"]["tex"],
+                             [{"in": "world", "n": "World", "node": "Environment Texture", "t": "TEX_ENVIRONMENT",
+                               "to": ["Background.Color"]}], v)
+        ok = self.check(STUDIO_PLAN, 0, WORLD_RIGHT)
+        self.assertTrue(ok["ok"], (ok["reasons"], ok["tell"]))
+        self.assertNotIn("textures", ok["measured"])
+
+    def test_a_softbox_its_comment_says_points_down(self):
+        r = self.check(STUDIO_PLAN, 1, SOFTBOX, {"s1": WORLD_RIGHT})
+        self.assertEqual(r["reasons"], ["aim_claim"])
+        self.assertTrue(r["joined"])
+        self.assertEqual([(a["name_words"], a["fits"]) for a in r["measured"]["claims"]], [(["softbox"], False)])
+        self.assertEqual(r["tell"], ["the piece's own comment on its line 7 says Softbox points down, but it emits "
+                                     "along (0, 1, 0), not down (z should be at most -0.5): turn it so it does, or "
+                                     "let the comment say where it points"])
+        ok = self.check(STUDIO_PLAN, 1, SOFTBOX_RIGHT, {"s1": WORLD_RIGHT})
+        self.assertTrue(ok["ok"], (ok["reasons"], ok["tell"]))
+
+    def test_placeholder_letters(self):
+        r = self.check(STUDIO_PLAN, 2, LETTERS)
+        self.assertEqual(r["reasons"], ["placeholder_text"])
+        self.assertTrue(r["tell"][0].startswith('the step asks for the letters "P u l s e", but the piece makes no '
+                                                'text object and calls its own shape a placeholder'))
+        ok = self.check(STUDIO_PLAN, 2, LETTERS_RIGHT)
+        self.assertTrue(ok["ok"], (ok["reasons"], ok["tell"]))
+
+    def test_the_steps_own_size_after_a_values_steps_guess(self):
+        r = self.check(STOVE_PLAN, 1, STOVE, {"s1": STOVE_VALUES})
+        self.assertEqual([a["fits"] for a in r["measured"]["sizes"]], [True])  # alone: its own defaults
+        self.assertEqual(r["reasons"], ["values_size"])
+        self.assertEqual(r["stage"], "joined")
+        self.assertTrue(T.soft(r["reasons"], used=True))
+        self.assertEqual(r["tell"], ["joined with the values s1 hands on, no object measures 0.6 × 0.6 × 0.9 m for "
+                                     "the unit stove (its size from the step); the nearest is chimera_stove at 0.75 × "
+                                     "0.75 × 0.9 m: the step's own words give this size"])
+        ok = self.check(STOVE_PLAN, 1, STOVE_OWN, {"s1": STOVE_VALUES})
+        self.assertTrue(ok["ok"], (ok["reasons"], ok["tell"]))
+        self.assertEqual([a["fits"] for a in ok["measured"]["values_sizes"]], [True])
+        # without the values step in the join nothing holds it there
+        alone = self.check(STOVE_PLAN, 1, STOVE, {})
+        self.assertTrue(alone["ok"], (alone["reasons"], alone["tell"]))
 
 
 class DirectRunTests(unittest.TestCase):

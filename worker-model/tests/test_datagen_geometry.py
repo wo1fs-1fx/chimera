@@ -435,11 +435,14 @@ class FormTests(unittest.TestCase):
                                                "curve.data.extrude = 0.04  # 0.08 m deep\n"))
 
     def test_only_the_readers_that_passed_the_held_out_check_gate(self):
-        self.assertEqual(G.GATED, frozenset(r for r, c in G.HELD_OUT.items() if c["misread"] <= G.MISREADS))
-        # nested: 8 misreads of 15; doubled_depth (Nov 5): 1 of 9, s2 extruding s1's "Leaf" (flat_extrusion's too)
-        self.assertEqual(G.GATED, {"place_mismatch", "flat_extrusion", "doubled_depth"})
+        self.assertEqual(G.GATED, frozenset(r for r, c in G.HELD_OUT.items() if c["misread"] <= G.MISREADS) |
+                         frozenset(r for r, c in G.HELD_OUT_SURE.items() if c["read"] and c["misread"] <= G.MISREADS))
+        # nested: 8 misreads of 15 as every reading, gated since the sixth smoke by its readings for sure (with
+        # relation_mismatch's, HELD_OUT_SURE); doubled_depth (Nov 5): 1 of 9, s2 extruding s1's "Leaf"
+        self.assertEqual(G.GATED, {"place_mismatch", "flat_extrusion", "doubled_depth", "nested", "relation_mismatch"})
         self.assertEqual(set(G.HELD_OUT), {"place_mismatch", "flat_extrusion", "nested", "doubled_depth"})
-        self.assertTrue(set(G.HELD_OUT) <= set(BG.SOFT_MEASURED))
+        self.assertEqual(set(G.HELD_OUT_SURE), {"nested", "relation_mismatch"})
+        self.assertTrue(set(G.HELD_OUT) | set(G.HELD_OUT_SURE) <= set(BG.SOFT_MEASURED))
 
     def test_the_readers_still_read_what_the_held_out_check_read(self):
         """The readers over every Blender step of the helper's stored plans outside the smoke runs' seeds: as many

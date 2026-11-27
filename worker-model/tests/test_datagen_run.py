@@ -4,14 +4,14 @@ it, the names sheets are printed again at every start), the exit code for seeds 
 sandbox check, the run's EvalIndex in task.Env, the data generator's format (records of another are made again and
 refused by a build-only start), main's refusal to touch a finished smoke of another format in the default folder, and
 run_datagen.sh's lending check, arguments, exit codes, its log in the data folder in use, its refusal to run a
-finished smoke again in the default folder and its run folders outside the home folder (WM_SCRATCH). The format is 6
-since the fifth smoke run (Nov 6), so the five smoke runs' records (1, 2, 3, 4 and 5) are another format's, and a new
-run is told to go into data/gen/smoke6.
+finished smoke again in the default folder and its run folders outside the home folder (WM_SCRATCH). The format is 7
+since the sixth smoke run (Nov 10), so the six smoke runs' records (1, 2, 3, 4, 5 and 6) are another format's, and a
+new run is told to go into data/gen/smoke7.
 
 run_tasks runs with a stand-in run_seed. main runs against the stand-in Ollama of tests/datagen_fakes.py, a Chimera
 binary built from app/ into the scratch folder and real Blender 5.2.2 and 5.0.1 (for the names sheets), with
 run_seed, build and report standing in where a test only looks at main; and once for real, the tasks stage of three
-values-step seeds through main, then the build and the report (ValuesRunTests, format 6): ctx["values"] in the
+values-step seeds through main, then the build and the report (ValuesRunTests, format 7): ctx["values"] in the
 contract, ctx_channel a gate with a tell that the stand-in teacher follows once told, soft on a step with a dependent
 and hard on one without, the values-step note in the teacher's copies only, every stored request the binary's, and no
 teacher text in a request or a kept target. run_datagen.sh runs from a copy in a scratch
@@ -247,16 +247,17 @@ class RecordFormatTests(RunTasksCase):
         self.assertEqual((out["done"], out["skipped"]), (2, 1))
         self.assertEqual(sorted(made), [seeds[0]["seed_id"], seeds[1]["seed_id"]])
         self.assertEqual([r["format"] for r in self.store().all()], [R.DATAGEN_FORMAT] * 3)
-        self.assertEqual((R.DATAGEN_FORMAT, T.DATAGEN_FORMAT), (6, 6))
+        self.assertEqual((R.DATAGEN_FORMAT, T.DATAGEN_FORMAT), (7, 7))
         out = self.go(again, seeds, {"seeds_parallel": 2}, env=Env(None))
         self.assertEqual((out["done"], out["skipped"]), (0, 3))
         self.assertEqual(R.other_formats([done(seeds[0]), dict(done(seeds[1]), format=3),
                                           dict(error(seeds[2], "CallFailed: gone"), format=1)]), [1, 3])
-        # the second to the fifth smoke runs' records (formats 2 to 5) are another format's now
+        # the second to the sixth smoke runs' records (formats 2 to 6) are another format's now
         self.assertEqual(R.other_formats([dict(done(seeds[0]), format=2), dict(done(seeds[1]), format=3),
-                                          dict(done(seeds[2]), format=4), dict(done(seeds[0]), format=5)]),
-                         [2, 3, 4, 5])
-        self.assertEqual(R.other_formats([dict(done(seeds[0]), format=6)]), [])
+                                          dict(done(seeds[2]), format=4), dict(done(seeds[0]), format=5),
+                                          dict(done(seeds[1]), format=6)]),
+                         [2, 3, 4, 5, 6])
+        self.assertEqual(R.other_formats([dict(done(seeds[0]), format=7)]), [])
 
 
 # ---------------------------------------------------------------- the fingerprint, the sheets, the canary
@@ -529,7 +530,7 @@ class MainTests(unittest.TestCase):
 @unittest.skipUnless(F.HAVE_CHIMERA and HAVE_BLENDER, "needs Go (or CHIMERA_BIN) and Blender " +
                      " and ".join(blenders.VERSIONS))
 class ValuesRunTests(unittest.TestCase):
-    """A tiny run for real, format 6 (since the fifth smoke): main's tasks stage on three values-step seeds of the
+    """A tiny run for real, format 7 (since the sixth smoke): main's tasks stage on three values-step seeds of the
     stand-in (datagen_fakes' values pair), through the binary's own requests and real Blender 5.2.2 and 5.0.1, then
     the build (FixtureIndex lets the marked fixtures through to its filters; check=False, as the last check would flag
     every line by the mark) and the report. told: gpt-oss writes ctx["variables"] until its notes carry the ctx tell,
@@ -601,11 +602,11 @@ class ValuesRunTests(unittest.TestCase):
         return [x for x in (H.HEAD,) + H.VALUES_FORMS + F.CTX_FORMS if x in text] + \
             [n for n in (H.echoed_note(text),) if n]
 
-    def test_the_run_is_format_6(self):
+    def test_the_run_is_format_7(self):
         self.assertEqual(self.exit, 0, self.err[-2000:])
-        self.assertEqual((R.DATAGEN_FORMAT, T.DATAGEN_FORMAT), (6, 6))
+        self.assertEqual((R.DATAGEN_FORMAT, T.DATAGEN_FORMAT), (7, 7))
         for rec in self.recs.values():
-            self.assertEqual((rec["status"], rec["format"], rec["fingerprint"]), ("done", 6, self.fp))
+            self.assertEqual((rec["status"], rec["format"], rec["fingerprint"]), ("done", 7, self.fp))
             self.assertEqual(len(rec["rounds"]), 1)
         self.assertEqual(R.other_formats(self.recs.values()), [])
 
@@ -695,7 +696,7 @@ class ValuesRunTests(unittest.TestCase):
         self.assertNotIn("teacher_note", st["dropped"])
         self.assertGreaterEqual(len(self.examples), 3)
         for ex, m in self.examples:
-            self.assertEqual(m["format"], 6)
+            self.assertEqual(m["format"], 7)
             self.assertEqual(self.teacher_text(ex["messages"][-1]["content"]), [], m)
             self.assertEqual(BG.ctx_channel(T.piece_code(ex["messages"][-1]["content"])), [], m)
 
@@ -767,16 +768,16 @@ class FinishedSmokeTests(unittest.TestCase):
             self.assertIn(f"{self.data} holds a run that has finished, made by another version of the data "
                           f"generator (format 1, {T.DATAGEN_FORMAT} now)", self.err)
             self.assertIn("This generator can't rebuild that folder's files", self.err)
-            self.assertIn("--data-dir data/gen/smoke6", self.err)  # smoke2-smoke5 hold the second to the fifth
+            self.assertIn("--data-dir data/gen/smoke7", self.err)  # smoke2-smoke6 hold the second to the sixth
             self.assertNotIn("Ollama", self.err)  # refused before anything is asked for
             self.assertEqual(self.snapshot(), before)  # no RUN.json, no progress.log, tasks.jsonl as it was
             self.assertEqual(self.reported, 0)
-        # a finished smoke of format 2 to 5 (the second to the fifth smoke runs') is another format's now too
-        for fmt in (2, 3, 4, 5):
+        # a finished smoke of format 2 to 6 (the second to the sixth smoke runs') is another format's now too
+        for fmt in (2, 3, 4, 5, 6):
             self.finished(fmt)
             self.assertEqual(self.main("--stages", "report"), 2, fmt)
             self.assertIn(f"(format {fmt}, {T.DATAGEN_FORMAT} now)", self.err)
-            self.assertIn("--data-dir data/gen/smoke6", self.err)
+            self.assertIn("--data-dir data/gen/smoke7", self.err)
         self.finished()
         # on purpose: --new-binary-ok goes ahead (here only the report, standing in)
         self.assertEqual(self.main("--stages", "report", "--new-binary-ok"), 0)
@@ -918,7 +919,8 @@ class ScriptTests(unittest.TestCase):
         self.args = os.path.join(self.root, "args.json")
 
     def run_script(self, *args, ports=None, **env):
-        e = {k: v for k, v in os.environ.items() if k not in ("FORCE", "SIZE", "PARALLEL", "WM_SCRATCH")}
+        e = {k: v for k, v in os.environ.items() if k not in ("FORCE", "SIZE", "PARALLEL", "WM_SCRATCH",
+                                                                 "USE_CHIMERA")}
         e.update(PATH=os.path.dirname(F.GO) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
                  CHIMERA_UI_PORTS=ports or f"{free_port()} {self.ui.port}", OLLAMA_HOST=_fake.url, SKIP_TESTS="1",
                  STUB_ARGS=self.args, PYTHONDONTWRITEBYTECODE="1")
@@ -979,7 +981,7 @@ class ScriptTests(unittest.TestCase):
         code, out = self.run_script()
         self.assertEqual(code, 1, out)
         self.assertIn("data/gen/smoke/ holds a smoke run that has finished", out)
-        self.assertIn("--data-dir data/gen/smoke6", out)  # data/gen/smoke2-smoke5 hold the second to the fifth
+        self.assertIn("--data-dir data/gen/smoke7", out)  # data/gen/smoke2-smoke6 hold the second to the sixth
         self.assertNotIn("--stages build,report", out)  # that command replaced the first smoke's sft/ with nothing
         self.assertIn("copy its folder and build the copy with its own --data-dir", out)
         self.assertIn("can't be rebuilt: the build drops its records as old_format", out)
@@ -987,16 +989,16 @@ class ScriptTests(unittest.TestCase):
         self.assertIsNone(self.ran())
         self.assertFalse(os.path.exists(os.path.join(d, "run.log")))
         # its own folder: the run goes on, and its log is there
-        code, out = self.run_script("--data-dir", "data/gen/smoke6", "--limit", "8")
+        code, out = self.run_script("--data-dir", "data/gen/smoke7", "--limit", "8")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.ran()[-4:], ["--data-dir", "data/gen/smoke6", "--limit", "8"])
-        self.assertIn("into data/gen/smoke6/ (log: data/gen/smoke6/run.log)", out)
-        self.assertIn("Done. Report: data/gen/smoke6/REPORT.md", out)
-        with open(os.path.join(self.root, "wm", "data", "gen", "smoke6", "run.log"), encoding="utf-8") as f:
+        self.assertEqual(self.ran()[-4:], ["--data-dir", "data/gen/smoke7", "--limit", "8"])
+        self.assertIn("into data/gen/smoke7/ (log: data/gen/smoke7/run.log)", out)
+        self.assertIn("Done. Report: data/gen/smoke7/REPORT.md", out)
+        with open(os.path.join(self.root, "wm", "data", "gen", "smoke7", "run.log"), encoding="utf-8") as f:
             self.assertIn("stub datagen.run", f.read())
-        code, out = self.run_script("--data-dir=data/gen/smoke7")
+        code, out = self.run_script("--data-dir=data/gen/smoke8")
         self.assertEqual(code, 0, out)
-        self.assertTrue(os.path.exists(os.path.join(self.root, "wm", "data", "gen", "smoke7", "run.log")))
+        self.assertTrue(os.path.exists(os.path.join(self.root, "wm", "data", "gen", "smoke8", "run.log")))
         code, out = self.run_script(SIZE="night")  # another size's folder
         self.assertEqual(code, 0, out)
         self.assertFalse(os.path.exists(os.path.join(self.root, "wm", "data", "gen", "smoke.log")))
@@ -1012,7 +1014,7 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn(f"data/gen/smoke2/ holds a run that has finished, made by another version of the data "
                           f"generator (format 2, {T.DATAGEN_FORMAT} now)", out)
-            self.assertIn("--data-dir data/gen/smoke6", out)
+            self.assertIn("--data-dir data/gen/smoke7", out)
             self.assertIn("--new-binary-ok", out)
             self.assertNotIn("Building Chimera", out)
             self.assertIsNone(self.ran())
@@ -1021,14 +1023,15 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.ran()[-3:], ["--data-dir", "data/gen/smoke2", "--new-binary-ok"])
         os.remove(self.args)
-        # the third to the fifth smoke runs': formats 3 to 5 (4 since Nov 4, 5 since Nov 5, 6 since Nov 6)
-        for k in (3, 4, 5):
+        # the third to the sixth smoke runs': formats 3 to 6 (4 since Nov 4, 5 since Nov 5, 6 since Nov 6, 7 since
+        # Nov 10)
+        for k in (3, 4, 5, 6):
             dk = self.smoke_folder(name=f"data/gen/smoke{k}", fmt=k)
             code, out = self.run_script("--data-dir", f"data/gen/smoke{k}")
             self.assertEqual(code, 1, out)
             self.assertIn(f"data/gen/smoke{k}/ holds a run that has finished, made by another version of the data "
                           f"generator (format {k}, {T.DATAGEN_FORMAT} now)", out)
-            self.assertIn("--data-dir data/gen/smoke6", out)
+            self.assertIn("--data-dir data/gen/smoke7", out)
             self.assertIsNone(self.ran())
             self.assertFalse(os.path.exists(os.path.join(dk, "run.log")))
         self.smoke_folder(name="data/gen/night", fmt=2)
@@ -1097,6 +1100,44 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn("The run stopped.", out)
             self.assertNotIn("Done.", out)
+
+    def test_use_chimera_runs_that_binary_and_builds_nothing(self):
+        """USE_CHIMERA (Nov 11): a given Chimera (the binary a round was measured with) goes to datagen.run and nothing
+        is built from ../app; a path under the folder or absolute; one that isn't a program stops it first; the
+        CHIMERA_BIN a test shell exports changes nothing."""
+        self.ui.state = "disconnected"
+        given = os.path.join(self.root, "given-chimera")
+        with open(given, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho 'chimera given 0.0.1'\n")  # test fixture, never training data
+        os.chmod(given, 0o755)
+        built = os.path.join(self.root, "wm", "data", "gen", "bin", "chimera")
+        code, out = self.run_script(USE_CHIMERA=given)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Using the Chimera at " + given, out)
+        self.assertIn("chimera given 0.0.1", out)
+        self.assertNotIn("Building Chimera", out)
+        argv = self.ran()
+        self.assertEqual(argv[argv.index("--chimera") + 1], given)
+        self.assertFalse(os.path.exists(built))
+        shutil.copy(given, os.path.join(self.root, "wm", "given"))
+        code, out = self.run_script(USE_CHIMERA="given")
+        self.assertEqual(code, 0, out)
+        argv = self.ran()
+        self.assertEqual(argv[argv.index("--chimera") + 1], os.path.join(self.root, "wm", "given"))
+        for bad in (os.path.join(self.root, "nope"), self.root):
+            if os.path.exists(self.args):
+                os.remove(self.args)
+            code, out = self.run_script(USE_CHIMERA=bad)
+            self.assertEqual(code, 1, out)
+            self.assertIn("USE_CHIMERA isn't a program", out)
+            self.assertIsNone(self.ran())
+        # without it the stand-in app is built, whatever CHIMERA_BIN says
+        code, out = self.run_script(CHIMERA_BIN=given)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Building Chimera", out)
+        self.assertIn("chimera stand-in 0.0.0", out)
+        argv = self.ran()
+        self.assertEqual(argv[argv.index("--chimera") + 1], built)
 
 
 if __name__ == "__main__":

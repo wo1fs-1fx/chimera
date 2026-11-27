@@ -37,9 +37,13 @@ most shared name words (at least one), never an animated or moving one:
   from flat at the geometry line's 1 mm). flat_extrusion (alone): every candidate (the matched objects,
   else every curve and text object, else every geometry object) has 0 faces or is under 1 mm at its thinnest, and
   none is instanced (a curve's own evaluated mesh, which the depsgraph lists as an instance of itself, isn't one).
-- asked_relations: behind, in front of, beside, next to, and above, on top of, below, under, beneath (recorded only),
-  A the thing before the word (this step's), B the one after it (often a dependency's, so judged on the joined run;
-  on the alone run only for a piece that won't be joined, a variant). nested: for every matched pair one is flat
+- asked_relations: behind, in front of, beside, next to, and above, on top of, below, under, beneath (recorded only
+  until the sixth smoke: relation_mismatch since), A the thing before the word (this step's), B the one after it
+  (often a dependency's, so judged on the joined run; on the alone run only for a piece that won't be joined, a
+  variant), judged only when A is read for sure (after the sixth smoke: a name, or a placing verb's or a list item's
+  words right before the relation; "sure"). relation_mismatch: for every matched pair A lies wholly on the other side
+  of B (under it when put above or on top of, on top when put under or below) over B's footprint
+  (stacked_wrong). nested: for every matched pair one is flat
   (under 5 mm), the other solid, and the flat one is buried in the solid one (strictly inside its range on the flat
   axis, overlapping it on the other two); a light, a camera or an empty is never flat (it has no geometry to bury).
   A relation is skipped when the run printed a stand-in for one of its matched objects (a stand_in_keys entry equal to
@@ -55,7 +59,8 @@ Places: 22 read, 1 misread (a camera parented to a rotating empty: right at fram
 "moving" keeps it unmatched), 5 more with words that name no object (harmless: unmatched). Depths: 17 read, 2
 misread (s2 extruding s1's "Leaf", which alone would judge a stand-in; a step that only records a text's extrusion
 value). Relations: 15 read, 8 misread ("under the Film panel", "the above layers", A read from a light's settings or
-from adverbs, the HDRI's sun), 2 of them among nested's own 8; so nested is recorded, never a reason, this round. The
+from adverbs, the HDRI's sun), 2 of them among nested's own 8; so nested was recorded, never a reason, until the
+sixth smoke's round judged only the relations read for sure (HELD_OUT_SURE). The
 first pass (the prototype's readers with this round's changes) read 24, 17 and 16 with 1, 2 and 9 misreads; the
 parenthesis rule, the ordinals and verbs among the stop words, and the animated-clause skip for relations came after
 reading it, so those numbers aren't fully held out.
@@ -86,6 +91,9 @@ PLACE_TELL = ("the step puts the %s at (%s), but %s's box runs from (%s) to (%s)
               "its bottom nor its origin is there")
 DEPTH_TELL = "the step asks for a depth of %s m, but %s has %d faces and is %s m at its thinnest"
 NESTED_TELL = "the step puts the %s %s the %s, but %s (box %s to %s) lies inside %s's box (%s to %s)"
+# relation_mismatch's (after the sixth smoke): a thing put above, on top of, under or below another that lies on the
+# other side of it, over its footprint
+STACKED_TELL = "the step puts the %s %s the %s, but %s (box %s to %s) lies %s %s (box %s to %s)"
 # doubled_depth's (Nov 5): Blender's extrude of a curve or a text goes both ways from it (5.2.2 and 5.0.1, sandboxed:
 # extrude 0.08 gives z -0.08..0.08), the fault of the fourth smoke's bad example
 DOUBLED_TELL = ("the step asks for a depth of %s m, but %s is %s m at its thinnest, twice that: a curve's or a text's "
@@ -99,7 +107,7 @@ NAME_CHARS = (60, 24)  # a slot's names and words in a tell line, then shorter w
 # The fixed runs of 5 words or more between the forms' slots, for hints.echoed_note (through blender_gate.TELL_FORMS):
 # NESTED_TELL has none (its fixed words are at most four in a row between names and numbers)
 TELL_FORMS = tuple(dict.fromkeys(p.strip(" :,()'") for f in (PLACE_TELL, DEPTH_TELL, NESTED_TELL, DOUBLED_TELL,
-                                                              DOUBLED_MESH_TELL)
+                                                              DOUBLED_MESH_TELL, STACKED_TELL)
                                   for p in re.split(r"%[sdr]", f) if len(re.findall(r"\w+", p)) >= 5))
 
 from datagen import blender_gate as bg  # noqa: E402  (after TELL_FORMS: see above)
@@ -109,7 +117,20 @@ from datagen import blender_gate as bg  # noqa: E402  (after TELL_FORMS: see abo
 MISREADS = 2
 HELD_OUT = {"place_mismatch": {"read": 22, "misread": 1}, "flat_extrusion": {"read": 17, "misread": 2},
             "nested": {"read": 15, "misread": 8}, "doubled_depth": {"read": 9, "misread": 1}}
-GATED = frozenset(r for r, c in HELD_OUT.items() if c["misread"] <= MISREADS)
+# After the sixth smoke (Nov 10) a relation is judged only where its thing is read for sure (asked_relations' "sure":
+# a name the clause gives, or the words a placing verb or a list item puts right before the relation word, and an
+# other side that is a place, not a collection, a panel or a file). HELD_OUT keeps the counts of every reading, sure
+# or not, as the rounds before read them; HELD_OUT_SURE has the sure ones, which gate nested and relation_mismatch
+# now: of the same 261 held-out steps' 15 readings 1 is sure, right ("RimLight" behind the leaf; the other 14 have a
+# pronoun, an adverb, an adjective, a light's settings, a UI panel, a collection or the HDRI's sun as the thing, and
+# are left unjudged), so the eval's plans (451 steps, read for this count only) were read too: 3 of their 14 readings
+# are sure, all right, a brick wall plane behind the sign (nested's), a shelf board under the vase and two pallets
+# under the crates (relation_mismatch's). The smoke runs' steps give 5 sure readings, all right, not held out. The
+# reader changed after reading the first pass (articles, how a thing looks, the other side's non-places), so these
+# counts aren't fully held out either.
+HELD_OUT_SURE = {"nested": {"read": 2, "misread": 0}, "relation_mismatch": {"read": 2, "misread": 0}}
+GATED = frozenset(r for r, c in HELD_OUT.items() if c["misread"] <= MISREADS) | \
+    frozenset(r for r, c in HELD_OUT_SURE.items() if c["read"] and c["misread"] <= MISREADS)
 
 NUM = r"[-+\u2212]?\d+(?:\.\d+)?"
 POINT = re.compile(r"\(\s*(%s)\s*,\s*(%s)\s*,\s*(%s)\s*\)" % (NUM, NUM, NUM))
@@ -338,11 +359,58 @@ def _one_way(clause, m, n):
     return None
 
 
+# A relation's thing read for sure (after the sixth smoke): the words right before the relation word in its part of
+# the clause (after the last comma, colon, semicolon or bracket), after a list item's bullet, a placing verb and an
+# article or a count, one to three plain words and nothing else ("Place the coffee table in front of the sofa",
+# "table in front of sofa", "Position the cylinder above the sofa"); never a pronoun, a hedge or an adverb ("Position
+# it above the island", "roughly under the mesh", "just below the text"), nor a part with a number, a sign or a
+# bracket in it
+_SURE_VERB = re.compile(r"^(?:then\s+)?(?:add|adds|adding|create|creates|creating|place|places|placing|put|puts|"
+                        r"putting|position|positions|positioning|set\s+up|sets\s+up|insert|inserts|move|moves|"
+                        r"locate|locates|build|builds|make|makes|model|models|lay|lays|hang|hangs|mount|mounts|"
+                        r"stand|stands)\s+", re.I)
+_SURE_ART = re.compile(r"^(?:the|a|an|one|two|three|four|five|six|\d+)\s+", re.I)
+_UNSURE = {"it", "them", "they", "this", "that", "these", "those", "its", "their", "each", "every", "all", "both",
+           "roughly", "about", "approximately", "around", "just", "directly", "evenly", "slightly", "so", "then",
+           "here", "there", "which", "where", "while", "when", "and", "or", "with", "to", "is", "are", "be", "sits",
+           "located", "positioned", "placed", "set", "under", "over", "in", "on", "at", "of", "for", "from", "by",
+           "the", "a", "an"}  # an article left after the verb's own means a longer phrase ("Registers the node tree")
+
+
+# Words that say how a thing looks, not which it is: a thing read only from these isn't read for sure ("Add a large
+# plane behind the text": "large", the plane's own word being a plain one)
+_LOOKS = {"large", "small", "big", "tiny", "huge", "simple", "plain", "white", "black", "dark", "bright", "grey",
+          "gray", "thin", "thick", "tall", "short", "wide", "narrow", "long", "low", "high", "round", "square", "flat",
+          "single", "extra", "another", "main", "basic", "soft", "hard", "glossy", "matte", "clear", "transparent"}
+# What a relation's other side names that is no thing in the scene: a hierarchy, a panel, a file ("under a new
+# collection", "under the Film panel", "next to the script")
+_NOT_PLACE_B = {"collection", "collections", "folder", "folders", "panel", "panels", "tab", "tabs", "menu", "layer",
+                "layers", "properties", "settings", "section", "header", "heading", "node", "nodes", "tree",
+                "modifier", "modifiers", "group", "groups", "hierarchy", "parent", "category", "film", "output",
+                "name", "zero", "script", "file", "files", "directory", "path", "list", "stack", "editor", "outliner"}
+
+
+def _sure_thing(clause, pos, a):
+    """Whether the thing words a (as _thing_words read them) are the words a placing verb or a list item puts right
+    before the relation word at pos (_SURE_VERB, _UNSURE), one to four of them with one at least that isn't only
+    how it looks (_LOOKS)."""
+    part = re.split(r"[,;:(\[]", clause[:pos])[-1]
+    part = re.sub(r"^\s*(?:[-*\u2022\u2013]|\d+[.)])?\s*", "", part)
+    part = _SURE_VERB.sub("", part.strip(), count=1)
+    part = _SURE_ART.sub("", part, count=1).strip()
+    words = part.split()
+    if not 1 <= len(words) <= 4 or any(not re.fullmatch(r"[A-Za-z][A-Za-z-]*", w) or w.lower() in _UNSURE
+                                       for w in words):
+        return False
+    return bool(a) and _telling(part) == list(a) and any(w.lower() not in _LOOKS for w in a)
+
+
 def asked_relations(plan, i):
     """The places step i's instructions give one thing against another: [{"phrase", "rel", "a": words, "a_quoted",
-    "b": words, "b_quoted"}]: behind, in front of, beside, next to (nested's), above, on top of, below, under,
-    underneath, beneath (recorded only). A, the thing before the word, is step i's own (_mine); B, after it, may be
-    a dependency's."""
+    "b": words, "b_quoted", "sure"}]: behind, in front of, beside, next to (nested's), above, on top of, below, under,
+    underneath, beneath (relation_mismatch's, since the sixth smoke). A, the thing before the word, is step i's own
+    (_mine); B, after it, may be a dependency's. "sure" when A is a name the clause gives or the words a placing verb
+    or a list item puts right before the word (_sure_thing): only a sure relation can fail a piece."""
     text = plan["steps"][i].get("instructions") or ""
     out = []
     for _, clause in _clauses(text):
@@ -355,8 +423,10 @@ def asked_relations(plan, i):
             a, aq = _thing_words(clause, m.start())
             if not a or not b or not _mine(plan, i, a, aq):
                 continue
+            place = not any(w.lower() in _NOT_PLACE_B for w in b)  # "under a new collection" is no place
             out.append({"phrase": clause[max(0, m.start() - 30):m.end()].strip(), "rel": rel, "a": a,
-                        "a_quoted": aq, "b": b, "b_quoted": bool(bq)})
+                        "a_quoted": aq, "b": b, "b_quoted": bool(bq),
+                        "sure": place and (aq or _sure_thing(clause, m.start(), a))})
     return out
 
 
@@ -644,10 +714,12 @@ def _stood_in(row, keys):
 
 def relation_states(asked, probe, stand_in_keys=()):
     """For each relation asked: ("fits", None), ("fault", tell line) for behind, in front of, beside or next to when
-    every pair of the objects named like A and like B has one flat and buried in the other (buried), ("recorded",
-    holds) for above, on top of, below and under (A's centre over B's top less a tolerance, or under its bottom),
-    ("unmatched", None) when either side names no object of the run's, or ("stand_in", None) when the run printed a
-    stand-in for one of the matched objects (_stood_in)."""
+    every pair of the objects named like A and like B has one flat and buried in the other (buried), ("unsure", the
+    line) for such a fault whose A wasn't read for sure (asked_relations' "sure"), ("fault", tell line) for above, on
+    top of, below and under, read for sure, when every pair lies on the other side over B's footprint
+    (stacked_wrong; since the sixth smoke), else ("recorded", holds) for those (A's centre over B's top less a
+    tolerance, or under its bottom), ("unmatched", None) when either side names no object of the run's, or
+    ("stand_in", None) when the run printed a stand-in for one of the matched objects (_stood_in)."""
     rows = geom_rows(probe) + point_rows(probe)
     out = []
     for a in asked:
@@ -664,18 +736,44 @@ def relation_states(asked, probe, stand_in_keys=()):
                 tol = max(0.01, 0.05 * (y["hi"][2] - y["lo"][2]))
                 cz = (x["lo"][2] + x["hi"][2]) / 2
                 return cz >= y["hi"][2] - tol if a["rel"] in ABOVE else cz <= y["lo"][2] + tol
-            out.append(("recorded", all(holds(x, y) for x in A for y in B)))
+            held = all(holds(x, y) for x in A for y in B)
+            flipped = [(x, y) for x in A for y in B if stacked_wrong(x, y, a["rel"])]
+            if not a.get("sure") or len(flipped) < len(A) * len(B):
+                out.append(("recorded", held))
+                continue
+            x, y = flipped[0]
+            side = "under" if a["rel"] in ABOVE else "on top of"
+            out.append(("fault", _line(STACKED_TELL, [(0, " ".join(a["a"])), (1, a["rel"]), (2, " ".join(a["b"])),
+                                                      (3, x["n"]), (6, side), (7, y["n"])],
+                                       {4: _corner(x["lo"]), 5: _corner(x["hi"]), 8: _corner(y["lo"]),
+                                        9: _corner(y["hi"])})))
             continue
         bad = [(x, y) for x in A for y in B if buried(x, y)]
         if len(bad) < len(A) * len(B):
             out.append(("fits", None))
             continue
         flat, solid = sorted(bad[0], key=lambda r: _thinnest(r) >= FLAT)
-        out.append(("fault", _line(NESTED_TELL, [(0, " ".join(a["a"])), (1, a["rel"]), (2, " ".join(a["b"])),
-                                                 (3, flat["n"]), (6, solid["n"])],
-                                   {4: _corner(flat["lo"]), 5: _corner(flat["hi"]), 7: _corner(solid["lo"]),
-                                    8: _corner(solid["hi"])})))
+        line = _line(NESTED_TELL, [(0, " ".join(a["a"])), (1, a["rel"]), (2, " ".join(a["b"])), (3, flat["n"]),
+                                   (6, solid["n"])],
+                     {4: _corner(flat["lo"]), 5: _corner(flat["hi"]), 7: _corner(solid["lo"]), 8: _corner(solid["hi"])})
+        out.append(("fault", line) if a.get("sure", True) else ("unsure", line))
     return out
+
+
+def stacked_wrong(x, y, rel):
+    """Whether box x, put above or on top of box y (rel in ABOVE), lies wholly under it, or, put under, below or
+    beneath it, wholly on top of it, standing over its footprint: x's middle within y's box on both level axes (a
+    tolerance of max(1 cm, 5% of y's side)). A thing beside the other's footprint says nothing: in a flat layout
+    "below the logo" may mean lower in the picture, not in z. A light, a camera or an empty counts by its place."""
+    for k in (0, 1):
+        tol = max(0.01, 0.05 * (y["hi"][k] - y["lo"][k]))
+        c = (x["lo"][k] + x["hi"][k]) / 2
+        if not y["lo"][k] - tol <= c <= y["hi"][k] + tol:
+            return False
+    tol = max(0.01, 0.05 * (y["hi"][2] - y["lo"][2]))
+    if rel in ABOVE:
+        return x["hi"][2] <= y["lo"][2] + tol
+    return x["lo"][2] >= y["hi"][2] - tol
 
 
 def relation_faults(asked, probe, stand_in_keys=()):

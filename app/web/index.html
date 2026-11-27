@@ -138,6 +138,12 @@
           <div class="installed engines" id="engines"></div>
           <div class="spaced"></div>
         </div>
+        <div id="drives-wrap" hidden>
+          <div class="section-head"><h2 class="section-title">Drives</h2><span class="section-note">Where engines read their models from: faster drives, faster replies</span><button class="btn small quiet" data-drv="refresh">Check again</button></div>
+          <div id="drives-job"></div>
+          <div class="drives" id="drives"></div>
+          <div class="spaced"></div>
+        </div>
         <div class="section-head"><h2 class="section-title">Installed</h2><span class="section-note" id="installed-note"></span></div>
         <div class="installed" id="installed"></div>
         <div class="section-head spaced"><h2 class="section-title">Tools</h2><button class="btn small quiet" id="btn-rescan">Check again</button></div>
@@ -217,6 +223,7 @@
             <input type="file" id="folder-attach" webkitdirectory multiple hidden>
             <label class="sel"><span>Model</span><select id="sel-model"></select></label>
             <label class="sel" id="think-wrap" hidden title="How much the model thinks before it answers: more takes longer"><span>Thinking</span><select id="sel-think"></select></label>
+            <label class="sel ctx-sel" id="ctx-wrap" hidden title="How many tokens the model holds at once: the whole chat, its thinking and its answer. A bigger window takes more memory, and the model restarts with it on your next message."><span>Context</span><input type="range" id="ctx-range" min="0" max="12" step="1" aria-label="Context window"><output id="ctx-val" for="ctx-range"></output></label>
             <label class="sel" id="device-wrap"><span>Run on</span><select id="sel-device"></select></label>
             <label class="check"><input type="checkbox" id="chk-private"><span>Only my devices</span></label>
             <label class="check" id="task-wrap" title="Hydra splits a bigger task into steps and runs them on several computers at once"><input type="checkbox" id="chk-task"><span>Long task</span></label>
@@ -224,6 +231,7 @@
             <button class="btn primary send" type="submit" id="btn-send">Send</button>
           </div>
           <div class="engine-line" id="engine-line" hidden></div>
+          <div class="ctx-line" id="ctx-line" hidden></div>
         </form>
       </div>
     </div>
@@ -253,6 +261,8 @@
         <label class="row"><span>Your name</span><input class="field" data-setting="owner" spellcheck="false"></label>
         <p class="fine" id="owner-hint">Friends see this next to your credits.</p>
       </section>
+
+      <section class="panel" id="settings-memory"></section>
 
       <section class="panel">
         <h2 class="section-title">Lending</h2>

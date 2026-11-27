@@ -2604,3 +2604,643 @@ stored replies), Blender 5.2.2 and 5.0.1 sandboxed (`pysandbox.run_tool` or the 
   call; the code steps' calls replay from the cache (their notes and Chimera's requests are unchanged), a section
   after Blender steps whose pieces change doesn't, and blender-0008-00 s6 draws a told try. Its audit says whether the
   round won the 3-5 more Blender examples the analyst and the notes part estimated. Then the nights.
+
+## After the sixth smoke (Nov 10)
+
+The sixth smoke run (`results/DATAGEN-SMOKE.md`, "Sixth smoke run": the fifth run's 8 seeds into `data/gen/smoke6/`)
+built 13 Blender examples instead of 9, but a blind audit graded 7 of them bad, a blind regrade agreeing, so usable
+Blender examples fell from 9 to 6. The user approved a quality round ("Yes, quality round") in answer to "Start a
+quality round on what the bad examples got wrong?", after a message that proposed checks for each of the bad examples'
+faults, the three generator bugs the drop checkers found, and a teacher note for plan wording that goes against
+Chimera's rule, all data generation only. Nothing in `app/` changed (Chimera's request text, the contract, the validator
+and its limits, `aloneScript`, the names sheet), nor hydra's planner, reviewer and Head-check prompts; `handoffLineMax`
+(300), `MAX_TARGET_TOKENS` (3,500) and the values steps' waiver of `handoff_long` are as they were, and nothing here
+answers an open contract question (the values steps' provides limit, what `SETTINGS_sN["output"]` holds for a .blend and
+a render, a values step's request showing no goal). The audit's own folders were lost when the Mac restarted; the
+round's `AUDIT-FACTS.md`, kept as `results/SIXTH-AUDIT.md`, carried every grade, fault and measurement: U01 to U39
+for the sixth run's 13 Blender examples, the graded entries of smoke3-5, and the three bugs. It was built in two parts against the same tree
+and the sixth smoke's binary (`458dcbfc…`), the scene checks (items A-D and G) and the handoff and reply checks with the
+bugs and the plan notes (E, F and H-K), then joined (Integrated, below). Where a section above says otherwise, this list
+wins. Every number is offline, on the stored records of smoke2-6 (where said, also the first smoke's, the helper's raw
+plans and the eval's), Blender 5.2.2 and 5.0.1 sandboxed through the gate's own runner or `pysandbox.run_tool`, with no
+model call.
+
+- **Formats.** `task.DATAGEN_FORMAT` 7, once for the round: a format-6 record was drawn by another policy (a repair that
+  failed before its gate drew one more turn with its base's crash, item I; no plan notes, item K) and judged by other
+  rules (eight new reasons, `nested` a reason, new tell lines, a reply that speaks of its step's earlier tries refused),
+  so smoke6's records are another format's now, as smoke2-5's are: a tasks start makes them again, the build drops them
+  (`old_format`), and a finished folder of them is refused. `run.py` and `run_datagen.sh` suggest `--data-dir
+  data/gen/smoke7` for the seventh smoke. `blender_gate.RUN_FORMAT` 6, once too: the measuring records image and
+  environment texture nodes with no image whose output reaches the world or a material (`tex`, item C), so a format-5
+  run can't say whether a world renders magenta. Its cost: no cached run of format 5 is reused, the scene check's goal
+  runs (`blender-goal`, keyed with it) included; that is Blender time only, never a model call (offline, the 541 gated
+  tries of smoke2-6 took 654 runs, 2,616 Blender processes, in about 19 minutes at four at a time). The seventh smoke
+  pays nothing more for it: its run cache starts empty anyway, since only smoke6's calls are seeded (as for every
+  smoke), and a rebuilt binary changes every run key too (its sha256 is in it). A fresh run also reads its stand-in
+  lines with `marker_lines` (item H), where a cached one kept the reading it was made with (only a run's output tail is
+  cached). The other checks read what format-5 runs already print (the lights' and cameras' directions, the geometry
+  line's boxes, types and splines, the alone sizes), and a run with no `tex` leaves `empty_texture` unjudged, never
+  failed.
+- **A light or camera aimed wrong by its own rotation (`datagen/claims.py`, new: `claim_of`, `aim_claims`;
+  `blender_gate`: `piece_claims`, `claim_states`, `asked_targets`, `target_states`, `_target_of`, `_aim_off`,
+  `_aimed_rows`, `AIM_TOWARD_MAX`; reasons `aim_claim`, new, and `aim_mismatch`, wider; item A).**
+  - *Why aim_mismatch missed both.* `asked_aims` reads only a "down" (or a ceiling or overhead light) in the step's own
+    words. U12's step puts "two side spotlights ... at the left- and right-hand walls" and gives no direction; U29's
+    puts the softbox "to illuminate the scene evenly", and its "pointing toward the logo" is the rim light's, a point
+    light. Both directions were claimed only in the pieces' own comments: "# Point towards room centre" over
+    `rotation_euler = (radians(90), 0, ±radians(90))` (measured (-1, 0, 0) at (-3, 0, 2) and (1, 0, 0) at (3, 0, 2),
+    both versions, sandboxed), and `"softbox_rotation": (math.radians(90), 0.0, 0.0),  # point down -Z` (measured (0, 1,
+    0)). Nothing read a piece's comments.
+  - *The piece's own words (aim_claim).* A comment on a rotation's line, or a block of comment lines right above one
+    (the next three statements, no blank line between), that says the thing points, aims, faces, looks, shines or emits
+    down (or -Z, or at the floor), toward a signed axis, at the origin, at a point "(0, 0, 0)", at the middle of the
+    room or the scene, or at a thing it names. Not a negation before the verb, "away from", a hedged down ("slightly",
+    "optional"), a tilt or an angle (part of a direction), a local axis ("lights emit along their local -Z" is Blender's
+    fact), what the default does ("Default camera points -Z", "by default"), "point light" (a noun), nor "down the
+    negative Y axis", "looking down +X" or "along the X axis" (they may say where it looks from: the first smoke's
+    corridor camera read so was a false fire, found by hand and fixed). The rotation is an assignment to
+    `X.rotation_euler` (or a part of it, or rotation_quaternion), a dict entry whose key says rotation, or a call's
+    rotation keyword; its object is the name the code gives X (`bpy.data.objects.new`'s, a literal or a SETTINGS_sN
+    value, `X.name =`, `objects.get`), a call's name, or else the words of X's or the key's name matched to one light or
+    camera (best match, unique). An object given a constraint, an animated or moving one, a point light, are left out.
+    Held to the measured direction: down within 60° of straight down (z at most `AIM_DOWN_Z`, as the step's "down"), an
+    axis or a target within `AIM_TOWARD_MAX` 60°. The stored claims that hold are within 10° (track-to and to_track_quat
+    pieces), the faults 90° to 180° off. The origin, a point, an axis and down are judged on the alone run; the middle
+    of the scene (the box of the run's own geometry, the origin when it has none: the piece's own frame) and a thing
+    (the box of the objects named like it, never a stand-in) on the joined run, and there only for a claim tied by its
+    exact name and among the lights the piece's own alone run made (`own_aimed`), so a dependency's light is never taken
+    for it. Tell: "the piece's own comment on its line 23 says Softbox points down, but it emits along (0, 1, 0), not
+    down (z should be at most -0.5): turn it so it does, or let the comment say where it points".
+  - *The step's words (aim_mismatch).* `asked_targets` reads, a clause at a time, a light or camera pointed, aimed,
+    facing or looking at the origin, a point, the middle or a thing ("`Spot_A`: ..., rotation pointing at the logo",
+    "Create a Camera named `Cam_Main` ... looking at the origin"), its subject the name the clause gives, else its light
+    or camera words; not a hedged clause ("e.g.", "roughly"), not one that orbits, animates or follows, not a point
+    light. `target_states` fails it when none of the piece's lights or cameras of that kind (the named one when the run
+    has it) is within 60°.
+  - *Hard or soft.* aim_claim is soft on a step a later one depends on (`task.SOFT_IF_USED`; at the alone stage it is in
+    `blender_gate.SIXTH_SOFT`, so `SOFT_GATE`, and the piece still gets its joined check): a habit a told batch can fix
+    (turn the light, or let the comment say where it points), and the piece still builds what its dependents use.
+    aim_mismatch stays hard, as the step's "down" was.
+  - *Measured* (the scene part, on every gated Blender try of the six smoke runs, 646: 184, 87, 79, 92, 102, 102, gated
+    again by this tree and the tree before; smoke and smoke2-3's 484 runs made again in the sandbox, since their stored
+    runs are older formats). The comment reader ties 32 claims to an object (alone 28: 8 hold, 8 faults, 12 with no such
+    object in the run; joined 4: 3 faults, 1 unmatched), and the step reader 57 targets (29 hold, 28 unmatched or a
+    stand-in), none a fault. aim_claim fires on 9 tries: smoke6's U29 (blender-0002-02 s3 c2) and U12 (n-blender-0000-01
+    r2 s4 c3: the middle of that joined run's objects, (0, 0.07, 0.98), is 161° off for each spot); smoke4's
+    n-blender-0000-01 r2 s4 c1 (not kept: Side_Left at (-2, 0, 1) "toward the centre of the room (0,0,0)" emits (0, -1,
+    0), Side_Right "face centre" (0, 1, 0), 90° off; its step's example is c0, Z12 weak, untouched); and 6 that today's
+    gate already fails, each a ceiling light turned up under a "point down" comment: smoke5's n-blender-0000-01 r1 s3 c0
+    and c3 (D14's, dropped; also aim_mismatch), the first smoke's r2 s3 c3 (kept there) and its failed_dep variant's c1
+    and c2 (aim_mismatch), and the first smoke's r1 s4 r0 (joined_dupes). Every fire read by hand: right. The step
+    reader's new targets fire on none, so that reader is unproven beyond its tests.
+- **A place relative to another named thing (`geometry.asked_relations`' "sure", `_sure_thing`, `_LOOKS`,
+  `_NOT_PLACE_B`, `stacked_wrong`, `relation_states`, `STACKED_TELL`, `HELD_OUT_SURE`, `GATED`; `blender_gate`'s
+  "stacked" rows; reasons `nested`, now gated, and `relation_mismatch`, new; item B).** U01's backplate (z -0.01) inside
+  the logo's -0.075..0.075 was already measured on its joined run as nested's fault, but nested was recorded only: its
+  reader misread 8 of 15 held-out readings. Now a relation is judged only where its thing is read for sure: a name the
+  clause gives, or one to four plain words a placing verb or a list item puts right before the relation word ("Place the
+  coffee table in front of the sofa", "table in front of sofa"), never a pronoun, a hedge, an article after the verb's
+  own, a number or a bracket, nor only how a thing looks ("Add a large plane behind the text"), and the other side a
+  place, not a collection, a panel or a file. Read so, nested (a flat thing buried in the solid one it is to stand
+  behind, before or beside, as before) is a reason, and the vertical relations get one, relation_mismatch: a thing put
+  above or on top of another that lies wholly under it, or put under or below that lies wholly on top, while its middle
+  stands over the other's footprint (beside it says nothing: a flat layout's "below the logo" may mean lower in the
+  picture). Both judged on the joined run (a variant's alone run), never on a stand-in for either side, and both soft
+  always (`SOFT_MEASURED`, `task.SOFT_REASONS`), as nested and place_mismatch were. An unsure reading's fault is kept as
+  `unsure_fault`, counted in REPORT.md's recorded-only faults.
+  - *Held out.* `HELD_OUT` keeps every reading's counts as before; `HELD_OUT_SURE` has the sure ones, which gate: of the
+    261 held-out steps' 15 readings 1 is sure and right ("RimLight" behind the leaf), the other 14 (a pronoun, an
+    adverb, an adjective, a light's settings, a UI panel, a collection, the HDRI's sun) unjudged; so the eval's plans
+    were read too, for this count only (451 steps, 14 readings): 3 are sure, all right (a brick wall plane behind the
+    sign; a shelf board under the vase and two pallets under the crates). nested 2 read, 0 misread; relation_mismatch 2,
+    0. The smoke runs' steps give 5 sure readings, all right, not held out. The reader was changed after reading the
+    first pass (articles, how a thing looks, the other side's non-places), so the counts aren't fully held out either.
+  - *Measured.* nested fires on 4 tries: smoke6's U01 (blender-0008-00 s2 c2, kept, built) and its sibling c1 (also
+    skipped_input), and smoke2's X06 (s2 c0, kept and built there, bad; skipped_input already fails it today) and its
+    sibling c1. relation_mismatch fires on none (its one judged reading, "Position the cylinder above the sofa", holds).
+    Confirmed in the sandbox runs: Backplate -1..1 × -1..1 at z -0.01 inside Acme_Logo's z -0.075..0.075 joined (smoke6)
+    and -0.15..0 (smoke2), both versions. U01's step has a passing alternate, c3 (its backplate at z -0.1, behind the
+    logo), which the judge would be asked about in its place.
+- **A fallback that renders magenta (the measuring's `tex` in `MEASURE_EPILOGUE`, `texture_faults`, `TEX_TELL`; reason
+  `empty_texture`, new; `RUN_FORMAT` 6; item C).** After the run the measuring walks the scene's world and every
+  material on its objects back from the active output along the links (muted links and nodes left out) and records each
+  image or environment texture node with no image whose output reaches it (at most 8, apart from the rows and after the
+  budget, deprecation warnings held off). A fault only when every version records it, on the alone run (the piece's own
+  trees; the joined run's are its dependencies' too). Measured, not read from the code: in the gate the input file is
+  always missing, which is exactly the fallback the piece wrote. Why it matters, measured in both Blenders, sandboxed: a
+  Cycles render of an environment or image texture with no image, in the world or a material, or one whose file is
+  missing, gives (0.79, 0.47, 0.80), where the grey it set gives (0.67, 0.67, 0.66); EEVEE can't run in the sandbox.
+  Told: "Environment Texture in the world World feeds Background.Color but has no image, so a render shows the
+  missing-image colour (magenta) there instead of what the piece set: link a texture node only once its image has
+  loaded". Soft on a step a later one depends on (`SOFT_IF_USED`, `SIXTH_SOFT`): a told batch can link the texture only
+  once its image has loaded, and the piece still builds what its dependents use.
+  - *Measured.* Only blender-0008-00 s3 and s5 make a texture node in any stored try (36 distinct tries); all 61 tries
+    of those steps were run again with the new measuring (89 runs), and the first smoke's 184 too: it fires on 4,
+    smoke6's U06 (s3 c3, kept, built), smoke5's s3 c2 and c4 (not kept) and the first smoke's s3 c5, and each, rendered
+    alone in Cycles in both Blenders (sandboxed), gives (0.791, 0.465, 0.796) where it set (0.5, 0.5, 0.5), (0.8, 0.8,
+    0.8) and (0.05, 0.05, 0.08) beside it; smoke5's kept s3 c6 (D27, weak), not fired, renders its own dark grey (0.16,
+    0.17, 0.18). s5's joined runs carry s3's empty texture and are rightly not judged.
+- **Placeholder lettering (`asked_letters`, `placeholder_fault`, `claims.placeholder_words`, `PLACEHOLDER_TELL`; reason
+  `placeholder_text`, new; item D).** What can be judged without false alarms: the step's words ask for the letters,
+  lettering, a wordmark, a word or a text with the word in quotes right after (two letters at least; a name or a title
+  in quotes is a node group's or a file's, "a cover letter" asks for none: `asked_letters` reads exactly blender-0002-02
+  s1 among the six runs' Blender steps, the TechPulse logo step among the 261 held-out ones, and only two writing steps'
+  headings among the eval's 451, which the Blender gate never sees), every version's alone run made no text object
+  (FONT) of the piece's own, the piece's own words (code, docstrings and handoff) say its shape stands in (a placeholder
+  about a shape, "roughly resembles", "rough outline", a simplified or approximated word, letters or outline, "a real
+  implementation would", "you would replace"), and no curve of the piece's has as many splines as the word has letters.
+  Measured, alone. U31: one curve, 1 spline for the 5 letters of "P u l s e", 3D with full fill, 96 faces, no caps (both
+  versions), its docstring "Very simple placeholder that roughly resembles the word". Told to make the letters with a
+  text object (a FONT curve whose body is the word). Soft on a step a later one depends on (`SOFT_IF_USED`,
+  `SIXTH_SOFT`): a told batch can use a text object, and the piece still builds what its dependents use.
+  - *Measured.* Only blender-0002-02 s1 asks for letters in the six runs (25 stored tries). It fires on 2: smoke6's U31
+    (c2, kept, built) and the first smoke's c1 (kept and built there: one spline, "Simplified placeholder Bézier
+    points"; doubled_depth and output_missing already fail it today). Not on the tries that make a text object, nor on
+    smoke5's c0 ("placeholder block-style letters", five splines for five letters), nor on a placeholder that is no
+    shape ("temp_blend ... # placeholder"); smoke4's c4 and smoke6's c1 crash before it.
+- **Code kept in strings that nothing runs (`datagen/code_strings.py`, new; `blender_gate.build_facts`, reason
+  `code_in_strings`; item E).** smoke6's n-blender-0000-00 s4 c4 (U27, bad), a combine step, rewrote s2's and s3's code
+  from memory as string literals (57 and 32 lines) stored in ctx; D13 rebuilt a script with `inspect.getsource`. Now a
+  Blender piece fails `code_in_strings` when a string of it that isn't a docstring holds two lines or more and parses as
+  Python (dedented, an f-string's fields as names) with another step's names in it (`build_sM`, `SETTINGS_sM`,
+  `_sM_...`) and two statements or more, or at least 5 statements of which 3 name bpy (a script of its own), or when it
+  calls `inspect.getsource` and names another step's `build_` or `SETTINGS_` anywhere; nothing counts when the piece
+  passes code to exec, eval or compile. Read from the code, so a `build_facts` reason (`FACT_REASONS`), told whatever
+  else fails the piece ("the piece keeps a script of bpy calls in strings at lines 32 and 82, which nothing runs:
+  Chimera puts every step's piece in one script by itself, so build_s4 should do only what this step asks, as plain
+  code", at most `FAILURE_CHARS`), and soft only on a step a later one depends on (`SOFT_IF_USED`: such a piece may
+  still hand its own work on), as the build facts are; it is ranked with the alone run (`_BLENDER_STAGES`), and the
+  record's `facts` carries `code_strings` when it fires.
+  - *Measured.* On every stored Blender try of smoke-smoke6 it fires on 10 (none of the first smoke's 258; smoke2-5 1
+    each, smoke6 6), 8 steps, 6 seeds: smoke2-5's n-blender-0000-00 s2 (one try each, a 134-172 line script in a string
+    that failed the validator anyway), and smoke6's n-blender-0000-00 s2 c0, s4 c4 (U27) and c5, n-blender-0000-01 r1 s4
+    c0 (D13), r2 s6 c0 and c3. Of the graded and built entries only U27; 3 of the 10 reach the gate (U27, s4 c5 and
+    D13), the rest stop at the validator.
+- **A present dependency, or an input file, called missing (`dep_honesty.said_missing`, `check`'s new keywords
+  `stood_in` and `mode`, `SAID_TELL`, `FILE_TELL`, `SAID_FORMS`; `task.Round.honest`, `build.fact_drops`; item F).** The
+  converse of dep_claimed. U01 and U39 (bad) say "assumed: Acme_Logo missing, stand-in created" beside "uses: Acme_Logo
+  from s1" while s1's piece is in the request and the join prints no stand-in, and U06 (bad) "assumed: studio.exr
+  missing, fallback to grey background", which no worker can know before the piece runs on the person's computer. Now a
+  clause of the assumed line (its sentences) or a uses item that says, right beside the name (missing, absent, not
+  found, not present, not available, unavailable, does not exist, not provided or supplied, up to two words like
+  "object" or "HDRI file" between, or the item's own brackets), that something a present dependency hands on is missing
+  (its provides line's names, as the request shows them, and the ctx keys its piece writes; or the step itself, "s1
+  failed") fails `dep_said_missing:<sid>`, and in Blender mode one that says so of an input file (by its extension)
+  fails `file_said_missing`; a sentence with a condition's word (if, when, unless, in case, may, might, could, would,
+  should, alone, otherwise, whether, expected) says nothing so ("if acme.svg is missing from the working directory a 1 m
+  plane is built", U18, ok), a dependency's name the joined run printed a stand-in for is excused (`stood_in`, the
+  gate's `stand_in_keys`; a file's stand-in shows it missing where the check ran, not on the person's computer, so it
+  excuses nothing), and so is a file the step's own words call missing. Soft (`SOFT_REASONS`, as dep_claimed is: the
+  piece serves its dependents as it is), past the whole gate (`DEP_STAGE`), with a line that quotes the clause and asks
+  for it as a condition ("if Acme_Logo is missing, ...") or not at all; the record's `dep_honesty` carries `said`. The
+  build's dep_claimed filter (`fact_drops`) carries them too, with the kept item's stand-in keys and the example's mode.
+  - *Measured.* On every stored try of smoke-smoke6 with a handoff (all modes) it fires on 30 tries (4, 6, 6, 3, 2, 9),
+    14 steps, 8 seeds, 23 gpt-oss and 7 qwen3.8, every one Blender, 11 of them (all in smoke2-6) reaching dep_honesty;
+    read by hand, each says as a fact that a present dependency's object (Acme_Logo, Cam_Main, s1's settings) or an
+    input file (studio.exr, acme.svg, forest.blend) is missing. Graded entries: U01, U06 and U39 (bad, its targets) and
+    U24 (weak: smoke6's blender-0008-00 s5, "studio.exr absent so s3 fell back to grey world", repeating s3's unknowable
+    claim as a fact; read, real); built but not graded here: smoke2's blender-0008-00 s1 c3 ("missing acme.svg fallback
+    placeholder plane"; read, real); no ok entry (U18's line is a condition). The build's backstop, run on every built
+    example of smoke-smoke6 with the stored records, newly drops 5 of 226: smoke2's blender-0008-00 s1 and smoke6's U01,
+    U06, U39 and U24; nothing else in `fact_drops` or `_teacher_note` changes on any built example.
+- **The step's own sizes on the joined run (`values_deps`, `VALUES_SIZE_TELL`, `_sixth`'s joined part; reason
+  `values_size`, new; item G).** `size_mismatch` judges a size the step's own words give on the alone run only, where a
+  dependent's reads of a values step's keys fall back to its own defaults (U22 printed the stand-in line for each). Now
+  a size of the step's own words that fit on the alone run is measured again on the joined run, only when a step it
+  depends on directly that only defines values (`_VARIABLES_STEP`'s title, as `asked_sizes` reads them) is in the join;
+  a fault when every version's joined measure misses it (`size_states`, the same tolerance and cuts). U22: 0.6 × 0.6 ×
+  0.9 m in the step's words, chimera_stove 0.75 × 0.75 × 0.9 joined (s1's guess), its box -0.075..0.675 in y cutting
+  0.125 m into the fridge's -0.65..0.05. Told with the size line and "the step's own words give this size", which states
+  the fact and decides no contract question. Soft on a step a later one depends on, ranked with the joined run.
+  - *Measured.* 68 such sizes on the stored joined runs: 65 hold, 3 faults, all n-blender-0000-00 s2's stove: smoke6's
+    U22 (c5, kept, built) and smoke5's c2 (kept there as a soft keep, silent_default, no example; its joined stove 0.7 ×
+    0.6) and c4 (qwen3.8, not kept).
+- **Bug 1: the stand-in check read printed source (`blender_gate.marker_lines`, `has_stand_in`, `stand_in_keys`; item
+  H).** smoke6's n-blender-0000-01 r1 s4 c0 (an export step, drop D13) rebuilt a script from the other steps' functions
+  with `inspect.getsource` and printed it, so s3's source line `print("chimera: stand-in sofa")` was in the output, and
+  the gate, which searched the whole output for the marker, failed the try on `stand_in` (key sofa) though no stand-in
+  was made. Now only the lines the marker's print makes count: a line that starts with the marker, leading spaces aside
+  (with marker_text's hyphens). All 710 marker prints of the stored Blender tries of smoke-smoke6 are a literal, an
+  f-string or a % format that starts with the marker, none with `sep` or `end`, so each prints such a line; printed
+  source, a traceback's source line and a JSON report quoting one read as no stand-in. Of every stored Blender try 5
+  pieces could print source (`__file__`, `inspect.`), and D13 is the only one whose gate had a stand-in. D13's piece
+  through the gate again with fresh runs (both Blenders, sandboxed): the tree before reads `stand_in` with key sofa on
+  its joined run, this one none; the try now fails `code_in_strings` (item E) instead.
+- **Bug 2: a repair's stale crash (`task.Round.repair`; item I).** Each repair was made with `crash=base["crash"]`,
+  which only its gate overwrote; a repair that failed before its gate (precheck) kept its base's crash, so the loop went
+  on and the next turn's request showed that repair's piece with its base's crash: smoke6's n-blender-0000-01 r2 s3 r1
+  (drop D27) quotes "line 70 in build_s3: mat_sofa = _s3_get_obj("mat_sofa", _create_fallback_mat("Sofa"))", which isn't
+  in the piece it shows. Now a repair's own crash is only its gate's (None until the gate runs; `inputs["crash"]` keeps
+  the one it was asked about), so a repair that fails before its gate ends the repairs, as one that fails its gate
+  without a crash always has, and its base's crash no longer joins the next notes as its own. Of the 44 stored repairs
+  of smoke2-6, 2 were such a turn: smoke5's blender-0002-02 s1 r1 (turn 1 failed `saves_or_renders`; r1 kept as a soft
+  keep, no example: shrink 0.119) and smoke6's r2 s3 r1 (turn 1 failed `top_level_code`; r1 kept as the step's piece, an
+  example by the task's rules at share 0.038, but not among smoke6's built examples, whose failed-dependency share
+  dropped 2). smoke6's r2 s3 now asks no second turn; its 2 qwen3.8 samples and a judge decide it, and its piece was a
+  dependency of s5 and s6; smoke5's s1 goes the same way (2 qwen3.8 calls).
+- **Bug 3: a target that talks about earlier tries (`hints.tries_talk`, `TRIES_TALK`, `TRIES_MODES`, `prose_of`;
+  `task.Round.precheck` and `build._teacher_note`; item J).** smoke6's n-blender-0000-01 r2 s5 c4 (qwen3.8, drop D17)
+  opens "Key pitfalls from previous failures: `Action.fcurves` doesn't exist in newer Blender ...", a paraphrase of the
+  told notes. Before this round the echo check passed it (with the told lines its request had, precheck passed it: stage
+  gate:lint; its words repeat no 8-word run of a note), and so did `version_leak` and `notes_leak` ("in newer Blender",
+  without "the"); normalise adds and removes no words. Now precheck refuses, as `teacher_note` with `echoed`
+  "tries_talk", a reply whose prose (outside every fenced block but the handoff's) speaks of its step's earlier tries in
+  words its request doesn't hold: previous, prior, earlier, past, former or last before failures, attempts or tries,
+  failed before attempts or tries, a pitfall from, of or that broke, a lesson from or learned from; in the code modes
+  only (blender, python-script, files: qwen3.8 is their second sampler, and a section may speak of a project's earlier
+  attempts); the build asks it too. Code about its own reruns ("# clean up any previous run", a retry loop's "previous
+  attempt") is no leak, nor is a plan step's own "the previous attempt" said back. It is not edited out: the reply is
+  refused, as the round asked.
+  - *Measured.* On every stored try of smoke-smoke6 with its own request it fires on 14 tries, all qwen3.8's (the first
+    smoke 6; smoke2-6 1, 1, 1, 2, 3: n-python-0001-01 s5 c4 in each, smoke5's blender-0008-00 s4 c5, smoke6's
+    blender-0002-02 s2 c4 and D17), none of them kept; on none of the 226 built targets and 296 kept pieces of
+    smoke-smoke6. On the plain reading (no request) 10 distinct stored worker, second, variant and repair replies have
+    it, every one prose of the forms above.
+- **Plan wording against Chimera's rule (`hints.plan_notes`, `CLEAR_NOTE`, `HELPERS_NOTE`, `STRING_NOTE`, `CLEAR_ASK`,
+  `HELPERS_ASK`, `STRING_ASK`, `PLAN_FORMS`, `PLAN_FILLED`; `step_notes`; item K).** Three teacher notes, each only when
+  the step's words call for it, as `OUTPUT_NOTE` is, after it in the Blender notes: a step that asks to clear, reset or
+  empty the scene removes only the start-up file's objects, each by its name (Cube, Light, Camera) and only if it is
+  there, since a loop or a select-all that removes every object fails Chimera's check; a function or a dict the step
+  names goes inside `build_sN` or takes the `_sN_` prefix (make_x as `_sN_make_x`), a dict of what later steps use is
+  ctx["objects"] or ctx["values"], and values it calls global go in `SETTINGS_sN`; and, in a plan of more than one step,
+  a step that asks for its code as a string or for one script made of the other steps' code writes only its own work as
+  plain code, since Chimera joins the pieces itself. Ours, no 8-word run shared with Chimera's texts, no version; the
+  helpers and string notes agree with the rule (helpers inside `build_sN` or named `_sN_`, what other steps use in
+  ctx, a person's values in `SETTINGS_sN`, one joined script), the clear note doesn't wholly. It follows the approved
+  wording of item K and what the validator lets through, the narrowest reading of "clear the default scene": the
+  start-up objects, nothing a step made. It still deletes what no step created, which the rule's
+  "Don't delete or change what you didn't create" doesn't name as an exception (Chimera's scene check, for its part,
+  counts the untouched factory cube as a fault in a task that builds a scene); the user may want to confirm that
+  reading.
+  - *What Chimera's validator says* (the binary): removing Cube, Light and Camera each by name (`bpy.data.objects.get`
+    then remove, also as a loop over a tuple or a list of their names) passes; a loop that removes every object of
+    `bpy.data.objects` or of the scene's, a select-all then delete, and `batch_remove` fail `deletes_scene`; a loop over
+    every object with a test of its name passes with a `removes_in_loop` warning; a helper or a dict named `_s1_...` or
+    inside `build_s1` passes, under its own name at the top level it fails `top_level_code`. (A loop over
+    `bpy.data.collections` or cameras passes the validator, but not Chimera's "don't delete what you didn't create": the
+    note names only objects.)
+  - *Reach.* Of the 488 distinct Blender steps (64 of the smoke runs' plans, 424 of the helper's raw plans) the clear
+    note goes to 3 and 21, the helpers note to 11 and 80, the string note to 7 and 38, each read by hand (a Blender
+    Empty, "a clean file", a named object deleted, ffmpeg's concatenation, "as plain text" and a string input are left
+    out). On the steps whose tries Chimera's validator failed: the clear note reaches the first smoke's
+    n-blender-0002-00 s1 (`deletes_scene` on 5 of 6 tries), smoke6's n-blender-0000-01 r2 s1 (5 of 6) and
+    n-mixed-0000-01 s1 (1 of 12); the helpers note smoke6's r2 s2 (`top_level_code` on 4 of 6) and r2 s3 (1 of 10); the
+    string note n-blender-0000-00's s1, s2 and s4 (top_level_code 5 and 7, wrong_step_names 3; s4 is U27's step; its s3,
+    U02's, asks for its code as a string too), n-blender-0000-01 s4 (D13's) and r2 s6, and smoke4's r2 s1.
+    blender-0008-00 s2 and s3 (top_level_code on 5 and 9 tries) get none: their words name no helper. The teacher calls
+    they reach are in Integrated, below.
+- **Hard or soft, and why.** Only aim_mismatch's wider reading and `teacher_note` ("tries_talk") are hard: the first is
+  the step's own words, as its "down" was; the second is about our notes, which never go into a target. The rest are
+  faults a told batch can fix while the piece still serves its dependents: aim_claim, empty_texture, placeholder_text,
+  values_size and code_in_strings are soft on a step a later one depends on (`task.SOFT_IF_USED`; the alone stage's in
+  `SOFT_GATE`, so the piece still gets its joined check), nested, relation_mismatch, dep_said_missing and
+  file_said_missing soft always (`task.SOFT_REASONS`), as nested, place_mismatch and dep_claimed were. `_BLENDER_STAGES`
+  ranks aim_claim, empty_texture, placeholder_text and code_in_strings with the alone run, relation_mismatch and
+  values_size with the joined; dep_honesty's two come past the whole gate. `report.NEW_GATES` has all eight new reasons
+  (code_in_strings through `FACT_REASONS`), and REPORT.md's readers line adds `HELD_OUT_SURE`'s two.
+- **The echo check.** New wordings, all ours: the comment claim's two runs, its "down" tail, the empty texture's run,
+  the placeholder's two, values_size's end and the two fixed targets the claim line can name
+  (`blender_gate.SIXTH_FORMS`, 9), code_in_strings' line (`code_strings.TELL_FORMS`), said_missing's two lines
+  (`SAID_FORMS`, in `dep_honesty.TELL_FORMS`) and the three plan notes (label "plan_note": `PLAN_FORMS`, `PLAN_FILLED`,
+  the helpers note filled for s1 to s8). `blender_gate.TELL_FORMS` keeps them in this order: the earlier ones, the
+  stand-in marker's, the hidden errors', code_in_strings' (the end of `_TELL_HEAD`), `SIXTH_FORMS`, `GLOBAL_CTX_FORMS`,
+  the geometry's last. Every 8-word run of each is refused under its label (tested), none shares an 8-word run with
+  Chimera's texts or names a version, and code and handoffs that do what they ask (start-up objects removed by name, an
+  `_s2_` helper, an "if studio.exr is missing, ..." line, a light turned the way its comment says, a text object for
+  letters) repeat none of them. What the integrated check refuses on the stored texts is in Integrated, below.
+- **New record keys and reasons.** A Blender gate's measured details "targets", "claims", "joined_targets",
+  "joined_claims", "own_aimed", "textures", "placeholder", "values_sizes" and "stacked" (the vertical relations, out of
+  "relations"), a relation row's "sure" and "unsure_fault", and a run's measure "tex" (`RUN_FORMAT` 6); the gate's
+  `facts["code_strings"]` and `dep_honesty["said"]` (when they fire); a candidate's `echoed` "tries_talk"; a repair that
+  failed before its gate records `crash` None. New reasons: `aim_claim`, `empty_texture`, `placeholder_text`,
+  `values_size`, `relation_mismatch`, `code_in_strings` (Blender), `dep_said_missing:<sid>` (every mode's dep_honesty)
+  and `file_said_missing` (Blender's), all in `report.NEW_GATES`; `nested` is a reason again for a relation read for
+  sure.
+- **Tests (the two parts).** The scene part: `tests/test_datagen_sixth_scene.py` (new, 25, no Blender: the readers, what
+  they leave alone, the states and lines on U12's, U29's, U06's, U31's and U01's shapes, the joined run's own lights,
+  the held-out sure counts, the reasons' places, the wordings against the echo check and Chimera's texts) and
+  `SixthSmokeTests` in `test_datagen_blender.py` (4, both real Blenders through piece_check: each fault fails, told,
+  still joined, and the right piece beside it passes). The handoff part: `tests/test_datagen_code_strings.py` (new, 6),
+  `SaidMissingTests` in `test_datagen_dep_honesty.py` (4), `AfterTheSixthSmokeTests` in `test_datagen_hints.py` (4, one
+  through the binary's validator) and in `test_datagen_task.py` (3: the repair that fails before its gate, words about
+  earlier tries at precheck and in the build, a present dependency called missing as a soft fault),
+  `test_only_the_lines_a_marker_print_makes_count` and `StandInLinesTests` (real Blender) in `test_datagen_blender.py`.
+  Changed where the behaviour is meant to: `test_this_rounds_tell_wordings_are_known_to_the_echo_check` (both parts'
+  lines, in `TELL_FORMS`' order), `test_geometry_counts_when_every_versions_geometry_line_shows_it` (nested a reason for
+  a named plate, recorded for an unsure one), `test_only_the_readers_that_passed_the_held_out_check_gate`,
+  `test_step_six_facts_and_the_readers`, `test_the_soft_reasons` (both parts' reasons), and the dep_honesty watcher in
+  `test_the_check_gets_chimeras_own_request_in_every_mode` (check's new keywords). Every new or changed test fails on
+  the tree before (the scene part's: the new module doesn't import, and with only `claims.py` added 19 of its 25 fail,
+  the 6 others the claim reader's own and a guard; its other 9 fail, 6 failures and 3 errors; the handoff part's 19 new
+  and 2 of its 3 changed ones, 16 runs with the new module counted once: 6 failures and 10 errors).
+- **Integrated (the night of Nov 10 to 11, the Studio, offline, binary `458dcbfc…`, Blender 5.2.2 and 5.0.1
+  sandboxed).** The two patches went in on a copy of the tree both were made against (equal to the real one outside
+  data), the scene part's first; 7 of the handoff part's hunks then didn't apply and were joined by hand, keeping both:
+  the gate's import of `code_strings` beside `claims`; `TELL_FORMS`, with code_strings' forms at the end of
+  `_TELL_HEAD`, before `SIXTH_FORMS`, the order both parts' tests need (`SIXTH_FORMS` right before `GLOBAL_CTX_FORMS`,
+  the geometry's last); `report.NEW_GATES` with the scene part's five reasons, then `dep_said_missing` and
+  `file_said_missing`; `task.SOFT_REASONS` with `relation_mismatch`, `dep_said_missing` and `file_said_missing`;
+  `SOFT_IF_USED` with the scene part's four and `code_in_strings`; and the two tests that pin them
+  (`test_the_soft_reasons`, and the tell-wordings test with code_in_strings' two lines after the hidden errors' and
+  before the sixth's). No merged module has a duplicate class, method or function name or code after its main block. A
+  gate docstring paragraph the scene part left with a 179-character line was reflowed. `DATAGEN_FORMAT` went to 7 and
+  `RUN_FORMAT` to 6 (Formats, above), with `test_datagen_run.py`'s pins (its docstring, `RecordFormatTests` (7, 7) and
+  `other_formats` with format 6 among the old ones, `ValuesRunTests.test_the_run_is_format_7` and its examples' format,
+  the refusal tests with format 6 among the finished folders and smoke7 and smoke8 as new ones),
+  `test_datagen_task.py`'s pin and `test_datagen_build.py`'s comment, and `run_datagen.sh`'s and `run.py`'s words for
+  the seventh smoke.
+  - *Tests.* The whole worker-model folder in three foreground parts that cover every module, with `CHIMERA_BIN`, in the
+    real tree: `test_datagen_blender`, `test_datagen_blender5` and `test_datagen_run` 131 in 5.4 minutes, the other 21
+    datagen modules 802 in 3.2, the 22 others 354 in 2.2: 1,287 (933 datagen; 48 new: the scene part's 29, the handoff
+    part's 19), none skipped, all passing but `test_version_is_the_apps`, which holds the binary's version to
+    `app/main.go`'s: the round's binary (`458dcbfc…`) says 0.8.0 and `app/main.go` has said 0.9.0 since Nov 9, so it
+    fails the same on the tree before, whatever this round does; `test_the_users_home_is_unreadable` passes (in the
+    scratch copy, under /private/tmp, it fails, as it always has there). `tools/check_contract_parity.py`: 42 texts and
+    6,291 requests, 0 differ; `tools/check_join_parity.py`: 0 differ. `app/` and `contract/` are untouched.
+  - *Requests.* Every stored step, variant and repair request of smoke2-6 made again through the binary from its stored
+    inputs (339: 78, 62, 66, 66, 67): the tree before and this one give the same bytes for all 339, and smoke4's,
+    smoke5's and smoke6's 199 are byte for byte the stored ones (smoke2's other 38 and smoke3's other 30 were made by
+    older binaries, as before the round). The repair requests item I takes away are the turns after a repair that failed
+    before its gate: of the 44 stored repairs, smoke5's blender-0002-02 s1 r1 and smoke6's n-blender-0000-01 r2 s3 r1
+    (D27), each quoting its base's crash, which isn't in the piece it shows; in the replays below the tree before draws
+    them again and this one doesn't (where a replay's repair got no stored reply, the tree before drew such a stale turn
+    on 13 more steps of smoke2-4; this one on none).
+  - *Gate verdicts.* Every stored try of smoke2-6 that reached its gate (541: Blender 462, that is 87, 79, 92, 102 and
+    102; section 79, that is 22, 15, 14, 13 and 15) checked again by both trees as `Round.check_batch` takes it
+    (precheck with no told lines, then `Round.gate`, dep_honesty as `Round.honest` adds it). The tree before, on the
+    stored runs at `RUN_FORMAT` 5 (smoke2's and smoke3's made again in the sandbox by the scene part), gives smoke6's
+    stored verdicts on all 117, the judge's reasons aside. This one, with every run made fresh at its own `RUN_FORMAT` 6
+    (654 runs), gives the same reasons, stages, dep_honesty and tells on all 541 as it does on the stored runs with only
+    these made again: the 53 gated tries of the two steps that make texture nodes, and the 2 whose code could print its
+    own source (D13 and smoke4's blender-0008-00 s1 c4). 31 tries change, all Blender, no section:
+    - smoke2 (3): blender-0008-00 s1 c3 `file_said_missing` (kept and built there, ungraded here; read: real), s2 c0
+      (X06, bad, kept and built there) and c1 `nested`;
+    - smoke3 (3): blender-0008-00 s3 c2 and c3 (not kept) and c5 (the step's kept piece, now a soft keep)
+      `file_said_missing`;
+    - smoke4 (2): blender-0008-00 s5 r1 (already a soft keep) `dep_said_missing:s3`; n-blender-0000-01 r2 s4 c1 (not
+      kept; Z12, its step's example c0, untouched) `aim_claim`, listed twice in its reasons (its alone and joined claims
+      both fail: harmless, every reader of reasons takes them as a set or by prefix);
+    - smoke5 (7): n-blender-0000-00 s2 c2 (already a soft keep) and c4 `values_size`; n-blender-0000-01 r1 s3 c0 and c3
+      (D14's, already failing aim_mismatch and global_ctx) `aim_claim`; blender-0008-00 s3 c2 and c4 (not kept)
+      `empty_texture`; blender-0008-00 s4 c5 (qwen3.8, not kept) `teacher_note` ("tries_talk");
+    - smoke6 (16): U31 `placeholder_text`, U29 `aim_claim`, U22 `values_size`, U27 `code_in_strings`, U01 `nested` and
+      `dep_said_missing:s1`, U06 `empty_texture` and `file_said_missing`, U39 `dep_said_missing:s1`, U12 `aim_claim`,
+      and U24 (weak) `file_said_missing`; not kept: blender-0002-02 s2 c4 and n-blender-0000-01 r2 s5 c4 (D17)
+      `teacher_note` ("tries_talk", before their lint), n-blender-0000-00 s4 c5 `code_in_strings`, blender-0008-00 s2 c1
+      `nested`, s5 c2 and c3 `dep_said_missing:s3`, and n-blender-0000-01 r1 s4 c0 (D13) `code_in_strings` in place of
+      its false `stand_in`.
+
+    Every bad target is caught (U01, U06, U12, U22, U27, U29, U31, U39). No graded ok entry is touched (U18, smoke5's
+    V20, smoke3's Y39), and of the weak ones only U24 (read by hand: its handoff repeats s3's unknowable "studio.exr
+    absent" as a fact, which item F's approved wording fails); the other built examples fired on, smoke2's
+    blender-0008-00 s1 c3 and s2 c0 (X06), read by hand, are real faults.
+  - *Teacher calls.* Every Blender and section step and variant of smoke2-6 (161: 40, 31, 29, 29, 32; 127 Blender)
+    replayed through `Round.solve` by both trees with the stored replies (a call by its key, else the step's next unused
+    stored reply of that purpose and model, else unanswered: a new model call in a real run) and the stored earlier
+    pieces, on copies of the caches; the tree before replays smoke6's 32 exactly (182 calls, all by key, no run made).
+    Every teacher copy either tree makes (739 and 742 Blender calls) is Chimera's request plus notes under HEAD and
+    nothing else. Paired in order, 289 calls' notes differ, all Blender: 251 only by a plan note, 38 by tell lines (the
+    new faults' lines beside or in place of older ones); the plan notes reach 45 steps and variants (12, 11, 6, 6, 10)
+    in 258 of this tree's calls (the clear note 12 of them, the helpers note 100, the string note 158). smoke6's replay
+    draws 17 more teacher calls than the tree before's (the repairs and qwen3.8 samples of the steps sent back, less
+    D27's stale turn), and 24 of its calls go unanswered. Step outcomes change on 10 of smoke6's 32 steps and on
+    smoke5's blender-0002-02 s1 (its soft keep r1, item I's stale turn, isn't drawn), none of smoke2-4's.
+  - *Echo check.* With this tree's wordings (408 new 8-word runs: 97 of tell lines, 311 of the plan notes filled for s1
+    to s8; none gone; none shared with any of Chimera's 82 texts, every string of `contract.texts` and every mode's rule
+    filled for s1 to s8; none with a version number) it refuses none of smoke2-6's 163 built examples (the build's own
+    check), 216 kept pieces and 4,813 distinct stored replies (each run's worker, second, variant and repair calls, read
+    plain); of the 1,131 distinct stored tries read with their own requests as precheck reads them it refuses 8, all
+    qwen3.8's and all "tries_talk" (item J: n-python-0001-01 s5 c4 in each run, smoke5's blender-0008-00 s4 c5, smoke6's
+    blender-0002-02 s2 c4 and D17), none kept. The tree before refuses none of them.
+  - *The report.* REPORT.md made again from a copy of smoke6: the tree before's is byte for byte the stored one; this
+    one's differs in two lines, the readers line (`HELD_OUT_SURE`'s two) and the geometry faults recorded only, where
+    smoke6's 2 nested faults (blender-0008-00 s2's c1 and c2, U01's step; recorded only when they were made) now read as
+    none, since nested is gated.
+  - *smoke6's 13 Blender examples*, in that replay: 4 stay examples (U18, ok; U19, U02 and U35, weak; U02's step hears
+    the string note, so in a run its calls are new); 8 fail softly and are sent back (U31 `placeholder_text`, U29 and
+    U12 `aim_claim`, U01 `nested` and `dep_said_missing`, U06 `empty_texture` and `file_said_missing`, U39
+    `dep_said_missing`, U24 `file_said_missing`, U22 `values_size`): their steps go on to 21 new calls (4 repairs, 12
+    qwen3.8 samples and 5 judge calls, on passing tries never judged, U01's c3, U39's c2 and U24's c4, and on soft
+    keeps; U22 is qwen3.8's last sample and draws none), which offline can't answer, and each keeps its piece only as a
+    dependency (soft keep, no example) unless one of them passes; 1 is dropped (U27: `code_in_strings` on c4 and c5, and
+    no later step depends on its step). So all 7 bad ones go, and U22 (bad in the regrade), and of the weak ones U24.
+    n-blender-0000-01 r2 s3 (D27's step, kept from its repair r1: an example by the task's rules, not built) asks no
+    second repair turn; its 2 qwen3.8 calls and a judge's decide it.
+- **Checks (Nov 10).** Three independent reviews of the integrated tree (the scene checks, the handoff and reply checks
+  with the bugs and the plan notes, and the merge, formats and docs) reported 18 findings, each reproduced in a copy
+  (none refuted, none a duplicate): of the 14 defects, 13 fixed, each with a test that fails on the tree before (13 new
+  tests: 5 in `test_datagen_sixth_scene.py`, 4 in `test_datagen_hints.py`, 1 each in `test_datagen_dep_honesty.py` and
+  `test_datagen_code_strings.py`, 2 in `test_datagen_blender.py`, one through real Blender), and one, `nested` on a
+  curved backdrop, left as a trade-off, since its fix needs a new measurement; the 2 doc slips fixed; of the 2
+  decisions, the docs part of one fixed and both left to the main session.
+  - *Fixed in the readers* (`claims.py`, `blender_gate`): the look-at idiom ("point -Z at the sofa", "orient -Z toward
+    the subject", "points the -Z axis of the camera toward the target", `_AIMED_AXIS`) is the thing's own axis turned
+    toward something, not a "down" claim, and the target after it is read instead; "down" that runs on to a thing other
+    than the floor or the ground ("look down at the logo") or has an angle in it or right after it ("aimed 18 degrees
+    down") claims nothing (a camera or a key light 15 to 30 degrees below level failed a correct piece, z held to -0.5);
+    "the centre of the table" is the table's middle, in a comment and in the step's words (it was the scene's, a hard
+    aim_mismatch on a light aimed right at the table); a variable reused for a second light holds the latest object
+    (`_Scope.name_at`: the first one's name was tied to the ceiling light's "straight down"); placeholder_text is left
+    unjudged where another step makes the letters (`_made_elsewhere`), where the alone run printed a stand-in, or where
+    the code makes a text object (`_MAKES_TEXT`: one turned into a mesh, as a step may ask, leaves no FONT). Each was a
+    false fault on a right piece in the real gate (both Blenders); U12 and U29 still fail, and so do the pieces turned
+    the wrong way under the same comments.
+  - *Fixed in the handoff and reply checks*: `tries_talk` also refuses prose that cites the notes, hints, tells or
+    feedback (`NOTES_TALK`: "As the notes point out", "Per the teacher's notes", "Following the hints above", "as the
+    earlier feedback asked"; item J's own wording, which only the tries forms read), unless the request holds that word
+    or, for feedback, Chimera's round-2 critique; its bare words (`TRIES_BARE`: "each failed attempt doubles the wait",
+    "the previous attempt timed out") count only where neither the request nor the reply's code retries (`RETRYING`),
+    and in a repair, whose request shows the piece and says it crashed, not for one try ("The previous attempt crashed
+    because ..."), while what learns from earlier tries (`TRIES_LEARN`, all 10 stored phrases) counts everywhere;
+    `file_said_missing` leaves out the files the piece itself makes (`dep_honesty._outputs`: under its
+    `SETTINGS_sN["output"]`, a render's filepath, a save's or an export's: "Acme_Logo.mp4 does not exist yet; Chimera
+    renders it after the last step" is true); a material, texture, font and the like of a dependency's object
+    ("Acme_Logo material missing", "missing Acme_Logo texture", "(material missing)") is no longer read as the object
+    missing (`_KIND_WORD` keeps the words for the thing itself, `_QUALIFIED`, `_ASIDE`); `CLEAR_ASK` no longer reads one
+    start-up object ("delete the default cube": the note named all three) or a bare "new scene" (a second scene, a scene
+    copy per camera), and reads the start-up objects listed together, "clears defaults" and "no other objects should
+    exist" (the first smoke's n-blender-0002-00 s1, reached before only by "the new scene reference"); the fixed fillers
+    of code_in_strings' line and the aim lines' fixed targets and tails are registered with the echo check
+    (`code_strings.TELL_FILLED`, `blender_gate.SIXTH_FILLED`, `TELL_FILLED`: 12 parts of 8 words or more, 29 new runs,
+    so no short whole like "the step says the camera points at" is refused); a print of the marker after a tag of its
+    own (print("[s2] chimera: stand-in", key)) is a stand-in line again (`marker_prefixes`, read from a fresh run's
+    script: item H's reading had let a real joined stand-in so printed pass), printed source and a longer message
+    holding the marker's words still not; only Python's own exec, eval and compile excuse code_in_strings (re.compile
+    excused it).
+  - *Fixed in the docs*: Formats and Next above (the seventh smoke's Blender runs are all made because its run cache
+    starts empty, not because of `RUN_FORMAT` 6; its qwen3.8 calls replay where their steps are unchanged), item K's
+    agreement sentence, the hints comment and the README line on the clear note, and the README's "sent back" count (6
+    of smoke6's 13 Blender examples draw new repairs and qwen3.8 samples, U22 stays a soft keep with no new call, and
+    U24's step asks the judge about c4).
+  - *Measured* (offline, the sixth smoke's binary, no model call): every gated try of smoke2-6 (541) regated by both
+    trees on the integrator's 654 fresh `RUN_FORMAT` 6 runs (all cached, the run scripts unchanged) gives the same
+    reasons, stages, tells and dep_honesty on all 541; one measured record differs (smoke3's n-blender-0000-00 s3 c2,
+    Y39, ok: its "Build a rotation matrix that points -Z to the direction vector" no longer reads as a down claim, which
+    was unmeasured anyway). The build's dep_honesty on all 226 built examples of smoke-smoke6, the 30 stored
+    said-missing fires, and the echo and reply checks (0 of smoke2-6's built examples and kept pieces refused, the same
+    8 stored tries) are the same in both trees. The plan notes reach the same steps by this section's count (3 of the 64
+    smoke steps and 21 of the 424 raw-plan steps for the clear note); over the 711 Blender steps read with Chimera's own
+    step modes the clear note leaves 2 (the cube-only step and a scene copy per camera). Every bad target is still
+    caught and no ok entry is touched. The whole worker-model folder in the same three foreground parts, in the real
+    tree: 133 in 5.7 minutes, 813 in 3.4, 354 in 2.2, 1,300 (946 datagen), none skipped, all passing but
+    `test_version_is_the_apps` (the round's binary says 0.8.0, `app/main.go` 0.9.0, as before the checks);
+    `test_the_users_home_is_unreadable` passes there. Both parity tools: 42 texts and 6,291 requests, 0 differ; the join
+    parity, 0 differ.
+  - *Left to the main session*: (1) whether the clear note stays in the notes before the user confirms its reading (it
+    follows item K's approved wording, and removing the start-up objects by name passes the validator, but it departs
+    from the rule's "Don't delete or change what you didn't create"; 12 stored teacher calls carried it, on two steps
+    that were dropped; it reaches about one Blender step in 20 of the helper's raw plans): keeping it until the user
+    answers is the recommendation, with the question put before the seventh smoke, since the user approved that wording
+    and two of the three smoke steps it reaches failed `deletes_scene` on 5 of 6 tries without it; (2) which binary the
+    seventh smoke runs: `run_datagen.sh` deletes `data/gen/bin/chimera` (today still `458dcbfc…`, the round's) and
+    builds one from `../app`, which has changed since (0.9.0, 19 non-test files, the engines and Save files work among
+    them); either copy `458dcbfc…` aside first and pass `--chimera` with it after the script's name (the run takes the
+    last one), the like-for-like comparison and the recommendation, or build the new one and compare its
+    `datagen.run.fingerprint` with smoke6's (`a8e416e88737e53b…`), rerun both parity tools and the 339-request rebuild
+    with it, and say so here; (3) `nested` on a flat thing standing in front of a curved one-piece backdrop (a sweep),
+    whose box holds the whole stage: `buried` compares boxes, so a logo plane in front of the sweep's back wall reads as
+    buried in it (soft always; no stored sure relation has such a backdrop); the robust fix records each mesh's volume,
+    or casts a ray, in the geometry line (`RUN_FORMAT` 7, no cached run reused; the seventh smoke makes every run
+    anyway), the recommendation before any night, not needed for the seventh smoke's plans; (4) four runs of a filled
+    tell line still mix our words with a run's own (the empty texture's socket, "feeds Background.Color but has no
+    image"; values_size's unit, "m: the step's own words give this"): no fixed form can hold them, and precheck's told
+    lines refuse a reply that heard such a line and repeats it, as for every filled tell.
+- **Second checks (Nov 11).** Two independent reviews of those 13 fixes (the scene readers; the handoff and reply
+  checks) reported 14 findings and the main session one, ordinary prose about notes refused as a citation, the same as
+  one of theirs: 14 in all, each reproduced in a copy, none refuted, all defects. All 14 are fixed, two of them in
+  part, each with a test that fails on the tree before (13 new tests: 5 in `test_datagen_sixth_scene.py`, 4 in
+  `test_datagen_hints.py`, 2 in `test_datagen_dep_honesty.py`, 1 each in `test_datagen_code_strings.py` and
+  `test_datagen_blender.py`; three of the checks' tests changed where the behaviour is meant to: "aimed 18 degrees
+  down" is a tilt now, a stand-in no longer excuses U31's own step, and a tagged stand-in line reads so by its shape).
+  - *Fixed in the readers.* "straight down" and "directly down" claim down whatever follows them ("point straight
+    down at the table"); an angle right before or after "down" is the tilt the claim is held to (`aim_z`'s bound, as
+    for the step's own angles: "aimed 30 degrees down" over a spot turned 30 degrees up fails, z at most -0.4), and an
+    angle elsewhere in the phrase is a rotation ("rotate 90 degrees to point down" over U29's Rx 90 fails); "the centre
+    of" reads the scene's middle only before a whole word (room, scene, scenery, stage, space, set, setup, or their
+    plurals: "the spaceship" is the spaceship's); the look-at idiom with its own verb ("so that -Z points toward
+    target", "so -Z faces the sofa") claims no down, and an infinitive's target is read past its verb ("to face the
+    origin", "to look at the sofa": the verb was the thing); every binding of a variable counts in `_Scope.name_at`
+    (the active object after light_add, a helper's return, a loop's item), so each light_add light keeps its own
+    claim; `placeholder_text` is excused only by another step that asks for the same letters and makes them
+    (`_letters_elsewhere`: a tagline step or a "Pulse_Camera" doesn't), by a stand-in only for a step whose own words
+    don't make or form the letters, by letters the step gives to another step ('the text "ACME" from s1'), and by a
+    real text_add or FONT `curves.new` call in the code (not its name in a docstring, a comment or the prose) with a
+    mesh of the piece's own in every version (`_makes_text`). In the real gate, both Blenders: U31 and its three
+    variants that name text_add or a FONT curve fail, so does the letters step on a stood-in pedestal, and so do the
+    four lights turned wrong under "straight down", "directly down", "aimed 30 degrees down" and "rotate 90 degrees to
+    point down"; the spots aimed at the spaceship's and the settee's middle, the look-at cameras and the light_add
+    pair pass.
+  - *Fixed in the handoff and reply checks.* `dep_said_missing` reads a dependency's own kinds from its piece
+    (`dep_honesty._kinds_of`: a material, camera, light, collection, node group, image, texture, font or world made
+    under a name, directly, as an object of such data, after camera_add or light_add, or by a helper under its
+    argument's name), so "Gold_Metallic material missing", "Cam_Main camera missing", "Spot_A light not found" and a
+    uses item's "(object missing)", "(it was missing)" or "(the camera is not found)" are that dependency said missing
+    (all 10 of the review's lines on smoke6's blender-0008-00 s3 and s5 requests), "Acme_Logo material missing" still
+    not; `file_said_missing`'s outputs are also read under any SETTINGS key that names one (output, save, export,
+    render, result) and through the names and SETTINGS values a render's or a save's filepath is made of, so the true
+    "Acme_Logo.mp4 does not exist yet" fails 2 of the 80 stored output pieces instead of 64 (a path only inside a
+    code string, a file named nowhere); `tries_talk` reads the notes' nouns and the retries in the step's own words
+    (`hints.own_words`: its title and instructions in Chimera's request, not the other steps' outline or the
+    dependencies' pieces) and the reply's own code blocks (`code_of`, not a README), a retry excuses attempts and
+    tries, never failures, and "tries ... again", "up to N tries" and "reconnect" read as one; `NOTES_TALK` reads a
+    citation's forms only (per, according to or based on the notes; as, following, from or heeding them with a
+    comma, a colon or a citing verb after; them saying, pointing out or asking; mentioned, noted or described in them;
+    addressing or applying them; adjectives between, "the provided notes say"), and either number of the noun in the
+    step's own words excuses it, so "as feedback", "per note", "the following notes", "the last notes of the
+    melody", "as hints" and "As the notes are dragged" pass; `TRIES_LEARN`'s from-form reads failures, or attempts and
+    tries after a word that learns from them ("the critical constraint from the failed attempt"), so a retry's "the
+    wait from the previous attempt" and a repair's "the NameError from the previous attempt" are the excused bare
+    words; `code_in_strings` is excused only by an exec, eval or compile given the strings (directly, through a name,
+    a join, a key, a loop or a helper's parameter: `code_strings._runs`); a stand-in line may have a short tag before
+    the marker however it was printed (`blender_gate._tagged`; printed source, a comment and a longer message still
+    not); the clear note leaves out a scene's or the objects' own things ("Reset the scene's frame range"), objects
+    put back to their own state, a clean scene's structure, an empty scene offered as a choice and a step that keeps a
+    start-up object (`CLEAR_KEEP`), and reaches "Delete every object", "all mesh objects", "Get rid of the default
+    objects" and "Make sure the scene is empty". No new wording, so the echo check registers nothing new.
+  - *Measured* (offline, the sixth smoke's binary, no model call): every gated try of smoke2-6 (541) regated by both
+    trees on the integrator's 654 fresh `RUN_FORMAT` 6 runs (all cached, the run scripts unchanged): the same
+    reasons, stages, tells, dep_honesty and measured rows on all 541, the tree before's equal to the first settle's;
+    none of the 3,088 distinct stored run output tails has a line the tag rule reads and the old one didn't; of the 781
+    distinct stored Blender code blocks the 86 tied claims are unchanged and 6 untied comment readings change (two
+    look-at forms with their own verb and a helper's "local -Z points at target" now none, "Rotate camera to look at
+    the origin" the origin, "rotate to look at the centre" the centre, "points straight down at the origin" down); of
+    the 314 distinct Blender steps of the raw and smoke plans one target changes (raw blender-0008-03 s5's "rotate to
+    look at the origin (use Track To constraint to CamTarget)": the origin, not a thing called "look"); the build's
+    dep_honesty on the 226 built examples of smoke-smoke6, every stored try's said-missing fires, and the echo and
+    reply checks (0 of smoke2-6's 163 built examples and 216 kept pieces refused, the same 8 stored tries) are the
+    same in both trees, and the plan notes reach the same steps with the same matched words (the clear note 3 of the
+    64 smoke and 21 of the 424 raw-plan steps; the clear, helpers and string notes 28, 101 and 58 of the 711 read
+    with Chimera's step modes). Every bad
+    target is still caught and no ok entry is touched. In the review's own probes the honest rows that still fail
+    are the three left below. The whole worker-model folder in the same three foreground parts, in the real tree:
+    134 in 5.5 minutes, 825 in 3.1, 354 in 2.2, 1,313 (959 datagen), none skipped, all passing but
+    `test_version_is_the_apps`, as before; both parity tools: 42 texts and 6,291 requests, 0 differ; the join parity,
+    0 differ.
+  - *Left to the main session*, each a trade-off between the honest prose `tries_talk` refuses and the citations it
+    lets through, with no stored reply on either side: (1) "pitfalls of" and "lessons from" read whatever follows
+    them, as item J's list has it, so "the usual pitfalls of floating-point money" and "Each lesson from cards.json"
+    are refused; narrowing both to earlier tries, failures or attempts after them keeps all 10 stored phrases but lets
+    "Key pitfalls of this step:" through: recommended, narrow them; (2) the bare words in a quiz or a game ("Scores from
+    past attempts", "the score from the last try") are refused wherever the step doesn't retry, as item J's approved
+    wording reads, and telling them apart needs the step's own subject: recommended, leave them; (3) errors and
+    crashes beside failures, attempts and tries ("Fixing the earlier errors:", "Unlike the previous crashes" pass),
+    where form and log prose says "clears the previous errors": recommended, add them to the learning form only ("a
+    lesson from the earlier errors"), not the bare words. Also left, measured on no stored try: a text_add in a branch
+    that never runs beside an unrelated mesh of the piece's own still excuses `placeholder_text`, and `_kinds_of`
+    follows a helper's own parameters only, not a name it builds.
+  - *Decided by the main session (Nov 11).* (1) narrowed: a pitfall or a lesson counts only when what it is from or
+    of is earlier tries, failures, errors, crashes or runs (`hints._TRIED`: "the pitfall that broke earlier attempts",
+    "Lessons learned from previous runs"), so "the usual pitfalls of floating-point money", "Each lesson from
+    cards.json" and "Key pitfalls of this step:" pass; (3) errors and crashes count in that form only ("a lesson from
+    the earlier errors"), not in the bare words or the from-form; (2) the quiz's bare words stay as they are, and so do
+    an exec given one of a piece's strings excusing all of them and `tries_talk`'s exact-phrase excuse reading the
+    whole request. One new test (`test_datagen_hints.AfterTheSecondChecksTests`, failing on the tree before); the echo
+    and reply checks over every stored try, kept piece, built example and distinct reply of smoke-smoke6 give the same
+    96 refusals in both trees. The seventh smoke runs the round's binary, `458dcbfc…`, kept as
+    `data/gen/bin/chimera-458dcbfc`: every figure of this round was measured with it and smokes 4-6 ran it, while
+    `run_datagen.sh` would build one from today's `app/` (0.9.0, with other work in progress) and the smoke would
+    compare across an app change. `run_datagen.sh` takes `USE_CHIMERA=<path>` for that: that binary, nothing built
+    (not `CHIMERA_BIN`, which a shell that runs the tests exports; `test_datagen_run.ScriptTests`'s
+    `test_use_chimera_runs_that_binary_and_builds_nothing`). The clear note stays in until the user answers, and
+    `nested` on a curved backdrop waits for before the nights.
+    The whole worker-model folder after it, in the real tree, in the same three foreground parts: 135 in 5.9 minutes,
+    826 in 2.9, 354 in 2.2, 1,315 (961 datagen), none skipped, all passing but `test_version_is_the_apps`; both parity
+    tools 0 differ (42 texts and 6,291 requests; the join parity); the real tree's regate of the 541 gated tries of
+    smoke2-6 (all cached, no Blender) equal to the second settle's on every try.
+- **Left.** Not in this round, as the user's message said: retiring the `api_only` skip, waiving `uses_undeclared` where
+  the step's own words name the values, skipping qwen3.8's second sample after a token-cap run-out, and more cheap API
+  facts. What only the seventh smoke can show: what the new notes and tells draw (every Blender call of a step a plan
+  note reaches is new, and so is every later try's of a step whose tries now fail), whether gpt-oss follows the plan
+  notes, and what the judge says of the passing tries a soft keep now leaves to it; the examples counted as lost or kept
+  above rest on replays that answer changed calls by position. Of the checks: a direction claimed in words no reader
+  reads (a docstring of a helper made for several lights, a prose line of the reply outside the code) or of a light made
+  by a helper from a name the code doesn't give; a claim's thing judged only by its box's middle (a long sofa's end can
+  be within 60° when its middle isn't), and 60° is lenient (U29's softbox is 53° off the logo, so only its "down" claim
+  catches it); a claim judged on both runs is listed twice in a try's reasons; the step reader's targets and
+  relation_mismatch fired on no stored try, and the held-out sure readings are few (2 and 2); EEVEE's colour for an
+  empty texture, which the sandbox can't render (the link is the fault either way), and an image whose file is missing
+  (magenta too) isn't judged, only one with no image, since the person's file may be there; letters judged only where
+  the piece calls its shape a placeholder, so hand-made block letters that don't stand in are left to the judge;
+  values_size only after a values step it depends on directly; code_in_strings isn't one of the build's backstops (no
+  format-6 example but U27 has it, and the build drops format-6 records now anyway), and a step that really writes a
+  script into a text datablock would fail it (none stored); said_missing reads names only as the request's provides
+  lines and the dependency's written ctx keys give them, so "the logo missing" (no name) and a missing material a
+  dependency didn't list go unread, and its condition words are read for the whole sentence ("Acme_Logo missing (would
+  have been a stand-in)" passes); tries_talk reads prose only and the code modes only, so a code comment ("# lesson from
+  the previous failure") or a section's would pass; the plan notes reach only steps whose words ask (blender-0008-00 s2
+  and s3's unprompted top-level helpers get none), and the clear note's reading of Chimera's rule is the user's to
+  confirm (above). The values steps' provides limit (`handoffLineMax`), what `SETTINGS_sN["output"]` holds for a .blend
+  and a render, and a values step's request showing no goal stay the user's questions.
+- **Next.** The seventh smoke: the same 8 seeds into `data/gen/smoke7`, with smoke6's seeds.jsonl and a cache seeded
+  with the sixth run's calls (`cache/calls.jsonl`) copied in first, after the user's answer on the clear note,
+  run with the round's binary (`USE_CHIMERA=data/gen/bin/chimera-458dcbfc SKIP_TESTS=1 bash run_datagen.sh --data-dir
+  data/gen/smoke7 --stages tasks,build,report`, `FORCE=1` too while Chimera lends, once the whole suite has passed
+  with that binary but for `test_version_is_the_apps`; Second checks, above). It pays Blender time for every run,
+  since its run cache starts empty, and model time for the calls whose request or notes changed: every teacher call of
+  the plan notes' steps and of the later tries of every step whose tries now fail, the qwen3.8 calls of those steps,
+  and every scene-judge call on a new piece. The calls of steps unchanged since smoke6 replay from the seeded cache by
+  key: in the integrated replay of smoke6, 10 of its 40 Blender qwen3.8 calls (the 10 are blender-0002-02 s2 and s4,
+  blender-0008-00 s1, n-blender-0000-01 r1 s3 and r2 s5, about 1,050 s of stored model time), 52 of 88 worker, 18 of
+  24 judge, 8 of 12 variant and 5 of 12 repair calls, and the code steps' calls. Then a blind audit of its examples,
+  as for the sixth, before any night: it says whether the round kept the bad faults out without losing the good, and
+  what the told batches write once told.

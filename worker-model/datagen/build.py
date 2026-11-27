@@ -147,14 +147,16 @@ def _teacher_note(messages, mode=None):
     """The teacher note a target echoes (hints.echoed_note on each assistant message), or for a Blender example
     (mode) "version_leak" when it names a Blender version the example's own request doesn't (hints.version_leak:
     every other message, a repair's naming the Blender that crashed) and "notes_leak" when it uses the notes' words for
-    the Blenders or the sandbox that the request doesn't (hints.notes_leak), or None. Only a Blender step's notes name
-    the Blenders: "Django==5.0.1" in a requirements file is no leak."""
+    the Blenders or the sandbox that the request doesn't (hints.notes_leak), and for a code example "tries_talk" when
+    its prose speaks of the step's earlier tries (hints.tries_talk, since Nov 10), or None. Only a Blender step's notes
+    name the Blenders: "Django==5.0.1" in a requirements file is no leak."""
     request = "\n".join(m.get("content") or "" for m in messages if m["role"] != "assistant")
     for m in messages:
         if m["role"] == "assistant":
             text = m.get("content") or ""
             note = hints.echoed_note(text) or (mode == "blender" and (
-                hints.version_leak(text, request) or hints.notes_leak(text, request))) or None
+                hints.version_leak(text, request) or hints.notes_leak(text, request))) or \
+                (mode in hints.TRIES_MODES and hints.tries_talk(text, request)) or None
             if note is not None:
                 return note
     return None
@@ -234,7 +236,9 @@ def collect(data_dir, keep_plan_failed=False):
 
 def fact_drops(msgs, meta, item, step=None) -> list:
     """[(reason, detail)] of every facts filter that fires on an example (FACT_DROPS' order; the build drops it by
-    the first): dep_claimed (dep_honesty.check's reasons on the stored request and the target), validator_warning
+    the first): dep_claimed (dep_honesty.check's reasons on the stored request and the target; since Nov 10 also its
+    dep_said_missing and file_said_missing, with the kept item's joined stand-in keys and the example's mode),
+    validator_warning
     (the WARNINGS codes on the kept item's stored verdict), unchecked_code (lang_check.build_drop on the meta, the
     target and the kept gate's "parse": code_gate puts every parser's result there, the local parsers' too; detail:
     [(path, language)]), and for a Blender example ctx_channel and dead_output_key (blender_gate's, on the piece's
@@ -244,10 +248,11 @@ def fact_drops(msgs, meta, item, step=None) -> list:
     without a verdict or a gate counts as nothing found there, and one without "parse" as nothing parsed."""
     out = []
     request, target = msgs[:-1], msgs[-1].get("content") or ""
-    dep = dep_honesty.check(request, target)
+    item = item or {}
+    dep = dep_honesty.check(request, target, stood_in=(item.get("gate") or {}).get("stand_in_keys") or (),
+                            mode=meta.get("mode"))
     if dep.get("reasons"):
         out.append(("dep_claimed", sorted(dep["reasons"])))
-    item = item or {}
     codes = sorted({x.get("code") for x in (item.get("verdict") or {}).get("issues") or []} & WARNINGS)
     if codes:
         out.append(("validator_warning", codes))

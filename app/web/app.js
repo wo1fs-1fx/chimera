@@ -117,6 +117,7 @@ function setView(v) {
   if (v === "chat") enterChat();
   if (v === "library") loadLibrary();
   if (v === "models" && S) renderModels();
+  drivePoll(v === "models");
 }
 
 // ---------- state stream ----------
@@ -149,6 +150,7 @@ function render() {
   refreshPickers();
   libraryStatsChanged();
   paintDownloads();
+  if (drv.view) renderDrives();
 }
 
 function renderBar() {
@@ -719,6 +721,7 @@ function renderSettings() {
   const set = S.settings;
   renderNetworkSettings();
   renderLibrarySettings();
+  renderMemorySettings();
   $$("[data-setting]").forEach((el) => {
     if (document.activeElement === el) return;
     const v = set[el.dataset.setting];
@@ -791,6 +794,134 @@ function renderNetworkSettings() {
   html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
     <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (your Studio over Tailscale works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
   setHTML(box, html);
+}
+
+// ---------- your memory (memory.go) ----------
+// Short notes about you that new chats start with (chat_notes.go). They come from
+// their own route, not the state, which goes to every window on each change.
+let mem = null, memAt = null, memBusy = false;
+async function loadMemory() {
+  if (memBusy) return;
+  memBusy = true;
+  const at = S ? S.memory_updated : null;
+  try { mem = await api("GET", "/api/memory"); } catch (e) { mem = { error: e.message }; }
+  memAt = at; // also after a failure, so it isn't asked again on every refresh
+  memBusy = false;
+  renderMemorySettings();
+}
+function renderMemorySettings() {
+  const box = $("#settings-memory");
+  if (!box) return;
+  if (!mem || (S && S.memory_updated !== memAt)) {
+    loadMemory();
+    if (!mem) { setHTML(box, `<h2 class="section-title">Memory</h2><p class="fine">Loading…</p>`); return; }
+  }
+  if (mem.error) { setHTML(box, `<h2 class="section-title">Memory</h2><p class="fine err">${esc(mem.error)}</p>`); return; }
+  const pct = Math.min(100, Math.round((100 * mem.used) / mem.limit));
+  const rows = mem.entries.map((e) => `<li class="mem-row"><span class="grow">${esc(e.text)}${e.source === "remember" ? `<span class="detail">From “remember that…” in a chat</span>` : ""}</span>`
+    + `<span class="mem-btns"><button type="button" class="btn quiet" data-mem="change" data-id="${esc(e.id)}">Change</button><button type="button" class="btn quiet" data-mem="delete" data-id="${esc(e.id)}">Delete</button></span></li>`).join("");
+  setHTML(box, `<h2 class="section-title">Memory</h2>
+    <label class="row toggle"><span>New chats start with my memory</span><input type="checkbox" id="mem-on" ${mem.off ? "" : "checked"}></label>
+    <p class="fine">Short notes about you and how you work, for the models you chat with: DeepSeek gets them in Chimera's note to it, Ollama models and your other computers' models as a first message. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so DeepSeek doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
+    ${rows ? `<ul class="mem-list">${rows}</ul>` : `<p class="fine">Nothing yet. Add a line here, or start a message with “remember that…”.</p>`}
+    <div class="mem-add"><input class="field" id="mem-new" maxlength="600" placeholder="Something to remember, like “I model machines in Blender 5.2”"><button type="button" class="btn" data-mem="add">Add</button></div>
+    <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>`);
+}
+// Saves an entry, asking first when its words read like instructions to a model.
+async function saveMemoryEntry(method, path, body) {
+  let r = await api(method, path, body);
+  if (r.warn) {
+    if (!confirm(`${r.warn}\n\nSave it anyway?`)) return null;
+    r = await api(method, path, { ...body, confirm: true });
+  }
+  if (r.memory) mem = r.memory;
+  return r;
+}
+async function memAction(act, id) {
+  try {
+    if (act === "add") {
+      const inp = $("#mem-new"), text = inp.value.trim();
+      if (!text) return;
+      if (await saveMemoryEntry("POST", "/api/memory/entries", { text })) inp.value = "";
+    } else if (act === "change") {
+      const e = mem.entries.find((x) => x.id === id);
+      if (!e) return;
+      const text = prompt("Change this entry:", e.text);
+      if (text === null || !text.trim() || text.trim() === e.text) return;
+      await saveMemoryEntry("PATCH", `/api/memory/entries/${encodeURIComponent(id)}`, { text });
+    } else if (act === "delete") {
+      mem = await api("DELETE", `/api/memory/entries/${encodeURIComponent(id)}`);
+    } else if (act === "reset") {
+      if (!confirm("Delete everything in your memory? New chats start without it. This can't be undone.")) return;
+      mem = await api("POST", "/api/memory/reset");
+    }
+  } catch (e) { toast(e.message, true); }
+  renderMemorySettings();
+}
+// "remember that …" alone in the message box: saved to your memory, not sent to the model.
+async function rememberFromChat(text) {
+  let words = text.replace(/^remember that\s+/i, "").trim();
+  words = words.charAt(0).toUpperCase() + words.slice(1);
+  try {
+    const r = await saveMemoryEntry("POST", "/api/memory/entries", { text: words, source: "remember" });
+    if (!r) return false;
+    toast("Saved to your memory, not sent to the model. Change it in Settings, Memory.");
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
+
+// ---------- notes for a group of chats (chat_notes.go) ----------
+function editGroupNotes(g) {
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="gn-title">
+    <h2 class="dialog-title" id="gn-title">Notes for ${esc(g.name)}</h2>
+    <p>New chats in this group start with these: what the project is, its rules, names and paths a model should know. A chat you already have gets a line with what changed at the end of your next message.</p>
+    <textarea class="field gn-text" maxlength="3000" rows="10" placeholder="For example: the Acme Rentals site. Pages go in site/, pictures in site/assets. Keep the dark grey look."></textarea>
+    <p class="fine gn-count"></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-gn="cancel">Cancel</button><button type="button" class="btn primary" data-gn="save">Save</button></div></div>`;
+  document.body.appendChild(box);
+  const ta = $(".gn-text", box), count = $(".gn-count", box);
+  ta.value = g.notes || "";
+  const upd = () => { count.textContent = `${fmtNum(ta.value.length)} of 3,000 characters`; };
+  upd();
+  ta.addEventListener("input", upd);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $('[data-gn="cancel"]', box).addEventListener("click", close);
+  $('[data-gn="save"]', box).addEventListener("click", async () => {
+    try {
+      let r = await api("PATCH", `/api/chat-groups/${g.id}`, { notes: ta.value });
+      if (r.warn) {
+        if (!confirm(`${r.warn}\n\nSave the notes anyway?`)) return;
+        r = await api("PATCH", `/api/chat-groups/${g.id}`, { notes: ta.value, confirm: true });
+      }
+      close();
+      toast("Saved");
+      loadSessions();
+    } catch (e) { toast(e.message, true); }
+  });
+  ta.focus();
+}
+
+// Update this chat: it starts again with the note, tools and notes a new chat gets now.
+async function updateChatStart(id) {
+  let sess;
+  try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
+  let chars = 0;
+  for (const m of sess.messages || []) chars += (m.content || "").length + (m.files_note || "").length;
+  const tokens = Math.round(chars / 3), mins = Math.max(1, Math.round(tokens / 28 / 60));
+  const what = sess.legacy
+    ? "It gets an engine's tools (reading its folder, having pictures there looked at) and your notes as they are now"
+    : "It starts again with Chimera's note, the tools and your notes as they are now";
+  if (!confirm(`${what}. An engine like DeepSeek then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens, roughly ${plural(mins, "minute")}.\n\nUpdate “${sess.title}”?`)) return;
+  try {
+    await api("POST", `/api/sessions/${id}/update-start`);
+    toast("Updated: your next message goes with it");
+    if (chat.current === id) openSession(id);
+  } catch (e) { toast(e.message, true); }
 }
 
 async function saveSetting(el) {
@@ -1567,7 +1698,9 @@ function metaText(m) {
     bits.push((m.local ? `Ran here with ${m.model}` : `Ran on ${deviceLabel(m.device, m.owner)} with ${m.model}`) + (m.think_level ? ` (thinking: ${m.think_level})` : ""));
   }
   if (m.tokens) bits.push(`${fmtNum(m.tokens)} tokens${m.tok_s ? ` at ${m.tok_s} per second` : ""}`);
-  if (m.think_s >= 1) bits.push(`Thought for ${fmtDur(m.think_s)}`);
+  const calls = toolCalls(m), thought = (m.think_s || 0) + (m.rounds || []).reduce((n, r) => n + (r.think_s || 0), 0);
+  if (calls) bits.push(`Used its tools ${calls === 1 ? "once" : `${fmtNum(calls)} times`}`);
+  if (thought >= 1) bits.push(`Thought for ${fmtDur(thought)}`);
   if (m.cut) bits.push("Stopped at its token limit");
   if (m.status === "cancelled") bits.push("Stopped early");
   if (m.local) bits.push("Not through the network");
@@ -1582,13 +1715,17 @@ function messageEl(m, idx) {
   if (idx !== undefined) el.dataset.index = idx;
   el._m = m;
   if (m.role === "user") {
-    el.innerHTML = `<div class="bubble"></div><div class="msg-tools"><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="edit" title="Change this message and send it again">Edit</button></div>`;
+    el.innerHTML = `<div class="bubble"></div><div class="msg-tools"><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="edit" title="Change this message and send it again">Edit</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>`;
     const b = $(".bubble", el);
     b.textContent = m.content;
+    setSaveFiles($(".msg-tools", el), m.content);
     const files = filesHTML(m);
     if (files) b.insertAdjacentHTML("beforeend", files);
     const att = attachedHTML(m);
     if (att) { b.insertAdjacentHTML("afterend", att); b.hidden = !m.content && !files; }
+    if (m.notes_line) { // your notes had changed since the model was last told them (chat_notes.go)
+      ($(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told notes-told"><summary>Your notes had changed, so the model was told</summary><pre>${esc(m.notes_line)}</pre></details>`);
+    }
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
@@ -1596,10 +1733,10 @@ function messageEl(m, idx) {
     }
     return el;
   }
-  el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div>
+  el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
 <div class="body"></div><div class="meta"></div>
-<div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button></div>
+<div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
@@ -1614,7 +1751,7 @@ function setNote(el, text) {
 // The model's thinking: open while it thinks, folded away once it answers
 // (unless you opened or closed it yourself).
 function fillThinking(el, m) {
-  const det = $(".think", el);
+  const det = $(":scope > details.think", el); // not a tool round's
   if (!det) return;
   if (!m.thinking) { det.hidden = true; return; }
   det.hidden = false;
@@ -1642,9 +1779,50 @@ function lastAssistant(el) {
   return all[all.length - 1] === el;
 }
 
+// An engine's tool rounds before what it's writing now (engine_tools.go): each one's
+// thinking and words, and its calls, each with what it gave back, folded. Rounds only
+// ever get added, so the ones drawn stay as they are (opened or not).
+function fillRounds(el, m) {
+  const box = $(".rounds", el);
+  if (!box) return;
+  const rounds = m.rounds || [];
+  if (box.children.length > rounds.length) box.innerHTML = "";
+  for (let i = box.children.length; i < rounds.length; i++) box.insertAdjacentHTML("beforeend", roundHTML(rounds[i]));
+  box.hidden = !rounds.length;
+}
+
+function roundHTML(r) {
+  let h = '<div class="round">';
+  if (r.thinking) {
+    const secs = r.think_s || 0;
+    h += `<details class="think"><summary><span class="think-title">${secs >= 1 ? `Thought for ${esc(fmtDur(secs))}` : "Thought"}</span>`
+      + `<span class="think-time">about ${fmtNum(Math.round(r.thinking.length / 4))} tokens</span></summary><div class="think-body">${esc(r.thinking)}</div></details>`;
+  }
+  if ((r.text || "").trim()) h += `<div class="round-text">${md(r.text)}</div>`;
+  if ((r.calls || []).length) {
+    h += '<div class="tool-calls">';
+    for (const c of r.calls) {
+      h += `<details class="tool-call${c.error ? " err" : ""}"><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
+        + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary><pre class="tool-result">${esc(c.result || "")}</pre></details>`;
+    }
+    h += "</div>";
+  }
+  return h + "</div>";
+}
+
+// A tool call's line for the page: its words, with `paths` as code.
+function toolLineHTML(s) {
+  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+function toolCalls(m) {
+  return (m.rounds || []).reduce((n, r) => n + (r.calls || []).length, 0);
+}
+
 function fillAssistant(el, m) {
   const body = $(".body", el), meta = $(".meta", el), tools = $(".msg-tools", el);
   setNote(el, m.note);
+  fillRounds(el, m);
   fillThinking(el, m);
   const live = m.status === "pending";
   const regen = $('[data-msg-act="regen"]', tools);
@@ -1654,6 +1832,7 @@ function fillAssistant(el, m) {
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
     regen.hidden = !(lastAssistant(el) && !m.plugin && chat.current);
+    setSaveFiles(tools, m.content);
     fillRate(el, m);
     return;
   }
@@ -1675,6 +1854,7 @@ function fillAssistant(el, m) {
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
+  setSaveFiles(tools, live ? "" : m.content);
   if (!live) watchPreviews(body);
   fillRate(el, m);
 }
@@ -1940,6 +2120,13 @@ function liveMessage(el) {
           if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : m._runner;
           break;
         case "replay": m.content = ev.content || ""; m.thinking = ev.thinking || ""; break;
+        case "round": { // an engine's tool calls ran: what it wrote before them goes with them
+          if (ev.round) m.rounds = (m.rounds || []).concat([ev.round]);
+          m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0;
+          const det = $(":scope > details.think", el); if (det) { det._mine = undefined; $(".think-body", det)._len = -1; }
+          break;
+        }
+        case "rounds": m.rounds = ev.rounds || []; break;
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : "";
@@ -2148,7 +2335,11 @@ function exportChat(sess) {
       const glbs = (m.attached || []).filter((f) => f.made === "glb");
       if (glbs.length) lines.push(`_GLBs made here for web pages: ${glbs.map((f) => f.path).join(", ")}_`, "");
     }
-    else lines.push(`**${m.model || "Reply"}**${m.device ? ` on ${m.device}` : ""}:`, "", m.content || (m.error ? `_${m.error}_` : ""), "");
+    else {
+      lines.push(`**${m.model || "Reply"}**${m.device ? ` on ${m.device}` : ""}:`, "");
+      for (const r of m.rounds || []) for (const c of r.calls || []) lines.push(`_Tool: ${c.shown || c.name}_`, "");
+      lines.push(m.content || (m.error ? `_${m.error}_` : ""), "");
+    }
   }
   downloadText(lines.join("\n"), `${slug(sess.title)}.md`, "text/markdown");
 }
@@ -2189,6 +2380,7 @@ function chatMenu(anchor, id) {
   items.push({ sep: true });
   items.push(mi(s.folder ? `Folder: ${folderName(s.folder)}…` : "Pick a folder for its pages…", () => { if (chat.current !== id) openSession(id).then(openFolderMenu); else openFolderMenu(); }));
   items.push(mi("Export as Markdown", async () => { try { exportChat(await api("GET", `/api/sessions/${id}`)); } catch (e) { toast(e.message, true); } }));
+  items.push(mi("Update this chat…", () => updateChatStart(id)));
   items.push(mi("Select several…", () => { chat.selected.add(id); setSelecting(true); }));
   items.push({ sep: true }, mi("Delete", () => deleteChats([id]), { danger: true }));
   openMenu(anchor, items);
@@ -2200,6 +2392,7 @@ function groupMenu(anchor, gid) {
   const n = chat.sessions.filter((s) => s.group === gid).length;
   openMenu(anchor, [
     mi("New chat in this group", () => newChat(gid)),
+    mi(g.notes ? "Notes…" : "Add notes…", () => editGroupNotes(g)),
     mi("Rename", async () => {
       const name = prompt("Rename the group:", g.name);
       if (!name || !name.trim()) return;
@@ -2247,6 +2440,8 @@ function renderChatHead() {
   const chip = $("#btn-folder");
   chip.innerHTML = `${FOLDER_ICON}<span>${folder ? esc(folderName(folder)) : "No folder"}</span>`;
   chip.title = folder ? `Pages in this chat load their pictures and files from ${folder}` : "Pick a folder: pages written in this chat can then load the pictures and files in it, and be saved there";
+  const nf = s && s.start && s.start.notes && s.start.notes.folder_file;
+  if (nf) chip.title += `\nThis chat started with ${nf} from that folder.`;
   chip.classList.toggle("set", !!folder);
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
@@ -2293,7 +2488,10 @@ async function openSession(id) {
   renderSessions();
   let sess;
   try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
-  chat.sess = { ...(chat.sess || {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "" };
+  chat.sess = { ...(chat.sess || {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "",
+    start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
+    tools: !!sess.tools, notes_tokens: sess.notes_tokens || 0, loaded: true };
+  renderChatHead();
   renderMessages(sess);
   const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
   if (pending) {
@@ -2378,6 +2576,10 @@ async function send() {
   const ta = $("#prompt");
   const text = ta.value.trim();
   const files = chat.files.slice();
+  if (!files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    return;
+  }
   if ((!text && !files.length) || chat.busy) return;
   const asTask = $("#chk-task").checked && !$("#task-wrap").hidden;
   const eng = !asTask && attachEngine();
@@ -2486,6 +2688,147 @@ function editMessage(el) {
   });
 }
 
+// ---------- a message's files (Save files) ----------
+// Code blocks that are files: a block with its path alone on the line just above it
+// (`src/main.js`, **src/main.js**, ### 9.3 `src/main.js`, File: src/main.js), the way
+// an engine is asked to hand over files (modelNote in engines.go). A path a few
+// lines further up, or in a line with more words ("## 10. Layouts: `src/layouts.js`
+// (copy it)"), is offered too but not ticked: the block may be only part of a file.
+// A path printed twice counts its later copy, and a block cut off before its closing
+// fence can't be saved. The server checks every path again (save_files.go).
+const FILE_NAMES = /^(Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Vagrantfile|Jenkinsfile|Caddyfile|Brewfile|LICENSE)$/;
+function pathLike(s, spaces) {
+  if (!s || s.length > 300 || /^[/~]|^[A-Za-z]:|:\/\/|[\u0000-\u001f#?%:"<>|*`\\]/.test(s) || (!spaces && /\s/.test(s))) return false;
+  const segs = s.split("/");
+  if (segs.some((g) => !g || g !== g.trim() || g === "." || g === "..")) return false;
+  const name = segs[segs.length - 1];
+  return /^\.?[^.\s][^/]*\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,10}$/.test(name) || /^\.[\w-]+$/.test(name) || FILE_NAMES.test(name);
+}
+// The path a line gives the code block under it, if it gives one: { path, loose }.
+function labelOf(line) {
+  const s = line.trim();
+  if (!s || s.length > 400 || /^(`{3,}|~{3,})/.test(s)) return null;
+  let core = s.replace(/^#{1,6}\s+/, "").replace(/^(?:[-*+]|\d{1,3}[.)])\s+/, "").replace(/^\d+(?:\.\d+)+\.?\s+/, "")
+    .replace(/^(?:file ?name|file|path)\s*:\s*/i, "").replace(/\s*:$/, "").trim();
+  const bold = core.match(/^(\*\*|__)(.+)\1$/);
+  if (bold) core = bold[2].trim();
+  const tick = core.match(/^`([^`]+)`$/);
+  if (tick) { if (pathLike(tick[1].trim(), true)) return { path: tick[1].trim(), loose: false }; }
+  else if (pathLike(core, !!bold)) return { path: core, loose: false };
+  // More words around one path, in backticks or bold.
+  const named = [...s.matchAll(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g)].map((x) => (x[1] || x[2]).trim()).filter((p) => pathLike(p, true));
+  return named.length && named.every((p) => p === named[0]) ? { path: named[0], loose: true } : null;
+}
+function fileBlocks(src) {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n"), found = [];
+  let after = -1; // the last line of the block before: a label is never looked for past it
+  for (let i = 0; i < lines.length;) {
+    const f = lines[i].match(/^(\s{0,3})(`{3,}|~{3,})\s*([\w+#.-]*)/); // as md() reads fences
+    if (!f) { i++; continue; }
+    const fence = f[2], indent = f[1].length, start = i, code = [];
+    const close = new RegExp(`^\\s{0,3}\\${fence[0]}{${fence.length},}\\s*$`);
+    let closed = false;
+    for (i++; i < lines.length; i++) {
+      if (close.test(lines[i])) { closed = true; i++; break; }
+      code.push(indent ? lines[i].replace(new RegExp(`^ {0,${indent}}`), "") : lines[i]);
+    }
+    let label = null, words = 0;
+    for (let k = start - 1; k > after && words < 12; k--) {
+      if (!lines[k].trim()) continue;
+      const l = labelOf(lines[k]);
+      if (l) { label = { ...l, loose: l.loose || words > 0, line: lines[k].trim() }; break; }
+      if (/^ {0,3}#{1,6}\s/.test(lines[k])) break; // a heading with no path: another section's
+      words++;
+    }
+    after = i - 1;
+    if (label) found.push({ path: label.path, loose: label.loose, label: label.line, lang: f[3].toLowerCase(), content: code.join("\n") + "\n", lines: code.length, closed });
+  }
+  const key = (b) => b.path.replace(/\\/g, "/").toLowerCase(); // most Mac disks don't tell case apart
+  return found.filter((b, k) => !found.slice(k + 1).some((x) => key(x) === key(b)))
+    .map((b) => ({ ...b, copies: found.filter((x) => key(x) === key(b)).length }));
+}
+const isScriptPath = (p) => /\.(command|sh)$/i.test(p);
+function setSaveFiles(tools, content) {
+  const btn = tools && $('[data-msg-act="save-files"]', tools);
+  if (!btn) return;
+  const fb = content ? fileBlocks(content) : [];
+  btn.hidden = !fb.length;
+  if (!fb.length) return;
+  const sure = fb.filter((b) => !b.loose && b.closed).length;
+  btn.textContent = sure ? `Save ${plural(sure, "file")}` : "Save files…";
+  btn.title = "Save the code blocks that have a file's path above them into this chat's folder";
+}
+async function openSaveFiles(el) {
+  const m = el._m, sid = (m && m._session) || chat.current;
+  const blocks = m ? fileBlocks(m.content) : [];
+  if (!sid || !blocks.length) return;
+  const box = document.createElement("div");
+  box.className = "overlay save-files";
+  box.innerHTML = `<div class="dialog files-dialog" role="dialog" aria-modal="true" aria-labelledby="sf-title">
+    <h2 class="dialog-title" id="sf-title">Save files to the chat's folder</h2>
+    <p class="sf-where">Looking in the chat's folder…</p><ul class="sf-list"></ul>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-sf="cancel">Cancel</button><button type="button" class="btn primary" data-sf="save" disabled>Save</button></div></div>`;
+  document.body.appendChild(box);
+  const where = $(".sf-where", box), list = $(".sf-list", box), save = $('[data-sf="save"]', box), cancel = $('[data-sf="cancel"]', box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  cancel.addEventListener("click", close);
+  const whole = blocks.filter((b) => b.closed);
+  let check = { folder: (chat.sess && chat.sess.folder) || "", results: [] };
+  if (whole.length) {
+    try { check = await api("POST", `/api/sessions/${sid}/save-files`, { dry: true, files: whole.map((b) => ({ path: b.path, content: b.content })) }); }
+    catch (e) { where.textContent = e.message; where.classList.add("err"); return; }
+  }
+  const state = new Map(whole.map((b, k) => [b, check.results[k] || {}]));
+  where.innerHTML = check.folder ? `Into <code>${esc(check.folder)}</code>` : "This chat has no folder yet: saving makes one for it in Documents › Chimera.";
+  list.innerHTML = blocks.map((b, k) => {
+    const r = state.get(b) || {}, can = b.closed && (r.status === "new" || r.status === "changed");
+    const what = !b.closed ? `<span class="err">cut off before its end, so it can't be saved</span>`
+      : r.status === "refused" ? `<span class="err">${esc(r.reason || "can't be saved there")}</span>`
+      : r.status === "same" ? "already in the folder, the same"
+      : r.status === "changed" ? `<span class="warn">replaces the different one there (${plural(r.lines || 0, "line")})</span>` : "new";
+    const label = b.label.length > 110 ? b.label.slice(0, 107) + "…" : b.label;
+    return `<li class="sf-row${can ? "" : " off"}" data-k="${k}">
+      <label class="sf-main"><input type="checkbox" data-pick ${can && !b.loose ? "checked" : ""} ${can ? "" : "disabled"}>
+        <code>${esc(b.path)}</code><span class="sf-meta">${plural(b.lines, "line")}${b.copies > 1 ? `, the later of ${b.copies} copies` : ""} · ${what}</span></label>
+      ${b.loose && can ? `<p class="sf-why">Found in “${esc(label)}”: tick it if this block is the whole file.</p>` : ""}
+      ${can && isScriptPath(b.path) ? `<label class="sf-run"><input type="checkbox" data-run ${r.runs ? "checked" : ""}> Let it run when double-clicked${r.runs ? " (it does now)" : ""}</label>` : ""}
+    </li>`;
+  }).join("");
+  const picked = () => $$(".sf-row", list).filter((li) => $("[data-pick]", li).checked).map((li) => blocks[Number(li.dataset.k)]);
+  const count = () => {
+    const p = picked(), replacing = p.filter((b) => state.get(b).status === "changed").length;
+    save.disabled = !p.length;
+    save.textContent = !p.length ? "Save" : `Save ${plural(p.length, "file")}${replacing ? `, replacing ${replacing}` : ""}`;
+  };
+  list.addEventListener("change", count);
+  count();
+  save.focus();
+  save.addEventListener("click", async () => {
+    const files = picked().map((b) => {
+      const run = $(`.sf-row[data-k="${blocks.indexOf(b)}"] [data-run]`, list);
+      return { path: b.path, content: b.content, replace: state.get(b).status === "changed", run: !!(run && run.checked) };
+    });
+    save.disabled = true; save.textContent = "Saving…";
+    let res;
+    try { res = await api("POST", `/api/sessions/${sid}/save-files`, { files }); }
+    catch (e) { toast(e.message, true); count(); return; }
+    const says = { saved: "saved", same: "already there, the same", skipped: "left as it was", refused: "not saved", failed: "not saved" };
+    const done = res.results.filter((r) => r.status === "saved" || r.status === "same").length;
+    where.innerHTML = `${done ? `Saved in <code>${esc(res.folder)}</code>` : "Nothing was saved."}`;
+    list.innerHTML = res.results.map((r) => `<li class="sf-row${r.status === "saved" || r.status === "same" ? "" : " off"}"><span class="sf-main"><code>${esc(r.path)}</code>
+      <span class="sf-meta">${esc(says[r.status] || r.status)}${r.runs ? ", runs when double-clicked" : ""}${r.reason ? `: <span class="${r.status === "saved" || r.status === "same" ? "warn" : "err"}">${esc(r.reason)}</span>` : ""}</span></span></li>`).join("");
+    save.remove();
+    cancel.textContent = "Done";
+    cancel.insertAdjacentHTML("beforebegin", `<button type="button" class="btn quiet" data-sf="show">Show the folder</button>`);
+    $('[data-sf="show"]', box).addEventListener("click", () => api("POST", `/api/sessions/${sid}/open-page`, {}).catch((e) => toast(e.message, true)));
+    cancel.focus();
+    if (chat.current === sid && chat.sess && chat.sess.folder !== res.folder) { chat.sess.folder = res.folder; renderChatHead(); loadSessions(); }
+  });
+}
+
 async function msgAction(t) {
   const el = t.closest(".msg");
   if (!el || !el._m) return;
@@ -2493,6 +2836,7 @@ async function msgAction(t) {
     case "copy": copyText(el._m.content || "", "Copied"); break;
     case "regen": regenerate(el); break;
     case "edit": editMessage(el); break;
+    case "save-files": openSaveFiles(el); break;
     case "unfold": {
       const b = $(".bubble", el), open = b.classList.toggle("folded") === false;
       t.textContent = open ? "Show less" : `Show all ${fmtNum((el._m.content || "").split("\n").length)} lines`;
@@ -2541,8 +2885,86 @@ function renderEngineLine(e) {
   else if (e.status === "stopped") btn = `<button type="button" class="link small" data-engine-start="${esc(e.id)}">Start it now</button>`;
   else if (e.status === "error" || e.status === "missing") btn = `<button type="button" class="link small" data-engine-start="${esc(e.id)}">Try again</button>`;
   const lending = S.lending && S.lending.state && S.lending.state !== "disconnected";
-  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e))}</span>${btn}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
+  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
 }
+// ---------- an engine's window (the Context slider) ----------
+const ctxWordK = (n) => (n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${Math.round(n / 1024)}K`);
+const ctxNum = (n) => (n >= 1024 ? `${(n / 1024).toFixed(n >= 102400 ? 0 : 1)}K` : String(Math.max(0, n))); // K = 1,024, as the window's own label
+function ctxSteps(e) {
+  const max = e.max_context || 1048576;
+  const steps = (e.context_steps || []).filter((n) => n <= max);
+  if (!steps.includes(e.context)) steps.push(e.context);
+  return steps.sort((a, b) => a - b);
+}
+// About how many tokens the chat sends, counted the way Chimera counts it (3 characters
+// a token, 64 more a message; a message's file notes; replies without their thinking,
+// unless the engine has tools: then with it, their tool rounds and each message's room line).
+function chatTokens(tools) {
+  const est = (s) => Math.floor((s || "").length / 3) + 64;
+  const msgs = $$("#messages .msg").map((el) => el._m).filter(Boolean)
+    .filter((m) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && (m.rounds || []).length)))));
+  let n = 0, last = msgs.slice(-40);
+  if (msgs.length > 40) while (last.length && last[0].role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
+  const thinkOff = $("#sel-think").value === "off"; // the template leaves earlier thinking out then
+  for (const m of last) {
+    let t = m.content || "";
+    if (m.role === "user" && m.files_note) t = t ? `${t}\n\n${m.files_note}` : m.files_note;
+    if (m.role === "user" && m.notes_line) t = t ? `${t}\n\n${m.notes_line}` : m.notes_line;
+    n += est(t);
+    if (!tools) continue;
+    if (m.role === "user" && m.room_line) n += 64;
+    if (m.thinking && !thinkOff) n += est(m.thinking) - 64;
+    for (const r of m.rounds || []) {
+      n += est((r.thinking || "") + (r.text || ""));
+      for (const c of r.calls || []) n += est(c.name + JSON.stringify(c.args || {})) + est(c.result);
+    }
+  }
+  const draft = $("#prompt").value;
+  if (draft.trim()) n += Math.floor(draft.length / 3) + 64;
+  return n;
+}
+function renderContext(e, preview) {
+  const wrap = $("#ctx-wrap"), line = $("#ctx-line"), range = $("#ctx-range");
+  if (!e) { wrap.hidden = true; line.hidden = true; return; }
+  wrap.hidden = false; line.hidden = false;
+  const steps = ctxSteps(e);
+  if (!preview && range._drag && range._steps) preview = range._steps[Number(range.value)]; // a refresh mid-drag keeps the drag
+  const ctx = preview || e.context;
+  if (!range._drag) {
+    range.max = String(steps.length - 1);
+    range.value = String(Math.max(0, steps.indexOf(e.context)));
+    range._steps = steps; range._for = e.id;
+  }
+  $("#ctx-val").textContent = ctxWordK(ctx);
+  // With Chimera's note to the model, as this chat sends it: a chat from before notes has
+  // the old note and no tools; one that started has its own (chat_notes.go).
+  const cs = chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
+  let tools = !!e.tools, noteT = e.note_tokens || 0;
+  if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; }
+  else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; }
+  else noteT += cs ? cs.notes_tokens || 0 : S.notes_tokens || 0;
+  const used = chatTokens(tools) + noteT, left = ctx - used - 512;
+  const pct = Math.min(100, Math.round((100 * used) / ctx));
+  const level = $("#sel-think").value;
+  let cls = "", warn = "";
+  if (left < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context.</span>`; }
+  else if (left < 32768 && (level === "high" || level === "max")) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
+  const files = chat.files && chat.files.length ? ", plus notes on the files you attach" : "";
+  let restart = "";
+  if (e.running_context && e.running_context !== ctx) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(ctx)} (about 1 to 2 minutes).`;
+  else if (preview && preview !== e.context) restart = " Let go to set it.";
+  setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
+    + `<span>This chat: about ${ctxNum(used)} of ${ctxWordK(ctx)} tokens${files}. ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${restart}</span>${warn}`);
+}
+async function setContext(id, tokens) {
+  try {
+    const v = await api("POST", `/api/engines/${id}/settings`, { context: tokens });
+    toast(v.running_context && v.running_context !== v.context
+      ? `Window set to ${ctxWordK(v.context)}. ${v.name} restarts with it on your next message.`
+      : `Window set to ${ctxWordK(v.context)}.`);
+  } catch (err) { toast(err.message, true); }
+}
+
 function renderEngines() {
   const box = $("#engines"), wrap = $("#engines-wrap");
   if (!box) return;
@@ -2555,9 +2977,313 @@ function renderEngines() {
     if (e.status === "ready" && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status === "ready" && e.busy ? "writing" : e.status)}</span> ${btn}</span>
-      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. Only your own chats on this computer use it: it's never lent.</span></div>`;
+      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. Only your own chats on this computer use it: it's never lent.${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}</span></div>`;
   }).join(""));
 }
+
+// ---------- drives: stripes and fast drives for engines' models (drives.go) ----------
+// The list is asked for while the Models page is open (every few seconds: drives
+// come and go); what the drives are doing (a stripe being made, a model copied)
+// streams in with the state, as S.drive_job.
+const drv = { view: null, picked: new Map(), timer: 0, loading: false, job: "" };
+const fmtDisk = (n) => { n = Number(n || 0); return n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e9 ? `${Math.round(n / 1e9)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} bytes`; };
+const fmtRate = (bps) => `${(Number(bps || 0) / 1e9).toFixed(1)} GB/s`;
+const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+
+async function loadDrives(fresh) {
+  if (drv.loading) return;
+  drv.loading = true;
+  try { drv.view = await api("GET", `/api/drives${fresh ? "?fresh=1" : ""}`); }
+  catch (e) { drv.view = { supported: true, error: e.message, stripes: [], drives: [], engines: [] }; }
+  finally { drv.loading = false; }
+  renderDrives();
+}
+function drivePoll(on) {
+  clearInterval(drv.timer);
+  drv.timer = 0;
+  if (!on) return;
+  loadDrives(false);
+  drv.timer = setInterval(() => { if (!document.hidden) loadDrives(false); }, 4000);
+}
+
+// A drive's line: what it is, how it's plugged in.
+function linkWords(d) {
+  const l = d.link || {};
+  if (l.kind === "Thunderbolt") return `${l.device ? `in an ${esc(l.device)} ` : ""}on Thunderbolt bus ${l.bus}${l.speed ? `, ${esc(l.speed)}` : ""}${l.shared ? `, sharing it with ${plural(l.shared, "other device")}` : ""}`;
+  if (l.kind === "USB") return "on USB";
+  if (l.kind === "Disk Image") return "a test disk image";
+  return l.kind ? `on ${esc(l.kind)}` : "";
+}
+// What's wrong with these drives together, in a stripe or about to be one.
+function stripeWarnings(drives) {
+  const out = [], buses = new Map();
+  for (const d of drives) if (d.link && d.link.bus >= 0) buses.set(d.link.bus, (buses.get(d.link.bus) || 0) + 1);
+  for (const [bus, n] of buses) if (n > 1) out.push(`${n} of them share Thunderbolt bus ${bus}, so together they read no faster than that one link. Plug each into its own port: on a Mac each Thunderbolt port is its own bus.`);
+  const speeds = [...new Set(drives.map((d) => d.link && d.link.gbps).filter(Boolean))];
+  if (speeds.length > 1) out.push(`They're linked at different speeds (${speeds.sort((a, b) => a - b).map((s) => `${s} Gb/s`).join(" and ")}): a stripe goes at the pace of the slowest one.`);
+  if (drives.some((d) => d.link && d.link.kind === "USB")) out.push("USB drives read at about 1 GB/s: a stripe of them is still slower than one Thunderbolt drive.");
+  if (drives.some((d) => !d.ssd && d.link && d.link.kind !== "Disk Image")) out.push("A spinning disk is far too slow for a model read from the drive.");
+  const sizes = [...new Set(drives.map((d) => d.size))];
+  if (sizes.length > 1) out.push(`They aren't the same size: a stripe uses only ${fmtDisk(Math.min(...sizes))} of each, the size of the smallest.`);
+  return out;
+}
+function volumeWords(v) {
+  if (!v.mount) return `${esc(v.name || v.device)}, not mounted${v.used ? `, ${fmtDisk(v.used)} on it` : ""}`;
+  return `${fmtDisk(v.used)} used, ${fmtDisk(v.free)} free`;
+}
+function speedWords(v) {
+  const r = v.speed;
+  if (!r || !r.read) return "";
+  return ` · reads <b>${fmtRate(r.read)}</b>${r.write ? `, writes ${fmtRate(r.write)}` : ""} <span class="drv-when" title="${esc(r.how)}${r.busy ? `, while ${esc(r.busy)} was reading from it` : ""}">(${esc(fmtWhen(r.at))})</span>`;
+}
+// The engines' models on a volume, and an offer to copy one there.
+function modelWords(D, v, label) {
+  const lines = (v.models || []).map((m) => {
+    const e = (D.engines || []).find((x) => x.id === m.engine);
+    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.`;
+    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.`;
+  });
+  let offer = "";
+  if (v.mount && v.mount !== "/") {
+    for (const e of D.engines || []) {
+      if (!e.path || (v.models || []).some((m) => m.engine === e.id)) continue;
+      const margin = Math.min(2 ** 30, Math.max(2 ** 26, e.bytes / 100)); // as copyMargin in drives.go
+      if (v.free && v.free < e.bytes + margin) { lines.push(`<span class="fine">There's no room here for ${esc(e.name)}'s model (${fmtDisk(e.bytes)}).</span>`); continue; }
+      offer += `<button class="btn small" data-drv="copy" data-engine="${esc(e.id)}" data-mount="${esc(v.mount)}" data-label="${esc(label)}">Copy ${esc(e.name)} here</button>`;
+    }
+  }
+  return (lines.length ? `<div class="drv-models">${lines.join("<br>")}</div>` : "") + (offer ? `<div class="drv-offer">${offer}</div>` : "");
+}
+const testBtn = (mount) => `<button class="btn small quiet" data-drv="test" data-mount="${esc(mount)}">Test speed</button>`;
+
+function renderDrives() {
+  const wrap = $("#drives-wrap"), box = $("#drives");
+  if (!wrap) return;
+  const D = drv.view;
+  const has = D && (D.error || (D.engines || []).length || (D.drives || []).length || (D.stripes || []).length);
+  wrap.hidden = !D || !(D.supported ? has : (S && S.engines && S.engines.length));
+  if (wrap.hidden) return;
+  renderDriveJob();
+  if (!D.supported) { setHTML(box, `<p class="fine">${esc(D.why)}</p>`); return; }
+  if (D.error) { setHTML(box, `<p class="fine err">${esc(D.error)}</p>`); return; }
+  const running = S && S.drive_job && S.drive_job.state === "running";
+  const parts = D.waiting ? [`<p class="fine warn">${esc(D.waiting)}</p>`] : [];
+  for (const s of D.stripes || []) {
+    const v = (s.volumes || [])[0];
+    const led = s.status === "Online" ? "ice" : s.status === "Failed" ? "brick" : "amber";
+    const n = s.members.length + s.missing;
+    let acts = "";
+    if (v && v.mount) acts += testBtn(v.mount) + `<button class="btn small quiet" data-drv="eject" data-stripe="${esc(s.uuid)}" data-key="${esc(s.key)}" data-label="${esc(s.name)}">Eject</button>`;
+    else if (s.status === "Online" && s.device) acts += `<button class="btn small" data-drv="mount" data-stripe="${esc(s.uuid)}">Mount</button>`;
+    if (s.status === "Online" && !s.missing && s.level === "Stripe") acts += `<button class="btn small quiet danger" data-drv="split" data-stripe="${esc(s.uuid)}">Take apart…</button>`;
+    let state = "";
+    if (s.status !== "Online") state = `<div class="warn">${s.missing ? `${plural(s.missing, "of its drives isn't", "of its drives aren't")} plugged in: plug ${s.missing === 1 ? "it" : "them"} in and ${esc(s.name)} comes back.` : `macOS says it's ${esc(s.status.toLowerCase())}.`}</div>`;
+    else if (v && !v.mount) state = `<div class="warn">It's plugged in but not mounted.</div>`;
+    const warns = stripeWarnings(s.members).map((w) => `<div class="warn">${esc(w)}</div>`).join("");
+    parts.push(`<div class="drv stripe">
+      <div class="drv-head"><span class="led ${led}"></span><span class="drv-name">${esc(s.name)}</span><span class="drv-kind">${s.level === "Stripe" ? `Stripe of ${plural(n, "drive")}` : esc(s.level)} · ${fmtDisk(s.size)}</span><span class="drv-acts">${running ? "" : acts}</span></div>
+      ${v && v.mount ? `<div class="drv-line">${volumeWords(v)}${speedWords(v)}</div>` : ""}
+      <ul class="drv-members">${s.members.map((m) => `<li>${esc(m.name)} ${linkWords(m)}</li>`).join("")}${s.missing ? `<li class="off">${plural(s.missing, "drive")} not plugged in</li>` : ""}</ul>
+      ${state}${warns}${v && !running ? modelWords(D, v, s.name) : v ? modelWords(D, { ...v, mount: "" }, s.name) : ""}
+    </div>`);
+  }
+  for (const a of D.away || []) {
+    const e = (D.engines || []).filter((x) => a.engines.includes(x.name));
+    const now = e.map((x) => x.path ? `${esc(x.name)} loads its model from ${esc(x.where)} until it is` : `${esc(x.name)} has no other copy of its model here, so it can't start until it is`).join("; ");
+    parts.push(`<div class="drv away"><div class="drv-head"><span class="led off"></span><span class="drv-name">${esc(a.name)}</span><span class="drv-kind">isn't plugged in</span></div><div class="drv-line">${now}.</div></div>`);
+  }
+  // Drives on their own: pick two or more for a stripe.
+  const free = (D.drives || []);
+  for (const d of free) {
+    const pick = drv.picked.get(d.id);
+    if (pick && (!d.can_stripe || pick !== d.key)) drv.picked.delete(d.id);
+  }
+  for (const d of free) {
+    const vols = d.volumes || [];
+    const what = vols.length ? vols.map((v) => `${esc(v.name || v.device)}${v.mount ? `: ${volumeWords(v)}${speedWords(v)}` : `, not mounted${v.used ? ` (${fmtDisk(v.used)} on it)` : ""}`}`).join("<br>") : esc(d.note || "Nothing on it that macOS can read.");
+    const ejectable = vols.some((v) => v.mount);
+    const acts = running ? "" : (vols.filter((v) => v.mount).map((v) => testBtn(v.mount)).join("") + (ejectable ? `<button class="btn small quiet" data-drv="eject" data-drive="${esc(d.id)}" data-key="${esc(d.key)}" data-label="${esc(vols[0].name || d.name)}">Eject</button>` : ""));
+    parts.push(`<div class="drv one${drv.picked.has(d.id) ? " picked" : ""}">
+      <div class="drv-head">${d.can_stripe ? `<input type="checkbox" class="drv-pick" data-drv-pick="${esc(d.id)}" data-key="${esc(d.key)}" ${drv.picked.has(d.id) ? "checked" : ""} ${running ? "disabled" : ""} aria-label="Pick ${esc(d.name)} for a stripe">` : `<span class="led off"></span>`}
+        <span class="drv-name">${esc(d.name)}</span><span class="drv-kind">${fmtDisk(d.size)}${linkWords(d) ? ` · ${linkWords(d)}` : ""}</span><span class="drv-acts">${acts}</span></div>
+      <div class="drv-line">${what}</div>
+      ${d.why ? `<div class="fine">Can't go into a stripe: ${esc(d.why)}.</div>` : ""}
+      ${running ? "" : vols.filter((v) => v.mount).map((v) => modelWords(D, v, v.name || d.name)).join("")}
+    </div>`);
+  }
+  if (D.internal) {
+    const v = D.internal.volumes[0];
+    parts.push(`<div class="drv internal">
+      <div class="drv-head"><span class="led ice"></span><span class="drv-name">The internal drive</span><span class="drv-kind">${esc(D.internal.name)} · ${fmtDisk(v.size)}</span><span class="drv-acts">${running ? "" : testBtn("/")}</span></div>
+      <div class="drv-line">${fmtDisk(v.free)} free${speedWords(v)}</div>${modelWords(D, v, "the internal drive")}</div>`);
+  }
+  const can = free.filter((d) => d.can_stripe);
+  const n = drv.picked.size;
+  let make;
+  if (can.length >= 2) make = `<div class="drv-make"><span>${n >= 2 ? `${plural(n, "drive")} picked.` : n === 1 ? "Pick one more drive (or more)." : "Tick two drives or more to make them one stripe: together they read about as fast as all of them added up."}</span>
+      <button class="btn small${n >= 2 ? " primary" : ""}" data-drv="make" ${n >= 2 && !running ? "" : "disabled"}>Make a stripe${n >= 2 ? ` of ${n}` : ""}…</button></div>`;
+  else make = `<p class="fine">To make a stripe, plug in two drives or more that hold nothing you need, each into its own Thunderbolt port. Two fast drives striped read about twice as fast as one, so an engine that reads its model from the drive answers faster.</p>`;
+  setHTML(box, parts.join("") + make);
+}
+
+function renderDriveJob() {
+  const box = $("#drives-job");
+  if (!box) return;
+  const j = S && S.drive_job;
+  if (!j) { setHTML(box, ""); return; }
+  if (drv.job && drv.job !== `${j.id}:${j.state}` && j.state !== "running") loadDrives(true); // it's done: look again
+  drv.job = `${j.id}:${j.state}`;
+  if (j.state === "running") {
+    let line = esc(j.line || "");
+    let bar = "";
+    if (j.total) {
+      const pct = Math.min(100, Math.floor((100 * j.done) / j.total));
+      const what = { copy: "Copying", read: "Reading the original", check: "Checking the copy" }[j.phase] || "Working";
+      const left = j.rate > 0 ? ` · about ${fmtDur((j.total - j.done) / j.rate)} to go${j.phase === "copy" ? ", then the check" : ""}` : "";
+      line = `${what}: ${fmtDisk(j.done)} of ${fmtDisk(j.total)}${j.rate ? ` at ${fmtRate(j.rate)}` : ""}${left}`;
+      bar = `<span class="pull-bar"><span style="width:${pct}%"></span></span>`;
+    }
+    setHTML(box, `<div class="drv-job"><div class="drv-head"><span class="led amber pulse"></span><span class="drv-name">${esc(j.title)}</span><span class="drv-acts">${j.can_stop ? `<button class="btn small quiet" data-drv="stop">Stop</button>` : ""}</span></div>
+      <div class="drv-line">${line}</div>${bar}</div>`);
+    return;
+  }
+  let next = "";
+  if (j.state === "done" && j.kind === "stripe" && j.volume && drv.view) {
+    next = (drv.view.engines || []).filter((e) => e.path).map((e) => `<button class="btn small primary" data-drv="copy" data-engine="${esc(e.id)}" data-mount="${esc(j.volume)}" data-label="${esc(j.volume.split("/").pop())}">Copy ${esc(e.name)} onto it</button>`).join("");
+  }
+  const led = j.state === "done" ? "ice" : j.state === "stopped" ? "off" : "brick";
+  setHTML(box, `<div class="drv-job ${esc(j.state)}"><div class="drv-head"><span class="led ${led}"></span><span class="drv-name">${esc(j.title)}</span><span class="drv-acts">${next}<button class="btn small quiet" data-drv="dismiss" data-id="${j.id}">OK</button></span></div>
+    <div class="drv-line${j.state === "failed" ? " err" : ""}">${esc(j.state === "done" ? j.result : j.error)}</div></div>`);
+}
+
+// A name for a new stripe, after its drives ("Envoy Ultra" makes EnvoyStripe), not one in use.
+function stripeName(drives) {
+  const word = ((drives[0].link && drives[0].link.device) || drives[0].name || "Fast").split(/\s+/)[0].replace(/[^A-Za-z0-9]/g, "") || "Fast";
+  const taken = new Set([...(drv.view.stripes || []).map((s) => s.name.toLowerCase()), ...(drv.view.away || []).map((a) => a.name.toLowerCase())]);
+  for (const d of drv.view.drives || []) for (const v of d.volumes || []) taken.add(String(v.name || "").toLowerCase());
+  let name = `${word}Stripe`;
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${word}Stripe${i}`;
+  return name;
+}
+
+function driveDialog(html, onOK) {
+  const box = document.createElement("div");
+  box.className = "overlay drv-dialog";
+  box.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $('[data-dlg="cancel"]', box).addEventListener("click", close);
+  $('[data-dlg="ok"]', box).addEventListener("click", async () => {
+    const ok = $('[data-dlg="ok"]', box);
+    ok.disabled = true;
+    try { await onOK(box); close(); }
+    catch (e) { ok.disabled = false; const err = $(".dlg-err", box); if (err) { err.textContent = e.message; err.hidden = false; } else toast(e.message, true); }
+  });
+  return box;
+}
+
+function openMakeStripe() {
+  const D = drv.view;
+  const picked = (D.drives || []).filter((d) => drv.picked.has(d.id));
+  if (picked.length < 2) return;
+  const size = Math.min(...picked.map((d) => d.size)) * picked.length;
+  const warns = stripeWarnings(picked);
+  const lost = picked.map((d) => {
+    const vols = (d.volumes || []).filter((v) => v.name);
+    const on = vols.length ? vols.map((v) => `<b>${esc(v.name)}</b>${v.used ? `, ${fmtDisk(v.used)} used` : ""}`).join("; ") : "nothing on it";
+    return `<li>${esc(d.name)} (${fmtDisk(d.size)}, ${linkWords(d)}): ${on}</li>`;
+  }).join("");
+  const box = driveDialog(`<h2 class="dialog-title">Make a stripe of ${plural(picked.length, "drive")}</h2>
+    <label class="drv-field">Its name <input class="field" data-dlg="name" value="${esc(stripeName(picked))}" maxlength="30" spellcheck="false"></label>
+    <p><b class="err">These drives are erased, and everything on them is lost:</b></p><ul class="drv-lost">${lost}</ul>
+    <p>Together they make one ${fmtDisk(size)} drive that reads about ${picked.length}× as fast as one of them. If one of them fails, everything on the stripe is lost, and it works only with all ${picked.length} plugged in: keep the model on another drive too. Chimera goes on using that copy whenever the stripe isn't there.</p>
+    ${warns.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+    <label class="drv-confirm"><input type="checkbox" data-dlg="erase"> Erase these ${plural(picked.length, "drive")}</label>
+    <p class="dlg-err err" hidden></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-dlg="cancel">Cancel</button><button type="button" class="btn danger" data-dlg="ok" disabled>Erase and make the stripe</button></div>`,
+  async (b) => {
+    const name = $('[data-dlg="name"]', b).value.trim();
+    await api("POST", "/api/drives/stripe", { name, erase: true, drives: picked.map((d) => ({ id: d.id, key: d.key })) });
+    drv.picked.clear();
+    renderDrives();
+  });
+  const ok = $('[data-dlg="ok"]', box), erase = $('[data-dlg="erase"]', box), name = $('[data-dlg="name"]', box);
+  const check = () => { ok.disabled = !erase.checked || !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,29}$/.test(name.value.trim()); };
+  erase.addEventListener("change", check);
+  name.addEventListener("input", check);
+  name.focus(); name.select();
+}
+
+function openCopyModel(t) {
+  const D = drv.view;
+  const e = (D.engines || []).find((x) => x.id === t.dataset.engine);
+  if (!e) return;
+  const label = t.dataset.label, secs = (2 * e.bytes) / 4.5e9; // read and written, then read back: about 4.5 GB/s on fast drives
+  driveDialog(`<h2 class="dialog-title">Copy ${esc(e.name)} to ${esc(label)}?</h2>
+    <p>${fmtDisk(e.bytes)} in ${plural(e.files, "file")}, from ${esc(e.where)}. Every piece is read back from ${esc(label)} and compared with the original before it's used, so it takes ${secs < 60 ? "under a minute" : `about ${Math.round(secs / 60)} min${e.bytes > 1e11 ? " on fast drives" : ""}`}.</p>
+    <p>Then ${esc(e.name)} loads its model from ${esc(label)}. The copy on ${esc(e.where)} stays, and it's used whenever ${esc(label)} isn't plugged in.</p>
+    ${e.running ? `<p class="warn">${esc(e.name)} is running: the copy reads the same drive, so its replies slow down a little meanwhile.</p>` : ""}
+    <p class="dlg-err err" hidden></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-dlg="cancel">Cancel</button><button type="button" class="btn primary" data-dlg="ok">Copy</button></div>`,
+  async () => { await api("POST", "/api/drives/copy", { engine: e.id, to: t.dataset.mount }); });
+}
+
+function openSplit(t) {
+  const D = drv.view;
+  const s = (D.stripes || []).find((x) => x.uuid === t.dataset.stripe);
+  if (!s) return;
+  const v = (s.volumes || [])[0] || {};
+  const vols = [...(D.stripes || []).flatMap((x) => x.volumes || []), ...(D.drives || []).flatMap((x) => x.volumes || []), ...(D.internal ? D.internal.volumes : [])];
+  const only = (v.models || []).filter((m) => !vols.some((o) => o !== v && (o.models || []).some((x) => x.engine === m.engine)));
+  const box = driveDialog(`<h2 class="dialog-title">Take ${esc(s.name)} apart?</h2>
+    <p><b class="err">${esc(s.name)} is erased, and everything on it is lost</b>${v.used ? ` (${fmtDisk(v.used)})` : ""}.${(v.models || []).length ? ` That includes ${(v.models || []).map((m) => `${esc(m.name)}'s model`).join(" and ")}.` : ""}</p>
+    ${only.length ? `<p class="warn">${only.map((m) => esc(m.name)).join(" and ")} has no other copy of its model here: you'd have to get it again.</p>` : ""}
+    <p>Its ${plural(s.members.length, "drive")} come back as empty drives of their own: ${s.members.map((m, i) => esc(`${s.name} ${i + 1}`)).join(" and ")}.</p>
+    <label class="drv-confirm"><input type="checkbox" data-dlg="erase"> Erase ${esc(s.name)}</label>
+    <p class="dlg-err err" hidden></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-dlg="cancel">Cancel</button><button type="button" class="btn danger" data-dlg="ok" disabled>Erase and take apart</button></div>`,
+  async () => { await driveAsk("/api/drives/split", { stripe: s.uuid, key: s.key, erase: true }, s.name); });
+  const ok = $('[data-dlg="ok"]', box), erase = $('[data-dlg="erase"]', box);
+  erase.addEventListener("change", () => { ok.disabled = !erase.checked; });
+}
+
+// driveAsk asks for something that may find an engine reading from the drive:
+// then it asks whether to stop it, and asks again.
+async function driveAsk(path, body, label) {
+  const r = await fetch(path, { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409 && data.engines && data.engines.length) {
+    if (!confirm(`${data.engines.join(" and ")} is reading its model from ${label}. Stop it and go on?`)) return null;
+    return api("POST", path, { ...body, stop: true });
+  }
+  if (!r.ok) throw new Error(data.error || `Something went wrong (${r.status}).`);
+  return data;
+}
+
+async function driveAction(t) {
+  try {
+    switch (t.dataset.drv) {
+      case "refresh": await loadDrives(true); break;
+      case "make": openMakeStripe(); break;
+      case "copy": openCopyModel(t); break;
+      case "split": openSplit(t); break;
+      case "test": await api("POST", "/api/drives/test", { mount: t.dataset.mount }); break;
+      case "mount": await api("POST", "/api/drives/mount", { stripe: t.dataset.stripe }); break;
+      case "eject": await driveAsk("/api/drives/eject", { stripe: t.dataset.stripe || "", drive: t.dataset.drive || "", key: t.dataset.key }, t.dataset.label); break;
+      case "stop": await api("POST", "/api/drives/stop"); break;
+      case "dismiss": await api("POST", "/api/drives/dismiss", { id: Number(t.dataset.id) }); break;
+    }
+  } catch (e) { toast(e.message, true); }
+}
+document.addEventListener("change", (e) => {
+  const c = e.target.closest("[data-drv-pick]");
+  if (!c) return;
+  if (c.checked) drv.picked.set(c.dataset.drvPick, c.dataset.key); else drv.picked.delete(c.dataset.drvPick);
+  renderDrives();
+});
 
 function refreshPickers() {
   const selM = $("#sel-model"), selD = $("#sel-device"), priv = $("#chk-private"), selT = $("#sel-think");
@@ -2606,6 +3332,7 @@ function refreshPickers() {
     }
   }
   renderEngineLine(eng);
+  renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
   let devs = [];
@@ -3159,6 +3886,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.groupToggle) { toggleGroup(t.dataset.groupToggle); return; }
   if (t.dataset.selAct) { selAction(t); return; }
   if (t.dataset.chatAct === "folder") { openFolderMenu(); return; }
+  if (t.dataset.drv) { driveAction(t); return; }
   if (t.dataset.engineStart) { api("POST", `/api/engines/${t.dataset.engineStart}/start`).catch((err) => toast(err.message, true)); return; }
   if (t.dataset.engineStop) {
     const en = (S.engines || []).find((x) => x.id === t.dataset.engineStop);
@@ -3427,6 +4155,22 @@ $("#prompt").addEventListener("keydown", (e) => {
   }
 });
 $("#prompt").addEventListener("input", autosize);
+let ctxTimer = 0;
+$("#prompt").addEventListener("input", () => { clearTimeout(ctxTimer); ctxTimer = setTimeout(() => S && renderContext(engineFor($("#sel-model").value)), 250); });
+$("#sel-think").addEventListener("change", () => S && renderContext(engineFor($("#sel-model").value)));
+$("#ctx-range").addEventListener("input", (e) => {
+  const r = e.target, eng = engineFor($("#sel-model").value);
+  if (!eng || !r._steps) return;
+  r._drag = true;
+  renderContext(eng, r._steps[Number(r.value)]);
+});
+$("#ctx-range").addEventListener("change", async (e) => {
+  const r = e.target, eng = engineFor($("#sel-model").value);
+  r._drag = false;
+  if (!eng || !r._steps) return;
+  const tokens = r._steps[Number(r.value)];
+  if (tokens !== eng.context) await setContext(eng.id, tokens);
+});
 $("#btn-attach").addEventListener("click", () => {
   if (!attachEngine()) { $("#file-attach").click(); return; }
   openMenu($("#btn-attach"), [mi("Files…", () => $("#file-attach").click()), mi("A folder…", () => $("#folder-attach").click())]);
@@ -3455,6 +4199,13 @@ $("#composer").addEventListener("drop", (e) => {
 });
 
 $("#btn-open-folder").addEventListener("click", () => api("POST", "/api/open-folder").catch((e) => toast(e.message, true)));
+$("#settings-memory").addEventListener("click", (e) => { const b = e.target.closest("[data-mem]"); if (b) memAction(b.dataset.mem, b.dataset.id); });
+$("#settings-memory").addEventListener("keydown", (e) => { if (e.target.id === "mem-new" && e.key === "Enter") { e.preventDefault(); memAction("add"); } });
+$("#settings-memory").addEventListener("change", async (e) => {
+  if (e.target.id !== "mem-on") return;
+  try { mem = await api("POST", "/api/memory", { off: !e.target.checked }); } catch (err) { toast(err.message, true); }
+  renderMemorySettings();
+});
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }

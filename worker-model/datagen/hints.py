@@ -21,7 +21,10 @@ fifth smoke), BLENDER_NOTE says what to print for a missing input file (a plain 
 it), the keyframes fact and its fix name the slot (the animated ID's animation_data.action_slot, after its first
 keyframe_insert), and a Blender step that isn't a values step, in a plan of more than one step, is told the handoff
 lines' form, names only on provides and uses and each line within Chimera's limit (HANDOFF_NOTE; a values step's
-provides line is the user's open question, so it hears nothing of it); then Blender's own API facts
+provides line is the user's open question, so it hears nothing of it); since Nov 10 (after the sixth smoke,
+plan_notes), for a step whose words ask to clear the scene, name helpers or a global dict, or ask for its code as a
+string or one script of the other steps' code, what Chimera's rule and its validator make of that (CLEAR_NOTE,
+HELPERS_NOTE, STRING_NOTE); then Blender's own API facts
 for what the step names: for every node whose label or idname appears in the step's title or instructions, its inputs
 and outputs per version, less those no script can reach (the shaders' Weight) and with the settings that show one a
 fresh node hides ("W [float] (with noise_dimensions 1D or 4D)"); for every RNA class named there, its properties
@@ -42,7 +45,9 @@ smoke's 258 distinct Blender replies cite "the sandbox", which no request mentio
 task.py's precheck and the build drop both, for Blender steps only (no other mode's notes carry them, and
 "Django==5.0.1" is no leak). So BLENDER_NOTE no longer says "sandboxed" or "two Blender versions" (Nov 4): every
 Blender teacher copy opened with them, and with notes_leak a reply that picked one up would be dropped before its
-gate; the facts head still says the facts come from more than one Blender.
+gate; the facts head still says the facts come from more than one Blender. Since Nov 10 tries_talk drops a code-mode
+reply whose prose speaks of its step's earlier tries or failures ("Key pitfalls from previous failures: ...") or
+cites the notes themselves ("As the notes point out"), which only the notes mention, the same way.
 
 Matching is precision first, since every wrong match takes room: a label of several words matches as a phrase in
 any case ("Principled BSDF", "noise texture"); a one-word label only as "<label> node" or "compositor <label>"
@@ -241,6 +246,98 @@ BLENDER5 = (
 OUTPUT_FORMS = tuple(p.strip(" :,.") for p in OUTPUT_NOTE.split("SETTINGS_{sid}") if len(re.findall(r"\w+", p)) >= 5)
 PLAN_STEPS = 8  # the most steps Chimera's cleanPlan keeps (app/hydra.go), so the most a note's {sid} can be filled for
 OUTPUT_FILLED = tuple(OUTPUT_NOTE.format(sid="s%d" % k) for k in range(1, PLAN_STEPS + 1))
+# After the sixth smoke (Nov 10): three notes for plan wording that goes against Chimera's Blender rule, each given
+# only when the step's words call for it (plan_notes), like OUTPUT_NOTE. Round 2 of smoke6's n-blender-0000-01 (a
+# gpt-oss plan) asked s1 to "clear the default scene (delete all objects, collections, cameras, lights)": 5 of its 6
+# tries failed Chimera's deletes_scene and took s2, s3 and s5 down with it; its s2 asked for functions
+# make_principled(...) and make_emission(...) and "a global dict": 4 of 4 gpt-oss tries failed top_level_code; and
+# n-blender-0000-00's steps ask for their code "as a string variable" and its s4 to "concatenate the three strings"
+# (its kept piece, U27, rewrote s2's and s3's code as strings nothing runs). Chimera's validator (the binary) accepts
+# removing the start-up Cube, Light and Camera each by name (bpy.data.objects.get, then remove; a loop over a tuple of
+# their names too) and refuses a loop that removes every object of bpy.data.objects or the scene's, a select-all then
+# delete, and batch_remove (deletes_scene); it accepts a helper or a dict named _sN_... or inside build_sN and
+# refuses one under its own name at the top level (top_level_code). Ours, sharing no 8-word run with Chimera's rule;
+# the helpers and string notes agree with it (helpers inside build_sN or named _sN_, what later steps use in ctx, a
+# person's values in SETTINGS_sN, Chimera joining the pieces into one script). The clear note follows item K's
+# approved wording, the narrowest reading of a step that says to clear the scene that the validator lets through (only
+# what the start-up file has, nothing a step made), but it departs from the rule's "don't delete what you didn't
+# create" for the start-up objects: the user's to confirm (DESIGN.md, "After the sixth smoke", its Checks).
+CLEAR_NOTE = ("Clearing the scene: where the step asks to clear, reset or empty the scene, remove only the objects "
+              "the start-up file has, each looked up by its name (Cube, Light, Camera) and only if it is there; a "
+              "loop or a select-all that removes every object fails Chimera's check, since other steps build in the "
+              "same scene.")
+HELPERS_NOTE = ('Names the step asks for: a function it names goes inside build_{sid} or takes the _{sid}_ prefix '
+                '(make_x as _{sid}_make_x), a dict of things later steps use is ctx["objects"] or ctx["values"], any '
+                'other dict it names lives inside build_{sid}, and values it calls global go in SETTINGS_{sid}.')
+STRING_NOTE = ("Where the step asks for its code as a string, or for one script built from the other steps' code, "
+               "write this step's own work as plain code, with none of the other steps' code in it: Chimera joins "
+               "the steps' pieces into one script itself.")
+# What calls for each (plan_notes; measured on the 488 distinct Blender steps of the smoke runs' plans and the
+# helper's raw plans): a clear, reset or wipe of the scene or its objects, a delete or remove of the default or
+# start-up objects or of all objects, an empty or fresh scene; a function the step says to write, add or define, a
+# global, module-level or top-level dict, list or variables, a dict or list named so; the code, a script, a snippet or a
+# definition asked for as a string, a script string, a concatenation of strings or scripts, or a combine, gather,
+# merge or assemble of the other steps' code. The last only in a plan of more than one step (a lone step's piece is
+# the whole script).
+# Since the round's checks (Nov 10) not a delete of one start-up object ("delete the default cube": the note would
+# name all three; the step's own words say which, and Chimera's check passes a removal by name) and not a bare "new
+# scene" ("Add a new scene named Preview", "a new scene copy" for each camera: a second scene, nothing cleared), but
+# the start-up objects listed together ("delete the default cube, light and camera"), "clears defaults" and "no
+# other objects should exist" (the first smoke's n-blender-0002-00 s1, reached before by "the new scene reference")
+# Since the second checks (Nov 11) not a scene's or the objects' own thing ("Reset the scene's frame range", "Clear
+# the objects' parent relationships", "Clear existing objects' animation data"), the objects put back "to" their own
+# state ("Reset objects to their rest pose"), a clean scene's structure ("a clean scene hierarchy") or an empty scene
+# as one choice ("Works in an empty scene or an existing one"), and no note where the step keeps a start-up object
+# (CLEAR_KEEP: "Delete the default cube and light; keep the default camera": the note would name it); but every
+# object or all mesh objects deleted, the defaults got rid of, and "make sure the scene is empty"
+_STARTUP_ONE = r"(?:cube|cameras?|lights?|lamps?)"
+_NOT_OWNED = r"(?!['’]|\s+to\s+(?:their|its)\b)"  # "the scene's", "the objects'", "objects to their rest pose"
+_STARTUP = r"(?:default|start[\s‐‑-]?up|initial|factory|existing)"
+CLEAR_ASK = re.compile(
+    r"\b(?:clear|reset|wipe|purge)(?:s|ed|ing)?\s+(?:out\s+)?(?:the\s+|any\s+|all\s+)?(?:(?:default|start[\s‐‑-]?up|"
+    r"existing|initial|current|whole|entire)\s+)?(?:blender\s+)?(?:scene|objects)\b" + _NOT_OWNED + "|"
+    r"\bempt(?:y|ies|ied|ying)\s+(?:the|this)\s+scene\b" + _NOT_OWNED + "|"
+    r"\b(?:delete|remove)(?:s|d|ing)?\s+(?:all\s+(?:of\s+)?)?(?:the\s+)?" + _STARTUP + r"\s+(?:scene\s+)?(?:objects|"
+    r"scene|meshes|" + _STARTUP_ONE + r"(?:\s*(?:,|and|&|\+|,\s*and)\s*(?:the\s+)?(?:default\s+)?" + _STARTUP_ONE +
+    r")+)\b(?!\s+(?:named|called|whose|with)\b)" + _NOT_OWNED + "|"
+    r"\b(?:delete|remove)(?:s|d|ing)?\s+(?:all|every)\s+(?:the\s+)?(?:(?:mesh|scene)\s+)?(?:objects?|meshes)\b"
+    + _NOT_OWNED + "|"
+    r"\b(?:delete|remove)(?:s|d|ing)?\s+everything\b|"
+    r"\bget(?:s|ting)?\s+rid\s+of\s+(?:everything\b|(?:all\s+(?:of\s+)?|every\s+)?(?:the\s+)?(?:" + _STARTUP +
+    r"\s+)?(?:(?:mesh|scene)\s+)?(?:objects?|meshes)\b" + _NOT_OWNED + ")|"
+    r"\b(?:clear|delete|remove)(?:s|ed|d|ing)?\s+(?:the\s+|all\s+)?defaults\b|"
+    r"\bno\s+other\s+objects\s+(?:should|must|may|can)\s+(?:exist|be\s+there)\b|"
+    r"\b(?:make\s+sure|ensure|check\s+that)\s+the\s+scene\s+is\s+empty\b|"
+    r"\b(?:fresh|clean|blank)\s+(?:empty\s+)?scene\b(?![\s-]+(?:hierarchy|graph|tree|structure|organi[sz]ation|"
+    r"outliner|layout|naming|names|collections?|files?|data|settings|properties)\b)|"
+    r"\b(?:new\s+)?empty\s+scene\b(?!\s+or\b)", re.I)
+CLEAR_KEEP = re.compile(r"\b(?:keep|keeps|keeping|leave|leaves|leaving|retain|retains|retaining|reuse|reuses|reusing)\s+"
+                        r"(?:the\s+)?(?:" + _STARTUP + r"\s+)?(?:cube|camera|light|lamp)s?\b", re.I)
+HELPERS_ASK = re.compile(
+    r"\b(?:write|add|define|create|implement|provide|make)s?\s+(?:a\s+|an\s+|two\s+|three\s+|the\s+)?(?:(?:python|"
+    r"blender|helper|small|reusable|separate|utility)\s+)*(?:functions?|helpers?|routines?|methods?)\b|"
+    r"\b(?:functions?|helpers?)\s+`[A-Za-z_]\w*\(|"
+    r"\b(?:global|module[\s‐‑-]?level|top[\s‐‑-]?level)\s+(?:dict(?:ionary|ionaries|s)?|variables?|lists?|registry|"
+    r"mapping|constants?)\b|"
+    r"\b(?:dict(?:ionary)?|list|registry)\s+(?:named|called)\s+`?[A-Za-z_]\w*|"
+    r"\bin\s+a\s+(?:dict(?:ionary)?|list)\s+`[A-Za-z_]\w*`", re.I)
+STRING_ASK = re.compile(
+    r"\b(?:code|script|snippet|source|definitions?|function|it)\b[^.\n]{0,40}?\bas\s+(?:a\s+)?(?:single\s+|python\s+|"
+    r"multi[\s‐‑-]?line\s+)*string\b(?!\s+input)|"
+    r"\b(?:script|code)\s+string\b|"
+    r"\bconcatenat\w*\s+(?:the\s+|all\s+|these\s+)?(?:\w+\s+)?(?:strings|scripts|code|snippets|sections|blocks)\b|"
+    r"\b(?:combine|combines|combining|gather|gathers|gathering|merge|merges|merging|assemble|assembles|assembling)\s+"
+    r"(?:all\s+|the\s+|two\s+|three\s+)*(?:code\s+blocks?|code|scripts?|sections?|snippets?|pieces?|parts?)\s+"
+    r"(?:from|of)\s+(?:all\s+|the\s+)?(?:(?:previous|earlier|prior|other)\s+)?(?:steps?|s\d)", re.I)
+PLAN_NOTES = (("clear", CLEAR_ASK, CLEAR_NOTE), ("helpers", HELPERS_ASK, HELPERS_NOTE),
+              ("string", STRING_ASK, STRING_NOTE))
+# Their fixed wording for echoed_note, as OUTPUT_NOTE's: the parts between the step's names (SETTINGS_{sid},
+# build_{sid}, _{sid}_), and each note filled for s1 to s8
+PLAN_FORMS = tuple(p.strip(" :,.()") for _, _, note in PLAN_NOTES
+                   for p in re.split(r"SETTINGS_\{sid\}|build_\{sid\}|_\{sid\}_\w*", note)
+                   if len(re.findall(r"\w+", p)) >= 5)
+PLAN_FILLED = tuple(dict.fromkeys(note.format(sid="s%d" % k) for _, _, note in PLAN_NOTES
+                                  for k in range(1, PLAN_STEPS + 1)))
 # Notes earlier runs gave (still ours: a record made with them may be built again)
 RETIRED = (("blender_note", "The script is checked in Blender 5.2.2 and 5.0.1, sandboxed: no files outside its folder "
                             "exist, so guard any file the task names (os.path.exists) and fall back to something "
@@ -416,7 +513,8 @@ def values_step(plan, i) -> bool:
 def step_notes(plan, i, failures=()):
     """The notes a Blender step's own words, or its earlier tries' failures, call for (Nov 5, after the fourth smoke):
     CAMERA_NOTE when it adds a camera of its own (blender_gate.asks_camera), OUTPUT_NOTE when it asks Chimera to
-    render or save (blender_gate.asked_outputs), then the API facts it names (api_facts), in BLENDER5's order."""
+    render or save (blender_gate.asked_outputs), then plan_notes' (since Nov 10), then the API facts it names
+    (api_facts), in BLENDER5's order."""
     from datagen import blender_gate  # it imports this module
     out = []
     if blender_gate.asks_camera(plan, i):
@@ -424,9 +522,25 @@ def step_notes(plan, i, failures=()):
     asked = blender_gate.asked_outputs(plan, i)
     if asked["blend"] or asked["render"]:
         out.append(OUTPUT_NOTE.format(sid="s%d" % (i + 1)))
+    out += plan_notes(plan, i)
     st = plan["steps"][i]
     return out + [f["note"] for f in api_facts((st.get("title") or "") + "\n" + (st.get("instructions") or ""),
                                                failures)]
+
+
+def plan_notes(plan, i):
+    """The notes for plan wording against Chimera's Blender rule that step i's own words call for (since Nov 10, after
+    the sixth smoke): CLEAR_NOTE when it asks to clear or reset the scene (CLEAR_ASK) and keeps none of the start-up
+    objects (CLEAR_KEEP, since the second checks), HELPERS_NOTE when it names
+    functions or a global dict to write (HELPERS_ASK), STRING_NOTE when it asks for its code as a string or for one
+    script made of the other steps' code (STRING_ASK; only in a plan of more than one step), in that order, each
+    filled for the step."""
+    st = plan["steps"][i]
+    text = (st.get("title") or "") + "\n" + (st.get("instructions") or "")
+    sid = "s%d" % (i + 1)
+    return [note.format(sid=sid) for name, rx, note in PLAN_NOTES
+            if rx.search(text) and (name != "string" or len(plan["steps"]) > 1) and
+            (name != "clear" or not CLEAR_KEEP.search(text))]
 
 
 def api_facts(text, failures=()):
@@ -578,14 +692,16 @@ def echoed_note(text, extra=(), request=""):
     FORMAT_NOTE, FILES_NOTE, BLENDER_NOTE, HANDOFF_NOTE (label "handoff_note"), BLENDER_HABITS and CAMERA_NOTE,
     VERSIONS_NOTE, VALUES_NOTE's fixed parts
     (VALUES_FORMS, the words between the step's SETTINGS_ and build_ names) and the note filled for s1 to s8
-    (VALUES_FILLED, PLAN_STEPS), OUTPUT_NOTE's the same way (OUTPUT_FORMS, OUTPUT_FILLED), BLENDER5's facts and fixes,
+    (VALUES_FILLED, PLAN_STEPS), OUTPUT_NOTE's the same way (OUTPUT_FORMS, OUTPUT_FILLED), and so the plan notes
+    (label "plan_note": PLAN_FORMS, PLAN_FILLED; since Nov 10), BLENDER5's facts and fixes,
     the facts header, FAILED_ON (a note shorter than NOTE_N
     words counts as a whole), the notes earlier runs gave (RETIRED), the section notes
     (SECTION_NOTE, SECTION_GIVEN_NOTE, LENGTH_TAIL, both wordings of FRAMING_NOTE), the fixed wording of a dropped
     section's lines (task.py's HEADING_FAILED, FRAMING_FAILED and _SECTION_WHY, prose_gate.TELL_NOTES) and of the
     gates' tell lines (dep_honesty.TELL_FORMS, layout.TELL_FORMS, blender_gate.TELL_FORMS: a failed dependency
     claimed, a file imported from where the project doesn't put it, an output or camera not handed over; and
-    silent.MISSED_FORMS, attr_miss's line), the judges'
+    silent.MISSED_FORMS, attr_miss's line; since the round's checks, Nov 10, blender_gate.TELL_FILLED, the lines whose
+    slots the code fills with its own words, cut only where a name or a number goes), the judges'
     lines about the format and the goal (judges.HEADING_LINE, HANDOFF_HEAD, GOAL_HEAD, TESTS_GOAL_HEAD), whose words
     a grader's problem can carry into the notes, or a string of extra (teacher_lines, say); else None. Of extra, a
     run that request (Chimera's request, as precheck passes it) holds too is Chimera's words, not ours, and one with
@@ -599,13 +715,14 @@ def echoed_note(text, extra=(), request=""):
     if _notes is None:
         from datagen import blender_gate, dep_honesty, judges, layout, prose_gate, silent, task
         tells = [form for mod in (dep_honesty, layout, blender_gate) for form in mod.TELL_FORMS] + \
-            list(silent.MISSED_FORMS)
+            list(silent.MISSED_FORMS) + list(blender_gate.TELL_FILLED)
         _notes = [(label,) + _shingles(note) for label, note in [
             ("head", HEAD), ("format_note", FORMAT_NOTE), ("files_note", FILES_NOTE), ("blender_note", BLENDER_NOTE),
             ("handoff_note", HANDOFF_NOTE)] +
             [("blender_habit", note) for note in BLENDER_HABITS + (CAMERA_NOTE,)] + [
             ("versions_note", VERSIONS_NOTE)] + [("values_note", part) for part in VALUES_FORMS + VALUES_FILLED] +
             [("output_note", part) for part in OUTPUT_FORMS + OUTPUT_FILLED] +
+            [("plan_note", part) for part in PLAN_FORMS + PLAN_FILLED] +
             [("blender_fact", fact["note"]) for fact in BLENDER5] +
             [("blender_fact", fix) for fact in BLENDER5 for _, fix in fact["fixes"]] + [
             ("facts_head", facts_head(list(blenders.VERSIONS))),
@@ -647,6 +764,170 @@ def _extra_runs(text, request, asked, own=None):
             own[(mine, n)] = runs(mine, n)
         sh = sh - own[(mine, n)]
     return n, {r for r in sh if sum(1 for x in r if x[:1].isdigit()) < NUMERIC_RUN}
+
+
+# A reply's own words about the earlier tries of its step (tries_talk, since Nov 10): only the teacher's notes speak of
+# them (FAILED_ON and its lines), never Chimera's request, so a target that does teaches the worker to cite what it was
+# never told. smoke6's n-blender-0000-01 r2 s5 c4 (qwen3.8, drop D17) opened with "Key pitfalls from previous
+# failures: ..."; of the stored replies of smoke-smoke6 (every purpose) 10 such phrases are qwen3.8's prose before its
+# code ("The critical lesson from prior failures", "the scene.node_tree pitfall that broke earlier attempts", "Key
+# lesson from the previous failure", "the critical constraint from the failed attempt", "the tricky API details from
+# previous failures"). What reads so: previous, prior, earlier, past, former or last before failures, attempts or
+# tries; failed before attempts or tries; a pitfall from, of or that broke something; a lesson from or learned from.
+# Read in the prose only (outside every fenced block but the handoff's), so code about its own reruns ("# clean up any
+# previous run", a retry loop's "previous attempt") is no leak, and only in the code modes, whose second sampler is
+# qwen3.8 (a section may speak of a project's earlier attempts).
+# The round's checks (Nov 10) split it in two. What learns from earlier tries reads so wherever it is (TRIES_LEARN: a
+# pitfall or a lesson from them, or something from, or that broke, the previous, prior, earlier, past, former, last
+# or failed failures, attempts or tries: each of the 10 stored phrases). The bare words (TRIES_BARE: previous ...
+# attempts, failed attempts, the last try) are also how a step's own retries are told ("each failed attempt doubles
+# the wait", "assumed: a new try starts only after the previous attempt timed out"), so they count only where neither
+# the request nor the reply's code retries (RETRYING: retry, retries, back-off, attempts, tries=, for attempt in), and
+# in a repair, whose request shows the piece and says it crashed (REPAIR_HEAD, Chimera's own words), "the previous
+# attempt" or "the failed attempt" (one) is that piece. And a reply that cites the notes themselves (NOTES_TALK: as,
+# per, following or according to the notes, hints, tells or feedback; the notes or the feedback say, point out, asked;
+# the earlier feedback; the feedback on X is addressed), which Chimera never sends, is refused the same way, unless the
+# request holds that word itself (a step that says "notes", say), or, for feedback, carries Chimera's critique (round
+# 2's "What still needs work:", CRITIQUE_HEAD: feedback the worker was given).
+# The second checks (Nov 11): the third form reads failures only, or attempts and tries only after a word that learns
+# from them ("the critical constraint from the failed attempt"), since "the wait from the previous attempt" in a step
+# that retries, or "the NameError from the previous attempt" in a repair, is the bare form those excuse; RETRYING and
+# the notes' nouns are read in the step's own words (own_words: its title and instructions in Chimera's request),
+# not in the other steps' (the plan outline) or the dependencies' pieces, and the retry in the reply's own code, not
+# in a README; a retry excuses "the previous attempt", never "the previous failures"; and the notes are cited only
+# in a citation's form (NOTES_TALK: per, according to or based on them; as, following or from them with a citing
+# verb or a comma after; them saying or pointing out; mentioned in them; addressing or applying them), so "as
+# feedback", "per note", "as the notes are dragged" or "the last notes of the melody" are no citation, and either
+# number of the noun in the step's words excuses it.
+# After the second checks (the main session, Nov 11): a pitfall or a lesson counts only when what it is from or of is
+# earlier tries, failures, errors, crashes or runs (_TRIED: "Key pitfalls from previous failures", "the pitfall that
+# broke earlier attempts", "a lesson from the earlier errors"), so "the usual pitfalls of floating-point money" or
+# "Each lesson from cards.json" is no leak; "Key pitfalls of this step:" passes too.
+_EARLIER = r"(?:previous|prior|earlier|past|former|last|failed)"
+_LEARNS = r"(?:lessons?|pitfalls?|learn(?:ed|t|ing)?|constraints?|challenges?|takeaways?|insights?|caveats?|gotchas?)"
+_TRIED = r"(?:failures?|attempts?|tries|try|errors?|crash(?:es)?|runs?)"
+TRIES_LEARN = re.compile(
+    r"\b(?:pitfalls?|lessons?)\s+(?:from|of|that\s+broke|seen\s+in|learned\s+from)\s+(?:the\s+|my\s+|our\s+)?"
+    + _EARLIER + r"\s+" + _TRIED + r"\b|"
+    r"\b(?:from|broke|breaking)\s+(?:the\s+|my\s+|our\s+)?" + _EARLIER + r"\s+failures?\b|"
+    r"\b" + _LEARNS + r"\b[^.\n]{0,40}?\b(?:from|broke|breaking)\s+(?:the\s+|my\s+|our\s+)?" + _EARLIER +
+    r"\s+(?:attempts?|tries|try)\b", re.I)
+TRIES_BARE = re.compile(
+    r"\b(?:previous|prior|earlier|past|former|last)\s+(?:failures?|attempts?|tries|try)\b|"
+    r"\bfailed\s+(?:attempts?|tries|try)\b", re.I)
+TRIES_TALK = re.compile(TRIES_LEARN.pattern + "|" + TRIES_BARE.pattern, re.I)  # either, as before the checks
+_ONE_TRY = re.compile(r"^(?:previous|prior|earlier|last|failed)\s+(?:attempt|try)$", re.I)
+RETRYING = re.compile(r"\bretr(?:y|ies|ied|ying)\b|\bback[\s‐-]?off\b|\battempts\b|\btries\s*=|"
+                      r"\bfor\s+(?:attempt|try_?\w*)\s+in\b|"
+                      r"\b(?:tr(?:y|ies|ied|ying)|attempt(?:s|ed|ing)?)\s+(?:\w+\s+){0,3}?again\b|"
+                      r"\bup\s+to\s+\d+\s+(?:tries|attempts|retries)\b|\breconnect\w*", re.I)
+REPAIR_HEAD = "Your piece crashed when Chimera ran"  # Go's contractRepair
+CRITIQUE_HEAD = "What still needs work:"  # Go's contractRound2Critique
+OWN_HEAD = re.compile(r"(?:^|\n)Your step, s[1-9]\d?: ")  # Go's contractUserStep
+# what follows the step's own words in Chimera's user message: a dependency (contractUserDepHead), round 2's part and
+# critique (contractRound2Part, contractRound2Critique), a repair's crash (contractRepair)
+_OWN_END = re.compile(r'\n\nFrom s[1-9]\d?, "|\n\nLast round\'s result for your part:|\n\nWhat still needs work:|'
+                      r"\n\n" + re.escape(REPAIR_HEAD))
+_PROSE_LANGS = {"", "handoff", "md", "markdown", "txt", "text", "rst", "plain", "plaintext"}
+_NOTE_NOUN = r"(?:notes?|hints?|tells?|feedback)"
+_NOTE_ADJ = (r"(?:teacher['’]?s?|provided|given|extra|additional|above|earlier|previous|prior|last|attached|supplied|"
+             r"helpful|key|important|added|included|useful)")
+_NOTE_NP = r"(?:the|my|your|these|those|our|this|that)\s+(?:" + _NOTE_ADJ + r"\s+){0,2}" + _NOTE_NOUN + r"\b"
+_CITES = (r"(?:says?|said|point(?:s|ed)?\s+out|mention(?:s|ed)?|warn(?:s|ed)?|ask(?:s|ed)?|suggest(?:s|ed)?|"
+          r"recommend(?:s|ed)?|remind(?:s|ed)?|state[sd]?|explain(?:s|ed)?|advise[sd]?|indicate[sd]?|instruct(?:s|ed)?|"
+          r"require[sd]?|stress(?:es|ed)?|emphasi[sz](?:e|es|ed)|highlight(?:s|ed)?|tell|tells|told|call(?:s|ed)?\s+for)\b")
+NOTES_TALK = re.compile(
+    r"\b(?:as\s+)?(?:per|according\s+to|based\s+on|in\s+line\s+with)\s+" + _NOTE_NP + "|"
+    r"\b(?:as|following|from|heeding)\s+" + _NOTE_NP + r"(?:\s+(?:above|below|provided|given))?"
+    r"(?:\s*[,:;]|\s+" + _CITES + ")|"
+    r"\b" + _NOTE_NP + r"(?:\s+(?:above|below|provided|given))?\s+" + _CITES + "|"
+    r"\b(?:mentioned|stated|noted|listed|described|explained|outlined|suggested|given|warned|flagged|pointed\s+out|"
+    r"covered|specified)\s+(?:in|by)\s+" + _NOTE_NP + "|"
+    r"\b(?:address(?:es|ed|ing)?|appl(?:y|ies|ied|ying)|heed(?:s|ed|ing)?|incorporat(?:e|es|ed|ing))\s+(?:the\s+|all\s+)?"
+    r"(?:" + _NOTE_ADJ + r"\s+){0,2}(?:feedback|notes|hints|tells)\b|"
+    r"\bfeedback\s+(?:on|about)\b[^.\n]{0,80}?\b(?:is|was|has\s+been|have\s+been)\s+(?:addressed|applied|fixed)\b",
+    re.I)
+TRIES_MODES = ("blender", "python-script", "files")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w.+-]*)")
+
+
+def prose_of(reply):
+    """reply without its fenced blocks, but for a handoff block's lines: what a model says in words. An unclosed fence
+    hides the rest."""
+    out, fence = [], None
+    for line in (reply or "").split("\n"):
+        m = _FENCE.match(line)
+        if fence is None and m:
+            fence = (m.group(1)[0], len(m.group(1)), m.group(2).lower() == "handoff")
+            continue
+        if fence is not None and m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2):
+            fence = None
+            continue
+        if fence is None or fence[2]:
+            out.append(line)
+    return "\n".join(out)
+
+
+def own_words(request_text):
+    """The step's own title and instructions in Chimera's request (request_text: its messages joined): its user
+    message from "Your step, sN:" (OWN_HEAD) to the first dependency, round 2's part or a repair's crash (_OWN_END);
+    "" when it has none."""
+    m = OWN_HEAD.search(request_text or "")
+    if not m:
+        return ""
+    rest = request_text[m.end():]
+    e = _OWN_END.search(rest)
+    return rest[:e.start()] if e else rest
+
+
+def code_of(reply):
+    """The reply's own code: its closed fenced blocks in a language that isn't prose (_PROSE_LANGS: not a handoff,
+    Markdown or text, nor a block with no language), joined."""
+    out, fence, body = [], None, []
+    for line in (reply or "").split("\n"):
+        m = _FENCE.match(line)
+        if fence is None and m:
+            fence, body = (m.group(1)[0], len(m.group(1)), m.group(2).lower()), []
+            continue
+        if fence is not None and m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2):
+            if fence[2] not in _PROSE_LANGS:
+                out.append("\n".join(body))
+            fence = None
+            continue
+        if fence is not None:
+            body.append(line)
+    return "\n".join(out)
+
+
+def tries_talk(reply, request_text):
+    """"tries_talk" when the prose of reply (prose_of) speaks of its step's earlier tries or failures (TRIES_LEARN,
+    and TRIES_BARE but for the attempts and tries of a step whose own words or the reply's own code retry, and for
+    one try in a repair) or cites the notes (NOTES_TALK, unless the step's own words hold the noun, in either number,
+    or for feedback the request carries round 2's critique), in words request_text doesn't hold (a plan step that
+    says "the previous attempt" is Chimera's), else None. For the code modes (TRIES_MODES)."""
+    asked = " ".join((request_text or "").lower().split())
+    own = " ".join(own_words(request_text).lower().split())
+    prose = prose_of(reply)
+    retrying = bool(RETRYING.search(own) or RETRYING.search(code_of(reply)))
+    repair = REPAIR_HEAD in (request_text or "")
+    for m in TRIES_TALK.finditer(prose):
+        said = " ".join(m.group(0).lower().split())
+        if said in asked:
+            continue
+        if TRIES_LEARN.fullmatch(m.group(0)):
+            return "tries_talk"
+        if (retrying and not re.search(r"\bfailures?\b", said)) or (repair and _ONE_TRY.match(said)):
+            continue
+        return "tries_talk"
+    for m in NOTES_TALK.finditer(prose):
+        said = " ".join(m.group(0).lower().split())
+        noun = re.search(r"\b(notes?|hints?|tells?|feedback)\b", said).group(1)
+        stem = noun if noun == "feedback" else noun.rstrip("s")
+        if said in own or re.search(r"\b%ss?\b" % stem, own) or \
+                (stem == "feedback" and CRITIQUE_HEAD.lower() in asked):
+            continue
+        return "tries_talk"
+    return None
 
 
 def notes_leak(reply, request_text):

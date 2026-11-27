@@ -42,6 +42,10 @@ type genEvent struct {
 	Plugin   string       `json:"plugin,omitempty"`
 	Fraction float64      `json:"fraction,omitempty"`
 	File     *SessionFile `json:"file,omitempty"`
+	// An engine's tool round, finished ("round": what was written so far goes with it),
+	// or all of them so far (on a replay, "rounds").
+	Round  *ToolRound  `json:"round,omitempty"`
+	Rounds []ToolRound `json:"rounds,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -67,6 +71,8 @@ type generation struct {
 	fraction   float64
 	files      []SessionFile // what it made
 	thinkAt    time.Time     // its first thinking
+	rounds     []ToolRound   // an engine's tool rounds before what it's writing now
+	roomLine   string        // the line on the room left its message went with (engines with tools)
 }
 
 type GenManager struct {
@@ -241,8 +247,44 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			return nil, err
 		}
 	}
-	history := buildHistory(sess.Messages)
-	history = append(history, ChatMessage{Role: "user", Content: withFilesNote(text, user.FilesNote)})
+	// Your notes (chat_notes.go). A chat that starts here begins with them as they are
+	// now, kept with it; otherwise a change since the model was last told them goes as
+	// a line at the end of this message, kept with the message.
+	notes := g.app.notesNow(sess)
+	if len(sess.Messages) == 0 {
+		sess.Start = &ChatStart{Version: noteVersion, At: now, Notes: notes, ToolsSince: now}
+	} else {
+		told := toldNotes(sess.Messages, sess.Start)
+		if kept.NotesAfter != nil { // a message answered again, or changed, keeps the line it went with
+			user.NotesLine, user.NotesAfter, told = kept.NotesLine, kept.NotesAfter, *kept.NotesAfter
+		}
+		if g.app.memory.Get().Off {
+			notes.Memory = told.Memory // off means new chats start without it, not that what a chat has is wrong
+		}
+		if line := notesLine(told, notes); line != "" {
+			user.NotesLine = withNotesLine(user.NotesLine, line)
+			n := notes
+			user.NotesAfter = &n
+		}
+	}
+	toEngine := isEngine && imgData == nil
+	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder}
+	var history []ChatMessage
+	if toEngine {
+		note, tools := g.engineSend(sess, engine)
+		run.Note, run.NoTools = &note, !tools
+		since := time.Time{}
+		if sess.Start != nil {
+			since = sess.Start.ToolsSince
+		}
+		history = engineHistory(sess.Messages, g.app.engines.Name(engine), since)
+	} else {
+		history = chatHistory(sess.Messages)
+		if sys := chatSystemNote(sess.Start); sys != "" {
+			history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
+		}
+	}
+	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine)})
 	var img *SessionFile
 	if imgData != nil {
 		f, err := store.SaveFile(sess.ID, req.Images[0].Name, imgMIME, imgData)
@@ -253,7 +295,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		img = &f
 	}
 	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model}
-	if isEngine && img == nil {
+	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	}
 	sess.Messages = append(sess.Messages, user, reply)
@@ -265,14 +307,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	g.mu.Unlock()
 	var prep *attachPrep
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: req.Describe == nil || *req.Describe,
-		webGLB: req.WebGLB == nil || *req.WebGLB}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		prep = &p
 	}
 	switch {
 	case img != nil:
 		go g.runPlugin(gen, req, text, img, imgData, nil)
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
-		go g.runEngine(gen, req, engine, history, prep)
+		go g.runEngine(gen, engine, history, prep, run)
 	case req.Model == "": // "Best available": a Head may be the best available
 		go g.runWordsOrHead(gen, req, text, history)
 	default:
@@ -284,8 +326,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 // runEngine writes a reply with one of this computer's engines (engines.go).
 // These replies can take hours, so what's written so far is kept in the chat as
 // it goes: if Chimera stops halfway, the chat still has it. A message's files may
-// first get turntables and descriptions (prep, attach_prep.go).
-func (g *GenManager) runEngine(gen *generation, req chatReq, engine string, history []ChatMessage, prep *attachPrep) {
+// first get turntables and descriptions (prep, attach_prep.go). run has the chat's
+// folder, which the engine's tools read, and the note and tools the chat goes with.
+func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMessage, prep *attachPrep, run engineRun) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	gen.mu.Lock()
@@ -293,7 +336,7 @@ func (g *GenManager) runEngine(gen *generation, req chatReq, engine string, hist
 	gen.mu.Unlock()
 	if prep != nil {
 		if note := g.prepAttachments(ctx, gen, engine, *prep); note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withFilesNote(prep.text, note)
+			history[len(history)-1].Content = withNotesLine(withFilesNote(prep.text, note), prep.notesLine)
 		}
 		if ctx.Err() != nil {
 			gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -316,7 +359,7 @@ func (g *GenManager) runEngine(gen *generation, req chatReq, engine string, hist
 			}
 		}
 	}()
-	final := g.app.engines.Run(ctx, engine, history, req.Thinking, gen.emit)
+	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
 	gen.emit(final)
 	g.saveResult(gen)
@@ -336,14 +379,18 @@ func (g *GenManager) forgetLater(gen *generation) {
 // It returns the length saved, and does nothing if that hasn't changed.
 func (g *GenManager) savePartial(gen *generation, saved int) int {
 	content, thinking, _ := gen.Snapshot()
+	rounds := gen.Rounds()
 	n := len(content) + len(thinking)
+	for _, r := range rounds {
+		n += 1 + len(r.Thinking) + len(r.Text) + len(r.Calls)
+	}
 	if n == saved {
 		return saved
 	}
 	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.GenID == gen.id && m.Status == "pending" {
-				m.Content, m.Thinking = content, thinking
+				m.Content, m.Thinking, m.Rounds = content, thinking, rounds
 			}
 		}
 	})
@@ -393,6 +440,40 @@ func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAtta
 	return nil
 }
 
+// engineHistory is the chat as an engine gets it: as chatHistory has it, with each
+// reply's thinking and tool rounds and each of your messages' room line, which
+// engineMessages sends when the engine has tools (its template then keeps them all,
+// so sending them as they first went lets the server keep what it read). Only this
+// engine's own replies since the chat had tools keep their thinking and rounds
+// (keepsReplyWork): another model's thinking isn't the engine's.
+func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []ChatMessage {
+	var out []ChatMessage
+	for _, m := range msgs {
+		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
+			continue
+		}
+		c := ChatMessage{Role: m.Role, Content: m.Content}
+		if m.Role == "user" {
+			c.Content = withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine)
+			if m.RoomLine != "" {
+				c.extra = &engineExtra{room: m.RoomLine}
+			}
+		} else if keepsReplyWork(m, engineName, since) {
+			c.Thinking = m.Thinking
+			if len(m.Rounds) > 0 {
+				c.extra = &engineExtra{rounds: m.Rounds}
+			}
+		} else if m.Content == "" {
+			continue // only tool rounds, which don't go (as chatHistory leaves it out)
+		}
+		out = append(out, c)
+	}
+	return lastForty(out)
+}
+
+// buildHistory is the chat as a long task's planner reads it (hydra.go): your words
+// with their files notes, and the replies. Never your notes: Hydra 1.0 was trained
+// on its prompts as they are.
 func buildHistory(msgs []SessionMessage) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
@@ -407,6 +488,35 @@ func buildHistory(msgs []SessionMessage) []ChatMessage {
 	}
 	if len(out) > 40 {
 		out = out[len(out)-40:]
+	}
+	return out
+}
+
+// chatHistory is the chat as a chat model gets it: buildHistory's, with the line
+// each of your messages went with when your notes had changed.
+func chatHistory(msgs []SessionMessage) []ChatMessage {
+	var out []ChatMessage
+	for _, m := range msgs {
+		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
+			continue
+		}
+		content := m.Content
+		if m.Role == "user" {
+			content = withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine)
+		}
+		out = append(out, ChatMessage{Role: m.Role, Content: content})
+	}
+	return lastForty(out)
+}
+
+// lastForty is the last 40 messages, starting with one of yours: a chat sent
+// starting with a reply is one DeepSeek's template renders wrong.
+func lastForty(out []ChatMessage) []ChatMessage {
+	if len(out) > 40 {
+		out = out[len(out)-40:]
+		for len(out) > 0 && out[0].Role != "user" {
+			out = out[1:]
+		}
 	}
 	return out
 }
@@ -431,6 +541,16 @@ func (gen *generation) emit(ev genEvent) {
 		gen.thinking.Reset()
 		gen.content.WriteString(ev.Content)
 		gen.thinking.WriteString(ev.Thinking)
+	case "round":
+		// What it wrote before its tool calls goes with them; it starts afresh after.
+		if ev.Round != nil {
+			gen.rounds = append(gen.rounds, *ev.Round)
+		}
+		gen.content.Reset()
+		gen.thinking.Reset()
+		gen.thinkAt = time.Time{}
+	case "room":
+		gen.roomLine = ev.Reason
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
@@ -486,6 +606,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	for i := range gen.files {
 		replay = append(replay, genEvent{Type: "file", GenID: gen.id, File: &gen.files[i]})
 	}
+	if len(gen.rounds) > 0 {
+		replay = append(replay, genEvent{Type: "rounds", GenID: gen.id, Rounds: append([]ToolRound(nil), gen.rounds...)})
+	}
 	if gen.content.Len() > 0 || gen.thinking.Len() > 0 {
 		d := genEvent{Type: "delta", GenID: gen.id, Content: gen.content.String(), Thinking: gen.thinking.String()}
 		if !gen.thinkAt.IsZero() {
@@ -511,6 +634,13 @@ func (gen *generation) Snapshot() (content, thinking string, meta genEvent) {
 	gen.mu.Lock()
 	defer gen.mu.Unlock()
 	return gen.content.String(), gen.thinking.String(), gen.meta
+}
+
+// Rounds is an engine reply's tool rounds so far.
+func (gen *generation) Rounds() []ToolRound {
+	gen.mu.Lock()
+	defer gen.mu.Unlock()
+	return append([]ToolRound(nil), gen.rounds...)
 }
 
 func (g *GenManager) Cancel(id string) error {
@@ -564,6 +694,7 @@ func (g *GenManager) saveResult(gen *generation) {
 	gen.mu.Lock()
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
+	rounds, roomLine := append([]ToolRound(nil), gen.rounds...), gen.roomLine
 	final := genEvent{Type: "error", Error: "stopped"}
 	if gen.final != nil {
 		final = *gen.final
@@ -575,8 +706,12 @@ func (g *GenManager) saveResult(gen *generation) {
 			if m.GenID != gen.id {
 				continue
 			}
+			if roomLine != "" && i > 0 && s.Messages[i-1].Role == "user" {
+				s.Messages[i-1].RoomLine = roomLine // later turns send it as it went (engineHistory)
+			}
 			m.Content = content
 			m.Thinking = thinking
+			m.Rounds = rounds
 			m.Files, m.Plugin = files, plugin
 			if plugin != "" {
 				m.StepID = stepID

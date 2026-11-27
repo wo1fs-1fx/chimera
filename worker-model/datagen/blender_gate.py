@@ -48,8 +48,9 @@ holds): the check would stop there, and the probes, which run at the end, would 
 path() helper's first line is replaced too, so a save or a render path is put in wm_out/ in the run folder: an
 absolute path elsewhere is the sandbox's to refuse, not the piece's fault, and the settings are still applied.
 A stand-in marker counts whatever hyphen it was written with (U+2010, U+2011, U+2012 and U+2212 read as "-",
-marker_text): gpt-oss writes it with U+2011. runner/blender_run and runner/score, the eval's, still read only the
-plain hyphen.
+marker_text): gpt-oss writes it with U+2011. Since Nov 10 only a line that starts with it counts (marker_lines), the
+line its print makes, not the marker inside printed source. runner/blender_run and runner/score, the eval's, still read
+only the plain hyphen, anywhere in the output.
 
 After the alone run passes, the measured checks (measured_check) hold the piece to what its step says in numbers: a size
 triple ("2.4 m × 0.9 m × 0.92 m", or three sides given by name in a dependency that only defines values) that no object
@@ -68,18 +69,31 @@ on a step a later one depends on, as ctx_channel); a joined run's are recorded o
 step puts at a point or the origin that no object of its name stands at, by its box's centre, bottom or own origin
 (place_mismatch: X01, X27), and a depth it asks to extrude, solidify or bevel that every object it can be left with no
 faces or under 1 mm (flat_extrusion: X39); on the joined run, a flat thing buried inside the solid one the step puts it
-behind, in front of, beside or next to (nested: X06), recorded only this round (its reader failed the held-out check:
-geometry.GATED). A size is asked of a step unless another step of the plan makes its thing (asked_sizes: a one-step
-plan's sizes are all its own, a camera step's "frame the island (...)" asks nothing of it), and a size from a values
-step is measured on the joined run, where its values are there, held to the values that step's piece really sets
-(settings_sides), and not at all when they aren't its words. A size the measuring may have left out (it keeps
-MEASURE_KEEP objects) is unmeasured, not wrong (size_states). An angle is read only when it is certain ("60 degrees from
-vertical" is 30 below level); a clause with any other angle or a rotation in numbers asks nothing. They fail the piece
-without a repair: Chimera repairs crashes only (task.py keeps a piece that failed only on output_missing,
-camera_not_active, swallowed, skipped_input, place_mismatch, flat_extrusion or nested as a dependency with no example,
-SOFT_REASONS). Every failed piece gets "tell": plain lines (tell_lines) for the next try's teacher, with the measured
-numbers, naming the thing and where its size comes from rather than quoting the step; TELL_FORMS is this round's new
-lines' fixed wording, ours, for hints.echoed_note.
+behind, in front of, beside or next to (nested: X06), recorded only until the sixth smoke (its reader failed the
+held-out check: geometry.GATED) and a reason since for a relation read for sure. A size is asked of a step unless
+another step of the plan makes its thing (asked_sizes: a one-step plan's sizes are all its own, a camera step's "frame
+the island (...)" asks nothing of it), and a size from a values step is measured on the joined run, where its values
+are there, held to the values that step's piece really sets (settings_sides), and not at all when they aren't its
+words. A size the measuring may have left out (it keeps MEASURE_KEEP objects) is unmeasured, not wrong (size_states).
+An angle is read only when it is certain ("60 degrees from vertical" is 30 below level); a clause with any other angle
+or a rotation in numbers asks nothing. They fail the piece without a repair: Chimera repairs crashes only (task.py keeps
+a piece that failed only on output_missing, camera_not_active, swallowed, skipped_input, place_mismatch, flat_extrusion
+or nested as a dependency with no example, SOFT_REASONS). Every failed piece gets "tell": plain lines (tell_lines) for
+the next try's teacher, with the measured numbers, naming the thing and where its size comes from rather than quoting
+the step; TELL_FORMS is this round's new lines' fixed wording, ours, for hints.echoed_note.
+
+After the sixth smoke (Nov 10; DESIGN.md, "After the sixth smoke"), what the audit's bad examples got wrong, each
+measured: a light or camera whose step's words point it at the origin, a point, the middle of the scene or a thing
+(asked_targets, target_states: aim_mismatch, hard, as the step's "down" is), and one whose piece's own comment says
+it points down, along an axis or at something it doesn't (datagen/claims.aim_claims, claim_states: aim_claim, U12 and
+U29); a texture node with no image feeding the world or a material, which renders magenta (the measuring's "tex",
+RUN_FORMAT 6, texture_faults: empty_texture, U06); letters the step asks for made as a placeholder shape with no text
+object (placeholder_fault: placeholder_text, U31); the step's own size broken on the joined run by a values step's
+guess (values_size, U22); and a thing put above, on top of, under or below another lying on its other side
+(geometry.stacked_wrong: relation_mismatch), with nested a reason for a relation read for sure (U01). All but
+aim_mismatch are soft: aim_claim, empty_texture, placeholder_text and values_size on a step a later one depends on
+(task.SOFT_IF_USED, the alone stage's three in SIXTH_SOFT so the piece still gets its joined check), nested and
+relation_mismatch always (task.SOFT_REASONS); each is told (TELL_FORMS has their fixed words, SIXTH_FORMS).
 
 A .001 copy is a name made twice (dupes, joined_dupes, the plan check's dupes), but for one: --factory-startup's own
 camera is called "Camera", so a step that asks in quotes for a camera named "Camera" gets Camera.001, and that copy is
@@ -126,19 +140,24 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from contract import validate as V
-from datagen import geometry, pysandbox, silent, stand_ins  # geometry imports this module back, after its TELL_FORMS
-from datagen.hints import FAILURE_CHARS, unversioned, values_step
+from contract.goport import code_blocks, python_lang
+from datagen import claims, code_strings, geometry, pysandbox, silent, stand_ins  # geometry imports this module
+# back, after its TELL_FORMS
+from datagen.hints import FAILURE_CHARS, NOTE_N, unversioned, values_step
 from datagen.chimera import ChimeraError
 from datagen.common import key_of, now_iso
 from runner import blender_run
 from runner.score import provided_names
 from tools import blender_check, blenders, rna_lint, scene_probe
 
-RUN_FORMAT = 5  # bump when what a run measures changes (the epilogues below), so old cached runs aren't reused
+RUN_FORMAT = 6  # bump when what a run measures changes (the epilogues below), so old cached runs aren't reused
 # (4: the measuring records the scene's camera, for factory_copies and camera_not_active; 5: the names line lists
 # ctx["values"] keys; step 6's silent prelude and report, the geometry line, and curve, text and surface sizes from
 # the evaluated mesh). Still 5 after the fourth smoke: attr_miss, doubled_depth and the judge's labelled locations
 # read what format-5 runs already print (the silent report, the geometry line), and build_facts reads the code.
+# 6 after the sixth smoke (Nov 10): the measuring records texture nodes with no image that reach an output ("tex",
+# empty_texture); a fresh run also reads its stand-in lines with marker_lines (a cached run keeps the reading it was
+# made with, since only its output's tail is kept).
 NO_PROBE = "# data generation: the eval's probe never runs here\n"
 NAMES_MARK = blender_run.WM_MARK + " dg-names "  # starts with the runner's own mark: the strict rule never reads it
 MEASURE_MARK = blender_run.WM_MARK + " dg-measure "  # the same
@@ -153,17 +172,24 @@ SEAMS_FAIL = ("duplicate_name", "ctx_key_missing", "uses_unmatched", "join_synta
 # cascades (X07, a last resort, would have made s5 a failed-dependency request; X39 is the s1 that both ok Blender
 # examples of the second run build on)
 SOFT_MEASURED = ("output_missing", "camera_not_active", "swallowed", "skipped_input", "place_mismatch",
-                 "flat_extrusion", "nested", "doubled_depth")
+                 "flat_extrusion", "nested", "doubled_depth", "relation_mismatch")
 # build_facts' reasons (since the fourth smoke): what the build drops (Chimera's validator warnings, a dead output key)
-# and the stand-in marker's two faults, by prefix (validator_warning:<code>)
-FACT_REASONS = ("validator_warning", "dead_output_key", "marker_misused", "silent_default")
+# and the stand-in marker's two faults, by prefix (validator_warning:<code>); since Nov 10 code kept in strings that
+# nothing runs (datagen/code_strings.py)
+FACT_REASONS = ("validator_warning", "dead_output_key", "marker_misused", "silent_default", "code_in_strings")
 # The alone stage's reasons that go on to the joined step (_hard): SOFT_MEASURED, ctx_channel, attr_miss (a guard on
 # the way to the keys that left them unlike the step's words, datagen/silent.missed_keys: Nov 5) and FACT_REASONS
 # (since the fourth smoke, the same way), which task.py keeps
 # as a dependency on a step a later one depends on (task.SOFT_IF_USED) and drops otherwise. The gate joins such a try
 # either way and leaves softness to task.soft(reasons, used): a soft keep must join cleanly, and the extra joined run on
 # a step with no dependents is seconds (3 such kept tries in the stored runs).
-SOFT_GATE = SOFT_MEASURED + ("ctx_channel", "attr_miss") + FACT_REASONS
+# The round after the sixth smoke's (Nov 10) alone-stage reasons that task.py keeps as a dependency on a step a later
+# one depends on (task.SOFT_IF_USED): a direction the piece's own comment claims and the run doesn't show (aim_claim),
+# a texture node with no image feeding the world or a material (empty_texture), placeholder letters
+# (placeholder_text). Each is a habit a told batch can fix, and the piece still builds what its dependents use. The
+# joined stage's values_size (the step's own size after a values step's guess) is soft the same way in task.py.
+SIXTH_SOFT = ("aim_claim", "empty_texture", "placeholder_text")
+SOFT_GATE = SOFT_MEASURED + ("ctx_channel", "attr_miss") + FACT_REASONS + SIXTH_SOFT
 # A fault Chimera's own join shows for itself (after the fifth smoke, Nov 6): global_ctx, a function of the piece that
 # reads a ctx it is never given. The alone run's tail (Chimera's aloneScript) binds ctx at module level before it calls
 # build_sN, so there the read works; Chimera's join calls build_sN(ctx) inside its main(), where ctx is main's own, so
@@ -430,6 +456,43 @@ def _dg_measure(_g, _keep=%(keep)r, _budget=%(budget)d, _geometry=%(geometry)r, 
                 if cam.data.type != "PERSP":
                     sc["cam"] = cam.data.type
         out["scene_camera"] = sc
+        # Since the sixth smoke (RUN_FORMAT 6): image and environment texture nodes with no image whose output
+        # reaches the active output of the scene's world or of a material on one of its objects (back along the
+        # links, muted ones and muted nodes left out): a Cycles render shows the missing-image colour there,
+        # magenta, whatever colour the piece set beside it. Apart from the rows and after the budget's cut, at most
+        # 8; deprecation warnings (use_nodes) held off, so nothing of this reaches the run's output.
+        import warnings
+        tex, trees, mats = [], [], set()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            w = scene.world
+            if w is not None and w.node_tree is not None and getattr(w, "use_nodes", True):
+                trees.append(("world", w.name, w.node_tree))
+            for o in scene.objects:
+                for slot in getattr(o, "material_slots", None) or []:
+                    m = slot.material
+                    if m is None or m.name in mats or m.node_tree is None or not getattr(m, "use_nodes", True):
+                        continue
+                    mats.add(m.name)
+                    trees.append(("material", m.name, m.node_tree))
+        for kind, tname, nt in trees:
+            outs = [n for n in nt.nodes if n.type in ("OUTPUT_WORLD", "OUTPUT_MATERIAL")]
+            todo = [n.name for n in outs if getattr(n, "is_active_output", True)] or [n.name for n in outs]
+            reach = set()
+            while todo:
+                k = todo.pop()
+                if k in reach:
+                    continue
+                reach.add(k)
+                todo.extend(l.from_node.name for l in nt.links if l.to_node.name == k
+                            and not getattr(l, "is_muted", False) and not l.from_node.mute)
+            for n in nt.nodes:
+                if n.type in ("TEX_IMAGE", "TEX_ENVIRONMENT") and n.image is None and n.name in reach:
+                    to = [cut(l.to_node.name) + "." + l.to_socket.name for l in nt.links
+                          if l.from_node.name == n.name and not getattr(l, "is_muted", False)]
+                    tex.append({"in": kind, "n": cut(tname), "node": cut(n.name), "t": n.type, "to": to[:3]})
+        if tex:
+            out["tex"] = tex[:8]
     except Exception as e:  # never break the script it's appended to
         out = {"v": 1, "failed": (type(e).__name__ + " " + str(e))[:300]}
     print("%(mark)s" + json.dumps(out, separators=(",", ":"), ensure_ascii=True), flush=True)
@@ -706,18 +769,84 @@ def marker_text(output):
     return (output or "").translate(_MARKER_DASHES)
 
 
-def has_stand_in(output):
-    """Whether a run printed the stand-in marker (blender_run.STAND_IN), with any of those hyphens."""
-    return blender_run.STAND_IN in marker_text(output)
-
-
-def stand_in_keys(output):
-    """The keys a run's `print("chimera: stand-in", key)` lines name (with any of marker_text's hyphens), in order,
-    once each."""
+def marker_lines(output, prefixes=()):
+    """The lines of a run's output that the marker's print makes (with any of marker_text's hyphens), each from the
+    marker on: those that start with blender_run.STAND_IN, leading spaces aside, or with one of prefixes (the script's
+    own prints of the marker after a tag of their own, marker_prefixes: print("[s2] chimera: stand-in", key), since the
+    round's checks), or with a short tag of no quote, "#" or print and then the marker and its key alone (_tagged: a
+    tag printed any other way, since the second checks). print("chimera: stand-in", key) and every other form the
+    stored pieces write (710 marker prints
+    of smoke-smoke6, each a literal, f-string or % format that starts with it, none with sep or end) prints such a
+    line; a piece that prints its own source or a script rebuilt from it (inspect.getsource: smoke6's
+    n-blender-0000-01 r1 s4 c0, drop D13), a traceback's source line or a JSON report quoting one carries the marker
+    after other text ('    print("chimera: stand-in sofa")'), which reads as no stand-in (since Nov 10: until then
+    any substring of the output counted, which gave that try a false stand_in)."""
     out = []
-    for k in _STAND_IN_KEY.findall(marker_text(output)):
-        if k not in out:
-            out.append(k)
+    for line in marker_text(output).split("\n"):
+        line = line.lstrip()
+        if line.startswith(blender_run.STAND_IN):
+            out.append(line)
+        elif any(line.startswith(p) for p in prefixes) or _tagged(line):
+            out.append(line[line.index(blender_run.STAND_IN):])
+    return out
+
+
+# A line that starts with a short tag of the piece's own, then the marker and nothing but its key, however the tag got
+# there: print("[s2]", "chimera: stand-in", key), print(TAG + "chimera: stand-in", key), an f-string's field, a
+# helper that puts a tag before every line (second checks, Nov 11: marker_prefixes reads only a print's first
+# literal). Printed source has a quote or print before the marker, a comment a "#", and a longer message words after
+# the key, so none of them reads so.
+_TAG_MAX = 32
+
+
+def _tagged(line):
+    k = line.find(blender_run.STAND_IN)
+    if k <= 0 or k > _TAG_MAX:
+        return False
+    head = line[:k]
+    return not re.search(r"[\"'`#]|\bprint\b", head) and \
+        re.fullmatch(r"[\s:]*(?:[\"'`]?[\w.-]+[\"'`]?\s*)?", line[k + len(blender_run.STAND_IN):]) is not None
+
+
+def marker_prefixes(code):
+    """What the script's own prints of the marker after a tag of their own make their line start with ("[s2] chimera:
+    stand-in" for print("[s2] chimera: stand-in", key)), for marker_lines: a literal start (stand_ins' reading of a
+    print's first argument) that holds the marker after other text with no quote or print( in it (printed source has
+    them), and after the marker nothing but its key, if that (a longer message holding the marker's words, "no
+    chimera: stand-in was needed", makes no stand-in)."""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return ()
+    out = []
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print" and n.args):
+            continue
+        got = stand_ins._marker_text(n.args[0])
+        if got is None:
+            continue
+        text = got[0].translate(_MARKER_DASHES)
+        k = text.find(blender_run.STAND_IN)
+        head = text[:k].lstrip() if k > 0 else ""
+        if not head or re.search(r"[\"'`]|print\s*\(", head) or \
+                not re.fullmatch(r"[\s:]*(?:[\"'`]?[\w.-]+[\"'`]?\s*)?", text[k + len(blender_run.STAND_IN):]):
+            continue
+        out.append(head + blender_run.STAND_IN)
+    return tuple(dict.fromkeys(out))
+
+
+def has_stand_in(output, prefixes=()):
+    """Whether a run printed a stand-in line (marker_lines), with any of those hyphens."""
+    return bool(marker_lines(output, prefixes))
+
+
+def stand_in_keys(output, prefixes=()):
+    """The keys a run's stand-in lines (marker_lines: `print("chimera: stand-in", key)`) name, in order, once each."""
+    out = []
+    for line in marker_lines(output, prefixes):
+        m = _STAND_IN_KEY.match(line)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
     return out
 
 
@@ -1853,10 +1982,12 @@ def build_facts(plan, i, code, verdict, earlier=None):
     tells it whatever else fails the piece, and its reasons come last at the alone stage, after ctx_channel):
     Chimera's validator warnings (warning_faults), the dead output keys (dead_output_key with the plan step, as the
     build reads it, told DEAD_TELL when the step asks Chimera for a render or a save and DEAD_UNASKED otherwise), and
-    the stand-in marker's two faults (stand_ins.check: marker_misused, silent_default), which the build never read.
-    earlier: {"sN": text} of the earlier steps' kept pieces. Returns {"warnings", "dead_output", "stand_ins":
-    {"marker", "silent", "missing"}, "reasons", "tell", "waived"}: reasons validator_warning:<code> (each code a
-    non-exempt warning has, once), dead_output_key, marker_misused, silent_default; none at all when the piece carries
+    the stand-in marker's two faults (stand_ins.check: marker_misused, silent_default), which the build never read,
+    and since Nov 10 another step's code or a whole script kept in strings nothing runs (code_strings.check:
+    code_in_strings). earlier: {"sN": text} of the earlier steps' kept pieces. Returns {"warnings", "dead_output",
+    "stand_ins": {"marker", "silent", "missing"}, "code_strings": {"strings", "getsource"}, "reasons", "tell",
+    "waived"}: reasons validator_warning:<code> (each code a non-exempt warning has, once), dead_output_key,
+    marker_misused, silent_default, code_in_strings; none at all when the piece carries
     the exempt handoff_long, a values-only step's long provides line in any form ("waived": the build drops such a
     piece whatever else, until the user decides the open question, so failing it would only cost told batches that
     can't win its example: the fourth smoke's two values steps, whose kept pieces also print the marker for
@@ -1867,6 +1998,7 @@ def build_facts(plan, i, code, verdict, earlier=None):
     asked = asked_outputs(plan, i)
     deps = ["s%d" % (j + 1) for j in dep_indexes(plan, i)]
     found = stand_ins.check(code, deps, earlier or {}, sid=sid)
+    strings = code_strings.check(code, sid)
     reasons = sorted({"validator_warning:" + w["code"] for w in warnings if not w["exempt"]})
     tell = [w["tell"] for w in warnings if w["tell"]]
     if dead:
@@ -1877,11 +2009,15 @@ def build_facts(plan, i, code, verdict, earlier=None):
     if found["silent"]:
         reasons.append("silent_default")
     tell += stand_ins.tell(found)
+    if strings["reasons"]:  # since Nov 10: another step's code, or a script, in strings nothing runs
+        reasons.append("code_in_strings")
+        tell += code_strings.tell(strings, sid)
     waived = any(w["exempt"] for w in warnings)
     if waived:  # the build drops it for the open question's handoff_long whatever else: a told batch can't win it
         reasons = []
     return {"warnings": warnings, "dead_output": dead,
             "stand_ins": {"marker": found["marker"], "silent": found["silent"], "missing": found["missing"]},
+            "code_strings": {k: strings[k] for k in ("strings", "getsource")},
             "reasons": reasons, "tell": list(dict.fromkeys(tell)), "waived": waived}
 
 
@@ -1948,13 +2084,14 @@ GLOBAL_CTX_FORMS = tuple(p.strip(" :,") for p in re.split(r"build_\{sid\}|\{(?:q
 BUILD_TELL_FORMS = tuple(p.strip(" :,.()") for t in (*DEAD_UNASKED.values(), PROVIDES_TELL, PROVIDES_OWN_TELL,
                                                      USES_TELL, USES_NONE_TELL, LONG_TELL, *LONG_ADVICE.values())
                          for p in re.split(r"SETTINGS_\{sid\}|\{\w+\}", t) if len(re.findall(r"\w+", p)) >= 5)
-TELL_FORMS = tuple(MISSING_HEAD.rstrip() % w for w in MISSING_WHAT.values()) + tuple(CAMERA_TELL.values()) + \
+_TELL_HEAD = tuple(MISSING_HEAD.rstrip() % w for w in MISSING_WHAT.values()) + tuple(CAMERA_TELL.values()) + \
     tuple(p.strip(" :,") for t in DEAD_TELL.values() for p in re.split(r"\{(?:quotes|sid)\}", t)
           if len(re.findall(r"\w+", p)) >= 5) + \
     tuple(p.strip(" :,") for t in (CTX_HEAD, CTX_ADVICE["write"], CTX_ADVICE["read"])
           for p in re.split(r"SETTINGS_\{sid\}|build_\{sid\}|\{(?:quotes|sid)\}", t)
           if len(re.findall(r"\w+", p)) >= 5) + BUILD_TELL_FORMS + stand_ins.TELL_FORMS + silent.TELL_FORMS + \
-    GLOBAL_CTX_FORMS + geometry.TELL_FORMS
+    code_strings.TELL_FORMS
+TELL_FORMS = _TELL_HEAD + GLOBAL_CTX_FORMS + geometry.TELL_FORMS  # SIXTH_FORMS join it below, before global_ctx's
 
 
 def asks_camera(plan, i):
@@ -2579,6 +2716,401 @@ def aim_faults(asked, measure):
     return out
 
 
+# ---------------------------------------------------------------- after the sixth smoke (Nov 10)
+# What a light or camera is said to point at, other than down: the step's words (asked_targets, aim_mismatch, as the
+# step's "down" is) and the piece's own comments (datagen/claims.aim_claims, aim_claim), each held to the direction the
+# run measured. Within AIM_TOWARD_MAX degrees of the way to its target counts, as a "down" counts within 60 degrees of
+# straight down (AIM_DOWN_Z): a light that far off still reaches it, and the sixth smoke's faults are 90 to 180
+# degrees off (the stored claims that hold are within 10). A target that is a point in the world (the origin, a point
+# the words give, down, a signed axis) is judged on the alone run; one that is a thing or the middle of the scene on
+# the joined run, where the dependencies' things are real (the alone run's, for a piece that won't be joined), never on
+# a stand-in for it.
+AIM_TOWARD_MAX = 60.0
+_TARGET_HEDGE = re.compile(r"\be\.\s?g\b|\bfor example\b|\bsuch as\b|\broughly\b|\bapprox\w*|\bsomewhere\b|"
+                           r"\bslight(?:ly)?\b|\bpartly\b", re.I)
+_TARGET_MOVES = re.compile(r"\borbit\w*|\bkeyframe\w*|\banimat\w*|\bframe\s+\d|\bdrivers?\b|\bfollow\w*", re.I)
+ABSOLUTE = ("origin", "point")
+AIM_AT_TELL = "the step says %s points %s, but %s %s along (%s), %s degrees off it"
+AIM_CLAIM_TELL = ("the piece's own comment on its line %d says %s points %s, but it %s along (%s)%s: turn it so it "
+                  "does, or let the comment say where it points")
+AIM_CLAIM_DOWN = ", not down (z should be at most %s)"
+AIM_CLAIM_OFF = ", %s degrees off that"
+
+
+def asked_targets(plan, i):
+    """What step i says a light or camera points at other than down (asked_aims reads "down"): [{"what": "light" |
+    "camera", "type", "name": the name the clause gives it or None, "claim": "toward" | "axis", "to", "point",
+    "words", "axis", "phrase"}], a clause at a time, from claims.claim_of: pointed, aimed, facing or looking at the
+    origin, a point, the middle of the room or a thing the clause names ("pointing toward the logo"; "aimed at the
+    center of the table" is the table's, since the round's checks), or along a signed axis. The light or camera is
+    the name the clause gives (a list item's "`Spot_A`:", 'named "Cam_Main"'), else its subject words before the
+    verb (blender_gate's _SUBJECT), else after; a point light has no direction. Not a hedged clause ("e.g.",
+    "roughly"), nor one that orbits, animates, keyframes or follows: where it points at one frame says nothing of
+    the step."""
+    st = plan["steps"][i]
+    out = []
+    for clause in _CLAUSE.split((st.get("title") or "") + "\n" + (st.get("instructions") or "")):
+        if _TARGET_HEDGE.search(clause) or _TARGET_MOVES.search(clause):
+            continue
+        c = claims.claim_of(clause)
+        if c is None or c["claim"] == "down":
+            continue
+        names = [(m.start(), m.group(1) or m.group(2)) for m in geometry._NAMED.finditer(clause)]
+        subjects = list(_SUBJECT.finditer(clause))
+        before = [s for s in subjects if s.start() < c["at"]]
+        s = (before[-1:] or [x for x in subjects if x.start() >= c["at"]][:1] or [None])[0]
+        named = [n for at, n in names if at < c["at"]] or [n for _, n in names]
+        if s is None and not named:
+            continue
+        if s is not None and s.group("cam"):
+            want = {"what": "camera", "type": None}
+        else:
+            kind = ((s.group("kind") or s.group("spot") or s.group("sun") or "") if s is not None else "").lower()
+            want = {"what": "light", "type": _LIGHT_TYPES.get(kind)}
+            if want["type"] == "POINT":
+                continue
+        want["name"] = named[-1] if named else None
+        want.update({k: v for k, v in c.items() if k != "at"})
+        want["phrase"] = clause.strip()[:160]
+        out.append(want)
+    return out
+
+
+def _angle(a, b):
+    """The angle between two directions in degrees, or None when either is (nearly) nothing."""
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
+    if na < 1e-6 or nb < 1e-6:
+        return None
+    return math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b)) / na / nb))))
+
+
+def _target_of(a, probe, keys=(), not_rows=()):
+    """(where the target of claim a is, words for the line) on one version's direct run (probe: its "measure" and
+    "geom"), or (None, why) when the run can't say: the origin, a point the words give, the middle of the box round
+    the run's own geometry (the origin when it has none: the piece's own frame), or the middle of the box round the
+    objects named like the thing (geometry._match, lights, cameras and empties too, not_rows aside), never one the run
+    printed a stand-in for."""
+    if a.get("to") == "origin":
+        return [0.0, 0.0, 0.0], "at the origin"
+    if a.get("to") == "point":
+        return list(a["point"]), "at (%s)" % ", ".join(_num(x) for x in a["point"])
+    rows = [r for r in geometry.geom_rows(probe) if not r.get("hide_render")]
+    if a.get("to") == "centre":
+        if not rows:
+            return [0.0, 0.0, 0.0], CENTRE_EMPTY
+        lo = [min(r["lo"][k] for r in rows) for k in range(3)]
+        hi = [max(r["hi"][k] for r in rows) for k in range(3)]
+        c = [(lo[k] + hi[k]) / 2 for k in range(3)]
+        return c, CENTRE_AT % ", ".join(_num(round(x, 2)) for x in c)
+    if a.get("to") == "thing":
+        names = {r["n"] for r in not_rows}
+        got = [r for r in geometry._match(rows + geometry.point_rows(probe), a.get("words") or [], False)
+               if r["n"] not in names]
+        if not got:
+            return None, "unmatched"
+        if any(geometry._stood_in(r, keys) for r in got):
+            return None, "stand_in"
+        lo = [min(r["lo"][k] for r in got) for k in range(3)]
+        hi = [max(r["hi"][k] for r in got) for k in range(3)]
+        c = [(lo[k] + hi[k]) / 2 for k in range(3)]
+        return c, "at the %s (%s, centre %s)" % (" ".join(a["words"]), geometry._cut(got[0]["n"], 40),
+                                                  ", ".join(_num(round(x, 2)) for x in c))
+    return None, "unknown"
+
+
+def _aim_off(a, r, probe, keys):
+    """(degrees row r's direction is off what claim a wants, words for the target) or (None, why)."""
+    if a["claim"] == "down":
+        return _angle(r["dir"], [0.0, 0.0, -1.0]), "down"
+    if a["claim"] == "axis":
+        return _angle(r["dir"], a["axis"]), "along (%s)" % ", ".join(_num(x) for x in a["axis"])
+    at, words = _target_of(a, probe, keys, not_rows=[r])
+    if at is None:
+        return None, words
+    return _angle(r["dir"], [at[k] - r["loc"][k] for k in range(3)]), words
+
+
+def _aimed_rows(measure, probe, only=None):
+    """The piece's lights that shine one way (spot, sun, area) and cameras with a direction, never an animated or
+    moving one: where it points at this frame says nothing. only: the names to keep (on a joined run, those the
+    piece's own alone run made, so a dependency's light is never taken for the piece's)."""
+    moving = geometry._moving(probe)
+    return [r for r in own_rows(measure) if r.get("dir") and not r.get("anim") and not moving(r["n"]) and
+            (r["t"] == "CAMERA" or (r["t"] == "LIGHT" and r.get("light") in AIMED)) and
+            (only is None or r["n"] in only)]
+
+
+def target_states(asked, probe, keys=(), only=None):
+    """For each target the step's words give (asked_targets): ("fits", None) when one of the piece's lights or
+    cameras of its kind (the one the clause names, when the run has it) points within AIM_TOWARD_MAX of it,
+    ("fault", tell line) when one or more could and none does, ("unmatched", why) when the run has none of that kind or
+    can't place the target (no thing of its words, a stand-in for it). only: as _aimed_rows'."""
+    rows = _aimed_rows((probe or {}).get("measure"), probe, only)
+    out = []
+    for a in asked:
+        pool = [r for r in rows if (r["t"] == "CAMERA") == (a["what"] == "camera")
+                and (a["what"] == "camera" or a["type"] is None or r.get("light") == a["type"])]
+        if a.get("name") and any(r["n"] == a["name"] for r in pool):
+            pool = [r for r in pool if r["n"] == a["name"]]
+        offs = [(_aim_off(a, r, probe, keys), r) for r in pool]
+        known = [(off, words, r) for (off, words), r in offs if off is not None]
+        if not known:
+            out.append(("unmatched", offs[0][0][1] if offs else "none"))
+            continue
+        if any(off <= AIM_TOWARD_MAX for off, _, _ in known):
+            out.append(("fits", None))
+            continue
+        off, words, r = min(known, key=lambda x: x[0])
+        verb = "looks" if r["t"] == "CAMERA" else "emits"
+        out.append(("fault", AIM_AT_TELL % (a["name"] or "the " + (a["type"] or "").lower().replace("_", " ") +
+                                            (" " if a["type"] else "") + a["what"], words, r["n"], verb,
+                                            ", ".join(_num(x) for x in r["dir"]), _num(round(off)))))
+    return out
+
+
+def claim_states(asked, probe, keys=(), only=None):
+    """For each direction the piece's own comments claim (claims.aim_claims): ("fits", None) when the object it is
+    about points within AIM_TOWARD_MAX of it (down: its z at most AIM_DOWN_Z, or for a tilt the comment gives, the
+    "angle" claims.claim_of reads, aim_z's bound for it), ("fault", tell line) when it doesn't,
+    ("unmatched", why) when the run has no such light or camera (by its exact name, else by the words of its name,
+    one best match only) or can't place the target. only: as _aimed_rows'."""
+    rows = _aimed_rows((probe or {}).get("measure"), probe, only)
+    out = []
+    for a in asked:
+        if a.get("name"):
+            hit = [r for r in rows if r["n"] == a["name"] or (r["n"].endswith("...") and
+                                                             a["name"].startswith(r["n"][:-3]))]
+        else:
+            scored = [(len(set(a.get("name_words") or ()) & _words(r["n"])), r) for r in rows]
+            best = max((s for s, _ in scored), default=0)
+            hit = [r for s, r in scored if s and s == best]
+        if len(hit) != 1:
+            out.append(("unmatched", "no light or camera" if not hit else "several"))
+            continue
+        r = hit[0]
+        off, words = _aim_off(a, r, probe, keys)
+        if off is None:
+            out.append(("unmatched", words))
+            continue
+        low = aim_z(a)  # straight down, or a tilt the comment gives ("aimed 30 degrees down": second checks, Nov 11)
+        bad = r["dir"][2] > low if a["claim"] == "down" else off > AIM_TOWARD_MAX
+        if not bad:
+            out.append(("fits", None))
+            continue
+        verb = "looks" if r["t"] == "CAMERA" else "emits"
+        tail = AIM_CLAIM_DOWN % _num(low) if a["claim"] == "down" else AIM_CLAIM_OFF % _num(round(off))
+        out.append(("fault", AIM_CLAIM_TELL % (a["line"], r["n"], words, verb, ", ".join(_num(x) for x in r["dir"]),
+                                               tail)))
+    return out
+
+
+def piece_claims(code):
+    """claims.aim_claims of the piece's code, each with "absolute" (judged on the alone run: down, an axis, the
+    origin, a point) or not (the joined run's: a thing, the middle)."""
+    return [dict(a, absolute=a["claim"] != "toward" or a.get("to") in ABSOLUTE) for a in claims.aim_claims(code)]
+
+
+# An image or environment texture node with no image that feeds the world or a material (the measuring's "tex",
+# RUN_FORMAT 6): blender-0008-00 s3 (U06) linked one to its world's Background when its HDRI was missing, so the world
+# renders magenta in Cycles (5.2.2 and 5.0.1, sandboxed: about 0.79, 0.47, 0.80 where the grey it set gives 0.67)
+# while it printed and claimed a grey one. Measured, on the alone run (the piece's own trees), in every version.
+TEX_TELL = ("%s in the %s %s feeds %s but has no image, so a render shows the missing-image colour (magenta) there "
+            "instead of what the piece set: link a texture node only once its image has loaded")
+
+
+def texture_faults(measures):
+    """[tell line] for the texture nodes with no image that every version's measuring found feeding an output
+    (the "tex" rows: kind, tree, node, type, links), [] when one didn't (or none recorded: a run before
+    RUN_FORMAT 6)."""
+    each = [{(t["in"], t["n"], t["node"]): t for t in (m.get("tex") or [])} for m in measures]
+    if not each or not all(each):
+        return []
+    common = [k for k in each[0] if all(k in e for e in each)]
+    out = []
+    for k in common:
+        t = each[0][k]
+        out.append(TEX_TELL % (geometry._cut(t["node"], 40), "world" if t["in"] == "world" else "material",
+                               geometry._cut(t["n"], 40), ", ".join(t.get("to") or []) or "its output"))
+    return out
+
+
+# A step that asks for letters and gets a placeholder shape (blender-0002-02 s1, U31: one closed 8-point loop "that
+# roughly resembles the word"): the step's words ask for letters, lettering, a word or text, the run made no text
+# object (FONT) of its own, the piece's own words call its shape a placeholder or an approximation
+# (claims.placeholder_words), and, where the step quotes the word, no curve of the piece's has as many splines as it
+# has letters. Measured on the alone run, in every version. Not judged (Nov 10, the round's checks) where another
+# step makes the letters (_letters_elsewhere: 'Give the text "ACME" from s1 a gold material' stands in for s1's
+# text alone, often calling the stand-in a placeholder), where the alone run printed a stand-in and the step's own
+# words don't make the letters, or where the piece's code makes a text object and the run a mesh of its own
+# (_makes_text: a text made and turned into a mesh, as a step may ask, leaves no FONT behind). Since the second
+# checks (Nov 11) another step must make those same letters, a stand-in excuses only a step that doesn't make them,
+# and the text object must be a real call in the code, not its name in a comment, a docstring or the prose.
+# A clause asking for letters: the letters, lettering, a wordmark, a word, a text or glyphs, with the word in quotes
+# within 30 characters after ("the letters "P u l s e"", "a text "Pulse""); a name or a title in quotes is a node
+# group's, a file's or an object's, and "a cover letter" asks for none
+_LETTERS = re.compile(r"\b(?:the\s+|its\s+)?(?P<noun>letters|lettering|wordmark|word|text|glyphs)\b(?![\s-]+(?:object|"
+                      r"layer|node|file|editor|block|field|box)s?\b)[^\n\"'\u201c\u2018`]{0,30}(?=[\"'\u201c\u2018`])", re.I)
+_QUOTED_WORD = re.compile(r"[\"'\u201c\u2018`]([A-Za-z](?:[A-Za-z ]{0,30}[A-Za-z])?)[\"'\u201d\u2019`]")
+PLACEHOLDER_TELL = ("the step asks for %s, but the piece makes no text object and calls its own shape a placeholder"
+                    "%s: make the letters with a text object (a FONT curve whose body is the word), which can be "
+                    "extruded like a curve")
+
+
+def _letters(plan, i):
+    """(phrase, letters, noun, word, made, theirs) of the first clause of step i asking for letters (asked_letters),
+    or None: the quoted word as written, whether a making or forming verb comes before the letters in that clause
+    (_MAKES, _FORMS: "Create a curve object forming the letters", "Use a Bezier path that forms the letters",
+    'creates 3D text "TechPulse"'), and whether the clause gives them to another step (_THEIRS: 'the text "ACME"
+    from s1', "s1's text", 'the letters "ACME" of s1's logo')."""
+    st = plan["steps"][i]
+    for clause in _CLAUSE.split((st.get("title") or "") + "\n" + (st.get("instructions") or "")):
+        m = _LETTERS.search(clause)
+        q = _QUOTED_WORD.match(clause, m.end()) if m else None
+        if q and len(re.sub(r"[^A-Za-z]", "", q.group(1))) >= 2:
+            before = clause[:m.start()]
+            made = bool(_MAKES.search(before) or _FORMS.search(before))
+            theirs = bool(_THEIRS_AFTER.match(clause, q.end()) or _THEIRS_BEFORE.search(before))
+            return ("the letters " + q.group(0), len(re.sub(r"[^A-Za-z]", "", q.group(1))), m.group("noun").lower(),
+                    q.group(1), made, theirs)
+    return None
+
+
+# A verb that forms letters ("a path that forms the letters", "a sign that reads", "spells"), beside _MAKES', and
+# what gives the letters to another step: "from s1", "of s1", "(s1)" right after the word, "s1's" right before
+_FORMS = re.compile(r"\b(?:form(?:s|ed|ing)?|spell(?:s|ed|ing)?|read(?:s|ing)|writ(?:e|es|ing|ten)|shap(?:e|es|ed|ing)|"
+                    r"trac(?:e|es|ed|ing)|outlin(?:e|es|ed|ing)|extrud(?:e|es|ed|ing)|typ(?:e|es|ed|ing))\b", re.I)
+_THEIRS_AFTER = re.compile(r"\s*(?:,\s*)?(?:(?:from|of|in|by)\s+(?:step\s+)?s[1-9]\d?\b|made\s+(?:in|by)\s+"
+                           r"(?:step\s+)?s[1-9]\d?\b|\(\s*(?:from\s+)?s[1-9]\d?\s*\))", re.I)
+_THEIRS_BEFORE = re.compile(r"\bs[1-9]\d?['’]s\s+(?:[\w-]+\s+){0,2}$", re.I)
+
+
+def asked_letters(plan, i):
+    """(the step's own phrase for the letters it asks, the count of their letters): from its title and
+    instructions, the first clause asking for letters, lettering, a word or a text with the word in quotes right
+    after (_LETTERS: "forms the letters "P u l s e"": 5), two letters at least; None when it asks none."""
+    got = _letters(plan, i)
+    return got[:2] if got else None
+
+
+def _letters_elsewhere(plan, i, word):
+    """Whether a step other than i (a step that only defines values aside) makes these letters by its own words: it
+    asks for letters of the same word (_letters, its letters alone, any case) and makes or forms them, not another
+    step's ('Create the 3D text "ACME"'). Another step that makes some other text (a tagline), or only names the word
+    in a name of its own ("Pulse_Camera"), doesn't (second checks, Nov 11: any step that made the noun did, so a
+    tagline step let the logo step's placeholder through)."""
+    want = re.sub(r"[^a-z]", "", word.lower())
+    for j, d in enumerate(plan["steps"]):
+        if j == i or _VARIABLES_STEP.search(d.get("title") or ""):
+            continue
+        got = _letters(plan, j)
+        if got and got[4] and not got[5] and re.sub(r"[^a-z]", "", got[3].lower()) == want:
+            return True
+    return False
+
+
+_TEXT_ADD = ("text_add",)  # bpy.ops.object.text_add
+
+
+def _makes_text(code):
+    """Whether the piece's code calls text_add or makes a FONT curve (curves.new(name, "FONT") or type="FONT"), read
+    from the parsed code (its closed python blocks when it is a reply): a call named only in a comment, a docstring,
+    a string, the prose or the handoff makes nothing (second checks, Nov 11: a pattern over the whole reply was)."""
+    bodies = [b.body for b in code_blocks(code or "") if b.closed and python_lang(b.lang)] or [code or ""]
+    for body in bodies:
+        try:
+            tree = ast.parse(body)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call):
+                continue
+            name = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) \
+                else None
+            if name in _TEXT_ADD:
+                return True
+            if name == "new" and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Attribute) \
+                    and n.func.value.attr == "curves":
+                kind = (n.args[1] if len(n.args) > 1 else
+                        next((k.value for k in n.keywords if k.arg == "type"), None))
+                if isinstance(kind, ast.Constant) and kind.value == "FONT":
+                    return True
+    return False
+
+
+def placeholder_fault(plan, i, text, measures, geoms, stood_in=False, code=None):
+    """The tell line when step i asks for letters (asked_letters) that are its own (not given to another step: 'the
+    text "ACME" from s1') and that no other step makes (_letters_elsewhere), and every version's alone run made no
+    text object of the piece's own, the piece's words call its shape a placeholder (claims.placeholder_words), and,
+    when the step gives the word, no curve of the piece's has as many splines as the word has letters; else None. None
+    too when the alone run printed a stand-in (stood_in: its placeholder words may be about that) for a step whose own
+    words don't make or form the letters, or when the code (code, else text's) makes a text object (_makes_text) and
+    every version's run has a mesh of the piece's own (one turned into a mesh leaves no FONT behind; second checks,
+    Nov 11: any stand-in, a call's name anywhere in the reply and any other step that made the noun excused it)."""
+    asked = _letters(plan, i)
+    said = claims.placeholder_words(text)
+    if not asked or not said or not measures or not geoms or len(geoms) != len(measures):
+        return None
+    if asked[5] or (stood_in and not asked[4]) or _letters_elsewhere(plan, i, asked[3]):
+        return None
+    if _makes_text(code if code is not None else text) and \
+            all(any(r.get("t") == "MESH" for r in own_rows(m)) for m in measures):
+        return None
+    for m, g in zip(measures, geoms):
+        if any(r.get("t") == "FONT" for r in own_rows(m)):
+            return None
+        if asked[1] and any(r.get("t") == "CURVE" and ((r.get("curve") or {}).get("splines") or 0) >= asked[1]
+                            for r in (g or {}).get("objects") or []):
+            return None
+    return PLACEHOLDER_TELL % (asked[0], "")
+
+
+# The step's own sizes on the joined run (U22: n-blender-0000-00 s2's stove, 0.6 × 0.6 × 0.9 m in the step's words,
+# fits alone, where the piece's defaults stand in for s1's values, and is 0.75 × 0.75 × 0.9 joined, where the values
+# step's guess feeds it, cutting into the fridge). Only a size the step's own words give that fits on the alone run,
+# and only when a step it depends on that defines values (_VARIABLES_STEP's title) is in the join.
+VALUES_SIZE_TELL = "joined with the values %s hands on, %s: the step's own words give this size"
+
+
+def values_deps(plan, i, joined):
+    """The worker names of step i's direct dependencies in the join (joined) that only define values."""
+    return ["s%d" % (j + 1) for j in dep_indexes(plan, i)
+            if "s%d" % (j + 1) in joined and _VARIABLES_STEP.search(plan["steps"][j].get("title") or "")]
+
+
+# The fixed words of the round's tell lines (ours, teacher-only) for hints.echoed_note: their runs of 5 words or more
+# between the slots (AIM_AT_TELL and geometry's STACKED_TELL have none), and the two fixed targets _target_of names;
+# in TELL_FORMS after the hidden errors' and before global_ctx's, so the geometry's stay last
+CENTRE_EMPTY = "at the middle of the scene (the origin: it has no objects of its own)"
+CENTRE_AT = "at the middle of the scene's objects (%s)"
+SIXTH_FORMS = tuple(dict.fromkeys(p.strip(" :,.()'") for t in (AIM_CLAIM_TELL, AIM_CLAIM_DOWN, TEX_TELL,
+                                                                 PLACEHOLDER_TELL, VALUES_SIZE_TELL, CENTRE_EMPTY,
+                                                                 CENTRE_AT)
+                                  for p in re.split(r"%[sdr]", t) if len(re.findall(r"\w+", p)) >= 5))
+TELL_FORMS = _TELL_HEAD + SIXTH_FORMS + GLOBAL_CTX_FORMS + geometry.TELL_FORMS  # the geometry's stay last
+# The aim lines filled with the fixed words the code itself puts in their slots (the targets _target_of names,
+# "down", the tails, "emits" or "looks"), cut only where a name, a number or a direction goes: the runs across a slot
+# that are ours alone ("degrees off that: turn it so it does", "points at the middle of the scene's objects"), which
+# SIXTH_FORMS, cut at every slot, leaves out (the round's checks, Nov 10). Only parts of NOTE_N words or more, so
+# each counts by its runs of NOTE_N, never as a short whole ("points down, but it emits along" isn't one).
+# TELL_FILLED adds code_strings' line with its fixed fillers; hints.echoed_note reads both.
+_SLOT = "\x00"
+
+
+def _sixth_lines():
+    targets = ("down", "at the origin", CENTRE_EMPTY, CENTRE_AT % _SLOT)
+    for verb in ("emits", "looks"):
+        for target in targets:
+            for tail in (AIM_CLAIM_DOWN % _SLOT, AIM_CLAIM_OFF % _SLOT):
+                yield AIM_CLAIM_TELL.replace("%d", "%s") % (_SLOT, _SLOT, target, verb, _SLOT, tail)
+            yield AIM_AT_TELL % (_SLOT, target, _SLOT, verb, _SLOT, _SLOT)
+
+
+SIXTH_FILLED = tuple(dict.fromkeys(p.strip(" :,.()'") for line in _sixth_lines() for p in line.split(_SLOT)
+                                   if len(re.findall(r"\w+", p)) >= NOTE_N and
+                                   p.strip(" :,.()'") not in SIXTH_FORMS))
+TELL_FILLED = code_strings.TELL_FILLED + SIXTH_FILLED
+
+
 TELL_KEEP = (8, 300)  # tell lines per piece, characters per line
 
 
@@ -2724,7 +3256,7 @@ class GateBlender(blender_run.Blender):
         out.update(strict=strict, strict_why=why, version_ok=version_ok, wall_s=round(time.monotonic() - t0, 2),
                    bad_lines=blender_check.bad_lines(check.get("output")), exit=rec.get("exit"), stated=stated,
                    critique=rec.get("critique") or "", output_tail=(check.get("output") or "")[-600:],
-                   stand_in_tail=has_stand_in(check.get("output")))
+                   stand_in_tail=has_stand_in(check.get("output"), marker_prefixes(text)))
         if not version_ok:
             out["problem"] = (f"asked for Blender {version}, but Chimera said {stated or 'nothing'} "
                               f"and its JSON says {check.get('runner') or 'nothing'}")
@@ -2767,7 +3299,8 @@ class GateBlender(blender_run.Blender):
             ran = blender_run.blender_version(output) or started or (tools or {}).get("blender")
             out = {"exit": code, "strict_full": code == 0 and not bad, "bad_lines": bad[:5], "probe": None,
                    "blender": ran, "version_ok": None if (version is None or ran is None) else ran == version,
-                   "stand_in": has_stand_in(output), "stand_in_keys": stand_in_keys(output),
+                   "stand_in": has_stand_in(output, marker_prefixes(script)),
+                   "stand_in_keys": stand_in_keys(output, marker_prefixes(script)),
                    "exception": blender_run._last_exception(output),
                    "stopped_at_render": blender_run.WM_MARK + " stopped at the render" in output,
                    "sandboxed": self.sandbox, "seconds": round(time.monotonic() - t0, 2), "output_tail": output[-600:]}
@@ -3044,12 +3577,15 @@ class BlenderGate:
         never ran: the piece rendered or quit), dupes, output_not_asked, output_missing, camera_not_active,
         swallowed, skipped_input, attr_miss (a hasattr or getattr on the way to the keys found nothing and they
         stayed unlike the linear ones the step asks for: silent.missed_keys; soft as ctx_channel is, SOFT_GATE),
-        size_mismatch, aim_mismatch, place_mismatch, flat_extrusion, doubled_depth, nested (a variant's),
-        ctx_channel, validator_warning:<code>, dead_output_key, marker_misused, silent_default, global_ctx,
-        join_fallback, join_no_script, seam:<code>, joined_strict:<v>, stand_in, joined_dupes,
+        size_mismatch, aim_mismatch, place_mismatch, flat_extrusion, doubled_depth, nested and relation_mismatch (a
+        variant's), aim_claim, empty_texture, placeholder_text (after the sixth smoke: SIXTH_SOFT, soft as
+        ctx_channel is), ctx_channel, validator_warning:<code>, dead_output_key, marker_misused, silent_default,
+        global_ctx, join_fallback, join_no_script, seam:<code>, joined_strict:<v>, stand_in, joined_dupes,
         removes_earlier (an earlier piece's provided name is gone after this one ran: "removed" lists those steps'
-        worker names), joined_no_probe, then the joined measured ones (size_mismatch, nested). A geometry reason only
-        while its reader is in geometry.GATED (nested isn't, this round: it is recorded only).
+        worker names), joined_no_probe, then the joined measured ones (size_mismatch, nested, relation_mismatch, and
+        since the sixth smoke aim_mismatch and aim_claim for a target that is a thing or the middle of the scene, and
+        values_size). A geometry reason only while its reader is in geometry.GATED (nested and relation_mismatch
+        since the sixth smoke, for a relation read for sure).
 
         Returns {"ok", "reasons", "tell", "lint", "alone": {v: summary}, "joined": {v: summary}, "stand_in",
         "stand_in_keys", "stand_in_allowed", "dupes", "factory_copies", "provides_missing", "removed", "measured",
@@ -3093,6 +3629,8 @@ class BlenderGate:
         facts = build_facts(plan, i, code, verdict, mine)  # the same: what the build drops, and the stand-in marker
         if facts["reasons"] or facts["warnings"]:
             out["facts"] = {k: facts[k] for k in ("warnings", "dead_output", "stand_ins", "reasons", "waived")}
+            if facts["reasons"] and "code_in_strings" in facts["reasons"]:
+                out["facts"]["code_strings"] = facts["code_strings"]
             out["facts_tell"] = facts["tell"]
 
         # 1. lint
@@ -3142,7 +3680,7 @@ class BlenderGate:
         if dupes:
             reasons.append("dupes")
         if not reasons:
-            found, out["measured"] = self.measured_check(plan, i, code, run, unjoined=not joined)
+            found, out["measured"] = self.measured_check(plan, i, code, run, unjoined=not joined, text=text)
             reasons.extend(found)
         if out.get("ctx_channel"):
             reasons.append("ctx_channel")
@@ -3196,7 +3734,7 @@ class BlenderGate:
             codes = {p.get("sid"): p.get("code") or "" for p in j.get("pieces") or [] if p.get("sid") in in_join}
             stood = any(r.get("unmeasured") == "stand_in" for r in out["measured"].get("places") or [])
             found, more = self.measured_check(plan, i, code, run, joined=in_join, codes=codes,
-                                              linemap=j.get("linemap"), places=stood)
+                                              linemap=j.get("linemap"), places=stood, alone=out["measured"])
             told = (out["measured"].get("faults") or []) + (more.get("faults") or [])
             out["measured"].update(more)
             if told:  # the alone run's lines too: a soft fault's tell isn't lost to a joined size fault
@@ -3207,7 +3745,7 @@ class BlenderGate:
         return done()
 
     def measured_check(self, plan, i, code, run, joined=None, codes=None, linemap=None, unjoined=False,
-                       places=False):
+                       places=False, text=None, alone=None):
         """The measured checks of step i's piece (its code, and run: the alone run, or with joined the joined one):
         (reasons, details). output_not_asked: its SETTINGS_sN["output"] sets a path though the step speaks of no
         saving, rendering, export or output file (asks_output). output_missing: the reverse, read from the code
@@ -3233,7 +3771,10 @@ class BlenderGate:
         measured fault (camera, size, aim, geometry) and a hidden one count only when every version shows it, a
         hidden one only when every version's report watched the piece (silent.watched; a version that rendered, quit
         or crashed has none), a geometry one only when every version printed its geometry line and measuring, and
-        only while its reader is in geometry.GATED (nested isn't this round: its rows still say what it found).
+        only while its reader is in geometry.GATED (nested and relation_mismatch are since the sixth smoke, for a
+        relation read for sure; an unsure one's rows still say what it found). Then _sixth's (after the sixth
+        smoke): directions the step's words or the piece's comments claim, an empty texture, placeholder letters and
+        the step's own sizes after a values step's guess.
 
         Alone (joined None): the outputs, the camera, the aims and the sizes from the step's own words. A size from
         another step
@@ -3337,14 +3878,18 @@ class BlenderGate:
             if bad:
                 reasons.append(reason)
                 faults.extend(lines)
+        rel = geometry.asked_relations(plan, i)  # since the sixth smoke the vertical ones are "stacked"'s
+        rel = [("relations", [r for r in rel if r["rel"] in geometry.SEPARATE], geometry.relation_states, "nested"),
+               ("stacked", [r for r in rel if r["rel"] not in geometry.SEPARATE], geometry.relation_states,
+                "relation_mismatch")]
         if joined is None:
             geo = [("places", geometry.asked_places(plan, i), geometry.place_states, "place_mismatch"),
                    ("depths", geometry.asked_depths(plan, i), geometry.depth_states, "flat_extrusion"),
                    ("doubled", geometry.asked_doubled(plan, i), geometry.doubled_states, "doubled_depth")]
             if unjoined:
-                geo.append(("relations", geometry.asked_relations(plan, i), geometry.relation_states, "nested"))
+                geo += rel
         else:
-            geo = [("relations", geometry.asked_relations(plan, i), geometry.relation_states, "nested")]
+            geo = list(rel)
             if places:  # the alone run stood the thing on a stand-in: where it really goes is the joined run's
                 geo.append(("joined_places", geometry.asked_places(plan, i), geometry.place_states, "place_mismatch"))
         for name, found, lines in self._geometry(run, geo):
@@ -3352,9 +3897,91 @@ class BlenderGate:
             if lines:
                 reasons.append(dict((n, r) for n, _, _, r in geo)[name])
                 faults.extend(lines)
+        self._sixth(plan, i, code, run, joined, unjoined, text, alone, reasons, details, faults)
         if faults:
             details["faults"] = faults
         return reasons, details
+
+    def _sixth(self, plan, i, code, run, joined, unjoined, text, alone, reasons, details, faults):
+        """The measured checks of the round after the sixth smoke (Nov 10), into measured_check's reasons, details and
+        faults. Alone (joined None): the targets the step's words give a light or camera that are points in the
+        world (asked_targets, target_states: aim_mismatch, as its "down" is), the directions the piece's own comments
+        claim that are (piece_claims, claim_states: aim_claim), a texture node with no image feeding the world or a
+        material (texture_faults: empty_texture), placeholder letters (placeholder_fault: placeholder_text); with
+        unjoined (a variant) the targets that are things or the middle of the scene too. Joined: those (relative)
+        targets and claims, and the step's own sizes that fit alone where a values step it depends on is in the join
+        (values_size). Each counts only when every version shows it. details: "targets", "claims" (each asked item
+        with "fits" True, False or None and "unmeasured"), "own_aimed" (the alone run's lights and cameras that
+        point one way, which hold the joined run's to the piece's own), "joined_targets", "joined_claims" (only
+        those tied by an exact name), "textures" (the lines), "placeholder" (its line), "values_sizes" (size rows as
+        "joined_sizes" has them)."""
+        versions = [v for v in self.versions if (run["probe"].get(v) or {}).get("measure")]
+        if not versions or len(versions) != len(self.versions):
+            return
+        probes = [run["probe"][v] for v in versions]
+        keys = sorted({k for p in probes for k in p.get("stand_in_keys") or []})
+        targets, mine = asked_targets(plan, i), piece_claims(code)
+        only = None
+        if joined is None:
+            fixed = [a for a in targets if a["claim"] != "toward" or a.get("to") in ABSOLUTE]
+            relative = [a for a in targets if a not in fixed]
+            want = [(fixed + (relative if unjoined else []), "targets", target_states, "aim_mismatch"),
+                    ([a for a in mine if a["absolute"] or unjoined], "claims", claim_states, "aim_claim")]
+            if targets or mine:  # the joined run holds the piece's own lights and cameras to these names
+                details["own_aimed"] = [r["n"] for r in _aimed_rows(probes[0]["measure"], probes[0])]
+        else:
+            only = set((alone or {}).get("own_aimed") or [])
+            # a claim tied by the words of its name, not the name, is judged alone only: joined, another step's
+            # light may share them
+            want = [([a for a in targets if a["claim"] == "toward" and a.get("to") not in ABSOLUTE],
+                     "joined_targets", target_states, "aim_mismatch"),
+                    ([a for a in mine if not a["absolute"] and a.get("name")], "joined_claims", claim_states,
+                     "aim_claim")]
+        for asked, name, states_of, reason in want:
+            if not asked:
+                continue
+            states = [states_of(asked, p, keys, only) for p in probes]
+            bad = [k for k in range(len(asked)) if all(st[k][0] == "fault" for st in states)]
+            rows = []
+            for k, a in enumerate(asked):
+                got = [st[k] for st in states]
+                row = dict(a, fits=False if k in bad else True if any(x == "fits" for x, _ in got) else None)
+                if row["fits"] is None:
+                    row["unmeasured"] = next(why for x, why in got if x == "unmatched")
+                rows.append(row)
+            details[name] = rows
+            if bad:
+                if reason not in reasons:
+                    reasons.append(reason)
+                faults.extend(states[0][k][1] for k in bad)
+        measures = [p["measure"] for p in probes]
+        if joined is None:
+            tex = texture_faults(measures)
+            if tex:
+                reasons.append("empty_texture")
+                details["textures"] = tex
+                faults.extend(tex)
+            geoms = [p.get("geom") for p in probes]
+            if all(isinstance(g, dict) and "failed" not in g for g in geoms):
+                line = placeholder_fault(plan, i, text if text is not None else code, measures, geoms,
+                                         stood_in=any(p.get("stand_in") or p.get("stand_in_keys") for p in probes),
+                                         code=code)
+                if line:
+                    reasons.append("placeholder_text")
+                    details["placeholder"] = line
+                    faults.append(line)
+            return
+        deps = values_deps(plan, i, joined)
+        mine = [{k: v for k, v in r.items() if k != "fits"} for r in (alone or {}).get("sizes") or []
+                if r.get("fits") is True and r.get("source", "step") == "step"]
+        if not deps or not mine:
+            return
+        states = [size_states(mine, m) for m in measures]
+        bad = [k for k in range(len(mine)) if all(st[k][0] == "fault" for st in states)]
+        details["values_sizes"] = [dict(a, fits=k not in bad, values_from=deps) for k, a in enumerate(mine)]
+        if bad:
+            reasons.append("values_size")
+            faults.extend(VALUES_SIZE_TELL % ("/".join(deps), states[0][k][1]) for k in bad)
 
     def _geometry(self, run, checks):
         """Step 6b on a run (datagen/geometry.py): [(name, rows, tell lines)] for each of checks ((name, asked,
@@ -3393,6 +4020,8 @@ class BlenderGate:
                     row["unmeasured"] = next((s for s, _ in got if s in ("unmatched", "stand_in")), "recorded")
                     if all(s == "stand_in" and x for s, x in got):
                         row["stand_in_fault"] = got[0][1]
+                    if all(s == "unsure" for s, _ in got):  # a relation's fault whose thing wasn't read for sure
+                        row["unsure_fault"] = got[0][1]
                 if got[0][0] in ("floor", "recorded"):
                     row["floor" if got[0][0] == "floor" else "holds"] = [x for _, x in got]
                 rows.append(row)

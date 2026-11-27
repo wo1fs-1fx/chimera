@@ -377,13 +377,16 @@ def after_smoke(recs) -> dict:
 # gate, and the stand-in marker's faults)
 NEW_GATES = ("dep_claimed", "dep_unlisted", "output_missing", "camera_not_active", "layout_import", "ctx_channel",
              "swallowed", "skipped_input", "place_mismatch", "flat_extrusion", "nested", "attr_miss", "doubled_depth"
-             ) + blender_gate.FACT_REASONS + ("global_ctx", "code_syntax")  # the last two since the fifth smoke
+             ) + blender_gate.FACT_REASONS + ("global_ctx", "code_syntax") + (  # those two since the fifth smoke
+    "aim_claim", "empty_texture", "placeholder_text", "values_size", "relation_mismatch",  # since the sixth
+    "dep_said_missing", "file_said_missing")
 BUILD_FACTS = ("dep_claimed", "validator_warning", "unchecked_code", "ctx_channel", "dead_output_key", "no_example")
 ERROR_CHARS = 160  # of each rewrite error REPORT.md shows
 _PROVIDES_MISSING = re.compile(r'^registers ctx\["(\w+)"\] key\(s\) (.+) that provides doesn\'t list$')
 _WARNED_CHANNEL = re.compile(r'^registers ctx\["(\w+)"\]')
 _GEOMETRY = (("places", "place_mismatch"), ("joined_places", "place_mismatch"), ("depths", "flat_extrusion"),
-             ("relations", "nested"), ("doubled", "doubled_depth"))  # details' rows
+             ("relations", "nested"), ("doubled", "doubled_depth"),
+             ("stacked", "relation_mismatch"))  # details' rows (stacked: the vertical relations, since the sixth smoke)
 
 
 def _outcome(step):
@@ -619,10 +622,12 @@ def after_audit(recs) -> dict:
       hasattr or getattr found no such attribute (attr_miss; since Nov 6 not those whose miss is the attr_miss reason,
       measured.silent.missed) and whose joined run found a hidden error at the piece's
       lines (joined_silent: recorded only), the "on the floor" and above/below readings (floor, holds: yes, no or
-      unread across the versions), the would-be firings of the geometry readers not in geometry.GATED (off:
+      unread across the versions), the would-be firings of the geometry readers not in geometry.GATED, and of a
+      relation not read for sure (off:
       {reason: rows with a fault}) and the place faults left unjudged because the alone run printed a stand-in
       (stood_in: {reason: rows with a stand_in_fault}; piece_check judges those places on the joined run);
-    - readers: geometry.HELD_OUT's held-out counts, each with whether its reason is gated;
+    - readers: geometry.HELD_OUT's held-out counts, each with whether that reading gates its reason, and (since the
+      sixth smoke) geometry.HELD_OUT_SURE's, the relations read for sure, which gate nested and relation_mismatch;
     - repair_share: {"repairs", "passed", "examples", "crossed_in", "crossed_out"}: the repairs with a share on code
       lines (task.code_lines, since format 4), those that passed, those that are examples, and the passed ones whose
       share on every line (format 3's) is on the other side of task.REPAIR_SHARE (crossed_in: over it on every line,
@@ -729,8 +734,8 @@ def after_audit(recs) -> dict:
                             step6["floor"][_reading(row["floor"])] += 1
                         if "holds" in row:
                             step6["holds"][_reading(row["holds"])] += 1
-                        if row.get("fault") and reason not in geometry.GATED:
-                            step6["off"][reason] += 1
+                        if (row.get("fault") and reason not in geometry.GATED) or row.get("unsure_fault"):
+                            step6["off"][reason] += 1  # since the sixth smoke also a relation not read for sure
                         if row.get("stand_in_fault"):
                             step6["stood_in"][reason] += 1
             for rp in s.get("repairs") or []:
@@ -767,7 +772,9 @@ def after_audit(recs) -> dict:
             "provides_stand_in": {k: dict(c) for k, c in sorted(stand.items())},
             "values_in_objects": dict(in_objects),
             "step6": {k: dict(sorted(v.items())) if isinstance(v, Counter) else v for k, v in step6.items()},
-            "readers": {k: dict(v, gated=k in geometry.GATED) for k, v in geometry.HELD_OUT.items()},
+            "readers": dict({k: dict(v, gated=v["misread"] <= geometry.MISREADS) for k, v in geometry.HELD_OUT.items()},
+                            **{k + " (read for sure)": dict(v, gated=k in geometry.GATED)
+                               for k, v in geometry.HELD_OUT_SURE.items()}),
             "repair_share": shares, "scene_overruled": dict(overruled)}
 
 

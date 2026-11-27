@@ -4,14 +4,17 @@ package main
 // devices that run your steps never keep them.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type SessionMessage struct {
@@ -53,6 +56,19 @@ type SessionMessage struct {
 	ThinkSecs    float64 `json:"think_s,omitempty"`     // how long it thought before answering
 	WaitSecs     float64 `json:"wait_s,omitempty"`      // how long until its first word
 	Cut          bool    `json:"cut,omitempty"`         // it stopped at its output limit
+
+	// An engine's reply that used its tools (engine_tools.go): the rounds of calls
+	// before its answer (Content and Thinking are the answer's own). On your message,
+	// the line on the room left it was first sent with, so later turns send it the
+	// same and the server can keep what it read.
+	Rounds   []ToolRound `json:"rounds,omitempty"`
+	RoomLine string      `json:"room_line,omitempty"`
+
+	// On your message, when your notes changed since the model was last told them
+	// (chat_notes.go): the line it went with, sent the same on later turns, and the
+	// notes as the model knew them after it.
+	NotesLine  string     `json:"notes_line,omitempty"`
+	NotesAfter *ChatNotes `json:"notes_after,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).
@@ -74,6 +90,8 @@ type Session struct {
 	Created  time.Time        `json:"created"`
 	Updated  time.Time        `json:"updated"`
 	Messages []SessionMessage `json:"messages"`
+	// What the chat began with and keeps (chat_notes.go); nil for chats from before that.
+	Start *ChatStart `json:"start,omitempty"`
 }
 
 type SessionSummary struct {
@@ -94,6 +112,7 @@ type ChatGroup struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Collapsed bool   `json:"collapsed,omitempty"`
+	Notes     string `json:"notes,omitempty"` // what its new chats start with (chat_notes.go)
 }
 
 type SessionStore struct {
@@ -150,11 +169,26 @@ func (s *SessionStore) Save(sess *Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess.Updated = time.Now()
-	b, err := json.MarshalIndent(sess, "", "  ")
+	b, err := marshalChat(sess)
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(s.path(sess.ID), b)
+}
+
+// marshalChat is a chat's file: indented, with <, > and & written as they are. A tool
+// call's arguments are kept as raw JSON, and Go's usual escaping wrote those three
+// as six-character escapes (backslash, u, 003c and the like), so later turns sent
+// the call back changed and the engine's server read the chat again from there.
+func marshalChat(sess *Session) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(sess); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
 // Update loads, changes and saves a session atomically.
@@ -185,7 +219,10 @@ func (s *SessionStore) update(id string, fn func(*Session), touch bool) (*Sessio
 	if touch {
 		sess.Updated = time.Now()
 	}
-	out, _ := json.MarshalIndent(&sess, "", "  ")
+	out, err := marshalChat(&sess)
+	if err != nil {
+		return nil, err
+	}
 	if err := writeFileAtomic(s.path(id), out); err != nil {
 		return nil, err
 	}
@@ -482,6 +519,25 @@ func (s *SessionStore) UpdateGroup(id string, name *string, collapsed *bool, at 
 			gs = append(gs[:k], append([]ChatGroup{g}, gs[k:]...)...)
 		}
 		return g, s.saveGroupsLocked(gs)
+	}
+	return ChatGroup{}, os.ErrNotExist
+}
+
+// SetGroupNotes keeps what the group's new chats start with (chat_notes.go), up to
+// groupNotesMax characters, without the characters a reader can't see.
+func (s *SessionStore) SetGroupNotes(id, notes string) (ChatGroup, error) {
+	notes = cleanNoteText(notes, false)
+	if n := utf8.RuneCountInString(notes); n > groupNotesMax {
+		return ChatGroup{}, fmt.Errorf("A group's notes hold up to %s characters (these have %s): shorten them, or put the details in a notes file in the chat's folder.", fmtNum(groupNotesMax), fmtNum(n))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gs := s.groupsLocked()
+	for i := range gs {
+		if gs[i].ID == id {
+			gs[i].Notes = notes
+			return gs[i], s.saveGroupsLocked(gs)
+		}
 	}
 	return ChatGroup{}, os.ErrNotExist
 }
