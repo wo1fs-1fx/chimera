@@ -133,9 +133,10 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PATCH /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Title  *string `json:"title"`
-			Group  *string `json:"group"`
-			Folder *string `json:"folder"`
+			Title   *string `json:"title"`
+			Group   *string `json:"group"`
+			Folder  *string `json:"folder"`
+			NoNotes *bool   `json:"no_notes"` // your notes switched off (or on again) for this chat
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -168,6 +169,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 			if req.Folder != nil {
 				s.Folder = folder
+			}
+			if req.NoNotes != nil {
+				s.NoNotes = *req.NoNotes
 			}
 		})
 		if err != nil {

@@ -480,6 +480,74 @@ func TestTheToolsBuildsFourFaults(t *testing.T) {
 	}
 }
 
+// Your notes switched off for one chat, and folder files switched off for new chats:
+// such a chat starts without them, and switching off later tells a chat nothing (it
+// isn't told its notes are gone); switched on again, it gets them as a line.
+func TestYourNotesCanBeSwitchedOff(t *testing.T) {
+	a, logPath := engineApp(t, nil)
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "CHIMERA.md"), []byte("Pages go in site/."), 0o644)
+	a.memory.Add("I model machines in Blender 5.2", "", false)
+
+	gen, err := a.gens.Start(chatReq{Message: "first", Model: "engine:fake", Thinking: "off", Folder: dir, NoNotes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if _, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0]); strings.Contains(note, "Blender 5.2") || strings.Contains(note, "Pages go in site/") {
+		t.Fatalf("a chat started without notes got them:\n%s", note)
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	if !sess.NoNotes || !sess.Start.Notes.empty() {
+		t.Fatalf("the chat kept no_notes %v and started with %+v", sess.NoNotes, sess.Start.Notes)
+	}
+	a.memory.Add("I keep scenes in metres", "", false)
+	g2, _ := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "second", Model: "engine:fake", Thinking: "off"})
+	waitSaved(t, a, g2)
+	if _, c := msgText(lastRequest(t, logPath)["messages"].([]any)[3]); asTyped(c) != "second" {
+		t.Fatalf("with notes off a message went as %q", c)
+	}
+	if code, b := notesCall(t, srv, "PATCH", "/api/sessions/"+gen.sessionID, map[string]any{"no_notes": false}); code != 200 {
+		t.Fatalf("switching them on: %d %s", code, b)
+	}
+	g3, _ := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "third", Model: "engine:fake", Thinking: "off"})
+	waitSaved(t, a, g3)
+	_, third := msgText(lastRequest(t, logPath)["messages"].([]any)[5])
+	if !strings.Contains(third, "which this chat didn't have when it started") || !strings.Contains(third, "- I keep scenes in metres") || !strings.Contains(third, "Pages go in site/.") {
+		t.Fatalf("switched on again, the message went as %q", third)
+	}
+
+	// A chat that has your notes, switched off: no line, and nothing said about them going.
+	other, _ := a.gens.Start(chatReq{Message: "hello", Model: "engine:fake", Thinking: "off", Folder: dir})
+	waitSaved(t, a, other)
+	notesCall(t, srv, "PATCH", "/api/sessions/"+other.sessionID, map[string]any{"no_notes": true})
+	a.memory.Add("I like dark grey", "", false)
+	g4, _ := a.gens.Start(chatReq{SessionID: other.sessionID, Message: "again", Model: "engine:fake", Thinking: "off"})
+	waitSaved(t, a, g4)
+	if _, c := msgText(lastRequest(t, logPath)["messages"].([]any)[3]); asTyped(c) != "again" {
+		t.Fatalf("a chat with its notes switched off was told %q", c)
+	}
+
+	// Folder files off: a new chat doesn't read CHIMERA.md; a chat that has it isn't told it went.
+	withFile, _ := a.gens.Start(chatReq{Message: "one", Model: "engine:fake", Thinking: "off", Folder: dir})
+	waitSaved(t, a, withFile)
+	if code, _ := notesCall(t, srv, "POST", "/api/memory", map[string]any{"folder_files_off": true}); code != 200 || !a.memory.Get().FolderFilesOff {
+		t.Fatalf("folder files off: %d", code)
+	}
+	g5, _ := a.gens.Start(chatReq{SessionID: withFile.sessionID, Message: "two", Model: "engine:fake", Thinking: "off"})
+	waitSaved(t, a, g5)
+	if _, c := msgText(lastRequest(t, logPath)["messages"].([]any)[3]); asTyped(c) != "two" {
+		t.Fatalf("with folder files off, a chat that had one was told %q", c)
+	}
+	fresh, _ := a.gens.Start(chatReq{Message: "new", Model: "engine:fake", Thinking: "off", Folder: dir})
+	waitSaved(t, a, fresh)
+	if _, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0]); strings.Contains(note, "Pages go in site/") || !strings.Contains(note, "- I like dark grey") {
+		t.Fatalf("with folder files off a new chat's note:\n%s", note)
+	}
+}
+
 func TestMemoryAndGroupNotesRoutes(t *testing.T) {
 	a, _ := engineApp(t, nil)
 	srv := httptest.NewServer(a.routes())

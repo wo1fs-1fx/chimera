@@ -39,6 +39,9 @@ type memoryFile struct {
 	Off     bool          `json:"off,omitempty"`
 	Entries []MemoryEntry `json:"entries"`
 	Updated time.Time     `json:"updated"`
+	// FolderFilesOff: new chats don't read a notes file (CHIMERA.md, AGENTS.md, CLAUDE.md)
+	// from their folder (chat_notes.go).
+	FolderFilesOff bool `json:"folder_files_off,omitempty"`
 }
 
 // MemoryStore keeps memory.json. It reads the file again only when it changed on disk.
@@ -193,6 +196,15 @@ func (s *MemoryStore) SetOff(off bool) error {
 	return s.saveLocked(f)
 }
 
+// SetFolderFilesOff stops new chats reading a notes file from their folder, or lets them again.
+func (s *MemoryStore) SetFolderFilesOff(off bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.loadLocked()
+	f.FolderFilesOff = off
+	return s.saveLocked(f)
+}
+
 // Reset deletes every entry.
 func (s *MemoryStore) Reset() error {
 	s.mu.Lock()
@@ -275,14 +287,15 @@ func plantedText(s string) string {
 // ---------- routes ----------
 
 type memoryView struct {
-	Off     bool          `json:"off"`
-	Entries []MemoryEntry `json:"entries"`
-	Used    int           `json:"used"`
-	Limit   int           `json:"limit"`
+	Off            bool          `json:"off"`
+	FolderFilesOff bool          `json:"folder_files_off"`
+	Entries        []MemoryEntry `json:"entries"`
+	Used           int           `json:"used"`
+	Limit          int           `json:"limit"`
 }
 
 func viewOfMemory(f memoryFile) memoryView {
-	return memoryView{Off: f.Off, Entries: f.Entries, Used: memoryUsed(f.Entries), Limit: memoryLimit}
+	return memoryView{Off: f.Off, FolderFilesOff: f.FolderFilesOff, Entries: f.Entries, Used: memoryUsed(f.Entries), Limit: memoryLimit}
 }
 
 func (a *App) memoryRoutes(mux *http.ServeMux) {
@@ -291,15 +304,24 @@ func (a *App) memoryRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/memory", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Off *bool `json:"off"`
+			Off            *bool `json:"off"`
+			FolderFilesOff *bool `json:"folder_files_off"`
 		}
-		if err := readJSON(r, &req, 1<<10); err != nil || req.Off == nil {
+		if err := readJSON(r, &req, 1<<10); err != nil || req.Off == nil && req.FolderFilesOff == nil {
 			writeErr(w, 400, "bad request")
 			return
 		}
-		if err := a.memory.SetOff(*req.Off); err != nil {
-			writeErr(w, 500, err.Error())
-			return
+		if req.Off != nil {
+			if err := a.memory.SetOff(*req.Off); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+		}
+		if req.FolderFilesOff != nil {
+			if err := a.memory.SetFolderFilesOff(*req.FolderFilesOff); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
 		}
 		a.notify()
 		writeJSON(w, 200, viewOfMemory(a.memory.Get()))

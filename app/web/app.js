@@ -825,7 +825,9 @@ function renderMemorySettings() {
     <p class="fine">Short notes about you and how you work, for the models you chat with: DeepSeek gets them in Chimera's note to it, Ollama models and your other computers' models as a first message. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so DeepSeek doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
     ${rows ? `<ul class="mem-list">${rows}</ul>` : `<p class="fine">Nothing yet. Add a line here, or start a message with “remember that…”.</p>`}
     <div class="mem-add"><input class="field" id="mem-new" maxlength="600" placeholder="Something to remember, like “I model machines in Blender 5.2”"><button type="button" class="btn" data-mem="add">Add</button></div>
-    <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>`);
+    <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>
+    <label class="row toggle mem-folder"><span>New chats read a notes file from their folder</span><input type="checkbox" id="mem-folder" ${mem.folder_files_off ? "" : "checked"}></label>
+    <p class="fine">A file called CHIMERA.md, AGENTS.md or CLAUDE.md at the top of a chat's folder, up to 20,000 characters. To keep one chat free of all your notes, use the Notes button at the top of that chat.</p>`);
 }
 // Saves an entry, asking first when its words read like instructions to a model.
 async function saveMemoryEntry(method, path, body) {
@@ -904,6 +906,68 @@ function editGroupNotes(g) {
     } catch (e) { toast(e.message, true); }
   });
   ta.focus();
+}
+
+// What a chat gets of your notes (chat_notes.go), and a switch for them in this chat.
+async function openChatNotes() {
+  const id = chat.current;
+  let sess = null;
+  if (id) { try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; } }
+  if (!mem || mem.error) await loadMemory();
+  const groupId = sess ? sess.group : chat.group, group = chat.groups.find((g) => g.id === groupId);
+  let off = sess ? !!sess.no_notes : !!chat.noNotes;
+  const part = (title, body) => `<details class="cn-part"><summary>${title}</summary>${body}</details>`;
+  const listOf = (n, fresh) => {
+    let h = "";
+    const m = n.memory || [];
+    if (m.length) h += part(`Your memory: ${plural(m.length, "entry", "entries")}`, `<ul>${m.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
+    if (n.group) h += part(`Notes for ${esc(n.group_name || "its group")}`, `<pre>${esc(n.group)}</pre>`);
+    if (n.folder) h += part(`${esc(n.folder_file)} from its folder`, `<pre>${esc(n.folder)}</pre>`);
+    else if (n.folder_skip) h += `<p class="fine">${esc(n.folder_file)} in its folder was left out: ${esc(n.folder_skip)}</p>`;
+    if (fresh && !(mem && mem.folder_files_off)) h += `<p class="fine">And a notes file from its folder (CHIMERA.md, AGENTS.md or CLAUDE.md), if it has one.</p>`;
+    return h || `<p class="fine">Nothing: ${fresh ? "you have no memory or group notes yet" : "there were no notes when it started"}.</p>`;
+  };
+  let what;
+  if (sess && sess.start) what = `<h3 class="cn-head">It started with</h3>${listOf(sess.start.notes || {}, false)}`;
+  else if (sess) what = `<p class="fine">This chat is from before notes, so it didn't start with any. Unless you switch them off, it gets your notes as a line at the end of your next message.</p>`;
+  else what = `<h3 class="cn-head">A new chat here starts with</h3>${listOf({ memory: mem && !mem.off && !mem.error ? mem.entries.map((e) => e.text) : [], group: group ? group.notes || "" : "", group_name: group ? group.name : "" }, true)}`;
+  const lines = sess ? (sess.messages || []).filter((m) => m.role === "user" && m.notes_line).length : 0;
+  if (lines) what += `<p class="fine">Told about a change ${plural(lines, "time")} since. Each one is shown under the message it went with.</p>`;
+  const why = () => sess
+    ? (off ? "It keeps what it started with and isn't told about changes. To start it again without notes, pick Update this chat in its menu (DeepSeek then reads the whole chat again)."
+      : "Changes to your notes reach it as a line at the end of your next message.")
+    : (off ? "It starts without your notes: none of your memory, group notes or folder file." : "It starts with your notes as they are when you send the first message.");
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="cn-title">
+    <h2 class="dialog-title" id="cn-title">Your notes in this chat</h2>
+    <label class="row toggle cn-switch"><span>${sess ? "Send my notes to this chat" : "Start this chat with my notes"}</span><input type="checkbox" id="cn-on" ${off ? "" : "checked"}></label>
+    <p class="fine cn-why"></p>
+    <div class="cn-what">${what}</div>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-cn="memory">Edit my memory</button>${group ? `<button type="button" class="btn quiet" data-cn="group">Edit the group's notes</button>` : ""}<button type="button" class="btn primary" data-cn="done">Done</button></div></div>`;
+  document.body.appendChild(box);
+  $(".cn-why", box).textContent = why();
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $("#cn-on", box).addEventListener("change", async (e) => {
+    const want = !e.target.checked;
+    if (sess) {
+      try { await api("PATCH", `/api/sessions/${sess.id}`, { no_notes: want }); }
+      catch (err) { toast(err.message, true); e.target.checked = !off; return; }
+      sess.no_notes = want;
+      if (chat.sess && chat.sess.id === sess.id) chat.sess.no_notes = want;
+      toast(want ? "Your notes are off for this chat" : "Your notes are on for this chat");
+    } else chat.noNotes = want;
+    off = want;
+    $(".cn-why", box).textContent = why();
+    renderChatHead();
+    if (S) renderContext(engineFor($("#sel-model").value));
+  });
+  $('[data-cn="done"]', box).addEventListener("click", close);
+  $('[data-cn="memory"]', box).addEventListener("click", () => { close(); setView("settings"); $("#settings-memory").scrollIntoView({ block: "start" }); });
+  if (group) $('[data-cn="group"]', box).addEventListener("click", () => { close(); editGroupNotes(group); });
 }
 
 // Update this chat: it starts again with the note, tools and notes a new chat gets now.
@@ -2181,7 +2245,11 @@ async function loadSessions() {
   } catch { chat.sessions = chat.sessions || []; }
   const ids = new Set(chat.sessions.map((s) => s.id));
   chat.selected.forEach((id) => { if (!ids.has(id)) chat.selected.delete(id); });
-  if (chat.current) chat.sess = chat.sessions.find((s) => s.id === chat.current) || chat.sess;
+  if (chat.current) {
+    // The list's row, over what opening the chat loaded (its start, for the window line).
+    const row = chat.sessions.find((s) => s.id === chat.current);
+    if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, ...row } : row;
+  }
   if (chat.q) await runSearch(); else renderSessions();
   renderChatHead();
 }
@@ -2442,6 +2510,13 @@ function renderChatHead() {
   chip.title = folder ? `Pages in this chat load their pictures and files from ${folder}` : "Pick a folder: pages written in this chat can then load the pictures and files in it, and be saved there";
   const nf = s && s.start && s.start.notes && s.start.notes.folder_file;
   if (nf) chip.title += `\nThis chat started with ${nf} from that folder.`;
+  // Your notes in this chat (chat_notes.go): on unless switched off for it.
+  const off = s ? !!s.no_notes : !!chat.noNotes;
+  const notes = $("#btn-notes");
+  notes.textContent = off ? "Notes off" : "Notes";
+  notes.classList.toggle("set", !off);
+  notes.title = off ? "Your notes are switched off for this chat. Click to see or change that."
+    : "What this chat gets of your notes (your memory, its group's notes, its folder's notes file). Click to see them or switch them off here.";
   chip.classList.toggle("set", !!folder);
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
@@ -2490,7 +2565,7 @@ async function openSession(id) {
   try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
   chat.sess = { ...(chat.sess || {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "",
     start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
-    tools: !!sess.tools, notes_tokens: sess.notes_tokens || 0, loaded: true };
+    tools: !!sess.tools, notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, loaded: true };
   renderChatHead();
   renderMessages(sess);
   const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
@@ -2505,7 +2580,7 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group;
+  chat.folder = ""; chat.group = group; chat.noNotes = false;
   renderSessions();
   renderMessages(null);
   $("#prompt").focus();
@@ -2546,7 +2621,7 @@ function chatBody(extra) {
   const model = $("#sel-model").value;
   const b = { session_id: chat.current || "", model, target: $("#sel-device").value, private: $("#chk-private").checked, ...extra };
   if (engineFor(model)) { b.thinking = $("#sel-think").value; b.target = ""; b.private = false; }
-  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; }
+  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; }
   return b;
 }
 
@@ -2637,6 +2712,10 @@ async function send() {
       return;
     }
     chat.uploadCtl = null;
+    const on = live.on;
+    live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
+  } else if (!asTask && !files.length) {
+    // The saved message shows the line on your notes it went with, if it had one (chat_notes.go).
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
@@ -2942,7 +3021,7 @@ function renderContext(e, preview) {
   let tools = !!e.tools, noteT = e.note_tokens || 0;
   if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; }
   else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; }
-  else noteT += cs ? cs.notes_tokens || 0 : S.notes_tokens || 0;
+  else noteT += cs ? cs.notes_tokens || 0 : chat.noNotes ? 0 : S.notes_tokens || 0;
   const used = chatTokens(tools) + noteT, left = ctx - used - 512;
   const pct = Math.min(100, Math.round((100 * used) / ctx));
   const level = $("#sel-think").value;
@@ -4202,10 +4281,12 @@ $("#btn-open-folder").addEventListener("click", () => api("POST", "/api/open-fol
 $("#settings-memory").addEventListener("click", (e) => { const b = e.target.closest("[data-mem]"); if (b) memAction(b.dataset.mem, b.dataset.id); });
 $("#settings-memory").addEventListener("keydown", (e) => { if (e.target.id === "mem-new" && e.key === "Enter") { e.preventDefault(); memAction("add"); } });
 $("#settings-memory").addEventListener("change", async (e) => {
-  if (e.target.id !== "mem-on") return;
-  try { mem = await api("POST", "/api/memory", { off: !e.target.checked }); } catch (err) { toast(err.message, true); }
+  const body = e.target.id === "mem-on" ? { off: !e.target.checked } : e.target.id === "mem-folder" ? { folder_files_off: !e.target.checked } : null;
+  if (!body) return;
+  try { mem = await api("POST", "/api/memory", body); } catch (err) { toast(err.message, true); }
   renderMemorySettings();
 });
+$("#btn-notes").addEventListener("click", () => openChatNotes());
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }

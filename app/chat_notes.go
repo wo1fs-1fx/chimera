@@ -59,11 +59,17 @@ type ChatNotes struct {
 
 func (n ChatNotes) empty() bool { return len(n.Memory) == 0 && n.Group == "" && n.Folder == "" }
 
-// notesNow is what a chat would be told now.
+// notesNow is what a chat would be told now: nothing when you switched your notes off
+// for it, and no folder file when those are switched off (Settings, Memory).
 func (a *App) notesNow(sess *Session) ChatNotes {
 	var n ChatNotes
+	if sess.NoNotes {
+		return n
+	}
+	folderFiles := true
 	if a.memory != nil {
 		n.Memory = a.memory.Active()
+		folderFiles = !a.memory.Get().FolderFilesOff
 	}
 	if sess.Group != "" {
 		for _, g := range a.sessions.Groups() {
@@ -72,7 +78,7 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 			}
 		}
 	}
-	if sess.Folder != "" {
+	if sess.Folder != "" && folderFiles {
 		n.FolderFile, n.Folder, n.FolderSkip = folderNotes(sess.Folder)
 	}
 	return n

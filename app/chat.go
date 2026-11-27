@@ -111,9 +111,11 @@ type chatReq struct {
 	// replaces the message at that index, and everything after it, with Message.
 	Regenerate bool `json:"regenerate,omitempty"`
 	EditAt     *int `json:"edit_at,omitempty"`
-	// For a new chat: the group it goes in, and the folder its pages load files from.
-	Group  string `json:"group,omitempty"`
-	Folder string `json:"folder,omitempty"`
+	// For a new chat: the group it goes in, the folder its pages load files from, and
+	// no_notes to start it without your notes (chat_notes.go).
+	Group   string `json:"group,omitempty"`
+	Folder  string `json:"folder,omitempty"`
+	NoNotes bool   `json:"no_notes,omitempty"`
 }
 
 type chatImage struct {
@@ -191,6 +193,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if f, err := cleanChatFolder(req.Folder); err == nil {
 			sess.Folder = f
 		}
+		sess.NoNotes = req.NoNotes
 	}
 	for _, m := range sess.Messages {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
@@ -258,8 +261,17 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if kept.NotesAfter != nil { // a message answered again, or changed, keeps the line it went with
 			user.NotesLine, user.NotesAfter, told = kept.NotesLine, kept.NotesAfter, *kept.NotesAfter
 		}
-		if g.app.memory.Get().Off {
-			notes.Memory = told.Memory // off means new chats start without it, not that what a chat has is wrong
+		// Off (your memory, folder files, or your notes for this chat) means a chat starts
+		// without them, not that what a chat already has is wrong: nothing is said of it.
+		mem := g.app.memory.Get()
+		if mem.Off {
+			notes.Memory = told.Memory
+		}
+		if mem.FolderFilesOff {
+			notes.FolderFile, notes.Folder, notes.FolderSkip = told.FolderFile, told.Folder, told.FolderSkip
+		}
+		if sess.NoNotes {
+			notes = told
 		}
 		if line := notesLine(told, notes); line != "" {
 			user.NotesLine = withNotesLine(user.NotesLine, line)

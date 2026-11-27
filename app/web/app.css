@@ -596,6 +596,14 @@ details.tool-call.err > summary { color: var(--amber); }
 .notes-dialog { width: min(620px, 100%); }
 .notes-dialog textarea { margin-top: 14px; min-height: 200px; resize: vertical; font-size: 13.5px; line-height: 1.5; }
 .notes-told { font-size: 12.5px; }
+.mem-folder { margin-top: 14px; }
+.notes-chip { font-size: 12.5px; }
+.cn-switch { margin-top: 14px; }
+.cn-what { display: grid; gap: 8px; margin-top: 12px; }
+.cn-head { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--pewter); }
+.cn-part summary { cursor: pointer; color: var(--silver); }
+.cn-part ul { margin: 6px 0 0; padding-left: 1.2em; color: var(--pewter); display: grid; gap: 4px; }
+.cn-part pre { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--well); border: 1px solid var(--edge-soft); color: var(--pewter); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-list { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 8px; }
 .plugin-list li { display: flex; gap: 10px; align-items: baseline; }
 .plugin-list .detail { display: block; color: var(--pewter); font-size: 12.5px; }

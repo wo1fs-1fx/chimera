@@ -92,6 +92,9 @@ type Session struct {
 	Messages []SessionMessage `json:"messages"`
 	// What the chat began with and keeps (chat_notes.go); nil for chats from before that.
 	Start *ChatStart `json:"start,omitempty"`
+	// NoNotes: you switched your notes off for this chat. It starts without them, or
+	// (switched off later) keeps what it started with and is told of no change since.
+	NoNotes bool `json:"no_notes,omitempty"`
 }
 
 type SessionSummary struct {
@@ -105,6 +108,7 @@ type SessionSummary struct {
 	Model   string    `json:"model,omitempty"`   // the last reply's model
 	Pending bool      `json:"pending,omitempty"` // its last reply is still being written (or was cut off by a restart)
 	Snippet string    `json:"snippet,omitempty"` // for a search: the text around the first match
+	NoNotes bool      `json:"no_notes,omitempty"` // your notes are switched off for it (chat_notes.go)
 }
 
 // ChatGroup is a group of chats in the sidebar.
@@ -288,7 +292,7 @@ func cleanFileName(name string) string {
 
 func summaryOf(sess *Session) SessionSummary {
 	sum := SessionSummary{ID: sess.ID, Title: sess.Title, Created: sess.Created, Updated: sess.Updated,
-		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder}
+		Count: len(sess.Messages), Group: sess.Group, Folder: sess.Folder, NoNotes: sess.NoNotes}
 	for i := len(sess.Messages) - 1; i >= 0; i-- {
 		if m := sess.Messages[i]; m.Role == "assistant" {
 			sum.Model = m.Model
