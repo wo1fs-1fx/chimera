@@ -1,0 +1,279 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// shelf.go: the assets made before (assets.go), kept in <data>/shelf so a later game can
+// use them again without waiting. A model is told what's there and asks for one by its
+// shelf id.
+
+const (
+	shelfMax     = 200      // items; the least used, oldest go first
+	shelfListed  = 30       // items a model is told about
+	shelfFileMax = 64 << 20 // a file kept
+)
+
+type shelfItem struct {
+	ID    string     `json:"id"`
+	Name  string     `json:"name"`
+	Kind  string     `json:"kind"`
+	Look  string     `json:"look"`
+	Size  float64    `json:"size,omitempty"`
+	Facts assetFacts `json:"facts"`
+	File  string     `json:"file"`            // in the shelf folder
+	Thumb string     `json:"thumb,omitempty"` // the picture it was made from
+	Bytes int        `json:"bytes"`
+	Made  time.Time  `json:"made"`
+	Used  time.Time  `json:"used"`
+	Uses  int        `json:"uses"`
+}
+
+type Shelf struct {
+	dir   string
+	mu    sync.Mutex
+	items []shelfItem
+	read  bool
+}
+
+func newShelf(dataDir string) *Shelf { return &Shelf{dir: filepath.Join(dataDir, "shelf")} }
+
+func (s *Shelf) loadLocked() {
+	if s.read {
+		return
+	}
+	s.read = true
+	b, err := os.ReadFile(filepath.Join(s.dir, "shelf.json"))
+	if err != nil {
+		return
+	}
+	var items []shelfItem
+	if err := json.Unmarshal(b, &items); err != nil {
+		return
+	}
+	for _, it := range items {
+		if it.ID != "" && filepath.Base(it.File) == it.File && it.File != "" {
+			s.items = append(s.items, it)
+		}
+	}
+}
+
+func (s *Shelf) saveLocked() error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(s.items, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.dir, ".shelf.json.tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.dir, "shelf.json"))
+}
+
+func lookKey(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.Trim(s, " .!"))), " ")
+}
+
+// Add keeps a made asset. One of the same kind and look replaces the one before.
+func (s *Shelf) Add(m assetMade) (shelfItem, error) {
+	if len(m.Data) == 0 || len(m.Data) > shelfFileMax {
+		return shelfItem{}, errors.New("it's too large for the shelf")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	ext := ".glb"
+	if m.MIME == "image/png" {
+		ext = ".png"
+	}
+	it := shelfItem{ID: m.Name + "-" + randomID(3), Name: m.Name, Kind: m.Kind, Look: m.Look, Size: m.Size, Facts: m.Facts,
+		Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
+	it.File = it.ID + ext
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return it, err
+	}
+	if err := os.WriteFile(filepath.Join(s.dir, it.File), m.Data, 0o600); err != nil {
+		return it, err
+	}
+	if len(m.Picture) > 0 && m.MIME != "image/png" {
+		it.Thumb = it.ID + "-from.png"
+		if err := os.WriteFile(filepath.Join(s.dir, it.Thumb), m.Picture, 0o600); err != nil {
+			it.Thumb = ""
+		}
+	}
+	s.items = slices.DeleteFunc(s.items, func(o shelfItem) bool {
+		same := o.Kind == it.Kind && lookKey(o.Look) == lookKey(it.Look)
+		if same {
+			s.removeFiles(o)
+		}
+		return same
+	})
+	s.items = append(s.items, it)
+	for len(s.items) > shelfMax {
+		old := 0
+		for i, o := range s.items {
+			if o.Uses < s.items[old].Uses || o.Uses == s.items[old].Uses && o.Used.Before(s.items[old].Used) {
+				old = i
+			}
+		}
+		s.removeFiles(s.items[old])
+		s.items = slices.Delete(s.items, old, old+1)
+	}
+	return it, s.saveLocked()
+}
+
+func (s *Shelf) removeFiles(it shelfItem) {
+	for _, f := range []string{it.File, it.Thumb} {
+		if f != "" && filepath.Base(f) == f {
+			_ = os.Remove(filepath.Join(s.dir, f))
+		}
+	}
+}
+
+// List is the shelf, newest first.
+func (s *Shelf) List() []shelfItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	out := slices.Clone(s.items)
+	slices.SortStableFunc(out, func(a, b shelfItem) int { return b.Made.Compare(a.Made) })
+	return out
+}
+
+func (s *Shelf) Get(id string) (shelfItem, bool) {
+	for _, it := range s.List() {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return shelfItem{}, false
+}
+
+// Find is the shelf item an ask names. Only an id counts: the same look asked again
+// without one means "make it again".
+func (s *Shelf) Find(a assetAsk) (shelfItem, bool) {
+	if a.Shelf == "" {
+		return shelfItem{}, false
+	}
+	it, ok := s.Get(a.Shelf)
+	if !ok || budgetClass(it.Kind) != budgetClass(a.Kind) {
+		return shelfItem{}, false
+	}
+	return it, true
+}
+
+// Use reads an item's files for a game and counts the use.
+func (s *Shelf) Use(it shelfItem) (data, thumb []byte, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	data, err = readPlainFile(filepath.Join(s.dir, it.File), shelfFileMax)
+	if err != nil {
+		return nil, nil, err
+	}
+	if it.Thumb != "" {
+		thumb, _ = readPlainFile(filepath.Join(s.dir, it.Thumb), shelfFileMax)
+	}
+	for i := range s.items {
+		if s.items[i].ID == it.ID {
+			s.items[i].Uses++
+			s.items[i].Used = time.Now()
+		}
+	}
+	return data, thumb, s.saveLocked()
+}
+
+func (s *Shelf) Remove(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	i := slices.IndexFunc(s.items, func(o shelfItem) bool { return o.ID == id })
+	if i < 0 {
+		return fs.ErrNotExist
+	}
+	s.removeFiles(s.items[i])
+	s.items = slices.Delete(s.items, i, i+1)
+	return s.saveLocked()
+}
+
+// Path is a shelf item's file or thumbnail, for the window to show.
+func (s *Shelf) Path(id string, thumb bool) (string, bool) {
+	it, ok := s.Get(id)
+	if !ok {
+		return "", false
+	}
+	f := it.File
+	if thumb && it.Thumb != "" {
+		f = it.Thumb
+	}
+	return filepath.Join(s.dir, f), true
+}
+
+// shelfLines is what a model is told about the shelf, newest first.
+func shelfLines(items []shelfItem) string {
+	if len(items) > shelfListed {
+		items = items[:shelfListed]
+	}
+	var lines []string
+	for _, it := range items {
+		size := ""
+		if it.Size > 0 && it.Kind != kindCharacter && it.Kind != kindSky && it.Kind != kindGround {
+			size = fmt.Sprintf(", %.2g m", it.Size)
+		}
+		lines = append(lines, fmt.Sprintf("- %s (%s%s): %s", it.ID, it.Kind, size, capRunes(it.Look, 70)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ---------- the window's shelf (Library → Shelf) ----------
+
+func (a *App) shelfRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/shelf", func(w http.ResponseWriter, r *http.Request) {
+		items := a.shelf.List()
+		if items == nil {
+			items = []shelfItem{}
+		}
+		writeJSON(w, 200, map[string]any{"items": items})
+	})
+	mux.HandleFunc("GET /api/shelf/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		thumb := r.URL.Query().Get("thumb") == "1"
+		path, ok := a.shelf.Path(r.PathValue("id"), thumb)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := readPlainFile(path, shelfFileMax)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		mime := "model/gltf-binary"
+		if strings.HasSuffix(path, ".png") {
+			mime = "image/png"
+		}
+		w.Header().Set("Content-Type", mime)
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(data)
+	})
+	mux.HandleFunc("DELETE /api/shelf/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.shelf.Remove(r.PathValue("id")); err != nil {
+			writeErr(w, 404, "That isn't on the shelf any more.")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+}

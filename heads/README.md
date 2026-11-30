@@ -43,8 +43,10 @@ ComfyUI for the pool.
 | Folder | What it does | Needs on that computer | Input |
 |---|---|---|---|
 | `TEMPLATE/` | A skeleton to copy for a Head written by hand (it returns a text file until you change it) | — | either |
+| `zimage-mac/` | Pictures from words, or a new version of an attached picture that keeps its layout, with **Z-Image Turbo** run by mflux on a Mac's GPU. No server: each job runs mflux and exits | `uv tool install mflux` and `hf download Tongyi-MAI/Z-Image-Turbo` (32.9 GB) | words or picture |
 | `comfyui-image/` | Pictures from words via ComfyUI's API (SD 1.5 / SDXL / Flux, any checkpoint you have; or your own exported `workflow_api.json`) | ComfyUI running (default `http://127.0.0.1:8188`) with a checkpoint | words |
 | `hunyuan3d-mac/` | A **textured** 3D model (GLB with a PBR material) from one picture with Hunyuan3D 2.1 on a Mac's GPU, plus a turntable preview picture. No server: each job runs the model and exits | The Hunyuan3D 2.1 Mac port, from `scripts/chimera-studio-install.sh` (`SKIP=image,music,tts,vision,planner` for just this) | picture |
+| `rig-transfer/` | A rigged, animated, painted GLB for three.js from a front picture of a character standing like a rig template, with a viewer page (see its README) | Blender, the `hunyuan3d-mac/` port, and a template built from your own rigged character | picture |
 | `hunyuan3d-mesh/` | A 3D mesh (GLB/OBJ) from one picture via Hunyuan3D 2's API server, optionally textured. For Nvidia PCs | `python api_server.py --port 8080` from the Hunyuan3D-2 repo (`--enable_tex` for textures) | picture |
 | *(on the laptop)* `perspective-shadow/` | Studio shadows for pictures of machines (Perspective in Blender) — see the laptop's handoff | Blender 5 + Perspective | picture |
 
@@ -63,6 +65,16 @@ setup, run it alone (below) and send the output.
   (`launchctl setenv COMFYUI_URL http://127.0.0.1:8188` on a Mac before opening it).
 - This is where an **Nvidia PC** shines: SDXL and Flux with CUDA are several times faster than on a Mac,
   and that computer's Head serves the whole pool.
+
+### Pictures on a Mac (`zimage-mac`)
+
+- Install [mflux](https://github.com/filipstrand/mflux) with `uv tool install mflux` and the model with
+  `hf download Tongyi-MAI/Z-Image-Turbo`, then copy `heads/zimage-mac/` into the heads folder. Until every
+  file is there it says the model is still downloading. Elsewhere: set `MFLUX_BIN` or `HF_HUB_CACHE`.
+- Words make a picture (1024×1024 unless a shape or size is asked for). A picture attached is reworked
+  instead, keeping about 40% of it unless asked otherwise ("keep it close", "only small touches").
+- It needs about 13 GB of free memory at least: with less than 36 GB free it runs the model in 8-bit,
+  with less than 22 GB in 4-bit, and below 13 GB it refuses rather than swap.
 
 ### Hunyuan3D on a Mac (`hunyuan3d-mac`)
 

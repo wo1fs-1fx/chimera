@@ -1,0 +1,21 @@
+{
+  "name": "Round 3",
+  "made": "2026-11-28",
+  "about": "Whole pages made after your reference screenshots, each its own layout, with pictures rendered here in Blender. Grade the look, not the made-up company.",
+  "parts": [
+    {"id": "colours", "name": "Colours"}, {"id": "type", "name": "Type"}, {"id": "layout", "name": "Layout"},
+    {"id": "pictures", "name": "Pictures"}, {"id": "buttons", "name": "Buttons"}, {"id": "cards", "name": "Cards"},
+    {"id": "nav", "name": "Menu bar"}, {"id": "numbers", "name": "Numbers and charts"},
+    {"id": "glass", "name": "Glass and grain"}, {"id": "details", "name": "Small details"}
+  ],
+  "styles": [
+    {"id": "signal", "name": "Signal", "description": "Black and white photography with one signal red: big grotesk and condensed italic headlines, a dense grid of figures. After your drone dashboard shots."},
+    {"id": "acid", "name": "Acid", "description": "Acid lime on bone white and navy, wide capitals, frosted glass overlaps and small mono labels. After the padel app shots."},
+    {"id": "lens", "name": "Lens", "description": "A dark macro photograph under a fine white grid with tiny caps in the corners, then quiet black and off-white editorial. After the eye clinic shots."},
+    {"id": "harbor", "name": "Harbor", "description": "Deep navy fading to teal, floating glass cards and a phone, crisp white sections. After the trading site shots."},
+    {"id": "club", "name": "Club", "description": "Loud cobalt with a grid, huge capitals, stickers, scalloped edges and tilted cards. After the creative club shots."},
+    {"id": "race", "name": "Race", "description": "A red studio stage with outlined glass pills, then a dusk-to-coral gradient with grain and a tech typeface. After the car and racing shots."},
+    {"id": "blueprint", "name": "Blueprint", "description": "Black, huge mono numerals, a line drawing and tiny technical lists. After the architecture portfolio shots."},
+    {"id": "mosaic", "name": "Mosaic", "description": "A periwinkle square grid with photographs set into it and a tall italic serif. After the design studio shot."}
+  ]
+}

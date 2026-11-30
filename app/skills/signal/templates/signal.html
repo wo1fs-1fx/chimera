@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Korvid</title>
+<style>
+:root { --ink: #0d0e0f; --panel: #161719; --panel-2: #1e2023; --line: #2d2f33; --bone: #e8e8e4; --grey: #9a9a95; --red: #d83226; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--ink); color-scheme: dark; }
+body { color: var(--bone); font: 14px/1.5 Inter, "Helvetica Neue", Arial, sans-serif; letter-spacing: -.005em; }
+img, .ph { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.mono { font: 500 10.5px/1.4 "IBM Plex Mono", ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: .06em; }
+.cond { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-style: italic; font-weight: 600; text-transform: uppercase; line-height: .9; letter-spacing: .005em; }
+header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; height: 56px; padding: 0 28px; border-bottom: 1px solid var(--line); }
+.mark { display: flex; align-items: center; gap: 10px; font: 400 18px/1 Aldrich, Inter, sans-serif; letter-spacing: .18em; }
+.mark svg { width: 22px; height: 22px; }
+nav { display: flex; gap: 4px; }
+nav a { padding: 7px 14px; background: var(--panel-2); font-size: 11.5px; font-weight: 600; }
+nav a[aria-current] { background: var(--bone); color: var(--ink); }
+.status { justify-self: end; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bone); color: var(--ink); }
+.status i { width: 7px; height: 7px; background: var(--red); }
+.hero { position: relative; height: 548px; overflow: hidden; background: #3a3b3d; }
+.hero > .ph { width: 100%; height: 100%; object-fit: cover; object-position: 62% 45%; }
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8,8,9,.82) 0%, rgba(8,8,9,.45) 34%, rgba(8,8,9,0) 56%), linear-gradient(0deg, rgba(13,14,15,.85), rgba(13,14,15,0) 30%); }
+.hero .over { position: absolute; inset: 0; z-index: 1; padding: 26px 28px; display: grid; grid-template-rows: auto 1fr auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips span { padding: 5px 9px; background: rgba(13,14,15,.72); border: 1px solid rgba(232,232,228,.14); }
+.headline { align-self: center; max-width: 640px; }
+.headline h1 { font-size: 102px; }
+.headline p { margin: 18px 0 22px; max-width: 360px; color: #cfcfca; font-size: 13.5px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.btn { display: inline-flex; align-items: center; border: 0; font: 600 12.5px/1 Inter, sans-serif; cursor: pointer; }
+.btn-red { background: var(--red); color: #fff; padding: 0 0 0 18px; height: 42px; }
+.btn-red b { display: grid; place-items: center; width: 30px; height: 30px; margin: 6px 6px 6px 22px; background: var(--bone); color: var(--ink); font-weight: 600; }
+.btn-line { height: 42px; padding: 0 18px; border: 1px solid rgba(232,232,228,.45); background: transparent; color: var(--bone); }
+.foot { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
+.tagbox { display: inline-block; padding: 6px 10px; border: 1px solid rgba(232,232,228,.35); background: rgba(13,14,15,.6); }
+.readout { position: absolute; z-index: 1; top: 26px; right: 28px; display: grid; gap: 3px; min-width: 208px; }
+.readout div { display: flex; justify-content: space-between; gap: 18px; padding: 6px 10px; background: rgba(13,14,15,.62); backdrop-filter: blur(6px); }
+.readout div b { color: #fff; font-weight: 600; }
+.corner { position: absolute; z-index: 2; width: 7px; height: 7px; background: var(--bone); }
+.bento { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1.35fr; gap: 6px; padding: 6px; }
+.tile { position: relative; min-height: 250px; padding: 18px; background: var(--panel); overflow: hidden; }
+.tile .mono { color: var(--grey); }
+.big { font: 500 54px/1 Inter, sans-serif; letter-spacing: -.045em; }
+.big small { font-size: 15px; letter-spacing: 0; margin-left: 4px; color: var(--grey); }
+.gauge { position: absolute; left: 18px; right: 18px; bottom: 14px; }
+.split { display: grid; grid-template-rows: 1fr 1fr; gap: 6px; padding: 0; background: none; }
+.split > div { padding: 16px 18px; background: var(--panel); }
+.split .big { font-size: 40px; margin-top: 14px; }
+.tile.red { background: var(--red); color: #fff; }
+.tile.red .mono { color: rgba(255,255,255,.82); }
+.tile.red p { max-width: 190px; margin-top: 8px; font-size: 12px; line-height: 1.45; color: #fff; }
+.tile.red svg { position: absolute; left: 14px; right: 14px; bottom: 16px; width: calc(100% - 28px); }
+.lat-head { display: flex; justify-content: space-between; margin: 6px 0 12px; }
+.lat-head b { font-size: 19px; font-weight: 600; letter-spacing: -.02em; }
+.ok { color: #5fd38a; }
+section.light { background: var(--bone); color: var(--ink); padding: 72px 28px 40px; }
+.light h2 { font-size: 50px; line-height: .98; letter-spacing: -.035em; text-transform: uppercase; font-weight: 700; max-width: 640px; }
+.rows { margin-top: 44px; }
+.row { position: relative; display: grid; grid-template-columns: 56px 1fr 1fr; gap: 6px 24px; padding: 22px 0; border-top: 1px solid #c3c3be; }
+.row::before, .row::after { content: ""; position: absolute; top: -3px; width: 5px; height: 5px; background: var(--ink); }
+.row::before { left: 0; } .row::after { right: 0; }
+.ico { grid-row: span 2; display: grid; place-items: center; width: 40px; height: 40px; background: #dcdcd7; }
+.row h3 { grid-column: 3; font-size: 12px; text-transform: uppercase; letter-spacing: .02em; font-weight: 700; }
+.row p { grid-column: 3; color: #55554f; font-size: 12px; max-width: 360px; }
+.duo { display: grid; grid-template-columns: 1fr 1.2fr; gap: 6px; padding: 6px; }
+.photo { position: relative; overflow: hidden; min-height: 400px; background: #111; }
+.photo .ph { width: 100%; height: 100%; object-fit: cover; }
+.photo .cap { position: absolute; left: 20px; top: 20px; right: 20px; }
+.photo .cap h3 { font-size: 42px; }
+.photo .data { position: absolute; left: 20px; bottom: 20px; display: flex; gap: 6px; }
+.data div { min-width: 128px; padding: 10px 12px; background: rgba(13,14,15,.66); backdrop-filter: blur(8px); }
+.data b { display: block; font: 500 26px/1.1 Inter, sans-serif; letter-spacing: -.03em; color: #fff; }
+.banner { background: var(--red); color: #fff; margin: 0 6px; padding: 44px 28px; display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: end; }
+.banner h2 { font-size: 72px; }
+.facts { display: flex; gap: 34px; flex-wrap: wrap; }
+.facts div b { display: block; font: 600 34px/1 Inter, sans-serif; letter-spacing: -.03em; }
+footer { padding: 46px 28px 18px; }
+footer .huge { font: 400 clamp(60px, 15vw, 196px)/.85 Aldrich, Inter, sans-serif; letter-spacing: .04em; }
+footer .meta { display: flex; justify-content: space-between; margin-top: 22px; color: var(--grey); flex-wrap: wrap; gap: 8px; }
+@media (max-width: 960px) {
+header { grid-template-columns: 1fr auto; padding: 0 16px; } nav { display: none; }
+.bento { grid-template-columns: 1fr 1fr; }
+.duo, .banner { grid-template-columns: 1fr; }
+.readout { display: none; }
+}
+@media (max-width: 620px) {
+.status .mono span { display: none; }
+.headline h1 { font-size: 60px; } .hero { height: 520px; }
+.bento { grid-template-columns: 1fr; }
+.light h2 { font-size: 32px; } .row { grid-template-columns: 44px 1fr; } .row h3, .row p { grid-column: 2; }
+.banner h2 { font-size: 46px; } .data { flex-wrap: wrap; right: 20px; }
+}
+/* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */
+.ph { width: 100%; height: 100%; min-height: 40px; object-fit: cover; }
+.photo .ph { position: absolute; inset: 0; }
+div.ph { background:
+radial-gradient(ellipse 30% 12% at 68% 30%, rgba(232,232,228,.55), transparent),
+linear-gradient(180deg, #c6c7c3 0, #97999b 30%, #5a5c5e 45%, transparent 45.2%),
+linear-gradient(0deg, rgba(10,11,12,.6), transparent 40%),
+repeating-conic-gradient(from 2deg at 60% 41%, #2b2c2e 0 2.6deg, #4a4b4d 2.6deg 5.2deg); }
+</style>
+</head>
+<body>
+<header>
+<a class="mark" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6l4 9 4-9h6L13 22h-2z" fill="#d83226"/></svg>KORVID</a>
+<nav aria-label="Sections"><a href="#" aria-current="page">Fleet map</a><a href="#">Telemetry</a><a href="#">Analytics</a></nav>
+<div class="status mono"><i></i><span>Swarm autopilot</span> <b>Active</b></div>
+</header>
+<section class="hero">
+<div class="ph" role="img" aria-label="A survey drone hovering over a misty ploughed field"></div>
+<span class="corner" style="left:6px;top:6px"></span><span class="corner" style="right:6px;top:6px"></span>
+<span class="corner" style="left:6px;bottom:6px"></span><span class="corner" style="right:6px;bottom:6px"></span>
+<div class="readout mono">
+<div><span>Mesh link</span><b>99.4%</b></div><div><span>Weather</span><b>Optimal · 4 m/s</b></div>
+<div><span>Fleet charge</span><b>88%</b></div><div><span>Active alerts</span><b style="color:#ff6a5c">01</b></div>
+</div>
+<div class="over">
+<div class="chips mono"><span>4K multispectral cam</span><span>120 L spray tank</span><span>IP67 weatherproof</span></div>
+<div class="headline">
+<h1 class="cond">Every hectare,<br>seen by dawn.</h1>
+<p>All 32 autonomous units are operational across sectors 04 and 05. The night survey finished at 05:12.</p>
+<div class="actions"><button class="btn btn-red">Plan a flight<b>→</b></button><button class="btn btn-line">Watch the swarm</button></div>
+</div>
+<div class="foot"><span class="tagbox mono">Korvid // command OS</span><span class="tagbox mono">[ Sector 04 // 2026 ]</span></div>
+</div>
+</section>
+<div class="bento">
+<article class="tile">
+<div class="mono">Daily target</div>
+<div class="big">832<small>ha</small></div>
+<svg class="gauge" viewBox="0 0 240 118" role="img" aria-label="83 percent of the target">
+<path d="M14 110a106 106 0 0 1 212 0" fill="none" stroke="#2d2f33" stroke-width="16" stroke-dasharray="9 3"/>
+<path d="M14 110a106 106 0 0 1 212 0" fill="none" stroke="#d83226" stroke-width="16" stroke-dasharray="277 400"/>
+<text x="120" y="106" text-anchor="middle" fill="#e8e8e4" style="font: 500 22px Inter, sans-serif">83%</text>
+</svg>
+</article>
+<div class="tile split">
+<div><div class="mono">Active drones</div><div class="big">24<small>/ 32</small></div></div>
+<div><div class="mono">System logs</div><div class="big">03<small>alerts</small></div></div>
+</div>
+<article class="tile red">
+<div class="big">−43%</div>
+<p>Less chemical used, with variable-rate spot spraying driven by the morning survey.</p>
+<svg viewBox="0 0 240 90" aria-hidden="true">
+<path d="M8 18L42 34 76 30 110 42 144 22 178 52 206 66 232 84" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="2"/>
+<g fill="#fff"><rect x="3" y="13" width="9" height="9" opacity=".4"/><rect x="37" y="29" width="9" height="9" opacity=".5"/><rect x="71" y="25" width="9" height="9" opacity=".6"/><rect x="105" y="37" width="9" height="9" opacity=".65"/><rect x="139" y="17" width="9" height="9" opacity=".75"/><rect x="173" y="47" width="9" height="9" opacity=".85"/><rect x="201" y="61" width="9" height="9" opacity=".9"/><rect x="227" y="78" width="10" height="10"/></g>
+</svg>
+</article>
+<article class="tile">
+<div class="mono">System telemetry</div>
+<div class="lat-head"><b>Mesh network latency</b><span class="mono">12 ms <span class="ok">[stable]</span></span></div>
+<svg viewBox="0 0 320 90" style="width:100%" preserveAspectRatio="none" aria-hidden="true">
+<g stroke="#6d6f73" stroke-width="3" id="bars"></g>
+</svg>
+<div class="mono" style="display:flex;justify-content:space-between;margin-top:8px"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+</article>
+</div>
+<section class="light">
+<h2>Solving the field with fewer people and less spray</h2>
+<div class="rows">
+<div class="row"><span class="ico">✦</span><h3>Blind spraying wastes chemical</h3><p>Each pass now follows a stress map from that morning's survey, so only sick rows get treated.</p></div>
+<div class="row"><span class="ico">⟳</span><h3>Planning takes half a day</h3><p>Routes are planned overnight from field boundaries, wind and battery charge. Crews start at sunrise.</p></div>
+<div class="row"><span class="ico">◇</span><h3>Data stays in the drone</h3><p>Thermal and multispectral frames land on the farm's own machine as each unit docks.</p></div>
+<div class="row"><span class="ico">◔</span><h3>Phones are the control room</h3><p>The whole fleet fits on one screen, with the three things that need you on top.</p></div>
+</div>
+</section>
+<div class="duo">
+<figure class="photo">
+<div class="ph" role="img" aria-label="Close view of the drone's camera"></div>
+<div class="cap"><h3 class="cond">Precision<br>spraying system</h3></div>
+<div class="data mono"><div>Flow<b>16 L/min</b></div><div>Droplet<b>120 <span style="text-transform:none">µm</span></b></div></div>
+</figure>
+<figure class="photo">
+<div class="ph" role="img" aria-label="The drone seen from above over the furrows"></div>
+<div class="cap"><div class="mono">Sector 04 //</div><h3 class="cond">North wheat field</h3></div>
+<div class="data mono"><div>Soil moisture<b>18%</b></div><div>Dosage<b>40.3 L/ha</b></div><div>Coverage<b>94%</b></div></div>
+</figure>
+</div>
+<div class="banner">
+<h2 class="cond">Heavy payload,<br>light footprint</h2>
+<div class="facts mono"><div><b>120 L</b>Tank capacity</div><div><b>98%</b>Spray uniformity</div><div><b>24/7</b>All-weather ops</div></div>
+</div>
+<footer>
+<div class="huge">KORVID</div>
+<div class="meta mono"><span>Autonomous swarm command</span><span>Field robotics // 2026</span><span>[ Concept page ]</span></div>
+</footer>
+<script>
+const g = document.getElementById("bars");
+for (let i = 0; i < 64; i++) {
+const h = 12 + Math.abs(Math.sin(i * 1.7) * 22 + Math.sin(i * .41) * 18) + (i > 40 && i < 52 ? 26 : 0);
+const l = document.createElementNS("http://www.w3.org/2000/svg", "line");
+l.setAttribute("x1", i * 5 + 2); l.setAttribute("x2", i * 5 + 2); l.setAttribute("y1", 88); l.setAttribute("y2", 88 - Math.min(h, 82));
+if (i > 40 && i < 52) l.setAttribute("stroke", "#d83226");
+g.appendChild(l);
+}
+</script>
+</body>
+</html>

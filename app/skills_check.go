@@ -1,0 +1,501 @@
+package main
+
+// Testing a skill (skills.go) before a model is given it. Each page in its templates/
+// is opened in a hidden Chrome exactly as a chat shows pages (previewStore and
+// servePreview: an origin of its own, sandboxed, with the skill's assets/ folder behind
+// it as a chat's folder would be, and the internet for libraries), left to run, and
+// driven by its test if it has one: tests/<page's name>.test.js, run in the page after
+// it loads, with a small kit (T) for keys, taps, waiting and checks. A page passes when
+// it loads, throws nothing, logs no console error, gets every file it asks for, isn't
+// blank, and its test passes. A skill with no pages has nothing to test.
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	skillCheckTime = 5 * time.Minute  // a whole skill
+	skillTestTime  = 60 * time.Second // one page's test
+	skillSettle    = 800 * time.Millisecond
+)
+
+// SkillCheck is how a skill's test went.
+type SkillCheck struct {
+	Hash   string            `json:"hash"` // of the skill as tested
+	At     time.Time         `json:"at"`
+	Status string            `json:"status"` // passed, failed, untested (couldn't be), none (nothing to test)
+	Why    string            `json:"why,omitempty"`
+	Pages  []SkillPageResult `json:"pages,omitempty"`
+	Secs   float64           `json:"secs,omitempty"`
+}
+
+// SkillPageResult is one page's test.
+type SkillPageResult struct {
+	Path     string   `json:"path"`
+	OK       bool     `json:"ok"`
+	Offline  bool     `json:"offline,omitempty"` // something it loads from the internet couldn't be reached
+	Test     string   `json:"test,omitempty"`    // its test file, when it has one
+	Said     string   `json:"said,omitempty"`    // what the test gave back
+	Problems []string `json:"problems,omitempty"`
+	Secs     float64  `json:"secs,omitempty"`
+}
+
+// skillTestKit is what a page's test gets as T.
+const skillTestKit = `const T = (() => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const frames = (n = 1) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+  const NAMED = { Space: " ", Enter: "Enter", Escape: "Escape", Tab: "Tab", Backspace: "Backspace", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ShiftLeft: "Shift", ShiftRight: "Shift" };
+  const keyOf = (code) => NAMED[code] || (code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : code);
+  const target = () => (document.activeElement && document.activeElement !== document.body ? document.activeElement : document);
+  const fire = (type, code) => target().dispatchEvent(new KeyboardEvent(type, { key: keyOf(code), code, bubbles: true, cancelable: true }));
+  const down = (code) => fire("keydown", code);
+  const up = (code) => fire("keyup", code);
+  const key = async (code, ms = 60) => { down(code); await wait(ms); up(code); await frames(2); };
+  const at = (fx, fy, sel = "canvas") => { const el = document.querySelector(sel); if (!el) throw new Error("there's no " + sel + " on the page"); const r = el.getBoundingClientRect(); return [r.left + r.width * fx, r.top + r.height * fy]; };
+  const pointer = (type, x, y, el) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1 }));
+  const mouse = (type, x, y, el) => el.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, button: 0, buttons: type === "mousedown" ? 1 : 0 }));
+  const tap = async (x, y, ms = 60) => { const el = document.elementFromPoint(x, y) || document.body; pointer("pointerdown", x, y, el); mouse("mousedown", x, y, el); await wait(ms); pointer("pointerup", x, y, el); mouse("mouseup", x, y, el); mouse("click", x, y, el); await frames(2); };
+  const move = (x, y) => { const el = document.elementFromPoint(x, y) || document.body; pointer("pointermove", x, y, el); mouse("mousemove", x, y, el); };
+  const click = async (sel) => { const el = typeof sel === "string" ? document.querySelector(sel) : sel; if (!el) throw new Error("nothing on the page matches " + sel); const r = el.getBoundingClientRect(); await tap(r.left + r.width / 2, r.top + r.height / 2); };
+  const assert = (ok, msg) => { if (!ok) throw new Error(msg || "a check failed"); };
+  const until = async (fn, ms = 3000, msg) => { const t0 = performance.now(); for (;;) { let v; try { v = fn(); } catch (e) {} if (v) return v; if (performance.now() - t0 > ms) throw new Error(msg || "waited " + ms + " ms in vain"); await wait(25); } };
+  return { wait, frames, down, up, key, at, tap, move, click, assert, until };
+})();
+`
+
+// skillPages are a skill's pages to test: the .html files in its templates/.
+func skillPages(dir string) []string {
+	var pages []string
+	_ = filepath.WalkDir(filepath.Join(dir, "templates"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() && d.Type().IsRegular() {
+			if e := strings.ToLower(filepath.Ext(p)); e == ".html" || e == ".htm" {
+				if rel, err := filepath.Rel(dir, p); err == nil {
+					pages = append(pages, filepath.ToSlash(rel))
+				}
+			}
+		}
+		return nil
+	})
+	sort.Strings(pages)
+	return pages
+}
+
+// skillTestFor is a page's test file, "" when it has none.
+func skillTestFor(dir, page string) string {
+	name := strings.TrimSuffix(path.Base(page), path.Ext(page))
+	rel := "tests/" + name + ".test.js"
+	if fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err == nil && fi.Mode().IsRegular() {
+		return rel
+	}
+	return ""
+}
+
+// pageRig is a hidden Chrome and a server of its own that serves pages the way the
+// chat's previews do (servePreview: sandboxed, an origin of their own, a folder behind
+// them, the internet for libraries). Skills' tests and the play of a reply's page
+// (page_play.go) use one.
+type pageRig struct {
+	h    *headless
+	cc   *cdpConn
+	cur  atomic.Pointer[pageLog]
+	pa   *App // a preview store of the rig's own
+	srv  *http.Server
+	port int
+}
+
+// startPageRig starts one; why says why it couldn't ("" when it could).
+func startPageRig(ctx context.Context) (r *pageRig, why string) {
+	chrome := chromePath()
+	if chrome == "" {
+		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in"
+	}
+	r = &pageRig{pa: &App{}}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePreview)
+	r.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = r.srv.Serve(ln) }()
+	r.port = ln.Addr().(*net.TCPAddr).Port
+	fail := func(why string) (*pageRig, string) {
+		r.stop()
+		return nil, why
+	}
+	if r.h, err = startHeadless(ctx, chrome, pageW, pageH); err != nil {
+		return fail("Chrome couldn't start here (" + err.Error() + ")")
+	}
+	ws, err := r.h.pageSocket(ctx)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if r.cc, err = cdpDial(ctx, ws); err != nil {
+		return fail("Chimera couldn't talk to Chrome (" + err.Error() + ")")
+	}
+	go func() {
+		for m := range r.cc.events {
+			if l := r.cur.Load(); l != nil {
+				l.take(m)
+			}
+		}
+	}()
+	for _, x := range []struct {
+		method string
+		params any
+	}{
+		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
+		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
+	} {
+		if _, err := r.cc.call(ctx, x.method, x.params); err != nil {
+			return fail("Chrome didn't do what was asked (" + err.Error() + ")")
+		}
+	}
+	return r, ""
+}
+
+func (r *pageRig) stop() {
+	if r == nil {
+		return
+	}
+	if r.cc != nil {
+		r.cc.close()
+	}
+	r.h.stop()
+	if r.srv != nil {
+		r.srv.Close()
+	}
+}
+
+// pageRun is how one page went: what its script gave back, and what went wrong.
+type pageRun struct {
+	Said     string
+	Problems []string // with "not in the chat's folder" for a file that isn't there
+	Offline  bool     // something it loads from the internet couldn't be reached
+}
+
+// run opens html with folder behind it (logFolder is where a missing file was looked
+// for, which may not exist), lets it settle, runs script with T in it if there is one,
+// and says what went wrong: script and console errors, failed loads, pictures that
+// didn't show, a blank screen.
+func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scriptName string) (out pageRun) {
+	tok := r.pa.previews.add(html, folder)
+	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
+	log := &pageLog{base: base, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}}
+	r.cur.Store(log)
+	defer func() {
+		r.cur.Store(nil)
+		_, _ = r.cc.call(ctx, "Page.navigate", map[string]any{"url": "about:blank"})
+	}()
+	var problems []string
+	navRes, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base})
+	if err != nil {
+		out.Problems = []string{"Chrome couldn't open it (" + err.Error() + ")"}
+		return out
+	}
+	var nav struct {
+		ErrorText string `json:"errorText"`
+	}
+	_ = json.Unmarshal(navRes, &nav)
+	if nav.ErrorText != "" {
+		out.Problems = []string{"Chrome couldn't open it: " + nav.ErrorText}
+		return out
+	}
+	select {
+	case <-log.loaded:
+	case <-time.After(pageLoadWait):
+		problems = append(problems, fmt.Sprintf("it hadn't finished loading after %s", durWords(pageLoadWait)))
+	case <-ctx.Done():
+		out.Problems = []string{"it ran out of time"}
+		return out
+	}
+	time.Sleep(skillSettle)
+	if script != "" {
+		said, why := runSkillTest(ctx, r.cc, script, scriptName)
+		out.Said = said
+		if why != "" {
+			problems = append(problems, why)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	var facts pageFacts
+	if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": pageState, "returnByValue": true, "timeout": 5000}); err == nil {
+		var v struct {
+			Result struct {
+				Value string `json:"value"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(res, &v) == nil {
+			_ = json.Unmarshal([]byte(v.Result.Value), &facts)
+		}
+	}
+	if res, err := r.cc.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}); err == nil {
+		var v struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(res, &v) == nil {
+			if shot, err := base64.StdEncoding.DecodeString(v.Data); err == nil && len(shot) > 0 {
+				drawn := 0
+				for _, cv := range facts.Canvases {
+					if cv.Shown && cv.Ctx != "" {
+						drawn++
+					}
+				}
+				if b := blankWords(shot, facts.TextLen > 0 || facts.Images > len(facts.Broken) || drawn > 0); b != "" {
+					problems = append(problems, "it "+b)
+				}
+			}
+		}
+	}
+	if len(facts.Broken) > 0 {
+		problems = append(problems, "pictures that didn't show: "+strings.Join(facts.Broken, ", "))
+	}
+	log.mu.Lock()
+	for _, s := range log.exceptions {
+		problems = append(problems, "script error: "+s)
+	}
+	for _, s := range log.errors {
+		problems = append(problems, "console error: "+s)
+	}
+	for _, s := range log.failed {
+		problems = append(problems, "didn't load: "+s)
+		if strings.HasPrefix(s, "http") && offlineRe.MatchString(s) {
+			out.Offline = true
+		}
+	}
+	log.mu.Unlock()
+	if len(problems) > 6 {
+		problems = append(problems[:6], fmt.Sprintf("and %d more", len(problems)-6))
+	}
+	out.Problems = problems
+	return out
+}
+
+// checkSkillDir tests a skill's folder. previews may be nil: the pages are served by
+// a rig of the check's own either way.
+func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
+	t0 := time.Now()
+	_, hash, _ := skillFiles(os.DirFS(dir))
+	c = SkillCheck{Hash: hash, At: t0}
+	defer func() { c.Secs = time.Since(t0).Seconds() }()
+	pages := skillPages(dir)
+	if len(pages) == 0 {
+		c.Status, c.Why = "none", "it has no pages in templates/ to test"
+		return c
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), skillCheckTime)
+	defer cancel()
+	rig, why := startPageRig(ctx)
+	if rig == nil {
+		c.Status, c.Why = "untested", why
+		return c
+	}
+	defer rig.stop()
+	ok, offline := true, ""
+	for _, p := range pages {
+		r := checkSkillPage(ctx, rig, dir, p)
+		c.Pages = append(c.Pages, r)
+		if !r.OK {
+			ok = false
+			if c.Why == "" {
+				c.Why = p + ": " + strings.Join(r.Problems, "; ")
+			}
+			if r.Offline && offline == "" {
+				offline = p
+			}
+		}
+	}
+	c.Status = "passed"
+	switch {
+	case offline != "": // what follows from a library that didn't load says nothing about the skill
+		c.Status = "untested"
+		c.Why = offline + " loads something from the internet, which couldn't be reached, so it couldn't be tested now: it's tested again when Chimera starts, or with Test again"
+	case !ok:
+		c.Status = "failed"
+	}
+	return c
+}
+
+// checkSkillPage opens one page, runs its test and says what went wrong, if anything.
+func checkSkillPage(ctx context.Context, rig *pageRig, dir, rel string) (r SkillPageResult) {
+	t0 := time.Now()
+	r = SkillPageResult{Path: rel}
+	defer func() { r.Secs = time.Since(t0).Seconds() }()
+	html, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		r.Problems = []string{"it can't be read: " + err.Error()}
+		return r
+	}
+	// The skill's assets/ stand for the chat's folder the page will be saved in.
+	assets := filepath.Join(dir, "assets")
+	folder := assets
+	if fi, err := os.Stat(folder); err != nil || !fi.IsDir() {
+		folder = ""
+	}
+	script := ""
+	if test := skillTestFor(dir, rel); test != "" {
+		r.Test = test
+		code, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(test)))
+		if err != nil {
+			r.Problems = []string{"its test can't be read: " + err.Error()}
+			return r
+		}
+		script = string(code)
+	}
+	run := rig.run(ctx, string(html), folder, assets, script, r.Test)
+	r.Said, r.Offline = run.Said, run.Offline
+	for _, p := range run.Problems {
+		r.Problems = append(r.Problems, strings.ReplaceAll(p, "not in the chat's folder", "not in the skill's assets/ folder"))
+	}
+	r.OK = len(r.Problems) == 0
+	return r
+}
+
+// offlineRe is Chrome's word for an address it couldn't reach at all.
+var offlineRe = regexp.MustCompile(`net::ERR_(INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|CONNECTION_(REFUSED|RESET|CLOSED|TIMED_OUT|FAILED)|TIMED_OUT|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED|PROXY_CONNECTION_FAILED)`)
+
+// stackLineRe finds "<anonymous>:29:3" in a stack: a line of the evaluated test.
+var stackLineRe = regexp.MustCompile(`<anonymous>:(\d+):\d+`)
+
+// runSkillTest runs a page's test in it: what it gave back, and why it failed ("" when
+// it didn't).
+func runSkillTest(ctx context.Context, cc *cdpConn, code, name string) (said, why string) {
+	tctx, cancel := context.WithTimeout(ctx, skillTestTime)
+	defer cancel()
+	prefix := "(async () => {\n" + skillTestKit
+	expr := prefix + code + "\n})()"
+	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true})
+	if err != nil {
+		if tctx.Err() != nil {
+			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(skillTestTime))
+		}
+		return "", "its test couldn't run (" + err.Error() + ")"
+	}
+	var v struct {
+		Result struct {
+			Type  string `json:"type"`
+			Value any    `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text       string `json:"text"`
+			LineNumber int    `json:"lineNumber"`
+			Exception  *struct {
+				Description string `json:"description"`
+				Value       any    `json:"value"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(res, &v); err != nil {
+		return "", "its test's result couldn't be read"
+	}
+	if d := v.ExceptionDetails; d != nil {
+		msg := d.Text
+		if d.Exception != nil {
+			switch {
+			case d.Exception.Description != "":
+				msg, _, _ = strings.Cut(d.Exception.Description, "\n")
+			case d.Exception.Value != nil:
+				msg = fmt.Sprint(d.Exception.Value)
+			}
+		}
+		msg = strings.TrimPrefix(strings.TrimPrefix(msg, "Uncaught "), "Error: ")
+		// The test's own line: the first place in the stack that's in the test, not the kit.
+		skip, lines := strings.Count(prefix, "\n"), strings.Count(code, "\n")+1
+		where := name
+		// Chrome's lineNumber is where the error was made, in the page's own script too when
+		// the test called a function of the page's that threw (a long test then got the page's
+		// line 307 as its own, Nov 28); the stack's <anonymous> frames are the test's.
+		var cands []int
+		if d.Exception == nil || !strings.Contains(d.Exception.Description, "\n    at ") {
+			cands = append(cands, d.LineNumber)
+		}
+		if d.Exception != nil {
+			for _, m := range stackLineRe.FindAllStringSubmatch(d.Exception.Description, -1) {
+				var n int
+				fmt.Sscan(m[1], &n)
+				cands = append(cands, n-1)
+			}
+		}
+		for _, n := range cands {
+			if l := n - skip + 1; l >= 1 && l <= lines {
+				where = fmt.Sprintf("%s, line %d", name, l)
+				break
+			}
+		}
+		return "", fmt.Sprintf("its test failed: %s (%s)", capRunes(msg, 300), where)
+	}
+	switch x := v.Result.Value.(type) {
+	case nil:
+	case string:
+		said = x
+	default:
+		b, _ := json.Marshal(x)
+		said = string(b)
+	}
+	return capRunes(said, 400), ""
+}
+
+// runSkillCheckCLI is chimera --check-skill <folder>: the test Chimera runs before a
+// skill is offered, from a terminal.
+func runSkillCheckCLI(dir string) int {
+	sk, err := readSkillDir(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, dir+": "+err.Error())
+		return 2
+	}
+	if sk.Problem != "" {
+		fmt.Printf("%s: %s\n", sk.Name, sk.Problem)
+		return 1
+	}
+	fmt.Printf("%s: %s\n", sk.Name, sk.Description)
+	c := checkSkillDir(nil, dir)
+	for _, p := range c.Pages {
+		state := "passed"
+		if !p.OK {
+			state = "FAILED"
+		}
+		line := fmt.Sprintf("  %s: %s in %.1f s", p.Path, state, p.Secs)
+		if p.Test != "" {
+			line += " (" + p.Test + ")"
+		}
+		fmt.Println(line)
+		if p.Said != "" {
+			fmt.Println("    it said: " + p.Said)
+		}
+		for _, x := range p.Problems {
+			fmt.Println("    - " + x)
+		}
+	}
+	fmt.Printf("%s: %s in %.1f s", sk.Name, c.Status, c.Secs)
+	if c.Why != "" && c.Status != "failed" {
+		fmt.Printf(" (%s)", c.Why)
+	}
+	fmt.Println()
+	if c.Status == "passed" || c.Status == "none" {
+		return 0
+	}
+	return 1
+}

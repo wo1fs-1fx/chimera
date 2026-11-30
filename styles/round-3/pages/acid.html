@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acid: a style for Chimera</title>
+<style>
+:root { --bone: #e5e5e0; --card: #f8f8f5; --ink: #0f1010; --navy: #142a66; --navy-2: #0c1d4d; --lime: #d6ff3d; --grey: #5e5f5b; --rule: #c9c9c3; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bone); color-scheme: light; }
+body { color: var(--ink); font: 14px/1.5 Inter, "Helvetica Neue", Arial, sans-serif; }
+img { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.wide { font-family: Unbounded, "Avenir Next", sans-serif; text-transform: uppercase; letter-spacing: -.02em; line-height: 1; }
+.mono { font: 500 10.5px/1.55 "IBM Plex Mono", ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: .04em; }
+
+header { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px; padding: 14px 22px; }
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo svg { width: 30px; height: 30px; }
+.logo b { font: 700 18px/1 Unbounded, sans-serif; letter-spacing: -.01em; }
+nav { display: flex; justify-content: center; gap: 22px; padding: 11px 18px; justify-self: center; background: var(--card); border-radius: 8px; }
+nav a:hover { text-decoration: underline; }
+.tools { display: flex; gap: 6px; }
+.sq { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; background: var(--lime); border: 0; cursor: pointer; }
+.round { border-radius: 50%; background: var(--ink); color: var(--lime); font-size: 22px; }
+
+.hero { display: grid; grid-template-columns: 1fr 1.08fr; gap: 8px; padding: 0 8px; height: 590px; }
+.pitch { position: relative; display: grid; grid-template-rows: auto 1fr auto; padding: 22px 22px 22px; background: var(--card); border-radius: 14px; overflow: hidden; }
+.pitch svg.waves { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; pointer-events: none; }
+.crumbs { display: flex; gap: 8px; align-items: center; position: relative; }
+.crumbs .chip { padding: 4px 10px; border-radius: 6px; background: var(--lime); }
+.pitch h1 { position: relative; align-self: center; font-size: 82px; font-weight: 700; }
+.pitch .lower { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: end; }
+.price { font: 600 13px/1.7 "IBM Plex Mono", monospace; }
+.bar { width: 96px; height: 4px; margin-top: 6px; background: var(--lime); }
+.invite { margin-top: 14px; font-size: 19px; }
+.lower p { max-width: 220px; justify-self: end; color: var(--grey); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: 600 11.5px/1 Unbounded, sans-serif; text-transform: uppercase; cursor: pointer; }
+.btn.lime { background: var(--lime); color: var(--ink); }
+
+.shot { position: relative; border-radius: 14px; overflow: hidden; background: #333; }
+.shot > img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 40%; }
+.blob { position: absolute; border-radius: 50%; filter: blur(42px); background: var(--lime); opacity: .9; mix-blend-mode: normal; }
+.venn { position: absolute; left: 50%; top: 50%; width: 420px; height: 400px; transform: translate(-50%, -46%); }
+.lens { position: absolute; width: 250px; height: 250px; border-radius: 50%; border: 1px solid rgba(255,255,255,.55); background: rgba(20,24,30,.28); backdrop-filter: blur(16px) saturate(130%); box-shadow: inset 0 1px 30px rgba(255,255,255,.18); color: #fff; text-align: center; }
+.lens .mono { display: block; margin-bottom: 2px; color: #fff; }
+.lens b { font: 600 38px/1 Unbounded, sans-serif; letter-spacing: -.03em; }
+.lens.a { left: 0; top: 0; padding-top: 72px; padding-right: 56px; }
+.lens.b { right: 0; top: 0; padding-top: 72px; padding-left: 56px; }
+.lens.c { left: 85px; bottom: 0; padding-top: 150px; }
+.core { position: absolute; left: 135px; top: 108px; width: 150px; height: 150px; border-radius: 50%; display: grid; place-content: center; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.7); backdrop-filter: blur(4px); text-align: center; color: #fff; z-index: 2; }
+.core b { font: 700 52px/1 Unbounded, sans-serif; }
+.core .mono { color: #fff; }
+.tag { position: absolute; left: 18px; top: 18px; padding: 6px 12px; border-radius: 6px; background: rgba(15,16,16,.55); color: #fff; backdrop-filter: blur(8px); }
+
+.strip { display: grid; grid-template-columns: 1.25fr 1fr 1.6fr; gap: 8px; padding: 8px; }
+.mod { background: var(--card); border-radius: 14px; padding: 16px 18px; min-height: 148px; }
+.mod.lime { background: var(--lime); }
+.mod h3 { font-size: 17px; font-weight: 600; margin: 4px 0 10px; }
+.mod .row { display: flex; justify-content: space-between; border-top: 1px solid rgba(15,16,16,.18); padding-top: 8px; }
+.grade { display: flex; align-items: baseline; gap: 12px; margin-top: 10px; }
+.grade b { font: 600 46px/1 Unbounded, sans-serif; letter-spacing: -.04em; }
+.grade span { padding: 2px 8px; border-radius: 5px; background: var(--lime); }
+.week { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; height: 100%; }
+.day { display: grid; grid-template-rows: auto auto 1fr auto; justify-items: center; padding: 6px 4px; border-radius: 10px; background: #ecece8; }
+.day b { font: 600 20px/1.1 Unbounded, sans-serif; }
+.day .pill { align-self: end; width: 70%; height: 8px; border-radius: 9px; background: var(--lime); }
+
+.navy { background: radial-gradient(120% 90% at 50% 0%, #2448a5, var(--navy) 40%, var(--navy-2)); color: #fff; padding: 72px 22px; }
+.navy .head { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; align-items: end; margin-bottom: 34px; }
+.navy h2 { font-size: 40px; font-weight: 600; line-height: 1.05; }
+.navy .head p { color: #c4cdf0; max-width: 320px; justify-self: end; }
+.board { display: grid; grid-template-columns: repeat(3, 1fr) 1.25fr; gap: 6px; padding: 10px; border-radius: 18px; background: rgba(233,233,228,.96); color: var(--ink); }
+.cardx { display: flex; flex-direction: column; padding: 14px; border-radius: 12px; background: #fff; min-height: 230px; }
+.cardx .btn { margin-top: auto; width: 100%; height: 38px; font-size: 10.5px; }
+.cardx.lime { background: var(--lime); }
+.cardx:not(.lime) .btn { background: #ecece8; color: var(--ink); }
+.cardx h3 { font-size: 13px; font-weight: 700; margin: 6px 0 12px; line-height: 1.25; }
+.cardx dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.cardx dt { color: var(--grey); }
+.cardx dd { font-weight: 600; }
+.profile { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: #ddddd8; border-radius: 12px; }
+.profile div { padding: 12px; background: #fff; border-radius: 10px; }
+.profile b { display: block; margin-top: 18px; font: 600 18px/1 Unbounded, sans-serif; }
+.radar { grid-column: 1 / -1; }
+
+.plan { padding: 72px 22px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 8px; }
+.plan .lead { background: var(--card); border-radius: 14px; padding: 26px; }
+.plan h2 { font-size: 46px; font-weight: 700; }
+.plan ul { list-style: none; margin-top: 44px; }
+.plan li { padding: 9px 0; border-bottom: 1px solid var(--rule); }
+.plan li::before { content: "▸ "; }
+.book { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; }
+.book a { display: grid; grid-template-rows: auto 1fr auto; padding: 18px 20px; border-radius: 14px; background: var(--card); }
+.book a.lime { background: var(--lime); }
+.book h3 { font-size: 14px; font-weight: 700; }
+.book .end { display: flex; justify-content: space-between; align-items: end; }
+.plus { font-size: 30px; line-height: 1; font-weight: 300; }
+footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 20px 22px 26px; border-top: 1px solid var(--rule); }
+
+@media (max-width: 980px) {
+  header { grid-template-columns: 1fr auto; } nav { display: none; }
+  .hero { grid-template-columns: 1fr; height: auto; } .pitch { min-height: 480px; } .shot { height: 520px; }
+  .strip, .plan { grid-template-columns: 1fr; } .board { grid-template-columns: 1fr 1fr; } .navy .head { grid-template-columns: 1fr; } .navy .head p { justify-self: start; }
+}
+@media (max-width: 520px) {
+  .pitch h1 { font-size: 54px; } .lower { grid-template-columns: 1fr !important; } .lower p { justify-self: start; }
+  .venn { transform: translate(-50%, -46%) scale(.8); } .board { grid-template-columns: 1fr; } .navy h2 { font-size: 26px; } .plan h2 { font-size: 30px; }
+  .week { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<header data-part="nav">
+  <a class="logo" href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l14 25H2z" fill="#0f1010"/><path d="M16 13l6.5 11.5h-13z" fill="#d6ff3d"/></svg><b>CRUX</b></a>
+  <nav class="mono" aria-label="Sections"><a href="#">App</a><a href="#">Walls</a><a href="#">Clubs</a><a href="#">Learn</a><a href="#">Partners</a></nav>
+  <div class="tools" data-part="buttons"><button class="sq" aria-label="Your profile"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="6" r="3.4" fill="none" stroke="#0f1010" stroke-width="1.6"/><path d="M2.5 16c1-3.6 3.4-5 6.5-5s5.5 1.4 6.5 5" fill="none" stroke="#0f1010" stroke-width="1.6"/></svg></button><button class="sq round" aria-label="Add">+</button></div>
+</header>
+
+<div class="hero" data-part="layout">
+  <section class="pitch" data-part="type">
+    <svg class="waves" viewBox="0 0 600 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <g fill="none" stroke="#cfcfc8" stroke-width="1"><path d="M-20 420C120 330 240 520 380 430S560 300 640 340"/><path d="M-20 455C130 360 250 550 390 465S560 340 640 375"/><path d="M-20 490C140 400 260 580 400 500S560 380 640 410"/><path d="M-20 525C150 440 270 610 410 535S560 420 640 445"/><path d="M-20 560C160 480 280 640 420 570S560 460 640 480"/></g>
+    </svg>
+    <div class="crumbs mono"><span class="chip">Bouldering</span><span>Lead</span><span>·</span><span>Kids</span><span>·</span><span>Training</span></div>
+    <h1 class="wide">Book<br>your<br>wall</h1>
+    <div class="lower">
+      <div>
+        <div class="price">€14 drop-in<br>€9 &nbsp;/&nbsp; members</div><div class="bar"></div>
+        <div class="invite wide">Invite friends</div>
+      </div>
+      <div><p class="mono">In 90 minutes you'll see why everyone talks about it. Shoes and chalk are at the desk.</p><button class="btn lime" style="margin-top:12px" data-part="buttons">Pick a time →</button></div>
+    </div>
+  </section>
+  <figure class="shot" data-part="pictures">
+    <img src="{{img:climb}}" alt="A climbing wall with black, white and lime holds">
+    <span class="blob" style="left:-70px;bottom:-60px;width:260px;height:230px"></span>
+    <span class="blob" style="right:-40px;top:40%;width:120px;height:160px;opacity:.55"></span>
+    <span class="tag mono">Hall 2 · moonboard</span>
+    <div class="venn" data-part="glass">
+      <div class="lens a"><span class="mono">Strength</span><b>94</b></div>
+      <div class="lens b"><span class="mono">Social</span><b>41</b></div>
+      <div class="lens c"><span class="mono">Technique</span><b>98</b></div>
+      <div class="core"><span class="mono">Score</span><b>86</b></div>
+    </div>
+  </figure>
+</div>
+
+<div class="strip">
+  <article class="mod lime" data-part="cards"><div class="mono">Today</div><h3 class="wide">Moonboard night</h3><div class="row mono"><span>19:00 — 21:00</span><span>D · D+</span><span>15 / 16 in</span></div></article>
+  <article class="mod" data-part="numbers"><div class="mono">Your grade</div><div class="grade"><b>6C+</b><span class="mono">+2 this month</span></div><div class="mono" style="margin-top:12px;color:var(--grey)">Next goal: 7A · 4 projects open</div></article>
+  <article class="mod" style="padding:8px"><div class="week">
+    <div class="day"><span class="mono">Mon</span><b>24</b><span></span><span class="pill"></span></div>
+    <div class="day"><span class="mono">Tue</span><b>25</b><span class="mono" style="align-self:center;color:var(--grey)">Add</span><span></span></div>
+    <div class="day"><span class="mono">Wed</span><b>26</b><span></span><span class="pill"></span></div>
+    <div class="day"><span class="mono">Thu</span><b>27</b><span class="mono" style="align-self:center">Training</span><span class="pill"></span></div>
+    <div class="day"><span class="mono">Fri</span><b>28</b><span></span><span class="pill" style="background:var(--ink)"></span></div>
+  </div></article>
+</div>
+
+<section class="navy">
+  <div class="head"><h2 class="wide">Everything you need.<br>Two taps away.</h2><p class="mono">No hidden menus. No long search. Your next session, your grade, your friends and every comp, on one screen.</p></div>
+  <div class="board" data-part="cards">
+    <article class="cardx lime"><div class="mono">Open session</div><h3>Slab technique night</h3><dl class="mono"><dt>When</dt><dd>30.08 Sat</dd><dt>Time</dt><dd>19–21</dd><dt>Level</dt><dd>5c–6b</dd><dt>Coach</dt><dd>Nadia</dd><dt>Spots</dt><dd>7 / 8</dd></dl><button class="btn">Join session</button></article>
+    <article class="cardx"><div class="mono">Comp</div><h3>Winter boulder league, round 3</h3><dl class="mono"><dt>When</dt><dd>06.09 Sat</dd><dt>Hall</dt><dd>1 + 2</dd><dt>Format</dt><dd>Flash</dd><dt>Entry</dt><dd>€12</dd><dt>In</dt><dd>48 / 60</dd></dl><button class="btn">Enter comp</button></article>
+    <article class="cardx"><div class="mono">Course</div><h3>Learn to lead in four weeks</h3><dl class="mono"><dt>Starts</dt><dd>09.09</dd><dt>Days</dt><dd>Tue Thu</dd><dt>Level</dt><dd>5+</dd><dt>Price</dt><dd>€95</dd><dt>Spots</dt><dd>3 left</dd></dl><button class="btn">Hold a spot</button></article>
+    <div class="profile" data-part="numbers">
+      <div><span class="mono">Club</span><b>North</b></div><div><span class="mono">Rank</span><b>Silver</b></div>
+      <div class="radar">
+        <svg viewBox="0 0 220 150" style="width:100%" role="img" aria-label="Skill radar">
+          <g fill="none" stroke="#d4d4ce"><polygon points="110,10 170,45 170,115 110,150 50,115 50,45"/><polygon points="110,32 151,56 151,104 110,128 69,104 69,56"/><polygon points="110,56 130,68 130,92 110,104 90,92 90,68"/></g>
+          <polygon points="110,20 158,50 140,98 110,136 74,92 78,58" fill="#d6ff3d" fill-opacity=".7" stroke="#0f1010" stroke-width="1.3"/>
+          <g fill="#0f1010" style="font:600 8px 'IBM Plex Mono',monospace"><text x="100" y="8">POW</text><text x="174" y="48">END</text><text x="174" y="118">FLX</text><text x="26" y="48">TEC</text><text x="22" y="118">MIND</text></g>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="plan">
+  <div class="lead"><h2 class="wide">Plan your<br>climb</h2><ul class="mono"><li>Live hall cameras</li><li>A curated lesson library</li><li>Shoes and gear, sized for you</li><li>Route setting every second Monday</li></ul></div>
+  <div class="book" data-part="buttons">
+    <a href="#"><h3 class="wide">Book a wall</h3><span></span><div class="end"><span class="mono">Pick a time that suits you and come climb</span><span class="plus">+</span></div></a>
+    <a href="#" class="lime"><h3 class="wide">Find a partner</h3><span></span><div class="end"><span class="mono">We'll pair you with someone at your grade</span><span class="plus">⌕</span></div></a>
+  </div>
+</section>
+
+<footer class="mono" data-part="details"><span>Crux climbing hall</span><span>Open 07–23</span><span>Concept page · 2026</span></footer>
+</body>
+</html>

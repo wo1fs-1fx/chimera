@@ -1,0 +1,735 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// assets_make.go: makes the things a model asked for (assets.go), sharing the work among
+// the computers that have the Heads for it: this one, and every lending computer in the
+// network with an image Head or a 3D Head. Each computer does one GPU step at a time; a
+// step that fails on one is tried on another. What Chimera does itself (cut-outs, plant
+// cards, finishing meshes in Blender) happens here.
+
+// assetMaker is one computer and the Heads it has for making assets.
+type assetMaker struct {
+	Device string // "" is this computer
+	Name   string
+	Image  string // a Head that makes a picture from words
+	Draw   string // one that can redraw a given picture (a character over the rig's pose)
+	Mesh   string // a Head that makes a 3D mesh from a picture
+	Rig    string // this computer's rig Head
+}
+
+func pictureHead(p PluginInfo) (fromWords, redraw bool) {
+	if !p.Have || !slices.Contains(p.Produces, "image/png") ||
+		!slices.Contains(p.TaskKinds, "image-generation") && !slices.Contains(p.Caps, "image-generation") {
+		return false, false
+	}
+	return p.OptionalInput || len(p.Accepts) == 0, p.OptionalInput && len(p.Accepts) > 0 && acceptsType(p.Accepts, "image/png")
+}
+
+func meshHead(p PluginInfo) bool {
+	return p.Have && slices.Contains(p.Produces, "model/gltf-binary") && len(p.Accepts) > 0 && acceptsType(p.Accepts, "image/png") &&
+		(slices.Contains(p.TaskKinds, "mesh-generation") || slices.Contains(p.Caps, "image-to-3d") || slices.Contains(p.Caps, "mesh-gen"))
+}
+
+func (m *assetMaker) add(plugins []PluginInfo) {
+	for _, p := range plugins {
+		words, redraw := pictureHead(p)
+		if words && m.Image == "" {
+			m.Image = p.ID
+		}
+		if redraw && m.Draw == "" {
+			m.Draw = p.ID
+		}
+		if meshHead(p) && m.Mesh == "" {
+			m.Mesh = p.ID
+		}
+	}
+}
+
+func (m assetMaker) useful() bool {
+	return m.Image != "" || m.Draw != "" || m.Mesh != "" || m.Rig != ""
+}
+
+// rigHead is a rig Head here that can make a character (characterMakers reads its pose
+// picture when one is made).
+func (a *App) rigHead() string {
+	for _, p := range a.tools.installed() {
+		if p.Probe.Have && p.Err == "" && p.Manifest.PosePicture != "" && slices.Contains(p.Manifest.Produces, "model/gltf-binary") {
+			return p.Manifest.ID
+		}
+	}
+	return ""
+}
+
+// assetMakers is the computers that can make assets for a request: this one first.
+func (a *App) assetMakers(scope pluginScope) []assetMaker {
+	cfg := a.config()
+	here := assetMaker{Name: cfg.DeviceName}
+	if a.tools != nil {
+		here.add(a.tools.PluginInfos())
+		here.Rig = a.rigHead()
+	}
+	var out []assetMaker
+	if here.useful() {
+		out = append(out, here)
+	}
+	if !cfg.Joined() || scope.Offline || a.node == nil {
+		return out
+	}
+	for _, d := range a.node.devices() {
+		if d.ID == cfg.DeviceID || !d.Online || !d.Lending || d.Draining || !d.OllamaOK {
+			continue
+		}
+		if scope.Private && !sameOwner(d.Owner, cfg.Owner) {
+			continue
+		}
+		m := assetMaker{Device: d.ID, Name: d.Name}
+		m.add(d.Profile.Plugins)
+		if m.useful() {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// assetAbilities is what the computers that can help can do, for words to the model and
+// the window.
+func assetAbilities(makers []assetMaker) (picture, mesh, character bool, names []string) {
+	draw, rig := false, false
+	for _, m := range makers {
+		picture = picture || m.Image != ""
+		mesh = mesh || m.Mesh != ""
+		draw = draw || m.Draw != ""
+		rig = rig || m.Rig != ""
+		if m.Device == "" {
+			names = append(names, "this computer")
+		} else {
+			names = append(names, m.Name)
+		}
+	}
+	return picture, mesh && picture, draw && rig, names
+}
+
+// assetHeadRunner runs one Head on one computer.
+type assetHeadRunner func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error)
+
+func (a *App) runHeadStep(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
+	if m.Device == "" {
+		res := a.runPlugin(ctx, "asset-"+randomID(6), head, input, progress)
+		switch {
+		case res.Cancelled || ctx.Err() != nil:
+			return nil, "", context.Canceled
+		case !res.OK:
+			return nil, "", errors.New(res.Error)
+		}
+		return res.Files, res.Summary, nil
+	}
+	c, err := a.node.client()
+	if err != nil {
+		return nil, "", err
+	}
+	sctx, sc := context.WithTimeout(ctx, 30*time.Second)
+	id, err := c.Submit(sctx, submitReq{Kind: "run_plugin", Plugin: head, Input: input, Target: m.Device, Purpose: "Making a game asset"})
+	sc()
+	if err != nil {
+		return nil, "", errors.New(friendlyNetErr(err, "the hub"))
+	}
+	var files []StepFile
+	var summary strings.Builder
+	final := a.followStep(ctx, c, id, func(ev genEvent) {
+		switch ev.Type {
+		case "file":
+			if f := ev.raw; f != nil && len(f.Data) > 0 && !slices.ContainsFunc(files, func(x StepFile) bool { return x.Name == f.Name && x.SHA256 == f.SHA256 }) {
+				files = append(files, *f)
+			}
+		case "status":
+			progress(ev.Reason, ev.Fraction)
+		case "delta":
+			summary.WriteString(ev.Content)
+		case "requeued":
+			files, summary = nil, strings.Builder{}
+		}
+	})
+	switch final.Type {
+	case "done":
+		return files, summary.String(), nil
+	case "cancelled":
+		return nil, "", context.Canceled
+	}
+	return nil, "", errors.New(firstNonEmpty(final.Error, "the step failed"))
+}
+
+// assetInput is a Head step's input. The options are given, so the computer running it
+// doesn't ask a model of its own for them.
+func assetInput(words string, opts map[string]any, name string, picture []byte) []byte {
+	if opts == nil {
+		opts = map[string]any{}
+	}
+	in := map[string]any{"request": words, "return": "files", "options": opts}
+	if picture != nil {
+		in["image"] = map[string]string{"name": name, "data_base64": base64.StdEncoding.EncodeToString(picture)}
+	}
+	b, _ := json.Marshal(in)
+	return b
+}
+
+// ---------- the run ----------
+
+type assetJob struct {
+	idx     int
+	made    assetMade
+	err     error
+	done    bool
+	cut     []byte // the cut-out the mesh is painted from
+	mesh    []byte
+	facing  string
+	grip    *[2]float64
+	redrawn bool // a vehicle drawn at an angle is drawn once more
+	sizing  bool // finishing started
+	part    float64
+	where   []string
+}
+
+type assetStep struct {
+	job   *assetJob
+	kind  string // draw, rig, picture, mesh, look
+	avoid map[string]bool
+}
+
+type assetRun struct {
+	run      assetHeadRunner
+	makers   []assetMaker
+	blender  string
+	pose     []byte // the rig's pose picture
+	look     func(ctx context.Context, kind string, cut []byte) (assetSeen, bool)
+	finish   func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
+	progress func(string, float64)
+
+	ctx      context.Context
+	mu       sync.Mutex
+	cond     *sync.Cond
+	jobs     []*assetJob
+	ready    []*assetStep
+	open     int
+	doing    map[string]string // per maker: what it's doing
+	local    sync.WaitGroup
+	blenders chan struct{}
+	last     time.Time
+}
+
+var stepWords = map[string]string{"draw": "drawing", "rig": "rigging", "picture": "picture of", "mesh": "3D of", "look": "looking at"}
+
+func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
+	if s.avoid[m.Device] {
+		return false
+	}
+	switch s.kind {
+	case "draw":
+		return m.Draw != ""
+	case "rig":
+		return m.Rig != ""
+	case "picture":
+		return m.Image != ""
+	case "mesh":
+		return m.Mesh != ""
+	case "look":
+		return m.Device == ""
+	}
+	return false
+}
+
+// Make makes every asked-for asset; each job says how it went.
+func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
+	r.ctx = ctx
+	r.cond = sync.NewCond(&r.mu)
+	r.doing = map[string]string{}
+	r.blenders = make(chan struct{}, 1)
+	if r.look != nil && !slices.ContainsFunc(r.makers, func(m assetMaker) bool { return m.Device == "" }) {
+		r.makers = append(r.makers, assetMaker{Name: "this computer"}) // to look with
+	}
+	stop := context.AfterFunc(ctx, func() {
+		r.mu.Lock()
+		r.cond.Broadcast()
+		r.mu.Unlock()
+	})
+	defer stop()
+	r.mu.Lock()
+	for i, a := range asks {
+		j := &assetJob{idx: i, made: assetMade{assetAsk: a}, facing: "right"}
+		r.jobs = append(r.jobs, j)
+		r.open++
+		first := "picture"
+		if a.Kind == kindCharacter {
+			first = "draw"
+			if r.pose == nil {
+				r.failLocked(j, errors.New("the rigging tool isn't ready on this computer"))
+				continue
+			}
+		}
+		r.pushLocked(&assetStep{job: j, kind: first, avoid: map[string]bool{}})
+	}
+	r.mu.Unlock()
+	var workers sync.WaitGroup
+	for _, m := range r.makers {
+		workers.Add(1)
+		go func(m assetMaker) {
+			defer workers.Done()
+			r.work(m)
+		}(m)
+	}
+	workers.Wait()
+	r.local.Wait()
+	for _, j := range r.jobs {
+		if !j.done {
+			j.err = context.Canceled
+		}
+	}
+	return r.jobs
+}
+
+// pushLocked queues a step, or fails its asset when no computer can run it.
+func (r *assetRun) pushLocked(s *assetStep) {
+	if slices.ContainsFunc(r.makers, func(m assetMaker) bool { return s.canRun(m, r) }) {
+		r.ready = append(r.ready, s)
+		r.cond.Broadcast()
+		return
+	}
+	if s.kind == "look" { // nothing to look with: the defaults will do
+		r.lookedLocked(s.job, assetSeen{}, false)
+		return
+	}
+	what := map[string]string{"draw": "drawing tool", "rig": "rigging tool", "picture": "picture tool", "mesh": "3D tool"}[s.kind]
+	r.failLocked(s.job, fmt.Errorf("no %s online can make it", what))
+}
+
+// nextLocked takes the best step m can run: one finishing an asset before one starting
+// another, then in the order asked.
+func (r *assetRun) nextLocked(m assetMaker) *assetStep {
+	rank := map[string]int{"look": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2}
+	best := -1
+	for i, s := range r.ready {
+		if !s.canRun(m, r) {
+			continue
+		}
+		if best < 0 || rank[s.kind] < rank[r.ready[best].kind] || rank[s.kind] == rank[r.ready[best].kind] && s.job.idx < r.ready[best].job.idx {
+			best = i
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	s := r.ready[best]
+	r.ready = slices.Delete(r.ready, best, best+1)
+	return s
+}
+
+func (r *assetRun) work(m assetMaker) {
+	for {
+		r.mu.Lock()
+		var s *assetStep
+		for {
+			if r.open == 0 || r.ctx.Err() != nil {
+				r.mu.Unlock()
+				return
+			}
+			if s = r.nextLocked(m); s != nil {
+				break
+			}
+			r.cond.Wait()
+		}
+		if s.job.done {
+			r.mu.Unlock()
+			continue
+		}
+		where := m.Name
+		if m.Device == "" {
+			where = "this computer"
+		}
+		doing := stepWords[s.kind] + " " + s.job.made.Name
+		r.doing[m.Device] = doing + " on " + where
+		r.reportLocked(true)
+		r.mu.Unlock()
+
+		files, summary, seen, looked, err := r.runStep(m, s, func(_ string, f float64) {
+			r.mu.Lock()
+			s.job.part = stepPart(s.kind, f)
+			r.reportLocked(false)
+			r.mu.Unlock()
+		})
+
+		r.mu.Lock()
+		delete(r.doing, m.Device)
+		switch {
+		case r.ctx.Err() != nil:
+		case s.kind == "look":
+			r.lookedLocked(s.job, seen, looked)
+		case err != nil:
+			log.Printf("assets: %s failed on %s: %v", doing, where, err)
+			s.avoid[m.Device] = true
+			if slices.ContainsFunc(r.makers, func(o assetMaker) bool { return s.canRun(o, r) }) {
+				r.ready = append(r.ready, s)
+			} else {
+				r.failLocked(s.job, err)
+			}
+		default:
+			if !slices.Contains(s.job.where, where) {
+				s.job.where = append(s.job.where, where)
+			}
+			r.advanceLocked(s, files, summary)
+		}
+		r.cond.Broadcast()
+		r.mu.Unlock()
+	}
+}
+
+// stepPart is how far an asset is, given how far one of its steps is.
+func stepPart(kind string, f float64) float64 {
+	f = min(1, max(0, f))
+	switch kind {
+	case "draw":
+		return 0.2 * f
+	case "rig":
+		return 0.2 + 0.8*f
+	case "picture":
+		return 0.25 * f
+	case "mesh":
+		return 0.25 + 0.65*f
+	}
+	return 0
+}
+
+func (r *assetRun) runStep(m assetMaker, s *assetStep, progress func(string, float64)) (files []StepFile, summary string, seen assetSeen, looked bool, err error) {
+	j := s.job
+	switch s.kind {
+	case "draw":
+		files, summary, err = r.run(r.ctx, m, m.Draw, assetInput(j.made.Look+". "+poseWords, nil, "pose.png", r.pose), progress)
+	case "rig":
+		files, summary, err = r.run(r.ctx, m, m.Rig, assetInput("rig this character", nil, j.made.Name+".png", j.made.Picture), progress)
+	case "picture":
+		words, opts := assetPicture(j.made.assetAsk)
+		files, summary, err = r.run(r.ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
+	case "mesh":
+		files, summary, err = r.run(r.ctx, m, m.Mesh, assetInput("make a 3D mesh", map[string]any{"texture": false}, j.made.Name+".png", j.made.Picture), progress)
+	case "look":
+		seen, looked = r.look(r.ctx, j.made.Kind, j.cut)
+	}
+	return
+}
+
+func firstFile(files []StepFile, ok func(StepFile) bool) []byte {
+	for _, f := range files {
+		if ok(f) {
+			return f.Data
+		}
+	}
+	return nil
+}
+
+func isPNG(f StepFile) bool { return sniffMIME(f.Name, f.Data) == "image/png" }
+func isGLB(f StepFile) bool { return len(f.Data) > 20 && string(f.Data[:4]) == "glTF" }
+
+func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string) {
+	j := s.job
+	switch s.kind {
+	case "draw":
+		if j.made.Picture = firstFile(files, isPNG); j.made.Picture == nil {
+			r.failLocked(j, errors.New("the picture tool made no picture"))
+			return
+		}
+		r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
+	case "rig":
+		glb := firstFile(files, isGLB)
+		if glb == nil {
+			r.failLocked(j, errors.New("the rigging tool made no model"))
+			return
+		}
+		facts, err := readCharacterGLB(glb)
+		if err != nil {
+			r.failLocked(j, fmt.Errorf("its model can't be read: %w", err))
+			return
+		}
+		j.made.Data, j.made.MIME = glb, "model/gltf-binary"
+		j.made.Facts = assetFacts{Size: [3]float64{0, facts.Height, 0}, Character: &facts}
+		j.made.Poses = firstFile(files, func(f StepFile) bool { return strings.HasSuffix(strings.ToLower(f.Name), "_poses.png") })
+		if i := strings.Index(summary, "Warning: "); i >= 0 {
+			j.made.Warning = strings.TrimSpace(summary[i+len("Warning: "):])
+		}
+		r.doneLocked(j)
+	case "picture":
+		pic := firstFile(files, isPNG)
+		if pic == nil {
+			r.failLocked(j, errors.New("the picture tool made no picture"))
+			return
+		}
+		j.made.Picture, j.part = pic, 0.25
+		switch j.made.Kind {
+		case kindPlant, kindGround, kindSky:
+			r.local.Add(1)
+			go r.flat(j)
+		default:
+			r.local.Add(1)
+			go r.prepare(j)
+		}
+	case "mesh":
+		if j.mesh = firstFile(files, isGLB); j.mesh == nil {
+			r.failLocked(j, errors.New("the 3D tool made no mesh"))
+			return
+		}
+		j.part = 0.9
+		r.maybeFinishLocked(j)
+	}
+}
+
+// lookedLocked takes what the vision model saw of a weapon or vehicle, then queues its
+// mesh, or draws an angled vehicle once more.
+func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
+	if ok {
+		if j.made.Kind == kindVehicle && !seen.SideOn && !j.redrawn {
+			j.redrawn, j.part = true, 0
+			log.Printf("assets: %s was drawn at an angle, so it's drawn again", j.made.Name)
+			r.pushLocked(&assetStep{job: j, kind: "picture", avoid: map[string]bool{}})
+			return
+		}
+		j.facing, j.grip = seen.Facing, seen.Grip
+	}
+	r.pushLocked(&assetStep{job: j, kind: "mesh", avoid: map[string]bool{}})
+}
+
+// prepare cuts a prop's picture out and queues a look at it, or its mesh.
+func (r *assetRun) prepare(j *assetJob) {
+	defer r.local.Done()
+	img, _, err := cutOut(j.made.Picture, true)
+	var cut []byte
+	if err == nil {
+		cut, err = encodePNG(img)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.failLocked(j, err)
+		return
+	}
+	j.cut = cut
+	next := "mesh"
+	if (j.made.Kind == kindWeapon || j.made.Kind == kindVehicle) && r.look != nil {
+		next = "look"
+	}
+	r.pushLocked(&assetStep{job: j, kind: next, avoid: map[string]bool{}})
+}
+
+// flat finishes a plant (cards), the ground or the sky.
+func (r *assetRun) flat(j *assetJob) {
+	defer r.local.Done()
+	made := j.made
+	var err error
+	switch made.Kind {
+	case kindPlant:
+		var img *image.NRGBA
+		if img, _, err = cutOut(made.Picture, true); err == nil {
+			var width float64
+			made.Data, width, err = cardGLB(made.Name, img, made.Size)
+			made.MIME = "model/gltf-binary"
+			made.Facts = assetFacts{Size: [3]float64{width, made.Size, width}, Triangles: 8}
+		}
+	default:
+		made.Data, made.MIME = made.Picture, "image/png"
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.failLocked(j, err)
+		return
+	}
+	j.made = made
+	r.doneLocked(j)
+}
+
+func (r *assetRun) maybeFinishLocked(j *assetJob) {
+	if j.done || j.sizing || j.mesh == nil {
+		return
+	}
+	j.sizing = true
+	r.local.Add(1)
+	go r.size(j)
+}
+
+// size runs the Blender finisher on a prop's mesh.
+func (r *assetRun) size(j *assetJob) {
+	defer r.local.Done()
+	select {
+	case r.blenders <- struct{}{}:
+	case <-r.ctx.Done():
+		return
+	}
+	defer func() { <-r.blenders }()
+	r.mu.Lock()
+	r.doing["blender"] = "finishing " + j.made.Name
+	r.reportLocked(true)
+	job := finishJob{Kind: j.made.Kind, Size: j.made.Size, Facing: j.facing, Grip: j.grip, Triangles: assetTriangles[j.made.Kind]}
+	mesh, cut := j.mesh, j.cut
+	r.mu.Unlock()
+	glb, facts, err := r.finish(r.ctx, mesh, cut, job, nil)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.doing, "blender")
+	defer r.cond.Broadcast()
+	if r.ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		r.failLocked(j, fmt.Errorf("it couldn't be finished: %w", err))
+		return
+	}
+	j.made.Data, j.made.MIME = glb, "model/gltf-binary"
+	j.made.Facts = assetFacts{Size: facts.Size, Triangles: facts.Triangles, Grip: facts.Grip}
+	if facts.Outline < 0.45 {
+		j.made.Warning = "the 3D shape doesn't match its picture well."
+	}
+	r.doneLocked(j)
+}
+
+func (r *assetRun) doneLocked(j *assetJob) {
+	if j.done {
+		return
+	}
+	j.done, j.part = true, 1
+	r.open--
+	r.reportLocked(true)
+	r.cond.Broadcast()
+}
+
+func (r *assetRun) failLocked(j *assetJob, err error) {
+	if j.done {
+		return
+	}
+	j.done, j.err, j.part = true, err, 1
+	r.open--
+	r.reportLocked(true)
+	r.cond.Broadcast()
+}
+
+// reportLocked tells the window how far it all is and who is doing what.
+func (r *assetRun) reportLocked(now bool) {
+	if r.progress == nil || !now && time.Since(r.last) < time.Second {
+		return
+	}
+	r.last = time.Now()
+	done, part := 0, 0.0
+	for _, j := range r.jobs {
+		if j.done {
+			done++
+		}
+		part += j.part
+	}
+	var doing []string
+	for _, d := range r.doing {
+		doing = append(doing, d)
+	}
+	slices.Sort(doing)
+	msg := fmt.Sprintf("Making %s, %d done", plural(len(r.jobs), "asset"), done)
+	if len(r.jobs) == 1 {
+		msg = "Making the " + r.jobs[0].made.Name
+	}
+	if len(doing) > 0 {
+		msg += ": " + strings.Join(doing, ", ")
+	}
+	r.progress(msg+"…", part/float64(max(1, len(r.jobs))))
+}
+
+// ---------- the vision model's look ----------
+
+const assetLookPrompt = "You look at one object cut out of a product photo, on grey. Reply with JSON only."
+
+// assetSeen is what the vision model saw of a weapon or vehicle in its picture.
+type assetSeen struct {
+	Facing string // left, right or up: where its front or tip points
+	Grip   *[2]float64
+	SideOn bool // drawn exactly from the side
+}
+
+// lookAtAsset asks a vision model here which way a weapon or vehicle points in its
+// picture, where a hand holds a weapon, and whether a vehicle was drawn side on.
+func (a *App) lookAtAsset(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+	var none assetSeen
+	m, ok := a.describeModel()
+	if !ok || a.ollama == nil || !a.ollama.Running() {
+		return none, false
+	}
+	was := a.modelInUse(m)
+	if !was {
+		free, known := freeMemoryNow()
+		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
+			log.Printf("assets: no look at the %s: %s", kind, why)
+			return none, false
+		}
+	}
+	src, _, err := image.Decode(bytes.NewReader(cut))
+	if err != nil {
+		return none, false
+	}
+	img := shrinkNRGBA(toNRGBA(src), 1024)
+	flat := image.NewRGBA(img.Rect)
+	draw.Draw(flat, flat.Rect, image.NewUniform(color.Gray{128}), image.Point{}, draw.Src)
+	draw.Draw(flat, flat.Rect, img, img.Rect.Min, draw.Over)
+	var jpg bytes.Buffer
+	if jpeg.Encode(&jpg, flat, &jpeg.Options{Quality: 90}) != nil {
+		return none, false
+	}
+	q := "This is a vehicle, cut out onto grey. Which way does its front point in the picture: left or right? And is it seen exactly from the side (side_on true), or at an angle that shows its front or back face too (side_on false)?"
+	schema := `{"type":"object","properties":{"points":{"type":"string","enum":["left","right"]},"side_on":{"type":"boolean"}},"required":["points","side_on"]}`
+	if kind == kindWeapon {
+		q = "This is a weapon seen from the side, cut out onto grey. Which way does its tip or muzzle point: left, right or up? And where would the right hand hold it (pistol grip or handle)? Give grip_x and grip_y as fractions of the picture's width and height from its top left corner."
+		schema = `{"type":"object","properties":{"points":{"type":"string","enum":["left","right","up"]},"grip_x":{"type":"number"},"grip_y":{"type":"number"}},"required":["points","grip_x","grip_y"]}`
+	}
+	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	reply, err := a.ollama.Client().ChatImageN(cctx, m.Name, assetLookPrompt, q, jpg.Bytes(), json.RawMessage(schema), 200)
+	if !was {
+		uctx, uc := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = a.ollama.Client().Unload(uctx, m.Name)
+		uc()
+	}
+	if err != nil {
+		log.Printf("assets: the look at a %s failed: %v", kind, err)
+		return none, false
+	}
+	var ans struct {
+		Points string   `json:"points"`
+		X      *float64 `json:"grip_x"`
+		Y      *float64 `json:"grip_y"`
+		SideOn *bool    `json:"side_on"`
+	}
+	if !extractJSON(reply, &ans) || !slices.Contains([]string{"left", "right", "up"}, ans.Points) {
+		return none, false
+	}
+	seen := assetSeen{Facing: ans.Points, SideOn: ans.SideOn == nil || *ans.SideOn}
+	if ans.X != nil && ans.Y != nil && *ans.X >= 0 && *ans.X <= 1 && *ans.Y >= 0 && *ans.Y <= 1 {
+		seen.Grip = &[2]float64{*ans.X, *ans.Y}
+	}
+	return seen, true
+}
+
+func toNRGBA(src image.Image) *image.NRGBA {
+	if n, ok := src.(*image.NRGBA); ok {
+		return n
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, src.Bounds().Dx(), src.Bounds().Dy()))
+	draw.Draw(out, out.Rect, src, src.Bounds().Min, draw.Src)
+	return out
+}

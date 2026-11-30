@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Hollow</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Ember Hollow";
+const W = 960, H = 540; // game units; the canvas scales them to fit the window
+const COLORS = { bg: "#13151d", floor: "#1d1b2a", panel: "#0b0d12", text: "#eef1f4", dim: "#8a929c", hp: "#7bd88f",
+  hurt: "#ff5f6d", shield: "#5fd3ff", burn: "#ff9f43", pick: "#ffd166" };
+// Actions: for an enemy, an ally or self; power × the user's pow is the damage.
+const ACTIONS = {
+  attack: { name: "Attack", mp: 0, target: "enemy", power: 1 },
+  fire: { name: "Fire", mp: 7, target: "enemy", power: 1.8, burn: 3 },
+  heal: { name: "Heal", mp: 6, target: "ally", heal: 45 },
+  shield: { name: "Shield", mp: 5, target: "ally", shield: 30 },
+  defend: { name: "Defend", mp: 0, target: "self", guard: true },
+};
+// The party. spd: the higher, the more often it acts.
+const HEROES = [
+  { name: "Knight", hp: 120, mp: 15, spd: 8, pow: 16, color: "#5fd3ff", acts: ["attack", "shield", "defend"] },
+  { name: "Mage", hp: 75, mp: 40, spd: 11, pow: 12, color: "#b48cff", acts: ["attack", "fire", "defend"] },
+  { name: "Cleric", hp: 90, mp: 36, spd: 9, pow: 8, color: "#7bd88f", acts: ["attack", "heal", "shield", "defend"] },
+];
+const ENEMIES = {
+  blob: { name: "Blob", hp: 60, spd: 6, pow: 10, size: 30, color: "#6fd6c2" },
+  wisp: { name: "Wisp", hp: 40, spd: 13, pow: 8, size: 22, color: "#ff9f43" },
+  brute: { name: "Brute", hp: 130, spd: 5, pow: 17, size: 42, color: "#ff5f6d" },
+};
+const BATTLES = [["blob"], ["blob", "wisp"], ["wisp", "brute"], ["blob", "brute", "wisp"]]; // then the last again
+const HARDER = 0.15, BURN = 6, BEST_KEY = "ember-hollow-best"; // enemies' strength added a battle; a burn's damage a turn
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), scale = Math.max(0.1, Math.min(innerWidth / W, innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px"; canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr); canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { prev: ["ArrowUp", "ArrowLeft"], next: ["ArrowDown", "ArrowRight"], action: ["Space", "Enter"], back: ["KeyX", "Backspace"], pause: ["KeyP", "Escape"] };
+const NUMS = ["Digit1", "Digit2", "Digit3", "Digit4"]; // 1 to 4 pick an action, then a target
+const pressed = new Set();
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  unlockAudio();
+});
+const pointer = { x: W / 2, y: H / 2, pressed: false }; // a tap or click, in game units
+canvas.addEventListener("pointerdown", (e) => {
+  const r = canvas.getBoundingClientRect();
+  Object.assign(pointer, { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H, pressed: true });
+  canvas.focus(); unlockAudio();
+});
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { hit: [300, 80, 0.15, "square"], spell: [400, 1200, 0.3, "sawtooth"], win: [520, 1560, 0.5, "triangle"], lose: [300, 50, 0.7, "sawtooth"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime, osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t); osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.1, t); gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t); osc.stop(t + len + 0.02);
+}
+
+// ===== Saved best (battles won): storage can be blocked (a sandboxed page), so in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+// The acting hero's buttons, two rows of two.
+const buttons = () => (game.actor && !game.actor.foe ? game.actor.acts : []).map((_, i) => ({ x: 490 + (i % 2) * 230, y: 408 + (i >> 1) * 60, w: 218, h: 50 }));
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, won (the next battle waits), paused, over
+  wins: 0, best: loadBest(), round: 0, heroes: [], enemies: [], actor: null, phase: "", sel: 0, tsel: 0, msg: "", floats: [], overAt: 0,
+
+  units() { return [...this.heroes, ...this.enemies]; },
+  alive(list = this.units()) { return list.filter((u) => u.hp > 0); },
+
+  start() {
+    this.heroes = HEROES.map((h, i) => ({ ...h, max: h.hp, maxMp: h.mp, x: 260 - (i % 2) * 80, y: 140 + i * 95 }));
+    this.wins = 0;
+    this.battle(0);
+  },
+
+  // Battle n, its enemies stronger each time; the party is healed to half at least, MP full.
+  battle(n) {
+    const kinds = BATTLES[Math.min(n, BATTLES.length - 1)], k = 1 + HARDER * n;
+    this.enemies = kinds.map((kind, i) => { const e = ENEMIES[kind], hp = Math.round(e.hp * k);
+      return { ...e, foe: true, hp, max: hp, pow: Math.round(e.pow * k), x: 700 + (i % 2) * 80, y: 235 + (i - (kinds.length - 1) / 2) * 95 }; });
+    for (const h of this.heroes) Object.assign(h, { hp: Math.max(h.hp, h.max >> 1), mp: h.maxMp });
+    for (const u of this.units()) Object.assign(u, { t: 100 / u.spd, burn: 0, shield: 0, guard: false, lunge: 0 });
+    Object.assign(this, { state: "playing", round: n, floats: [] });
+    this.next();
+  },
+
+  // The next turn: the lowest t (a turn adds 100 / spd). A hero chooses; an enemy hits the weakest hero, or any.
+  next() {
+    const heroes = this.alive(this.heroes);
+    if (!heroes.length || !this.alive(this.enemies).length) return this.over(heroes.length > 0);
+    const u = this.actor = this.order(1)[0];
+    u.t += 100 / u.spd; u.guard = false;
+    if (u.burn > 0) { u.burn--; this.hurt(u, BURN, COLORS.burn); }
+    if (u.hp <= 0) return this.after(0.6);
+    const weakest = heroes.reduce((a, b) => (b.hp / b.max < a.hp / a.max ? b : a));
+    if (u.foe) this.after(0.6, () => this.act(u, "attack", Math.random() < 0.6 ? weakest : heroes[Math.floor(Math.random() * heroes.length)]));
+    Object.assign(this, { phase: u.foe ? "wait" : "menu", sel: 0, msg: u.name + "'s turn" });
+  },
+  order(n) { // who acts next, in turn
+    const q = this.alive().map((u) => ({ u, t: u.t })), out = [];
+    while (out.length < n && q.length) { const m = q.reduce((a, b) => (b.t < a.t ? b : a)); out.push(m.u); m.t += 100 / m.u.spd; }
+    return out;
+  },
+  after(s, then = () => this.next()) { Object.assign(this, { phase: "wait", wait: s, then }); },
+
+  // The hero picks action i (with the MP for it); one for an enemy or ally waits for a target.
+  choose(i) {
+    const a = ACTIONS[this.actor.acts[i]];
+    if (!a || this.actor.mp < a.mp) return;
+    this.sel = i;
+    if (a.target === "self") this.act(this.actor, this.actor.acts[i], this.actor);
+    else Object.assign(this, { phase: "target", tsel: 0, msg: a.name + ": choose a target" });
+  },
+  targets() { return this.alive(ACTIONS[this.actor.acts[this.sel]].target === "ally" ? this.heroes : this.enemies); },
+
+  // u (a hero or an enemy) does action key to t.
+  act(u, key, t) {
+    const a = ACTIONS[key];
+    u.mp -= a.mp; u.lunge = u.foe ? -1 : 1;
+    if (a.power) this.hurt(t, Math.round(u.pow * a.power));
+    if (a.burn && t.hp > 0) t.burn = a.burn;
+    if (a.heal) { const n = Math.min(t.max - t.hp, a.heal); t.hp += n; this.float(t, "+" + n, COLORS.hp); }
+    if (a.shield) t.shield = a.shield;
+    if (a.guard) t.guard = true;
+    this.msg = u.name + ": " + a.name + (t === u ? "" : " on " + t.name);
+    sfx(a.mp ? "spell" : "hit");
+    this.after(0.8);
+  },
+
+  // Damage: halved by defending, taken off a shield first.
+  hurt(t, n, color = COLORS.hurt) {
+    if (t.guard) n = Math.ceil(n / 2);
+    const held = Math.min(t.shield, n);
+    t.shield -= held; n -= held;
+    t.hp = Math.max(0, t.hp - n);
+    this.float(t, held ? `${n} (${held} blocked)` : String(n), color);
+  },
+  float(u, text, color) { this.floats.push({ x: u.x, y: u.y - 60, text, color, life: 1.1 }); },
+
+  // The battle ends: won (the next one waits) or lost (game over).
+  over(won) {
+    Object.assign(this, { state: won ? "won" : "over", overAt: performance.now(), wins: this.wins + (won ? 1 : 0) });
+    if (this.wins > this.best) saveBest(this.best = this.wins);
+    sfx(won ? "win" : "lose");
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    const ready = performance.now() - this.overAt > 400, go = wasPressed("action") || pointer.pressed;
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) this.state = this.state === "playing" ? "paused" : "playing";
+    else if (go && (this.state === "title" || (ready && (this.state === "over" || this.state === "won")))) return this.state === "won" ? this.battle(this.round + 1) : this.start();
+    if (this.state === "playing") this.update(dt);
+    if (this.state === "paused") return;
+    for (const f of this.floats) { f.life -= dt; f.y -= 40 * dt; }
+    this.floats = this.floats.filter((f) => f.life > 0);
+    for (const u of this.units()) u.lunge *= 1 - dt * 6; // back after acting
+  },
+
+  // The hero's choice: 1 to 4, arrows and Enter, or taps; X goes back.
+  update(dt) {
+    if (this.phase === "wait") { if ((this.wait -= dt) <= 0) this.then(); return; }
+    const num = NUMS.findIndex((c) => pressed.has(c)), list = this.phase === "target" ? this.targets() : this.actor.acts;
+    const at = this.phase === "target" ? "tsel" : "sel", { x, y } = pointer;
+    const btn = pointer.pressed ? buttons().findIndex((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) : -1;
+    const touched = pointer.pressed && this.alive().find((u) => Math.hypot(u.x - x, u.y - y) < 50);
+    if (wasPressed("prev")) this[at] = (this[at] + list.length - 1) % list.length;
+    if (wasPressed("next")) this[at] = (this[at] + 1) % list.length;
+    if (btn >= 0) return this.choose(btn);
+    if (this.phase === "menu") return num >= 0 ? this.choose(num) : wasPressed("action") && this.choose(this.sel);
+    if (wasPressed("back")) return Object.assign(this, { phase: "menu", msg: this.actor.name + "'s turn" });
+    const pick = num >= 0 ? list[num] : wasPressed("action") ? list[this.tsel] : list.includes(touched) && touched;
+    if (pick) this.act(this.actor, this.actor.acts[this.sel], pick);
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+game.start(); game.state = "title"; // the first battle shows behind the title
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `bold ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function bar(x, y, w, h, share, color) { ctx.fillStyle = "#0009"; ctx.fillRect(x, y, w, h); ctx.fillStyle = color; ctx.fillRect(x, y, w * share, h); }
+function screen(big, line, hint) {
+  ctx.fillStyle = "#0a0c10c0"; ctx.fillRect(0, 0, W, H);
+  text(big, W / 2, H / 2 - 50, 62);
+  text(line, W / 2, H / 2 + 8, 22);
+  text(hint, W / 2, H / 2 + 52, 17, "center", COLORS.dim);
+}
+// A hero or an enemy, faint when down; its health bar blue with a shield, orange burning.
+function unit(u) {
+  const x = u.x + u.lunge * 50, y = u.y;
+  ctx.globalAlpha = u.hp > 0 ? 1 : 0.2;
+  ctx.fillStyle = ctx.shadowColor = u.color; ctx.shadowBlur = 16;
+  ctx.beginPath();
+  if (u.foe) ctx.ellipse(x, y, u.size * 1.25, u.size, 0, 0, 7);
+  else { ctx.roundRect(x - 15, y - 18, 30, 42, 9); ctx.arc(x, y - 30, 12, 0, 7); }
+  ctx.fill(); ctx.shadowBlur = 0;
+  if (u.hp > 0) bar(x - 36, y + 46, 72, 6, u.hp / u.max, u.shield > 0 ? COLORS.shield : u.burn > 0 ? COLORS.burn : u.foe ? COLORS.hurt : COLORS.hp);
+  ctx.globalAlpha = 1;
+}
+function draw() {
+  const g = game, a = g.actor;
+  ctx.fillStyle = COLORS.bg; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = COLORS.floor; ctx.fillRect(0, 220, W, 174); // the hollow's floor
+  g.units().forEach(unit);
+  if (g.state === "title") return screen(TITLE, "Three heroes, harder and harder battles",
+    "Space or tap to start  ·  choose with 1 to 4, arrows and Enter, or taps  ·  X back  ·  P pause");
+  if (g.phase === "target") g.targets().forEach((u, i) => { // numbered targets, the chosen one gold
+    ctx.strokeStyle = i === g.tsel ? COLORS.pick : "#ffffff55"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(u.x, u.y - 4, 58, 0, 7); ctx.stroke();
+    text(String(i + 1), u.x + 52, u.y - 54, 20, "center", i === g.tsel ? COLORS.pick : COLORS.dim);
+  });
+  for (const f of g.floats) { ctx.globalAlpha = Math.min(1, f.life * 2); text(f.text, f.x, f.y, 24, "center", f.color); }
+  ctx.globalAlpha = 1;
+  text("Turn order", 24, 34, 14, "left", COLORS.dim); // now (big), then next
+  [a, ...g.order(9)].forEach((u, i) => text(u.name[0], 140 + i * 40 + (i && 14), 34, i ? 20 : 30, "center", u.color));
+  text("Battle " + (g.round + 1), W - 24, 34, 16, "right", COLORS.dim);
+  text(g.msg, W / 2, 372, 19);
+  ctx.fillStyle = COLORS.panel; ctx.fillRect(0, 394, W, H - 394);
+  g.heroes.forEach((h, i) => { // the party
+    const y = 418 + i * 40;
+    text((h === a ? "▸ " : "") + h.name, 18, y, 17, "left", h.hp > 0 ? h.color : COLORS.dim);
+    bar(104, y - 6, 150, 10, h.hp / h.max, COLORS.hp);
+    text(`${h.hp}/${h.max}  ${h.mp} MP` + (h.shield > 0 ? "  shield " + h.shield : "") + (h.burn > 0 ? "  burning" : "") + (h.guard ? "  defending" : ""), 264, y - 2, 14, "left", COLORS.dim);
+  });
+  buttons().forEach((b, i) => { // actions, dim without the MP
+    const act = ACTIONS[a.acts[i]], on = i === g.sel && g.phase !== "wait";
+    ctx.fillStyle = on ? "#2a2f3d" : "#181b24"; ctx.strokeStyle = on ? COLORS.pick : "#2a2f3c"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 10); ctx.fill(); ctx.stroke();
+    text(`${i + 1}  ${act.name}${act.mp ? "  · " + act.mp + " MP" : ""}`, b.x + 16, b.y + 25, 18, "left", a.mp >= act.mp ? COLORS.text : COLORS.dim);
+  });
+  if (g.state === "paused") screen("Paused", "", "P to go on");
+  else if (g.state !== "playing") screen(g.state === "won" ? "Victory!" : "Defeat", `Battles won: ${g.wins}  ·  best ${g.best}`,
+    g.state === "won" ? "Space or tap for the next, stronger battle" : "Space or tap to try again");
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

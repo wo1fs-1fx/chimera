@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -23,11 +24,16 @@ import (
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
+	// The 3D logo's clips (web/chimera-3d): not every system's MIME table knows these,
+	// and a browser won't play a video sent as application/octet-stream.
+	_ = mime.AddExtensionType(".webm", "video/webm")
+	_ = mime.AddExtensionType(".mov", "video/quicktime")
 	files := http.FileServer(http.FS(static))
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
 	}))
+	mux.HandleFunc("GET /model-viewer", serveViewer3D)
 
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"app": "chimera", "version": Version})
@@ -64,6 +70,7 @@ func (a *App) routes() http.Handler {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
+	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
 
 	mux.HandleFunc("POST /api/settings", a.handleSettings)
@@ -190,6 +197,10 @@ func (a *App) routes() http.Handler {
 	a.chatRoutes(mux)
 	a.driveRoutes(mux)
 	a.memoryRoutes(mux)
+	a.skillRoutes(mux)
+	a.styleRoutes(mux)
+	a.docRoutes(mux)
+	a.shelfRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -202,6 +213,22 @@ func (a *App) routes() http.Handler {
 		case "plugins": // where plugins get installed
 			dir = filepath.Join(a.dataDir, "plugins")
 			_ = os.MkdirAll(dir, 0o755)
+		case "skills": // the skills folder (skills.go)
+			dir = a.skills.dir
+			_ = os.MkdirAll(dir, 0o755)
+		case "shelf": // the assets kept to use again (shelf.go)
+			dir = a.shelf.dir
+			_ = os.MkdirAll(dir, 0o755)
+		case "styles": // the style lab's rounds and grades (styles.go)
+			dir = a.styles.dir
+			_ = os.MkdirAll(dir, 0o755)
+		case "skill":
+			sk, ok := a.skills.Get(req.ID)
+			if !ok {
+				writeErr(w, 404, "There's no skill of that name.")
+				return
+			}
+			dir = sk.Dir
 		case "plugin", "head-try": // one Head's folder, or what trying it made
 			p := a.tools.Plugin(req.ID)
 			if p == nil {
@@ -322,6 +349,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		PoolAddr               *string   `json:"pool_addr"`
 		LendPlugins            *bool     `json:"lend_plugins"`
 		UnsandboxedHeads       *bool     `json:"unsandboxed_heads"`
+		ReplyMax               *int      `json:"reply_max"`
 	}
 	if err := readJSON(r, &req, 1<<16); err != nil {
 		writeErr(w, 400, "bad request")
@@ -333,6 +361,15 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newURL := ""
+	if req.DeviceName != nil && strings.TrimSpace(*req.DeviceName) != "" {
+		defer func() { // the network this computer hosts is named after it (Hub.FollowName)
+			a.hubMu.Lock()
+			if a.hub != nil {
+				a.hub.FollowName(a.config().DeviceName)
+			}
+			a.hubMu.Unlock()
+		}()
+	}
 	a.updateConfig(func(c *Config) {
 		if req.DeviceName != nil && strings.TrimSpace(*req.DeviceName) != "" {
 			c.DeviceName = strings.TrimSpace(*req.DeviceName)
@@ -388,6 +425,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.UnsandboxedHeads != nil {
 			c.UnsandboxedHeads = *req.UnsandboxedHeads
+		}
+		if req.ReplyMax != nil {
+			c.ReplyMax = replyMaxOK(*req.ReplyMax)
 		}
 		if req.LendPlugins != nil {
 			c.LendPlugins = *req.LendPlugins
@@ -445,6 +485,49 @@ func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 	}
 	a.ollama.Refresh()
+}
+
+// handleRemoveModel deletes a model from this computer's Ollama ({name}), unless a step
+// or a chat here is using it right now. It's unloaded first; its files go for good.
+func (a *App) handleRemoveModel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &req, 4096); err != nil || strings.TrimSpace(req.Name) == "" {
+		writeErr(w, 400, "which model?")
+		return
+	}
+	if !a.ollama.Running() {
+		writeErr(w, 409, "Ollama isn't running, so nothing can be removed now.")
+		return
+	}
+	var have ModelInfo
+	found := false
+	for _, m := range a.ollama.State().Models {
+		if normModel(m.Name) == normModel(req.Name) {
+			have, found = m, true
+		}
+	}
+	if !found {
+		writeErr(w, 404, "That model isn't on this computer.")
+		return
+	}
+	if a.node != nil && a.node.runningModel(have.Name) {
+		writeErr(w, 409, have.Name+" is working on a step right now. Try again when it's done.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	c := a.ollama.Client()
+	_ = c.Unload(ctx, have.Name) // a chat that has it loaded loses it; that's what removing means
+	if err := c.Delete(ctx, have.Name); err != nil {
+		writeErr(w, 409, "Ollama couldn't remove it: "+err.Error())
+		return
+	}
+	log.Printf("Removed %s (%.1f GB)", have.Name, float64(have.SizeBytes)/1e9)
+	a.ollama.Refresh()
+	a.ollama.check() // the list is new before the page hears back
+	writeJSON(w, 200, map[string]any{"removed": have.Name, "freed": have.SizeBytes})
 }
 
 func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {

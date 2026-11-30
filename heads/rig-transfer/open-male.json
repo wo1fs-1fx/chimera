@@ -1,0 +1,30 @@
+{
+  "name": "open-male",
+  "rig": "~/assets/quaternius/Universal Base Characters[Standard]/Base Characters/Godot - UE/Superhero_Male_FullBody.gltf",
+  "parts": ["SuperHero_Male", "Eyes", "Eyebrows"],
+  "skip_source": ["Eyes", "Eyebrows"],
+  "anims": {
+    "Idle": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Idle_Loop"},
+    "Walk": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Walk_Loop"},
+    "Run": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Jog_Fwd_Loop"},
+    "Sprint": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Sprint_Loop"},
+    "JumpStart": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Jump_Start"},
+    "JumpLoop": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Jump_Loop"},
+    "JumpLand": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Jump_Land"},
+    "Roll": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Roll"},
+    "Punch": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Punch_Jab"},
+    "SwordAttack": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Sword_Attack"},
+    "SpellCast": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Spell_Simple_Shoot"},
+    "GetHit": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Hit_Chest"},
+    "Death": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Death01"},
+    "Interact": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Interact"},
+    "PistolIdle": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Idle_Loop"},
+    "PistolAim": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Aim_Neutral"},
+    "PistolAimUp": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Aim_Up"},
+    "PistolAimDown": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Aim_Down"},
+    "PistolShoot": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Shoot"},
+    "PistolReload": {"file": "~/assets/quaternius/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb", "action": "Pistol_Reload"}
+  },
+  "fps": 24,
+  "picture": "grey"
+}

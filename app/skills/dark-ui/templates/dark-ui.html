@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dark UI kit</title>
+<style>
+/* ===== Tokens: change these first, everything below uses them ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --faint: #6b737d;
+  --accent: #5fd3ff; --accent-ink: #062330; --accent-soft: rgba(95, 211, 255, .14);
+  --ok: #57d9a3; --warn: #ffc857; --danger: #ff6b6b; --danger-ink: #2b0b0b;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --fs-xs: 12px; --fs-sm: 13px; --fs: 15px; --fs-lg: 18px; --fs-2xl: 34px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-sm: 6px; --r: 10px; --r-lg: 16px; --r-full: 999px;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .45); --shadow-2: 0 10px 30px rgba(0, 0, 0, .45); --shadow-3: 0 24px 70px rgba(0, 0, 0, .6);
+  --ring: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
+  --speed: 150ms;
+}
+
+/* ===== Base ===== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body { margin: 0; color: var(--text); font: var(--fs)/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p { margin: 0; }
+:focus-visible { outline: none; box-shadow: var(--ring); }
+.muted { color: var(--muted); }
+
+/* ===== Components ===== */
+.btn { display: inline-flex; align-items: center; gap: var(--s2); height: 38px; padding: 0 var(--s4); border: 1px solid transparent;
+  border-radius: var(--r); font: 600 var(--fs-sm)/1 var(--font); cursor: pointer; transition: var(--speed); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-secondary { background: var(--raised); color: var(--text); border-color: var(--border); }
+.btn-secondary:hover:not(:disabled) { background: var(--overlay); border-color: var(--border-strong); }
+.btn-ghost { background: transparent; color: var(--muted); }
+.btn-ghost:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.btn-danger { background: var(--danger); color: var(--danger-ink); }
+
+.field { display: grid; gap: var(--s1); font-size: var(--fs-sm); color: var(--muted); }
+.input, .select { height: 38px; padding: 0 var(--s3); border: 1px solid var(--border); border-radius: var(--r);
+  background: var(--bg); color: var(--text); font: var(--fs-sm) var(--font); }
+.input:focus, .select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.check { display: inline-flex; align-items: center; gap: var(--s2); font-size: var(--fs-sm); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.switch { position: relative; width: 40px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-full);
+  background: var(--raised); cursor: pointer; transition: var(--speed); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: var(--speed); }
+.switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--accent-ink); }
+
+.tablist { display: flex; gap: var(--s1); margin-bottom: var(--s4); border-bottom: 1px solid var(--border); }
+.tab { margin-bottom: -1px; padding: var(--s2) var(--s3); border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--muted); font: 600 var(--fs-sm) var(--font); cursor: pointer; }
+.tab:hover, .tab[aria-selected="true"] { color: var(--text); }
+.tab[aria-selected="true"] { border-bottom-color: var(--accent); }
+
+.card { padding: var(--s5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
+.card > h2 { margin-bottom: var(--s4); color: var(--muted); font-size: var(--fs-xs); letter-spacing: .12em; text-transform: uppercase; }
+
+.menu-wrap { position: relative; display: inline-block; }
+.menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; min-width: 180px; padding: var(--s1);
+  background: var(--overlay); border: 1px solid var(--border-strong); border-radius: var(--r); box-shadow: var(--shadow-2); }
+.menu button { display: block; width: 100%; padding: var(--s2) var(--s3); border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--text); font: var(--fs-sm) var(--font); text-align: left; cursor: pointer; }
+.menu button:hover, .menu button:focus-visible { background: var(--accent-soft); box-shadow: none; }
+.menu .danger { color: var(--danger); }
+.menu hr { margin: var(--s1) 0; border: 0; border-top: 1px solid var(--border); }
+
+dialog.modal { width: min(440px, calc(100vw - 32px)); padding: var(--s5); color: var(--text); background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-3); }
+dialog.modal::backdrop { background: rgba(5, 6, 8, .66); backdrop-filter: blur(3px); }
+dialog.modal h3 { margin-bottom: var(--s2); font-size: var(--fs-lg); }
+
+.toasts { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 100; display: grid; gap: var(--s2); }
+.toast { padding: var(--s3) var(--s4); background: var(--overlay); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent);
+  border-radius: var(--r); box-shadow: var(--shadow-2); font-size: var(--fs-sm); animation: toast-in .2s ease-out; }
+.toast.ok { border-left-color: var(--ok); }
+.toast.danger { border-left-color: var(--danger); }
+@keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+
+.bar { height: 8px; overflow: hidden; border-radius: var(--r-full); background: var(--raised); }
+.bar > i { display: block; width: var(--value, 50%); height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s; }
+.bar.health > i { background: var(--ok); }
+.bar.health.mid > i { background: var(--warn); }
+.bar.health.low > i { background: var(--danger); }
+
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); text-align: left; }
+.table th { color: var(--muted); font-weight: 600; border-bottom-color: var(--border-strong); }
+.table tr:last-child td { border-bottom: 0; }
+.table .num { text-align: right; }
+
+.hud { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s5); padding: var(--s2) var(--s4); border: 1px solid var(--border);
+  border-radius: var(--r-full); background: rgba(16, 18, 21, .85); backdrop-filter: blur(6px); font: 700 var(--fs-sm) var(--font); }
+.hud .k { margin-right: var(--s1); color: var(--muted); font-weight: 600; }
+.hud .lives { color: var(--danger); letter-spacing: 2px; }
+.hud .bar { width: 120px; }
+
+/* ===== This page's layout, not the kit ===== */
+.page { display: grid; gap: var(--s6); max-width: 1120px; margin: 0 auto; padding: var(--s7) var(--s5); }
+.intro { display: grid; gap: var(--s3); }
+.intro h1 { font-size: var(--fs-2xl); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--s5); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.stack { display: grid; gap: var(--s4); }
+</style>
+</head>
+<body>
+<main class="page">
+<header class="intro">
+  <h1>Dark UI kit</h1>
+  <p class="muted">Tokens and components for dark pages, apps and game menus.</p>
+  <div class="hud" aria-label="Game HUD">
+    <span><span class="k">Score</span>12,480</span>
+    <span><span class="k">Lives</span><span class="lives" id="lives">♥♥♥</span></span>
+    <span class="row"><span class="k">HP</span><span class="bar health" id="hp" role="progressbar" aria-valuenow="70" style="--value: 70%"><i></i></span></span>
+    <button class="btn btn-ghost" id="take-hit">Take a hit</button>
+  </div>
+</header>
+<div class="grid">
+  <section class="card"><h2>Buttons</h2><div class="row">
+    <button class="btn btn-primary">Primary</button><button class="btn btn-secondary">Secondary</button><button class="btn btn-ghost">Ghost</button>
+    <button class="btn btn-danger">Delete</button><button class="btn btn-secondary" disabled>Disabled</button>
+  </div></section>
+
+  <section class="card"><h2>Inputs</h2><div class="stack">
+    <label class="field">Player name<input class="input" placeholder="Type a name"></label>
+    <label class="field">Difficulty<select class="select"><option>Easy</option><option selected>Normal</option><option>Hard</option></select></label>
+    <div class="row"><label class="check"><input type="checkbox" checked> Show hints</label>
+      <button class="switch" role="switch" aria-checked="true" aria-label="Sound"></button><span class="muted">Sound</span></div>
+  </div></section>
+
+  <section class="card"><h2>Tabs</h2>
+    <div class="tablist" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" aria-controls="tab-1">Overview</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="tab-2" tabindex="-1">Stats</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="tab-3" tabindex="-1">Settings</button>
+    </div>
+    <p id="tab-1" role="tabpanel" class="muted">Arrow keys move between tabs.</p>
+    <p id="tab-2" role="tabpanel" class="muted" hidden>42 games, 31 wins, a best streak of 9.</p>
+    <p id="tab-3" role="tabpanel" class="muted" hidden>Settings live here.</p>
+  </section>
+
+  <section class="card"><h2>Menu</h2><div class="menu-wrap">
+    <button class="btn btn-secondary" id="menu-btn" aria-haspopup="menu" aria-expanded="false">Actions ▾</button>
+    <div class="menu" id="menu" role="menu" hidden>
+      <button role="menuitem" data-say="Renamed">Rename</button><button role="menuitem" data-say="Duplicated">Duplicate</button><hr>
+      <button role="menuitem" class="danger" data-say="Deleted" data-kind="danger">Delete</button>
+    </div>
+  </div></section>
+
+  <section class="card"><h2>Dialog and toast</h2><div class="row">
+    <button class="btn btn-primary" data-open-modal="dialog">Open dialog</button><span class="muted">Save shows a toast.</span>
+  </div></section>
+
+  <section class="card"><h2>Bars</h2><div class="stack">
+    <div class="field">Download 62%<span class="bar" role="progressbar" aria-valuenow="62" style="--value: 62%"><i></i></span></div>
+  </div></section>
+
+  <section class="card"><h2>Table</h2><table class="table">
+    <thead><tr><th>#</th><th>Player</th><th class="num">Score</th></tr></thead>
+    <tbody><tr><td>1</td><td>Nova</td><td class="num">48,210</td></tr><tr><td>2</td><td>Kite</td><td class="num">39,775</td></tr></tbody>
+  </table></section>
+</div>
+</main>
+
+<dialog class="modal" id="dialog" aria-labelledby="dialog-title">
+  <form class="stack" id="dialog-form">
+    <div><h3 id="dialog-title">Save your game?</h3><p class="muted">Name it to find it later.</p></div>
+    <label class="field">Name<input class="input" id="save-name" value="Level 3" autofocus></label>
+    <div class="row" style="justify-content: flex-end"><button type="button" class="btn btn-ghost" id="cancel">Cancel</button><button type="button" class="btn btn-primary" id="save">Save</button></div>
+  </form>
+</dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+// ===== A little JavaScript for the parts that need it =====
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const ui = {
+  // Show a tab: its button, or its panel's id.
+  setTab(tab) {
+    const t = typeof tab === "string" ? $(`[role=tab][aria-controls="${tab}"]`) : tab;
+    for (const x of t ? $$("[role=tab]", t.closest("[role=tablist]")) : []) {
+      x.setAttribute("aria-selected", x === t);
+      x.tabIndex = x === t ? 0 : -1;
+      document.getElementById(x.getAttribute("aria-controls")).hidden = x !== t;
+    }
+  },
+  // A modal <dialog>: nothing behind it can be reached; Esc closes it.
+  openModal(id = "dialog") { const d = document.getElementById(id); if (!d.open) d.showModal(); },
+  closeModal(id = "dialog") { const d = document.getElementById(id); if (d.open) d.close(); },
+  toast(text, kind = "", ms = 3000) {
+    const t = document.createElement("div");
+    t.className = "toast " + kind;
+    t.textContent = text;
+    $("#toasts").appendChild(t);
+    setTimeout(() => t.remove(), ms);
+    return t;
+  },
+  // A bar's value, 0 to 100; a health bar turns amber, then red, as it falls.
+  setBar(bar, value) {
+    const el = typeof bar === "string" ? $(bar) : bar, v = Math.max(0, Math.min(100, value));
+    el.style.setProperty("--value", v + "%");
+    el.setAttribute("aria-valuenow", v);
+    if (el.classList.contains("health")) { el.classList.toggle("low", v <= 25); el.classList.toggle("mid", v > 25 && v <= 55); }
+  },
+};
+window.ui = ui;
+
+// Tabs, and the menu: its button opens it; Esc, a choice or a click elsewhere closes it.
+for (const t of $$("[role=tab]")) t.addEventListener("click", () => ui.setTab(t));
+const menu = $("#menu"), menuBtn = $("#menu-btn");
+function setMenu(open) {
+  menu.hidden = !open;
+  menuBtn.setAttribute("aria-expanded", String(open));
+  if (open) menu.querySelector("button").focus();
+}
+menuBtn.addEventListener("click", () => setMenu(menu.hidden));
+menu.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  setMenu(false);
+  menuBtn.focus();
+  ui.toast(b.dataset.say || b.textContent, b.dataset.kind || "");
+});
+document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest(".menu-wrap")) setMenu(false); });
+document.addEventListener("keydown", (e) => {
+  const tab = e.target.closest && e.target.closest("[role=tab]"), arrow = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[e.code];
+  if (tab && (e.code === "ArrowRight" || e.code === "ArrowLeft")) {
+    const tabs = $$("[role=tab]", tab.closest("[role=tablist]")), next = tabs[(tabs.indexOf(tab) + arrow + tabs.length) % tabs.length];
+    ui.setTab(next);
+    next.focus();
+    e.preventDefault();
+  } else if (!menu.hidden && e.code === "Escape") {
+    setMenu(false);
+    menuBtn.focus();
+  } else if (!menu.hidden && (e.code === "ArrowDown" || e.code === "ArrowUp")) {
+    const items = $$("button", menu);
+    items[(items.indexOf(document.activeElement) + arrow + items.length) % items.length].focus();
+    e.preventDefault();
+  }
+});
+
+// The dialog.
+const dialog = $("#dialog");
+for (const b of $$("[data-open-modal]")) b.addEventListener("click", () => ui.openModal(b.dataset.openModal));
+dialog.addEventListener("keydown", (e) => { if (e.code === "Escape") { e.preventDefault(); ui.closeModal(); } });
+dialog.addEventListener("click", (e) => { // a click outside it
+  const r = dialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) ui.closeModal();
+});
+function save() { ui.closeModal(); ui.toast("Saved “" + ($("#save-name").value.trim() || "Untitled") + "”", "ok"); }
+$("#save").addEventListener("click", save);
+$("#dialog-form").addEventListener("submit", (e) => { e.preventDefault(); save(); }); // Enter in the name
+$("#cancel").addEventListener("click", () => ui.closeModal());
+
+// The switch, and the HUD's demo button.
+for (const sw of $$(".switch")) sw.addEventListener("click", () => sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true")));
+let hp = 70, lives = 3;
+$("#take-hit").addEventListener("click", () => {
+  hp = Math.max(0, hp - 25);
+  if (hp === 0 && lives > 0) { lives--; hp = 100; ui.toast("Lost a life", "danger"); }
+  $("#lives").textContent = "♥".repeat(lives) || "–";
+  ui.setBar("#hp", hp);
+});
+</script>
+</body>
+</html>

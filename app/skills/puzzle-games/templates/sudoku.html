@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sudoku</title>
+<style>
+  :root { --cell: min(9.6vmin, 60px); --line: #5d6a80; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 28px; padding: 16px; box-sizing: border-box;
+    background: #101318; color: #eef1f4; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; }
+  #board { display: grid; grid-template-columns: repeat(9, var(--cell)); border: 3px solid var(--line); border-radius: 10px; overflow: hidden; background: #161a21; touch-action: none; }
+  #board div { height: var(--cell); display: grid; place-items: center; border: solid #2a3240; border-width: 0 1px 1px 0; cursor: pointer;
+    font: 600 calc(var(--cell) * .54)/1 system-ui, sans-serif; color: #5fd3ff; }
+  #board div:nth-child(9n + 3), #board div:nth-child(9n + 6) { border-right: 3px solid var(--line); }
+  #board div:nth-child(n + 19):nth-child(-n + 27), #board div:nth-child(n + 46):nth-child(-n + 54) { border-bottom: 3px solid var(--line); }
+  #board .given { color: #eef1f4; font-weight: 800; } #board .hint { color: #7cf2c2; }
+  .peer { background: #1c222c; } .same { background: #26344a; } .sel { background: #2d4d68; } #board .bad { color: #ff5f6d; background: #3a1d26; }
+  #board .notes { grid-template-columns: repeat(3, 1fr); font: 500 calc(var(--cell) * .24)/1 system-ui, sans-serif; color: #9aa4b2; }
+  #board.done div { color: #7cf2c2; }
+  aside { width: 260px; display: grid; gap: 10px; } h1 { margin: 0; font-size: 30px; } .dim, #status { color: #8a929c; } #status { min-height: 42px; }
+  #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; } #pad button { font-size: 24px; padding: 10px 0; } #pad .used { opacity: .3; }
+  button { font: 700 15px system-ui, sans-serif; color: #eef1f4; background: #1e242e; border: 0; border-radius: 10px; padding: 9px 12px; margin: 0 4px 4px 0; cursor: pointer; }
+  button.on, .main { background: #5fd3ff; color: #101318; }
+  .over { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: #0a0c10e8; }
+  .over h1 { font-size: 60px; } .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<aside>
+  <h1>Sudoku</h1>
+  <div id="info" class="dim"></div>
+  <div id="pad"></div>
+  <div><button id="notes" data-act="note">Notes (N)</button><button data-act="erase">Erase (⌫)</button><button data-act="hint">Hint (H)</button>
+    <button data-act="check">Check (C)</button><button data-act="pause">Pause (P)</button><button data-act="menu">New</button></div>
+  <div id="status"></div>
+</aside>
+<div id="title" class="over">
+  <h1>Sudoku</h1>
+  <div>Fill the grid so every row, every column and every 3 × 3 box holds each of 1 to 9 once.</div>
+  <div class="dim">Tap a square, then a number · Notes puts small pencil marks · Hint fills a square · Check marks mistakes</div>
+  <div class="dim">Keys: arrows or WASD, 1 to 9 (with Shift, a note), Backspace, N notes, H hint, C check, P pause</div>
+  <div><button data-level="0" class="main">Easy (Space)</button> <button data-level="1">Medium</button> <button data-level="2">Hard</button></div>
+</div>
+<div id="paused" class="over hide"><h1>Paused</h1><button class="main" data-act="pause">Go on (P)</button></div>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const LEVELS = [{ name: "Easy", clues: 38 }, { name: "Medium", clues: 30 }, { name: "Hard", clues: 24 }]; // about how many numbers it starts with
+const BEST_KEY = "sudoku-best";
+
+// ===== Saved best times, by level: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return JSON.parse(localStorage.getItem(BEST_KEY)) || {}; } catch (e) { return {}; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, JSON.stringify(v)); } catch (e) {} }
+
+// ===== Random numbers that can be repeated: game.seed(n) makes the same puzzle again =====
+let seed = Date.now() % 2147483646 + 1;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const mix = (a) => { for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; };
+
+// ===== Puzzles: a solver, and puzzles with one solution =====
+// A grid is 81 numbers row by row, 0 for empty. A square's units: its row (0-8), its column (9-17) and its box (18-26).
+const UNITS = Array.from({ length: 81 }, (_, i) => [Math.floor(i / 9), 9 + (i % 9), 18 + Math.floor(i / 27) * 3 + Math.floor((i % 9) / 3)]);
+const PEERS = UNITS.map((u, i) => UNITS.map((_, j) => j).filter((j) => j !== i && UNITS[j].some((x) => u.includes(x)))); // the 20 it sees
+// The solutions of a grid, counted up to `limit` (the first one kept). shuffle tries the digits in a random order.
+function solve(grid, limit = 2, shuffle = false) {
+  const g = grid.slice(), used = Array(27).fill(0); // used[unit]: a bit for each digit in it
+  g.forEach((d, i) => { if (d) for (const u of UNITS[i]) used[u] |= 1 << d; });
+  let count = 0, first = null;
+  const go = () => {
+    let best = -1, free = 0, fewest = 10;
+    for (let i = 0; i < 81; i++) { // the empty square with the fewest digits left to try
+      if (g[i]) continue;
+      const [a, b, c] = UNITS[i], f = ~(used[a] | used[b] | used[c]) & 1022;
+      let n = 0;
+      for (let x = f; x; x &= x - 1) n++;
+      if (n < fewest) { best = i; free = f; fewest = n; if (n < 2) break; }
+    }
+    if (best < 0) { first = first || g.slice(); return ++count >= limit; } // all filled: a solution
+    const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((d) => free & (1 << d));
+    for (const d of shuffle ? mix(digits) : digits) {
+      g[best] = d;
+      for (const u of UNITS[best]) used[u] |= 1 << d;
+      if (go()) return true;
+      for (const u of UNITS[best]) used[u] &= ~(1 << d);
+    }
+    g[best] = 0;
+    return false;
+  };
+  go();
+  return { count, grid: first };
+}
+// A puzzle with one solution and about `clues` numbers: a full grid made at random, then numbers taken out while it keeps one solution.
+function generate(clues) {
+  const solution = solve(Array(81).fill(0), 1, true).grid, puzzle = solution.slice();
+  let left = 81;
+  for (const i of mix([...Array(81).keys()])) {
+    if (left <= clues) break;
+    puzzle[i] = 0;
+    if (solve(puzzle, 2).count === 1) left--;
+    else puzzle[i] = solution[i];
+  }
+  return { puzzle, solution };
+}
+
+// ===== The game =====
+const $ = (id) => document.getElementById(id), board = $("board");
+board.innerHTML = "<div></div>".repeat(81);
+$("pad").innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => `<button data-d="${d}">${d}</button>`).join("");
+const game = {
+  state: "title", // title, playing, paused, over (solved)
+  level: 0, given: [], values: Array(81).fill(0), notes: Array(81).fill(0), solution: [], hinted: new Set(), sel: 40, noting: false,
+  wrong: null, spent: 0, since: 0, best: loadBest(),
+  seed(n) { seed = n; },
+  start(level = this.level) {
+    const { puzzle, solution } = generate(LEVELS[level].clues);
+    Object.assign(this, { state: "playing", level, given: puzzle.map(Boolean), values: puzzle, solution, notes: Array(81).fill(0),
+      hinted: new Set(), sel: 40, wrong: null, spent: 0, since: performance.now() });
+    render();
+  },
+  time() { return Math.floor((this.spent + (this.state === "playing" ? performance.now() - this.since : 0)) / 1000); }, // seconds
+  select(i) { if (this.state === "playing") { this.sel = i; render(); } },
+  // Digit d for the selected square: its number (the same again takes it out), or a pencil mark on or off.
+  enter(d, note = this.noting) {
+    const i = this.sel;
+    if (this.state !== "playing" || this.given[i]) return;
+    this.wrong = null;
+    if (note) { if (!this.values[i]) this.notes[i] ^= 1 << d; }
+    else {
+      this.values[i] = this.values[i] === d ? 0 : d;
+      this.notes[i] = 0;
+      if (this.values[i]) for (const j of PEERS[i]) this.notes[j] &= ~(1 << d); // the mark goes from the squares it sees
+      this.hinted.delete(i);
+      this.solved();
+    }
+    render();
+  },
+  erase() { if (this.state === "playing" && !this.given[this.sel]) { this.values[this.sel] = this.notes[this.sel] = 0; this.wrong = null; render(); } },
+  note() { this.noting = !this.noting; render(); },
+  hint() { // the right number in the selected square, or else in the first square that's empty or wrong
+    if (this.state !== "playing") return;
+    const i = this.values[this.sel] !== this.solution[this.sel] ? this.sel : this.values.findIndex((v, j) => v !== this.solution[j]);
+    this.sel = i;
+    this.enter(this.solution[i], false);
+    this.hinted.add(i);
+    render();
+  },
+  check() { if (this.state === "playing") { this.wrong = this.values.flatMap((v, i) => (v && v !== this.solution[i] ? [i] : [])); render(); } },
+  pause() {
+    if (this.state === "playing") Object.assign(this, { state: "paused", spent: this.spent + performance.now() - this.since });
+    else if (this.state === "paused") Object.assign(this, { state: "playing", since: performance.now() });
+    render();
+  },
+  solved() {
+    if (this.values.some((v, i) => v !== this.solution[i])) return;
+    Object.assign(this, { state: "over", spent: this.spent + performance.now() - this.since });
+    if (!(this.best[this.level] <= this.time())) saveBest(Object.assign(this.best, { [this.level]: this.time() }));
+  },
+  menu() { this.state = "title"; render(); },
+};
+window.game = game; // for tests and the console
+
+// ===== Drawing =====
+const clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+function render() {
+  const g = game, v = g.values, sel = g.sel;
+  [...board.children].forEach((el, i) => {
+    const clash = v[i] && PEERS[i].some((j) => v[j] === v[i]); // the same number twice in a row, column or box
+    el.dataset.i = i;
+    el.className = [g.given[i] ? "given" : g.hinted.has(i) ? "hint" : "", i === sel ? "sel" : v[i] && v[i] === v[sel] ? "same" : PEERS[sel].includes(i) ? "peer" : "",
+      clash || (g.wrong && g.wrong.includes(i)) ? "bad" : "", !v[i] && g.notes[i] ? "notes" : ""].join(" ");
+    el.innerHTML = v[i] || (g.notes[i] ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => `<span>${g.notes[i] & (1 << d) ? d : ""}</span>`).join("") : "");
+  });
+  board.classList.toggle("done", g.state === "over");
+  for (const b of $("pad").children) b.classList.toggle("used", v.filter((x) => x === +b.dataset.d).length >= 9);
+  $("notes").classList.toggle("on", g.noting);
+  $("info").textContent = `${LEVELS[g.level].name} · ${clock(g.time())}` + (g.best[g.level] ? ` · best ${clock(g.best[g.level])}` : "");
+  $("status").textContent = g.state === "over" ? `Solved in ${clock(g.time())}${g.best[g.level] === g.time() ? ", a new best" : ""}! Space for another.`
+    : !g.wrong ? (g.noting ? "Notes on: digits put pencil marks." : "") : g.wrong.length ? `${g.wrong.length} wrong, in red.` : "Nothing wrong so far.";
+  $("title").classList.toggle("hide", g.state !== "title");
+  $("paused").classList.toggle("hide", g.state !== "paused");
+}
+setInterval(() => game.state === "playing" && render(), 1000);
+
+// ===== Input: taps (pointer events), buttons and keys =====
+board.onpointerdown = (e) => { const el = e.target.closest("[data-i]"); if (el) game.select(+el.dataset.i); };
+for (const b of document.querySelectorAll("button")) Object.assign(b, { onpointerdown: (e) => e.preventDefault(),
+  onclick: () => (b.dataset.d ? game.enter(+b.dataset.d) : b.dataset.level ? game.start(+b.dataset.level) : game[b.dataset.act]()) });
+const MOVES = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1, ArrowUp: -9, KeyW: -9, ArrowDown: 9, KeyS: 9 };
+const KEYS = { KeyN: "note", KeyH: "hint", KeyC: "check", KeyP: "pause", Backspace: "erase", Delete: "erase", Digit0: "erase", Escape: "menu" };
+window.addEventListener("keydown", (e) => {
+  const g = game, k = e.code, d = /^(Digit|Numpad)[1-9]$/.test(k) ? +k.slice(-1) : 0;
+  if (g.state === "title" && (d || k === "Space" || k === "Enter")) g.start(d && d <= 3 ? d - 1 : g.level);
+  else if (k === "Space" || k === "Enter") g.state === "over" ? g.menu() : g.state === "paused" && g.pause();
+  else if (g.state === "title") return;
+  else if (d) g.enter(d, e.shiftKey || g.noting);
+  else if (MOVES[k]) { const s = g.sel + MOVES[k]; if (s >= 0 && s < 81 && (Math.abs(MOVES[k]) === 9 || Math.floor(s / 9) === Math.floor(g.sel / 9))) g.select(s); }
+  else if (KEYS[k]) g[KEYS[k]]();
+  else return;
+  e.preventDefault();
+});
+render();
+</script>
+</body>
+</html>

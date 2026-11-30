@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fern &amp; Kiln</title>
+<style>
+/* ===== Tokens: change these first; everything below uses them ===== */
+:root {
+  color-scheme: dark;
+  --bg: #0f1011; --surface: #17191c; --raised: #202328; --border: #2a2e34; --border-strong: #3a3f47;
+  --text: #eeeff1; --muted: #a0a6ae; --accent: #b9f26b; --accent-ink: #1a2a00; --ok: #57d9a3;
+  --font: system-ui, sans-serif; --r: 12px;
+}
+
+/* ===== Base ===== */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); }
+h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; color: inherit; accent-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted, label { color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.btn { height: 42px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--raised); font-weight: 600; cursor: pointer; }
+.btn-primary, .chip:has(:checked) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn:disabled { opacity: .45; }
+.chip { display: grid; place-items: center; height: 34px; border-radius: 99px; color: var(--text); font-weight: 400; }
+.chip:focus-within { outline: 2px solid var(--accent); }
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.input { height: 42px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--bg); }
+.qty { width: 76px; }
+[hidden] { display: none !important; }
+
+/* ===== Header, filters, products ===== */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 12px 24px; background: #0f1011ee; border-bottom: 1px solid var(--border); }
+.brand { margin-right: auto; color: inherit; font-size: 20px; font-weight: 800; text-decoration: none; }
+.count { padding: 0 7px; border-radius: 99px; font-size: 13px; }
+main { max-width: 1160px; margin: 0 auto; padding: 28px 24px 60px; }
+h1 { margin-bottom: 18px; font-size: 34px; }
+.grid { display: grid; gap: 18px; margin-top: 20px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+.grid:empty::after { content: "Nothing matches."; color: var(--muted); }
+.product { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.product:hover { border-color: var(--accent); }
+.art { aspect-ratio: 4 / 3; border-radius: 10px; background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--c) 32%, transparent), transparent 62%), var(--raised); }
+.art svg { display: block; width: 100%; height: 100%; color: var(--c); }
+.info { display: grid; gap: 4px; padding: 14px; }
+.open { padding: 0; border: 0; background: none; font-weight: 700; text-align: left; cursor: pointer; }
+.open::after { content: ""; position: absolute; inset: 0; } /* the whole card */
+
+/* ===== A product's view: a dialog ===== */
+dialog { width: min(820px, calc(100% - 24px)); padding: 0; color: inherit; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 18px; }
+dialog::backdrop { background: #000b; }
+.view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.view .info { gap: 12px; padding: 24px; }
+.price { font-size: 22px; font-weight: 800; }
+.x { position: absolute; top: 12px; right: 12px; }
+fieldset { margin: 0; padding: 0; border: 0; }
+.swatch { appearance: none; width: 30px; height: 30px; margin: 8px 10px 0 0; border-radius: 50%; background: var(--c); cursor: pointer; }
+.swatch:checked { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent); }
+
+/* ===== The cart: a drawer, with checkout ===== */
+.drawer { position: fixed; inset: 0 0 0 auto; z-index: 20; width: min(420px, 100%); padding: 20px; overflow: auto; background: var(--surface); border-left: 1px solid var(--border-strong); transform: translateX(100%); visibility: hidden; transition: transform .3s, visibility .3s; }
+.open-cart .drawer { transform: none; visibility: visible; }
+.open-cart .scrim { position: fixed; inset: 0; z-index: 15; background: #000a; }
+.drawer .row { justify-content: space-between; margin-bottom: 16px; }
+.step, .sums { display: grid; gap: 14px; margin: 0; padding: 0; }
+.line { display: grid; grid-template-columns: 76px 1fr; gap: 12px; align-items: center; }
+.sums { grid-template-columns: 1fr auto; gap: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
+.sums dd { margin: 0; }
+.sums :nth-last-child(-n + 2) { color: var(--text); font-size: 18px; font-weight: 800; }
+label { display: grid; gap: 4px; font-size: 14px; }
+.done { color: var(--ok); }
+@media (max-width: 600px) { .top { flex-wrap: wrap; padding: 10px 16px; } .top .input { order: 3; flex: 1 1 100%; } main { padding-inline: 16px; } .grid { grid-template-columns: 1fr 1fr; gap: 12px; } }
+</style>
+</head>
+<body>
+<div id="page">
+<header class="top">
+  <a class="brand" href="#">Fern &amp; Kiln</a>
+  <input class="input" form="filters" name="q" type="search" placeholder="Search the shop" aria-label="Search the shop">
+  <button class="btn" id="cart-btn">Cart <span class="count btn-primary" id="cart-count">0</span></button>
+</header>
+<main>
+  <h1>Homeware for slow mornings</h1>
+  <form class="row" id="filters">
+    <div class="row" id="cats" role="radiogroup" aria-label="Category"></div>
+    <label class="row">Up to <b id="max-out"></b><input type="range" name="max" min="10"></label>
+    <label class="row">Sort <select class="input" name="sort"><option value="">Featured</option><option value="low">Lowest price</option><option value="high">Highest price</option><option value="rating">Top rated</option></select></label>
+  </form>
+  <div class="grid" id="grid"></div>
+</main>
+</div>
+
+<dialog id="dlg" aria-labelledby="v-name"><button class="btn x" id="v-close" aria-label="Close">×</button><div class="view" id="view"></div></dialog>
+
+<aside class="drawer" id="drawer" aria-labelledby="d-title">
+  <div class="row"><h2 id="d-title">Your cart</h2><button class="btn" id="d-close" aria-label="Close">×</button></div>
+  <div class="step" id="cart"><p class="muted" id="empty">Your cart is empty.</p><ul class="step" id="lines"></ul><dl class="sums" id="sums"></dl><button class="btn btn-primary" id="to-checkout">Check out</button></div>
+  <form class="step" id="checkout" hidden>
+    <label>Name<input class="input" name="name" required></label>
+    <label>Email<input class="input" name="email" type="email" required></label>
+    <label>Address<input class="input" name="address" required></label>
+    <p class="muted">No payment is taken: it's a demo.</p>
+    <button class="btn btn-primary">Place order</button>
+  </form>
+  <div class="step" id="placed" hidden><p class="price done">✓ Order placed</p><p id="placed-text"></p></div>
+</aside>
+<div class="scrim" id="scrim"></div>
+
+<script>
+// ===== The shop =====
+const PRODUCTS = [ // price in dollars; colors: [name, hex]; stock 0 is sold out; art: mug, vase or lamp
+  { id: "mug", name: "Stoneware mug", price: 18, category: "Kitchen", rating: 4.8, stock: 24, art: "mug", colors: [["Sand", "#d8c09c"], ["Moss", "#86a36f"], ["Ink", "#6f83b8"]], about: "Thrown by hand; holds 350 ml." },
+  { id: "vase", name: "Bud vase", price: 22, category: "Decor", rating: 4.5, stock: 10, art: "vase", colors: [["Sage", "#9bb58e"], ["Rust", "#c0693f"]], about: "For one stem from the garden." },
+  { id: "floor", name: "Floor vase", price: 64, category: "Decor", rating: 4.9, stock: 0, art: "vase", colors: [["Charcoal", "#8a909b"]], about: "Tall enough for branches." },
+  { id: "lamp", name: "Arc table lamp", price: 89, category: "Lighting", rating: 4.7, stock: 6, art: "lamp", colors: [["Brass", "#d1a85a"], ["Chalk", "#e8e6e1"]], about: "Warm, dimmable light for a desk." },
+];
+const TAX = 0.08, SHIPPING = 6, FREE_FROM = 75, KEY = "fern-kiln-cart"; // tax rate; shipping, free from this subtotal; the cart's key
+const ART = { // shapes in a 100 × 100 box
+  mug: '<rect x="25" y="32" width="42" height="46" rx="7"/><path d="M67 42h5a9 9 0 0 1 0 18h-5" fill="none" stroke="currentColor" stroke-width="6"/>',
+  vase: '<path d="M41 20h18v9c0 6 13 12 13 31s-9 21-22 21-22-3-22-21 13-25 13-31z"/>',
+  lamp: '<path d="M33 20h34l11 28H22z"/><rect x="47" y="48" width="6" height="26"/><rect x="33" y="74" width="34" height="7" rx="3"/>',
+};
+
+// ===== Helpers; the cart is kept in localStorage, inside try: a sandboxed preview refuses it =====
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const cents = (d) => Math.round(d * 100), money = (c) => "$" + (c / 100).toFixed(2), price = (p) => money(cents(p.price));
+const byId = (id) => PRODUCTS.find((p) => p.id === id), MAX = Math.max(...PRODUCTS.map((p) => p.price));
+const art = (p, c = p.colors[0][1]) => `<div class="art" style="--c:${c}"><svg viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="84" rx="30" ry="4" fill="#0007"/><g fill="currentColor">${ART[p.art]}</g></svg></div>`;
+function load() { try { return (JSON.parse(localStorage.getItem(KEY)) || []).filter((l) => byId(l.id)); } catch (e) { return []; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(cart)); return true; } catch (e) { return false; } }
+let cart = load(); // lines: { id, color: its index, qty }
+
+function render() { // the products that pass the filters; gives their ids
+  const f = Object.fromEntries(new FormData($("#filters"))), q = f.q.trim().toLowerCase(), by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, rating: (a, b) => b.rating - a.rating }[f.sort];
+  const list = PRODUCTS.filter((p) => (f.cat === "All" || p.category === f.cat) && p.price <= f.max && `${p.name} ${p.category} ${p.about}`.toLowerCase().includes(q)).sort(by || (() => 0));
+  $("#grid").innerHTML = list.map((p) => `<article class="product" data-id="${p.id}">${art(p)}
+    <div class="info"><h3><button class="open">${esc(p.name)}</button></h3><p class="muted">${esc(p.category)} · ★ ${p.rating}</p><b>${p.stock ? price(p) : "Sold out"}</b></div></article>`).join("");
+  $("#max-out").textContent = "$" + f.max;
+  return list.map((p) => p.id);
+}
+function drawCart() { // lines, sums and count; then it's saved
+  const t = shop.totals();
+  $("#lines").innerHTML = cart.map((l, i) => { const p = byId(l.id), [name, c] = p.colors[l.color]; return `<li class="line">${art(p, c)}<div><b>${esc(p.name)}</b><p class="muted">${esc(name)} · ${price(p)}</p>
+    <input class="input qty" type="number" min="0" max="${p.stock}" value="${l.qty}" data-i="${i}" aria-label="How many"> <button class="btn remove" data-i="${i}">Remove</button></div></li>`; }).join("");
+  $("#sums").innerHTML = Object.entries({ Subtotal: t.sub, Shipping: t.ship, Tax: t.tax, Total: t.total }).map(([k, v]) => `<dt>${k}</dt><dd>${k === "Shipping" && !v ? "Free" : money(v)}</dd>`).join("");
+  $("#empty").hidden = cart.length > 0;
+  $("#sums").hidden = $("#to-checkout").hidden = !cart.length;
+  $("#cart-count").textContent = t.count;
+  save();
+}
+
+// ===== window.shop, and the events that call it =====
+const dlg = $("#dlg"), form = $("#checkout"), F = $("#filters").elements;
+const shop = {
+  set(change) { for (const k in change) F[k].value = change[k]; return render(); }, // { cat, max, sort, q }
+  open(id) { // a product's view
+    const p = byId(id);
+    $("#view").innerHTML = `${art(p)}<div class="info"><h2 id="v-name">${esc(p.name)}</h2><p class="price">${price(p)}</p><p class="muted">${esc(p.about)}</p>
+      <fieldset><legend>Colour: <b id="v-color">${esc(p.colors[0][0])}</b></legend>${p.colors.map(([n, c], i) => `<input class="swatch" type="radio" name="color" value="${i}" style="--c:${c}" aria-label="${esc(n)}"${i ? "" : " checked"}>`).join("")}</fieldset>
+      <div class="row"><input class="input qty" id="v-qty" type="number" min="1" max="${p.stock || 1}" value="1" aria-label="How many"><button class="btn btn-primary" id="v-add" data-id="${p.id}"${p.stock ? "" : " disabled"}>${p.stock ? "Add to cart" : "Sold out"}</button></div></div>`;
+    if (!dlg.open) dlg.showModal();
+  },
+  close() { if (dlg.open) dlg.close(); },
+  add(id, color = 0, n = 1) { // no more than the stock; then the cart slides in
+    const p = byId(id), line = cart.find((l) => l.id === id && l.color === color);
+    if (!p?.stock) return false;
+    n = Math.max(1, n | 0);
+    if (line) line.qty = Math.min(p.stock, line.qty + n);
+    else cart.push({ id, color, qty: Math.min(p.stock, n) });
+    shop.close();
+    drawCart();
+    shop.cart(true);
+    return true;
+  },
+  setQty(i, n) { if (n > 0) cart[i].qty = Math.min(n | 0, byId(cart[i].id).stock); else cart.splice(i, 1); drawCart(); }, // line i; 0 removes it
+  totals() { // in cents
+    const sub = cart.reduce((s, l) => s + cents(byId(l.id).price) * l.qty, 0), ship = !sub || sub >= cents(FREE_FROM) ? 0 : cents(SHIPPING), tax = Math.round(sub * TAX);
+    return { sub, ship, tax, total: sub + ship + tax, count: cart.reduce((s, l) => s + l.qty, 0) };
+  },
+  cart(open) { // slides the cart in or out
+    document.body.classList.toggle("open-cart", open);
+    $("#page").inert = open;
+    (open ? $("#d-close") : $("#cart-btn")).focus();
+    if (!open) shop.step("cart");
+  },
+  step(name) { for (const s of ["cart", "checkout", "placed"]) $("#" + s).hidden = s !== name; },
+  place(values = {}) { // fills in values; if they're right, places the order (no payment) and gives its number
+    for (const k in values) form.elements[k].value = values[k];
+    if (!form.reportValidity()) return null; // the browser says what's wrong
+    const number = "FK-" + (Date.now() % 9000 + 1000), f = form.elements;
+    $("#placed-text").textContent = `Thanks, ${f.name.value.trim()}! Order ${number} for ${money(shop.totals().total)} is on its way; the receipt goes to ${f.email.value}.`;
+    cart = [];
+    drawCart();
+    form.reset();
+    shop.step("placed");
+    return number;
+  },
+};
+window.shop = shop;
+
+$("#cats").innerHTML = ["All", ...new Set(PRODUCTS.map((p) => p.category))].map((c, i) => `<label class="btn chip"><input type="radio" name="cat" value="${esc(c)}"${i ? "" : " checked"}>${esc(c)}</label>`).join("");
+F.max.max = F.max.value = MAX;
+document.oninput = (e) => { if (e.target.form?.id === "filters") render(); }; // the search box too
+$("#filters").onsubmit = (e) => e.preventDefault();
+$("#grid").onclick = (e) => { const c = e.target.closest(".product"); if (c) shop.open(c.dataset.id); };
+$("#v-close").onclick = shop.close;
+dlg.onkeydown = (e) => { if (e.code === "Escape") { e.preventDefault(); e.stopPropagation(); shop.close(); } }; // a scripted Esc too, and only this
+dlg.onclick = (e) => {
+  if (e.target === dlg) shop.close(); // the backdrop
+  if (e.target.id === "v-add") shop.add(e.target.dataset.id, +$("[name=color]:checked").value, +$("#v-qty").value);
+};
+dlg.onchange = (e) => { // a colour chosen
+  if (e.target.name !== "color") return;
+  const [name, c] = byId($("#v-add").dataset.id).colors[e.target.value];
+  $("#view .art").style.setProperty("--c", c);
+  $("#v-color").textContent = name;
+};
+$("#cart-btn").onclick = () => shop.cart(true);
+$("#d-close").onclick = $("#scrim").onclick = () => shop.cart(false);
+document.onkeydown = (e) => { if (e.code === "Escape" && document.body.classList.contains("open-cart")) shop.cart(false); };
+$("#lines").onchange = (e) => shop.setQty(+e.target.dataset.i, +e.target.value);
+$("#lines").onclick = (e) => { if (e.target.matches(".remove")) shop.setQty(+e.target.dataset.i, 0); };
+$("#to-checkout").onclick = () => { shop.step("checkout"); form.elements.name.focus(); };
+form.onsubmit = (e) => { e.preventDefault(); shop.place(); };
+render();
+drawCart();
+</script>
+</body>
+</html>

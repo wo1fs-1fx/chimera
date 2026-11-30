@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess</title>
+<style>
+  :root { --sq: min(10.5vmin, 72px); }
+  body { margin: 0; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 28px; padding: 16px;
+    background: #101318; color: #eef1f4; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #board { display: grid; grid-template-columns: repeat(8, var(--sq)); border: 10px solid #0a0c10; border-radius: 12px; touch-action: none; }
+  #board div { height: var(--sq); position: relative; display: grid; place-items: center; cursor: pointer; }
+  #board div, b { font: calc(var(--sq) * .8)/1 "Apple Symbols", "Segoe UI Symbol", "DejaVu Sans", serif; }
+  .l { background: #b1bacb; } .d { background: #5f6c84; } .check { background-image: radial-gradient(#ff5f6d, #ff5f6d00 72%); }
+  .w { color: #f6f7f9; -webkit-text-stroke: .026em #16191f; } .b { color: #16191f; text-shadow: 0 0 .04em #fffa; }
+  .last { box-shadow: inset 0 0 0 99px #ffd16666; } .sel { box-shadow: inset 0 0 0 99px #5fd3ff88; }
+  .dot::after, .ring::after { content: ""; position: absolute; border-radius: 50%; }
+  .dot::after { width: 28%; height: 28%; background: #0d0f1270; } .ring::after { inset: 5%; border: 6px solid #0d0f1270; }
+  aside { width: 300px; display: grid; gap: 10px; } h1 { margin: 0; font-size: 30px; } #status { font-size: 22px; font-weight: 800; }
+  .dim { color: #8a929c; } .dim b { font-size: 24px; } .dim span:not(:empty) { background: #b1bacb; border-radius: 8px; padding: 0 6px; }
+  button { font: 700 15px system-ui, sans-serif; color: inherit; background: #1e242e; border: 0; border-radius: 10px; padding: 11px 14px; margin: 0 4px 4px 0; cursor: pointer; }
+  .main { background: #5fd3ff; color: #101318; }
+  .over { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: #0a0c10e0; }
+  .over h1 { font-size: 64px; } #picks b { font-size: 54px; } .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<aside>
+  <h1>Chess</h1>
+  <div id="status"></div>
+  <div class="dim">You took <span id="tyou"></span></div>
+  <div class="dim">It took <span id="tcpu"></span></div>
+  <div><button id="undo">Undo (U)</button><button id="flip">Flip (F)</button><button id="newGame">New game (N)</button></div>
+</aside>
+<div id="title" class="over">
+  <h1>Chess</h1>
+  <div>Tap one of your pieces to see where it can go, then tap where it goes.</div>
+  <div class="dim">U takes back a move · F turns the board · N starts a new game</div>
+  <div><button id="white" class="main">Play White (Space)</button><button id="black">Play Black (B)</button></div>
+</div>
+<div id="picker" class="over hide">Promote to<div id="picks"></div></div>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const AI_DEPTH = 3, AI_MS = 800; // moves the computer looks ahead, and its most milliseconds
+const CPU_MS = 250;              // a pause before it thinks, so your move shows
+const VALUE = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" }; // coloured by CSS (.w, .b)
+
+// ===== The rules =====
+// A position: b, the 64 squares from a8 (0) to h1 (63), each "" or a FEN letter (White "PNBRQK", Black "pnbrqk"); turn "w" or "b";
+// castle, the rights left ("KQkq"); ep, the square a pawn just skipped (-1: none); half, moves since a capture or pawn move.
+const kind = (p) => p.toLowerCase(), side = (p) => (!p ? "" : p < "a" ? "w" : "b"), other = (s) => (s === "w" ? "b" : "w");
+const square = (s) => (8 - s[1]) * 8 + "abcdefgh".indexOf(s[0]); // "e2" is 52
+const ok = (i, j) => j >= 0 && j < 64 && Math.abs((j & 7) - (i & 7)) < 3; // a step from i to j stays on the board
+const KNIGHT = [-17, -15, -10, -6, 6, 10, 15, 17], ROOK = [-8, -1, 1, 8], BISHOP = [-9, -7, 7, 9], KING = ROOK.concat(BISHOP);
+const PIECES = { w: [..."PNBRQK"], b: [..."pnbrqk"] }, PAWN_AT = { w: [7, 9], b: [-9, -7] }; // where a pawn attacking a square is
+// Castling: the right, the king from and to, the rook from and to, the squares that must be empty.
+const CASTLING = [["K", 60, 62, 63, 61, [61, 62]], ["Q", 60, 58, 56, 59, [59, 58, 57]], ["k", 4, 6, 7, 5, [5, 6]], ["q", 4, 2, 0, 3, [3, 2, 1]]];
+const LOSES = { 0: "q", 4: "kq", 7: "k", 56: "Q", 60: "KQ", 63: "K" }; // a move from or to these squares ends those rights
+
+function parseFEN(fen) {
+  const [rows, turn = "w", castle = "-", ep = "-", half = 0, full = 1] = fen.trim().split(/\s+/), b = [];
+  for (const ch of rows.replace(/\//g, "")) for (let k = 0; k < (+ch || 1); k++) b.push(+ch ? "" : ch);
+  if (b.length !== 64) throw new Error("not a FEN: " + fen);
+  return { b, turn, castle: castle.replace("-", ""), ep: ep === "-" ? -1 : square(ep), half: +half, full: +full };
+}
+// Whether side `by` attacks square i.
+function attacked(b, i, by) {
+  const [P, N, B, R, Q, K] = PIECES[by], near = (steps, piece) => steps.some((x) => ok(i, i + x) && b[i + x] === piece);
+  if (near(PAWN_AT[by], P) || near(KNIGHT, N) || near(KING, K)) return true;
+  for (const x of KING) {
+    for (let j = i; ok(j, j + x); ) {
+      const p = b[(j += x)];
+      if (p) { if (p === Q || p === (ROOK.includes(x) ? R : B)) return true; break; }
+    }
+  }
+  return false;
+}
+const inCheck = (pos) => attacked(pos.b, pos.b.indexOf(pos.turn === "w" ? "K" : "k"), other(pos.turn));
+// The legal moves: { from, to, p (the piece), x (what it takes, or ""), promo, castle: [rook from, to], ep, after (the position
+// it makes) }. quiet: only captures, for the ends of the search.
+function moves(pos, quiet) {
+  const b = pos.b, w = pos.turn === "w", them = w ? "b" : "w", out = [];
+  const add = (m) => { // legal unless it leaves our king attacked; s: big captures by small pieces first
+    const a = (m.after = play(pos, m)).b;
+    m.s = (m.x ? 1e4 + 10 * VALUE[kind(m.x)] - VALUE[kind(m.p)] : 0) + (m.promo ? 9e3 : 0);
+    if (!attacked(a, a.indexOf(w ? "K" : "k"), them)) out.push(m);
+  };
+  for (let i = 0; i < 64; i++) {
+    const p = b[i], t = p && kind(p);
+    if (side(p) !== pos.turn) continue;
+    if (t === "p") {
+      const f = i + (w ? -8 : 8), pawn = (to, x, ep) => {
+        if (quiet && !x) return;
+        if (to < 8 || to > 55) for (const q of w ? "QRBN" : "qrbn") add({ from: i, to, p, x, promo: q });
+        else add({ from: i, to, p, x, ep });
+      };
+      if (!b[f]) { pawn(f, ""); if (i >> 3 === (w ? 6 : 1) && !b[2 * f - i]) pawn(2 * f - i, ""); }
+      for (const to of [f - 1, f + 1]) if (ok(i, to) && (side(b[to]) === them || to === pos.ep)) pawn(to, b[to] || (w ? "p" : "P"), !b[to]);
+      continue;
+    }
+    for (const x of t === "n" ? KNIGHT : t === "b" ? BISHOP : t === "r" ? ROOK : KING) {
+      for (let j = i; ok(j, j + x); ) {
+        const to = (j += x), c = b[to];
+        if (side(c) === pos.turn) break;
+        if (c || !quiet) add({ from: i, to, p, x: c });
+        if (c || t === "n" || t === "k") break;
+      }
+    }
+    if (t === "k" && !quiet) for (const [right, from, to, rf, rt, empty] of CASTLING) {
+      if (from === i && pos.castle.includes(right) && b[rf] === (w ? "R" : "r") && empty.every((s) => !b[s])
+        && !attacked(b, i, them) && !attacked(b, rt, them)) add({ from: i, to, p, x: "", castle: [rf, rt] });
+    }
+  }
+  return out.sort((a, b) => b.s - a.s);
+}
+// The position after a move (a new one, so undo can keep the old).
+function play(pos, m) {
+  const b = pos.b.slice(), pawn = kind(m.p) === "p";
+  b[m.to] = m.promo || m.p; b[m.from] = "";
+  if (m.ep) b[m.to + (pos.turn === "w" ? 8 : -8)] = "";
+  if (m.castle) { b[m.castle[1]] = b[m.castle[0]]; b[m.castle[0]] = ""; }
+  let castle = pos.castle;
+  for (const ch of (LOSES[m.from] || "") + (LOSES[m.to] || "")) castle = castle.replace(ch, "");
+  return { b, turn: other(pos.turn), castle, ep: pawn && Math.abs(m.to - m.from) === 16 ? (m.from + m.to) / 2 : -1,
+    half: pawn || m.x ? 0 : pos.half + 1, full: pos.full + (pos.turn === "b") };
+}
+
+// ===== The computer: material, piece-square tables and an alpha-beta search =====
+// A bonus for each piece on each square, from White's side (Black's are upside down: i ^ 56); e is the king in an endgame.
+const PST = {}, mid = (r, c) => 7 - Math.abs(3.5 - r) - Math.abs(3.5 - c); // 0 in a corner, 6 in the middle
+for (const t of "pnbrqke") PST[t] = Array.from({ length: 64 }, (_, i) => {
+  const r = i >> 3, c = i & 7, m = mid(r, c);
+  return { p: (6 - r) * 10 + (r > 1 && r < 6 && c > 1 && c < 6 ? 10 : 0), n: m * 8 - 24, b: m * 4 - 12, q: m * 2 - 6,
+    r: r === 1 ? 20 : 0, k: r === 7 ? [20, 30, 10, 0, 0, 10, 30, 20][c] : -10 * (8 - r), e: m * 8 - 24 }[t];
+});
+// How good a position is for the side to move, in hundredths of a pawn.
+function evaluate(pos) {
+  let s = 0, pieces = 0;
+  for (const p of pos.b) if (p && !"pPkK".includes(p)) pieces += VALUE[kind(p)];
+  pos.b.forEach((p, i) => {
+    if (!p) return;
+    const t = kind(p), v = VALUE[t] + PST[t === "k" && pieces < 2600 ? "e" : t][p < "a" ? i : i ^ 56];
+    s += p < "a" ? v : -v;
+  });
+  return pos.turn === "w" ? s : -s;
+}
+const MATE = 1e5;
+let stopAt = 0;
+// Negamax with alpha-beta; past the depth only captures are played out, so a piece left hanging is seen.
+function search(pos, depth, alpha, beta, ply) {
+  if (performance.now() > stopAt) throw "out of time";
+  const quiet = depth <= 0;
+  if (quiet && ((alpha = Math.max(alpha, evaluate(pos))) >= beta || depth < -5)) return alpha;
+  const list = moves(pos, quiet);
+  if (!quiet && !list.length) return inCheck(pos) ? ply - MATE : 0; // checkmate (a sooner one is worse), or stalemate
+  for (const m of list) {
+    alpha = Math.max(alpha, -search(m.after, depth - 1, -beta, -alpha, ply + 1));
+    if (alpha >= beta) break;
+  }
+  return alpha;
+}
+// The computer's move: it looks 1, 2, ... AI_DEPTH moves ahead until AI_MS is up, and keeps the last full answer.
+function think(pos, depth = AI_DEPTH, ms = AI_MS) {
+  const list = moves(pos);
+  let best = list[0];
+  stopAt = performance.now() + ms;
+  try {
+    for (let d = 1; d <= depth && list.length > 1; d++) {
+      let alpha = -Infinity, top = null;
+      for (const m of list) {
+        const s = -search(m.after, d - 1, -Infinity, -alpha, 1);
+        if (s > alpha) { alpha = s; top = m; }
+      }
+      best = top;
+      list.sort((a, b) => (b === top) - (a === top)); // looked at first next time
+      if (alpha > MATE / 2) break; // a mate: no need to look further
+    }
+  } catch (e) { if (e !== "out of time") throw e; }
+  return best;
+}
+
+// ===== The game =====
+const $ = (id) => document.getElementById(id), board = $("board");
+board.innerHTML = "<div></div>".repeat(64);
+const game = {
+  state: "title", // title, playing, over
+  pos: parseFEN(START), history: [], you: "w", flipped: false, sel: -1, targets: [], last: null, picking: null, result: "", timer: 0,
+  start(you) { Object.assign(this, { you, flipped: you === "b" }); this.load(START); },
+  white() { this.start("w"); }, black() { this.start("b"); },
+  load(fen) { // set up any position (a FEN) and play on from it
+    Object.assign(this, { state: "playing", pos: parseFEN(fen), history: [], sel: -1, targets: [], last: null, picking: null });
+    this.next();
+  },
+  // A tap on square i: pick up one of your pieces, or move the picked-up one there.
+  click(i) {
+    if (this.state !== "playing" || this.pos.turn !== this.you || this.picking) return;
+    const to = this.targets.filter((m) => m.to === i);
+    if (to.length === 1) return this.make(to[0]);
+    if (to.length) this.picking = to; // a pawn on the last rank: ask what it becomes
+    else {
+      this.sel = side(this.pos.b[i]) === this.you && this.sel !== i ? i : -1;
+      this.targets = moves(this.pos).filter((m) => m.from === this.sel);
+    }
+    render();
+  },
+  make(m) {
+    this.history.push({ pos: this.pos, move: m });
+    Object.assign(this, { pos: m.after, last: m, sel: -1, targets: [], picking: null });
+    this.next();
+  },
+  // After each move: has the game ended? If not and it's the computer's turn, it moves.
+  next() {
+    clearTimeout(this.timer);
+    const rest = this.pos.b.join("").replace(/k/gi, ""); // the pieces besides the kings
+    this.result = !moves(this.pos).length ? (inCheck(this.pos) ? "checkmate" : "stalemate") : this.pos.half >= 100 ? "the fifty-move rule"
+      : /^[bn]?$/i.test(rest) ? "too little to mate" : "";
+    if (this.result) this.state = "over";
+    else if (this.pos.turn !== this.you) this.timer = setTimeout(() => this.pos.turn !== this.you && this.make(think(this.pos)), CPU_MS);
+    render();
+  },
+  undo() { // takes back your last move, and the computer's answer to it
+    if (this.state === "title" || !this.history.length) return;
+    for (let n = this.pos.turn === this.you ? 2 : 1; n > 0 && this.history.length; n--) this.pos = this.history.pop().pos;
+    const h = this.history[this.history.length - 1];
+    Object.assign(this, { state: "playing", last: h ? h.move : null, sel: -1, targets: [], picking: null });
+    this.next();
+  },
+  flip() { this.flipped = !this.flipped; render(); },
+  newGame() { clearTimeout(this.timer); this.state = "title"; render(); },
+};
+window.game = game; // for tests and the console
+
+// ===== Drawing the board and the panel =====
+const glyph = (p) => `<b class="${side(p)}">${GLYPH[kind(p)]}</b>`;
+function render() {
+  const g = game, pos = g.pos, king = inCheck(pos) ? pos.b.indexOf(pos.turn === "w" ? "K" : "k") : -1;
+  [...board.children].forEach((el, d) => {
+    const i = g.flipped ? 63 - d : d, p = pos.b[i], to = g.targets.find((m) => m.to === i);
+    el.dataset.sq = i;
+    el.className = [((d >> 3) + d) % 2 ? "d" : "l", side(p), g.last && (i === g.last.from || i === g.last.to) ? "last" : "",
+      i === g.sel ? "sel" : "", i === king ? "check" : "", to ? (to.x ? "ring" : "dot") : ""].join(" ");
+    el.textContent = p ? GLYPH[kind(p)] : "";
+  });
+  const end = g.result !== "checkmate" ? "A draw by " + g.result : pos.turn === g.you ? "Checkmate: the computer wins" : "Checkmate: you win!";
+  $("status").textContent = g.state === "over" ? end : pos.turn !== g.you ? "The computer is thinking…" : (king >= 0 ? "Check! " : "") + "Your move";
+  for (const s of "wb") $(s === g.you ? "tyou" : "tcpu").innerHTML = g.history.filter((h) => h.move.x && h.pos.turn === s) // what each side took
+    .map((h) => h.move.x).sort((a, b) => VALUE[kind(b)] - VALUE[kind(a)]).map(glyph).join("");
+  $("title").classList.toggle("hide", g.state !== "title");
+  $("picker").classList.toggle("hide", !g.picking);
+  $("picks").innerHTML = (g.picking || []).map((m, k) => `<button data-k="${k}">${glyph(m.promo)}</button>`).join("");
+}
+
+// ===== Input: pointer events, buttons and keys =====
+board.onpointerdown = (e) => { const el = e.target.closest("[data-sq]"); if (el) game.click(+el.dataset.sq); };
+for (const b of document.querySelectorAll("button")) Object.assign(b, { onclick: () => game[b.id](), onpointerdown: (e) => e.preventDefault() }); // no focus
+$("picker").onclick = (e) => { // a piece, or a tap beside them to cancel
+  const b = e.target.closest("[data-k]");
+  if (b) game.make(game.picking[+b.dataset.k]); else { game.picking = null; render(); }
+};
+const KEYS = { KeyU: "undo", KeyF: "flip", KeyN: "newGame" };
+window.addEventListener("keydown", (e) => {
+  const g = game, k = e.code, go = k === "Space" || k === "Enter";
+  if (e.repeat) return;
+  if (g.state === "title" && (go || k === "KeyB")) g.start(k === "KeyB" ? "b" : "w");
+  else if (g.state === "over" && go) g.newGame();
+  else if (KEYS[k] && !g.picking) g[KEYS[k]]();
+  else if (k === "Escape") { Object.assign(g, { sel: -1, targets: [], picking: null }); render(); }
+  else return;
+  e.preventDefault();
+});
+render();
+</script>
+</body>
+</html>

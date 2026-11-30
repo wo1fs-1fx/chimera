@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -72,6 +73,9 @@ type PluginManifest struct {
 	Options      json.RawMessage `json:"options,omitempty"` // JSON schema of the options object
 	Env          []string        `json:"env,omitempty"`     // environment variables passed through
 	TimeoutS     int             `json:"timeout_s,omitempty"`
+	// PosePicture: a rig Head's picture of how a character has to stand, in its folder, so
+	// Chimera can draw characters for it (characters.go).
+	PosePicture string `json:"pose_picture,omitempty"`
 	// OptionalInput: the Head can also run from words alone (no file attached), e.g. an
 	// image generator that does text-to-image but also takes a picture for image-to-image.
 	// A Head with no "accepts" at all is text-only and never needs a file.
@@ -299,6 +303,22 @@ func lastJSONLine(out []byte) []byte {
 		}
 	}
 	return nil
+}
+
+// installed is the plugins installed here, by ID.
+func (t *ToolScanner) installed() []*installedPlugin {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ids := make([]string, 0, len(t.plugins))
+	for id := range t.plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]*installedPlugin, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, t.plugins[id])
+	}
+	return out
 }
 
 func (t *ToolScanner) Plugin(id string) *installedPlugin {

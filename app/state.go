@@ -78,10 +78,12 @@ type SettingsView struct {
 	PoolAddr               string   `json:"pool_addr"`
 	LendPlugins            bool     `json:"lend_plugins"`
 	UnsandboxedHeads       bool     `json:"unsandboxed_heads"`
+	ReplyMax               int      `json:"reply_max"` // a chat's longest reply on an Ollama model; 0: up to its window
 }
 
 type UIState struct {
 	Version  string        `json:"version"`
+	Built    string        `json:"built,omitempty"` // when this build was made (build_stamp.go)
 	Device   DeviceSelf    `json:"device"`
 	Ollama   OllamaState   `json:"ollama"`
 	Lending  LendingView   `json:"lending"`
@@ -106,6 +108,20 @@ type UIState struct {
 	MemoryEntries int    `json:"memory_entries"`
 	NotesTokens   int    `json:"notes_tokens"`
 	MemoryUpdated string `json:"memory_updated,omitempty"` // when it last changed: the page fetches it again then
+	// ChatNoteTokens: what Chimera's own system message to an Ollama chat (or one on another
+	// computer's model) takes before your notes: the page's context breakdown.
+	ChatNoteTokens int `json:"chat_note_tokens"`
+	// Assets: what can be made for games now, and how much is on the shelf (assets.go).
+	Assets AssetsView `json:"assets"`
+}
+
+// AssetsView is what Chimera can make for a game, and which computers would make it.
+type AssetsView struct {
+	Picture   bool     `json:"picture"`
+	Mesh      bool     `json:"mesh"`
+	Character bool     `json:"character"`
+	Computers []string `json:"computers,omitempty"`
+	Shelf     int      `json:"shelf"`
 }
 
 type AttachToolsView struct {
@@ -120,6 +136,7 @@ func (a *App) buildState() UIState {
 	lv.Shared = len(a.node.sharedModels())
 	s := UIState{
 		Version: Version,
+		Built:   builtWords(),
 		Device:  DeviceSelf{ID: cfg.DeviceID, Name: cfg.DeviceName, Owner: cfg.Owner, Info: a.sysInfo()},
 		Ollama:  a.ollama.State(),
 		Lending: lv,
@@ -130,7 +147,7 @@ func (a *App) buildState() UIState {
 			AutoStartOllama: cfg.AutoStartOllama, FreeMemoryOnDisconnect: cfg.FreeMemoryOnDisconnect,
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
-			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads,
+			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, ReplyMax: cfg.ReplyMax,
 		},
 		DataDir:   a.dataDir,
 		Profile:   a.profile(),
@@ -145,8 +162,11 @@ func (a *App) buildState() UIState {
 	if mem := a.memory.Active(); len(mem) > 0 {
 		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
+	s.ChatNoteTokens = estimateTokens(chatSystemNote(&ChatStart{})) + 64
 	s.Ollama.Models = a.annotate(s.Ollama.Models)
 	_, noTurn := a.turntableBlender()
+	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))
+	s.Assets = AssetsView{Picture: picture, Mesh: mesh && noTurn == "", Character: character, Computers: computers, Shelf: len(a.shelf.List())}
 	s.AttachTools = AttachToolsView{Turntables: noTurn == "", NoTurntables: noTurn}
 	if m, ok := a.describeModel(); ok {
 		s.AttachTools.Describe = m.Name

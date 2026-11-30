@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nightside</title>
+<style>
+:root { --black: #0c0203; --red: #e0331f; --deep: #2a0507; --white: #f6f1f0; --grey: #b9a5a3; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--black); color-scheme: dark; }
+body { color: var(--white); font: 14px/1.55 Inter, "Helvetica Neue", sans-serif; }
+img, .ph { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.tech { font-family: Aldrich, Electrolize, Inter, sans-serif; }
+header { position: absolute; z-index: 5; left: 0; right: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 18px 28px; }
+.mark { display: flex; align-items: center; gap: 10px; font-size: 16px; letter-spacing: .14em; }
+.mark svg { width: 34px; height: 18px; }
+nav { display: flex; gap: 30px; font-size: 13px; color: #d9cbc9; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 22px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.03); color: var(--white); font: 500 12.5px/1 Inter, sans-serif; cursor: pointer; }
+.btn.fill { border-color: var(--red); background: var(--red); color: #fff; }
+.end { justify-self: end; }
+.stage { position: relative; min-height: 860px; overflow: hidden; background: #0b0102; text-align: center; }
+.stage > .ph { position: absolute; left: 50%; top: 104px; width: 1080px; max-width: none; transform: translateX(-50%); -webkit-mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(180deg, transparent, #000 14%, #000 84%, transparent); -webkit-mask-composite: source-in; mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent), linear-gradient(180deg, transparent, #000 14%, #000 84%, transparent); mask-composite: intersect; }
+.title { position: relative; z-index: 2; padding: 96px 20px 0; }
+.title h1 { font-size: 34px; font-weight: 400; letter-spacing: .02em; }
+.title p { max-width: 520px; margin: 10px auto 0; color: #d8c8c6; }
+.pills { position: absolute; z-index: 3; inset: 0; pointer-events: none; }
+.pill { position: absolute; width: 260px; padding: 18px 22px; border-radius: 34px; text-align: left; font-size: 11.5px; line-height: 1.55; color: #ecdedc;
+background: linear-gradient(135deg, rgba(255,255,255,.07), rgba(255,255,255,.015)); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); pointer-events: auto; }
+.pill b { display: block; margin-bottom: 4px; color: #fff; font-size: 12px; }
+.p1 { left: calc(50% - 560px); top: 470px; } .p2 { right: calc(50% - 560px); top: 470px; }
+.p3 { left: calc(50% - 400px); top: 728px; } .p4 { right: calc(50% - 400px); top: 728px; }
+.pill.p3, .pill.p4 { width: 360px; }
+.swatches { position: absolute; z-index: 3; left: 0; right: 0; top: 232px; display: flex; justify-content: center; gap: 10px; align-items: center; color: var(--grey); font-size: 12px; }
+.sw { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); }
+.sw.on { outline: 2px solid #fff; outline-offset: 2px; }
+.dusk { position: relative; min-height: 640px; display: grid; place-content: center; padding: 80px 28px;
+background: linear-gradient(180deg, #121016 0%, #2b1a3c 28%, #6a3069 58%, #b8456f 80%, #ef5e68 100%); }
+.dusk::before { content: ""; position: absolute; inset: 0; opacity: .55; mix-blend-mode: overlay;
+background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+.team { position: relative; font-size: 34px; line-height: 1.38; letter-spacing: .01em; }
+.team .last { display: flex; justify-content: space-between; align-items: end; gap: 60px; }
+.team svg { width: 96px; height: 40px; }
+.laps { padding: 80px 28px; background: #0c0203; }
+.laps .in { max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1.3fr; gap: 40px; align-items: start; }
+.laps h2 { font-size: 30px; font-weight: 400; }
+.laps p { color: var(--grey); margin: 12px 0 22px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font: 400 11px/1 Aldrich, sans-serif; color: var(--grey); padding: 0 0 12px; border-bottom: 1px solid #3a1416; letter-spacing: .08em; }
+td { padding: 14px 0; border-bottom: 1px solid #24090b; }
+td.t, th.t { text-align: right; font-family: Aldrich, sans-serif; }
+tr.best td { color: #ff6b5b; }
+.dials { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; max-width: 1040px; margin: 56px auto 0; }
+.dial { padding: 18px; border-radius: 24px; border: 1px solid rgba(255,255,255,.12); background: linear-gradient(160deg, rgba(224,51,31,.16), rgba(255,255,255,.02)); }
+.dial b { display: block; font: 400 34px/1.1 Aldrich, sans-serif; }
+.dial span { color: var(--grey); font-size: 12px; }
+.dial i { display: block; height: 4px; margin-top: 14px; border-radius: 4px; background: linear-gradient(90deg, var(--red) var(--v), rgba(255,255,255,.1) var(--v)); }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 24px 28px; border-top: 1px solid #24090b; color: var(--grey); font-size: 12px; }
+@media (max-width: 1100px) {
+.pills { position: static; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 520px 16px 70px; } .pill { position: static; width: auto; }
+.stage > .ph { top: 180px; width: 900px; } .stage { min-height: 0; } .swatches { top: 250px; } .pill.p3, .pill.p4 { width: auto; }
+.laps .in { grid-template-columns: 1fr; } .dials { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 760px) {
+nav { display: none; } header { grid-template-columns: 1fr auto; padding: 14px 16px; }
+.stage > .ph { top: 200px; width: 640px; } .pills { grid-template-columns: 1fr; padding-top: 420px; }
+.team { font-size: 22px; } .team .last { gap: 20px; }
+}
+/* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */
+.ph { width: 100%; height: 100%; min-height: 40px; object-fit: cover; }
+.stage > .ph { height: auto; aspect-ratio: 32 / 19; }
+div.ph { background:
+radial-gradient(ellipse 3% 7% at 42% 32%, rgba(255,255,255,.7), transparent),
+radial-gradient(ellipse 9% 1% at 47% 26%, rgba(255,255,255,.4), transparent),
+radial-gradient(ellipse 18% 32% at 50% 48%, transparent 0 88%, rgba(224,51,31,.45) 93%, transparent 99%),
+radial-gradient(ellipse 17% 31% at 50% 48%, #4a1012 0, #1b0607 55%, #070102 96%, transparent 100%),
+radial-gradient(ellipse 30% 9% at 50% 83%, rgba(224,51,31,.6), transparent),
+radial-gradient(ellipse at 50% 48%, #6a0f0f, #240406 45%, #0b0102 72%); }
+</style>
+</head>
+<body>
+<section class="stage">
+<header>
+<a class="mark tech" href="#"><svg viewBox="0 0 34 18" aria-hidden="true"><path d="M0 18L10 0h6L6 18zm10 0L20 0h6L16 18zm10 0L30 0h4L24 18z" fill="#fff"/></svg>NIGHTSIDE</a>
+<nav aria-label="Pages"><a href="#">Garage</a><a href="#">Liveries</a><a href="#">Telemetry</a><a href="#">Team shop</a></nav>
+<button class="btn end">Sign in</button>
+</header>
+<div class="ph" role="img" aria-label="A black and red racing helmet on a red stage"></div>
+<div class="title">
+<h1 class="tech">Helmet Lab</h1>
+<p>Build your race helmet in the round: shell, livery, visor and fit, then export it to the sim before qualifying.</p>
+</div>
+<div class="pills">
+<div class="pill p1"><b>Shell and shape:</b>Five shells from 1,150 g, with real vent layouts and a spoiler you can trim to the millimetre.</div>
+<div class="pill p2"><b>Livery paint lab:</b>Stripes, fades and flake, with your own hex codes on every panel and the visor strip.</div>
+<div class="pill p3"><b>Visor tints:</b>Clear, smoke, iridium and photochromic, shown in the light of each circuit.</div>
+<div class="pill p4"><b>Fit and export:</b>Cheek pad sizes from a phone scan, then a 4K turntable for the team page.</div>
+</div>
+<div class="swatches"><span class="sw on" style="background:#b3140f"></span><span class="sw" style="background:#111"></span><span class="sw" style="background:#e9e6e2"></span><span class="sw" style="background:#2440c8"></span><span>Livery: Nightfall Red</span></div>
+</section>
+<section class="dusk">
+<div class="team tech">
+Nightside Racing<br>Online Endurance Team<br>Lisbon — Portugal<br>Driver: Rui Valente
+<div class="last"><span>0 | 214</span><svg viewBox="0 0 96 40" aria-hidden="true"><path d="M0 40L24 0h12L18 30l24-30h12L30 40zm36 0L60 0h12L54 30l24-30h12L66 40z" fill="#fff"/></svg></div>
+</div>
+</section>
+<section class="laps">
+<div class="in">
+<div><h2 class="tech">Spa, 6 hours</h2><p>Stint three, car 214. Tyres held to the end, fuel saved on the Kemmel straight.</p><button class="btn fill">Open the telemetry →</button></div>
+<table>
+<thead><tr><th>LAP</th><th>DRIVER</th><th>SECTOR 2</th><th class="t">TIME</th></tr></thead>
+<tbody><tr><td>88</td><td>R. Valente</td><td>58.114</td><td class="t">2:17.402</td></tr><tr class="best"><td>89</td><td>R. Valente</td><td>57.690</td><td class="t">2:16.871</td></tr><tr><td>90</td><td>R. Valente</td><td>58.002</td><td class="t">2:17.196</td></tr><tr><td>91</td><td>R. Valente</td><td>58.331</td><td class="t">2:17.744</td></tr></tbody>
+</table>
+</div>
+<div class="dials">
+<div class="dial"><b>2:16.8</b><span>Best lap</span><i style="--v:92%"></i></div>
+<div class="dial"><b>3.1 L</b><span>Fuel per lap</span><i style="--v:64%"></i></div>
+<div class="dial"><b>P4</b><span>Overall</span><i style="--v:78%"></i></div>
+<div class="dial"><b>91 °C</b><span>Rear tyres</span><i style="--v:85%"></i></div>
+</div>
+</section>
+<footer><span class="tech">NIGHTSIDE RACING</span><span>Concept page · 2026</span></footer>
+</body>
+</html>

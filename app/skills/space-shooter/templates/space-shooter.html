@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starward</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04050a; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; background: linear-gradient(#0d0b20, #04050a); }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Starward";
+const W = 600, H = 900; // the game's own size, portrait; the canvas scales it to fit the window
+const COLORS = { ship: "#5fd3ff", shot: "#d4f7ff", bolt: "#ffb35f", power: "#ffd166", text: "#eef1f4", dim: "#8a929c" };
+const SHIP_SPEED = 380, FIRE_EVERY = 0.16, LIVES = 3, SAFE = 2; // units a second, seconds a shot, lives, seconds safe after a hit
+// Enemy kinds; fire: seconds between volleys, aim: each shot's angle off the line to the ship, drop: a power-up's chance.
+const KINDS = {
+  dart: { r: 13, hp: 1, speed: 190, points: 100, sides: 3, color: "#ff5f8f" },
+  gunner: { r: 17, hp: 3, speed: 120, points: 250, sides: 4, color: "#ffb35f", fire: 1.8, aim: [0] },
+  tank: { r: 26, hp: 10, speed: 60, points: 600, sides: 6, color: "#b48cff", fire: 2.4, aim: [-0.3, 0, 0.3], drop: 1 },
+  boss: { r: 54, hp: 120, speed: 0, points: 5000, sides: 8, color: "#ff5f6d", fire: 1.1, aim: [-0.5, -0.25, 0, 0.25, 0.5], drop: 1 },
+};
+// Power-ups: seconds each lasts, colour and letter; a kill drops one this often.
+const POWERS = { spread: { secs: 10, color: "#ffd166", letter: "3" }, rapid: { secs: 10, color: "#5fd3ff", letter: "R" }, shield: { secs: 8, color: "#7bd88f", letter: "S" } };
+const POWER_CHANCE = 0.1;
+// Formations: the i-th of n comes in at x, and at seconds after its group.
+const FORMATIONS = { line: (i, n) => [(i + 1) * W / (n + 1), 0], v: (i, n) => [W / 2 + (i - (n - 1) / 2) * 48, Math.abs(i - (n - 1) / 2) * 0.22], column: (i) => [W * 0.3, i * 0.45] };
+// Waves: groups of a kind, count, formation, path (straight, sine, dive, hover) and at (seconds in).
+const WAVES = [
+  [{ kind: "dart", count: 6, formation: "line", path: "sine" }],
+  [{ kind: "dart", count: 7, formation: "v", path: "dive" }, { kind: "gunner", count: 2, formation: "line", path: "hover", at: 2 }],
+  [{ kind: "gunner", count: 4, formation: "column", path: "sine" }, { kind: "tank", count: 1, formation: "line", path: "hover", at: 2 },
+    { kind: "dart", count: 6, formation: "v", path: "straight", at: 5 }],
+];
+const BOSS_EVERY = 4; // every 4th wave is the boss; then WAVES come round again
+const BEST_KEY = "starward-best";
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game"), ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), scale = Math.max(0.1, Math.min(innerWidth / W, innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px"; canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr); canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], up: ["ArrowUp", "KeyW"], down: ["ArrowDown", "KeyS"],
+  fire: ["Space"], action: ["Space", "Enter"], pause: ["KeyP", "Escape"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c)); // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+});
+addEventListener("keyup", (e) => held.delete(e.code));
+addEventListener("blur", () => held.clear());
+// A finger or the mouse held down drags the ship (as far as it moves) and fires.
+const pointer = { x: 0, y: 0, down: false, pressed: false, drag: null }; // in game units
+function pointAt(e) { const r = canvas.getBoundingClientRect(); pointer.x = (e.clientX - r.left) / r.width * W; pointer.y = (e.clientY - r.top) / r.height * H; }
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; });
+addEventListener("pointermove", pointAt);
+for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => { pointer.down = false; pointer.drag = null; });
+
+// ===== Saved best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const touching = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r; // things are circles (x, y, r)
+let particles = [];
+function boom(x, y, color, n = 24, speed = 260) { // an explosion's sparks
+  for (let i = 0; i < n; i++) { const a = rand(0, 7), s = rand(30, speed); particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.9), color }); }
+}
+const stars = Array.from({ length: 120 }, (_, i) => ({ x: rand(0, W), y: rand(0, H), z: 1 + (i % 3) })); // three layers, near ones faster
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, paused, over
+  score: 0, best: loadBest(), lives: 0, wave: 0, overAt: 0, fireIn: 0, waveTime: 0, nextWaveIn: null,
+  ship: null, shots: [], foes: [], bolts: [], drops: [], queue: [], power: {}, // bolts: enemy shots; drops: power-ups
+
+  start() {
+    Object.assign(this, { state: "playing", score: 0, lives: LIVES, wave: 0, shots: [], foes: [], bolts: [], drops: [], power: { spread: 0, rapid: 0, shield: 0 } });
+    this.ship = { x: W / 2, y: H - 120, r: 16, safe: 0 };
+    particles = [];
+    this.nextWave();
+  },
+  nextWave() { // queued by time: the boss every BOSS_EVERY waves, else the next of WAVES
+    const n = ++this.wave;
+    Object.assign(this, { queue: [], waveTime: 0, nextWaveIn: null });
+    for (const g of n % BOSS_EVERY ? WAVES[(n - 1 - Math.floor(n / BOSS_EVERY)) % WAVES.length] : [{ kind: "boss", count: 1, formation: "line", path: "hover" }]) {
+      for (let i = 0; i < g.count; i++) {
+        const k = KINDS[g.kind], [x, at] = (FORMATIONS[g.formation] || FORMATIONS.line)(i, g.count);
+        this.queue.push({ ...g, i, x, x0: x, y: -k.r - 10, r: k.r, hp: k.hp, max: k.hp, t: 0, at: (g.at || 0) + at,
+          home: k.r > 40 ? 170 : 130 + (i % 3) * 60, fireIn: k.fire * rand(0.6, 1) || 0, flash: 0 });
+      }
+    }
+    this.queue.sort((a, b) => a.at - b.at);
+  },
+  fly(e, dt) { // an enemy moves on its path and fires at the ship
+    const s = this.ship, k = KINDS[e.kind];
+    e.t += dt; e.flash -= dt;
+    if (e.path === "dive" && e.y > 160) { // it turns at the ship once, then keeps going
+      if (!e.vx) { const a = Math.atan2(s.y - e.y, s.x - e.x); e.vx = Math.cos(a) * k.speed * 1.7 || 1; e.vy = Math.sin(a) * k.speed * 1.7; }
+      e.x += e.vx * dt; e.y += e.vy * dt;
+    } else if (e.path === "hover") { e.y += (e.home - e.y) * Math.min(1, dt * 1.5); e.x = clamp(e.x0 + Math.sin(e.t * 0.8 + e.i) * 130, e.r, W - e.r); }
+    else { e.y += k.speed * dt; if (e.path === "sine") e.x = clamp(e.x0 + Math.sin(e.t * 2.4 + e.i) * 70, e.r, W - e.r); }
+    if (k.fire && e.y > 20 && e.y < H * 0.6 && (e.fireIn -= dt) <= 0) {
+      const a = Math.atan2(s.y - e.y, s.x - e.x);
+      e.fireIn = k.fire;
+      for (const d of k.aim || [0]) this.bolts.push({ x: e.x, y: e.y, vx: Math.cos(a + d) * 260, vy: Math.sin(a + d) * 260, r: 5 });
+    }
+  },
+  kill(e) {
+    const k = KINDS[e.kind];
+    e.hp = 0; this.score += k.points;
+    boom(e.x, e.y, k.color, e.r * 2, e.r * 9);
+    if (Math.random() < (k.drop || POWER_CHANCE)) this.drops.push({ x: e.x, y: e.y, vx: 0, vy: 90, r: 14, kind: Object.keys(POWERS)[Math.floor(rand(0, 3))] });
+  },
+  hurt() { // nothing while safe or shielded; else a life and a moment safe
+    const s = this.ship;
+    if (s.safe > 0 || this.power.shield > 0) return;
+    this.lives--; s.safe = SAFE;
+    boom(s.x, s.y, COLORS.ship, 40);
+    if (this.lives > 0) return;
+    Object.assign(this, { state: "over", overAt: performance.now() });
+    if (this.score > this.best) saveBest(this.best = this.score);
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) this.state = this.state === "playing" ? "paused" : "playing";
+    else if ((this.state === "title" || (this.state === "over" && performance.now() - this.overAt > 400)) && (wasPressed("action") || pointer.pressed)) return this.start();
+    if (this.state === "paused") return;
+    for (const st of stars) if ((st.y += 22 * st.z * st.z * dt) > H) st.y -= H;
+    if (this.state === "playing") this.update(dt);
+    for (const q of particles) { q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; }
+    particles = particles.filter((q) => q.life > 0);
+  },
+  update(dt) {
+    const s = this.ship, core = { x: s.x, y: s.y, r: 8 }, d = pointer.down && (pointer.drag ||= { x: pointer.x, y: pointer.y, sx: s.x, sy: s.y });
+    this.waveTime += dt; s.safe -= dt;
+    for (const k in this.power) this.power[k] = Math.max(0, this.power[k] - dt);
+    // Fly by keys or a drag; fire by Space, or by itself while the pointer is down.
+    const dx = isDown("right") - isDown("left"), dy = isDown("down") - isDown("up"), len = Math.hypot(dx, dy) || 1;
+    s.x = clamp(d ? d.sx + pointer.x - d.x : s.x + dx / len * SHIP_SPEED * dt, s.r, W - s.r);
+    s.y = clamp(d ? d.sy + pointer.y - d.y : s.y + dy / len * SHIP_SPEED * dt, H * 0.35, H - s.r - 10);
+    if ((this.fireIn -= dt) <= 0 && (isDown("fire") || pointer.down)) {
+      this.fireIn = FIRE_EVERY * (this.power.rapid ? 0.5 : 1);
+      for (const a of this.power.spread ? [-0.2, 0, 0.2] : [0]) this.shots.push({ x: s.x, y: s.y - 18, vx: Math.sin(a) * 760, vy: -Math.cos(a) * 760, r: 4 });
+    }
+    // The wave comes in on time; once it's gone, a short break, then the next.
+    while (this.queue.length && this.queue[0].at <= this.waveTime) this.foes.push(this.queue.shift());
+    if (!this.queue.length && !this.foes.length && this.nextWaveIn === null) this.nextWaveIn = 2;
+    if (this.nextWaveIn !== null && (this.nextWaveIn -= dt) <= 0) this.nextWave();
+    for (const b of [...this.shots, ...this.bolts, ...this.drops]) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    for (const e of this.foes) this.fly(e, dt);
+    // Hits: our shots on enemies; their shots and bodies on the ship's core; power-ups caught.
+    for (const b of this.shots) for (const e of this.foes) if (e.hp > 0 && touching(b, e)) { b.y = -99; e.flash = 0.06; if (--e.hp <= 0) this.kill(e); break; }
+    for (const b of this.bolts) if (touching(b, core)) { b.y = H + 99; this.hurt(); }
+    for (const e of this.foes) if (e.hp > 0 && touching(e, core)) { this.hurt(); if (e.kind !== "boss" && (e.hp -= 3) <= 0) this.kill(e); }
+    for (const p of this.drops) if (touching(p, s)) { p.y = H + 99; this.power[p.kind] = POWERS[p.kind].secs; }
+    const inside = (b) => b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40;
+    this.shots = this.shots.filter(inside); this.bolts = this.bolts.filter(inside); this.drops = this.drops.filter(inside);
+    this.foes = this.foes.filter((e) => e.hp > 0 && e.y < H + 60 && e.x > -80 && e.x < W + 80);
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `700 ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function glow(color, blur) { ctx.fillStyle = ctx.shadowColor = color; ctx.shadowBlur = blur; }
+function poly(x, y, r, n, turn) { ctx.beginPath(); for (let i = 0; i < n; i++) ctx.lineTo(x + Math.cos(turn + i * 6.283 / n) * r, y + Math.sin(turn + i * 6.283 / n) * r); ctx.fill(); }
+function ship(x, y, k) { // an arrowhead, k its size
+  ctx.beginPath();
+  for (const [px, py] of [[0, -20], [15, 14], [5, 8], [0, 14], [-5, 8], [-15, 14]]) ctx.lineTo(x + px * k, y + py * k);
+  ctx.fill();
+}
+function draw() {
+  const g = game, s = g.ship, boss = g.foes.find((e) => e.kind === "boss");
+  ctx.clearRect(0, 0, W, H); // the sky is the canvas's own background
+  ctx.fillStyle = "#cfe8ff";
+  for (const st of stars) { ctx.globalAlpha = 0.25 * st.z; ctx.fillRect(st.x, st.y, st.z, st.z * 2.5); }
+  ctx.globalAlpha = 1;
+  for (const p of g.drops) { glow(POWERS[p.kind].color, 18); poly(p.x, p.y, p.r, 6, p.y / 30); ctx.shadowBlur = 0; text(POWERS[p.kind].letter, p.x, p.y + 1, 15, "center", "#0a0b12"); }
+  for (const e of g.foes) { // its kind's shape, white when hit, with a dark turning core
+    const k = KINDS[e.kind];
+    glow(e.flash > 0 ? "#fff" : k.color, 16);
+    poly(e.x, e.y, e.r, k.sides || 6, k.sides === 3 ? Math.PI / 2 : e.t);
+    ctx.shadowBlur = 0; ctx.fillStyle = "#0a0b12";
+    poly(e.x, e.y, e.r * 0.42, 6, -e.t * 3);
+  }
+  glow(COLORS.shot, 10);
+  for (const b of g.shots) ctx.fillRect(b.x - 2, b.y - 9, 4, 18);
+  glow(COLORS.bolt, 12);
+  for (const b of g.bolts) { ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill(); }
+  if (s && g.state !== "over" && !(s.safe > 0 && Math.floor(s.safe * 12) % 2)) { // it blinks while safe
+    glow(COLORS.ship, 20); ship(s.x, s.y, 1);
+    if (g.power.shield) { ctx.strokeStyle = POWERS.shield.color; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.x, s.y, 30, 0, 7); ctx.stroke(); }
+  }
+  ctx.shadowBlur = 0;
+  for (const q of particles) { ctx.fillStyle = q.color; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); }
+  if (g.state !== "title") { // score, best, wave, lives, power-ups' seconds left, the boss's health
+    text("Score " + g.score, 20, 30, 20, "left");
+    text("Wave " + g.wave + " · best " + g.best, W - 20, 30, 16, "right", COLORS.dim);
+    ctx.fillStyle = COLORS.ship;
+    for (let i = 0; i < g.lives; i++) ship(28 + i * 26, H - 26, 0.55);
+    text(Object.keys(g.power).filter((k) => g.power[k] > 0).map((k) => POWERS[k].letter + " " + Math.ceil(g.power[k]) + "s").join("   "), W - 20, H - 26, 16, "right", COLORS.power);
+    if (boss) { ctx.fillStyle = KINDS.boss.color; ctx.fillRect(60, 56, (W - 120) * boss.hp / boss.max, 10); ctx.strokeStyle = "#ffffff44"; ctx.strokeRect(60, 56, W - 120, 10); }
+  }
+  if (g.state === "title") screen(TITLE, ["Arrows or WASD fly, Space fires, P pauses; or drag", "Power-ups: 3 spread · R rapid fire · S shield"], "Space or tap to start");
+  else if (g.state === "paused") screen("Paused", [], "P to go on");
+  else if (g.state === "over") screen("Game over", ["Score " + g.score + "  ·  best " + g.best], "Space or tap to play again");
+}
+function screen(big, lines, hint) { // big words, lines, what to press
+  ctx.fillStyle = "#04050acc"; ctx.fillRect(0, 0, W, H);
+  text(big, W / 2, H / 2 - 80, 58, "center", COLORS.ship);
+  lines.forEach((l, i) => text(l, W / 2, H / 2 - 10 + i * 32, 19));
+  text(hint, W / 2, H / 2 + 100, 22, "center", COLORS.dim);
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

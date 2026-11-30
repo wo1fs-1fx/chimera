@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firefly Gates</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Firefly Gates";
+const W = 540, H = 960; // the game's own size in game units (portrait); the canvas scales it to fit the window
+const COLORS = { sky: "#0b1020", sky2: "#221a3a", far: "#161b30", near: "#0e1322", gate: "#15363f", edge: "#62f3d4",
+  fly: "#ffe27a", ground: "#0b0f17", text: "#eef1f4", dim: "#8a929c" };
+const GRAVITY = 1900, FLAP = 600, MAX_FALL = 900; // units a second: one press sets the speed up to FLAP
+const SPEED = 200, SPEED_UP = 6, SPEED_MAX = 330;  // how fast the gates come, and how much faster after each one
+const GATE_W = 74, SPACING = 290;                  // a gate's width, and the distance between gates
+const GAP = 250, GAP_MIN = 185, GAP_SHRINK = 4;    // the opening, narrowing by GAP_SHRINK a point
+const GROUND = H - 80;                             // where the ground starts; the top of the screen is the ceiling
+const BEST_KEY = "firefly-gates-best";
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = Math.max(0.1, Math.min(window.innerWidth / W, window.innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px";
+  canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr);
+  canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { flap: ["Space", "ArrowUp", "KeyW", "Enter"], pause: ["KeyP", "Escape"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c));       // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+  unlockAudio();
+});
+window.addEventListener("keyup", (e) => held.delete(e.code));
+window.addEventListener("blur", () => held.clear());
+const pointer = { x: W / 2, y: H / 2, down: false, pressed: false }; // in game units
+function pointAt(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width * W;
+  pointer.y = (e.clientY - r.top) / r.height * H;
+}
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; canvas.focus(); unlockAudio(); });
+window.addEventListener("pointermove", pointAt);
+window.addEventListener("pointerup", () => { pointer.down = false; });
+window.addEventListener("pointercancel", () => { pointer.down = false; });
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { flap: [300, 520, 0.08, "triangle"], point: [880, 1320, 0.1, "square"], hit: [240, 40, 0.4, "sawtooth"], blip: [520, 520, 0.05, "triangle"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime;
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.12, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + len + 0.02);
+}
+
+// ===== Saved best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Whether a circle (x, y, r) touches a box from (x0, y0) to (x1, y1).
+function touches(c, x0, y0, x1, y1) {
+  const dx = c.x - clamp(c.x, x0, x1), dy = c.y - clamp(c.y, y0, y1);
+  return dx * dx + dy * dy < c.r * c.r;
+}
+// A gate is a pillar above its opening and one below it; g.y is the opening's middle.
+const hitsGate = (c, g) => touches(c, g.x - GATE_W / 2, -H, g.x + GATE_W / 2, g.y - g.gap / 2) ||
+  touches(c, g.x - GATE_W / 2, g.y + g.gap / 2, g.x + GATE_W / 2, H);
+const particles = [];
+function burst(x, y, color, n = 14, speed = 260) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), s = rand(30, speed);
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.8), color });
+  }
+}
+const stars = Array.from({ length: 60 }, () => ({ x: rand(0, W), y: rand(0, GROUND - 200), r: rand(0.6, 1.8) }));
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, paused, over
+  score: 0, best: loadBest(), time: 0, shake: 0, overAt: 0,
+  fly: { x: W * 0.3, y: H * 0.42, r: 15, vy: 0, wing: 0 }, gates: [], speed: SPEED, nextGate: 0, scroll: 0,
+
+  start() {
+    Object.assign(this, { state: "playing", score: 0, speed: SPEED, gates: [], nextGate: 120 });
+    this.fly = { x: W * 0.3, y: H * 0.42, r: 15, vy: 0, wing: 0 };
+    particles.length = 0;
+    this.flap();
+  },
+
+  flap() {
+    this.fly.vy = -FLAP;
+    this.fly.wing = 1;
+    sfx("flap");
+  },
+
+  over() {
+    if (this.state !== "playing") return;
+    this.state = "over";
+    this.overAt = performance.now();
+    if (this.score > this.best) { this.best = this.score; saveBest(this.best); }
+    this.shake = 14;
+    burst(this.fly.x, this.fly.y, COLORS.fly, 36, 320);
+    sfx("hit");
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    const press = wasPressed("flap") || pointer.pressed;
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) {
+      this.state = this.state === "playing" ? "paused" : "playing";
+      sfx("blip");
+    } else if (this.state === "title" || (this.state === "over" && performance.now() - this.overAt > 500)) {
+      if (press) return this.start();
+    }
+    if (this.state === "title") { this.time += dt; this.scroll += SPEED * 0.5 * dt; this.fly.y = H * 0.42 + Math.sin(this.time * 3) * 12; }
+    if (this.state === "playing") this.update(dt, press);
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    this.shake = Math.max(0, this.shake - dt * 40);
+  },
+
+  update(dt, press) {
+    const f = this.fly;
+    if (press) this.flap();
+    f.vy = Math.min(MAX_FALL, f.vy + GRAVITY * dt);
+    f.y += f.vy * dt;
+    f.wing = Math.max(0, f.wing - dt * 5);
+    this.time += dt;
+    this.scroll += this.speed * dt;
+    if (Math.random() < 0.5) particles.push({ x: f.x - f.r, y: f.y + rand(-4, 4), vx: -this.speed * 0.6, vy: rand(-15, 15), life: 0.45, color: COLORS.fly }); // the glow trail
+
+    // A new gate every SPACING units, its opening narrower as the score rises.
+    this.nextGate -= this.speed * dt;
+    if (this.nextGate <= 0) {
+      this.nextGate += SPACING;
+      const gap = Math.max(GAP_MIN, GAP - this.score * GAP_SHRINK);
+      this.gates.push({ x: W + GATE_W, y: rand(120 + gap / 2, GROUND - 100 - gap / 2), gap, passed: false });
+    }
+    for (const g of this.gates) {
+      g.x -= this.speed * dt;
+      if (!g.passed && g.x < f.x) { // through it: a point, and the next ones come a little faster
+        g.passed = true;
+        this.score++;
+        this.speed = Math.min(SPEED_MAX, this.speed + SPEED_UP);
+        burst(g.x, g.y, COLORS.edge, 12, 180);
+        sfx("point");
+      }
+    }
+    this.gates = this.gates.filter((g) => g.x > -GATE_W);
+    if (f.y - f.r < 0 || f.y + f.r > GROUND || this.gates.some((g) => hitsGate(f, g))) this.over(); // ceiling, ground or a gate
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+// A line of treetops that drifts by slower than the gates: the parallax.
+function trees(speed, base, amp, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 12; x += 12) {
+    const u = (x + game.scroll * speed) / 40;
+    ctx.lineTo(x, base - Math.abs(Math.sin(u)) * amp - Math.abs(Math.sin(u * 0.37 + 1)) * amp * 0.8);
+  }
+  ctx.lineTo(W, H);
+  ctx.fill();
+}
+function draw() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, COLORS.sky);
+  sky.addColorStop(1, COLORS.sky2);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = COLORS.text;
+  for (const s of stars) {
+    ctx.globalAlpha = 0.25 + 0.25 * Math.sin(game.time * 2 + s.x);
+    ctx.fillRect((s.x - game.scroll * 0.05 + W * 10) % W, s.y, s.r, s.r);
+  }
+  ctx.globalAlpha = 1;
+  trees(0.2, GROUND - 120, 50, COLORS.far);
+  trees(0.5, GROUND - 30, 60, COLORS.near);
+
+  ctx.save();
+  if (game.shake) ctx.translate(rand(-game.shake, game.shake), rand(-game.shake, game.shake));
+  for (const g of game.gates) {
+    const x = g.x - GATE_W / 2, top = g.y - g.gap / 2, bottom = g.y + g.gap / 2;
+    ctx.fillStyle = COLORS.gate;
+    ctx.beginPath(); ctx.roundRect(x, -20, GATE_W, top + 20, 10); ctx.roundRect(x, bottom, GATE_W, GROUND - bottom + 20, 10); ctx.fill();
+    ctx.shadowColor = COLORS.edge; ctx.shadowBlur = 18; ctx.fillStyle = COLORS.edge; // the glowing edges of the opening
+    ctx.fillRect(x - 4, top - 8, GATE_W + 8, 8);
+    ctx.fillRect(x - 4, bottom, GATE_W + 8, 8);
+    ctx.shadowBlur = 0;
+  }
+  ctx.fillStyle = COLORS.ground;
+  ctx.fillRect(-20, GROUND, W + 40, H - GROUND + 20);
+  ctx.fillStyle = "#1b2233";
+  ctx.fillRect(-20, GROUND, W + 40, 3);
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 1.8));
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+  const f = game.fly;
+  if (game.state !== "over") { // the firefly: wings that beat on each press, a glowing body tilted by its speed
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(clamp(f.vy / 900, -0.5, 0.8));
+    ctx.fillStyle = "#cfe8ff55";
+    const beat = Math.sin((1 - f.wing) * Math.PI * 4) * 0.6 + 0.4;
+    ctx.beginPath(); ctx.ellipse(-4, -f.r * 0.8, f.r * 0.9, f.r * 0.4 * (0.4 + beat), -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowColor = COLORS.fly; ctx.shadowBlur = 30;
+    ctx.fillStyle = COLORS.fly;
+    ctx.beginPath(); ctx.arc(0, 0, f.r, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#3a2d10";
+    ctx.beginPath(); ctx.arc(f.r * 0.45, -f.r * 0.2, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  if (game.state === "playing" || game.state === "paused") {
+    ctx.shadowColor = "#000"; ctx.shadowBlur = 12;
+    text(String(game.score), W / 2, 90, 72);
+    ctx.shadowBlur = 0;
+  }
+  if (game.state === "title") {
+    text(TITLE, W / 2, H * 0.24, 54);
+    text("Fly through the glowing gates", W / 2, H * 0.24 + 54, 22, "center", COLORS.dim);
+    text("Space, click or tap to fly up", W / 2, H * 0.62, 22);
+    text("P to pause  ·  best " + game.best, W / 2, H * 0.62 + 36, 18, "center", COLORS.dim);
+  } else if (game.state !== "playing") { // paused or over: dim the game behind the words
+    ctx.fillStyle = "#0a0c1080";
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (game.state === "paused") {
+    text("Paused", W / 2, H / 2 - 10, 54);
+    text("P to go on", W / 2, H / 2 + 40, 20, "center", COLORS.dim);
+  } else if (game.state === "over") {
+    text("Game over", W / 2, H * 0.36, 58);
+    text("Score " + game.score + "  ·  best " + game.best, W / 2, H * 0.36 + 60, 26);
+    text("Space, click or tap to fly again", W / 2, H * 0.36 + 110, 20, "center", COLORS.dim);
+  }
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden && game.state === "playing") game.state = "paused"; });
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+/* Editorial noir, taken further: numbered sections, rules instead of boxes, underlined
+   fields, small spaced caps in a sans for everything you press or scan. */
+main { counter-reset: part; }
+.part { counter-increment: part; }
+.part > .label { padding-top: 14px; border-top: 1px solid var(--border-strong); font: 600 11px/1 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .22em; }
+.part > .label::before { content: counter(part, decimal-leading-zero) "  "; color: var(--accent); }
+.top { background: var(--bg); border-bottom-color: var(--border-strong); }
+.brand { font-style: italic; font-size: 24px; }
+.brand i { display: none; }
+.nav a, .table th, .field > span, .kpi small, .tag, .pill, .days, .score, .hud { font-family: 'Avenir Next', 'Segoe UI', sans-serif; }
+.nav a { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; }
+.nav a[aria-current] { color: var(--accent); }
+h1 { font-style: italic; max-width: 12ch; }
+.hero h1::after { content: ""; display: block; width: 84px; height: 1px; margin-top: 22px; background: var(--accent); }
+.hero p { font-size: var(--fs-lg); max-width: 46ch; }
+.btn { padding: 13px 22px; font: 600 11px/1 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .18em; text-transform: uppercase; background: transparent; }
+.btn:hover { background: var(--accent-soft); }
+.btn-primary, .btn-primary:hover { background: var(--accent); }
+.btn-danger, .btn-danger:hover { background: var(--danger); }
+.btn-ghost { text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--border-strong); }
+.btn-sm { padding: 8px 14px; font-size: 10px; }
+.btn-icon { padding: 0; }
+.panel { padding: var(--s6) var(--s5); border: 0; background: var(--surface); }
+.input, .select { padding: 8px 0; border: 0; border-bottom: 1px solid var(--border-strong); background: transparent; font-size: var(--fs); }
+.input:focus, .select:focus { box-shadow: none; border-bottom-color: var(--accent); }
+.field > span { color: var(--muted); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; }
+.field small { font-style: italic; font-size: 13px; }
+.card { border: 0; background: transparent; box-shadow: none; }
+.card:hover { transform: none; }
+.card .body { padding: var(--s3) 0 0; gap: 6px; }
+.card h3 { font-style: italic; font-size: 24px; }
+.card .body p { font-size: 14px; }
+.art { height: 190px; background:
+  radial-gradient(circle at 68% 46%, var(--accent) 0 9%, transparent 9.6%),
+  linear-gradient(180deg, var(--raised) 0%, var(--border-strong) 61%, var(--surface) 61.4%, var(--bg) 100%); }
+.art.b { background:
+  radial-gradient(circle at 30% 30%, var(--text) 0 5%, transparent 5.6%),
+  linear-gradient(165deg, var(--overlay) 0 48%, var(--chart-3) 48.4% 58%, var(--bg) 58.4%); }
+.tags { gap: 0; }
+.tag { padding: 0; background: none; color: var(--accent); font-size: 10px; letter-spacing: .18em; text-transform: uppercase; }
+.tag + .tag::before { content: "·"; margin: 0 8px; color: var(--faint); }
+.scroll.panel { padding: var(--s2) var(--s5) var(--s4); }
+.table th { font-size: 10px; letter-spacing: .18em; }
+.table td { border-bottom-color: var(--border); }
+.num { font-family: var(--font); font-variant-numeric: tabular-nums lining-nums; }
+.pill { padding: 0; border: 0; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tabs { gap: var(--s5); padding: 0; border: 0; border-bottom: 1px solid var(--border-strong); background: none; width: 100%; }
+.tab { padding: 6px 0 12px; font: 600 11px 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .18em; text-transform: uppercase; border-radius: 0; }
+.tab[aria-selected="true"] { background: none; box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
+.kpi { padding: var(--s3) 0 0; border: 0; border-top: 1px solid var(--border-strong); background: none; }
+.kpi small { font-size: 10px; letter-spacing: .18em; text-transform: uppercase; }
+.kpi b { font-size: 56px; }
+.chart { border-bottom-color: var(--border-strong); }
+.chart > div { align-items: center; gap: 0; }
+.chart i, .chart i + i { width: 12px; border-radius: 0; }
+.days { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+.legend span::before { width: 14px; height: 2px; border-radius: 0; }
+.alert { padding: 2px 0 2px 16px; border: 0; border-left: 2px solid var(--c, var(--accent)); background: none; font-size: 14px; }
+.alert b { font-family: var(--font-head); font-size: 19px; font-style: italic; font-weight: 400; }
+.toast { border: 0; border-top: 1px solid var(--accent); background: var(--raised); }
+.scrim { background: var(--surface); }
+.dialog { padding: var(--s6); border: 1px solid var(--accent); }
+.dialog h3 { font-size: 28px; font-style: italic; }
+.check { font-family: 'Avenir Next', 'Segoe UI', sans-serif; }
+.game { border-color: var(--border-strong); }
+.menu { border: 1px solid var(--accent); }
+.menu h2 { font-style: italic; }
+.meter { height: 3px; border: 0; }
+.type h2 { font-style: italic; }
+blockquote { margin: var(--s3) 0; padding: 0; border: 0; font-size: 34px; font-style: italic; line-height: 1.25; text-align: center; }
+blockquote::before { content: "“"; display: block; height: 40px; color: var(--accent); font-size: 70px; line-height: 1; }
+@media (max-width: 640px) { blockquote { font-size: 24px; } .kpi b { font-size: 40px; } }

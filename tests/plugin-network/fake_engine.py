@@ -14,8 +14,11 @@ attached files Chimera adds after them):
   "long"    finishes with finish_reason "length"
   "crash"   the server exits mid-reply
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
-            read_file, search_files, look_at; "use twice <file>" reads it, then
-            lists the folder), and once the calls are answered, says what they gave
+            read_file, search_files, look_at, check_page, run_script, ask_computer;
+            "use write_file <path> <text>" writes the text there; "use edit_file
+            <path> <old> => <new>" changes it; "use twice <file>"
+            reads it, then lists the folder), and once the calls are answered, says
+            what they gave
   anything  a short answer with a table and a Python block
 Usage: fake_engine.py --port N [--log FILE] [--start-delay S]"""
 import argparse, html, json, os, re, sys, time
@@ -107,6 +110,15 @@ def tool_calls_for(words, since):
         "read_file": [("read_file", {"path": arg})],
         "search_files": [("search_files", {"text": arg})],
         "look_at": [("look_at", {"path": arg, "question": "What does it show, and what colours are in it?"})],
+        "check_page": [("check_page", {"path": arg, "wait_seconds": 1})],
+        "run_script": [("run_script", {"path": arg})],
+        "write_file": [("write_file", {"path": f[2], "content": " ".join(f[3:]) + "\n"})] if len(f) >= 3 else [],
+        # "use edit_file <path> <old> => <new>"
+        "edit_file": [("edit_file", {"path": f[2], "old_string": " ".join(f[3:]).split(" => ", 1)[0],
+                                     "new_string": (" ".join(f[3:]).split(" => ", 1) + [""])[1]})] if len(f) >= 4 else [],
+        # "use ask_computer FX4: the task" names the computer; without "NAME:" any will do
+        "ask_computer": [("ask_computer", {"task": arg.split(": ", 1)[1], "computer": arg.split(": ", 1)[0]})]
+        if re.match(r"^[\w .'-]{1,40}: ", arg) else [("ask_computer", {"task": arg})],
     }.get(name, [])
 
 

@@ -1,0 +1,413 @@
+package main
+
+// A small client for Chrome's DevTools protocol, for check_page (engine_tools_page.go):
+// headless Chrome started with a fresh profile, a WebSocket to one of its pages (the
+// standard library has none, so this is a minimal client: text frames, fragments,
+// ping, close), and calls with their answers matched by id, events in order on a
+// channel. tests/screenshots/cdp.py is the same thing in Python.
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// cdpMsg is a message from Chrome: an answer (ID set) or an event (Method set).
+type cdpMsg struct {
+	ID     int64           `json:"id,omitempty"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+}
+
+// cdpConn is one WebSocket to a page's DevTools.
+type cdpConn struct {
+	c       net.Conn
+	r       *bufio.Reader
+	wmu     sync.Mutex
+	mu      sync.Mutex
+	next    int64
+	pending map[int64]chan cdpMsg
+	events  chan cdpMsg
+	done    chan struct{}
+	err     error
+}
+
+// cdpDial opens a WebSocket to a DevTools URL (ws://127.0.0.1:port/devtools/page/…).
+// No Origin header goes with it, so Chrome doesn't ask for --remote-allow-origins.
+func cdpDial(ctx context.Context, wsURL string) (*cdpConn, error) {
+	u, err := url.Parse(wsURL)
+	if err != nil || u.Scheme != "ws" {
+		return nil, fmt.Errorf("not a DevTools address: %q", wsURL)
+	}
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", u.Host)
+	if err != nil {
+		return nil, err
+	}
+	key := make([]byte, 16)
+	_, _ = rand.Read(key)
+	k := base64.StdEncoding.EncodeToString(key)
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	}
+	req := "GET " + u.RequestURI() + " HTTP/1.1\r\nHost: " + u.Host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + k + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := io.WriteString(c, req); err != nil {
+		c.Close()
+		return nil, err
+	}
+	r := bufio.NewReaderSize(c, 1<<16)
+	res, err := http.ReadResponse(r, nil)
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		c.Close()
+		return nil, fmt.Errorf("DevTools refused the connection: %s", res.Status)
+	}
+	_ = c.SetDeadline(time.Time{})
+	cc := &cdpConn{c: c, r: r, pending: map[int64]chan cdpMsg{}, events: make(chan cdpMsg, 4096), done: make(chan struct{})}
+	go cc.readLoop()
+	return cc, nil
+}
+
+// send writes one masked frame (op 1 text, 9 ping, 10 pong, 8 close).
+func (cc *cdpConn) send(op byte, payload []byte) error {
+	cc.wmu.Lock()
+	defer cc.wmu.Unlock()
+	hdr := []byte{0x80 | op}
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr = append(hdr, 0x80|byte(n))
+	case n < 1<<16:
+		hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+	default:
+		hdr = append(hdr, 0x80|127)
+		hdr = binary.BigEndian.AppendUint64(hdr, uint64(n))
+	}
+	mask := make([]byte, 4)
+	_, _ = rand.Read(mask)
+	hdr = append(hdr, mask...)
+	body := make([]byte, n)
+	for i := range payload {
+		body[i] = payload[i] ^ mask[i%4]
+	}
+	_, err := cc.c.Write(append(hdr, body...))
+	return err
+}
+
+// readFrame reads one whole message (joining fragments), answering pings.
+func (cc *cdpConn) readMessage() ([]byte, error) {
+	var msg []byte
+	for {
+		var h [2]byte
+		if _, err := io.ReadFull(cc.r, h[:]); err != nil {
+			return nil, err
+		}
+		fin, op := h[0]&0x80 != 0, h[0]&0x0f
+		masked := h[1]&0x80 != 0
+		n := uint64(h[1] & 0x7f)
+		switch n {
+		case 126:
+			var b [2]byte
+			if _, err := io.ReadFull(cc.r, b[:]); err != nil {
+				return nil, err
+			}
+			n = uint64(binary.BigEndian.Uint16(b[:]))
+		case 127:
+			var b [8]byte
+			if _, err := io.ReadFull(cc.r, b[:]); err != nil {
+				return nil, err
+			}
+			n = binary.BigEndian.Uint64(b[:])
+		}
+		if n > 256<<20 {
+			return nil, errors.New("a DevTools message over 256 MB")
+		}
+		var mask [4]byte
+		if masked {
+			if _, err := io.ReadFull(cc.r, mask[:]); err != nil {
+				return nil, err
+			}
+		}
+		payload := make([]byte, n)
+		if _, err := io.ReadFull(cc.r, payload); err != nil {
+			return nil, err
+		}
+		if masked {
+			for i := range payload {
+				payload[i] ^= mask[i%4]
+			}
+		}
+		switch op {
+		case 8:
+			return nil, io.EOF
+		case 9:
+			_ = cc.send(10, payload)
+			continue
+		case 10:
+			continue
+		}
+		msg = append(msg, payload...)
+		if fin {
+			return msg, nil
+		}
+	}
+}
+
+func (cc *cdpConn) readLoop() {
+	defer close(cc.done)
+	for {
+		b, err := cc.readMessage()
+		if err != nil {
+			cc.mu.Lock()
+			cc.err = err
+			for id, ch := range cc.pending {
+				close(ch)
+				delete(cc.pending, id)
+			}
+			cc.mu.Unlock()
+			close(cc.events)
+			return
+		}
+		var m cdpMsg
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		if m.ID != 0 {
+			cc.mu.Lock()
+			ch := cc.pending[m.ID]
+			delete(cc.pending, m.ID)
+			cc.mu.Unlock()
+			if ch != nil {
+				ch <- m
+			}
+			continue
+		}
+		if m.Method != "" {
+			select {
+			case cc.events <- m:
+			default: // a page that logs without end: the oldest events are what's kept
+			}
+		}
+	}
+}
+
+// call sends a method and waits for its answer.
+func (cc *cdpConn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	cc.mu.Lock()
+	if cc.err != nil {
+		cc.mu.Unlock()
+		return nil, cc.err
+	}
+	cc.next++
+	id := cc.next
+	ch := make(chan cdpMsg, 1)
+	cc.pending[id] = ch
+	cc.mu.Unlock()
+	if params == nil {
+		params = map[string]any{}
+	}
+	b, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	if err := cc.send(1, b); err != nil {
+		return nil, err
+	}
+	select {
+	case m, ok := <-ch:
+		if !ok {
+			return nil, errors.New("Chrome closed the connection")
+		}
+		if m.Error != nil {
+			return nil, fmt.Errorf("%s: %s", method, m.Error.Message)
+		}
+		return m.Result, nil
+	case <-ctx.Done():
+		cc.mu.Lock()
+		delete(cc.pending, id)
+		cc.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (cc *cdpConn) close() {
+	_ = cc.send(8, nil)
+	cc.c.Close()
+	<-cc.done
+}
+
+// ---------- headless Chrome ----------
+
+// chromePath is a Chrome (or Chromium, or Edge) on this computer, "" when there's none.
+// CHIMERA_CHROME names one to use instead.
+func chromePath() string {
+	if p := os.Getenv("CHIMERA_CHROME"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+		return ""
+	}
+	var tries []string
+	switch runtime.GOOS {
+	case "darwin":
+		for _, app := range []string{"Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium",
+			"Microsoft Edge.app/Contents/MacOS/Microsoft Edge"} {
+			tries = append(tries, filepath.Join("/Applications", app))
+			if home, err := os.UserHomeDir(); err == nil {
+				tries = append(tries, filepath.Join(home, "Applications", app))
+			}
+		}
+	case "linux":
+		for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"} {
+			if p, err := exec.LookPath(n); err == nil {
+				tries = append(tries, p)
+			}
+		}
+	case "windows":
+		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+			if d := os.Getenv(env); d != "" {
+				tries = append(tries, filepath.Join(d, "Google", "Chrome", "Application", "chrome.exe"))
+			}
+		}
+	}
+	for _, p := range tries {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// headless is a running headless Chrome: its process (in a group of its own, so
+// stopping it stops its helpers too) and its fresh profile, both gone after stop.
+// A watchdog (startWatchdog, exec_unix.go) stops the group if Chimera dies first,
+// killed in the middle of a skill's test, say, which once left a Chrome running.
+type headless struct {
+	cmd     *exec.Cmd
+	profile string
+	port    int
+	exited  chan struct{} // closed once Chrome's main process has ended
+	watch   *exec.Cmd     // the watchdog (nil where there's none, on Windows)
+	pipe    *os.File      // its end of the watchdog's pipe: closing it, or Chimera ending, stops Chrome
+}
+
+// startHeadless starts Chrome headless, with a profile of its own (none of the
+// person's) and DevTools on a free port it picks, and waits for it to say which.
+func startHeadless(ctx context.Context, chrome string, width, height int) (*headless, error) {
+	profile, err := os.MkdirTemp("", "chimera-chrome-*")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(chrome, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+profile,
+		"--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
+		"--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
+		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height), "about:blank")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	newProcessGroup(cmd)
+	hideWindow(cmd)
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(profile)
+		return nil, err
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	watch, pipe := startWatchdog(cmd.Process.Pid)
+	h := &headless{cmd: cmd, profile: profile, exited: exited, watch: watch, pipe: pipe}
+	file := filepath.Join(profile, "DevToolsActivePort")
+	for {
+		if b, err := os.ReadFile(file); err == nil {
+			if line, _, _ := strings.Cut(string(b), "\n"); strings.TrimSpace(line) != "" {
+				if p, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && p > 0 {
+					h.port = p
+					return h, nil
+				}
+			}
+		}
+		select {
+		case <-exited:
+			os.RemoveAll(profile)
+			return nil, errors.New("Chrome stopped as it started")
+		case <-ctx.Done():
+			h.stop()
+			return nil, errors.New("Chrome didn't start in time")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// pageSocket is the DevTools address of Chrome's first page.
+func (h *headless) pageSocket(ctx context.Context) (string, error) {
+	for {
+		req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/json/list", h.port), nil)
+		res, err := http.DefaultClient.Do(req)
+		if err == nil {
+			var pages []struct {
+				Type string `json:"type"`
+				WS   string `json:"webSocketDebuggerUrl"`
+			}
+			err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&pages)
+			res.Body.Close()
+			if err == nil {
+				for _, p := range pages {
+					if p.Type == "page" && p.WS != "" {
+						return p.WS, nil
+					}
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", errors.New("Chrome's page didn't come up in time")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// stop ends Chrome and everything it started, and removes its profile.
+func (h *headless) stop() {
+	if h == nil || h.cmd == nil {
+		return
+	}
+	if h.watch != nil && h.watch.Process != nil {
+		_ = h.watch.Process.Kill() // stopped here: the watchdog isn't needed
+	}
+	if h.pipe != nil {
+		h.pipe.Close()
+	}
+	_ = terminateGroup(h.cmd)
+	select {
+	case <-h.exited:
+	case <-time.After(1500 * time.Millisecond):
+	}
+	killGroup(h.cmd) // its helpers too, whatever is left of the group
+	select {
+	case <-h.exited:
+	case <-time.After(2 * time.Second):
+	}
+	os.RemoveAll(h.profile)
+}

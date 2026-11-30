@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Larkspur docs</title>
+<script>addEventListener("load", () => window.docs || console.error("The docs never ran: their script stopped before it was done"));</script>
+<style>
+/* Tokens: change these first; everything below uses them */
+:root {
+  color-scheme: dark;
+  --bg: #0e1013; --surface: #15181d; --raised: #1d2128; --code: #0a0c0f; --border: #262b33; --border-strong: #363d47;
+  --text: #e8eaed; --muted: #9aa3ae; --accent: #7aa2ff; --accent-ink: #0a1633; --accent-soft: #7aa2ff24; --ok: #57d9a3; --warn: #ffc857; --danger: #ff7a7a;
+  --font: system-ui, sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; --top: 56px;
+}
+
+/* Base */
+* {box-sizing: border-box;}
+html {scroll-behavior: smooth;}
+body {margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--font);}
+a {color: var(--accent);}
+button, input {font: inherit; color: inherit;}
+:focus-visible {outline: 2px solid var(--accent); outline-offset: 2px;}
+mark {background: var(--accent); color: var(--accent-ink);}
+[hidden] {display: none !important;}
+
+/* Layout: top bar, sidebar, page, outline */
+.top {position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px; height: var(--top); padding: 0 20px; background: var(--bg); border-bottom: 1px solid var(--border);}
+.brand {color: inherit; font-weight: 800; text-decoration: none;}
+.btn {padding: 2px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); font-size: 13px; cursor: pointer;}
+#menu-btn {display: none;}
+.layout {display: grid; grid-template-columns: 260px minmax(0, 1fr) 210px; max-width: 1400px; margin: 0 auto;}
+.side, .outline {position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow: auto; padding: 20px 16px;}
+.side {border-right: 1px solid var(--border); background: var(--bg);}
+.search {width: 100%; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface);}
+#toc h2, .outline p {margin: 18px 10px 4px; color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase;}
+#toc ul, .outline ul {margin: 0; padding: 0; list-style: none;}
+#toc a, .outline a {display: block; padding: 5px 10px; border-radius: 8px; color: var(--muted); text-decoration: none;}
+#toc a[aria-current="page"] {background: var(--accent-soft); color: var(--text);}
+#toc small, .none {display: block; padding: 0 10px 6px; color: var(--muted); font-size: 12px;}
+.outline .H3 a {padding-left: 22px;}
+
+/* The page: what the Markdown becomes */
+.doc {max-width: 820px; padding: 32px 40px 80px;}
+h1 {margin-top: 0; font-size: 34px;}
+.doc h2 {margin: 36px 0 10px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 22px;}
+h2, h3 {scroll-margin-top: 70px;}
+code {font: .9em var(--mono);}
+:not(pre) > code {padding: 1px 6px; border-radius: 6px; background: var(--raised);}
+.code, .table {margin: 16px 0; overflow: auto; border: 1px solid var(--border); border-radius: 10px;}
+.code {background: var(--code);}
+.bar {display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 4px 14px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px;}
+pre {margin: 0; padding: 14px; overflow: auto; font-size: 13px;}
+table {width: 100%; border-collapse: collapse; font-size: 14px;}
+th, td {padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top;}
+th {background: var(--raised); color: var(--muted);}
+.callout {margin: 16px 0; padding: 10px 16px; border-left: 3px solid var(--c); border-radius: 8px; background: color-mix(in srgb, var(--c) 10%, transparent);}
+.callout > b {color: var(--c); text-transform: capitalize;}
+.callout p {margin: 2px 0;}
+.note {--c: var(--accent);} .tip {--c: var(--ok);} .warning {--c: var(--warn);}
+.pager {display: flex; gap: 12px; margin-top: 48px;}
+.pager a {padding: 10px 16px; border: 1px solid var(--border); border-radius: 12px; text-decoration: none;}
+.pager .next {margin-left: auto;}
+
+/* API endpoint cards */
+.ep {margin: 24px 0; padding: 14px 20px 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface);}
+.doc .ep h2 {display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; font-size: 17px;}
+.method {padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--m) 16%, transparent); color: var(--m); font: 700 12px var(--mono);}
+.get {--m: var(--ok);} .post {--m: var(--accent);} .put, .patch {--m: var(--warn);} .delete {--m: var(--danger);}
+.req {color: var(--warn); font-size: 12px;}
+
+/* Narrower: no outline; then the sidebar is a drawer */
+@media (max-width: 1180px) {.layout {grid-template-columns: 260px minmax(0, 1fr);} .outline {display: none;}}
+@media (max-width: 860px) {
+  #menu-btn {display: block;}
+  .layout {display: block;}
+  .doc {padding: 24px 16px 60px;}
+  .side {position: fixed; inset: 0 auto 0 0; z-index: 30; width: min(300px, 85vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform .25s, visibility .25s;}
+  .menu .side {transform: none; visibility: visible;}
+  .menu .scrim {position: fixed; inset: 0; z-index: 25; background: #000a;}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="btn" id="menu-btn" aria-expanded="false" aria-label="Pages">☰</button>
+  <a class="brand" href="#/">Larkspur docs</a>
+</header>
+<div class="layout">
+  <aside class="side" id="side">
+    <input class="search" id="q" type="search" placeholder="Search" aria-label="Search the docs" autocomplete="off">
+    <small class="none" id="none" hidden>No pages match.</small>
+    <nav id="toc" aria-label="Pages"></nav>
+  </aside>
+  <main class="doc"><article id="article"></article><nav class="pager" id="pager"></nav></main>
+  <aside class="outline"><p>On this page</p><ul id="outline"></ul></aside>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<script>
+// Markdown, made safe: all of it is escaped first
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const inline = s => esc(s).split("`").map((t, i) => (i % 2 ? `<code>${t}</code>` : t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\(required\)/g, '<span class="req">required</span>')
+  .replace(/\[(.+?)\]\((.+?)\)/g, (m, text, href) => `<a href="${href}"${href[0] === "#" ? "" : ' target="_blank"'}>${text}</a>`))).join("");
+const code = (text, label) => `<div class="code"><div class="bar">${esc(label)}<button class="btn copy">Copy</button></div><pre><code>${esc(text)}</code></pre></div>`;
+const table = (head, rows) => `<div class="table"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+const endpoint = (method, path, body) => `<section class="ep"><h2 id="${slug(method + " " + path)}"><span class="method ${method.toLowerCase()}">${method}</span> <code>${esc(path)}</code></h2>${md(body)}</section>`;
+const FENCE = /^(`{3,}|~{3,})\s*(.*)/, BLOCK = /^(`{3}|~{3}|#{2,3} |\||>|[-*] |\d+\. )/, LIST = /^([-*] |\d+\. )/;
+function md(src) { // ## and ### headings, - and 1. lists, ~~~ code, | tables |, > [!NOTE] [!TIP] [!WARNING], `code`, **bold**, [links](#/id), (required);
+  // "## GET /path" (POST, PUT, PATCH, DELETE) starts an API card, to the next ## heading
+  const L = src.trim().split("\n"), out = [];
+  let i = 0, m, f;
+  const take = ok => { const got = []; while (i < L.length && ok(L[i])) got.push(L[i++]); return got; };
+  while (i < L.length) {
+    const l = L[i];
+    if ((m = FENCE.exec(l))) { i++; out.push(code(take(x => !x.startsWith(m[1])).join("\n"), m[2] || "text")); i++; }
+    else if ((m = /^## (GET|POST|PUT|PATCH|DELETE) (\/\S*)/.exec(l))) { i++; f = 0; out.push(endpoint(m[1], m[2], take(x => (FENCE.test(x) ? (f = !f, 1) : f || !/^## /.test(x))).join("\n"))); }
+    else if ((m = /^(#{2,3}) (.*)/.exec(l))) { i++; out.push(`<h${m[1].length} id="${slug(m[2])}">${inline(m[2])}</h${m[1].length}>`); }
+    else if (l[0] === "|") { const rows = take(x => x[0] === "|").map(x => x.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()))); out.push(table(rows[0], rows.slice(2))); } // row 2 is |---|
+    else if (l[0] === ">") {
+      const q = take(x => x[0] === ">").map(x => x.replace(/^> ?/, "")), kind = /^\[!(NOTE|TIP|WARNING)\]$/i.test(q[0]) ? q.shift().slice(2, -1).toLowerCase() : "note";
+      out.push(`<div class="callout ${kind}"><b>${kind}</b>${md(q.join("\n"))}</div>`);
+    } else if (LIST.test(l)) {
+      const items = take(x => LIST.test(x)).map(x => `<li>${inline(x.replace(LIST, ""))}</li>`).join("");
+      out.push(/^\d/.test(l) ? `<ol>${items}</ol>` : `<ul>${items}</ul>`);
+    } else if (!l.trim()) i++;
+    else out.push(`<p>${inline(take(x => x.trim() && !BLOCK.test(x)).join(" "))}</p>`);
+  }
+  return out.join("\n");
+}
+const pageHTML = p => `<h1>${esc(p.title)}</h1>${md(p.body)}`;
+
+// DOCS (sections) and PAGES, from the blocks
+function readPage(b) { // as written, less the indent its lines share; <\/ back to </
+  const d = b.dataset, L = b.textContent.split("<\\/").join("</").split("<\\!").join("<!").replace(/\s*<\/body>\s*(<\/html>\s*)?$/i, "").split("\n"), n = Math.min(...L.map(l => (l.trim() ? l.search(/\S/) : 1e9)));
+  return { id: d.id || slug(d.title), title: d.title || d.id, section: d.section, body: L.map(l => l.slice(n)).join("\n").trim() };
+}
+function docsFrom(blocks, docs = [], s) { // no data-section: the section of the page before
+  for (const p of blocks.map(readPage)) {
+    p.section ||= s?.section || "Docs";
+    if (!(s = docs.find(x => x.section === p.section))) docs.push((s = { section: p.section, pages: [] }));
+    s.pages.push(p);
+  }
+  return docs;
+}
+let DOCS = [], PAGES = []; // read once the page blocks below this script are in (start)
+
+// Sidebar, routing by #/page/heading, search, menu
+let current = "", query = "";
+function mark(el, q) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), found = [], re = new RegExp("(" + q.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&") + ")", "i");
+  while (q && walk.nextNode()) if (re.test(walk.currentNode.data)) found.push(walk.currentNode);
+  for (const t of found) t.replaceWith(...t.data.split(re).map((x, k) => (k % 2 ? Object.assign(document.createElement("mark"), { textContent: x }) : x)));
+}
+const docs = {
+  show(id, heading, again) {
+    const k = Math.max(0, PAGES.findIndex(p => p.id === id)), p = PAGES[k], prev = PAGES[k - 1], next = PAGES[k + 1];
+    id = p.id;
+    if (id !== current || again) {
+      current = id;
+      $("#article").innerHTML = pageHTML(p);
+      mark($("#article"), query);
+      $$("#toc a").forEach(a => a.setAttribute("aria-current", a.dataset.id === id ? "page" : "false"));
+      $("#outline").innerHTML = $$("#article h2, #article h3").map(h => `<li class="${h.tagName}"><a href="#/${id}/${h.id}">${esc(h.textContent)}</a></li>`).join("");
+      $("#pager").innerHTML = (prev ? `<a href="#/${prev.id}">← ${esc(prev.title)}</a>` : "") + (next ? `<a class="next" href="#/${next.id}">${esc(next.title)} →</a>` : "");
+      if (!again) scrollTo({ top: 0, behavior: "instant" });
+    }
+    if (heading) document.getElementById(heading)?.scrollIntoView();
+    docs.menu(false);
+  },
+  go: (id, heading) => (location.hash = `#/${id}${heading ? "/" + heading : ""}`),
+  search(q) {
+    query = q.trim().toLowerCase();
+    for (const p of PAGES) {
+      const a = $(`#toc [data-id="${p.id}"]`), at = p.text.toLowerCase().indexOf(query);
+      a.parentElement.hidden = at < 0;
+      a.textContent = p.title;
+      a.nextElementSibling.textContent = query && at >= 0 ? `…${p.text.slice(p.text.lastIndexOf(" ", at - 24) + 1, at + 50)}…` : "";
+      mark(a.parentElement, query);
+    }
+    $$("#toc section").forEach(s => (s.hidden = !s.querySelector("li:not([hidden])")));
+    const n = $$("#toc li:not([hidden])").length;
+    $("#none").hidden = n > 0;
+    docs.show(current, null, true);
+    return n;
+  },
+  menu(open) { document.body.classList.toggle("menu", open); $("#menu-btn").setAttribute("aria-expanded", open); },
+};
+window.docs = docs;
+
+const route = () => { const [, id, heading] = decodeURIComponent(location.hash).split("/"); docs.show(id || PAGES[0].id, heading); };
+addEventListener("hashchange", route);
+$("#q").addEventListener("input", e => docs.search(e.target.value));
+$("#menu-btn").addEventListener("click", () => docs.menu(!document.body.classList.contains("menu")));
+$("#scrim").addEventListener("click", () => docs.menu(false));
+document.addEventListener("keydown", e => { if (e.code === "Escape") docs.menu(false); });
+$("#article").addEventListener("click", async e => { // a sandbox may refuse the clipboard: then select
+  const b = e.target.closest(".copy"), c = b?.parentElement.nextElementSibling;
+  if (!b) return;
+  try { await navigator.clipboard.writeText(c.textContent); b.textContent = "Copied"; } catch (err) { getSelection().selectAllChildren(c); b.textContent = "Selected"; }
+  setTimeout(() => (b.textContent = "Copy"), 1500);
+});
+addEventListener("DOMContentLoaded", function start() {
+  const blocks = $$('script[type="text/markdown"]');
+  DOCS = docsFrom(blocks); PAGES = DOCS.flatMap(s => s.pages);
+  if ([...document.body.childNodes].some(n => n.nodeType === 3 && n.data.trim())) console.error("A docs block ended early: write <\\/script> in one");
+  if (blocks.some(b => b.textContent.includes('<script type="text/markdown"'))) console.error("A docs page swallowed the pages after it: an HTML comment is open in it, so write <\\!--");
+  for (const p of PAGES) p.text = pageHTML(p).replace(/<div class="bar">.*?<\/div>|<[^>]+>/g, " ").replace(/&#(\d+);/g, (m, c) => String.fromCharCode(c)).replace(/\s+/g, " ").trim();
+  $("#toc").innerHTML = DOCS.map(s => `<section><h2>${esc(s.section)}</h2><ul>${s.pages.map(p => `<li><a href="#/${p.id}" data-id="${p.id}">${esc(p.title)}</a><small></small></li>`).join("")}</ul></section>`).join("");
+  route();
+});
+</script>
+
+<!-- The docs: a block a page, in order (data-id: its address, #/id; data-section: its group in the sidebar). Inside, plain
+Markdown: ` ${ " ' as written; only a closing script tag would end the block, so write it <\/script>. -->
+<script type="text/markdown" data-id="intro" data-title="Introduction" data-section="Getting started">
+Larkspur sends reminders by email and text, from its API or the `lark` tool.
+
+> [!TIP]
+> New here? The [quick start](#/quickstart) takes two minutes.
+
+## What it does
+- Any time zone, repeated on a rule
+- [An API](#/reminders) for your own server
+</script>
+<script type="text/markdown" data-id="install" data-title="Installation" data-section="Getting started">
+~~~sh
+npm install -g larkspur-cli
+~~~
+## Systems
+| System | Version |
+|---|---|
+| macOS | 12 or newer |
+| Windows | 10 or newer |
+
+> [!NOTE]
+> The tool reads your key from `LARK_KEY`.
+</script>
+<script type="text/markdown" data-id="quickstart" data-title="Quick start" data-section="Getting started">
+1. Make a key under **Settings → Keys**.
+2. Save it: `export LARK_KEY=lk_test_1`
+3. Send a reminder:
+~~~sh
+lark send "Stand-up in 10 minutes" --to +15550100 --at 09:50
+~~~
+> [!WARNING]
+> Test keys never send; live keys do.
+</script>
+<script type="text/markdown" data-id="reminders" data-title="Reminders" data-section="API reference">
+## GET /v1/reminders
+Lists your reminders, newest first (they're kept for 90 days).
+
+| Parameter | Type | About |
+|---|---|---|
+| `status` | string | `scheduled`, `sent` or `failed` |
+
+~~~Request
+await fetch(`https://api.example.com/v1/reminders?status=${s}`, { headers: { Authorization: `Bearer ${key}` } });
+~~~
+~~~Response
+{ "data": [{ "id": "rem_8f2k", "status": "sent" }] }
+~~~
+## POST /v1/reminders
+Schedules a reminder.
+
+| Parameter | Type | About |
+|---|---|---|
+| `to` (required) | string | An email or a phone number |
+
+~~~Request
+curl https://api.example.com/v1/reminders -H "Authorization: Bearer $LARK_KEY" -d to=+15550100
+~~~
+~~~Response
+{ "id": "rem_8f2k", "status": "scheduled" }
+~~~
+</script>
+
+</body>
+</html>

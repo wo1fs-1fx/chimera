@@ -1,0 +1,424 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// assets.go: things a model asks Chimera to make for a game, beyond the characters of
+// characters.go: props (3D meshes), plants (picture cards), the ground and the sky. A
+// skill that uses them tells the model to ask with a ```chimera-assets block and stop.
+// How much it may ask for is the chat's Detail. Chimera makes each one (assets_make.go),
+// on this computer and on any other lending one with an image or a 3D Head, saves it
+// into the chat's folder, keeps it on the shelf (shelf.go) to use again, and writes the
+// next message saying what each file holds.
+
+const (
+	assetsFence = "chimera-assets"
+
+	kindCharacter = "character"
+	kindWeapon    = "weapon"
+	kindVehicle   = "vehicle"
+	kindObject    = "object"
+	kindPlant     = "plant"
+	kindGround    = "ground"
+	kindSky       = "sky"
+)
+
+// assetAsk is one thing asked for.
+type assetAsk struct {
+	Name  string  `json:"name"`
+	Kind  string  `json:"kind"`
+	Look  string  `json:"look"`
+	Size  float64 `json:"size,omitempty"`  // metres, the longest side (plants: the height)
+	Shelf string  `json:"shelf,omitempty"` // one made before, to use again
+}
+
+// kindWords are other words a model may use for a kind.
+var kindWords = map[string]string{
+	"character": kindCharacter, "person": kindCharacter, "enemy": kindCharacter, "npc": kindCharacter, "player": kindCharacter, "creature": kindCharacter,
+	"weapon": kindWeapon, "gun": kindWeapon, "rifle": kindWeapon, "pistol": kindWeapon, "sword": kindWeapon, "melee": kindWeapon, "tool": kindWeapon,
+	"vehicle": kindVehicle, "car": kindVehicle, "truck": kindVehicle, "tank": kindVehicle, "ship": kindVehicle, "aircraft": kindVehicle,
+	"object": kindObject, "prop": kindObject, "item": kindObject, "furniture": kindObject, "crate": kindObject, "building": kindObject, "rock": kindObject, "mesh": kindObject,
+	"plant": kindPlant, "tree": kindPlant, "bush": kindPlant, "grass": kindPlant, "foliage": kindPlant, "flower": kindPlant,
+	"ground": kindGround, "floor": kindGround, "terrain": kindGround, "texture": kindGround,
+	"sky": kindSky, "skybox": kindSky, "backdrop": kindSky, "background": kindSky, "panorama": kindSky,
+}
+
+// assetDefaultSize is each kind's size when the model gives none, in metres.
+var assetDefaultSize = map[string]float64{kindCharacter: 1.8, kindWeapon: 0.9, kindVehicle: 4.2, kindObject: 1.0, kindPlant: 4.0, kindGround: 4.0}
+
+// assetBudget is what one request may ask for: characters, 3D props (weapon, vehicle,
+// object) and flat things (plant cards, ground, sky).
+type assetBudget struct{ Characters, Props, Flats int }
+
+const detailDefault = "low"
+
+var detailLevels = []string{"off", "low", "medium", "high", "max"}
+
+var detailBudgets = map[string]assetBudget{
+	"off":    {},
+	"low":    {2, 1, 0},
+	"medium": {2, 3, 3},
+	"high":   {3, 6, 5},
+	"max":    {4, 12, 8},
+}
+
+// detailOf is a Detail value as sent, or the default.
+func detailOf(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if slices.Contains(detailLevels, s) {
+		return s
+	}
+	return detailDefault
+}
+
+// budgetClass is which part of a budget a kind counts against.
+func budgetClass(kind string) int {
+	switch kind {
+	case kindCharacter:
+		return 0
+	case kindWeapon, kindVehicle, kindObject:
+		return 1
+	}
+	return 2
+}
+
+// assetKindOf reads a kind word, defaulting to a 3D object.
+func assetKindOf(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if k, ok := kindWords[s]; ok {
+		return k
+	}
+	if k, ok := kindWords[strings.TrimSuffix(s, "s")]; ok {
+		return k
+	}
+	return kindObject
+}
+
+// fencedBlock is the last fenced block in content whose language is lang, not one quoted
+// inside another block.
+func fencedBlock(content, lang string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	block, found := "", false
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(l, "```") && !strings.HasPrefix(l, "~~~") {
+			continue
+		}
+		ch := l[:1]
+		fence := l[:len(l)-len(strings.TrimLeft(l, ch))]
+		word := strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, ch)))
+		j := i + 1
+		for ; j < len(lines); j++ {
+			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, ch) == "" {
+				break
+			}
+		}
+		if word == lang {
+			block, found = strings.Join(lines[i+1:min(j, len(lines))], "\n"), true
+		}
+		i = j
+	}
+	return block, found
+}
+
+const assetsUnreadable = "The request for assets couldn't be read: it has to be a list like [{\"name\": \"rifle\", \"kind\": \"weapon\", \"look\": \"…\", \"size\": 0.9}]."
+
+// assetsAsked is what a reply asks for: its ```chimera-assets block, else its
+// ```chimera-characters one. asked is false when it has neither; note says what couldn't
+// be used; legacy says it was a characters block.
+func assetsAsked(content string) (asks []assetAsk, note string, asked, legacy bool) {
+	block, ok := fencedBlock(content, assetsFence)
+	if !ok {
+		chars, note, asked := charactersAsked(content)
+		for _, c := range chars {
+			asks = append(asks, assetAsk{Name: c.Name, Kind: kindCharacter, Look: c.Look})
+		}
+		return asks, note, asked, asked
+	}
+	var raw []map[string]any
+	if json.Unmarshal([]byte(block), &raw) != nil {
+		// an object instead: {"assets": [...]} or {"characters": [...], "props": [...], …}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal([]byte(block), &obj) != nil {
+			return nil, assetsUnreadable, true, false
+		}
+		keys := make([]string, 0, len(obj))
+		for k := range obj {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			var list []map[string]any
+			if json.Unmarshal(obj[k], &list) != nil {
+				var one map[string]any
+				if json.Unmarshal(obj[k], &one) != nil {
+					continue
+				}
+				list = []map[string]any{one}
+			}
+			for _, m := range list {
+				if _, has := m["kind"]; !has && k != "assets" {
+					m["kind"] = k
+				}
+				raw = append(raw, m)
+			}
+		}
+	}
+	str := func(m map[string]any, keys ...string) string {
+		for _, k := range keys {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.Join(strings.Fields(cleanNoteText(s, false)), " ")
+			}
+		}
+		return ""
+	}
+	seen := map[string]bool{}
+	for _, m := range raw {
+		kind := assetKindOf(str(m, "kind", "type"))
+		look := str(m, "look", "description")
+		shelf := str(m, "shelf")
+		if look == "" && shelf == "" {
+			continue
+		}
+		if r := []rune(look); len(r) > characterLookMax {
+			look = string(r[:characterLookMax])
+		}
+		given := str(m, "name")
+		if given == "" {
+			given = kind
+		}
+		base := characterName(given)
+		name := base
+		for n := 2; seen[name]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		seen[name] = true
+		asks = append(asks, assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf})
+	}
+	if len(asks) == 0 {
+		return nil, assetsUnreadable, true, false
+	}
+	return asks, "", true, false
+}
+
+var sizeNumberRe = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s*(m|metres?|meters?|cm|ft|feet)?\s*$`)
+
+// assetSize reads a size in metres (a number, or "0.9 m", "90 cm"), kept to something sane.
+func assetSize(v any, kind string) float64 {
+	n := 0.0
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case string:
+		if m := sizeNumberRe.FindStringSubmatch(strings.ToLower(x)); m != nil {
+			n, _ = strconv.ParseFloat(m[1], 64)
+			switch m[2] {
+			case "cm":
+				n /= 100
+			case "ft", "feet":
+				n *= 0.3048
+			}
+		}
+	}
+	if n <= 0 {
+		return assetDefaultSize[kind]
+	}
+	return min(60, max(0.05, n))
+}
+
+// withinBudget keeps what a budget allows, in the order asked, and says what was left
+// out. Things used again from the shelf cost no time, so they don't count. The first
+// ground and the first sky take their places before any plant: a scene is set in them,
+// and the first watched run lost its sky to a tree (Nov 29).
+func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kept []assetAsk, note string) {
+	limit := [3]int{b.Characters, b.Props, b.Flats}
+	var used [3]int
+	keep := make([]bool, len(asks))
+	var order []int
+	backdrop := map[string]bool{}
+	for i, a := range asks {
+		if (a.Kind == kindGround || a.Kind == kindSky) && !backdrop[a.Kind] {
+			backdrop[a.Kind] = true
+			order = append(order, i)
+		}
+	}
+	for i := range asks {
+		if !slices.Contains(order, i) {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		a := asks[i]
+		if free != nil && free(a) {
+			keep[i] = true
+			continue
+		}
+		if c := budgetClass(a.Kind); used[c] < limit[c] {
+			used[c]++
+			keep[i] = true
+		}
+	}
+	var left []string
+	for i, a := range asks {
+		if keep[i] {
+			kept = append(kept, a)
+		} else {
+			left = append(left, a.Name)
+		}
+	}
+	if len(left) > 0 {
+		note = fmt.Sprintf("Left out %s: more than this chat's Detail allows (%s).", andList(left), budgetWords(b))
+	}
+	return kept, note
+}
+
+func budgetWords(b assetBudget) string {
+	flats := "no plants, ground or sky"
+	if b.Flats > 0 {
+		flats = fmt.Sprintf("%d of plants, ground and sky", b.Flats)
+	}
+	return fmt.Sprintf("%s, %s and %s", plural(b.Characters, "character"), plural(b.Props, "3D prop"), flats)
+}
+
+// ---------- what the picture Head is asked ----------
+
+const (
+	assetBackdrop     = "isolated on a plain pure white background"
+	assetBackdropGrey = "isolated on a plain flat medium grey background"
+	assetPhoto        = "Only this one object, %s, the whole object in frame with a margin around it, centred, soft even studio light, no cast shadow, no ground, photorealistic product photo"
+)
+
+// lightThing is a look that would vanish against white.
+var lightThing = regexp.MustCompile(`(?i)\b(white|ivory|snow(?:y|-covered)?|pale|silver|chrome|cream|marble|porcelain)\b`)
+
+// lowerArticle makes a look read inside a sentence ("A rusty car" → "a rusty car").
+func lowerArticle(s string) string {
+	for _, a := range []string{"A ", "An ", "The "} {
+		if strings.HasPrefix(s, a) {
+			return strings.ToLower(a) + s[len(a):]
+		}
+	}
+	return s
+}
+
+// assetPicture is the words the picture Head gets for an asset, and its options.
+func assetPicture(a assetAsk) (words string, opts map[string]any) {
+	backdrop := assetBackdrop
+	if lightThing.MatchString(a.Look) {
+		backdrop = assetBackdropGrey
+	}
+	photo := fmt.Sprintf(assetPhoto, backdrop)
+	look := strings.TrimRight(a.Look, ". ")
+	switch a.Kind {
+	case kindWeapon: // Z-Image draws side on for "side profile … exactly from the side" (Nov 29)
+		return "Side profile view of " + lowerArticle(look) + ", photographed exactly from the side, lying horizontal, the tip or muzzle pointing to the right. " + photo, map[string]any{}
+	case kindVehicle:
+		return "Side profile view of " + lowerArticle(look) + ", photographed exactly from the side, seen straight from the side, wheels perfect circles, dark tinted windows, the front pointing to the right. " + photo, map[string]any{}
+	case kindPlant:
+		return look + ", the whole plant from the ground up, front view. " + photo, map[string]any{}
+	case kindGround:
+		return "Top-down photo of " + look + ", looking straight down, flat even light, no shadows, the surface fills the whole picture, a seamless repeating texture", map[string]any{}
+	case kindSky:
+		return "Wide panorama of " + look + ", the distant horizon in the lower third, nothing in the foreground, no people, wide picture", map[string]any{"shape": "wide"}
+	}
+	return look + ", exact front view. " + photo, map[string]any{}
+}
+
+// ---------- Chimera's message about them ----------
+
+type assetFacts struct {
+	Size      [3]float64      `json:"size,omitempty"`      // width (x), height (y), depth (z) as three.js sees it
+	Triangles int             `json:"triangles,omitempty"` //
+	Grip      bool            `json:"grip,omitempty"`      // a weapon whose grip is at the origin
+	Character *characterFacts `json:"character,omitempty"`
+}
+
+type assetMade struct {
+	assetAsk
+	Path    string // in the chat's folder
+	Data    []byte
+	MIME    string
+	Picture []byte // what it was built from
+	Poses   []byte // a character's pose sheet
+	Facts   assetFacts
+	Warning string
+	ShelfID string
+	Reused  bool
+}
+
+// assetPath is where an asset goes in the chat's folder.
+func assetPath(a assetAsk) string {
+	switch a.Kind {
+	case kindCharacter:
+		return "characters/" + a.Name + ".glb"
+	case kindGround, kindSky:
+		return "assets/" + a.Name + ".png"
+	}
+	return "assets/" + a.Name + ".glb"
+}
+
+// assetSheet is Chimera's message after making them: what each file holds and how to use it.
+func assetSheet(made []assetMade, failed []string) string {
+	var b strings.Builder
+	b.WriteString("[Chimera: your assets are ready. They're in this chat's folder, which your page runs from, so load them by these relative paths (models with three.js's GLTFLoader, pictures with TextureLoader, set colorSpace = THREE.SRGBColorSpace). Sizes are in metres; +Y is up.")
+	kinds := map[string]bool{}
+	for _, m := range made {
+		kinds[m.Kind] = true
+		size := m.Facts.Size
+		switch m.Kind {
+		case kindCharacter:
+			fmt.Fprintf(&b, "\n- %s (character %q: %s): rigged and painted, %.2f m tall, stands on y = 0, faces +Z, nothing in its hands.", m.Path, m.Name, m.Look, size[1])
+			if c := m.Facts.Character; c != nil {
+				if len(c.Clips) > 0 {
+					fmt.Fprintf(&b, " Animations by name: %s. They play in place.", strings.Join(c.Clips, ", "))
+				}
+				var bones []string
+				for _, n := range []string{"hand_r", "hand_l", "Head", "spine_02"} {
+					if c.Bones[n] {
+						bones = append(bones, n)
+					}
+				}
+				if len(bones) > 0 {
+					fmt.Fprintf(&b, " Bones include %s.", strings.Join(bones, ", "))
+				}
+			}
+		case kindWeapon:
+			grip := "its grip at the origin"
+			if !m.Facts.Grip {
+				grip = "centred on the origin"
+			}
+			fmt.Fprintf(&b, "\n- %s (weapon %q: %s): %.2f m long, the tip or muzzle points +Z, top +Y, %s, %s triangles.", m.Path, m.Name, m.Look, size[2], grip, fmtNum(m.Facts.Triangles))
+		case kindVehicle:
+			fmt.Fprintf(&b, "\n- %s (vehicle %q: %s): %.2f m long (z), %.2f wide, %.2f high, front faces +Z, stands on y = 0 at the origin, %s triangles. Its wheels don't turn: it's scenery or cover.", m.Path, m.Name, m.Look, size[2], size[0], size[1], fmtNum(m.Facts.Triangles))
+		case kindObject:
+			fmt.Fprintf(&b, "\n- %s (object %q: %s): %.2f × %.2f × %.2f (x, y, z), faces +Z, stands on y = 0 at the origin, %s triangles.", m.Path, m.Name, m.Look, size[0], size[1], size[2], fmtNum(m.Facts.Triangles))
+		case kindPlant:
+			fmt.Fprintf(&b, "\n- %s (plant %q: %s): %.2f tall, %.2f wide, two crossed picture cards with alphaTest, stands on y = 0; only %s triangles, so clone it freely.", m.Path, m.Name, m.Look, size[1], size[0], fmtNum(m.Facts.Triangles))
+		case kindGround:
+			fmt.Fprintf(&b, "\n- %s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
+		case kindSky:
+			fmt.Fprintf(&b, "\n- %s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", m.Path, m.Name, m.Look)
+		}
+		if m.Reused {
+			b.WriteString(" (From the shelf.)")
+		}
+		if m.Warning != "" {
+			fmt.Fprintf(&b, " Note: %s", m.Warning)
+		}
+	}
+	for _, f := range failed {
+		b.WriteString("\n- " + f)
+	}
+	if kinds[kindCharacter] && kinds[kindWeapon] {
+		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
+	}
+	b.WriteString("\nNow write the whole game with these files, as one complete HTML file in a single ```html code block.]")
+	return b.String()
+}

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Charts</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #16191c; --surface: #1d2125; --raised: #272c31; --border: #2c3136; --grid: #2a2f34; --axis: #3d444b;
+  --text: #e4e7ea; --muted: #9ba3ab; --accent: #93d4ee; --accent-ink: #0b2533;
+  /* series colours, in this order: checked for colour-blind readers on --surface */
+  --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500; --c5: #d55181; --c6: #0ca30c; --c7: #9085e9; --c8: #e66767;
+  --heat: #1a2f48 #3987e5 #b7d3f6; /* a heatmap, from low to high */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); }
+button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ===== Layout: 3 columns, 2 on a tablet, 1 on a phone ===== */
+main { display: grid; gap: 20px; max-width: 1280px; margin: auto; padding: 28px 24px 40px; container-type: inline-size; }
+h1 { font-size: 26px; } header p { color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-flow: dense; gap: 16px; }
+.wide { grid-column: span 2; }
+@container (max-width: 980px) { .grid { --cols: 2; } }
+@container (max-width: 640px) { main .grid { --cols: 1; } main .wide { grid-column: auto; } }
+
+/* ===== Parts ===== */
+.card { display: grid; gap: 10px; min-width: 0; padding: 18px 20px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+.head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+h2 { font-size: 15px; font-weight: 650; } .head p { color: var(--muted); font-size: 13px; }
+.png { flex: none; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.png:hover, .legend button:hover { color: var(--text); background: var(--raised); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.legend button { display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px; border-radius: 99px; color: var(--text); font-size: 12px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; }
+.legend [aria-pressed="false"] { color: var(--muted); text-decoration: line-through; } .legend [aria-pressed="false"] i { opacity: .25; }
+.chart { height: 280px; min-width: 0; overflow: hidden; }
+.chart.oops { display: grid; place-items: center; padding: 20px; height: auto; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title"></h1><p>Point at a chart for numbers · click a name to hide it · PNG saves one</p></header>
+  <section class="grid" id="grid" aria-label="Charts"></section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "Shop analytics", LOCALE = "en-US", CURRENCY = "USD";
+// The charts in order. type: line, area, bar, stacked-bar, scatter, pie, donut, heatmap, sankey or radar.
+// labels: the x axis (line, area, bars), the slices (pie, donut), the columns (heatmap), the spokes (radar), [x name, y name] (scatter).
+// datasets: [{ name, values }], a series each (a heatmap's rows); scatter [{ name, points: [[x, y], …] }]; sankey [{ name, links: [[from, to, value], …] }].
+// Optional: sub (a line under the title), format ("int", "money", "pct" or "dec"), wide (two columns), max (radar).
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const CHARTS = [
+  { type: "line", title: "Visitors a month", sub: "Web and app, 2026", format: "int", wide: true, labels: MONTHS, datasets: [
+    { name: "Web", values: [12400, 13100, 15800, 14900, 17200, 19500, 21300, 20800, 18900, 22400, 24100, 27600] },
+    { name: "App", values: [6200, 7000, 8100, 8800, 10400, 11900, 12600, 13800, 14100, 16000, 17300, 19900] }] },
+  { type: "donut", title: "Sessions by device", format: "int", labels: ["Phone", "Desktop", "Tablet"], datasets: [{ name: "Sessions", values: [18240, 10690, 2510] }] },
+  { type: "stacked-bar", title: "Revenue by channel", format: "money", labels: ["Q1", "Q2", "Q3", "Q4"], datasets: [
+    { name: "Online", values: [182000, 205000, 231000, 298000] }, { name: "Stores", values: [146000, 151000, 139000, 172000] },
+    { name: "Wholesale", values: [64000, 72000, 70000, 81000] }] },
+  { type: "bar", title: "Orders by weekday", format: "int", labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], datasets: [{ name: "Orders", values: [412, 455, 468, 451, 503, 389, 297] }] },
+  { type: "area", title: "Active users", sub: "The last 12 weeks", format: "int", labels: MONTHS.map((_, i) => "W" + (i + 1)), datasets: [{ name: "Active users", values: [3120, 3240, 3310, 3290, 3480, 3620, 3590, 3770, 3910, 4020, 4180, 4350] }] },
+  { type: "sankey", title: "Where visitors go", format: "int", wide: true, datasets: [{ name: "Visitors", links: [["Search", "Landing page", 5200], ["Landing page", "Product page", 4600],
+    ["Social", "Landing page", 2100], ["Product page", "Cart", 2900], ["Cart", "Bought", 1900], ["Landing page", "Left", 2700], ["Product page", "Left", 1700], ["Cart", "Left", 1000]] }] },
+  { type: "heatmap", title: "Orders by hour", format: "int", wide: true, labels: ["8am", "10am", "noon", "2pm", "4pm", "6pm", "8pm"], datasets: [
+    { name: "Mon", values: [12, 30, 48, 35, 32, 41, 52] }, { name: "Tue", values: [14, 31, 50, 37, 33, 44, 55] }, { name: "Wed", values: [13, 33, 52, 38, 35, 46, 58] },
+    { name: "Thu", values: [15, 32, 49, 36, 34, 45, 57] }, { name: "Fri", values: [16, 34, 53, 40, 38, 50, 49] }, { name: "Sat", values: [6, 18, 39, 44, 46, 42, 37] },
+    { name: "Sun", values: [5, 15, 33, 40, 41, 39, 45] }] },
+  { type: "scatter", title: "Price and rating", labels: ["Price ($)", "Rating"], datasets: [
+    { name: "Mugs", points: [[12, 4.1], [18, 4.4], [24, 4.6], [9, 3.8], [29, 4.3]] }, { name: "Lamps", points: [[45, 3.9], [89, 4.5], [65, 4.3], [120, 4.7], [38, 3.6]] }] },
+  { type: "radar", title: "Plans compared", max: 100, labels: ["Speed", "Storage", "Support", "Price", "Uptime"], datasets: [{ name: "Basic", values: [62, 40, 55, 90, 70] }, { name: "Pro", values: [88, 85, 80, 60, 95] }] },
+];
+
+// ===== Helpers =====
+const $ = (s) => document.querySelector(s), esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const css = getComputedStyle(document.documentElement), tok = (n) => css.getPropertyValue(n).trim();
+const C = Object.fromEntries(["surface", "raised", "grid", "axis", "text", "muted", "font"].map((n) => [n, tok("--" + n)]));
+const PALETTE = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => tok("--c" + i)); // past 8 series, fold the rest into "Other"
+// fmt(v, "int" | "money" | "pct" | "dec"); short is for axes (12K)
+function fmt(v, f, short) {
+  if (typeof v !== "number" || !isFinite(v)) return String(v);
+  const o = { maximumFractionDigits: short ? 1 : f === "int" || Number.isInteger(v) ? 0 : 2, notation: short ? "compact" : "standard" };
+  if (f === "money") Object.assign(o, { style: "currency", currency: CURRENCY });
+  return new Intl.NumberFormat(LOCALE, o).format(v) + (f === "pct" ? "%" : "");
+}
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "chart";
+// What a legend toggles: the series or a pie's slices (none for just one).
+const names = (s) => { const n = /pie|donut/.test(s.type) ? s.labels : /heatmap|sankey/.test(s.type) ? [] : (s.datasets || []).map((d) => d.name); return n && n.length > 1 ? n : []; };
+
+// ===== One spec to one ECharts option =====
+function option(s) {
+  const t = s.type, f = s.format, d = s.datasets || [];
+  const all = d.flatMap((x) => x.values || (x.points || []).map((p) => p[1])), big = Math.max(...all.map(Math.abs)) >= 1e4;
+  const label = { color: C.muted }, line = { lineStyle: { color: C.axis } }, split = { lineStyle: { color: C.grid } };
+  const val = { type: "value", axisLabel: { ...label, formatter: (v) => fmt(v, f, big) }, splitLine: split };
+  const cat = { type: "category", data: s.labels, axisLabel: label, axisLine: line, axisTick: { show: false } };
+  const o = {
+    aria: { enabled: true }, textStyle: { fontFamily: C.font }, legend: { show: false },
+    grid: { left: 4, right: 12, top: 12, bottom: 4, containLabel: true },
+    tooltip: { className: "tip", confine: true, backgroundColor: C.raised, borderColor: C.axis, textStyle: { color: C.text },
+      extraCssText: "border-radius: 10px", valueFormatter: (v) => fmt(v, f) },
+  };
+  if (/^(line|area|bar|stacked-bar)$/.test(t)) {
+    const bars = t !== "line" && t !== "area";
+    o.tooltip.trigger = "axis";
+    o.tooltip.axisPointer = bars ? { type: "shadow", shadowStyle: { color: "#ffffff0a" } } : { lineStyle: { color: C.axis } };
+    o.xAxis = { ...cat, boundaryGap: bars };
+    o.yAxis = val;
+    o.series = d.map((x, k) => bars
+      ? { type: "bar", name: x.name, data: x.values, stack: t === "stacked-bar" ? "all" : undefined, barMaxWidth: 24,
+          itemStyle: { color: PALETTE[k % 8], borderColor: C.surface, borderWidth: 1, borderRadius: t === "stacked-bar" && k < d.length - 1 ? 0 : [4, 4, 0, 0] } }
+      : { type: "line", name: x.name, data: x.values, symbol: "circle", symbolSize: 8, showSymbol: false, lineStyle: { width: 2 }, itemStyle: { color: PALETTE[k % 8], borderColor: C.surface, borderWidth: 2 },
+          areaStyle: t === "area" ? { opacity: 0.15 } : undefined });
+  } else if (t === "scatter") {
+    o.xAxis = { ...val, name: s.labels[0], nameLocation: "middle", nameGap: 26, nameTextStyle: label, scale: true, axisLabel: label };
+    o.yAxis = { ...val, name: s.labels[1], nameTextStyle: label, scale: true, axisLabel: label };
+    Object.assign(o.grid, { top: 30, bottom: 24 });
+    o.series = d.map((x, k) => ({ type: "scatter", name: x.name, data: x.points, symbolSize: 11, itemStyle: { color: PALETTE[k % 8], borderColor: C.surface, borderWidth: 2 } }));
+    o.tooltip.formatter = (p) => `${p.marker}${esc(p.seriesName)}<br>${esc(s.labels[0])} <b>${p.value[0]}</b> · ${esc(s.labels[1])} <b>${p.value[1]}</b>`;
+  } else if (t === "pie" || t === "donut") {
+    o.series = [{ type: "pie", name: d[0].name, radius: t === "donut" ? ["44%", "66%"] : "66%", percentPrecision: 0, label: { color: C.muted, formatter: "{d}%" },
+      labelLine: { length: 6, length2: 6 }, itemStyle: { borderColor: C.surface, borderWidth: 2, borderRadius: t === "donut" ? 4 : 0 },
+      data: s.labels.map((name, i) => ({ name, value: d[0].values[i], itemStyle: { color: PALETTE[i % 8] } })) }];
+    o.tooltip.formatter = (p) => `${p.marker}${esc(p.name)}: <b>${fmt(p.value, f)}</b> (${p.percent}%)`;
+  } else if (t === "heatmap") {
+    o.xAxis = { ...cat, splitArea: { show: false } };
+    o.yAxis = { ...cat, data: d.map((x) => x.name), inverse: true };
+    o.grid.bottom = 44;
+    const lo = Math.min(...all), hi = Math.max(...all);
+    o.visualMap = { min: lo, max: hi, text: [fmt(hi, f, big), fmt(lo, f, big)], orient: "horizontal", left: "center", bottom: 0, itemHeight: 140, itemWidth: 10, calculable: false,
+      inRange: { color: tok("--heat").split(/\s+/) }, textStyle: label };
+    o.series = [{ type: "heatmap", data: d.flatMap((x, y) => x.values.map((v, i) => [i, y, v])), itemStyle: { borderColor: C.surface, borderWidth: 2, borderRadius: 3 } }];
+    o.tooltip.formatter = (p) => `${esc(d[p.value[1]].name)} ${esc(s.labels[p.value[0]])}: <b>${fmt(p.value[2], f)}</b>`;
+  } else if (t === "sankey") {
+    const nodes = [...new Set(d[0].links.flatMap((l) => [l[0], l[1]]))];
+    o.series = [{ type: "sankey", name: d[0].name, left: 4, right: 96, nodeWidth: 12, emphasis: { focus: "adjacency" },
+      data: nodes.map((name, i) => ({ name, itemStyle: { color: PALETTE[i % 8], borderWidth: 0 } })), lineStyle: { color: "source", opacity: 0.28 },
+      links: d[0].links.map(([source, target, value]) => ({ source, target, value })), label: { color: C.text, textBorderColor: C.surface, textBorderWidth: 3 }, labelLayout: { hideOverlap: true } }];
+  } else if (t === "radar") {
+    const max = s.max || Math.ceil(Math.max(...all) / 10) * 10;
+    o.radar = { indicator: s.labels.map((name) => ({ name, max })), radius: "66%", axisName: label, splitArea: { show: false }, splitLine: split, axisLine: split };
+    o.series = [{ type: "radar", data: d.map((x, k) => ({ name: x.name, value: x.values, lineStyle: { width: 2 }, itemStyle: { color: PALETTE[k % 8] }, areaStyle: { opacity: 0.12 } })) }];
+  } else throw new Error(`there's no chart type "${t}": use line, area, bar, stacked-bar, scatter, pie, donut, heatmap, sankey or radar`);
+  return o;
+}
+
+// ===== The page: a card a chart, each redrawn when its card changes size =====
+const charts = { CHARTS, specs: [], list: [], option, fmt, render, png, PALETTE };
+const fit = new ResizeObserver((seen) => requestAnimationFrame(() => seen.forEach((e) => echarts.getInstanceByDom(e.target)?.resize())));
+function render(specs = CHARTS) {
+  charts.list.forEach((c) => c?.dispose());
+  fit.disconnect();
+  charts.specs = specs;
+  $("#grid").innerHTML = specs.map((s, i) => `<article class="card${s.wide ? " wide" : ""}"><div class="head"><div><h2>${esc(s.title)}</h2>${s.sub ? `<p>${esc(s.sub)}</p>` : ""}</div>` +
+    `<button class="png" aria-label="Download ${esc(s.title)} as a PNG">PNG</button></div>` +
+    `<div class="legend" role="group" aria-label="Series to show">${names(s).map((n, k) => `<button aria-pressed="true" data-k="${k}"><i style="background:${PALETTE[k % 8]}"></i>${esc(n)}</button>`).join("")}</div>` +
+    `<div class="chart" role="img"></div></article>`).join("");
+  charts.list = [...document.querySelectorAll(".chart")].map((el, i) => {
+    const c = echarts.init(el);
+    try { c.setOption(option(specs[i])); } catch (e) { // the card and the console say what's wrong
+      c.dispose(); el.className = "chart oops"; el.textContent = "This chart couldn't be drawn: " + e.message; console.error(e); return null;
+    }
+    fit.observe(el);
+    return c;
+  });
+}
+// A chart as a titled PNG at twice its size (save false: only give it back).
+async function png(i, save = true) {
+  const s = charts.specs[i], c = charts.list[i], r = 2, head = 40, img = new Image();
+  img.src = c.getDataURL({ type: "png", pixelRatio: r, backgroundColor: C.surface });
+  await img.decode();
+  const cv = document.createElement("canvas"), x = cv.getContext("2d");
+  cv.width = img.width; cv.height = img.height + head * r;
+  x.fillStyle = C.surface; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, 0, head * r);
+  x.scale(r, r);
+  x.fillStyle = C.text; x.font = `600 15px ${C.font}`; x.fillText(s.title, 16, 26);
+  const url = cv.toDataURL();
+  if (save) { const a = document.createElement("a"); a.href = url; a.download = slug(s.title) + ".png"; a.click(); }
+  return url;
+}
+
+// ===== Input: the legends and the PNG buttons =====
+$("#grid").addEventListener("click", (e) => {
+  const b = e.target.closest("button"), card = b && b.closest(".card"), i = card ? [...$("#grid").children].indexOf(card) : -1;
+  if (i < 0 || !charts.list[i]) return;
+  if (b.classList.contains("png")) return png(i);
+  const on = b.getAttribute("aria-pressed") !== "true";
+  b.setAttribute("aria-pressed", on);
+  charts.list[i].dispatchAction({ type: on ? "legendSelect" : "legendUnSelect", name: names(charts.specs[i])[b.dataset.k] });
+});
+window.charts = charts; // for tests and the console
+document.title = $("#title").textContent = TITLE;
+if (window.echarts) render();
+else $("#grid").textContent = "ECharts didn't load: this page needs the internet.";
+</script>
+</body>
+</html>

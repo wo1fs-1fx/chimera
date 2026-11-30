@@ -69,7 +69,8 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
 | **Hydra** | The name of the long-task system: the planner, the workers and the checks. |
 | **Hydra 1.0** | A small helper model (2.9 GB) that belongs to Hydra. It plans long tasks, reviews their results and decides when a Head should answer. |
 | **Head** | A tool on one computer that the whole pool can call: an image generator, a 3D-model maker, a Blender render. |
-| **Library** | Code, Blender scripts and lessons saved from replies rated 4 or 5 stars. Long tasks reuse them. |
+| **Library** | Code, Blender scripts and lessons saved from replies you gave a thumbs up. Long tasks reuse them. |
+| **Skill** | A tested starting point a model builds from: notes and a template that runs, like a platform game or a dark page style. Chimera plays each template in a hidden browser before any model gets it. |
 | **Engine** | A model that runs outside Ollama, from its own server. It's for your own chats on this computer, never the pool. |
 
 ## Quick start
@@ -114,7 +115,7 @@ If you'd rather choose: **Host a network** starts a pool on this computer and sh
 
 ### 3. Get a model
 
-Open **Models**. It shows how much memory this computer has for models and recommends a download for each job (chat, coding, vision, planning). Press **Download** on the ones you want. Models are big, from a few GB to tens of GB, so the first download takes a while. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
+Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
 
 <p align="center">
   <img src="docs/screenshots/models.png" width="880" alt="Chimera's Models tab: a memory gauge for this computer and a recommended download for each job">
@@ -136,7 +137,7 @@ Do 1 to 3 again on each computer. On the same Wi-Fi they find each other within 
 
 ### 7. Try a long task
 
-In **Chat**, switch on **Long task**, describe a bigger job, and send it. For example:
+In **Chat**, switch on **Long task** (in **Session**, on the right), describe a bigger job, and send it. For example:
 
 - *"Write a Python script that sorts the photos in a folder into subfolders by year."*
 - *"Write a 1,000-word beginner's guide to home networking."*
@@ -152,7 +153,7 @@ The chat shows the plan, then each step with the computer and model working on i
 
 ### 8. Rate the replies
 
-Rate a good reply 5 stars and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass.
+Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass.
 
 ## Using Chimera
 
@@ -161,23 +162,34 @@ Six tabs run along the top.
 | Tab | What it's for |
 |---|---|
 | **Network** | The Connect switch, who's in the pool and what each computer is lending, Ollama's status, and this computer's models. |
-| **Models** | The memory this computer has for models, a recommended download for each job, every model in the catalog, a box to download any Ollama model by name, and the helper model. |
+| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog, a box to download any Ollama model by name, and the helper model. **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
-| **Library** | Code, Blender scripts and lessons saved from well-rated replies. |
-| **Activity** | Every step the network ran, and your credits. |
-| **Settings** | Your name, lending limits, the network, Heads, and Quit. |
+| **Library** | **Skills**: the tested templates your models build from, each with how its test went and a live preview. Below them, code, Blender scripts and lessons saved from well-rated replies. |
+| **Activity** | Every step the network ran (credits under **Advanced**). |
+| **Settings** | This computer's name, your memory, the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
 
 **Under the message box in Chat:**
 
 | Control | What it does |
 |---|---|
-| **Model** | **Best available** lets Chimera choose, preferring bigger models that fit comfortably and are already loaded. Pick a model by name to use exactly that one. Engines are listed under **This computer's own**. |
+| **Model** | **Best available** lets Chimera choose, preferring bigger models that fit comfortably and are already loaded. Or pick one: they're listed by computer, this one first (its engines and its Ollama models, which run right here), then each of your other computers that's lending. |
 | **Thinking** | Appears for a model that offers levels of thinking: more takes longer. |
-| **Run on** | Any device, or one you pick. |
-| **Only my devices** | Keep the work on your own computers. It's free. |
-| **Long task** | Split the job into steps across computers. |
-| **Keep going until done** | Appears with Long task: check, repair and repeat until the job is done. |
 | **+ Picture** | Attach a picture for a Head to work on. You can also paste or drop one. With an engine picked it becomes **+ Files**. |
+| The ring by **Send** | With an engine: how full its context window is. Click it for the details. |
+
+**Session**, the panel on the right of a chat (the **Session** button shows or hides it), holds the rest:
+
+| Part | What it shows |
+|---|---|
+| **Model** | What answers and where, and the last reply's model and speed; for an engine, its state with **Start it now** or **Stop it now**. **Only my devices** shows up when someone else's computer is in your network. |
+| **Context** | What takes up the window, part by part, as a grid of squares: Chimera's note, the tools, your notes, your messages, its replies, its thinking and so on. With an engine, the **Window** slider changes its size. **Compact this chat** has a model on your computer sum up the middle of a long chat, keeping your first message and the newest exchanges whole: the model then gets the summary instead (everything stays on the page, and **Undo** sends it all again). |
+| **Folder** | The chat's folder: pages written in the chat load their files from it, an engine's tools read it, and **Save files** writes into it. |
+| **Files it's seen** | The files you attached, what Chimera made of them (turntables, web GLBs), the files the model read, listed, searched, looked at, wrote, ran or checked with its tools, and what it asked your other computers. |
+| **Notes** | Whether this chat gets your notes, what it started with, and the notes themselves to change right there: your memory, its group's notes and the notes file in its folder. |
+| **Connectors** | What the model can reach: an engine's tools (an older chat keeps the ones it started with, and **Update this chat** gives it the rest), or the Heads and computers a chat through the pool can use. |
+| **Long task** | Split the job into steps across computers, and **Keep going until done**: check, repair and repeat until the job is done. |
+
+Drag the edge of your chat list or of Session to make it wider or narrower (double-click the edge for the usual width), and use the button at the top left of a chat to hide your chat list or bring it back.
 
 <p align="center">
   <img src="docs/screenshots/chat.png" width="860" alt="A chat reply from another computer, with the model, speed and credit cost under it, and the controls under the message box">
@@ -185,13 +197,13 @@ Six tabs run along the top.
   <sub>A reply that ran on another computer: the line under it says where it ran, how fast, and what it cost.</sub>
 </p>
 
-**In a chat.** Replies render as Markdown, with tables, lists, and code blocks that have **Copy** and **Download**. A model's thinking sits in a box that folds away when it answers. Replies have **Copy**, and **Write again** redoes the last reply with the model you've picked now; **Edit** changes one of your messages and asks again. Search your chats with Cmd-K (Ctrl-K on Windows and Linux), drag chats into groups, and select and delete old ones. If a model writes a web page or an SVG, you can show it right in the chat, sandboxed, and save it to the chat's folder.
+**In a chat.** Replies render as Markdown, with tables, lists, and code blocks in color that have **Edit**, **Copy** and **Download**. **Edit** opens a block in an editor with line numbers, so you can fix a line or change a number yourself: **Save** (Cmd-S, Ctrl-S on Windows and Linux) puts your version into the reply, which the preview, **Save files** and the model on your next message then use, and **Put back** restores what the model wrote. A model's thinking sits in a box that folds away when it answers. Replies have **Copy**, and **Write again** redoes the last reply with the model you've picked now; **Edit** changes one of your messages and asks again. Search your chats with Cmd-K (Ctrl-K on Windows and Linux), drag chats into groups, and select and delete old ones. If a model writes a web page or an SVG, it runs right in the chat, sandboxed, and you can save it to the chat's folder. Chat models are told to write a game or an app as one self-contained HTML file, and when one still splits it into `index.html` and `game.js` (or a stylesheet) in the same reply, Chimera puts them together so it plays.
 
 **Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether Chimera opens Ollama when you connect, and whether it connects when it starts.
 
 ## Long tasks
 
-Chat is for questions. A **long task** is for jobs too big for one reply: a small web app, a report, a Blender scene. Switch on **Long task** in Chat and describe the job.
+Chat is for questions. A **long task** is for jobs too big for one reply: a small web app, a report, a Blender scene. Switch on **Long task** in Chat (in **Session**, on the right) and describe the job.
 
 1. **Plan.** A planner splits the job into 2 to 7 steps and says which steps need another step's output. It's the helper model (Hydra 1.0) when a computer has it, otherwise the biggest model in the pool.
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general.
@@ -255,7 +267,7 @@ A **Head** is a tool installed on one computer that anyone in the pool can use. 
 Results come back into your chat with a **Save** link. Meshes download as GLB; open them in Blender with File → Import → glTF.
 
 - **Heads beat models when they fit the job.** A real render beats a model's guess, so when a Head does what you asked, Chimera uses it. A message with a picture always goes to a Head, whatever model is picked (unless an engine is picked: then the picture is a file for the engine). For words alone, the pool's fastest model double-checks first, so *"how does image generation work?"* stays a conversation and *"generate an image of…"* becomes a Head job. Picking a specific model in the message box always uses that model for words.
-- **Ratings decide, and owners earn.** When several Heads could do a job, the best-rated one is used, so rate the results. The owner of a Head earns bonus credits each time it does a job for someone else, plus 1 credit each time someone else rates the result 4 or 5 stars.
+- **Ratings decide, and owners earn.** When several Heads could do a job, the best-rated one is used, so rate the results. The owner of a Head earns bonus credits each time it does a job for someone else, plus 1 credit each time someone else gives the result a thumbs up.
 - **Your Head, your computer.** A Head runs on the computer that hosts it and returns the result to the chat. Your own computer's GPU is used only for Heads installed on it.
 
 ### Install a Head
@@ -301,7 +313,7 @@ This part is for people who run a large model with their own server program. An 
 
 The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`. Chimera reads the file again when it changes. Only InferSSD has been tried for real.
 
-The engine then shows in the chat's model picker under **This computer's own**. It starts on your first message to it, and stops after a while unused, when you press Stop, or when Chimera quits. Long replies are saved as they're written.
+The engine then shows in the chat's model picker under this computer's name. It starts on your first message to it, and stops after a while unused, when you press Stop, or when Chimera quits. Long replies are saved as they're written.
 
 **Attach files.** With an engine picked, attach files or whole folders (**+ Files**, drop them on the message box, or paste). Chimera copies them into the chat's folder (`~/Documents/Chimera/<chat title>` unless you pick another), keeping their paths, and gives the model a note of facts about each: sizes, see-through backgrounds, lengths, a 3D model's parts by name and its size, and the words of text files. Before the model reads them, Chimera makes what it can use:
 
@@ -310,6 +322,19 @@ The engine then shows in the chat's model picker under **This computer's own**. 
 - a **line on what each picture shows**, from `qwen3.8` on your computer, since the engine itself may read only text.
 
 Each has a switch by the attachments for that message. In the chat, a turntable's thumbnail is a 360° viewer of the frames the model got: rest the mouse on it, drag it, or click to open it large.
+
+**Its tools.** In its chat, an engine can work with the chat's folder itself, through these tools (Session → Connectors lists them):
+
+- **list_files**, **read_file** and **search_files** read the folder; **look_at** has `qwen3.8` on your computer answer a question about a picture there (only when there's memory to spare beside the engine).
+- **write_file** creates or changes a file in the folder. Chimera keeps the old version of anything it replaces, in its data folder under `write-history`. A chat with no folder gets one the first time it writes, and a file the engine wrote in the chat itself, untouched since, can be written over again; a file you put there or changed needs it to say so.
+- **edit_file** changes part of a file there, swapping an exact stretch of its text for new text, so a small fix doesn't mean writing the whole file again (old versions kept the same way).
+- **run_script** runs a Python or Blender script from the folder in the same sandbox as the script checks (no internet, your home folder hidden, writes only to a copy), and copies pictures and models it made into `runs/<n>/` in the folder.
+- **check_page** opens a page it wrote in a hidden Chrome on your computer and tells it about script errors, missing files and whether the page drew anything, with `qwen3.8` describing a screenshot when there's room.
+- **ask_computer** hands a smaller job, in words, to a model on one of your other computers that's connected (lending), so this computer's memory stays free for the engine.
+
+A page the engine writes or changes with these tools shows under its reply, read straight from the chat's folder, so it never has to write the page out again for you to see it. It's the page as it is now: **Reload** shows a later change, and an earlier reply whose page a later one changed offers it with **Show it**.
+
+A chat keeps the tools it started with: an older one gets the newest with **Update this chat**, after which the engine reads the whole chat once more.
 
 **What it needs.** Turntables and GLBs need Blender on the computer you chat from, and run in the same sandbox as the script checks, so macOS (or Linux with bubblewrap, not yet tried) and not Windows. The first turntable with a Blender version spends about 3 minutes preparing its GPU code. Picture lines need `qwen3.8` (**Models**) and, while the engine is running, memory to spare beside it.
 
@@ -320,11 +345,99 @@ Credits keep an open pool fair. When your GPU runs a step for someone, credits m
 - If you run out, you can't send work to other people's GPUs until you earn more. Your own computers (or **Only my devices**) still work.
 - While Chimera is being tested, everyone starts with **1,000,000 credits**, so many that running out is unlikely: for now credits don't limit anyone in practice. The starting balance is planned to drop to 100.
 - Credits aren't money, and there's nothing to buy.
-- Your balance is in the top bar. **Activity** shows every step the pool ran.
+- Your balance is in **Activity**, under **Advanced** (the top bar only says whether you're connected). **Activity** shows every step the pool ran.
+
+## Skills
+
+A skill is a tested starting point for one kind of thing: a folder with a `SKILL.md` (when to use it, how, what to watch out for, how it was tested) and a template that runs. Chimera comes with thirty-six, and eight styles.
+
+**Call one by name.** Type `/` in the message box to see every style and skill, or write a name anywhere in your message: "/signal a landing page for my farm", "/kanban-board for my videos". What you name goes with the message, with no guessing, even if you've switched that skill off. A message takes one style and two skills. A style alone gives the model its sample page to build from; with a skill ("/harbor a dashboard for my vans"), the skill's working template in that style's look. With only a style named, a skill that fits the words is still picked. With **Long task** on, a message that names one is sent as an ordinary message.
+
+**Styles** (only used when you call one; **Library → Styles** has a **Use in a new chat** link on each):
+
+| Style | Its look |
+|---|---|
+| `/signal` | Black-and-white photographs, one signal red, huge condensed italic headlines, a dense grid of figures |
+| `/acid` | Bone white, acid lime and navy, wide capitals, frosted glass circles |
+| `/lens` | A dark close-up photograph under a hairline grid, then black and paper-white editorial pages |
+| `/harbor` | Navy fading to teal, glass cards around a phone, crisp white sections |
+| `/club` | Loud cobalt, huge capitals, stickers and tilted cards |
+| `/race` | A black-and-red studio stage with glass pills, then a dusk gradient |
+| `/blueprint` | A black drawing sheet: huge mono numbers, a line drawing, tiny lists |
+| `/mosaic` | A periwinkle grid of squares, a tall italic serif, white work grids |
+
+**Games**
+
+| Skill | What it starts from |
+|---|---|
+| `canvas-game` | Any 2D game: a canvas that fits the window, a steady game loop, keys, mouse and touch, title, pause and game-over screens, a saved best score, sounds made in code |
+| `platformer` | A side-view platform game: running, jumping that feels right, coins, enemies to stomp, pits, two levels |
+| `endless-runner` | A runner that runs by itself: jump, duck, coins, faster and faster, day turning to night |
+| `one-button-flyer` | Tap to fly through gaps |
+| `racing-game` | Top-down racing: a kerbed track, three computer cars, laps with checkpoints, lap times, boost pads |
+| `top-down-shooter` | Move, aim with the mouse and shoot, against waves of enemies |
+| `space-shooter` | A ship flying up a starfield: waves of enemies written as data, power-ups, a boss with a health bar |
+| `turn-based-battle` | An RPG battle: three heroes with spells and healing against monsters, turn order by speed |
+| `text-adventure` | A choose-your-own-adventure story: scenes and choices, items, HP and stats, locked choices, save and load, endings |
+| `physics-sandbox` | Physics with Matter.js: drop and drag shapes, plinko, a slingshot against a stack of blocks, a marble run |
+| `grid-games` | Snake, and tic-tac-toe against a computer that never loses |
+| `board-games` | Chess with every rule, and checkers, each against the computer |
+| `puzzle-games` | 2048, minesweeper, and sudoku with puzzles that have one solution |
+| `card-games` | Blackjack, with a deck, shuffle and dealing that carry over to other card games |
+| `voxel-world` | A 3D block world: walk, jump, dig and place blocks, five kinds of block |
+| `first-person-3d` | A 3D first-person arena shooter: waves of enemies that chase, health, score |
+
+**Apps and tools**
+
+| Skill | What it starts from |
+|---|---|
+| `dashboard` | KPI tiles, charts drawn in code and a sortable table, with a 7, 30 or 90 day switch |
+| `charts` | A page of charts with ECharts: line, area, bar, stacked bar, scatter, pie, donut, heatmap, sankey and radar |
+| `data-table` | A table of records: sort, a filter on each column, search, pages, columns to show, CSV export and import |
+| `list-app` | A to-do and notes list: add, edit, done, undo, drag to reorder, filters, search, import and export |
+| `kanban-board` | A board of columns: drag cards, priorities, due dates, labels, limits per column, undo |
+| `calculator` | A live calculator from sliders and boxes, with a safe formula reader and a chart: mortgage, savings and calorie examples |
+| `quiz-app` | A quiz: multiple choice and true or false, a timer, streaks, a review of the answers |
+| `flashcards` | Cards that flip, studied with spaced repetition, a typing mode and cards pasted in as lines |
+| `timeline-stepper` | A timeline of dated events, and a step-by-step guide that checks each step before going on |
+| `code-viewer` | Code with colours and line numbers, a diff of two versions, and a Run button for JavaScript |
+| `comparison-cards` | Products or plans side by side: ratings, pros and cons, a table of specs that marks the best |
+| `three-scene` | A 3D page with three.js that loads a model from the chat's folder and moves its parts by name |
+
+**Websites**
+
+| Skill | What it starts from |
+|---|---|
+| `landing-page` | A company or product website: hero, features, showcase, pricing, FAQ, a contact form, phone to wide screen |
+| `portfolio-site` | A portfolio and résumé: projects with filters, a job timeline, skills, a résumé that prints, a contact form |
+| `docs-site` | Documentation or a wiki: a sidebar, search, pages in Markdown, cards for an API's endpoints |
+| `storefront` | An online shop: products, filters, a cart, and a checkout that takes no payment |
+| `link-in-bio` | A phone-first page of links: an avatar, link buttons, socials, a sign-up and a share button |
+
+**Style**
+
+| Skill | What it starts from |
+|---|---|
+| `dark-ui` | A dark style kit: colours, buttons, menus, a dialog, a game HUD |
+
+- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built, and each is tested again on your computer shortly after Chimera starts. Testing needs Google Chrome, Chromium or Edge.
+- **Picked for you.** Without a `/name`: when a message to one of your Ollama models (or another computer's) points at a skill, say "make a platformer", that model decides whether the skill fits, and if it does, the skill's notes and template go with your message. A line under your message says which skill went with it, and **Session → Files it's seen** lists it. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why. Engines like DeepSeek get the list of skills when a chat starts and read the one they need themselves.
+- **Played after.** When an answer started from a skill, Chimera plays the page the model wrote for a few seconds in a hidden Chrome before the reply is done: it presses Space, Enter, the arrow keys and WASD, and taps it. A line under the reply says whether it ran or what broke, quoting the broken line of the page, and **Ask it to fix that** puts all of it in your message box.
+- **Yours to change.** **Library → Skills** shows each skill and how its test went. Open one to play its template, read its files and change them; saving tests it again. **New skill** makes one from a template you paste in, **Import a folder** brings in a skill in the format Claude Code and Hermes Agent use, and **Use skills** turns them all off. Skills are folders in Chimera's data folder (`skills/`).
+
+## Games with their own 3D models
+
+Ask for a third-person shooter (`third-person-shooter`) or a sword duel (`third-person-duel`), and the model first asks Chimera for the things in the game. Chimera makes them, saves them into the chat's folder, and the model writes the game around them.
+
+- **What it makes.** Rigged, animated characters (with gun poses), weapons held at the right grip, vehicles and objects as 3D models painted from their own picture, trees and bushes as crossed picture cards, and pictures for the ground and the sky.
+- **Detail**, beside Thinking, says how much: **off**, **low** (2 characters and 1 prop), **medium** (2, 3 props and 3 trees, ground or sky), **high** (3, 6 and 5) or **max** (4, 12 and 8). The ground and sky are kept before extra trees. Each 3D item takes about three minutes on one computer.
+- **Shared among your computers.** Any computer in the network that's lending and has an image Head or a 3D Head takes part of the work; the rest happens on yours. An **Offline** chat uses only this computer. The computer that writes the game finishes the models in Blender, so it needs Blender.
+- **The shelf.** Everything made is kept in **Library → Shelf**. The model is shown what's there, and a model it asks for again is copied into the new chat without waiting. Remove anything that came out badly.
+- **Needs:** a picture Head (Z-Image Turbo), a 3D Head (Hunyuan3D) for weapons, vehicles and objects, and the rig Head for characters.
 
 ## The library
 
-Rate any reply out of 5 stars. For 4 or 5 stars Chimera asks what worked, and the biggest model in the pool turns your answer into a reusable entry: code, a Blender script, a lesson or a prompt. Long tasks reuse checked entries instead of asking a model again. Over time the library becomes the pool's own memory of what works, built from its best answers.
+Give any reply a thumbs up or down. For a thumbs up Chimera asks what worked, and the biggest model in the pool turns your answer into a reusable entry: code, a Blender script, a lesson or a prompt. Long tasks reuse checked entries instead of asking a model again. Over time the library becomes the pool's own memory of what works, built from its best answers.
 
 - The biggest model checks new entries. When a lending computer has been idle for a while (10 minutes by default), the pool re-checks entries. Anything that fails or looks like spam waits in the host's **Library** tab for review.
 - Only the host reviews the library, and only the host can test-run scripts, and only if it turns on **Settings → Library → Test library scripts on this computer**. Scripts run in an empty temporary folder with a time limit; on a Mac they also run in a sandbox with no network and no access to your home folder.
@@ -386,7 +499,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 ## Safety, privacy and limits
 
-**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Replies you rate 4 or 5 stars are also copied to the host's library. That's fine for friends, and not for anything sensitive. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
+**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Replies you give a thumbs up are also copied to the host's library. That's fine for friends, and not for anything sensitive. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
 
 **What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. An engine is yours alone: Chimera starts the command you wrote in `engines.json`, and the pool never uses it.
 
@@ -411,7 +524,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
 
-Opening a newer Chimera replaces the older one that's still running. To check it worked, look at the bottom of **Settings**: it shows the version.
+Opening a newer Chimera replaces the older one that's still running. To check it worked, look beside the logo at the top left: it shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 
 ## Version history
 

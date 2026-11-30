@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launch board</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --faint: #6b737d;
+  --accent: #9b8cff; --accent-ink: #140f33; --accent-soft: rgba(155, 140, 255, .16);
+  --low: #9aa3ad; --med: #57c7ff; --high: #ffb14a; --urgent: #ff6b6b; /* priorities */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); container-type: inline-size; }
+button, input, select, textarea { border: 0; background: none; color: inherit; font: inherit; }
+button, .btn { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#saved, footer, .notes, .name, .chips b, .new, .icon { color: var(--muted); }
+
+/* ===== Layout: columns side by side, one a screen on a phone ===== */
+header, footer, .row, .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.top { justify-content: space-between; padding: 22px 24px 14px; }
+#lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(270px, 1fr); gap: 14px; align-items: start; padding: 6px 24px 18px; overflow-x: auto; }
+footer { padding: 0 24px 28px; font-size: 12px; }
+@container (max-width: 640px) { #q { flex: 1 1 100%; } #lanes { grid-auto-columns: 86%; } }
+
+/* ===== Parts ===== */
+.input, .btn { height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); line-height: 34px; }
+.input:focus, .name:focus { outline: 0; color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.btn { background: var(--raised); color: var(--text); font-weight: 600; text-decoration: none; }
+.primary { margin-left: auto; background: var(--accent); color: var(--accent-ink); }
+.col, .card { display: grid; gap: 8px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.col header { flex-wrap: nowrap; gap: 4px; }
+.name { flex: 1; min-width: 0; padding: 3px 6px; border-radius: 6px; font: 700 12px var(--font); text-transform: uppercase; }
+.count { padding: 0 2px 0 9px; border-radius: 99px; background: var(--raised); font: 700 12px var(--font); white-space: nowrap; }
+.limit { width: 3ch; }
+.over .count { background: var(--urgent); color: #2b0b0b; }
+.cards, .new { display: grid; gap: 8px; min-height: 46px; align-content: center; }
+.cards:empty, .new { border: 1px dashed var(--border-strong); border-radius: 10px; font-weight: 600; }
+.card { position: relative; gap: 6px; background: var(--raised); border-left: 3px solid var(--p); border-radius: 10px; overflow-wrap: anywhere; }
+article { padding-right: 32px; cursor: grab; user-select: none; }
+.dragging { border-color: var(--accent); rotate: 1.5deg; }
+.grip { position: absolute; top: 8px; right: 7px; width: 20px; height: 20px; touch-action: none; background: radial-gradient(circle, var(--faint) 1.5px, transparent 2px) 2px 2px / 6px 6px; }
+.chips b { padding: 1px 8px; border-radius: 99px; background: color-mix(in srgb, currentColor 15%, transparent); font-size: 11.5px; }
+.chips .prio { color: var(--p); } .chips .late, .danger { color: var(--urgent); }
+textarea.input { height: auto; line-height: 1.45; }
+.icon { width: 26px; font-size: 18px; }
+#toast:not([hidden]) { position: fixed; left: 50%; bottom: 20px; display: flex; gap: 16px; padding: 10px 14px; translate: -50%; background: var(--overlay); border-radius: 10px; }
+#toast button { color: var(--accent); font-weight: 700; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div><h1>Launch board</h1><p id="saved"></p></div>
+  <div class="row">
+    <input class="input" id="q" type="search" placeholder="Search">
+    <select class="input" id="show" aria-label="Show"></select>
+    <a class="btn" id="export" href="#" download="board.json">Export</a><label class="btn">Import<input type="file" id="file" accept=".json" hidden></label>
+  </div>
+</header>
+<main id="lanes" aria-label="Board"></main>
+<footer>Click a card to edit it · a focused card: arrows move it, Enter edits, Delete · Ctrl+Z undoes</footer>
+<p id="toast" role="status" hidden><span></span><button onclick="undo()">Undo</button></p>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const STORE_KEY = "kanban-board"; // one a board
+const PRIORITIES = { low: "Low", med: "Medium", high: "High", urgent: "Urgent" }; // --id: its colour
+const SAMPLE = { columns: [ // the first board; the last column is for finished cards; day(n): n days on
+  { name: "To do", cards: [{ title: "Write the launch post", priority: "high", due: day(4), labels: "content" },
+    { title: "Fix the sign-up email typo", priority: "urgent", due: day(-2), labels: "bug" }] },
+  { name: "Doing", limit: 3, cards: [{ title: "Landing page layout", notes: "Hero, features, pricing.", due: day(1), labels: "design, web" }] },
+  { name: "Done", cards: [{ title: "Domain and DNS", priority: "low", due: day(-5), labels: "web" }] },
+] };
+
+// ===== The board: cols [{ id, name, limit }]; cards [{ id, col, title, notes, priority, due, labels }] in order =====
+function day(n) { const d = new Date(); d.setDate(d.getDate() + n); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+const uid = () => Math.random().toString(36).slice(2, 9), str = (v) => String(v ?? "").trim();
+const lim = (v) => Math.max(0, parseInt(v) || 0), arr = (v) => (Array.isArray(v) ? v : []);
+const card = (k, col) => ({ id: uid(), col, title: str(k.title), notes: str(k.notes), priority: PRIORITIES[k.priority] ? k.priority : "med",
+  due: /^\d{4}-\d\d-\d\d$/.test(k.due) ? k.due : "", labels: [...new Set(String(k.labels ?? "").split(",").map((l) => str(l).toLowerCase()).filter(Boolean))] });
+function readBoard(v) { // Export's file, checked: [cols, cards], or null
+  const cs = arr(v?.columns).filter((c) => str(c?.name)).map((c) => ({ id: uid(), name: str(c.name), limit: lim(c.limit), cards: arr(c.cards) }));
+  return cs.length ? [cs.map(({ cards, ...c }) => c), cs.flatMap((c) => c.cards.filter((k) => str(k?.title)).map((k) => card(k, c.id)))] : null;
+}
+const exportJSON = () => JSON.stringify({ columns: cols.map(({ id, ...c }) => ({ ...c, cards: cards.filter((k) => k.col === id).map(({ id, col, ...k }) => k) })) }, null, 2);
+let saved = false, cols, cards, editing = null; // editing: a card id
+try { [cols, cards] = readBoard(JSON.parse(localStorage.getItem(STORE_KEY))); } catch (e) { [cols, cards] = readBoard(SAMPLE); } // storage can be blocked
+function save() { try { localStorage.setItem(STORE_KEY, exportJSON()); saved = true; } catch (e) { saved = false; } }
+const ui = { q: "", show: "" }, undos = []; // show: "" for all, "p:<priority>" or "l:<label>"
+const colOf = (id) => cols.find((c) => c.id === id), find = (id) => cards.find((k) => k.id === id);
+const visible = (c) => cards.filter((k) => k.col === c.id && ["", "p:" + k.priority, ...k.labels.map((l) => "l:" + l)].includes(ui.show) &&
+  [k.title, k.notes, ...k.labels].join(" ").toLowerCase().includes(ui.q.trim().toLowerCase()));
+const late = (k) => k.due && k.due < day(0) && k.col !== cols.at(-1).id;
+// Every change goes through change(): it keeps the old board for Undo, saves and draws.
+function change(fn, focus) { undos.push(JSON.stringify([cols, cards])); editing = null; fn(); save(); render(focus); return true; }
+function undo() { if (!undos.length) return false; [cols, cards] = JSON.parse(undos.pop()); save(); render(); $("#toast").hidden = true; return true; }
+function addCard(col, f) { const k = card(f, colOf(col) ? col : cols[0].id); return k.title ? change(() => cards.push(k), "add-" + k.col) && k.id : null; }
+function editCard(id, f) { const k = find(id), n = k && card({ ...k, ...f }, k.col); return !!n?.title && change(() => Object.assign(k, n, { id }), id); }
+function moveCard(id, col, before) { // before the card `before`, else at the end
+  const k = find(id);
+  return !!(k && colOf(col) && before !== id) && change(() => { cards.splice(cards.indexOf(k), 1); k.col = col; const i = cards.findIndex((x) => x.id === before); cards.splice(i < 0 ? 1e9 : i, 0, k); }, id);
+}
+function deleteCard(id) { const k = find(id); return !!k && change(() => cards.splice(cards.indexOf(k), 1)) && !!toast(`Deleted “${k.title}”`); }
+function addColumn(name) { const c = { id: uid(), name: str(name), limit: 0 }; return c.name ? change(() => cols.push(c)) && c.id : null; }
+function editColumn(id, name, limit) { const c = colOf(id); return !!(c && str(name)) && change(() => Object.assign(c, { name: str(name), limit: lim(limit) })); }
+function deleteColumn(id) { const c = colOf(id);
+  return !!c && cols.length > 1 && change(() => { cols.splice(cols.indexOf(c), 1); cards = cards.filter((k) => k.col !== id); }) && !!toast(`Deleted “${c.name}”`); }
+function importJSON(text) { // replaces the board (Undo brings it back)
+  let b = null;
+  try { b = readBoard(JSON.parse(text)); } catch (e) {}
+  return b ? change(() => ([cols, cards] = b)) && !!toast("Imported") : !toast("That file has no board in it", false);
+}
+
+// ===== Drawing =====
+const $ = (s) => document.querySelector(s), lanes = $("#lanes");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const opt = (v, t, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(t)}</option>`;
+const prios = (pre, on) => Object.entries(PRIORITIES).map(([k, v]) => opt(pre + k, v + " priority", pre + k === on)).join("");
+const cardHTML = (k) => (editing === k.id ? `<form class="card" style="--p:var(--${k.priority})"><input class="input" name="title" value="${esc(k.title)}" required placeholder="Title">` +
+  `<textarea class="input" name="notes" placeholder="Notes">${esc(k.notes)}</textarea><select class="input" name="priority" aria-label="Priority">${prios("", k.priority)}</select>` +
+  `<input class="input" type="date" name="due" value="${k.due}" aria-label="Due"><input class="input" name="labels" value="${esc(k.labels.join(", "))}" placeholder="Labels: design, bug">` +
+  `<p class="row"><button type="button" class="btn danger" data-act="del-card">Delete</button><button class="btn primary">Save</button></p></form>` :
+  `<article class="card" style="--p:var(--${k.priority})" data-id="${k.id}" tabindex="0"><i class="grip"></i><b>${esc(k.title)}</b>${k.notes ? `<p class="notes">${esc(k.notes)}</p>` : ""}` +
+  `<p class="chips"><b class="prio">${PRIORITIES[k.priority]}</b>${k.due ? `<b class="${late(k) ? "late" : ""}">${late(k) ? "Overdue" : "Due"} ${new Date(k.due + "T00:00").toLocaleDateString("en", { month: "short", day: "numeric" })}</b>` : ""}` +
+  k.labels.map((l) => `<b>#${esc(l)}</b>`).join("") + "</p></article>");
+function render(focus) {
+  const labels = [...new Set(cards.flatMap((k) => k.labels))].sort();
+  if (ui.show[0] === "l" && !labels.includes(ui.show.slice(2))) ui.show = "";
+  lanes.innerHTML = cols.map((c) => [c, cards.filter((k) => k.col === c.id).length]).map(([c, n]) => `<section class="col${c.limit && n > c.limit ? " over" : ""}" data-col="${c.id}"><header>` +
+    `<input class="name" value="${esc(c.name)}" aria-label="Column name"><span class="count">${n} / <input class="limit" value="${c.limit || ""}" placeholder="–" ` +
+    `aria-label="WIP limit"></span><button class="icon" data-act="del" aria-label="Delete column">×</button></header>` +
+    `<div class="cards">${visible(c).map(cardHTML).join("")}</div><input class="input add" data-id="add-${c.id}" placeholder="+ Add a card"></section>`).join("") + `<button class="new" data-act="new">+ Add a column</button>`;
+  $("#show").innerHTML = opt("", "All cards") + prios("p:", ui.show) + labels.map((l) => opt("l:" + l, "#" + l, "l:" + l === ui.show)).join("");
+  $("#saved").textContent = saved ? "Saved on this device" : "Not saved: storage is blocked";
+  lanes.querySelector(`[data-id="${focus}"]`)?.focus();
+}
+let timer;
+function toast(text, canUndo = true) {
+  const t = $("#toast");
+  [t.firstChild.textContent, t.lastChild.hidden, t.hidden] = [text, !canUndo, false];
+  clearTimeout(timer);
+  timer = setTimeout(() => (t.hidden = true), 5000);
+  return t;
+}
+const edit = (id) => { const was = editing; editing = id; render(id || was); lanes.querySelector("form [name=title]")?.focus(); };
+
+// ===== Input =====
+lanes.onclick = (e) => {
+  const col = e.target.closest(".col")?.dataset.col, card = e.target.closest("article"), act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "del") deleteColumn(col);
+  if (act === "del-card") deleteCard(editing);
+  if (act === "new") lanes.querySelector(`[data-col="${addColumn("New column")}"] .name`).focus();
+  if (card) edit(card.dataset.id);
+};
+lanes.onchange = (e) => { const c = e.target.closest("header")?.parentNode; if (c) editColumn(c.dataset.col, c.querySelector(".name").value, c.querySelector(".limit").value) || render(); };
+lanes.onsubmit = (e) => { e.preventDefault(); editCard(editing, Object.fromEntries(new FormData(e.target))); };
+$("#q").oninput = $("#show").onchange = () => { ui.q = $("#q").value; ui.show = $("#show").value; render(); };
+$("#export").onclick = (e) => (e.target.href = "data:application/json," + encodeURIComponent(exportJSON()));
+$("#file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importJSON(await f.text()); };
+onkeydown = (e) => {
+  const t = e.target, card = t.closest?.("article"), go = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.code];
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) {
+    if (e.code === "Escape") editing ? edit(null) : t.blur();
+    if (e.code === "Enter" && t.matches(".add")) addCard(t.closest(".col").dataset.col, { title: t.value });
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") undo();
+  else if (!card) return;
+  else if (go) step(card.dataset.id, ...go);
+  else if (e.code === "Enter") edit(card.dataset.id);
+  else if (e.code === "Delete") deleteCard(card.dataset.id);
+  else return;
+  e.preventDefault();
+};
+function step(id, dx, dy) { // up or down its column, or across at the same height
+  const k = find(id), c = colOf(k.col), v = visible(c), i = v.indexOf(k), to = cols[cols.indexOf(c) + dx];
+  if (dy && v[i + dy]) moveCard(id, c.id, v[dy < 0 ? i - 1 : i + 2]?.id);
+  else if (dx && to) moveCard(id, to.id, visible(to)[i]?.id);
+}
+// Dragging: a mouse anywhere on a card, a finger by its grip
+let drag = null;
+lanes.onpointerdown = (e) => {
+  const el = e.target.closest("article");
+  if (!el || (e.pointerType === "touch" && !e.target.closest(".grip"))) return;
+  drag = { el, x: e.clientX, y: e.clientY };
+};
+onpointermove = (e) => {
+  if (drag && !e.buttons) return onpointerup(); // let go elsewhere
+  if (!drag || (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6)) return;
+  drag.on = true;
+  drag.el.classList.add("dragging");
+  for (const list of lanes.querySelectorAll(".cards")) {
+    const r = list.getBoundingClientRect(), next = [...list.children].find((c) => c !== drag.el && e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2) || null;
+    if (e.clientX >= r.left && e.clientX <= r.right && (drag.el.parentNode !== list || drag.el.nextElementSibling !== next)) list.insertBefore(drag.el, next);
+  }
+};
+onpointerup = onpointercancel = () => {
+  const d = drag, next = d?.el.nextElementSibling;
+  drag = null;
+  if (!d?.on) return;
+  moveCard(d.el.dataset.id, d.el.closest(".col").dataset.col, next?.dataset.id);
+};
+
+window.board = { addCard, editCard, moveCard, deleteCard, addColumn, editColumn, deleteColumn, undo, exportJSON, importJSON, edit, day, state: () => ({ cols, cards, saved }) };
+save();
+render();
+</script>
+</body>
+</html>

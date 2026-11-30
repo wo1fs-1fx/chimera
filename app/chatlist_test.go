@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -183,6 +184,110 @@ func TestAPreviewRunsSandboxedAndOnlySeesItsChatsFolder(t *testing.T) {
 	if code, _, _ := call(t, srv, "GET", "/preview/0123456789abcdef0123456789abcdef/", nil, false); code != 404 {
 		t.Errorf("an unknown preview: %d", code)
 	}
+}
+
+// A page an engine wrote with its tools is shown from the chat's folder as it is there
+// now (previewFile): sandboxed, its own folder's files beside it, a change on disk shown
+// on reload, and nothing outside the folder or that isn't a page.
+func TestAPageInTheChatsFolderIsShownAsItIsNow(t *testing.T) {
+	a, srv, sess, folder := chatServer(t)
+	os.MkdirAll(filepath.Join(folder, "game", "art"), 0o755)
+	os.WriteFile(filepath.Join(folder, "game", "art", "fox.svg"), []byte("<svg id=fox/>"), 0o644)
+	os.WriteFile(filepath.Join(folder, "game", "main.js"), []byte("let v = 1;"), 0o644)
+	page := filepath.Join(folder, "game", "Fox Game.html")
+	first := `<!doctype html><script src="main.js"></script><img src="art/fox.svg">`
+	os.WriteFile(page, []byte(first), 0o644)
+	show := func(sid, p string) (int, string, []byte) {
+		t.Helper()
+		code, _, b := call(t, srv, "POST", "/api/preview", map[string]string{"session_id": sid, "path": p}, true)
+		var r struct {
+			URL string `json:"url"`
+		}
+		json.Unmarshal(b, &r)
+		return code, r.URL, b
+	}
+	code, u, b := show(sess.ID, "./game/Fox Game.html")
+	if code != 200 || !strings.HasPrefix(u, "/preview/") || !strings.HasSuffix(u, "/game/Fox%20Game.html") {
+		t.Fatalf("%d %s", code, b)
+	}
+	code, h, body := call(t, srv, "GET", u, nil, false)
+	csp := h.Get("Content-Security-Policy")
+	if code != 200 || string(body) != first || !strings.HasPrefix(csp, "sandbox") || strings.Contains(csp, "allow-same-origin") ||
+		h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+		t.Fatalf("the page: %d %q %q %q", code, csp, h.Get("Cache-Control"), body)
+	}
+	base := u[:strings.LastIndex(u, "/")+1] // what its own links resolve against: its folder
+	if code, h, body = call(t, srv, "GET", base+"art/fox.svg", nil, false); code != 200 || string(body) != "<svg id=fox/>" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("its picture: %d %q", code, body)
+	}
+	if code, h, _ = call(t, srv, "GET", base+"main.js", nil, false); code != 200 || h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("its script: %d %q", code, h.Get("Cache-Control"))
+	}
+	if _, h, _ = call(t, srv, "GET", base+"art/fox.svg", nil, false); h.Get("Cache-Control") != "private, max-age=300" {
+		t.Fatalf("a picture is kept a while: %q", h.Get("Cache-Control"))
+	}
+	// Changed on disk (the model's edit_file, say): Reload shows it, as does the bare address.
+	os.WriteFile(page, []byte("<!doctype html><p>changed</p>"), 0o644)
+	if _, _, body = call(t, srv, "GET", u, nil, false); string(body) != "<!doctype html><p>changed</p>" {
+		t.Fatalf("after a change: %q", body)
+	}
+	tok := strings.Split(strings.TrimPrefix(u, "/preview/"), "/")[0]
+	if _, _, body = call(t, srv, "GET", "/preview/"+tok+"/", nil, false); string(body) != "<!doctype html><p>changed</p>" {
+		t.Fatalf("the preview's own address: %q", body)
+	}
+	// An index.html is read from the folder too, not kept from when it was shown.
+	os.WriteFile(filepath.Join(folder, "index.html"), []byte("<p>one</p>"), 0o644)
+	_, u, _ = show(sess.ID, "index.html")
+	os.WriteFile(filepath.Join(folder, "index.html"), []byte("<p>two</p>"), 0o644)
+	if _, _, body = call(t, srv, "GET", u, nil, false); string(body) != "<p>two</p>" {
+		t.Fatalf("index.html: %q", body)
+	}
+	// The path as the model's tools take it: its full path, backslashes.
+	if code, _, b = show(sess.ID, filepath.Join(folder, "game", "Fox Game.html")); code != 200 {
+		t.Fatalf("its full path: %d %s", code, b)
+	}
+	if code, _, b = show(sess.ID, `game\Fox Game.html`); code != 200 {
+		t.Fatalf("backslashes: %d %s", code, b)
+	}
+	outside := filepath.Join(t.TempDir(), "elsewhere.html")
+	os.WriteFile(outside, []byte("<p>not yours</p>"), 0o644)
+	os.Symlink(outside, filepath.Join(folder, "link.html"))
+	os.WriteFile(filepath.Join(folder, ".hidden.html"), []byte("x"), 0o644)
+	os.MkdirAll(filepath.Join(folder, "dir.html"), 0o755)
+	big := filepath.Join(folder, "big.html")
+	os.WriteFile(big, nil, 0o644)
+	os.Truncate(big, previewMax+1)
+	for p, want := range map[string]int{
+		"../elsewhere.html": 403, "link.html": 403, ".hidden.html": 403, outside: 400,
+		"assets/logo.svg": 400, "game": 400, "missing.html": 404, "dir.html": 404, "big.html": 413,
+	} {
+		if code, _, b := show(sess.ID, p); code != want {
+			t.Errorf("%s: %d %s, want %d", p, code, b, want)
+		}
+	}
+	other := saveChat(t, a.sessions, "no folder", "q")
+	if code, _, _ := show(other.ID, "game/Fox Game.html"); code != 404 {
+		t.Errorf("a chat with no folder: %d", code)
+	}
+	if code, _, _ := show("nosuchchat", "game/Fox Game.html"); code != 404 {
+		t.Errorf("no such chat: %d", code)
+	}
+	if code, _, _ := call(t, srv, "POST", "/api/preview", map[string]string{"session_id": sess.ID, "path": "game/Fox Game.html"}, false); code != 403 {
+		t.Errorf("without the X-Chimera header: %d", code)
+	}
+}
+
+// Which pages the chat page offers under a reply (testdata/web_pages_test.js, with Node).
+func TestThePageOffersThePagesAReplyWrote(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_pages_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
 
 func TestSavingAPageNeedsAFolderAndAsksBeforeReplacing(t *testing.T) {

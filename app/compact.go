@@ -1,0 +1,305 @@
+package main
+
+// Compacting a chat (Session → Context → Compact this chat; the roadmap's 2.4, "shorten by
+// hand", Nov 27, the user's ask). What's sent to the model gets shorter; the whole chat stays
+// on the page and in its file. The chat's first message and its newest exchanges go as they
+// are, and the messages between go as one summary, written under Hermes's headings by a model
+// in this computer's Ollama (one already in memory if it can: never DeepSeek, which reads
+// slowly here, and never the helper), followed by the person's own words from that part, kept
+// word for word. A summary that fails is never used, and Undo sends the whole chat again.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Compaction is a chat's summary of its middle: messages[1:Upto] go to the model as it.
+type Compaction struct {
+	Upto    int       `json:"upto"`
+	Summary string    `json:"summary"`        // the model's summary
+	Asks    string    `json:"asks,omitempty"` // the person's own messages in that part, newest first
+	Model   string    `json:"model"`
+	At      time.Time `json:"at"`
+	Before  int       `json:"before"` // what those messages took, in tokens as Chimera counts
+	After   int       `json:"after"`  // what the summary takes
+}
+
+const (
+	compactKeepDefault = 2      // newest exchanges kept whole
+	compactReadMax     = 72_000 // characters of the chat the summarizer reads (about 24K tokens)
+	compactMsgMax      = 8_000  // characters of one message it reads
+	compactAsksMax     = 6_000  // characters of the person's own words kept with it
+	compactWords       = 900    // the summary's length, about
+)
+
+// text is what the model gets in place of the compacted messages.
+func (c *Compaction) text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Chimera: to save room, messages 2 to %d of this chat were shortened to the summary below, written by %s on %s. It's background: the person's newest message is the one to answer.]\n\n%s",
+		c.Upto, c.Model, c.At.Format("Jan 2, 15:04"), strings.TrimSpace(c.Summary))
+	if c.Asks != "" {
+		b.WriteString("\n\n## The person's own messages in that part, newest first\n\n")
+		b.WriteString(c.Asks)
+	}
+	return b.String()
+}
+
+// compactedMessages is what's sent of a chat: with a compaction, its first message, then the
+// summary in place of messages[1:Upto] (as the model's turn, so the turns still alternate),
+// then messages[Upto:] as they are.
+func compactedMessages(sess *Session) []SessionMessage {
+	c := sess.Compact
+	if c == nil || c.Upto < 2 || c.Upto > len(sess.Messages) {
+		return sess.Messages
+	}
+	out := make([]SessionMessage, 0, len(sess.Messages)-c.Upto+2)
+	out = append(out, sess.Messages[0], SessionMessage{Role: "assistant", Content: c.text(), At: c.At})
+	return append(out, sess.Messages[c.Upto:]...)
+}
+
+const compactPrompt = `You summarize the middle of a chat between a person and an AI model, so the chat can go on with less text. The chat's first message and its newest messages are kept as they are; you get what lies between.
+
+Write the summary under these headings, in this order, and leave out a heading with nothing under it:
+
+## Goal
+## Constraints and preferences
+## Completed actions
+## Active state
+## Blocked
+## Key decisions
+## Errors and fixes
+## Resolved questions
+## Relevant files
+## Critical context
+## Unverified
+
+Rules:
+- Begin with the person's latest ask that isn't finished yet.
+- Copy names, numbers, file paths, commands and error messages exactly.
+- Write finished work in the past tense. Under Completed actions, say what was done, where, and what came of it.
+- Under Key decisions, say why each was made.
+- Under Unverified, put each claim that was never checked, with what it rests on. Never turn a guess into a fact.
+- For code, say what each file or block is for and its main names and settings; don't copy whole files.
+- Plain Markdown, no preamble and no closing remarks. At most about %d words.`
+
+var fenceRe = regexp.MustCompile("(?s)```([^\\n`]*)\\n(.*?)```")
+
+// shortenForSummary cuts a long message for the summarizer: long code blocks to their first
+// and last lines, and the whole to its head and tail.
+func shortenForSummary(s string, max int) string {
+	s = fenceRe.ReplaceAllStringFunc(s, func(block string) string {
+		m := fenceRe.FindStringSubmatch(block)
+		lines := strings.Split(strings.TrimRight(m[2], "\n"), "\n")
+		if len(lines) <= 40 {
+			return block
+		}
+		return "```" + m[1] + "\n" + strings.Join(lines[:18], "\n") + fmt.Sprintf("\n[… %d lines left out here …]\n", len(lines)-24) + strings.Join(lines[len(lines)-6:], "\n") + "\n```"
+	})
+	if r := []rune(s); len(r) > max {
+		head, tail := max*3/4, max/4
+		s = string(r[:head]) + fmt.Sprintf("\n[… %s characters left out here …]\n", fmtNum(len(r)-head-tail)) + string(r[len(r)-tail:])
+	}
+	return s
+}
+
+// compactTranscript is what the summarizer reads: the earlier summary, if the chat was
+// compacted before, then the messages in order, newest kept fullest. Older ones past the
+// budget shrink to their first line.
+func compactTranscript(sess *Session, from, upto int) string {
+	type part struct{ head, body string }
+	var parts []part
+	for i := from; i < upto; i++ {
+		m := sess.Messages[i]
+		who := "The person"
+		if m.Role == "assistant" {
+			who = "The model"
+			if m.Model != "" {
+				who += " (" + m.Model + ")"
+			}
+		}
+		body := m.Content
+		if m.Role == "user" && m.FilesNote != "" {
+			body += "\n\n[Files attached with it: " + shortenForSummary(m.FilesNote, 1500) + "]"
+		}
+		if m.Role == "user" && len(m.Skills) > 0 {
+			body += "\n\n[Chimera gave it these skills, tested templates to start from: " + strings.Join(m.Skills, ", ") + "]"
+		}
+		var used []string
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				used = append(used, strings.ReplaceAll(c.Shown, "`", ""))
+			}
+		}
+		if len(used) > 0 {
+			body = "[It used its tools: " + strings.Join(used, "; ") + "]\n\n" + body
+		}
+		if m.Status == "error" && m.Error != "" {
+			body += "\n\n[This reply failed: " + m.Error + "]"
+		}
+		parts = append(parts, part{fmt.Sprintf("### Message %d, %s", i+1, who), body})
+	}
+	budget := compactReadMax
+	out := make([]string, len(parts))
+	for i := len(parts) - 1; i >= 0; i-- { // newest first, while there's room
+		full := parts[i].head + "\n\n" + shortenForSummary(parts[i].body, compactMsgMax)
+		if len(full) <= budget {
+			out[i], budget = full, budget-len(full)
+			continue
+		}
+		line := strings.TrimSpace(strings.SplitN(parts[i].body, "\n", 2)[0])
+		if r := []rune(line); len(r) > 200 {
+			line = string(r[:200]) + "…"
+		}
+		out[i] = parts[i].head + " (cut for length): " + line
+		budget -= len(out[i])
+	}
+	var b strings.Builder
+	if c := sess.Compact; c != nil && c.Upto <= upto && from == c.Upto {
+		b.WriteString("### The summary of the part before these messages (keep what still matters)\n\n")
+		b.WriteString(c.Summary)
+		b.WriteString("\n\n")
+	}
+	b.WriteString(strings.Join(out, "\n\n"))
+	return b.String()
+}
+
+// compactAsks is the person's own messages in [from, upto), newest first, word for word up to a cap.
+func compactAsks(sess *Session, from, upto int) string {
+	var out []string
+	left := compactAsksMax
+	for i := upto - 1; i >= from && left > 0; i-- {
+		m := sess.Messages[i]
+		if m.Role != "user" || m.By != "" || strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		t := strings.TrimSpace(m.Content)
+		if r := []rune(t); len(r) > 1000 {
+			t = string(r[:1000]) + "…"
+		}
+		if len(t) > left {
+			break
+		}
+		out = append(out, fmt.Sprintf("- (message %d) %s", i+1, strings.ReplaceAll(t, "\n", "\n  ")))
+		left -= len(t)
+	}
+	return strings.Join(out, "\n")
+}
+
+// compactModel picks who writes a summary: the fastest chat model of 7B or more already in
+// memory here (no wait to load one; a slow reasoning model took 92 s for a short chat on the
+// Studio), else the fastest of 7B or more that fits; never the helper or an engine. With an
+// engine running, a model that isn't loaded must have room beside it (look_at's rule).
+func (a *App) compactModel() (ModelInfo, error) {
+	if !a.ollama.Running() {
+		return ModelInfo{}, errors.New("compacting needs Ollama running on this computer: one of its models writes the summary")
+	}
+	// Right after launch the hardware check may not be done, and until it is every model
+	// looks too big (as Connect waits for it, node.go).
+	for i := 0; i < 40 && a.sysInfo().OS == ""; i++ {
+		time.Sleep(250 * time.Millisecond)
+	}
+	models := a.annotate(a.ollama.State().Models)
+	pick := func(loaded bool) (ModelInfo, bool) {
+		var best ModelInfo
+		found := false
+		for _, m := range models {
+			if (!loaded || m.Loaded) && m.ForChat() && m.ParamsB >= 7 && m.Fits != "too_big" && (!found || m.Speed() > best.Speed()) {
+				best, found = m, true
+			}
+		}
+		return best, found
+	}
+	if m, ok := pick(true); ok {
+		return m, nil
+	}
+	m, ok := pick(false)
+	if !ok {
+		if m, ok = a.bestLocalModel("", nil, "", ""); !ok {
+			return ModelInfo{}, errors.New("there's no chat model in Ollama here that fits: download one in Models")
+		}
+	}
+	if len(a.engines.RunningFrom()) > 0 {
+		free, known := freeMemoryNow()
+		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
+			return ModelInfo{}, fmt.Errorf("there's no room beside the running engine to load %s for the summary (%s): stop the engine first, or compact once a model is in memory", m.Name, why)
+		}
+	}
+	return m, nil
+}
+
+// compactChat writes a chat's summary and keeps it, leaving its first message and its newest
+// keep exchanges whole.
+func (a *App) compactChat(ctx context.Context, id string, keep int) (*Compaction, error) {
+	sess, err := a.sessions.Get(id)
+	if err != nil {
+		return nil, errors.New("no such chat")
+	}
+	for _, m := range sess.Messages {
+		if m.Status == "pending" {
+			return nil, errors.New("a reply is still being written in this chat: compact it when that's done")
+		}
+	}
+	if keep < 0 {
+		keep = compactKeepDefault
+	}
+	var users []int
+	for i, m := range sess.Messages {
+		if m.Role == "user" {
+			users = append(users, i)
+		}
+	}
+	upto := len(sess.Messages)
+	if keep > 0 {
+		if len(users) <= keep {
+			return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
+		}
+		upto = users[len(users)-keep]
+	}
+	if upto < 2 {
+		return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
+	}
+	from := 1
+	if c := sess.Compact; c != nil && c.Upto <= upto {
+		from = c.Upto // the earlier summary is read with what came after it
+		if from >= upto {
+			return nil, errors.New("this chat is already compacted up to there")
+		}
+	}
+	m, err := a.compactModel()
+	if err != nil {
+		return nil, err
+	}
+	before := 0 // what those messages take as a chat sends them (as the page counts them)
+	for _, msg := range sess.Messages[1:upto] {
+		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.SkillLine+msg.DocsLine) + 64
+	}
+	msgs := []ChatMessage{
+		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
+		{Role: "user", Content: "The chat's first message, kept as it is (for context only, don't summarize it):\n\n" + shortenForSummary(sess.Messages[0].Content, 4000) +
+			"\n\n---\n\nThe messages to summarize:\n\n" + compactTranscript(sess, from, upto)},
+	}
+	sctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	out, err := a.ollama.Client().ChatPlain(sctx, m.Name, msgs, map[string]any{"temperature": 0.2, "num_ctx": 32768, "num_predict": 3000})
+	if err != nil {
+		return nil, fmt.Errorf("%s couldn't write the summary: %v", m.Name, err)
+	}
+	out = strings.TrimSpace(out)
+	if len([]rune(out)) < 200 || !strings.Contains(out, "## ") {
+		return nil, fmt.Errorf("%s's summary came out too short to use, so nothing was changed", m.Name)
+	}
+	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: m.Name, At: time.Now(), Before: before}
+	c.After = estimateTokens(c.text()) + 64
+	if _, err := a.sessions.Update(id, func(s *Session) {
+		if len(s.Messages) >= upto { // the chat didn't shrink meanwhile
+			s.Compact = c
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return c, nil
+}

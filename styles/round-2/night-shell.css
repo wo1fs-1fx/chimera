@@ -1,0 +1,45 @@
+/* A modern terminal app in Midnight colours: windows with their three dots, cyan prompts,
+   violet for what you press. */
+@keyframes blink { 50% { opacity: 0; } }
+.top { background: rgba(15, 22, 48, .92); }
+.brand i { display: none; }
+.brand::before { content: "❯"; color: var(--accent); }
+.nav a[aria-current] { color: var(--accent); }
+h1::before { content: "❯ "; color: var(--accent); }
+h1::after { content: "▍"; color: var(--chart-2); animation: blink 1.1s steps(1) infinite; }
+.label { color: var(--muted); text-transform: none; letter-spacing: 0; font-size: 13px; }
+.label::before { content: "❯ "; color: var(--accent); }
+.btn { font-family: var(--font-mono); border-color: var(--border-strong); }
+.btn-primary { border-color: var(--chart-2); background: var(--chart-2); color: #0e0a2e; box-shadow: 0 8px 22px rgba(154, 140, 255, .28); }
+.btn-primary::after { content: "↵"; opacity: .65; }
+.btn-ghost { border-color: transparent; }
+.panel { position: relative; padding-top: 44px; }
+.panel::before { content: ""; position: absolute; top: 15px; left: 18px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); box-shadow: 17px 0 0 var(--warn), 34px 0 0 var(--ok); }
+.input, .select { background: var(--bg); font-family: var(--font-mono); caret-color: var(--accent); }
+.field > span::before { content: "$ "; color: var(--accent); }
+.card:hover { border-color: var(--accent); }
+/* Card art: a viewport grid with a light in it. */
+.art { background:
+  radial-gradient(circle at 50% 48%, var(--accent) 0 5%, rgba(111, 211, 255, .25) 12%, transparent 30%),
+  repeating-linear-gradient(90deg, rgba(111, 211, 255, .12) 0 1px, transparent 1px 18px),
+  repeating-linear-gradient(0deg, rgba(111, 211, 255, .12) 0 1px, transparent 1px 18px),
+  var(--bg); }
+.art.b { background:
+  radial-gradient(circle at 38% 55%, var(--chart-2) 0 6%, rgba(169, 156, 255, .25) 14%, transparent 32%),
+  repeating-linear-gradient(90deg, rgba(169, 156, 255, .12) 0 1px, transparent 1px 18px),
+  repeating-linear-gradient(0deg, rgba(169, 156, 255, .12) 0 1px, transparent 1px 18px),
+  var(--bg); }
+.tag { border-radius: var(--r-sm); background: var(--raised); color: var(--accent); }
+.table th { color: var(--accent); }
+.pill { border: 0; border-radius: var(--r-sm); background: color-mix(in srgb, currentColor 14%, transparent); }
+.tabs { gap: 2px; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; width: 100%; }
+.tab { border-radius: var(--r) var(--r) 0 0; font-family: var(--font-mono); }
+.tab[aria-selected="true"] { background: var(--surface); color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+.kpi b { color: var(--text); }
+.chart i { background: linear-gradient(180deg, var(--accent), var(--chart-2)); }
+.chart i + i { background: var(--chart-5); }
+.alert { background: var(--surface); }
+.scrim { background: var(--bg); }
+.menu h2 { color: var(--accent); }
+.game { background: radial-gradient(ellipse at 50% 115%, var(--chart-2), transparent 62%), linear-gradient(180deg, var(--bg), var(--raised)); }
+blockquote { font-family: var(--font-mono); }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"mime"
 	"net/http"
@@ -101,6 +102,35 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 
 	// Update this chat: it starts again with the note, tools and notes a new chat gets
 	// now (chat_notes.go). Its engine reads the whole chat again on the next message.
+	// Compact a chat (compact.go): {keep} newest exchanges whole; DELETE sends it all again.
+	mux.HandleFunc("POST /api/sessions/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Keep *int `json:"keep"`
+		}
+		_ = readJSON(r, &req, 4096)
+		keep := compactKeepDefault
+		if req.Keep != nil {
+			keep = *req.Keep
+		}
+		if _, err := a.compactChat(r.Context(), r.PathValue("id"), keep); err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		sess, err := a.sessions.Get(r.PathValue("id"))
+		if err != nil {
+			writeErr(w, 404, "no such chat")
+			return
+		}
+		writeJSON(w, 200, a.sessionView(sess))
+	})
+	mux.HandleFunc("DELETE /api/sessions/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
+		sess, err := a.sessions.Update(r.PathValue("id"), func(s *Session) { s.Compact = nil })
+		if err != nil {
+			writeErr(w, 404, "no such chat")
+			return
+		}
+		writeJSON(w, 200, a.sessionView(sess))
+	})
 	mux.HandleFunc("POST /api/sessions/{id}/update-start", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		cur, err := a.sessions.Get(id)
@@ -133,10 +163,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PATCH /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Title   *string `json:"title"`
-			Group   *string `json:"group"`
-			Folder  *string `json:"folder"`
-			NoNotes *bool   `json:"no_notes"` // your notes switched off (or on again) for this chat
+			Title   *string   `json:"title"`
+			Group   *string   `json:"group"`
+			Folder  *string   `json:"folder"`
+			NoNotes *bool     `json:"no_notes"` // your notes switched off (or on again) for this chat
+			Docs    *[]string `json:"docs"`     // the collections it answers from (docs_chat.go); [] for none
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -170,6 +201,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			if req.Folder != nil {
 				s.Folder = folder
 			}
+			if req.Docs != nil {
+				s.Docs = a.docs.validIDs(*req.Docs)
+			}
 			if req.NoNotes != nil {
 				s.NoNotes = *req.NoNotes
 			}
@@ -196,8 +230,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]int{"deleted": n})
 	})
+	mux.HandleFunc("PUT /api/sessions/{id}/messages/{index}/content", a.handleEditReply) // a reply's code changed by hand (code_edit.go)
 	mux.HandleFunc("POST /api/sessions/{id}/save-page", a.handleSavePage)
 	mux.HandleFunc("POST /api/sessions/{id}/save-files", a.handleSaveFiles) // a message's files (save_files.go)
+	mux.HandleFunc("GET /api/sessions/{id}/notes-file", a.handleNotesFile)  // its folder's notes file (notes_file.go)
+	mux.HandleFunc("PUT /api/sessions/{id}/notes-file", a.handleNotesFile)
 	mux.HandleFunc("POST /api/sessions/{id}/open-page", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
@@ -229,10 +266,21 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			writeErr(w, 501, "Type the folder's path instead.")
 			return
 		}
+		var req struct {
+			For string `json:"for"`
+		}
+		_ = readJSON(r, &req, 1<<10)
+		prompt := "A folder for this chat's pages: they load their pictures and files from it"
+		if req.For == "skill" {
+			prompt = "A skill's folder to import: the one with its SKILL.md in it"
+		}
+		if req.For == "docs" {
+			prompt = "A folder of your documents for Docs: manuals, spec sheets, notes"
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "osascript", "-e",
-			`POSIX path of (choose folder with prompt "A folder for this chat's pages: they load their pictures and files from it")`).Output()
+			`POSIX path of (choose folder with prompt "`+prompt+`")`).Output()
 		if err != nil {
 			writeJSON(w, 200, map[string]string{"path": ""}) // cancelled
 			return
@@ -247,14 +295,26 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		var req struct {
 			SessionID string `json:"session_id"`
 			HTML      string `json:"html"`
+			Path      string `json:"path"`  // a page in the chat's folder, as it is there now (previewFile)
+			Skill     string `json:"skill"` // a skill's template, played in its dialog: its assets/ are the page's folder
 		}
-		if err := readJSON(r, &req, previewMax+(1<<16)); err != nil || strings.TrimSpace(req.HTML) == "" {
+		err := readJSON(r, &req, previewMax+(1<<16))
+		if err == nil && strings.TrimSpace(req.Path) != "" {
+			a.previewFile(w, req.SessionID, req.Path)
+			return
+		}
+		if err != nil || strings.TrimSpace(req.HTML) == "" {
 			writeErr(w, 400, "no page")
 			return
 		}
 		folder := ""
 		if sess, err := a.sessions.Get(req.SessionID); err == nil {
 			folder = sess.Folder
+		}
+		if sk, ok := a.skills.Get(req.Skill); ok && req.Skill != "" {
+			if d := filepath.Join(sk.Dir, "assets"); fileExists(d) {
+				folder = d
+			}
 		}
 		tok := a.previews.add(req.HTML, folder)
 		writeJSON(w, 200, map[string]any{"url": "/preview/" + tok + "/", "folder": folder != ""})
@@ -376,6 +436,7 @@ const previewMax = 16 << 20
 
 type previewPage struct {
 	html   string
+	file   string // a page in the folder, read from it each time (previewFile); html is then unused
 	folder string
 	at     time.Time
 }
@@ -386,6 +447,15 @@ type previewStore struct {
 }
 
 func (p *previewStore) add(html, folder string) string {
+	return p.put(&previewPage{html: html, folder: folder})
+}
+
+// addFile is a preview of a page in a folder, by its path there.
+func (p *previewStore) addFile(file, folder string) string {
+	return p.put(&previewPage{file: file, folder: folder})
+}
+
+func (p *previewStore) put(pg *previewPage) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.pages == nil {
@@ -407,8 +477,55 @@ func (p *previewStore) add(html, folder string) string {
 		}
 	}
 	tok := randomID(16)
-	p.pages[tok] = &previewPage{html: html, folder: folder, at: time.Now()}
+	pg.at = time.Now()
+	p.pages[tok] = pg
 	return tok
+}
+
+// previewFile shows a page in a chat's folder as it is there now: a page an engine
+// wrote with write_file or changed with edit_file is shown under its reply that way,
+// with no tokens spent writing it out again. Everything is read from the folder when
+// asked for (servePreview), so Reload shows the newest version.
+func (a *App) previewFile(w http.ResponseWriter, sessionID, p string) {
+	sess, err := a.sessions.Get(sessionID)
+	if err != nil {
+		writeErr(w, 404, "no such chat")
+		return
+	}
+	if sess.Folder == "" {
+		writeErr(w, 404, "This chat has no folder now, so its pages can't be shown.")
+		return
+	}
+	rel, err := cleanToolPath(sess.Folder, p)
+	if err != nil || rel == "" {
+		writeErr(w, 400, "That page isn't in this chat's folder.")
+		return
+	}
+	if ext := fileExt(rel); ext != ".html" && ext != ".htm" {
+		writeErr(w, 400, "`"+rel+"` isn't a page.")
+		return
+	}
+	full, err := insideFolder(sess.Folder, rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			writeErr(w, 404, "`"+rel+"` isn't in this chat's folder any more.")
+		} else {
+			writeErr(w, 403, "`"+rel+"` is hidden or leads out of this chat's folder.")
+		}
+		return
+	}
+	st, err := os.Stat(full)
+	switch {
+	case err != nil || !st.Mode().IsRegular():
+		writeErr(w, 404, "`"+rel+"` isn't in this chat's folder any more.")
+		return
+	case st.Size() > previewMax:
+		writeErr(w, 413, fmt.Sprintf("`%s` is %s, over the %s a page may be here.", rel, humanBytes(st.Size()), humanBytes(previewMax)))
+		return
+	}
+	tok := a.previews.addFile(rel, sess.Folder)
+	writeJSON(w, 200, map[string]any{"url": "/preview/" + tok + "/" + escapePath(rel), "folder": true, "path": rel,
+		"bytes": st.Size(), "modified": st.ModTime()})
 }
 
 func (p *previewStore) get(tok string) *previewPage {
@@ -432,7 +549,10 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Access-Control-Allow-Origin", "*") // the sandboxed page's own fetches (its origin is "null")
 	rel := r.PathValue("path")
-	if rel == "" || rel == "index.html" {
+	if rel == "" && pg.file != "" {
+		rel = pg.file
+	}
+	if (rel == "" || rel == "index.html") && pg.file == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(pg.html))
@@ -468,7 +588,13 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "model/gltf-binary")
 		}
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	switch strings.ToLower(filepath.Ext(full)) {
+	case ".html", ".htm", ".js", ".mjs", ".css", ".json":
+		// What a page runs is read afresh, so Reload shows the newest (after a model's edit_file, say).
+		w.Header().Set("Cache-Control", "no-store")
+	default:
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }
 

@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flashcards</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --line: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --accent: #f2b84b; --accent-ink: #261a02; --ok: #57d9a3; --danger: #ff6b6b;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { padding: 28px 16px 40px; background: radial-gradient(circle at 50% -10%, #2a2110, var(--bg) 58%) fixed; color: var(--text); font: 16px/1.5 var(--font); }
+button, input, textarea { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.muted, .counts, small { color: var(--muted); }
+
+/* ===== Layout ===== */
+main, #study, .panel { display: grid; gap: 16px; }
+main { width: min(680px, 100%); margin: auto; }
+header, .row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+header { justify-content: space-between; }
+h1 { font-size: 28px; }
+
+/* ===== Parts ===== */
+.btn { height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); font-size: 14px; font-weight: 650; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.know { border-color: var(--ok); color: var(--ok); } .miss { border-color: var(--danger); color: var(--danger); }
+.know.suggest { background: var(--ok); color: var(--bg); } .miss.suggest { background: var(--danger); color: var(--bg); }
+.big .btn { flex: 1; height: 52px; }
+label { display: flex; gap: 8px; font-weight: 650; accent-color: var(--accent); }
+.bar { height: 8px; overflow: hidden; border-radius: 99px; background: var(--raised); }
+.bar i { display: block; width: 0; height: 100%; background: var(--accent); transition: width .3s; }
+.counts { display: flex; gap: 16px; font-size: 14px; } .counts b { color: var(--text); }
+#streak { margin-left: auto; color: var(--accent); }
+/* The card: two faces, turned in 3D */
+.card { position: relative; width: 100%; aspect-ratio: 8 / 5; max-height: 52vh; perspective: 1400px; border-radius: 22px; cursor: pointer; user-select: none; }
+.inner, .face { position: absolute; inset: 0; border-radius: inherit; }
+.inner { transform-style: preserve-3d; transition: transform .5s ease-out; }
+.flipped .inner { transform: rotateY(180deg); }
+.instant .inner { transition: none; }
+.face { display: grid; place-content: center; gap: 10px; padding: 36px 16px; border: 1px solid var(--line); text-align: center;
+  background: linear-gradient(var(--overlay), var(--surface)); box-shadow: 0 24px 60px #0009; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.back { transform: rotateY(180deg); border-color: var(--accent); }
+.word { font-size: clamp(28px, 7vw, 46px); font-weight: 750; line-height: 1.15; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .inner { transition: none; } }
+#answer, textarea { flex: 1; min-width: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+#answer { font-size: 18px; } #answer, #check { height: 52px; }
+textarea { min-height: 120px; }
+.status { min-height: 24px; text-align: center; font-weight: 650; } .good { color: var(--ok); } .bad { color: var(--danger); }
+.boxes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; list-style: none; text-align: center; font-size: 12px; }
+.boxes li, .panel { padding: 10px 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.boxes b { display: block; font-size: 20px; } .boxes .now { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.panel { padding: 20px; }
+footer { font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title"></h1>
+    <div class="row"><label><input type="checkbox" id="typing">Type answers</label><button class="btn" id="shuffle">Shuffle</button><button class="btn" id="add-open" aria-expanded="false">Add cards</button></div>
+  </header>
+  <div class="bar" role="progressbar" aria-label="Done this session" aria-valuenow="0"><i id="bar"></i></div>
+  <p class="counts"><span><b id="due"></b> to go</span><span><b id="done-n"></b> done</span><b id="streak"></b></p>
+
+  <section id="study">
+    <div class="card" id="card" role="button" tabindex="0"><div class="inner">
+      <div class="face" id="front-face"><p class="word" id="front"></p></div>
+      <div class="face back" id="back-face" aria-hidden="true"><p class="word" id="back"></p><p class="muted" id="note"></p></div>
+    </div></div>
+    <div class="row" id="answer-row" hidden><input id="answer" aria-label="Your answer" placeholder="Your answer, then Enter" spellcheck="false"><button class="btn primary" id="check">Check</button></div>
+    <p class="status" id="status" aria-live="polite"></p>
+    <div class="row big"><button class="btn primary" id="show">Show answer</button><button class="btn miss" id="miss">Missed it</button><button class="btn know" id="know">Knew it</button></div>
+  </section>
+  <section class="panel" id="done" hidden><h2>All caught up</h2><p class="muted" id="done-text"></p></section>
+
+  <ol class="boxes" id="boxes" aria-label="Leitner boxes"></ol>
+
+  <section class="panel" id="add" hidden><h2>Add cards</h2>
+    <textarea id="lines" aria-label="Cards to add" placeholder="One a line: front | back | a note&#10;la ventana | (the) window"></textarea>
+    <p><button class="btn primary" id="add-go">Add them</button></p></section>
+
+  <footer class="muted"><p id="stats"></p><p>Space turns the card · 1 or → knew it · 2 or ← missed it</p></footer>
+</main>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "Spanish basics", STORE_KEY = "flashcards:spanish-basics"; // one key per deck: its boxes, added cards and stats
+const DAYS = [0, 1, 3, 7, 21]; // days until a card in box 1 to 5 is due again
+const AGAIN_AFTER = 3, SHUFFLE = true; // a missed card comes back after 3 others; a new order each visit
+const IGNORE = ["the", "a", "an", "to"]; // words a typed answer may leave out
+// front, back (alternatives split by / or ;, words in brackets optional) and a note for the back
+const CARDS = [
+  { front: "hola", back: "hello / hi" },
+  { front: "gracias", back: "thank you / thanks", note: "De nada: you're welcome." },
+  { front: "adiós", back: "goodbye / bye" },
+  { front: "el agua", back: "(the) water", note: "Feminine, but el agua: it starts with a stressed a." },
+  { front: "la casa", back: "(the) house / home" },
+  { front: "rojo", back: "red", note: "roja with a feminine noun: la casa roja." },
+  { front: "comer", back: "to eat" },
+  { front: "buenos días", back: "good morning" },
+];
+
+// ===== Saved progress (in try: storage throws in a sandboxed page) =====
+function load() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; } }
+function save() {
+  const boxes = Object.fromEntries(app.deck.map((c) => [c.key, [c.box, c.due]]));
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ boxes, added: app.added, stats: app.stats })); app.saved = true; } catch (e) { app.saved = false; }
+}
+
+// ===== Typed answers, compared forgivingly =====
+function norm(s) { // no case, accents, punctuation, (brackets) or IGNORE words
+  const w = String(s).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\([^)]*\)/g, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return w.filter((x) => !IGNORE.includes(x)).join(" ") || w.join(" ");
+}
+function edits(a, b) { // Levenshtein distance
+  const r = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    let p = r[0]; r[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = r[j]; r[j] = Math.min(t + 1, r[j - 1] + 1, p + (a[i - 1] !== b[j - 1])); p = t; }
+  }
+  return r[b.length];
+}
+function compare(typed, answer) { // "right", "close" (a typo off) or "wrong"
+  const t = norm(typed);
+  let v = "wrong";
+  for (const alt of String(answer).split(/[/;]/).map(norm).filter(Boolean)) {
+    if (t === alt) return "right";
+    if (t && edits(t, alt) <= (alt.length > 8 ? 2 : alt.length > 4 ? 1 : 0)) v = "close";
+  }
+  return v;
+}
+
+// ===== The deck, in five Leitner boxes =====
+const DAY = 864e5, $ = (s) => document.querySelector(s), card = $("#card"), keyOf = (c) => c.front + "→" + c.back;
+const app = {
+  now: () => Date.now(), // tests may move the clock
+  deck: [], added: [], queue: [], current: null, flipped: false, seen: false, suggest: "", typing: false, saved: false,
+  session: { known: 0, missed: 0 }, streak: 0, CARDS, DAYS, compare,
+  start() {
+    const s = load();
+    this.added = s.added || [];
+    this.stats = { reviews: 0, right: 0, best: 0, ...s.stats };
+    CARDS.concat(this.added).forEach((c) => this.put(c, s.boxes));
+    save(); this.build(SHUFFLE);
+  },
+  put(c, boxes = {}) { // a card into the deck once, with its box and due time
+    const s = (v) => String(v || "").trim(), d = { front: s(c.front), back: s(c.back), note: s(c.note) };
+    const [box, due] = boxes[keyOf(d)] || [1, 0];
+    d.key = keyOf(d); d.box = Math.min(5, Math.max(1, box | 0)); d.due = +due || 0;
+    if (!d.front || !d.back || this.deck.some((x) => x.key === d.key)) return null;
+    this.deck.push(d);
+    return d;
+  },
+  build(shuffle) { // the cards due now, lowest box first, shuffled inside a box
+    const q = this.deck.filter((c) => c.due <= this.now());
+    if (shuffle) for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+    this.queue = q.sort((a, b) => a.box - b.box);
+    this.next();
+  },
+  next() { this.current = this.queue[0] || null; this.flipped = this.seen = false; this.suggest = ""; draw(true); },
+  flip() { if (this.current) { this.flipped = !this.flipped; this.seen ||= this.flipped; draw(); } },
+  check(typed) { // typing mode: turn the card over, suggest knew it or missed it
+    if (!this.current || this.seen) return "";
+    const r = compare(typed, this.current.back), t = String(typed).trim();
+    this.flipped = this.seen = true; this.suggest = r === "wrong" ? "miss" : "know";
+    say(r === "right" ? "Right!" : r === "close" ? "Close enough" : t ? `Not quite: you typed “${t}”` : "Here's the answer", r === "wrong" ? "bad" : "good");
+    draw();
+    return r;
+  },
+  grade(know) { // knew it: up a box, due later; missed it: box 1, again in a few cards
+    const c = this.current, st = this.stats;
+    if (!c || !this.seen) return false;
+    this.queue.shift(); st.reviews++;
+    if (know) { c.box = Math.min(5, c.box + 1); c.due = this.now() + DAYS[c.box - 1] * DAY; this.session.known++; st.right++; st.best = Math.max(st.best, ++this.streak); }
+    else { c.box = 1; c.due = this.now(); this.queue.splice(Math.min(AGAIN_AFTER, this.queue.length), 0, c); this.session.missed++; this.streak = 0; }
+    save(); say("", ""); this.next();
+    return true;
+  },
+  setTyping(on) { this.typing = !!on; say("", ""); this.next(); },
+  addLines(text) { // "front | back | note" lines (or two columns from a spreadsheet) into box 1, due now
+    const r = { added: 0, skipped: 0, dupes: 0 };
+    for (const line of String(text).split(/\r?\n/).filter((l) => l.trim())) {
+      const [front = "", back = "", note = ""] = line.split(/[|\t]/).map((x) => x.trim()), c = { front, back, note }, d = front && back && this.put(c);
+      if (d) { this.added.push(c); this.queue.push(d); r.added++; } else r[c.front && c.back ? "dupes" : "skipped"]++;
+    }
+    save(); this.current ? draw() : this.next();
+    return r;
+  },
+  boxes() { return [1, 2, 3, 4, 5].map((b) => this.deck.filter((c) => c.box === b).length); },
+};
+window.cards = app; // for tests and the console
+
+// ===== Drawing =====
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s"), text = (s, v) => ($(s).textContent = v);
+function say(t, kind) { text("#status", t); $("#status").className = "status " + kind; }
+function draw(fresh) {
+  const c = app.current, n = app.boxes(), st = app.stats, done = app.session.known, left = app.queue.length, pct = left ? Math.round((100 * done) / (done + left)) : 100;
+  $("#study").hidden = !c; $("#done").hidden = !!c;
+  if (c && fresh) { // a new card doesn't turn, so its back never shows
+    card.classList.add("instant"); card.classList.remove("flipped"); void card.offsetWidth; card.classList.remove("instant");
+    text("#front", c.front); text("#back", c.back); text("#note", c.note);
+    $("#answer").value = "";
+  }
+  card.classList.toggle("flipped", app.flipped);
+  $("#front-face").setAttribute("aria-hidden", app.flipped); $("#back-face").setAttribute("aria-hidden", !app.flipped);
+  $("#answer-row").hidden = !app.typing || app.seen; $("#show").hidden = app.typing || app.seen; $("#miss").hidden = $("#know").hidden = !app.seen;
+  $("#know").classList.toggle("suggest", app.suggest === "know"); $("#miss").classList.toggle("suggest", app.suggest === "miss");
+  $("#typing").checked = app.typing;
+  $("#bar").style.width = pct + "%"; $(".bar").setAttribute("aria-valuenow", pct);
+  text("#due", left); text("#done-n", done); text("#streak", app.streak > 1 ? app.streak + " in a row" : "");
+  $("#boxes").innerHTML = n.map((k, i) => `<li${c && c.box === i + 1 ? ' class="now"' : ""}><b>${k}</b>Box ${i + 1}<br><small>${DAYS[i] ? plural(DAYS[i], "day") : "now"}</small></li>`).join("");
+  const next = new Date(Math.min(...app.deck.map((x) => x.due)));
+  text("#done-text", `${done} knew it, ${app.session.missed} missed. The next card is due ${next.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`);
+  text("#stats", `${plural(st.reviews, "review")} · ${st.reviews ? Math.round((100 * st.right) / st.reviews) : 0}% right · best run ${st.best} · ` +
+    (app.saved ? "saved in this browser" : "this page can't save, so it lasts this visit"));
+  if (c && fresh && app.typing) $("#answer").focus(); // once it shows
+}
+
+// ===== Input: taps, clicks and keys =====
+function openAdd(open) { $("#add").hidden = !open; $("#add-open").setAttribute("aria-expanded", open); if (open) $("#lines").focus(); }
+card.onclick = $("#show").onclick = () => app.flip();
+$("#know").onclick = () => app.grade(true);
+$("#miss").onclick = () => app.grade(false);
+$("#check").onclick = () => { app.check($("#answer").value); card.focus(); };
+$("#answer").onkeydown = (e) => { if (e.code === "Enter") $("#check").click(); };
+$("#typing").onchange = (e) => { app.setTyping(e.target.checked); if (!app.typing) card.focus(); };
+$("#shuffle").onclick = () => { app.build(true); card.focus(); };
+$("#add-open").onclick = () => openAdd($("#add").hidden);
+$("#add-go").onclick = () => {
+  const r = app.addLines($("#lines").value);
+  say([`Added ${plural(r.added, "card")}`, r.skipped && r.skipped + " with no |", r.dupes && r.dupes + " already there"].filter(Boolean).join(" · "), r.added ? "good" : "bad");
+  if (r.added) { $("#lines").value = ""; openAdd(false); }
+};
+addEventListener("keydown", (e) => {
+  const t = e.target, k = e.code;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === "Escape" && !$("#add").hidden) return openAdd(false);
+  if (/^(INPUT|TEXTAREA)$/.test(t.tagName) || (t.closest && t.closest("button")) || !app.current) return; // a focused button presses itself
+  if (k === "Space") app.flip();
+  else if (k === "Enter") app.suggest ? app.grade(app.suggest === "know") : app.seen || app.flip();
+  else if (/^(Digit1|Numpad1|ArrowRight)$/.test(k)) app.grade(true);
+  else if (/^(Digit2|Numpad2|ArrowLeft)$/.test(k)) app.grade(false);
+  else return;
+  e.preventDefault();
+});
+document.title = text("#title", TITLE);
+app.start();
+</script>
+</body>
+</html>

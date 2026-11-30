@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D scene</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #15181d; color: #e8ebee;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; touch-action: none; outline: none; }
+  .hud { position: fixed; left: 18px; top: 14px; max-width: min(360px, 60vw); pointer-events: none; }
+  .hud h1 { margin: 0 0 3px; font-size: 16px; letter-spacing: .02em; }
+  .hud p { margin: 0; color: #98a1ab; font-size: 13px; }
+  .hud p.err { color: #ff8f8f; }
+  .parts { position: fixed; right: 14px; top: 14px; max-height: calc(100% - 28px); overflow: auto; min-width: 150px; max-width: 240px;
+    padding: 10px 14px; background: rgba(21,24,29,.8); border: 1px solid #2a2f37; border-radius: 12px; backdrop-filter: blur(6px); }
+  .parts h2 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #8a929c; }
+  .parts ul { list-style: none; margin: 0; padding: 0; }
+  .parts li { padding: 2px 0; font-size: 13px; color: #d9dde1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="hud"><h1 id="title">3D scene</h1><p id="status">Drag to turn · scroll or pinch to zoom · right-drag to move</p></div>
+<aside class="parts" id="parts"><h2>Parts</h2><ul id="part-list"></ul></aside>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// ===== Settings: change these first =====
+const TITLE = "3D scene";
+const MODEL_URL = ""; // a .glb or .gltf in the chat's folder, like "excavator-web.glb"; "" shows the stand-in
+const COLORS = { background: 0x15181d, ground: 0x181b21, accent: 0x5fd3ff };
+const AUTO_ROTATE = true; // a slow turn until the person drags
+const DRACO_DECODER = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/";
+
+// ===== Renderer, scene, camera and controls =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(COLORS.background);
+scene.fog = new THREE.Fog(COLORS.background, 10, 40); // the ground fades into the background (set again by frame)
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; // soft reflections for metal and gloss
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / Math.max(1, window.innerHeight), 0.01, 2000);
+camera.position.set(4, 3, 6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotate = AUTO_ROTATE;
+controls.autoRotateSpeed = 1.0;
+controls.addEventListener("start", () => { controls.autoRotate = false; });
+
+// ===== Lights, and a ground that catches shadows =====
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1d22, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+const rim = new THREE.DirectionalLight(COLORS.accent, 0.8);
+scene.add(rim);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ===== A stand-in built in code, shown until a model loads =====
+function standIn() {
+  const g = new THREE.Group();
+  g.name = "Stand-in";
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1, 0.24, 64),
+    new THREE.MeshStandardMaterial({ color: 0x2a2f37, roughness: 0.55, metalness: 0.2 }));
+  base.name = "Pedestal";
+  base.position.y = 0.12;
+  const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(0.42, 0.15, 220, 32),
+    new THREE.MeshStandardMaterial({ color: COLORS.accent, roughness: 0.25, metalness: 0.6 }));
+  knot.name = "Knot";
+  knot.position.y = 1.0;
+  g.add(base, knot);
+  return g;
+}
+
+// ===== Showing a model: on the ground, centred, framed, its parts listed =====
+let model = null;
+function dispose(obj) {
+  obj.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); [].concat(o.material).forEach((m) => m.dispose()); } });
+}
+function show(obj) {
+  if (model) { scene.remove(model); dispose(model); }
+  model = obj;
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  scene.add(model);
+  frame(model);
+  listParts();
+  return model;
+}
+// Put it on the ground in the middle and point the camera at all of it.
+function frame(obj) {
+  obj.position.set(0, 0, 0);
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  obj.position.set(-c.x, -box.min.y, -c.z);
+  obj.updateMatrixWorld(true);
+  box.setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3());
+  const r = Math.max(size.length() / 2, 1e-3);
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const half = Math.min(vfov / 2, Math.atan(Math.tan(vfov / 2) * camera.aspect));
+  const dist = r / Math.sin(half) * 1.25;
+  controls.target.set(0, size.y / 2, 0);
+  camera.position.copy(controls.target).add(new THREE.Vector3(0.9, 0.55, 1.2).normalize().multiplyScalar(dist));
+  camera.near = dist / 200;
+  camera.far = dist * 50;
+  camera.updateProjectionMatrix();
+  controls.minDistance = r * 0.3;
+  controls.maxDistance = dist * 4;
+  ground.scale.setScalar(r * 8);
+  scene.fog.near = dist * 1.2;
+  scene.fog.far = dist * 3.5;
+  const s = sun.shadow.camera;
+  s.left = s.bottom = -r * 1.6; s.right = s.top = r * 1.6; s.near = r * 0.05; s.far = r * 12;
+  s.updateProjectionMatrix();
+  sun.position.set(r * 2.2, r * 3.5, r * 1.6);
+  sun.target.position.copy(controls.target);
+  rim.position.set(-r * 3, r * 1.5, -r * 2.5);
+  controls.update();
+}
+
+// ===== Loading a glTF or GLB (Draco-compressed or not) =====
+const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(DRACO_DECODER));
+function say(text, bad = false) {
+  const p = document.getElementById("status");
+  p.textContent = text;
+  p.className = bad ? "err" : "";
+}
+async function loadModel(url) {
+  say("Loading " + url + "…");
+  try {
+    const gltf = await loader.loadAsync(url);
+    show(gltf.scene);
+    say(`${url} · ${partNames().length} parts · drag to turn`);
+    return model;
+  } catch (e) {
+    say("Couldn't load " + url + ": " + (e && e.message ? e.message : e), true);
+    throw e;
+  }
+}
+
+// ===== Parts by name =====
+// A model's named parts, as three.js names them (GLTFLoader turns spaces into _).
+const part = (name) => (model && model.getObjectByName(name)) || scene.getObjectByName(name) || null;
+function partNames(root = model) {
+  const names = [];
+  if (root) root.traverse((o) => { if (o !== root && o.name) names.push(o.name); });
+  return names;
+}
+function listParts() {
+  const ul = document.getElementById("part-list"), names = partNames();
+  ul.textContent = "";
+  for (const n of names.slice(0, 60)) { const li = document.createElement("li"); li.textContent = n; ul.appendChild(li); }
+  if (names.length > 60) { const li = document.createElement("li"); li.textContent = `and ${names.length - 60} more`; ul.appendChild(li); }
+  document.getElementById("parts").hidden = names.length === 0;
+}
+
+// ===== Turning a part about a hinge =====
+// A part's origin is often the model's centre (every part of an OBJ has the same one), so
+// turning it directly swings it about the wrong point. hinge() puts a Group at the hinge, a
+// point in the world or a side of the part's box ("bottom", "top", "left", "right", "back",
+// "front", "center"), moves the part into it without moving it on screen, and gives the
+// Group back: turn that instead, like hinge("Lid", "back").rotation.x = -1.
+function hinge(name, at = "bottom") {
+  const p = typeof name === "string" ? part(name) : name;
+  if (!p || !p.parent) throw new Error("There's no part called " + name);
+  scene.updateMatrixWorld(true);
+  let point = at;
+  if (!(at && at.isVector3)) {
+    const b = new THREE.Box3().setFromObject(p), c = b.getCenter(new THREE.Vector3());
+    const sides = { bottom: [c.x, b.min.y, c.z], top: [c.x, b.max.y, c.z], left: [b.min.x, c.y, c.z], right: [b.max.x, c.y, c.z],
+      back: [c.x, c.y, b.min.z], front: [c.x, c.y, b.max.z], center: [c.x, c.y, c.z] };
+    if (!sides[at]) throw new Error('A hinge is a THREE.Vector3 or one of "' + Object.keys(sides).join('", "') + '"');
+    point = new THREE.Vector3(...sides[at]);
+  }
+  const pivot = new THREE.Group();
+  pivot.name = p.name + "-hinge";
+  p.parent.add(pivot);
+  pivot.position.copy(p.parent.worldToLocal(point.clone()));
+  pivot.updateMatrixWorld(true);
+  pivot.attach(p);
+  return pivot;
+}
+
+// ===== The window's size, and drawing every frame =====
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+document.title = document.getElementById("title").textContent = TITLE;
+show(standIn());
+if (MODEL_URL) loadModel(MODEL_URL).catch(() => {}); // the status line says what went wrong
+// For tests and the console.
+window.scene3d = { THREE, scene, camera, renderer, controls, loadModel, show, frame, part, parts: partNames, hinge, get model() { return model; } };
+</script>
+</body>
+</html>

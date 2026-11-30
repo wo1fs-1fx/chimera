@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Dodger</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Star Dodger";
+const W = 960, H = 540; // the game's own size in game units; the canvas scales it to fit the window
+const COLORS = { bg: "#14171c", grid: "#1b2028", player: "#5fd3ff", hazard: "#ff5f6d", star: "#ffd166", text: "#eef1f4", dim: "#8a929c" };
+const PLAYER_SPEED = 380; // game units a second
+const BEST_KEY = "star-dodger-best";
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = Math.max(0.1, Math.min(window.innerWidth / W, window.innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px";
+  canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr);
+  canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], up: ["ArrowUp", "KeyW"], down: ["ArrowDown", "KeyS"],
+  action: ["Space", "Enter", "KeyZ"], pause: ["KeyP", "Escape"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c));       // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+  unlockAudio();
+});
+window.addEventListener("keyup", (e) => held.delete(e.code));
+window.addEventListener("blur", () => held.clear());
+const pointer = { x: W / 2, y: H / 2, down: false, pressed: false }; // in game units
+function pointAt(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width * W;
+  pointer.y = (e.clientY - r.top) / r.height * H;
+}
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; canvas.focus(); unlockAudio(); });
+window.addEventListener("pointermove", pointAt);
+window.addEventListener("pointerup", () => { pointer.down = false; });
+window.addEventListener("pointercancel", () => { pointer.down = false; });
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { start: [330, 660, 0.15, "square"], coin: [880, 1480, 0.09, "square"], hit: [220, 40, 0.35, "sawtooth"], blip: [520, 520, 0.05, "triangle"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime;
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.12, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + len + 0.02);
+}
+
+// ===== Saved best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Things are boxes by their centre (x, y) and size (w, h).
+const hit = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+const particles = [];
+function burst(x, y, color, n = 14) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), s = rand(60, 280);
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.8), color });
+  }
+}
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, paused, over
+  score: 0, best: loadBest(), time: 0, shake: 0, overAt: 0,
+  player: null, hazards: [], stars: [], spawnIn: 0,
+
+  start() {
+    this.state = "playing";
+    this.score = 0; this.time = 0; this.spawnIn = 0.6;
+    this.player = { x: W / 2, y: H - 70, w: 34, h: 34 };
+    this.hazards = []; this.stars = [];
+    particles.length = 0;
+    sfx("start");
+  },
+
+  over() {
+    if (this.state !== "playing") return;
+    this.state = "over";
+    this.overAt = performance.now();
+    this.score = Math.floor(this.score);
+    if (this.score > this.best) { this.best = this.score; saveBest(this.best); }
+    this.shake = 12;
+    burst(this.player.x, this.player.y, COLORS.player, 30);
+    sfx("hit");
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) {
+      this.state = this.state === "playing" ? "paused" : "playing";
+      sfx("blip");
+    } else if (this.state === "title" || (this.state === "over" && performance.now() - this.overAt > 400)) {
+      if (wasPressed("action") || pointer.pressed) this.start();
+    }
+    if (this.state === "playing") this.update(dt);
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.96; p.vy *= 0.96;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    this.shake = Math.max(0, this.shake - dt * 40);
+  },
+
+  update(dt) {
+    const p = this.player;
+    let dx = (isDown("right") ? 1 : 0) - (isDown("left") ? 1 : 0);
+    let dy = (isDown("down") ? 1 : 0) - (isDown("up") ? 1 : 0);
+    if (pointer.down && !dx && !dy) { // mouse or finger held: go towards it
+      const ax = pointer.x - p.x, ay = pointer.y - p.y, d = Math.hypot(ax, ay);
+      if (d > 6) { dx = ax / d; dy = ay / d; }
+    }
+    const len = Math.hypot(dx, dy) || 1;
+    p.x = clamp(p.x + dx / len * PLAYER_SPEED * dt, p.w / 2, W - p.w / 2);
+    p.y = clamp(p.y + dy / len * PLAYER_SPEED * dt, p.h / 2, H - p.h / 2);
+
+    this.time += dt;
+    this.score += dt * 10;
+    const level = 1 + this.time / 20;
+    this.spawnIn -= dt;
+    if (this.spawnIn <= 0) {
+      this.spawnIn = Math.max(0.16, 0.85 / level);
+      const s = rand(18, 42);
+      this.hazards.push({ x: rand(s, W - s), y: -s, w: s, h: s, vy: rand(150, 230) * level, a: 0, spin: rand(-3, 3) });
+      if (Math.random() < 0.3) this.stars.push({ x: rand(30, W - 30), y: -20, w: 26, h: 26, vy: 130, a: 0 });
+    }
+    for (const h of this.hazards) { h.y += h.vy * dt; h.a += h.spin * dt; }
+    for (const s of this.stars) { s.y += s.vy * dt; s.a += 2 * dt; }
+    for (let i = this.stars.length - 1; i >= 0; i--) {
+      if (hit(p, this.stars[i])) {
+        burst(this.stars[i].x, this.stars[i].y, COLORS.star);
+        this.stars.splice(i, 1);
+        this.score += 50;
+        sfx("coin");
+      }
+    }
+    // A slightly smaller box for the hazards, so near misses feel fair.
+    if (this.hazards.some((h) => hit(p, { x: h.x, y: h.y, w: h.w * 0.8, h: h.h * 0.8 }))) return this.over();
+    this.hazards = this.hazards.filter((h) => h.y < H + 60);
+    this.stars = this.stars.filter((s) => s.y < H + 40);
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function star(x, y, r, a) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 ? r * 0.45 : r, t = a + i * Math.PI / 5;
+    ctx.lineTo(x + Math.cos(t) * rr, y + Math.sin(t) * rr);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+function draw() {
+  ctx.save();
+  if (game.shake) ctx.translate(rand(-game.shake, game.shake), rand(-game.shake, game.shake));
+  ctx.fillStyle = COLORS.bg;
+  ctx.fillRect(-20, -20, W + 40, H + 40);
+  ctx.strokeStyle = COLORS.grid;
+  ctx.lineWidth = 1;
+  const off = (game.time * 40) % 40;
+  for (let y = off - 40; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+
+  ctx.fillStyle = COLORS.star;
+  for (const s of game.stars) star(s.x, s.y, s.w / 2, s.a);
+  ctx.fillStyle = COLORS.hazard;
+  for (const h of game.hazards) {
+    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
+    ctx.fillRect(-h.w / 2, -h.h / 2, h.w, h.h);
+    ctx.restore();
+  }
+  if (game.player && game.state !== "over") {
+    const p = game.player;
+    ctx.shadowColor = COLORS.player; ctx.shadowBlur = 18;
+    ctx.fillStyle = COLORS.player;
+    ctx.beginPath(); ctx.roundRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, 8); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 1.6));
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (game.state !== "title") {
+    text("Score " + Math.floor(game.score), 24, 32, 22, "left");
+    text("Best " + game.best, W - 24, 32, 22, "right", COLORS.dim);
+  }
+  if (game.state === "title") {
+    text(TITLE, W / 2, H / 2 - 50, 64);
+    text("Dodge the red blocks, catch the stars", W / 2, H / 2 + 10, 22, "center", COLORS.dim);
+    text("Press Space or tap to start  ·  arrows or WASD to move  ·  P to pause", W / 2, H / 2 + 60, 18, "center", COLORS.dim);
+  } else if (game.state === "paused") {
+    text("Paused", W / 2, H / 2 - 10, 54);
+    text("P to go on", W / 2, H / 2 + 40, 20, "center", COLORS.dim);
+  } else if (game.state === "over") {
+    text("Game over", W / 2, H / 2 - 40, 60);
+    text("Score " + game.score + (game.score >= game.best && game.score > 0 ? "  ·  new best!" : ""), W / 2, H / 2 + 16, 24);
+    text("Space or tap to play again", W / 2, H / 2 + 64, 20, "center", COLORS.dim);
+  }
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden && game.state === "playing") game.state = "paused"; });
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

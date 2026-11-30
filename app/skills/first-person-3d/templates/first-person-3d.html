@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Arena</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: #e9ecef; user-select: none; font: 14px/1.45 system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; outline: none; }
+  .ui { position: fixed; pointer-events: none; }
+  #hud { left: 18px; top: 12px; font-size: 17px; font-weight: 800; white-space: pre; text-shadow: 0 0 12px #5fd3ff99; }
+  #health { left: 18px; bottom: 18px; width: 240px; height: 10px; border-radius: 9px; background: #1f2329; overflow: hidden; }
+  #health i { display: block; height: 100%; background: #5fd3ff; box-shadow: 0 0 12px #5fd3ff; }
+  #cross { left: 50%; top: 50%; width: 14px; height: 14px; margin: -9px; border: 2px solid #ffffffd0; border-radius: 50%; }
+  #cross.hit { border-color: #ff4d6d; transform: scale(1.35); }
+  #hurt { inset: 0; background: radial-gradient(transparent 50%, #ff2a4d99); opacity: 0; }
+  #screen { inset: 0; display: grid; place-items: center; background: #06080bb0; pointer-events: auto; cursor: pointer; }
+  .card { max-width: 440px; padding: 26px 34px; text-align: center; background: #171a1ff2; border: 1px solid #2b3038; border-radius: 18px; box-shadow: 0 0 40px #5fd3ff26; }
+  .card h1 { margin: 0 0 6px; font-size: 40px; text-shadow: 0 0 24px #5fd3ff99; }
+  .card p { margin: 6px 0 0; color: #9aa3ad; }
+  .card .go { margin-top: 16px; color: #5fd3ff; font-weight: 700; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="ui" id="hud"></div>
+<div class="ui" id="health"><i id="hp"></i></div>
+<div class="ui" id="cross"></div>
+<div class="ui" id="hurt"></div>
+<div class="ui" id="screen"><div class="card"><h1 id="title">Neon Arena</h1><p id="sub">Hold the arena against waves of drones.</p>
+  <p><small>WASD move · arrows turn · click to look with the mouse<br>Click or Space to shoot · P to pause</small></p><p class="go" id="go">Loading…</p></div></div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+
+// ===== Settings: change these first =====
+const TITLE = "Neon Arena";
+const ARENA = 15; // half the arena's width, in metres
+const PILLARS = [[-6, -6], [6, -6], [-6, 6], [6, 6], [0, -10], [0, 10], [-10, 0], [10, 0]]; // 2 m square, at x, z
+const KINDS = { // enemies: size, m/s, hits to fall, points, damage, glow
+  runner: { r: 0.45, speed: 4.2, hp: 1, points: 10, damage: 15, color: 0xff3b6b },
+  brute: { r: 0.8, speed: 2.4, hp: 4, points: 40, damage: 30, color: 0xffa53b } };
+const SPEED = 6, TURN = 2.4, MOUSE = 0.0024, FIRE_EVERY = 0.16, MAX_HP = 100, INVULN = 0.7, R = 0.55, EYE = 1.6; // R: player size
+const COLORS = { bg: 0x0b0d10, floor: 0x14171c, wall: 0x242a33, accent: 0x5fd3ff, flash: 0xffd27a };
+const BEST_KEY = "neon-arena-best";
+
+// ===== Renderer, scene, camera, light =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+const canvas = renderer.domElement;
+document.body.prepend(canvas);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(COLORS.bg);
+scene.fog = new THREE.Fog(COLORS.bg, 12, 48);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / Math.max(1, innerHeight), 0.05, 200);
+camera.rotation.order = "YXZ"; // turn, then tilt
+const sun = new THREE.DirectionalLight(0xdfe8ff, 1.4);
+sun.position.set(4, 10, 3);
+scene.add(camera, sun, new THREE.HemisphereLight(0x9fb4d0, 0x0b0d10, 1.1));
+
+// ===== The arena: floor, glowing grid, walls, pillars; `boxes` stop feet, `solids` shots =====
+const mat = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(ARENA * 2, ARENA * 2).rotateX(-Math.PI / 2), mat(COLORS.floor));
+const grid = new THREE.GridHelper(ARENA * 2, ARENA, COLORS.accent, COLORS.accent);
+Object.assign(grid.material, { transparent: true, opacity: 0.16 });
+grid.position.y = 0.01;
+scene.add(floor, grid);
+const boxes = [], solids = [floor], edges = new THREE.LineBasicMaterial({ color: COLORS.accent });
+function box(x, z, w, d, h) { // standing on the floor, centred on x, z
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(COLORS.wall));
+  m.position.set(x, h / 2, z);
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edges));
+  scene.add(m);
+  solids.push(m);
+  boxes.push([x - w / 2, x + w / 2, z - d / 2, z + d / 2]);
+}
+for (const s of [-1, 1]) { box(0, s * (ARENA + 0.5), ARENA * 2 + 2, 1, 3); box(s * (ARENA + 0.5), 0, 1, ARENA * 2 + 2, 3); }
+for (const [x, z] of PILLARS) box(x, z, 2, 2, 4);
+function pushOut(o, r) { // something round at o.x, o.z, out of every box it overlaps
+  for (const [x0, x1, z0, z1] of boxes) {
+    const cx = Math.max(x0, Math.min(o.x, x1)), cz = Math.max(z0, Math.min(o.z, z1)), dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz);
+    if (d < r && d > 1e-6) { o.x = cx + (dx / d) * r; o.z = cz + (dz / d) * r; }
+  }
+}
+
+// ===== The gun, on the camera, with its muzzle flash =====
+const gun = new THREE.Group(), body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.32), mat(0x2a2f37));
+const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: COLORS.flash, blending: THREE.AdditiveBlending, depthTest: false }));
+muzzle.position.z = -0.19;
+body.add(new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), edges));
+gun.add(body, muzzle);
+gun.position.set(0.15, -0.14, -0.45);
+gun.rotation.y = 0.1; // towards the crosshair
+camera.add(gun);
+
+// ===== Enemies: a pool of meshes, one for each enemy in game.enemies =====
+const pool = [], shape = new THREE.IcosahedronGeometry(1, 0);
+const middle = (e) => 1.3 + e.r / 4; // an enemy's height: near the eyes, so a level shot hits
+function drawEnemies(t) {
+  game.enemies.forEach((e, i) => {
+    if (!pool[i]) scene.add((pool[i] = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({ color: 0x15171b, flatShading: true, roughness: 0.4 }))));
+    const m = pool[i];
+    m.visible = true;
+    m.material.emissive.set(e.flash > 0 ? 0xffffff : KINDS[e.kind].color);
+    m.scale.setScalar(e.r);
+    m.position.set(e.x, middle(e) + Math.sin(t * 4 + i) * 0.1, e.z);
+    m.rotation.set(t * 1.3 + i, t * 2 + i, 0);
+  });
+  for (let i = game.enemies.length; i < pool.length; i++) pool[i].visible = false;
+}
+
+// ===== Sound: tones made in code, no files; silent until a key or click =====
+let audio = null;
+function unlockAudio() {
+  try { audio ??= new AudioContext(); if (audio.state === "suspended") audio.resume().catch(() => {}); } catch (e) { audio = false; }
+}
+function tone(from, to, len, type = "square") { // Hz to Hz in len seconds
+  if (!audio || audio.state !== "running") return;
+  const t = audio.currentTime, osc = new OscillatorNode(audio, { type }), gain = new GainNode(audio);
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + len);
+  gain.gain.setValueAtTime(0.1, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + len);
+}
+
+// ===== Saved best score, in try: a sandboxed page can't store =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Shooting: a ray from the middle of the view; the nearest enemy before a wall is hit =====
+const ray = new THREE.Raycaster(), dir = new THREE.Vector3();
+function shoot() {
+  const o = camera.position;
+  camera.getWorldDirection(dir);
+  ray.set(o, dir);
+  let far = ray.intersectObjects(solids, false)[0]?.distance ?? 60, hit = null;
+  for (const e of game.enemies) { // each enemy is a ball of radius r
+    const t = (e.x - o.x) * dir.x + (middle(e) - o.y) * dir.y + (e.z - o.z) * dir.z;
+    const miss = Math.hypot(o.x + dir.x * t - e.x, o.y + dir.y * t - middle(e), o.z + dir.z * t - e.z);
+    if (t > 0 && t < far && miss < e.r * 1.1) { far = t; hit = e; }
+  }
+  Object.assign(game.fx, { flash: 0.06, recoil: 0.12 });
+  game.fireIn = FIRE_EVERY;
+  game.shots++;
+  tone(700, 90, 0.1, "sawtooth");
+  if (hit) { hit.hp--; hit.flash = 0.08; game.fx.hit = 0.12; tone(500, 260, 0.05); }
+  return hit;
+}
+
+// ===== The game =====
+const $ = (id) => document.getElementById(id);
+const held = new Set(), key = (code) => (held.has(code) ? 1 : 0);
+const fresh = () => ({ x: 0, z: 3, yaw: 0, pitch: 0, hp: MAX_HP, invuln: 0 }); // the player at the start
+const game = {
+  state: "title", // title, playing, paused, over
+  score: 0, best: loadBest(), wave: 0, queue: [], spawnIn: 0, nextWaveIn: null, fireIn: 0, shots: 0, overAt: 0, ready: false,
+  player: fresh(), enemies: [], fx: { flash: 0, recoil: 0, hit: 0, hurt: 0 },
+
+  start() {
+    Object.assign(this, { state: "playing", score: 0, wave: 0, enemies: [], fireIn: 0.3, player: fresh() });
+    card(null);
+    this.nextWave();
+  },
+  nextWave() { // two more enemies each wave, and brutes from wave 2
+    this.wave++;
+    this.queue = Array.from({ length: 2 + this.wave * 2 }, (_, i) => (this.wave > 1 && i % 4 === 3 ? "brute" : "runner"));
+    Object.assign(this, { spawnIn: 1, nextWaveIn: null });
+  },
+  spawn(kind, x, z) { // at x, z, or 13 m out from the middle on the far side from the player
+    if (x === undefined) {
+      const a = Math.atan2(-this.player.z, -this.player.x) + Math.random() * 2 - 1;
+      [x, z] = [Math.cos(a) * 13, Math.sin(a) * 13];
+    }
+    const k = KINDS[kind], e = { kind, x, z, r: k.r, speed: k.speed * (0.9 + Math.random() * 0.25), hp: k.hp, flash: 0 };
+    this.enemies.push(e);
+    return e;
+  },
+  hurt(e) {
+    const p = this.player, dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
+    if (p.invuln > 0) return;
+    p.hp -= KINDS[e.kind].damage;
+    p.invuln = INVULN;
+    this.fx.hurt = 0.5;
+    tone(190, 50, 0.3, "sawtooth");
+    e.x += (dx / d) * 1.5; // knocked back, so it doesn't stick
+    e.z += (dz / d) * 1.5;
+    if (p.hp <= 0) this.over();
+  },
+  over() {
+    if (this.state !== "playing") return;
+    Object.assign(this, { state: "over", overAt: performance.now() });
+    if (this.score > this.best) saveBest((this.best = this.score));
+    card("Game over", `Score ${this.score} · best ${this.best}`, "Space, Enter or a click to play again");
+  },
+  pause(on) {
+    if (on && this.state === "playing") { this.state = "paused"; held.clear(); card("Paused", "Drones wait too.", "P, Enter or a click to go on"); }
+    else if (!on && this.state === "paused") { this.state = "playing"; card(null); }
+  },
+
+  // One fixed step of dt seconds, 60 a second.
+  step(dt) {
+    for (const k in this.fx) this.fx[k] = Math.max(0, this.fx[k] - dt); // seconds left of each effect
+    if (this.state === "playing") this.update(dt);
+  },
+
+  update(dt) {
+    const p = this.player;
+    p.invuln = Math.max(0, p.invuln - dt);
+    p.yaw += (key("ArrowLeft") - key("ArrowRight")) * TURN * dt;
+    const f = Math.sign(key("KeyW") + key("ArrowUp") - key("KeyS") - key("ArrowDown")), s = key("KeyD") - key("KeyA");
+    const len = Math.hypot(f, s) || 1, sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
+    p.x += ((cos * s - sin * f) / len) * SPEED * dt;
+    p.z += ((-sin * s - cos * f) / len) * SPEED * dt;
+    pushOut(p, R);
+    camera.position.set(p.x, EYE, p.z);
+    camera.rotation.set(p.pitch, p.yaw, 0);
+    this.fireIn -= dt;
+    if ((key("Space") || mouseDown) && this.fireIn <= 0) shoot();
+
+    // Waves: enemies come one by one; when all are down, a short break, then the next.
+    this.spawnIn -= dt;
+    if (this.queue.length && this.spawnIn <= 0) { this.spawn(this.queue.shift()); this.spawnIn = 0.8; }
+    if (!this.queue.length && !this.enemies.length && this.nextWaveIn === null) this.nextWaveIn = 2.5;
+    if (this.nextWaveIn !== null && (this.nextWaveIn -= dt) <= 0) this.nextWave();
+
+    for (const e of this.enemies) { // chase the player, stay out of the pillars, hurt on touch
+      const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz) || 1;
+      e.x += (dx / d) * e.speed * dt;
+      e.z += (dz / d) * e.speed * dt;
+      pushOut(e, e.r);
+      e.flash = Math.max(0, e.flash - dt);
+      if (e.hp <= 0) { this.score += KINDS[e.kind].points; tone(260, 980, 0.16, "triangle"); }
+      else if (Math.hypot(p.x - e.x, p.z - e.z) < e.r + R) this.hurt(e);
+    }
+    this.enemies = this.enemies.filter((e) => e.hp > 0);
+  },
+};
+window.game = game; // for tests and the console
+
+// ===== Screens and HUD =====
+function card(title, sub, go) {
+  $("screen").hidden = !title;
+  if (title) { $("title").textContent = title; $("sub").textContent = sub; $("go").textContent = go; }
+}
+function hud() {
+  $("hud").textContent = `Score ${game.score}    Best ${game.best}    Wave ${game.wave || 1}`;
+  $("hp").style.width = (Math.max(0, game.player.hp) / MAX_HP) * 100 + "%";
+  $("hurt").style.opacity = game.fx.hurt * 2;
+  $("cross").classList.toggle("hit", game.fx.hit > 0);
+}
+
+// ===== Input: keys, and the mouse once a click has locked the pointer =====
+let locked = false, mouseDown = false;
+// Only a real click can lock the pointer, and it may be refused: keys work without it.
+function capture() {
+  try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+}
+function go() { // Space, Enter or a click: start, go on, or play again
+  if (game.state === "title" || (game.state === "over" && performance.now() - game.overAt > 600)) game.start();
+  else game.pause(false);
+}
+addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault(); // no page scrolling
+  held.add(e.code);
+  unlockAudio();
+  if (e.repeat) return;
+  if (e.code === "KeyP") game.pause(game.state === "playing");
+  else if (e.code === "Escape") game.pause(true);
+  else if ((e.code === "Space" || e.code === "Enter") && game.state !== "playing") go();
+});
+addEventListener("keyup", (e) => held.delete(e.code));
+addEventListener("blur", () => { held.clear(); mouseDown = false; });
+addEventListener("pointerdown", (e) => {
+  unlockAudio();
+  if (game.state !== "playing") { go(); capture(); return; }
+  if (!locked) capture();
+  if (e.button === 0) mouseDown = true;
+});
+addEventListener("pointerup", () => { mouseDown = false; });
+addEventListener("mousemove", (e) => {
+  if (!locked || game.state !== "playing") return;
+  const p = game.player;
+  p.yaw -= e.movementX * MOUSE;
+  p.pitch = Math.max(-1.4, Math.min(1.4, p.pitch - e.movementY * MOUSE));
+});
+document.addEventListener("pointerlockchange", () => {
+  locked = document.pointerLockElement === canvas;
+  if (!locked) game.pause(true); // Esc gave the mouse back
+});
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / Math.max(1, innerHeight);
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = performance.now(), acc = 0;
+renderer.setAnimationLoop((now) => {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, not minutes of steps at once
+  last = now;
+  for (; acc >= STEP; acc -= STEP) game.step(STEP);
+  const p = game.player, fx = game.fx;
+  camera.position.set(p.x, EYE, p.z);
+  camera.rotation.set(p.pitch, p.yaw, 0);
+  gun.position.z = -0.45 + fx.recoil * 0.4;
+  gun.rotation.x = fx.recoil;
+  muzzle.visible = fx.flash > 0;
+  drawEnemies(now / 1000);
+  hud();
+  renderer.render(scene, camera);
+  game.ready = true;
+});
+document.title = $("title").textContent = TITLE;
+$("go").textContent = "Click, Space or Enter to start";
+game.three = { THREE, scene, camera, renderer };
+</script>
+</body>
+</html>

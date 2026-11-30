@@ -29,7 +29,7 @@ type pluginChoice struct {
 
 // pluginScope is where the request may run, for picking its Head.
 func (r chatReq) pluginScope() pluginScope {
-	return pluginScope{Target: r.Target, Private: r.Private}
+	return pluginScope{Target: r.Target, Private: r.Private, Offline: r.Offline}
 }
 
 // elsewhere says whether scope pins the request to another computer, so a
@@ -205,7 +205,7 @@ func (a *App) runPluginHere(ctx context.Context, gen *generation, p PluginCandid
 // computer is in one (relevant plugins on the devices the request may run on,
 // best rated first), otherwise the most relevant plugin installed here.
 func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginScope) (pluginChoice, string, error) {
-	if a.config().Joined() {
+	if a.config().Joined() && !scope.Offline {
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 10*time.Second)
 			cands, err := c.Plugins(sctx, text, mime, scope)
@@ -247,7 +247,7 @@ func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *
 	}
 	var cands []PluginCandidate
 	local := false
-	if a.config().Joined() {
+	if a.config().Joined() && !scope.Offline {
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
 			cands, _ = c.Plugins(sctx, text, "", scope)
@@ -264,7 +264,7 @@ func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *
 	// Someone else's Head is decided on another computer, never this one; a Head
 	// that runs here is the person's own, and this computer may help decide.
 	mine := local || a.headRunsHere(best.ID)
-	use, asked := a.headGate(ctx, best, text, !mine)
+	use, asked := a.headGate(ctx, best, text, !mine, scope.Offline)
 	if !asked { // no model around to ask: only a request that plainly names the Head's job
 		use = best.Relevance >= 0.75
 	}
@@ -292,7 +292,7 @@ const gateWaitElsewhere = 8 * time.Second
 // is set. Those may all be busy (a Head job takes minutes), so if none takes
 // the question within a few seconds it isn't asked. asked is false when no
 // model could be reached.
-func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notHere bool) (use, asked bool) {
+func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notHere, offline bool) (use, asked bool) {
 	desc := p.Name + ": " + p.Summary
 	if p.WhenToUse != "" {
 		desc += "\nUse it when: " + p.WhenToUse
@@ -312,7 +312,11 @@ func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notH
 		defer unassigned.Stop()
 	}
 	var reply strings.Builder
-	final := a.runPrompt(gctx, req, func(ev genEvent) {
+	ask := func(emit func(genEvent)) genEvent { return a.runPrompt(gctx, req, emit, nil) }
+	if offline {
+		ask = func(emit func(genEvent)) genEvent { return a.runLocalPrompt(gctx, req, "", emit) }
+	}
+	final := ask(func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			if unassigned != nil {
@@ -324,7 +328,7 @@ func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notH
 			reply.Reset()
 			reply.WriteString(ev.Content)
 		}
-	}, nil)
+	})
 	if final.Type != "done" {
 		return false, false
 	}

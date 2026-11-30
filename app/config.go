@@ -49,6 +49,10 @@ type Config struct {
 	PluginsInit            bool     `json:"plugins_init"`
 	DefaultsApplied        bool     `json:"defaults_applied"`
 	SetupDone              bool     `json:"setup_done"`
+
+	// ReplyMax caps a chat's reply on an Ollama model, thinking included (num_predict);
+	// 0 lets it go on until its window is full (chat_think.go).
+	ReplyMax int `json:"reply_max,omitempty"`
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }

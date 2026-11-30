@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Dead Road</title>
+<style>
+body{margin:0;overflow:hidden;background:#10120f;color:#eee;font:14px system-ui,sans-serif;user-select:none}
+canvas{display:block}
+#hud,#top{position:fixed;font-weight:700;letter-spacing:.1em;text-transform:uppercase;pointer-events:none;text-shadow:0 1px 3px #000}
+#hud{left:16px;bottom:14px}#top{right:16px;top:14px;text-align:right}
+#bar{width:240px;height:12px;background:#000a;border:1px solid #fff3;border-radius:3px;overflow:hidden;margin-bottom:6px}
+#bar i{display:block;height:100%;background:#c94a3b}
+#aim{position:fixed;left:50%;top:50%;width:16px;height:16px;margin:-10px;border:2px solid #fffc;border-radius:50%;pointer-events:none}
+#aim.hit{border-color:#ff4030;transform:scale(1.3)}
+#hurt{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 140px #c00;opacity:0}
+#screen{position:fixed;inset:0;display:grid;place-items:center;text-align:center;background:#0a0b0ab3;cursor:pointer}
+[hidden]{display:none!important}
+h1{margin:0 0 12px;font-size:clamp(30px,7vw,64px);letter-spacing:.1em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<div id="hurt"></div><div id="aim"></div>
+<div id="hud"><div id="bar"><i></i></div><span id="ammo"></span></div>
+<div id="top"><div id="wave"></div><div id="kills"></div></div>
+<div id="screen"><div><h1></h1><p id="msg">Loading…</p>
+<p>Click to aim with the mouse · WASD move · Shift sprint · click/F shoot · R reload · 1–4 weapons · ←→ turn</p></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
+
+// --- Settings (list only files that are in this chat's folder)
+const TITLE = "Dead Road";
+const HERO = { file: "characters/marine.glb", hp: 100, walk: 3.2, sprint: 5.6 };
+const ENEMY = { file: "characters/zombie.glb", hp: 70, speed: 1.4, damage: 10, reach: 1.25 };
+// Chimera's weapons point +Z with the grip at the origin
+const GUNS = [{ file: "assets/rifle.glb", name: "Rifle", damage: 26, every: 0.12, mag: 30, auto: true }];
+const PROPS = [["assets/car.glb", -6, -5, 0.7], ["assets/crate.glb", 3.5, -3, 0.3], ["assets/crate.glb", -3, 8, 1.2]]; // file, x, z, turn
+const PLANTS = [["assets/oak.glb", 18]]; // file, how many round the edge
+const GROUND = "assets/ground.png", SKY = "assets/sky.png";
+const HALF = 18; // the map runs from -HALF to HALF
+const WAVES = [3, 5, 8];
+const FOG = 0x8a928a;
+
+// --- Scene
+const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = v(0, 1, 0);
+let seed = 7;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(FOG);
+scene.fog = new THREE.Fog(FOG, 24, 80);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 220);
+(onresize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); })();
+const sun = new THREE.DirectionalLight(0xfff0dc, 2.4);
+sun.position.set(12, 18, 7);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -HALF, right: HALF, top: HALF, bottom: -HALF, far: 60 });
+scene.add(sun, new THREE.HemisphereLight(0xdde8ff, 0x55483a, 1.8));
+
+// --- Files
+const gltf = new GLTFLoader(), textures = new THREE.TextureLoader();
+const model = (file) => gltf.loadAsync(file).catch((e) => (console.warn(file, e.message), null));
+const picture = (file) => textures.loadAsync(file).then((t) => ((t.colorSpace = THREE.SRGBColorSpace), t)).catch(() => null);
+const shade = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+function block(w, h, d, color) {
+  const g = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
+  m.position.y = h / 2;
+  g.add(m);
+  return g;
+}
+
+// --- The map: solid props block walking and shots
+const boxes = [];
+const local = (p, b) => p.clone().sub(b.at).applyAxisAngle(UP, -b.turn);
+function solid(o) {
+  const turn = o.rotation.y;
+  o.rotation.y = 0;
+  const box = new THREE.Box3().setFromObject(o).translate(v(-o.position.x, 0, -o.position.z));
+  o.rotation.y = turn;
+  boxes.push({ box, at: o.position, turn });
+}
+function push(p, r) {
+  for (const b of boxes) {
+    const q = local(p, b), { min, max } = b.box;
+    const d = [q.x - min.x + r, max.x + r - q.x, q.z - min.z + r, max.z + r - q.z];
+    const k = d.indexOf(Math.min(...d));
+    if (d[k] <= 0) continue;
+    if (k < 2) q.x += k ? d[k] : -d[k]; else q.z += k === 3 ? d[k] : -d[k];
+    const w = q.applyAxisAngle(UP, b.turn).add(b.at);
+    p.x = w.x; p.z = w.z;
+  }
+  p.x = Math.max(-HALF, Math.min(HALF, p.x));
+  p.z = Math.max(-HALF, Math.min(HALF, p.z));
+}
+function wallAt(ray) {
+  let best = 80;
+  for (const b of boxes) {
+    const r = new THREE.Ray(local(ray.origin, b), ray.direction.clone().applyAxisAngle(UP, -b.turn));
+    const hit = r.intersectBox(b.box, v());
+    if (hit) best = Math.min(best, hit.distanceTo(r.origin));
+  }
+  return best;
+}
+async function world() {
+  const [ground, sky] = await Promise.all([picture(GROUND), picture(SKY)]);
+  if (ground) { ground.wrapS = ground.wrapT = THREE.MirroredRepeatWrapping; ground.repeat.set(HALF, HALF); }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 4, HALF * 4), new THREE.MeshStandardMaterial({ color: ground ? 0xffffff : 0x56524a, map: ground, roughness: 0.95 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+  if (sky) {
+    sky.wrapS = THREE.MirroredRepeatWrapping;
+    sky.repeat.x = 3;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(95, 95, 70, 48, 1, true), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false }));
+    ring.position.y = 24;
+    scene.add(ring);
+  }
+  const files = [...new Set([...PROPS, ...PLANTS].map((p) => p[0]))];
+  const got = Object.fromEntries(await Promise.all(files.map(async (f) => [f, await model(f)])));
+  for (const [file, x, z, turn] of PROPS) {
+    const o = got[file] ? got[file].scene.clone() : block(2, 1.2, 1, 0x6a5a48);
+    o.position.set(x, 0, z);
+    o.rotation.y = turn;
+    shade(o);
+    scene.add(o);
+    solid(o);
+  }
+  for (const [file, n] of PLANTS) for (let i = 0; i < n; i++) {
+    const o = got[file] ? got[file].scene.clone() : block(0.4, 4, 0.4, 0x3a4a2a);
+    const a = ((i + rand() * 0.7) / n) * Math.PI * 2, r = HALF + 1 + rand() * 7;
+    o.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    o.rotation.y = rand() * 3;
+    o.scale.setScalar(0.8 + rand() * 0.45);
+    shade(o);
+    scene.add(o);
+  }
+}
+
+// --- Bodies: legs and upper body animate apart
+const UPPER = /^(spine|neck|head|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)/i;
+const part = (c, upper) => new THREE.AnimationClip(c.name + (upper ? "^" : "_"), c.duration, c.tracks.filter((t) => UPPER.test(t.name) === upper));
+class Body {
+  constructor(file, layered) {
+    this.root = new THREE.Group();
+    this.model = clone(file.scene);
+    this.root.add(this.model);
+    shade(this.root);
+    this.model.traverse((o) => { o.frustumCulled = false; });
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const clips = layered ? file.animations.flatMap((c) => [part(c, true), part(c, false)]) : file.animations;
+    this.clips = Object.fromEntries(clips.map((c) => [c.name, c]));
+    this.now = {};
+    scene.add(this.root);
+  }
+  play(slot, name, { loop = true, speed = 1, restart = false, fade = 0.15 } = {}) {
+    const idle = this.clips["Idle" + (/[\^_]$/.test(name) ? name.slice(-1) : "")];
+    const a = this.mixer.clipAction(this.clips[name] || idle), was = this.now[slot];
+    a.timeScale = speed;
+    if (was === a && !restart) return a;
+    a.reset();
+    a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    a.clampWhenFinished = !loop;
+    if (was && was !== a) { was.fadeOut(fade); a.fadeIn(fade); }
+    this.now[slot] = a.play();
+    return a;
+  }
+}
+function turnTo(o, dir, rate) {
+  const t = Math.atan2(dir.x, dir.z) - o.rotation.y;
+  o.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, rate);
+}
+
+// --- Weapons in the right hand, set so they point where the aim pose aims
+const guns = [];
+async function arm() {
+  const hand = hero.model.getObjectByName("hand_r");
+  hero.play("legs", "Idle_");
+  hero.play("upper", "PistolAim^");
+  hero.mixer.update(0.01);
+  hero.root.updateMatrixWorld(true);
+  const held = hand.getWorldQuaternion(new THREE.Quaternion()).invert();
+  for (const [i, g] of GUNS.entries()) {
+    const file = await model(g.file);
+    const o = file ? file.scene : block(0.06, 0.1, 0.6, 0x222222);
+    shade(o);
+    const length = new THREE.Box3().setFromObject(o).max.z;
+    o.quaternion.copy(held);
+    o.position.set(0, 0.08, 0.02);
+    o.visible = i === 0;
+    hand.add(o);
+    guns.push({ ...g, o, length, ammo: g.mag });
+  }
+}
+
+// --- Effects
+const fx = [];
+function line(a, b, color, life) {
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color }));
+  scene.add(l);
+  fx.push({ o: l, life });
+}
+function burst(at, color) {
+  for (let i = 0; i < 8; i++) {
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), new THREE.MeshBasicMaterial({ color }));
+    s.position.copy(at);
+    scene.add(s);
+    fx.push({ o: s, life: 0.35, v: v(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(4) });
+  }
+}
+const flash = new THREE.PointLight(0xffb060, 0, 8);
+scene.add(flash);
+let audio;
+function noise(len, freq, gain) {
+  if (!audio) return;
+  const n = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate), d = n.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 2;
+  const s = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  s.buffer = n; f.type = "lowpass"; f.frequency.value = freq; g.gain.value = gain;
+  s.connect(f).connect(g).connect(audio.destination);
+  s.start();
+}
+
+// --- Game
+let hero, enemyFile, state = "loading", hp = 100, gun = 0, cool = 0, reload = 0, shot = 9, held = false;
+let wave = 0, kills = 0, nextWave = 0, frozen = false, shake = 0;
+let zombies = [];
+let yaw = Math.PI, pitch = -0.05, firing = false;
+const keys = {};
+const down = (...c) => +c.some((k) => keys[k]);
+const forward = () => v(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+function spawn(n) {
+  for (let i = 0; i < n; i++) {
+    const z = new Body(enemyFile, false);
+    let p;
+    do { const a = rand() * Math.PI * 2; p = v(Math.cos(a) * (HALF - 1), 0, Math.sin(a) * (HALF - 1)); } while (p.distanceTo(hero.root.position) < 11);
+    z.root.position.copy(p);
+    Object.assign(z, { hp: ENEMY.hp, dead: false, stun: 0, attack: 0, landed: false, gone: 0 });
+    z.play("all", "Walk");
+    z.mixer.update(rand());
+    zombies.push(z);
+  }
+}
+function kill(z) {
+  z.dead = true;
+  kills++;
+  z.play("all", "Death", { loop: false, restart: true });
+}
+function shoot() {
+  const g = guns[gun];
+  if (!g.ammo) { reload = reload > 0 ? reload : 1.6; return; }
+  g.ammo--;
+  cool = g.every;
+  shot = 0;
+  hero.play("upper", "PistolShoot^", { loop: false, restart: true, fade: 0.03, speed: 2 });
+  noise(0.18, 2400, 0.35);
+  shake = 0.03;
+  const dir = forward(), ray = new THREE.Ray(camera.position.clone().addScaledVector(dir, 2.8), dir);
+  let best = wallAt(ray), target = null;
+  for (const z of zombies) {
+    if (z.dead) continue;
+    const at = v();
+    if (ray.distanceSqToSegment(z.root.position.clone().setY(0.2), z.root.position.clone().setY(1.65), at) < 0.17) {
+      const d = at.distanceTo(ray.origin);
+      if (d < best) { best = d; target = z; }
+    }
+  }
+  const muzzle = g.o.localToWorld(v(0, 0.04, g.length)), end = ray.at(best, v());
+  line(muzzle, end, 0xffe0a0, 0.05);
+  flash.position.copy(muzzle);
+  flash.intensity = 12;
+  if (!target) return burst(end, 0x8a8070);
+  target.hp -= g.damage;
+  burst(end, 0x7a1010);
+  const aim = document.getElementById("aim");
+  aim.className = "hit";
+  setTimeout(() => { aim.className = ""; }, 90);
+  if (target.hp <= 0) kill(target);
+  else if (rand() < 0.35) { target.stun = 0.35; target.play("all", "GetHit", { loop: false, restart: true }); }
+}
+function hurt(n) {
+  hp = Math.max(0, hp - n);
+  document.getElementById("hurt").style.opacity = 1;
+  noise(0.25, 500, 0.5);
+  if (hp <= 0) { hero.play("upper", "Death^", { loop: false }); hero.play("legs", "Death_", { loop: false }); end("lost", "You fell", "Click or Enter: again"); }
+}
+function heroTurn(dt) {
+  const f = down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown"), s = down("KeyD") - down("KeyA");
+  yaw += (down("ArrowLeft") - down("ArrowRight")) * 2.2 * dt;
+  const move = v(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(f).add(v(-Math.cos(yaw), 0, Math.sin(yaw)).multiplyScalar(s));
+  const moving = move.lengthSq() > 0, sprint = moving && f > 0 && down("ShiftLeft", "ShiftRight");
+  if (moving) {
+    hero.root.position.addScaledVector(move.normalize(), (sprint ? HERO.sprint : HERO.walk) * dt);
+    push(hero.root.position, 0.35);
+  }
+  turnTo(hero.root, sprint ? move : v(Math.sin(yaw), 0, Math.cos(yaw)), dt * 18);
+  hero.play("legs", (moving ? (sprint ? "Sprint" : "Walk") : "Idle") + "_", { speed: f < 0 ? -1 : sprint || !moving ? 1 : 1.5 });
+  cool -= dt;
+  shot += dt;
+  if (reload > 0) {
+    reload -= dt;
+    if (reload <= 0) guns[gun].ammo = guns[gun].mag;
+  }
+  const trigger = firing || down("KeyF", "KeyJ");
+  if (trigger && !sprint && reload <= 0 && cool <= 0 && (guns[gun].auto || !held)) shoot();
+  held = trigger;
+  if (sprint) hero.play("upper", "Sprint^");
+  else if (reload > 0) hero.play("upper", "PistolReload^", { loop: false });
+  else if (shot > 0.25) hero.play("upper", "PistolAim^");
+}
+function zombieTurn(z, dt) {
+  if (z.dead) return (z.gone += dt) < 4 || (scene.remove(z.root), false);
+  if (frozen || state !== "playing") return true;
+  const p = z.root.position, to = hero.root.position.clone().sub(p).setY(0), dist = to.length();
+  if (z.stun > 0) { z.stun -= dt; return true; }
+  turnTo(z.root, to, dt * 6);
+  if (z.attack > 0) {
+    z.attack -= dt;
+    if (!z.landed && z.attack < 0.5 && dist < ENEMY.reach + 0.35) { z.landed = true; hurt(ENEMY.damage); }
+    return true;
+  }
+  if (dist < ENEMY.reach) {
+    z.attack = 1.1;
+    z.landed = false;
+    z.play("all", "Punch", { loop: false, restart: true });
+    noise(0.5, 220, 0.6);
+    return true;
+  }
+  p.addScaledVector(to.normalize(), (ENEMY.speed + wave * 0.25) * dt);
+  for (const o of zombies) {
+    if (o === z || o.dead) continue;
+    const d = p.clone().sub(o.root.position).setY(0), l = d.length();
+    if (l > 0 && l < 0.7) p.addScaledVector(d, (0.7 - l) / l);
+  }
+  push(p, 0.35);
+  z.play("all", "Walk");
+  return true;
+}
+const screen = document.getElementById("screen");
+function show(title, message) {
+  screen.hidden = false;
+  screen.querySelector("h1").textContent = title;
+  document.getElementById("msg").textContent = message;
+}
+function end(result, title, message) {
+  state = result;
+  document.exitPointerLock?.();
+  setTimeout(() => show(title, message), 1400);
+}
+function start() {
+  if (state === "loading" || state === "playing") return;
+  audio ||= new AudioContext();
+  for (const z of zombies) scene.remove(z.root);
+  zombies = [];
+  hp = HERO.hp; wave = 0; kills = 0; nextWave = 0; reload = 0; cool = 0;
+  for (const g of guns) g.ammo = g.mag;
+  hero.root.position.set(0, 0, 5);
+  yaw = Math.PI; pitch = -0.05;
+  hero.mixer.stopAllAction();
+  hero.now = {};
+  state = "playing";
+  screen.hidden = true;
+  spawn(WAVES[0]);
+  window.focus();
+}
+
+// --- Input
+addEventListener("keydown", (e) => {
+  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === "Enter") start();
+  if (e.code === "KeyR" && state === "playing" && reload <= 0 && guns[gun].ammo < guns[gun].mag) reload = 1.6;
+  const n = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
+  if (n >= 0 && n < guns.length && n !== gun) { guns[gun].o.visible = false; gun = n; guns[gun].o.visible = true; reload = 0; }
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+const lock = () => { try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch {} };
+renderer.domElement.addEventListener("pointerdown", (e) => { if (e.button === 0) { firing = true; lock(); } });
+addEventListener("pointerup", (e) => { if (e.button === 0) firing = false; });
+addEventListener("mousemove", (e) => {
+  if (state !== "playing" || !(document.pointerLockElement || firing)) return;
+  yaw -= e.movementX * 0.0025;
+  pitch = Math.max(-0.6, Math.min(0.6, pitch - e.movementY * 0.002));
+});
+oncontextmenu = (e) => e.preventDefault();
+screen.addEventListener("pointerdown", () => { start(); lock(); });
+
+// --- Loop
+const clock = new THREE.Clock(), camAt = v();
+function frame() {
+  const dt = Math.min(clock.getDelta(), 1 / 20);
+  if (state === "playing") {
+    heroTurn(dt);
+    if (state === "playing" && zombies.every((z) => z.dead) && (nextWave += dt) > 2) {
+      if (++wave >= WAVES.length) { wave--; end("won", "You made it", "Click or Enter: again"); }
+      else { nextWave = 0; spawn(WAVES[wave]); }
+    }
+  }
+  zombies = zombies.filter((z) => zombieTurn(z, dt));
+  for (const z of zombies) z.mixer.update(dt);
+  // lean the upper body up or down with the aim, on top of the animation's own pose (the
+  // mixer only rewrites a bone when its value changes, so the lean is undone first)
+  const spine = hero.model.getObjectByName("spine_02");
+  if (spine?.userData.pose) spine.quaternion.copy(spine.userData.pose);
+  hero.mixer.update(dt);
+  if (spine) {
+    spine.userData.pose = spine.quaternion.clone();
+    if (state === "playing") {
+      const right = v(1, 0, 0).applyQuaternion(hero.root.quaternion).applyQuaternion(spine.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+      spine.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(right, -pitch * 0.8));
+    }
+  }
+  // over the right shoulder
+  const dir = forward(), right = v(-Math.cos(yaw), 0, Math.sin(yaw));
+  camAt.copy(hero.root.position).add(v(0, 1.65, 0)).addScaledVector(dir, -3).addScaledVector(right, 0.65);
+  camAt.y = Math.max(0.3, camAt.y);
+  camera.position.copy(camAt);
+  if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake -= dt * 0.3; }
+  camera.lookAt(camAt.clone().add(dir));
+  for (const e of [...fx]) {
+    e.life -= dt;
+    if (e.v) { e.v.y -= 9 * dt; e.o.position.addScaledVector(e.v, dt); }
+    if (e.life <= 0) { scene.remove(e.o); e.o.geometry.dispose(); fx.splice(fx.indexOf(e), 1); }
+  }
+  flash.intensity = Math.max(0, flash.intensity - dt * 120);
+  const red = document.getElementById("hurt");
+  red.style.opacity = Math.max(0, red.style.opacity - dt * 2);
+  document.querySelector("#bar i").style.width = (hp / HERO.hp) * 100 + "%";
+  const g = guns[gun];
+  document.getElementById("ammo").textContent = `${g.name} · ${reload > 0 ? "reloading" : g.ammo + " / " + g.mag}`;
+  document.getElementById("wave").textContent = `Wave ${wave + 1} / ${WAVES.length}`;
+  document.getElementById("kills").textContent = `${kills} down`;
+  renderer.render(scene, camera);
+}
+
+window.game = { get state() { return state; }, get hp() { return hp; }, get kills() { return kills; }, get wave() { return wave + 1; },
+  get ammo() { return guns[gun]?.ammo; }, get zombies() { return zombies; }, get hero() { return hero; }, guns, boxes, renderer,
+  get yaw() { return yaw; }, set yaw(a) { yaw = a; }, set pitch(p) { pitch = p; }, set frozen(f) { frozen = f; }, set hp(n) { hp = n; } };
+screen.querySelector("h1").textContent = TITLE;
+try {
+  const [a, b] = await Promise.all([gltf.loadAsync(HERO.file), gltf.loadAsync(ENEMY.file)]);
+  enemyFile = b;
+  hero = new Body(a, true);
+  await world();
+  await arm();
+  hero.root.position.set(0, 0, 5);
+  hero.root.rotation.y = yaw;
+  hero.play("legs", "Idle_");
+  renderer.setAnimationLoop(frame);
+  state = "title";
+  show(TITLE, "Click or press Enter to start");
+} catch (err) {
+  console.error(err);
+  document.getElementById("msg").textContent = err.message;
+}
+</script>
+</body>
+</html>

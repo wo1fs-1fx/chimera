@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Bone Arena</title>
+<style>
+body{margin:0;overflow:hidden;background:#0e1016;color:#eee;font:14px system-ui,sans-serif}
+canvas{display:block}
+.hud{position:fixed;top:14px;width:min(36vw,320px);pointer-events:none;font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:12px}
+.bar{height:12px;margin-top:4px;background:#000a;border:1px solid #fff3;border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%}
+.thin{height:6px}
+#me{left:14px}#foe{right:14px;text-align:right}#foe i{margin-left:auto}
+#me .hp{background:#c94a3b}#me .st{background:#d9b85c}#foe .hp{background:#9c7fe0}
+#screen{position:fixed;inset:0;display:grid;place-items:center;text-align:center;background:#0a0b10b3;cursor:pointer}
+[hidden]{display:none!important}
+h1{margin:0 0 12px;font-size:clamp(30px,7vw,60px);letter-spacing:.1em;text-transform:uppercase}
+</style>
+</head>
+<body>
+<div class="hud" id="me"><span></span><div class="bar"><i class="hp"></i></div><div class="bar thin"><i class="st"></i></div></div>
+<div class="hud" id="foe"><span></span><div class="bar"><i class="hp"></i></div></div>
+<div id="screen"><div><h1></h1><p id="msg">Loading…</p>
+<p>WASD move · Shift sprint · click/J swing · K jab · L guard · Space roll</p></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+// --- Settings
+const TITLE = "Bone Arena";
+const HERO = { file: "characters/knight.glb", name: "Knight", hp: 100, blade: 0xdfe4ea };
+const ENEMY = { file: "characters/skeleton.glb", name: "Skeleton", hp: 120, blade: 0x8d8070 };
+const ARENA = 11; // radius, metres
+const SPEED = { run: 4.2, sprint: 6.4, guard: 1.6, walk: 1.9 };
+// hit, safe: fractions of the move; arc: radians either side
+const MOVES = {
+  swing: { clip: "SwordAttack", speed: 1.25, hit: [0.36, 0.6], reach: 2.3, arc: 1.2, damage: 22, cost: 22 },
+  jab: { clip: "Punch", speed: 1.2, hit: [0.3, 0.55], reach: 1.6, arc: 1, damage: 8, cost: 12, stagger: true },
+  roll: { clip: "Roll", speed: 1.35, distance: 3.6, safe: [0.05, 0.75], cost: 25 },
+  hurt: { clip: "GetHit", speed: 0.8 },
+};
+const FOE = { reach: 2, windup: 0.5, rest: 0.9, aggression: 0.65, damage: 16 };
+
+// --- Arena
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b3042);
+scene.fog = new THREE.Fog(0x2b3042, 18, 46);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100);
+(onresize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); })();
+const sun = new THREE.DirectionalLight(0xffe8cc, 2.8);
+sun.position.set(6, 10, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13 });
+scene.add(sun, new THREE.HemisphereLight(0xe0e8ff, 0x6a5848, 2.2));
+const mesh = (geo, color, more = {}) => new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...more }));
+const add = (m, x, y, z) => { m.position.set(x, y, z); m.receiveShadow = true; scene.add(m); return m; };
+add(mesh(new THREE.CircleGeometry(ARENA + 4, 64), 0x4c4852), 0, 0, 0).rotation.x = -Math.PI / 2;
+add(mesh(new THREE.TorusGeometry(ARENA + 0.3, 0.15, 4, 96), 0x2c292e), 0, 0, 0).rotation.x = Math.PI / 2;
+const torches = [];
+for (let i = 0; i < 10; i++) {
+  const a = (i / 10) * Math.PI * 2, x = Math.cos(a) * (ARENA + 2), z = Math.sin(a) * (ARENA + 2), h = i % 3 ? 3.6 : 1.8;
+  add(mesh(new THREE.CylinderGeometry(0.42, 0.5, h, 8), 0x5b5860), x, h / 2, z).castShadow = true;
+  if (i % 3 === 1) torches.push(add(new THREE.PointLight(0xff8030, 18, 12), x * 0.9, h + 0.3, z * 0.9));
+}
+
+// --- Fighters
+const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const ahead = (f) => v(Math.sin(f.root.rotation.y), 0, Math.cos(f.root.rotation.y));
+class Fighter {
+  constructor(gltf, cfg) {
+    this.cfg = cfg;
+    this.root = new THREE.Group();
+    this.model = gltf.scene;
+    this.root.add(this.model);
+    this.model.traverse((o) => { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; if (o.material) this.skin = o.material; });
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
+    this.addSword(cfg.blade);
+    scene.add(this.root);
+  }
+  get pos() { return this.root.position; }
+  addSword(color) {
+    const hand = this.model.getObjectByName("hand_r");
+    const sword = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color, metalness: 0.75, roughness: 0.3 });
+    for (const [w, h, d, y] of [[0.055, 0.74, 0.014, 0.5], [0.22, 0.035, 0.045, 0.12], [0.032, 0.17, 0.032, 0.02]]) {
+      const part = y > 0.1 ? new THREE.Mesh(new THREE.BoxGeometry(w, h, d), steel) : mesh(new THREE.BoxGeometry(w, h, d), 0x3a2516);
+      part.position.y = y; part.castShadow = true; sword.add(part);
+    }
+    // blade forward from the fist in the T-pose
+    this.model.updateWorldMatrix(true, true);
+    const turn = new THREE.Quaternion().setFromUnitVectors(v(0, 1, 0), v(0, 0, 1));
+    sword.quaternion.copy(hand.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(turn));
+    sword.position.y = 0.08;
+    hand.add(sword);
+  }
+  play(name, { loop = true, speed = 1, fade = 0.15, restart = false } = {}) {
+    const clip = this.clips[name] || this.clips.Idle, a = this.mixer.clipAction(clip);
+    if (this.current === a && !restart) { a.timeScale = speed; return a; }
+    a.reset();
+    a.timeScale = speed;
+    a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    a.clampWhenFinished = !loop;
+    if (this.current && this.current !== a) { this.current.fadeOut(fade); a.fadeIn(fade); }
+    this.current = a.play();
+    return a;
+  }
+  reset(x, z, facing, hp = this.cfg.hp) {
+    Object.assign(this, { hp, max: hp, stamina: 100, dead: false, action: null, queued: null, mode: "", timer: 0.8 });
+    this.pos.set(x, 0, z);
+    this.root.rotation.y = facing;
+    this.mixer.stopAllAction();
+    this.current = null;
+    this.play("Idle");
+  }
+  face(dir, dt, rate = 12) {
+    const turn = Math.atan2(dir.x, dir.z) - this.root.rotation.y;
+    this.root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, rate * dt);
+  }
+  act(kind) {
+    const m = MOVES[kind];
+    if (this.dead || this.stamina < (m.cost || 0)) return false;
+    this.stamina -= m.cost || 0;
+    const a = this.play(m.clip, { loop: false, speed: m.speed, restart: true, fade: 0.08 });
+    this.action = { kind, m, t: 0, len: a.getClip().duration / m.speed, landed: false };
+    this.guarding = false;
+    return true;
+  }
+  get phase() { return this.action ? this.action.t / this.action.len : 0; }
+  get safe() { const a = this.action; return a?.kind === "roll" && this.phase >= a.m.safe[0] && this.phase <= a.m.safe[1]; }
+}
+
+// --- Combat
+let hero, foe, round = 1, state = "loading", shake = 0, audio;
+const sparks = [];
+function burst(at, color) {
+  for (let i = 0; i < 10; i++) {
+    const s = add(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.04), new THREE.MeshBasicMaterial({ color })), at.x, at.y, at.z);
+    s.userData = { v: v(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(4), life: 0.35 };
+    sparks.push(s);
+  }
+}
+function beep(freq, len) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.type = "square"; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq / 4, t + len);
+  g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+  o.connect(g).connect(audio.destination); o.start(); o.stop(t + len);
+}
+function strike(by, on) {
+  const a = by.action;
+  if (a.landed || on.dead || by.phase < a.m.hit[0] || by.phase > a.m.hit[1]) return;
+  const to = on.pos.clone().sub(by.pos);
+  if (to.length() > a.m.reach || ahead(by).angleTo(to) > a.m.arc) return;
+  a.landed = true;
+  if (on.safe) return;
+  const guarded = on.guarding && ahead(on).angleTo(to.negate()) < 1.2;
+  const damage = (by === foe ? FOE.damage + (round - 1) * 3 : a.m.damage) * (guarded ? 0.2 : 1);
+  if (guarded) on.stamina = Math.max(0, on.stamina - 18);
+  on.hp = Math.max(0, on.hp - damage);
+  burst(on.pos.clone().setY(1.2), guarded ? 0xffe0a0 : on === hero ? 0xff4030 : 0xe8e0c8);
+  beep(guarded ? 900 : 200, 0.15);
+  shake = guarded ? 0.08 : 0.16;
+  if (on.hp <= 0) return die(on);
+  // only a jab stops a swing
+  if (!guarded && (a.m.stagger || on.action?.kind !== "swing")) on.act("hurt");
+}
+function die(f) {
+  f.dead = true; f.action = null; f.guarding = false;
+  f.play("Death", { loop: false, speed: 1.1 });
+  setTimeout(() => {
+    state = f === foe ? "won" : "lost";
+    show(f === foe ? "Victory" : "You fell", f === foe ? "Enter or click: next round" : "Enter or click: again");
+  }, 1600);
+}
+function runAction(f, other, dt) {
+  const a = f.action;
+  a.t += dt;
+  if (a.m.damage) {
+    if (f.phase < a.m.hit[0]) f.face(other.pos.clone().sub(f.pos), dt, 6);
+    if (f.phase > 0.15 && f.phase < a.m.hit[1] && f.pos.distanceTo(other.pos) > 1.25) f.pos.addScaledVector(ahead(f), 1.2 * dt);
+    strike(f, other);
+  }
+  if (a.kind === "roll" && f.phase < 0.85) f.pos.addScaledVector(f.rollDir, (a.m.distance / a.len / 0.85) * dt);
+  if (a.t >= a.len) { f.action = null; if (f.queued) f.act(f.queued); f.queued = null; }
+}
+
+// --- Input
+const keys = {};
+const down = (...codes) => codes.some((c) => keys[c]) | 0;
+// W is toward the enemy
+function wish() {
+  const fwd = foe.pos.clone().sub(hero.pos).setY(0).normalize(), right = v(-fwd.z, 0, fwd.x);
+  return fwd.multiplyScalar(down("KeyW", "ArrowUp") - down("KeyS", "ArrowDown"))
+    .addScaledVector(right, down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft")).normalize();
+}
+function press(kind) {
+  if (state !== "playing" || hero.dead) return;
+  if (hero.action) { hero.queued = kind; return; }
+  if (kind === "roll") {
+    const d = wish();
+    hero.rollDir = d.lengthSq() ? d : ahead(hero);
+    hero.root.rotation.y = Math.atan2(hero.rollDir.x, hero.rollDir.z);
+  }
+  hero.act(kind);
+}
+addEventListener("keydown", (e) => {
+  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+  if (e.repeat) return;
+  keys[e.code] = true;
+  if (e.code === "Enter" && state !== "playing") start();
+  else if (e.code === "Space") press("roll");
+  else if (e.code === "KeyJ") press("swing");
+  else if (e.code === "KeyK") press("jab");
+  else if (e.code === "KeyR") start(true);
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+renderer.domElement.onpointerdown = (e) => { if (e.button === 2) keys.Guard = true; else press("swing"); };
+onpointerup = (e) => { if (e.button === 2) keys.Guard = false; };
+oncontextmenu = (e) => e.preventDefault();
+const screen = document.getElementById("screen");
+screen.onpointerdown = () => { if (state !== "playing") start(); };
+function show(title, message) {
+  screen.hidden = false;
+  screen.querySelector("h1").textContent = title;
+  document.getElementById("msg").textContent = message;
+}
+function start(fresh = false) {
+  if (state === "loading") return;
+  audio ||= new AudioContext();
+  if (fresh || state === "lost") round = 1; else if (state === "won") round++;
+  hero.reset(0, 4, Math.PI);
+  foe.reset(0, -3, 0, ENEMY.hp + (round - 1) * 30);
+  state = "playing";
+  screen.hidden = true;
+  window.focus();
+}
+
+// --- Turns
+function heroTurn(dt) {
+  hero.stamina = Math.min(100, hero.stamina + (hero.action || hero.guarding ? 8 : 28) * dt);
+  if (hero.dead) return;
+  if (hero.action) return runAction(hero, foe, dt);
+  const d = wish(), toFoe = foe.pos.clone().sub(hero.pos), moving = d.lengthSq() > 0;
+  hero.guarding = down("KeyL", "Guard") > 0;
+  const sprint = moving && !hero.guarding && down("ShiftLeft", "ShiftRight") && hero.stamina > 1;
+  if (sprint) hero.stamina = Math.max(0, hero.stamina - 40 * dt);
+  if (moving) {
+    hero.pos.addScaledVector(d, (hero.guarding ? SPEED.guard : sprint ? SPEED.sprint : SPEED.run) * dt);
+    hero.face(hero.guarding ? toFoe : d, dt);
+    hero.play(hero.guarding ? "Walk" : sprint ? "Sprint" : "Run");
+  } else {
+    hero.face(toFoe, dt, 8);
+    if (hero.guarding) hero.play("Punch", { loop: false, speed: 0 }).time = 0.05; // fists up
+    else hero.play("Idle");
+  }
+}
+function foeTurn(dt) {
+  if (foe.dead || foe.frozen) return;
+  if (foe.action) return runAction(foe, hero, dt);
+  const to = hero.pos.clone().sub(foe.pos), dist = to.length(), dir = to.clone().normalize();
+  foe.face(to, dt, 7);
+  if (hero.dead) return foe.play("Idle");
+  foe.timer -= dt;
+  if (foe.mode === "windup") {
+    if (foe.timer <= 0) { foe.stamina = 100; foe.act("swing"); foe.mode = "rest"; foe.timer = FOE.rest; }
+    return;
+  }
+  if (dist > FOE.reach) { foe.pos.addScaledVector(dir, (SPEED.walk + (round - 1) * 0.3) * dt); return foe.play("Walk"); }
+  foe.play("Idle");
+  if (foe.timer > 0) return;
+  const r = Math.random();
+  if (hero.action?.kind === "swing" && r < 0.3) {
+    foe.rollDir = dir.negate(); foe.stamina = 100; foe.act("roll"); foe.mode = "rest"; foe.timer = 0.4;
+  } else if (r < FOE.aggression + (round - 1) * 0.1) { foe.mode = "windup"; foe.timer = FOE.windup; beep(120, 0.3); }
+  else { foe.mode = ""; foe.timer = 0.4 + Math.random() * 0.8; }
+}
+function bounds() {
+  for (const f of [hero, foe]) if (Math.hypot(f.pos.x, f.pos.z) > ARENA) f.pos.multiplyScalar(ARENA / Math.hypot(f.pos.x, f.pos.z));
+  const d = hero.pos.clone().sub(foe.pos), gap = 0.85 - d.length();
+  if (gap <= 0 || hero.dead || foe.dead || hero.safe) return;
+  d.setLength(gap / 2);
+  hero.pos.add(d); foe.pos.sub(d);
+}
+
+// --- Camera
+const camAt = v(1, 3, 9), lookAt = v(0, 1, 0), clock = new THREE.Clock();
+function follow(dt) {
+  const fwd = foe.pos.clone().sub(hero.pos).setY(0), dist = fwd.length();
+  fwd.normalize();
+  const right = v(-fwd.z, 0, fwd.x);
+  const want = hero.pos.clone().addScaledVector(fwd, -3.9).addScaledVector(right, 1.7).setY(2.6);
+  camAt.lerp(want, 1 - Math.exp(-5 * dt));
+  lookAt.lerp(hero.pos.clone().addScaledVector(fwd, Math.min(3, dist * 0.7)).addScaledVector(right, 0.3).setY(1.1), 1 - Math.exp(-8 * dt));
+  camera.position.copy(camAt);
+  if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake -= dt * 0.8; }
+  camera.lookAt(lookAt);
+}
+const bar = (q, f) => { document.querySelector(q).style.width = f * 100 + "%"; };
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 1 / 20);
+  for (const t of torches) t.intensity = 16 + Math.random() * 4;
+  if (state !== "loading") {
+    if (state === "playing") { heroTurn(dt); foeTurn(dt); bounds(); }
+    foe.skin.emissive.setHex(foe.mode === "windup" && !foe.dead ? 0x701808 : 0); // a red glow warns of a swing
+    hero.mixer.update(dt); foe.mixer.update(dt);
+    follow(dt);
+    bar("#me .hp", hero.hp / hero.max); bar("#me .st", hero.stamina / 100); bar("#foe .hp", foe.hp / foe.max);
+  }
+  for (const s of [...sparks]) {
+    s.userData.life -= dt; s.userData.v.y -= 9 * dt; s.position.addScaledVector(s.userData.v, dt);
+    if (s.userData.life <= 0) { scene.remove(s); sparks.splice(sparks.indexOf(s), 1); }
+  }
+  renderer.render(scene, camera);
+});
+
+window.game = { get state() { return state; }, get round() { return round; }, get hero() { return hero; }, get foe() { return foe; }, FOE, MOVES, renderer };
+screen.querySelector("h1").textContent = TITLE;
+document.querySelector("#me span").textContent = HERO.name;
+document.querySelector("#foe span").textContent = ENEMY.name;
+const loader = new GLTFLoader();
+try {
+  const [a, b] = await Promise.all([loader.loadAsync(HERO.file), loader.loadAsync(ENEMY.file)]);
+  hero = new Fighter(a, HERO);
+  foe = new Fighter(b, ENEMY);
+  hero.reset(0, 4, Math.PI);
+  foe.reset(0, -3, 0);
+  state = "title";
+  show(TITLE, "Click or press Enter to fight");
+} catch (err) {
+  console.error(err);
+  document.getElementById("msg").textContent = err.message;
+}
+</script>
+</body>
+</html>

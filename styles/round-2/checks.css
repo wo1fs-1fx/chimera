@@ -1,0 +1,6 @@
+/* Checkboxes drawn from the tokens, so they belong to the style (the browser's own come out
+   grey-brown on blue). */
+.check input { -webkit-appearance: none; appearance: none; display: inline-grid; place-content: center; flex: none; width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); cursor: pointer; }
+.check input:checked { border-color: var(--accent); background: var(--accent); }
+.check input:checked::after { content: ""; width: 9px; height: 5px; border: solid var(--accent-ink); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.check input:focus-visible { outline: none; box-shadow: var(--ring); }

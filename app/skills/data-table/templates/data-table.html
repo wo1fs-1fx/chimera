@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data table</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --line: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --accent: #7cc4a8; --accent-ink: #062018; --accent-soft: rgba(124, 196, 168, .14);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); }
+button, input, select, textarea { font: inherit; color: inherit; accent-color: var(--accent); }
+button, label { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted, .pager, .empty td { color: var(--muted); }
+
+/* ===== Layout ===== */
+main { display: grid; gap: 14px; max-width: 1200px; margin: auto; padding: 28px 24px 40px; container-type: inline-size; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pager { justify-content: space-between; font-size: 13px; }
+
+/* ===== Parts ===== */
+.btn, .field { height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; font-weight: 600; }
+.btn:disabled { opacity: .4; } label.btn { line-height: 34px; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.field { font-weight: 400; } #q { flex: 1 1 200px; min-width: 0; } textarea.field { flex: 1 1 100%; min-height: 100px; padding: 10px; }
+.menu-wrap { position: relative; }
+.menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; display: grid; padding: 6px; background: var(--overlay); border: 1px solid var(--line); border-radius: 10px; }
+.menu label { display: flex; gap: 8px; padding: 5px 8px; }
+.wrap { max-height: 70vh; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+thead { position: sticky; top: 0; z-index: 2; }
+th { background: var(--raised); text-align: left; white-space: nowrap; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+th button { border: 0; background: none; color: var(--muted); font-weight: 650; } [aria-sort] button { color: var(--text); }
+.filters th { padding-top: 0; } .filters .field { width: 100%; min-width: 60px; height: 30px; font-size: 12px; }
+.num { text-align: right; } .pick { width: 36px; } .sel { background: var(--accent-soft); }
+.tag { padding: 1px 9px; border-radius: 99px; background: var(--overlay); font-size: 12px; font-weight: 650; }
+/* A phone: a card a row, each value under its column's name */
+@container (max-width: 640px) {
+  table, tbody, tr, td { display: block; }
+  thead { position: static; } thead tr { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
+  th { padding: 0; border: 0; background: none; } th button { padding: 2px 9px; border: 1px solid var(--line); border-radius: 99px; } .filters { display: grid; grid-template-columns: 1fr 1fr; } .filters th:first-child { display: none; }
+  tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  main td, main td.num { padding: 2px 0; border: 0; text-align: left; } td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
+  .pick, .empty td { grid-column: 1 / -1; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title"></h1><p class="muted">Click a column to sort (Shift-click adds one), filter under it (words, &gt; 100) or search.</p></header>
+  <div class="bar">
+    <input class="field" id="q" type="search" placeholder="Search everything" aria-label="Search every column">
+    <select class="field" id="size" aria-label="Rows a page"></select>
+    <div class="menu-wrap"><button class="btn" id="cols-btn" aria-expanded="false">Columns</button><div class="menu" id="cols" hidden></div></div>
+    <button class="btn" id="import-btn" aria-expanded="false">Import CSV</button><button class="btn primary" id="export">Export CSV</button>
+  </div>
+  <div class="bar" id="import" hidden>
+    <textarea class="field" id="csv" aria-label="CSV to import" placeholder="Paste CSV: a header row, then a row a line"></textarea>
+    <button class="btn primary" id="csv-add">Add rows</button><button class="btn" id="csv-replace">Replace all rows</button>
+    <label class="btn">Choose a file…<input type="file" id="csv-file" accept=".csv,.tsv,.txt" hidden></label>
+  </div>
+  <p class="muted" id="say" aria-live="polite"></p>
+  <div class="wrap"><table aria-labelledby="title"><thead></thead><tbody></tbody></table></div>
+  <div class="bar pager"><span id="count"></span><span class="bar"><button class="btn" id="prev">‹ Previous</button><button class="btn" id="next">Next ›</button></span></div>
+</main>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "Customers", FILE_NAME = "customers.csv", LOCALE = "en-US", CURRENCY = "USD";
+const PAGE_SIZES = [10, 25, 50, 100];
+// key, label and type: text, number, date ("YYYY-MM-DD"), currency or tag
+const COLUMNS = [
+  { key: "name", label: "Name", type: "text" },
+  { key: "joined", label: "Joined", type: "date" },
+  { key: "orders", label: "Orders", type: "number" },
+  { key: "spent", label: "Spent", type: "currency" },
+  { key: "status", label: "Status", type: "tag" },
+];
+// The rows: objects by key, or arrays in COLUMNS' order.
+const ROWS = [
+  ["Ada Byrne", "2024-03-14", 12, 1290.5, "Active"], ["Bao Tran", "2025-01-08", 3, 210, "Trial"],
+  ["Carla Mendes", "2023-11-21", 27, 3410.75, "Active"], ["Dev Patel", "2024-07-02", 8, 640, "Active"],
+  ["Elena Rossi", "2022-05-30", 0, 0, "Lapsed"], ["Femi Adeyemi", "2025-02-17", 5, 455.2, "Trial"],
+  ["Grace Kim", "2023-09-12", 19, 2210, "Active"], ["Hugo Lefèvre", "2024-12-01", 2, 89.99, "Trial"],
+  ["Inés Ortega", "2021-08-19", 41, 5120, "Active"], ["Jonas Berg", "2023-02-03", 1, 45, "Lapsed"],
+  ["Liam Walsh", "2022-12-12", 15, 1730, "Lapsed"],
+];
+
+// ===== Helpers =====
+const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const fold = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").trim(); // for matching
+const NUM = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 }), CUR = new Intl.NumberFormat(LOCALE, { style: "currency", currency: CURRENCY });
+const isNum = (c) => c.type === "number" || c.type === "currency", blank = (v) => v == null || v === "" || Number.isNaN(v);
+const toNum = (x) => parseFloat(String(x).replace(/[^\d.eE-]/g, "")), say = (t) => ($("#say").textContent = t);
+const plural = (n, w) => NUM.format(n) + " " + w + (n === 1 ? "" : "s");
+function show(r, c) { // a value as the table shows it
+  const v = r[c.key], d = c.type === "date" && new Date(v + "T00:00");
+  return blank(v) ? "" : isNum(c) ? (c.type === "currency" ? CUR : NUM).format(v) : d && !isNaN(d) ? d.toLocaleDateString(LOCALE, { dateStyle: "medium" }) : String(v);
+}
+
+// ===== Filters, search and sorting =====
+const state = { sort: [], filters: {}, q: "", page: 0, size: PAGE_SIZES[0], hidden: new Set() };
+const table = { COLUMNS, state, selected: new Set(), rows: ROWS.map((r) => (Array.isArray(r) ? Object.fromEntries(COLUMNS.map((c, i) => [c.key, r[i]])) : r)) };
+const visible = () => COLUMNS.filter((c) => !state.hidden.has(c.key));
+// A filter: words, or for numbers and dates > 100, <= 50, = 12 (= 2024-05 is a month).
+function passes(r, c, f) {
+  const v = r[c.key], n = isNum(c), m = (n || c.type === "date") && String(f || "").match(/^\s*(<=|>=|<|>|=)\s*(.+?)\s*$/);
+  if (!m) return !fold(f) || fold(show(r, c) + " " + v).includes(fold(f));
+  const a = n ? v : String(v ?? ""), b = n ? toNum(m[2]) : m[2], pre = !n && a.startsWith(b); // a date's month or year
+  return { "=": n ? a === b : pre, "<": a < b, ">": a > b, "<=": a <= b || pre, ">=": a >= b }[m[1]];
+}
+const filtered = () => { const q = fold(state.q); return table.rows.filter((r) => (!q || COLUMNS.some((c) => fold(show(r, c) + " " + r[c.key]).includes(q))) && COLUMNS.every((c) => passes(r, c, state.filters[c.key]))); };
+const sorted = (rows) => rows.slice().sort((a, b) => { // by each sort in turn, empties last
+  for (const { key, dir } of state.sort) {
+    const x = a[key], y = b[key], d = blank(x) || blank(y) ? blank(x) - blank(y) : dir * (typeof x === "number" ? x - y : String(x).localeCompare(String(y), LOCALE, { numeric: true }));
+    if (d) return d;
+  }
+  return 0;
+});
+const view = () => sorted(filtered());
+function sortBy(key, add) { // a click sorts by a column, again turns it round; Shift-click adds it to the sort
+  const s = state.sort, i = s.findIndex((x) => x.key === key), d = i < 0 ? 0 : s[i].dir;
+  if (!add) state.sort = [{ key, dir: d === 1 && s.length === 1 ? -1 : 1 }];
+  else if (!d) s.push({ key, dir: 1 });
+  else s[i].dir = -d;
+  state.page = 0;
+  drawHead();
+}
+
+// ===== CSV in and out =====
+function parseCSV(text) { // quoted fields, commas or (from a spreadsheet) tabs
+  const sep = text.split("\n")[0].includes("\t") ? "\t" : ",", rows = [[""]];
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], row = rows[rows.length - 1];
+    if (quoted) { if (ch !== '"') row[row.length - 1] += ch; else if (text[i + 1] === '"') { row[row.length - 1] += ch; i++; } else quoted = false; }
+    else if (ch === '"') quoted = true;
+    else if (ch === sep) row.push("");
+    else if (ch === "\n") rows.push([""]);
+    else if (ch !== "\r") row[row.length - 1] += ch;
+  }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const field = (v) => (/[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+const toCSV = (rows, cols = visible()) => [cols.map((c) => c.label), ...rows.map((r) => cols.map((c) => (blank(r[c.key]) ? "" : r[c.key])))].map((l) => l.map((v) => field(String(v))).join(",")).join("\r\n");
+function importCSV(text, replace) { // its header names the columns (label or key); gives how many rows came in
+  const [head = [], ...lines] = parseCSV(String(text)), cols = head.map((h) => COLUMNS.find((c) => fold(c.label) === fold(h) || c.key === h.trim()));
+  if (!lines.length || !cols.some(Boolean)) return say("Nothing to import: it needs a header row naming the columns, then a row a line."), 0;
+  const rows = lines.map((l) => Object.fromEntries(cols.flatMap((c, i) => { const v = (l[i] || "").trim(); return c ? [[c.key, isNum(c) && v ? toNum(v) : v]] : []; })));
+  table.rows = replace ? rows : table.rows.concat(rows);
+  if (replace) table.selected.clear();
+  state.page = 0;
+  drawHead();
+  say((replace ? "Now " : "Added ") + plural(rows.length, "row") + ".");
+  return rows.length;
+}
+function exportCSV() { // the selected rows, else the rows the filters show
+  const rows = table.selected.size ? sorted(table.rows.filter((r) => table.selected.has(r))) : view(), a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + toCSV(rows)], { type: "text/csv" }));
+  a.download = FILE_NAME;
+  a.click();
+  return rows.length;
+}
+
+// ===== Drawing (the header only when it changes, so a filter keeps its focus) =====
+function drawHead() {
+  const cols = visible();
+  $("thead").innerHTML = `<tr><th class="pick"><input type="checkbox" id="all" aria-label="Select every row shown"></th>${cols.map((c) => {
+    const s = state.sort.find((x) => x.key === c.key);
+    return `<th${isNum(c) ? ' class="num"' : ""}${s ? ` aria-sort="${s.dir > 0 ? "ascending" : "descending"}"` : ""}><button data-sort="${c.key}">${esc(c.label)}${s ? (s.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`;
+  }).join("")}</tr><tr class="filters"><th></th>${cols.map((c) => `<th><input class="field" data-filter="${c.key}" value="${esc(state.filters[c.key])}" placeholder="${esc(c.label)}" aria-label="Filter ${esc(c.label)}"></th>`).join("")}</tr>`;
+  $("#cols").innerHTML = COLUMNS.map((c) => `<label><input type="checkbox" data-col="${c.key}"${state.hidden.has(c.key) ? "" : " checked"}>${esc(c.label)}</label>`).join("");
+  drawBody();
+}
+function drawBody() {
+  const cols = visible(), rows = view(), sel = table.selected, on = rows.filter((r) => sel.has(r)).length, pages = Math.ceil(rows.length / state.size) || 1;
+  state.page = Math.max(0, Math.min(state.page, pages - 1));
+  const from = state.page * state.size, page = rows.slice(from, from + state.size);
+  $("tbody").innerHTML = page.map((r) => `<tr${sel.has(r) ? ' class="sel"' : ""} data-i="${table.rows.indexOf(r)}"><td class="pick"><input type="checkbox" aria-label="Select ${esc(show(r, cols[0]))}"${sel.has(r) ? " checked" : ""}></td>${cols.map((c) => {
+    const v = esc(show(r, c));
+    return `<td data-label="${esc(c.label)}"${isNum(c) ? ' class="num"' : ""}>${c.type === "tag" && v ? `<span class="tag">${v}</span>` : v}</td>`;
+  }).join("")}</tr>`).join("") || `<tr class="empty"><td colspan="${cols.length + 1}">No rows match.</td></tr>`;
+  $("#all").checked = on > 0 && on === rows.length; $("#all").indeterminate = on > 0 && on < rows.length;
+  $("#count").textContent = rows.length ? `${from + 1}–${from + page.length} of ${plural(rows.length, "row")}` : "No rows";
+  $("#prev").disabled = state.page === 0; $("#next").disabled = state.page >= pages - 1;
+  $("#export").textContent = sel.size ? `Export ${sel.size} selected` : "Export CSV";
+}
+
+// ===== Input =====
+const menu = $("#cols"), setMenu = (open) => { menu.hidden = !open; $("#cols-btn").setAttribute("aria-expanded", open); };
+const pick = (rows, on) => { rows.forEach((r) => table.selected[on ? "add" : "delete"](r)); drawBody(); };
+const redraw = (k, v) => { state[k] = v; state.page = 0; drawBody(); };
+$("thead").addEventListener("click", (e) => { const b = e.target.closest("[data-sort]"); if (b) sortBy(b.dataset.sort, e.shiftKey); });
+$("thead").addEventListener("input", (e) => { const f = e.target.dataset.filter; if (f) redraw("filters", { ...state.filters, [f]: e.target.value }); else pick(filtered(), e.target.checked); });
+$("tbody").addEventListener("change", (e) => pick([table.rows[e.target.closest("tr").dataset.i]], e.target.checked));
+$("#q").oninput = (e) => redraw("q", e.target.value);
+$("#size").innerHTML = PAGE_SIZES.map((n) => `<option value="${n}">${n} a page</option>`).join("");
+$("#size").onchange = (e) => redraw("size", +e.target.value);
+$("#prev").onclick = $("#next").onclick = (e) => { state.page += e.currentTarget.id === "next" ? 1 : -1; drawBody(); };
+$("#cols-btn").onclick = () => setMenu(menu.hidden);
+menu.onchange = (e) => { // one column always stays
+  if (!e.target.checked && visible().length === 1) return (e.target.checked = true);
+  state.hidden[e.target.checked ? "delete" : "add"](e.target.dataset.col);
+  drawHead();
+};
+addEventListener("pointerdown", (e) => { if (!menu.hidden && !e.target.closest(".menu-wrap")) setMenu(false); });
+addEventListener("keydown", (e) => { if (e.code === "Escape" && !menu.hidden) setMenu(false); });
+$("#export").onclick = exportCSV;
+$("#import-btn").onclick = (e) => { const open = $("#import").hidden; $("#import").hidden = !open; e.currentTarget.setAttribute("aria-expanded", open); if (open) $("#csv").focus(); };
+$("#csv-add").onclick = $("#csv-replace").onclick = (e) => { if (importCSV($("#csv").value, e.currentTarget.id === "csv-replace")) $("#csv").value = ""; };
+$("#csv-file").onchange = async (e) => { const f = e.target.files[0]; if (f) { $("#csv").value = await f.text(); say("Read " + f.name); } e.target.value = ""; };
+Object.assign(table, { view, sortBy, passes, parseCSV, toCSV, importCSV, exportCSV, drawHead });
+window.table = table;
+document.title = $("#title").textContent = TITLE;
+drawHead();
+</script>
+</body>
+</html>

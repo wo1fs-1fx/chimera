@@ -34,13 +34,22 @@ type App struct {
 	node     *Node
 	sessions *SessionStore
 	gens     *GenManager
-	tasks    *TaskManager
-	perf     *PerfStore
-	tools    *ToolScanner
-	engines  *EngineManager // models of this computer's own, outside Ollama (engines.go)
-	drives   *DriveManager  // drives and stripes for engines' models (drives.go)
-	previews previewStore   // pages from chats, shown sandboxed (api_chat.go)
-	memory   *MemoryStore   // your memory, which new chats start with (memory.go, chat_notes.go)
+	// one set of characters is made at a time (characters.go)
+	charactersTurn chan struct{}
+	shelf          *Shelf // assets made before, to use again (shelf.go)
+	// tests stand in their own Head steps and Blender finisher (assets_reply.go)
+	assetSteps    assetHeadRunner
+	assetFinisher func(ctx context.Context, blender string, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
+	tasks         *TaskManager
+	perf          *PerfStore
+	tools         *ToolScanner
+	engines       *EngineManager // models of this computer's own, outside Ollama (engines.go)
+	drives        *DriveManager  // drives and stripes for engines' models (drives.go)
+	previews      previewStore   // pages from chats, shown sandboxed (api_chat.go)
+	memory        *MemoryStore   // your memory, which new chats start with (memory.go, chat_notes.go)
+	skills        *SkillStore    // tested starting points models pull from (skills.go)
+	styles        *StyleStore    // the style lab's rounds and grades (styles.go)
+	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 
 	hubMu  sync.Mutex
 	hub    *Hub
@@ -76,14 +85,27 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.node = NewNode(a)
 	a.sessions = NewSessionStore(dataDir)
 	a.gens = NewGenManager(a)
+	a.charactersTurn = make(chan struct{}, 1)
+	a.shelf = newShelf(dataDir)
 	a.tasks = NewTaskManager(a)
 	a.perf = NewPerfStore(dataDir)
 	a.tools = NewToolScanner(a)
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
+	a.skills = NewSkillStore(a, dataDir)
+	a.styles = NewStyleStore(dataDir)
+	a.docs = NewDocStore(a, dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
+}
+
+// skillIndex is the list of skills an engine's new chat starts with (none without a store).
+func (a *App) skillIndex() []string {
+	if a == nil || a.skills == nil {
+		return nil
+	}
+	return a.skills.IndexLines()
 }
 
 func (a *App) Start() {
@@ -109,6 +131,10 @@ func (a *App) Start() {
 	go a.ollama.loop()
 	go a.tools.loop()
 	go a.engines.idleLoop()
+	// Chimera's own skills into the skills folder, then each skill not tested as it is
+	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
+	a.skills.installBuiltins()
+	go a.skills.checkLoop(20 * time.Second)
 	go a.node.membershipLoop()
 	go a.staleHubWatch()
 
@@ -514,6 +540,7 @@ func (a *App) startHostingWith(elected bool) error {
 	if a.hub == nil {
 		h := NewHub(filepath.Join(a.dataDir, "hub.json"), cfg.HostPort)
 		h.EnsureName(cfg.Owner + "'s network")
+		h.FollowName(cfg.DeviceName)
 		h.EnsureOwner(cfg.Owner)
 		h.EnsureAutoJoin(cfg.AutoJoin)
 		h.SetElected(elected)

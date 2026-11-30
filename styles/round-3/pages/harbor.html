@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor: a style for Chimera</title>
+<style>
+:root { --navy: #0a1838; --navy-2: #122a5c; --teal: #1f7f8f; --aqua: #8ee0dd; --mist: #e8eef6; --ink: #0d1530; --muted: #56607a; --white: #ffffff; --up: #3dd69a; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: #fff; color-scheme: light; }
+body { color: var(--ink); font: 14px/1.55 "Work Sans", Inter, "Helvetica Neue", sans-serif; }
+img { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, h4 { line-height: 1.12; letter-spacing: -.02em; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid transparent; font: 600 13px/1 "Work Sans", Inter, sans-serif; cursor: pointer; white-space: nowrap; }
+.btn-white { background: #fff; color: var(--ink); }
+.btn-ghost { border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.04); color: #fff; }
+.btn-ink { background: var(--ink); color: #fff; }
+
+.top { position: relative; padding: 16px 28px 0; color: #fff; overflow: hidden;
+  background: radial-gradient(70% 90% at 0% 55%, rgba(43,167,176,.75), transparent 60%), radial-gradient(90% 70% at 70% 0%, #16346f, transparent 70%), linear-gradient(180deg, var(--navy) 0%, #142d61 55%, #3a5a8c 78%, #ffffff 100%); }
+.nav { position: relative; z-index: 3; display: flex; align-items: center; gap: 26px; padding: 10px 14px; border-radius: 12px; background: rgba(10,22,52,.55); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(10px); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: .04em; }
+.brand svg { width: 26px; height: 26px; }
+.nav ul { display: flex; gap: 22px; list-style: none; font-size: 13px; color: #d8def0; }
+.nav .end { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.hero { position: relative; z-index: 2; display: grid; grid-template-columns: 1.05fr 1fr; gap: 24px; max-width: 1120px; margin: 0 auto; padding: 58px 0 0; min-height: 640px; }
+.copy h1 { font-size: 52px; font-weight: 600; max-width: 520px; }
+.copy > p { margin-top: 14px; color: #c9d3ee; font-size: 16px; max-width: 420px; }
+.stats { display: flex; gap: 34px; margin: 30px 0 32px; }
+.stats b { display: block; font-size: 22px; font-weight: 600; }
+.stats span { color: #b5c0e0; font-size: 12px; }
+.copy .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.port { position: absolute; left: 0; right: 0; bottom: 0; height: 330px; z-index: 1; opacity: .55; -webkit-mask: linear-gradient(0deg, transparent 2%, #000 45%, #000 62%, transparent); mask: linear-gradient(0deg, transparent 2%, #000 45%, #000 62%, transparent); }
+.port img { width: 100%; height: 100%; object-fit: cover; mix-blend-mode: screen; }
+
+.stage { position: relative; height: 600px; }
+.phone { position: absolute; left: 90px; top: 4px; width: 280px; height: 580px; padding: 9px; border-radius: 46px; background: #0b0d12; box-shadow: 0 40px 80px rgba(2,8,30,.55), 0 0 0 2px #3b4256 inset; }
+.screen { position: relative; height: 100%; border-radius: 38px; padding: 18px 16px; overflow: hidden; background: linear-gradient(180deg, #0e1c3d, #0b1430); color: #fff; }
+.island { width: 92px; height: 26px; margin: -8px auto 8px; border-radius: 20px; background: #000; }
+.bar { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; margin-top: -30px; margin-bottom: 26px; padding: 0 6px; }
+.screen h4 { font-size: 15px; } .screen h4 b { color: var(--up); }
+.tabs { display: flex; gap: 10px; margin: 10px 0; font-size: 10.5px; color: #8f9cc4; }
+.tabs span:first-child { color: #fff; border-bottom: 2px solid var(--aqua); }
+.item { display: grid; grid-template-columns: 26px 1fr auto; gap: 9px; align-items: center; margin-top: 8px; padding: 9px; border-radius: 10px; background: rgba(255,255,255,.07); font-size: 11px; }
+.item i { width: 26px; height: 26px; border-radius: 8px; background: rgba(142,224,221,.2); display: grid; place-items: center; font-style: normal; color: var(--aqua); }
+.item small { display: block; color: #9aa6cc; }
+.item b.up { color: var(--up); }
+.total { margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.05); }
+.total strong { display: block; font-size: 26px; letter-spacing: -.02em; }
+.total svg { width: 100%; margin-top: 6px; }
+.float { position: absolute; z-index: 4; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.18); background: rgba(190,210,255,.10); backdrop-filter: blur(14px) saturate(140%); box-shadow: 0 16px 40px rgba(2,8,30,.35); font-size: 12px; color: #fff; }
+.float small { display: block; color: #c2cdee; }
+.float b { font-size: 14px; }
+.f1 { left: 0; top: 140px; } .f2 { right: 4px; top: 240px; } .f3 { left: 26px; bottom: 76px; }
+.ok-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--up); }
+
+.trust { max-width: 1120px; margin: 0 auto; padding: 34px 28px 10px; }
+.trust p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.trust ul { display: flex; flex-wrap: wrap; gap: 10px; list-style: none; }
+.trust li { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 10px; background: #f4f7fb; font-weight: 600; font-size: 12.5px; }
+.trust li i { width: 22px; height: 22px; border-radius: 50%; }
+.why { max-width: 1120px; margin: 0 auto; padding: 56px 28px 70px; }
+.why h2 { font-size: 38px; font-weight: 700; }
+.why > p { color: var(--muted); margin-top: 8px; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 28px 0; }
+.card { padding: 20px; border-radius: 14px; background: linear-gradient(180deg, #f7f9fd, #eef3fa); border: 1px solid #e3e9f4; }
+.card i { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #fff; box-shadow: 0 4px 14px rgba(20,50,110,.08); color: var(--teal); font-style: normal; font-size: 18px; }
+.card h3 { font-size: 16px; margin: 30px 0 6px; }
+.card p { color: var(--muted); font-size: 12.5px; }
+
+.social { background: radial-gradient(60% 80% at 90% 100%, rgba(142,170,214,.55), transparent 60%), linear-gradient(180deg, #0a1838, #19356c 70%, #5b739c); color: #fff; padding: 66px 28px; }
+.social .in { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1.25fr; gap: 30px; align-items: center; }
+.social h2 { font-size: 40px; font-weight: 700; }
+.social p { margin: 14px 0 22px; color: #c6d0ea; max-width: 360px; }
+.panel { position: relative; padding: 22px; border-radius: 18px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.06); backdrop-filter: blur(10px); }
+.panel h4 { font-size: 15px; }
+.panel svg { width: 100%; height: 190px; margin-top: 10px; }
+.seg { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.seg span { padding: 4px 10px; border-radius: 20px; background: rgba(255,255,255,.07); font-size: 11px; color: #c6d0ea; }
+.seg span.on { background: #fff; color: var(--ink); }
+.chip { position: absolute; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(12px); font-size: 12px; }
+.chip b { display: block; } .chip span { color: var(--up); }
+
+.prime { background: #101218; color: #fff; padding: 66px 28px; }
+.prime .in { max-width: 1120px; margin: 0 auto; }
+.prime h2 { font-size: 34px; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 28px; }
+.grad { display: flex; flex-direction: column; justify-content: space-between; min-height: 220px; padding: 20px; border-radius: 14px; color: var(--ink); font-weight: 600; }
+.grad b { font-size: 30px; }
+.g1 { background: radial-gradient(80% 60% at 30% 30%, #fff8e6, transparent), linear-gradient(135deg, #d9c49a, #f1e6c9 55%, #c9b88f); }
+.g2 { background: radial-gradient(60% 70% at 70% 30%, #e9fffd, transparent), linear-gradient(135deg, #8fd0d8, #c8eef0 50%, #7ab8c9); }
+.g3 { background: radial-gradient(60% 70% at 30% 70%, #f3f0ff, transparent), linear-gradient(135deg, #b4aef0, #dcd8fa 50%, #a29ae6); }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 24px 28px; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 980px) {
+  .nav ul { display: none; }
+  .hero { grid-template-columns: minmax(0, 1fr); } .social .in { grid-template-columns: minmax(0, 1fr); }
+  .cards { grid-template-columns: 1fr 1fr; } .three { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .top { padding: 10px 12px 0; } .nav .btn-ghost { display: none; } .copy h1 { font-size: 34px; } .stats { gap: 18px; }
+  .stage { height: 490px; } .phone { left: 50%; transform: translateX(-50%) scale(.82); transform-origin: top center; }
+  .f1 { left: 0; top: 112px; } .f2 { right: 0; top: 196px; } .f3 { left: 0; bottom: 44px; }
+  .cards { grid-template-columns: 1fr; } .why h2, .social h2 { font-size: 28px; } .chip { position: static; display: inline-block; margin-top: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <nav class="nav" data-part="nav">
+    <a class="brand" href="#"><svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#fff"/><path d="M13 4l5 15-5-3-5 3z" fill="#122a5c"/></svg>PELORUS</a>
+    <ul><li>Products</li><li>Tracking</li><li>Ports</li><li>Customs</li><li>Company</li></ul>
+    <div class="end" data-part="buttons"><button class="btn btn-ghost">Log in</button><button class="btn btn-white">Get started →</button></div>
+  </nav>
+  <div class="port" data-part="pictures"><img src="{{img:port}}" alt=""></div>
+  <div class="hero">
+    <div class="copy" data-part="type">
+      <h1>Track every container, from quay to door</h1>
+      <p>Live positions, customs status and arrival times for every box you've booked, on one quiet screen.</p>
+      <div class="stats" data-part="numbers"><div><b>0</b><span>Hidden fees</span></div><div><b>1,400+</b><span>Ports covered</span></div><div><b>99.2%</b><span>On-time alerts</span></div></div>
+      <div class="row" data-part="buttons"><button class="btn btn-white">Track a shipment</button><button class="btn btn-ghost">Book a demo</button></div>
+    </div>
+    <div class="stage" data-part="layout">
+      <div class="phone">
+        <div class="screen">
+          <div class="island"></div>
+          <div class="bar"><span>9:41</span><span>●●● ▮</span></div>
+          <h4>Your fleet is on time <b>+11%</b></h4>
+          <div class="tabs"><span>Watching</span><span>Arriving</span><span>Held</span><span>Done</span></div>
+          <div class="item"><i>⛴</i><div>MV Nordlys<small>Rotterdam → Singapore</small></div><b class="up">On time</b></div>
+          <div class="item"><i>▤</i><div>PLRU 448 120-3<small>Customs, Valencia</small></div><b>2 h</b></div>
+          <div class="item"><i>❄</i><div>Reefer 40 ft<small>Holding 4 °C</small></div><b class="up">OK</b></div>
+          <div class="total"><small style="color:#9aa6cc;font-size:11px">Volume in transit</small><strong>38,626 TEU</strong>
+            <svg viewBox="0 0 220 70" aria-hidden="true"><path d="M0 58L18 52 34 55 52 40 68 44 86 30 104 36 122 22 138 28 156 18 174 24 192 10 220 6V70H0Z" fill="rgba(61,214,154,.18)"/><path d="M0 58L18 52 34 55 52 40 68 44 86 30 104 36 122 22 138 28 156 18 174 24 192 10 220 6" fill="none" stroke="#3dd69a" stroke-width="2"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="float f1" data-part="glass"><small>Rotterdam → Singapore</small><b><span class="ok-dot"></span>ETA 6 days</b></div>
+      <div class="float f2" data-part="glass"><small>Customs, Valencia</small><b>Cleared ✓</b></div>
+      <div class="float f3" data-part="glass"><small>Gate move · 14:02</small><b>Loaded on Bay 18</b></div>
+    </div>
+  </div>
+</div>
+
+<section class="trust" data-part="details">
+  <p>Shipping teams that check Pelorus every morning</p>
+  <ul><li><i style="background:#122a5c"></i>Meridian Freight</li><li><i style="background:#1f7f8f"></i>Saltline Logistics</li><li><i style="background:#b33a2b"></i>Kestrel Foods</li><li><i style="background:#c88a1e"></i>Orchard &amp; Sons</li><li><i style="background:#4b3fa0"></i>Northwind Textiles</li></ul>
+</section>
+
+<section class="why">
+  <h2>Why Pelorus?</h2>
+  <p>Fewer emails to carriers, fewer surprises at the gate.</p>
+  <div class="cards" data-part="cards">
+    <article class="card"><i>⚓</i><h3>1,400 ports</h3><p>Berth and gate events from terminals on every main route.</p></article>
+    <article class="card"><i>◷</i><h3>Honest ETAs</h3><p>Arrival times learned from weather, queues and past voyages.</p></article>
+    <article class="card"><i>✓</i><h3>Customs in view</h3><p>Holds and releases the moment they happen, with the reason.</p></article>
+    <article class="card"><i>☏</i><h3>People who answer</h3><p>A named desk for your account, day and night.</p></article>
+  </div>
+  <button class="btn btn-ink">See how it works</button>
+</section>
+
+<section class="social">
+  <div class="in">
+    <div>
+      <h2>Follow the routes that run best</h2>
+      <p>Compare lanes by real transit time and dwell, then book the one your goods will thank you for.</p>
+      <button class="btn btn-white">Compare routes</button>
+    </div>
+    <div class="panel" data-part="numbers">
+      <h4>Transit time, Rotterdam → Singapore</h4>
+      <svg viewBox="0 0 500 190" preserveAspectRatio="none" aria-label="Transit time over eight months">
+        <g stroke="rgba(255,255,255,.12)"><path d="M0 30H500M0 75H500M0 120H500M0 165H500"/></g>
+        <path d="M0 132C40 120 60 140 100 118S160 92 200 104 262 70 300 86 380 46 420 62 470 40 500 34" fill="none" stroke="#8ee0dd" stroke-width="2.5"/>
+        <path d="M0 150C50 146 90 158 140 140S220 136 270 128 350 116 420 120 470 100 500 104" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5" stroke-dasharray="4 5"/>
+      </svg>
+      <div class="seg"><span>1M</span><span>3M</span><span class="on">6M</span><span>1Y</span></div>
+      <div class="chip" style="right:-12px;top:-18px"><b>Cape route</b><span>+4 days, no queue</span></div>
+      <div class="chip" style="left:-18px;bottom:66px"><b>Suez route</b><span>26 days median</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="prime">
+  <div class="in">
+    <h2>What we take off your desk</h2>
+    <div class="three" data-part="cards">
+      <article class="grad g1"><b>01</b><span>Booking and space</span></article>
+      <article class="grad g2"><b>02</b><span>Customs paperwork</span></article>
+      <article class="grad g3"><b>03</b><span>Arrival and delivery</span></article>
+    </div>
+  </div>
+</section>
+
+<footer data-part="details"><span>Pelorus freight tracking</span><span>Concept page · 2026</span></footer>
+</body>
+</html>

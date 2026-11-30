@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Physics Sandbox</title>
+<style>
+  body { display: flex; flex-direction: column; height: 100vh; margin: 0; overflow: hidden; background: #0d0f12; color: #e9ecef; font: 13px system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: center; padding: 8px; background: #161a20; border-bottom: 1px solid #2b313b; }
+  span, label { display: flex; gap: 4px; align-items: center; color: #8a929c; }
+  button { padding: 6px 9px; border: 1px solid #2b313b; border-radius: 8px; background: #1f242c; color: #e9ecef; font: inherit; cursor: pointer; }
+  button:hover, [aria-pressed="true"] { border-color: #5fd3ff; }
+  [aria-pressed="true"] { background: #5fd3ff; color: #062430; font-weight: 600; }
+  input { width: 70px; accent-color: #5fd3ff; }
+  canvas { display: block; margin: auto; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<header>
+  <span id="modes"></span><span id="tools"></span>
+  <span><button id="act"></button><button id="pause">Pause (P)</button><button id="clear">Clear (C)</button></span>
+  <label>Gravity <input type="range" id="gravity" min="0" max="2" step="0.05"></label>
+  <label>Friction <input type="range" id="friction" min="0" max="1" step="0.05"></label>
+  <label>Bounce <input type="range" id="bounce" min="0" max="1" step="0.05"></label>
+</header>
+<canvas id="world" tabindex="0" aria-label="Physics world"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.20.0/build/matter.min.js"></script>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "Physics Sandbox";
+const W = 1200, H = 680; // the world's size in units; the canvas scales it to fit the window
+const COLORS = { bg: "#0f1217", solid: "#283039", edge: "#45505f", text: "#eef1f4", dim: "#8a929c", gold: "#ffd166",
+  shapes: ["#5fd3ff", "#ff8a5b", "#ffd166", "#7bd88f", "#b48cff", "#ff5f8f"] };
+const START = { gravity: 1, friction: 0.1, bounce: 0.3 }; // the sliders as the page opens
+const TOOLS = ["circle", "box", "polygon"]; // keys 1, 2 and 3
+const SLOTS = [10, 50, 100, 250, 1000, 250, 100, 50, 10]; // plinko: each slot's score, left to right
+const SLING = { x: 210, y: 470, pull: 140, power: 0.2 }; // the slingshot: where, how far it pulls, speed per unit pulled
+
+// ===== The world (Matter.js) and its parts =====
+const { Engine, Bodies, Body, Composite, Constraint, Query } = Matter;
+const engine = Engine.create({ positionIterations: 8, velocityIterations: 6 }), world = engine.world, STEP = 1000 / 60;
+const now = { ...START };
+let mode, tool = "circle", paused = false, stats = {}, blocks = [], drag = null;
+const sling = { a: 0.25, len: 130, ready: true, wait: 0, held: false }; // aim (radians up), pull, loaded
+const rand = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const add = (b) => (Composite.add(world, b), b);
+const fixed = { isStatic: true, friction: 1, restitution: 0 }; // so the sliders' friction and bounce decide
+const solid = (x, y, w, h, angle = 0) => add(Bodies.rectangle(x, y, w, h, { ...fixed, angle }));
+const peg = (x, y, r) => add(Bodies.circle(x, y, r, fixed));
+const ramp = (x1, y1, x2, y2) => solid((x1 + x2) / 2, (y1 + y2) / 2, Math.hypot(x2 - x1, y2 - y1), 16, Math.atan2(y2 - y1, x2 - x1));
+const loose = () => Composite.allBodies(world).filter((b) => !b.isStatic);
+const mine = () => loose().filter((b) => b.mine); // the player's: Clear takes these
+function shape(kind, x, y, s = rand(16, 28)) { // a "circle", "box" or "polygon" at x, y; s is about its radius
+  const o = { friction: now.friction, restitution: now.bounce, angle: rand(0, 3) };
+  const b = add(kind === "box" ? Bodies.rectangle(x, y, s * 1.7, s * 1.7, o) : kind === "polygon" ? Bodies.polygon(x, y, 3 + Math.floor(rand(0, 4)), s * 1.15, o) : Bodies.circle(x, y, s, o));
+  return Object.assign(b, { mine: true, color: COLORS.shapes[Math.floor(rand(0, 6))] });
+}
+const scored = (b, color) => Object.assign(b, { scored: true, gone: 0.6, color }); // it flares up, then goes
+
+// ===== The modes: build, press (else a shape drops), action (Space), check (each body), update (each step) =====
+const MODES = {
+  sandbox: { name: "Sandbox", act: "Drop", hint: "Click to drop a shape",
+    build() { solid(330, 300, 360, 18, 0.2); solid(870, 430, 360, 18, -0.2); for (let i = 0; i < 6; i++) shape(TOOLS[i % 3], 470 + i * 52, 80 + (i % 2) * 50); },
+    action: () => shape(tool, pointer.x, 60), hud: () => `${mine().length} shapes` },
+  plinko: { name: "Plinko", act: "Drop ball", hint: "Click to drop a ball · each slot scores its number",
+    build() {
+      for (let r = 0; r < 8; r++) for (let x = r % 2 ? 37.5 : 75; x < W - 20; x += 75) peg(x, 120 + r * 52, 6);
+      for (let i = 1; i < SLOTS.length; i++) { solid(i * W / SLOTS.length, H - 55, 8, 110); peg(i * W / SLOTS.length, H - 112, 5); }
+    },
+    press(x) { shape(tool, clamp(x + rand(-3, 3), 20, W - 20), 40, 14); stats.balls++; },
+    action() { this.press(pointer.x); },
+    check(b) { // a body down in a slot scores it
+      if (b.scored || b.position.y < H - 45) return;
+      stats.score += SLOTS[clamp(Math.floor(b.position.x / (W / SLOTS.length)), 0, SLOTS.length - 1)];
+      scored(b, COLORS.gold);
+    },
+    hud: () => `Score ${stats.score} · ${stats.balls} balls` },
+  slingshot: { name: "Slingshot", act: "Shoot", hint: "Pull the ball back and let go · knock the blocks down",
+    build() {
+      solid(950, 590, 360, 24);
+      blocks = [];
+      [4, 3, 2, 1].forEach((n, row) => { for (let i = 0; i < n; i++) {
+        const b = add(Bodies.rectangle(950 + (i - (n - 1) / 2) * 46, 556 - row * 44, 44, 44, { friction: now.friction, restitution: now.bounce }));
+        blocks.push(Object.assign(b, { color: COLORS.shapes[(row + i) % 6], home: b.position.y }));
+      } });
+    },
+    action: () => launch(),
+    update() { // a block that dropped or tipped over is down
+      stats.down = blocks.filter((b) => (b.down = b.down || b.position.y > b.home + 15 || Math.abs(b.angle) > 0.5)).length;
+      if (!sling.ready && (sling.wait -= STEP / 1000) <= 0) sling.ready = true;
+    },
+    hud: () => `${stats.down} of ${blocks.length} blocks down · ${stats.shots} shots` },
+  marble: { name: "Marble run", act: "Release marble", hint: "Space releases a marble · drop shapes in its way",
+    build() { ramp(0, 130, 700, 253); ramp(W, 300, 480, 427); ramp(0, 470, 700, 593); solid(680, 652, 10, 56); solid(1060, 652, 10, 56); },
+    action() { Object.assign(shape("circle", 60, 50, 14), { marble: true, friction: 0, color: "#e9f4ff" }); stats.marbles++; }, // marbles slide, polished
+    check(b) { if (b.marble && !b.scored && b.position.x > 685 && b.position.x < 1055 && b.position.y > 625) { stats.goals++; scored(b, COLORS.shapes[3]); } },
+    hud: () => `${stats.goals} of ${stats.marbles} marbles in the goal` },
+};
+const slingBall = () => [SLING.x - Math.cos(sling.a) * sling.len, SLING.y + Math.sin(sling.a) * sling.len]; // where the loaded ball sits
+const shot = () => ({ x: Math.cos(sling.a) * sling.len * SLING.power, y: -Math.sin(sling.a) * sling.len * SLING.power }); // its speed, let go
+function launch() { // the slingshot's shot, as it's aimed
+  if (mode !== "slingshot" || !sling.ready) return null;
+  const b = Object.assign(shape("circle", ...slingBall(), 18), { color: COLORS.gold });
+  Body.setDensity(b, 0.004);
+  Body.setVelocity(b, shot());
+  Object.assign(sling, { ready: false, held: false, wait: 1 });
+  stats.shots++;
+  return b;
+}
+function setMode(name) {
+  if (!MODES[name]) return;
+  Object.assign(sling, { ready: true, held: false });
+  mode = name; drag = null;
+  Composite.clear(world, false, true);
+  Engine.clear(engine);
+  stats = { score: 0, balls: 0, shots: 0, down: 0, goals: 0, marbles: 0 };
+  solid(W / 2, H + 30, W + 200, 60); solid(-30, H / 2 - 400, 60, H + 800); solid(W + 30, H / 2 - 400, 60, H + 800); // walls just outside the view
+  MODES[name].build();
+  ui();
+}
+function clearShapes() { for (const b of mine()) Composite.remove(world, b); if (drag) Composite.remove(world, drag); drag = null; }
+function setSlider(name, v) { // gravity is the world's; friction and bounce are every loose body's
+  now[name] = +v;
+  document.getElementById(name).value = v;
+  engine.gravity.y = now.gravity;
+  for (const b of loose()) { b.friction = b.marble ? 0 : now.friction; b.restitution = now.bounce; }
+}
+
+// ===== One step of the world =====
+function tick() {
+  const m = MODES[mode], dt = STEP / 1000;
+  Engine.update(engine, STEP);
+  for (const b of loose()) {
+    if (b.position.y > H + 400 || Math.abs(b.position.x - W / 2) > W) Composite.remove(world, b); // out of the world
+    else if (b.gone !== undefined && (b.gone -= dt) <= 0) Composite.remove(world, b);
+    else if (m.check) m.check(b);
+  }
+  if (m.update) m.update();
+}
+
+// ===== Canvas that fits the window, and input =====
+const canvas = document.getElementById("world"), ctx = canvas.getContext("2d"), $ = (s) => document.querySelector(s);
+function fit() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), scale = Math.max(0.1, Math.min(innerWidth / W, (innerHeight - $("header").offsetHeight) / H));
+  canvas.style.width = Math.floor(W * scale) + "px"; canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr); canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in world units from here on
+}
+addEventListener("resize", fit);
+const pointer = { x: W / 2, y: 60 }; // in world units
+addEventListener("keydown", (e) => {
+  const k = e.code;
+  if (/^(BUTTON|INPUT)$/.test(e.target.tagName)) return; // a focused button or slider takes its own keys
+  if (k === "Space") { if (!e.repeat) MODES[mode].action?.(); }
+  else if (k === "KeyP" || k === "Escape") paused = !paused;
+  else if (k === "KeyC" || k === "Delete") clearShapes();
+  else if (/^Digit[1-3]$/.test(k)) tool = TOOLS[k[5] - 1];
+  else return;
+  e.preventDefault();
+  ui();
+});
+function aim(e) { const r = canvas.getBoundingClientRect(); pointer.x = (e.clientX - r.left) / r.width * W; pointer.y = (e.clientY - r.top) / r.height * H; }
+canvas.addEventListener("pointerdown", (e) => { // pull the sling, drag a body on a spring, or the mode's press
+  aim(e); canvas.focus();
+  const [bx, by] = slingBall(), body = Query.point(loose(), pointer)[0];
+  if (mode === "slingshot" && sling.ready && Math.hypot(pointer.x - bx, pointer.y - by) < 50) sling.held = true;
+  else if (body) drag = add(Constraint.create({ pointA: { ...pointer }, bodyB: body, pointB: { x: pointer.x - body.position.x, y: pointer.y - body.position.y }, length: 0.01, stiffness: 0.15, damping: 0.05 }));
+  else (MODES[mode].press || ((x, y) => shape(tool, x, y))).call(MODES[mode], pointer.x, pointer.y);
+});
+addEventListener("pointermove", (e) => {
+  aim(e);
+  if (drag) Object.assign(drag.pointA, pointer);
+  if (sling.held) { const dx = SLING.x - pointer.x, dy = pointer.y - SLING.y; sling.a = clamp(Math.atan2(dy, dx), -0.5, 1.3); sling.len = clamp(Math.hypot(dx, dy), 30, SLING.pull); }
+});
+const letGo = () => { if (drag) Composite.remove(world, drag); drag = null; if (sling.held) launch(); };
+addEventListener("pointerup", letGo);
+function ui() { // the bar's buttons
+  $("#modes").innerHTML = Object.entries(MODES).map(([k, m]) => `<button data-mode="${k}" aria-pressed="${k === mode}">${m.name}</button>`).join("");
+  $("#tools").innerHTML = TOOLS.map((t, i) => `<button data-tool="${t}" aria-pressed="${t === tool}">${i + 1} ${t}</button>`).join("");
+  $("#act").textContent = MODES[mode].act + " (Space)";
+  $("#pause").setAttribute("aria-pressed", paused);
+}
+$("header").addEventListener("click", (e) => {
+  const b = e.target.closest("button"), d = b && b.dataset;
+  if (!b) return;
+  if (d.mode) setMode(d.mode);
+  else if (d.tool) tool = d.tool;
+  else if (b.id === "act") MODES[mode].action?.();
+  else if (b.id === "pause") paused = !paused;
+  else clearShapes();
+  b.blur(); ui();
+});
+for (const k in START) $("#" + k).addEventListener("input", (e) => setSlider(k, e.target.value));
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "left", color = COLORS.text) {
+  ctx.font = `600 ${size}px system-ui, sans-serif`; ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function draw() {
+  const m = MODES[mode], g = ctx.createRadialGradient(W / 2, H / 3, 50, W / 2, H / 2, W * 0.7);
+  g.addColorStop(0, "#161b24"); g.addColorStop(1, COLORS.bg);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (mode === "plinko") SLOTS.forEach((v, i) => text(v, (i + 0.5) * W / SLOTS.length, H - 22, 20, "center", COLORS.gold));
+  if (mode === "marble") { ctx.fillStyle = "#7bd88f22"; ctx.fillRect(685, 600, 370, 80); text("GOAL", 870, 640, 18, "center", COLORS.shapes[3]); }
+  text(m.hint + " · drag shapes to throw them", 18, 52, 14, "left", COLORS.dim);
+  const glow = loose().length < 120;
+  for (const b of Composite.allBodies(world)) {
+    ctx.beginPath();
+    if (b.circleRadius) ctx.arc(b.position.x, b.position.y, b.circleRadius, 0, 7); else for (const v of b.vertices) ctx.lineTo(v.x, v.y);
+    ctx.closePath();
+    ctx.fillStyle = ctx.shadowColor = b.isStatic ? COLORS.solid : b.color;
+    ctx.shadowBlur = b.scored ? 40 : !b.isStatic && glow ? 12 : 0;
+    ctx.fill(); ctx.shadowBlur = 0;
+    if (!b.isStatic) { ctx.moveTo(b.position.x, b.position.y); ctx.lineTo(b.vertices[0].x, b.vertices[0].y); } // a spoke shows it turning
+    ctx.strokeStyle = b.isStatic ? COLORS.edge : "#ffffff70"; ctx.stroke();
+  }
+  if (mode === "slingshot") drawSling();
+  text(TITLE + "  ·  " + m.name + "  ·  " + (m.hud?.() ?? ""), 18, 24, 18);
+  if (paused) { ctx.fillStyle = "#0a0c10a0"; ctx.fillRect(0, 0, W, H); text("Paused · P to go on", W / 2, H / 2, 40, "center"); }
+}
+function drawSling() { // the fork, its band, the loaded ball and where it will fly
+  const [bx, by] = slingBall(), l = [SLING.x - 16, SLING.y - 8], r = [SLING.x + 16, SLING.y - 8];
+  ctx.strokeStyle = "#8a6a46"; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.beginPath();
+  ctx.moveTo(SLING.x, H); ctx.lineTo(SLING.x, SLING.y + 40); ctx.lineTo(...l); ctx.moveTo(SLING.x, SLING.y + 40); ctx.lineTo(...r); ctx.stroke();
+  ctx.lineWidth = 1;
+  if (!sling.ready) return;
+  ctx.strokeStyle = "#d9b38c"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(...l); ctx.lineTo(bx, by); ctx.lineTo(...r); ctx.stroke(); ctx.lineWidth = 1;
+  let x = bx, y = by, { x: vx, y: vy } = shot();
+  ctx.fillStyle = "#ffffff66";
+  for (let i = 1; i < 40; i++) { vx *= 0.99; vy = vy * 0.99 + 0.2778 * now.gravity; x += vx; y += vy; if (i % 3 === 0) ctx.fillRect(x - 2, y - 2, 4, 4); }
+  ctx.fillStyle = ctx.shadowColor = COLORS.gold; ctx.shadowBlur = 16; ctx.beginPath(); ctx.arc(bx, by, 18, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+let last = 0, acc = 0;
+function frame(t) {
+  acc = Math.min(acc + t - last, 250); // after a stall, don't run minutes of steps at once
+  last = t;
+  while (acc >= STEP) { if (!paused) tick(); acc -= STEP; }
+  draw();
+  requestAnimationFrame(frame);
+}
+document.title = TITLE;
+for (const k in START) setSlider(k, START[k]);
+setMode("sandbox");
+fit();
+requestAnimationFrame((t) => { last = t; frame(t); });
+// For tests and the console (step(ms) runs the world at once, paused or not).
+window.sim = { engine, sling, mode: setMode, launch, clear: clearShapes, set: setSlider, add: shape, shapes: mine,
+  get current() { return mode; }, get stats() { return stats; }, get blocks() { return blocks; }, step(ms) { for (let i = 0; i < ms / STEP; i++) tick(); } };
+</script>
+</body>
+</html>

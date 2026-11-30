@@ -208,11 +208,17 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 		emit(genEvent{Type: "note", Reason: note})
 	}
 	emit(genEvent{Type: "assigned", Device: cfg.DeviceID, DeviceName: cfg.DeviceName, Owner: cfg.Owner, Model: m.Name, Local: true})
-	opts := map[string]any{"num_ctx": ctxBucket(req.NeedCtx, m.CtxMax)}
+	numCtx := ctxBucket(req.NeedCtx, m.CtxMax)
+	opts := map[string]any{"num_ctx": numCtx}
 	for k, v := range req.Options {
 		opts[k] = v
 	}
-	stats, err := a.ollama.Client().ChatStream(ctx, m.Name, req.Messages, opts, req.Format, func(c, t string) {
+	turn := chatTurn{Options: opts, Format: req.Format, KeepAlive: "15m", Think: req.Think,
+		NoShift: req.NoShift && req.NeedCtx <= numCtx} // as the hub does (assignmentFor)
+	if !m.HasCap("thinking") {
+		turn.Think = ""
+	}
+	stats, err := a.ollama.Client().ChatStreamTurn(ctx, m.Name, req.Messages, turn, func(c, t string) {
 		emit(genEvent{Type: "delta", Content: c, Thinking: t})
 	})
 	if err != nil {

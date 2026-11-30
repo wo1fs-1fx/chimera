@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corvio · Plan, ship and measure</title>
+<style>
+/* ===== Tokens: change these first; everything below uses them ===== */
+:root {
+  color-scheme: dark;
+  --bg: #0e1013; --surface: #15181d; --raised: #1c2026; --border: #262b33; --border-strong: #363d47;
+  --text: #eceef1; --muted: #9ba3ae; --accent: #9b8cff; --accent-ink: #120d33; --accent-soft: #9b8cff24; --danger: #ff7a7a; --ok: #57d9a3;
+  --font: system-ui, sans-serif; --r: 12px; --nav-h: 64px;
+}
+
+/* ===== Base ===== */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); }
+h1, h2, h3, p, ul, figure { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+section, .wrap { max-width: 1120px; margin: 0 auto; padding: 80px 24px; }
+section { scroll-margin-top: var(--nav-h); }
+.muted, .card p, .lead, label, figcaption, .links a { color: var(--muted); }
+h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; }
+section > h2 { margin-bottom: 36px; text-align: center; }
+.sub { margin: -24px 0 36px; text-align: center; color: var(--muted); }
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 46px; padding: 0 22px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--raised); font-weight: 600; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: 0 8px 30px #9b8cff4d; }
+.card { padding: 26px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; }
+.card h3 { margin: 14px 0 4px; font-size: 18px; }
+.grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.icon { width: 46px; height: 46px; padding: 12px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); }
+svg * { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ===== Nav: sticky; on narrow screens, links behind a menu button ===== */
+.nav { position: sticky; top: 0; z-index: 10; background: #0e1013cc; backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav .wrap { display: flex; align-items: center; gap: 16px; height: var(--nav-h); padding-block: 0; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 18px; font-weight: 800; }
+.brand svg { padding: 5px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); }
+.links { display: flex; align-items: center; gap: 4px; }
+.links a { padding: 8px 12px; }
+.links .btn { height: 38px; color: var(--accent-ink); }
+.menu-btn { display: none; padding: 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: none; cursor: pointer; }
+@media (max-width: 760px) {
+  .menu-btn { display: block; }
+  .links { display: none; position: absolute; top: var(--nav-h); left: 0; right: 0; flex-direction: column; align-items: stretch; padding: 12px 24px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .nav.open .links { display: flex; }
+}
+
+/* ===== Hero ===== */
+.hero { padding: 110px 24px 90px; text-align: center; background: radial-gradient(620px 320px at 50% 25%, var(--accent-soft), transparent 70%); }
+.hero h1 { max-width: 880px; margin: 18px auto; font-size: clamp(38px, 6.6vw, 70px); line-height: 1.04; letter-spacing: -.03em; }
+.hero h1 span { color: var(--accent); }
+.lead { max-width: 620px; margin: 0 auto 32px; font-size: clamp(17px, 2vw, 20px); }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+
+/* ===== Showcase: the app, drawn with CSS and SVG ===== */
+.window { max-width: 900px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 18px; box-shadow: 0 30px 80px #0008, 0 0 70px var(--accent-soft); }
+.board { display: grid; gap: 18px; padding: 22px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stats div { padding: 12px 14px; background: var(--raised); border-radius: var(--r); color: var(--muted); font-size: 13px; }
+.stats b { display: block; color: var(--text); font-size: 22px; }
+.chart path { stroke: var(--accent); stroke-width: 2.5; }
+.chart path + path { fill: var(--accent-soft); stroke: none; }
+
+/* ===== Testimonials, pricing, FAQ, contact, footer ===== */
+figcaption { margin-top: 16px; font-size: 14px; }
+figcaption b { display: block; color: var(--text); }
+.tier { display: grid; gap: 14px; align-content: start; }
+.featured { position: relative; border-color: var(--accent); box-shadow: 0 20px 60px #9b8cff2e; }
+.tag { position: absolute; top: 26px; right: 26px; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; }
+.price b { color: var(--text); font-size: 40px; }
+.tier ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.tier li::before { content: "✓  "; color: var(--accent); }
+.faq { display: grid; gap: 10px; max-width: 760px; margin: 0 auto; }
+.q { display: flex; justify-content: space-between; width: 100%; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); font-weight: 600; text-align: left; cursor: pointer; }
+.q::after { content: "+"; color: var(--accent); transition: transform .2s; }
+.q[aria-expanded="true"]::after { transform: rotate(45deg); }
+.a { padding: 8px 20px; color: var(--muted); }
+.contact { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 40px; }
+.contact h2 { margin-bottom: 10px; }
+form { display: grid; gap: 14px; }
+label { display: grid; gap: 6px; font-size: 14px; }
+.input { width: 100%; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--bg); color: var(--text); }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+.err { color: var(--danger); font-size: 13px; }
+.thanks h3 { color: var(--ok); font-size: 22px; }
+footer { border-top: 1px solid var(--border); color: var(--muted); }
+footer .wrap { padding-block: 32px; }
+
+/* ===== Reveal on scroll: only with JavaScript, never with reduced motion ===== */
+.js .reveal { opacity: 0; transform: translateY(18px); transition: opacity .6s, transform .6s; }
+.js .reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .js .reveal { opacity: 1; transform: none; transition: none; }
+}
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="nav" id="top"><div class="wrap">
+  <a class="brand" href="#top"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M5 13l4 4 10-10" stroke-width="3"/></svg>Corvio</a>
+  <nav class="links" id="links"><a href="#features">Features</a><a href="#showcase">Product</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a class="btn btn-primary" href="#contact">Contact us</a></nav>
+  <button class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="links" aria-label="Menu"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</div></header>
+
+<main>
+<section class="hero">
+  <h1>Plan, ship and measure <span>in one calm place</span></h1>
+  <p class="lead">Your team's plans, releases and numbers together, so work moves and nobody chases updates.</p>
+  <div class="cta"><a class="btn btn-primary" href="#pricing">Start free</a><a class="btn" href="#showcase">See how it works</a></div>
+</section>
+
+<section id="features">
+  <h2>Everything a small team needs</h2>
+  <div class="grid">
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></svg><h3>Plans that stay true</h3><p>Goals break into tasks that update as people work.</p></article>
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><h3>Releases in a click</h3><p>Bundle finished work and tell everyone what shipped.</p></article>
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><h3>Numbers you trust</h3><p>Cycle time and on-time rate, counted for you.</p></article>
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><h3>Made for teams</h3><p>Roles, mentions and handoffs without the noise.</p></article>
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"/></svg><h3>Private by default</h3><p>Your data is encrypted and never sold.</p></article>
+    <article class="card reveal"><svg class="icon" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><h3>Fast everywhere</h3><p>Opens in a blink on a laptop or a phone.</p></article>
+  </div>
+</section>
+
+<section id="showcase">
+  <h2>The whole week at a glance</h2>
+  <div class="window reveal" aria-hidden="true">
+    <div class="board">
+      <div class="stats"><div>Shipped<b>128</b></div><div>On time<b>94%</b></div><div>Cycle<b>3.2 d</b></div></div>
+      <svg class="chart" width="100%" height="160" viewBox="0 0 300 100" preserveAspectRatio="none"><path d="M0 82L40 70 80 75 120 52 160 58 200 36 240 40 300 12" vector-effect="non-scaling-stroke"/><path d="M0 82L40 70 80 75 120 52 160 58 200 36 240 40 300 12V100H0z"/></svg>
+    </div>
+  </div>
+</section>
+
+<section id="testimonials">
+  <h2>Teams ship calmer</h2>
+  <div class="grid">
+    <figure class="card reveal"><blockquote>“We stopped holding status meetings. The board says it all.”</blockquote><figcaption><b>Mara Ilves</b>Product lead, design studio</figcaption></figure>
+    <figure class="card reveal"><blockquote>“Releases took a day of chasing. Now they take a click.”</blockquote><figcaption><b>Jonah Reyes</b>Founder, small agency</figcaption></figure>
+    <figure class="card reveal"><blockquote>“The first tool my engineers opened unasked.”</blockquote><figcaption><b>Priya Nand</b>Engineering manager</figcaption></figure>
+  </div>
+</section>
+
+<section id="pricing">
+  <h2>Plans that grow with you</h2><p class="sub">Try any plan free for 14 days. No card needed.</p>
+  <div class="grid">
+    <div class="card tier reveal"><h3>Starter</h3><p class="price"><b>$0</b> / month</p><ul><li>Up to 3 people</li><li>2 projects</li><li>Basic reports</li></ul><a class="btn" href="#contact">Start free</a></div>
+    <div class="card tier featured reveal"><span class="tag">Most popular</span><h3>Team</h3><p class="price"><b>$12</b> / person / month</p><ul><li>Unlimited projects</li><li>Releases and reports</li><li>Priority help</li></ul><a class="btn btn-primary" href="#contact">Start a trial</a></div>
+    <div class="card tier reveal"><h3>Business</h3><p class="price"><b>$29</b> / person / month</p><ul><li>Everything in Team</li><li>Single sign-on</li><li>A named contact</li></ul><a class="btn" href="#contact">Talk to us</a></div>
+  </div>
+</section>
+
+<section id="faq">
+  <h2>Questions, answered</h2>
+  <div class="faq">
+    <div><button class="q" aria-expanded="false">Is there a free plan?</button><p class="a" hidden>Yes: Starter is free for up to three people.</p></div>
+    <div><button class="q" aria-expanded="false">Can I change plans later?</button><p class="a" hidden>Any time: up at once, down at the end of the month.</p></div>
+    <div><button class="q" aria-expanded="false">Where is my data kept?</button><p class="a" hidden>On encrypted servers in the region you pick.</p></div>
+  </div>
+</section>
+
+<section id="contact" class="contact">
+  <div><h2>Talk to a person</h2><p class="muted">A demo, a question or a hello: we answer within a day.</p></div>
+  <div class="card">
+    <form id="contact-form" novalidate>
+      <label>Name<input class="input" name="name"><small class="err"></small></label>
+      <label>Email<input class="input" name="email" type="email"><small class="err"></small></label>
+      <label>Message<textarea class="input" name="message" rows="4"></textarea><small class="err"></small></label>
+      <button class="btn btn-primary" type="submit">Send message</button>
+    </form>
+    <div class="thanks" id="thanks" tabindex="-1" hidden><h3>Thanks, <span id="thanks-name"></span>!</h3><p>We'll write back to <span id="thanks-email"></span> within a day.</p></div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">© <span id="year">2026</span> Corvio</div></footer>
+
+<script>
+// ===== window.site, and the events that call it =====
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const nav = $(".nav"), menuBtn = $("#menu-btn"), form = $("#contact-form");
+const RULES = { // each field: [is it right?, what to say if not]
+  name: [(v) => v.length >= 2, "Please write your name."],
+  email: [(v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v), "That email doesn't look right."],
+  message: [(v) => v.length >= 10, "A few more words, please."],
+};
+const site = {
+  menu(open) { nav.classList.toggle("open", open); menuBtn.setAttribute("aria-expanded", open); },
+  openMenu: () => site.menu(true),
+  closeMenu: () => site.menu(false),
+  goTo(id) { site.closeMenu(); $("#" + id).scrollIntoView(); }, // smooth by the CSS, unless reduced motion
+  setFaq(i, open = true) { // answer i (from 0) open, the others closed
+    $$(".q").forEach((q, k) => { q.setAttribute("aria-expanded", k === i && open); q.nextElementSibling.hidden = !(k === i && open); });
+  },
+  submitForm(values = {}) { // fills in values, checks, says what's wrong or thanks (no server)
+    const errors = {};
+    for (const [name, [ok, why]] of Object.entries(RULES)) {
+      const f = form.elements[name];
+      if (name in values) f.value = values[name];
+      const bad = !ok(f.value.trim());
+      f.setAttribute("aria-invalid", bad);
+      f.nextElementSibling.textContent = bad ? why : "";
+      if (bad) errors[name] = why;
+    }
+    const wrong = Object.keys(errors);
+    if (wrong.length) form.elements[wrong[0]].focus();
+    else {
+      $("#thanks-name").textContent = form.elements.name.value.trim();
+      $("#thanks-email").textContent = form.elements.email.value.trim();
+      form.hidden = true;
+      $("#thanks").hidden = false;
+      $("#thanks").focus();
+    }
+    return { ok: !wrong.length, errors };
+  },
+};
+window.site = site;
+
+menuBtn.addEventListener("click", () => site.menu(!nav.classList.contains("open")));
+$("#links").addEventListener("click", (e) => { if (e.target.closest("a")) site.closeMenu(); });
+document.addEventListener("pointerdown", (e) => { if (!nav.contains(e.target)) site.closeMenu(); });
+document.addEventListener("keydown", (e) => { if (e.code === "Escape" && nav.classList.contains("open")) { site.closeMenu(); menuBtn.focus(); } });
+$$(".q").forEach((q, i) => q.addEventListener("click", () => site.setFaq(i, q.getAttribute("aria-expanded") !== "true")));
+form.addEventListener("submit", (e) => { e.preventDefault(); site.submitForm(); });
+$("#year").textContent = new Date().getFullYear();
+
+// Reveal on scroll: things fade up as they come into view (the CSS shows them at once for reduced motion).
+document.documentElement.classList.add("js");
+const seen = "IntersectionObserver" in window && new IntersectionObserver((list) => list.forEach((e) => {
+  if (e.isIntersecting) { e.target.classList.add("in"); seen.unobserve(e.target); }
+}), { rootMargin: "0px 0px -8% 0px" });
+$$(".reveal").forEach((el) => (seen ? seen.observe(el) : el.classList.add("in")));
+</script>
+</body>
+</html>

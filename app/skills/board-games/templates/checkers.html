@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkers</title>
+<style>
+  :root { --sq: min(10.5vmin, 72px); }
+  body { margin: 0; min-height: 100vh; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 28px; padding: 16px;
+    background: #101318; color: #eef1f4; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #board { display: grid; grid-template-columns: repeat(8, var(--sq)); border: 10px solid #0a0c10; border-radius: 12px; touch-action: none; }
+  #board div { height: var(--sq); display: grid; place-items: center; }
+  #board div::before, #board div::after { grid-area: 1 / 1; } /* the piece and its crown, or a dot, on top of each other */
+  .l { background: #aab3c2; } .d { background: #384354; } .last { box-shadow: inset 0 0 0 99px #ffd16633; }
+  .you::before, .cpu::before { content: ""; width: 76%; height: 76%; border-radius: 50%; box-shadow: inset 0 -4px 0 #0005, inset 0 0 0 5px #fff3, 0 4px 8px #0009; }
+  .you::before { background: radial-gradient(circle at 40% 35%, #ff9584, #e0483c 55%, #a32b22); }
+  .cpu::before { background: radial-gradient(circle at 40% 35%, #fff, #e8e2d4 55%, #b3aa96); }
+  .king::after { content: "♚"; font: calc(var(--sq) * .4)/1 "Apple Symbols", "Segoe UI Symbol", "DejaVu Sans", serif; color: #ffd166; text-shadow: 0 1px 2px #000a; }
+  .can::before { box-shadow: 0 0 0 3px #5fd3ff88, 0 4px 8px #0009; } .sel::before { box-shadow: 0 0 0 4px #5fd3ff, 0 0 22px #5fd3ff; }
+  .gone::before { opacity: .35; } .dot::after { content: ""; width: 26%; height: 26%; border-radius: 50%; background: #5fd3ffaa; }
+  aside { width: 300px; display: grid; gap: 10px; } h1 { margin: 0; font-size: 30px; } #status { font-size: 22px; font-weight: 800; }
+  .dim { color: #8a929c; }
+  button { font: 700 15px system-ui, sans-serif; color: inherit; background: #1e242e; border: 0; border-radius: 10px; padding: 11px 14px; margin: 0 4px 4px 0; cursor: pointer; }
+  .main { background: #5fd3ff; color: #101318; }
+  .over { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: #0a0c10e0; }
+  .over h1 { font-size: 64px; } .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<aside>
+  <h1>Checkers</h1>
+  <div id="status"></div>
+  <div id="count" class="dim"></div>
+  <div><button id="undo">Undo (U)</button><button id="newGame">New game (N)</button></div>
+</aside>
+<div id="title" class="over">
+  <h1>Checkers</h1>
+  <div>Take all the computer's pieces, or leave it no move. Taking is a must when you can.</div>
+  <div class="dim">Tap your piece, then each square it lands on · a man that reaches the far side is crowned and moves both ways</div>
+  <div class="dim">U takes back a move · N starts a new game</div>
+  <div><button id="play" class="main">Play (Space)</button></div>
+</div>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const AI_DEPTH = 4, AI_MS = 800; // moves the computer looks ahead, and its most milliseconds
+const CPU_MS = 300;              // a pause before it thinks, so your move shows
+const MAN = 100, KING = 160;     // what a piece is worth to the computer
+const DRAW_MOVES = 40;           // this many moves each with no capture and no new king is a draw
+// The board at the start, row by row from the top: x your man, X your king, o the computer's man, O its king, "." empty.
+const START = [".o.o.o.o", "o.o.o.o.", ".o.o.o.o", "........", "........", "x.x.x.x.", ".x.x.x.x", "x.x.x.x."].join("");
+const parse = (text) => [...text].map((ch) => ({ x: 1, X: 2, o: -1, O: -2 })[ch] || 0);
+
+// ===== The rules =====
+// The board: 64 squares row by row from the top left, each 0 (empty), 1 (your man), 2 (your king), -1 (the computer's man) or
+// -2 (its king). Pieces stand on the dark squares. You (side 1) start at the bottom and move up; the computer (-1) moves down.
+// A move: { path: the squares it stands on, from first; caps: the squares of the pieces it takes; crown: true if it becomes a king }.
+const on = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+// The legal moves of side s. A man moves and takes forwards, a king both ways, one square diagonally; it takes by jumping over
+// a piece to the empty square beyond, and goes on jumping while it can. Taking is a must; a man made a king stops there.
+function moves(b, s) {
+  const jumps = [], steps = [];
+  b.forEach((p, i) => {
+    if (Math.sign(p) !== s) return;
+    const rows = p === 2 * s ? [-1, 1] : [-s], last = s === 1 ? 0 : 7, man = p === s;
+    const hop = (at, path, caps) => { // every way to jump on from square `at`
+      let more = false;
+      for (const dr of rows) for (const dc of [-1, 1]) {
+        const r = (at >> 3) + 2 * dr, c = (at & 7) + 2 * dc, over = at + 8 * dr + dc, to = r * 8 + c;
+        if (!on(r, c) || Math.sign(b[over]) !== -s || caps.includes(over) || (b[to] && to !== i)) continue;
+        more = true;
+        hop(to, [...path, to], [...caps, over]);
+      }
+      if (!more && caps.length) jumps.push({ path, caps, crown: man && at >> 3 === last });
+    };
+    hop(i, [i], []);
+    for (const dr of rows) for (const dc of [-1, 1]) {
+      const r = (i >> 3) + dr, c = (i & 7) + dc;
+      if (on(r, c) && !b[r * 8 + c]) steps.push({ path: [i, r * 8 + c], caps: [], crown: man && r === last });
+    }
+  });
+  return jumps.length ? jumps : steps;
+}
+// The board after a move (a new one, so undo can keep the old).
+function play(b, m) {
+  const n = b.slice(), from = m.path[0], to = m.path[m.path.length - 1], p = b[from];
+  n[from] = 0;
+  for (const c of m.caps) n[c] = 0;
+  n[to] = m.crown ? 2 * p : p;
+  return n;
+}
+
+// ===== The computer: minimax with alpha-beta =====
+// How good a board is for side s: its pieces, how far its men have come, men kept on the back row, and kings near the enemy.
+function evaluate(b, s) {
+  let v = 0;
+  b.forEach((p, i) => {
+    const come = p > 0 ? 7 - (i >> 3) : i >> 3; // rows a man has come from its own side
+    if (p) v += Math.sign(p) * (Math.abs(p) === 2 ? KING : MAN + come * 6 + (come ? 0 : 8));
+    if (Math.abs(p) === 2) { // a king does better near the closest enemy piece, so it goes hunting
+      let near = 8;
+      b.forEach((q, j) => { if (Math.sign(q) === -Math.sign(p)) near = Math.min(near, Math.max(Math.abs((i >> 3) - (j >> 3)), Math.abs((i & 7) - (j & 7)))); });
+      v -= Math.sign(p) * near * 4;
+    }
+  });
+  return v * s;
+}
+const WIN = 1e5;
+let stopAt = 0;
+function search(b, s, depth, alpha, beta, ply) {
+  if (performance.now() > stopAt) throw "out of time";
+  const list = moves(b, s);
+  if (!list.length) return ply - WIN; // no move left (or no piece): lost, and a later loss is better
+  if (depth <= 0 && (!list[0].caps.length || ply > 30)) return evaluate(b, s); // with a capture waiting, it looks on
+  for (const m of list) {
+    alpha = Math.max(alpha, -search(play(b, m), -s, depth - 1, -beta, -alpha, ply + 1));
+    if (alpha >= beta) break;
+  }
+  return alpha;
+}
+// The computer's move for side s: it looks 1, 2, ... AI_DEPTH moves ahead until AI_MS is up, and keeps the last full answer.
+function think(b, s, depth = AI_DEPTH, ms = AI_MS) {
+  const list = moves(b, s).sort((x, y) => y.caps.length - x.caps.length);
+  let best = list[0];
+  stopAt = performance.now() + ms;
+  try {
+    for (let d = 1; d <= depth && list.length > 1; d++) {
+      let alpha = -Infinity, top = null;
+      for (const m of list) {
+        const v = -search(play(b, m), -s, d - 1, -Infinity, -alpha, 1);
+        if (v > alpha) { alpha = v; top = m; }
+      }
+      best = top;
+      list.sort((x, y) => (y === top) - (x === top)); // looked at first next time
+      if (alpha > WIN / 2) break; // a win: no need to look further
+    }
+  } catch (e) { if (e !== "out of time") throw e; }
+  return best;
+}
+
+// ===== The game =====
+const $ = (id) => document.getElementById(id), board = $("board");
+board.innerHTML = "<div></div>".repeat(64);
+const game = {
+  state: "title", // title, playing, over
+  board: parse(START), turn: 1, history: [], path: [], last: null, quiet: 0, result: "", timer: 0,
+  play() { this.load(START); },
+  load(text, turn = 1) { // set up a board written as START is, with turn 1 (you) or -1 (the computer) to move
+    Object.assign(this, { state: "playing", board: parse(text), turn, history: [], path: [], last: null, quiet: 0 });
+    this.next();
+  },
+  moves() { return moves(this.board, this.turn); },
+  // A tap on square i: pick up one of your pieces that can move, then tap each square it lands on.
+  click(i) {
+    if (this.state !== "playing" || this.turn !== 1) return;
+    const legal = moves(this.board, 1), fits = legal.filter((m) => this.path.every((sq, k) => m.path[k] === sq));
+    if (this.path.length && fits.some((m) => m.path[this.path.length] === i)) {
+      this.path.push(i);
+      const done = fits.find((m) => m.path.length === this.path.length && m.path[this.path.length - 1] === i);
+      if (done) return this.make(done);
+    } else if (this.path.length < 2 || i === this.path[0]) this.path = legal.some((m) => m.path[0] === i) && this.path[0] !== i ? [i] : [];
+    render();
+  },
+  make(m) {
+    this.history.push({ board: this.board, turn: this.turn, quiet: this.quiet, last: this.last });
+    Object.assign(this, { board: play(this.board, m), turn: -this.turn, last: m, path: [], quiet: m.caps.length || m.crown ? 0 : this.quiet + 1 });
+    this.next();
+  },
+  // After each move: has the game ended (no move left, or DRAW_MOVES each with nothing taken or crowned)? If not and it's the
+  // computer's turn, it moves.
+  next() {
+    clearTimeout(this.timer);
+    this.result = !moves(this.board, this.turn).length ? (this.turn === 1 ? "cpu" : "you") : this.quiet >= 2 * DRAW_MOVES ? "draw" : "";
+    if (this.result) this.state = "over";
+    else if (this.turn === -1) this.timer = setTimeout(() => this.turn === -1 && this.make(think(this.board, -1)), CPU_MS);
+    render();
+  },
+  undo() { // takes back your last move, and the computer's answer to it
+    if (this.state === "title" || !this.history.length) return;
+    for (let n = this.turn === 1 ? 2 : 1; n > 0 && this.history.length; n--) Object.assign(this, this.history.pop());
+    Object.assign(this, { state: "playing", path: [] });
+    this.next();
+  },
+  newGame() { clearTimeout(this.timer); this.state = "title"; render(); },
+};
+window.game = game; // for tests and the console
+
+// ===== Drawing the board and the panel =====
+function render() {
+  const g = game, path = g.path, legal = g.state === "playing" && g.turn === 1 ? moves(g.board, 1) : [];
+  const steps = path.length ? legal.filter((m) => path.every((sq, k) => m.path[k] === sq)).map((m) => m.path[path.length]) : [];
+  const taken = path.slice(1).map((sq, k) => (Math.abs(sq - path[k]) > 9 ? (sq + path[k]) / 2 : -1)); // jumped over so far
+  [...board.children].forEach((el, i) => {
+    let p = g.board[i];
+    if (path.length > 1) p = i === path[0] ? 0 : i === path[path.length - 1] ? g.board[path[0]] : p; // the piece goes along as you tap
+    el.dataset.sq = i;
+    el.className = [((i >> 3) + i) % 2 ? "d" : "l", p > 0 ? "you" : p < 0 ? "cpu" : "", Math.abs(p) === 2 ? "king" : "", taken.includes(i) ? "gone" : "",
+      i === path[path.length - 1] ? "sel" : steps.includes(i) ? "dot" : "", !path.length && legal.some((m) => m.path[0] === i) ? "can" : "",
+      g.last && g.last.path.includes(i) ? "last" : ""].join(" ");
+  });
+  const count = (s) => g.board.filter((p) => Math.sign(p) === s).length;
+  $("status").textContent = g.state === "over" ? { you: "You win!", cpu: "The computer wins", draw: "A draw" }[g.result]
+    : g.turn === -1 ? "The computer is thinking…" : legal[0] && legal[0].caps.length ? "Your move: you must take" : "Your move";
+  $("count").textContent = g.state === "over" && g.result === "draw" ? `${DRAW_MOVES} moves each with nothing taken. Space for a new game.`
+    : `Your pieces ${count(1)} · its pieces ${count(-1)}` + (g.state === "over" ? ". Space for a new game." : "");
+  $("title").classList.toggle("hide", g.state !== "title");
+}
+
+// ===== Input: pointer events, buttons and keys =====
+board.onpointerdown = (e) => { const el = e.target.closest("[data-sq]"); if (el) game.click(+el.dataset.sq); };
+for (const b of document.querySelectorAll("button")) Object.assign(b, { onclick: () => game[b.id](), onpointerdown: (e) => e.preventDefault() }); // no focus
+const KEYS = { KeyU: "undo", KeyN: "newGame" };
+window.addEventListener("keydown", (e) => {
+  const g = game, k = e.code, go = k === "Space" || k === "Enter";
+  if (e.repeat) return;
+  if (g.state !== "playing" && go) g[g.state === "title" ? "play" : "newGame"]();
+  else if (KEYS[k]) g[KEYS[k]]();
+  else if (k === "Escape") { g.path = []; render(); }
+  else return;
+  e.preventDefault();
+});
+render();
+</script>
+</body>
+</html>

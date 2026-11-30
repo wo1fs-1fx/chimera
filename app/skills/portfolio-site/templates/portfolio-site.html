@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mira Castell · Product designer</title>
+<style>
+/* ===== Tokens: change these first; everything below uses them ===== */
+:root {
+  color-scheme: dark;
+  --bg: #0f1012; --surface: #16181c; --raised: #1f2227; --border: #272b31; --border-strong: #383d45;
+  --text: #edeef0; --muted: #9ea5ae; --accent: #ffb27a; --accent-2: #e0582f; --accent-ink: #2b1300; --accent-soft: #ffb27a30; --danger: #ff7a7a; --ok: #57d9a3;
+  --font: system-ui, sans-serif; --r: 12px; --nav-h: 60px;
+}
+
+/* ===== Base ===== */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); }
+h1, h2, h3, p, ul, ol { margin: 0; }
+a { color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+section, .wrap { max-width: 1080px; margin: 0 auto; padding: 72px 24px; }
+section { scroll-margin-top: var(--nav-h); }
+h2 { margin-bottom: 28px; font-size: clamp(26px, 3.6vw, 36px); }
+.muted, label { color: var(--muted); }
+.btn { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--raised); font-weight: 600; text-decoration: none; cursor: pointer; }
+.btn-primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; }
+.pad { padding: 26px; }
+.grid { display: grid; gap: 20px 40px; grid-template-columns: repeat(auto-fit, minmax(min(var(--min, 300px), 100%), 1fr)); }
+.row, .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; list-style: none; }
+.pill, .tags li { padding: 2px 12px; border: 1px solid var(--border-strong); border-radius: 99px; color: var(--muted); font-size: 13px; }
+[hidden] { display: none !important; }
+
+/* ===== Nav: sticky; on a phone, just the initials ===== */
+.nav { position: sticky; top: 0; z-index: 10; background: #0f1012d9; border-bottom: 1px solid var(--border); }
+.nav .wrap { display: flex; align-items: center; gap: 12px; height: var(--nav-h); padding-block: 0; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 800; text-decoration: none; }
+.links { display: flex; overflow-x: auto; }
+.links a { padding: 8px; color: var(--muted); text-decoration: none; }
+@media (max-width: 600px) { .brand b { display: none; } .nav .wrap { padding-inline: 16px; } }
+
+/* ===== Intro: avatar, name, role, links ===== */
+.intro { display: flex; flex-wrap: wrap; align-items: center; gap: 28px 44px; padding-block: 88px 48px; }
+.avatar { display: grid; place-items: center; flex: none; width: 148px; height: 148px; border-radius: 50%; background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: var(--accent-ink); font-size: 52px; font-weight: 800; box-shadow: 0 16px 60px var(--accent-soft); }
+.nav .avatar { width: 34px; height: 34px; font-size: 13px; box-shadow: none; }
+.bio { display: grid; flex: 1 1 400px; gap: 14px; justify-items: start; }
+h1 { font-size: clamp(40px, 7vw, 66px); line-height: 1.02; letter-spacing: -.03em; }
+.role { color: var(--accent); font-size: 21px; font-weight: 600; }
+.lead { max-width: 600px; color: var(--muted); font-size: 18px; }
+
+/* ===== Work: tag filters and project cards ===== */
+button.pill { background: none; font-size: 14px; cursor: pointer; }
+.pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.gallery { margin-top: 22px; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.project { position: relative; overflow: hidden; }
+.project:hover, .project:focus-within { border-color: var(--accent); }
+.art { aspect-ratio: 16 / 10; background: linear-gradient(140deg, hsl(var(--h) 50% 22%), hsl(var(--h) 55% 8%)); }
+.art svg { display: block; width: 100%; height: 100%; }
+.info { display: grid; gap: 8px; padding: 16px 18px 20px; }
+.open { padding: 0; border: 0; background: none; font-size: 19px; font-weight: 700; text-align: left; cursor: pointer; }
+.open::after { content: ""; position: absolute; inset: 0; } /* the whole card opens it */
+
+/* ===== Details: a modal dialog ===== */
+dialog { width: min(720px, calc(100% - 32px)); padding: 0; color: inherit; }
+dialog::backdrop { background: #050607c0; }
+dialog .art { aspect-ratio: 16 / 7; }
+.x { position: absolute; top: 12px; right: 12px; }
+
+/* ===== Experience: a timeline ===== */
+.timeline { display: grid; gap: 28px; margin-left: 8px; padding-left: 26px; border-left: 2px solid var(--border-strong); list-style: none; }
+.timeline li { position: relative; }
+.timeline li::before { content: ""; position: absolute; left: -35px; top: 5px; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--bg); }
+.timeline li:first-child::before { background: var(--accent); }
+.when { color: var(--accent); font-size: 14px; font-weight: 600; }
+.timeline span { color: var(--muted); font-weight: 400; }
+
+/* ===== Skills with levels ===== */
+.skill { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.meter { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--raised); }
+.meter i { display: block; width: calc(var(--v) * 20%); height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+
+/* ===== Résumé, and how the page prints ===== */
+.cv { color: var(--muted); }
+.cv h3 { color: var(--accent); }
+.print-only { display: none; }
+@media print {
+  :root { --bg: #fff; --surface: #fff; --raised: #fff; --text: #000; --muted: #333; --accent: #000; --border: #bbb; --border-strong: #888; }
+  .nav, #work, #contact, footer, dialog, .no-print, .avatar, .meter { display: none !important; }
+  .print-only { display: block; }
+  section { max-width: none; padding: 12pt 0; }
+}
+
+/* ===== Contact form ===== */
+form, label { display: grid; gap: 14px; }
+label { gap: 6px; font-size: 14px; }
+.input { width: 100%; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--bg); color: var(--text); }
+.input:focus { outline: none; border-color: var(--accent); }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+.err { color: var(--danger); font-size: 13px; }
+.thanks h3 { color: var(--ok); }
+footer { border-top: 1px solid var(--border); color: var(--muted); }
+footer .wrap { padding-block: 28px; }
+</style>
+</head>
+<body>
+<header class="nav" id="top"><div class="wrap">
+  <a class="brand" href="#top"><span class="avatar" id="mark"></span><b>Mira Castell</b></a>
+  <nav class="links"><a href="#work">Work</a><a href="#experience">Experience</a><a href="#resume">Résumé</a><a href="#contact">Contact</a></nav>
+</div></header>
+
+<main>
+<section class="intro">
+  <div class="avatar" id="avatar" aria-hidden="true"></div>
+  <div class="bio">
+    <h1 id="name">Mira Castell</h1>
+    <p class="role">Product designer and front-end developer</p>
+    <p class="lead">I design and build calm, quick interfaces for small teams, from first sketch to shipped code. Based in Porto.</p>
+    <p class="print-only">mira@example.com · Porto, Portugal</p>
+    <div class="row no-print"><a class="btn btn-primary" href="#contact">Get in touch</a><a class="btn" href="https://example.com/mira">GitHub</a></div>
+  </div>
+</section>
+
+<section id="work"><h2>Selected work</h2>
+  <div class="row" id="filters" role="group" aria-label="Show projects tagged"></div>
+  <div class="grid gallery" id="gallery"></div>
+</section>
+
+<section id="experience"><h2>Experience</h2><ol class="timeline" id="timeline"></ol></section>
+
+<section id="skills"><h2>Skills</h2><div class="grid" id="skill-list" style="--min: 360px"></div></section>
+
+<section id="resume"><h2>Résumé</h2>
+  <div class="card pad grid cv" style="--min: 200px">
+    <div><h3>Education</h3><p>BA in Communication Design, Douro School of Art, 2016</p></div>
+    <div><h3>Languages</h3><p>Portuguese, English, Spanish</p></div>
+    <div><h3>Recognition</h3><p>Iberian Interface Awards shortlist, 2025</p></div>
+    <p class="no-print"><button class="btn btn-primary" id="print">Print or save as PDF</button></p>
+  </div>
+</section>
+
+<section id="contact" class="grid">
+  <div><h2>Let's work together</h2><p class="muted">Tell me about your project. I answer within two days.</p></div>
+  <div class="card pad">
+    <form id="contact-form" novalidate>
+      <label>Name<input class="input" name="name" required><small class="err"></small></label>
+      <label>Email<input class="input" name="email" type="email" required><small class="err"></small></label>
+      <label>Message<textarea class="input" name="message" rows="4" required></textarea><small class="err"></small></label>
+      <button class="btn btn-primary" type="submit">Send message</button>
+    </form>
+    <div class="thanks" id="thanks" tabindex="-1" hidden><h3></h3><p class="muted"></p></div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">© <span id="year">2026</span> Mira Castell</div></footer>
+
+<dialog class="card" id="detail" aria-labelledby="d-title"><button class="btn x" id="d-close" aria-label="Close">×</button><div id="d-body"></div></dialog>
+
+<script>
+// ===== The content: the page is built from these =====
+const PROJECTS = [ // art: [hue 0 to 360, a seed]
+  { title: "Marlo Wallet", year: 2026, role: "Lead designer", tags: ["Product", "Mobile"], art: [20, 1], about: "A banking app with one screen that says what you can spend.", points: ["Sign-ups up 31%", "Support calls halved"] },
+  { title: "Fieldnote", year: 2025, role: "Design and code", tags: ["Product", "Web"], art: [165, 2], about: "Research notes whose quotes sort themselves into themes.", points: ["Used by 40 teams", "Works offline"] },
+  { title: "Oakline Coffee", year: 2025, role: "Brand and website", tags: ["Branding", "Web"], art: [48, 3], about: "A warm identity and a quick shop for a small roastery.", points: ["Online orders up 48%", "Loads in under a second"] },
+  { title: "Harbor Clinics", year: 2024, role: "Research and design", tags: ["Product", "Research"], art: [215, 4], about: "Booking a doctor in three taps instead of nine.", points: ["Bookings finished: 61% to 89%", "Meets WCAG AA"] },
+  { title: "Night Lines", year: 2022, role: "Illustration", tags: ["Branding"], art: [300, 5], about: "Posters for a city's late-night trains.", points: ["Shown in 120 stations", "The print run sold out"] },
+];
+const JOBS = [ // newest first
+  { when: "2023 – now", role: "Senior product designer", org: "Fernhill Studio", about: "Three client products and a design system." },
+  { when: "2020 – 2023", role: "Product designer", org: "Marlo", about: "Onboarding, the home screen and customer research." },
+  { when: "2016 – 2020", role: "Designer, then developer", org: "Copperleaf Agency", about: "Twenty websites and a kit of accessible parts." },
+];
+const SKILLS = [["Interface design", 5], ["Prototyping", 5], ["HTML and CSS", 5], ["Design systems", 4], ["JavaScript", 4], ["User research", 3]]; // [name, level 1 to 5]
+const LEVELS = ["", "Learning", "Working knowledge", "Good", "Advanced", "Expert"];
+
+// ===== Project art: discs and rings drawn in SVG (no picture files) =====
+const rnd = (n) => Math.abs((Math.sin(n) * 43758.5453) % 1); // a fixed 0 to 1
+const art = ([h, seed]) => `<svg viewBox="0 0 320 200" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => {
+  const r = (k) => rnd(seed * 17 + i + k), c = `hsla(${h + i * 12 - 40},90%,${50 + i * 4}%,${i % 2 ? 0.9 : 0.45})`;
+  return `<circle cx="${(r(0) * 320) | 0}" cy="${(r(0.3) * 200) | 0}" r="${(14 + r(0.6) * 56) | 0}" ${i % 2 ? `fill="none" stroke="${c}" stroke-width="5"` : `fill="${c}"`}/>`;
+}).join("")}</svg>`;
+
+// ===== Building the page from the content =====
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), li = (a) => a.map((x) => `<li>${esc(x)}</li>`).join("");
+const words = $("#name").textContent.trim().split(/\s+/); // the initials come from the name
+$("#avatar").textContent = $("#mark").textContent = (words[0][0] + (words.length > 1 ? words.at(-1)[0] : "")).toUpperCase();
+$("#filters").innerHTML = ["All", ...new Set(PROJECTS.flatMap((p) => p.tags))].map((t) => `<button class="pill">${esc(t)}</button>`).join("");
+const view = (p, big) => `<div class="art" style="--h:${p.art[0]}">${art(p.art)}</div><div class="info"><p class="muted">${p.year} · ${esc(p.role)}</p>
+  <h3>${big ? `<span id="d-title">${esc(p.title)}</span>` : `<button class="open" aria-haspopup="dialog">${esc(p.title)}</button>`}</h3><p class="muted">${esc(p.about)}</p>${big ? `<ul>${li(p.points)}</ul>` : ""}<ul class="tags">${li(p.tags)}</ul></div>`;
+$("#gallery").innerHTML = PROJECTS.map((p, i) => `<article class="card project" data-i="${i}">${view(p)}</article>`).join("");
+$("#timeline").innerHTML = JOBS.map((j) => `<li><p class="when">${esc(j.when)}</p><h3>${esc(j.role)} <span>· ${esc(j.org)}</span></h3><p class="muted">${esc(j.about)}</p></li>`).join("");
+$("#skill-list").innerHTML = SKILLS.map(([s, v]) => `<div class="skill"><b>${esc(s)}</b><span class="muted">${LEVELS[v]}</span>
+  <div class="meter" role="meter" aria-label="${esc(s)}" aria-valuemin="1" aria-valuemax="5" aria-valuenow="${v}" style="--v:${v}"><i></i></div></div>`).join("");
+
+// ===== window.site, and the events that call it =====
+const form = $("#contact-form"), dlg = $("#detail");
+const site = {
+  filter(tag = "All") { // shows the projects with this tag; gives how many
+    $$("#filters .pill").forEach((b) => b.setAttribute("aria-pressed", b.textContent === tag));
+    return $$(".project").filter((el) => !(el.hidden = tag !== "All" && !PROJECTS[el.dataset.i].tags.includes(tag))).length;
+  },
+  openProject(i) {
+    $("#d-body").innerHTML = view(PROJECTS[i], true);
+    if (!dlg.open) dlg.showModal();
+  },
+  closeProject() { if (dlg.open) dlg.close(); },
+  print: () => print(),
+  submitForm(values = {}) { // fills in values, checks them, says what's wrong or thanks (no server)
+    for (const k in values) form.elements[k].value = values[k];
+    const fields = [...form.elements].filter((f) => f.name), bad = fields.filter((f) => !f.value.trim() || !f.checkValidity());
+    for (const f of fields) {
+      f.setAttribute("aria-invalid", bad.includes(f));
+      f.nextElementSibling.textContent = bad.includes(f) ? f.validationMessage || "Please fill this in." : "";
+    }
+    if (bad.length) bad[0].focus();
+    else {
+      $("#thanks h3").textContent = `Thanks, ${form.elements.name.value.trim()}!`;
+      $("#thanks p").textContent = `I'll write back to ${form.elements.email.value.trim()} soon.`;
+      form.hidden = true;
+      $("#thanks").hidden = false;
+      $("#thanks").focus();
+    }
+    return { ok: !bad.length, errors: bad.map((f) => f.name) };
+  },
+};
+window.site = site;
+
+$("#filters").addEventListener("click", (e) => { const b = e.target.closest(".pill"); if (b) site.filter(b.textContent); });
+$("#gallery").addEventListener("click", (e) => { const c = e.target.closest(".project"); if (c) site.openProject(+c.dataset.i); });
+$("#d-close").addEventListener("click", site.closeProject);
+dlg.addEventListener("keydown", (e) => { if (e.code === "Escape") { e.preventDefault(); site.closeProject(); } }); // a scripted Esc too
+dlg.addEventListener("click", (e) => { if (e.target === dlg) site.closeProject(); }); // the backdrop
+$("#print").addEventListener("click", site.print);
+form.addEventListener("submit", (e) => { e.preventDefault(); site.submitForm(); });
+$("#year").textContent = new Date().getFullYear();
+site.filter();
+</script>
+</body>
+</html>

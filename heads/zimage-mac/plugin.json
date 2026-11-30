@@ -1,0 +1,34 @@
+{
+  "chimera_plugin": 1,
+  "id": "zimage-mac",
+  "name": "Z-Image Turbo pictures",
+  "version": "0.1.0",
+  "summary": "A photo-quality picture from words, or a new version of an attached picture that keeps its layout. Z-Image Turbo, on this Mac's GPU.",
+  "when_to_use": "Someone asks to make, generate, draw, paint or render a picture, image, photo, illustration, artwork, wallpaper or poster from a description, or attaches a picture and asks for a new version of it, another style, a photographic look or a variation.",
+  "when_not_to_use": "3D meshes, studio shadows for product shots, questions about a picture, writing code or web pages, anything that wants words back.",
+  "tags": ["generate", "image", "picture", "photo", "photograph", "draw", "paint", "painting", "illustration", "artwork", "wallpaper", "poster", "variation", "version", "restyle", "style", "watercolor", "watercolour", "sketch", "realistic", "photorealistic", "cinematic", "z-image", "text to image"],
+  "task_kinds": ["image-generation"],
+
+  "accepts": ["image/png", "image/jpeg", "image/webp"],
+  "optional_input": true,
+  "produces": ["image/png"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "",
+  "env": ["MFLUX_BIN", "HF_HUB_CACHE"],
+  "timeout_s": 3600,
+
+  "options": {
+    "type": "object",
+    "properties": {
+      "shape": {"type": "string", "enum": ["square", "landscape", "portrait", "wide", "tall"], "description": "only when asked: a wide banner, a tall poster, a phone wallpaper (tall)…"},
+      "width": {"type": "integer", "minimum": 256, "maximum": 2048, "description": "width in pixels, only when given"},
+      "height": {"type": "integer", "minimum": 256, "maximum": 2048, "description": "height in pixels, only when given"},
+      "count": {"type": "integer", "minimum": 1, "maximum": 4, "description": "how many pictures, when more than one is asked for"},
+      "keep": {"type": "number", "minimum": 0.1, "maximum": 0.9, "description": "with an attached picture, how much of it to keep: 0.2 a loose new take, 0.4 the same layout restyled (default), 0.7 only small touches"},
+      "steps": {"type": "integer", "minimum": 4, "maximum": 30, "description": "sampling steps (default 9)"},
+      "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "a fixed seed to repeat a result"}
+    }
+  }
+}

@@ -26,10 +26,12 @@ import (
 // (modelNoteV2). Chats without a Start have version 1, legacyNote.
 const noteVersion = 2
 
-// toolSetVersion is the tool set new chats with an engine get: today's four
-// read-only tools (engineToolDefs). A later set gets a new number, and chats keep
-// the one they started with until they're updated.
-const toolSetVersion = 1
+// toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
+// set 4 since Nov 29 (set 3 and edit_file); set 3 was set 2 and read_skill, with the
+// skills listed in the note; set 2 the four that read, and write_file, run_script,
+// check_page and ask_computer; set 1 the four that read. Chats keep the one they
+// started with, definitions and note alike, until they're updated ("Update this chat").
+const toolSetVersion = toolSetEdit
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -41,6 +43,8 @@ type ChatStart struct {
 	Engine string `json:"engine,omitempty"`
 	Note   string `json:"note,omitempty"`
 	Tools  int    `json:"tools,omitempty"`
+	// Skills is the list of skills the note gave (tool set 3), as its lines.
+	Skills []string `json:"skills,omitempty"`
 	// Replies written before this keep their thinking and tool rounds to themselves:
 	// they were written before the chat had tools (an older chat that was updated).
 	ToolsSince time.Time `json:"tools_since,omitempty"`
@@ -258,12 +262,17 @@ func chatSystemNote(st *ChatStart) string {
 	if st == nil {
 		return ""
 	}
-	block := notesBlock(st.Notes)
-	if block == "" {
-		return ""
+	note := "You're answering through Chimera, an app on this person's own computers.\n\n" + chatPagesNote
+	if block := notesBlock(st.Notes); block != "" {
+		note += "\n\n" + block
 	}
-	return "You're answering through Chimera, an app on this person's own computers.\n\n" + block
+	return note
 }
+
+// chatPagesNote tells a chat model what the page does with its reply (Nov 27, the user's ask:
+// models split a game into index.html and a game.js the chat had no folder to load from, so
+// nothing played). Engines have their own note (modelNoteV2) and can write files.
+const chatPagesNote = "This chat shows your reply as Markdown, and a complete web page you write in one ```html code block runs right in the chat once your reply is finished, in a sandboxed frame that can load scripts from public CDNs. So when you're asked for a game, an app, an animation or a demo, write it as one self-contained HTML file in a single ```html block, with its CSS in a <style> element and its JavaScript in a <script> element inside it, unless the person asks for something else. Don't split it into separate .js or .css files, and don't write it in Python: Python doesn't run here. A script for another program (Blender, a terminal) isn't a page: write that as the script itself, in its own code block. Draw what it needs with code (canvas, SVG or CSS) rather than loading picture files."
 
 // engineSend is how a chat goes to an engine: Chimera's note exactly as this chat
 // sends it, and whether it offers the tools. The first time a chat goes to an
@@ -283,12 +292,59 @@ func (g *GenManager) engineSend(sess *Session, engine string) (note string, tool
 		return st.Note, st.Tools > 0 && can
 	}
 	// The chat's first reply from this engine, or the engine can't take what the chat
-	// started with any more (no tools, or no note): the note as it is now, kept from here.
-	st.Engine, st.Note, st.Tools = engine, spec.modelNoteV2(can, notesBlock(st.Notes)), 0
+	// started with any more (no tools, or no note): the note and tools as they are now
+	// (the newest set), kept from here. chat.go hands RunWith that set.
+	st.Engine, st.Tools, st.Skills = engine, 0, nil
 	if can {
 		st.Tools = toolSetVersion
 	}
+	if st.Tools >= toolSetSkills { // sets 3 and 4 list the skills
+		st.Skills = g.app.skillIndex()
+	}
+	st.Note = spec.modelNoteWith(st.Tools, st.Skills, notesBlock(st.Notes))
 	return st.Note, can
+}
+
+// toldSkills is the list of skills an engine chat's model knows: the list after the
+// last line that changed it, else the one its note gave.
+func toldSkills(msgs []SessionMessage, start *ChatStart) []string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && msgs[i].SkillsAfter != nil {
+			return *msgs[i].SkillsAfter
+		}
+	}
+	if start != nil {
+		return start.Skills
+	}
+	return nil
+}
+
+// skillsChangedLine is the one-time line on a message to an engine chat with read_skill
+// when Chimera's skills changed since its model was told them ("" when they didn't).
+func skillsChangedLine(told, now []string) string {
+	added, gone := diffNotes(told, now)
+	if len(added) == 0 && len(gone) == 0 {
+		return ""
+	}
+	nameOf := func(l string) string { n, _, _ := strings.Cut(strings.TrimPrefix(l, "- "), ":"); return n }
+	still := map[string]bool{}
+	var parts []string
+	if len(added) > 0 {
+		parts = append(parts, "New or changed skills that read_skill can read:\n"+strings.Join(added, "\n"))
+		for _, l := range added {
+			still[nameOf(l)] = true
+		}
+	}
+	var names []string
+	for _, l := range gone {
+		if n := nameOf(l); !still[n] {
+			names = append(names, n)
+		}
+	}
+	if len(names) > 0 {
+		parts = append(parts, "No longer offered (switched off or taken out): "+strings.Join(names, ", ")+".")
+	}
+	return "[Chimera: its skills changed since this chat was told them.\n\n" + strings.Join(parts, "\n\n") + "]"
 }
 
 // keepsReplyWork says whether a reply's thinking and tool rounds go to the engine
@@ -309,7 +365,7 @@ func startTokens(st *ChatStart) int {
 		n = estimateTokens(st.Note) + roomLineTokens
 	}
 	if st.Tools > 0 {
-		n += toolDefTokens
+		n += toolDefTokensFor(st.Tools)
 	}
 	return n
 }
@@ -318,11 +374,14 @@ func startTokens(st *ChatStart) int {
 // tools add to each of its requests, for the window line under the message box.
 type sessionView struct {
 	*Session
-	Legacy      bool   `json:"legacy,omitempty"`       // from before notes: the old note, no tools, with any engine
-	NoteFor     string `json:"note_for,omitempty"`     // the engine its note was made for
-	NoteTokens  int    `json:"note_tokens,omitempty"`  // what that note and its tools add
-	Tools       bool   `json:"tools,omitempty"`        // it offers that engine its tools
-	NotesTokens int    `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
+	Legacy      bool     `json:"legacy,omitempty"`       // from before notes: the old note, no tools, with any engine
+	NoteFor     string   `json:"note_for,omitempty"`     // the engine its note was made for
+	NoteTokens  int      `json:"note_tokens,omitempty"`  // what that note and its tools add
+	Tools       bool     `json:"tools,omitempty"`        // it offers that engine its tools
+	ToolNames   []string `json:"tool_names,omitempty"`   // which: its own set (an older chat may have fewer than a new one)
+	ToolSet     int      `json:"tool_set,omitempty"`     // that set's number (engine_tools.go)
+	ToolTokens  int      `json:"tool_tokens,omitempty"`  // what its tools' definitions take of NoteTokens
+	NotesTokens int      `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
 }
 
 func (a *App) sessionView(s *Session) sessionView {
@@ -332,6 +391,9 @@ func (a *App) sessionView(s *Session) sessionView {
 		return v
 	}
 	v.NoteFor, v.NoteTokens, v.Tools = s.Start.Engine, startTokens(s.Start), s.Start.Tools > 0
+	if s.Start.Tools > 0 {
+		v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[s.Start.Tools], s.Start.Tools, toolDefTokensFor(s.Start.Tools)
+	}
 	v.NotesTokens = notesTokens(s.Start.Notes)
 	return v
 }

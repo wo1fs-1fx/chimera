@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Drowned Bell</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root { color-scheme: dark; --bg: #0e1013; --card: #161a1f; --raised: #1e232a; --line: #2a3038; --text: #ebe6dc; --muted: #9aa1aa; --faint: #7a818b;
+  --accent: #f2b35b; --glow: 0 0 20px #f2b35b88; --hp: #7bd88f; --danger: #ff6b6b; --story: Georgia, "Times New Roman", serif; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { height: 100vh; overflow: hidden; background: radial-gradient(ellipse at 25% -10%, #2a2216, var(--bg) 55%); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+button { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: inherit; font: inherit; cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+button:disabled { cursor: default; opacity: .45; }
+
+/* ===== Layout: the story with its choices below, the panel beside them ===== */
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 18px; max-width: 1120px; height: 100%; margin: auto; padding: 18px; }
+.story, .panel { display: flex; flex-direction: column; min-height: 0; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px #0008; }
+.log { flex: 1; overflow-y: auto; padding: 28px 32px 8px; font: 18px/1.65 var(--story); }
+h1 { color: var(--accent); text-shadow: var(--glow); }
+.log p { margin-bottom: 12px; }
+.sub, .old { color: var(--muted); }
+.pick { margin-top: 18px; color: var(--accent); font-weight: 700; }
+.say { color: #d9c9a6; font-style: italic; }
+.fx, .hint { color: var(--faint); font: 13px system-ui, sans-serif; }
+.end { color: var(--danger); text-align: center; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
+.win { color: var(--accent); text-shadow: var(--glow); }
+#choices { display: grid; gap: 8px; padding: 14px 18px 18px; border-top: 1px solid var(--line); }
+.choice { display: flex; gap: 12px; align-items: center; padding: 11px 14px; text-align: left; }
+kbd { width: 24px; border-radius: 6px; background: #0004; color: var(--accent); font-weight: 700; text-align: center; }
+small { margin-left: auto; color: var(--faint); }
+.panel { gap: 18px; padding: 18px; overflow-y: auto; }
+h2 { margin-bottom: 6px; color: var(--faint); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.row { display: flex; justify-content: space-between; }
+.bar { height: 8px; margin: 4px 0 8px; border-radius: 4px; background: #0006; }
+.bar i { display: block; height: 100%; border-radius: 4px; background: var(--hp); box-shadow: 0 0 10px var(--hp); }
+.bar .low { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+ul { display: grid; gap: 5px; list-style: none; }
+li { padding: 5px 10px; border-radius: 8px; background: var(--raised); }
+.buttons { display: flex; gap: 8px; margin-top: auto; }
+.buttons button { flex: 1; padding: 8px; }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; padding: 10px; }
+  .log { padding: 18px; }
+  .panel { flex-flow: row wrap; max-height: 38vh; }
+  section { flex: 1 1 130px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="story">
+    <div class="log" id="log"></div>
+    <div id="choices" role="group" aria-label="Choices"></div>
+  </main>
+  <aside class="panel">
+    <section><h2>Stats</h2><div id="stats"></div></section>
+    <section><h2>Inventory</h2><ul id="items"></ul></section>
+    <div class="buttons"><button id="save">Save</button><button id="load">Load</button><button id="restart">Restart</button></div>
+    <p class="hint" id="note" aria-live="polite"></p>
+    <p class="hint">1 to 9 choose · Space, Enter or a click shows all the text</p>
+  </aside>
+</div>
+<script>
+"use strict";
+// ===== The story: change this first (the skill's notes say what each field does) =====
+// A scene: text, choices, end ("win" or "over") and effects as you arrive. A choice: text, go, say,
+// conditions (has, lacks, flag, noFlag, min) and effects (gain, lose, add, set, unset). HP 0 goes to dead.
+const STORY = {
+  title: "The Drowned Bell",
+  intro: "A short adventure under the sea cliffs",
+  start: "shore",
+  dead: "dead",
+  stats: { hp: 10, maxHp: 10, gold: 2, wits: 1 },
+  items: ["Storm lantern"],
+  scenes: {
+    shore: {
+      text: ["Low tide. Under the cliffs the old sea-door stands open. Below, a bell tolls.", "Your lantern hisses in the wind."],
+      choices: [
+        { text: "Search the tide pools", noFlag: "pools", set: "pools", add: { gold: 3 }, say: "In the weed you find three old coins." },
+        { text: "Step through the sea-door", go: "stair" },
+      ],
+    },
+    stair: {
+      text: "A slick stair winds down into the rock. Carvings line the wall: bells, waves, a hand tying a knot.",
+      choices: [
+        { text: "Study the carvings", noFlag: "carvings", set: "carvings", add: { wits: 1 }, say: "A knot round a bell's tongue. You think you understand." },
+        { text: "Hurry down", add: { hp: -3 }, say: "You slip and crack your knee.", go: "hall" },
+        { text: "Climb down with care", go: "hall" },
+      ],
+    },
+    hall: {
+      text: "A drowned hall, knee-deep in black water. An old woman mends nets by a candle. East is an iron door; ahead, the water deepens.",
+      choices: [
+        { text: "Talk to the net-mender", go: "mender" },
+        { text: "Unlock the iron door", has: "Iron key", lose: "Iron key", say: "The key turns with a groan.", go: "chapel" },
+        { text: "Wade into the deep water", go: "pool" },
+        { text: "Climb back up", go: "stair" },
+      ],
+    },
+    mender: {
+      text: "“Come about the bell?” She doesn't look up from her nets.",
+      choices: [
+        { text: "Buy her rope (5 gold)", lacks: "Tarred rope", min: { gold: 5 }, add: { gold: -5 }, gain: "Tarred rope", say: "She counts your coins twice." },
+        { text: "Ask about the bell", noFlag: "lore", set: "lore", say: "“Ring it and the sea comes to listen. Bind its tongue and it sleeps.”" },
+        { text: "Answer her riddle", noFlag: "riddle", min: { wits: 2 }, set: "riddle", gain: "Iron key", say: "“What has a tongue but never speaks?” “A bell.” She laughs and gives you a key." },
+        { text: "Sell her the black pearl", has: "Black pearl", hide: true, lose: "Black pearl", add: { gold: 8 }, say: "She pays without a word." },
+        { text: "Go back to the hall", go: "hall" },
+      ],
+    },
+    pool: {
+      text: "The cold takes your breath away. On a ledge, a spring bubbles into a stone bowl.",
+      add: { hp: -2 },
+      choices: [
+        { text: "Dive for the glint below", noFlag: "dived", set: "dived", gain: "Black pearl", say: "Your fingers close on a black pearl." },
+        { text: "Drink from the spring", noFlag: "drank", set: "drank", add: { hp: 4 }, say: "It tastes of rain." },
+        { text: "Wade back to the hall", go: "hall" },
+      ],
+    },
+    chapel: {
+      text: "A dry chapel. The bell hangs over a shaft to the sea, swinging, though there is no wind.",
+      choices: [
+        { text: "Bind its tongue with your rope", flag: "lore", has: "Tarred rope", lose: "Tarred rope", say: "You knot the rope round the clapper, as the carving showed.", go: "end" },
+        { text: "Ring the bell", go: "flood" },
+        { text: "Go back to the hall", go: "hall" },
+      ],
+    },
+    flood: { text: "The bell's voice fills your bones. Far below, the sea answers and comes up the shaft.", end: "over" },
+    end: { text: ["The bell knocks once, muffled, and is still. Tonight the village will sleep.", "You climb out into a grey dawn."], end: "win" },
+    dead: { text: "The cold is too much. You sit down in the black water, just for a moment.", end: "over" },
+  },
+};
+const SAVE_KEY = "drowned-bell-save", TYPE_SPEED = 90; // characters a second as text types out; 0 shows it at once
+
+// ===== Saving: storage can be blocked (a sandboxed page), so always in try; a save lasts the visit anyway =====
+let kept = null;
+const store = (v) => { kept = v; try { localStorage.setItem(SAVE_KEY, v); return true; } catch (e) { return false; } };
+const stored = () => { try { return localStorage.getItem(SAVE_KEY) || kept; } catch (e) { return kept; } };
+
+// ===== The adventure =====
+const $ = (s) => document.querySelector(s), list = (v) => (v == null ? [] : [].concat(v));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const word = (k) => (k === "hp" ? "HP" : k);
+let S, typing = null; // the state, and the text typing out
+const scene = () => STORY.scenes[S.scene] || { text: "No scene is called " + S.scene, end: "over" };
+const got = (i) => S.items.includes(i), flagged = (f) => S.flags.includes(f);
+function shut(c) { // why a choice is shut; "" when it's open
+  for (const i of list(c.has)) if (!got(i)) return "needs " + i;
+  for (const k in c.min) if ((S.stats[k] || 0) < c.min[k]) return "needs " + c.min[k] + " " + word(k);
+  return "";
+}
+const hidden = (c) => list(c.lacks).some(got) || !list(c.flag).every(flagged) || list(c.noFlag).some(flagged) || (c.hide && shut(c));
+function choices() { // the choices shown now; at an ending, start again (and load a save)
+  const cs = S.end ? [] : (scene().choices || []).filter((c) => !hidden(c)).map((c) => ({ ...c, why: shut(c) }));
+  return cs.length ? cs : [{ text: "Start again", act: restart }, ...(stored() ? [{ text: "Load your save", act: load }] : [])];
+}
+function apply(x, parts) { // effects; what changed goes into the log
+  const said = [], st = S.stats;
+  for (const i of list(x.gain)) if (!got(i)) { S.items.push(i); said.push("got " + i); }
+  for (const i of list(x.lose)) if (got(i)) { S.items.splice(S.items.indexOf(i), 1); said.push("lost " + i); }
+  for (const k in x.add) {
+    const was = st[k] || 0;
+    st[k] = k === "hp" ? Math.min(st.maxHp, was + x.add[k]) : was + x.add[k];
+    if (st[k] !== was) said.push((st[k] > was ? "+" : "-") + Math.abs(st[k] - was) + " " + word(k));
+  }
+  S.flags = [...new Set([...S.flags, ...list(x.set)])].filter((f) => !list(x.unset).includes(f));
+  if (said.length) parts.push(["fx", said.join(" · ")]);
+}
+const falls = () => S.stats.hp <= 0 && STORY.scenes[STORY.dead] && S.scene !== STORY.dead;
+
+function choose(i) { // choice i of those shown: 0 is the first, key 1
+  finish();
+  const c = choices()[i];
+  if (!c || c.why) return false;
+  if (c.act) return c.act(), true;
+  const parts = [["pick", "› " + c.text], ...(c.say ? [["say", c.say]] : [])];
+  apply(c, parts);
+  arrive(falls() ? STORY.dead : c.go || S.scene, parts);
+  return true;
+}
+function arrive(id, parts, how = "go") { // how: go, start or load (a load doesn't apply the scene's effects again)
+  if (how !== "go" || id !== S.scene) {
+    S.scene = id;
+    for (const t of list(scene().text)) parts.push(["", t]);
+    if (how !== "load") apply(scene(), parts);
+    if (falls()) return arrive(STORY.dead, parts);
+  }
+  if ((S.end = scene().end || "")) parts.push(["end " + S.end, S.end === "win" ? "The end" : "Game over"]);
+  show(parts);
+}
+
+// ===== Drawing: the log and its text typing out, the panel, the choices =====
+function show(parts) {
+  const log = $("#log"), entry = document.createElement("div");
+  log.querySelectorAll(".entry").forEach((e) => e.classList.add("old"));
+  entry.className = "entry";
+  typing = { t0: performance.now(), nodes: parts.map(([cls, full]) => Object.assign(entry.appendChild(document.createElement("p")), { className: cls, full })) };
+  if (parts[0]?.[0] === "pick") typing.nodes.shift().textContent = parts[0][1]; // the choice shows at once; the rest types out
+  log.appendChild(entry);
+  panel();
+  drawChoices();
+  if (!TYPE_SPEED || matchMedia("(prefers-reduced-motion: reduce)").matches) finish(); else requestAnimationFrame(type);
+}
+function type(now) {
+  if (!typing) return;
+  let n = Math.floor(Math.max(0, now - typing.t0) / 1000 * TYPE_SPEED);
+  for (const p of typing.nodes) { p.textContent = p.full.slice(0, Math.max(0, n)); n -= p.full.length; }
+  $("#log").scrollTop = 1e9;
+  if (n >= 0) finish(); else requestAnimationFrame(type);
+}
+function finish() { // all of the text at once, then the choices
+  if (!typing) return;
+  for (const p of typing.nodes) p.textContent = p.full;
+  typing = null;
+  drawChoices();
+  $("#log").scrollTop = 1e9;
+}
+function panel() { // HP and its bar, the other stats, the items
+  const st = S.stats, hp = Math.max(0, st.hp), row = (name, v) => `<div class="row"><span>${esc(name)}</span><b>${v}</b></div>`;
+  $("#stats").innerHTML = row("HP", hp + " / " + st.maxHp) + `<div class="bar"><i class="${hp > st.maxHp * 0.3 ? "" : "low"}" style="width: ${100 * hp / st.maxHp}%"></i></div>` +
+    Object.keys(st).filter((k) => !/^(hp|maxHp)$/.test(k)).map((k) => row(k[0].toUpperCase() + k.slice(1), st[k])).join("");
+  $("#items").innerHTML = S.items.map((i) => `<li>${esc(i)}</li>`).join("") || `<p class="hint">Nothing yet</p>`;
+  $("#save").disabled = !!S.end;
+}
+function drawChoices() {
+  $("#choices").innerHTML = typing ? `<p class="hint">Space, Enter or a click shows all the text</p>` : choices().map((c, i) =>
+    `<button class="choice" data-i="${i}"${c.why ? " disabled" : ""}><kbd>${i + 1}</kbd>${esc(c.text)}${c.why ? `<small>${esc(c.why)}</small>` : ""}</button>`).join("");
+}
+const note = (t) => ($("#note").textContent = t);
+
+// ===== Save, load and start again =====
+function save() {
+  if (!S.end) note(store(JSON.stringify(S)) ? "Saved." : "Saved for this visit (this page can't keep it).");
+}
+function load() {
+  let s = null;
+  try { s = JSON.parse(stored()); } catch (e) {}
+  if (!s || !STORY.scenes[s.scene]) return note("Nothing is saved yet.");
+  S = s;
+  note("");
+  arrive(s.scene, [["fx", "Your save is loaded."]], "load");
+}
+function restart() {
+  S = { scene: "", stats: { maxHp: STORY.stats.hp, ...STORY.stats }, items: [...(STORY.items || [])], flags: [], end: "" };
+  $("#log").innerHTML = `<h1>${esc(STORY.title)}</h1><p class="sub">${esc(STORY.intro || "")}</p>`;
+  document.title = STORY.title;
+  arrive(STORY.start, [], "start");
+}
+function check(story = STORY) { // a story's mistakes in words: scenes that aren't there, or with no text or no way on
+  const out = [], is = (id) => id in story.scenes;
+  if (!is(story.start)) out.push(`start names no scene (${story.start})`);
+  if (story.dead && !is(story.dead)) out.push(`dead names no scene (${story.dead})`);
+  for (const [id, sc] of Object.entries(story.scenes)) {
+    if (!sc.text || !(sc.end || (sc.choices || []).length)) out.push(`the scene ${id} has no text, or no choices and no end`);
+    for (const c of sc.choices || []) if (c.go && !is(c.go)) out.push(`a choice in ${id} goes to ${c.go}, which isn't a scene`);
+  }
+  return out;
+}
+
+// ===== Input: number keys, taps on the choices, and a key or a click to show all the text =====
+$("#choices").addEventListener("click", (e) => { const b = e.target.closest(".choice"); if (b) choose(+b.dataset.i); });
+$("#log").addEventListener("pointerdown", finish);
+for (const [id, f] of [["#save", save], ["#load", load], ["#restart", restart]]) $(id).addEventListener("click", (e) => { e.currentTarget.blur(); f(); });
+addEventListener("keydown", (e) => {
+  const n = /^(Digit|Numpad)[1-9]$/.test(e.code) ? +e.code.slice(-1) - 1 : -1;
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !(n >= 0 || (typing && (e.code === "Space" || e.code === "Enter")))) return; // Enter or Space on a focused choice presses it
+  e.preventDefault();
+  if (typing) finish(); else choose(n);
+});
+
+window.adv = { STORY, choose, choices, save, load, restart, check, skip: finish, get state() { return S; }, get typing() { return !!typing; } }; // for tests and the console
+for (const p of check()) console.error("STORY: " + p);
+restart();
+</script>
+</body>
+</html>

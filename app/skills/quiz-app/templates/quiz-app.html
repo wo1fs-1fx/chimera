@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Quiz</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --faint: #6b737d;
+  --accent: #a78bfa; --accent-ink: #160f2e; --accent-soft: rgba(167, 139, 250, .16);
+  --ok: #57d9a3; --warn: #ffc857; --danger: #ff6b6b;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: radial-gradient(circle at 50% 0, #1b1830, var(--bg) 60%); color: var(--text); font: 16px/1.5 var(--font); }
+button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+.muted, .top, .secs, .why, .review small, .hint { color: var(--muted); }
+
+/* ===== The card and its three screens: start, a question, the results ===== */
+main { width: min(680px, 100%); padding: 32px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 24px 70px #0009; }
+section { display: grid; gap: 16px; }
+.eyebrow { color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+h1 { font-size: 40px; line-height: 1.1; }
+h2 { font-size: 24px; line-height: 1.3; }
+.btn { justify-self: start; height: 46px; padding: 0 22px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.hint, .secs, .why { font-size: 13px; }
+.top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 14px; }
+.top b { color: var(--text); }
+.score { margin-left: auto; }
+.dots { display: flex; gap: 5px; }
+.dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--overlay); }
+.dots .now { box-shadow: 0 0 0 2px var(--accent); }
+.dots .right { background: var(--ok); } .dots .wrong { background: var(--danger); }
+.timer { height: 6px; overflow: hidden; border-radius: 3px; background: var(--raised); }
+.timer i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
+.timer .mid { background: var(--warn); } .timer .low { background: var(--danger); }
+.secs { justify-self: end; margin-top: -10px; font-variant-numeric: tabular-nums; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.choice { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 10px 14px; text-align: left; background: var(--raised); border: 1px solid var(--border-strong); border-radius: 12px; transition: .15s; }
+.choice:hover:enabled { border-color: var(--accent); background: var(--accent-soft); }
+.choice kbd { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; background: var(--overlay); color: var(--muted); font: 700 13px var(--font); }
+.choice:disabled { cursor: default; opacity: .55; }
+.choice.right, .choice.wrong { opacity: 1; }
+.choice.right { border-color: var(--ok); background: rgba(87, 217, 163, .14); }
+.choice.wrong { border-color: var(--danger); background: rgba(255, 107, 107, .14); }
+.feedback { min-height: 48px; }
+.feedback b { display: block; font-size: 18px; }
+.feedback .good { color: var(--ok); } .feedback .bad { color: var(--danger); }
+.big { font-size: 64px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.badge { justify-self: start; padding: 4px 12px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.review { display: grid; gap: 8px; max-height: 340px; overflow: auto; list-style: none; counter-reset: q; }
+.review li { display: grid; gap: 2px; padding: 10px 14px; border-left: 3px solid var(--danger); border-radius: 8px; background: var(--raised); font-size: 14px; }
+.review li.right { border-color: var(--ok); }
+@media (max-width: 520px) { main { padding: 22px; } h1 { font-size: 32px; } h2 { font-size: 20px; } .big { font-size: 52px; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="start">
+    <p class="eyebrow">Trivia</p>
+    <h1 id="title"></h1>
+    <p class="muted" id="intro"></p>
+    <p id="best-line"></p>
+    <button class="btn" id="go">Start</button>
+    <p class="hint">Space or Enter to start · 1 to 4 or the arrow keys and Enter to answer · Enter for the next one</p>
+  </section>
+  <section id="play" hidden>
+    <div class="top"><div class="dots" id="dots" aria-hidden="true"></div><span id="count"></span><span class="score">Score <b id="score">0</b> <span id="streak"></span></span></div>
+    <div class="timer" aria-hidden="true"><i id="bar"></i></div>
+    <span class="secs" id="secs"></span>
+    <h2 id="question"></h2>
+    <div class="choices" id="choices" role="group" aria-label="Answers"></div>
+    <div class="feedback" id="feedback" aria-live="polite"></div>
+    <button class="btn" id="next" hidden>Next</button>
+  </section>
+  <section id="results" hidden>
+    <p class="eyebrow">Your score</p>
+    <div class="big" id="final"></div>
+    <p id="summary"></p>
+    <p class="badge" id="new-best" hidden>New best score!</p>
+    <ol class="review" id="review" aria-label="Your answers"></ol>
+    <button class="btn" id="again">Play again</button>
+  </section>
+</main>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "Quick Quiz", BEST_KEY = "quick-quiz-best";
+const TIME = 20; // seconds a question
+const POINTS = 100, SPEED_BONUS = 50, STREAK_BONUS = 20, STREAK_MAX = 100; // a right answer: points, up to 50 for speed, 20 for each right one before it in a row (up to 100)
+const SHUFFLE = true; // ask in a new order each game
+// The questions: q, the choices (2 to 4; true or false is ["True", "False"]), answer (the right choice's index from 0) and why.
+const QUESTIONS = [
+  { q: "Which planet has the shortest year?", choices: ["Mercury", "Venus", "Mars", "Jupiter"], answer: 0, why: "Mercury goes round the Sun in about 88 days." },
+  { q: "Sound travels faster in water than in air.", choices: ["True", "False"], answer: 0, why: "About 1,480 metres a second in water, 343 in air." },
+  { q: "How many sides does a hexagon have?", choices: ["5", "6", "7", "8"], answer: 1, why: "Hex means six, as in a honeycomb's cells." },
+  { q: "Which gas do plants take in to make their food?", choices: ["Oxygen", "Nitrogen", "Carbon dioxide", "Helium"], answer: 2, why: "They take in carbon dioxide and give out oxygen." },
+  { q: "The Great Wall of China can be seen from the Moon with the naked eye.", choices: ["True", "False"], answer: 1, why: "It's long but far too narrow to see from there." },
+  { q: "Which is the largest ocean?", choices: ["Atlantic", "Indian", "Arctic", "Pacific"], answer: 3, why: "The Pacific covers about a third of the Earth." },
+  { q: "Which of these is a prime number?", choices: ["21", "27", "29", "33"], answer: 2, why: "29 divides only by 1 and itself; the others divide by 3." },
+  { q: "Bats are mammals.", choices: ["True", "False"], answer: 0, why: "They're the only mammals that can truly fly." },
+];
+
+// ===== Best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== The quiz =====
+const quiz = {
+  state: "start", // start, question, feedback, results
+  order: [], index: 0, score: 0, streak: 0, bestStreak: 0, best: loadBest(), newBest: false, answers: [], deadline: 0,
+  QUESTIONS,
+  get question() { return this.order[this.index]; },
+  start() {
+    this.order = QUESTIONS.slice();
+    if (SHUFFLE) for (let i = this.order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.order[i], this.order[j]] = [this.order[j], this.order[i]]; }
+    Object.assign(this, { index: 0, score: 0, streak: 0, bestStreak: 0, answers: [], newBest: false });
+    show("play");
+    this.ask();
+  },
+  ask() {
+    this.state = "question";
+    this.deadline = performance.now() + TIME * 1000;
+    drawQuestion();
+    cancelAnimationFrame(frame);
+    tick();
+  },
+  answer(pick) { // a choice's index; -1 when time runs out
+    const Q = this.question;
+    if (this.state !== "question" || !(pick === -1 || (pick >= 0 && pick < Q.choices.length))) return;
+    const right = pick === Q.answer, left = Math.max(0, this.deadline - performance.now()) / 1000;
+    this.streak = right ? this.streak + 1 : 0;
+    this.bestStreak = Math.max(this.bestStreak, this.streak);
+    const speed = right ? Math.round((SPEED_BONUS * left) / TIME) : 0, bonus = right ? Math.min(STREAK_MAX, STREAK_BONUS * (this.streak - 1)) : 0;
+    const a = { q: Q, pick, right, speed, bonus, points: right ? POINTS + speed + bonus : 0 };
+    this.answers.push(a);
+    this.score += a.points;
+    this.state = "feedback";
+    drawFeedback(a);
+  },
+  timeUp() { this.answer(-1); },
+  next() {
+    if (this.state !== "feedback") return;
+    if (++this.index < this.order.length) return this.ask();
+    this.state = "results";
+    this.newBest = this.score > this.best;
+    if (this.newBest) { this.best = this.score; saveBest(this.score); }
+    drawResults();
+  },
+};
+window.quiz = quiz; // tests (and the console) can look at the quiz's state
+
+// ===== Drawing =====
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const num = (n) => n.toLocaleString("en-US");
+const choiceButtons = () => [...document.querySelectorAll(".choice")];
+function show(id) { for (const s of document.querySelectorAll("section")) s.hidden = s.id !== id; }
+function drawTop() {
+  $("#dots").innerHTML = quiz.order.map((_, i) => `<i class="${i < quiz.answers.length ? (quiz.answers[i].right ? "right" : "wrong") : i === quiz.index ? "now" : ""}"></i>`).join("");
+  $("#count").textContent = `Question ${quiz.index + 1} of ${quiz.order.length}`;
+  $("#score").textContent = num(quiz.score);
+  $("#streak").textContent = quiz.streak > 1 ? `· ${quiz.streak} in a row` : "";
+}
+function drawQuestion() {
+  const Q = quiz.question;
+  drawTop();
+  $("#question").textContent = Q.q;
+  $("#choices").innerHTML = Q.choices.map((c, i) => `<button class="choice" data-i="${i}"><kbd aria-hidden="true">${i + 1}</kbd>${esc(c)}</button>`).join("");
+  $("#feedback").innerHTML = "";
+  $("#next").hidden = true;
+}
+function drawFeedback(a) {
+  const Q = a.q, b = choiceButtons();
+  b.forEach((el, i) => { el.disabled = true; el.classList.toggle("right", i === Q.answer); el.classList.toggle("wrong", i === a.pick && !a.right); });
+  const head = a.right ? `<b class="good">Right! +${a.points}${a.bonus ? ` (with ${a.bonus} for ${quiz.streak} in a row)` : ""}</b>`
+    : `<b class="bad">${a.pick < 0 ? "Time's up" : "Not quite"}: it's ${esc(Q.choices[Q.answer])}</b>`;
+  $("#feedback").innerHTML = head + `<span class="why">${esc(Q.why)}</span>`;
+  $("#next").textContent = quiz.index + 1 < quiz.order.length ? "Next" : "See your score";
+  $("#next").hidden = false;
+  drawTop();
+  $("#next").focus();
+}
+function drawResults() {
+  const right = quiz.answers.filter((a) => a.right).length;
+  $("#final").textContent = num(quiz.score);
+  $("#summary").textContent = `${right} of ${quiz.order.length} right · best streak ${quiz.bestStreak} · best score ${num(quiz.best)}`;
+  $("#new-best").hidden = !quiz.newBest;
+  $("#review").innerHTML = quiz.answers.map((a) => `<li class="${a.right ? "right" : "wrong"}"><b>${esc(a.q.q)}</b>` +
+    `<span>${a.right ? `Right: ${esc(a.q.choices[a.q.answer])} · +${a.points}` : `${a.pick < 0 ? "Time ran out" : "You said " + esc(a.q.choices[a.pick])}; it's ${esc(a.q.choices[a.q.answer])}`}</span><small>${esc(a.q.why)}</small></li>`).join("");
+  show("results");
+  $("#again").focus();
+}
+function drawStart() {
+  $("#title").textContent = document.title = TITLE;
+  $("#intro").textContent = `${QUESTIONS.length} questions · ${TIME} seconds each · faster answers and answers in a row score more`;
+  $("#best-line").textContent = quiz.best ? `Your best: ${num(quiz.best)}` : "";
+}
+// The timer bar shrinks and turns amber, then red; at 0 the question counts as missed.
+let frame = 0;
+function tick() {
+  if (quiz.state !== "question") return;
+  const left = Math.max(0, quiz.deadline - performance.now()) / 1000, bar = $("#bar");
+  bar.style.transform = `scaleX(${left / TIME})`;
+  bar.className = left < TIME / 4 ? "low" : left < TIME / 2 ? "mid" : "";
+  $("#secs").textContent = Math.ceil(left) + " s";
+  if (left <= 0) return quiz.timeUp();
+  frame = requestAnimationFrame(tick);
+}
+let pausedAt = 0; // the clock stops while the page is hidden
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pausedAt = performance.now();
+  else if (pausedAt) { quiz.deadline += performance.now() - pausedAt; pausedAt = 0; }
+});
+
+// ===== Input: taps and clicks, and keys (1 to 4, the arrows, Enter and Space) =====
+$("#go").onclick = () => quiz.start();
+$("#again").onclick = () => quiz.start();
+$("#next").onclick = () => quiz.next();
+$("#choices").onclick = (e) => { const b = e.target.closest(".choice"); if (b) quiz.answer(+b.dataset.i); };
+addEventListener("keydown", (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const s = quiz.state, b = choiceButtons(), at = b.indexOf(document.activeElement), onButton = e.target.closest && e.target.closest("button");
+  const n = /^(Digit|Numpad)[1-9]$/.test(e.code) ? +e.code.slice(-1) - 1 : -1, arrow = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code];
+  if (s === "question" && n >= 0) quiz.answer(n);
+  else if (s === "question" && arrow) b[at < 0 ? (arrow > 0 ? 0 : b.length - 1) : (at + arrow + b.length) % b.length].focus();
+  else if (e.code === "Enter" || (e.code === "Space" && !onButton)) { // a focused button presses itself with Space
+    if (s === "question" && at >= 0) quiz.answer(at);
+    else if (s === "feedback") quiz.next();
+    else if (s === "start" || s === "results") quiz.start();
+    else return;
+  } else if (s === "feedback" && e.code === "ArrowRight") quiz.next();
+  else return;
+  e.preventDefault();
+});
+drawStart();
+</script>
+</body>
+</html>

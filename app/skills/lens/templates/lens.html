@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hora</title>
+<style>
+:root { --black: #0a0a0a; --paper: #ecebe6; --ink: #141413; --grey: #8b8a85; --line: rgba(255,255,255,.22); --line-dark: #d2d0c8; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--black); color-scheme: dark; }
+body { color: #f2f1ec; font: 13px/1.45 "Helvetica Neue", Inter, Arial, sans-serif; }
+img, .ph { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.caps { font-size: 10.5px; line-height: 1.35; text-transform: uppercase; letter-spacing: .015em; font-weight: 500; }
+.serif { font-family: "Libre Caslon Text", "Big Caslon", Georgia, serif; }
+.grain { position: absolute; inset: 0; pointer-events: none; opacity: .32; mix-blend-mode: overlay;
+background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+.hero { position: relative; height: 860px; overflow: hidden; }
+.hero > .ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 62%; }
+.hero::after { content: ""; position: absolute; inset: 0; background: radial-gradient(80% 70% at 50% 50%, rgba(0,0,0,.18), rgba(0,0,0,.78)); }
+.grid { position: relative; z-index: 2; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr 1fr 1fr; height: 100%; }
+.cell { position: relative; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 16px; }
+.cell:nth-child(3n) { border-right: 0; }
+.cell:nth-child(n+7) { border-bottom: 0; }
+.cell .tl, .cell .tr, .cell .bl, .cell .br { position: absolute; max-width: 46%; }
+.tl { left: 16px; top: 16px; } .tr { right: 16px; top: 16px; text-align: right; }
+.bl { left: 16px; bottom: 16px; } .br { right: 16px; bottom: 16px; text-align: right; }
+.down { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 17px; font-weight: 300; }
+.wordmark { position: absolute; z-index: 3; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; justify-content: center; align-items: center; gap: 34px; pointer-events: none; }
+.wordmark svg { width: 150px; height: 150px; }
+.wordmark h1 { font: 400 212px/.9 "Helvetica Neue", Inter, Arial, sans-serif; letter-spacing: -.055em; }
+.statement { position: relative; padding: 96px 16px 110px; background: var(--black);
+background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 16px 16px; }
+.statement .corner { position: absolute; color: var(--grey); }
+.statement h2 { font-size: 52px; font-weight: 400; letter-spacing: -.045em; line-height: 1.02; margin-top: 40px; }
+.statement h2 span { display: block; }
+.statement h2 span:first-child { text-align: right; }
+.cols { display: grid; grid-template-columns: 1fr 120px 280px 1fr; gap: 16px 18px; margin-top: 58px; }
+.cols .k { grid-column: 2; text-align: right; }
+.cols p { grid-column: 3; font-size: 11.5px; color: #c9c7c0; letter-spacing: -.01em; }
+.wall { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; padding: 12px; background: #000; }
+.wall figure { aspect-ratio: 4 / 3; overflow: hidden; }
+.wall figure .ph { width: 100%; height: 100%; object-fit: cover; }
+.wall .gap { background: transparent; }
+.paper { background: var(--paper); color: var(--ink); }
+.services { padding: 14px 16px 0; }
+.head { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; border-bottom: 1px solid var(--line-dark); padding: 6px 0 34px; gap: 16px; }
+.head h3 { grid-column: 1 / 3; font-size: 46px; font-weight: 400; letter-spacing: -.045em; line-height: 1; margin-top: 30px; }
+.head p { grid-column: 3; align-self: end; font-size: 14px; }
+.head a { grid-column: 4; justify-self: end; align-self: start; }
+.four { display: grid; grid-template-columns: repeat(4, 1fr); }
+.svc { display: grid; grid-template-rows: auto 1fr auto; gap: 30px; min-height: 360px; padding: 14px 14px 18px 0; border-right: 1px solid var(--line-dark); }
+.svc + .svc { padding-left: 14px; } .svc:last-child { border-right: 0; }
+.svc .price { border-bottom: 1px solid var(--line-dark); padding-bottom: 8px; }
+.svc .price b { display: block; font-weight: 500; font-size: 13px; }
+.svc p { font-size: 12px; color: #4b4a45; }
+.svc h4 { font: 400 30px/1.03 "Libre Caslon Text", Georgia, serif; letter-spacing: -.02em; }
+.svc .more { margin-top: 10px; }
+.svc.pic { position: relative; padding: 0; color: #fff; overflow: hidden; background: #141413; }
+.svc.pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0,0,0,.75), rgba(0,0,0,.1) 55%, rgba(0,0,0,.45)); }
+.svc.pic > div { z-index: 1; }
+.svc.pic > .ph { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: grayscale(1) contrast(1.05) brightness(.8); }
+.svc.pic > div { position: relative; padding: 14px; }
+.svc.pic .price { border-color: rgba(255,255,255,.35); }
+.svc.pic p { color: #eee; }
+.numbers { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; padding: 74px 16px 90px; border-top: 1px solid var(--line-dark); }
+.numbers h3 { font-size: 42px; font-weight: 400; letter-spacing: -.045em; line-height: 1; max-width: 420px; }
+.numbers b { display: block; font-size: 64px; font-weight: 400; letter-spacing: -.05em; line-height: 1; }
+.book { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 44px 16px; background: var(--black); color: #f2f1ec; }
+.book h3 { font-size: 40px; font-weight: 400; letter-spacing: -.045em; line-height: 1; }
+.fields { display: grid; gap: 0; }
+.fields label { display: block; border-bottom: 1px solid #333; padding: 12px 0; color: #a9a7a0; }
+.fields input { width: 100%; border: 0; background: transparent; color: #fff; font: inherit; outline: none; padding-top: 4px; }
+.btn { margin-top: 18px; height: 46px; border: 1px solid #f2f1ec; background: #f2f1ec; color: var(--ink); font: 600 11px/1 "Helvetica Neue", Inter, sans-serif; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+@media (max-width: 900px) {
+.wordmark h1 { font-size: 21vw; } .wordmark svg { width: 12vw; height: 12vw; } .wordmark { gap: 3vw; }
+.hero { height: 640px; } .cell .tr, .cell .tl, .cell .bl, .cell .br { max-width: 100%; }
+.statement h2 { font-size: 30px; } .cols { grid-template-columns: 90px 1fr; } .cols .k { grid-column: 1; text-align: left; } .cols p { grid-column: 2; }
+.wall { grid-template-columns: repeat(4, 1fr); }
+.head { grid-template-columns: 1fr; } .head h3, .head p, .head a { grid-column: 1; justify-self: start; }
+.four { grid-template-columns: 1fr 1fr; } .numbers { grid-template-columns: 1fr; } .book { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+.cell .caps { font-size: 8.5px; } .cell:nth-child(2) .caps, .cell:nth-child(8) .caps { display: none; }
+.four { grid-template-columns: 1fr; } .svc, .svc + .svc { border-right: 0; border-bottom: 1px solid var(--line-dark); padding-left: 0; } .svc.pic { padding: 0; }
+}
+/* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */
+.ph { width: 100%; height: 100%; min-height: 40px; object-fit: cover; }
+div.ph { background:
+radial-gradient(circle at 36% 60%, #9a2c1e 0 6px, #e2c08a 7px 11px, transparent 12px 38px, #b08a4c 39px 50px, #3b2b16 51px 54px, transparent 55px 104px, rgba(205,166,100,.6) 105px 108px, transparent 109px),
+radial-gradient(circle at 62% 38%, #7e2318 0 4px, #c9c2b2 5px 9px, transparent 10px 24px, #8c8272 25px 30px, transparent 31px 66px, #a07c45 67px 80px, transparent 81px),
+radial-gradient(circle at 74% 72%, #cfc8b9 0 3px, #6f695e 4px 22px, transparent 23px 34px, rgba(190,184,170,.55) 35px 37px, transparent 38px),
+linear-gradient(128deg, transparent 31%, rgba(160,156,146,.24) 32% 35%, rgba(90,86,80,.3) 36%, transparent 37% 64%, rgba(214,180,120,.18) 70%, transparent 76%),
+radial-gradient(circle at 16% 30%, #8c2a1e 0 3px, #d9b37a 4px 6px, transparent 7px),
+radial-gradient(90% 90% at 42% 54%, #4a3720, #1c140b 55%, #070503); }
+</style>
+</head>
+<body>
+<section class="hero">
+<div class="ph" role="img" aria-label="A watch movement in close-up: brass wheels, steel bridges and rubies"></div>
+<div class="grain"></div>
+<div class="grid">
+<div class="cell"><span class="tl caps">September –<br>November<br>2026</span><span class="tr caps">Watch<br>atelier</span><span class="down">↓</span><span class="bl caps">Restoration of<br>mechanical movements</span><span class="br caps">Services<br>Journal<br>Visit</span></div>
+<div class="cell"></div>
+<div class="cell"><span class="tr caps">Book a<br>consultation ↗</span><span class="down">↓</span></div>
+<div class="cell"></div><div class="cell"></div><div class="cell"></div>
+<div class="cell"><span class="down">↓</span></div>
+<div class="cell"></div>
+<div class="cell"><span class="tl caps" style="max-width:calc(100% - 32px)">Hora is a small watchmaker's atelier for cleaning, regulating and restoring mechanical movements, from field watches to chronographs.</span><span class="down">↓</span><span class="br caps" style="max-width:70%">Hora keeps old movements running<br>— measured, oiled and set by hand.</span></div>
+</div>
+<div class="wordmark">
+<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M2 50A48 48 0 0 1 46 2.2V97.8A48 48 0 0 1 2 50z" fill="#f2f1ec"/><path d="M54 2.2A48 48 0 0 1 98 50H54z" fill="#f2f1ec"/></svg>
+<h1>Hora</h1>
+</div>
+</section>
+<section class="statement">
+<div class="corner caps" style="left:16px;top:16px">Hora turns over every part<br>of a movement <span style="margin-left:40px">with patience, care,</span><br><span style="margin-left:110px">and the right oil.</span></div>
+<h2><span>A small atelier for movements</span><span>worth keeping. Every screw, wheel and jewel is cleaned,</span><span>measured and set back by hand.</span></h2>
+<div class="cols">
+<span class="k caps">Approach</span><p>Every watch comes apart completely. Parts are cleaned, inspected under a loupe, replaced only when they must be, and reassembled with fresh lubricants.</p>
+<span class="k caps">Vision</span><p>A quiet, precise place where a watch's history is respected: worn dials stay worn, and nothing gets polished that shouldn't be.</p>
+</div>
+<div class="corner caps" style="right:16px;bottom:16px;text-align:right">Keeping old movements<br>in time <span style="margin-left:60px">for the next</span><br>generation</div>
+</section>
+<div class="wall">
+<figure><div class="ph"></div></figure><figure><div class="ph"></div></figure><figure class="gap"></figure><figure><div class="ph"></div></figure><figure><div class="ph"></div></figure><figure class="gap"></figure><figure><div class="ph"></div></figure>
+<figure class="gap"></figure><figure><div class="ph"></div></figure><figure><div class="ph" style="transform:scale(1.6)"></div></figure><figure class="gap"></figure><figure><div class="ph" style="transform:scaleX(-1) scale(1.3)"></div></figure><figure><div class="ph" style="transform:scale(1.5)"></div></figure><figure class="gap"></figure>
+</div>
+<div class="paper">
+<section class="services">
+<div class="head"><h3>Careful work<br>for old movements</h3><p class="serif">From a battery-free service to a full rebuild, we price each job before we open the case back.</p><a class="caps" href="#">All services ↗</a></div>
+<div class="four">
+<article class="svc"><div class="price"><span class="caps">Price</span><b>€180–€260</b></div><p>Disassembly, ultrasonic cleaning, oiling and regulation of a time-only movement.</p><div><h4>Full<br>service</h4><a class="caps more" href="#">Learn more ↗</a></div></article>
+<article class="svc pic"><div class="ph"></div><div><div class="price"><span class="caps">Price</span><b>€90</b></div></div><div></div><div><h4>Regulation</h4><a class="caps more" href="#">Learn more ↗</a></div></article>
+<article class="svc"><div class="price"><span class="caps">Price</span><b>€420–€900</b></div><p>Chronographs and calendar works, with new mainspring, gaskets and pushers.</p><div><h4>Complicated<br>movements</h4><a class="caps more" href="#">Learn more ↗</a></div></article>
+<article class="svc"><div class="price"><span class="caps">Price</span><b>From €60 per part</b></div><p>Staffs, stems and wheels made on the lathe when the original can't be found.</p><div><h4>Parts made<br>to order</h4><a class="caps more" href="#">Learn more ↗</a></div></article>
+</div>
+</section>
+<section class="numbers">
+<h3>Setting a slower standard for repair</h3>
+<div><b>15+</b><span class="caps">Years at the bench</span></div>
+<div><b>1,200</b><span class="caps">Movements returned running</span></div>
+</section>
+</div>
+<section class="book">
+<h3>Bring us a watch<br>that stopped.</h3>
+<form class="fields" onsubmit="return false">
+<label class="caps">Name<input placeholder="Your name"></label>
+<label class="caps">Watch<input placeholder="Maker, model, year if you know it"></label>
+<label class="caps">Email<input placeholder="you@example.com"></label>
+<button class="btn">Reserve a bench slot</button>
+</form>
+</section>
+</body>
+</html>

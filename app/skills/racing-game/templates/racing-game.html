@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Circuit</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Night Circuit";
+const W = 960, H = 540; // game units, all on screen; the canvas scales them to fit the window
+const COLORS = { grass: "#0e1611", mow: "#111b15", road: "#272c34", mid: "#3c434e", kerb: "#d9434e", kerb2: "#e8e8e8",
+  boost: "#5fd3ff", text: "#eef1f4", dim: "#8a929c" };
+const CARS = ["#5fd3ff", "#ff9f43", "#ff5fa2", "#b8f05a"]; // yours, then the computer cars'
+// The middle of the road, a loop of curves through these points; the line is at the first. Keep parts of it 2 × ROAD apart.
+const TRACK = [[180, 460], [560, 470], [800, 455], [890, 360], [860, 200], [760, 120], [600, 150], [500, 260],
+  [380, 250], [300, 130], [170, 90], [80, 200], [90, 360]];
+const ROAD = 70, LAPS = 3, GATES = 6, PADS = [0.12, 0.37]; // road width; laps; checkpoints a lap (the line is one); boost pads (share of a lap)
+const TOP = 330, ACCEL = 420, BRAKE = 900, DRAG = 0.5, TURN = 2.8, GRIP = 9; // a second: units, or radians when turning; GRIP stops slides
+const GRASS = 0.42, BOOST = 1.4, BOOST_TIME = 1.2, AI_PACE = [0.94, 0.9, 0.86]; // top speeds (share of TOP): grass, boost, computer cars
+const BEST_KEY = "night-circuit-best-lap";
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), scale = Math.max(0.1, Math.min(innerWidth / W, innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px"; canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr); canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], up: ["ArrowUp", "KeyW"], down: ["ArrowDown", "KeyS"],
+  action: ["Space", "Enter"], pause: ["KeyP", "Escape"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c));       // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+  unlockAudio();
+});
+window.addEventListener("keyup", (e) => held.delete(e.code));
+window.addEventListener("blur", () => held.clear());
+const pointer = { x: W / 2, y: H / 2, down: false, pressed: false }; // in game units
+function pointAt(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width * W;
+  pointer.y = (e.clientY - r.top) / r.height * H;
+}
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; canvas.focus(); unlockAudio(); });
+window.addEventListener("pointermove", pointAt);
+for (const t of ["pointerup", "pointercancel"]) window.addEventListener(t, () => { pointer.down = false; });
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { beep: [440, 440, 0.12, "square"], go: [880, 880, 0.35, "square"], boost: [260, 980, 0.4, "sawtooth"],
+  lap: [660, 1320, 0.25, "triangle"], win: [520, 1560, 0.6, "triangle"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime, osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t); osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.1, t); gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t); osc.stop(t + len + 0.02);
+}
+
+// ===== Saved best lap: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a)); // an angle as -π to π
+const clock = (t) => Math.floor(t / 60) + ":" + (t % 60).toFixed(2).padStart(5, "0");
+const nth = (n) => n + (["th", "st", "nd", "rd"][n] || "th");
+
+// The track: points along the middle of the road, with x, y, s (how far from the line), a (the road's
+// direction) and rx, ry: the racing line, which cuts the corners.
+const P = [], cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3);
+TRACK.forEach((_, k) => {
+  const [a, b, c, d] = [-1, 0, 1, 2].map((o) => TRACK[(k + o + TRACK.length) % TRACK.length]);
+  for (let j = 0; j < 24; j++) P.push({ x: cr(a[0], b[0], c[0], d[0], j / 24), y: cr(a[1], b[1], c[1], d[1], j / 24) });
+});
+const N = P.length, pt = (i) => P[(i % N + N) % N];
+let LEN = 0;
+P.forEach((p, i) => { p.s = LEN; LEN += Math.hypot(pt(i + 1).x - p.x, pt(i + 1).y - p.y); p.a = Math.atan2(pt(i + 1).y - pt(i - 1).y, pt(i + 1).x - pt(i - 1).x); });
+P.forEach((p, i) => {
+  p.rx = p.ry = 0;
+  for (let d = -10; d <= 10; d++) { p.rx += pt(i + d).x / 21; p.ry += pt(i + d).y / 21; }
+});
+const at = (share) => Math.max(0, P.findIndex((p) => p.s >= share * LEN)); // the point that far round a lap
+const GATE = Array.from({ length: GATES }, (_, k) => at(k / GATES)), PAD = PADS.map((f) => P[at(f)]);
+const road = new Path2D();
+P.forEach((p) => road.lineTo(p.x, p.y));
+road.closePath();
+
+// How far a car is from the middle of the road; c.i becomes the nearest point.
+function nearest(c) {
+  let best = Infinity;
+  P.forEach((p, i) => { const d = (p.x - c.x) ** 2 + (p.y - c.y) ** 2; if (d < best) { best = d; c.i = i; } });
+  return Math.sqrt(best);
+}
+// One step of a car: it turns (only while moving), speeds up or brakes the way it points, and slides.
+function drive(c, gas, brake, steer, dt) {
+  c.a += steer * TURN * dt * clamp((c.vx * Math.cos(c.a) + c.vy * Math.sin(c.a)) / 140, -1, 1);
+  const fx = Math.cos(c.a), fy = Math.sin(c.a), top = TOP * c.pace * (c.boost > 0 ? BOOST : 1) * (c.off ? GRASS : 1);
+  let f = c.vx * fx + c.vy * fy, side = c.slide = (c.vy * fx - c.vx * fy) * Math.exp(-GRIP * dt); // speed ahead; the slide, which grip takes away
+  if (gas && f < top) f = Math.min(top, f + ACCEL * dt * (c.boost > 0 ? 2 : 1));
+  else if (f > top) f -= (f - top) * 2 * dt;
+  if (brake) f = Math.max(-TOP / 3, f - (f > 0 ? BRAKE : ACCEL / 2) * dt);
+  f -= f * DRAG * dt;
+  c.vx = fx * f - fy * side; c.vy = fy * f + fx * side;
+  c.x = clamp(c.x + c.vx * dt, 10, W - 10); c.y = clamp(c.y + c.vy * dt, 10, H - 10); // the screen's edges are walls
+  if ((c.boost -= dt) < BOOST_TIME - 0.2 && PAD.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 26)) { c.boost = BOOST_TIME; if (!c.ai) sfx("boost"); }
+}
+// The computer cars aim at the racing line a little ahead, slower the more the road turns in the next 20 points.
+function aiDrive(c) {
+  const t = pt(c.i + 8), f = c.vx * Math.cos(c.a) + c.vy * Math.sin(c.a);
+  const want = TOP * c.pace * (1 - 0.3 * Math.abs(turn(pt(c.i + 20).a - pt(c.i).a)));
+  return [f < want, f > want + 30, clamp(turn(Math.atan2(t.ry - c.y, t.rx - c.x) - c.a) * 3, -1, 1)];
+}
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, paused, over
+  cars: [], player: null, count: 0, lapT: 0, raceT: 0, bestLap: loadBest(), finished: 0, overAt: 0,
+
+  // Four cars on a staggered grid just past the line, yours at the back.
+  grid() {
+    this.cars = CARS.map((color, k) => {
+      const side = k % 2 ? -15 : 15, p = P[at([50, 120, 100, 70][k] / LEN)];
+      return { x: p.x - Math.sin(p.a) * side, y: p.y + Math.cos(p.a) * side, a: p.a, vx: 0, vy: 0, i: 0, lap: 0, next: 1,
+        boost: 0, slide: 0, done: 0, color, ai: k > 0, pace: k ? AI_PACE[k - 1] : 1 };
+    });
+    this.player = this.cars[0];
+    this.rank();
+  },
+
+  start() {
+    this.grid();
+    Object.assign(this, { state: "playing", count: 3, lapT: 0, raceT: 0, finished: 0 });
+    sfx("beep");
+  },
+
+  over() {
+    if (this.state !== "playing") return;
+    Object.assign(this, { state: "over", overAt: performance.now() });
+    sfx("win");
+  },
+
+  // A car passes the checkpoints in turn; the line after the last one is a lap.
+  gate(c) {
+    const g = P[GATE[c.next % GATES]];
+    if (c.done || Math.hypot(g.x - c.x, g.y - c.y) > ROAD) return;
+    if (c.next < GATES) return c.next++;
+    c.lap++; c.next = 1;
+    if (c.lap >= LAPS) c.done = ++this.finished;
+    if (c.ai) return;
+    if (!this.bestLap || this.lapT < this.bestLap) saveBest(this.bestLap = this.lapT);
+    this.lapT = 0; sfx("lap");
+    if (c.done) this.over();
+  },
+
+  // Cars that touch push apart; then each car's checkpoints and place (1st to 4th).
+  rank() {
+    for (const a of this.cars) for (const b of this.cars) {
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 24;
+      if (d < 24) { a.x += (a.x - b.x) * (12 / d - 0.5); a.y += (a.y - b.y) * (12 / d - 0.5); }
+    }
+    for (const c of this.cars) { c.off = nearest(c) > ROAD / 2 + 5; this.gate(c); }
+    for (const c of this.cars) c.prog = c.done ? 1e6 - c.done : c.lap * LEN + P[c.i].s - (c.next === 1 && P[c.i].s > LEN / 2 ? LEN : 0); // how far round
+    for (const c of this.cars) c.place = 1 + this.cars.filter((o) => o.prog > c.prog).length;
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    const ready = this.state === "title" || (this.state === "over" && performance.now() - this.overAt > 400);
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) this.state = this.state === "playing" ? "paused" : "playing";
+    else if (ready && (wasPressed("action") || pointer.pressed)) return this.start();
+    if (this.state === "playing") this.update(dt);
+  },
+
+  update(dt) {
+    this.count -= dt;
+    if (this.count + dt > 0 && Math.ceil(this.count) < Math.ceil(this.count + dt)) sfx(this.count > 0 ? "beep" : "go"); // 3, 2, 1, go
+    if (this.count > 0) return;
+    this.lapT += dt; this.raceT += dt;
+    for (const c of this.cars) {
+      if (c.ai) drive(c, ...aiDrive(c), dt);
+      else if (pointer.down) drive(c, 1, 0, pointer.x < W / 2 ? -1 : 1, dt); // touch: hold a side to steer; it speeds up by itself
+      else drive(c, isDown("up"), isDown("down"), isDown("right") - isDown("left"), dt);
+    }
+    this.rank();
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+game.grid();
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `bold ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function screen(big, line, hint) {
+  ctx.fillStyle = "#0a0c1099"; ctx.fillRect(0, 0, W, H); // dims the track behind
+  text(big, W / 2, H / 2 - 50, 62);
+  text(line, W / 2, H / 2 + 8, 22);
+  hint.split("\n").forEach((h, i) => text(h, W / 2, H / 2 + 52 + i * 28, 17, "center", COLORS.dim));
+}
+function car(c) {
+  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.a);
+  ctx.fillStyle = "#07080a";
+  for (const [x, y] of [[-9, -8], [8, -8], [-9, 8], [8, 8]]) ctx.fillRect(x - 4, y - 2.5, 8, 5); // wheels
+  if (c.boost > 0) { ctx.fillStyle = "#ffb347"; ctx.fillRect(-23, -3, 9, 6); } // a flame while boosting
+  if (Math.abs(c.slide) > 45) { ctx.fillStyle = "#c9d1d940"; ctx.fillRect(-34, -10, 22, 4); ctx.fillRect(-34, 6, 22, 4); } // smoke while sliding
+  ctx.fillStyle = ctx.shadowColor = c.color; ctx.shadowBlur = c.ai ? 8 : 18;
+  ctx.beginPath(); ctx.roundRect(-14, -7, 28, 14, 5); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = "#0b0e13d0"; ctx.fillRect(0, -5, 7, 10); // the windscreen
+  ctx.restore();
+}
+function draw() {
+  const p = game.player;
+  ctx.fillStyle = COLORS.grass; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = COLORS.mow;
+  for (let x = 0; x < W; x += 80) ctx.fillRect(x, 0, 40, H); // mown stripes
+  ctx.lineJoin = "round"; // the road: shadow, kerbs, tarmac and a dashed middle line
+  for (const [w, color, dash] of [[ROAD + 34, "#0007"], [ROAD + 14, COLORS.kerb2], [ROAD + 14, COLORS.kerb, [12, 12]], [ROAD, COLORS.road], [2, COLORS.mid, [18, 22]]]) {
+    ctx.lineWidth = w; ctx.strokeStyle = color; ctx.setLineDash(dash || []); ctx.stroke(road);
+  }
+  ctx.setLineDash([]);
+  ctx.save(); ctx.translate(P[0].x, P[0].y); ctx.rotate(P[0].a); // the line, chequered
+  ctx.fillStyle = "#e8e8e8"; ctx.fillRect(-6, -ROAD / 2, 12, ROAD); ctx.fillStyle = "#15181d";
+  for (let k = 0; k < 10; k++) ctx.fillRect(k % 2 ? 0 : -6, -ROAD / 2 + k * ROAD / 10, 6, ROAD / 10);
+  ctx.restore();
+  ctx.strokeStyle = ctx.shadowColor = COLORS.boost; ctx.lineWidth = 4; ctx.shadowBlur = 14;
+  for (const b of PAD) { // boost pads: arrows that pulse
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.a); ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 120);
+    ctx.beginPath(); for (const k of [-12, 0, 12]) { ctx.moveTo(k - 6, -13); ctx.lineTo(k + 5, 0); ctx.lineTo(k - 6, 13); } ctx.stroke();
+    ctx.restore();
+  }
+  ctx.shadowBlur = 0;
+  game.cars.forEach(car);
+
+  if (game.state !== "title") { // place, lap and times
+    ctx.fillStyle = "#0a0c10b8"; ctx.beginPath(); ctx.roundRect(W / 2 - 150, 10, 300, 64, 14); ctx.fill();
+    text(nth(p.place), W / 2 - 95, 43, 36, "center", p.color);
+    text(`Lap ${Math.min(p.lap + 1, LAPS)} / ${LAPS}   ${clock(game.lapT)}`, W / 2 - 42, 30, 18, "left");
+    text("Best lap " + (game.bestLap ? clock(game.bestLap) : "–"), W / 2 - 42, 56, 15, "left", COLORS.dim);
+  }
+  if (game.state === "playing" && game.count > -0.8) { // 3, 2, 1, GO!
+    ctx.globalAlpha = clamp(1 + game.count / 0.8, 0, 1);
+    text(game.count > 0 ? Math.ceil(game.count) : "GO!", W / 2, H / 2, 110, "center", game.count > 0 ? COLORS.text : COLORS.boost);
+    ctx.globalAlpha = 1;
+  }
+  if (game.state === "title") screen(TITLE, `${LAPS} laps, three rivals; miss a checkpoint and the lap won't count`,
+    "Space or tap to start  ·  ↑ W gas  ·  ↓ S brake  ·  ← → A D steer  ·  P pause\nTouch: hold the left or right half to steer; it speeds up by itself");
+  else if (game.state === "paused") screen("Paused", "", "P to go on");
+  else if (game.state === "over") screen(p.done === 1 ? "You won!" : "You finished " + nth(p.done),
+    `Race ${clock(game.raceT)}  ·  best lap ${clock(game.bestLap)}`, "Space or tap to race again");
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

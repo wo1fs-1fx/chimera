@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier Vik</title>
+<style>
+:root { --black: #060606; --white: #f2f2ef; --grey: #8d8d88; --line: #262625; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--black); color-scheme: dark; }
+body { color: var(--white); font: 12px/1.45 Inter, "Helvetica Neue", sans-serif; }
+img, .ph { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.mono { font-family: "IBM Plex Mono", "B612 Mono", ui-monospace, monospace; }
+header { border-bottom: 1px solid var(--line); }
+.r1, .r2 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; align-items: center; gap: 12px; padding: 0 14px; height: 34px; }
+.r2 { height: 30px; border-top: 1px solid var(--line); color: #cfcfca; font-size: 11.5px; }
+.name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.name svg { width: 20px; height: 14px; }
+.r1 nav, .r2 span { display: flex; gap: 16px; white-space: nowrap; }
+.mail { display: flex; justify-content: flex-end; align-items: center; gap: 12px; color: var(--grey); }
+.pill { padding: 3px 12px; border: 1px solid #555; border-radius: 999px; color: var(--white); }
+.lang { display: flex; justify-content: flex-end; gap: 4px; }
+.lang b { padding: 1px 8px; border-radius: 999px; background: var(--white); color: #000; font-weight: 600; }
+.sheet { position: relative; min-height: 796px; padding: 22px 16px; }
+.num { font: 500 118px/1 "IBM Plex Mono", monospace; letter-spacing: -.02em; }
+.idline { display: grid; grid-template-columns: auto 64px 1fr; gap: 18px; margin-top: 12px; max-width: 520px; }
+.tags { display: flex; gap: 3px; }
+.tags i { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--white); border-radius: 50%; font: 500 8.5px/1 Inter, sans-serif; font-style: normal; }
+.idline h1 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
+.idline small { display: block; margin-top: 6px; color: var(--grey); font-size: 11px; }
+.thumb { position: absolute; right: 90px; top: 22px; width: 232px; }
+.thumb .ph { width: 100%; height: 296px; object-fit: cover; object-position: 50% 62%; }
+.thumb b { position: absolute; left: 14px; bottom: 10px; font: 400 26px/1 "IBM Plex Mono", monospace; letter-spacing: .02em; }
+.spcs { position: absolute; left: 16px; top: 330px; width: 190px; text-align: right; font-size: 11px; line-height: 1.35; }
+.spcs h2 { margin-bottom: 22px; font-size: 11px; font-weight: 500; }
+.spcs li { list-style: none; }
+.wire { position: absolute; left: 50%; top: 300px; width: min(900px, 76%); height: 470px; transform: translateX(-46%); color: #d9d9d4; }
+.wire path { stroke-width: .45; }
+.wire path.thin { stroke-width: .3; opacity: .75; }
+.wire path.plot { stroke-width: .3; opacity: .45; }
+.letters { position: absolute; right: 44px; bottom: 130px; display: grid; gap: 6px; }
+.letters i { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid #ccc; border-radius: 50%; font: 500 8.5px/1 Inter, sans-serif; font-style: normal; }
+.scale { position: absolute; left: 16px; bottom: 20px; display: flex; align-items: center; gap: 8px; color: var(--grey); font-size: 10.5px; }
+.scale u { display: inline-block; width: 120px; height: 6px; text-decoration: none; background: repeating-linear-gradient(90deg, var(--white) 0 24px, transparent 24px 48px); border-top: 1px solid var(--white); }
+.skills { border-top: 1px solid var(--line); padding: 30px 16px 80px; text-align: center; }
+.three { font: 700 52px/1 "IBM Plex Mono", monospace; }
+.skills p { max-width: 520px; margin: 12px auto 0; font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .03em; line-height: 1.25; }
+.tri { width: min(640px, 100%); margin: 46px auto 0; display: block; }
+.tri text { fill: var(--white); font: 13px Inter, sans-serif; }
+.tri text.s { fill: var(--grey); font-size: 8.5px; }
+.index { border-top: 1px solid var(--line); padding: 40px 16px 60px; }
+.index h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 18px; }
+.row { display: grid; grid-template-columns: 64px 1.6fr 1fr 1fr 60px; gap: 12px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+.row:hover { background: #101010; }
+.row b { font: 500 22px/1 "IBM Plex Mono", monospace; }
+.row span.g { color: var(--grey); }
+.row .tags { justify-content: flex-end; }
+.contact { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 50px 16px; border-top: 1px solid var(--line); }
+.contact h3 { font: 500 34px/1.1 "IBM Plex Mono", monospace; letter-spacing: -.02em; }
+.contact .go { justify-self: end; align-self: end; display: inline-flex; align-items: center; gap: 12px; padding: 10px 16px 10px 22px; border-radius: 999px; background: var(--white); color: #000; font-weight: 600; border: 0; cursor: pointer; }
+.contact .go i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #000; color: #fff; font-style: normal; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px; border-top: 1px solid var(--line); color: var(--grey); font-size: 11px; }
+@media (max-width: 900px) {
+.r1, .r2 { grid-template-columns: 1fr auto; } .r1 nav, .r2 span, .mail span { display: none; } .r2 span:first-child { display: flex; overflow: hidden; }
+.sheet { display: flex; flex-direction: column; gap: 22px; }
+.thumb, .spcs, .wire, .letters, .scale { position: static; transform: none; }
+.thumb { width: 200px; position: relative; } .spcs { text-align: left; } .wire { width: 100%; height: auto; } .letters { grid-auto-flow: column; justify-content: start; }
+.row { grid-template-columns: 52px 1fr; } .row span.g, .row .tags { display: none; } .contact { grid-template-columns: 1fr; } .contact .go { justify-self: start; }
+}
+@media (max-width: 520px) { .num { font-size: 84px; } .contact h3 { font-size: 24px; } }
+/* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */
+.ph { width: 100%; height: 100%; min-height: 40px; object-fit: cover; }
+div.ph { background:
+repeating-linear-gradient(90deg, #f3b56c 0 13px, #1a1a19 13px 16px) 50% 60% / 64% 13% no-repeat,
+repeating-linear-gradient(90deg, #d8955a 0 9px, #1a1a19 9px 12px) 30% 74% / 52% 9% no-repeat,
+linear-gradient(#121212, #121212) 50% 50% / 80% 3% no-repeat, linear-gradient(#121212, #121212) 34% 67% / 66% 3% no-repeat,
+linear-gradient(#121212, #121212) 50% 81% / 90% 3% no-repeat,
+linear-gradient(180deg, #27304a 0, #7f6372 42%, #cc9576 58%, #1f2129 81%, #0e0f12); }
+</style>
+</head>
+<body>
+<header>
+<div class="r1"><a class="name" href="#"><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M0 0h4l3 9 3-9h4L9 14H5zM14 0h6v14h-3V3h-3z" fill="#fff"/></svg>Atelier Vik</a><nav><a href="#">Projects</a><a href="#">Drawings</a></nav><nav><a href="#">About</a><a href="#">Approach</a><a href="#">Contact</a></nav><div class="mail"><span>studio@ateliervik.example</span><span class="pill">Email</span></div></div>
+<div class="r2"><span><a href="#">Houses</a><a href="#">Pavilions</a><a href="#">Interiors</a></span><span></span><span><a href="#">Survey</a><a href="#">Drawing sets</a><a href="#">Permits</a></span><div class="lang"><b>En</b><span style="color:var(--grey)">Pt</span></div></div>
+</header>
+<main class="sheet">
+<div>
+<div class="num">014</div>
+<div class="idline"><div class="tags"><i>CP</i><i>P</i><i>1</i></div><span class="mono">PRJ</span><div><h1>Lantern Pavilion<br>2026</h1><small>Loc Tavira, Portugal</small></div></div>
+</div>
+<figure class="thumb"><div class="ph" role="img" aria-label="A two-storey glass pavilion at dusk beside a pool"></div><b>014</b></figure>
+<div class="spcs"><h2>SPCS</h2><ul><li>Limewashed Concrete</li><li>Blackened Steel Frame</li><li>Floor-To-Ceiling Glazing</li><li>Cork And Oak Lining</li><li>Reflecting Pool</li><li>Two Storeys</li><li>Garden Pavilion</li></ul></div>
+<svg class="wire" viewBox="-122 -79 238 128" fill="none" stroke="currentColor" role="img" aria-label="Line drawing of the pavilion"><path d="M-80 -2L36 29M-80 -7L36 25M-36 -29L80 2M-36 -34L80 -2M-80 -2L-36 -29M-80 -7L-36 -34M36 29L80 2M36 25L80 -2M-80 -2L-80 -7M-36 -29L-36 -34M36 29L36 25M80 2L80 -2M-70 -8L-70 -37M-34 -29L-34 -59M-36 2L-36 -27M0 -20L0 -49M-1 11L-1 -18M35 -11L35 -40M33 21L33 -9M69 -1L69 -30M-85 -34L41 0M-85 -37L41 -2M-36 -64L90 -29M-36 -67L90 -32M-85 -34L-36 -64M-85 -37L-36 -67M41 0L90 -29M41 -2L90 -32M-85 -34L-85 -37M-36 -64L-36 -67M41 0L41 -2M90 -29L90 -32M-62 -56L1 -39M-62 -59L1 -42M-35 -72L28 -55M-35 -75L28 -58M-62 -56L-35 -72M-62 -59L-35 -75M1 -39L28 -55M1 -42L28 -58M-62 -56L-62 -59M-35 -72L-35 -75M1 -39L1 -42M28 -55L28 -58"/><path class="thin" d="M-57 -9L32 15M-57 -39L32 -14M-57 -9L-57 -39M-35 -3L-35 -33M-12 3L-12 -26M10 9L10 -20M32 15L32 -14M-57 -9L-30 -26M-57 -39L-30 -55M-57 -9L-57 -39M-50 -14L-50 -43M-43 -18L-43 -47M-37 -22L-37 -51M-30 -26L-30 -55M32 15L60 -1M32 -14L60 -31M32 15L32 -14M39 11L39 -18M46 7L46 -22M53 3L53 -26M60 -1L60 -31M-54 -45L-4 -31M-54 -58L-4 -44M-54 -45L-54 -58M-41 -42L-41 -54M-29 -38L-29 -51M-16 -35L-16 -47M-4 -31L-4 -44M-54 -45L-34 -57M-54 -58L-34 -70M-54 -45L-54 -58M-49 -48L-49 -61M-44 -51L-44 -64M-39 -54L-39 -67M-34 -57L-34 -70M-4 -31L16 -44M-4 -44L16 -56M-4 -31L-4 -44M1 -34L1 -47M6 -37L6 -50M11 -40L11 -53M16 -44L16 -56"/><path class="plot" d="M-118 2L40 45M40 45L112 1M112 1L-45 -42M-45 -42L-118 2"/></svg>
+<div class="letters"><i>BR</i><i>CN</i><i>DS</i><i>RS</i></div>
+<div class="scale"><u></u><span>0 &nbsp; 2 &nbsp; 4 &nbsp; 6 m</span></div>
+</main>
+<section class="skills">
+<div class="three">3</div>
+<p>Every project carries three drawings from the first week<br>to the last — so what gets built<br>is what was drawn.</p>
+<svg class="tri" viewBox="0 0 640 380" aria-label="Architecture, interiors and landscape">
+<path d="M120 60H520L320 330z" fill="none" stroke="#3a3a38"/>
+<g fill="#e8e8e4"><circle cx="120" cy="60" r="7"/><circle cx="520" cy="60" r="7"/><circle cx="320" cy="330" r="7"/></g>
+<text x="120" y="32" text-anchor="middle">Architecture</text><text class="s" x="120" y="45" text-anchor="middle">What it is.</text>
+<text x="520" y="32" text-anchor="middle">Interiors</text><text class="s" x="520" y="45" text-anchor="middle">How it's lived in.</text>
+<text x="320" y="358" text-anchor="middle">Landscape</text><text class="s" x="320" y="372" text-anchor="middle">Where it sits.</text>
+<text x="320" y="186" text-anchor="middle" style="font:700 18px 'IBM Plex Mono',monospace">VK</text>
+</svg>
+</section>
+<section class="index">
+<h2>Index of work</h2>
+<a class="row" href="#"><b>014</b><span>Lantern Pavilion</span><span class="g">Tavira, Portugal</span><span class="g mono">2026 · built</span><div class="tags"><i>P</i><i>1</i></div></a>
+<a class="row" href="#"><b>013</b><span>Salt Barn Studio</span><span class="g">Alcácer, Portugal</span><span class="g mono">2025 · built</span><div class="tags"><i>S</i><i>2</i></div></a>
+<a class="row" href="#"><b>011</b><span>House on Two Terraces</span><span class="g">Sintra, Portugal</span><span class="g mono">2025 · on site</span><div class="tags"><i>H</i><i>3</i></div></a>
+<a class="row" href="#"><b>008</b><span>Ferry Shelter</span><span class="g">Olhão, Portugal</span><span class="g mono">2024 · built</span><div class="tags"><i>CP</i><i>1</i></div></a>
+<a class="row" href="#"><b>005</b><span>Orchard Library</span><span class="g">Óbidos, Portugal</span><span class="g mono">2023 · drawn</span><div class="tags"><i>L</i><i>2</i></div></a>
+</section>
+<section class="contact">
+<h3>Have a site?<br>Send us the plan.</h3>
+<button class="go">Start a drawing <i>→</i></button>
+</section>
+<footer><span>Atelier Vik · Lisbon</span><span class="mono">38.7223° N, 9.1393° W</span><span>Concept page · 2026</span></footer>
+</body>
+</html>

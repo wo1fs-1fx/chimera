@@ -131,6 +131,7 @@ type ollamaPS struct {
 	Size     int64  `json:"size"`
 	SizeVRAM int64  `json:"size_vram"`
 	Digest   string `json:"digest"`
+	Context  int    `json:"context_length,omitempty"` // the window it's loaded with (newer Ollamas say)
 }
 
 func (c *OllamaClient) getJSON(ctx context.Context, path string, out any) error {
@@ -211,6 +212,86 @@ func (c *OllamaClient) Unload(ctx context.Context, model string) error {
 	return c.postJSON(ctx, "/api/generate", map[string]any{"model": model, "keep_alive": 0, "stream": false}, nil)
 }
 
+// ChatPlain asks for one whole answer with thinking off (a chat's summary when it's compacted).
+// A model that can't be told about thinking is asked again without it.
+func (c *OllamaClient) ChatPlain(ctx context.Context, model string, msgs []ChatMessage, options map[string]any) (string, error) {
+	return c.chatWhole(ctx, model, msgs, options, nil)
+}
+
+// ChatJSON is ChatPlain held to a JSON schema (format): a model that can't take one is
+// asked again without it, its answer still asked for as JSON by the prompt.
+func (c *OllamaClient) ChatJSON(ctx context.Context, model string, msgs []ChatMessage, options map[string]any, format json.RawMessage) (string, error) {
+	return c.chatWhole(ctx, model, msgs, options, format)
+}
+
+func (c *OllamaClient) chatWhole(ctx context.Context, model string, msgs []ChatMessage, options map[string]any, format json.RawMessage) (string, error) {
+	clean := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		clean = append(clean, map[string]any{"role": m.Role, "content": m.Content})
+	}
+	body := map[string]any{"model": model, "stream": false, "think": false, "keep_alive": "5m", "messages": clean}
+	if len(options) > 0 {
+		body["options"] = options
+	}
+	if len(format) > 0 && string(format) != "null" {
+		body["format"] = format
+	}
+	for try := 0; try < 3; try++ {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/chat", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			return "", err
+		}
+		if resp.StatusCode != 200 {
+			err := readOllamaError(resp)
+			resp.Body.Close()
+			if _, had := body["think"]; had && strings.Contains(strings.ToLower(err.Error()), "think") {
+				delete(body, "think")
+				continue
+			}
+			if _, had := body["format"]; had && strings.Contains(strings.ToLower(err.Error()), "format") {
+				delete(body, "format")
+				continue
+			}
+			return "", err
+		}
+		var out struct {
+			Message ChatMessage `json:"message"`
+			Error   string      `json:"error"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		if err != nil {
+			return "", err
+		}
+		if out.Error != "" {
+			return "", errors.New(out.Error)
+		}
+		return out.Message.Content, nil
+	}
+	return "", errors.New("Ollama didn't answer")
+}
+
+// Delete removes a model from Ollama for good: its name, and its files unless another
+// model shares them. (Older Ollamas read "name", newer ones "model".)
+func (c *OllamaClient) Delete(ctx context.Context, model string) error {
+	b, _ := json.Marshal(map[string]any{"model": model, "name": model})
+	req, _ := http.NewRequestWithContext(ctx, "DELETE", c.Base+"/api/delete", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return readOllamaError(resp)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
+}
+
 // ChatStream runs a chat and calls onDelta for each streamed piece.
 func (c *OllamaClient) ChatStream(ctx context.Context, model string, msgs []ChatMessage, options map[string]any, format json.RawMessage, onDelta func(content, thinking string)) (ChatStats, error) {
 	return c.ChatStreamKeep(ctx, model, msgs, options, format, "15m", onDelta)
@@ -219,16 +300,55 @@ func (c *OllamaClient) ChatStream(ctx context.Context, model string, msgs []Chat
 // ChatStreamKeep is ChatStream with how long Ollama keeps the model loaded
 // afterwards ("0s" unloads it as soon as the reply is done).
 func (c *OllamaClient) ChatStreamKeep(ctx context.Context, model string, msgs []ChatMessage, options map[string]any, format json.RawMessage, keepAlive string, onDelta func(content, thinking string)) (ChatStats, error) {
+	return c.ChatStreamTurn(ctx, model, msgs, chatTurn{Options: options, Format: format, KeepAlive: keepAlive}, onDelta)
+}
+
+// chatTurn is how one streamed chat is asked for, besides its messages.
+type chatTurn struct {
+	Options   map[string]any
+	Format    json.RawMessage
+	KeepAlive string // how long Ollama keeps the model loaded afterwards ("0s" unloads it)
+	// Think is the Thinking choice for a model that thinks (thinkValue): "off", or one of
+	// gpt-oss's levels, "low", "medium" or "high". "" leaves the model as it is, which for
+	// a model that thinks is thinking.
+	Think string
+	// NoShift ends the reply once its window is full (done_reason "length"). Without it
+	// Ollama drops the start of the chat to make room and goes on writing with the
+	// request no longer in view: a reply on the Studio's Ollama 0.40.1 ran to 54,771
+	// tokens in a 32K window that way (Nov 28), and with num_ctx 1024 it wrote 2,500.
+	NoShift bool
+}
+
+// thinkValue is what Ollama's think field gets for a Thinking choice, if anything.
+func thinkValue(choice string) (any, bool) {
+	switch choice {
+	case "off":
+		return false, true
+	case "low", "medium", "high":
+		return choice, true
+	}
+	return nil, false
+}
+
+// ChatStreamTurn runs a chat as t says and calls onDelta for each streamed piece. A model
+// that can't take a format, or can't be told about thinking, is asked again without it.
+func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []ChatMessage, t chatTurn, onDelta func(content, thinking string)) (ChatStats, error) {
 	clean := make([]ChatMessage, 0, len(msgs))
 	for _, m := range msgs {
 		clean = append(clean, ChatMessage{Role: m.Role, Content: m.Content})
 	}
-	body := map[string]any{"model": model, "messages": clean, "stream": true, "keep_alive": keepAlive}
-	if len(options) > 0 {
-		body["options"] = options
+	body := map[string]any{"model": model, "messages": clean, "stream": true, "keep_alive": t.KeepAlive}
+	if len(t.Options) > 0 {
+		body["options"] = t.Options
 	}
-	if len(format) > 0 && string(format) != "null" {
-		body["format"] = format
+	if len(t.Format) > 0 && string(t.Format) != "null" {
+		body["format"] = t.Format
+	}
+	if v, ok := thinkValue(t.Think); ok {
+		body["think"] = v
+	}
+	if t.NoShift {
+		body["shift"] = false // an Ollama from before it ignores it, and shifts as it always did
 	}
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/chat", bytes.NewReader(b))
@@ -240,10 +360,16 @@ func (c *OllamaClient) ChatStreamKeep(ctx context.Context, model string, msgs []
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		err := readOllamaError(resp)
-		if _, hasFormat := body["format"]; hasFormat && strings.Contains(strings.ToLower(err.Error()), "format") {
+		low := strings.ToLower(err.Error())
+		if _, hasFormat := body["format"]; hasFormat && strings.Contains(low, "format") {
 			// Some models don't support structured output; our prompts ask for
 			// JSON anyway, so try once more without it.
-			return c.ChatStreamKeep(ctx, model, msgs, options, nil, keepAlive, onDelta)
+			t.Format = nil
+			return c.ChatStreamTurn(ctx, model, msgs, t, onDelta)
+		}
+		if _, had := body["think"]; had && strings.Contains(low, "think") {
+			t.Think = ""
+			return c.ChatStreamTurn(ctx, model, msgs, t, onDelta)
 		}
 		return ChatStats{}, err
 	}
@@ -274,6 +400,22 @@ func (c *OllamaClient) ChatStreamKeep(ctx context.Context, model string, msgs []
 			return chunk.ChatStats, nil
 		}
 	}
+}
+
+// Embed turns texts into vectors with an embedding model (Docs, docs.go), each as long as
+// the model makes them; a text over the model's window is cut to fit it.
+func (c *OllamaClient) Embed(ctx context.Context, model string, inputs []string) ([][]float32, error) {
+	var out struct {
+		Embeddings [][]float32 `json:"embeddings"`
+	}
+	err := c.postJSON(ctx, "/api/embed", map[string]any{"model": model, "input": inputs, "truncate": true, "keep_alive": "10m"}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if len(out.Embeddings) != len(inputs) {
+		return nil, fmt.Errorf("Ollama gave %d vectors for %d texts", len(out.Embeddings), len(inputs))
+	}
+	return out.Embeddings, nil
 }
 
 // ChatImage asks a model about one picture and gives its whole reply. The model

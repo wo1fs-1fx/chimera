@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #202327; font: 12px -apple-system, system-ui, sans-serif; }
+  canvas { display: block; outline: none; }
+  #clips { position: fixed; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
+  #clips button { pointer-events: auto; font: inherit; border: 1px solid rgba(255,255,255,.09); border-radius: 6px; padding: 3px 8px; background: rgba(30,33,37,.86); color: #cfd4d9; cursor: pointer; }
+  #clips button[aria-pressed="true"] { background: #93D4EE; border-color: #93D4EE; color: #10161a; }
+  #hint { position: fixed; left: 10px; bottom: 8px; color: #8a9097; pointer-events: none; }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="clips"></div>
+<div id="hint">Drag to turn. Click, then scroll to zoom.</div>
+<script type="module">
+// A chat's 3D model (Chimera, app/viewer3d.html). It runs sandboxed on an origin of its own:
+// the chat hands it the model's bytes, and it can't reach Chimera or anything but three.js.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const say = (m) => parent.postMessage(m, "*");
+let renderer, scene, camera, controls, mixer, current, clock;
+
+function start() {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x202327);
+  camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableZoom = false; // the chat scrolls past until the model is clicked
+  renderer.domElement.addEventListener("pointerdown", () => { controls.enableZoom = true; });
+  renderer.domElement.addEventListener("pointerleave", () => { controls.enableZoom = false; });
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix(); };
+  addEventListener("resize", resize);
+  resize();
+  clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => { if (mixer) mixer.update(clock.getDelta()); controls.update(); renderer.render(scene, camera); });
+}
+
+const spaced = (name) => name.replace(/([a-z])([A-Z])/g, "$1 $2");
+
+function frame(model, animated) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+  const tall = Math.max(size.y, size.x * 0.75, size.z * 0.75) || 1;
+  const away = tall / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (animated ? 1.45 : 1.25);
+  camera.position.copy(centre).add(new THREE.Vector3(0.32, 0.16, 1).normalize().multiplyScalar(away));
+  camera.near = away / 100;
+  camera.far = away * 50;
+  camera.updateProjectionMatrix();
+  controls.target.copy(centre);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(tall * 2.4, 64), new THREE.MeshStandardMaterial({ color: 0x2b2f34 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(centre.x, box.min.y, centre.z);
+  floor.receiveShadow = true;
+  scene.add(floor);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x404550, 1.7));
+  const sun = new THREE.DirectionalLight(0xfff2e6, 2.2);
+  sun.position.copy(centre).add(new THREE.Vector3(1, 2, 1.5).multiplyScalar(tall));
+  sun.target.position.copy(centre);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -tall * 1.5, right: tall * 1.5, top: tall * 1.5, bottom: -tall * 1.5, near: tall * 0.1, far: tall * 8 });
+  scene.add(sun, sun.target);
+}
+
+function show(data) {
+  new GLTFLoader().parse(data, "", (gltf) => {
+    gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    scene.add(gltf.scene);
+    frame(gltf.scene, gltf.animations.length > 0);
+    mixer = new THREE.AnimationMixer(gltf.scene);
+    const bar = document.getElementById("clips");
+    const play = (clip, button) => {
+      const next = mixer.clipAction(clip);
+      next.reset();
+      if (/death/i.test(clip.name)) { next.setLoop(THREE.LoopOnce, 1); next.clampWhenFinished = true; }
+      if (current && current !== next) current.fadeOut(0.25);
+      next.fadeIn(0.25).play();
+      current = next;
+      for (const b of bar.children) b.setAttribute("aria-pressed", b === button);
+    };
+    for (const clip of gltf.animations) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = spaced(clip.name);
+      b.onclick = () => play(clip, b);
+      bar.appendChild(b);
+    }
+    if (gltf.animations.length) {
+      const pick = ["Walk", "Idle"].map((n) => gltf.animations.findIndex((c) => c.name === n)).find((i) => i >= 0) ?? 0;
+      play(gltf.animations[pick], bar.children[pick]);
+    }
+    say({ type: "chimera-3d-shown", clips: gltf.animations.length });
+  }, (e) => say({ type: "chimera-3d-error", message: String((e && e.message) || e) }));
+}
+
+addEventListener("message", (e) => {
+  if (e.source !== parent || !e.data || e.data.type !== "model") return;
+  try { start(); show(e.data.data); } catch (err) { say({ type: "chimera-3d-error", message: String(err.message || err) }); }
+}, { once: false });
+say({ type: "chimera-3d-ready" });
+</script>
+</body>
+</html>

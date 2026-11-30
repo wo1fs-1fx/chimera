@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code viewer</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --code: #0c0e11; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad;
+  --accent: #b48cff; --accent-ink: #1a0f33;
+  --kw: #ff7ab6; --str: #a5e075; --num: #ffb46b; --com: #8b949e; --fn: #7cc4ff; --prop: #7fdbca; --tag: #ff8f7a; --attr: #ffd479;
+  --del: rgba(255, 107, 107, .15); --add: rgba(87, 217, 163, .15);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+button { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: inherit; font: 600 13px var(--font); cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.n, .line::before, #out .done { color: var(--muted); }
+
+/* ===== Layout ===== */
+main { display: grid; gap: 22px; max-width: 1100px; margin: auto; padding: 40px 20px 56px; }
+.card { min-width: 0; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.end { display: flex; gap: 8px; margin-left: auto; }
+h1 { font-size: 30px; } h2 { font-size: 15px; }
+
+/* ===== Parts ===== */
+.tabs button { border-color: transparent; background: none; color: var(--muted); }
+.tabs [aria-pressed="true"] { border-color: var(--border-strong); background: var(--raised); color: var(--text); }
+.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.code, .diff, #out { display: grid; max-height: 460px; overflow: auto; background: var(--code); font: 13px/1.6 var(--mono); }
+.code > * { grid-area: 1 / 1; padding: 14px 16px 14px 60px; border: 0; font: inherit; white-space: pre; tab-size: 2; counter-reset: ln; }
+.code textarea { resize: none; overflow: hidden; outline: 0; background: none; color: transparent; caret-color: var(--text); }
+.line::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 36px; margin: 0 14px 0 -50px; text-align: right; user-select: none; }
+i { font-style: normal; } .com { color: var(--com); font-style: italic; } .kw { color: var(--kw); } .str { color: var(--str); } .num { color: var(--num); }
+.fn { color: var(--fn); } .prop { color: var(--prop); } .tag { color: var(--tag); } .attr { color: var(--attr); }
+#out { display: block; max-height: 200px; padding: 10px 16px; border-top: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+#out .warn { color: var(--attr); } #out .error { color: #ff8080; }
+.split { grid-template-columns: auto 1fr auto 1fr; } .uni { grid-template-columns: auto auto 1fr; }
+.diff span { padding: 0 12px; white-space: pre; }
+.diff .n { padding: 0 8px; text-align: right; user-select: none; }
+.del { background: var(--del); } .add { background: var(--add); }
+mark { border-radius: 2px; background: inherit; color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Code viewer</h1>
+  <section class="card" aria-label="Files">
+    <div class="bar"><div class="tabs" id="tabs"></div>
+      <div class="end"><button id="copy">Copy</button><button id="edit" aria-pressed="false">Edit</button><button class="primary" id="run">Run ▶</button></div></div>
+    <div class="code"><pre aria-hidden="true"><code id="hl"></code></pre><textarea id="src" spellcheck="false" readonly aria-label="Code"></textarea></div>
+    <div id="out" aria-live="polite" hidden></div>
+  </section>
+  <section class="card" aria-label="Changes">
+    <div class="bar"><h2 id="diff-name"></h2>
+      <div class="end tabs" id="modes"><button data-mode="split">Side by side</button><button data-mode="uni">Unified</button></div></div>
+    <div class="diff" id="diff"></div>
+  </section>
+</main>
+<!-- ===== Settings: the samples, change these first. Code goes in as it is: backticks, ${, quotes and backslashes need nothing; only </script> is written <\/script>. -->
+<script type="text/plain" data-file="app.js">
+// Counts the words in a sentence.
+const counts = {};
+for (const word of "the cat and the hat and the bat".split(/\s+/)) counts[word] = (counts[word] || 0) + 1;
+console.log(`${Object.keys(counts).length} words:`, counts);
+console.log('Done: it\'s "\\o/"');
+</script>
+<script type="text/plain" data-file="stats.py">
+def summary(values):
+    """Smallest, largest and average."""
+    return min(values), max(values), sum(values) / len(values)
+
+print(summary([72, 88, 95, 61]))  # (61, 95, 79.0)
+</script>
+<script type="text/plain" data-file="index.html">
+<!doctype html>
+<style>
+  h1 { color: #ff8f6b; }
+</style>
+<h1 class="title">Hello</h1>
+<!-- counts its clicks -->
+<button id="b">0</button>
+<script>
+  b.onclick = function () { this.textContent++; };
+<\/script>
+</script>
+<script type="text/plain" data-file="theme.css">
+/* The dark theme */
+@media (max-width: 600px) { .card:hover { background: var(--bg, #101215); padding: 12px !important; } }
+</script>
+<script type="text/plain" data-file="package.json">
+{
+  "name": "word-counter",
+  "version": 1.2,
+  "private": true
+}
+</script>
+<script type="text/plain" data-before="price.js">
+// Adds up the prices.
+function total(items) {
+  let sum = 0;
+  for (const item of items) sum += item.price;
+  return sum;
+}
+</script>
+<script type="text/plain" data-after="price.js">
+// Adds up the prices, with tax.
+function total(items, tax = 0) {
+  let sum = 0;
+  for (const item of items) sum += item.price * item.qty;
+  return sum * (1 + tax);
+}
+</script>
+<script>
+"use strict";
+const read = (b) => b.textContent.replace(/^\n/, "").replace(/<\\(\/script)/gi, "<$1");
+const samples = (k) => [...document.querySelectorAll(`[data-${k}]`)].map((b) => ({ name: b.dataset[k], lang: b.dataset[k].split(".").pop(), code: read(b) }));
+const FILES = samples("file"), [old] = samples("before"), DIFF = { ...old, before: old.code, after: samples("after")[0].code };
+
+// ===== Highlighting: a small tokenizer =====
+// [class, regex] rules tried in turn (regex literals, one backslash: /\d/; no capturing groups); words: keyword, call or plain.
+const KW = {
+  js: new Set("break case catch class const continue do else false for function if in let new null of return switch this throw true try typeof var while".split(" ")),
+  py: new Set("and as break class def elif else except False for from if import in is lambda None not or pass return True try while with".split(" ")),
+};
+const STR = /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?/, NUM = /\b(?:0[xob][\da-fA-F_]+|\d[\d_]*\.?\d*(?:[eE][+-]?\d+)?)\b/;
+const RULES = {
+  js: [["com", /\/\/.*|\/\*[\s\S]*?(?:\*\/|$)/], ["str", /`(?:\\[\s\S]|[^`\\])*`?/], ["str", STR], ["num", NUM], ["word", /[A-Za-z_$][\w$]*/]],
+  py: [["com", /#.*/], ["str", /[rbfRBF]{0,2}(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$))/], ["str", STR], ["fn", /@[\w.]+/], ["num", NUM], ["word", /[A-Za-z_]\w*/]],
+  css: [["com", /\/\*[\s\S]*?(?:\*\/|$)/], ["str", STR], ["kw", /@[\w-]+[^{;]*|!important/], ["prop", /-?-?[\w-]+(?=\s*:[^{};]*[;}])/],
+    ["fn", /[.#:]*[\w-]+(?=[^{};]*\{)|[\w-]+(?=\()/], ["num", /#[\da-fA-F]{3,8}\b|-?\d*\.?\d+(?:%|[a-z]+)?/]],
+  json: [["prop", /"(?:\\.|[^"\\\n])*"(?=\s*:)/], ["str", STR], ["num", NUM], ["kw", /\b(?:true|false|null)\b/]],
+};
+const RE = {}, esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const push = (out, c, t) => { const last = out.at(-1); if (last && last[0] === c) last[1] += t; else if (t) out.push([c, t]); };
+function tokens(src, lang) { // [[class, text]]; "" is plain text
+  if (lang === "html") return htmlTokens(src);
+  const rules = RULES[lang] || [], re = (RE[lang] ||= new RegExp(rules.map(([, r]) => `(${r.source})`).join("|") || "$^", "y")), out = [];
+  for (let i = 0; i < src.length; ) {
+    re.lastIndex = i;
+    const m = re.exec(src);
+    if (!m || !m[0]) { push(out, "", src[i++]); continue; }
+    let c = rules[m.slice(1).findIndex((g) => g !== undefined)][0];
+    if (c === "word") c = KW[lang]?.has(m[0]) ? "kw" : /^\s*\(/.test(src.slice(i + m[0].length, i + m[0].length + 8)) ? "fn" : "";
+    push(out, c, m[0]);
+    i += m[0].length;
+  }
+  return out;
+}
+function htmlTokens(src) { // with the CSS and JS inside
+  const out = [], re = /<!--[\s\S]*?(?:-->|$)|<![^>]*>?|<(\/?)([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*)(>?)/g;
+  let at = 0;
+  for (let m; (m = re.exec(src)); at = re.lastIndex) {
+    push(out, "", src.slice(at, m.index));
+    if (!m[2]) { push(out, "com", m[0]); continue; }
+    push(out, "tag", "<" + m[1] + m[2]);
+    for (const a of m[3].matchAll(/("[^"]*"|'[^']*')|([^\s=]+)|[\s\S]/g)) push(out, a[1] ? "str" : a[2] ? "attr" : "", a[0]);
+    push(out, "tag", m[4]);
+    const inner = !m[1] && { script: "js", style: "css" }[m[2].toLowerCase()];
+    if (inner) {
+      const end = src.toLowerCase().indexOf("</" + m[2].toLowerCase(), re.lastIndex), stop = end < 0 ? src.length : end;
+      for (const t of tokens(src.slice(re.lastIndex, stop), inner)) push(out, ...t);
+      re.lastIndex = stop;
+    }
+  }
+  push(out, "", src.slice(at));
+  return out;
+}
+// Tokens as HTML; marks in <mark>.
+function toHTML(toks, marks = []) {
+  let out = "", pos = 0;
+  for (const [c, t] of toks) {
+    const cuts = [...new Set([0, t.length, ...marks.flat().map((x) => x - pos).filter((x) => x > 0 && x < t.length)])].sort((a, b) => a - b);
+    for (let k = 1; k < cuts.length; k++) {
+      const on = marks.some(([a, b]) => pos + cuts[k - 1] >= a && pos + cuts[k - 1] < b);
+      out += t.slice(cuts[k - 1], cuts[k]).split("\n").map((p) => (c && p ? `<i class="${c}">${esc(p)}</i>` : esc(p))).map((p) => (on && p ? `<mark>${p}</mark>` : p)).join("\n");
+    }
+    pos += t.length;
+  }
+  return out;
+}
+const fileHTML = (src, lang) => toHTML(tokens(src, lang)).split("\n").map((l) => `<span class="line">${l}</span>`).join("\n");
+
+// ===== The diff: lines by LCS, then words =====
+function lcs(a, b) { // the steps from a to b: ["=", i, j], ["-", i] or ["+", , j]
+  const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1)), out = [];
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  for (let i = 0, j = 0; i < n || j < m; ) {
+    if (i < n && j < m && a[i] === b[j]) out.push(["=", i++, j++]);
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) out.push(["-", i++]);
+    else out.push(["+", undefined, j++]);
+  }
+  return out;
+}
+function rows(a, b) { // lcs; a removed line and the added one after it make a "~"
+  const ops = lcs(a, b), out = [];
+  for (let k = 0; k < ops.length; ) {
+    if (ops[k][0] === "=") { out.push(ops[k++]); continue; }
+    const del = [], add = [];
+    while (ops[k]?.[0] === "-") del.push(ops[k++][1]);
+    while (ops[k]?.[0] === "+") add.push(ops[k++][2]);
+    for (let p = 0; p < Math.max(del.length, add.length); p++) out.push([p >= add.length ? "-" : p >= del.length ? "+" : "~", del[p], add[p]]);
+  }
+  return out;
+}
+function wordMarks(x, y) { // the words that changed
+  const A = x.match(/\w+|\s+|[^\w\s]/g) || [], B = y.match(/\w+|\s+|[^\w\s]/g) || [], ma = [], mb = [];
+  let pa = 0, pb = 0;
+  for (const [t, i, j] of lcs(A, B)) {
+    if (t !== "+") pa += A[i].length;
+    if (t !== "-") pb += B[j].length;
+    if (t === "-") ma.push([pa - A[i].length, pa]);
+    if (t === "+") mb.push([pb - B[j].length, pb]);
+  }
+  return [ma, mb];
+}
+function diffHTML(before, after, lang, split) {
+  const [a, b] = [before, after].map((s) => s.replace(/\n$/, "").split("\n")), n = (x = "") => `<span class="n">${x}</span>`, c = (k, h) => `<span class="${k}">${h}</span>`;
+  return rows(a, b).map(([t, i, j]) => {
+    const [ma, mb] = t === "~" ? wordMarks(a[i], b[j]) : [], L = t !== "+", R = t !== "-", o = L ? toHTML(tokens(a[i], lang), ma) : "", w = R ? toHTML(tokens(b[j], lang), mb) : "";
+    if (split) return n(L ? i + 1 : "") + c(t === "=" || !L ? "" : "del", o) + n(R ? j + 1 : "") + c(t === "=" || !R ? "" : "add", w);
+    return t === "=" ? n(i + 1) + n(j + 1) + c("", "  " + o) : (L ? n(i + 1) + n() + c("del", "- " + o) : "") + (R ? n() + n(j + 1) + c("add", "+ " + w) : "");
+  }).join("");
+}
+
+// ===== The page =====
+const $ = (s) => document.querySelector(s), src = $("#src");
+const ui = { file: 0, mode: "split", copied: "" };
+function show(i = ui.file) {
+  const f = FILES[(ui.file = i)];
+  for (const [k, b] of [...$("#tabs").children].entries()) b.setAttribute("aria-pressed", k === i);
+  if (src.value !== f.code) src.value = f.code;
+  $("#hl").innerHTML = fileHTML(f.code, f.lang);
+  $("#run").hidden = f.lang !== "js";
+}
+function showDiff(mode = ui.mode) {
+  ui.mode = mode;
+  for (const b of $("#modes").children) b.setAttribute("aria-pressed", b.dataset.mode === mode);
+  $("#diff-name").textContent = DIFF.name;
+  $("#diff").className = "diff " + mode;
+  $("#diff").innerHTML = diffHTML(DIFF.before, DIFF.after, DIFF.lang, mode === "split");
+}
+async function copy(text, btn) {
+  ui.copied = text;
+  const ok = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+  btn.textContent = ok ? "Copied" : "Copy failed";
+  setTimeout(() => (btn.textContent = "Copy"), 1500);
+}
+// Run: in a hidden frame that may only run scripts. prelude() goes first, on one line (so no // comments in it).
+let runs = 0, t0 = 0;
+function prelude(run) {
+  const send = (type, a) => parent.postMessage({ run, type, text: a.map((x) => (typeof x === "string" ? x : x instanceof Error ? x.name + ": " + x.message : JSON.stringify(x) ?? String(x))).join(" ") }, "*");
+  for (const k of ["log", "warn", "error"]) console[k] = (...a) => send(k, a);
+  onerror = (m, s, line, col, e) => (send("error", [(e ? e.name + ": " + e.message : m) + " (line " + line + ")"]), true);
+  onunhandledrejection = (e) => { e.preventDefault(); send("error", ["Uncaught in a promise: " + e.reason]); };
+  self.send = send;
+}
+function run(code = FILES[ui.file].code) {
+  $("#frame")?.remove();
+  const f = Object.assign(document.createElement("iframe"), { id: "frame", hidden: true, sandbox: "allow-scripts" });
+  f.srcdoc = `<script>(${String(prelude).replace(/\n\s*/g, " ")})(${++runs})<\/script><script>${code.replace(/<\/script/gi, "<\\/script")}\n<\/script><script>send("done", [])<\/script>`; // the code's line 1 is the frame's
+  $("#out").replaceChildren();
+  $("#out").hidden = false;
+  t0 = performance.now();
+  document.body.append(f);
+}
+addEventListener("message", (e) => {
+  const d = e.data;
+  if (d?.run !== runs || e.source !== $("#frame")?.contentWindow) return;
+  $("#out").append(Object.assign(document.createElement("div"), { className: d.type, textContent: d.type === "done" ? `Ran in ${Math.round(performance.now() - t0)} ms` : d.text }));
+});
+
+$("#tabs").innerHTML = FILES.map((f) => `<button>${esc(f.name)}</button>`).join("");
+$("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) show([...$("#tabs").children].indexOf(b)); };
+$("#modes").onclick = (e) => { if (e.target.dataset.mode) showDiff(e.target.dataset.mode); };
+$("#copy").onclick = (e) => copy(FILES[ui.file].code, e.target);
+$("#edit").onclick = (e) => { src.readOnly = !src.readOnly; e.target.setAttribute("aria-pressed", !src.readOnly); e.target.textContent = src.readOnly ? "Edit" : "Done"; src.focus(); };
+src.oninput = () => { FILES[ui.file].code = src.value; show(); };
+$("#run").onclick = () => run();
+window.viewer = { FILES, DIFF, read, tokens, lcs, rows, wordMarks, show, showDiff, run, copy, ui };
+show(0);
+showDiff();
+</script>
+</body>
+</html>

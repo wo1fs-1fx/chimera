@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mira Studio</title>
+<style>
+:root { --peri: #b6b8f7; --peri-2: #9a9ef0; --deep: #4f52c9; --pale: #dfe0fb; --ink: #15151c; --white: #ffffff; --grey: #55556a; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--peri); color-scheme: light; }
+body { color: var(--ink); font: 14px/1.55 Inter, "Helvetica Neue", sans-serif; }
+img, .ph { display: block; max-width: 100%; }
+a { color: inherit; text-decoration: none; }
+.serif { font-family: "Bodoni Moda", "Bodoni 72", Didot, serif; font-style: italic; font-weight: 400; letter-spacing: -.035em; line-height: .95; }
+.hero { position: relative; display: grid; grid-template-columns: repeat(9, 1fr); grid-auto-rows: calc(100vw / 9); max-height: 860px; overflow: hidden;
+background: linear-gradient(180deg, #d4d5fa 0%, #b4b6f6 55%, #999df0 100%); }
+.cell { border-right: 1px solid rgba(255,255,255,.6); border-bottom: 1px solid rgba(255,255,255,.6); position: relative; overflow: hidden; }
+.cell .ph { width: 100%; height: 100%; object-fit: cover; }
+.g1 { background: linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,0)); }
+.g2 { background: linear-gradient(150deg, #a8abf2, #5f62b4); }
+.g3 { background: linear-gradient(200deg, #f4f4ff, #c6c8f9); }
+.g4 { background: linear-gradient(160deg, #8f93d8, #1e1f40); }
+.g5 { background: linear-gradient(135deg, #9396f0, #7e81ea); }
+.w { background: #fff; }
+.title { position: absolute; left: 0; right: 0; top: 44%; display: flex; justify-content: center; pointer-events: none; }
+.title h1 { font-size: clamp(40px, 9.6vw, 128px); transform: scaleX(.72); white-space: nowrap; }
+.title h1 span { color: var(--deep); }
+.topbar { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; }
+.topbar nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.topbar a.tab { padding: 6px 14px; background: #fff; border-radius: 2px; font-size: 12px; font-weight: 500; }
+.topbar a.tab:first-child { background: var(--ink); color: #fff; }
+.brandline { padding: 6px 12px; background: #fff; font-size: 12px; font-weight: 600; }
+.note { position: absolute; z-index: 3; left: 18px; bottom: 18px; max-width: 300px; padding: 14px 16px; background: rgba(255,255,255,.86); backdrop-filter: blur(8px); font-size: 12.5px; }
+.btn { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 22px; border: 0; border-radius: 2px; background: var(--ink); color: #fff; font: 500 13px/1 Inter, sans-serif; cursor: pointer; }
+.btn.line { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
+.cta { position: absolute; z-index: 3; right: 18px; bottom: 18px; display: flex; gap: 6px; }
+.work { background: #fff; padding: 76px 24px 60px; }
+.head { display: flex; justify-content: space-between; align-items: end; gap: 20px; flex-wrap: wrap; border-bottom: 1px solid #dcdcee; padding-bottom: 20px; }
+.head h2 { font-size: 80px; transform: scaleX(.74); transform-origin: left; }
+.head p { max-width: 320px; color: var(--grey); }
+.shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 22px; }
+.shot figure { aspect-ratio: 1; overflow: hidden; background: var(--pale); }
+.shot figure .ph { width: 100%; height: 100%; object-fit: cover; transition: transform .4s; }
+.shot:hover figure .ph { transform: scale(1.04); }
+.shot h3 { margin-top: 10px; font-size: 24px; transform: scaleX(.82); transform-origin: left; }
+.shot span { color: var(--grey); font-size: 12px; }
+.shot:nth-child(2), .shot:nth-child(4) { margin-top: 40px; }
+.services { display: grid; grid-template-columns: 1fr 1.5fr; gap: 30px; padding: 72px 24px; background: linear-gradient(180deg, #b6b8f7, #a4a7f2); }
+.services h2 { font-size: 64px; transform: scaleX(.74); transform-origin: left; }
+.list { border-top: 1px solid rgba(21,21,28,.35); }
+.list div { display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: baseline; padding: 18px 0; border-bottom: 1px solid rgba(21,21,28,.35); }
+.list span { font-size: 12px; font-weight: 600; }
+.list b { font-size: 38px; transform: scaleX(.8); transform-origin: left; font-weight: 400; }
+.list em { font-style: normal; font-size: 12px; color: #26264a; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); background: #fff; }
+.numbers div { padding: 40px 24px; border-right: 1px solid #dcdcee; }
+.numbers div:last-child { border-right: 0; }
+.numbers b { display: block; font-size: 72px; }
+.numbers span { color: var(--grey); }
+.contact { background: var(--ink); color: #fff; padding: 72px 24px; text-align: center; }
+.contact h2 { font-size: clamp(42px, 8vw, 104px); transform: scaleX(.74); }
+.contact h2 span { color: var(--peri-2); }
+.contact .btn { background: #fff; color: var(--ink); margin-top: 26px; }
+footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 18px 24px; background: #fff; color: var(--grey); font-size: 12px; }
+@media (max-width: 800px) {
+.hero { grid-template-columns: repeat(5, 1fr); grid-auto-rows: 20vw; min-height: 520px; } .cell:nth-child(9n), .cell:nth-child(9n-1), .cell:nth-child(9n-2), .cell:nth-child(9n-3) { display: none; }
+.note { display: none; } .cta { left: 12px; right: 12px; justify-content: center; bottom: 12px; } .topbar nav { display: none; }
+.shots { grid-template-columns: 1fr 1fr; } .services { grid-template-columns: 1fr; } .numbers { grid-template-columns: 1fr; } .numbers div { border-right: 0; border-bottom: 1px solid #dcdcee; }
+.head h2 { font-size: 52px; } .list b { font-size: 26px; } .list em { display: none; }
+}
+/* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */
+.ph { width: 100%; height: 100%; min-height: 40px; object-fit: cover; }
+div.ph { background:
+radial-gradient(ellipse 22% 22% at 50% 60%, #b9b9c2 0, #6f6f79 70%, transparent 72%),
+radial-gradient(ellipse 30% 5% at 54% 83%, rgba(40,40,52,.45), transparent),
+linear-gradient(180deg, #dcdce2 0 72%, #bcbcc6 72%, #cacad2); }
+.shot:nth-child(2) div.ph, .cell:nth-child(3n) div.ph { background:
+linear-gradient(90deg, #83838d 50%, #9c9ca5 50%) 34% 74% / 26% 26% no-repeat,
+radial-gradient(ellipse 15% 15% at 66% 69%, #b6b6bf 0, #74747e 96%, transparent),
+radial-gradient(ellipse 34% 4% at 50% 87%, rgba(40,40,52,.45), transparent),
+linear-gradient(180deg, #cfcfd7 0 72%, #b0b0ba 72%, #c0c0c9); }
+.shot:nth-child(3) div.ph, .cell:nth-child(5n) div.ph { background:
+radial-gradient(ellipse 15% 4% at 50% 40%, #a8a8b1 96%, transparent),
+linear-gradient(90deg, #6c6c76, #a2a2ab 45%, #62626c) 50% 68% / 30% 38% no-repeat,
+radial-gradient(ellipse 30% 4% at 52% 86%, rgba(40,40,52,.5), transparent),
+linear-gradient(180deg, #d6d6dd 0 72%, #b8b8c2 72%, #c6c6ce); }
+.shot:nth-child(4) div.ph, .cell:nth-child(7n) div.ph { background:
+conic-gradient(from 150deg at 50% 0, #6a6a74 0 30deg, #8e8e98 30deg 60deg, transparent 0) 50% 66% / 52% 44% no-repeat,
+radial-gradient(ellipse 28% 4% at 50% 84%, rgba(40,40,52,.5), transparent),
+radial-gradient(ellipse 30% 20% at 50% 36%, rgba(255,250,240,.7), transparent),
+linear-gradient(180deg, #c4c4cd 0 72%, #a8a8b3 72%, #b8b8c2); }
+</style>
+</head>
+<body>
+<div class="hero">
+<div class="topbar"><span class="brandline">mira — studio</span><nav aria-label="Pages"><a class="tab" href="#">Work</a><a class="tab" href="#">Services</a><a class="tab" href="#">Studio</a><a class="tab" href="#">Contact</a></nav></div>
+<!-- row 1 --><div class="cell g1"></div><div class="cell"></div><div class="cell"></div><div class="cell g3"></div><div class="cell w"></div><div class="cell g2"></div><div class="cell"></div><div class="cell g3"></div><div class="cell"></div>
+<!-- row 2 --><div class="cell"></div><div class="cell g5"></div><div class="cell"><div class="ph" role="img" aria-label="A vase of dry stems"></div></div><div class="cell"></div><div class="cell g1"></div><div class="cell"></div><div class="cell g3"></div><div class="cell"><div class="ph" role="img" aria-label="Plaster shapes"></div></div><div class="cell g1"></div>
+<!-- row 3 --><div class="cell g2"></div><div class="cell"></div><div class="cell g1"></div><div class="cell"></div><div class="cell"></div><div class="cell g3"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div>
+<!-- row 4 --><div class="cell"></div><div class="cell"><div class="ph" role="img" aria-label="A mug of coffee and pencils"></div></div><div class="cell"></div><div class="cell g1"></div><div class="cell"></div><div class="cell"></div><div class="cell g3"></div><div class="cell g2"></div><div class="cell"></div>
+<!-- row 5 --><div class="cell g3"></div><div class="cell"></div><div class="cell g4"></div><div class="cell"></div><div class="cell g5"></div><div class="cell"></div><div class="cell g1"></div><div class="cell"><div class="ph" role="img" aria-label="A desk lamp"></div></div><div class="cell g3"></div>
+<!-- row 6 --><div class="cell"></div><div class="cell g1"></div><div class="cell"></div><div class="cell g3"></div><div class="cell"></div><div class="cell g2"></div><div class="cell"></div><div class="cell g1"></div><div class="cell"></div>
+<div class="title"><h1 class="serif">MIRA.<span>STUDIO</span></h1></div>
+<div class="note">Identity, editorial and web design for people who make physical things: potters, printers, furniture makers.</div>
+<div class="cta"><button class="btn line">Portfolio</button><button class="btn">Start a project →</button></div>
+</div>
+<section class="work">
+<div class="head"><h2 class="serif">Selected work</h2><p>Four recent identities, photographed on the bench where they're used.</p></div>
+<div class="shots">
+<a class="shot" href="#"><figure><div class="ph"></div></figure><h3 class="serif">Olaria Sul</h3><span>Ceramics · identity</span></a>
+<a class="shot" href="#"><figure><div class="ph"></div></figure><h3 class="serif">Forma &amp; Gesso</h3><span>Plaster workshop · book</span></a>
+<a class="shot" href="#"><figure><div class="ph"></div></figure><h3 class="serif">Café Norte</h3><span>Roastery · packaging</span></a>
+<a class="shot" href="#"><figure><div class="ph"></div></figure><h3 class="serif">Candeia</h3><span>Lamp maker · web shop</span></a>
+</div>
+</section>
+<section class="services">
+<h2 class="serif">What we<br>do best</h2>
+<div class="list">
+<div><span>01</span><b class="serif">Identity</b><em>Marks, type, colour</em></div>
+<div><span>02</span><b class="serif">Editorial</b><em>Books and catalogues</em></div>
+<div><span>03</span><b class="serif">Web shops</b><em>Small, fast, honest</em></div>
+<div><span>04</span><b class="serif">Signage</b><em>Painted and cut</em></div>
+</div>
+</section>
+<div class="numbers">
+<div><b class="serif">62</b><span>Makers we've worked with</span></div>
+<div><b class="serif">9</b><span>Years in the same two rooms</span></div>
+<div><b class="serif">1</b><span>Project at a time, per person</span></div>
+</div>
+<section class="contact">
+<h2 class="serif">Let's make it <span>together</span></h2>
+<button class="btn">Write to us →</button>
+</section>
+<footer><span>Mira Studio · Porto</span><span>Concept page · 2026</span></footer>
+</body>
+</html>

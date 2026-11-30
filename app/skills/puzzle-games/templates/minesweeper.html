@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minefield</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; box-sizing: border-box;
+    background: #101318; color: #eef1f4; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; } h1 { margin: 0 8px 0 0; font-size: 28px; }
+  .count { min-width: 60px; padding: 5px 10px; border-radius: 8px; background: #1a1f27; text-align: center; font: 800 20px ui-monospace, Menlo, monospace; }
+  #board { --cell: min(calc((100vw - 48px) / var(--cols) - 2px), calc((100vh - 170px) / var(--rows) - 2px), 44px);
+    display: grid; grid-template-columns: repeat(var(--cols), var(--cell)); gap: 2px; padding: 8px; border-radius: 12px; background: #0a0c10; touch-action: none; }
+  #board div { height: var(--cell); border-radius: 4px; display: grid; place-items: center; background: #2e3645; box-shadow: inset 0 -3px #0004;
+    font: 800 calc(var(--cell) * .56)/1 system-ui, sans-serif; cursor: pointer; }
+  #board .open { background: #171b22; box-shadow: none; cursor: default; } #board .boom { background: #ff5f6d; }
+  .flag { color: #ffb15e; } .cur { outline: 2px solid #5fd3ff; outline-offset: -2px; }
+  .n1 { color: #5fd3ff; } .n2 { color: #7cf2c2; } .n3 { color: #ff8f6b; } .n4 { color: #c792ea; } .n5 { color: #ffd166; } .n6 { color: #4fd1c5; } .n8 { color: #8a929c; }
+  #status, .dim { color: #8a929c; text-align: center; } #status { min-height: 21px; }
+  button { font: 700 15px system-ui, sans-serif; color: #eef1f4; background: #1e242e; border: 0; border-radius: 10px; padding: 9px 13px; cursor: pointer; }
+  button.on, .main { background: #5fd3ff; color: #101318; }
+  .over { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; background: #0a0c10e0; }
+  .over h1 { margin: 0; font-size: 56px; } .hide { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Minefield</h1>
+  <button data-level="0">Easy</button><button data-level="1">Medium</button><button data-level="2">Hard</button>
+  <div class="count" id="left" title="Mines not yet flagged">10</div><div class="count" id="clock" title="Seconds">0</div>
+  <button>New (N)</button>
+</header>
+<div id="board"></div>
+<div id="status"></div>
+<div id="title" class="over">
+  <h1>Minefield</h1>
+  <div>Open every square that hides no mine. A number says how many of the 8 squares around it hide one. The first square is always safe.</div>
+  <div class="dim">Tap or click opens · right-click or hold to flag a mine · tap a number with all its flags set to open the rest</div>
+  <div class="dim">Keys: arrows or WASD move · Space opens · F flags · 1, 2, 3 pick the size · N new game</div>
+  <div><button data-level="0" class="main">Easy, 9 × 9 (Space)</button> <button data-level="1">Medium, 16 × 16</button> <button data-level="2">Hard, 30 × 16</button></div>
+</div>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const LEVELS = [{ name: "Easy", cols: 9, rows: 9, mines: 10 }, { name: "Medium", cols: 16, rows: 16, mines: 40 }, { name: "Hard", cols: 30, rows: 16, mines: 99 }];
+const HOLD_MS = 450; // a press held this long flags instead of opening
+const BEST_KEY = "minefield-best";
+const FLAG = "⚑", MINE = "✹", WRONG = "✕";
+
+// ===== Saved best times, by size: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return JSON.parse(localStorage.getItem(BEST_KEY)) || {}; } catch (e) { return {}; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, JSON.stringify(v)); } catch (e) {} }
+
+// ===== Random numbers that can be repeated: game.seed(n) lays the same mines again =====
+let seed = Date.now() % 2147483646 + 1;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ===== The game =====
+// cells: one { mine, open, flag, n (the mines around it) } a square, row by row.
+const $ = (id) => document.getElementById(id), board = $("board");
+const game = {
+  state: "title", // title, playing, over
+  level: 0, cols: 9, rows: 9, mines: 10, cells: [], laid: false, opened: 0, flags: 0, boom: -1, won: false, started: 0, ended: 0,
+  cursor: 0, keys: false, best: loadBest(),
+  seed(n) { seed = n; },
+  start(level = this.level) {
+    const L = LEVELS[level];
+    Object.assign(this, { state: "playing", level, cols: L.cols, rows: L.rows, mines: L.mines, laid: false, opened: 0, flags: 0, boom: -1,
+      won: false, started: 0, ended: 0, cursor: 0 });
+    this.cells = Array.from({ length: L.cols * L.rows }, () => ({ mine: false, open: false, flag: false, n: 0 }));
+    render();
+  },
+  load(mines, level = this.level) { this.start(level); this.lay(-1, mines); render(); }, // mines on the squares given, for tests
+  around(i) { // the squares next to square i
+    const r = Math.floor(i / this.cols), c = i % this.cols, out = [];
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const rr = r + dr, cc = c + dc;
+      if ((dr || dc) && rr >= 0 && rr < this.rows && cc >= 0 && cc < this.cols) out.push(rr * this.cols + cc);
+    }
+    return out;
+  },
+  // The mines are laid when the first square opens, away from it and the squares around it.
+  lay(safe, at) {
+    if (!at) {
+      const keep = new Set([safe, ...this.around(safe)]), spots = this.cells.map((_, i) => i).filter((i) => !keep.has(i));
+      for (let k = spots.length - 1; k > 0; k--) { const j = Math.floor(random() * (k + 1)); [spots[k], spots[j]] = [spots[j], spots[k]]; }
+      at = spots.slice(0, this.mines);
+    }
+    for (const i of at) this.cells[i].mine = true;
+    this.cells.forEach((c, i) => (c.n = this.around(i).filter((j) => this.cells[j].mine).length));
+    Object.assign(this, { laid: true, mines: at.length, started: performance.now() });
+  },
+  // Open square i: a mine ends it; a 0 opens the squares around it, and so on; the last safe square wins.
+  open(i) {
+    const cell = this.cells[i];
+    if (this.state !== "playing" || cell.flag) return;
+    if (cell.open) return this.chord(i);
+    if (!this.laid) this.lay(i);
+    if (cell.mine) return this.end(false, i);
+    for (const todo = [i]; todo.length; ) {
+      const j = todo.pop(), c = this.cells[j];
+      if (c.open || c.flag) continue;
+      c.open = true;
+      this.opened++;
+      if (!c.n) todo.push(...this.around(j));
+    }
+    if (this.opened === this.cells.length - this.mines) this.end(true);
+    render();
+  },
+  // A number with as many flags around it as it says: open the other squares around it (a wrong flag loses).
+  chord(i) {
+    const near = this.around(i), n = this.cells[i].n;
+    if (n && near.filter((j) => this.cells[j].flag).length === n) for (const j of near) if (!this.cells[j].open) this.open(j);
+  },
+  flag(i) {
+    const c = this.cells[i];
+    if (this.state !== "playing" || c.open) return;
+    c.flag = !c.flag;
+    this.flags += c.flag ? 1 : -1;
+    render();
+  },
+  end(won, boom = -1) {
+    Object.assign(this, { state: "over", won, boom, ended: performance.now() });
+    if (won) {
+      for (const c of this.cells) c.flag = c.mine;
+      this.flags = this.mines;
+      if (!(this.best[this.level] <= this.time())) saveBest(Object.assign(this.best, { [this.level]: this.time() }));
+    }
+    render();
+  },
+  time() { return this.started ? Math.floor(((this.ended || performance.now()) - this.started) / 1000) : 0; }, // seconds
+};
+window.game = game; // for tests and the console
+
+// ===== Drawing =====
+function render() {
+  const g = game, over = g.state === "over", best = g.best[g.level];
+  board.style.setProperty("--cols", g.cols);
+  board.style.setProperty("--rows", g.rows);
+  if (board.children.length !== g.cells.length) board.innerHTML = g.cells.map((_, i) => `<div data-i="${i}"></div>`).join("");
+  g.cells.forEach((c, i) => {
+    const el = board.children[i], mine = over && c.mine && !c.flag; // at the end the mines show, and wrong flags are crossed
+    el.className = [c.open || mine ? "open" : "", c.open && c.n ? "n" + c.n : "", c.flag ? "flag" : "", i === g.boom ? "boom" : "", g.keys && i === g.cursor ? "cur" : ""].join(" ");
+    el.textContent = c.open ? c.n || "" : c.flag ? (over && !c.mine ? WRONG : FLAG) : mine ? MINE : "";
+  });
+  $("left").textContent = g.mines - g.flags;
+  $("clock").textContent = g.time();
+  $("status").textContent = !over ? (best ? `Best on ${LEVELS[g.level].name}: ${best} s` : "")
+    : g.won ? `Cleared in ${g.time()} s${best === g.time() ? ", a new best" : ""}! Space for another.` : "A mine! Space for a new game.";
+  for (const b of document.querySelectorAll("header [data-level]")) b.classList.toggle("on", +b.dataset.level === g.level);
+  $("title").classList.toggle("hide", g.state !== "title");
+}
+setInterval(() => game.state === "playing" && ($("clock").textContent = game.time()), 250);
+
+// ===== Input: pointer events (mouse and touch), buttons and keys =====
+let press = null; // a press on a square: a long one flags it, a short one opens it when it ends
+board.oncontextmenu = (e) => e.preventDefault();
+board.onpointerdown = (e) => {
+  const el = e.target.closest("[data-i]");
+  if (!el) return;
+  game.keys = false;
+  if (e.button === 2) return game.flag(+el.dataset.i); // a right click flags
+  const p = (press = { i: +el.dataset.i, held: false });
+  p.timer = setTimeout(() => { p.held = true; game.flag(p.i); }, HOLD_MS);
+};
+window.addEventListener("pointerup", () => {
+  if (press && !press.held) { clearTimeout(press.timer); game.open(press.i); }
+  press = null;
+});
+for (const b of document.querySelectorAll("button")) Object.assign(b, { onpointerdown: (e) => e.preventDefault(), onclick: () => game.start(b.dataset.level ? +b.dataset.level : game.level) });
+const MOVES = { ArrowLeft: [0, -1], KeyA: [0, -1], ArrowRight: [0, 1], KeyD: [0, 1], ArrowUp: [-1, 0], KeyW: [-1, 0], ArrowDown: [1, 0], KeyS: [1, 0] };
+window.addEventListener("keydown", (e) => {
+  const g = game, k = e.code, go = k === "Space" || k === "Enter";
+  if (go && g.state !== "playing") g.start();
+  else if (/^Digit[123]$/.test(k)) g.start(k[5] - 1);
+  else if (k === "KeyN") g.start();
+  else if (g.state !== "playing") return;
+  else if (MOVES[k]) {
+    const [dr, dc] = MOVES[k], r = Math.floor(g.cursor / g.cols) + dr, c = (g.cursor % g.cols) + dc;
+    if (r >= 0 && r < g.rows && c >= 0 && c < g.cols) g.cursor = r * g.cols + c;
+    g.keys = true;
+    render();
+  } else if (go) g.open(g.cursor);
+  else if (k === "KeyF") g.flag(g.cursor);
+  else return;
+  e.preventDefault();
+});
+game.start(0);
+game.state = "title";
+render();
+</script>
+</body>
+</html>

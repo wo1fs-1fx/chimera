@@ -11,13 +11,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
 type genEvent struct {
-	Type         string  `json:"type"` // started, note, queued, assigned, delta, replay, requeued, done, error, cancelled
+	Type         string  `json:"type"` // started, note, queued, assigned, delta, replay, requeued, done, error, cancelled, folder (the chat got one: Reason)
 	GenID        string  `json:"gen_id,omitempty"`
 	SessionID    string  `json:"session_id,omitempty"`
 	Content      string  `json:"content,omitempty"`
@@ -46,6 +47,10 @@ type genEvent struct {
 	// or all of them so far (on a replay, "rounds").
 	Round  *ToolRound  `json:"round,omitempty"`
 	Rounds []ToolRound `json:"rounds,omitempty"`
+	// How the play of a page it wrote from a skill went (page_play.go).
+	PageCheck *PageCheck `json:"page_check,omitempty"`
+	// The reply Chimera started next, after making characters this one asked for (characters.go).
+	Next string `json:"next,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -73,6 +78,10 @@ type generation struct {
 	thinkAt    time.Time     // its first thinking
 	rounds     []ToolRound   // an engine's tool rounds before what it's writing now
 	roomLine   string        // the line on the room left its message went with (engines with tools)
+	skills     *skillJob     // skills its message's words point at, to pick from first (skills_pick.go)
+	skillNames []string      // the skills its message went with: its page is played (page_play.go)
+	pageCheck  *PageCheck    // how that went
+	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
 }
 
 type GenManager struct {
@@ -92,12 +101,18 @@ func (g *GenManager) Get(id string) *generation {
 }
 
 type chatReq struct {
-	SessionID string      `json:"session_id"`
-	Message   string      `json:"message"`
-	Model     string      `json:"model"`
-	Target    string      `json:"target"`
-	Private   bool        `json:"private"`
-	Images    []chatImage `json:"images,omitempty"` // a picture for a plugin to work on
+	SessionID string `json:"session_id"`
+	Message   string `json:"message"`
+	Model     string `json:"model"`
+	Target    string `json:"target"`
+	Private   bool   `json:"private"`
+	// Here runs Model in this computer's own Ollama, not through the network, even in one
+	// (the model picker's "this computer" models, Nov 27).
+	Here bool `json:"here,omitempty"`
+	// Offline (Session → Model): this computer only, its models and Heads, nothing through
+	// the network. Best available means the best model here.
+	Offline bool        `json:"offline,omitempty"`
+	Images  []chatImage `json:"images,omitempty"` // a picture for a plugin to work on
 	// Files for an engine, uploaded first (POST /api/uploads): they're copied into the
 	// chat's folder and the model is told what each one is (attach.go).
 	Attachments []chatAttachment `json:"attachments,omitempty"`
@@ -106,16 +121,20 @@ type chatReq struct {
 	Turntables *bool  `json:"turntables,omitempty"`
 	Describe   *bool  `json:"describe,omitempty"`
 	WebGLB     *bool  `json:"web_glb,omitempty"`  // and a GLB of each OBJ, FBX, STL or PLY for web pages
-	Thinking   string `json:"thinking,omitempty"` // an engine's thinking level (off, low, medium, high, max)
+	Thinking   string `json:"thinking,omitempty"` // an engine's thinking level (off, low, medium, high, max), or an Ollama model's (off, on; gpt-oss low, medium, high)
+	// Detail is how much a skill may ask Chimera to make for a game (assets.go): off,
+	// low, medium, high or max.
+	Detail string `json:"detail,omitempty"`
 	// Regenerate writes the chat's last reply again (Message is ignored); EditAt
 	// replaces the message at that index, and everything after it, with Message.
 	Regenerate bool `json:"regenerate,omitempty"`
 	EditAt     *int `json:"edit_at,omitempty"`
 	// For a new chat: the group it goes in, the folder its pages load files from, and
 	// no_notes to start it without your notes (chat_notes.go).
-	Group   string `json:"group,omitempty"`
-	Folder  string `json:"folder,omitempty"`
-	NoNotes bool   `json:"no_notes,omitempty"`
+	Group   string   `json:"group,omitempty"`
+	Folder  string   `json:"folder,omitempty"`
+	NoNotes bool     `json:"no_notes,omitempty"`
+	Docs    []string `json:"docs,omitempty"` // and the collections it answers from (docs_chat.go)
 }
 
 type chatImage struct {
@@ -145,6 +164,9 @@ func decodeChatImage(img chatImage) ([]byte, string, error) {
 
 // Start adds the message to the chat and begins writing a reply.
 func (g *GenManager) Start(req chatReq) (*generation, error) {
+	if req.Offline {
+		req.Here, req.Target, req.Private = true, "", false
+	}
 	text := strings.TrimSpace(req.Message)
 	engine, isEngine := engineID(req.Model)
 	if req.Regenerate {
@@ -194,6 +216,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			sess.Folder = f
 		}
 		sess.NoNotes = req.NoNotes
+		sess.Docs = g.app.docs.validIDs(req.Docs)
 	}
 	for _, m := range sess.Messages {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
@@ -232,9 +255,23 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		sess.Messages = sess.Messages[:k]
 	}
+	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
+		sess.Compact = nil // what it summed up changed: the chat goes whole again
+	}
+	// What the message calls by name (/signal, /kanban-board: skills_command.go).
+	var called []Skill
+	if g.app.skills != nil && kept.By != byChimera {
+		called = calledIn(text, g.app.skills.List())
+	}
+	if len(called) > 0 && imgData != nil {
+		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
+	}
 	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
 	if !sess.Named && (len(sess.Messages) == 0 || sess.Title == "New chat") {
 		sess.Title = titleFrom(text)
+		if rest := withoutCalls(text, called); len(called) > 0 && rest != "" {
+			sess.Title = titleFrom(rest)
+		}
 		if text == "" && len(req.Images) == 1 {
 			sess.Title = titleFrom(req.Images[0].Name)
 		}
@@ -245,6 +282,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	now := time.Now()
 	user := SessionMessage{Role: "user", Content: text, At: userAt,
 		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote}
+	if req.Regenerate {
+		user.By = kept.By // Chimera's message stays Chimera's
+	}
 	if len(req.Attachments) > 0 {
 		if err := g.attach(sess, &user, req.Attachments, engine); err != nil {
 			return nil, err
@@ -280,23 +320,74 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	toEngine := isEngine && imgData == nil
-	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder}
+	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
 	var history []ChatMessage
+	var skills *skillJob
 	if toEngine {
 		note, tools := g.engineSend(sess, engine)
 		run.Note, run.NoTools = &note, !tools
+		if tools && sess.Start != nil && sess.Start.Tools > 0 {
+			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
+		}
+		if tools {
+			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
+			run.Wrote = modelWrote(sess.Messages)
+		}
+		// A chat whose note lists the skills hears once when they've changed since.
+		if st := sess.Start; tools && st != nil && st.Tools >= toolSetSkills && len(sess.Messages) > 0 {
+			told := toldSkills(sess.Messages, st)
+			if kept.SkillsAfter != nil { // answered again or changed: it keeps the line it went with
+				user.SkillsAfter, told = kept.SkillsAfter, *kept.SkillsAfter
+				if kept.NotesAfter == nil {
+					user.NotesLine = kept.NotesLine
+				}
+			}
+			now := g.app.skillIndex()
+			if line := skillsChangedLine(told, now); line != "" && kept.SkillsAfter == nil {
+				user.NotesLine = withNotesLine(user.NotesLine, line)
+				user.SkillsAfter = &now
+			}
+		}
 		since := time.Time{}
 		if sess.Start != nil {
 			since = sess.Start.ToolsSince
 		}
-		history = engineHistory(sess.Messages, g.app.engines.Name(engine), since)
+		history = engineHistory(compactedMessages(sess), g.app.engines.Name(engine), since)
+		// What it called by name goes with the message; an engine reads more itself.
+		if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
+			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
+		} else if len(called) > 0 {
+			j := g.app.calledJob(sess, text, req, called)
+			user.SkillLine, user.Skills, _ = g.app.calledLine(j, nil, false)
+			if st := calledStyle(j); st != nil && user.SkillLine != "" {
+				user.Style = st.Name
+			}
+			for _, n := range j.notes {
+				gen.addNote(n)
+			}
+			g.app.skills.MarkUsed(user.Skills...)
+		}
 	} else {
-		history = chatHistory(sess.Messages)
+		history = chatHistory(compactedMessages(sess))
 		if sys := chatSystemNote(sess.Start); sys != "" {
 			history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
 		}
+		// Skills for a model with no tools (skills_pick.go): a message answered again keeps
+		// what it went with (skills or none); a new or changed one is looked at before its reply.
+		// One that called skills by name and went without (the model couldn't hold them) is
+		// tried again, perhaps with a bigger model.
+		if req.Regenerate {
+			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
+			user.DocsLine, user.DocHits = kept.DocsLine, kept.DocHits // and the passages it went with
+		}
+		switch {
+		case len(called) > 0 && user.SkillLine == "":
+			skills = g.app.calledJob(sess, text, req, called)
+		case !req.Regenerate && imgData == nil:
+			skills = g.app.skillJobFor(sess, text, req)
+		}
 	}
-	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine)})
+	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)})
 	var img *SessionFile
 	if imgData != nil {
 		f, err := store.SaveFile(sess.ID, req.Images[0].Name, imgMIME, imgData)
@@ -309,17 +400,26 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model}
 	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
+	} else if imgData == nil { // a picture goes to a Head, which doesn't think
+		reply.ThinkLevel = ollamaThink(req.Model, req.Thinking)
 	}
 	sess.Messages = append(sess.Messages, user, reply)
 	if err := store.Save(sess); err != nil {
 		return nil, err
+	}
+	gen.skills, gen.skillNames = skills, user.Skills
+	if len(gen.skillNames) == 0 && !toEngine {
+		gen.skillNames = chatSkills(sess) // a page written again later in the chat is played too
+	}
+	if user.By == byChimera {
+		gen.minRoom = skillRoom(sess.Messages) // writing again after Chimera's message
 	}
 	g.mu.Lock()
 	g.gens[gen.id] = gen
 	g.mu.Unlock()
 	var prep *attachPrep
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: req.Describe == nil || *req.Describe,
-		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine, skillLine: user.SkillLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		prep = &p
 	}
 	switch {
@@ -327,7 +427,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go g.runPlugin(gen, req, text, img, imgData, nil)
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case req.Model == "": // "Best available": a Head may be the best available
+	case req.Model == "" && len(called) == 0: // "Best available": a Head may be the best available
 		go g.runWordsOrHead(gen, req, text, history)
 	default:
 		go g.run(gen, req, history)
@@ -348,7 +448,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	gen.mu.Unlock()
 	if prep != nil {
 		if note := g.prepAttachments(ctx, gen, engine, *prep); note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withFilesNote(prep.text, note), prep.notesLine)
+			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine)
 		}
 		if ctx.Err() != nil {
 			gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -376,6 +476,48 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	gen.emit(final)
 	g.saveResult(gen)
 	g.forgetLater(gen)
+}
+
+// folderMaker makes a chat a folder when an engine's write_file needs one (Nov 29):
+// in Documents/Chimera, named after the chat, as Save files and attachments make
+// one, kept with the chat, and told to a window following the reply (a "folder"
+// event). A folder picked meanwhile is used instead.
+func (g *GenManager) folderMaker(gen *generation, id, title string) func() (string, error) {
+	return func() (string, error) {
+		made, err := newChatFolder(title)
+		if err != nil {
+			return "", err
+		}
+		folder := made
+		if _, err := g.app.sessions.Edit(id, func(s *Session) {
+			if s.Folder == "" {
+				s.Folder = made
+			} else {
+				folder = s.Folder
+			}
+		}); err != nil {
+			return "", err
+		}
+		gen.emit(genEvent{Type: "folder", Reason: folder})
+		return folder, nil
+	}
+}
+
+// modelWrote is what an engine's replies in a chat left in its folder with write_file
+// and edit_file: each file's lower-cased path and the sum it had when the last of them
+// left it (ToolCall.File and Sum), so write_file knows the model's own files.
+func modelWrote(msgs []SessionMessage) map[string]string {
+	out := map[string]string{}
+	for _, m := range msgs {
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				if c.File != "" && c.Sum != "" && !c.Error {
+					out[strings.ToLower(c.File)] = c.Sum
+				}
+			}
+		}
+	}
+	return out
 }
 
 // forgetLater drops a finished reply from the ones a window can still follow.
@@ -413,7 +555,7 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 }
 
 // usingLocal says whether one of this computer's chats is writing with this Ollama model now.
-func (g *GenManager) usingLocal(model string) bool {
+func (g *GenManager) usingLocal(model string, except ...string) bool {
 	g.mu.Lock()
 	gens := make([]*generation, 0, len(g.gens))
 	for _, gen := range g.gens {
@@ -422,7 +564,7 @@ func (g *GenManager) usingLocal(model string) bool {
 	g.mu.Unlock()
 	for _, gen := range gens {
 		gen.mu.Lock()
-		busy := gen.status == "running" && gen.meta.Local && normModel(gen.meta.Model) == normModel(model)
+		busy := gen.status == "running" && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) && !slices.Contains(except, gen.id)
 		gen.mu.Unlock()
 		if busy {
 			return true
@@ -466,7 +608,7 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 		}
 		c := ChatMessage{Role: m.Role, Content: m.Content}
 		if m.Role == "user" {
-			c.Content = withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine)
+			c.Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
 			if m.RoomLine != "" {
 				c.extra = &engineExtra{room: m.RoomLine}
 			}
@@ -505,7 +647,8 @@ func buildHistory(msgs []SessionMessage) []ChatMessage {
 }
 
 // chatHistory is the chat as a chat model gets it: buildHistory's, with the line
-// each of your messages went with when your notes had changed.
+// each of your messages went with when your notes had changed, and the skills
+// Chimera gave it.
 func chatHistory(msgs []SessionMessage) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
@@ -514,7 +657,7 @@ func chatHistory(msgs []SessionMessage) []ChatMessage {
 		}
 		content := m.Content
 		if m.Role == "user" {
-			content = withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine)
+			content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
 		}
 		out = append(out, ChatMessage{Role: m.Role, Content: content})
 	}
@@ -563,6 +706,8 @@ func (gen *generation) emit(ev genEvent) {
 		gen.thinkAt = time.Time{}
 	case "room":
 		gen.roomLine = ev.Reason
+	case "page_check":
+		gen.pageCheck = ev.PageCheck
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
@@ -628,6 +773,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 		}
 		replay = append(replay, d)
 	}
+	if gen.pageCheck != nil {
+		replay = append(replay, genEvent{Type: "page_check", GenID: gen.id, PageCheck: gen.pageCheck})
+	}
 	if gen.final != nil {
 		return append(replay, *gen.final), nil
 	}
@@ -686,27 +834,118 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	gen.mu.Lock()
 	gen.cancelFn = cancel
 	gen.mu.Unlock()
+	history, room := g.applySkills(ctx, gen, gen.skills, history, req)
+	history, docHits := g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
+	if ctx.Err() != nil {
+		gen.emit(genEvent{Type: "cancelled", Local: true})
+		g.saveResult(gen)
+		g.forgetLater(gen)
+		return
+	}
+	if room == 0 && len(gen.skillNames) > 0 {
+		room = pageRoom(history) // a later reply in a chat that had a skill writes its page again
+	}
+	room = max(room, gen.minRoom)
+	// room: rewriting a skill's template, or the page. Think, NoShift and the longest reply
+	// in Settings: chat_think.go.
+	cfg := g.app.config()
+	need := historyTokens(history) + 2048 + room
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: historyTokens(history) + 2048}
-	final := g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
-		gen.mu.Lock()
-		gen.stepID = id
-		gen.mu.Unlock()
-	})
-	gen.emit(final)
-	g.saveResult(gen)
-	time.AfterFunc(2*time.Minute, func() {
-		g.mu.Lock()
-		delete(g.gens, gen.id)
-		g.mu.Unlock()
-	})
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: ollamaThink(req.Model, req.Thinking), NoShift: true}
+	if cfg.ReplyMax > 0 {
+		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
+	}
+	var final genEvent
+	if req.Offline || req.Here && req.Model != "" {
+		final = g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
+	} else {
+		final = g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
+			gen.mu.Lock()
+			gen.stepID = id
+			gen.mu.Unlock()
+		})
+	}
+	// Characters it asked for are made before it's done, and Chimera's message about them
+	// and the next reply follow it (characters.go).
+	var next *followUp
+	asked := false
+	if final.Type == "done" && ctx.Err() == nil {
+		if next, asked = g.assetsFor(ctx, gen, req); asked && ctx.Err() != nil {
+			final.Type, next = "cancelled", nil
+		}
+	}
+	// A whole page written from a skill is played before the reply is done (page_play.go).
+	if final.Type == "done" && !asked && len(gen.skillNames) > 0 && ctx.Err() == nil {
+		content, _, _ := gen.Snapshot()
+		if page, ok := pageInReply(content); ok {
+			folder := ""
+			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
+				folder = s.Folder
+			}
+			gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
+			pc := playPage(ctx, page, folder)
+			if fenceInPage(content, page) && pc.Why == "" {
+				pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)
+			}
+			if ctx.Err() == nil {
+				pc.Skills = gen.skillNames
+				gen.emit(genEvent{Type: "page_check", PageCheck: &pc})
+			}
+		}
+	}
+	if final.Type == "done" && docHits > 0 {
+		content, _, _ := gen.Snapshot()
+		if _, unknown := docCites(content, docHits); len(unknown) > 0 {
+			gen.addNote(docsCiteNote(unknown, docHits))
+		}
+	}
+	if final.Type == "done" && final.DoneReason == "length" {
+		content, _, _ := gen.Snapshot()
+		gen.addNote(cutNote(strings.TrimSpace(content) == "", cfg.ReplyMax, final.Tokens))
+	}
+	if next != nil {
+		g.startNext(gen, final, next)
+	} else {
+		gen.emit(final)
+		g.saveResult(gen)
+	}
+	g.forgetLater(gen)
 }
 
-func (g *GenManager) saveResult(gen *generation) {
+// startNext saves a finished reply with Chimera's message after it and the reply to that,
+// then tells the window, which follows the new one, and writes it.
+func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) {
+	final.Next = next.gen.id
+	gen.mu.Lock()
+	final.GenID = gen.id
+	gen.final = &final // saved before anyone is told, so the next reply is there to follow
+	gen.mu.Unlock()
+	g.mu.Lock()
+	g.gens[next.gen.id] = next.gen
+	g.mu.Unlock()
+	g.saveResult(gen, next.user, next.reply)
+	gen.emit(final)
+	sess, err := g.app.sessions.Get(gen.sessionID)
+	if err != nil {
+		next.gen.emit(genEvent{Type: "error", Error: err.Error()})
+		g.saveResult(next.gen)
+		g.forgetLater(next.gen)
+		return
+	}
+	history := chatHistory(compactedMessages(sess))
+	if sys := chatSystemNote(sess.Start); sys != "" {
+		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
+	}
+	next.gen.minRoom = skillRoom(sess.Messages)
+	go g.run(next.gen, next.req, history)
+}
+
+// saveResult writes a finished reply into its chat; then are added after it.
+func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	gen.mu.Lock()
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
-	rounds, roomLine := append([]ToolRound(nil), gen.rounds...), gen.roomLine
+	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	final := genEvent{Type: "error", Error: "stopped"}
 	if gen.final != nil {
 		final = *gen.final
@@ -724,6 +963,10 @@ func (g *GenManager) saveResult(gen *generation) {
 			m.Content = content
 			m.Thinking = thinking
 			m.Rounds = rounds
+			m.PageCheck = pageCheck
+			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
+				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
+			}
 			m.Files, m.Plugin = files, plugin
 			if plugin != "" {
 				m.StepID = stepID
@@ -748,6 +991,7 @@ func (g *GenManager) saveResult(gen *generation) {
 			}
 			m.GenID = ""
 		}
+		s.Messages = append(s.Messages, then...)
 	})
 	if err != nil {
 		log.Printf("saving chat %s: %v", gen.sessionID, err)

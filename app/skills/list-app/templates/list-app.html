@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My list</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --overlay: #262b32; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad; --faint: #6b737d;
+  --accent: #f5b942; --accent-ink: #241a05; --accent-soft: rgba(245, 185, 66, .16);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.45 var(--font); }
+button, input, textarea { border: 0; background: none; color: inherit; font: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#sum, .note, footer, .seg button, .empty { color: var(--muted); }
+
+/* ===== Layout: one column, up to 720 px ===== */
+main { display: grid; gap: 14px; max-width: 720px; margin: auto; padding: 40px 20px 80px; }
+header, footer, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+h1 { font-size: 28px; }
+footer { font-size: 13px; } footer small { flex-basis: 100%; }
+
+/* ===== Parts ===== */
+.input, .btn { height: 42px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.input { flex: 1 1 180px; min-width: 0; }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.btn { background: var(--raised); font-weight: 600; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.seg { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 99px; }
+.seg button { padding: 5px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; }
+.seg [aria-pressed="true"] { background: var(--overlay); color: var(--text); }
+.seg b { margin-left: 5px; color: var(--accent); }
+#list { display: grid; gap: 6px; list-style: none; }
+.item { display: flex; gap: 10px; align-items: flex-start; padding: 11px 10px 11px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.dragging { border-color: var(--accent); box-shadow: 0 12px 30px #0009; }
+.grip { flex: none; width: 16px; height: 24px; cursor: grab; touch-action: none; background: radial-gradient(circle, var(--faint) 1.6px, transparent 2px) 1px 1px / 7px 7px; }
+.check { flex: none; width: 22px; height: 22px; border: 2px solid var(--border-strong); border-radius: 7px; }
+.check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.check[aria-checked="true"]::after { content: ""; display: block; width: 5px; height: 10px; margin: 2px auto 0; border: solid var(--accent-ink); border-width: 0 2px 2px 0; rotate: 45deg; }
+.text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.done .title { color: var(--muted); text-decoration: line-through; }
+.note { display: block; font-size: 13px; white-space: pre-wrap; }
+.text .input { display: block; width: 100%; margin-bottom: 6px; }
+textarea.input { height: auto; padding: 8px 14px; resize: vertical; }
+.icon { flex: none; width: 30px; height: 30px; margin: -3px 0; border-radius: 8px; color: var(--faint); }
+.icon:hover { background: var(--raised); color: var(--text); }
+.icon svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; vertical-align: middle; }
+.empty { padding: 28px; border: 1px dashed var(--border-strong); border-radius: 12px; text-align: center; }
+.toasts { position: fixed; left: 50%; bottom: 20px; display: grid; gap: 8px; translate: -50%; }
+.toast { display: flex; gap: 16px; align-items: center; padding: 10px 12px 10px 16px; background: var(--overlay); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 30px #0009; }
+.toast button { color: var(--accent); font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1 id="title"></h1><p id="sum"></p></div>
+    <div class="row"><button class="btn" id="export">Export</button><button class="btn" id="import">Import</button><input type="file" id="file" accept=".json,application/json" hidden></div></header>
+  <div class="row"><input class="input" id="new" autocomplete="off" aria-label="New item"><button class="btn primary" id="add">Add</button></div>
+  <div class="row"><div class="seg" id="filters" role="group" aria-label="Show"></div><input class="input" id="q" type="search" placeholder="Search  ( / )" aria-label="Search"></div>
+  <ul id="list" aria-label="Items"></ul>
+  <p class="empty" id="empty" hidden></p>
+  <footer><span id="saved"></span>
+    <small>Keys: N new · / search · ↑ ↓ move · Space done · E edit · Delete · Alt+↑ ↓ reorder · Ctrl+Z undo</small></footer>
+</main>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const TITLE = "My list", NOUN = "task", STORE_KEY = "list-app-items", FILE_NAME = "my-list.json";
+const SAMPLE = [ // the list on a first visit
+  { text: "Water the plants", note: "The fern likes a little extra." },
+  { text: "Book the dentist" },
+  { text: "Read two chapters", note: "Before Friday's book club." },
+  { text: "Pick up the parcel", done: true },
+  { text: "Plan the weekend walk", note: "Check the forecast first." },
+];
+const FILTERS = { all: ["All", () => true], active: ["To do", (it) => !it.done], done: ["Done", (it) => it.done] };
+
+// ===== Saved items: storage can be blocked (a sandboxed page), so always in try =====
+let saved = false;
+function load() { try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { return null; } }
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); saved = true; } catch (e) { saved = false; } }
+
+// ===== The list: an item is { id, text, note, done }; changes go through change() =====
+const clean = (x) => ({ id: Math.random().toString(36).slice(2, 10), text: String(x.text).trim().slice(0, 500), note: String(x.note || "").trim(), done: !!x.done });
+const readList = (v) => (Array.isArray(v) ? v : v.items).filter((x) => x && typeof x.text === "string" && x.text.trim()).map(clean);
+const stored = load();
+let items = readList(Array.isArray(stored) ? stored : SAMPLE);
+const state = { filter: "all", query: "", editing: null }, undos = [];
+const find = (id) => items.find((it) => it.id === id);
+const visible = () => items.filter((it) => FILTERS[state.filter][1](it) && (it.text + " " + it.note).toLowerCase().includes(state.query.trim().toLowerCase()));
+const counts = () => ({ all: items.length, active: items.filter((it) => !it.done).length, done: items.filter((it) => it.done).length });
+function change(fn, focusId) { fn(); save(); render(focusId); }
+function add(text, note = "") {
+  if (!String(text).trim()) return null;
+  const it = clean({ text, note });
+  change(() => items.unshift(it));
+  return it.id;
+}
+function edit(id, text, note = "") {
+  const it = find(id);
+  if (!it || !String(text).trim()) return;
+  state.editing = null;
+  change(() => { it.text = String(text).trim(); it.note = String(note).trim(); }, id);
+}
+function toggle(id) { const it = find(id); if (it) change(() => (it.done = !it.done), id); }
+function remove(id) {
+  const k = items.findIndex((it) => it.id === id);
+  if (k < 0) return;
+  undos.push(JSON.stringify(items));
+  const [it] = items.splice(k, 1);
+  change(() => {}, (items[k] || items[k - 1] || {}).id);
+  toast(`Deleted “${it.text}”`, true);
+}
+function undo() { // the last delete or import
+  if (!undos.length) return false;
+  items = JSON.parse(undos.pop());
+  change(() => $("#toasts").replaceChildren());
+  return true;
+}
+// Put the shown items in a new order (their ids); the hidden ones keep their places.
+function reorder(ids) {
+  const slots = items.map((it, i) => (ids.includes(it.id) ? i : -1)).filter((i) => i >= 0), moved = ids.map(find);
+  slots.forEach((s, k) => (items[s] = moved[k]));
+}
+function move(id, by) { // by -1 or 1: past the shown item above or below
+  const ids = visible().map((it) => it.id), k = ids.indexOf(id), j = k + by;
+  if (k < 0 || !ids[j]) return;
+  [ids[k], ids[j]] = [ids[j], ids[k]];
+  change(() => reorder(ids), id);
+}
+const exportJSON = () => JSON.stringify({ app: TITLE, items: items.map(({ text, note, done }) => ({ text, note, done })) }, null, 2);
+function importJSON(text) { // Export's file or an array of items; it replaces the list
+  let list = [];
+  try { list = readList(JSON.parse(text)); } catch (e) {}
+  if (!list.length) { toast("That file has no list in it this app can read"); return false; }
+  undos.push(JSON.stringify(items));
+  change(() => (items = list));
+  toast(`Imported ${list.length} ${NOUN}${list.length > 1 ? "s" : ""}`, true);
+  return true;
+}
+
+// ===== Drawing =====
+const $ = (s) => document.querySelector(s), list = $("#list");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const icon = (act, label, d) => `<button class="icon" data-act="${act}" aria-label="${label}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg></button>`;
+function itemHTML(it) {
+  const t = esc(it.text);
+  if (state.editing === it.id) return `<li class="item" data-id="${it.id}"><span class="grip"></span><div class="text"><input class="input" id="edit-text" value="${t}" aria-label="Text">` +
+    `<textarea class="input" id="edit-note" rows="2" placeholder="Note" aria-label="Note">${esc(it.note)}</textarea><button class="btn primary" data-act="save">Save</button> <button class="btn" data-act="cancel">Cancel</button></div></li>`;
+  return `<li class="item${it.done ? " done" : ""}" data-id="${it.id}" tabindex="0"><button class="grip" aria-label="Move ${t}: drag, or Alt and an arrow key"></button>` +
+    `<button class="check" data-act="toggle" role="checkbox" aria-checked="${it.done}" aria-label="Done: ${t}"></button><div class="text"><span class="title">${t}</span>${it.note ? `<span class="note">${esc(it.note)}</span>` : ""}</div>` +
+    icon("edit", "Edit " + t, "M3 13l.7-3 7.6-7.6 2.3 2.3L6 12.3zM9.8 3.9l2.3 2.3") + icon("del", "Delete " + t, "M4 4l8 8M12 4l-8 8") + "</li>";
+}
+function render(focusId) {
+  const shown = visible(), c = counts();
+  list.innerHTML = shown.map(itemHTML).join("");
+  for (const b of $("#filters").children) { b.setAttribute("aria-pressed", state.filter === b.dataset.filter); b.lastChild.textContent = c[b.dataset.filter]; }
+  $("#sum").textContent = `${c.active} to do · ${c.done} done`;
+  $("#empty").hidden = shown.length > 0;
+  $("#empty").textContent = c.all ? "Nothing here matches." : `Nothing here yet: add a ${NOUN} above.`;
+  $("#saved").textContent = saved ? "Saved on this device" : "Not saved: this page can't keep anything here";
+  const li = focusId && list.querySelector(`li[tabindex][data-id="${focusId}"]`);
+  if (li) li.focus();
+}
+
+// ===== Input: buttons, double-click, keys, dragging =====
+function startEdit(id) { state.editing = id; render(); const ed = $("#edit-text"); if (ed) { ed.focus(); ed.select(); } }
+function saveEdit() { edit(state.editing, $("#edit-text").value, $("#edit-note").value); }
+function cancelEdit() { const id = state.editing; state.editing = null; render(id); }
+const ACTS = { toggle, edit: startEdit, del: remove, save: saveEdit, cancel: cancelEdit };
+list.onclick = (e) => { const b = e.target.closest("[data-act]"); if (b) ACTS[b.dataset.act](b.closest("li").dataset.id); };
+list.ondblclick = (e) => { const li = e.target.closest("li"); if (li && !state.editing && !e.target.closest("button")) startEdit(li.dataset.id); };
+$("#add").onclick = () => { if (add($("#new").value)) $("#new").value = ""; };
+$("#new").onkeydown = (e) => e.code === "Enter" && $("#add").click();
+$("#q").oninput = (e) => { state.query = e.target.value; render(); };
+$("#filters").onclick = (e) => { const b = e.target.closest("[data-filter]"); if (b) { state.filter = b.dataset.filter; render(); } };
+$("#export").onclick = () => { // a .json file to keep; Import reads it back
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([exportJSON()], { type: "application/json" }));
+  a.download = FILE_NAME;
+  a.click();
+};
+$("#import").onclick = () => $("#file").click();
+$("#file").onchange = async (e) => { const f = e.target.files[0]; if (f) importJSON(await f.text()); e.target.value = ""; };
+addEventListener("keydown", (e) => {
+  const t = e.target, typing = /^(INPUT|TEXTAREA)$/.test(t.tagName), row = t.closest && t.closest("li[tabindex]");
+  const rows = [...list.querySelectorAll("li[tabindex]")], at = rows.indexOf(row), k = { ArrowDown: 1, ArrowUp: -1 }[e.code];
+  if (typing) { // the editor and the boxes: Enter saves (Ctrl+Enter in a note), Esc leaves
+    if (e.code === "Escape") state.editing ? cancelEdit() : t.blur();
+    else if (e.code === "Enter" && state.editing && (t.id === "edit-text" || e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(); }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") undo();
+  else if (e.ctrlKey || e.metaKey) return;
+  else if (k && e.altKey && row) move(row.dataset.id, k);
+  else if (k && rows.length) rows[at < 0 ? (k > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + k))].focus();
+  else if (e.code === "Slash") $("#q").focus();
+  else if (e.code === "KeyN") $("#new").focus();
+  else if (t !== row) return; // Space, Enter, E and Delete act on a focused row (a focused button presses itself)
+  else if (e.code === "Space") toggle(row.dataset.id);
+  else if (e.code === "Enter" || e.code === "KeyE") startEdit(row.dataset.id);
+  else if (e.code === "Delete") remove(row.dataset.id);
+  else return;
+  e.preventDefault();
+});
+// Dragging a row by its grip: it passes others as the pointer crosses their middles.
+let drag = null;
+list.addEventListener("pointerdown", (e) => {
+  const grip = e.target.closest("button.grip");
+  if (!grip) return;
+  e.preventDefault();
+  drag = grip.closest("li");
+  drag.classList.add("dragging");
+  try { grip.setPointerCapture(e.pointerId); } catch (err) {} // a pointer that a script made can't be captured
+});
+addEventListener("pointermove", (e) => {
+  for (const li of drag ? [...list.children] : []) {
+    const r = li.getBoundingClientRect();
+    if (li !== drag && e.clientY > r.top && e.clientY < r.bottom) list.insertBefore(drag, e.clientY < r.top + r.height / 2 ? li : li.nextSibling);
+  }
+});
+const drop = () => { if (drag) { const id = drag.dataset.id; drag = null; change(() => reorder([...list.children].map((li) => li.dataset.id)), id); } };
+addEventListener("pointerup", drop);
+addEventListener("pointercancel", drop);
+
+// ===== Toasts, with Undo when it can be undone =====
+function toast(text, canUndo) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.innerHTML = `<span>${esc(text)}</span>` + (canUndo ? "<button>Undo</button>" : "");
+  if (canUndo) t.querySelector("button").onclick = undo;
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), 5000);
+}
+
+window.app = { add, edit, toggle, remove, undo, move, startEdit, visible, counts, exportJSON, importJSON, get items() { return items; }, get saved() { return saved; },
+  setFilter(f) { state.filter = f; render(); }, setQuery(q) { state.query = $("#q").value = q; render(); } };
+$("#title").textContent = document.title = TITLE;
+$("#new").placeholder = `Add a ${NOUN}, then Enter`;
+$("#filters").innerHTML = Object.entries(FILTERS).map(([k, [label]]) => `<button data-filter="${k}">${label}<b></b></button>`).join("");
+save();
+render();
+</script>
+</body>
+</html>

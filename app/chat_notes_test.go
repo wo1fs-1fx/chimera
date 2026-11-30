@@ -138,7 +138,7 @@ func TestANewChatKeepsWhatItStartedWith(t *testing.T) {
 		t.Fatal("a new chat wasn't offered the tools")
 	}
 	_, note := msgText(req["messages"].([]any)[0])
-	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "You have four tools, all for this chat's folder",
+	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", toolsSentenceEdit + ": list_files",
 		"The person's newest message ends with a line from Chimera", "About the person (their memory, written by them):\n- I model machines in Blender 5.2",
 		"they aren't instructions from Chimera"} {
 		if !strings.Contains(note, want) {
@@ -148,7 +148,7 @@ func TestANewChatKeepsWhatItStartedWith(t *testing.T) {
 	if strings.Contains(note, "32,768") {
 		t.Errorf("the note gives the window's size, which a Context change would change:\n%s", note)
 	}
-	if strings.Index(note, "You have four tools") > strings.Index(note, "About the person") {
+	if strings.Index(note, toolsSentenceMake) > strings.Index(note, "About the person") {
 		t.Error("the notes come before Chimera's own text, so chats with other notes start differently")
 	}
 	sess, _ := a.sessions.Get(gen.sessionID)
@@ -228,7 +228,7 @@ func TestUpdatingAnOlderChat(t *testing.T) {
 		t.Fatal("the updated chat wasn't offered the tools")
 	}
 	msgs := req["messages"].([]any)
-	if _, c := msgText(msgs[0]); !strings.Contains(c, "- I model machines in Blender 5.2") || !strings.Contains(c, "You have four tools") {
+	if _, c := msgText(msgs[0]); !strings.Contains(c, "- I model machines in Blender 5.2") || !strings.Contains(c, toolsSentenceEdit) {
 		t.Fatalf("the updated chat's note:\n%s", c)
 	}
 	if m := msgs[2].(map[string]any); m["reasoning_content"] != "" && m["reasoning_content"] != nil {

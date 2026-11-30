@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block World</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f12; color: #e9ecef; user-select: none; font: 14px/1.45 system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; outline: none; }
+  .ui { position: fixed; pointer-events: none; }
+  #cross { left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #0006; }
+  #bar { left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; background: #101215cc; border: 1px solid #2b3038; border-radius: 14px; }
+  .slot { position: relative; width: 44px; height: 44px; border: 2px solid transparent; border-radius: 10px; }
+  .slot i { position: absolute; inset: 7px; border-radius: 6px; box-shadow: inset 0 -7px #0004; }
+  .slot b { position: absolute; left: 4px; top: 0; font-size: 11px; color: #9aa3ad; }
+  .slot.on { border-color: #5fd3ff; box-shadow: 0 0 14px #5fd3ff80; }
+  #screen { inset: 0; display: grid; place-items: center; background: #080a0d73; pointer-events: auto; cursor: pointer; }
+  .card { max-width: 440px; padding: 26px 34px; text-align: center; background: #171a1ff0; border: 1px solid #2b3038; border-radius: 18px; box-shadow: 0 24px 70px #0009; }
+  .card h1 { margin: 0 0 6px; font-size: 38px; text-shadow: 0 0 22px #5fd3ff73; }
+  .card p { margin: 6px 0 0; color: #9aa3ad; }
+  .card .go { margin-top: 16px; color: #5fd3ff; font-weight: 700; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="ui" id="cross"></div>
+<div class="ui" id="bar"></div>
+<div class="ui" id="screen"><div class="card"><h1 id="title">Block World</h1><p>Dig and build on an island of blocks.</p>
+  <p><small>WASD move · Space jump · arrows or mouse look<br>F or click dig · E or right click place · 1–5 pick a block · P pause</small></p>
+  <p class="go" id="go">Loading…</p></div></div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+
+// ===== Settings: change these first =====
+const TITLE = "Block World";
+const SIZE = 32, HEIGHT = 24, SEA = 7, SEED = 1234; // columns a side, height, sea level; a new SEED, a new world
+const BLOCKS = [{ name: "air" }, // a block's id is its place in this list
+  { name: "grass", color: 0x62b04a }, { name: "dirt", color: 0x8b5e3c }, { name: "stone", color: 0x8d939b }, { name: "sand", color: 0xdcc88f },
+  { name: "wood", color: 0xb07a43 }, { name: "leaves", color: 0x3f8c46 }, { name: "water", color: 0x3b82d6 }];
+const HOTBAR = ["grass", "dirt", "stone", "sand", "wood"]; // keys 1 to 5
+const SKY = 0x9fcbea;
+const SPEED = 4.3, GRAVITY = 26, JUMP = 8.4, TURN = 2.2, MOUSE = 0.0024, REACH = 6; // m/s, m/s², m/s, rad/s, rad a pixel, blocks
+
+// ===== The world: one byte a block =====
+const ID = Object.fromEntries(BLOCKS.map((b, i) => [b.name, i]));
+const blocks = new Uint8Array(SIZE * HEIGHT * SIZE);
+const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < SIZE && y < HEIGHT && z < SIZE;
+const at = (x, y, z) => (inside(x, y, z) ? blocks[(y * SIZE + z) * SIZE + x] : 0);
+let dirty = true; // drawn again on the next frame
+function put(x, y, z, id) { if (inside(x, y, z)) { blocks[(y * SIZE + z) * SIZE + x] = id; dirty = true; } }
+const getBlock = (x, y, z) => BLOCKS[at(x, y, z)].name;
+function setBlock(x, y, z, name) { // "stone", "air"…
+  if (!(name in ID)) throw new Error("There's no block called " + name);
+  put(x, y, z, ID[name]);
+}
+// Stood on and bumped into; so are the edges and under the world.
+const solid = (x, y, z) => x < 0 || z < 0 || y < 0 || x >= SIZE || z >= SIZE || (at(x, y, z) !== 0 && at(x, y, z) !== ID.water);
+const top = (x, z) => { for (let y = HEIGHT - 1; y >= 0; y--) if (solid(x, y, z)) return y; return -1; };
+
+// ===== Terrain from value noise: smooth random hills, the same for each SEED =====
+let seed = SEED;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647; // 0 to 1, from the seed
+const smooth = (t) => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
+function noise(scale) { // random values on a grid `scale` blocks apart, smooth in between
+  const n = Math.ceil(SIZE / scale) + 2, v = Array.from({ length: n * n }, random);
+  return (x, z) => {
+    const fx = x / scale, fz = z / scale, ix = Math.floor(fx), iz = Math.floor(fz), sx = smooth(fx - ix), sz = smooth(fz - iz);
+    const g = (i, j) => v[(iz + j) * n + ix + i];
+    return mix(mix(g(0, 0), g(1, 0), sx), mix(g(0, 1), g(1, 1), sx), sz);
+  };
+}
+const LAYERS = [[noise(10), 8], [noise(5), 4], [noise(3), 1.5]]; // [noise, height]: hills, then bumps
+const heightAt = (x, z) => Math.floor(2 + LAYERS.reduce((h, [f, amp]) => h + f(x, z) * amp, 0)); // 2 to 15
+function generate() {
+  blocks.fill(0);
+  for (let x = 0; x < SIZE; x++) for (let z = 0; z < SIZE; z++) {
+    const h = heightAt(x, z), shore = h <= SEA;
+    for (let y = 0; y <= h; y++) put(x, y, z, y < h - 2 ? ID.stone : shore ? ID.sand : y === h ? ID.grass : ID.dirt);
+    for (let y = h + 1; y <= SEA; y++) put(x, y, z, ID.water);
+  }
+  for (let i = 0; i < 10; i++) { // trees on grass, none where the player starts
+    const x = 3 + Math.floor(random() * (SIZE - 6)), z = 3 + Math.floor(random() * (SIZE - 6)), y = top(x, z) + 1;
+    if (getBlock(x, y - 1, z) !== "grass" || Math.hypot(x - SIZE / 2, z - SIZE / 2) < 5) continue;
+    for (let dy = 0; dy < 6; dy++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++)
+      if (!dx && !dz && dy < 5) put(x, y + dy, z, ID.wood);
+      else if (dy > 2 && Math.abs(dx) + Math.abs(dz) <= (dy > 4 ? 1 : 3) && !at(x + dx, y + dy, z + dz)) put(x + dx, y + dy, z + dz, ID.leaves);
+  }
+}
+
+// ===== Renderer, scene, sky, fog and light =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+const canvas = renderer.domElement;
+document.body.prepend(canvas);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 16, 46);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / Math.max(1, innerHeight), 0.05, 200);
+camera.rotation.order = "YXZ"; // turn, then tilt
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+sun.position.set(0.5, 1, 0.3);
+scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x6b5a48, 1.6), sun);
+
+// ===== Drawing: only blocks with an open face, in one instanced mesh =====
+// A block's face, drawn in code: speckles and a darker rim, tinted by the block's colour.
+const face = Object.assign(document.createElement("canvas"), { width: 16, height: 16 }), g = face.getContext("2d");
+for (let i = 0; i < 256; i++) {
+  const x = i % 16, y = i >> 4;
+  g.fillStyle = `hsl(0 0% ${x % 15 && y % 15 ? 88 + Math.random() * 12 : 76}%)`; // the rim: x or y is 0 or 15
+  g.fillRect(x, y, 1, 1);
+}
+const tex = Object.assign(new THREE.CanvasTexture(face), { magFilter: THREE.NearestFilter, colorSpace: THREE.SRGBColorSpace });
+const solids = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ map: tex }), blocks.length);
+solids.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(blocks.length * 3), 3);
+solids.frustumCulled = false;
+// The sea: a see-through plane at sea level over a sandy floor; it draws the water blocks too.
+const plane = (y, material) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(600, 600).rotateX(-Math.PI / 2), material); m.position.set(SIZE / 2, y, SIZE / 2); return m; };
+scene.add(solids, plane(SEA + 0.85, new THREE.MeshLambertMaterial({ color: BLOCKS[ID.water].color, transparent: true, opacity: 0.75, side: THREE.DoubleSide })),
+  plane(0.01, new THREE.MeshLambertMaterial({ color: 0x9a8a63 })));
+const m4 = new THREE.Matrix4(), COLORS = BLOCKS.map((b) => new THREE.Color(b.color));
+const open = (x, y, z) => y >= 0 && (at(x, y, z) === 0 || at(x, y, z) === ID.water);
+function draw() {
+  let n = 0;
+  for (let y = 0; y < HEIGHT; y++) for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) {
+    const b = at(x, y, z);
+    if (!b || b === ID.water || !(open(x + 1, y, z) || open(x - 1, y, z) || open(x, y + 1, z) || open(x, y - 1, z) || open(x, y, z + 1) || open(x, y, z - 1))) continue;
+    solids.setMatrixAt(n, m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5));
+    solids.setColorAt(n++, COLORS[b]);
+  }
+  solids.count = n;
+  solids.instanceMatrix.needsUpdate = solids.instanceColor.needsUpdate = true;
+  dirty = false;
+}
+const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
+  new THREE.LineBasicMaterial({ color: 0x0d0f12, transparent: true, opacity: 0.65 }));
+scene.add(outline);
+
+// ===== The player: a box 0.6 wide and 1.8 tall, its feet at pos, its eyes 1.6 up =====
+const player = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
+const LO = [-0.3, 0, -0.3], HI = [0.3, 1.8, 0.3], EYE = 1.6;
+function hitsBlock(p) {
+  for (let x = Math.floor(p.x + LO[0]); x <= Math.floor(p.x + HI[0]); x++)
+    for (let y = Math.floor(p.y); y <= Math.floor(p.y + HI[1]); y++)
+      for (let z = Math.floor(p.z + LO[2]); z <= Math.floor(p.z + HI[2]); z++) if (solid(x, y, z)) return true;
+  return false;
+}
+// Move along one axis (0 x, 1 y, 2 z); on running into a block, stop against its face.
+function move(i, d) {
+  const p = player.pos;
+  p.setComponent(i, p.getComponent(i) + d);
+  if (!d || !hitsBlock(p)) return;
+  const v = p.getComponent(i);
+  p.setComponent(i, d > 0 ? Math.floor(v + HI[i]) - HI[i] - 1e-3 : Math.floor(v + LO[i]) + 1 - LO[i] + 1e-3);
+  if (i === 1 && d < 0) player.onGround = true;
+  player.vel.setComponent(i, 0);
+}
+function spawn() {
+  const c = SIZE / 2;
+  player.pos.set(c + 0.5, top(c, c) + 1, c + 0.5);
+  Object.assign(player, { yaw: Math.PI / 4, pitch: -0.3 });
+}
+function look(yaw, pitch) { // radians; the view can't tip over
+  player.yaw += yaw;
+  player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch + pitch));
+}
+
+// ===== The block in front: a ray through the grid, cell by cell, up to REACH =====
+function target() {
+  const o = camera.position.toArray(), d = camera.getWorldDirection(new THREE.Vector3()).toArray();
+  const c = o.map(Math.floor), step = d.map(Math.sign), dt = d.map((v) => Math.abs(1 / v));
+  const t = d.map((v, i) => (v > 0 ? c[i] + 1 - o[i] : v < 0 ? o[i] - c[i] : Infinity) * dt[i]);
+  for (let prev = null, dist = 0; dist <= REACH;) {
+    const b = at(c[0], c[1], c[2]);
+    if (b && b !== ID.water) return { hit: c, place: prev }; // place: the empty cell just before it
+    prev = c.slice();
+    const i = t[0] < t[1] ? (t[0] < t[2] ? 0 : 2) : t[1] < t[2] ? 1 : 2;
+    dist = t[i];
+    c[i] += step[i];
+    t[i] += dt[i];
+  }
+  return null;
+}
+function dig(cell = target()?.hit) {
+  if (!cell || cell[1] === 0) return false; // the bottom layer stays, so nobody falls out of the world
+  put(...cell, 0);
+  return true;
+}
+function place(cell = target()?.place, block = HOTBAR[selected]) {
+  if (!cell || !inside(...cell) || solid(...cell)) return false;
+  const was = at(...cell);
+  setBlock(...cell, block);
+  if (hitsBlock(player.pos)) { put(...cell, was); return false; } // not inside the player
+  return true;
+}
+
+// ===== Hotbar =====
+const $ = (id) => document.getElementById(id);
+let selected = 0;
+HOTBAR.forEach((name, i) => {
+  const s = $("bar").appendChild(document.createElement("div"));
+  s.className = "slot";
+  s.innerHTML = `<i style="background:#${COLORS[ID[name]].getHexString()}"></i><b>${i + 1}</b>`;
+});
+function select(i) {
+  selected = Math.max(0, Math.min(HOTBAR.length - 1, i));
+  [...$("bar").children].forEach((s, k) => s.classList.toggle("on", k === selected));
+}
+
+// ===== States: title, playing, paused =====
+let state = "title", locked = false;
+function play() { state = "playing"; $("screen").hidden = true; }
+function pause() {
+  if (state !== "playing") return;
+  state = "paused";
+  held.clear();
+  $("title").textContent = "Paused";
+  $("go").textContent = "Click, P or Enter to go on";
+  $("screen").hidden = false;
+}
+// Only a real click can lock the pointer, and it may be refused: keys work without it.
+function capture() {
+  try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+}
+
+// ===== Input: keys, and the mouse once a click has locked the pointer =====
+const held = new Set();
+addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault(); // no page scrolling
+  held.add(e.code);
+  if (e.repeat) return;
+  if (state !== "playing") {
+    if (e.code === "Space" || e.code === "Enter" || (e.code === "KeyP" && state === "paused")) play();
+  } else if (e.code === "KeyF") dig();
+  else if (e.code === "KeyE") place();
+  else if (e.code === "KeyP" || e.code === "Escape") pause();
+  else if (/^Digit[1-9]$/.test(e.code)) select(+e.code.slice(5) - 1);
+});
+addEventListener("keyup", (e) => held.delete(e.code));
+addEventListener("blur", () => held.clear());
+addEventListener("pointerdown", (e) => {
+  if (state !== "playing") { play(); capture(); return; }
+  if (!locked) capture();
+  if (e.button === 0) dig();
+  else if (e.button === 2) place();
+});
+addEventListener("contextmenu", (e) => e.preventDefault());
+addEventListener("mousemove", (e) => { if (locked && state === "playing") look(-e.movementX * MOUSE, -e.movementY * MOUSE); });
+document.addEventListener("pointerlockchange", () => {
+  locked = document.pointerLockElement === canvas;
+  if (!locked) pause(); // Esc gave the mouse back
+});
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / Math.max(1, innerHeight);
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ===== One step of the game, 60 a second =====
+const STEP = 1 / 60, key = (code) => (held.has(code) ? 1 : 0);
+function step(dt) {
+  const p = player;
+  if (state === "title") p.yaw += dt * 0.12; // a slow look around
+  if (state !== "playing") return;
+  look((key("ArrowLeft") - key("ArrowRight")) * TURN * dt, (key("ArrowUp") - key("ArrowDown")) * TURN * 0.6 * dt);
+  const f = key("KeyW") - key("KeyS"), s = key("KeyD") - key("KeyA"), sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
+  const speed = SPEED / (Math.hypot(f, s) || 1);
+  p.vel.x = (cos * s - sin * f) * speed;
+  p.vel.z = (-sin * s - cos * f) * speed;
+  p.vel.y = Math.max(p.vel.y - GRAVITY * dt, -30);
+  if (p.onGround && key("Space")) p.vel.y = JUMP;
+  p.onGround = false;
+  move(0, p.vel.x * dt);
+  move(2, p.vel.z * dt);
+  move(1, p.vel.y * dt);
+}
+
+// ===== The loop: fixed steps, drawn every frame =====
+let last = performance.now(), acc = 0, ready = false;
+renderer.setAnimationLoop((now) => {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  for (; acc >= STEP; acc -= STEP) step(STEP);
+  camera.position.set(player.pos.x, player.pos.y + EYE, player.pos.z);
+  camera.rotation.set(player.pitch, player.yaw, 0);
+  const t = state === "playing" && target();
+  outline.visible = !!t;
+  if (t) outline.position.set(...t.hit).addScalar(0.5);
+  if (dirty) draw();
+  renderer.render(scene, camera);
+  ready = true;
+});
+
+generate();
+spawn();
+select(0);
+document.title = $("title").textContent = TITLE;
+$("go").textContent = "Click, Space or Enter to start";
+// For tests and the console.
+window.world = { THREE, scene, camera, renderer, player, SIZE, HEIGHT, SEA, getBlock, setBlock, top, target, dig, place, select, look, capture,
+  get state() { return state; }, get selected() { return HOTBAR[selected]; }, get ready() { return ready; },
+  get drawn() { return solids.count; } };
+</script>
+</body>
+</html>

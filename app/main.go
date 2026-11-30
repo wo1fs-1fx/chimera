@@ -64,11 +64,24 @@ func main() {
 	checkGoal := flags.String("check-goal", "", "with --check-result: the task's goal (a Blender version named there is taken into account)")
 	drivesList := flags.Bool("drives", false, "print the drives and stripes the Models page shows, as JSON, and quit (it changes nothing)")
 	turntable := flags.String("turntable", "", "render a turntable of a 3D model (glTF, OBJ, FBX, STL or PLY) beside it, as a chat does for an engine, print what was made as JSON, and exit")
+	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
+	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays a page written from a skill, print what broke, and exit")
 	_ = flags.Parse(args)
 
 	if *showVersion {
-		fmt.Println("chimera", Version)
+		if b := builtWords(); b != "" {
+			fmt.Println("chimera", Version, "built", b)
+		} else {
+			fmt.Println("chimera", Version)
+		}
 		return
+	}
+
+	if *checkSkill != "" {
+		os.Exit(runSkillCheckCLI(*checkSkill))
+	}
+	if *playPageFlag != "" {
+		os.Exit(runPlayPageCLI(*playPageFlag))
 	}
 
 	if *blenderNames {
@@ -343,6 +356,7 @@ func runHubOnly(dir string, port int) {
 		h.EnsureName(cfg.Owner + "'s network")
 		h.EnsureOwner(cfg.Owner)
 	}
+	h.FollowName(cfg.DeviceName)
 	if err := h.Start(); err != nil {
 		log.Fatalf("hub: %v", err)
 	}

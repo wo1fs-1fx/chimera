@@ -1,0 +1,41 @@
+/* Concrete's type, buttons, forms and cards, with filled blocks where Concrete drew lines. */
+.top, .panel, .card, .kpi, .dialog, .menu, .alert, .toast, .tabs, .game { border-color: transparent; }
+.brand i { border-radius: 0; box-shadow: 3px 3px 0 var(--chart-3); }
+.btn { border-color: transparent; box-shadow: var(--shadow-1); text-transform: uppercase; letter-spacing: .05em; }
+.btn:hover { border-color: transparent; filter: brightness(1.15); }
+.btn:active { transform: translate(4px, 4px); box-shadow: none; }
+.btn-primary { background: var(--accent); }
+.btn-ghost, .btn-ghost:active { box-shadow: none; transform: none; }
+.btn-ghost:hover { background: var(--accent-soft); color: var(--text); }
+.btn-sm { box-shadow: 3px 3px 0 rgba(0, 0, 0, .6); }
+.input, .select { background: var(--bg); border-color: var(--border-strong); }
+.input:focus, .select:focus { border-color: var(--accent); }
+.field > span { text-transform: uppercase; letter-spacing: .04em; font-weight: 700; font-size: var(--fs-xs); }
+.switch, .switch::after { border-radius: 0; }
+.card:hover { transform: translate(-2px, -2px); border-color: transparent; box-shadow: 8px 8px 0 rgba(0, 0, 0, .55); }
+/* Card art: a lit sphere, then a ring, like two render previews. */
+.art { height: 150px; background:
+  radial-gradient(circle at 42% 38%, var(--text) 0, var(--accent) 7%, var(--chart-3) 23%, transparent 24%),
+  radial-gradient(ellipse 34% 9% at 46% 86%, rgba(0, 0, 0, .55), transparent),
+  linear-gradient(180deg, var(--raised) 0 72%, var(--overlay) 72%); }
+.art.b { background:
+  radial-gradient(circle at 50% 46%, transparent 0 11%, var(--chart-2) 12%, var(--chart-3) 22%, transparent 23%),
+  radial-gradient(ellipse 30% 8% at 50% 86%, rgba(0, 0, 0, .55), transparent),
+  linear-gradient(180deg, var(--raised) 0 72%, var(--overlay) 72%); }
+.tag { background: var(--raised); font-weight: 700; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+.pill { border: 0; background: color-mix(in srgb, currentColor 15%, transparent); text-transform: uppercase; letter-spacing: .05em; font-size: 11px; }
+.pill::before { border-radius: 0; }
+.table th { border-bottom-color: var(--border-strong); }
+.table tr:hover td { background: var(--accent-soft); }
+.tabs { background: var(--surface); padding: 0; gap: 0; }
+.tab { padding: 11px 18px; text-transform: uppercase; letter-spacing: .05em; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.kpi b { letter-spacing: -.04em; }
+.chart i, .chart i + i, .legend span::before { border-radius: 0; }
+.alert { background: var(--surface); }
+.scrim { background: var(--bg); }
+.dialog, .menu { background: var(--raised); }
+.dialog .btn:not(.btn-danger):not(.btn-ghost), .menu .btn:not(.btn-primary):not(.btn-ghost) { background: var(--overlay); }
+.meter { border: 0; height: 12px; background: var(--bg); }
+.score { letter-spacing: .02em; }
+blockquote { border-left-width: 6px; font-weight: 900; letter-spacing: -.02em; }

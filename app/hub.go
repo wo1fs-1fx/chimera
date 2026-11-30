@@ -67,7 +67,8 @@ type hubDevice struct {
 	appVer      string
 	profile     DeviceProfile
 	runTests    bool
-	lendPlugins bool // its owner lets the network run its plugins
+	lendPlugins bool     // its owner lets the network run its plugins
+	can         []string // what its build does that older ones don't (chimeraCan)
 	lastWork    time.Time
 }
 
@@ -123,6 +124,7 @@ type StepSummary struct {
 type hubState struct {
 	HubID    string                `json:"hub_id"`
 	Name     string                `json:"name"`
+	NameOwn  bool                  `json:"name_own,omitempty"` // given by the person (SetName): it doesn't follow the host's computer name
 	Invite   string                `json:"invite"`
 	Owner    string                `json:"owner"` // who hosts; reviews the library
 	Created  time.Time             `json:"created"`
@@ -182,8 +184,10 @@ type hubStep struct {
 	Files          []StepFile      // run_plugin: what it made
 	StatusMsg      string          // run_plugin: what it's doing now
 	Fraction       float64
-	Note           string // run_plugin: the worker's line for the asker (the options it read)
+	Note           string // the worker's line for the asker (a Head's options it read; a Thinking choice it can't pass on)
 	optionsLeft    bool   // run_plugin: the input has no options, for the worker to read (0.6.1 and newer)
+	Think          string // a chat's Thinking choice (submitReq.Think)
+	NoShift        bool   // a chat stops when its window is full (submitReq.NoShift)
 	Purpose        string // shown to the worker
 	Internal       bool   // made by the hub itself (library jobs); free
 	HostOnly       bool   // only the hosting computer may run it (library review)
@@ -349,7 +353,24 @@ func (h *Hub) SetName(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if name = strings.TrimSpace(name); name != "" {
-		h.st.Name = name
+		h.st.Name, h.st.NameOwn = name, true
+		h.dirty = true
+	}
+}
+
+// FollowName names the network after the computer that hosts it ("FX3's network"; the
+// user's ask, Nov 27), so renaming that computer renames the network, unless the person
+// gave the network a name of its own (SetName). A network named before this (after its
+// host's owner, say) follows the computer from now on.
+func (h *Hub) FollowName(computer string) {
+	computer = strings.TrimSpace(computer)
+	if computer == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := computer + "'s network"; !h.st.NameOwn && h.st.Name != n {
+		h.st.Name = n
 		h.dirty = true
 	}
 }
@@ -611,6 +632,7 @@ type heartbeatReq struct {
 	RunTests      bool          `json:"run_tests"`
 	LendPlugins   bool          `json:"lend_plugins"`
 	AppVersion    string        `json:"app_version"`
+	Can           []string      `json:"can,omitempty"` // chimeraCan: what its build does that older ones don't
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -641,6 +663,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.profile = hb.Profile
 	d.runTests = hb.RunTests
 	d.lendPlugins = hb.LendPlugins
+	d.can = hb.Can
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -695,6 +718,7 @@ type DeviceView struct {
 	RunTests      bool          `json:"run_tests"`
 	LastSeenSec   int           `json:"last_seen_sec"`
 	AppVersion    string        `json:"app_version"`
+	Can           []string      `json:"can,omitempty"` // what its build does that older ones don't (chimeraCan)
 }
 
 type DemandView struct {
@@ -755,6 +779,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		if online {
 			v.Models = d.models
 			v.Profile = d.profile
+			v.Can = d.can
 		}
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
@@ -1121,6 +1146,8 @@ func (h *Hub) assignLocked(st *hubStep, d *hubDevice, model string) {
 		if st.optionsLeft && versionLess(d.appVer, optionsOnWorkerSince) { // it won't read them: say so
 			st.Note = d.Name + " runs an older Chimera that doesn't read options from the request, so the Head uses its defaults. Update it to " + Version + "."
 		}
+	} else if st.Think != "" && !contains(d.can, "think") {
+		st.Note = d.Name + " runs an older Chimera that can't pass the Thinking choice on, so " + model + " thinks as it always does there. Update Chimera on " + d.Name + " to have it."
 	}
 	st.Attempts++
 	st.AssignedAt = time.Now()
@@ -1180,6 +1207,8 @@ type Assignment struct {
 	Options         map[string]any  `json:"options,omitempty"`
 	Format          json.RawMessage `json:"format,omitempty"`
 	NumCtx          int             `json:"num_ctx,omitempty"`
+	Think           string          `json:"think,omitempty"`    // a chat's Thinking choice (chatTurn)
+	NoShift         bool            `json:"no_shift,omitempty"` // stop when the window is full (chatTurn)
 	Script          string          `json:"script,omitempty"`
 	Plugin          string          `json:"plugin,omitempty"`
 	Input           json.RawMessage `json:"input,omitempty"`
@@ -1221,6 +1250,10 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 			}
 		}
 		a.NumCtx = ctxBucket(st.NeedCtx, max)
+		a.Think = st.Think
+		// Only where the window holds what the step needs: a chat longer than this
+		// computer's window is still answered, its start dropped as before.
+		a.NoShift = st.NoShift && st.NeedCtx <= a.NumCtx
 	}
 	return a
 }
@@ -1440,7 +1473,16 @@ type submitReq struct {
 	// helper, for its three jobs); otherwise route as Prefer says. Older hubs
 	// ignore it and route as Prefer says.
 	PreferModel string `json:"prefer_model,omitempty"`
+
+	// A chat's Thinking choice and its stop at a full window (chatTurn in ollama.go). A
+	// worker from before them runs the model as it always did, and the hub says so.
+	Think   string `json:"think,omitempty"`
+	NoShift bool   `json:"no_shift,omitempty"`
 }
+
+// chimeraCan is what this build's workers do that older ones don't, so the hub can say
+// when an older one will run a step differently than asked (DeviceView.Can).
+var chimeraCan = []string{"think", "no_shift"}
 
 // usesOthers reports whether a step would run on someone else's device (and so
 // would cost the requester credits).
@@ -1494,7 +1536,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		Model: model, Target: req.Target, Private: req.Private,
 		Messages: req.Messages, Options: req.Options, Prefer: req.Prefer, PreferModel: strings.TrimSpace(req.PreferModel), NeedCaps: req.NeedCaps,
 		NeedCtx: req.NeedCtx, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID,
-		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input,
+		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift,
 		Status: "queued", Created: time.Now(), Exclude: map[string]bool{},
 		subs: map[chan hubEvent]struct{}{},
 	}

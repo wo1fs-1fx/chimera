@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculators</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --border: #2b3038;
+  --text: #e9ecef; --muted: #9aa3ad;
+  --accent: #2dd4bf; --accent-ink: #042420; --accent-soft: rgba(45, 212, 191, .15);
+  --c1: var(--accent); --c2: #f5a65b; --c3: #b39dff; /* the chart's lines */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+input, select { color: inherit; font: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#note, .box span, #big, .plot span, .tiles div, .legend { color: var(--muted); }
+
+/* ===== Layout: inputs beside results; one column on a phone ===== */
+main { display: grid; gap: 18px; max-width: 1080px; margin: auto; padding: 36px 20px 48px; container-type: inline-size; }
+.cols { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
+@container (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* ===== Parts ===== */
+h1 { font-size: 28px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+#picks { height: 40px; }
+.card { display: grid; gap: 18px; padding: 22px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+.in { display: grid; gap: 8px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+label { font-size: 14px; font-weight: 600; }
+.box, select { display: flex; align-items: center; height: 36px; padding: 0 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; }
+.box:focus-within, select:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.box input { width: 10ch; border: 0; background: none; text-align: right; outline: 0; }
+input { accent-color: var(--accent); }
+[type=checkbox] { flex: none; width: 20px; height: 20px; }
+.card b { display: block; color: var(--text); font-size: 19px; font-variant-numeric: tabular-nums; }
+#big b { font-size: 44px; line-height: 1.15; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tiles div { padding: 12px 14px; background: var(--raised); border-radius: 12px; font-size: 13px; }
+.plot { position: relative; height: 210px; margin: 8px 4px 26px 56px; font-size: 11px; }
+.plot svg { position: absolute; width: 100%; height: 100%; overflow: visible; }
+.plot path { fill: none; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.gl { position: absolute; left: 0; right: 0; border-top: 1px solid var(--border); }
+.plot span { position: absolute; white-space: nowrap; }
+.gl span { right: calc(100% + 8px); translate: 0 -50%; }
+.x { top: calc(100% + 6px); translate: -50%; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1 id="title"></h1><p id="note"></p></div><select id="picks" aria-label="Calculator"></select></header>
+  <div class="cols">
+    <form class="card" id="inputs" aria-label="Inputs"></form>
+    <section class="card" aria-label="Results"><div id="big"></div><div class="tiles" id="tiles"></div><div id="chart"></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const CURRENCY = "USD", LOCALE = "en-US";
+// Inputs: a slider and box { id, label, unit, min, max, step, value }, a select (options: [[value, label]]) or a toggle (toggle: true).
+// Outputs, in order (each id a name for those after): { id, label, expr, format: "money" | "percent" | "number", unit, digits, big, hide }.
+// A chart (money): lines { label, expr } for each whole t from 0 to the input x.
+const CALCS = {
+  mortgage: { title: "Mortgage", note: "A home loan's monthly cost, and its interest.",
+    inputs: [
+      { id: "price", label: "Home price", unit: "$", min: 50000, max: 2000000, step: 5000, value: 450000 },
+      { id: "down", label: "Down payment", unit: "%", min: 0, max: 60, step: 1, value: 20 },
+      { id: "rate", label: "Interest rate", unit: "%", min: 0, max: 12, step: 0.05, value: 6.5 },
+      { id: "years", label: "Term", options: [[10, "10 years"], [15, "15 years"], [20, "20 years"], [30, "30 years"]], value: 30 }],
+    outputs: [
+      { id: "loan", label: "Loan", expr: "price * (1 - down / 100)", format: "money", digits: 0 },
+      { id: "r", expr: "rate / 1200", hide: true }, { id: "n", expr: "years * 12", hide: true },
+      { id: "month", label: "Monthly payment", expr: "if(r == 0, loan / n, loan * r / (1 - (1 + r) ^ -n))", format: "money", big: true },
+      { id: "interest", label: "Total interest", expr: "month * n - loan", format: "money", digits: 0 }],
+    chart: { x: "years", lines: [{ label: "Loan left", expr: "if(r == 0, loan * (1 - t / years), loan * ((1 + r) ^ n - (1 + r) ^ (12 * t)) / ((1 + r) ^ n - 1))" }] } },
+  savings: { title: "Compound interest", note: "Monthly deposits, compounded monthly.",
+    inputs: [
+      { id: "start", label: "Starting amount", unit: "$", min: 0, max: 100000, step: 500, value: 10000 },
+      { id: "monthly", label: "Monthly deposit", unit: "$", min: 0, max: 5000, step: 25, value: 300 },
+      { id: "rate", label: "Yearly return", unit: "%", min: 0, max: 15, step: 0.1, value: 7 },
+      { id: "years", label: "Years", unit: "years", min: 1, max: 50, step: 1, value: 20 }],
+    outputs: [
+      { id: "i", expr: "rate / 1200", hide: true }, { id: "n", expr: "years * 12", hide: true },
+      { id: "end", label: "In the end", expr: "if(i == 0, start + monthly * n, start * (1 + i) ^ n + monthly * ((1 + i) ^ n - 1) / i)", format: "money", digits: 0, big: true },
+      { id: "paid", label: "You put in", expr: "start + monthly * n", format: "money", digits: 0 },
+      { id: "growth", label: "Growth", expr: "if(paid > 0, end / paid - 1, 0)", format: "percent" }],
+    chart: { x: "years", lines: [
+      { label: "Balance", expr: "if(i == 0, start + monthly * 12 * t, start * (1 + i) ^ (12 * t) + monthly * ((1 + i) ^ (12 * t) - 1) / i)" },
+      { label: "Put in", expr: "start + monthly * 12 * t" }] } },
+  calories: { title: "Calories and macros", note: "A daily target (Mifflin–St Jeor) in protein, fat, carbs.",
+    inputs: [
+      { id: "male", label: "Sex", options: [[0, "Female"], [1, "Male"]], value: 0 },
+      { id: "age", label: "Age", unit: "years", min: 15, max: 90, step: 1, value: 30 },
+      { id: "height", label: "Height", unit: "cm", min: 140, max: 210, step: 1, value: 170 },
+      { id: "weight", label: "Weight", unit: "kg", min: 40, max: 180, step: 0.5, value: 70 },
+      { id: "activity", label: "Activity", options: [[1.2, "Sitting"], [1.375, "Light"], [1.55, "Active"], [1.725, "Very active"]], value: 1.55 },
+      { id: "goal", label: "Goal", options: [[-500, "Lose 0.5 kg a week"], [0, "Keep my weight"], [300, "Gain slowly"]], value: 0 },
+      { id: "high", label: "High protein (2 g a kg)", toggle: true, value: 0 }],
+    outputs: [
+      { id: "keep", label: "Maintenance", expr: "(10 * weight + 6.25 * height - 5 * age + if(male, 5, -161)) * activity", unit: "kcal" },
+      { id: "kcal", label: "Daily target", expr: "max(1200, keep + goal)", unit: "kcal", big: true },
+      { id: "protein", label: "Protein", expr: "weight * if(high, 2, 1.6)", unit: "g" },
+      { id: "fat", label: "Fat", expr: "kcal * 0.25 / 9", unit: "g" },
+      { id: "carbs", label: "Carbs", expr: "max(0, (kcal - protein * 4 - fat * 9) / 4)", unit: "g" }] },
+};
+
+// ===== The parser: sums only, never eval or Function =====
+// Numbers, names, + - * / ^ ( ), < <= > >= == != (1 or 0) and FNS; anything else throws a SyntaxError.
+// parse(src, names) gives a function of the values.
+const FNS = { min: Math.min, max: Math.max, pow: Math.pow, sqrt: Math.sqrt, abs: Math.abs, round: (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d, if: (c, a, b) => (c ? a : b) };
+const OPS = { "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b, "/": (a, b) => a / b,
+  "<": (a, b) => +(a < b), "<=": (a, b) => +(a <= b), ">": (a, b) => +(a > b), ">=": (a, b) => +(a >= b), "==": (a, b) => +(a === b), "!=": (a, b) => +(a !== b) };
+function parse(src, names) {
+  const t = String(src).match(/\d*\.?\d+(?:e[+-]?\d+)?|[a-z_]\w*|[<>=!]=|\S/gi) || [];
+  let i = 0;
+  const bad = (why) => { throw new SyntaxError(`${why}, in “${src}”`); }, is = (s) => t[i] === s && ++i;
+  const level = (ops, next) => () => { // next() joined by ops, from the left
+    let f = next();
+    for (let o; (o = ops.find(is)); ) { const a = f, b = next(), op = OPS[o]; f = (v) => op(a(v), b(v)); }
+    return f;
+  };
+  const cmp = level(["<=", ">=", "==", "!=", "<", ">"], () => sum()), sum = level(["+", "-"], () => term()), term = level(["*", "/"], () => unary());
+  const unary = () => (is("-") ? ((f) => (v) => -f(v))(unary()) : is("+") ? unary() : power());
+  const power = () => { const a = atom(); if (!is("^")) return a; const b = unary(); return (v) => a(v) ** b(v); }; // -2 ^ 2 is -4
+  function atom() {
+    const x = t[i++] ?? "";
+    if (x === "(") { const f = cmp(); return is(")") ? f : bad("a ( isn't closed"); }
+    if (/^[\d.]/.test(x)) { const n = +x; return () => n; }
+    if (!/^[a-z_]/i.test(x)) bad(x ? `“${x}” can't be in a sum` : "it ends too soon");
+    if (is("(")) {
+      const fn = Object.hasOwn(FNS, x) ? FNS[x] : bad(`there's no function ${x}`), args = [];
+      if (!is(")")) { do args.push(cmp()); while (is(",")); if (!is(")")) bad("a ( isn't closed"); }
+      return (v) => fn(...args.map((a) => a(v)));
+    }
+    const none = () => bad(`there's no value called ${x}`);
+    if (names && !names.includes(x)) none();
+    return (v) => (Object.hasOwn(v, x) ? v[x] : none());
+  }
+  const f = cmp();
+  return i < t.length ? bad(`“${t[i]}” is out of place`) : f;
+}
+
+// ===== The calculator shown, its inputs in the address (#calc=mortgage&price=…) =====
+for (const c of Object.values(CALCS)) { // each formula parsed once, its names checked
+  const names = c.inputs.map((x) => x.id);
+  for (const o of c.outputs) { o.fn = parse(o.expr, names); names.push(o.id); }
+  for (const l of c.chart?.lines || []) l.fn = parse(l.expr, [...names, "t"]);
+}
+let cur, vals = {}, res = {};
+const C = () => CALCS[cur];
+const clean = (x, v) => ((v ?? "") === "" || !isFinite(v) ? x.value : x.toggle ? +!!+v : x.options ? (x.options.some(([o]) => o === +v) ? +v : x.value) : Math.min(x.max, Math.max(x.min, +v)));
+function use(name, params = new URLSearchParams()) { // inputs from params, else defaults
+  cur = CALCS[name] ? name : Object.keys(CALCS)[0];
+  vals = Object.fromEntries(C().inputs.map((x) => [x.id, clean(x, params.get(x.id))]));
+  drawInputs();
+  update();
+}
+function set(id, v, from) { // an input, kept in range
+  const x = C().inputs.find((x) => x.id === id);
+  if (!x) return false;
+  vals[id] = clean(x, v);
+  sync(from);
+  update();
+  return true;
+}
+function sync(from) { // every control shows vals (but the box typed in)
+  for (const el of $("#inputs").querySelectorAll("[data-id]")) if (el !== from) el.type === "checkbox" ? (el.checked = !!vals[el.dataset.id]) : (el.value = vals[el.dataset.id]);
+}
+function update() { // the outputs in order, the page, the address
+  const c = C(), v = Object.assign(Object.create(null), vals), shown = c.outputs.filter((o) => !o.hide), big = shown.find((o) => o.big) || shown[0];
+  for (const o of c.outputs) v[o.id] = o.fn(v);
+  res = v;
+  const tile = (o) => `${esc(o.label)}<b data-out="${o.id}">${fmt(v[o.id], o)}</b>`;
+  $("#big").innerHTML = tile(big);
+  $("#tiles").innerHTML = shown.filter((o) => o !== big).map((o) => `<div>${tile(o)}</div>`).join("");
+  $("#chart").innerHTML = c.chart ? chartHTML(c.chart, v) : "";
+  try { history.replaceState(null, "", "#" + new URLSearchParams({ calc: cur, ...vals })); } catch (e) {}
+}
+
+// ===== Drawing =====
+const $ = (s) => document.querySelector(s), esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+function fmt(n, o = {}, short) { // money, percent (0.25 is 25%) or number; short: the chart's
+  if (!isFinite(n)) return "–";
+  const d = o.digits ?? { money: 2, percent: 1 }[o.format] ?? 0;
+  return new Intl.NumberFormat(LOCALE, { style: { money: "currency", percent: "percent" }[o.format] || "decimal", currency: CURRENCY, notation: short ? "compact" : "standard",
+    minimumFractionDigits: short || !o.format ? 0 : d, maximumFractionDigits: short ? 1 : d }).format(n) + (o.unit ? " " + o.unit : "");
+}
+function drawInputs() {
+  $("#title").textContent = C().title;
+  $("#note").textContent = C().note;
+  $("#picks").value = cur;
+  $("#inputs").innerHTML = C().inputs.map((x) => {
+    const at = `id="in-${x.id}" data-id="${x.id}"`, lab = `<label for="in-${x.id}">${esc(x.label)}</label>`, pre = /^[$£€¥]$/.test(x.unit);
+    if (x.toggle) return `<div class="row">${lab}<input type="checkbox" ${at}></div>`;
+    if (x.options) return `<div class="in">${lab}<select ${at}>${x.options.map(([o, t]) => `<option value="${o}">${esc(t)}</option>`).join("")}</select></div>`;
+    const range = `min="${x.min}" max="${x.max}" step="${x.step}"`, unit = `<span>${esc(x.unit || "")}</span>`;
+    return `<div class="in"><div class="row">${lab}<span class="box">${pre ? unit : ""}<input type="number" ${at} ${range}>${pre ? "" : unit}</span></div>` +
+      `<input type="range" data-id="${x.id}" ${range} aria-label="${esc(x.label)}"></div>`;
+  }).join("");
+  sync();
+}
+// The chart: each line over t = 0 … x, on round steps.
+function chartHTML(ch, v) {
+  const X = Math.max(1, Math.round(v[ch.x])), rows = [];
+  for (let t = 0; t <= X; t++) { const w = Object.assign(Object.create(null), v, { t }); rows.push(ch.lines.map((l) => l.fn(w))); }
+  const most = Math.max(1, ...rows.flat().filter(isFinite)), p = 10 ** Math.floor(Math.log10(most / 4)), top = 4 * p * [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((f) => f * p >= most / 4);
+  const line = (k) => rows.map((r, t) => ((t / X) * 100).toFixed(2) + " " + (100 - (Math.max(0, r[k]) / top) * 100).toFixed(2)).join("L");
+  return `<div class="plot">${[0, 1, 2, 3, 4].map((g) => `<div class="gl" style="top:${100 - g * 25}%"><span>${fmt((top * g) / 4, { format: "money" }, 1)}</span></div>`).join("")}` +
+    `<svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${esc(ch.lines.map((l) => l.label).join(" and "))} by year">` +
+    ch.lines.map((l, k) => `<path d="M${line(k)}" style="stroke:var(--c${k + 1})"/>`).join("") + "</svg>" +
+    [0, Math.round(X / 2), X].map((t) => `<span class="x" style="left:${(t / X) * 100}%">Year ${t}</span>`).join("") +
+    `</div><div class="legend">${ch.lines.map((l, k) => `<span><i style="background:var(--c${k + 1})"></i>${esc(l.label)}</span>`).join("")}</div>`;
+}
+
+// ===== Input =====
+$("#picks").innerHTML = Object.entries(CALCS).map(([k, c]) => `<option value="${k}">${esc(c.title)}</option>`).join("");
+$("#picks").onchange = (e) => use(e.target.value);
+$("#inputs").oninput = $("#inputs").onchange = (e) => { // a box keeps what's typed till it's left
+  const el = e.target, v = el.type === "checkbox" ? +el.checked : el.value;
+  if (el.dataset.id && (el.type !== "number" || e.type === "change" || (v !== "" && isFinite(v)))) set(el.dataset.id, v, e.type === "change" ? null : el);
+};
+const fromHash = () => { const p = new URLSearchParams(location.hash.slice(1)); use(p.get("calc"), p); };
+onhashchange = fromHash;
+window.calc = { CALCS, parse, use, set, fmt, get current() { return cur; }, get values() { return { ...vals }; }, get results() { return { ...res }; } };
+fromHash();
+</script>
+</body>
+</html>

@@ -1,0 +1,715 @@
+package main
+
+// check_page (tool set 2, the user's pick on Nov 27): an engine's model opens a page it
+// wrote in a hidden Chrome on this computer and is told what happened, instead of the
+// person finding a blank screen. The page is served exactly as the chat's previews
+// serve it (previewStore and servePreview, api_chat.go: an origin of its own, sandboxed,
+// with the chat's folder behind it and the internet for libraries), from a server of
+// this call's own on a free port, so it works whatever port the window is on. Chrome
+// gets a fresh profile (none of the person's) and is stopped, with everything it
+// started, when the call ends. The screenshot is kept in Chimera's data folder
+// (page-checks/), not the chat's, and a vision model looks at it only when there's room
+// beside the engine, as for look_at.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	_ "image/png"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	pageCheckTime   = 60 * time.Second // the whole call
+	pageLoadWait    = 20 * time.Second // for its load event
+	pageWaitDefault = 2 * time.Second  // then, letting its scripts run
+	pageWaitMax     = 20 * time.Second
+	pageW, pageH    = 1280, 800
+	pageListMax     = 15 // lines of each kind given back
+	pageShotsKeep   = 60 // screenshots kept in page-checks/
+)
+
+// pageInstrument runs before the page's own scripts: it notes what kind of drawing
+// each canvas was asked for (2d, webgl, webgl2), which nothing else can tell after.
+const pageInstrument = `(() => { try {
+  const m = new WeakMap();
+  Object.defineProperty(window, "__chimeraCtx", { value: m });
+  const g = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, ...r) {
+    const c = g.call(this, t, ...r);
+    if (c && !m.has(this)) m.set(this, String(t));
+    return c;
+  };
+} catch (e) {} })();`
+
+// pageState is what the page holds once it has run a while.
+const pageState = `JSON.stringify((() => {
+  const b = document.body, m = window.__chimeraCtx;
+  const text = b ? (b.innerText || "") : "";
+  const canv = [...document.querySelectorAll("canvas")].map((c) => {
+    const r = c.getBoundingClientRect();
+    return { w: c.width, h: c.height, shown: r.width > 0 && r.height > 0, ctx: (m && m.get(c)) || "" };
+  });
+  const imgs = [...document.images];
+  const broken = imgs.filter((i) => i.complete && i.naturalWidth === 0 && (i.getAttribute("src") || "") !== "").map((i) => i.getAttribute("src")).slice(0, 10);
+  return { title: document.title || "", textLen: text.trim().length, sample: text.trim().replace(/\s+/g, " ").slice(0, 240),
+    elements: document.getElementsByTagName("*").length, canvases: canv.slice(0, 8), canvasCount: canv.length,
+    images: imgs.length, broken, height: document.documentElement ? document.documentElement.scrollHeight : 0 };
+})())`
+
+type pageFacts struct {
+	Title    string `json:"title"`
+	TextLen  int    `json:"textLen"`
+	Sample   string `json:"sample"`
+	Elements int    `json:"elements"`
+	Canvases []struct {
+		W, H  int
+		Shown bool
+		Ctx   string
+	} `json:"canvases"`
+	CanvasCount int      `json:"canvasCount"`
+	Images      int      `json:"images"`
+	Broken      []string `json:"broken"`
+	Height      int      `json:"height"`
+}
+
+// pageLog is what the page said while it ran, gathered from Chrome's events.
+type pageLog struct {
+	mu         sync.Mutex
+	base       string // the page's folder address, for paths in it
+	folder     string // the chat's folder, to tell a missing file from a refused one
+	exceptions []string
+	errors     []string
+	warnings   []string
+	failed     []string
+	seenFail   map[string]bool
+	logs       int
+	requests   map[string]string // request id -> its address
+	loaded     chan struct{}
+	loadOnce   sync.Once
+}
+
+// missing says whether an address of the page's own points at no file in the chat's
+// folder. A sandboxed page's 404 for a picture or a script is often reported only as
+// blocked (Chrome's ORB), so the folder is asked.
+func (l *pageLog) missing(u string) bool {
+	rest, ok := strings.CutPrefix(u, l.base)
+	if !ok || l.folder == "" {
+		return false
+	}
+	rest, _, _ = strings.Cut(rest, "?")
+	rest, _, _ = strings.Cut(rest, "#")
+	if p, err := url.PathUnescape(rest); err == nil {
+		rest = p
+	}
+	if rest == "" {
+		return false
+	}
+	full, err := insideFolder(l.folder, rest)
+	if err != nil {
+		return true // not there, or hidden or outside (served as not found)
+	}
+	st, err := os.Stat(full)
+	return err != nil || st.IsDir()
+}
+
+func (l *pageLog) short(u string) string {
+	if rest, ok := strings.CutPrefix(u, l.base); ok {
+		if rest == "" {
+			return "the page"
+		}
+		if p, err := url.PathUnescape(rest); err == nil {
+			rest = p
+		}
+		return "`" + rest + "`"
+	}
+	return u
+}
+
+func (l *pageLog) add(list *[]string, s string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return
+	}
+	for _, x := range *list {
+		if x == s {
+			return
+		}
+	}
+	*list = append(*list, s)
+}
+
+func (l *pageLog) take(m cdpMsg) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch m.Method {
+	case "Page.loadEventFired":
+		l.loadOnce.Do(func() { close(l.loaded) })
+	case "Runtime.exceptionThrown":
+		var p struct {
+			ExceptionDetails struct {
+				Text         string `json:"text"`
+				LineNumber   int    `json:"lineNumber"`
+				ColumnNumber int    `json:"columnNumber"`
+				URL          string `json:"url"`
+				Exception    *struct {
+					Description string `json:"description"`
+				} `json:"exception"`
+			} `json:"exceptionDetails"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil {
+			return
+		}
+		d := p.ExceptionDetails
+		what := d.Text
+		if d.Exception != nil && d.Exception.Description != "" {
+			first, _, _ := strings.Cut(d.Exception.Description, "\n")
+			if strings.HasPrefix(what, "Uncaught") && !strings.Contains(what, first) {
+				what = strings.TrimSpace(what + " " + first)
+			} else {
+				what = first
+			}
+		}
+		if d.URL != "" {
+			what += fmt.Sprintf(" (%s, line %d, column %d)", l.short(d.URL), d.LineNumber+1, d.ColumnNumber+1)
+		}
+		l.add(&l.exceptions, capRunes(what, 400))
+	case "Runtime.consoleAPICalled":
+		var p struct {
+			Type string `json:"type"`
+			Args []struct {
+				Type        string `json:"type"`
+				Value       any    `json:"value"`
+				Description string `json:"description"`
+			} `json:"args"`
+			StackTrace *struct {
+				CallFrames []struct {
+					URL        string `json:"url"`
+					LineNumber int    `json:"lineNumber"`
+				} `json:"callFrames"`
+			} `json:"stackTrace"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil {
+			return
+		}
+		var parts []string
+		for _, a := range p.Args {
+			switch v := a.Value.(type) {
+			case string:
+				parts = append(parts, v)
+			case nil:
+				if a.Description != "" {
+					first, _, _ := strings.Cut(a.Description, "\n")
+					parts = append(parts, first)
+				} else {
+					parts = append(parts, a.Type)
+				}
+			default:
+				b, _ := json.Marshal(v)
+				parts = append(parts, string(b))
+			}
+		}
+		text := strings.Join(parts, " ")
+		if p.StackTrace != nil && len(p.StackTrace.CallFrames) > 0 && p.StackTrace.CallFrames[0].URL != "" {
+			f := p.StackTrace.CallFrames[0]
+			text += fmt.Sprintf(" (%s, line %d)", l.short(f.URL), f.LineNumber+1)
+		}
+		switch p.Type {
+		case "error", "assert":
+			l.add(&l.errors, capRunes(text, 400))
+		case "warning":
+			l.add(&l.warnings, capRunes(text, 400))
+		default:
+			l.logs++
+		}
+	case "Log.entryAdded":
+		var p struct {
+			Entry struct {
+				Source string `json:"source"`
+				Level  string `json:"level"`
+				Text   string `json:"text"`
+				URL    string `json:"url"`
+			} `json:"entry"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.Entry.Source == "network" { // a failed load: Network says it better
+			return
+		}
+		text := p.Entry.Text
+		if p.Entry.URL != "" && !strings.Contains(text, p.Entry.URL) {
+			text += " (" + l.short(p.Entry.URL) + ")"
+		}
+		switch p.Entry.Level {
+		case "error":
+			l.add(&l.errors, capRunes(text, 400))
+		case "warning":
+			l.add(&l.warnings, capRunes(text, 400))
+		}
+	case "Network.requestWillBeSent":
+		var p struct {
+			RequestID string `json:"requestId"`
+			Request   struct {
+				URL string `json:"url"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			l.requests[p.RequestID] = p.Request.URL
+		}
+	case "Network.responseReceived":
+		var p struct {
+			RequestID string `json:"requestId"`
+			Response  struct {
+				URL        string `json:"url"`
+				Status     int    `json:"status"`
+				StatusText string `json:"statusText"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.Response.Status < 400 || l.seenFail[p.RequestID] || isFavicon(p.Response.URL) {
+			return
+		}
+		l.seenFail[p.RequestID] = true
+		why := fmt.Sprintf("%d %s", p.Response.Status, p.Response.StatusText)
+		if p.Response.Status == 404 && strings.HasPrefix(p.Response.URL, l.base) {
+			why = "not in the chat's folder (404)"
+		}
+		l.add(&l.failed, l.short(p.Response.URL)+": "+strings.TrimSpace(why))
+	case "Network.loadingFailed":
+		var p struct {
+			RequestID     string `json:"requestId"`
+			ErrorText     string `json:"errorText"`
+			Canceled      bool   `json:"canceled"`
+			BlockedReason string `json:"blockedReason"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.Canceled || l.seenFail[p.RequestID] {
+			return
+		}
+		u := l.requests[p.RequestID]
+		if u == "" || strings.HasPrefix(u, "data:") || isFavicon(u) {
+			return
+		}
+		l.seenFail[p.RequestID] = true
+		why := p.ErrorText
+		switch {
+		case l.missing(u):
+			why = "not in the chat's folder (404)"
+		case p.BlockedReason != "":
+			why += " (blocked: " + p.BlockedReason + ")"
+		}
+		l.add(&l.failed, l.short(u)+": "+why)
+	}
+}
+
+func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, bool) {
+	if strings.TrimSpace(a.Path) == "" {
+		return "Say which page: check_page needs its path in the chat's folder.", "Asked to check a page without saying which", true
+	}
+	full, rel, err := ts.where(a.Path)
+	if err != nil {
+		return err.Error(), "Couldn't check " + shownPath(rel, false), true
+	}
+	shown := "`" + rel + "`"
+	st, err := os.Stat(full)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("`%s` can't be opened: %v", rel, err), "Couldn't check " + shown, true
+	case st.IsDir():
+		return fmt.Sprintf("%s is a folder: check_page opens one .html file (its index.html, say).", shownPath(rel, true)), "Couldn't check " + shownPath(rel, true), true
+	case fileExt(rel) != ".html" && fileExt(rel) != ".htm":
+		return fmt.Sprintf("`%s` isn't a page: check_page opens .html files.", rel), "Couldn't check " + shown + ": not a page", true
+	case st.Size() > previewMax:
+		return fmt.Sprintf("`%s` is %s, over the %s a page may be here.", rel, humanBytes(st.Size()), humanBytes(previewMax)), "Couldn't check " + shown, true
+	}
+	chrome := chromePath()
+	if chrome == "" {
+		return "Nothing was checked: check_page opens pages in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer.",
+			"Couldn't check " + shown + ": no Chrome here", true
+	}
+	html, err := os.ReadFile(full)
+	if err != nil {
+		return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't check " + shown, true
+	}
+	wait := pageWaitDefault
+	if a.WaitSeconds > 0 {
+		wait = time.Duration(float64(a.WaitSeconds) * float64(time.Second))
+	}
+	wait = min(wait, pageWaitMax)
+
+	cctx, cancel := context.WithTimeout(ctx, pageCheckTime)
+	defer cancel()
+	// The page, as the chat's preview serves it, from a server of this call's own.
+	tok := ts.app.previews.add(string(html), ts.folder)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "Nothing was checked: " + err.Error(), "Couldn't check " + shown, true
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePreview)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", ln.Addr().(*net.TCPAddr).Port, tok)
+	pageURL := base + escapePath(rel)
+
+	ts.say("Starting a hidden Chrome to check " + rel + "…")
+	h, err := startHeadless(cctx, chrome, pageW, pageH)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped checking " + shown, true
+		}
+		return "Nothing was checked: Chrome couldn't start here (" + err.Error() + ").", "Couldn't check " + shown, true
+	}
+	defer h.stop()
+	ws, err := h.pageSocket(cctx)
+	if err != nil {
+		return "Nothing was checked: " + err.Error() + ".", "Couldn't check " + shown, true
+	}
+	cc, err := cdpDial(cctx, ws)
+	if err != nil {
+		return "Nothing was checked: Chimera couldn't talk to Chrome (" + err.Error() + ").", "Couldn't check " + shown, true
+	}
+	defer cc.close()
+	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}}
+	go func() {
+		for m := range cc.events {
+			log.take(m)
+		}
+	}()
+	for _, c := range []struct {
+		method string
+		params any
+	}{
+		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
+		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
+	} {
+		if _, err := cc.call(cctx, c.method, c.params); err != nil {
+			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
+		}
+	}
+	ts.say("Opening " + rel + " in the hidden Chrome…")
+	t0 := time.Now()
+	navRes, err := cc.call(cctx, "Page.navigate", map[string]any{"url": pageURL})
+	if err != nil {
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped checking " + shown, true
+		}
+		return "Nothing was checked: Chrome couldn't open it (" + err.Error() + ").", "Couldn't check " + shown, true
+	}
+	var nav struct {
+		ErrorText string `json:"errorText"`
+	}
+	_ = json.Unmarshal(navRes, &nav)
+	if nav.ErrorText != "" {
+		return fmt.Sprintf("Chrome couldn't open `%s`: %s.", rel, nav.ErrorText), "Couldn't check " + shown, true
+	}
+	loadedIn := ""
+	select {
+	case <-log.loaded:
+		if d := time.Since(t0); d < time.Second {
+			loadedIn = fmt.Sprintf("it loaded in %d ms", d.Milliseconds())
+		} else {
+			loadedIn = fmt.Sprintf("it loaded in %.1f s", d.Seconds())
+		}
+	case <-time.After(pageLoadWait):
+		loadedIn = fmt.Sprintf("it still hadn't finished loading after %s (something it loads hangs)", durWords(pageLoadWait))
+	case <-cctx.Done():
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped checking " + shown, true
+		}
+		loadedIn = "it didn't finish loading in time"
+	}
+	ts.say(fmt.Sprintf("Letting %s run for %s…", rel, durWords(wait)))
+	select {
+	case <-time.After(wait):
+	case <-cctx.Done():
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped checking " + shown, true
+		}
+	}
+	var facts pageFacts
+	if res, err := cc.call(cctx, "Runtime.evaluate", map[string]any{"expression": pageState, "returnByValue": true, "timeout": 5000}); err == nil {
+		var r struct {
+			Result struct {
+				Value string `json:"value"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(res, &r) == nil {
+			_ = json.Unmarshal([]byte(r.Result.Value), &facts)
+		}
+	}
+	var shot []byte
+	if res, err := cc.call(cctx, "Page.captureScreenshot", map[string]any{"format": "png"}); err == nil {
+		var r struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(res, &r) == nil {
+			shot, _ = base64.StdEncoding.DecodeString(r.Data)
+		}
+	}
+	shotPath := ""
+	if len(shot) > 0 {
+		shotPath = ts.keepShot(rel, shot)
+	}
+
+	// What it said, gathered so far (events still coming in are left out).
+	log.mu.Lock()
+	exceptions, errs, warns, failed, logs := append([]string(nil), log.exceptions...), append([]string(nil), log.errors...),
+		append([]string(nil), log.warnings...), append([]string(nil), log.failed...), log.logs
+	log.mu.Unlock()
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%d × %d), as the chat shows pages: %s, then it ran for %s.\n", rel, pageW, pageH, loadedIn, durWords(wait))
+	if facts.Title != "" {
+		fmt.Fprintf(&b, "Title: %q\n", facts.Title)
+	}
+	// What it drew.
+	var drew []string
+	if facts.TextLen > 0 {
+		s := countOf(facts.TextLen, "character", "characters") + " of text"
+		if facts.Sample != "" {
+			s += fmt.Sprintf(" (%q)", capRunes(facts.Sample, 160))
+		}
+		drew = append(drew, s)
+	}
+	if facts.CanvasCount > 0 {
+		var cs []string
+		for _, c := range facts.Canvases {
+			k := c.Ctx
+			if k == "" {
+				k = "nothing drawn on it yet"
+			}
+			s := fmt.Sprintf("%d × %d, %s", c.W, c.H, k)
+			if !c.Shown {
+				s += ", not showing"
+			}
+			cs = append(cs, s)
+		}
+		drew = append(drew, fmt.Sprintf("%s (%s)", countOf(facts.CanvasCount, "canvas", "canvases"), strings.Join(cs, "; ")))
+	}
+	if facts.Images > 0 {
+		drew = append(drew, countOf(facts.Images, "picture", "pictures"))
+	}
+	if len(drew) > 0 {
+		fmt.Fprintf(&b, "On it: %s; %s in all.\n", strings.Join(drew, ", "), countOf(facts.Elements, "element", "elements"))
+	} else if facts.Elements > 0 {
+		fmt.Fprintf(&b, "On it: no text, canvas or pictures (%s in all).\n", countOf(facts.Elements, "element", "elements"))
+	}
+	if len(facts.Broken) > 0 {
+		fmt.Fprintf(&b, "Pictures that didn't show: %s.\n", "`"+strings.Join(facts.Broken, "`, `")+"`")
+	}
+	blank := ""
+	if len(shot) > 0 {
+		drawn := 0
+		for _, c := range facts.Canvases {
+			if c.Shown && c.Ctx != "" {
+				drawn++
+			}
+		}
+		blank = blankWords(shot, facts.TextLen > 0 || facts.Images > len(facts.Broken) || drawn > 0)
+		if blank != "" {
+			b.WriteString("The screenshot " + blank + ".\n")
+		}
+	}
+	list := func(title string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		fmt.Fprintf(&b, "%s (%d):\n", title, len(items))
+		for i, s := range items {
+			if i == pageListMax {
+				fmt.Fprintf(&b, "- …and %d more\n", len(items)-pageListMax)
+				break
+			}
+			b.WriteString("- " + s + "\n")
+		}
+	}
+	list("Script errors", exceptions)
+	list("Console errors", errs)
+	list("Didn't load", failed)
+	list("Warnings", warns)
+	if len(exceptions)+len(errs)+len(failed) == 0 {
+		b.WriteString("No script errors, console errors or failed loads.\n")
+	}
+	if logs > 0 {
+		fmt.Fprintf(&b, "It logged %s to the console besides.\n", countOf(logs, "other line", "other lines"))
+	}
+	// What it looks like, when a vision model has room.
+	if len(shot) > 0 && shotPath != "" {
+		q := strings.TrimSpace(a.Question)
+		if q == "" {
+			q = "What does this page show? Does anything look broken, missing, unstyled, cut off or blank?"
+		}
+		ts.say("Looking at a screenshot of " + rel + "…")
+		ans, who, why := ts.askAboutShot(ctx, shotPath, q)
+		switch {
+		case ans != "":
+			fmt.Fprintf(&b, "%s, a vision model on this computer, looked at a screenshot of it and answered:\n%s\n", who, ans)
+		case why != "":
+			b.WriteString("Nothing looked at the screenshot: " + why + ".\n")
+		}
+		fmt.Fprintf(&b, "The screenshot is kept outside the chat's folder, at %s.", shotPath)
+	}
+	problems := len(exceptions) + len(errs) + len(failed)
+	short := "no errors"
+	switch {
+	case problems > 0:
+		var bits []string
+		if n := len(exceptions); n > 0 {
+			bits = append(bits, countOf(n, "script error", "script errors"))
+		}
+		if n := len(errs); n > 0 {
+			bits = append(bits, countOf(n, "console error", "console errors"))
+		}
+		if n := len(failed); n > 0 {
+			bits = append(bits, countOf(n, "load failed", "loads failed"))
+		}
+		short = strings.Join(bits, ", ")
+	case strings.HasPrefix(blank, "looks blank"):
+		short = "no errors, but it looks blank"
+	}
+	return capResult(strings.TrimRight(b.String(), "\n")), "Checked " + shown + ": " + short, false
+}
+
+func fileExt(p string) string { return strings.ToLower(path.Ext(p)) }
+
+// isFavicon: the browser asking for the site's icon itself, not the page asking.
+func isFavicon(u string) bool {
+	x, err := url.Parse(u)
+	return err == nil && x.Path == "/favicon.ico"
+}
+
+// escapePath is a folder path as an address's path: each part escaped.
+func escapePath(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
+// keepShot keeps a screenshot in the data folder's page-checks/ (the newest ones
+// only) and says where ("" when it couldn't).
+func (ts *toolSet) keepShot(rel string, png []byte) string {
+	base := os.TempDir()
+	if ts.app != nil && ts.app.dataDir != "" {
+		base = ts.app.dataDir
+	}
+	dir := filepath.Join(base, "page-checks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	name := time.Now().Format("20060102-150405.000") + "-" + strings.ReplaceAll(strings.TrimSuffix(rel, path.Ext(rel)), "/", "__") + ".png"
+	p := filepath.Join(dir, name)
+	if err := writeSaved(p, png, 0o644); err != nil {
+		return ""
+	}
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) > pageShotsKeep {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		sort.Strings(names) // by time
+		for _, n := range names[:len(names)-pageShotsKeep] {
+			os.Remove(filepath.Join(dir, n))
+		}
+	}
+	return p
+}
+
+// blankWords says whether a screenshot looks blank: "" when it doesn't. All of it one
+// colour is blank whatever the page holds (its text, say, is the colour of its
+// background); almost all of it is nearly blank only when the page has no text,
+// pictures or drawn canvas, since a little text on a big page is mostly background.
+func blankWords(png []byte, hasContent bool) string {
+	img, _, err := image.Decode(bytes.NewReader(png))
+	if err != nil {
+		return ""
+	}
+	r := img.Bounds()
+	counts := map[[3]uint8]int{}
+	total := 0
+	for y := r.Min.Y; y < r.Max.Y; y += 2 {
+		for x := r.Min.X; x < r.Max.X; x += 2 {
+			cr, cg, cb, _ := img.At(x, y).RGBA()
+			counts[[3]uint8{uint8(cr >> 11), uint8(cg >> 11), uint8(cb >> 11)}]++ // 5 bits a channel
+			total++
+		}
+	}
+	if total == 0 {
+		return ""
+	}
+	var top [3]uint8
+	best := 0
+	for c, n := range counts {
+		if n > best {
+			top, best = c, n
+		}
+	}
+	share := float64(best) / float64(total)
+	hex := fmt.Sprintf("#%02x%02x%02x", top[0]<<3|top[0]>>2, top[1]<<3|top[1]>>2, top[2]<<3|top[2]>>2)
+	switch {
+	case len(counts) == 1:
+		return "looks blank: all of it is one colour (" + hex + ")"
+	case share >= 0.99 && !hasContent:
+		return fmt.Sprintf("looks nearly blank: %.1f%% of it is one colour (%s), and the page has no text, pictures or drawing on a canvas", share*100, hex)
+	}
+	return ""
+}
+
+// askAboutShot has the vision model answer a question about a screenshot, on the
+// look_at rule: only if it's loaded (by this reply or anything else) or there's room
+// beside the engine. It gives the answer and the model, or why nothing looked.
+func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, model, why string) {
+	if ts.app == nil {
+		return "", "", "there's no vision model here"
+	}
+	m, ok := ts.app.describeModel()
+	if !ok {
+		return "", "", "there's no vision model on this computer (Chimera looks with qwen3.8 from Ollama)"
+	}
+	client := ts.app.ollama.Client()
+	loaded := ts.looker != "" || ollamaLoaded(ctx, client, m.Name)
+	if !loaded {
+		free, known := freeMemoryNow()
+		if ok, w := roomBeside(m.SizeBytes, free, known); !ok {
+			return "", "", fmt.Sprintf("there isn't room in memory for %s beside %s right now (%s)", m.Name, ts.engine, w)
+		}
+	}
+	st, err := os.Stat(file)
+	if err != nil {
+		return "", "", err.Error()
+	}
+	x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
+	data, _, _, err := visionCopy(ctx, file, x)
+	if err != nil {
+		return "", "", "the screenshot couldn't be read (" + err.Error() + ")"
+	}
+	prompt := fmt.Sprintf("This is a screenshot of a web page, %d × %d, a few seconds after it loaded. %s\nAnswer in plain words, in at most 150 words.", pageW, pageH, q)
+	lctx, cancel := context.WithTimeout(ctx, lookTime)
+	defer cancel()
+	ans, err := client.ChatImageN(lctx, m.Name, lookAtSystem, prompt, data, nil, 600)
+	if !loaded && ts.looker == "" {
+		ts.looker = m.Name // loaded now: let go of after the reply
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", "stopped"
+		}
+		return "", "", fmt.Sprintf("%s couldn't answer (%v)", m.Name, err)
+	}
+	if ans = strings.TrimSpace(ans); ans == "" {
+		return "", "", m.Name + " said nothing about it"
+	}
+	return ans, m.Name, ""
+}

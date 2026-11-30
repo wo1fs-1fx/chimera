@@ -24,6 +24,7 @@ type attachPrep struct {
 	describe   bool
 	webGLB     bool
 	notesLine  string // the line on your notes it goes with (chat_notes.go), after the files' note
+	skillLine  string // and what the message called with /names (skills_command.go), after that
 }
 
 // wantsPrep says whether a message's files need any of it.

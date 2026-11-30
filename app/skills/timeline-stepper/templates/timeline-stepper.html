@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brewlog: roadmap and first brew</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #1f2329; --border: #2b3038; --border-strong: #3b424c;
+  --text: #e9ecef; --muted: #9aa3ad;
+  --accent: #ff8f6b; --accent-ink: #2a0e05; --accent-soft: rgba(255, 143, 107, .18);
+  --danger: #ff6b6b;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+button, input { color: inherit; font: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted, time, .tl p, #count, .tag { color: var(--muted); }
+
+/* ===== Layout ===== */
+main { display: grid; gap: 22px; max-width: 1100px; margin: auto; padding: 40px 20px 56px; }
+.card { padding: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; container-type: inline-size; }
+.head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+h1 { font-size: 30px; } h2 { font-size: 19px; } h3 { font-size: 16px; }
+
+/* ===== The timeline: down the page, across it when there's room (720 px) ===== */
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tags button, .tag { padding: 2px 12px; border: 1px solid var(--border-strong); border-radius: 99px; background: none; font-size: 13px; font-weight: 600; }
+.tags [aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tl { display: flex; flex-direction: column; gap: 18px; list-style: none; }
+.tl li { position: relative; padding-left: 30px; }
+.tl li::before { content: ""; position: absolute; left: 6px; top: 4px; bottom: -22px; border-left: 2px solid var(--border); } /* the line */
+.tl li::after { content: ""; position: absolute; left: 0; top: 4px; width: 14px; height: 14px; border: 2px solid var(--border-strong); border-radius: 50%; background: var(--bg); } /* the dot */
+.tl .past::after { border-color: var(--accent); background: var(--accent); }
+.tl .now { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.tl .now::after { border-color: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft); }
+.tag { display: inline-block; margin-top: 6px; font-size: 12px; }
+@container (min-width: 720px) {
+  .tl { flex-direction: row; gap: 0; overflow-x: auto; padding-bottom: 8px; }
+  .tl li { flex: 1 0 150px; padding: 32px 18px 0 0; }
+  .tl .now { flex: 0 0 auto; }
+  .tl li::before { left: 0; right: 0; top: 6px; bottom: auto; border-left: 0; border-top: 2px solid var(--border); }
+  .tl li::after { top: 0; }
+}
+
+/* ===== The stepper ===== */
+.bar { height: 6px; margin-bottom: 18px; overflow: hidden; border-radius: 99px; background: var(--raised); }
+.bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.dots { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; list-style: none; }
+.dots button { width: 32px; height: 32px; border: 2px solid var(--border-strong); border-radius: 50%; background: none; font-size: 13px; font-weight: 700; }
+.dots .on { border-color: var(--accent); color: var(--accent); }
+.dots .done { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.dots button:disabled { color: var(--muted); cursor: default; }
+#step { display: grid; gap: 12px; min-height: 190px; align-content: start; }
+.check { display: grid; gap: 10px; padding: 16px; border: 0; border-radius: 12px; background: var(--raised); }
+legend { float: left; font-weight: 600; } /* inside the box, not on its edge */
+.opt { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; cursor: pointer; }
+.opt input { width: 18px; height: 18px; accent-color: var(--accent); }
+.opt .field { width: 150px; height: 38px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg); }
+.hint { color: var(--danger); font-size: 14px; }
+.done-msg { display: grid; gap: 10px; justify-items: start; }
+.row { display: flex; justify-content: space-between; gap: 10px; margin-top: 20px; }
+.btn { height: 40px; padding: 0 20px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised); font-weight: 600; }
+.btn:disabled { opacity: .4; cursor: default; }
+.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.primary[aria-disabled="true"] { opacity: .5; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Brewlog</h1><p class="muted">Where the app is going, and your first brew with it.</p></header>
+  <section class="card" aria-labelledby="tl-h">
+    <div class="head"><h2 id="tl-h">Roadmap</h2><div class="tags" id="tags" role="group" aria-label="Show"></div></div>
+    <ol class="tl" id="tl"></ol>
+  </section>
+  <section class="card" id="stepper" aria-labelledby="st-h">
+    <div class="head"><h2 id="st-h">Your first pour-over</h2><span id="count"></span></div>
+    <div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <ol class="dots" id="dots"></ol>
+    <div id="step" aria-live="polite"></div>
+    <div class="row"><button class="btn" id="back">Back</button><button class="btn primary" id="next">Next</button></div>
+  </section>
+</main>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+// The timeline, oldest first: date is "YYYY", "YYYY-MM" or "YYYY-MM-DD"; an event before today is done (a filled dot).
+const EVENTS = [
+  { date: "2025-03", title: "Brewlog 1.0", text: "Log a brew: beans, grind, ratio and notes.", tag: "Launch" },
+  { date: "2025-08", title: "Recipes", text: "Keep a good brew as a recipe and share it.", tag: "Feature" },
+  { date: "2026-02", title: "Pour timer", text: "A timer that walks you through each pour.", tag: "Feature" },
+  { date: "2026-06", title: "Brewlog for cafés", text: "Recipes shared across a team.", tag: "Launch" },
+  { date: "2027-03", title: "Scale sync", text: "Weights read from Bluetooth scales.", tag: "Hardware" },
+  { date: "2027-09", title: "Grinder profiles", text: "Grind settings that carry over between grinders.", tag: "Hardware" },
+];
+// The stepper: a check (optional) must be met before Next: a tick { type: "tick", label }, a choice { type: "choice", label,
+// options, answer: its index } or a typed answer { type: "number" | "text", label, answer }; hint says what to do.
+const STEPS = [
+  { title: "Heat the water", text: "Bring fresh water to 92–96 °C: just off the boil.", check: { type: "tick", label: "The kettle is on" } },
+  { title: "Weigh and grind", text: "15 g of beans, ground like coarse sea salt.", check: { type: "number", label: "Grams of water for 15 g at 1:16?", answer: 240, hint: "15 × 16: try again." } },
+  { title: "Rinse the filter", text: "Wet the paper filter to wash out its taste, then pour that water away.", check: { type: "tick", label: "Filter rinsed, water poured off" } },
+  { title: "Let it bloom", text: "Pour twice the coffee's weight in water and wait 30 seconds while it bubbles.",
+    check: { type: "choice", label: "Why wait?", options: ["To cool the water", "To let gas out, so water reaches the coffee", "To make it stronger"], answer: 1, hint: "Think of the bubbles." } },
+  { title: "Pour and wait", text: "Pour the rest in slow circles. It should drain by about 3 minutes." },
+];
+
+// ===== The timeline =====
+const $ = (s) => document.querySelector(s), esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const tl = { tag: "" }; // "" shows every tag
+const when = (d) => new Date((d + "-01-01").slice(0, 10) + "T00:00"); // the first day an event's date names
+const label = (d) => when(d).toLocaleDateString("en", d.length === 4 ? { year: "numeric" } : d.length === 7 ? { month: "short", year: "numeric" } : { dateStyle: "medium" });
+const shown = () => EVENTS.filter((e) => !tl.tag || e.tag === tl.tag);
+function drawTimeline() {
+  $("#tags").innerHTML = ["", ...new Set(EVENTS.map((e) => e.tag))].map((t) => `<button data-tag="${esc(t)}" aria-pressed="${t === tl.tag}">${esc(t || "All")}</button>`).join("");
+  const now = new Date(), list = shown(), items = list.map((e) => `<li${when(e.date) <= now ? ' class="past"' : ""}><time datetime="${esc(e.date)}">${label(e.date)}</time>` +
+    `<h3>${esc(e.title)}</h3><p>${esc(e.text)}</p><span class="tag">${esc(e.tag)}</span></li>`), k = list.findIndex((e) => when(e.date) > now);
+  if (items.length) items.splice(k < 0 ? items.length : k, 0, '<li class="now">Today</li>'); // where today falls
+  $("#tl").innerHTML = items.join("");
+}
+$("#tags").onclick = (e) => { const b = e.target.closest("[data-tag]"); if (b) { tl.tag = b.dataset.tag; drawTimeline(); } };
+
+// ===== The stepper =====
+const sp = { at: 0, done: false, answers: [] }; // the step shown, finished, and what was answered on each
+function passes(i = sp.at) { // is step i's check met?
+  const c = STEPS[i].check, a = sp.answers[i];
+  return !c || (c.type === "tick" ? a === true : c.type === "choice" ? a === c.answer : c.type === "number" ? a !== "" && a != null && +a === c.answer : String(a ?? "").trim().toLowerCase() === String(c.answer).toLowerCase());
+}
+const reach = (i) => STEPS.slice(0, i).every((_, k) => passes(k)); // every step before i is met
+function go(i) { // to step i, when every step before it is met
+  if (i < 0 || i >= STEPS.length || !reach(i)) return false;
+  [sp.at, sp.done] = [i, false];
+  drawStep();
+  return true;
+}
+function next() { // the next step, or finished after the last; a check not met shows its hint instead
+  if (sp.done) return false;
+  if (!passes()) { $("#hint").hidden = false; $("#step [data-a]")?.focus(); return false; }
+  if (sp.at < STEPS.length - 1) return go(sp.at + 1);
+  sp.done = true;
+  drawStep();
+  return true;
+}
+const back = () => (sp.done ? go(sp.at) : go(sp.at - 1));
+function reset() { Object.assign(sp, { at: 0, done: false, answers: [] }); drawStep(); }
+function checkHTML(c, a) {
+  if (c.type === "tick") return `<label class="opt"><input type="checkbox" data-a${a ? " checked" : ""}>${esc(c.label)}</label>`;
+  if (c.type === "choice") return `<legend>${esc(c.label)}</legend>` + c.options.map((o, i) => `<label class="opt"><input type="radio" name="choice" value="${i}" data-a${a === i ? " checked" : ""}>${esc(o)}</label>`).join("");
+  return `<label class="opt">${esc(c.label)}<input class="field" type="${c.type}" data-a value="${esc(a ?? "")}"></label>`;
+}
+function drawStep() {
+  const n = STEPS.length, s = STEPS[sp.at], pct = Math.round(((sp.done ? n : sp.at) / n) * 100);
+  $("#count").textContent = sp.done ? `All ${n} steps done` : `Step ${sp.at + 1} of ${n}`;
+  $(".bar").setAttribute("aria-valuenow", pct);
+  $(".bar i").style.width = pct + "%";
+  $("#dots").innerHTML = STEPS.map((x, i) => { const done = sp.done || i < sp.at;
+    return `<li><button data-go="${i}" class="${done ? "done" : i === sp.at ? "on" : ""}" aria-label="Step ${i + 1}: ${esc(x.title)}${done ? ", done" : ""}"${i === sp.at && !sp.done ? ' aria-current="step"' : ""}${reach(i) ? "" : " disabled"}>${done ? "✓" : i + 1}</button></li>`; }).join("");
+  $("#step").innerHTML = sp.done ? `<div class="done-msg"><h3>All done: enjoy your coffee</h3><p class="muted">You finished all ${n} steps.</p><button class="btn" id="again">Start again</button></div>` :
+    `<h3>${esc(s.title)}</h3><p class="muted">${esc(s.text)}</p>` + (s.check ? `<fieldset class="check">${checkHTML(s.check, sp.answers[sp.at])}</fieldset><p class="hint" id="hint" role="alert" hidden>${esc(s.check.hint || "Do this to go on.")}</p>` : "");
+  $("#back").disabled = !sp.done && sp.at === 0;
+  $("#next").hidden = sp.done;
+  $("#next").textContent = sp.at === n - 1 ? "Finish" : "Next";
+  $("#next").setAttribute("aria-disabled", !passes());
+}
+$("#step").oninput = $("#step").onchange = (e) => { // an answer: kept, and Next comes alive when it's right
+  const el = e.target;
+  if (!el.matches("[data-a]")) return;
+  sp.answers[sp.at] = el.type === "checkbox" ? el.checked : el.type === "radio" ? +el.value : el.value;
+  $("#next").setAttribute("aria-disabled", !passes());
+  if (passes()) $("#hint").hidden = true;
+  for (const [i, b] of [...$("#dots").querySelectorAll("button")].entries()) b.disabled = !reach(i);
+};
+$("#step").onclick = (e) => { if (e.target.id === "again") reset(); }; // (returning false here would cancel a tick)
+$("#next").onclick = next;
+$("#back").onclick = back;
+$("#dots").onclick = (e) => { const b = e.target.closest("[data-go]"); if (b) go(+b.dataset.go); };
+// Keys, in the stepper or with nothing focused: → next, ← back; Enter in an answer is Next.
+addEventListener("keydown", (e) => {
+  const t = e.target, typing = t.matches?.("[type=text], [type=number], [type=radio]");
+  if (t.closest && t !== document.body && !t.closest("#stepper")) return;
+  if (e.code === "ArrowRight" && !typing) next();
+  else if (e.code === "ArrowLeft" && !typing) back();
+  else if (e.code === "Enter" && t.matches?.("[data-a]")) next();
+  else return;
+  e.preventDefault();
+});
+
+window.timeline = { EVENTS, shown, when, setTag(t) { tl.tag = t; drawTimeline(); }, get tag() { return tl.tag; } };
+window.stepper = { STEPS, next, back, go, reset, passes, answer(v) { sp.answers[sp.at] = v; drawStep(); }, get at() { return sp.at; }, get done() { return sp.done; } };
+drawTimeline();
+drawStep();
+</script>
+</body>
+</html>

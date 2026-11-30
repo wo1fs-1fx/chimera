@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wren Halloway · Links</title>
+<style>
+/* ===== Tokens: dusk here, moss and ember below; THEME in the script picks one ===== */
+:root {
+  color-scheme: dark; --font: system-ui, sans-serif; --r: 16px;
+  --bg: #0f0e14; --surface: #17151f; --text: #f1eff6; --muted: #a7a1b6; --accent: #b89cff; --accent-ink: #1b1035; --ok: #73e2b4; --danger: #ff8f8f;
+  --raised: #ffffff0d; --border: #ffffff17; --border-strong: #ffffff2b; --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+}
+[data-theme="moss"] { --bg: #0b1210; --surface: #121b18; --text: #ecf4f0; --muted: #9bb0a6; --accent: #5fe0a2; --accent-ink: #052516; }
+[data-theme="ember"] { --bg: #130e0c; --surface: #1c1513; --text: #f7f0ed; --muted: #b8a59e; --accent: #ff9b6e; --accent-ink: #2f1307; }
+
+/* ===== Base ===== */
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(600px 340px at 50% -60px, var(--accent-soft), transparent 70%) no-repeat, var(--bg); color: var(--text); font: 16px/1.5 var(--font); }
+h1, h2, p, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; }
+button, canvas { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.c { display: grid; place-items: center; flex: none; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; width: min(100%, 560px); margin: 0 auto; padding: 16px 18px 40px; } /* minmax: the canvas can't widen it */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.muted, .link small, footer { color: var(--muted); }
+.row { display: flex; align-items: center; gap: 8px; }
+.btn { display: inline-flex; align-items: center; gap: 4px; height: 46px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+
+/* ===== Top bar, share box, profile ===== */
+.top { justify-content: flex-end; }
+.said { color: var(--ok); }
+.said, .link small, footer { font-size: 14px; }
+.chip { gap: 8px; height: 40px; padding: 0 16px 0 12px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--surface); color: var(--text); font-size: 14px; }
+.chip:hover, .link:hover, .socials a:hover { border-color: var(--accent); }
+.box, .signup { display: grid; gap: 8px; padding: 16px; }
+.profile { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.avatar { width: 88px; height: 88px; margin-bottom: 12px; border-radius: 50%; background: var(--raised); color: var(--accent); font-size: 32px; font-weight: 800; box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent), 0 14px 44px var(--accent-soft); }
+h1 { font-size: 26px; line-height: 1.2; }
+.handle { color: var(--accent); font-weight: 600; }
+.bio { max-width: 40ch; }
+
+/* ===== Featured card: its art is drawn on the canvas ===== */
+.feature { overflow: hidden; }
+.art { position: relative; background: linear-gradient(170deg, var(--raised), var(--bg)); }
+canvas { display: block; width: 100%; aspect-ratio: 5 / 2; }
+.tag, .badge { padding: 1px 9px; border: 1px solid var(--accent); border-radius: 99px; color: var(--accent); font-size: 12px; font-weight: 700; }
+.tag { position: absolute; top: 12px; left: 12px; background: var(--accent); color: var(--accent-ink); }
+.toggle { position: absolute; right: 10px; bottom: 10px; width: 40px; height: 40px; border: 1px solid #fff3; border-radius: 50%; background: #000a; color: #fff; }
+.feature .body { display: grid; gap: 2px; padding: 14px 18px 18px; }
+h2 { font-size: 18px; }
+.cta { justify-self: start; height: 42px; margin-top: 12px; }
+
+/* ===== Links, sign-up, social icons ===== */
+.links { display: grid; gap: 12px; }
+.link { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 9px 14px 9px 9px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.link:hover { background: var(--raised); }
+.ico { width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.link .t { display: grid; flex: 1; min-width: 0; }
+.link b { overflow-wrap: anywhere; }
+.signup form, .thanks { display: grid; gap: 6px; }
+.err { min-height: 18px; color: var(--danger); font-size: 13px; }
+.thanks b { color: var(--ok); }
+.socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.socials a { width: 46px; height: 46px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); }
+.socials a:hover { color: var(--accent); }
+footer { text-align: center; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="top row"><span class="said" id="said" role="status"></span><button class="btn chip" id="share" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v8h14v-8"/></svg>Share</button></div>
+  <div class="card box" id="share-box" hidden><label for="share-url">Copy this link to share it</label><div class="row"><input class="input" id="share-url" readonly><button class="btn" id="share-done" type="button">Done</button></div></div>
+  <header class="profile"><div class="avatar c" id="avatar" aria-hidden="true"></div><h1 data-p="name"></h1><p class="handle" data-p="handle"></p><p class="bio muted" data-p="bio"></p></header>
+  <article class="card feature" aria-labelledby="f-title">
+    <div class="art"><canvas id="art" role="img" aria-label="Moonlit waves under the stars"></canvas><span class="tag" data-f="tag"></span><button class="toggle c" id="toggle" type="button"></button></div>
+    <div class="body"><h2 id="f-title" data-f="title"></h2><p class="muted" data-f="text"></p><a class="btn cta" id="f-cta"></a></div>
+  </article>
+  <nav aria-label="Links"><ul class="links" id="links"></ul></nav>
+  <section class="card signup" aria-labelledby="signup-title">
+    <h2 id="signup-title">The monthly letter</h2><p class="muted">New work, process notes and first pick of prints, once a month.</p>
+    <form id="signup" novalidate><div class="row"><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com" aria-label="Your email" aria-describedby="email-err"><button class="btn">Subscribe</button></div><small class="err" id="email-err"></small></form>
+    <div class="thanks" id="thanks" tabindex="-1" hidden><b>You're on the list!</b><span>The next letter goes to <span id="thanks-email"></span>.</span></div>
+  </section>
+  <ul class="socials" id="socials" aria-label="Elsewhere"></ul>
+  <footer>© <span id="year"></span> <span data-p="name"></span></footer>
+</main>
+
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const THEME = "dusk"; // "dusk" (violet), "moss" (green) or "ember" (orange)
+const PROFILE = { name: "Wren Halloway", handle: "@wrenmakes", bio: "I draw small night worlds and make the sounds that go with them. A new zine every month.", url: "https://example.com/wren" }; // url: what Share sends
+const FEATURED = { tag: "New", title: "Night Garden, issue 12", text: "Moths, lanterns and a map of the old greenhouse, in twelve pages.", cta: "Read it free", url: "https://example.com/zine-12" };
+const LINKS = [ // the buttons: title, url, icon (a name in ICONS), optional sub and badge
+  { title: "Print shop", sub: "Risograph prints and stickers", url: "https://example.com/shop", icon: "bag", badge: "Restocked" },
+  { title: "Commission a drawing", sub: "Two slots open this month", url: "https://example.com/commissions", icon: "pen" },
+  { title: "Night Garden soundtrack", sub: "Eight tracks, 24 minutes", url: "https://example.com/music", icon: "note" },
+  { title: "Say hello", url: "mailto:hello@example.com", icon: "mail" },
+];
+const SOCIALS = [ // the round icons: label (screen readers say it), url, icon
+  { label: "Photos", url: "https://example.com/photos", icon: "camera" },
+  { label: "Videos", url: "https://example.com/videos", icon: "play" },
+  { label: "Music", url: "https://example.com/listen", icon: "note" },
+  { label: "Email", url: "mailto:hello@example.com", icon: "mail" },
+];
+const THEMES = ["dusk", "moss", "ember"];
+const ICONS = { // 24 × 24 line icons, one path each
+  bag: "M5 8h14l-1.2 12H6.2zM9 8V7a3 3 0 0 1 6 0v1",
+  pen: "M4 20l4.5-1L19 8.5 15.5 5 5 15.5zM13.5 7l3.5 3.5",
+  note: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  mail: "M3 6h18v12H3zM3.5 7l8.5 6 8.5-6",
+  camera: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+  play: "M8 5.5v13l10.5-6.5z",
+  pause: "M9 6v12M15 6v12",
+  go: "M9.5 6l6 6-6 6",
+};
+
+// ===== Helpers =====
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.go}"/></svg>`;
+const away = (url) => (/^https?:/i.test(url) ? ' target="_blank" rel="noopener"' : ""); // web links open in a new tab
+const initials = (name) => { const w = String(name).trim().split(/\s+/); return (([...w[0]][0] || "?") + (w[1] ? [...w.at(-1)][0] : "")).toUpperCase(); }; // the avatar's letters
+let sayTimer = 0;
+function say(text) { $("#said").textContent = text; clearTimeout(sayTimer); sayTimer = setTimeout(() => ($("#said").textContent = ""), 3000); }
+
+// ===== Render: the page from the settings =====
+function render() {
+  $("#avatar").textContent = initials(PROFILE.name);
+  for (const el of document.querySelectorAll("[data-p], [data-f]")) el.textContent = (el.dataset.p ? PROFILE[el.dataset.p] : FEATURED[el.dataset.f]) || "";
+  $("[data-f=tag]").hidden = !FEATURED.tag;
+  $("#year").textContent = new Date().getFullYear();
+  $("#f-cta").outerHTML = `<a class="btn cta" id="f-cta" href="${esc(FEATURED.url)}"${away(FEATURED.url)}>${esc(FEATURED.cta)}${icon("go")}</a>`;
+  $("#links").innerHTML = LINKS.map((l) => `<li><a class="link" href="${esc(l.url)}"${away(l.url)}><span class="ico c">${icon(l.icon)}</span><span class="t"><b>${esc(l.title)}</b>${l.sub ? `<small>${esc(l.sub)}</small>` : ""}</span>${l.badge ? `<span class="badge">${esc(l.badge)}</span>` : ""}</a></li>`).join("");
+  $("#socials").innerHTML = SOCIALS.map((s) => `<li><a class="c" href="${esc(s.url)}"${away(s.url)} aria-label="${esc(s.label)}">${icon(s.icon)}</a></li>`).join("");
+}
+function setTheme(name) {
+  const t = THEMES.includes(name) ? name : THEMES[0];
+  document.documentElement.dataset.theme = t;
+  accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || accent;
+  draw();
+  return t;
+}
+
+// ===== The featured animation: stars, a moon and waves in the accent colour, drawn in code =====
+const cv = $("#art"), g = cv.getContext("2d"), toggle = $("#toggle");
+const anim = { playing: false, frames: 0, t: 0, last: 0, raf: 0 };
+let accent = "#b89cff";
+function draw() {
+  const d = Math.min(devicePixelRatio || 1, 2), W = Math.round(cv.clientWidth * d), H = Math.round(cv.clientHeight * d), t = anim.t;
+  if (!W || !H) return;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } // sharp at any size
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = "#fff";
+  for (let i = 0; i < 30; i++) { // stars drift and twinkle
+    g.globalAlpha = 0.2 + 0.6 * Math.abs(Math.sin(t * 1.4 + i * 1.7));
+    g.fillRect(((i * 0.7549 % 1) * W + t * (4 + i % 4 * 3) * d) % W, (i * 0.5698 % 1) * H * 0.6, 1.5 * d, 1.5 * d);
+  }
+  g.globalAlpha = 0.95; g.fillStyle = accent; g.shadowColor = accent; g.shadowBlur = H * 0.2; // the moon glows
+  g.beginPath(); g.arc(W * 0.8, H * (0.3 + 0.02 * Math.sin(t * 0.6)), H * 0.13, 0, 7); g.fill();
+  g.shadowBlur = 0;
+  for (let k = 0; k < 4; k++) { // waves, back to front: lit far off, darker near
+    g.beginPath(); g.moveTo(0, H);
+    for (let x = 0; x <= W + 8 * d; x += 8 * d) g.lineTo(x, H * (0.5 + k * 0.12 + 0.06 * Math.sin((x / W) * (4 + k * 1.5) + t * (0.5 + k * 0.2) + k)));
+    g.lineTo(W, H);
+    g.globalAlpha = 0.5; g.fillStyle = accent; g.fill();
+    g.globalAlpha = k * 0.22; g.fillStyle = "#000"; g.fill();
+  }
+  g.globalAlpha = 1;
+}
+function loop(now) { // the browser rests it in a hidden tab
+  const dt = anim.last ? Math.min(0.05, (now - anim.last) / 1000) : 1 / 60;
+  anim.last = now; anim.t += dt; anim.frames++;
+  draw();
+  anim.raf = requestAnimationFrame(loop);
+}
+function animate(on = !anim.playing) { // pause and play: moving things need a way to stop them
+  anim.playing = !!on;
+  cancelAnimationFrame(anim.raf);
+  anim.last = 0;
+  if (on) anim.raf = requestAnimationFrame(loop); else draw();
+  toggle.innerHTML = icon(on ? "pause" : "play");
+  toggle.setAttribute("aria-label", on ? "Pause the animation" : "Play the animation");
+  return anim.playing;
+}
+toggle.addEventListener("click", () => animate());
+cv.addEventListener("click", () => animate()); // a tap on the art too (a swipe isn't a click)
+
+// ===== Sign-up: checked here; there's no server, so send it to a mailing list once there is one =====
+const form = $("#signup"), email = form.elements.email, EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function subscribe(value) {
+  if (value !== undefined) email.value = value;
+  const v = email.value.trim(), why = !v ? "Please write your email." : EMAIL.test(v) ? "" : "That email doesn't look right.";
+  email.setAttribute("aria-invalid", String(!!why));
+  $("#email-err").textContent = why;
+  if (why) { email.focus(); return { ok: false, error: why }; }
+  $("#thanks-email").textContent = v;
+  form.hidden = true;
+  $("#thanks").hidden = false;
+  $("#thanks").focus();
+  return { ok: true, email: v };
+}
+form.addEventListener("submit", (e) => { e.preventDefault(); subscribe(); });
+
+// ===== Share: the share sheet, else copy the link, else show it to copy; every refusal is caught =====
+const box = $("#share-box"), field = $("#share-url");
+const allows = (f) => { try { const p = document.permissionsPolicy || document.featurePolicy; return p && p.features().includes(f) ? p.allowsFeature(f) : top === self; } catch (e) { return false; } }; // one the policy doesn't know: only outside a frame
+async function share() {
+  const url = PROFILE.url || location.href;
+  if (navigator.share && allows("web-share")) { // not tried where it's forbidden, so nothing is logged
+    try { await navigator.share({ title: PROFILE.name, text: PROFILE.bio, url }); say("Thanks for sharing!"); return "shared"; }
+    catch (e) { if (e && e.name === "AbortError") return "cancelled"; } // they closed the sheet
+  }
+  if (navigator.clipboard && allows("clipboard-write")) {
+    try { await navigator.clipboard.writeText(url); say("Link copied"); return "copied"; } catch (e) {}
+  }
+  box.hidden = false; field.value = url; field.focus(); field.select();
+  return "shown";
+}
+function closeBox() { box.hidden = true; $("#share").focus(); }
+$("#share").addEventListener("click", () => share());
+$("#share-done").addEventListener("click", closeBox);
+document.addEventListener("keydown", (e) => { if (e.code === "Escape" && !box.hidden) closeBox(); });
+
+// ===== Start =====
+render();
+setTheme(THEME);
+animate(!matchMedia("(prefers-reduced-motion: reduce)").matches); // reduced motion: paused, on a still frame
+window.bio = { PROFILE, FEATURED, LINKS, SOCIALS, THEMES, ICONS, anim, render, setTheme, animate, subscribe, share, say, initials };
+</script>
+</body>
+</html>

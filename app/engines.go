@@ -109,6 +109,11 @@ type EngineView struct {
 	LegacyNoteTokens int `json:"legacy_note_tokens,omitempty"`
 	// Tools: it has them, so its replies' thinking and tool rounds stay in the chat it's sent.
 	Tools bool `json:"tools,omitempty"`
+	// ToolNames are the tools a new chat with it gets (the newest set; none with "tools": false).
+	// A chat's own set is in its session view (chat_notes.go). ToolTokens is what their
+	// definitions take of NoteTokens (Session's context breakdown).
+	ToolNames  []string `json:"tool_names,omitempty"`
+	ToolTokens int      `json:"tool_tokens,omitempty"`
 	// Waiting: its model file has been waited on a while (macOS asking whether Chimera may read the drive).
 	Waiting string `json:"waiting,omitempty"`
 }
@@ -380,7 +385,7 @@ func (m *EngineManager) Views() []EngineView {
 			Busy: e.busy > 0, External: e.external, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
 			BaseContext: s.BaseContext, ContextSteps: contextSteps}
-		if note := s.modelNote(); note != "" {
+		if note := s.modelNoteWith(s.newChatTools(), m.app.skillIndex(), ""); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if note := s.legacyNote(); note != "" {
@@ -389,6 +394,7 @@ func (m *EngineManager) Views() []EngineView {
 		if s.toolsOn() {
 			v.NoteTokens += toolDefTokens
 			v.Tools = true
+			v.ToolNames, v.ToolTokens = toolSetNames[toolSetVersion], toolDefTokens
 		}
 		if p, _ := s.modelPath(); p != "" {
 			v.MaxContext = m.modelMaxLocked(p)
@@ -1115,6 +1121,33 @@ type engineRun struct {
 	// chat would get, with the engine's tools as engines.json says (Run, tests).
 	Note    *string
 	NoTools bool
+	// ToolSet is the chat's tool set (engine_tools.go). 0: the one its Note describes
+	// (each set's note names its tools), or the newest for a nil Note.
+	ToolSet int
+	Offline bool // this computer only: ask_computer asks nobody (chatReq.Offline)
+	// MakeFolder makes the chat a folder and keeps it with the chat, for write_file in
+	// a chat that has none (nil: write_file refuses there, as before Nov 29).
+	MakeFolder func() (string, error)
+	// Wrote is what the model's earlier replies left in the folder with write_file
+	// and edit_file: lower-cased path to the SHA-256 the file had then (ToolCall.Sum).
+	Wrote map[string]string
+}
+
+// toolSetOfNote is the tool set a chat's note was made for: each set's note says how
+// many tools it has, in words fixed with the set (modelNoteFor). A note that names
+// none (no_note, or one without tools) goes with the newest.
+func toolSetOfNote(note string) int {
+	switch {
+	case strings.Contains(note, toolsSentenceEdit):
+		return toolSetEdit
+	case strings.Contains(note, toolsSentenceSkills):
+		return toolSetSkills
+	case strings.Contains(note, toolsSentenceMake):
+		return toolSetMake
+	case strings.Contains(note, toolsSentenceRead):
+		return toolSetRead
+	}
+	return toolSetVersion
 }
 
 // Run writes one reply with the engine, starting its server first if needed.
@@ -1195,12 +1228,19 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if run.Note != nil {
 		note = *run.Note
 	}
+	set := run.ToolSet
+	if set == 0 {
+		set = toolSetVersion
+		if run.Note != nil {
+			set = toolSetOfNote(note)
+		}
+	}
 	prompt := engineTokens(msgs, tools, spec.thinkingOn(run.Thinking))
 	if note != "" {
 		prompt += estimateTokens(note) + roomLineTokens
 	}
 	if tools {
-		prompt += toolDefTokens
+		prompt += toolDefTokensFor(set)
 	}
 	room := spec.context() - prompt - 512
 	if room < 1024 {
@@ -1221,7 +1261,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	base := engineMessages(send, tools)
 	var ts *toolSet
 	if tools {
-		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder}
+		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, offline: run.Offline, makeFolder: run.MakeFolder,
+			wrote: make(map[string]string, len(run.Wrote))}
+		for k, v := range run.Wrote {
+			ts.wrote[k] = v
+		}
 		defer ts.finish()
 	}
 	status(fmt.Sprintf("Reading your message (about %s tokens)…", fmtNum(prompt)))
@@ -1255,7 +1299,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body["model"] = spec.ModelName
 		}
 		if tools {
-			body["tools"] = engineToolDefs
+			body["tools"] = toolDefsFor(set)
 		}
 		spec.thinkingFields(run.Thinking, body)
 		part, failed := m.ask(rctx, e, spec, body, tools, status, emit)
@@ -1291,11 +1335,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			status(toolStatus(c.name, c.args, vision))
 			t0 := time.Now()
+			ts.lastFile, ts.lastSum = "", ""
 			result, shown, bad := ts.run(rctx, c.name, c.args)
 			if rctx.Err() != nil {
 				break // Stop: the calls that finished are kept with the round
 			}
-			rec.Calls = append(rec.Calls, ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds())})
+			rec.Calls = append(rec.Calls, ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
+				File: ts.lastFile, Sum: ts.lastSum})
 		}
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})
@@ -1630,8 +1676,16 @@ func roundTokens(r ToolRound) int {
 // newest message instead (roomLine). Empty for an engine with no_note.
 //
 // modelNote is what a new chat gets, with no notes of the person's (chat_notes.go
-// adds those, and keeps the note with the chat): version 2.
-func (s EngineSpec) modelNote() string { return s.modelNoteV2(s.toolsOn(), "") }
+// adds those, and keeps the note with the chat): version 2, with the newest tool set.
+func (s EngineSpec) modelNote() string { return s.modelNoteWith(s.newChatTools(), nil, "") }
+
+// newChatTools is the tool set a new chat with this engine gets (0: none).
+func (s EngineSpec) newChatTools() int {
+	if s.toolsOn() {
+		return toolSetVersion
+	}
+	return 0
+}
 
 // legacyNote is the note a chat from before notes and tools gets (Session.Start is
 // nil): word for word what Chimera 0.9 and the Nov 11 build always sent it, without
@@ -1654,12 +1708,103 @@ func (s EngineSpec) legacyNote() string {
 	return strings.Join(lines, "\n\n")
 }
 
-// modelNoteV2 is the note new chats get, kept with each chat (Session.Start), so
-// nothing in it may change from turn to turn. It doesn't give the window's size,
-// which the room line does: a Context change no longer changes it. notes is the
-// person's notes for the chat (notesBlock), after Chimera's own text, so chats
-// with different notes still start with the same words.
+// modelNoteV2 is the version 2 note with set 1's tools (or none): as chats from Nov 27
+// to the second set have it. modelNoteFor makes every version 2 note.
 func (s EngineSpec) modelNoteV2(tools bool, notes string) string {
+	if tools {
+		return s.modelNoteFor(toolSetRead, notes)
+	}
+	return s.modelNoteFor(0, notes)
+}
+
+// The sentence each tool set's note starts its tools with: fixed with the set, and how
+// a chat's note says which set it has (toolSetOfNote).
+const (
+	toolsSentenceRead   = "You have four tools, all for this chat's folder"
+	toolsSentenceMake   = "You have eight tools"
+	toolsSentenceSkills = "You have nine tools"
+	toolsSentenceEdit   = "You have ten tools"
+)
+
+// modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
+// and 4 list them: skills.go's IndexLines).
+func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
+	switch set {
+	case toolSetEdit:
+		return s.modelNoteSkillsFor(toolSetEdit, skills, notes)
+	case toolSetSkills:
+		return s.modelNoteSkills(skills, notes)
+	}
+	return s.modelNoteFor(set, notes)
+}
+
+// skillsParagraph is how set 3's note lists Chimera's skills, after its own text.
+func skillsParagraph(skills []string) string {
+	if len(skills) == 0 {
+		return "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now, so it finds none."
+	}
+	return "Chimera's skills are tested starting points for kinds of work: notes, and templates that were run in a browser and work as they are. " +
+		"When a request matches one, read it with read_skill before you start (its SKILL.md, then its template), build from the template rather than from nothing, " +
+		"and say which skill you used. The skills:\n" + strings.Join(skills, "\n")
+}
+
+// modelNoteSkills is tool set 3's note: set 2's words with read_skill, and the list of
+// skills the chat starts with after Chimera's own text, before the person's notes.
+// Fixed from its first release, like the others.
+func (s EngineSpec) modelNoteSkills(skills []string, notes string) string {
+	return s.modelNoteSkillsFor(toolSetSkills, skills, notes)
+}
+
+// modelNoteSkillsFor is the note of tool set 3 (modelNoteSkills, word for word as it
+// first went out) or 4, which counts ten tools and says what edit_file does after
+// write_file. Fixed from their first releases.
+func (s EngineSpec) modelNoteSkillsFor(set int, skills []string, notes string) string {
+	if s.NoNote {
+		return ""
+	}
+	count, edit := toolsSentenceSkills, ""
+	if set == toolSetEdit {
+		count = toolsSentenceEdit
+		edit = "edit_file changes part of a file there, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. " +
+			"A file you wrote in this chat, unchanged since, can be written over without mode replace. "
+	}
+	room := "The person's newest message ends with a line from Chimera in square brackets saying how big your context window is, how much of it this chat takes " +
+		"and how much room this reply has: the chat so far, your thinking and your answer all have to fit. A reply that runs out of room is cut off where it is " +
+		"(the person can then ask you to go on)."
+	lines := []string{"You are " + s.Name + ", running on this person's own computer through Chimera, an app on it, not on a cloud service.",
+		room + " Earlier messages may still end with the line they were first sent with.",
+		count + ": list_files lists what's in this chat's folder, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), " +
+			"search_files finds the lines that hold some text, and look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. " +
+			"write_file creates or changes a file in the folder; Chimera keeps the version it replaces, so the person can get it back. " + edit +
+			"run_script runs a Python script from the folder in a sandbox on this computer (in Blender when it imports bpy), in a copy of the folder with no internet: " +
+			"it reads the folder's files, its writes stay in the copy, and the pictures, models and text files it makes come back in the folder's runs/ folder. " +
+			"check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and what it looks like. " +
+			"ask_computer hands a job in words to a model on another of the person's computers and gives you its answer. " +
+			"read_skill reads one of Chimera's skills, listed below. " +
+			"Use them whenever an answer depends on what's in the folder, rather than guessing, and check what you make before you say it works: run a script you wrote, open a page you wrote. " +
+			"What they give back takes room in your window, so ask for what you need.",
+		"Files the person attaches are copied into this chat's folder. A note after their message lists each one by its path in that folder, " +
+			"with what Chimera could read from it (sizes, parts, animations and the like); your tools can read them, and the rest of the folder. " +
+			"A page or program you write can load them by those paths when it runs.",
+		"Your reply is shown as Markdown. An HTML page (or an SVG) in a code block can be shown in the chat, served from the chat's folder.",
+		"A file you write with write_file is in the folder at once, where the chat's pages, run_script and check_page find it. " +
+			"Files you only show in your reply aren't saved by themselves: Chimera offers the person to save a code block that has its path in the chat's folder " +
+			"in backticks alone on the line just above it (like `src/main.js`). For files the person needs, write them.",
+		skillsParagraph(skills)}
+	if notes != "" {
+		lines = append(lines, notes)
+	}
+	return strings.Join(lines, "\n\n")
+}
+
+// modelNoteFor is the note new chats get, kept with each chat (Session.Start), so
+// nothing in it may change from turn to turn. It doesn't give the window's size,
+// which the room line does: a Context change no longer changes it. set is the chat's
+// tool set (0: none), and each set's words stay as they first went out: set 1's are
+// those of Nov 27, before set 2. notes is the person's notes for the chat
+// (notesBlock), after Chimera's own text, so chats with different notes still start
+// with the same words.
+func (s EngineSpec) modelNoteFor(set int, notes string) string {
 	if s.NoNote {
 		return ""
 	}
@@ -1667,16 +1812,36 @@ func (s EngineSpec) modelNoteV2(tools bool, notes string) string {
 	room := "The person's newest message ends with a line from Chimera in square brackets saying how big your context window is, how much of it this chat takes " +
 		"and how much room this reply has: the chat so far, your thinking and your answer all have to fit. A reply that runs out of room is cut off where it is " +
 		"(the person can then ask you to go on)."
-	if tools {
+	handOver := "Nothing you write is saved as a file by itself. To hand over files, put each one in its own fenced code block, with its path in the chat's folder " +
+		"in backticks alone on the line just above it (like `src/main.js`): Chimera offers to save them all into the folder."
+	switch set {
+	case toolSetMake:
 		lines = append(lines, room+" Earlier messages may still end with the line they were first sent with.",
-			"You have four tools, all for this chat's folder: list_files lists what's in it, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), "+
+			toolsSentenceMake+": list_files lists what's in this chat's folder, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), "+
+				"search_files finds the lines that hold some text, and look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. "+
+				"write_file creates or changes a file in the folder; Chimera keeps the version it replaces, so the person can get it back. "+
+				"run_script runs a Python script from the folder in a sandbox on this computer (in Blender when it imports bpy), in a copy of the folder with no internet: "+
+				"it reads the folder's files, its writes stay in the copy, and the pictures, models and text files it makes come back in the folder's runs/ folder. "+
+				"check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and what it looks like. "+
+				"ask_computer hands a job in words to a model on another of the person's computers and gives you its answer. "+
+				"Use them whenever an answer depends on what's in the folder, rather than guessing, and check what you make before you say it works: run a script you wrote, open a page you wrote. "+
+				"What they give back takes room in your window, so ask for what you need.",
+			"Files the person attaches are copied into this chat's folder. A note after their message lists each one by its path in that folder, "+
+				"with what Chimera could read from it (sizes, parts, animations and the like); your tools can read them, and the rest of the folder. "+
+				"A page or program you write can load them by those paths when it runs.")
+		handOver = "A file you write with write_file is in the folder at once, where the chat's pages, run_script and check_page find it. " +
+			"Files you only show in your reply aren't saved by themselves: Chimera offers the person to save a code block that has its path in the chat's folder " +
+			"in backticks alone on the line just above it (like `src/main.js`). For files the person needs, write them."
+	case toolSetRead:
+		lines = append(lines, room+" Earlier messages may still end with the line they were first sent with.",
+			toolsSentenceRead+": list_files lists what's in it, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), "+
 				"search_files finds the lines that hold some text, and look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. "+
 				"Use them whenever an answer depends on what's in the folder, rather than guessing. They only read: nothing can change files, run code or go online. "+
 				"What they give back takes room in your window, so ask for what you need.",
 			"Files the person attaches are copied into this chat's folder. A note after their message lists each one by its path in that folder, "+
 				"with what Chimera could read from it (sizes, parts, animations and the like); your tools can read them, and the rest of the folder. "+
 				"A page or program you write can load them by those paths when it runs.")
-	} else {
+	default:
 		lines = append(lines, room,
 			"You have no tools: you can't open or read files, look at pictures, run code or go online. You get only the text of this chat.",
 			"Files the person attaches are copied into this chat's folder. A note after their message lists each one by its path in that folder, "+
@@ -1685,8 +1850,7 @@ func (s EngineSpec) modelNoteV2(tools bool, notes string) string {
 	}
 	lines = append(lines,
 		"Your reply is shown as Markdown. An HTML page (or an SVG) in a code block can be shown in the chat, served from the chat's folder.",
-		"Nothing you write is saved as a file by itself. To hand over files, put each one in its own fenced code block, with its path in the chat's folder "+
-			"in backticks alone on the line just above it (like `src/main.js`): Chimera offers to save them all into the folder.")
+		handOver)
 	if notes != "" {
 		lines = append(lines, notes)
 	}

@@ -71,7 +71,9 @@ func TestFakeEngineServer(t *testing.T) {
 			var calls []map[string]any
 			if f := strings.Fields(words); len(f) >= 2 && f[0] == "use" {
 				arg := strings.Join(f[2:], " ")
-				one := func(name string, args map[string]any) map[string]any { return map[string]any{"name": name, "args": args} }
+				one := func(name string, args map[string]any) map[string]any {
+					return map[string]any{"name": name, "args": args}
+				}
 				switch {
 				case f[1] == "many" && len(since) == 0:
 					for i := 0; i < 70; i++ {
@@ -93,6 +95,17 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("search_files", map[string]any{"text": arg}))
 				case f[1] == "look_at" && len(since) == 0:
 					calls = append(calls, one("look_at", map[string]any{"path": arg, "question": "What colour is it?"}))
+				case f[1] == "check_page" && len(since) == 0:
+					calls = append(calls, one("check_page", map[string]any{"path": arg, "wait_seconds": 1}))
+				case f[1] == "run_script" && len(since) == 0:
+					calls = append(calls, one("run_script", map[string]any{"path": arg}))
+				case f[1] == "write_file" && len(since) == 0 && len(f) >= 3:
+					calls = append(calls, one("write_file", map[string]any{"path": f[2], "content": strings.Join(f[3:], " ") + "\n"}))
+				case f[1] == "edit_file" && len(since) == 0 && len(f) >= 3: // "use edit_file <path> <old> => <new>"
+					old, put, _ := strings.Cut(strings.Join(f[3:], " "), " => ")
+					calls = append(calls, one("edit_file", map[string]any{"path": f[2], "old_string": old, "new_string": put}))
+				case f[1] == "ask_computer" && len(since) == 0:
+					calls = append(calls, one("ask_computer", map[string]any{"task": arg}))
 				}
 			}
 			if len(calls) > 0 {
@@ -593,8 +606,9 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		"You have four tools, all for this chat's folder", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
-		"in backticks alone on the line just above it (like `src/main.js`)"} {
+		toolsSentenceEdit + ": list_files", "edit_file changes part of a file there", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
+		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note lacks %q:\n%s", want, note)
 		}

@@ -1,0 +1,5 @@
+.btn-primary { box-shadow: 4px 4px 0 #362b8f; }
+.btn-primary.btn-sm { box-shadow: 3px 3px 0 #362b8f; }
+.brand i { box-shadow: 3px 3px 0 var(--chart-2); }
+.label { color: var(--chart-2); }
+.top { background: rgba(13, 19, 38, .94); }

@@ -163,6 +163,7 @@ func (n *Node) heartbeat() {
 		OllamaOK:      ost.Status == "running",
 		OllamaVersion: ost.Version,
 		AppVersion:    Version,
+		Can:           chimeraCan,
 		RunTests:      cfg.RunTests && canSandbox(),
 		LendPlugins:   cfg.LendPlugins,
 	}
@@ -640,7 +641,8 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		if a.NumCtx > 0 {
 			opts["num_ctx"] = a.NumCtx
 		}
-		stats, err := n.app.ollama.Client().ChatStream(ctx, a.Model, a.Messages, opts, a.Format, func(cs, ts string) {
+		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: "15m", Think: a.Think, NoShift: a.NoShift}
+		stats, err := n.app.ollama.Client().ChatStreamTurn(ctx, a.Model, a.Messages, turn, func(cs, ts string) {
 			bmu.Lock()
 			content.WriteString(cs)
 			thinking.WriteString(ts)
@@ -833,6 +835,16 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		})
 	}
 	return v, n.hubOK, n.hubErr, n.snap
+}
+
+// devices is the network's computers as the hub last reported them (nil before it has).
+func (n *Node) devices() []DeviceView {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.snap == nil {
+		return nil
+	}
+	return n.snap.Devices
 }
 
 // interruptPoll makes the lending loop re-check things right away, e.g.

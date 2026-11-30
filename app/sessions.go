@@ -19,6 +19,7 @@ import (
 
 type SessionMessage struct {
 	Role      string    `json:"role"`
+	By        string    `json:"by,omitempty"` // "chimera" for a message Chimera wrote (characters.go)
 	Content   string    `json:"content"`
 	Thinking  string    `json:"thinking,omitempty"`
 	Model     string    `json:"model,omitempty"`
@@ -69,6 +70,31 @@ type SessionMessage struct {
 	// notes as the model knew them after it.
 	NotesLine  string     `json:"notes_line,omitempty"`
 	NotesAfter *ChatNotes `json:"notes_after,omitempty"`
+
+	// On your message, the skills Chimera picked for it (skills_pick.go: chats whose model
+	// has no tools) or that you called with /names (skills_command.go): their names, and
+	// the line with their notes and templates that went after your words, sent the same on
+	// later turns; Style is the one of them that's a style. SkillsAfter is an engine chat's
+	// list of skills as its model knew it after this message's line said they'd changed.
+	SkillLine   string    `json:"skill_line,omitempty"`
+	Skills      []string  `json:"skills,omitempty"`
+	Style       string    `json:"style,omitempty"`
+	SkillsAfter *[]string `json:"skills_after,omitempty"`
+
+	// On your message, with the chat's Docs switch on (docs_chat.go): the passages found for
+	// it, numbered, and the line they went in after your words, sent the same on later turns.
+	// On a reply to one: the numbers it cited of them.
+	DocsLine string   `json:"docs_line,omitempty"`
+	DocHits  []DocHit `json:"doc_hits,omitempty"`
+	Cites    []int    `json:"cites,omitempty"`
+
+	// On a reply to a message that went with a skill: how the play of the page it wrote
+	// went (page_play.go).
+	PageCheck *PageCheck `json:"page_check,omitempty"`
+
+	// On a reply whose code you changed by hand (code_edit.go): what the model wrote,
+	// to put back. Content is your version, which is what later turns send.
+	AsWritten string `json:"as_written,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).
@@ -95,6 +121,10 @@ type Session struct {
 	// NoNotes: you switched your notes off for this chat. It starts without them, or
 	// (switched off later) keeps what it started with and is told of no change since.
 	NoNotes bool `json:"no_notes,omitempty"`
+	// Compact: its middle goes to the model as a summary (compact.go); nil sends it all.
+	Compact *Compaction `json:"compact,omitempty"`
+	// Docs: the collections of your documents it answers from (docs_chat.go); none, off.
+	Docs []string `json:"docs,omitempty"`
 }
 
 type SessionSummary struct {
@@ -105,9 +135,9 @@ type SessionSummary struct {
 	Count   int       `json:"count"`
 	Group   string    `json:"group,omitempty"`
 	Folder  string    `json:"folder,omitempty"`
-	Model   string    `json:"model,omitempty"`   // the last reply's model
-	Pending bool      `json:"pending,omitempty"` // its last reply is still being written (or was cut off by a restart)
-	Snippet string    `json:"snippet,omitempty"` // for a search: the text around the first match
+	Model   string    `json:"model,omitempty"`    // the last reply's model
+	Pending bool      `json:"pending,omitempty"`  // its last reply is still being written (or was cut off by a restart)
+	Snippet string    `json:"snippet,omitempty"`  // for a search: the text around the first match
 	NoNotes bool      `json:"no_notes,omitempty"` // your notes are switched off for it (chat_notes.go)
 }
 

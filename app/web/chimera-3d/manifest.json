@@ -1,0 +1,291 @@
+{
+ "name": "chimera-3d",
+ "framing": "square = the 172 px switch button; logo centred, 59.7 % of the width (as the app SVG)",
+ "fps": 30,
+ "clips": {
+  "sw_disconnected_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.033,
+   "state": "disconnected",
+   "png": "stills/sw_disconnected.png"
+  },
+  "sw_connecting_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.033,
+   "state": "connecting",
+   "png": "stills/sw_connecting.png"
+  },
+  "sw_connected_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.033,
+   "state": "connected",
+   "png": "stills/sw_connected.png"
+  },
+  "sw_draining_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.033,
+   "state": "draining",
+   "png": "stills/sw_draining.png"
+  },
+  "sw_paused_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.033,
+   "state": "paused",
+   "png": "stills/sw_paused.png"
+  },
+  "sw_disconnected_idle": {
+   "kind": "loop",
+   "frames": 120,
+   "fps": 30,
+   "size": 512,
+   "seconds": 4.0,
+   "state": "disconnected",
+   "webm": "webm/sw_disconnected_idle.webm",
+   "webp": "webp/sw_disconnected_idle.webp",
+   "hevc": "hevc/sw_disconnected_idle.mov"
+  },
+  "sw_connecting_loop": {
+   "kind": "loop",
+   "frames": 60,
+   "fps": 30,
+   "size": 512,
+   "seconds": 2.0,
+   "state": "connecting",
+   "webm": "webm/sw_connecting_loop.webm",
+   "webp": "webp/sw_connecting_loop.webp",
+   "hevc": "hevc/sw_connecting_loop.mov"
+  },
+  "sw_connected_idle": {
+   "kind": "loop",
+   "frames": 120,
+   "fps": 30,
+   "size": 512,
+   "seconds": 4.0,
+   "state": "connected",
+   "webm": "webm/sw_connected_idle.webm",
+   "webp": "webp/sw_connected_idle.webp",
+   "hevc": "hevc/sw_connected_idle.mov"
+  },
+  "sw_busy_loop": {
+   "kind": "loop",
+   "frames": 72,
+   "fps": 30,
+   "size": 512,
+   "seconds": 2.4,
+   "state": "busy",
+   "webm": "webm/sw_busy_loop.webm",
+   "webp": "webp/sw_busy_loop.webp",
+   "hevc": "hevc/sw_busy_loop.mov"
+  },
+  "sw_draining_loop": {
+   "kind": "loop",
+   "frames": 48,
+   "fps": 30,
+   "size": 512,
+   "seconds": 1.6,
+   "state": "draining",
+   "webm": "webm/sw_draining_loop.webm",
+   "webp": "webp/sw_draining_loop.webp",
+   "hevc": "hevc/sw_draining_loop.mov"
+  },
+  "sw_disconnected_to_connecting": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "disconnected",
+   "to": "connecting",
+   "webm": "webm/sw_disconnected_to_connecting.webm",
+   "webp": "webp/sw_disconnected_to_connecting.webp",
+   "hevc": "hevc/sw_disconnected_to_connecting.mov"
+  },
+  "sw_connecting_to_connected": {
+   "kind": "once",
+   "frames": 30,
+   "fps": 30,
+   "size": 512,
+   "seconds": 1.0,
+   "from": "connecting",
+   "to": "connected",
+   "webm": "webm/sw_connecting_to_connected.webm",
+   "webp": "webp/sw_connecting_to_connected.webp",
+   "hevc": "hevc/sw_connecting_to_connected.mov"
+  },
+  "sw_connecting_to_disconnected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "connecting",
+   "to": "disconnected",
+   "webm": "webm/sw_connecting_to_disconnected.webm",
+   "webp": "webp/sw_connecting_to_disconnected.webp",
+   "hevc": "hevc/sw_connecting_to_disconnected.mov"
+  },
+  "sw_connected_to_draining": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "connected",
+   "to": "draining",
+   "webm": "webm/sw_connected_to_draining.webm",
+   "webp": "webp/sw_connected_to_draining.webp",
+   "hevc": "hevc/sw_connected_to_draining.mov"
+  },
+  "sw_draining_to_disconnected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "draining",
+   "to": "disconnected",
+   "webm": "webm/sw_draining_to_disconnected.webm",
+   "webp": "webp/sw_draining_to_disconnected.webp",
+   "hevc": "hevc/sw_draining_to_disconnected.mov"
+  },
+  "sw_draining_to_connected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "draining",
+   "to": "connected",
+   "webm": "webm/sw_draining_to_connected.webm",
+   "webp": "webp/sw_draining_to_connected.webp",
+   "hevc": "hevc/sw_draining_to_connected.mov"
+  },
+  "sw_connected_to_disconnected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "connected",
+   "to": "disconnected",
+   "webm": "webm/sw_connected_to_disconnected.webm",
+   "webp": "webp/sw_connected_to_disconnected.webp",
+   "hevc": "hevc/sw_connected_to_disconnected.mov"
+  },
+  "sw_connected_to_paused": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "connected",
+   "to": "paused",
+   "webm": "webm/sw_connected_to_paused.webm",
+   "webp": "webp/sw_connected_to_paused.webp",
+   "hevc": "hevc/sw_connected_to_paused.mov"
+  },
+  "sw_paused_to_connected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "paused",
+   "to": "connected",
+   "webm": "webm/sw_paused_to_connected.webm",
+   "webp": "webp/sw_paused_to_connected.webp",
+   "hevc": "hevc/sw_paused_to_connected.mov"
+  },
+  "sw_paused_to_disconnected": {
+   "kind": "once",
+   "frames": 24,
+   "fps": 30,
+   "size": 512,
+   "seconds": 0.8,
+   "from": "paused",
+   "to": "disconnected",
+   "webm": "webm/sw_paused_to_disconnected.webm",
+   "webp": "webp/sw_paused_to_disconnected.webp",
+   "hevc": "hevc/sw_paused_to_disconnected.mov"
+  },
+  "setup_gather": {
+   "kind": "once",
+   "frames": 33,
+   "fps": 30,
+   "size": 512,
+   "seconds": 1.1,
+   "use": ".setup-mark (first-run setup card)",
+   "webm": "webm/setup_gather.webm",
+   "webp": "webp/setup_gather.webp",
+   "hevc": "hevc/setup_gather.mov"
+  },
+  "logo_intro": {
+   "kind": "once",
+   "frames": 90,
+   "fps": 30,
+   "size": 1024,
+   "seconds": 3.0,
+   "use": "launch / splash",
+   "webm": "webm/logo_intro.webm",
+   "webp": "webp/logo_intro.webp",
+   "hevc": "hevc/logo_intro.mov"
+  },
+  "logo_glint_loop": {
+   "kind": "loop",
+   "frames": 90,
+   "fps": 30,
+   "size": 1024,
+   "seconds": 3.0,
+   "use": "splash idle",
+   "webm": "webm/logo_glint_loop.webm",
+   "webp": "webp/logo_glint_loop.webp",
+   "hevc": "hevc/logo_glint_loop.mov"
+  },
+  "logo_roll_loop": {
+   "kind": "loop",
+   "frames": 60,
+   "fps": 30,
+   "size": 1024,
+   "seconds": 2.0,
+   "use": "loader",
+   "webm": "webm/logo_roll_loop.webm",
+   "webp": "webp/logo_roll_loop.webp",
+   "hevc": "hevc/logo_roll_loop.mov"
+  },
+  "logo_spin_loop": {
+   "kind": "loop",
+   "frames": 60,
+   "fps": 30,
+   "size": 1024,
+   "seconds": 2.0,
+   "use": "loader",
+   "webm": "webm/logo_spin_loop.webm",
+   "webp": "webp/logo_spin_loop.webp",
+   "hevc": "hevc/logo_spin_loop.mov"
+  },
+  "logo_lit_still": {
+   "kind": "still",
+   "frames": 1,
+   "fps": 30,
+   "size": 1024,
+   "seconds": 0.033,
+   "use": "brand mark, stills",
+   "png": "stills/logo_lit.png"
+  }
+ }
+}

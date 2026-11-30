@@ -1,0 +1,90 @@
+/* A real terminal: prompts, comments, brackets, dashed rules and log lines; green only
+   where it means something. */
+@keyframes blink { 50% { opacity: 0; } }
+.top { background: var(--surface); }
+.brand i { display: none; }
+.brand::before { content: "~/"; margin-right: -8px; color: var(--faint); }
+.brand::after { content: "$"; color: var(--accent); }
+.nav a::before { content: "./"; color: var(--faint); }
+.nav a[aria-current] { color: var(--accent); }
+h1::before { content: "> "; color: var(--accent); }
+h1::after { content: "█"; margin-left: .12em; color: var(--accent); font-size: .8em; animation: blink 1.1s steps(1) infinite; }
+h2::before { content: "## "; color: var(--faint); }
+h3::before { content: "# "; color: var(--faint); }
+.hero p::before { content: "# "; color: var(--faint); }
+.hero p { font-size: 15px; }
+a { text-decoration: none; }
+a:hover { text-decoration: underline; }
+.label { display: flex; gap: 10px; align-items: center; text-transform: lowercase; letter-spacing: 0; font-size: 13px; }
+.label::before { content: "──"; color: var(--faint); }
+.label::after { content: ""; flex: 1; border-top: 1px dashed var(--border-strong); }
+.btn { padding: 8px 12px; background: transparent; border-color: var(--border-strong); font-family: var(--font-mono); font-weight: 600; text-transform: lowercase; gap: 6px; }
+.btn::before { content: "["; color: var(--faint); }
+.btn::after { content: "]"; color: var(--faint); }
+.btn:hover { background: var(--accent-soft); }
+.btn-primary, .btn-primary:hover { background: var(--accent); color: var(--accent-ink); }
+.btn-primary::before, .btn-primary::after, .btn-danger::before, .btn-danger::after { color: inherit; }
+.btn-ghost { border-color: transparent; }
+.btn-danger, .btn-danger:hover { background: transparent; color: var(--danger); border-color: var(--danger); }
+.btn-icon::before, .btn-icon::after { content: none; }
+.panel { background: var(--surface); }
+.field > span { text-transform: lowercase; font-weight: 600; }
+.field > span::before { content: "? "; color: var(--accent); }
+.input, .select { background: var(--bg); font-family: var(--font-mono); caret-color: var(--accent); }
+.card { background: var(--surface); }
+.card:hover { transform: none; border-color: var(--accent); }
+/* Card art: a dot-matrix preview, brightest where the light falls. */
+.art { background:
+  radial-gradient(circle at 34% 40%, transparent 0, transparent 20%, var(--surface) 72%),
+  radial-gradient(circle, var(--accent) 1.7px, transparent 2.4px) 0 0 / 7px 7px,
+  var(--bg); }
+.art.b { background:
+  radial-gradient(circle at 66% 52%, transparent 0, transparent 14%, var(--surface) 68%),
+  radial-gradient(circle, var(--chart-3) 1.7px, transparent 2.4px) 0 0 / 7px 7px,
+  var(--bg); }
+.card h3 { font-size: 15px; }
+.tags { gap: 10px; }
+.tag { padding: 0; background: none; color: var(--muted); }
+.tag::before { content: "#"; color: var(--accent); }
+.table { font-family: var(--font-mono); }
+.table th { border-bottom: 1px dashed var(--border-strong); color: var(--accent); text-transform: lowercase; letter-spacing: 0; font-size: 13px; }
+.table td { border-bottom: 0; padding-block: 8px; }
+.table tr:hover td { background: var(--accent-soft); }
+.pill { gap: 0; padding: 0; border: 0; text-transform: lowercase; }
+.pill::before { content: "["; width: auto; height: auto; background: none; border-radius: 0; }
+.pill::after { content: "]"; }
+.tabs { gap: 0; padding: 0; border: 0; background: none; }
+.tab { padding: 6px 12px; font-family: var(--font-mono); text-transform: lowercase; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.kpi small { text-transform: lowercase; }
+.kpi small::before { content: "$ "; color: var(--accent); }
+.chart { border-bottom: 1px dashed var(--border-strong); }
+.chart i { border-radius: 0; background: repeating-linear-gradient(0deg, var(--chart-1) 0 5px, transparent 5px 8px); }
+.chart i + i { background: repeating-linear-gradient(0deg, var(--chart-2) 0 5px, transparent 5px 8px); }
+.donut { -webkit-mask: radial-gradient(circle, transparent 54%, #000 55%), repeating-conic-gradient(#000 0 8deg, transparent 8deg 10deg); -webkit-mask-composite: source-in; mask: radial-gradient(circle, transparent 54%, #000 55%), repeating-conic-gradient(#000 0 8deg, transparent 8deg 10deg); mask-composite: intersect; }
+.legend span::before { border-radius: 0; }
+.alert { display: block; padding: 2px 0; border: 0; background: none; }
+.alert::before { content: "[info] "; color: var(--accent); }
+.alert.ok::before { content: "[ ok ] "; color: var(--ok); }
+.alert.warn::before { content: "[warn] "; color: var(--warn); }
+.alert.bad::before { content: "[fail] "; color: var(--danger); }
+.alert b { margin-right: 1ch; color: var(--text); }
+.toast { border: 1px dashed var(--border-strong); background: var(--overlay); }
+.toast::before { content: "✓"; color: var(--accent); }
+.scrim { background: var(--bg); }
+.dialog { border: 1px solid var(--border-strong); }
+.dialog h3::before { content: "? "; color: var(--warn); }
+.game { background: radial-gradient(rgba(115, 224, 143, .14) 1px, transparent 1.4px) 0 0 / 14px 14px, #050706; border-color: var(--border-strong); }
+.game::before { content: none; }
+.meter { height: 12px; border: 0; background: var(--raised); }
+.meter i { background: repeating-linear-gradient(90deg, var(--ok) 0 6px, transparent 6px 8px); }
+.meter.mana i { background: repeating-linear-gradient(90deg, var(--warn) 0 6px, transparent 6px 8px); }
+.menu { border: 1px solid var(--border-strong); background: var(--overlay); }
+.menu .btn { justify-content: center; }
+blockquote { border-left: 2px dashed var(--accent); font-family: var(--font-mono); font-size: 16px; }
+.switch, .switch::after { border-radius: 0; }
+/* Checkboxes as [ ] and [x]. */
+.check input, .check input:checked { width: auto; height: auto; border: 0; background: none; }
+.check input::after, .check input:checked::after { content: "[ ]"; width: auto; height: auto; border: 0; transform: none; color: var(--muted); font: 600 13px/1 var(--font-mono); white-space: pre; }
+.check input:checked::after { content: "[x]"; color: var(--accent); }
+.pill.run { color: var(--chart-4); }

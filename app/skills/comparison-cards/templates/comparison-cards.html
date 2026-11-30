@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headphones, compared</title>
+<style>
+/* ===== Tokens: change these first; everything below uses them ===== */
+:root {
+  color-scheme: dark; --font: system-ui, sans-serif; --r: 16px;
+  --bg: #0f1113; --surface: #171a1e; --raised: #1f2329; --border: #2a2f37; --border-strong: #3b424c;
+  --text: #ecebe8; --muted: #a1a7b0; --accent: #ffc95e; --accent-ink: #2a1d00; --pro: #72dfa9; --con: #ff9393;
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+/* ===== Base ===== */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+h1, h2, p, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+button, select { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 1180px; margin: 0 auto; padding: 40px 24px 56px; }
+.head { text-align: center; }
+h1 { margin-bottom: 6px; font-size: clamp(26px, 4vw, 38px); line-height: 1.15; }
+.head p, .status, label { color: var(--muted); }
+.wide { width: 100%; max-width: calc(var(--n, 3) * 316px); margin: 0 auto; } /* the cards and the table, as wide as the picks need */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* ===== Controls: sort, only differences, the picks ===== */
+.controls, .chips { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 22px; }
+.chips { gap: 8px; }
+label { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; }
+select { height: 38px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); }
+.switch { position: relative; width: 42px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--raised); }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+.switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--accent-ink); }
+.chip { height: 36px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 600; }
+.chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.chip[aria-pressed="true"]::before { content: "✓ "; color: var(--accent); }
+.chip[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.status { min-height: 22px; margin-top: 8px; text-align: center; font-size: 14px; }
+
+/* ===== Cards: side by side; on phones a row to swipe ===== */
+.cards { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.card.recommended { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 20px 50px var(--accent-soft); }
+.ribbon { position: absolute; top: -12px; right: 16px; padding: 2px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 800; }
+.for { align-self: start; padding: 2px 10px; border-radius: 99px; background: var(--raised); color: var(--muted); font-size: 13px; font-weight: 600; }
+.card h2 { font-size: 20px; line-height: 1.2; }
+.price { color: var(--muted); }
+.price b { color: var(--text); font-size: 30px; }
+.rating { display: flex; align-items: center; gap: 10px; }
+.meter { flex: 1; height: 8px; overflow: hidden; border-radius: 99px; background: var(--raised); }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badges li { padding: 3px 10px; border-radius: 99px; font-size: 13px; }
+.pros li { background: color-mix(in srgb, var(--pro) 12%, transparent); color: var(--pro); }
+.cons li { background: color-mix(in srgb, var(--con) 12%, transparent); color: var(--con); }
+.pros li::before { content: "+ "; font-weight: 800; }
+.cons li::before { content: "− "; font-weight: 800; }
+.choose { margin-top: auto; height: 42px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--raised); font-weight: 700; }
+.choose:hover, .recommended .choose, .chosen .choose { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
+
+/* ===== The spec table ===== */
+.table { position: relative; overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 12px 16px; border-bottom: 1px solid var(--border); text-align: left; }
+td { min-width: 120px; }
+th:first-child { position: sticky; left: 0; background: var(--surface); color: var(--muted); font-weight: 600; white-space: nowrap; }
+tbody tr:last-child > * { border-bottom: 0; }
+.same td { color: var(--muted); }
+.best { font-weight: 700; white-space: nowrap; }
+.best::after { content: "Best"; margin-left: 8px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 800; }
+.yes { color: var(--pro); }
+.yes::before { content: "✓ "; }
+
+/* ===== Phones: the cards swipe, the table scrolls in its own box ===== */
+@media (max-width: 640px) {
+  main { padding: 28px 16px 40px; }
+  .cards { display: flex; width: auto; max-width: none; margin: 0 -16px; padding: 14px 16px 6px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .card { flex: 0 0 84%; scroll-snap-align: center; } /* the next card shows at the edge */
+  .card.recommended { box-shadow: 0 0 0 1px var(--accent); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header class="head"><h1 id="title"></h1><p id="intro"></p></header>
+  <div class="controls">
+    <label>Sort by <select id="sort"><option value="featured">Featured</option><option value="price-asc">Price, low to high</option><option value="price-desc">Price, high to low</option><option value="rating">Rating</option></select></label>
+    <label><button class="switch" id="diff" type="button" role="switch" aria-checked="false"></button>Only differences</label>
+  </div>
+  <div><div class="chips" id="chips" role="group"></div><p class="status" id="status" role="status"></p></div>
+  <section class="cards wide" id="cards" aria-label="The picks, side by side"></section>
+  <div class="table wide" role="region" aria-label="Specs" tabindex="0"><table id="specs"><caption class="sr">The picks' specs, side by side</caption><thead></thead><tbody></tbody></table></div>
+</main>
+
+<script>
+"use strict";
+// ===== Settings: what's compared =====
+const TITLE = "Noise-cancelling headphones, compared";
+const INTRO = "Five pairs we wore for a month. Pick two to four to see them side by side.";
+const CURRENCY = "USD", PRICE_NOTE = ""; // PRICE_NOTE follows each price: " / month" for plans
+const MIN_PICK = 2, MAX_PICK = 4;
+const START = ["aurel", "norda", "kestrel"]; // picked when the page opens
+const SPECS = [ // table rows after price and rating: key in specs, label, unit, and for a number which way is better
+  { key: "battery", label: "Battery", unit: " h", better: "high" },
+  { key: "weight", label: "Weight", unit: " g", better: "low" },
+  { key: "anc", label: "Noise cancelling" },
+  { key: "bluetooth", label: "Bluetooth" },
+  { key: "multipoint", label: "Two devices at once" },
+  { key: "folds", label: "Folds flat" },
+  { key: "warranty", label: "Warranty", unit: " yr", better: "high" },
+];
+const OPTIONS = [ // id, name, price, rating (0 to 5), bestFor, pros, cons, specs (true and false show as Yes and No); one may be recommended
+  { id: "aurel", name: "Aurel Q2", price: 249, rating: 4.6, bestFor: "long flights", recommended: true,
+    pros: ["Strongest noise cancelling", "40 h battery"], cons: ["Bulky case"],
+    specs: { battery: 40, weight: 265, anc: "Adaptive", bluetooth: "5.3", multipoint: true, folds: true, warranty: 2 } },
+  { id: "norda", name: "Norda Flow", price: 179, rating: 4.3, bestFor: "everyday wear",
+    pros: ["Light and soft", "Clear calls"], cons: ["Plain sound", "No case"],
+    specs: { battery: 30, weight: 228, anc: "Adaptive", bluetooth: "5.3", multipoint: true, folds: false, warranty: 1 } },
+  { id: "kestrel", name: "Kestrel Pro", price: 329, rating: 4.8, bestFor: "sound quality",
+    pros: ["Richest sound", "Swappable pads"], cons: ["Priciest", "Heaviest"],
+    specs: { battery: 32, weight: 310, anc: "Adaptive", bluetooth: "5.4", multipoint: true, folds: true, warranty: 2 } },
+  { id: "tamsin", name: "Tamsin Air", price: 99, rating: 3.9, bestFor: "small budgets",
+    pros: ["Great price", "45 h battery"], cons: ["Weaker noise cancelling", "Creaky band"],
+    specs: { battery: 45, weight: 250, anc: "On or off", bluetooth: "5.3", multipoint: false, folds: true, warranty: 1 } },
+  { id: "brio", name: "Brio Sport", price: 149, rating: 4.1, bestFor: "workouts",
+    pros: ["Sweat-proof", "Stays put"], cons: ["Shortest battery"],
+    specs: { battery: 24, weight: 190, anc: "On or off", bluetooth: "5.3", multipoint: true, folds: false, warranty: 1 } },
+];
+
+// ===== Helpers =====
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const money = (v) => v.toLocaleString("en-US", { style: "currency", currency: CURRENCY, minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const show = (v, unit = "") => (v === true ? "Yes" : v === false ? "No" : v == null || v === "" ? "–" : v + unit);
+const ROWS = [ // the table: price and rating, then SPECS
+  { key: "price", label: "Price", better: "low", get: (o) => o.price, text: (o) => money(o.price) + PRICE_NOTE },
+  { key: "rating", label: "Rating", better: "high", get: (o) => o.rating, text: (o) => o.rating.toFixed(1) + " / 5" },
+  ...SPECS.map((s) => ({ ...s, get: (o) => o.specs[s.key], text: (o) => show(o.specs[s.key], s.unit) })),
+];
+const SORTS = { featured: () => 0, "price-asc": (a, b) => a.price - b.price, "price-desc": (a, b) => b.price - a.price, rating: (a, b) => b.rating - a.rating };
+let sortKey = "featured", onlyDiff = false, chosen = "";
+const picked = new Set(START);
+const ordered = () => OPTIONS.slice().sort(SORTS[sortKey]); // a stable sort: ties keep OPTIONS' order
+const shown = () => ordered().filter((o) => picked.has(o.id));
+const ids = () => shown().map((o) => o.id);
+function say(text) { $("#status").textContent = text; }
+
+// ===== Render: chips, cards, dots and the table from the settings =====
+const cardHTML = (o) => `<article class="card${o.recommended ? " recommended" : ""}${o.id === chosen ? " chosen" : ""}" data-id="${esc(o.id)}">
+  ${o.recommended ? '<span class="ribbon">Our pick</span>' : ""}<span class="for">Best for ${esc(o.bestFor)}</span>
+  <h2>${esc(o.name)}</h2><p class="price"><b>${money(o.price)}</b>${esc(PRICE_NOTE)}</p>
+  <div class="rating"><span class="meter" role="meter" aria-valuemin="0" aria-valuemax="5" aria-valuenow="${o.rating}" aria-label="Rated ${o.rating} out of 5"><i style="width: ${o.rating * 20}%"></i></span><b>${o.rating.toFixed(1)}</b></div>
+  <ul class="badges pros" aria-label="Pros">${o.pros.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
+  <ul class="badges cons" aria-label="Cons">${o.cons.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+  <button class="choose" type="button" data-choose="${esc(o.id)}">${o.id === chosen ? "Chosen ✓" : "Choose " + esc(o.name)}</button></article>`;
+const cell = (t) => (t === "Yes" ? '<span class="yes">Yes</span>' : esc(t));
+function render() {
+  const list = shown();
+  $("#chips").innerHTML = ordered().map((o) => `<button class="chip" type="button" data-pick="${esc(o.id)}" aria-pressed="${picked.has(o.id)}"${!picked.has(o.id) && picked.size >= MAX_PICK ? ' aria-disabled="true"' : ""}>${esc(o.name)}</button>`).join("");
+  for (const el of document.querySelectorAll(".wide")) el.style.setProperty("--n", list.length);
+  $("#cards").innerHTML = list.map(cardHTML).join("");
+  $("#specs thead").innerHTML = `<tr><th scope="col">Spec</th>${list.map((o) => `<th scope="col">${esc(o.name)}</th>`).join("")}</tr>`;
+  let hid = 0;
+  $("#specs tbody").innerHTML = ROWS.map((r) => {
+    const texts = list.map(r.text), nums = list.map(r.get), differs = new Set(texts).size > 1;
+    const best = r.better && differs && nums.every((v) => typeof v === "number") ? Math[r.better === "low" ? "min" : "max"](...nums) : null;
+    if (onlyDiff && !differs) hid++;
+    return `<tr data-key="${r.key}" class="${differs ? "differs" : "same"}"${onlyDiff && !differs ? " hidden" : ""}><th scope="row">${esc(r.label)}</th>${list.map((o, i) => `<td${nums[i] === best ? ' class="best"' : ""}>${cell(texts[i])}</td>`).join("")}</tr>`;
+  }).join("") + (hid === ROWS.length ? `<tr><td colspan="${list.length + 1}">They're the same on every row.</td></tr>` : "");
+}
+
+// ===== What the controls do =====
+const refuse = (why) => (say(why), { ok: false, why });
+function pick(id, on = !picked.has(id)) { // picks stay between MIN_PICK and MAX_PICK
+  if (!OPTIONS.some((o) => o.id === id)) return refuse("There's nothing called " + id + ".");
+  if (on && !picked.has(id) && picked.size >= MAX_PICK) return refuse(`Compare up to ${MAX_PICK} at a time: take one out first.`);
+  if (!on && picked.has(id) && picked.size <= MIN_PICK) return refuse(`Keep at least ${MIN_PICK} to compare.`);
+  on ? picked.add(id) : picked.delete(id);
+  render();
+  say(`${picked.size} picked. Compare ${MIN_PICK} to ${MAX_PICK} at a time.`);
+  return { ok: true, picked: ids() };
+}
+function sortBy(key) { sortKey = SORTS[key] ? key : "featured"; $("#sort").value = sortKey; render(); return ids(); }
+function onlyDifferences(on = !onlyDiff) { onlyDiff = !!on; $("#diff").setAttribute("aria-checked", onlyDiff); render(); return rows(); }
+const rows = () => [...document.querySelectorAll("#specs tbody tr[data-key]")].filter((r) => !r.hidden).map((r) => r.dataset.key);
+function choose(id) { // there's no shop here: send people on from it once there is one
+  const o = OPTIONS.find((x) => x.id === id);
+  if (!o) return false;
+  chosen = id; render(); say(`You chose ${o.name}.`);
+  return true;
+}
+
+// ===== Events (a button rebuilt under the focus gets it back) =====
+function keep(b, sel, fn) { const had = document.activeElement === b; fn(); if (had) $(sel).focus(); }
+$("#chips").addEventListener("click", (e) => { const b = e.target.closest("[data-pick]"); if (b) keep(b, `[data-pick="${b.dataset.pick}"]`, () => pick(b.dataset.pick)); });
+$("#cards").addEventListener("click", (e) => { const b = e.target.closest("[data-choose]"); if (b) keep(b, `[data-choose="${b.dataset.choose}"]`, () => choose(b.dataset.choose)); });
+$("#sort").addEventListener("change", (e) => sortBy(e.target.value));
+$("#diff").addEventListener("click", () => onlyDifferences());
+
+// ===== Start =====
+document.title = TITLE;
+$("#title").textContent = TITLE;
+$("#intro").textContent = INTRO;
+$("#chips").setAttribute("aria-label", `Pick ${MIN_PICK} to ${MAX_PICK} to compare`);
+render();
+say(`${picked.size} picked. Compare ${MIN_PICK} to ${MAX_PICK} at a time.`);
+window.compare = { OPTIONS, SPECS, MIN_PICK, MAX_PICK, render, sortBy, pick, picked: ids, onlyDifferences, rows, choose, get sort() { return sortKey; } };
+</script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales dashboard</title>
+<style>
+/* ===== Tokens: change these first ===== */
+:root {
+  color-scheme: dark;
+  --bg: #101215; --surface: #171a1f; --raised: #262b32; --border: #2b3038; --line: #3b424c; --grid: #252a31;
+  --text: #e9ecef; --muted: #9aa3ad; --ok: #57d9a3; --danger: #ff6b6b;
+  --accent: #3987e5; --accent-ink: #050f1d; --accent-soft: rgba(57, 135, 229, .14);
+  --c1: var(--accent); --c2: #d95926; --c3: #199e70; --c4: #c98500; --c5: #d55181; /* the donut's parts, in order */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); }
+h2 { margin-bottom: 8px; font-size: 13px; }
+h2, p, small, .tick span, .xl, .tip, th button, .seg button { color: var(--muted); }
+button { border: 0; background: none; font: 600 13px var(--font); cursor: pointer; }
+
+/* ===== Layout: four tiles a row on a wide screen, one column on a phone ===== */
+main { display: grid; gap: 16px; max-width: 1240px; margin: auto; padding: 28px 24px 40px; container-type: inline-size; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+.kpis, .grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 16px; }
+.grid { --cols: 3; } .wide { grid-column: span 2; }
+@container (max-width: 900px) { .kpis, .grid { --cols: 2; } }
+@container (max-width: 600px) { .grid { --cols: 1; } .wide { grid-column: auto; } main .card { padding: 16px; } main .value { font-size: 22px; } }
+
+/* ===== Parts ===== */
+.card { min-width: 0; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+.seg { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 99px; }
+.seg button { padding: 6px 14px; border-radius: 99px; }
+.seg [aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.value { font-size: 30px; font-weight: 650; }
+.delta { font-size: 13px; font-weight: 600; } small { font-size: 13px; font-weight: 400; }
+.good { color: var(--ok); } .bad { color: var(--danger); }
+.plot { position: relative; height: 190px; margin: 14px 0 26px 46px; }
+.plot svg { position: absolute; width: 100%; height: 100%; overflow: visible; }
+.ln { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.tick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+.tick span, .xl { position: absolute; font-size: 11px; white-space: nowrap; }
+.tick span { right: calc(100% + 8px); translate: 0 -50%; }
+.xl { top: calc(100% + 6px); translate: -50%; }
+.cross { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.bars { display: flex; } .col { position: relative; flex: 1; } .col .xl { left: 50%; }
+.col i { position: absolute; bottom: 0; left: 50%; width: min(24px, 60%); translate: -50%; border-radius: 4px 4px 0 0; background: var(--accent); }
+.donut { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: center; justify-content: center; }
+.donut path { stroke: var(--surface); stroke-width: 2; }
+.legend { flex: 1 1 120px; display: grid; gap: 8px; font-size: 13px; list-style: none; }
+.legend li { display: flex; align-items: center; } .legend b { margin-left: auto; }
+.key { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th button { font-size: 12px; } th[aria-sort] button { color: var(--text); }
+.tip { position: fixed; padding: 8px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0008; font-size: 12px; pointer-events: none; }
+.tip b { color: var(--text); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1>Overview</h1><p id="period"></p></div><div class="seg" id="ranges" role="group" aria-label="Date range"></div></header>
+  <section class="kpis" id="kpis" aria-label="Key figures"></section>
+  <section class="grid">
+    <article class="card wide"><h2>Revenue a day</h2><div class="chart" id="line"></div></article>
+    <article class="card"><h2>Visitors by source</h2><div class="donut"><div class="chart" id="donut"></div><ul class="legend" id="legend"></ul></div></article>
+    <article class="card"><h2>Orders on an average day</h2><div class="chart" id="bars"></div></article>
+    <article class="card wide"><h2>Top products</h2><div class="scroll"><table id="table"></table></div></article>
+  </section>
+</main>
+<div class="tip" id="tip" role="status" hidden></div>
+<script>
+"use strict";
+// ===== Settings: change these first =====
+const SHOP = "Fernway Goods", CURRENCY = "USD", RANGES = [7, 30, 90], START = 30; // days
+// The tiles: key is a series in DATA.series, summed over the range; rate: [a, b] is a's sum over b's;
+// good: "down" for a figure that's better when it falls (refunds).
+const METRICS = [
+  { key: "revenue", label: "Revenue", format: "money" },
+  { key: "orders", label: "Orders", format: "int" },
+  { key: "visitors", label: "Visitors", format: "int" },
+  { key: "conversion", label: "Conversion rate", format: "pct", rate: ["orders", "visitors"] },
+];
+const LINE = METRICS[0], BARS = METRICS[1]; // what the line and bar charts show
+
+// ===== The data, all in DATA: put real numbers here in the same shape =====
+// dates: a day each, oldest first, twice the longest range (to compare); series: a number a day for
+// each key above; sources: the donut's parts (up to 5); products: the table's rows, units sold a day.
+const DATA = makeData(180, 27);
+function makeData(n, seed) { // made-up numbers, the same every time
+  const rnd = seeded(seed), t = new Date(), end = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()), week = [0.8, 1, 1.05, 1.04, 1.02, 1.1, 0.88]; // Sunday to Saturday
+  const dates = Array.from({ length: n }, (_, i) => new Date(end - (n - 1 - i) * 864e5).toISOString().slice(0, 10));
+  const daily = (base, grow, k) => dates.map((d, i) => Math.round(base * (1 + grow * i / n) * week[dayOf(d).getDay()] * (1 - k + 2 * k * rnd())));
+  const sources = [["Search", 1000, 0.3], ["Direct", 640, 0.1], ["Social", 420, 1.5], ["Email", 300, -0.2], ["Referral", 200, 0.4]]
+    .map(([name, base, grow]) => ({ name, days: daily(base, grow, 0.15) }));
+  const products = [["Stoneware mug", 18, 26, 0.2], ["Linen throw", 64, 9, 0.5], ["Desk lamp", 89, 6, -0.3], ["Oak tray", 34, 11, 0.1],
+    ["Wool blanket", 120, 4, 0.8], ["Candle set", 26, 14, -0.2]].map(([name, price, base, grow]) => ({ name, price, units: daily(base, grow, 0.35) }));
+  const each = (list, f) => dates.map((_, i) => list.reduce((s, x) => s + f(x, i), 0));
+  return { dates, sources, products, series: { revenue: each(products, (p, i) => p.units[i] * p.price), orders: each(products, (p, i) => p.units[i]), visitors: each(sources, (x, i) => x.days[i]) } };
+}
+function seeded(s) { // the same seed, the same numbers
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+// ===== Helpers =====
+const $ = (s) => document.querySelector(s), esc = (s) => String(s).replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function dayOf(iso) { return new Date(iso + "T00:00"); }
+const day = (i) => dayOf(DATA.dates[i]).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const total = (a, n, back = 0) => a.slice(Math.max(0, a.length - n - back), a.length - back).reduce((s, v) => s + v, 0); // n days ending `back` days ago
+const value = (m, n, back = 0) => (m.rate ? total(DATA.series[m.rate[0]], n, back) / (total(DATA.series[m.rate[1]], n, back) || 1) : total(DATA.series[m.key], n, back));
+// fmt(v, "money" | "int" | "pct"); short is for axes ($12.5K)
+const fmt = (v, f, short) => f === "pct" ? (v * 100).toFixed(short ? 0 : 1) + "%" : new Intl.NumberFormat("en-US",
+  { style: f === "money" ? "currency" : "decimal", currency: CURRENCY, notation: short ? "compact" : "standard", maximumFractionDigits: short ? 1 : 0 }).format(v);
+const change = (v, was) => (was ? (v - was) / was : 0);
+const pct = (c) => (c > 0 ? "▲ " : c < 0 ? "▼ " : "– ") + Math.abs(c * 100).toFixed(1) + "%";
+
+// ===== The tooltip, one for the page =====
+// hook(chart, pick, show): pick(e) is the point under the pointer (or -1); show(i) gives its words.
+const tip = $("#tip");
+function hook(el, pick, show, clear = () => {}) {
+  const off = () => { clear(); tip.hidden = true; };
+  el.onpointermove = el.onpointerdown = (e) => {
+    const i = pick(e);
+    if (i < 0) return off();
+    tip.innerHTML = show(i);
+    tip.hidden = false;
+    tip.style.left = clamp(e.clientX + 14, 8, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.max(8, e.clientY - tip.offsetHeight - 14) + "px";
+  };
+  el.onpointerleave = off;
+}
+const across = (el, n) => (e) => { const r = el.firstElementChild.getBoundingClientRect(); return clamp(Math.floor(((e.clientX - r.left) / r.width) * n), 0, n - 1); };
+
+// ===== Charts: HTML for the frame and labels, SVG for shapes, so they fit any width =====
+// The y scale: gridlines at round steps; y(v) is how far down the plot v is, in %.
+function scale(max, f) {
+  const raw = max / 5 || 1, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find((m) => m * p >= raw) * p, top = Math.ceil(max / step) * step || step;
+  const y = (v) => 100 - (v / top) * 100;
+  return { y, grid: Array.from({ length: Math.round(top / step) + 1 }, (_, k) => `<div class="tick" style="top:${y(k * step)}%"><span>${fmt(k * step, f, 1)}</span></div>`).join("") };
+}
+// lineChart: a point an item ([{ label, value }]), a crosshair at the nearest.
+function lineChart(el, items, f) {
+  const n = items.length, v = items.map((d) => d.value), { y, grid } = scale(Math.max(...v), f), x = (i) => ((i + 0.5) / n) * 100;
+  const path = "M" + v.map((d, i) => i + 0.5 + " " + y(d).toFixed(2)).join("L");
+  let xl = "";
+  for (let i = n - 1; i >= 0; i -= Math.ceil(n / 5)) xl += `<span class="xl" style="left:${x(i)}%">${esc(items[i].label)}</span>`;
+  el.innerHTML = `<div class="plot">${grid}<svg viewBox="0 0 ${n} 100" preserveAspectRatio="none" role="img" aria-label="From ${fmt(v[0], f)} on ${items[0].label} to ${fmt(v[n - 1], f)} on ${items[n - 1].label}">` +
+    `<path class="ln" d="${path}"/></svg>${xl}<div class="cross" hidden></div></div>`;
+  const cross = el.querySelector(".cross");
+  hook(el, across(el, n), (i) => {
+    cross.hidden = false;
+    cross.style.left = x(i) + "%";
+    return `${esc(items[i].label)}<br><b>${fmt(v[i], f)}</b>`;
+  }, () => (cross.hidden = true));
+}
+// barChart: a bar an item ([{ label, value }]).
+function barChart(el, items, f, words) {
+  const v = items.map((d) => d.value), { y, grid } = scale(Math.max(...v), f);
+  el.innerHTML = `<div class="plot bars" role="img" aria-label="${esc(items.map((d) => d.label + " " + fmt(d.value, f)).join(", "))}">${grid}` +
+    items.map((d) => `<div class="col"><i style="top:${y(d.value)}%"></i><span class="xl">${esc(d.label)}</span></div>`).join("") + "</div>";
+  hook(el, across(el, v.length), (i) => `<b>${fmt(v[i], f)}</b> ${esc(items[i].label + " " + words)}`);
+}
+// donutChart: a whole in up to 5 parts ([{ name, value }]), and its legend.
+function donutChart(el, items, f, words) {
+  const sum = items.reduce((s, d) => s + d.value, 0) || 1, share = (d) => ((d.value / sum) * 100).toFixed(1) + "%";
+  const pt = (r, a) => (100 + r * Math.sin(a)).toFixed(2) + " " + (100 - r * Math.cos(a)).toFixed(2), key = (i) => `<i class="key" style="background:var(--c${i + 1})"></i>`;
+  let a = 0, s = "";
+  items.forEach((d, i) => {
+    const a0 = a, b = Math.min((a += (d.value / sum) * 2 * Math.PI), a0 + 6.283), big = +(b - a0 > Math.PI);
+    s += `<path data-i="${i}" style="fill:var(--c${i + 1})" d="M${pt(96, a0)}A96 96 0 ${big} 1 ${pt(96, b)}L${pt(66, b)}A66 66 0 ${big} 0 ${pt(66, a0)}Z"/>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 200 200" width="180" height="180" role="img" aria-label="${esc(items.map((d) => d.name + " " + share(d)).join(", "))}">${s}</svg>`;
+  $("#legend").innerHTML = items.map((d, i) => `<li>${key(i)}${esc(d.name)}<b>${share(d)}</b></li>`).join("");
+  hook(el, (e) => (e.target.dataset && e.target.dataset.i ? +e.target.dataset.i : -1),
+    (i) => `<b>${share(items[i])}</b> ${esc(items[i].name)} · ${fmt(items[i].value, f)} ${esc(words)}`);
+}
+
+// ===== The page =====
+const state = { range: START, sort: { col: "revenue", dir: -1 } };
+const COLS = [["name", "Product"], ["units", "Units"], ["revenue", "Revenue"], ["change", "Change"]];
+function rows() { // the table's rows for the range, sorted
+  const n = state.range, { col, dir } = state.sort;
+  return DATA.products.map((p) => { const u = total(p.units, n); return { name: p.name, units: u, revenue: u * p.price, change: change(u, total(p.units, n, n)) }; })
+    .sort((a, b) => dir * (col === "name" ? a.name.localeCompare(b.name) : a[col] - b[col]));
+}
+function sortBy(col, dir) { // the same header again turns it round; names A to Z first, numbers biggest first
+  state.sort = { col, dir: dir || (state.sort.col === col ? -state.sort.dir : col === "name" ? 1 : -1) };
+  const d = state.sort.dir;
+  $("#table").innerHTML = "<thead><tr>" + COLS.map(([k, t]) => `<th${k === col ? ` aria-sort="${d > 0 ? "ascending" : "descending"}"` : ""}><button data-sort="${k}">${t}${k === col ? (d > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("") +
+    "</tr></thead><tbody>" + rows().map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.units)}</td><td>${fmt(r.revenue, "money")}</td><td class="${r.change < 0 ? "bad" : "good"}">${pct(r.change)}</td></tr>`).join("") + "</tbody>";
+}
+function render() {
+  const n = state.range, L = DATA.dates.length, days = DATA.dates.slice(-n).map((_, i) => L - n + i);
+  $("#period").textContent = `${SHOP} · ${day(L - n)} – ${day(L - 1)}`;
+  for (const b of $("#ranges").children) b.setAttribute("aria-pressed", +b.dataset.range === n);
+  $("#kpis").innerHTML = METRICS.map((m) => {
+    const v = value(m, n), c = change(v, value(m, n, n));
+    return `<article class="card"><h2>${esc(m.label)}</h2><div class="value">${fmt(v, m.format)}</div>` +
+      `<div class="delta ${c ? ((c > 0) === (m.good !== "down") ? "good" : "bad") : ""}">${pct(c)} <small>vs the ${n} days before</small></div></article>`;
+  }).join("");
+  lineChart($("#line"), days.map((i) => ({ label: day(i), value: DATA.series[LINE.key][i] })), LINE.format);
+  const sums = Array(7).fill(0), count = Array(7).fill(0); // an average Monday, Tuesday… of the range
+  for (const i of days) { const w = (dayOf(DATA.dates[i]).getDay() + 6) % 7; sums[w] += DATA.series[BARS.key][i]; count[w]++; }
+  barChart($("#bars"), "Mon Tue Wed Thu Fri Sat Sun".split(" ").map((label, w) => ({ label, value: sums[w] / (count[w] || 1) })), BARS.format, "on average");
+  donutChart($("#donut"), DATA.sources.map((x) => ({ name: x.name, value: total(x.days, n) })), "int", "visitors");
+  sortBy(state.sort.col, state.sort.dir);
+}
+function setRange(n) { if (RANGES.includes(n)) { state.range = n; render(); } }
+
+// ===== Input =====
+$("#ranges").innerHTML = RANGES.map((n) => `<button data-range="${n}">${n} days</button>`).join("");
+$("#ranges").onclick = (e) => setRange(+e.target.dataset.range);
+$("#table").onclick = (e) => e.target.dataset.sort && sortBy(e.target.dataset.sort);
+window.dash = { DATA, METRICS, makeData, fmt, value, rows, render, setRange, sortBy, get range() { return state.range; } };
+render();
+</script>
+</body>
+</html>

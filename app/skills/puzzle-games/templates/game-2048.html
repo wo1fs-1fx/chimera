@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tile Merge</title>
+<style>
+  :root { --cell: min(18vmin, 104px); --gap: calc(var(--cell) * .12); --step: calc(var(--cell) + var(--gap)); }
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 14px; padding: 16px; box-sizing: border-box;
+    background: #101318; color: #eef1f4; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; }
+  header, footer { display: flex; align-items: center; gap: 8px; } h1 { margin: 0 auto 0 0; font-size: 30px; }
+  .box { min-width: 66px; background: #1a1f27; border-radius: 10px; padding: 4px 12px; text-align: center; font-size: 12px; color: #8a929c; }
+  .box b { display: block; font-size: 20px; color: #eef1f4; }
+  #board { position: relative; width: calc(var(--step) * 4 + var(--gap)); aspect-ratio: 1; background: #1a1f27; border-radius: 14px; touch-action: none; }
+  .tile { position: absolute; left: var(--gap); top: var(--gap); width: var(--cell); height: var(--cell); border-radius: 10px;
+    display: grid; place-items: center; font-weight: 800; transition: transform .1s ease-out; }
+  .empty { background: #232a35; } .new { animation: grow .2s ease-out; } .merged { animation: bump .2s ease-out; z-index: 2; }
+  @keyframes grow { from { scale: 0; } } @keyframes bump { 50% { scale: 1.14; } }
+  footer { justify-content: center; color: #8a929c; }
+  button { font: 700 15px system-ui, sans-serif; color: #eef1f4; background: #1e242e; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+  .main { background: #5fd3ff; color: #101318; } .dim { color: #8a929c; }
+  .over { position: fixed; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center;
+    padding: 24px; background: #0a0c10d8; }
+  .over h1 { margin: 0; font-size: 56px; } #end { background: #0a0c10b0; } .hide { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1>Tile Merge</h1><div class="box">Score<b id="score">0</b></div><div class="box">Best<b id="best">0</b></div></header>
+<div id="board"></div>
+<footer><button data-act="undo">Undo (U)</button><button data-act="start">New game (N)</button></footer>
+<div id="title" class="over">
+  <h1>Tile Merge</h1>
+  <div>Slide all the tiles one way. Two of the same number meet and merge into one: make a 2048.</div>
+  <div class="dim">Arrows, WASD or a swipe · U takes back one move · N starts again</div>
+  <button class="main" data-act="start">Play (Space)</button>
+</div>
+<div id="end" class="over hide">
+  <h1 id="end-title"></h1>
+  <div id="end-text"></div>
+  <div><button id="keep" class="main" data-act="keepGoing">Keep going (Space)</button> <button data-act="start">New game (N)</button></div>
+</div>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const SIZE = 4, GOAL = 2048, FOUR = 0.1; // SIZE × SIZE tiles; reaching GOAL wins; a new tile is a 4 this often, else a 2
+const BEST_KEY = "tile-merge-best";
+const COLORS = { 2: "#2a3546", 4: "#2f4560", 8: "#1f7a8c", 16: "#18949a", 32: "#2fa37a", 64: "#6fb043", 128: "#d1a92c",
+  256: "#e08e2b", 512: "#e46a2f", 1024: "#e2474e", 2048: "#d6337f" }; // and #8f5ce8 past that
+
+// ===== Saved best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Random numbers that can be repeated: game.seed(n) brings the same tiles again =====
+let seed = Date.now() % 2147483646 + 1;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ===== The game =====
+// cells[r][c] is a tile { v (its number), r, c, el (what shows it) } or null.
+const $ = (id) => document.getElementById(id), board = $("board");
+const DIRS = { left: [0, -1], right: [0, 1], up: [-1, 0], down: [1, 0] };
+const inside = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
+const game = {
+  state: "title", // title, playing, won (made GOAL: keep going?), over (no move left)
+  cells: [], score: 0, best: loadBest(), prev: null, kept: false, gone: [],
+  seed(n) { seed = n; },
+  start() { this.set([]); Object.assign(this, { prev: null, kept: false }); this.spawn(); this.spawn(); render(); },
+  values() { return this.cells.map((row) => row.map((t) => (t ? t.v : 0))); }, // the numbers, 0 for empty
+  // Set the tiles from rows of numbers (0: empty), for tests or a puzzle of your own.
+  set(rows, score = 0) {
+    for (const t of this.cells.flat()) if (t && t.el) t.el.remove();
+    this.cells = Array.from({ length: SIZE }, (_, r) => Array.from({ length: SIZE }, (_, c) => (rows[r] && rows[r][c] ? { v: rows[r][c], r, c } : null)));
+    Object.assign(this, { state: "playing", score });
+    this.check();
+    render();
+  },
+  spawn() { // a 2, or sometimes a 4, on an empty cell
+    const free = [];
+    this.cells.forEach((row, r) => row.forEach((t, c) => t || free.push([r, c])));
+    if (!free.length) return;
+    const [r, c] = free[Math.floor(random() * free.length)];
+    this.cells[r][c] = { v: random() < FOUR ? 4 : 2, r, c };
+  },
+  // Slide every tile as far as it goes; two of a number that meet merge, once a move. A move that changes nothing adds no tile.
+  move(dir) {
+    if (this.state !== "playing") return false;
+    const [dr, dc] = DIRS[dir], cells = this.cells, prev = { rows: this.values(), score: this.score };
+    const order = (d) => (d > 0 ? [...Array(SIZE).keys()].reverse() : [...Array(SIZE).keys()]); // from the side it slides to
+    let moved = false;
+    for (const t of cells.flat()) if (t) t.merged = false;
+    for (const r of order(dr)) for (const c of order(dc)) {
+      const t = cells[r][c];
+      if (!t) continue;
+      let nr = r, nc = c;
+      while (inside(nr + dr, nc + dc) && !cells[nr + dr][nc + dc]) { nr += dr; nc += dc; }
+      const next = inside(nr + dr, nc + dc) && cells[nr + dr][nc + dc];
+      cells[r][c] = null;
+      if (next && next.v === t.v && !next.merged) { // the two become one tile, worth both
+        cells[next.r][next.c] = { v: t.v * 2, r: next.r, c: next.c, merged: true };
+        this.score += t.v * 2;
+        this.gone.push(next, Object.assign(t, { r: next.r, c: next.c }));
+      } else cells[nr][nc] = Object.assign(t, { r: nr, c: nc });
+      moved = moved || t.r !== r || t.c !== c;
+    }
+    if (!moved) return false;
+    this.prev = prev;
+    this.spawn();
+    if (this.score > this.best) saveBest((this.best = this.score));
+    this.check();
+    render();
+    return true;
+  },
+  check() { // made GOAL, or no move left?
+    const v = this.values(), flat = v.flat();
+    if (!this.kept && flat.some((x) => x >= GOAL)) this.state = "won";
+    else if (!flat.includes(0) && !v.some((row, r) => row.some((x, c) => x === row[c + 1] || (r < SIZE - 1 && x === v[r + 1][c])))) this.state = "over";
+  },
+  keepGoing() { this.kept = true; this.state = "playing"; this.check(); render(); },
+  undo() { // one move back, once
+    if (!this.prev || this.state === "title") return;
+    const { rows, score } = this.prev;
+    this.prev = null;
+    this.set(rows, score);
+  },
+};
+window.game = game; // for tests and the console
+
+// ===== Drawing =====
+const at = (r, c) => `translate(calc(${c} * var(--step)), calc(${r} * var(--step)))`;
+board.innerHTML = '<div class="tile empty"></div>'.repeat(SIZE * SIZE);
+[...board.children].forEach((el, i) => (el.style.transform = at(Math.floor(i / SIZE), i % SIZE)));
+function render() {
+  const g = game;
+  for (const t of g.cells.flat()) {
+    if (!t) continue;
+    if (!t.el) { // a new tile grows in; a merged one bumps
+      t.el = board.appendChild(document.createElement("div"));
+      t.el.className = "tile " + (t.merged ? "merged" : "new");
+    }
+    const big = t.v < 100 ? 0.44 : t.v < 1000 ? 0.36 : 0.28;
+    Object.assign(t.el.style, { transform: at(t.r, t.c), background: COLORS[t.v] || "#8f5ce8", fontSize: `calc(var(--cell) * ${big})` });
+    t.el.textContent = t.v;
+  }
+  for (const t of g.gone) { // the two that merged slide under the new tile, then go
+    t.el.style.transform = at(t.r, t.c);
+    setTimeout(() => t.el.remove(), 120);
+  }
+  g.gone = [];
+  $("score").textContent = g.score;
+  $("best").textContent = g.best;
+  $("title").classList.toggle("hide", g.state !== "title");
+  $("end").classList.toggle("hide", g.state !== "won" && g.state !== "over");
+  $("keep").classList.toggle("hide", g.state !== "won");
+  $("end-title").textContent = g.state === "won" ? `You made ${GOAL}!` : "No moves left";
+  $("end-text").textContent = `Score ${g.score}` + (g.score >= g.best && g.score ? " · a new best!" : "");
+}
+
+// ===== Input: keys, swipes (pointer events) and buttons =====
+const KEYS = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down" };
+window.addEventListener("keydown", (e) => {
+  const g = game, k = e.code;
+  if (KEYS[k]) g.move(KEYS[k]);
+  else if ((k === "Space" || k === "Enter") && g.state !== "playing") g.state === "won" ? g.keepGoing() : g.start();
+  else if (k === "KeyU") g.undo();
+  else if (k === "KeyN") g.start();
+  else return;
+  e.preventDefault();
+});
+let swipe = null; // where a finger or the mouse went down on the board
+board.onpointerdown = (e) => { swipe = [e.clientX, e.clientY]; };
+window.addEventListener("pointermove", (e) => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe[0], dy = e.clientY - swipe[1];
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+  swipe = null; // one move a swipe
+  game.move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
+});
+window.addEventListener("pointerup", () => { swipe = null; });
+for (const b of document.querySelectorAll("[data-act]")) Object.assign(b, { onclick: () => game[b.dataset.act](), onpointerdown: (e) => e.preventDefault() });
+game.set([]);
+game.state = "title";
+render();
+</script>
+</body>
+</html>

@@ -44,9 +44,11 @@ def open_view(c, view, size):
 def type_and_send(c, text, long_task=False, device=None):
     c.eval("document.querySelector('#btn-new-chat').click()")
     time.sleep(0.8)
-    # "Run on": one chosen computer, or Any device (a long task must not be pinned to one computer)
-    c.eval("""(() => { const s = document.querySelector('#sel-device'); const want = %s; const o = want ? [...s.options].find(o => o.textContent.includes(want)) : s.options[0];
-      s.value = o.value; s.dispatchEvent(new Event('change', {bubbles: true})); })()""" % json.dumps(device or ""))
+    # The model picker lists each computer's models under its name: the first model of the chosen
+    # computer, or Best available (a long task must not be pinned to one computer)
+    c.eval("""(() => { const s = document.querySelector('#sel-model'); const want = %s;
+      const g = want ? [...s.querySelectorAll('optgroup')].find(g => g.label.includes(want)) : null;
+      s.value = g && g.querySelector('option') ? g.querySelector('option').value : ''; s.dispatchEvent(new Event('change', {bubbles: true})); })()""" % json.dumps(device or ""))
     c.eval("""(() => { const ta = document.querySelector('#prompt'); ta.focus(); ta.value = %s; ta.dispatchEvent(new Event('input', {bubbles: true}));
       const t = document.querySelector('#chk-task'); if (%s && !t.checked) t.click(); })()""" % (json.dumps(text), "true" if long_task else "false"))
     time.sleep(0.4)

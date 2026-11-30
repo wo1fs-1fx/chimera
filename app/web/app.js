@@ -115,9 +115,30 @@ function setView(v) {
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v}`));
   try { localStorage.setItem("chimera.view", v); } catch { /* private mode */ }
   if (v === "chat") enterChat();
-  if (v === "library") loadLibrary();
+  if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "models" && S) renderModels();
-  drivePoll(v === "models");
+  drivePoll(v === "models" && modelsTab === "advanced");
+  switch3dAwake(v === "network");
+}
+
+// ---------- the logo in 3D (chimera-3d/: pre-rendered clips with alpha) ----------
+// WebM in Chrome, Edge and Firefox, HEVC in Safari. Anywhere else the SVG marks
+// stay (the kit's WebP set isn't shipped). With reduced motion the player shows stills.
+const L3D = "chimera-3d/";
+const can3d = (() => { try { return !!window.ChimeraLogo3D && ChimeraLogo3D.pickFormat() !== "webp"; } catch { return false; } })();
+let sw3d = null; // the switch's player (renderDeck)
+function clip3d(el, name, loop) {
+  if (!can3d || !el) return null;
+  const p = ChimeraLogo3D.mount(el, { base: L3D, state: null });
+  p.play(name, { loop: !!loop });
+  return p;
+}
+// The switch's clips play only while the Network page shows.
+function switch3dAwake(on) {
+  if (!sw3d) return;
+  if (!on) { $$("#logo3d video").forEach((v) => v.pause()); return; }
+  const top = sw3d.top;
+  if (top && top.tagName === "VIDEO" && top.paused && !top.ended) top.play().catch(() => {});
 }
 
 // ---------- state stream ----------
@@ -153,21 +174,35 @@ function render() {
   if (drv.view) renderDrives();
 }
 
+// When this build was made (build_stamp.go), as the logo's small text and Settings say it.
+function builtWhen(iso, long) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleString(undefined, long ? { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
 function renderBar() {
+  const ver = $("#brand-ver");
+  if (ver && S) {
+    ver.textContent = S.version; // when the build was made is in its tooltip and Settings (the user's ask, Nov 28)
+    ver.title = `Chimera ${S.version}${S.built ? `, built ${builtWhen(S.built, true)}` : ""}`;
+  }
   const n = S.network;
-  let led = "led off", name = "Not in a network";
+  // Just whether this computer is in its network (its name in the tooltip); no credits,
+  // now that the network is only your own computers (the balances are in Activity's More).
+  let led = "led off", name = "Not in a network", tip = "";
   if (n.joined) {
-    name = n.name || "Network";
     led = n.ok ? "led ice" : "led brick";
-    if (!n.ok) name += ", can't reach the hub";
+    name = n.ok ? "Connected to network" : "Can't reach the network";
+    tip = `${n.name || "Network"}${S.hosting.enabled ? ", hosted on this computer" : n.address ? ` at ${n.address}` : ""}`;
   } else if (S.hosting.enabled) {
-    name = S.hosting.name || "Your network";
+    name = "Hosting a network";
+    tip = S.hosting.name || "";
   }
   $("#bar-led").className = led;
   $("#bar-net-name").textContent = name;
-  $("#bar-net").title = n.error || name;
-  $("#bar-credits").hidden = !(n.joined && n.ok);
-  $("#bar-credit-num").textContent = fmtCredits(n.balance);
+  $("#bar-net").title = n.error || tip || name;
+  $("#bar-credits").hidden = true;
 }
 
 // ---------- the deck: connect / disconnect ----------
@@ -180,6 +215,15 @@ function lendState() {
 function renderDeck() {
   const L = S.lending, st = lendState(), sw = $("#switch");
   sw.dataset.state = st;
+  // The 3D switch plays each change of state, then that state's loop (chimera-logo-3d.js).
+  if (can3d && !sw3d) {
+    sw3d = ChimeraLogo3D.mount($("#logo3d"), { base: L3D, state: st });
+    sw.classList.add("has3d");
+    if (view !== "network") setTimeout(() => view !== "network" && switch3dAwake(false), 600);
+  } else if (sw3d && sw3d.state !== st) {
+    sw3d.setState(st);
+    if (view !== "network") setTimeout(() => view !== "network" && switch3dAwake(false), 2600); // after its transition
+  }
   const net = S.network.name || "the network";
   $("#state-word").textContent = {
     disconnected: "Disconnected", connecting: "Connecting…", connected: "Connected",
@@ -282,7 +326,8 @@ function openDisconnectDialog() {
 
 // ---------- rack of devices ----------
 function deviceStatus(d) {
-  if (!d.online) return { led: "brick", text: d.last_seen_sec < 0 ? "Never connected" : `Offline, ${agoSec(d.last_seen_sec)}`, cls: "brick", off: true };
+  // A computer that's off is no fault (in a network of your own, the others are often off): grey, not red.
+  if (!d.online) return { led: "off", text: d.last_seen_sec < 0 ? "Offline" : `Offline, ${agoSec(d.last_seen_sec)}`, cls: "", off: true };
   if (!d.ollama_ok) return { led: "amber", text: "Ollama off", cls: "amber" };
   if (d.draining) return { led: "amber pulse", text: "Finishing up", cls: "amber" };
   if (d.lending && d.busy > 0) return { led: "ice pulse", text: d.slots > 1 ? `Busy, ${d.busy} of ${d.slots}` : "Running a step", cls: "ice" };
@@ -290,11 +335,14 @@ function deviceStatus(d) {
   return { led: "off", text: "Not lending", cls: "" };
 }
 
+// A model's name as lists show it: one from Hugging Face without its "hf.co/<who>/" (the
+// whole name is in the tooltip, and long ones are cut with … where they're shown).
+const shortModel = (n) => String(n || "").replace(/^(hf\.co|huggingface\.co)\/[^/]+\//, "");
 function unitHTML(d) {
   const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info);
   const models = (d.models || []).filter(canChat);
   const chips = models.slice(0, 4).map((m) =>
-    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.loaded ? ", loaded in memory" : ""}">${m.loaded ? '<span class="dot"></span>' : ""}${esc(m.name)}<em>${fmtGB(m.size)}</em></span>`).join("");
+    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.loaded ? ", loaded in memory" : ""}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
   const more = models.length > 4 ? `<span class="chip more">${models.length - 4} more</span>` : "";
   let slots = "";
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;
@@ -410,7 +458,7 @@ function renderMine() {
     else if (tooBig) right = `<span class="why" title="It would spill out of GPU memory, run slowly and time out">Too big to lend</span>`;
     else if (overLimit) right = `<span class="why">Over your ${set.max_model_gb} GB limit</span>`;
     else right = `<label><input type="checkbox" data-share="${esc(m.name)}" ${on ? "checked" : ""}><span>${on ? "Shared" : "Not shared"}</span></label>`;
-    return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span>${esc(m.name)}</span>${m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;
+    return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span title="${esc(m.name)}">${esc(shortModel(m.name))}</span>${m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;
   }).join("");
   $("#mine-note").textContent = `${lent} of ${o.models.length} shared when you connect`;
   setHTML(box, html);
@@ -491,12 +539,65 @@ function paintDownloads() {
 
 // ---------- models tab ----------
 function renderModels() {
+  renderOwned();
   renderFitPanel();
   renderPicks();
   renderCatalog();
   renderInstalled();
   renderTools();
   $("#pull-btn").disabled = S.ollama.status !== "running";
+}
+
+// ---------- Models: what's on this computer, what you can get, and the rest behind Advanced ----------
+let modelsTab = "mine";
+try { const t = localStorage.getItem("chimera.models.tab"); if (["mine", "browse", "advanced"].includes(t)) modelsTab = t; } catch { /* private mode */ }
+function setModelsTab(t) {
+  modelsTab = t;
+  $$("#view-models [data-mtab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mtab === t)));
+  $$("#view-models .mtab").forEach((p) => (p.hidden = p.id !== `mtab-${t}`));
+  try { localStorage.setItem("chimera.models.tab", t); } catch { /* private mode */ }
+  drivePoll(view === "models" && t === "advanced"); // the drives are only listed in Advanced
+}
+// Everything this computer has: its engines, then its Ollama models biggest first, each
+// with what it's for, its size, whether it's in memory, and Remove.
+const removing = new Set();
+function renderOwned() {
+  const box = $("#owned");
+  if (!box) return;
+  const o = S.ollama, engs = S.engines || [], rows = [];
+  for (const e of engs) {
+    let btn = "";
+    if (e.status === "ready" && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
+    else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
+    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
+  }
+  let note = "";
+  if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. Open it from Network.</p>`);
+  else {
+    const ms = [...o.models].sort((a, b) => (b.size || 0) - (a.size || 0));
+    for (const m of ms) {
+      const caps = m.caps || [];
+      const kind = isHelper(m) ? "Hydra 1.0: plans and reviews long tasks"
+        : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat"].filter(Boolean).join(", ")
+          : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
+      const busy = removing.has(m.name);
+      rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span></div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
+    }
+    if (!ms.length) rows.push(`<p class="blank">No Ollama models yet. Find one in Browse.</p>`);
+    note = `${plural(ms.length, "Ollama model")}, ${fmtGB(ms.reduce((n, m) => n + (m.size || 0), 0))} on disk`;
+  }
+  $("#owned-note").textContent = engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note;
+  setHTML(box, rows.join(""));
+}
+async function removeModel(name) {
+  const m = S.ollama.models.find((x) => x.name === name);
+  if (!m || removing.has(name)) return;
+  const extra = isHelper(m) ? "\n\nHydra 1.0 plans and reviews long tasks; without it they use the biggest model." : m.loaded ? "\n\nIt's in memory now, so it's let go first." : "";
+  if (!confirm(`Remove ${name} from this computer? Its ${fmtGB(m.size)} on disk is freed for good. You can download it again from Browse.${extra}`)) return;
+  removing.add(name); renderOwned();
+  try { const r = await api("POST", "/api/ollama/remove", { name }); toast(`Removed ${r.removed}`); } catch (e) { toast(e.message, true); }
+  removing.delete(name);
+  if (S) renderModels();
 }
 
 function renderFitPanel() {
@@ -741,8 +842,12 @@ function renderSettings() {
   $("#owner-hint").textContent = S.network.joined
     ? "Your name is tied to your credits in this network. Leave the network to change it."
     : "Friends see this next to your credits.";
+  // The network this computer hosts is named after it (Hub.FollowName).
+  const named = $("#net-named"), netName = (S.network && S.network.name) || "";
+  named.hidden = !(S.hosting && S.hosting.enabled && netName);
+  if (!named.hidden) named.textContent = netName === `${set.device_name}'s network` ? `The network you host is named after it: ${netName}.` : `The network you host is called ${netName}.`;
   $("#data-dir").textContent = S.data_dir;
-  $("#version").textContent = `Chimera ${S.version}`;
+  $("#version").textContent = `Chimera ${S.version}${S.built ? `, built ${builtWhen(S.built, true)}` : ""}`;
   const idle = $("[data-netsetting]");
   if (idle && document.activeElement !== idle && String(idle.value) !== String(S.network.verify_idle_min || "")) idle.value = S.network.verify_idle_min || "";
 }
@@ -751,19 +856,19 @@ function renderLibrarySettings() {
   const n = S.network, box = $("#settings-library");
   let html = `<h2 class="section-title">Library</h2>`;
   if (!n.joined) {
-    html += `<p class="fine">Join a network to share what works. Replies you rate 4 or 5 stars become reusable code, Blender scripts and lessons for everyone's long tasks.</p>`;
+    html += `<p class="fine">Join a network to share what works. Replies you give a thumbs up become reusable code, Blender scripts and lessons for everyone's long tasks.</p>`;
   } else if (n.admin) {
     const st = n.library || {};
     html += `<p class="fine">This computer hosts the network, so it reviews the library. ${plural(st.total || 0, "entry", "entries")}: ${st.verified || 0} verified, ${st.unverified || 0} being checked, ${st.flagged || 0} flagged.</p>
       <label class="row toggle"><span>Test library scripts on this computer</span><input type="checkbox" data-setting="run_tests" ${(S.profile&&S.profile.can_test)?"":"disabled"}></label>
       <p class="fine">When this computer is lending and idle, it test-runs Python and Blender scripts from the library to make sure they work. Each one runs in a sandbox with no network, your home folder hidden and writes allowed only in a throwaway folder; anything that deletes files, reaches the network or starts other programs is refused before it runs.${(S.profile&&S.profile.can_test)?"":" This computer can&#39;t make that sandbox (it needs macOS, or bwrap on Linux), so test runs stay off and entries wait for a computer that can."}</p>`;
   } else {
-    html += `<p class="fine">${esc(n.host || "The host")} hosts this network and reviews the library on the hosting computer. Rate replies 4 or 5 stars and say what worked to add to it.</p>`;
+    html += `<p class="fine">${esc(n.host || "The host")} hosts this network and reviews the library on the hosting computer. Give a reply a thumbs up and say what worked to add to it.</p>`;
   }
   const plugins = (S.profile && S.profile.plugins) || [], made = S.made_heads || [];
   html += `<h2 class="section-title spaced">Heads</h2>
     <label class="row toggle"><span>Let the pool use my Heads</span><input type="checkbox" data-setting="lend_plugins"></label>
-    <p class="fine">A Head is a tool installed on this computer that the whole pool can call — Perspective's studio shadows, an image generator in ComfyUI, a 3D-mesh maker. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their star ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they rate it 4 or 5 stars.</p>
+    <p class="fine">A Head is a tool installed on this computer that the whole pool can call — Perspective's studio shadows, an image generator in ComfyUI, a 3D-mesh maker. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they give it a thumbs up.</p>
     ${plugins.length ? `<ul class="plugin-list">${plugins.map((p) => `<li><span class="led ${p.have ? "ice" : "off"}"></span><span class="grow"><b>${esc(p.name)}</b> ${esc(p.version || "")}<span class="detail">${esc(p.have ? p.summary : "Can't run here: " + (p.note || ""))}</span></span><span class="head-btns">${made.includes(p.id) ? `<button class="btn small quiet" data-head-edit="${esc(p.id)}">Change</button>` : ""}<button class="btn small quiet" data-head-try="${esc(p.id)}">Try</button></span></li>`).join("")}</ul>` : `<p class="fine">No Heads installed yet.</p>`}
     ${(S.profile && S.profile.can_test === false) ? `<label class="row toggle"><span>Run Heads without a sandbox on this computer</span><input type="checkbox" data-setting="unsandboxed_heads" ${S.settings.unsandboxed_heads ? "checked" : ""}></label>
     <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed by hand; what arrives from the pool is just the picture or words it works on.</p>` : ""}
@@ -808,6 +913,7 @@ async function loadMemory() {
   memAt = at; // also after a failure, so it isn't asked again on every refresh
   memBusy = false;
   renderMemorySettings();
+  railSoon(); // Session shows it too
 }
 function renderMemorySettings() {
   const box = $("#settings-memory");
@@ -827,7 +933,7 @@ function renderMemorySettings() {
     <div class="mem-add"><input class="field" id="mem-new" maxlength="600" placeholder="Something to remember, like “I model machines in Blender 5.2”"><button type="button" class="btn" data-mem="add">Add</button></div>
     <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>
     <label class="row toggle mem-folder"><span>New chats read a notes file from their folder</span><input type="checkbox" id="mem-folder" ${mem.folder_files_off ? "" : "checked"}></label>
-    <p class="fine">A file called CHIMERA.md, AGENTS.md or CLAUDE.md at the top of a chat's folder, up to 20,000 characters. To keep one chat free of all your notes, use the Notes button at the top of that chat.</p>`);
+    <p class="fine">A file called CHIMERA.md, AGENTS.md or CLAUDE.md at the top of a chat's folder, up to 20,000 characters. To keep one chat free of all your notes, switch them off in that chat's Session, under Notes, where you can also see and change this memory and the folder's file.</p>`);
 }
 // Saves an entry, asking first when its words read like instructions to a model.
 async function saveMemoryEntry(method, path, body) {
@@ -839,10 +945,10 @@ async function saveMemoryEntry(method, path, body) {
   if (r.memory) mem = r.memory;
   return r;
 }
-async function memAction(act, id) {
+async function memAction(act, id, inp = $("#mem-new")) {
   try {
     if (act === "add") {
-      const inp = $("#mem-new"), text = inp.value.trim();
+      const text = inp.value.trim();
       if (!text) return;
       if (await saveMemoryEntry("POST", "/api/memory/entries", { text })) inp.value = "";
     } else if (act === "change") {
@@ -859,6 +965,7 @@ async function memAction(act, id) {
     }
   } catch (e) { toast(e.message, true); }
   renderMemorySettings();
+  railSoon();
 }
 // "remember that …" alone in the message box: saved to your memory, not sent to the model.
 async function rememberFromChat(text) {
@@ -978,7 +1085,7 @@ async function updateChatStart(id) {
   for (const m of sess.messages || []) chars += (m.content || "").length + (m.files_note || "").length;
   const tokens = Math.round(chars / 3), mins = Math.max(1, Math.round(tokens / 28 / 60));
   const what = sess.legacy
-    ? "It gets an engine's tools (reading its folder, having pictures there looked at) and your notes as they are now"
+    ? "It gets an engine's tools (reading and writing its folder, having pictures looked at, running scripts, checking pages, asking your other computers) and your notes as they are now"
     : "It starts again with Chimera's note, the tools and your notes as they are now";
   if (!confirm(`${what}. An engine like DeepSeek then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens, roughly ${plural(mins, "minute")}.\n\nUpdate “${sess.title}”?`)) return;
   try {
@@ -992,6 +1099,7 @@ async function saveSetting(el) {
   const key = el.dataset.setting;
   let v = el.type === "checkbox" ? el.checked : el.value;
   if (el.dataset.type === "int") v = parseInt(v, 10) || 1;
+  if (el.dataset.type === "int0") v = parseInt(v, 10) || 0;
   if (el.dataset.type === "float") v = Math.max(0, parseFloat(v) || 0);
   try {
     await api("POST", "/api/settings", { [key]: v });
@@ -1030,6 +1138,12 @@ function openSetup(step) {
   }
   const focus = step === "first" ? ($("#su-owner").value ? $("#su-host") : $("#su-owner")) : step === "join" ? $("#su-address") : $("#su-done");
   setTimeout(() => focus.focus(), 30);
+  if (can3d && !openSetup.gathered) { // the plates gather once, in 3D, where the SVG's did
+    openSetup.gathered = true;
+    $("svg.setup-mark").setAttribute("hidden", "");
+    $(".setup-mark3d").hidden = false;
+    clip3d($(".setup3d"), "setup_gather");
+  }
   if (step === "join") scanNetworks();
 }
 
@@ -1135,17 +1249,95 @@ function fileURL(f, m) {
   return f.url || `/api/files/${encodeURIComponent((m && m._session) || chat.current || "")}/${encodeURIComponent(f.id)}`;
 }
 function isImage(f) { return !f.mime || /^image\//.test(f.mime); }
+const isModel = (f) => f.mime === "model/gltf-binary" || /\.glb$/i.test(f.name || "");
+const DOWNLOAD_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.75v7.5M4.75 7.25L8 10.5l3.25-3.25M2.75 11v1.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fileDownload = (u, name) => `<a class="btn small quiet file-get" href="${esc(u)}" download="${esc(name)}">${DOWNLOAD_ICON}<span>Download</span></a>`;
+// The files with a message: a model a Head made (GLB) shows in 3D (model_viewer.go), then the
+// pictures, then the rest. Files download only from their own button, never from the space
+// around them.
 function filesHTML(m) {
   const fs = (m._previews || []).concat(m.files || []);
   if (!fs.length) return "";
   const mine = m.role === "user";
-  return `<div class="files${mine ? " sent" : ""}">${fs.map((f) => {
+  const models = mine ? [] : fs.filter(isModel);
+  const rest = fs.filter((f) => !models.includes(f));
+  const views = models.map((f) => {
+    const u = fileURL(f, m);
+    return `<figure class="model3d" data-src="${esc(u)}">
+      <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
+      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span><span class="grow"></span><button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
+  }).join("");
+  const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    if (!isImage(f)) return `<a class="file-link" href="${esc(u)}" download="${esc(f.name)}">${esc(f.name)}</a>`;
     return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
-      ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span><a class="btn small quiet" href="${esc(u)}" download="${esc(f.name)}">Save</a></figcaption>`}</figure>`;
-  }).join("")}</div>`;
+      ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
+  }).join("");
+  const others = rest.filter((f) => !isImage(f)).map((f) =>
+    `<div class="file-card"><span class="file-name">${esc(f.name)}${f.bytes ? `<span class="file-size"> · ${fmtBytes(f.bytes)}</span>` : ""}</span>${fileDownload(fileURL(f, m), f.name)}</div>`).join("");
+  return `<div class="files${mine ? " sent" : ""}">${views}${pictures}${others ? `<div class="file-cards">${others}</div>` : ""}</div>`;
 }
+
+// 3D previews mount when they're near the screen and unmount far from it, so a long chat holds
+// only a few WebGL views. Each is a sandboxed frame (model-viewer) that asks for its model's
+// bytes; the chat fetches them and hands them over.
+let modelsSeen = null;
+function watchModels(root) {
+  const boxes = $$(".model3d", root);
+  if (!boxes.length) return;
+  if (!modelsSeen) {
+    modelsSeen = new IntersectionObserver((entries) => {
+      for (const en of entries) (en.isIntersecting ? mountModel : unmountModel)(en.target);
+    }, { root: $("#messages"), rootMargin: "600px 0px" }); // measured in the chat's own scroller
+  }
+  boxes.forEach((b) => modelsSeen.observe(b));
+}
+function modelWait(box, words) {
+  const w = $(".model3d-wait span", box);
+  if (w) w.textContent = words;
+}
+function mountModel(box) {
+  const stage = $(".model3d-stage", box);
+  if (box._frame || !stage) return;
+  const f = document.createElement("iframe");
+  f.setAttribute("sandbox", "allow-scripts");
+  f.title = "3D preview";
+  f.src = "model-viewer";
+  stage.appendChild(f);
+  box._frame = f;
+  box._late = setTimeout(() => modelFailed(box, "The 3D preview needs the internet: it loads three.js from jsDelivr."), 30000);
+}
+function unmountModel(box) {
+  if (!box._frame || box.contains(document.fullscreenElement)) return;
+  clearTimeout(box._late);
+  box._frame.remove();
+  box._frame = null;
+  box.classList.remove("shown", "failed");
+  modelWait(box, "Loading the 3D preview…");
+}
+function modelFailed(box, words) {
+  clearTimeout(box._late);
+  box.classList.remove("shown");
+  box.classList.add("failed");
+  modelWait(box, words);
+}
+window.addEventListener("message", async (e) => {
+  const msg = e.data;
+  if (!msg || typeof msg.type !== "string" || !msg.type.startsWith("chimera-3d-")) return;
+  const box = $$(".model3d").find((b) => b._frame && b._frame.contentWindow === e.source);
+  if (!box) return;
+  if (msg.type === "chimera-3d-ready") {
+    try {
+      const r = await fetch(box.dataset.src);
+      if (!r.ok) throw new Error(`Chimera answered ${r.status}`);
+      const data = await r.arrayBuffer();
+      if (box._frame && box._frame.contentWindow === e.source) box._frame.contentWindow.postMessage({ type: "model", data }, "*", [data]);
+    } catch (err) { modelFailed(box, `Couldn't open the model: ${err.message}`); }
+  } else if (msg.type === "chimera-3d-shown") {
+    clearTimeout(box._late);
+    box.classList.remove("failed");
+    box.classList.add("shown");
+  } else modelFailed(box, `This model can't be shown in 3D: ${msg.message || ""}`);
+});
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
 const headPicture = (f) => /^image\/(png|jpeg|webp)$/.test(f.type) && f.size <= IMAGE_MAX;
@@ -1239,7 +1431,7 @@ function renderAttachments() {
   if (fs.length && !attachFits()) hint = `<p class="attach-hint warn">${esc(attachHint())}</p>`;
   else if (fs.length && eng) hint = `<p class="attach-hint">When you send, ${fs.length === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here load from it), and ${esc(eng.name)} is told what each one is.</p>` + prepSwitches(fs);
   setHTML(box, chips.join("") + hint);
-  $("#prompt").placeholder = !fs.length || !attachFits() ? "Ask something…" : eng ? "Ask about these files, or what to make with them…" : "What should a Head do with this picture? (e.g. add a soft studio shadow)";
+  $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : "What should a Head do with this picture? (e.g. add a soft studio shadow)";
 }
 // The switches for what an engine's files get first: GLBs for web pages and turntables
 // of the 3D models, and a line on what each picture shows. On unless switched off for the message.
@@ -1270,13 +1462,20 @@ function removeAttachment(key) {
   renderAttachments();
 }
 
-// The attach button: files or a folder for an engine, a picture for a Head.
+// The paperclip takes files and folders (for an engine), the picture button a picture
+// (for a Head, or among an engine's files).
+const filesNeed = "Files and folders go to this computer's engines, like DeepSeek: pick one below. A picture works with any model.";
 function syncAttachButton() {
-  const eng = attachEngine(), b = $("#btn-attach"), input = $("#file-attach");
-  b.textContent = eng ? "+ Files" : "+ Picture";
-  b.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : "Add a picture for a Head to work on (you can also paste or drop one)";
-  input.multiple = !!eng;
-  if (eng) input.removeAttribute("accept"); else input.accept = "image/png,image/jpeg,image/webp";
+  const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
+  files.classList.toggle("dim", !eng);
+  files.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed;
+  pic.title = eng ? "Add pictures (or drop or paste them)" : "Add a picture for a Head to work on (you can also paste or drop one)";
+}
+function pickFiles(pictures) {
+  const input = $("#file-attach");
+  input.multiple = !!attachEngine();
+  if (pictures) input.accept = "image/png,image/jpeg,image/webp"; else input.removeAttribute("accept");
+  input.click();
 }
 
 // uploadFiles copies a message's files into Chimera, four at a time, and gives
@@ -1502,31 +1701,70 @@ async function refreshAttached(sid, idx, el) {
 // and only these become HTML: headings, paragraphs, lists (nested by indent, with
 // task boxes), quotes, tables, rules, code blocks (with their own toolbar), inline
 // code, bold, italics, strikethrough, and http, https and mailto links.
+// opts.edit offers Edit on its code blocks; opts.original is the reply as the model
+// wrote it, when you've changed its code.
 function md(src, opts = {}) {
-  let text = String(src || "").replace(/\r\n?/g, "\n");
+  const was = opts.edit && opts.original ? messageParts(opts.original).filter(isCodePart) : null;
+  let n = 0;
+  return messageParts(src, opts.live).map((p) => {
+    if (!isCodePart(p)) return mdBlocks(p.text);
+    const k = n++;
+    return codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined);
+  }).join("");
+}
+const isCodePart = (p) => p.code !== undefined;
+// A message in parts: its words, and its code blocks with their fences as written.
+// md() draws these and an edit writes one back, so both read a message the same way.
+function messageParts(src, live = false) {
+  const text = String(src || "").replace(/\r\n?/g, "\n");
   // A whole page written out without a code fence still gets shown as one.
   if (!/^\s{0,3}(```|~~~)/m.test(text)) {
-    const doc = text.match(/<!doctype html[\s\S]*?<\/html>/i) || (opts.live ? text.match(/<!doctype html[\s\S]*$/i) : null);
-    if (doc) text = text.slice(0, doc.index) + "\n```html\n" + doc[0] + (opts.live && !/<\/html>/i.test(doc[0]) ? "" : "\n```\n") + text.slice(doc.index + doc[0].length);
+    const doc = text.match(/<!doctype html[\s\S]*?<\/html>/i) || (live ? text.match(/<!doctype html[\s\S]*$/i) : null);
+    if (doc) {
+      return [{ text: text.slice(0, doc.index) }, { code: doc[0], lang: "html", closed: !live || /<\/html>/i.test(doc[0]), bare: true },
+        { text: text.slice(doc.index + doc[0].length) }];
+    }
   }
-  const lines = text.split("\n"), out = [];
-  let buf = [], n = 0;
-  const flush = () => { if (buf.length) { out.push(mdBlocks(buf.join("\n"))); buf = []; } };
+  const lines = text.split("\n"), parts = [];
+  let buf = [];
+  const flush = () => { if (buf.length) { parts.push({ text: buf.join("\n") }); buf = []; } };
   for (let i = 0; i < lines.length;) {
     const f = lines[i].match(/^(\s{0,3})(`{3,}|~{3,})\s*([\w+#.-]*)/);
     if (!f) { buf.push(lines[i++]); continue; }
     flush();
-    const fence = f[2], lang = f[3].toLowerCase(), indent = f[1].length, code = [];
+    const fence = f[2], lang = f[3].toLowerCase(), indent = f[1].length, code = [], start = i;
     const close = new RegExp(`^\\s{0,3}\\${fence[0]}{${fence.length},}\\s*$`);
     let closed = false;
     for (i++; i < lines.length; i++) {
       if (close.test(lines[i])) { closed = true; i++; break; }
       code.push(indent ? lines[i].replace(new RegExp(`^ {0,${indent}}`), "") : lines[i]);
     }
-    out.push(codeBlock(code.join("\n"), lang, n++, closed, opts));
+    parts.push({ code: code.join("\n"), lang, closed, fence, indent, raw: lines.slice(start, i).join("\n") });
   }
   flush();
-  return out.join("");
+  return parts;
+}
+// The message with its nth code block holding new code, the rest as it was written.
+// A block that was cut off gets its closing fence: it's yours now, and whole.
+function withCodeBlock(src, n, code) {
+  const parts = messageParts(src);
+  let k = -1;
+  const i = parts.findIndex((p) => isCodePart(p) && ++k === n);
+  if (i < 0) return null;
+  const p = parts[i];
+  code = code.replace(/\r\n?/g, "\n");
+  // A line of the new code that would close the fence early gets a longer one.
+  let fence = p.fence || "```";
+  while (new RegExp(`^\\s{0,3}\\${fence[0]}{${fence.length},}\\s*$`, "m").test(code)) fence += fence[0];
+  if (p.bare) { // written out with no fence: it gets one, so where it ends is clear
+    const before = parts[0].text, after = parts[2].text;
+    return `${before}${before && !before.endsWith("\n") ? "\n" : ""}${fence}html\n${code}\n${fence}${after && !after.startsWith("\n") ? "\n" : ""}${after}`;
+  }
+  const pad = " ".repeat(p.indent);
+  const head = p.raw.split("\n", 1)[0].replace(p.fence, fence);
+  const tail = p.closed && fence === p.fence ? p.raw.slice(p.raw.lastIndexOf("\n") + 1) : pad + fence;
+  const block = `${head}\n${code.split("\n").map((l) => (l ? pad + l : l)).join("\n")}\n${tail}`;
+  return parts.map((q, j) => (j === i ? block : isCodePart(q) ? q.raw : q.text)).join("\n");
 }
 function mdInline(t) {
   const codes = [];
@@ -1625,18 +1863,30 @@ function mdTable(rows, sep) {
 const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", javascript: "js", ts: "ts", typescript: "ts", json: "json", python: "py", py: "py", bash: "sh", sh: "sh", zsh: "sh", shell: "sh", go: "go", rust: "rs", c: "c", cpp: "cpp", java: "java", swift: "swift", sql: "sql", yaml: "yaml", yml: "yaml", xml: "xml", md: "md", markdown: "md", glsl: "glsl", lua: "lua", ruby: "rb", php: "php" };
 const isPageCode = (lang, code) => lang === "html" || lang === "htm" || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code));
 const isSVGCode = (lang, code) => lang === "svg" || (lang === "xml" && /^\s*<svg[\s>]/i.test(code)) || (!lang && /^\s*<svg[\s>]/i.test(code));
-function codeBlock(code, lang, n, closed, opts) {
+function codeBlock(code, lang, n, closed, opts, was) {
+  if (lang === "chimera-characters") { // a request for characters (characters.go), read as a list
+    let list = null;
+    try { const j = JSON.parse(code); list = Array.isArray(j) ? j : j.characters; } catch { /* still being written, or not a list: shown as code */ }
+    if (Array.isArray(list) && list.length && list.every((c) => c && (c.look || c.description))) {
+      return `<div class="char-ask">${PEOPLE_ICON}<div><b>Asked Chimera for ${plural(list.length, "character")}</b><ul>${list.map((c) => `<li><code>${esc(c.name || "character")}</code> ${esc(c.look || c.description)}</li>`).join("")}</ul></div></div>`;
+    }
+  }
   const lines = code ? code.split("\n").length : 0;
   const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
   // A finished page or drawing can be shown; a whole page is shown straight away.
   const preview = closed && !opts.live && (page || svg) ? (svg || /<!doctype html|<html[\s>]/i.test(code) ? "auto" : "manual") : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
+  // Colored as it's written too, unless it's long: then once it's finished (highlight.js).
+  const colored = opts.live && !closed && lines > 300 ? esc(code) : highlightCode(code, lang, closed);
+  const edit = opts.edit ? `<button type="button" data-code-act="edit" title="Change this code yourself">Edit</button>` : "";
+  const edited = opts.edit && was !== undefined && was !== code
+    ? `<span class="code-edited">edited by you</span><button type="button" class="code-putback" data-code-act="putback" title="Put back the code the model wrote">Put back</button>` : "";
   return `<div class="code${long ? " long" : ""}" data-code="${n}" data-lang="${esc(lang)}"${preview ? ` data-preview="${preview}"` : ""}>
-<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span><span class="code-tools">${tabs}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
-<pre><code>${esc(code)}</code></pre>${long ? `<button type="button" class="code-more" data-code-act="more">Show all ${fmtNum(lines)} lines</button>` : ""}</div>`;
+<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
+<pre><code>${colored}</code></pre>${long ? `<button type="button" class="code-more" data-code-act="more">Show all ${fmtNum(lines)} lines</button>` : ""}</div>`;
 }
-function codeText(block) { return $("pre code", block).textContent; }
+function codeText(block) { return $(":scope > pre > code", block).textContent; }
 async function copyText(text, what = "Copied") {
   try { await navigator.clipboard.writeText(text); toast(what); }
   catch { toast("Couldn't copy. Select it and copy by hand.", true); }
@@ -1660,6 +1910,98 @@ const pageHTML = (block) => {
     ? `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;background:#fff}svg{max-width:100%;max-height:100vh}</style>${code}` : code;
 };
 
+// A page that loads its own scripts or styles by name (<script src="game.js">, <link href="style.css">)
+// that the same reply wrote as blocks of their own: those blocks go into the page, so it plays here
+// with no folder to load them from (Nov 27, the user's ask). A block is known by the path written
+// above it (Save files' rules), else by a first line naming it ("// game.js"), else, when the page
+// loads one script and the reply has one, that one.
+function bundledPage(block) {
+  let html = pageHTML(block);
+  const msg = block.closest(".msg"), joined = [];
+  if (!msg || !/<script[^>]*\bsrc=|<link[^>]*\bstylesheet/i.test(html)) return { html, joined };
+  const labelled = fileBlocks((msg._m && msg._m.content) || "");
+  const blocks = $$(".code", msg).filter((b) => b !== block).map((b) => {
+    const code = codeText(b), lang = (b.dataset.lang || "").toLowerCase();
+    const hit = labelled.find((f) => f.content.trim() === code.trim());
+    const first = /^\s*(?:\/\/|\/\*|#|<!--)\s*([\w./-]+\.(?:m?js|css))\b/i.exec(code.split("\n", 1)[0]);
+    const name = (hit && hit.path) || (first && first[1]) || "";
+    const kind = /\.css$/i.test(name) || lang === "css" ? "css" : /\.m?js$/i.test(name) || /^(js|javascript|mjs)$/.test(lang) ? "js" : "";
+    return { code, name: name.split("/").pop().toLowerCase(), kind, used: false };
+  }).filter((b) => b.kind);
+  const local = (u) => u && !/^[a-z][a-z0-9+.-]*:|^\/\//i.test(u);
+  const pick = (kind, url, alone) => {
+    const base = url.split(/[?#]/)[0].split("/").pop().toLowerCase();
+    return blocks.find((b) => b.kind === kind && !b.used && b.name === base) || (alone ? blocks.find((b) => b.kind === kind && !b.used && !b.name) || blocks.find((b) => b.kind === kind && !b.used) : null);
+  };
+  const scripts = [...html.matchAll(/<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi)].filter((m) => local(m[2]));
+  for (const m of scripts) {
+    const b = pick("js", m[2], scripts.length === 1 && blocks.filter((x) => x.kind === "js").length === 1);
+    if (!b) continue;
+    b.used = true; joined.push(b.name || m[2]);
+    const type = /\btype=["']module["']/i.test(m[1] + m[3]) ? ' type="module"' : "";
+    html = html.replace(m[0], () => `<script${type}>\n${b.code.replace(/<\/script/gi, "<\\/script")}\n</script>`);
+  }
+  const links = [...html.matchAll(/<link\b[^>]*\brel=["']?stylesheet["']?[^>]*>/gi)].map((m) => [m[0], (/\bhref=["']([^"']+)["']/i.exec(m[0]) || [])[1]]).filter(([, u]) => local(u));
+  for (const [tag, url] of links) {
+    const b = pick("css", url, links.length === 1 && blocks.filter((x) => x.kind === "css").length === 1);
+    if (!b) continue;
+    b.used = true; joined.push(b.name || url);
+    html = html.replace(tag, () => `<style>\n${b.code.replace(/<\/style/gi, "<\\/style")}\n</style>`);
+  }
+  return { html, joined };
+}
+
+// The pages an engine wrote or changed with its tools in a reply (write_file, edit_file),
+// by their path in the chat's folder, in the order it first touched them. They're shown
+// under the reply from the folder itself (pagesHTML), so the model never writes one out
+// again for the chat to show it (the user's ask, Nov 29).
+function pagesWritten(m) {
+  const pages = new Map();
+  for (const r of m.rounds || []) for (const c of r.calls || []) {
+    if (c.error || (c.name !== "write_file" && c.name !== "edit_file")) continue;
+    let a = c.args;
+    if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = null; } }
+    const p = String(c.file || (a && a.path) || "").trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+    if (!/\.html?$/i.test(p)) continue;
+    const k = p.toLowerCase(), had = pages.get(k) || { path: p, wrote: false };
+    if (c.name === "write_file") had.wrote = true;
+    pages.set(k, had);
+  }
+  return [...pages.values()];
+}
+// A page a later reply changed again is shown there; an earlier reply offers it with a button.
+function markLaterPages(msgs) {
+  const later = new Set();
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role !== "assistant") continue;
+    msgs[i]._pagesLater = new Set(later);
+    for (const p of pagesWritten(msgs[i])) later.add(p.path.toLowerCase());
+  }
+}
+function pagesHTML(m) {
+  if (m.status === "pending") return ""; // shown once the reply is done with it
+  const later = m._pagesLater || new Set();
+  return pagesWritten(m).map((p) => {
+    const again = later.has(p.path.toLowerCase());
+    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : ""}`;
+    return `<div class="pagefile" data-preview="${again ? "manual" : "auto"}" data-page-path="${esc(p.path)}">
+<div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine">${what}</span><span class="grow"></span>${again ? `<button type="button" class="btn small quiet" data-code-act="preview">Show it</button>` : ""}</div></div>`;
+  }).join("");
+}
+// A page from the chat's folder: the server reads it, and what it loads, from there each
+// time it's asked for, so Reload shows the newest version.
+async function showPageFile(block, box) {
+  const msg = block.closest(".msg");
+  let r;
+  try { r = await api("POST", "/api/preview", { session_id: (msg && msg._m && msg._m._session) || chat.current || "", path: block.dataset.pagePath }); }
+  catch (e) { box.innerHTML = `<p class="err">${toolLineHTML(e.message)}</p>`; return; }
+  box.innerHTML = `<div class="preview-bar"><span class="fine">As it is there now. Reload shows any later change.</span><span class="grow"></span>
+    <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
+    <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
+    <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a></div>
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}" title="${esc(block.dataset.pagePath)}"></iframe>`;
+}
+
 // Shows a finished page from a chat in a sandboxed frame. The page and the
 // files next to it (in the chat's folder) are served from a one-off address
 // that runs on an origin of its own, so it can't reach Chimera.
@@ -1671,16 +2013,20 @@ async function showPreview(block) {
   box.className = "preview";
   box.innerHTML = `<p class="blank">Opening the page…</p>`;
   block.appendChild(box);
+  if (block.dataset.pagePath) { await showPageFile(block, box); return; }
   let r;
-  try { r = await api("POST", "/api/preview", { session_id: chat.current || "", html: pageHTML(block) }); }
+  const page = bundledPage(block);
+  try { r = await api("POST", "/api/preview", { session_id: chat.current || "", html: page.html }); }
   catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const folderNote = r.folder ? "" : `<span class="fine">This chat has no folder, so pictures and files the page links to won't show. <button type="button" class="link small" data-chat-act="folder">Pick a folder</button></span>`;
-  box.innerHTML = `<div class="preview-bar">${folderNote}<span class="grow"></span>
+  const joinedNote = page.joined.length ? `<span class="fine">Put together with ${esc(listWords(page.joined))} from this reply.</span>` : "";
+  const needsFiles = /\b(?:src|href)=["'](?![a-z][a-z0-9+.-]*:|\/\/|#|["'])/i.test(page.html); // still loads files of its own
+  const folderNote = r.folder || !needsFiles ? "" : `<span class="fine">This chat has no folder, so pictures and files the page links to won't show. <button type="button" class="link small" data-chat-act="folder">Pick a folder</button></span>`;
+  box.innerHTML = `<div class="preview-bar">${joinedNote}${folderNote}<span class="grow"></span>
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
     <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a>
     ${chat.current ? `<button type="button" class="btn small quiet" data-code-act="save">Save to folder</button>` : ""}</div>
-    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
+    <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
 }
 function showCode(block) {
   block.classList.remove("previewing");
@@ -1694,7 +2040,7 @@ function toggleFullscreen(p) {
 // A page shown full screen keeps its bar on top, with a way back out.
 document.addEventListener("fullscreenchange", () => {
   const fs = document.fullscreenElement;
-  $$('[data-code-act="full"]').forEach((b) => {
+  $$('[data-code-act="full"], [data-model-act="full"]').forEach((b) => {
     const on = !!fs && fs.contains(b);
     b.textContent = on ? "Exit full screen (Esc)" : "Full screen";
     b.classList.toggle("exit-full", on);
@@ -1702,7 +2048,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 let previewSeen = null;
 function watchPreviews(root) {
-  const autos = $$('.code[data-preview="auto"]', root);
+  const autos = $$('.code[data-preview="auto"], .pagefile[data-preview="auto"]', root);
   if (!autos.length) return;
   if (!previewSeen) {
     previewSeen = new IntersectionObserver((entries) => {
@@ -1719,7 +2065,7 @@ async function savePage(block, overwrite = false, name = "index.html") {
   if (!chat.current) return;
   if (!chat.sess || !chat.sess.folder) { toast("Pick a folder for this chat first: the page is saved there.", true); openFolderMenu(); return; }
   try {
-    const r = await api("POST", `/api/sessions/${chat.current}/save-page`, { name, html: pageHTML(block), overwrite });
+    const r = await api("POST", `/api/sessions/${chat.current}/save-page`, { name, html: bundledPage(block).html, overwrite }); // with the reply's own scripts and styles put in
     toast(`Saved ${r.name} in ${folderName(chat.sess.folder)}`);
     block.dataset.saved = r.name;
   } catch (e) {
@@ -1733,7 +2079,7 @@ async function savePage(block, overwrite = false, name = "index.html") {
   }
 }
 async function codeAction(t) {
-  const block = t.closest(".code");
+  const block = t.closest(".code, .pagefile");
   if (!block) return;
   switch (t.dataset.codeAct) {
     case "copy": copyText(codeText(block), "Copied the code"); break;
@@ -1744,7 +2090,245 @@ async function codeAction(t) {
     case "reload": { const f = $("iframe", block); if (f) f.src = f.src; break; }
     case "full": toggleFullscreen($(".preview", block)); break;
     case "save": savePage(block); break;
+    case "edit": editCode(block); break;
+    case "cancel-edit": cancelCode(block); break;
+    case "save-edit": saveCode(block); break;
+    case "putback": putBackCode(block); break;
   }
+}
+
+// ---------- changing a reply's code ----------
+// Edit turns a block into an editor with the same colors. Save writes the code back into
+// the reply (code_edit.go), so Copy, Download, the preview, Save files and the model on
+// your next message all get your version; what the model wrote is kept, for Put back.
+// Changes not saved yet are kept while this window is open, should the chat be redrawn.
+const codeDrafts = new Map(); // "chat:message:block" → { from, text }
+window.addEventListener("beforeunload", (e) => { if (codeDrafts.size) { e.preventDefault(); e.returnValue = ""; } });
+const replyAt = (msg) => ({ sid: (msg._m && msg._m._session) || chat.current, idx: Number(msg.dataset.index) });
+// The reply as it's saved: an edit is written into exactly that.
+async function savedReply(msg) {
+  const { sid, idx } = replyAt(msg);
+  const m = (await api("GET", `/api/sessions/${sid}`)).messages[idx];
+  if (!m || m.role !== "assistant" || m.status === "pending") throw new Error("That reply is still being written.");
+  return m;
+}
+const blockIn = (content, n) => messageParts(content).filter(isCodePart)[n];
+
+async function editCode(block) {
+  const msg = block.closest(".msg");
+  if (!msg || !msg._m || block.classList.contains("editing") || block._opening) return;
+  const n = Number(block.dataset.code), { sid, idx } = replyAt(msg);
+  let m;
+  block._opening = true;
+  try { m = await savedReply(msg); }
+  catch (e) { toast(e.message, true); return; }
+  finally { block._opening = false; }
+  if (!block.isConnected) return;
+  const span = blockIn(m.content, n);
+  if (!span || span.code !== codeText(block)) { toast("This reply has changed. Open the chat again, then edit it.", true); return; }
+  Object.assign(msg._m, { content: m.content, as_written: m.as_written || "" });
+
+  const from = span.code, key = `${sid}:${idx}:${n}`, draft = codeDrafts.get(key);
+  const lang = codeLang(from, block.dataset.lang), unit = indentUnit(from, lang);
+  const watching = block.classList.contains("previewing"); // back to the preview afterwards
+  showCode(block);
+  const pre = $(":scope > pre", block), top = pre.scrollTop, left = pre.scrollLeft;
+  const box = document.createElement("div");
+  box.className = "code-edit";
+  box.innerHTML = `<div class="ce-scroll"><div class="ce-nums" aria-hidden="true"></div><div class="ce-stack"><div class="ce-paint" aria-hidden="true"></div><textarea class="ce-input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="The code"></textarea></div></div>
+<div class="ce-foot"><span class="ce-where"></span><span class="grow"></span><span>${/Mac/.test(navigator.platform) ? "⌘" : "Ctrl+"}S saves · Esc cancels · Tab indents</span></div>`;
+  pre.after(box);
+  $(":scope > .code-head", block).insertAdjacentHTML("beforeend", `<span class="ce-tools"><button type="button" class="btn small quiet" data-code-act="cancel-edit">Cancel</button><button type="button" class="btn small primary" data-code-act="save-edit">Save</button></span>`);
+  block.classList.add("editing");
+  const ta = $(".ce-input", box), paintEl = $(".ce-paint", box), nums = $(".ce-nums", box), where = $(".ce-where", box), scroll = $(".ce-scroll", box);
+  ta.value = draft && draft.from === from ? draft.text : from;
+  block._edit = { from, ta, key, watching };
+  let count = 0;
+  const paint = () => {
+    const v = ta.value;
+    // A very long file is typed plain, so every key stays quick.
+    paintEl.innerHTML = (v.length > 150000 ? esc(v) : highlightCode(v, block.dataset.lang, false)) + (!v || v.endsWith("\n") ? " " : "");
+    const lines = v.split("\n").length;
+    if (lines !== count) { count = lines; nums.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n"); }
+    ta.scrollTop = ta.scrollLeft = 0; // the box around it scrolls, not the text box itself
+  };
+  const before = () => ta.value.slice(0, ta.selectionDirection === "backward" ? ta.selectionStart : ta.selectionEnd);
+  const place = () => {
+    const b = before();
+    where.textContent = `Line ${fmtNum(b.split("\n").length)}, column ${fmtNum(b.length - b.lastIndexOf("\n"))}`;
+  };
+  // The cursor kept in view as you type or move it: the browser can't do it alone, since
+  // the text box grows only after each key, and the line numbers cover its left side.
+  let charW = 0, lineH = 0;
+  const follow = () => {
+    if (!charW) {
+      const probe = document.createElement("span");
+      probe.textContent = "0".repeat(40);
+      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+      scroll.appendChild(probe);
+      charW = probe.getBoundingClientRect().width / 40;
+      probe.remove();
+      lineH = parseFloat(getComputedStyle(scroll).lineHeight);
+    }
+    const b = before(), line = b.slice(b.lastIndexOf("\n") + 1);
+    let col = 0;
+    for (const ch of line) col += ch === "\t" ? 4 - (col % 4) : 1;
+    const y = 12 + (b.split("\n").length - 1) * lineH, x = 12 + col * charW, room = scroll.clientWidth - nums.offsetWidth;
+    if (y < scroll.scrollTop) scroll.scrollTop = y - 12;
+    else if (y + lineH > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = y + lineH + 12 - scroll.clientHeight;
+    if (x < scroll.scrollLeft + 4) scroll.scrollLeft = x - 40;
+    else if (x > scroll.scrollLeft + room - 16) scroll.scrollLeft = x - room + 48;
+  };
+  ta.addEventListener("input", () => {
+    paint(); place(); follow();
+    if (ta.value === from) codeDrafts.delete(key); else codeDrafts.set(key, { from, text: ta.value });
+  });
+  for (const ev of ["keyup", "mouseup", "focus", "selectionchange"]) ta.addEventListener(ev, place);
+  ta.addEventListener("keyup", (e) => { if (/^(Arrow|Home|End|Page)/.test(e.key)) follow(); });
+  ta.addEventListener("scroll", () => { ta.scrollTop = ta.scrollLeft = 0; });
+  ta.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key.toLowerCase() === "s" || e.key === "Enter")) { e.preventDefault(); e.stopPropagation(); saveCode(block); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelCode(block); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (e.key === "Tab") { e.preventDefault(); indentLines(ta, unit, e.shiftKey); }
+    else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); newLine(ta, unit, lang); }
+  });
+  paint();
+  ta.setSelectionRange(0, 0);
+  ta.focus({ preventScroll: true });
+  scroll.scrollTop = top; scroll.scrollLeft = left; // where you were reading
+  place();
+  if (draft && draft.from === from) toast("Your unsaved changes are still here.");
+}
+
+function closeCodeEditor(block) {
+  if (block._edit) codeDrafts.delete(block._edit.key);
+  block._edit = null;
+  block.classList.remove("editing");
+  $(":scope > .code-edit", block)?.remove();
+  $(":scope > .code-head > .ce-tools", block)?.remove();
+}
+function cancelCode(block) {
+  const ed = block._edit;
+  if (!ed || (ed.ta.value !== ed.from && !confirm("Throw away your changes to this code?"))) return;
+  closeCodeEditor(block);
+  if (ed.watching) showPreview(block);
+  $('[data-code-act="edit"]', block)?.focus({ preventScroll: true });
+}
+async function saveCode(block) {
+  const ed = block._edit, msg = block.closest(".msg");
+  if (!ed || !msg || ed.saving) return;
+  if (ed.ta.value === ed.from) { cancelCode(block); return; }
+  ed.saving = true;
+  try {
+    const m = await savedReply(msg), n = Number(block.dataset.code);
+    // Another block of it may have been saved since: write into the reply as it is now.
+    const span = blockIn(m.content, n);
+    if (!span || span.code !== ed.from) throw new Error("This block has changed since you started. Copy your version, then open the chat again.");
+    await changeReply(msg, block, { before: m.content, content: withCodeBlock(m.content, n, ed.ta.value) });
+    toast("Saved. Your version is what the chat has now.");
+  } catch (e) { toast(e.message, true); ed.saving = false; }
+}
+async function putBackCode(block) {
+  const msg = block.closest(".msg");
+  if (!msg || !confirm("Put back the code the model wrote here? Your change to it is lost.")) return;
+  try {
+    const m = await savedReply(msg), n = Number(block.dataset.code);
+    const was = m.as_written && blockIn(m.as_written, n);
+    if (!was) throw new Error("There's nothing to put back.");
+    const content = withCodeBlock(m.content, n, was.code);
+    // Nothing else of yours left in it: back to exactly what the model wrote.
+    const codes = (s) => JSON.stringify(messageParts(s).filter(isCodePart).map((p) => p.code));
+    await changeReply(msg, block, codes(content) === codes(m.as_written) ? { before: m.content, restore: true } : { before: m.content, content });
+    toast("Put back what the model wrote.");
+  } catch (e) { toast(e.message, true); }
+}
+async function changeReply(msg, block, change) {
+  const { sid, idx } = replyAt(msg), watching = !!(block._edit && block._edit.watching);
+  const r = await api("PUT", `/api/sessions/${sid}/messages/${idx}/content`, change);
+  closeCodeEditor(block);
+  redrawCode(msg, r, block.dataset.code, watching);
+  if (r.summarized) toast("Saved. This reply is in the part the model only gets as a summary, so it won't see your change.");
+  railSoon();
+}
+// The reply's code blocks as they are now, each drawn again in place (the rest of the
+// reply stays as it is). Pages showing are shown again: one may load another's script.
+function redrawCode(msg, r, changed, watching) {
+  const m = msg._m;
+  m.content = r.content;
+  m.as_written = r.as_written || "";
+  const was = m.as_written ? messageParts(m.as_written).filter(isCodePart) : null;
+  const parts = messageParts(m.content).filter(isCodePart);
+  const showing = [];
+  for (const old of $$(":scope > .body > .code", msg)) {
+    const k = Number(old.dataset.code), p = parts[k];
+    if (!p || old.classList.contains("editing")) continue;
+    const holder = document.createElement("div");
+    holder.innerHTML = codeBlock(p.code, p.lang, k, p.closed, { edit: true }, was && was[k] ? was[k].code : undefined);
+    const fresh = holder.firstElementChild;
+    if (old.dataset.shown || old.dataset.code === changed) fresh.dataset.shown = old.dataset.shown || "1";
+    if (old.classList.contains("open")) {
+      fresh.classList.add("open");
+      const more = $(".code-more", fresh);
+      if (more) more.textContent = "Show less";
+    }
+    if (old.classList.contains("previewing") || (watching && old.dataset.code === changed)) showing.push(fresh);
+    old.replaceWith(fresh);
+  }
+  for (const b of showing) if (b.dataset.preview) showPreview(b);
+  msg._drawn = drawnKey(m);
+  const phase = m.task && $(".plan-phase", msg);
+  if (phase) phase.textContent = phaseText(m.task, false) + changedSince(m);
+  const tools = $(".msg-tools", msg);
+  setSaveFiles(tools, m.content);
+  fillPageCheck(msg, m);
+  watchPreviews($(".body", msg));
+}
+
+// The step this file indents by: its tabs, else the 2 or 4 spaces its lines go in by.
+function indentUnit(code, lang) {
+  if (/^\t/m.test(code)) return "\t";
+  let twos = 0, fours = 0, prev = 0;
+  for (const line of code.split("\n")) {
+    if (!line.trim()) continue;
+    const w = line.length - line.trimStart().length;
+    if (w - prev === 2) twos++; else if (w - prev === 4) fours++;
+    prev = w;
+  }
+  if (twos || fours) return twos > fours ? "  " : "    ";
+  return /^(python|gdscript|c|cpp|csharp|java|kotlin|swift|rust|glsl)$/.test(lang) ? "    " : "  ";
+}
+// Typed in, so the editor's own Undo still works.
+function typeIn(ta, text) {
+  const ok = text ? document.execCommand("insertText", false, text) : ta.selectionStart === ta.selectionEnd || document.execCommand("delete");
+  if (!ok) { ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end"); ta.dispatchEvent(new Event("input")); }
+}
+// Tab: spaces to the next step, or the selected lines in by one (Shift+Tab: out).
+function indentLines(ta, unit, out) {
+  const { selectionStart: a, selectionEnd: b, value: v } = ta;
+  const from = a ? v.lastIndexOf("\n", a - 1) + 1 : 0;
+  if (!out && a === b) { typeIn(ta, unit === "\t" ? "\t" : " ".repeat(unit.length - ((a - from) % unit.length))); return; }
+  let to = v.indexOf("\n", b > a && v[b - 1] === "\n" ? b - 1 : b);
+  if (to < 0) to = v.length;
+  const lines = v.slice(from, to).split("\n");
+  const changed = lines.map((l) => (out ? l.replace(unit === "\t" ? /^\t/ : new RegExp(`^ {1,${unit.length}}`), "") : l ? unit + l : l));
+  const text = changed.join("\n");
+  if (text === v.slice(from, to)) return;
+  ta.setSelectionRange(from, to);
+  typeIn(ta, text);
+  if (a === b) { const p = Math.max(from, a + changed[0].length - lines[0].length); ta.setSelectionRange(p, p); }
+  else ta.setSelectionRange(from, from + text.length);
+}
+// Enter: the new line starts where this one did, a step further in after an opening
+// bracket (or, in Python, a colon).
+function newLine(ta, unit, lang) {
+  const { selectionStart: a, selectionEnd: b, value: v } = ta;
+  const line = v.slice(a ? v.lastIndexOf("\n", a - 1) + 1 : 0, a);
+  const pad = /^[ \t]*/.exec(line)[0];
+  const opens = /[{[(]\s*$/.test(line) || (/^(python|gdscript|yaml)$/.test(lang) && /:\s*(#.*)?$/.test(line));
+  const closes = opens && /^[}\])]/.test(v.slice(b));
+  typeIn(ta, `\n${pad}${opens ? unit : ""}${closes ? `\n${pad}` : ""}`);
+  if (closes) { const p = ta.selectionStart - pad.length - 1; ta.setSelectionRange(p, p); }
 }
 
 // ---------- messages ----------
@@ -1778,6 +2362,13 @@ function messageEl(m, idx) {
   el.className = `msg ${m.role}${m.task ? " task" : ""}`;
   if (idx !== undefined) el.dataset.index = idx;
   el._m = m;
+  if (m.by === "chimera") { // Chimera's own message: the characters a reply asked for (characters.go)
+    el.className = "msg user chimera";
+    const n = (m.content.match(/^- characters\//gm) || []).length;
+    el.innerHTML = `<div class="by-chimera">${PEOPLE_ICON}<span>Chimera handed the model ${n === 1 ? "its character" : `its ${n} characters`} to build with</span></div><details class="att-told"><summary>What it was told</summary><pre></pre></details>`;
+    $("pre", el).textContent = m.content;
+    return el;
+  }
   if (m.role === "user") {
     el.innerHTML = `<div class="bubble"></div><div class="msg-tools"><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="edit" title="Change this message and send it again">Edit</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>`;
     const b = $(".bubble", el);
@@ -1790,6 +2381,17 @@ function messageEl(m, idx) {
     if (m.notes_line) { // your notes had changed since the model was last told them (chat_notes.go)
       ($(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told notes-told"><summary>Your notes had changed, so the model was told</summary><pre>${esc(m.notes_line)}</pre></details>`);
     }
+    if ((m.skills || []).length) { // tested skills Chimera sent with it, or you called (skills_pick.go, skills_command.go)
+      const link = (n) => `<button type="button" class="linkish" data-skill-open="${esc(n)}">${esc(n === m.style ? styleName(n) : n)}</button>`;
+      const others = m.skills.filter((n) => n !== m.style), many = others.length > 1 ? "s" : "";
+      const said = m.style ? `Sent with the ${link(m.style)} style${others.length ? ` and the skill${many} ${others.map(link).join(" and ")}` : ""}`
+        : `Sent with Chimera's tested skill${many} ${others.map(link).join(" and ")}, to start from`;
+      ($(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<div class="skill-told">${SKILL_ICON}<span>${said}</span></div>`);
+    }
+    if ((m.doc_hits || []).length) { // passages from your docs it went with (docs_chat.go)
+      const hits = m.doc_hits;
+      ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told docs-told"><summary>Sent with ${plural(hits.length, "passage")} from your docs</summary><ol>${hits.map((h, i) => `<li><button type="button" class="linkish" data-doc-hit="${i}">[${h.n}] ${esc(docWhere(h))}</button></li>`).join("")}</ol></details>`);
+    }
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
@@ -1798,10 +2400,10 @@ function messageEl(m, idx) {
     return el;
   }
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
-<details class="think" hidden><summary><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
-<div class="body"></div><div class="meta"></div>
-<div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
-<div class="rate-wrap"></div>`;
+<details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
+<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
+<div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
 }
@@ -1817,12 +2419,13 @@ function setNote(el, text) {
 function fillThinking(el, m) {
   const det = $(":scope > details.think", el); // not a tool round's
   if (!det) return;
-  if (!m.thinking) { det.hidden = true; return; }
+  if (!m.thinking) { det.hidden = true; syncMark($(".think-anim", det), false); return; }
   det.hidden = false;
   const live = m.status === "pending", answering = !!(m.content || "").trim();
   const body = $(".think-body", det);
   const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 48;
   if (body._len !== m.thinking.length) { body.textContent = m.thinking; body._len = m.thinking.length; }
+  syncMark($(".think-anim", det), live && !answering); // the plates move while it thinks
   if (live && !answering) {
     if (!m._thinkStart) m._thinkStart = Date.now();
     $(".think-title", det).textContent = "Thinking…";
@@ -1888,10 +2491,12 @@ function fillAssistant(el, m) {
   setNote(el, m.note);
   fillRounds(el, m);
   fillThinking(el, m);
+  fillPageCheck(el, m);
   const live = m.status === "pending";
+  syncLive3d(el, live && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
-    body.innerHTML = m.content ? md(m.content) : "";
+    if (!$(".code.editing", body)) { body.innerHTML = (m.content ? md(m.content, editable(el, m)) : "") + pagesHTML(m); watchPreviews(body); }
     meta.innerHTML = `<span class="err">${esc(m.error || "Something went wrong.")}</span>`;
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
@@ -1901,10 +2506,10 @@ function fillAssistant(el, m) {
     return;
   }
   // A finished reply is drawn once: its pages may be showing in frames that a redraw would reload.
-  const key = `${m.status}|${(m.content || "").length}|${(m.files || []).length}`;
-  if (!live && el._drawn === key) { meta.textContent = metaText(m); fillRate(el, m); return; }
+  const key = drawnKey(m);
+  if (!live && (el._drawn === key || $(".code.editing", body))) { meta.textContent = metaText(m); fillRate(el, m); return; }
   el._drawn = live ? "" : key;
-  let html = md(m.content, { live });
+  let html = md(m.content, live ? { live } : editable(el, m));
   if (live && !m.plugin && (m.content || !m.thinking)) {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
@@ -1913,15 +2518,22 @@ function fillAssistant(el, m) {
     const pct = Math.round((m._fraction || 0) * 100);
     html += `<div class="plugin-progress"><span style="width:${pct}%"></span></div>`;
   }
-  body.innerHTML = html + filesHTML(m);
+  body.innerHTML = html + filesHTML(m) + pagesHTML(m);
+  citeChips(el, body);
+  fillDocsCited(el, m);
   meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
   setSaveFiles(tools, live ? "" : m.content);
-  if (!live) watchPreviews(body);
+  if (!live) { watchPreviews(body); watchModels(body); }
   fillRate(el, m);
 }
+
+const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || []).length}`;
+// md()'s choices for a finished reply: Edit on its code, and the code the model wrote
+// where you've changed it (a reply's place in the chat is how a change is saved).
+const editable = (el, m) => (el.dataset.index === undefined || m.status === "pending" ? {} : { edit: true, original: m.as_written });
 
 // ---------- long tasks (Hydra) ----------
 const openSteps = new Set();
@@ -1967,6 +2579,9 @@ function finalCheck(t) {
   const round = t.kept || t.round;
   return (t.checks || []).findLast((c) => c.round === round && !c.undone) || null;
 }
+
+// What a task's checks found was of the script as Hydra left it.
+const changedSince = (m) => (m.as_written ? " · you've changed its code since" : "");
 
 const openChecks = new Set(); // check outputs the person opened, kept open across updates
 
@@ -2017,6 +2632,7 @@ function stepSub(s, t) {
 function fillTask(el, m) {
   const t = m.task || {}, plan = $(".plan", el), body = $(".body", el), meta = $(".meta", el);
   const pending = m.status === "pending";
+  syncLive3d(el, pending);
   setNote(el, m.note);
   const steps = t.steps || [];
   const led = { waiting: "off", running: "ice pulse", done: "ice", library: "ice", failed: "brick" };
@@ -2028,7 +2644,7 @@ function fillTask(el, m) {
       ${s.output ? `<button class="link small" data-step="${esc(key(s))}">${open ? "Hide" : "Show"}</button>` : "<span></span>"}
       ${open ? `<div class="sout">${md(s.output)}</div>` : ""}</li>`;
   }).join("");
-  const phase = phaseText(t, pending);
+  const phase = phaseText(t, pending) + changedSince(m);
   const bad = t.phase === "error";
   const foot = t.phase === "planning" ? [] : [t.planner_model ? `Planned on ${deviceLabel(t.planner_device, t.planner_owner)} with ${t.planner_model}` : "",
     t.synth_model ? `combined on ${deviceLabel(t.synth_device, t.synth_owner)} with ${t.synth_model}` : "",
@@ -2042,12 +2658,12 @@ function fillTask(el, m) {
     ${checkLines(t)}
     ${t.note && !(m.note || "").includes(t.note) ? `<p class="plan-foot">${esc(t.note)}</p>` : ""}
     ${foot.length ? `<p class="plan-foot">${esc(foot.join(", ").replace(/^./, (c) => c.toUpperCase()))}.</p>` : ""}`);
-  let html = md(m.content);
+  let html = md(m.content, pending ? {} : editable(el, m));
   if (pending && t.phase === "combining") {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
   }
-  body.innerHTML = html;
+  if (!$(".code.editing", body)) body.innerHTML = html;
   if (m.status === "error") meta.innerHTML = `<span class="err">${esc(m.error || t.error || "The task didn't finish.")}</span>`;
   else if (pending) meta.textContent = "";
   else {
@@ -2066,7 +2682,9 @@ function fillRate(el, m) {
   const finished = !m.status && (m.content || "").trim();
   if (!finished || idx === undefined || !chat.current) { setHTML(box, ""); return; }
   const r = m.rating || 0;
-  const stars = [1, 2, 3, 4, 5].map((n) => `<button class="star${n <= r ? " on" : ""}" data-star="${n}" aria-label="${plural(n, "star")}" title="${plural(n, "star")}">${STAR}</button>`).join("");
+  // A thumb up is saved as 5 stars (so what worked can still go to the library), a thumb down as 1.
+  const thumb = (n, up) => `<button type="button" class="thumb${(up ? r >= 4 : r && r <= 2) ? " on" : ""}" data-star="${n}" aria-pressed="${up ? r >= 4 : !!r && r <= 2}" aria-label="${up ? "Good reply" : "Bad reply"}" title="${up ? "Good reply" : "Bad reply"}">${up ? THUMB_UP : THUMB_DOWN}</button>`;
+  const stars = thumb(5, true) + thumb(1, false);
   let after = "";
   const askNote = r >= 4 && !m.rating_sent && !m._noteDone && S && S.network.joined;
   if (m._rateMsg) after = `<span class="rdone">${esc(m._rateMsg)}</span>`;
@@ -2075,8 +2693,10 @@ function fillRate(el, m) {
   else if (r) after = `<span class="rdone">Rated</span>`;
   let note = "";
   if (askNote) note = `<form class="rate-note" data-rate-note><input class="field" name="note" placeholder="${m.plugin ? "What worked well? The Head's owner sees it." : "What worked well? It helps the network reuse it."}" maxlength="2000"><button class="btn small" type="submit">Send</button><button class="btn small quiet" type="button" data-rate-skip>Skip</button></form>`;
-  setHTML(box, `<div class="rate"><span class="rlabel">${r ? "Your rating" : "Rate this reply"}</span>${stars}${askNote ? "" : after}</div>${note}`);
+  setHTML(box, `<div class="rate">${stars}${askNote ? "" : after}</div>${note}`);
 }
+const THUMB_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10.5v10.5H4.2A1.2 1.2 0 0 1 3 19.8v-8.1a1.2 1.2 0 0 1 1.2-1.2zm0 0 3.9-7.6c.2-.4.6-.6 1-.5 1.6.4 2.5 2 2.1 3.6l-.7 2.9h5.4a2 2 0 0 1 2 2.4l-1.4 7.2a2.3 2.3 0 0 1-2.3 1.9H7"/></svg>';
+const THUMB_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 13.5V3h2.8A1.2 1.2 0 0 1 21 4.2v8.1a1.2 1.2 0 0 1-1.2 1.2zm0 0-3.9 7.6c-.2.4-.6.6-1 .5-1.6-.4-2.5-2-2.1-3.6l.7-2.9H5.3a2 2 0 0 1-2-2.4l1.4-7.2A2.3 2.3 0 0 1 7 3h10"/></svg>';
 
 async function rateMessage(el, n) {
   const m = el._m, idx = Number(el.dataset.index);
@@ -2087,7 +2707,7 @@ async function rateMessage(el, n) {
   if (f) f.focus();
   try {
     const r = await api("POST", "/api/feedback", { session_id: chat.current, index: idx, rating: n, send: n <= 3 });
-    if (n <= 3) { m.rating_sent = !!r.sent; m._rateMsg = "Thanks for rating"; fillRate(el, m); }
+    if (n <= 3) { m.rating_sent = !!r.sent; m._rateMsg = "Thanks"; fillRate(el, m); }
     else if (!r.joined) { m._rateMsg = "Saved. Join a network to share what works."; fillRate(el, m); }
   } catch (e) { toast(e.message, true); }
 }
@@ -2114,14 +2734,70 @@ function syncRegen() {
   });
 }
 
-const EMPTY_CHAT = `<div class="chat-empty"><h2 class="section-title">Start a chat</h2><p>Pick a model below: one your network lends (each reply says which computer and model wrote it), or one of this computer's own, like an engine that runs only here. Turn on Long task for bigger jobs: Hydra splits them into steps that run on several computers at once.</p></div>`;
+const EMPTY_CHAT = `<div class="chat-empty"><div class="empty3d" aria-hidden="true"></div><h2 class="section-title">Start a chat</h2><p>Pick a model below and send a message: one of your computers' models, or this computer's own, like an engine that reads the files you attach. Session, on the right, shows what the chat holds: its context, folder, the files it's seen, your notes and what it can reach.</p></div>`;
+
+// The empty chat's mark: it flies in the first time, then a glint passes now and then.
+let intro3d = false;
+function mountEmpty3d() {
+  const el = $("#messages .empty3d");
+  if (!el) return;
+  if (!can3d) { el.remove(); return; }
+  const p = ChimeraLogo3D.mount(el, { base: L3D, state: null });
+  const idle = () => { if (el.isConnected) p.play("logo_glint_loop", { loop: true }); };
+  if (intro3d) { idle(); return; }
+  intro3d = true;
+  p.play("logo_intro").then(idle);
+}
+
+// A small moving mark while a reply is on its way, by the status line or in the thinking box:
+// the 3D clips (the user's pick, Nov 27) one after another, each played once, round and
+// round: the plates rolling, the mark turning, the switch's connecting roll and its breathing.
+// Where the browser plays no clips, the mark's three plates drawn flat (MARK2D), which go
+// through four motions in turn (app.css, "the flat mark"). With reduced motion the player
+// shows a still.
+const THINK_CLIPS = ["logo_roll_loop", "logo_spin_loop", "sw_connecting_loop", "sw_draining_loop"];
+const MARK2D = '<svg class="mark2d" viewBox="90 130 820 620" aria-hidden="true"><g class="m"><g class="p1"><use href="#tri-top"/></g><g class="p2"><use href="#tri-right"/></g><g class="p3"><use href="#tri-left"/></g></g></svg>';
+function syncMark(s, on) {
+  if (!s) return;
+  if (on && !s._on) {
+    s._on = true;
+    if (!can3d) s.innerHTML = MARK2D;
+    else {
+      const p = ChimeraLogo3D.mount(s, { base: L3D, state: null }), my = (s._run = (s._run || 0) + 1);
+      s._p = p;
+      let i = 0;
+      // The first clip starts at once (the reply may not be on the page yet); later ones only while it is.
+      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]).then(() => next(false)); };
+      next(true);
+    }
+  }
+  if (!on && s._on) {
+    s._on = false; s._run = (s._run || 0) + 1;
+    if (s._p) { s._p.destroy(); s._p = null; }
+    s.innerHTML = "";
+  }
+  s.hidden = !on;
+}
+// Beside the status line while it waits or writes; the thinking box has its own while it thinks.
+function syncLive3d(el, on) { syncMark($(".live3d", el), on); }
 
 function renderMessages(sess) {
   const box = $("#messages");
   box.innerHTML = "";
   chat.count = sess ? sess.messages.length : 0;
-  if (!sess || !sess.messages.length) { box.innerHTML = EMPTY_CHAT; renderChatHead(); return; }
+  if (!sess || !sess.messages.length) { box.innerHTML = EMPTY_CHAT; mountEmpty3d(); renderChatHead(); return; }
+  markLaterPages(sess.messages);
   sess.messages.forEach((m, i) => { m._session = sess.id; box.appendChild(messageEl(m, i)); });
+  // A compacted chat: what the model gets as a summary is dimmed, and a line marks where it ends.
+  const c = sess.compact;
+  if (c && c.upto >= 2 && c.upto <= sess.messages.length) {
+    $$(".msg", box).forEach((el) => { const i = Number(el.dataset.index); if (i >= 1 && i < c.upto) el.classList.add("compacted"); });
+    const mark = document.createElement("div");
+    mark.className = "compact-mark";
+    mark.innerHTML = `<span>Above, messages 2 to ${c.upto} go to the model as a summary by ${esc(c.model)}</span><button type="button" class="link small" data-compact="show">Show it</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
+    const at = $(`.msg[data-index="${c.upto}"]`, box);
+    if (at) box.insertBefore(mark, at); else box.appendChild(mark);
+  }
   syncRegen();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
@@ -2140,6 +2816,34 @@ function painter(el, m, fill) {
       else $("#to-bottom").hidden = false;
     });
   };
+}
+
+// How the play of a page written from a skill went (page_play.go): under the reply, with
+// Ask it to fix that when it broke.
+function fillPageCheck(el, m) {
+  const box = $(".page-told", el), pc = m.page_check;
+  if (!box) return;
+  box.hidden = !pc;
+  if (!pc) return;
+  const key = JSON.stringify(pc) + (m.as_written ? "|changed" : "");
+  if (box._key === key) return;
+  box._key = key;
+  const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "";
+  if (pc.why) {
+    box.className = "page-told off";
+    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.</span>`;
+  } else if (pc.ok) {
+    box.className = "page-told ok";
+    box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors.<span class="pt-what">${esc(pc.played || "")}</span></span>`;
+  } else {
+    const probs = pc.problems || [];
+    box.className = "page-told bad";
+    box.innerHTML = `<span class="led brick"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}, and it broke: ${esc(probs[0] || "")}${probs.length > 1 ? `<span class="pt-more">${probs.slice(1).map((p) => `<span>${esc(p)}</span>`).join("")}</span>` : ""}<span class="pt-what">${esc(pc.played || "")}</span><button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button></span>`;
+  }
+  if (m.as_written) {
+    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what">That was before you changed its code.</span>`;
+    if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
+  }
 }
 
 // A reply being written live.
@@ -2171,6 +2875,10 @@ function liveMessage(el) {
           break;
         }
         case "file": if (ev.file) m.files = (m.files || []).concat([ev.file]); break;
+        case "folder": // its write_file made the chat a folder: the head and Session show it
+          if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
+          loadSessions();
+          break;
         case "attached": {
           // The message's files got their turntables and descriptions: show them.
           const u = el.previousElementSibling;
@@ -2191,16 +2899,22 @@ function liveMessage(el) {
           break;
         }
         case "rounds": m.rounds = ev.rounds || []; break;
+        case "page_check": m.page_check = ev.page_check || null; break;
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : "";
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length" });
           if (ev.local) m.local = true;
+          if (ev.next && el.isConnected) { // Chimera's message and the next reply follow it: show them
+            const sid = chat.current;
+            setTimeout(() => { if (sid && chat.current === sid && el.isConnected) openSession(sid); }, 250);
+          }
           break;
         case "error": m.status = "error"; m.error = ev.error; break;
       }
       schedule();
       if (ev.type === "done" || ev.type === "cancelled" || ev.type === "error") requestAnimationFrame(syncRegen);
+      if (/^(started|assigned|round|rounds|attached|done|cancelled|error)$/.test(ev.type)) railSoon(); // what it read, and who wrote it
     },
     fail(msg) { m.status = "error"; m.error = msg; schedule(); },
   };
@@ -2231,10 +2945,143 @@ function liveTask(el) {
 }
 
 async function enterChat() {
+  if (!skills.loaded) loadSkills().then(composeCalls); // the names / calls
   await loadSessions();
   if (!chat.current && chat.sessions[0] && !chat.fresh) await openSession(chat.sessions[0].id);
   else if (!chat.current) { renderMessages(null); }
   $("#prompt").focus();
+}
+
+// ---------- calling a style or a skill with /name (skills_command.go) ----------
+// Typing / opens a menu of both; what the message calls shows as chips under it. The
+// server reads the same /names (anywhere as a word of its own, outside code).
+const slash = { open: false, items: [], pick: 0, q: null, dismissed: -1 };
+const styleName = (n) => (skills.list.find((s) => s.name === n) || {}).title || n.charAt(0).toUpperCase() + n.slice(1);
+const swatchHTML = (colors) => ((colors || []).length ? `<span class="cmd-sw" aria-hidden="true">${colors.slice(0, 3).map((c) => `<i style="background:${esc(c)}"></i>`).join("")}</span>` : "");
+const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ name: s.name, style: !!s.style, title: s.title || "", colors: s.colors || [],
+  about: s.about || String(s.description || "").split(/\.(?:\s|$)/)[0], keywords: s.keywords || [], off: !!s.off, failed: !!(s.check && s.check.status === "failed") }))
+  .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
+
+// What a message calls, in order, once each: the same reading as commandSpans in Go.
+function callsIn(text) {
+  const plain = String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+  const known = new Map(commandList().map((c) => [c.name, c])), out = [];
+  for (const m of plain.matchAll(/(?:^|\s)\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
+    const name = m[1].replace(/\.+$/, ""), end = m.index + m[0].length - (m[1].length - name.length);
+    if (end < plain.length && !/[\s.,;:!?)\]}"']/.test(plain[end])) continue; // a path, like /signal/x
+    const c = known.get(name.toLowerCase());
+    if (c && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+const draftCalls = () => callsIn($("#prompt").value);
+
+// The /name being typed at the cursor: "/" at the start or after a space.
+function slashAt() {
+  const ta = $("#prompt");
+  if (ta.selectionStart !== ta.selectionEnd || document.activeElement !== ta) return null;
+  const before = ta.value.slice(0, ta.selectionStart), m = /(?:^|\s)\/([A-Za-z0-9._-]*)$/.exec(before);
+  if (!m || /^[A-Za-z0-9._-]/.test(ta.value.slice(ta.selectionStart))) return null;
+  return { from: before.length - m[1].length - 1, to: ta.selectionStart, q: m[1].toLowerCase() };
+}
+function slashRank(c, q) {
+  if (!q || c.name === q) return 0;
+  if (c.name.startsWith(q)) return 1;
+  if (c.name.split("-").some((w) => w.startsWith(q)) || c.title.toLowerCase().startsWith(q)) return 2;
+  if (c.keywords.some((k) => k.startsWith(q))) return 3;
+  return c.name.includes(q) || c.keywords.some((k) => k.includes(q)) ? 4 : -1;
+}
+function closeSlash() { slash.open = false; slash.q = null; $("#slash-menu").hidden = true; }
+function renderSlash() {
+  const at = slashAt();
+  if (!at) { slash.dismissed = -1; closeSlash(); return; }
+  if (slash.dismissed === at.from) return;
+  if (!skills.loaded) { loadSkills().then(composeCalls); return; }
+  if (!slash.open) { slash.open = true; loadSkills().then(() => slash.open && renderSlash()); } // what's changed since
+  if (slash.q !== at.q) { slash.pick = 0; slash.q = at.q; }
+  slash.items = commandList().map((c) => [slashRank(c, at.q), c]).filter(([r]) => r >= 0)
+    .sort((a, b) => a[0] - b[0] || b[1].style - a[1].style || a[1].name.localeCompare(b[1].name)).map(([, c]) => c);
+  if (!slash.items.length && at.from > 0) { closeSlash(); return; } // a path, or a slash in passing
+  slash.pick = Math.max(0, Math.min(slash.pick, slash.items.length - 1));
+  drawSlash();
+}
+function drawSlash() {
+  const menu = $("#slash-menu");
+  let html = "", last = null;
+  slash.items.forEach((c, i) => {
+    if (!slash.q && c.style !== last) html += `<div class="sl-head">${(last = c.style) ? "Styles: the look of what you make" : "Skills: a tested starting point"}</div>`;
+    html += `<button type="button" role="option" class="sl-item" data-cmd="${esc(c.name)}" aria-selected="${i === slash.pick}">${c.style ? swatchHTML(c.colors) : `<span class="sl-ico">${SKILL_ICON}</span>`}<span class="sl-name">/${esc(c.name)}</span><span class="sl-about">${esc(c.about)}</span>${c.off ? `<span class="sl-off">off</span>` : c.failed ? `<span class="sl-off">test failed</span>` : ""}</button>`;
+  });
+  html += `<div class="sl-foot">${slash.items.length ? "↑ ↓ to choose · Enter or Tab to put it in · Esc to close" : `No style or skill is called /${esc(slash.q)}: it'll be sent as written.`}</div>`;
+  menu.innerHTML = html;
+  menu.hidden = false;
+  const on = menu.querySelector('[aria-selected="true"]');
+  if (on) on.scrollIntoView({ block: "nearest" });
+}
+function slashKey(e) {
+  if (!slash.open || e.target.id !== "prompt" || e.isComposing) return;
+  const n = slash.items.length, stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (e.key === "Escape") { stop(); const at = slashAt(); slash.dismissed = at ? at.from : -1; closeSlash(); return; }
+  if (!n) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { stop(); slash.pick = (slash.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n; drawSlash(); return; }
+  if (e.key !== "Tab" && e.key !== "Enter" || e.shiftKey) return;
+  const c = slash.items[slash.pick];
+  // Typed whole already, with words besides it: Enter sends.
+  if (e.key === "Enter" && c.name === slash.q && $("#prompt").value.trim().toLowerCase() !== `/${c.name}`) { closeSlash(); return; }
+  stop();
+  slashPick(c.name);
+}
+function slashPick(name) {
+  const at = slashAt(), ta = $("#prompt");
+  if (!at) return;
+  const after = ta.value.slice(at.to), insert = `/${name}${/^\s/.test(after) ? "" : " "}`;
+  ta.value = ta.value.slice(0, at.from) + insert + after;
+  const pos = at.from + insert.length + (/^\s/.test(after) ? 1 : 0);
+  ta.setSelectionRange(pos, pos);
+  closeSlash();
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+}
+// The chips for what the draft calls, and what it means for sending.
+function renderCalls() {
+  const calls = draftCalls();
+  let styleCount = 0, skillCount = 0;
+  setHTML($("#cmd-chips"), calls.map((c) => {
+    const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
+    return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x" aria-hidden="true">×</span></button>`;
+  }).join(""));
+  const task = $("#chk-task").checked && !$("#task-wrap").hidden;
+  composerWarn("cmd", !calls.length ? "" : chat.files.length && !attachEngine() ? `<span>A picture goes to a Head, which takes no /names: take /${esc(calls[0].name)} or the picture out.</span>`
+    : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
+}
+function composeCalls() {
+  if (!skills.loaded && $("#prompt").value.includes("/")) { loadSkills().then(composeCalls); return; }
+  renderSlash();
+  renderCalls();
+  const has = draftCalls().length > 0;
+  if ($("#composer").classList.contains("has-calls") !== has) {
+    $("#composer").classList.toggle("has-calls", has);
+    if (S && $("#chk-task").checked) refreshPickers(); // a /name goes as a chat message: its model shows
+  }
+  if (!chat.busy) sendFace(false);
+}
+function removeCall(name) {
+  const ta = $("#prompt"), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])`, "gi");
+  ta.value = ta.value.replace(re, "$1").replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "");
+  autosize();
+  composeCalls();
+  ta.focus();
+}
+function useCommand(name) {
+  closeStyleDlg();
+  if (skillDlg) closeSkillDialog();
+  setView("chat");
+  newChat();
+  const ta = $("#prompt");
+  ta.value = `/${name} `;
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  autosize();
+  composeCalls();
 }
 
 // ---------- the chat list ----------
@@ -2249,6 +3096,7 @@ async function loadSessions() {
     // The list's row, over what opening the chat loaded (its start, for the window line).
     const row = chat.sessions.find((s) => s.id === chat.current);
     if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, ...row } : row;
+    if (row && !chat.sess.loaded) loadSessFields(chat.current); // a chat its first message just made
   }
   if (chat.q) await runSearch(); else renderSessions();
   renderChatHead();
@@ -2396,7 +3244,7 @@ function exportChat(sess) {
   const lines = [`# ${sess.title}`, ""];
   for (const m of sess.messages) {
     if (m.role === "user") {
-      lines.push(`**You** (${new Date(m.at).toLocaleString()}):`, "", m.content, "");
+      lines.push(`**${m.by ? "Chimera" : "You"}** (${new Date(m.at).toLocaleString()}):`, "", m.content, "");
       const att = (m.attached || []).filter((f) => !f.made), turned = (m.attached || []).filter((f) => f.turntable);
       if (att.length) lines.push(`_Attached: ${att.slice(0, 20).map((f) => f.path).join(", ")}${att.length > 20 ? `, and ${att.length - 20} more` : ""}_`, "");
       if (turned.length) lines.push(`_Turntables made here: ${turned.map((f) => `${f.turntable}/`).join(", ")}_`, "");
@@ -2504,23 +3352,10 @@ function renderChatHead() {
   const title = s ? s.title : "New chat";
   $("#chat-title").textContent = title;
   $("#chat-title").disabled = !s;
-  const folder = s ? s.folder : chat.folder;
-  const chip = $("#btn-folder");
-  chip.innerHTML = `${FOLDER_ICON}<span>${folder ? esc(folderName(folder)) : "No folder"}</span>`;
-  chip.title = folder ? `Pages in this chat load their pictures and files from ${folder}` : "Pick a folder: pages written in this chat can then load the pictures and files in it, and be saved there";
-  const nf = s && s.start && s.start.notes && s.start.notes.folder_file;
-  if (nf) chip.title += `\nThis chat started with ${nf} from that folder.`;
-  // Your notes in this chat (chat_notes.go): on unless switched off for it.
-  const off = s ? !!s.no_notes : !!chat.noNotes;
-  const notes = $("#btn-notes");
-  notes.textContent = off ? "Notes off" : "Notes";
-  notes.classList.toggle("set", !off);
-  notes.title = off ? "Your notes are switched off for this chat. Click to see or change that."
-    : "What this chat gets of your notes (your memory, its group's notes, its folder's notes file). Click to see them or switch them off here.";
-  chip.classList.toggle("set", !!folder);
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
   $("#chat-group").hidden = !g;
+  railSoon(); // its folder and notes are in Session
 }
 
 async function setFolder(path) {
@@ -2535,11 +3370,12 @@ async function setFolder(path) {
   loadSessions();
 }
 
-function openFolderMenu() {
+// The chat's folder is chosen and shown in Session.
+function openFolderMenu() { showRailAt("rs-folder"); }
+async function folderAction(act) {
   const s = chat.current ? chat.sess : null, folder = s ? s.folder : chat.folder;
-  openMenu($("#btn-folder"), [
-    { label: folder ? folder : "No folder yet" },
-    mi("Choose a folder…", async () => {
+  switch (act) {
+    case "pick":
       try {
         const r = await api("POST", "/api/pick-folder");
         if (r.path) setFolder(r.path);
@@ -2547,25 +3383,393 @@ function openFolderMenu() {
         const p = prompt("Type the folder's full path:", folder || "");
         if (p && p.trim()) setFolder(p.trim());
       }
-    }),
-    mi("Type a path…", () => { const p = prompt("The folder's full path (pages in this chat load files from it):", folder || ""); if (p && p.trim()) setFolder(p.trim()); }),
-    mi("Show it in the Finder", () => api("POST", `/api/sessions/${chat.current}/open-page`, { name: "" }).catch((e) => toast(e.message, true)), { disabled: !folder || !chat.current }),
-    mi("Open its index.html", () => api("POST", `/api/sessions/${chat.current}/open-page`, { name: "index.html" }).catch((e) => toast(e.message, true)), { disabled: !folder || !chat.current }),
-    mi("No folder", () => setFolder(""), { disabled: !folder }),
-  ]);
+      return;
+    case "type": {
+      const p = prompt("The folder's full path (pages in this chat load files from it):", folder || "");
+      if (p && p.trim()) setFolder(p.trim());
+      return;
+    }
+    case "show": api("POST", `/api/sessions/${chat.current}/open-page`, { name: "" }).catch((e) => toast(e.message, true)); return;
+    case "index": api("POST", `/api/sessions/${chat.current}/open-page`, { name: "index.html" }).catch((e) => toast(e.message, true)); return;
+    case "none": if (confirm("Take this folder off the chat? Nothing in it is deleted.")) setFolder(""); return;
+  }
+}
+
+// ---------- Session: the rail beside a chat ----------
+// What the open chat holds and reaches, and its less everyday settings: the model
+// and where it runs, the context window, the folder, the files it's seen, your notes,
+// its connectors (tools, Heads, computers) and Long task. Open or closed is kept
+// (on a narrow window it lies over the chat and isn't kept).
+const rail = { open: false, timer: 0, closed: new Set() };
+const railOver = () => { try { return matchMedia("(max-width: 1180px)").matches; } catch { return false; } };
+function setRail(open, keep = !railOver()) {
+  rail.open = open;
+  $("#view-chat .chat").classList.toggle("rail-open", open);
+  $("#btn-rail").setAttribute("aria-expanded", String(open));
+  if (keep) { try { localStorage.setItem("chimera.rail", open ? "1" : "0"); } catch { /* private mode */ } }
+  if (open) renderRail();
+}
+function railWanted() {
+  if (railOver()) return false;
+  try { const v = localStorage.getItem("chimera.rail"); if (v === "0") return false; } catch { /* private mode */ }
+  return true;
+}
+// Opens Session at one of its parts and shows it.
+function showRailAt(id) {
+  if (!rail.open) setRail(true);
+  const sec = $("#" + id);
+  if (!sec || sec.hidden) return;
+  sec.open = true;
+  sec.scrollIntoView({ block: "nearest", behavior: stillPlease() ? "auto" : "smooth" });
+  sec.classList.remove("flash"); void sec.offsetWidth; sec.classList.add("flash");
+}
+function railSoon() { clearTimeout(rail.timer); rail.timer = setTimeout(renderRail, 80); }
+function renderRail() {
+  if (!S) return;
+  const eng = engineFor($("#sel-model").value), task = $("#chk-task").checked && !$("#task-wrap").hidden;
+  renderContext(eng); // the ring beside Send follows the chat as it changes, open or not
+  syncDocsBadge();
+  const at = chat.current || "new";
+  if (rail.chat !== at) { rail.chat = at; $("#rail .rail-body").scrollTop = 0; } // another chat: back to its top
+  if (!rail.open) return;
+  railModel(eng, task);
+  railFolder();
+  railFiles();
+  railNotes();
+  railDocs();
+  railConnectors(eng, task);
+  $("#task-note").hidden = !task;
+}
+// The chat as this page has it: the open chat's messages, the one being written included.
+const railMsgs = () => $$("#messages .msg").map((el) => el._m).filter(Boolean);
+const railSess = () => (chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null);
+
+function railModel(eng, task) {
+  let h = "";
+  if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
+  else if (eng) h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
+  else {
+    const p = pickedModel(), joined = S.network.joined, devs = lendingDevices();
+    if (!p.model && offline()) {
+      h = `<b>Pick a model</b><span class="sub">Offline uses the one you choose, from this computer's. A picture alone goes to a Head here.</span>`;
+    } else if (!p.model) {
+      const where = !joined ? "The biggest model in Ollama on this computer"
+        : devs.length ? `The biggest model free among the ${plural(devs.length, "computer")} lending in your network`
+          : "No computer is lending right now, so the biggest model in Ollama on this computer";
+      h = `<b>Best available</b><span class="sub">${where}. A picture, or words a Head does better, goes to a Head.</span>`;
+    } else if (p.device) {
+      const d = (S.network.devices || []).find((x) => x.id === p.device);
+      h = `<b>${esc(p.model)}</b><span class="sub">On ${esc(d ? deviceLabel(d.name, d.owner) : "another computer")}, through your network.</span>`;
+    } else h = `<b>${esc(p.model)}</b><span class="sub">In Ollama on this computer: it runs here${joined && !offline() ? ", not through the network" : ""}.</span>`;
+  }
+  const last = railMsgs().filter((m) => m.role === "assistant" && m.model && m.status !== "pending").pop();
+  if (last) h += `<span class="sub">Last reply: ${esc(last.model)}${last.local ? " here" : last.device ? ` on ${esc(deviceLabel(last.device, last.owner))}` : ""}${last.tok_s ? `, ${last.tok_s} tokens a second` : ""}.</span>`;
+  setHTML($("#rail-model"), h);
+}
+
+// A path under your home folder, as ~/…
+const homePath = (p) => String(p || "").replace(/^(\/(Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\]|$)/, "~");
+function railFolder() {
+  const s = chat.current ? chat.sess : null, folder = s ? s.folder : chat.folder;
+  const nf = s && s.start && s.start.notes && s.start.notes.folder_file;
+  const b = (act, text, primary, off) => `<button type="button" class="btn small${primary ? "" : " quiet"}" data-folder-act="${act}"${off ? " disabled" : ""}>${text}</button>`;
+  setHTML($("#rail-folder"), folder
+    ? `<div class="rail-path" title="${esc(folder)}">${FOLDER_ICON}<span>${esc(folderName(folder))}<span class="full">${esc(homePath(folder))}</span></span></div>
+      <p class="rail-note">Pages written here load their pictures and files from it, ${S.engines && S.engines.length ? "an engine's tools read it, " : ""}and Save files writes into it.${nf ? ` This chat started with its ${esc(nf)}.` : ""}</p>
+      <div class="rail-btns">${b("show", "Show in Finder", true, !chat.current)}${b("index", "Open index.html", false, !chat.current)}${b("pick", "Change…")}${b("none", "Remove")}</div>`
+    : `<p class="rail-note">No folder yet. With one, pages written here load the pictures and files in it, an engine's tools can read it, and Save files writes into it. Attaching files to an engine makes one in Documents/Chimera.</p>
+      <div class="rail-btns">${b("pick", "Choose a folder…", true)}${b("type", "Type a path…")}</div>`);
+}
+
+// Files it's seen: what you attached, what Chimera made of them (turntables, web GLBs),
+// what the model read, listed, searched and looked at with its tools, and a Head's results.
+const RAIL_ROWS = 10;
+function railFiles() {
+  const s = railSess(), sid = chat.current || "";
+  const attached = new Map(), made = new Map(), used = new Map(), searched = [], returned = [];
+  const wrote = new Map(), tried = new Map(), asked = []; // write_file and edit_file; run_script and check_page; ask_computer
+  const skillsUsed = new Map(); // skills Chimera sent with a message, or the engine read (skills.go)
+  const runOf = (p) => p.replace(/\d+(\.[^./]+)$/, "#$1"); // a numbered run ("f00.webp" … "f71.webp") is one row
+  for (const m of railMsgs()) {
+    if (m.role === "user") {
+      for (const n of m.skills || []) skillsUsed.set(n, n === m.style ? "the style you called" : "sent with your message");
+      for (const f of m.attached || m._attaching || []) {
+        if (f.made === "turntable") {
+          const k = `turn:${f.from || runOf(f.path)}`;
+          if (!made.has(k)) made.set(k, { label: `${folderName(f.from || f.path)} turntable`, frames: 0, path: f.path, from: f.from, m });
+          if (/\d\.[^./]+$/.test(f.path)) made.get(k).frames++;
+          continue;
+        }
+        if (f.made) { if (!made.has(f.path)) made.set(f.path, { label: f.path, glb: f.made === "glb", from: f.from, m }); continue; }
+        const k = f.kind === "picture" ? runOf(f.path) : f.path;
+        if (!attached.has(k)) attached.set(k, { f, m, n: 0 });
+        attached.get(k).n++;
+      }
+      for (const p of m._previews || []) if (!attached.has(p.name)) attached.set(p.name, { f: { path: p.name, kind: "picture", url: p.url }, m, n: 1, head: true });
+      for (const f of m.files || []) if (!attached.has(f.name)) attached.set(f.name, { f: { path: f.name, kind: isImage(f) ? "picture" : "", url: fileURL(f, m) }, m, n: 1, head: true });
+      continue;
+    }
+    for (const r of m.rounds || []) for (const c of r.calls || []) {
+      const a = c.args || {};
+      if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
+      if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
+      if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
+      if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
+        // What it changed and tried: a file it wrote, a script it ran, a page it opened, with how it went.
+        const p = String(a.path || "").replace(/^\.\/+/, "");
+        const into = c.name === "write_file" || c.name === "edit_file" ? wrote : tried;
+        const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" ? "changed" : c.name === "run_script" ? "ran" : "checked";
+        const said = String(c.shown || "").replace(/^[^`]*`[^`]*`:?\s*/, "").replace(/^\(|\)$/g, "");
+        into.set(`${verb}:${p}`, { p, verb, said, err: c.error, n: ((into.get(`${verb}:${p}`) || {}).n || 0) + 1 });
+        continue;
+      }
+      const verb = { read_file: "read", look_at: "looked at", list_files: "listed" }[c.name] || c.name;
+      const path = String(a.path || (c.name === "list_files" ? "." : "")).replace(/^\.\/+/, "") || ".";
+      if (!used.has(path)) used.set(path, { verbs: new Map(), ok: false, dir: c.name === "list_files" });
+      const u = used.get(path);
+      u.verbs.set(verb, (u.verbs.get(verb) || 0) + 1);
+      if (!c.error) u.ok = true;
+    }
+    for (const f of m.files || []) returned.push({ f, m });
+  }
+  const box = $("#rail-files");
+  const total = attached.size + made.size + used.size + returned.length + new Set([...wrote.values()].map((x) => x.p)).size + skillsUsed.size;
+  $("#rail-files-count").textContent = total ? ` · ${fmtNum(total)}` : "";
+  if (!total && !searched.length && !tried.size && !asked.length) {
+    setHTML(box, `<p class="rail-note">Nothing yet. Files you attach, what Chimera makes of them, the skills it starts from and the files the model reads with its tools show here.</p>`);
+    return;
+  }
+  const src = (f, m) => f.url || (m.attached && (m._session || sid) ? `/api/sessions/${encodeURIComponent(m._session || sid)}/attached/${f.path.split("/").map(encodeURIComponent).join("/")}` : "");
+  const badge = (p, pic) => pic ? `<span class="kind"><img src="${esc(pic)}" alt="" loading="lazy"></span>` : `<span class="kind">${esc(extOf(p).slice(0, 4))}</span>`;
+  const name = (p) => `<span class="nm" title="${esc(p)}"><bdi>${esc(p)}</bdi></span>`;
+  const list = (rows, more) => `<ul class="rail-list">${rows.slice(0, RAIL_ROWS).join("")}${rows.length > RAIL_ROWS ? `<li class="more"><span></span><span>and ${fmtNum(rows.length - RAIL_ROWS)} more${more || ""}</span></li>` : ""}</ul>`;
+  let h = "";
+  const FAILED = { wrote: "couldn't write", replaced: "couldn't replace", "added to": "couldn't add to", ran: "couldn't run", checked: "couldn't check" };
+  const did = (map) => [...map.values()].map((x) => `<li${x.err ? ' class="off"' : ""} title="${esc(x.said)}">${badge(x.p)}${name(x.p || "?")}<span class="how">${esc(x.err ? FAILED[x.verb] : x.n > 1 ? `${x.verb} ${x.n}×` : x.verb)}</span></li>`);
+  if (skillsUsed.size) {
+    const rows = [...skillsUsed].map(([n, how]) => `<li${how === "couldn't read" ? ' class="off"' : ""}><span class="kind">${SKILL_ICON}</span><span class="nm"><button type="button" class="linkish" data-skill-open="${esc(n)}">${esc(n)}</button></span><span class="how">${esc(how)}</span></li>`);
+    h += `<div class="rail-group"><div class="rail-sub">Skills it started from</div>${list(rows)}</div>`;
+  }
+  if (wrote.size) h += `<div class="rail-group"><div class="rail-sub">Wrote with its tools</div>${list(did(wrote))}</div>`;
+  if (tried.size) h += `<div class="rail-group"><div class="rail-sub">Ran and checked</div>${list(did(tried))}</div>`;
+  if (asked.length) {
+    const rows = asked.map((x) => { const t = x.line.replace(/^Couldn't ask another computer:?\s*/, "") || "another computer";
+      return `<li${x.err ? ' class="off"' : ""}><span class="kind">→</span><span class="nm ltr" title="${esc(t)}">${esc(t)}</span><span class="how">${x.err ? "couldn't" : "asked"}</span></li>`; });
+    h += `<div class="rail-group"><div class="rail-sub">Asked your other computers</div>${list(rows)}</div>`;
+  }
+  if (used.size) {
+    const rows = [...used].map(([p, u]) => {
+      const how = [...u.verbs].map(([v, n]) => (n > 1 ? `${v} ${n}×` : v)).join(", ");
+      return `<li${u.ok ? "" : ' class="off" title="Refused: it isn\'t there or can\'t be read"'}>${u.dir ? `<span class="kind">${FOLDER_ICON}</span>` : badge(p)}${name(p === "." ? "the whole folder" : p)}<span class="how">${esc(u.ok ? how : "refused")}</span></li>`;
+    });
+    h += `<div class="rail-group"><div class="rail-sub">Read with its tools</div>${list(rows)}</div>`;
+  }
+  if (searched.length) {
+    const rows = searched.map((x) => `<li${x.err ? ' class="off"' : ""}><span class="kind">⌕</span>${name(`“${x.text}”${x.path ? ` in ${x.path}` : ""}`)}<span class="how">searched</span></li>`);
+    h += `<div class="rail-group"><div class="rail-sub">Searched for</div>${list(rows)}</div>`;
+  }
+  if (attached.size) {
+    const rows = [...attached.values()].map(({ f, m, n, head }) => {
+      const pic = f.kind === "picture" && /\.(png|jpe?g|webp|gif)$/i.test(f.path) ? src(f, m) : "";
+      const label = n > 1 ? f.path.replace(/\d+(\.[^./]+)$/, "…$1") : f.path;
+      const row = `${badge(f.path, pic)}${name(label)}<span class="how">${n > 1 ? `${fmtNum(n)} files` : head ? "to a Head" : f.bytes ? fmtBytes(f.bytes) : ""}</span>`;
+      return pic ? `<li><a href="${esc(pic)}" target="_blank" rel="noopener" class="row">${row}</a></li>` : `<li>${row}</li>`;
+    });
+    h += `<div class="rail-group"><div class="rail-sub">You attached</div>${list(rows)}</div>`;
+  }
+  if (made.size) {
+    const rows = [...made.values()].map((x) => `${x.glb ? badge(x.label) : `<span class="kind">360</span>`}${name(x.label)}<span class="how">${x.glb ? "web GLB" : `${fmtNum(x.frames)} frames`}</span>`).map((r) => `<li>${r}</li>`);
+    h += `<div class="rail-group"><div class="rail-sub">Chimera made for it</div>${list(rows)}</div>`;
+  }
+  if (returned.length) {
+    const rows = returned.map(({ f, m }) => `<li><a href="${esc(fileURL(f, m))}" target="_blank" rel="noopener" class="row">${badge(f.name, isImage(f) ? fileURL(f, m) : "")}${name(f.name)}<span class="how">from a Head</span></a></li>`);
+    h += `<div class="rail-group"><div class="rail-sub">Made by Heads</div>${list(rows)}</div>`;
+  }
+  setHTML(box, h);
+}
+
+// Your notes in this chat (chat_notes.go): a switch, what it started with, and how often it was told of a change.
+function railNotes() {
+  const typing = $("#rail-mem-new");
+  if (typing && typing.value.trim() && document.activeElement === typing) return; // don't redraw what you're typing in
+  const s = railSess(), off = s ? !!s.no_notes : !!chat.noNotes;
+  const g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
+  const bits = [];
+  if (s && s.start) {
+    const n = s.start.notes || {};
+    if ((n.memory || []).length) bits.push(`your memory (${plural(n.memory.length, "entry", "entries")})`);
+    if (n.group) bits.push(`the notes for ${esc(n.group_name || "its group")}`);
+    if (n.folder) bits.push(esc(n.folder_file));
+  }
+  let sum;
+  if (off) sum = s ? "Off: it keeps what it started with and isn't told about changes." : "Off: this chat starts without your notes.";
+  else if (s && s.start) sum = bits.length ? `It started with ${listWords(bits)}.` : "It started with no notes: there were none then.";
+  else if (s) sum = "It's from before notes: it gets them as a line at the end of your next message.";
+  else {
+    const fresh = [], file = !(mem && mem.folder_files_off); // a folder's notes file, unless that's switched off in Settings
+    if (S.memory_entries) fresh.push(`your memory (${plural(S.memory_entries, "entry", "entries")})`);
+    if (g && g.notes) fresh.push(`the notes for ${esc(g.name)}`);
+    sum = fresh.length ? `It starts with ${listWords(fresh)}${file ? ", and a notes file from its folder if it has one" : ""}.`
+      : `It starts with ${file ? "a notes file from its folder, if it has one" : "no notes"}: nothing in your memory or group notes is on for it.`;
+  }
+  const told = s ? railMsgs().filter((m) => m.role === "user" && m.notes_line).length : 0;
+  // What the notes are, to see and change right here: your memory, the group's notes and
+  // the folder's notes file. A change reaches a chat that's going as a line on your next message.
+  if (!mem || (S && S.memory_updated !== memAt)) loadMemory();
+  loadNotesFile();
+  const preview = (t) => { const ls = String(t || "").split("\n").filter((l) => l.trim()); return esc(ls.slice(0, 3).join("\n")) + (ls.length > 3 ? "\n…" : ""); };
+  let memH = `<p class="rail-note">Loading…</p>`;
+  if (mem && mem.error) memH = `<p class="rail-note err">${esc(mem.error)}</p>`;
+  else if (mem) {
+    const rows = mem.entries.map((e) => `<li><span class="t">${esc(e.text)}</span><button type="button" class="btn small quiet" data-mem="change" data-id="${esc(e.id)}">Edit</button><button type="button" class="btn small quiet" data-mem="delete" data-id="${esc(e.id)}" aria-label="Delete it" title="Delete it">×</button></li>`).join("");
+    memH = `${rows ? `<ul class="rail-mem">${rows}</ul>` : `<p class="rail-note">Nothing yet. Add a line, or start a message with “remember that…”.</p>`}
+      <div class="rail-mem-add"><input class="field" id="rail-mem-new" maxlength="600" placeholder="Something to remember"><button type="button" class="btn small" data-mem="add">Add</button></div>
+      <label class="check"><input type="checkbox" id="rail-mem-on" ${mem.off ? "" : "checked"}><span>New chats start with my memory</span></label>`;
+  }
+  let fileH = "";
+  const folder = s ? s.folder : "";
+  if (s && folder) {
+    const v = notesFile.for === `${s.id}|${folder}` ? notesFile.view : null;
+    if (!v) fileH = `<p class="rail-note">Loading…</p>`;
+    else if (v.error) fileH = `<p class="rail-note err">${esc(v.error)}</p>`;
+    else fileH = (v.exists ? `<pre class="rail-preview">${preview(v.text) || "(empty)"}</pre>` : `<p class="rail-note">None yet. Chats in this folder read CHIMERA.md (else AGENTS.md or CLAUDE.md) when they start.</p>`)
+      + (v.skip ? `<p class="rail-note warn">Chats leave it out: ${esc(v.skip)}</p>` : "")
+      + (v.others ? `<p class="rail-note">${esc(v.others)} is here too, but ${esc(v.name)} comes first.</p>` : "")
+      + `<div class="rail-btns"><button type="button" class="btn small quiet" data-rail-act="file">${v.exists ? "Edit…" : "Make CHIMERA.md…"}</button></div>`;
+    fileH = `<div class="rail-group"><div class="rail-sub">${esc(v && v.exists ? v.name : "Notes file")} in its folder</div>${fileH}</div>`;
+  }
+  const groupH = g ? `<div class="rail-group"><div class="rail-sub">Notes for ${esc(g.name)}</div>${g.notes ? `<pre class="rail-preview">${preview(g.notes)}</pre>` : `<p class="rail-note">None yet: what the project is, its rules, names and paths.</p>`}
+    <div class="rail-btns"><button type="button" class="btn small quiet" data-rail-act="group">${g.notes ? "Edit…" : "Add notes…"}</button></div></div>` : "";
+  setHTML($("#rail-notes"), `<label class="check"><input type="checkbox" id="rail-notes-on" ${off ? "" : "checked"}><span>${s ? "Send my notes to this chat" : "Start this chat with my notes"}</span></label>
+    <div class="rail-notes-sum"><span>${sum}</span>${told ? `<span>Told of a change ${plural(told, "time")} since.</span>` : ""}</div>
+    <div class="rail-group"><div class="rail-sub">Your memory${mem && !mem.error ? `<span class="rail-count"> · ${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>` : ""}</div>${memH}</div>
+    ${groupH}${fileH}
+    <div class="rail-btns"><button type="button" class="btn small quiet" data-rail-act="notes">${s ? "What it got…" : "What it gets…"}</button></div>`);
+}
+
+// The open chat's folder's notes file (notes_file.go), asked for when Session shows it.
+const notesFile = { for: "", view: null, busy: false };
+async function loadNotesFile(force) {
+  const s = railSess(), key = s && s.folder ? `${s.id}|${s.folder}` : "";
+  if (!key || notesFile.busy || (!force && notesFile.for === key)) return;
+  notesFile.busy = true; notesFile.for = key; notesFile.view = null;
+  try { notesFile.view = await api("GET", `/api/sessions/${s.id}/notes-file`); } catch (e) { notesFile.view = { error: e.message }; }
+  notesFile.busy = false;
+  railSoon();
+}
+// Edit the folder's notes file in a box, and save it whole.
+function editNotesFile() {
+  const s = railSess(), v = notesFile.view;
+  if (!s || !s.folder || !v || v.error) return;
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
+    <h2 class="dialog-title" id="nf-title">${esc(v.exists ? v.name : "CHIMERA.md")} in ${esc(folderName(s.folder))}</h2>
+    <p>Chats in this folder read it when they start (the first 20,000 characters), after your memory and the group's notes: what the project is, its rules, names and paths. A chat that's going is told what changed on your next message.</p>
+    <textarea class="field gn-text" rows="14" spellcheck="true" placeholder="For example: the Acme Rentals site. Pages go in site/, pictures in site/assets. Keep the dark grey look."></textarea>
+    <p class="fine gn-count"></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-nf="cancel">Cancel</button><button type="button" class="btn primary" data-nf="save">Save</button></div></div>`;
+  document.body.appendChild(box);
+  const ta = $(".gn-text", box), count = $(".gn-count", box);
+  ta.value = v.text || "";
+  const upd = () => { const n = ta.value.length; count.textContent = `${fmtNum(n)} characters${n > 20000 ? ": models read the first 20,000 and the last part" : ""}`; };
+  upd();
+  ta.addEventListener("input", upd);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $('[data-nf="cancel"]', box).addEventListener("click", close);
+  $('[data-nf="save"]', box).addEventListener("click", async () => {
+    try {
+      notesFile.view = await api("PUT", `/api/sessions/${s.id}/notes-file`, { text: ta.value });
+      notesFile.for = `${s.id}|${s.folder}`;
+      close();
+      toast(`Saved ${notesFile.view.name}`);
+      railSoon();
+    } catch (e) { toast(e.message, true); }
+  });
+  ta.focus();
+}
+
+// What the model can reach from this chat: an engine's tools and what readies your files
+// for it, or the Heads and computers a chat through Ollama and the network can use.
+function railConnectors(eng, task) {
+  const s = railSess(), t = S.attach_tools || {};
+  const row = (on, label, how) => `<li${on ? "" : ' class="off"'}><span class="led ${on ? "ice" : "off"}"></span><span class="nm"><bdi>${label}</bdi></span><span class="how">${how || ""}</span></li>`;
+  let h = "";
+  if (eng && !task) {
+    // Its tools: the set this chat started with (an older chat may have fewer), else the newest.
+    let names = eng.tool_names || [], why = "";
+    if (s && s.legacy) { names = []; why = "This chat is from before tools: updating it gives them to it."; }
+    else if (s && s.note_for) names = s.tools ? s.tool_names || [] : [];
+    const newest = eng.tool_names || [], missing = newest.filter((n) => !names.includes(n));
+    const folder = s ? s.folder : chat.folder, where = folder ? esc(folderName(folder)) : "the chat's folder (it has none yet)";
+    const others = offline() ? 0 : lendingDevices().filter((d) => d.id !== S.device.id).length;
+    const WHAT = {
+      list_files: ["lists the folder", true], read_file: ["reads files", true], search_files: ["searches them", true],
+      look_at: [t.describe ? `pictures, through ${t.describe}` : "no vision model here", !!t.describe],
+      write_file: ["writes and changes files (old versions kept)", true],
+      edit_file: ["changes part of a file (old versions kept)", true],
+      run_script: ["runs Python or Blender, sandboxed", true],
+      check_page: ["opens its pages in a hidden Chrome", true],
+      ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
+    };
+    const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
+    h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
+      ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
+        : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
+      ${s && (s.legacy || (names.length && missing.length)) ? `<p class="rail-note">${s.legacy ? "" : `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}. `}DeepSeek then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+    h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
+      ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
+      ${row(!!t.describe, esc(t.describe || "A vision model"), t.describe ? "describes pictures" : "not here")}</ul>
+      ${t.turntables ? "" : `<p class="rail-note">${esc(t.no_turntables || "")}</p>`}</div>`;
+  } else {
+    const mine = ((S.profile && S.profile.plugins) || []).filter((p) => p.have);
+    const devs = offline() ? [] : lendingDevices().filter((d) => d.id !== S.device.id);
+    const theirs = [];
+    for (const d of devs) for (const p of (d.profile && d.profile.plugins) || []) if (p.have) theirs.push({ p, d });
+    const heads = mine.map((p) => row(true, esc(p.name), "here")).concat(theirs.map(({ p, d }) => row(true, esc(p.name), esc(deviceLabel(d.name, d.owner)))));
+    h += `<div class="rail-group"><div class="rail-sub">Heads</div>${heads.length ? `<ul class="rail-list">${heads.slice(0, RAIL_ROWS).join("")}</ul>` : `<p class="rail-note">None yet. Make one in Settings, Heads.</p>`}</div>`;
+    const comps = [row(S.ollama.status === "running", `${esc(S.device.name)} (this computer)`, S.ollama.status === "running" ? plural(S.ollama.models.filter(forChat).length, "model") : "Ollama is off")]
+      .concat(devs.map((d) => row(true, esc(deviceLabel(d.name, d.owner)), `${plural((d.models || []).filter(forChat).length, "model")}${d.busy ? ", busy" : ""}`)));
+    h += `<div class="rail-group"><div class="rail-sub">Computers</div><ul class="rail-list">${comps.join("")}</ul>
+      ${offline() ? `<p class="rail-note">Offline: only this computer is used.</p>` : S.network.joined ? "" : `<p class="rail-note">Not in a network: chats run on this computer. Your other computers can help once they join (Network).</p>`}</div>`;
+  }
+  if (S.engines && S.engines.length && (!eng || task)) h += `<p class="rail-note">Pick ${esc(S.engines[0].name)} in Model for its file tools.</p>`;
+  setHTML($("#rail-connectors"), h);
+}
+
+// What the page keeps of an open chat (GET /api/sessions/{id}: the chat and how it starts,
+// sessionView in chat_notes.go), over its row in the list.
+function sessFields(sess) {
+  return { ...(chat.sess && chat.sess.id === sess.id ? chat.sess : {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "",
+    start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
+    tools: !!sess.tools, tool_names: sess.tool_names || [], tool_set: sess.tool_set || 0,
+    notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null, loaded: true };
+}
+// A chat made by its first message: Session gets its start, folder and tools once it has them.
+const sessAsks = new Set();
+async function loadSessFields(id) {
+  if (sessAsks.has(id)) return;
+  sessAsks.add(id);
+  try {
+    const sess = await api("GET", `/api/sessions/${id}`);
+    if (chat.current === id) { chat.sess = sessFields(sess); renderChatHead(); }
+  } catch { /* the list's row will do */ }
+  sessAsks.delete(id);
 }
 
 async function openSession(id) {
   if (chat.busy) detachStream(); // the reply goes on; this chat picks it up again when opened
+  if (listNarrow() && chatBox().classList.contains("list-drawer")) setListShown(false); // a chat picked from the list over it
   chat.current = id;
   chat.fresh = false;
   chat.sess = chat.sessions.find((s) => s.id === id) || null;
   renderSessions();
   let sess;
   try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
-  chat.sess = { ...(chat.sess || {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "",
-    start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
-    tools: !!sess.tools, notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, loaded: true };
+  chat.sess = sessFields(sess);
   renderChatHead();
   renderMessages(sess);
   const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
@@ -2580,17 +3784,26 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group; chat.noNotes = false;
+  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = [];
   renderSessions();
   renderMessages(null);
   $("#prompt").focus();
 }
 
+const SEND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.25M3.75 7.5L8 3.25l4.25 4.25"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="4" y="4" width="8" height="8" rx="1.75"/></svg>';
+// The send button: an arrow; a stop square while a reply is written; with words for a long
+// task, so it can't be on unnoticed.
+function sendFace(busy) {
+  const b = $("#btn-send"), task = $("#chk-task").checked && !draftCalls().length, loop = task && $("#chk-loop").checked;
+  const label = busy ? "Stop" : loop ? "Start loop" : task ? "Start task" : "Send";
+  b.innerHTML = (busy ? STOP_ICON : SEND_ICON) + (!busy && task ? `<span>${label}</span>` : "");
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  b.classList.toggle("primary", !busy);
+}
 function setBusy(on) {
-  const b = $("#btn-send");
-  const task = $("#chk-task").checked, loop = task && $("#chk-loop").checked;
-  b.textContent = on ? "Stop" : loop ? "Start loop" : task ? "Start task" : "Send";
-  b.classList.toggle("primary", !on);
+  sendFace(on);
   if (!on) chat.busy = null;
 }
 
@@ -2618,10 +3831,15 @@ async function attachStream(url, live, busy) {
 
 // What a chat message goes with: the picked model, and where it may run.
 function chatBody(extra) {
-  const model = $("#sel-model").value;
-  const b = { session_id: chat.current || "", model, target: $("#sel-device").value, private: $("#chk-private").checked, ...extra };
+  const p = pickedModel(), model = p.model;
+  const b = { session_id: chat.current || "", model, target: p.target || "", private: $("#chk-private").checked, ...extra };
+  if (p.here) b.here = true; // a model of this computer's own Ollama: run here, not through the network
+  if (offline()) { b.offline = true; b.target = ""; b.private = false; }
   if (engineFor(model)) { b.thinking = $("#sel-think").value; b.target = ""; b.private = false; }
-  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; }
+  else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
+  if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
+
+  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; }
   return b;
 }
 
@@ -2656,10 +3874,11 @@ async function send() {
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
-  const asTask = $("#chk-task").checked && !$("#task-wrap").hidden;
+  const asTask = !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
   const eng = !asTask && attachEngine();
   if (asTask && files.length) { toast("Pictures go to Heads, and files to this computer's own models: untick Long task to send this one.", true); return; }
   if (!attachFits()) { toast(attachHint(), true); return; }
+  if (!(files.length && !eng) && needsModel()) return; // a picture alone goes to a Head
   const body = asTask
     ? { session_id: chat.current || "", goal: text, private: $("#chk-private").checked, loop: $("#chk-loop").checked }
     : chatBody({ message: text });
@@ -2677,6 +3896,7 @@ async function send() {
   chat.turnOff = chat.describeOff = chat.glbOff = false; // on again for the next message
   renderAttachments();
   autosize();
+  composeCalls();
   const box = $("#messages");
   const wasEmpty = !!box.querySelector(".chat-empty");
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
@@ -2706,7 +3926,7 @@ async function send() {
       chat.uploadCtl = null;
       userEl.remove(); el.remove(); chat.count = base;
       if (wasEmpty) renderMessages(null);
-      ta.value = text; chat.files = files; Object.assign(chat, switches); renderAttachments(); autosize();
+      ta.value = text; chat.files = files; Object.assign(chat, switches); renderAttachments(); autosize(); composeCalls();
       chat.busy = null; setBusy(false);
       toast(e.message, true);
       return;
@@ -2724,7 +3944,7 @@ async function send() {
 
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
-  if (chat.busy || !chat.current) return;
+  if (chat.busy || !chat.current || needsModel()) return;
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking }, Number(el.dataset.index));
   el.replaceWith(fresh);
@@ -2754,7 +3974,7 @@ function editMessage(el) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = ta.value.trim();
-    if (!text) return;
+    if (!text || needsModel()) return;
     let n = el.nextSibling;
     while (n) { const next = n.nextSibling; n.remove(); n = next; }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
@@ -2916,6 +4136,13 @@ async function msgAction(t) {
     case "regen": regenerate(el); break;
     case "edit": editMessage(el); break;
     case "save-files": openSaveFiles(el); break;
+    case "fixpage": { // what the play found goes into the message box, to send as it is or change
+      const pc = el._m.page_check || {}, p = $("#prompt");
+      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}\n\nFix that and send the whole page again, as one HTML file.`;
+      p.dispatchEvent(new Event("input", { bubbles: true }));
+      p.focus();
+      break;
+    }
     case "unfold": {
       const b = $(".bubble", el), open = b.classList.toggle("folded") === false;
       t.textContent = open ? "Show less" : `Show all ${fmtNum((el._m.content || "").split("\n").length)} lines`;
@@ -2957,7 +4184,7 @@ function engineLine(e) {
 const engineLED = (e) => (e.status === "ready" ? "ice" : e.status === "starting" || e.status === "stopping" ? "amber" : e.status === "stopped" ? "off" : "brick");
 function renderEngineLine(e) {
   const box = $("#engine-line");
-  if (!e) { box.hidden = true; return; }
+  if (!e) { box.hidden = true; composerWarn("engine", ""); return; }
   box.hidden = false;
   let btn = "";
   if (e.status === "ready" && !e.external) btn = `<button type="button" class="link small" data-engine-stop="${esc(e.id)}">Stop it now</button>`;
@@ -2965,6 +4192,18 @@ function renderEngineLine(e) {
   else if (e.status === "error" || e.status === "missing") btn = `<button type="button" class="link small" data-engine-start="${esc(e.id)}">Try again</button>`;
   const lending = S.lending && S.lending.state && S.lending.state !== "disconnected";
   setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
+  // What needs you shows under the message box too: the rest of it is in Session.
+  const bad = e.status === "error" || e.status === "missing";
+  composerWarn("engine", bad ? `<span class="err">${esc(engineLine(e))}</span>${btn}` : e.waiting ? `<span>${esc(e.waiting)}</span>` : "");
+}
+// The line under the message box, only for what needs you now (each part by who set it).
+const warnParts = {};
+function composerWarn(part, html) {
+  warnParts[part] = html;
+  const all = Object.values(warnParts).filter(Boolean);
+  const box = $("#composer-warn");
+  box.hidden = !all.length;
+  setHTML(box, all.join(""));
 }
 // ---------- an engine's window (the Context slider) ----------
 const ctxWordK = (n) => (n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${Math.round(n / 1024)}K`);
@@ -2975,37 +4214,93 @@ function ctxSteps(e) {
   if (!steps.includes(e.context)) steps.push(e.context);
   return steps.sort((a, b) => a - b);
 }
-// About how many tokens the chat sends, counted the way Chimera counts it (3 characters
-// a token, 64 more a message; a message's file notes; replies without their thinking,
-// unless the engine has tools: then with it, their tool rounds and each message's room line).
-function chatTokens(tools) {
+// What the chat sends, part by part, counted the way Chimera counts it (3 characters a token,
+// 64 more a message): your messages (with their notes and room lines), notes on your files,
+// its replies, and only with tools its thinking and tool rounds (earlier thinking not with
+// thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
+// and what you're typing.
+function chatParts(tools) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
-  const msgs = $$("#messages .msg").map((el) => el._m).filter(Boolean)
-    .filter((m) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && (m.rounds || []).length)))));
-  let n = 0, last = msgs.slice(-40);
-  if (msgs.length > 40) while (last.length && last[0].role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
+  const p = { mine: 0, files: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
+  const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
+  const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
+  let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }))
+    .filter(({ m }) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && (m.rounds || []).length)))));
+  if (comp) { // its first message, the summary, then what comes after the part it sums up
+    const head = list.filter((x) => x.i === 0), tail = list.filter((x) => x.i >= comp.upto);
+    list = head.concat([{ m: { role: "assistant", _summary: true }, i: 1 }], tail);
+  }
+  let last = list.slice(-40);
+  if (list.length > 40) while (last.length && last[0].m.role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
   const thinkOff = $("#sel-think").value === "off"; // the template leaves earlier thinking out then
-  for (const m of last) {
-    let t = m.content || "";
-    if (m.role === "user" && m.files_note) t = t ? `${t}\n\n${m.files_note}` : m.files_note;
-    if (m.role === "user" && m.notes_line) t = t ? `${t}\n\n${m.notes_line}` : m.notes_line;
-    n += est(t);
+  for (const { m } of last) {
+    if (m._summary) { p.summary += comp.after || 0; continue; }
+    if (m.role === "user") {
+      if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : ""));
+      if (m.files_note) p.files += est(m.files_note) - 64;
+      if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
+      if (tools && m.room_line) p.mine += 64;
+      continue;
+    }
+    p.replies += est(m.content);
     if (!tools) continue;
-    if (m.role === "user" && m.room_line) n += 64;
-    if (m.thinking && !thinkOff) n += est(m.thinking) - 64;
+    if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
-      n += est((r.thinking || "") + (r.text || ""));
-      for (const c of r.calls || []) n += est(c.name + JSON.stringify(c.args || {})) + est(c.result);
+      p.thinking += est((r.thinking || "") + (r.text || ""));
+      for (const c of r.calls || []) p.calls += est(c.name + JSON.stringify(c.args || {})) + est(c.result);
     }
   }
   const draft = $("#prompt").value;
-  if (draft.trim()) n += Math.floor(draft.length / 3) + 64;
-  return n;
+  if (draft.trim()) p.draft = Math.floor(draft.length / 3) + 64;
+  return p;
 }
+
+// The parts of a context window, as Claude shows them: a grid of a hundred squares, each a
+// hundredth of the window (or of what's sent, for a model whose window isn't known here),
+// coloured by what takes it, and a line for each part.
+const CTX_PARTS = [
+  ["system", "Chimera's note", "#7d848b"], ["tools", "Tool definitions", "#5a6168"], ["notes", "Your notes", "#e2b062"],
+  ["summary", "Summary of earlier messages", "#b39ddb"], ["mine", "Your messages", "#93d4ee"], ["files", "Notes on your files", "#9fcf9f"],
+  ["skills", "Skills it was given", "#f2a1c0"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
+  ["draft", "What you're typing", "#f2f4f5"],
+];
+function ctxBreakHTML(vals, window) {
+  const used = CTX_PARTS.reduce((n, [k]) => n + (vals[k] || 0), 0);
+  const denom = window || used || 1, cells = 100;
+  // a square for each part's share, rounded so they add up, any part there at all getting one
+  const want = CTX_PARTS.map(([k]) => ((vals[k] || 0) / denom) * cells);
+  const got = want.map((w) => (w > 0 ? Math.max(1, Math.floor(w)) : 0));
+  let room = (window ? Math.min(cells, Math.round((used / denom) * cells)) : cells) - got.reduce((a, b) => a + b, 0);
+  const order = want.map((w, k) => [w - Math.floor(w), k]).sort((a, b) => b[0] - a[0]);
+  for (let j = 0; room > 0 && j < order.length; j++) if (want[order[j][1]] > got[order[j][1]]) { got[order[j][1]]++; room--; }
+  for (let j = got.length - 1; room < 0 && j >= 0; j--) while (room < 0 && got[j] > 1) { got[j]--; room++; }
+  const squares = [];
+  got.forEach((n, k) => { for (let j = 0; j < n && squares.length < cells; j++) squares.push(`<i style="background:${CTX_PARTS[k][2]}" title="${esc(CTX_PARTS[k][1])}"></i>`); });
+  while (squares.length < cells) squares.push(`<i class="free" title="Free"></i>`);
+  const pct = (n) => { const v = (100 * n) / denom; return v >= 10 ? `${Math.round(v)}%` : v >= 0.1 ? `${v.toFixed(1)}%` : "<0.1%"; };
+  const rows = CTX_PARTS.filter(([k]) => vals[k] > 0).map(([k, label, color]) => `<li><i style="background:${color}"></i><span>${label}</span><b>${ctxNum(vals[k])}</b><em>${pct(vals[k])}</em></li>`);
+  if (window) rows.push(`<li class="free-row"><i class="free"></i><span>Free</span><b>${ctxNum(Math.max(0, window - used))}</b><em>${pct(Math.max(0, window - used))}</em></li>`);
+  return `<div class="waffle" role="img" aria-label="${esc(`${ctxNum(used)} tokens${window ? ` of ${ctxWordK(window)}` : ""}`)}">${squares.join("")}</div><ul class="ctx-legend">${rows.join("")}</ul>`;
+}
+
 function renderContext(e, preview) {
-  const wrap = $("#ctx-wrap"), line = $("#ctx-line"), range = $("#ctx-range");
-  if (!e) { wrap.hidden = true; line.hidden = true; return; }
-  wrap.hidden = false; line.hidden = false;
+  const wrap = $("#ctx-wrap"), line = $("#ctx-line"), range = $("#ctx-range"), mini = $("#ctx-mini");
+  const cs = chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
+  const notesOff = cs ? !!cs.no_notes : !!chat.noNotes;
+  if (!e) {
+    wrap.hidden = true; line.hidden = true; mini.hidden = true;
+    composerWarn("ctx", "");
+    // An Ollama chat, or one on another computer's model: Chimera's own note and your notes as a
+    // system message (none for a chat from before notes), then the chat. Its window is the model's.
+    const p = chatParts(false), legacy = cs && cs.legacy;
+    const vals = { ...p, system: legacy ? 0 : S.chat_note_tokens || 0, notes: legacy || notesOff ? 0 : cs ? cs.notes_tokens || 0 : S.notes_tokens || 0 };
+    const total = CTX_PARTS.reduce((n, [k]) => n + (vals[k] || 0), 0);
+    setHTML($("#rail-ctx-break"), `<p class="rail-note">This chat sends about ${ctxNum(total)} tokens. How much of it a model holds depends on the model and the computer that answers.</p>${ctxBreakHTML(vals, 0)}`);
+    renderCompact(cs);
+    return;
+  }
+  wrap.hidden = false; line.hidden = false; mini.hidden = false;
   const steps = ctxSteps(e);
   if (!preview && range._drag && range._steps) preview = range._steps[Number(range.value)]; // a refresh mid-drag keeps the drag
   const ctx = preview || e.context;
@@ -3017,16 +4312,16 @@ function renderContext(e, preview) {
   $("#ctx-val").textContent = ctxWordK(ctx);
   // With Chimera's note to the model, as this chat sends it: a chat from before notes has
   // the old note and no tools; one that started has its own (chat_notes.go).
-  const cs = chat.current && chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
-  let tools = !!e.tools, noteT = e.note_tokens || 0;
-  if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; }
-  else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; }
-  else noteT += cs ? cs.notes_tokens || 0 : chat.noNotes ? 0 : S.notes_tokens || 0;
-  const used = chatTokens(tools) + noteT, left = ctx - used - 512;
+  let tools = !!e.tools, noteT = e.note_tokens || 0, toolT = e.tools ? e.tool_tokens || 0 : 0, notesT = 0;
+  if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
+  else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
+  else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
+  const parts = chatParts(tools);
+  const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT, left = ctx - used - 512;
   const pct = Math.min(100, Math.round((100 * used) / ctx));
   const level = $("#sel-think").value;
   let cls = "", warn = "";
-  if (left < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context.</span>`; }
+  if (left < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context, or compact the chat.</span>`; }
   else if (left < 32768 && (level === "high" || level === "max")) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const files = chat.files && chat.files.length ? ", plus notes on the files you attach" : "";
   let restart = "";
@@ -3034,6 +4329,105 @@ function renderContext(e, preview) {
   else if (preview && preview !== e.context) restart = " Let go to set it.";
   setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
     + `<span>This chat: about ${ctxNum(used)} of ${ctxWordK(ctx)} tokens${files}. ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${restart}</span>${warn}`);
+  // The ring beside Send, and what needs you under the message box.
+  mini.className = `ctx-mini ${cls}`;
+  $("#ctx-mini-val").textContent = `${ctxNum(used)} / ${ctxWordK(ctx)}`;
+  $(".ctx-arc", mini).style.strokeDasharray = `${used > 0 ? Math.max(3, pct) : 0} 100`;
+  mini.title = `This chat: about ${ctxNum(used)} of ${ctxWordK(ctx)} tokens (${pct}%). ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."} Click for Session.`;
+  composerWarn("ctx", warn ? `${warn}<button type="button" class="link" data-rail-show="rs-context">Context</button>` : "");
+  setHTML($("#rail-ctx-break"), ctxBreakHTML({ ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT }, ctx));
+  renderCompact(cs);
+}
+
+// Compact this chat (compact.go): its first message and newest exchanges go whole, the rest as a
+// summary; the whole chat stays here. Shown under the context's parts, with Undo once done.
+function renderCompact(cs) {
+  const box = $("#rail-compact");
+  if (!box) return;
+  const c = cs && cs.compact;
+  if (c) {
+    setHTML(box, `<p class="rail-note">Compacted: messages 2 to ${c.upto} go to the model as a summary by ${esc(c.model)} (about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}). They're all still here.</p>
+      <div class="rail-btns"><button type="button" class="btn small quiet" data-compact="show">Show the summary</button><button type="button" class="btn small quiet" data-compact="open">Compact again…</button><button type="button" class="btn small quiet" data-compact="undo">Undo</button></div>`);
+    return;
+  }
+  const n = cs ? $$("#messages .msg.user").length : 0;
+  setHTML(box, cs && n >= 3
+    ? `<div class="rail-btns"><button type="button" class="btn small" data-compact="open">Compact this chat…</button></div>`
+    : `<p class="rail-note">Compact a chat once it gets long: the model then gets a summary of its middle instead of all of it.</p>`);
+}
+// Which messages a compaction keeping the newest keep exchanges would sum up, and about how many tokens.
+function compactSpan(keep) {
+  const els = $$("#messages .msg").filter((el) => el._m), users = els.filter((el) => el._m.role === "user").map((el) => Number(el.dataset.index));
+  if (users.length <= keep) return null;
+  const upto = users[users.length - keep];
+  if (upto < 2) return null;
+  const from = chat.sess && chat.sess.compact && chat.sess.compact.upto <= upto ? chat.sess.compact.upto : 1;
+  let tokens = 0;
+  for (const el of els) { const i = Number(el.dataset.index); if (i >= 1 && i < upto) tokens += Math.floor(((el._m.content || "") + (el._m.files_note || "") + (el._m.notes_line || "") + (el._m.skill_line || "")).length / 3) + 64; }
+  return { upto, from, tokens };
+}
+function openCompact() {
+  const id = chat.current;
+  if (!id) return;
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="cp-title">
+    <h2 class="dialog-title" id="cp-title">Compact this chat</h2>
+    <p>Your first message and your newest exchanges go to the model as they are; the messages between them go as one summary instead, written by a model in Ollama on this computer, with your own words from that part kept word for word. The whole chat stays here, and Undo sends all of it again.</p>
+    <label class="row"><span>Keep whole</span><select class="field" id="cp-keep"><option value="1">the newest exchange</option><option value="2" selected>the 2 newest exchanges</option><option value="3">the 3 newest</option><option value="5">the 5 newest</option></select></label>
+    <p class="fine cp-what"></p>
+    <p class="fine err cp-err" hidden></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-cp="cancel">Cancel</button><button type="button" class="btn primary" data-cp="go">Compact</button></div></div>`;
+  document.body.appendChild(box);
+  const what = $(".cp-what", box), go = $('[data-cp="go"]', box), err = $(".cp-err", box);
+  const upd = () => {
+    const span = compactSpan(Number($("#cp-keep", box).value));
+    go.disabled = !span;
+    what.textContent = span ? `Messages 2 to ${span.upto} (about ${ctxNum(span.tokens)} tokens) become a summary of about 1K.${span.tokens < 2500 ? " That part is short already, so this saves little." : ""}${engineFor($("#sel-model").value) ? " An engine like DeepSeek reads the shorter chat once on your next message." : ""}` : "There isn't enough between your first message and the ones kept whole: keep fewer.";
+  };
+  upd();
+  $("#cp-keep", box).addEventListener("change", upd);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape" && !go._busy) { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  $('[data-cp="cancel"]', box).addEventListener("click", () => { if (!go._busy) close(); });
+  go.addEventListener("click", async () => {
+    go._busy = true; go.disabled = true; err.hidden = true;
+    go.textContent = "Writing the summary…";
+    try {
+      const v = await api("POST", `/api/sessions/${id}/compact`, { keep: Number($("#cp-keep", box).value) });
+      close();
+      toast(`Compacted: about ${ctxNum(v.compact.before)} tokens down to ${ctxNum(v.compact.after)}`);
+      if (chat.current === id) openSession(id);
+    } catch (e) { err.textContent = e.message; err.hidden = false; go._busy = false; go.disabled = false; go.textContent = "Compact"; }
+  });
+}
+function showCompactSummary() {
+  const c = chat.sess && chat.sess.compact;
+  if (!c) return;
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="cs-title">
+    <h2 class="dialog-title" id="cs-title">What the model gets for messages 2 to ${c.upto}</h2>
+    <p class="fine">Written by ${esc(c.model)} on ${esc(new Date(c.at).toLocaleString())}.</p>
+    <div class="cs-body msg"><div class="body">${md(c.summary)}${c.asks ? `<h4>Your own messages in that part, newest first</h4>${md(c.asks)}` : ""}</div></div>
+    <div class="sf-buttons"><button type="button" class="btn primary" data-cs="done">Done</button></div></div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $('[data-cs="done"]', box).addEventListener("click", close);
+}
+async function compactAction(act) {
+  const id = chat.current;
+  if (!id) return;
+  if (act === "open") openCompact();
+  else if (act === "show") showCompactSummary();
+  else if (act === "undo") {
+    if (!confirm("Send the whole chat to the model again? The summary is dropped; an engine like DeepSeek reads all of it on your next message.")) return;
+    try { await api("DELETE", `/api/sessions/${id}/compact`); toast("The whole chat goes to the model again"); openSession(id); } catch (e) { toast(e.message, true); }
+  }
 }
 async function setContext(id, tokens) {
   try {
@@ -3364,73 +4758,920 @@ document.addEventListener("change", (e) => {
   renderDrives();
 });
 
-function refreshPickers() {
-  const selM = $("#sel-model"), selD = $("#sel-device"), priv = $("#chk-private"), selT = $("#sel-think");
-  const joined = S.network.joined;
-  let models = [];
-  if (!joined) {
-    models = S.ollama.models.filter(forChat).map((m) => ({ value: m.name, label: `${m.name} (this computer)` }));
-  } else {
-    const map = new Map();
-    for (const d of lendingDevices()) {
-      for (const m of (d.models || []).filter(forChat)) {
-        const k = normModel(m.name);
-        if (!map.has(k)) map.set(k, { value: m.name, devs: [], size: m.params_b || 0 });
-        map.get(k).devs.push(d.name);
-      }
-    }
-    models = [...map.values()].sort((a, b) => b.size - a.size)
-      .map((x) => ({ value: x.value, label: `${x.value} (${x.devs.length === 1 ? x.devs[0] : x.devs.length + " devices"})` }));
+// The model picker, one list by computer: this computer's own models (its engines, then
+// its Ollama models, which run here without the network: "here:<model>"), then each other
+// computer lending in the network ("dev:<device id>:<model>"). Best available lets Chimera
+// choose. pickedModel turns the value back into what a chat sends.
+function pickedModel(v = $("#sel-model").value) {
+  let m = /^dev:([^:]+):(.+)$/.exec(v);
+  if (m) return { model: m[2], target: m[1], device: m[1] };
+  m = /^here:(.+)$/.exec(v);
+  if (m) return { model: m[1], here: true };
+  return { model: v };
+}
+
+// The Ollama model a pick names (here: or dev:), the computer it's on and whether that
+// computer's Chimera is too old to pass a Thinking choice on; null for Best available or an engine.
+function pickedOllama(v) {
+  const p = pickedModel(v);
+  if (p.here) {
+    const m = (S.ollama.models || []).find((x) => x.name === p.model);
+    return m ? { m, device: S.device.name || "This computer", old: false } : null;
   }
-  const engines = (S.engines || []).map((e) => ({ value: e.model, label: `${e.name} (only here)` }));
+  if (!p.device) return null;
+  const d = (S.network.devices || []).find((x) => x.id === p.device);
+  const m = d && (d.models || []).find((x) => x.name === p.model);
+  return m ? { m, device: d.name, old: !(d.can || []).includes("think") } : null;
+}
+function ollamaThinkLevels(m) {
+  if (!m || !(m.caps || []).includes("thinking")) return [];
+  return /(^|\/)gpt-oss/i.test(m.name) ? ["low", "medium", "high"] : ["off", "on"];
+}
+// Session → Model: Hydra 1.0 uses your network; Offline keeps everything on this computer
+// (its models and Heads; a long task, which spreads a job over computers, is off).
+let netMode = "hydra";
+try { if (localStorage.getItem("chimera.mode") === "offline") netMode = "offline"; } catch { /* private mode */ }
+const offline = () => netMode === "offline";
+const modelKey = () => (offline() ? "chimera.model.offline" : "chimera.model");
+// A menu as wide as what it shows, not as its longest choice.
+let measure;
+function fitSelect(sel) {
+  const o = sel.options[sel.selectedIndex];
+  if (!o) return;
+  measure = measure || document.createElement("canvas").getContext("2d");
+  const cs = getComputedStyle(sel);
+  measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  sel.style.width = `${Math.ceil(measure.measureText(o.textContent).width * 1.04) + 32}px`;
+}
+const idlePlaceholder = () => `${offline() ? "Message this computer" : "Message the pool"}, or type / for a style or skill`;
+// Offline uses the model you choose: there's no "best" to fall back on.
+function needsModel() {
+  if (!offline() || $("#sel-model").value) return false;
+  toast("Pick a model first: Offline uses the one you choose.", true);
+  $("#sel-model").focus();
+  try { $("#sel-model").showPicker(); } catch { /* not every browser */ }
+  return true;
+}
+function setMode(mode) {
+  netMode = mode === "offline" ? "offline" : "hydra";
+  try { localStorage.setItem("chimera.mode", netMode); } catch { /* private mode */ }
+  if (offline() && $("#chk-task").checked) { $("#chk-task").checked = false; setTaskMode(false); }
+  syncMode();
+  if (S) refreshPickers();
+  railSoon();
+}
+function syncMode() {
+  for (const b of $$(".mode-seg button")) b.setAttribute("aria-pressed", String(b.dataset.mode === netMode));
+  $("#mode-note").textContent = offline()
+    ? "Only this computer's models and tools are used. Lending it to your network is the switch on the Network page."
+    : "Your computers work as one: a message can go to any of them that's lending.";
+  $("#mode-badge").hidden = !offline();
+  if (!$("#chk-task").checked && !chat.files.length) $("#prompt").placeholder = idlePlaceholder();
+}
+
+function refreshPickers() {
+  const selM = $("#sel-model"), priv = $("#chk-private"), selT = $("#sel-think");
+  const joined = S.network.joined;
+  const bySize = (a, b) => (b.params_b || 0) - (a.params_b || 0);
   const opt = (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`;
-  const htmlM = `<option value="">Best available</option>`
-    + (engines.length ? `<optgroup label="This computer's own">${engines.map(opt).join("")}</optgroup>` : "")
-    + (models.length ? `<optgroup label="${joined ? "Lent in the network" : "Ollama on this computer"}">${models.map(opt).join("")}</optgroup>` : "");
+  const groups = [];
+  const local = S.ollama.status === "running" ? S.ollama.models.filter(forChat).sort(bySize) : [];
+  const engines = (S.engines || []).map((e) => ({ value: e.model, label: e.name }));
+  const ollama = local.map((m) => ({ value: `here:${m.name}`, label: shortModel(m.name) }));
+  if (offline()) { // you choose: an engine can be better but much slower than Ollama's models
+    if (engines.length) groups.push(["Engines (bigger, slower)", engines]);
+    if (ollama.length) groups.push(["Ollama", ollama]);
+  } else if (engines.length || ollama.length) groups.push([`${S.device.name || "This computer"} (this computer)`, engines.concat(ollama)]);
+  if (joined && !offline()) {
+    for (const d of lendingDevices().filter((x) => x.id !== S.device.id)) {
+      const ms = (d.models || []).filter(forChat).sort(bySize);
+      if (ms.length) groups.push([deviceLabel(d.name, d.owner), ms.map((m) => ({ value: `dev:${d.id}:${m.name}`, label: shortModel(m.name) }))]);
+    }
+  }
+  const all = groups.flatMap(([, xs]) => xs);
+  const first = offline() ? `<option value="" disabled>Choose a model</option>` : `<option value="">Best available</option>`;
+  const htmlM = first + groups.map(([label, xs]) => `<optgroup label="${esc(label)}">${xs.map(opt).join("")}</optgroup>`).join("");
   if (selM._html !== htmlM) {
-    let prev = selM.value;
-    if (!selM._html) { try { prev = localStorage.getItem("chimera.model") || ""; } catch { /* private mode */ } }
-    selM.innerHTML = htmlM; selM._html = htmlM;
-    selM.value = models.concat(engines).some((o) => o.value === prev) ? prev : "";
+    // Each mode keeps its own pick; else what's picked now, when this mode has it.
+    const has = (v) => all.some((o) => o.value === v);
+    let kept = null;
+    try { kept = localStorage.getItem(modelKey()); } catch { /* private mode */ }
+    const now = selM.value, switched = selM._mode !== netMode;
+    selM.innerHTML = htmlM; selM._html = htmlM; selM._mode = netMode;
+    // Hydra with no pick of its own is Best available, not Offline's choice carried over.
+    selM.value = kept !== null && (has(kept) || (kept === "" && !offline())) ? kept : has(now) && (offline() || !switched) ? now : "";
   }
   const eng = engineFor(selM.value);
-  // An engine always runs here, as a plain chat: no device to pick, and no long task.
-  $("#device-wrap").hidden = !!eng;
-  priv.closest("label").hidden = !joined || !!eng;
-  $("#task-wrap").hidden = !!eng;
+  // "Only my devices" matters only in an open pool with someone else's computer in it: in a
+  // closed one every computer is yours, whatever owner name each was set up with.
+  const others = joined && S.settings.auto_join && (S.network.devices || []).some((d) => d.owner && !sameOwner(d.owner, S.device.owner));
+  priv.closest("label").hidden = !others || !!eng || offline();
+  if (!others) priv.checked = false;
+  // An engine always runs here, as a plain chat: no long task; nor is there one offline.
+  $("#task-wrap").hidden = !!eng || offline();
+  $("#long-task").hidden = $("#task-wrap").hidden;
   if (eng && $("#chk-task").checked) { $("#chk-task").checked = false; setTaskMode(false); }
-  const levels = eng && eng.thinking ? eng.thinking : [];
-  $("#think-wrap").hidden = !levels.length;
+  // Thinking: an engine's levels, or for an Ollama model that thinks off and on (gpt-oss,
+  // which can't stop, low to high; chat_think.go). Kept per engine or model name.
+  const om = eng ? null : pickedOllama(selM.value);
+  const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);
+  const wrapT = $("#think-wrap");
+  wrapT.hidden = !levels.length || (!eng && $("#chk-task").checked && !draftCalls().length); // a long task picks its own models
   if (levels.length) {
-    const htmlT = levels.map((l) => `<option value="${esc(l)}">${esc(l === "off" ? "Off" : l[0].toUpperCase() + l.slice(1))}</option>`).join("");
-    if (selT._html !== htmlT || selT._for !== eng.id) {
+    const key = eng ? eng.id : `m:${om.m.name}`, def = eng ? eng.default_thinking : levels.includes("on") ? "on" : "medium";
+    const htmlT = levels.map((l) => `<option value="${esc(l)}">Thinking: ${esc(l)}</option>`).join("");
+    if (selT._html !== htmlT || selT._for !== key) {
       let want = selT.value;
-      try { want = localStorage.getItem(`chimera.think.${eng.id}`) || eng.default_thinking || want; } catch { want = eng.default_thinking || want; }
-      selT.innerHTML = htmlT; selT._html = htmlT; selT._for = eng.id;
-      selT.value = levels.includes(want) ? want : levels[levels.length - 1];
+      try { want = localStorage.getItem(`chimera.think.${key}`) || def || want; } catch { want = def || want; }
+      selT.innerHTML = htmlT; selT._html = htmlT; selT._for = key;
+      selT.value = levels.includes(want) ? want : eng ? levels[levels.length - 1] : def;
     }
+    wrapT.title = eng ? "How much the model thinks before it answers: more takes longer"
+      : om.old ? `${om.device} runs an older Chimera that can't pass this on: update Chimera there to set its thinking`
+      : levels.includes("on") ? "Whether the model thinks before it answers: off answers sooner, on can do better at hard things"
+      : "How much it thinks before it answers (gpt-oss can't stop thinking): more takes longer";
   }
+  fitSelect(selM);
+  if (levels.length) fitSelect(selT);
+  syncDetail(eng);
   renderEngineLine(eng);
   renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
-  let devs = [];
-  if (joined) {
-    const want = normModel(selM.value);
-    devs = lendingDevices().filter((d) => !want || (d.models || []).some((m) => normModel(m.name) === want))
-      .filter((d) => !priv.checked || sameOwner(d.owner, S.device.owner))
-      .map((d) => ({ value: d.id, label: d.id === S.device.id ? `${d.name} (this computer)` : deviceLabel(d.name, d.owner) }));
-  }
-  const htmlD = joined
-    ? `<option value="">Any device</option>` + devs.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")
-    : `<option value="">This computer</option>`;
-  if (selD._html !== htmlD) {
-    const prev = selD.value;
-    selD.innerHTML = htmlD; selD._html = htmlD;
-    selD.value = devs.some((o) => o.value === prev) ? prev : "";
-  }
-  selD.disabled = !joined;
   renderEngines();
+  railSoon();
+}
+
+// Detail: how much a game skill may ask Chimera to make (assets.go). Kept in this browser.
+const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground or sky · high 3, 6 and 5 · max 4, 12 and 8";
+function syncDetail(eng) {
+  const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
+  wrap.hidden = !!eng || $("#chk-task").checked || !(a.character || a.mesh || a.picture);
+  if (wrap.hidden) return;
+  if (!sel._set) {
+    let want = "low";
+    try { want = localStorage.getItem("chimera.detail") || want; } catch { /* private mode */ }
+    sel.value = want;
+    if (!sel.value) sel.value = "low";
+    sel._set = true;
+  }
+  const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
+  wrap.title = `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. Each 3D item takes about 3 minutes on one computer; now made on ${where}.`;
+  fitSelect(sel);
+}
+
+// The shelf: assets made before (shelf.go), in the Library.
+const shelf = { items: [], loaded: false, error: "" };
+async function loadShelf() {
+  try {
+    const r = await api("GET", "/api/shelf");
+    Object.assign(shelf, { items: r.items || [], loaded: true, error: "" });
+  } catch (e) { Object.assign(shelf, { error: e.message, loaded: true }); }
+  renderShelf();
+}
+function renderShelf() {
+  const grid = $("#shelf-grid");
+  if (!grid) return;
+  if (!shelf.loaded) { setHTML(grid, `<p class="blank">Loading…</p>`); return; }
+  if (shelf.error) { setHTML(grid, `<p class="blank">${esc(shelf.error)}</p>`); return; }
+  if (!shelf.items.length) {
+    setHTML(grid, `<div class="empty"><p>Nothing yet. When Chimera makes characters or props for a game, they're kept here.</p></div>`);
+    return;
+  }
+  setHTML(grid, shelf.items.map((it) => {
+    const img = `/api/shelf/${encodeURIComponent(it.id)}/file${it.thumb ? "?thumb=1" : ""}`;
+    const size = it.size && !["character", "ground", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
+    return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
+      <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
+      <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
+      <button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></figcaption></figure>`;
+  }).join(""));
+}
+async function removeFromShelf(id, name) {
+  if (!confirm(`Remove ${name} from the shelf? Chats that already use it keep their own copy.`)) return;
+  try { await api("DELETE", `/api/shelf/${encodeURIComponent(id)}`); toast(`Removed ${name}`); } catch (e) { toast(e.message, true); }
+  loadShelf();
+}
+
+// ---------- the style lab (styles.go) ----------
+// Rounds of looks Claude made (styles/make_round.py), each shown live: stars, the parts liked
+// or not, a note, and a side by side say what the next round keeps. The winner becomes the
+// house style the models follow.
+const styles = { rounds: [], grades: {}, pairs: [], round: "", loaded: false, error: "" };
+let styleDlg = null; // a style open large, or two side by side: { box, kind, id, a, b }
+const STYLE_W = 1280, STYLE_H = 860; // how wide and tall the frames lay a style's page out, before scaling it
+
+async function loadStyles() {
+  try {
+    const r = await api("GET", "/api/styles");
+    Object.assign(styles, { rounds: r.rounds || [], grades: r.grades || {}, pairs: r.pairs || [], loaded: true, error: "" });
+  } catch (e) { Object.assign(styles, { error: e.message, loaded: true }); }
+  if (!styles.rounds.some((x) => x.id === styles.round)) {
+    let want = "";
+    try { want = localStorage.getItem("chimera.styles.round") || ""; } catch { /* private mode */ }
+    styles.round = styles.rounds.some((x) => x.id === want) ? want : styles.rounds.length ? styles.rounds[styles.rounds.length - 1].id : "";
+  }
+  renderStyles();
+}
+const styleRound = () => styles.rounds.find((x) => x.id === styles.round);
+const styleGrade = (id) => styles.grades[`${styles.round}/${id}`] || {};
+const styleURL = (id) => `/styles/${encodeURIComponent(styles.round)}/${encodeURIComponent(id)}.html`;
+const styleFrame = (id) => `<iframe src="${styleURL(id)}" loading="lazy" sandbox="allow-scripts" title="${esc(id)}"></iframe>`;
+
+function renderStyles() {
+  const grid = $("#style-grid"), sel = $("#style-round");
+  if (!grid) return;
+  const opts = styles.rounds.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
+  if (sel._html !== opts) { sel.innerHTML = opts; sel._html = opts; }
+  sel.value = styles.round;
+  sel.hidden = styles.rounds.length < 2;
+  const r = styleRound();
+  $("#btn-style-compare").hidden = !r || r.styles.length < 2;
+  drawStyleStatus();
+  if (!styles.loaded) { setHTML(grid, `<p class="blank">Loading…</p>`); return; }
+  if (styles.error) { grid._key = ""; setHTML(grid, `<p class="blank">${esc(styles.error)}</p>`); return; }
+  if (!r) { grid._key = ""; setHTML(grid, `<div class="empty"><p>No styles here yet. Claude makes them in rounds from a Claude Code session in this project; each round is a folder of pages, put in the folder Show the folder opens.</p></div>`); return; }
+  const key = r.id + ":" + r.styles.map((s) => s.id).join(",");
+  if (grid._key !== key) { // the cards and their frames only when the round changes, so grading doesn't reload them
+    grid._key = key;
+    grid.innerHTML = r.styles.map((s) => `<article class="style-card" data-style="${esc(s.id)}">
+      <div class="stc-frame">${styleFrame(s.id)}<button type="button" class="stc-open" data-style-open="${esc(s.id)}" aria-label="Open ${esc(s.name)} large"></button></div>
+      <div class="stc-body"><div class="stc-head"><b>${esc(s.name)}</b><span class="stc-stars"></span></div><div class="stc-cmd"></div>
+        <p class="stc-desc">${esc(s.description || "")}</p><div class="stc-parts"></div>
+        <textarea class="field stc-note" rows="2" placeholder="What works, what doesn't…" data-style-note="${esc(s.id)}"></textarea></div></article>`).join("");
+    grid._html = undefined; // drawn here, not by setHTML
+    fitStyleFrames(grid);
+  }
+  for (const card of grid.querySelectorAll(".style-card")) fillStyleControls(card, card.dataset.style);
+}
+
+function drawStyleStatus() {
+  const r = styleRound(), el = $("#style-status");
+  if (!el) return;
+  if (!r) { el.textContent = ""; return; }
+  const graded = r.styles.filter((s) => styleGrade(s.id).stars).length, pairs = styles.pairs.filter((p) => p.round === r.id).length;
+  el.textContent = `${r.name}${r.about ? `: ${r.about}` : ""} ${graded} of ${r.styles.length} given stars${pairs ? `, ${plural(pairs, "pair")} compared` : ""}.`;
+}
+
+// A style's stars, its parts liked or not, and its note, wherever it's shown (a card, or opened large).
+function fillStyleControls(el, id) {
+  const g = styleGrade(id), r = styleRound();
+  if (!r) return;
+  const cmd = el.querySelector(".stc-cmd"), sk = cmd && skills.list.find((x) => x.style && !x.problem && x.from === `${styles.round}/${id}`);
+  if (cmd) setHTML(cmd, sk ? `<code>/${esc(sk.name)}</code><button type="button" class="linkish" data-use-cmd="${esc(sk.name)}">Use in a new chat</button>` : "");
+  setHTML(el.querySelector(".stc-stars"), [1, 2, 3, 4, 5].map((n) => `<button type="button" class="stc-star${n <= (g.stars || 0) ? " on" : ""}" data-style-star="${n}" aria-label="${plural(n, "star")}" aria-pressed="${n === g.stars}">★</button>`).join(""));
+  setHTML(el.querySelector(".stc-parts"), r.parts.map((p) => {
+    const v = (g.parts || {})[p.id] || 0;
+    return `<button type="button" class="stc-part${v > 0 ? " up" : v < 0 ? " down" : ""}" data-style-part="${esc(p.id)}" title="Click to like it, again to dislike it, again for neither">${v > 0 ? "+ " : v < 0 ? "− " : ""}${esc(p.name)}</button>`;
+  }).join(""));
+  const note = el.querySelector(".stc-note");
+  if (note && document.activeElement !== note && note.value !== (g.note || "")) note.value = g.note || "";
+  el.classList.toggle("graded", !!g.stars);
+}
+
+async function saveStyleGrade(id, change) {
+  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+  try {
+    const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
+    if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
+  } catch (e) { toast(e.message, true); }
+  for (const el of document.querySelectorAll(`[data-style="${CSS.escape(id)}"]`)) fillStyleControls(el, id);
+  drawStyleStatus();
+}
+
+// The frames lay each page out at STYLE_W wide and scale it to fit.
+function fitStyleFrames(root = document) {
+  for (const f of root.querySelectorAll(".stc-frame, .cmp-frame")) if (f.clientWidth) f.style.setProperty("--sc", String(f.clientWidth / STYLE_W));
+}
+new ResizeObserver(() => fitStyleFrames($("#style-grid"))).observe($("#style-grid"));
+addEventListener("resize", () => { if (styleDlg) fitStyleFrames(styleDlg.box); });
+
+function openStyle(id) {
+  closeStyleDlg();
+  const r = styleRound(), i = r ? r.styles.findIndex((s) => s.id === id) : -1;
+  if (i < 0) return;
+  const s = r.styles[i], box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog style-dlg" role="dialog" aria-modal="true" aria-label="${esc(s.name)}">
+    <div class="sd-head"><div class="sd-titles"><h2 class="dialog-title">${esc(s.name)}</h2><p>${esc(s.description || "")}</p></div>
+      <div class="sd-nav"><button type="button" class="btn quiet small" data-stdlg="prev" aria-label="The style before">←</button><span class="fine">${i + 1} of ${r.styles.length}</span><button type="button" class="btn quiet small" data-stdlg="next" aria-label="The next style">→</button><button type="button" class="btn quiet small" data-stdlg="close">Close</button></div></div>
+    <div class="sd-frame">${styleFrame(s.id)}</div>
+    <div class="sd-grade" data-style="${esc(s.id)}"><div class="stc-cmd"></div><span class="stc-stars"></span><div class="stc-parts"></div><textarea class="field stc-note" rows="2" placeholder="What works, what doesn't…" data-style-note="${esc(s.id)}"></textarea></div></div>`;
+  document.body.appendChild(box);
+  styleDlg = { box, kind: "open", id };
+  box.addEventListener("click", (e) => { if (e.target === box) closeStyleDlg(); });
+  document.addEventListener("keydown", styleKey, true);
+  fillStyleControls(box.querySelector(".sd-grade"), s.id);
+}
+
+// Two styles side by side, each scrolling on its own; which is better goes to grades.json.
+function openCompare(a, b) {
+  closeStyleDlg();
+  const r = styleRound();
+  if (!r || r.styles.length < 2) return;
+  if (!a || !b || a === b) [a, b] = nextStylePair();
+  const opts = (v) => r.styles.map((s) => `<option value="${esc(s.id)}"${s.id === v ? " selected" : ""}>${esc(s.name)}</option>`).join("");
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog style-dlg cmp" role="dialog" aria-modal="true" aria-label="Compare two styles">
+    <div class="sd-head"><div class="sd-titles"><h2 class="dialog-title">Which is better?</h2><p class="cmp-count"></p></div><button type="button" class="btn quiet small" data-stdlg="close">Close</button></div>
+    <div class="cmp-sides">
+      <div class="cmp-side"><select class="field" data-cmp="a" aria-label="The style on the left">${opts(a)}</select><div class="cmp-frame">${styleFrame(a)}</div></div>
+      <div class="cmp-side"><select class="field" data-cmp="b" aria-label="The style on the right">${opts(b)}</select><div class="cmp-frame">${styleFrame(b)}</div></div>
+    </div>
+    <div class="cmp-buttons"><button type="button" class="btn" data-stdlg="pick-a">← Left is better</button><button type="button" class="btn quiet" data-stdlg="pick-same">About the same</button><button type="button" class="btn" data-stdlg="pick-b">Right is better →</button></div></div>`;
+  document.body.appendChild(box);
+  styleDlg = { box, kind: "compare", a, b };
+  box.addEventListener("click", (e) => { if (e.target === box) closeStyleDlg(); });
+  box.addEventListener("change", (e) => { const s = e.target.closest("[data-cmp]"); if (s) showComparePair(s.dataset.cmp === "a" ? s.value : styleDlg.a, s.dataset.cmp === "b" ? s.value : styleDlg.b); });
+  document.addEventListener("keydown", styleKey, true);
+  fitStyleFrames(box);
+  drawCompareCount();
+}
+function showComparePair(a, b) {
+  const d = styleDlg;
+  if (!d || d.kind !== "compare") return;
+  for (const [side, id] of [["a", a], ["b", b]]) {
+    if (d[side] === id) continue;
+    d[side] = id;
+    const sel = d.box.querySelector(`[data-cmp="${side}"]`);
+    sel.value = id;
+    sel.nextElementSibling.innerHTML = styleFrame(id);
+  }
+  fitStyleFrames(d.box);
+  drawCompareCount();
+}
+function drawCompareCount() {
+  const r = styleRound(), d = styleDlg, n = r.styles.length;
+  const done = new Set(styles.pairs.filter((p) => p.round === r.id).map((p) => [p.a, p.b].sort().join("|")));
+  d.box.querySelector(".cmp-count").textContent = `${plural(done.size, "pair")} of ${(n * (n - 1)) / 2} compared${d.a === d.b ? ". Pick two different styles." : ""}`;
+}
+// The next two not compared yet, the best-rated first, so the close calls at the top get settled.
+function nextStylePair() {
+  const r = styleRound(), ids = r.styles.map((s) => s.id).sort((x, y) => (styleGrade(y).stars || 0) - (styleGrade(x).stars || 0));
+  const done = new Set(styles.pairs.filter((p) => p.round === r.id).map((p) => [p.a, p.b].sort().join("|")));
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) if (!done.has([ids[i], ids[j]].sort().join("|"))) return [ids[i], ids[j]];
+  return [ids[0], ids[1]];
+}
+async function pickStyle(winner) {
+  const d = styleDlg;
+  if (!d || d.a === d.b) return;
+  try {
+    await api("POST", `/api/styles/${encodeURIComponent(styles.round)}/compare`, { a: d.a, b: d.b, winner });
+    styles.pairs.push({ round: styles.round, a: d.a, b: d.b, winner });
+  } catch (e) { toast(e.message, true); return; }
+  drawStyleStatus();
+  const [a, b] = nextStylePair(), key = (x, y) => [x, y].sort().join("|");
+  if (key(a, b) === key(d.a, d.b) || styles.pairs.some((p) => p.round === styles.round && key(p.a, p.b) === key(a, b))) { toast("Saved. That's every pair."); drawCompareCount(); return; }
+  toast("Saved");
+  showComparePair(a, b);
+}
+
+function styleDlgAction(what) {
+  const d = styleDlg;
+  if (!d) return;
+  if (what === "close") closeStyleDlg();
+  else if (what === "prev" || what === "next") {
+    const r = styleRound(), i = r.styles.findIndex((s) => s.id === d.id), n = r.styles.length;
+    openStyle(r.styles[(i + (what === "next" ? 1 : n - 1)) % n].id);
+  } else if (what.startsWith("pick-")) pickStyle(what.slice(5));
+}
+function styleKey(e) {
+  if (!styleDlg) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeStyleDlg(); return; }
+  const typing = e.target instanceof Element && e.target.closest("textarea, input, select");
+  if (styleDlg.kind === "open" && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing) {
+    e.preventDefault();
+    styleDlgAction(e.key === "ArrowRight" ? "next" : "prev");
+  }
+}
+function closeStyleDlg() {
+  if (!styleDlg) return;
+  styleDlg.box.remove();
+  styleDlg = null;
+  document.removeEventListener("keydown", styleKey, true);
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-style-star], [data-style-part], [data-style-open], [data-stdlg]");
+  if (!t) return;
+  const holder = t.closest("[data-style]"), id = holder ? holder.dataset.style : "";
+  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, { stars: styleGrade(id).stars === n ? 0 : n }); }
+  else if (t.dataset.stylePart) {
+    const p = t.dataset.stylePart, parts = { ...(styleGrade(id).parts || {}) }, v = parts[p] || 0;
+    parts[p] = v === 0 ? 1 : v === 1 ? -1 : 0;
+    saveStyleGrade(id, { parts });
+  } else if (t.dataset.styleOpen) openStyle(t.dataset.styleOpen);
+  else if (t.dataset.stdlg) styleDlgAction(t.dataset.stdlg);
+});
+document.addEventListener("change", (e) => {
+  const n = e.target.closest("[data-style-note]");
+  if (n) saveStyleGrade(n.dataset.styleNote, { note: n.value });
+});
+$("#style-round").addEventListener("change", (e) => {
+  styles.round = e.target.value;
+  try { localStorage.setItem("chimera.styles.round", styles.round); } catch { /* private mode */ }
+  renderStyles();
+});
+$("#btn-style-compare").addEventListener("click", () => openCompare());
+$("#btn-style-folder").addEventListener("click", async () => { try { await api("POST", "/api/open-folder", { which: "styles" }); } catch (e) { toast(e.message, true); } });
+
+// ---------- docs (docs.go, docs_chat.go) ----------
+// Collections of your documents, indexed here; a chat with Docs on sends each message with
+// the passages that answer it, numbered, and the reply cites them like [1].
+const docs = { list: [], job: null, embed: "", loaded: false, error: "", poll: 0 };
+const docsJobRunning = () => !!(docs.job && (!docs.job.ended || docs.job.ended.startsWith("0001")));
+const docWhere = (h) => `${h.name}${h.page ? `, page ${h.page}` : ""}${h.heading ? ` · ${h.heading}` : ""}`;
+
+async function loadDocs() {
+  try {
+    const r = await api("GET", "/api/docs");
+    Object.assign(docs, { list: r.collections || [], job: r.job || null, embed: r.embed_model || "", loaded: true, error: "" });
+  } catch (e) { Object.assign(docs, { error: e.message, loaded: true }); }
+  renderDocs();
+  syncDocsBadge();
+  railSoon();
+  clearTimeout(docs.poll);
+  if (docsJobRunning()) docs.poll = setTimeout(loadDocs, 1000);
+}
+
+function renderDocs() {
+  const list = $("#docs-list");
+  if (!list) return;
+  $("#docs-status").textContent = !docs.loaded ? "" : docs.embed ? `Searched by their words and their meaning, with ${docs.embed} on this computer.`
+    : "There's no embedding model in Ollama here, so collections are searched by their words only. Get qwen3-embedding:0.6b on the Models page to search by meaning too, then index them again.";
+  if (!docs.loaded) { setHTML(list, `<p class="blank">Loading…</p>`); return; }
+  if (docs.error) { setHTML(list, `<p class="blank">${esc(docs.error)}</p>`); return; }
+  $("#docs-try").hidden = !docs.list.some((c) => c.passages);
+  if (!docs.list.length) { setHTML(list, `<div class="empty"><p>No collections yet. Make one with New collection, from the folders that hold your manuals, spec sheets or notes.</p></div>`); return; }
+  setHTML(list, docs.list.map(docCard).join(""));
+}
+
+function docCard(c) {
+  const j = docs.job && docs.job.id === c.id ? docs.job : null, running = !!j && docsJobRunning();
+  let state = "";
+  if (running) state = j.phase === "numbering" ? `Numbering its passages: ${fmtNum(j.done)} of ${fmtNum(j.total)}…` : j.phase === "saving" ? "Saving…" : `Reading ${fmtNum(j.done)} of ${plural(j.total, "file")}${j.file ? `: ${esc(j.file)}` : ""}…`;
+  else if (j && j.phase === "failed") state = `<span class="err">Indexing failed: ${esc(j.error)}</span>`;
+  else if (j && j.phase === "stopped") state = "Stopped: what was indexed before is kept.";
+  const indexed = c.indexed && !c.indexed.startsWith("0001");
+  const facts = indexed ? `${plural(c.files, "file")} · ${plural(c.passages, "passage")} · indexed ${ago(c.indexed)}${c.model ? "" : " · words only"}` : "Not indexed yet";
+  const skipped = c.skips ? `<details class="docs-skipped"><summary>${plural(c.skips, "file")} left out</summary><ul>${(c.skipped || []).map((s) => `<li><span class="mono">${esc(homePath(s.path))}</span>: ${esc(s.why)}</li>`).join("")}${c.skips > (c.skipped || []).length ? `<li>and ${fmtNum(c.skips - (c.skipped || []).length)} more</li>` : ""}</ul></details>` : "";
+  return `<div class="docs-card" data-doc="${esc(c.id)}">
+    <div class="dc-head"><b>${esc(c.name)}</b><span class="dc-facts">${facts}</span></div>
+    <div class="dc-src">${c.sources.map((s) => `<span class="mono">${esc(homePath(s))}</span>`).join("")}</div>
+    ${state ? `<p class="fine dc-state">${state}</p>` : ""}${c.note && !running ? `<p class="fine">${esc(c.note)}</p>` : ""}${skipped}
+    <div class="dc-actions">${running ? `<button type="button" class="btn small" data-doc-act="stop">Stop</button>` : `<button type="button" class="btn small" data-doc-act="index" title="Reads the files again: only those that changed">Index again</button>`}<button type="button" class="btn quiet small" data-doc-act="add">Add a folder…</button><button type="button" class="btn quiet small" data-doc-act="rename">Rename</button><button type="button" class="btn quiet small" data-doc-act="remove">Remove</button></div></div>`;
+}
+
+async function docAction(act, id) {
+  const c = docs.list.find((x) => x.id === id);
+  if (!c) return;
+  try {
+    if (act === "index") await api("POST", `/api/docs/${id}/index`);
+    else if (act === "stop") await api("POST", "/api/docs/stop");
+    else if (act === "rename") {
+      const n = prompt("Rename the collection", c.name);
+      if (!n || n.trim() === c.name) return;
+      await api("PATCH", `/api/docs/${id}`, { name: n });
+    } else if (act === "add") {
+      const r = await api("POST", "/api/pick-folder", { for: "docs" });
+      if (!r.path) return;
+      await api("PATCH", `/api/docs/${id}`, { sources: [...c.sources, r.path] });
+    } else if (act === "remove") {
+      if (!confirm(`Remove “${c.name}”? Its index is deleted; your documents stay where they are.`)) return;
+      await api("DELETE", `/api/docs/${id}`);
+    }
+  } catch (e) { toast(e.message, true); }
+  loadDocs();
+}
+
+function newDocsDialog() {
+  const box = document.createElement("div"), sources = [];
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog docs-new" role="dialog" aria-modal="true" aria-labelledby="dn-title">
+    <h2 class="dialog-title" id="dn-title">New collection</h2>
+    <p>Pick the folders with the documents to answer from, or type their paths. Chimera reads the PDFs, Word files, Markdown, text, code and web pages in them, and leaves pictures and the like out.</p>
+    <label class="row stack"><span>Name</span><input class="field" id="dn-name" placeholder="Machine manuals" spellcheck="false"></label>
+    <div class="dn-sources" id="dn-sources"></div>
+    <div class="dn-add"><button type="button" class="btn" data-dn="pick">Pick a folder…</button><input class="field mono" id="dn-path" placeholder="or type a path, like ~/Documents/Manuals" spellcheck="false"><button type="button" class="btn quiet" data-dn="addpath">Add</button></div>
+    <p class="fine err" id="dn-err" hidden></p>
+    <div class="dialog-buttons"><button type="button" class="btn primary" data-dn="make">Make it and index it</button><button type="button" class="btn quiet" data-dn="cancel">Cancel</button></div></div>`;
+  document.body.appendChild(box);
+  const draw = () => setHTML($("#dn-sources", box), sources.map((s, i) => `<span class="dn-src"><span class="mono">${esc(homePath(s))}</span><button type="button" class="linkish" data-dn-drop="${i}" aria-label="Leave it out">×</button></span>`).join(""));
+  const fail = (msg) => { const e = $("#dn-err", box); e.hidden = !msg; e.textContent = msg || ""; };
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  box.addEventListener("click", async (e) => {
+    if (e.target === box) { close(); return; }
+    const drop = e.target.closest("[data-dn-drop]");
+    if (drop) { sources.splice(Number(drop.dataset.dnDrop), 1); draw(); return; }
+    const b = e.target.closest("[data-dn]");
+    if (!b) return;
+    const what = b.dataset.dn;
+    if (what === "cancel") { close(); return; }
+    if (what === "pick") {
+      try { const r = await api("POST", "/api/pick-folder", { for: "docs" }); if (r.path && !sources.includes(r.path)) { sources.push(r.path); draw(); } } catch (err) { fail(err.message); }
+    } else if (what === "addpath") {
+      const p = $("#dn-path", box).value.trim();
+      if (p && !sources.includes(p)) { sources.push(p); $("#dn-path", box).value = ""; draw(); }
+    } else if (what === "make") {
+      const typed = $("#dn-path", box).value.trim();
+      if (typed && !sources.includes(typed)) sources.push(typed);
+      if (!sources.length) { fail("Pick a folder or type a path first."); return; }
+      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources }); close(); loadDocs(); } catch (err) { fail(err.message); }
+    }
+  });
+  $("#dn-name", box).focus();
+}
+
+let docsTryTimer = 0;
+async function tryDocs() {
+  const q = $("#docs-q").value.trim(), out = $("#docs-hits");
+  if (!q) { setHTML(out, ""); out._hits = []; return; }
+  try {
+    const r = await api("POST", "/api/docs/search", { ids: docs.list.filter((c) => c.passages).map((c) => c.id), query: q, k: 6 });
+    out._hits = r.hits || [];
+    setHTML(out, `<p class="fine">Found by ${esc(r.how)}${out._hits.length ? "" : ": nothing"}.</p>` + out._hits.map((h, i) => `<button type="button" class="docs-hit" data-try-hit="${i}"><span class="dh-where">${esc(docWhere(h))}</span><span class="dh-how">${[h.words ? "words" : "", h.meaning ? "meaning" : ""].filter(Boolean).join(" · ")}</span><span class="dh-text">${esc(h.text.length > 260 ? h.text.slice(0, 260) + "…" : h.text)}</span></button>`).join(""));
+  } catch (e) { setHTML(out, `<p class="fine err">${esc(e.message)}</p>`); }
+}
+
+// A passage from your docs: what it says, where it's from, and the file to open.
+function showPassage(h) {
+  if (!h) return;
+  const box = document.createElement("div");
+  box.className = "overlay";
+  const where = [h.page ? `Page ${h.page}` : "", h.heading || "", h.line ? `lines ${h.line} to ${h.line + Math.max(0, (h.lines || 1) - 1)}` : ""].filter(Boolean).join(" · ");
+  box.innerHTML = `<div class="dialog passage-dlg" role="dialog" aria-modal="true" aria-label="A passage from your docs">
+    <h2 class="dialog-title">${h.n ? `[${h.n}] ` : ""}${esc(h.name)}</h2>${where ? `<p>${esc(where)}</p>` : ""}
+    <div class="passage-text"></div>
+    <div class="dialog-buttons psg-buttons"><button type="button" class="btn" data-psg="open">Open the file</button><button type="button" class="btn quiet" data-psg="reveal">Show in Finder</button><button type="button" class="btn quiet" data-psg="close">Close</button></div></div>`;
+  $(".passage-text", box).textContent = h.text;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  box.addEventListener("click", async (e) => {
+    if (e.target === box) { close(); return; }
+    const b = e.target.closest("[data-psg]");
+    if (!b) return;
+    if (b.dataset.psg === "close") { close(); return; }
+    try { await api("POST", "/api/docs/open", { path: h.path, reveal: b.dataset.psg === "reveal" }); } catch (err) { toast(err.message, true); }
+  });
+}
+
+// Session → Docs: which collections this chat answers from.
+const chatDocs = () => { const s = railSess(); return s ? s.docs || [] : chat.docs || []; };
+function railDocs() {
+  const el = $("#rail-docs");
+  if (!el) return;
+  const eng = engineFor($("#sel-model").value), on = chatDocs();
+  if (!docs.loaded) { setHTML(el, `<p class="rail-note">Loading…</p>`); return; }
+  if (!docs.list.length) { setHTML(el, `<p class="rail-note">No collections yet. Make one in Library → Docs, from the folders that hold your manuals, spec sheets or notes.</p><button type="button" class="btn small" data-docs-go="library">Open Library</button>`); return; }
+  setHTML(el, docs.list.map((c) => `<label class="check rail-doc"><input type="checkbox" data-rail-doc="${esc(c.id)}"${on.includes(c.id) ? " checked" : ""}><span>${esc(c.name)}</span><small>${plural(c.passages, "passage")}</small></label>`).join("")
+    + `<p class="rail-note">${eng ? `${esc(eng.name)} doesn't use these yet: they go with chats on Ollama models, here or on your other computers.` : on.length ? "Each message goes with the passages that answer it, numbered, and the reply cites them like [1]." : "Tick a collection to have this chat answer from it."}</p>`);
+}
+function syncDocsBadge() {
+  const b = $("#docs-badge");
+  if (!b) return;
+  const on = chatDocs(), names = docs.list.filter((c) => on.includes(c.id)).map((c) => c.name);
+  b.hidden = !names.length || !!engineFor($("#sel-model").value);
+  b.textContent = names.length ? `Docs: ${names.join(", ")}` : "Docs";
+}
+
+// A reply's citations: [1] becomes a chip that shows the passage its message went with.
+function prevHits(el) {
+  let p = el.previousElementSibling;
+  while (p && !(p._m && p._m.role === "user")) p = p.previousElementSibling;
+  return p && p._m ? p._m.doc_hits || [] : [];
+}
+function expandCite(s) {
+  const out = [];
+  for (const part of s.split(",")) {
+    const r = part.trim().replace("–", "-").split("-").map((x) => parseInt(x, 10));
+    if (r.length === 2 && r[0] <= r[1] && r[1] - r[0] < 20) for (let k = r[0]; k <= r[1]; k++) out.push(k);
+    else if (r.length === 1 && !Number.isNaN(r[0])) out.push(r[0]);
+  }
+  return out;
+}
+function citeChips(el, body) {
+  const hits = prevHits(el);
+  if (!hits.length) return;
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest("pre, code, a, .cite") ? NodeFilter.FILTER_REJECT : /\[\d/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+  const nodes = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  for (const t of nodes) {
+    const parts = t.data.split(/(\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\])/);
+    if (parts.length < 2) continue;
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      const mm = /^\[(.+)\]$/.exec(part), nums = mm ? expandCite(mm[1]) : [];
+      if (!nums.length || nums.some((n) => n < 1 || n > hits.length)) { frag.append(part); continue; } // a number it wasn't given stays as written (the note says so)
+      for (const n of nums) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "cite"; b.dataset.cite = String(n); b.textContent = String(n); b.title = docWhere(hits[n - 1]);
+        frag.append(b);
+      }
+    }
+    t.replaceWith(frag);
+  }
+}
+// The numbers a reply cites ([2], [1, 3], [2-4]; not a link's [1](…)), as the server reads them
+// (docCites) when it saves the reply: until then, read here.
+function citesIn(text, n) {
+  const out = [];
+  for (const mm of text.matchAll(/\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?!\()/g)) for (const k of expandCite(mm[1])) if (k >= 1 && k <= n && !out.includes(k)) out.push(k);
+  return out;
+}
+function fillDocsCited(el, m) {
+  const box = $(".docs-cited", el);
+  if (!box) return;
+  const hits = prevHits(el), live = m.status === "pending";
+  box.hidden = !hits.length || live;
+  if (box.hidden) return;
+  const cited = (m.cites || citesIn(m.content || "", hits.length)).filter((n) => n >= 1 && n <= hits.length);
+  setHTML(box, cited.length ? `<span class="dc-label">From your docs:</span>${cited.map((n) => `<button type="button" class="linkish" data-cite="${n}">[${n}] ${esc(docWhere(hits[n - 1]))}</button>`).join("")}`
+    : `<span class="dc-label">It was given ${plural(hits.length, "passage")} from your docs and cited none of them.</span>`);
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-doc-act], [data-cite], [data-doc-hit], [data-try-hit], [data-docs-go], #btn-docs-new, #docs-badge");
+  if (!t) return;
+  if (t.id === "btn-docs-new") newDocsDialog();
+  else if (t.id === "docs-badge") showRailAt("rs-docs");
+  else if (t.dataset.docAct) docAction(t.dataset.docAct, t.closest("[data-doc]").dataset.doc);
+  else if (t.dataset.docsGo) setView(t.dataset.docsGo);
+  else if (t.dataset.tryHit) showPassage(($("#docs-hits")._hits || [])[Number(t.dataset.tryHit)]);
+  else if (t.dataset.docHit) { const msg = t.closest(".msg"); showPassage(msg && msg._m && (msg._m.doc_hits || [])[Number(t.dataset.docHit)]); }
+  else if (t.dataset.cite) { const msg = t.closest(".msg"); if (msg) showPassage(prevHits(msg)[Number(t.dataset.cite) - 1]); }
+});
+document.addEventListener("change", async (e) => {
+  const cb = e.target.closest("[data-rail-doc]");
+  if (!cb) return;
+  const s = railSess(), id = cb.dataset.railDoc, cur = [...chatDocs()];
+  const next = cb.checked ? [...new Set([...cur, id])] : cur.filter((x) => x !== id);
+  if (s) {
+    try { await api("PATCH", `/api/sessions/${encodeURIComponent(s.id)}`, { docs: next }); s.docs = next; } catch (err) { toast(err.message, true); cb.checked = !cb.checked; }
+  } else chat.docs = next;
+  syncDocsBadge();
+  railSoon();
+});
+$("#docs-q").addEventListener("input", () => { clearTimeout(docsTryTimer); docsTryTimer = setTimeout(tryDocs, 350); });
+
+// ---------- skills (skills.go) ----------
+// Tested starting points models build from: a folder each, SKILL.md and its templates.
+// The Library page lists them; one opens in a dialog with its files, how its test went,
+// its template playing live, and its notes and template to change.
+const skills = { list: [], builtins: [], allOff: false, chrome: true, loaded: false, error: "", poll: 0 };
+const PEOPLE_ICON = '<svg class="chimera-ico" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 9h1v-1h8v1h1v6h-10zM3 2h1v-1h4v1h1v4h-1v1h-4v-1h-1zM10 3h1v-1h2v1h1v3h-1v1h-2v-1h-1zM11 8h3v1h1v6h-3v-6h-1z"/></svg>'; // from the design kit (users)
+const SKILL_ICON = '<svg class="skill-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7.5" width="12.5" height="12.5" rx="2.5"/><path d="M8 4.5h9.2a2.3 2.3 0 0 1 2.3 2.3V16"/></svg>';
+let skillDlg = null; // the skill open in its dialog: { name, box, files, skill, cur, edits, play }
+
+async function loadSkills() {
+  try {
+    const r = await api("GET", "/api/skills");
+    Object.assign(skills, { list: r.skills || [], builtins: r.builtins || [], allOff: !!r.all_off, chrome: !!r.chrome, loaded: true, error: "" });
+  } catch (e) { Object.assign(skills, { error: e.message, loaded: true }); }
+  renderSkills();
+  if (view === "library") renderStyles(); // their /names
+  clearTimeout(skills.poll); // while one is being tested, look again
+  if (skills.list.some((s) => s.checking) && (view === "library" || skillDlg)) skills.poll = setTimeout(loadSkills, 1500);
+  if (skillDlg) refreshSkillDialog();
+}
+
+function skillStatus(sk) {
+  const c = sk.check;
+  if (sk.problem) return { led: "brick", cls: "brick", text: "Can't be read" };
+  if (sk.checking) return { led: "amber pulse", cls: "amber", text: "Testing…" };
+  if (sk.off) return { led: "off", cls: "", text: "Off" };
+  if (c && c.status === "failed") return { led: "brick", cls: "brick", text: "Test failed" };
+  if (c && c.status === "passed") return { led: "ice", cls: "ice", text: "Tested" };
+  if (c && c.status === "none") return { led: "ice", cls: "ice", text: "Nothing to test" };
+  if (sk.builtin && !sk.edited) return { led: "ice", cls: "ice", text: "Tested by Chimera" };
+  return { led: "amber", cls: "amber", text: c ? "Not tested here" : "Not tested yet" };
+}
+const skillWho = (sk) => (sk.builtin ? (sk.edited ? "Chimera's, changed by you" : "Chimera's own") : "Yours");
+
+function renderSkills() {
+  const grid = $("#skill-grid");
+  if (!grid) return;
+  $("#skills-on").checked = !skills.allOff;
+  if (!skills.loaded) { setHTML(grid, `<p class="blank">Loading…</p>`); return; }
+  if (skills.error) { setHTML(grid, `<p class="blank">${esc(skills.error)}</p>`); return; }
+  if (!skills.list.length) {
+    setHTML(grid, `<div class="empty"><p>No skills here yet. A skill is a folder with a SKILL.md that says when to use it, and a template that runs: make one with New skill, or bring one in with Import a folder.</p></div>`);
+    return;
+  }
+  const cards = [...skills.list].sort((a, b) => !!b.style - !!a.style).map((sk) => {
+    const st = skillStatus(sk), pages = (sk.files || []).filter((f) => f.path.startsWith("templates/")).length;
+    return `<button type="button" class="skill-card${sk.offered ? "" : " dim"}" data-skill-open="${esc(sk.name)}">
+      <span class="sc-top"><span class="led ${st.led}"></span><b>${esc(sk.name)}</b>${sk.style ? `${swatchHTML(sk.colors)}<span class="sc-tag">style</span>` : ""}<span class="estatus ${st.cls}">${esc(st.text)}</span></span>
+      <span class="sc-desc">${esc(sk.problem || sk.description || "")}</span>
+      <span class="sc-foot"><code>/${esc(sk.name)}</code> · ${esc(skillWho(sk))} · ${plural(pages, "template")} · ${sk.used ? `used ${plural(sk.used, "time")}` : "not used yet"}</span></button>`;
+  }).join("");
+  const gone = skills.builtins.filter((n) => !skills.list.some((sk) => sk.name === n));
+  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.</p>`)
+    + (gone.length ? `<p class="fine sk-wide">Chimera's own that you removed: ${gone.map((n) => `<b>${esc(n)}</b> <button type="button" class="linkish" data-skill-back="${esc(n)}">put back</button>`).join(", ")}</p>` : ""));
+}
+
+async function openSkill(name) {
+  let r;
+  try { r = await api("GET", `/api/skills/${encodeURIComponent(name)}`); } catch (e) { toast(e.message, true); return; }
+  closeSkillDialog();
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog skill-dialog" role="dialog" aria-modal="true" aria-labelledby="sk-title">
+    <div class="sk-head"><div class="sk-titles"><h2 class="dialog-title" id="sk-title">${SKILL_ICON}<span></span></h2><p class="sk-desc"></p></div>
+      <button type="button" class="btn quiet small" data-sk="close">Close</button></div>
+    <div class="sk-status"></div>
+    <div class="sk-body"><nav class="sk-files" aria-label="Its files"></nav><div class="sk-main"></div></div>
+    <p class="fine err sk-err" hidden></p>
+    <div class="sf-buttons sk-buttons"></div></div>`;
+  document.body.appendChild(box);
+  skillDlg = { name, box, files: r.files || [], skill: r.skill, cur: (r.files || []).some((f) => f.kind === "template") ? (r.files.find((f) => f.kind === "template")).path : "SKILL.md", edits: {}, play: false };
+  skillDlg.play = skillDlg.cur !== "SKILL.md";
+  box.addEventListener("click", (e) => { if (e.target === box && !Object.keys(skillDlg.edits).length) closeSkillDialog(); });
+  box.addEventListener("input", (e) => { if (e.target.matches(".sk-edit")) { skillDlg.edits[skillDlg.cur] = e.target.value; drawSkillButtons(); } });
+  box.addEventListener("click", (e) => { const b = e.target.closest("[data-sk]"); if (b) skillAction(b.dataset.sk, b); });
+  document.addEventListener("keydown", skillKey, true);
+  drawSkillDialog();
+}
+function skillKey(e) {
+  if (e.key !== "Escape" || !skillDlg) return;
+  e.preventDefault(); e.stopPropagation();
+  if (Object.keys(skillDlg.edits).length && !confirm("Leave without saving your changes to this skill?")) return;
+  closeSkillDialog();
+}
+function closeSkillDialog() {
+  if (!skillDlg) return;
+  skillDlg.box.remove();
+  skillDlg = null;
+  document.removeEventListener("keydown", skillKey, true);
+}
+async function refreshSkillDialog() {
+  const d = skillDlg;
+  try {
+    const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
+    if (skillDlg !== d) return;
+    d.skill = r.skill;
+    if (!Object.keys(d.edits).length) d.files = r.files || [];
+    drawSkillDialog(true);
+  } catch { /* removed meanwhile */ }
+}
+function skillFile(p) { return (skillDlg.files || []).find((f) => f.path === p); }
+function drawSkillDialog(keepMain) {
+  const d = skillDlg, sk = d.skill, box = d.box, st = skillStatus(sk);
+  $("#sk-title span", box).textContent = sk.name;
+  $(".sk-desc", box).textContent = sk.description || "";
+  const c = sk.check;
+  let status = `<span class="led ${st.led}"></span><b class="${st.cls}">${esc(st.text)}</b><span class="sk-who">${esc(skillWho(sk))}${sk.used ? ` · given to models ${plural(sk.used, "time")}${sk.used_at ? `, last ${ago(sk.used_at)}` : ""}` : ""}</span>`;
+  let detail = "";
+  if (sk.problem) detail = `<p class="err">${esc(sk.problem)}</p>`;
+  else if (c && c.pages && c.pages.length) {
+    detail = `<ul class="sk-pages">${c.pages.map((p) => `<li class="${p.ok ? "" : "bad"}"><span class="led ${p.ok ? "ice" : "brick"}"></span><span><b>${esc(p.path)}</b> ${p.ok ? "passed" : "failed"} in ${p.secs.toFixed(1)} s${p.test ? ` (${esc(p.test)})` : ", with no test of its own"}${p.said ? `<span class="said">${esc(p.said)}</span>` : ""}${(p.problems || []).map((x) => `<span class="prob">${esc(x)}</span>`).join("")}</span></li>`).join("")}</ul>
+      <p class="fine">Tested ${ago(c.at)} in a hidden Chrome, the way a chat shows pages: sandboxed, with its test playing it.</p>`;
+  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}</p>`;
+  else if (sk.builtin && !sk.edited) detail = `<p class="fine">Its test passed when Chimera was built; it's tested again on this computer shortly after Chimera starts.</p>`;
+  else if (!sk.checking) detail = `<p class="fine">Not tested yet: models aren't given it until its test passes. Press Test again.</p>`;
+  if (!sk.offered && sk.why && !sk.problem && !sk.checking) detail += `<p class="fine warn">Models aren't given it now: ${esc(sk.why)}.</p>`;
+  setHTML($(".sk-status", box), `<div class="sk-line">${status}</div>${detail}`);
+  // its files
+  const groups = { notes: "Notes", template: "Templates", test: "Tests", asset: "Assets", other: "Other files" };
+  let nav = "";
+  for (const [k, title] of Object.entries(groups)) {
+    const fs = d.files.filter((f) => f.kind === k);
+    if (!fs.length) continue;
+    nav += `<div class="sk-group">${esc(title)}</div>` + fs.map((f) => `<button type="button" class="sk-file${f.path === d.cur ? " on" : ""}" data-sk="file" data-path="${esc(f.path)}" title="${esc(f.path)} · ${fmtBytes(f.bytes)}"><span>${esc(f.path.replace(/^(templates|tests|assets)\//, ""))}${d.edits[f.path] !== undefined ? " •" : ""}</span><em>${fmtBytes(f.bytes)}</em></button>`).join("");
+  }
+  setHTML($(".sk-files", box), nav);
+  if (!keepMain) drawSkillMain();
+  drawSkillButtons();
+}
+async function drawSkillMain() {
+  const d = skillDlg, main = $(".sk-main", d.box), f = skillFile(d.cur);
+  if (!f) { setHTML(main, `<p class="blank">Pick a file.</p>`); return; }
+  const text = d.edits[f.path] !== undefined ? d.edits[f.path] : f.text;
+  const isPage = /\.html?$/i.test(f.path);
+  const bar = `<div class="sk-bar"><code>${esc(f.path)}</code>${isPage ? `<div class="seg"><button type="button" data-sk="play" aria-pressed="${d.play}">Play it</button><button type="button" data-sk="code" aria-pressed="${!d.play}">Its code</button></div>` : ""}</div>`;
+  if (isPage && d.play) {
+    setHTML(main, `${bar}<div class="sk-play"><p class="blank">Starting it…</p></div>`);
+    try {
+      const r = await api("POST", "/api/preview", { html: text || "", skill: d.name });
+      if (skillDlg !== d || !d.play || d.cur !== f.path) return;
+      setHTML($(".sk-play", main), `<iframe title="${esc(f.path)}" sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals allow-downloads" allow="clipboard-write; web-share; fullscreen" src="${esc(r.url)}"></iframe>`);
+      const fr = $(".sk-play iframe", main);
+      fr.addEventListener("load", () => { try { fr.focus(); } catch { /* sandboxed */ } });
+    } catch (e) { setHTML($(".sk-play", main), `<p class="blank">${esc(e.message)}</p>`); }
+    return;
+  }
+  if (f.text === undefined || f.text === null || (f.text === "" && f.bytes > 0)) { setHTML(main, `${bar}<p class="blank">${esc(f.path)} isn't text (${fmtBytes(f.bytes)}).</p>`); return; }
+  setHTML(main, `${bar}<textarea class="field mono sk-edit" spellcheck="false" aria-label="${esc(f.path)}"></textarea>`);
+  $(".sk-edit", main).value = text;
+}
+function drawSkillButtons() {
+  const d = skillDlg, sk = d.skill, n = Object.keys(d.edits).length;
+  const btns = [];
+  if (n) btns.push(`<button type="button" class="btn quiet" data-sk="discard">Undo my changes</button>`, `<button type="button" class="btn primary" data-sk="save">Save ${plural(n, "change")} and test it</button>`);
+  else {
+    btns.push(`<button type="button" class="btn quiet" data-sk="folder">Show in Finder</button>`);
+    if (sk.builtin && sk.edited) btns.push(`<button type="button" class="btn quiet" data-sk="restore">Put Chimera's back</button>`);
+    btns.push(`<button type="button" class="btn quiet danger-text" data-sk="remove">Remove</button>`);
+    btns.push(`<button type="button" class="btn quiet" data-sk="off">${sk.off ? "Turn on" : "Turn off"}</button>`);
+    btns.push(`<button type="button" class="btn" data-sk="test"${sk.checking ? " disabled" : ""}>${sk.checking ? "Testing…" : "Test again"}</button>`);
+  }
+  setHTML($(".sk-buttons", d.box), btns.join(""));
+}
+async function skillAction(act, el) {
+  const d = skillDlg;
+  if (!d) return;
+  const err = $(".sk-err", d.box);
+  err.hidden = true;
+  const fail = (e) => { err.textContent = e.message; err.hidden = false; };
+  const name = encodeURIComponent(d.name);
+  switch (act) {
+    case "close":
+      if (Object.keys(d.edits).length && !confirm("Leave without saving your changes to this skill?")) return;
+      closeSkillDialog(); return;
+    case "file": d.cur = el.dataset.path; d.play = /^templates\/.+\.html?$/i.test(d.cur); drawSkillDialog(); return;
+    case "play": d.play = true; drawSkillMain(); return;
+    case "code": d.play = false; drawSkillMain(); return;
+    case "discard": d.edits = {}; drawSkillDialog(); return;
+    case "save":
+      try {
+        await api("PUT", `/api/skills/${name}`, { files: d.edits });
+        d.edits = {};
+        toast(`Saved. Chimera tests ${d.name} again now.`);
+        await refreshSkillDialog();
+        loadSkills();
+      } catch (e) { fail(e); }
+      return;
+    case "test":
+      try { await api("POST", `/api/skills/${name}/test`); d.skill.checking = true; drawSkillButtons(); loadSkills(); } catch (e) { fail(e); }
+      return;
+    case "off":
+      try { await api("POST", `/api/skills/${name}/off`, { off: !d.skill.off }); loadSkills(); } catch (e) { fail(e); }
+      return;
+    case "folder":
+      api("POST", "/api/open-folder", { which: "skill", id: d.name }).catch(fail);
+      return;
+    case "restore":
+      if (!confirm(`Put Chimera's own ${d.name} back? Your changes to it go.`)) return;
+      try { await api("POST", `/api/skills/${name}/restore`); toast(`${d.name} is Chimera's again`); d.edits = {}; await refreshSkillDialog(); drawSkillMain(); loadSkills(); } catch (e) { fail(e); }
+      return;
+    case "remove":
+      if (!confirm(d.skill.builtin ? `Remove ${d.name}? It stays out until you put it back from the Skills list.` : `Remove ${d.name} and its files? This can't be undone.`)) return;
+      try { await api("DELETE", `/api/skills/${name}`); toast(`Removed ${d.name}`); closeSkillDialog(); loadSkills(); } catch (e) { fail(e); }
+      return;
+  }
+}
+
+// A new skill: what it's for, the words that bring it up, how to use it and its template.
+function newSkill() {
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<form class="dialog skill-new" role="dialog" aria-modal="true" aria-labelledby="ns-title" autocomplete="off">
+    <h2 class="dialog-title" id="ns-title">New skill</h2>
+    <p>A tested starting point a model builds from. Chimera tests its template in a hidden Chrome before any model is given it.</p>
+    <label class="row stack"><span>Name</span><input class="field" id="ns-name" placeholder="space-shooter" spellcheck="false" required pattern="[a-z0-9][a-z0-9._\\-]{0,63}"></label>
+    <label class="row stack"><span>What it's for</span><input class="field" id="ns-desc" placeholder="A side-scrolling space shooter in one HTML file, with waves and a boss" required></label>
+    <label class="row stack"><span>Words that bring it up</span><input class="field" id="ns-words" placeholder="shooter, space, spaceship, bullet hell" spellcheck="false"></label>
+    <label class="row stack"><span>How to use it</span><textarea class="field" id="ns-how" rows="4" placeholder="Copy the template whole, change the settings at its top first, then…"></textarea></label>
+    <label class="row stack"><span>Its template (a whole HTML page that runs)</span><textarea class="field mono" id="ns-page" rows="9" spellcheck="false" required placeholder="<!doctype html>…"></textarea></label>
+    <p class="fine err ns-err" hidden></p>
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-ns="cancel">Cancel</button><button type="submit" class="btn primary">Make it and test it</button></div></form>`;
+  document.body.appendChild(box);
+  $("#ns-name", box).focus();
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  $('[data-ns="cancel"]', box).addEventListener("click", close);
+  $("form", box).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#ns-name", box).value.trim(), desc = $("#ns-desc", box).value.trim().replace(/\s+/g, " ");
+    const words = $("#ns-words", box).value.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean).join(", ");
+    const how = $("#ns-how", box).value.trim() || `Copy templates/${name}.html whole and change what the message asks for. Keep it one HTML file.`;
+    const md = `---\nname: ${name}\ndescription: ${JSON.stringify(desc)}\n${words ? `metadata:\n  keywords: ${words}\n` : ""}---\n\n# ${name}\n\n## When to use\n${desc}\n\n## Procedure\n${how}\n`;
+    try {
+      await api("POST", "/api/skills", { files: { "SKILL.md": md, [`templates/${name}.html`]: $("#ns-page", box).value } });
+      close();
+      toast(`Made ${name}: Chimera is testing it`);
+      await loadSkills();
+      openSkill(name);
+    } catch (err) { const el = $(".ns-err", box); el.textContent = err.message; el.hidden = false; }
+  });
+}
+
+async function importSkill() {
+  let path = "";
+  try { path = (await api("POST", "/api/pick-folder", { for: "skill" })).path; }
+  catch { path = prompt("The skill's folder (the one with its SKILL.md in it):") || ""; }
+  if (!path) return;
+  try {
+    const r = await api("POST", "/api/skills", { import: path });
+    toast(`Imported ${r.name}: Chimera is testing it`);
+    await loadSkills();
+    openSkill(r.name);
+  } catch (e) { toast(e.message, true); }
 }
 
 // ---------- library ----------
@@ -3465,19 +5706,22 @@ function entryStatus(e) {
   return { led: "amber pulse", cls: "amber", text: e.waiting ? `Waiting for ${e.waiting}` : "Being checked" };
 }
 
+// A Head's ratings as the share that were a thumb up: a thumb is saved as 5 stars or 1, so the
+// average maps straight onto it (older star ratings in between count part way).
+const liked = (e) => Math.round(Math.max(0, Math.min(1, (e.stars / e.rated - 1) / 4)) * 100);
 function sourceLine(e) {
   const src = e.source || {};
   const bits = [];
   if (e.kind === "plugin") {
     bits.push(`Head${e.version ? ` ${e.version}` : ""} installed on ${src.owner ? `${src.owner}'s ` : ""}${src.device || "a computer"}`);
-    bits.push(e.rated ? `${(e.stars / e.rated).toFixed(1)} stars from ${plural(e.rated, "rating")}` : "not rated yet");
+    bits.push(e.rated ? `${liked(e)}% thumbs up from ${plural(e.rated, "rating")}` : "not rated yet");
     if (e.uses) bits.push(`ran ${plural(e.uses, "time")} for people`);
     const text = bits.join(", ");
     return text + ".";
   }
-  if (src.from === "rating") bits.push(`From ${src.owner}'s ${src.rating}-star reply${src.model ? ` written by ${src.model}` : ""}`);
+  if (src.from === "rating") bits.push(`From a reply ${src.owner} ${src.rating >= 4 ? "gave a thumbs up" : `rated ${src.rating} of 5`}${src.model ? `, written by ${src.model}` : ""}`);
   else if (src.owner) bits.push(`Added by ${src.owner}`);
-  if (e.votes > 1) bits.push(`rated 4 or 5 stars ${plural(e.votes, "time")}`);
+  if (e.votes > 1) bits.push(`given a thumbs up ${plural(e.votes, "time")}`);
   if (e.uses) bits.push(`reused ${plural(e.uses, "time")} by long tasks`);
   const text = bits.join(", ");
   return text ? text[0].toUpperCase() + text.slice(1) + "." : "";
@@ -3504,7 +5748,7 @@ function entryHTML(e) {
   }
   return `<div class="entry"><button class="entry-head" data-lib-open="${esc(e.id)}" aria-expanded="${open}">
       <span class="led ${st.led}"></span>
-      <span><b>${esc(e.title)}</b><span class="kind">${esc(KIND_WORDS[e.kind] || e.kind)}</span>${e.kind === "plugin" && e.rated ? `<span class="kind stars">★ ${(e.stars / e.rated).toFixed(1)} (${e.rated})</span>` : ""}<p>${esc(e.summary || "")}</p></span>
+      <span><b>${esc(e.title)}</b><span class="kind">${esc(KIND_WORDS[e.kind] || e.kind)}</span>${e.kind === "plugin" && e.rated ? `<span class="kind stars" title="${liked(e)}% of ${plural(e.rated, "rating")} were a thumbs up">${THUMB_UP} ${liked(e)}% (${e.rated})</span>` : ""}<p>${esc(e.summary || "")}</p></span>
       <span class="estatus ${st.cls}">${esc(st.text)}</span></button>${body}</div>`;
 }
 
@@ -3517,7 +5761,7 @@ function renderLibrary() {
   const st = (S && S.network.library) || {};
   if (lib.joined) {
     const total = lib.admin ? st.total || 0 : (st.verified || 0) + (st.unverified || 0);
-    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from 4 and 5 star replies; long tasks reuse them instead of asking a model again.`;
+    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from replies you gave a thumbs up; long tasks reuse them instead of asking a model again.`;
   }
   if (!lib.loaded) { setHTML(list, `<p class="blank">Loading…</p>`); setHTML(review, ""); return; }
   if (lib.error) { setHTML(list, `<div class="empty"><p>${esc(lib.error)}</p></div>`); setHTML(review, ""); return; }
@@ -3536,7 +5780,7 @@ function renderLibrary() {
   if (!rest.length) {
     empty = lib.q ? `<p class="blank">Nothing matches “${esc(lib.q)}”.</p>`
       : lib.status ? `<p class="blank">No entries here.</p>`
-      : `<div class="empty"><p>Nothing saved yet. Rate a reply 4 or 5 stars in Chat and say what worked: the network's biggest model turns it into a reusable entry, checks it, and long tasks start reusing it.</p></div>`;
+      : `<div class="empty"><p>Nothing saved yet. Give a reply a thumbs up in Chat and say what worked: the network's biggest model turns it into a reusable entry, checks it, and long tasks start reusing it.</p></div>`;
   }
   setHTML(list, rest.map(entryHTML).join("") + empty);
 }
@@ -3959,12 +6203,18 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.menu) { menuChoose(t.dataset.menu); return; }
   if (t.classList.contains("mode")) { setView(t.dataset.view); return; }
   if (t.dataset.codeAct) { codeAction(t); return; }
+  if (t.dataset.modelAct === "full") { toggleFullscreen(t.closest(".model3d")); return; }
   if (t.dataset.msgAct) { msgAction(t); return; }
   if (t.dataset.chatMenu) { chatMenu(t, t.dataset.chatMenu); return; }
   if (t.dataset.groupMenu) { groupMenu(t, t.dataset.groupMenu); return; }
   if (t.dataset.groupToggle) { toggleGroup(t.dataset.groupToggle); return; }
   if (t.dataset.selAct) { selAction(t); return; }
   if (t.dataset.chatAct === "folder") { openFolderMenu(); return; }
+  if (t.dataset.railShow) { showRailAt(t.dataset.railShow); return; }
+  if (t.dataset.compact) { compactAction(t.dataset.compact); return; }
+  if (t.dataset.remove) { removeModel(t.dataset.remove); return; }
+  if (t.dataset.adv) { setAdvanced(t.dataset.adv, !$(`#view-${t.dataset.adv}`).classList.contains("show-adv")); return; }
+  if (t.dataset.mtab) { setModelsTab(t.dataset.mtab === "advanced" && modelsTab === "advanced" ? "mine" : t.dataset.mtab); return; }
   if (t.dataset.drv) { driveAction(t); return; }
   if (t.dataset.engineStart) { api("POST", `/api/engines/${t.dataset.engineStart}/start`).catch((err) => toast(err.message, true)); return; }
   if (t.dataset.engineStop) {
@@ -3984,6 +6234,13 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.pull) { queuePull(t.dataset.pull); return; }
   if (t.dataset.bench) { runBench(t.dataset.bench); return; }
   if (t.dataset.help !== undefined) { doHelp(Number(t.dataset.help)); return; }
+  if (t.dataset.skillOpen) { openSkill(t.dataset.skillOpen); return; }
+  if (t.dataset.shelfRemove) { removeFromShelf(t.dataset.shelfRemove, t.dataset.shelfName); return; }
+  if (t.dataset.skillBack) {
+    try { await api("POST", `/api/skills/${encodeURIComponent(t.dataset.skillBack)}/restore`); toast(`${t.dataset.skillBack} is back`); } catch (err) { toast(err.message, true); }
+    loadSkills();
+    return;
+  }
   if (t.dataset.libOpen) { toggleEntry(t.dataset.libOpen); return; }
   if (t.dataset.libAct) { libraryAction(t.dataset.id, t.dataset.libAct); return; }
   if (t.dataset.found !== undefined) { joinFound(Number(t.dataset.found)); return; }
@@ -4046,11 +6303,15 @@ document.addEventListener("change", async (e) => {
   }
   if (el.dataset.share !== undefined) { setShared(el.dataset.share, el.checked); return; }
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
-  if (el.id === "sel-think" && el._for) { try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
-  if (el.id === "sel-model") { try { localStorage.setItem("chimera.model", el.value); } catch { /* private mode */ } }
+  if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
+  if (el.id === "sel-detail") { fitSelect(el); try { localStorage.setItem("chimera.detail", el.value); } catch { /* private mode */ } return; }
+  if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } }
   if (el.id === "sel-model" || el.id === "chk-private") refreshPickers();
   if (el.id === "chk-task") setTaskMode(el.checked);
-  if (el.id === "chk-loop" && !chat.busy) $("#btn-send").textContent = el.checked ? "Start loop" : "Start task";
+  if (el.id === "chk-loop") {
+    if (!chat.busy) sendFace(false);
+    $("#task-badge").textContent = el.checked ? "Long task, until done" : "Long task";
+  }
 });
 
 document.addEventListener("submit", (e) => {
@@ -4075,11 +6336,16 @@ document.addEventListener("mouseover", (e) => {
 
 function setTaskMode(on) {
   $("#composer").classList.toggle("task-mode", on);
+  $("#view-chat .chat").classList.toggle("task-mode", on);
   $("#loop-wrap").hidden = !on;
   if (!on) $("#chk-loop").checked = false;
   const loop = on && $("#chk-loop").checked;
-  $("#prompt").placeholder = on ? "Describe a bigger task. Hydra splits it into steps and runs them on several computers…" : "Ask something…";
-  if (!chat.busy) $("#btn-send").textContent = loop ? "Start loop" : on ? "Start task" : "Send";
+  $("#task-badge").hidden = !on; // Long task lives in Session; this says it's on
+  $("#task-badge").textContent = loop ? "Long task, until done" : "Long task";
+  if (S) refreshPickers(); // Thinking hides for a long task
+  railSoon();
+  $("#prompt").placeholder = on ? "Describe a bigger task. Hydra splits it into steps and runs them on several computers…" : idlePlaceholder();
+  if (!chat.busy) sendFace(false);
   try { localStorage.setItem("chimera.task", on ? "1" : ""); } catch { /* private mode */ }
 }
 
@@ -4112,6 +6378,15 @@ $("#lib-q").addEventListener("input", (e) => {
   clearTimeout(libTimer);
   libTimer = setTimeout(() => { lib.q = e.target.value.trim(); loadLibrary(); }, 250);
 });
+$("#btn-skill-new").addEventListener("click", newSkill);
+$("#btn-skill-import").addEventListener("click", importSkill);
+$("#btn-skill-folder").addEventListener("click", () => api("POST", "/api/open-folder", { which: "skills" }).catch((e) => toast(e.message, true)));
+$("#btn-shelf-folder").addEventListener("click", () => api("POST", "/api/open-folder", { which: "shelf" }).catch((e) => toast(e.message, true)));
+$("#skills-on").addEventListener("change", async (e) => {
+  try { await api("POST", "/api/skills/all/off", { off: !e.target.checked }); toast(e.target.checked ? "Skills are on" : "Skills are off: no model is given one"); }
+  catch (err) { toast(err.message, true); }
+  loadSkills();
+});
 $("#btn-lib-add").addEventListener("click", () => { const f = $("#lib-add"); f.hidden = !f.hidden; if (!f.hidden) $("#la-title").focus(); });
 $("#la-cancel").addEventListener("click", () => { $("#lib-add").hidden = true; });
 $("#lib-add").addEventListener("submit", (e) => { e.preventDefault(); addLibraryEntry(); });
@@ -4135,7 +6410,142 @@ $("#su-invite").addEventListener("keydown", (e) => { if (e.key === "Enter") join
 
 $("#btn-new-chat").addEventListener("click", () => newChat());
 $("#btn-list-menu").addEventListener("click", (e) => listMenu(e.currentTarget));
-$("#btn-folder").addEventListener("click", () => openFolderMenu());
+// Session (the rail beside a chat)
+$("#btn-rail").addEventListener("click", () => setRail(!rail.open));
+$("#btn-rail-close").addEventListener("click", () => setRail(false));
+$("#ctx-mini").addEventListener("click", () => showRailAt("rs-context"));
+$("#task-badge").addEventListener("click", () => showRailAt("rs-model"));
+$("#mode-badge").addEventListener("click", () => showRailAt("rs-model"));
+for (const b of $$(".mode-seg button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+syncMode();
+$("#rail").addEventListener("click", (e) => {
+  const f = e.target.closest("[data-folder-act]");
+  if (f) { folderAction(f.dataset.folderAct); return; }
+  const mb = e.target.closest("[data-mem]");
+  if (mb) { memAction(mb.dataset.mem, mb.dataset.id, $("#rail-mem-new")); return; }
+  const b = e.target.closest("[data-rail-act]");
+  if (!b) return;
+  if (b.dataset.railAct === "notes") openChatNotes();
+  else if (b.dataset.railAct === "file") editNotesFile();
+  else if (b.dataset.railAct === "update" && chat.current) updateChatStart(chat.current);
+  else if (b.dataset.railAct === "memory") { setView("settings"); $("#settings-memory").scrollIntoView({ block: "start" }); }
+  else if (b.dataset.railAct === "group") {
+    const s = railSess(), g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
+    if (g) editGroupNotes(g);
+  }
+});
+$("#rail").addEventListener("keydown", (e) => { if (e.target.id === "rail-mem-new" && e.key === "Enter") { e.preventDefault(); memAction("add", null, e.target); } });
+$("#rail").addEventListener("change", async (e) => {
+  if (e.target.id === "rail-mem-on") { // your memory for new chats, as in Settings
+    try { mem = await api("POST", "/api/memory", { off: !e.target.checked }); } catch (err) { toast(err.message, true); }
+    renderMemorySettings(); railSoon();
+    return;
+  }
+  if (e.target.id !== "rail-notes-on") return;
+  const box = e.target, want = !box.checked, id = chat.current;
+  if (id) {
+    try { await api("PATCH", `/api/sessions/${id}`, { no_notes: want }); }
+    catch (err) { toast(err.message, true); box.checked = !box.checked; return; }
+    if (chat.sess && chat.sess.id === id) chat.sess.no_notes = want;
+    toast(want ? "Your notes are off for this chat" : "Your notes are on for this chat");
+  } else chat.noNotes = want;
+  renderRail();
+  if (S) renderContext(engineFor($("#sel-model").value));
+});
+// Which of its parts are folded stays as you leave it.
+try { rail.closed = new Set(JSON.parse(localStorage.getItem("chimera.rail.closed") || "[]")); } catch { /* private mode */ }
+$$("#rail details.rail-sec").forEach((d) => {
+  if (rail.closed.has(d.id)) d.open = false;
+  d.addEventListener("toggle", () => {
+    if (d.open) rail.closed.delete(d.id); else rail.closed.add(d.id);
+    try { localStorage.setItem("chimera.rail.closed", JSON.stringify([...rail.closed])); } catch { /* private mode */ }
+  });
+});
+// On a narrow window Session lies over the chat: a click on the chat or Esc puts it away.
+$("#view-chat .chat-main").addEventListener("mousedown", (e) => {
+  if (rail.open && railOver() && !e.target.closest("#btn-rail")) setRail(false);
+  if (listNarrow() && chatBox().classList.contains("list-drawer") && !e.target.closest("#btn-list")) setListShown(false);
+});
+try { matchMedia("(max-width: 1180px)").addEventListener("change", () => setRail(railWanted(), false)); } catch { /* old browser */ }
+
+// ---------- the chat's panes: your chats on the left and Session on the right ----------
+// Drag a handle to resize either (double-click it for the usual width; arrow keys work too);
+// the chat-list button at the top of a chat hides or shows your chats. Widths and a hidden
+// list are kept. On a window 900 px or narrower the list comes in over the chat instead.
+const PANE = { list: [272, 200, 480], rail: [304, 260, 620] }; // usual, least, most
+const chatBox = () => $("#view-chat .chat");
+const listNarrow = () => { try { return matchMedia("(max-width: 900px)").matches; } catch { return false; } };
+function paneWidth(which) {
+  return parseFloat(getComputedStyle(chatBox()).getPropertyValue(which === "list" ? "--list-w" : "--rail-w")) || PANE[which][0];
+}
+function setPaneWidth(which, w, keep) {
+  const [, least, most] = PANE[which], box = chatBox();
+  const room = box.getBoundingClientRect().width;
+  // the chat itself keeps at least 380 px between them
+  const other = which === "list" ? (rail.open && !railOver() ? $("#rail").getBoundingClientRect().width : 0) : $("#chat-list").getBoundingClientRect().width;
+  const cap = room ? Math.max(least, room - other - 380) : most;
+  w = Math.round(Math.max(least, Math.min(most, cap, w)));
+  box.style.setProperty(which === "list" ? "--list-w" : "--rail-w", `${w}px`);
+  if (!keep) return;
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem("chimera.panes") || "{}") || {}; } catch { /* private mode */ }
+  p[which] = w;
+  try { localStorage.setItem("chimera.panes", JSON.stringify(p)); } catch { /* private mode */ }
+}
+const listShown = () => (listNarrow() ? chatBox().classList.contains("list-drawer") : !chatBox().classList.contains("list-hidden"));
+function setListShown(on) {
+  const box = chatBox();
+  if (listNarrow()) box.classList.toggle("list-drawer", on);
+  else {
+    box.classList.toggle("list-hidden", !on);
+    try { localStorage.setItem("chimera.list", on ? "1" : "0"); } catch { /* private mode */ }
+  }
+  $("#btn-list").setAttribute("aria-expanded", String(on));
+  $("#btn-list").title = on ? "Hide your chats" : "Show your chats";
+}
+$("#btn-list").addEventListener("click", () => setListShown(!listShown()));
+$$("#view-chat .gutter").forEach((g) => {
+  const which = g.dataset.gutter, sign = which === "list" ? 1 : -1;
+  g.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const box = chatBox(), r = box.getBoundingClientRect();
+    g.setPointerCapture(e.pointerId);
+    box.classList.add("resizing"); g.classList.add("dragging");
+    const move = (ev) => setPaneWidth(which, which === "list" ? ev.clientX - r.left : r.right - ev.clientX, false);
+    const up = () => {
+      g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up);
+      box.classList.remove("resizing"); g.classList.remove("dragging");
+      setPaneWidth(which, paneWidth(which), true);
+    };
+    g.addEventListener("pointermove", move); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
+  });
+  g.addEventListener("dblclick", () => setPaneWidth(which, PANE[which][0], true));
+  g.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    setPaneWidth(which, paneWidth(which) + (e.key === "ArrowRight" ? 16 : -16) * sign, true);
+  });
+});
+// As you left them: the widths, and a hidden list.
+(() => {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem("chimera.panes") || "{}") || {}; } catch { /* private mode */ }
+  if (p.list) chatBox().style.setProperty("--list-w", `${Math.max(PANE.list[1], Math.min(PANE.list[2], p.list))}px`);
+  if (p.rail) chatBox().style.setProperty("--rail-w", `${Math.max(PANE.rail[1], Math.min(PANE.rail[2], p.rail))}px`);
+  let hidden = false;
+  try { hidden = localStorage.getItem("chimera.list") === "0"; } catch { /* private mode */ }
+  chatBox().classList.toggle("list-hidden", hidden);
+  $("#btn-list").setAttribute("aria-expanded", String(!hidden && !listNarrow()));
+  $("#btn-list").title = hidden || listNarrow() ? "Show your chats" : "Hide your chats";
+})();
+try {
+  matchMedia("(max-width: 900px)").addEventListener("change", () => {
+    chatBox().classList.remove("list-drawer");
+    $("#btn-list").setAttribute("aria-expanded", String(listShown()));
+    $("#btn-list").title = listShown() ? "Hide your chats" : "Show your chats";
+  });
+} catch { /* old browser */ }
 $("#chat-title").addEventListener("click", async () => {
   if (!chat.current || !chat.sess) return;
   const title = prompt("Rename this chat:", chat.sess.title);
@@ -4234,6 +6644,15 @@ $("#prompt").addEventListener("keydown", (e) => {
   }
 });
 $("#prompt").addEventListener("input", autosize);
+$("#composer").addEventListener("keydown", slashKey, true); // before Enter sends
+$("#prompt").addEventListener("input", () => composeCalls());
+$("#prompt").addEventListener("click", () => renderSlash());
+$("#prompt").addEventListener("keyup", (e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) renderSlash(); });
+$("#prompt").addEventListener("blur", () => setTimeout(closeSlash, 120));
+$("#slash-menu").addEventListener("mousedown", (e) => { e.preventDefault(); const b = e.target.closest("[data-cmd]"); if (b) slashPick(b.dataset.cmd); });
+$("#cmd-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-uncall]"); if (b) removeCall(b.dataset.uncall); });
+$("#chk-task").addEventListener("change", () => composeCalls());
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-use-cmd]"); if (b) useCommand(b.dataset.useCmd); });
 let ctxTimer = 0;
 $("#prompt").addEventListener("input", () => { clearTimeout(ctxTimer); ctxTimer = setTimeout(() => S && renderContext(engineFor($("#sel-model").value)), 250); });
 $("#sel-think").addEventListener("change", () => S && renderContext(engineFor($("#sel-model").value)));
@@ -4250,9 +6669,10 @@ $("#ctx-range").addEventListener("change", async (e) => {
   const tokens = r._steps[Number(r.value)];
   if (tokens !== eng.context) await setContext(eng.id, tokens);
 });
-$("#btn-attach").addEventListener("click", () => {
-  if (!attachEngine()) { $("#file-attach").click(); return; }
-  openMenu($("#btn-attach"), [mi("Files…", () => $("#file-attach").click()), mi("A folder…", () => $("#folder-attach").click())]);
+$("#btn-attach").addEventListener("click", () => pickFiles(true));
+$("#btn-files").addEventListener("click", () => {
+  if (!attachEngine()) { toast(filesNeed); return; }
+  openMenu($("#btn-files"), [mi("Files…", () => pickFiles(false)), mi("A folder…", () => $("#folder-attach").click())]);
 });
 $("#attachments").addEventListener("change", (e) => {
   const k = e.target && e.target.dataset ? e.target.dataset.prep : "";
@@ -4286,7 +6706,6 @@ $("#settings-memory").addEventListener("change", async (e) => {
   try { mem = await api("POST", "/api/memory", body); } catch (err) { toast(err.message, true); }
   renderMemorySettings();
 });
-$("#btn-notes").addEventListener("click", () => openChatNotes());
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }
@@ -4297,6 +6716,8 @@ document.addEventListener("keydown", (e) => {
   if (!$("#dlg-disconnect").hidden) $("#dlg-disconnect").hidden = true;
   else if (!$("#head-maker").hidden && !$("#hm-try").hidden) closeMaker(); // not from the form: it would lose what's typed
   else if (!$("#setup").hidden && setupStep !== "hosted") closeSetup();
+  else if (rail.open && railOver() && view === "chat" && !$(".overlay:not([hidden])")) setRail(false);
+  else if (listNarrow() && chatBox().classList.contains("list-drawer") && view === "chat") setListShown(false);
 });
 
 // ---------- install to Dock (PWA) ----------
@@ -4325,11 +6746,30 @@ async function installToDock() {
   toast("In Chrome or Edge, open the ⋮ menu and choose “Install Chimera” (under Cast, save, and share).", false);
 }
 
+// ---------- Advanced: a page's less everyday parts (.adv), behind its sliders button ----------
+// Nothing is gone: Settings keeps lending, the network, the library and Heads and Ollama's
+// address there, Activity its credits, Network the invite code. Open or not is kept per page.
+function setAdvanced(v, on) {
+  const sec = $(`#view-${v}`);
+  if (!sec) return;
+  sec.classList.toggle("show-adv", on);
+  $$(`[data-adv="${v}"]`).forEach((b) => b.setAttribute("aria-pressed", String(on)));
+  try { localStorage.setItem(`chimera.adv.${v}`, on ? "1" : ""); } catch { /* private mode */ }
+}
+
 // ---------- start ----------
+setRail(railWanted(), false);
+setModelsTab(modelsTab);
+for (const v of ["network", "activity", "settings"]) {
+  let on = false;
+  try { on = localStorage.getItem(`chimera.adv.${v}`) === "1"; } catch { /* private mode */ }
+  setAdvanced(v, on);
+}
 try {
   const v = localStorage.getItem("chimera.view");
   if (v && $(`#view-${v}`)) setView(v);
-  if (localStorage.getItem("chimera.task")) { $("#chk-task").checked = true; setTaskMode(true); }
+  if (!offline() && localStorage.getItem("chimera.task")) { $("#chk-task").checked = true; setTaskMode(true); }
 } catch { /* private mode */ }
 refreshDock();
+loadDocs(); // Session's Docs part lists them
 connectStream();

@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyline Dash</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Skyline Dash";
+const W = 960, H = 540, GROUND = 440; // game units (the canvas scales them to fit the window); the top of the ground
+const COLORS = { day: ["#1f2d52", "#55679a"], night: ["#04050b", "#121833"], far: "#111829", near: "#182036", ground: "#1b2030",
+  edge: "#5fd3ff", runner: "#5fd3ff", low: "#ff7a59", high: "#ff5fa2", coin: "#ffd166", text: "#eef1f4", dim: "#8a929c" };
+const RUNNER_X = 170, TALL = 54, LOW = 28, CLEAR = 36; // where the runner is; its height standing and ducking; the gap under a high obstacle
+const GRAVITY = 2600, JUMP = 860, JUMP_CUT = 0.45, FALL = 1100; // units a second; let go early: this share of the jump is kept; ↓ in the air drops this fast
+const SPEED = 360, TOP_SPEED = 900, SPEED_UP = 9; // running speed at the start and at most, and how much it rises a second
+const SLIDE = 0.5, HIGH_AFTER = 8, CYCLE = 90;    // seconds a swipe down ducks; seconds before high obstacles come; seconds of a day and night
+const BEST_KEY = "skyline-dash-best";
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), scale = Math.max(0.1, Math.min(innerWidth / W, innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px"; canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr); canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { jump: ["Space", "ArrowUp", "KeyW"], down: ["ArrowDown", "KeyS"], action: ["Space", "Enter"], pause: ["KeyP", "Escape"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c));       // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+  unlockAudio();
+});
+window.addEventListener("keyup", (e) => held.delete(e.code));
+window.addEventListener("blur", () => held.clear());
+// A press or tap jumps; a finger (or the mouse) dragged 40 units down while held is a swipe down.
+const pointer = { x: W / 2, y: H / 2, down: false, pressed: false, swipe: false, from: 0 }; // in game units
+function pointAt(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width * W;
+  pointer.y = (e.clientY - r.top) / r.height * H;
+}
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; pointer.from = pointer.y; canvas.focus(); unlockAudio(); });
+window.addEventListener("pointermove", (e) => {
+  pointAt(e);
+  if (pointer.down && pointer.y - pointer.from > 40) { pointer.swipe = true; pointer.from = pointer.y; }
+});
+for (const t of ["pointerup", "pointercancel"]) window.addEventListener(t, () => { pointer.down = false; });
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { start: [330, 660, 0.15, "square"], jump: [380, 760, 0.12, "square"], slide: [320, 120, 0.14, "triangle"],
+  coin: [880, 1480, 0.09, "square"], hit: [220, 40, 0.4, "sawtooth"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime, osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t); osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.1, t); gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t); osc.stop(t + len + 0.02);
+}
+
+// ===== Saved best score: storage can be blocked (a sandboxed page), so always in try =====
+function loadBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(BEST_KEY, String(v)); } catch (e) {} }
+
+// ===== Helpers =====
+const rand = (a, b) => a + Math.random() * (b - a);
+// Things are boxes by their centre (x, y) and size (w, h).
+const hit = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
+const particles = [];
+function burst(x, y, color, n = 12) {
+  for (let i = 0; i < n; i++) { const a = rand(0, 7), s = rand(40, 240); particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.7), color }); }
+}
+// The city in the background: buildings made once, drawn again and again as it scrolls.
+const CITY = Array.from({ length: 14 }, () => ({ w: rand(50, 110), h: rand(80, 220), seed: Math.floor(rand(0, 99)) }));
+const CITY_W = CITY.reduce((n, b) => n + b.w + 8, 0);
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, paused, over
+  score: 0, best: loadBest(), dist: 0, time: 0, speed: SPEED, night: 0, coinsTaken: 0, shake: 0, overAt: 0,
+  player: null, obstacles: [], coins: [], spawnIn: 0,
+
+  start() {
+    Object.assign(this, { state: "playing", score: 0, dist: 0, time: 0, speed: SPEED, night: 0, coinsTaken: 0, obstacles: [], coins: [], spawnIn: 500 });
+    this.player = { y: GROUND, vy: 0, h: TALL, ground: true, buffer: 0, slide: 0 }; // y: its feet
+    particles.length = 0;
+    sfx("start");
+  },
+
+  over() {
+    if (this.state !== "playing") return;
+    Object.assign(this, { state: "over", overAt: performance.now(), shake: 12 });
+    if (this.score > this.best) saveBest(this.best = this.score);
+    burst(RUNNER_X, this.player.y - 20, COLORS.runner, 30);
+    sfx("hit");
+  },
+
+  // The next obstacle comes in at the right: a low one to jump or a high one to duck under, sometimes with coins after it.
+  spawn() {
+    const high = this.time > HIGH_AFTER && Math.random() < 0.35, h = rand(34, 58);
+    this.obstacles.push(high ? { kind: "high", x: W + 40, y: (GROUND - CLEAR) / 2, w: 46, h: GROUND - CLEAR }
+      : { kind: "low", x: W + 40, y: GROUND - h / 2, w: rand(28, 56), h });
+    if (Math.random() < 0.5) for (let k = 0; k < 5; k++) this.coins.push({ x: W + 240 + k * 38, y: GROUND - 50 - Math.sin(k / 4 * Math.PI) * 70, w: 18, h: 18 });
+    this.spawnIn = this.speed * rand(0.8, 1.5); // the gap to the next, in units: more time than a jump takes
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    const ready = this.state === "title" || (this.state === "over" && performance.now() - this.overAt > 400);
+    if (wasPressed("pause") && (this.state === "playing" || this.state === "paused")) this.state = this.state === "playing" ? "paused" : "playing";
+    else if (ready && (wasPressed("action") || pointer.pressed)) return this.start();
+    if (this.state === "playing") this.update(dt);
+    if (this.state === "title") this.dist += 60 * dt; // the city drifts by behind the title
+    for (const q of particles) { q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 600 * dt; }
+    particles.splice(0, Infinity, ...particles.filter((q) => q.life > 0));
+    this.shake = Math.max(0, this.shake - dt * 40);
+  },
+
+  update(dt) {
+    const p = this.player;
+    this.time += dt;
+    this.speed = Math.min(TOP_SPEED, this.speed + SPEED_UP * dt);
+    const move = this.speed * dt;
+    this.dist += move;
+    this.night = (1 - Math.cos(this.time / CYCLE * 2 * Math.PI)) / 2; // 0 by day, 1 at night
+
+    // Jump (a press counts for a moment before landing), higher while held; a swipe down slides for a moment.
+    p.buffer = wasPressed("jump") || pointer.pressed ? 0.12 : p.buffer - dt;
+    if (pointer.swipe) { pointer.swipe = false; p.slide = SLIDE; p.buffer = 0; sfx("slide"); }
+    if (p.buffer > 0 && p.ground) { Object.assign(p, { vy: -JUMP, buffer: 0, ground: false, slide: 0 }); sfx("jump"); }
+    if (p.vy < -JUMP * JUMP_CUT && !isDown("jump") && !pointer.down) p.vy = -JUMP * JUMP_CUT;
+    p.slide -= dt;
+    const down = isDown("down") || p.slide > 0;
+    if (down && !p.ground) p.vy = Math.max(p.vy, FALL); // ducking in the air drops at once
+    p.vy += GRAVITY * dt;
+    p.y += p.vy * dt;
+    if (p.y >= GROUND) { if (!p.ground) burst(RUNNER_X, GROUND, "#8fa3c8", 5); Object.assign(p, { y: GROUND, vy: 0, ground: true }); }
+    p.h = down && p.ground ? LOW : TALL;
+
+    for (const o of [...this.obstacles, ...this.coins]) o.x -= move;
+    const body = { x: RUNNER_X, y: p.y - p.h / 2, w: p.h === LOW ? 36 : 20, h: p.h - 6 }; // a little smaller than it looks
+    for (const c of this.coins) if (hit(body, c)) { c.taken = true; this.coinsTaken++; burst(c.x, c.y, COLORS.coin, 10); sfx("coin"); }
+    this.coins = this.coins.filter((c) => !c.taken && c.x > -30);
+    this.obstacles = this.obstacles.filter((o) => o.x > -60);
+    this.score = Math.floor(this.dist / 10) + this.coinsTaken * 10; // a point a metre (10 units), 10 a coin
+    if ((this.spawnIn -= move) <= 0) this.spawn();
+    if (this.obstacles.some((o) => hit(body, o))) this.over();
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `bold ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+function screen(big, line, hint) {
+  ctx.fillStyle = "#0a0c1080"; ctx.fillRect(0, 0, W, H); // dims the game behind
+  text(big, W / 2, H / 2 - 60, 62);
+  text(line, W / 2, H / 2, 22);
+  text(hint, W / 2, H / 2 + 46, 17, "center", COLORS.dim);
+}
+const sky = ([top, bottom]) => { const g = ctx.createLinearGradient(0, 0, 0, GROUND); g.addColorStop(0, top); g.addColorStop(1, bottom); return g; };
+const DAY = sky(COLORS.day), NIGHT = sky(COLORS.night);
+// The buildings, moving at a share of the running speed (slower ones look further away); lit windows at night.
+function skyline(speed, scale, color, windows) {
+  let x = -((game.dist * speed) % CITY_W);
+  while (x < W) for (const b of CITY) {
+    const h = b.h * scale;
+    ctx.fillStyle = color; ctx.fillRect(x, GROUND - h, b.w, h);
+    ctx.fillStyle = `rgba(255, 214, 140, ${game.night * 0.8})`;
+    if (windows) for (let i = 0; i < b.w / 16 - 1; i++) for (let j = 1; j < h / 24 - 1; j++) if ((i * 7 + j * 13 + b.seed) % 5 === 0) ctx.fillRect(x + 10 + i * 16, GROUND - h + j * 24, 6, 9);
+    x += b.w + 8;
+  }
+}
+function draw() {
+  const t = performance.now() / 1000, p = game.player;
+  ctx.save();
+  ctx.translate(rand(-1, 1) * game.shake, rand(-1, 1) * game.shake);
+  ctx.fillStyle = DAY; ctx.fillRect(-20, -20, W + 40, H + 40);
+  ctx.globalAlpha = game.night; ctx.fillStyle = NIGHT; ctx.fillRect(-20, -20, W + 40, H + 40); // the night comes in over the day
+  ctx.fillStyle = "#fff";
+  for (let i = 0; i < 70; i++) { ctx.globalAlpha = game.night * (0.5 + 0.4 * Math.sin(t * 2 + i)); ctx.fillRect((i * 173) % W, (i * 71) % 300, 2, 2); } // stars
+  ctx.globalAlpha = 0.35 + game.night * 0.65; ctx.fillStyle = ctx.shadowColor = "#e9edf7"; ctx.shadowBlur = 30; // the moon
+  ctx.beginPath(); ctx.arc(780, 100, 28, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+  skyline(0.12, 1, COLORS.far, true);
+  skyline(0.35, 0.5, COLORS.near, false);
+  ctx.fillStyle = COLORS.ground; ctx.fillRect(-20, GROUND, W + 40, H - GROUND + 20);
+  ctx.fillStyle = "#ffffff12";
+  for (let x = -(game.dist % 80); x < W; x += 80) ctx.fillRect(x, GROUND + 34, 40, 4); // lines on the ground, at running speed
+  ctx.fillStyle = ctx.shadowColor = COLORS.edge; ctx.shadowBlur = 12; ctx.fillRect(-20, GROUND, W + 40, 3);
+
+  for (const o of game.obstacles) {
+    ctx.fillStyle = ctx.shadowColor = COLORS[o.kind]; ctx.shadowBlur = 14;
+    if (o.kind === "low") { // a barrier with stripes
+      ctx.fillRect(o.x - o.w / 2, o.y - o.h / 2, o.w, o.h);
+      ctx.shadowBlur = 0; ctx.fillStyle = "#0007";
+      for (let y = o.y - o.h / 2 + 6; y < o.y + o.h / 2; y += 14) ctx.fillRect(o.x - o.w / 2, y, o.w, 5);
+    } else { // a bar hanging on a cable: duck under it
+      const bottom = GROUND - CLEAR;
+      ctx.fillRect(o.x - 1.5, 0, 3, bottom - 30);
+      ctx.beginPath(); ctx.roundRect(o.x - o.w / 2, bottom - 32, o.w, 32, 8); ctx.fill();
+      ctx.shadowBlur = 0; ctx.fillStyle = Math.sin(t * 10) > 0 ? "#fff" : "#0006"; ctx.fillRect(o.x - 4, bottom - 20, 8, 8);
+    }
+  }
+  ctx.fillStyle = ctx.shadowColor = COLORS.coin; ctx.shadowBlur = 12; // coins spin
+  for (const c of game.coins) { ctx.beginPath(); ctx.ellipse(c.x, c.y, Math.abs(Math.cos(t * 4 + c.x / 50)) * 8 + 1, 9, 0, 0, 7); ctx.fill(); }
+  if (p && game.state !== "over") { // the runner: legs swing as it runs; low and long when ducking
+    const swing = p.ground ? Math.sin(game.dist / 24) * 0.8 : 0.7; // a stride held in the air
+    ctx.save(); ctx.translate(RUNNER_X, p.y);
+    ctx.strokeStyle = ctx.fillStyle = ctx.shadowColor = COLORS.runner; ctx.shadowBlur = 16; ctx.lineWidth = 6; ctx.lineCap = "round";
+    ctx.beginPath();
+    if (p.h === LOW) { ctx.roundRect(-24, -22, 40, 16, 8); ctx.arc(20, -16, 9, 0, 7); ctx.fill(); ctx.moveTo(-20, -8); ctx.lineTo(-36, -3); ctx.stroke(); }
+    else {
+      for (const s of [1, -1]) { ctx.moveTo(0, -22); ctx.lineTo(Math.sin(swing * s) * 18, 0); ctx.moveTo(0, -38); ctx.lineTo(-Math.sin(swing * s) * 16, -24); }
+      ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(-8, -44, 16, 26, 7); ctx.arc(2, -53, 8, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.shadowBlur = 0;
+  for (const q of particles) { ctx.globalAlpha = Math.min(1, q.life * 2); ctx.fillStyle = q.color; ctx.fillRect(q.x - 2.5, q.y - 2.5, 5, 5); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (game.state !== "title") {
+    text("Score " + game.score, 24, 32, 24, "left");
+    text("◆ " + game.coinsTaken, 24, 62, 20, "left", COLORS.coin);
+    text("Best " + game.best, W - 24, 32, 20, "right", COLORS.dim);
+  }
+  if (game.state === "title") screen(TITLE, "Jump the low ones, duck under the high ones, grab the coins",
+    "Space or tap to start  ·  Space, ↑ or tap to jump (hold: higher)  ·  ↓ or swipe down to duck  ·  P to pause");
+  else if (game.state === "paused") screen("Paused", "", "P to go on");
+  else if (game.state === "over") screen("Game over", `Score ${game.score}  ·  ${Math.floor(game.dist / 10)} m  ·  ${game.coinsTaken} coins  ·  best ${game.best}`, "Space or tap to run again");
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

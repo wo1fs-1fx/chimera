@@ -3,9 +3,16 @@ package main
 // Tools for an engine's model (engines.go): reading the chat's folder, and having a
 // vision model on this computer look at a picture in it. Engines read only text and
 // get only the chat, so without tools DeepSeek was told about a message's files once,
-// in the note after it, and guessed the rest (the user's yes, Nov 12). The tools read
-// only inside the chat's folder (insideFolder: no "..", no hidden files, no links out
-// of it), change nothing, run nothing and never go online.
+// in the note after it, and guessed the rest (the user's yes, Nov 12). Those four, set
+// 1, read only inside the chat's folder (insideFolder: no "..", no hidden files, no
+// links out of it), change nothing, run nothing and never go online.
+//
+// Set 2 (Nov 27, the user's four picks) adds four that act: write_file
+// (engine_tools_write.go), run_script (engine_tools_run.go), check_page
+// (engine_tools_page.go, cdp.go) and ask_computer (engine_tools_ask.go). Set 3 adds
+// read_skill (engine_tools_skill.go), set 4 edit_file (engine_tools_edit.go). A chat
+// keeps the set it started with (chat_notes.go), so new tools never change what an
+// older chat sends.
 //
 // The model asks for them the OpenAI way (the request's "tools", the reply's
 // "tool_calls"); InferSSD turns DeepSeek V4.1's own DSML calls into those and back. A
@@ -50,11 +57,19 @@ type ToolCall struct {
 	Error  bool            `json:"error,omitempty"`
 	Shown  string          `json:"shown"` // a line for the page: "Read `src/main.js`, lines 1 to 400 of 812"
 	Secs   float64         `json:"secs,omitempty"`
+	// write_file and edit_file: the file it left, by its path in the chat's folder, and
+	// a SHA-256 of what that file held then, so a later write can tell the model's own
+	// file, untouched since, from one someone else changed or put there. Never sent to
+	// the model (roundMessages sends the id, name, arguments and result).
+	File string `json:"file,omitempty"`
+	Sum  string `json:"sum,omitempty"`
 }
 
-// engineToolDefs is the request's "tools". It's the same on every request: the
-// model's template puts it in the system prompt, so a change would make the server
-// read the whole chat again.
+// engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
+// read). A chat sends the same bytes on every request: the model's template puts them
+// in the system prompt, so a change would make the server read the whole chat again.
+// That's why each chat keeps the set it started with (ChatStart.Tools) and a new set
+// is added beside the old ones, never in place of them. Don't change these.
 var engineToolDefs = json.RawMessage(`[
 {"type":"function","function":{"name":"list_files","description":"List what is in this chat's folder, or in a folder inside it: each file with what it is and its size (a picture with its size in pixels), and each folder with how many files it holds. Hidden files are left out.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"A folder inside the chat's folder, like \"src\" or \"assets/images\". Leave it out for the chat's folder itself."},"recursive":{"type":"boolean","description":"Also list what is in the folders inside it (up to 400 lines)."}},"required":[]}}},
 {"type":"function","function":{"name":"read_file","description":"Read a text file in this chat's folder: code, pages, Markdown, CSV, JSON, SVG, .obj, .mtl and the like, or a Word file's words. It gives up to 400 lines at a time; ask for more with start_line.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The file's path in the chat's folder, like \"src/main.js\"."},"start_line":{"type":"integer","description":"The first line to give (1 is the file's first line). Default 1."},"max_lines":{"type":"integer","description":"How many lines to give, up to 2000. Default 400."}},"required":["path"]}}},
@@ -62,9 +77,92 @@ var engineToolDefs = json.RawMessage(`[
 {"type":"function","function":{"name":"look_at","description":"Have a vision model on this computer look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like) and answer a question about it. You can't see pictures yourself: ask for what you need to know, such as what it shows, its colours, where things are in it or the words in it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's path in the chat's folder."},"question":{"type":"string","description":"What to find out about the picture."}},"required":["path","question"]}}}
 ]`)
 
-// toolDefTokens is about what the tools add to every request, counted as Chimera
-// counts: their definitions, and the instructions the template puts around them.
-var toolDefTokens = estimateTokens(string(engineToolDefs)) + 300
+// engineToolDefsMake is tool set 2 (Nov 27, the user's four picks): set 1's four, the
+// same bytes, then four that act: write_file, run_script, check_page and ask_computer.
+// Fixed from its first release, like set 1.
+var engineToolDefsMake = json.RawMessage(strings.TrimSuffix(string(engineToolDefs), "\n]") + `,
+{"type":"function","function":{"name":"write_file","description":"Create or change a file in this chat's folder: create makes a new file (and the folders on its way), replace writes over a file that's there, append adds to its end. Chimera keeps the version a write replaces, so the person can get it back. Only inside the chat's folder: no hidden files, no links out of it, and nothing is made runnable. Up to 2 MB a write.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The file's path in the chat's folder, like \"src/main.js\"."},"content":{"type":"string","description":"The file's text, whole (with append, what to add to its end)."},"mode":{"type":"string","enum":["create","replace","append"],"description":"create (the default), replace or append."}},"required":["path","content"]}}},
+{"type":"function","function":{"name":"run_script","description":"Run a Python script from this chat's folder in a sandbox on this computer: in Blender (in the background, no window) when it imports bpy, else in Python. It runs in a copy of the folder with no internet: it reads the folder's files by their paths, and its writes stay in the copy, except the pictures, 3D models and text files it makes, which come back into the folder's runs/ folder. It gives the exit status, its errors and the end of what it printed. Python gets 30 seconds, Blender 2 minutes.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The script's path in the chat's folder, like \"scripts/make_scene.py\"."},"args":{"type":"array","items":{"type":"string"},"description":"Arguments for the script, as sys.argv[1:] has them (for Blender, what comes after \"--\")."}},"required":["path"]}}},
+{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL) and, when there's room for the vision model, what a screenshot of it shows. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"question":{"type":"string","description":"What to ask about the screenshot, like \"Is the start button showing?\". Default: what the page shows and whether anything looks broken."}},"required":["path"]}}},
+{"type":"function","function":{"name":"ask_computer","description":"Hand a job to a model on another of the person's computers in their Chimera network and get its answer: drafting, summarising, checking or writing something beside you, so this computer's memory stays free for you. It gets only the words you give it (no files, no pictures, not this chat), so put everything it needs in the task. It can take a while: up to 10 minutes.","parameters":{"type":"object","properties":{"task":{"type":"string","description":"The whole job, with everything the other model needs to know."},"model":{"type":"string","description":"A model to use, like \"qwen3:14b\". Default: the best one free."},"computer":{"type":"string","description":"Which computer, by its name, like \"FX2\". Default: whichever is free."}},"required":["task"]}}}
+]`)
+
+// engineToolDefsSkills is tool set 3 (Nov 27, skills: skills.go): set 2's eight, the
+// same bytes, then read_skill. Fixed from its first release, like the others.
+var engineToolDefsSkills = json.RawMessage(strings.TrimSuffix(string(engineToolDefsMake), "\n]") + `,
+{"type":"function","function":{"name":"read_skill","description":"Read one of Chimera's skills: tested starting points for kinds of work, listed in your instructions. Each has a SKILL.md (when to use it, the procedure, its pitfalls and how it was tested) and templates that were run in a browser and work as they are. Without file it gives the SKILL.md and the list of the skill's files; with file, one of them, like its template.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"The skill's name, like \"platformer\"."},"file":{"type":"string","description":"One of its files, like \"templates/platformer.html\". Leave it out for its SKILL.md and the list of its files."}},"required":["name"]}}}
+]`)
+
+// engineToolDefsEdit is tool set 4 (Nov 29, the user's yes after Qwen3.8 Flash Next
+// wrote a whole 31 KB game again for a four-line fix): set 3's nine, the same bytes,
+// then edit_file (engine_tools_edit.go). Fixed from its first release, like the others.
+var engineToolDefsEdit = json.RawMessage(strings.TrimSuffix(string(engineToolDefsSkills), "\n]") + `,
+{"type":"function","function":{"name":"edit_file","description":"Change part of a text file in this chat's folder: it finds old_string in the file and puts new_string in its place, so a fix doesn't mean writing the whole file again. old_string has to match the file's text exactly, spaces and line breaks included, and be found once (take in a line or two around it until it is), unless replace_all is set. Chimera keeps the version it changes, so the person can get it back.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The file's path in the chat's folder, like \"src/main.js\"."},"old_string":{"type":"string","description":"The text to change, exactly as it is in the file now."},"new_string":{"type":"string","description":"What to put in its place (empty to delete it)."},"replace_all":{"type":"boolean","description":"Change every place old_string is found, not just one. Default false."}},"required":["path","old_string","new_string"]}}}
+]`)
+
+// The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
+// new chats get toolSetVersion, the newest (chat_notes.go).
+const (
+	toolSetRead   = 1 // list_files, read_file, search_files, look_at (Nov 12): they only read
+	toolSetMake   = 2 // and write_file, run_script, check_page, ask_computer (Nov 27)
+	toolSetSkills = 3 // and read_skill (Nov 27, later)
+	toolSetEdit   = 4 // and edit_file (Nov 29)
+)
+
+var toolSetNames = map[int][]string{
+	toolSetRead:   {"list_files", "read_file", "search_files", "look_at"},
+	toolSetMake:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer"},
+	toolSetSkills: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill"},
+	toolSetEdit:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file"},
+}
+
+// toolDefsFor is a set's definitions, as every request of a chat with it sends them.
+func toolDefsFor(set int) json.RawMessage {
+	switch set {
+	case toolSetEdit:
+		return engineToolDefsEdit
+	case toolSetSkills:
+		return engineToolDefsSkills
+	case toolSetMake:
+		return engineToolDefsMake
+	}
+	return engineToolDefs
+}
+
+// toolDefTokensFor is about what a set adds to every request, counted as Chimera
+// counts: its definitions, and the instructions the template puts around them.
+func toolDefTokensFor(set int) int {
+	return estimateTokens(string(toolDefsFor(set))) + 300
+}
+
+// toolDefTokens is what the newest set adds: what a new chat's tools take.
+var toolDefTokens = toolDefTokensFor(toolSetVersion)
+
+// inToolSet says whether a set offers a tool. A toolSet that doesn't know its set
+// (0) has set 1's four, as before sets were numbered.
+func inToolSet(set int, name string) bool {
+	if set == 0 {
+		set = toolSetRead
+	}
+	for _, n := range toolSetNames[set] {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// toolList is a set's names, for what the model is told: "a, b, c and d".
+func toolList(set int) string {
+	if set == 0 {
+		set = toolSetRead
+	}
+	names := toolSetNames[set]
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
 
 const (
 	toolCallsMax     = 60     // in one reply
@@ -82,11 +180,34 @@ const (
 
 // toolSet runs one reply's tool calls.
 type toolSet struct {
-	app    *App
-	engine string // its name, for what the look says
-	folder string // the chat's folder ("" when it has none)
-	calls  int
-	looker string // a vision model this reply loaded into Ollama, to let go of after
+	app     *App
+	engine  string // its name, for what the look says
+	folder  string // the chat's folder ("" when it has none)
+	set     int    // the chat's tool set (0: set 1, the four that read)
+	offline bool   // the chat is Offline: this computer only
+	calls   int
+	writes  int             // write_file and edit_file calls in this reply
+	looker  string          // a vision model this reply loaded into Ollama, to let go of after
+	skills  map[string]bool // skill files read in this reply (read_skill)
+	// status says what a long call is doing now, on the reply's status line (nil: nowhere).
+	status func(string)
+	// makeFolder makes the chat a folder and keeps it with the chat, for a write in a
+	// chat that has none (nil: it can't, and the write is refused as before).
+	makeFolder func() (string, error)
+	// wrote is what the model left in the folder with write_file and edit_file, in
+	// this chat (from engineRun.Wrote) and this reply: lower-cased path to the SHA-256
+	// of the file as it left it.
+	wrote map[string]string
+	// The file the call just run wrote or changed, and its sum: RunWith keeps them on
+	// the call (ToolCall.File and Sum).
+	lastFile, lastSum string
+}
+
+// say puts a line on the reply's status line, when there is one.
+func (ts *toolSet) say(s string) {
+	if ts.status != nil {
+		ts.status(s)
+	}
 }
 
 // toolArgs is what any of the tools takes. The model may write a number or a yes as
@@ -99,6 +220,73 @@ type toolArgs struct {
 	Text      string   `json:"text"`
 	Regex     flexBool `json:"regex"`
 	Question  string   `json:"question"`
+	// write_file
+	Content string `json:"content"`
+	Mode    string `json:"mode"`
+	// run_script
+	Args flexStrings `json:"args"`
+	// check_page
+	WaitSeconds flexFloat `json:"wait_seconds"`
+	// ask_computer
+	Task     string `json:"task"`
+	Model    string `json:"model"`
+	Computer string `json:"computer"`
+	// read_skill
+	Name string `json:"name"`
+	File string `json:"file"`
+	// edit_file
+	OldString  string   `json:"old_string"`
+	NewString  string   `json:"new_string"`
+	ReplaceAll flexBool `json:"replace_all"`
+}
+
+type flexFloat float64
+
+func (n *flexFloat) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		return nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("%s isn't a number", string(b))
+	}
+	*n = flexFloat(f)
+	return nil
+}
+
+// flexStrings is a list of strings, or one string, read as words split at spaces.
+type flexStrings []string
+
+func (v *flexStrings) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "" || s == "null" {
+		return nil
+	}
+	var list []any
+	if json.Unmarshal(b, &list) == nil {
+		out := make([]string, 0, len(list))
+		for _, x := range list {
+			switch y := x.(type) {
+			case string:
+				out = append(out, y)
+			case float64:
+				out = append(out, strconv.FormatFloat(y, 'f', -1, 64))
+			case bool:
+				out = append(out, strconv.FormatBool(y))
+			default:
+				return fmt.Errorf("%s isn't a list of words", s)
+			}
+		}
+		*v = out
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(b, &one); err != nil {
+		return fmt.Errorf("%s isn't a list of words", s)
+	}
+	*v = strings.Fields(one)
+	return nil
 }
 
 type flexInt int
@@ -138,6 +326,13 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		return fmt.Sprintf("Not run: this reply has made %d tool calls, the most one reply can. Answer with what you have.", toolCallsMax),
 			"Not run: the most tool calls one reply can make", true
 	}
+	if !inToolSet(ts.set, name) {
+		if inToolSet(toolSetVersion, name) {
+			return fmt.Sprintf("There's no tool called %q in this chat: its tools are %s. (Newer chats have more; the person can update this one from its menu.)", name, toolList(ts.set)),
+				"Asked for a tool this chat doesn't have: " + name, true
+		}
+		return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, toolList(ts.set)), "Asked for a tool there isn't: " + name, true
+	}
 	var a toolArgs
 	if s := strings.TrimSpace(string(args)); s != "" && s != "null" && s != "{}" {
 		if err := json.Unmarshal(args, &a); err != nil {
@@ -153,8 +348,20 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		return ts.search(ctx, a)
 	case "look_at":
 		return ts.look(ctx, a)
+	case "write_file":
+		return ts.write(a)
+	case "run_script":
+		return ts.runScript(ctx, a)
+	case "check_page":
+		return ts.checkPage(ctx, a)
+	case "ask_computer":
+		return ts.askComputer(ctx, a)
+	case "read_skill":
+		return ts.readSkill(a)
+	case "edit_file":
+		return ts.edit(a)
 	}
-	return fmt.Sprintf("There's no tool called %q here. The tools are list_files, read_file, search_files and look_at.", name), "Asked for a tool there isn't: " + name, true
+	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, toolList(ts.set)), "Asked for a tool there isn't: " + name, true
 }
 
 // toolStatus is what the reply's status line says while a call runs.
@@ -177,6 +384,21 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 			return "Looking at " + p + " with " + vision + "…"
 		}
 		return "Looking at " + p + "…"
+	case "write_file":
+		return "Writing " + p + "…"
+	case "edit_file":
+		return "Changing " + p + "…"
+	case "run_script":
+		return "Running " + p + " in the sandbox…"
+	case "check_page":
+		return "Opening " + p + " in a hidden browser…"
+	case "ask_computer":
+		return "Asking another computer…"
+	case "read_skill":
+		if f := strings.TrimSpace(a.File); f != "" {
+			return "Reading " + f + " from the skill " + strings.TrimSpace(a.Name) + "…"
+		}
+		return "Reading the skill " + strings.TrimSpace(a.Name) + "…"
 	}
 	return "Running " + name + "…"
 }

@@ -1,0 +1,97 @@
+{
+ "name": "Round 1",
+ "made": "2026-11-28",
+ "about": "Eight different directions, all dark, on one set of tokens. Grade each, say what you like in it, and the next round mixes the parts you liked.",
+ "parts": [
+  {
+   "id": "colours",
+   "name": "Colours"
+  },
+  {
+   "id": "type",
+   "name": "Type"
+  },
+  {
+   "id": "buttons",
+   "name": "Buttons"
+  },
+  {
+   "id": "forms",
+   "name": "Forms"
+  },
+  {
+   "id": "cards",
+   "name": "Cards"
+  },
+  {
+   "id": "tables",
+   "name": "Tables"
+  },
+  {
+   "id": "charts",
+   "name": "Numbers and charts"
+  },
+  {
+   "id": "alerts",
+   "name": "Alerts"
+  },
+  {
+   "id": "dialog",
+   "name": "Dialog"
+  },
+  {
+   "id": "game",
+   "name": "Game menu"
+  }
+ ],
+ "styles": [
+  {
+   "id": "graphite",
+   "name": "Graphite",
+   "description": "Chimera's own look: dark greys, one cool blue, soft corners. The one to beat.",
+   "file": "graphite.html"
+  },
+  {
+   "id": "midnight-glass",
+   "name": "Midnight glass",
+   "description": "Frosted panels over a deep blue night with soft glows; a violet-to-cyan accent.",
+   "file": "midnight-glass.html"
+  },
+  {
+   "id": "phosphor",
+   "name": "Phosphor",
+   "description": "An old green terminal: black glass, phosphor green, all monospace, faint scanlines.",
+   "file": "phosphor.html"
+  },
+  {
+   "id": "chrome",
+   "name": "Chrome",
+   "description": "Y2K chrome: black with liquid-metal buttons, borders and titles; wide uppercase headings.",
+   "file": "chrome.html"
+  },
+  {
+   "id": "concrete",
+   "name": "Concrete",
+   "description": "Brutalist: flat charcoal, thick off-white borders, hard shadows, square corners, hazard yellow.",
+   "file": "concrete.html"
+  },
+  {
+   "id": "ember",
+   "name": "Ember",
+   "description": "Warm dark: ember orange on smoky brown-black, rounded and cosy, with a warm glow.",
+   "file": "ember.html"
+  },
+  {
+   "id": "editorial",
+   "name": "Editorial noir",
+   "description": "Magazine noir: serif type, warm paper-white on black, thin rules, flat, a muted gold.",
+   "file": "editorial.html"
+  },
+  {
+   "id": "neon",
+   "name": "Neon arcade",
+   "description": "Arcade neon: deep purple, magenta and cyan glows, a faint grid, pill buttons, bold uppercase.",
+   "file": "neon.html"
+  }
+ ]
+}

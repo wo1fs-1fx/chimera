@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three in a Row</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0f12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const TITLE = "Three in a Row";
+const W = 600, H = 720;                    // the game's own size in game units; the canvas scales it to fit the window
+const CELL = 150, BX = 75, BY = 150;       // the board: 3 × 3 cells of CELL units, its top-left corner at (BX, BY)
+const COLORS = { bg: "#101318", board: "#161b23", line: "#2a3240", you: "#5fd3ff", cpu: "#ffb15e", win: "#eef1f4",
+  text: "#eef1f4", dim: "#8a929c" };
+const YOU = "X", CPU = "O";
+const CPU_DELAY = 0.45;                    // seconds the computer "thinks" before it plays
+const SCORES_KEY = "three-in-a-row-scores";
+// The eight lines of three: rows, columns, diagonals (cells are numbered 0 to 8, left to right, top to bottom).
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+
+// ===== Canvas that fits the window =====
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = Math.max(0.1, Math.min(window.innerWidth / W, window.innerHeight / H));
+  canvas.style.width = Math.floor(W * scale) + "px";
+  canvas.style.height = Math.floor(H * scale) + "px";
+  canvas.width = Math.floor(W * scale * dpr);
+  canvas.height = Math.floor(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0); // draw in game units from here on
+}
+window.addEventListener("resize", fit);
+fit();
+
+// ===== Input: keyboard, mouse and touch =====
+const BIND = { left: ["ArrowLeft", "KeyA"], right: ["ArrowRight", "KeyD"], up: ["ArrowUp", "KeyW"], down: ["ArrowDown", "KeyS"],
+  action: ["Space", "Enter"], reset: ["KeyR"] };
+const held = new Set(), pressed = new Set();
+const isDown = (name) => BIND[name].some((c) => held.has(c));       // held now
+const wasPressed = (name) => BIND[name].some((c) => pressed.has(c)); // pressed since the last step
+window.addEventListener("keydown", (e) => {
+  if (Object.values(BIND).some((codes) => codes.includes(e.code))) e.preventDefault(); // no page scrolling
+  if (!e.repeat) pressed.add(e.code);
+  held.add(e.code);
+  unlockAudio();
+});
+window.addEventListener("keyup", (e) => held.delete(e.code));
+window.addEventListener("blur", () => held.clear());
+const pointer = { x: -1, y: -1, down: false, pressed: false }; // in game units
+function pointAt(e) {
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width * W;
+  pointer.y = (e.clientY - r.top) / r.height * H;
+}
+canvas.addEventListener("pointerdown", (e) => { pointAt(e); pointer.down = pointer.pressed = true; canvas.focus(); unlockAudio(); });
+window.addEventListener("pointermove", pointAt);
+window.addEventListener("pointerup", () => { pointer.down = false; });
+window.addEventListener("pointercancel", () => { pointer.down = false; });
+
+// ===== Sound: small effects made in code, no files =====
+let audio = null;
+function unlockAudio() {
+  if (audio === null) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = false; } }
+  if (audio && audio.state === "suspended") audio.resume().catch(() => {});
+}
+const SOUNDS = { you: [520, 780, 0.08, "triangle"], cpu: [390, 300, 0.08, "triangle"], win: [520, 1560, 0.4, "triangle"],
+  lose: [300, 80, 0.45, "sawtooth"], draw: [440, 440, 0.2, "square"], blip: [520, 520, 0.05, "triangle"] };
+function sfx(name) {
+  const s = SOUNDS[name];
+  if (!audio || !s || audio.state !== "running") return; // silent until a key, click or tap
+  const [from, to, len, type] = s, t = audio.currentTime;
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t + len);
+  gain.gain.setValueAtTime(0.12, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + len);
+  osc.connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + len + 0.02);
+}
+
+// ===== Saved scores: storage can be blocked (a sandboxed page), so always in try =====
+function loadScores() { try { return { you: 0, cpu: 0, draw: 0, ...JSON.parse(localStorage.getItem(SCORES_KEY) || "{}") }; } catch (e) { return { you: 0, cpu: 0, draw: 0 }; } }
+function saveScores(s) { try { localStorage.setItem(SCORES_KEY, JSON.stringify(s)); } catch (e) {} }
+
+// ===== Helpers: the rules, and the computer's play =====
+// The line of three someone has, as { who, line }, or null.
+function winner(board) {
+  for (const line of LINES) {
+    const [a, b, c] = line;
+    if (board[a] && board[a] === board[b] && board[a] === board[c]) return { who: board[a], line };
+  }
+  return null;
+}
+const other = (who) => (who === YOU ? CPU : YOU);
+// Minimax: the best score the player to move can get (a win sooner is worth more, a loss later costs less).
+function negamax(board, who, depth) {
+  if (winner(board)) return depth - 10; // the one who just moved has won
+  if (board.every(Boolean)) return 0;
+  let best = -Infinity;
+  for (let i = 0; i < 9; i++) {
+    if (board[i]) continue;
+    board[i] = who;
+    best = Math.max(best, -negamax(board, other(who), depth + 1));
+    board[i] = "";
+  }
+  return best;
+}
+// The cell `who` should take: one that never loses, the middle and corners first on a tie.
+function bestMove(board, who) {
+  if (board.every((c) => !c)) return 4; // an empty board: the middle, without searching every game
+  let best = -Infinity, move = -1;
+  for (const i of [4, 0, 2, 6, 8, 1, 3, 5, 7]) {
+    if (board[i]) continue;
+    board[i] = who;
+    const s = -negamax(board, other(who), 1);
+    board[i] = "";
+    if (s > best) { best = s; move = i; }
+  }
+  return move;
+}
+// The cell at a point in game units (-1 off the board).
+function cellAt(x, y) {
+  const c = Math.floor((x - BX) / CELL), r = Math.floor((y - BY) / CELL);
+  return c >= 0 && c < 3 && r >= 0 && r < 3 ? r * 3 + c : -1;
+}
+
+// ===== The game =====
+const game = {
+  state: "title", // title, playing, over (a round has ended)
+  board: Array(9).fill(""), turn: YOU, starter: CPU, result: null, winLine: null, scores: loadScores(),
+  cursor: 4, keys: false, cpuIn: 0, overAt: 0, grow: Array(9).fill(0), winGrow: 0,
+  bestMove, winner, // the rules, for tests and the console
+
+  start() { this.starter = CPU; this.state = "playing"; this.newRound(); },
+
+  // A new round: an empty board, and whoever didn't start the last one starts.
+  newRound() {
+    Object.assign(this, { state: "playing", board: Array(9).fill(""), result: null, winLine: null, winGrow: 0, grow: Array(9).fill(0) });
+    this.starter = other(this.starter);
+    this.turn = this.starter;
+    this.cpuIn = CPU_DELAY;
+  },
+
+  // Puts `who` in cell i, if it's their turn and the cell is free; then the round ends or the turn passes.
+  place(i, who) {
+    if (this.state !== "playing" || this.turn !== who || i < 0 || this.board[i]) return false;
+    this.board[i] = who;
+    this.grow[i] = 0;
+    sfx(who === YOU ? "you" : "cpu");
+    const w = winner(this.board);
+    if (w || this.board.every(Boolean)) this.end(w);
+    else { this.turn = other(who); this.cpuIn = CPU_DELAY; }
+    return true;
+  },
+
+  end(w) {
+    this.state = "over";
+    this.overAt = performance.now();
+    this.result = !w ? "draw" : w.who === YOU ? "you" : "cpu";
+    this.winLine = w ? w.line : null;
+    this.scores[this.result]++;
+    saveScores(this.scores);
+    sfx(this.result === "you" ? "win" : this.result === "cpu" ? "lose" : "draw");
+  },
+
+  // One fixed step of dt seconds (the loop calls it 60 times a second).
+  step(dt) {
+    if (wasPressed("reset")) { this.scores = { you: 0, cpu: 0, draw: 0 }; saveScores(this.scores); sfx("blip"); }
+    for (let i = 0; i < 9; i++) this.grow[i] = Math.min(1, this.grow[i] + dt * 5);
+    this.winGrow = Math.min(1, this.winGrow + dt * 3);
+    if (this.state === "title") { if (wasPressed("action") || pointer.pressed) this.start(); return; }
+    if (this.state === "over") { if (performance.now() - this.overAt > 400 && (wasPressed("action") || pointer.pressed)) this.newRound(); return; }
+    if (this.turn === CPU) {
+      if ((this.cpuIn -= dt) <= 0) this.place(bestMove(this.board, CPU), CPU);
+      return;
+    }
+    // Your turn: a click or tap on a cell, a digit 1-9, or the arrows and Space.
+    for (let d = 1; d <= 9; d++) if (pressed.has("Digit" + d) || pressed.has("Numpad" + d)) this.place(d - 1, YOU);
+    for (const [name, dc, dr] of [["left", -1, 0], ["right", 1, 0], ["up", 0, -1], ["down", 0, 1]]) {
+      if (!wasPressed(name)) continue;
+      this.keys = true;
+      this.cursor = (Math.floor(this.cursor / 3) + dr + 3) % 3 * 3 + (this.cursor % 3 + dc + 3) % 3;
+    }
+    if (wasPressed("action")) { this.keys = true; this.place(this.cursor, YOU); }
+    if (pointer.pressed) { this.keys = false; this.place(cellAt(pointer.x, pointer.y), YOU); }
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing =====
+function text(s, x, y, size, align = "center", color = COLORS.text) {
+  ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+const middle = (i) => ({ x: BX + (i % 3 + 0.5) * CELL, y: BY + (Math.floor(i / 3) + 0.5) * CELL });
+// An X or an O drawn in as t goes from 0 to 1.
+function mark(who, i, t) {
+  const { x, y } = middle(i), r = CELL * 0.28;
+  ctx.strokeStyle = ctx.shadowColor = who === YOU ? COLORS.you : COLORS.cpu;
+  ctx.lineWidth = 14;
+  ctx.lineCap = "round";
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  if (who === YOU) {
+    const a = Math.min(1, t * 2), b = Math.max(0, t * 2 - 1);
+    ctx.moveTo(x - r, y - r); ctx.lineTo(x - r + 2 * r * a, y - r + 2 * r * a);
+    if (b > 0) { ctx.moveTo(x + r, y - r); ctx.lineTo(x + r - 2 * r * b, y - r + 2 * r * b); }
+  } else ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * t);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+function draw() {
+  ctx.fillStyle = COLORS.bg;
+  ctx.fillRect(0, 0, W, H);
+  text(TITLE, W / 2, 50, 34);
+  ctx.fillStyle = COLORS.board;
+  ctx.beginPath(); ctx.roundRect(BX - 16, BY - 16, CELL * 3 + 32, CELL * 3 + 32, 22); ctx.fill();
+  const hover = game.state === "playing" && game.turn === YOU ? (game.keys ? game.cursor : cellAt(pointer.x, pointer.y)) : -1;
+  if (hover >= 0 && !game.board[hover]) { // where your X would go
+    ctx.fillStyle = "#ffffff0d";
+    ctx.beginPath(); ctx.roundRect(BX + (hover % 3) * CELL + 8, BY + Math.floor(hover / 3) * CELL + 8, CELL - 16, CELL - 16, 14); ctx.fill();
+  }
+  ctx.strokeStyle = COLORS.line;
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const k of [1, 2]) {
+    ctx.moveTo(BX + k * CELL, BY + 12); ctx.lineTo(BX + k * CELL, BY + 3 * CELL - 12);
+    ctx.moveTo(BX + 12, BY + k * CELL); ctx.lineTo(BX + 3 * CELL - 12, BY + k * CELL);
+  }
+  ctx.stroke();
+  game.board.forEach((who, i) => { if (who) mark(who, i, game.grow[i]); });
+  if (game.winLine) { // the line of three, drawn across
+    const a = middle(game.winLine[0]), b = middle(game.winLine[2]), t = game.winGrow;
+    ctx.strokeStyle = ctx.shadowColor = COLORS.win;
+    ctx.lineWidth = 8;
+    ctx.shadowBlur = 20;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  const s = game.scores;
+  text(`You ${s.you}   ·   Draws ${s.draw}   ·   Computer ${s.cpu}`, W / 2, BY + 3 * CELL + 62, 22);
+  text("Click or tap a square  ·  1-9, or the arrows and Space  ·  R resets the scores", W / 2, H - 34, 15, "center", COLORS.dim);
+  let status = "";
+  if (game.state === "playing") status = game.turn === YOU ? "Your turn: you're X" : "The computer is thinking…";
+  else if (game.state === "over") status = { you: "You win!", cpu: "The computer wins", draw: "A draw" }[game.result] + "  ·  tap or Space for the next round";
+  text(status, W / 2, BY - 50, 20, "center", game.state === "over" ? COLORS.text : COLORS.dim);
+  if (game.state === "title") {
+    ctx.fillStyle = "#0a0c10cc";
+    ctx.fillRect(0, 0, W, H);
+    text(TITLE, W / 2, H / 2 - 60, 52);
+    text("You're X against the computer, which never loses.", W / 2, H / 2, 20, "center", COLORS.dim);
+    text("Can you hold it to a draw?", W / 2, H / 2 + 30, 20, "center", COLORS.dim);
+    text("Click, tap or press Space to start", W / 2, H / 2 + 86, 20);
+  }
+}
+
+// ===== The loop: fixed steps of 1/60 s, drawn every frame =====
+const STEP = 1 / 60;
+let last = 0, acc = 0;
+function frame(now) {
+  acc += Math.min(0.25, (now - last) / 1000); // after a stall, don't run minutes of steps at once
+  last = now;
+  while (acc >= STEP) {
+    game.step(STEP);
+    pressed.clear();
+    pointer.pressed = false;
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+</script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+{
+ "name": "Round 2",
+ "made": "2026-11-28",
+ "about": "Built from your round 1 grades: Midnight glass's colours, Concrete's type, buttons, forms and cards (calmer, with the outlines mostly gone), Editorial noir taken further, Phosphor as a real terminal, and Chrome without the pink.",
+ "parts": [
+  {
+   "id": "colours",
+   "name": "Colours"
+  },
+  {
+   "id": "type",
+   "name": "Type"
+  },
+  {
+   "id": "buttons",
+   "name": "Buttons"
+  },
+  {
+   "id": "forms",
+   "name": "Forms"
+  },
+  {
+   "id": "cards",
+   "name": "Cards"
+  },
+  {
+   "id": "tables",
+   "name": "Tables"
+  },
+  {
+   "id": "charts",
+   "name": "Numbers and charts"
+  },
+  {
+   "id": "alerts",
+   "name": "Alerts"
+  },
+  {
+   "id": "dialog",
+   "name": "Dialog"
+  },
+  {
+   "id": "game",
+   "name": "Game menu"
+  }
+ ],
+ "styles": [
+  {
+   "id": "midnight-blocks",
+   "name": "Midnight blocks",
+   "description": "Midnight glass's night colours on Concrete's type, buttons, forms and cards, with filled blocks instead of outlines.",
+   "file": "midnight-blocks.html"
+  },
+  {
+   "id": "slate-blocks",
+   "name": "Slate blocks",
+   "description": "Concrete's type, buttons, forms and cards in calm greys: off-white is the only accent, and hardly any outlines.",
+   "file": "slate-blocks.html"
+  },
+  {
+   "id": "gold-blocks",
+   "name": "Gold blocks",
+   "description": "Concrete's shapes in Editorial noir's colours: warm ivory on black with one muted gold.",
+   "file": "gold-blocks.html"
+  },
+  {
+   "id": "editorial-two",
+   "name": "Editorial II",
+   "description": "Editorial noir taken further: bigger headlines, numbered sections, gold rules, underlined fields and a magazine's restraint.",
+   "file": "editorial-two.html"
+  },
+  {
+   "id": "midnight-editorial",
+   "name": "Midnight editorial",
+   "description": "Editorial II's serif layout in Midnight glass's colours: compare the two to judge colour alone.",
+   "file": "midnight-editorial.html"
+  },
+  {
+   "id": "terminal",
+   "name": "Terminal",
+   "description": "Phosphor as a real terminal: off-white on near-black, green only where it means something, prompts, bracket buttons and log lines.",
+   "file": "terminal.html"
+  },
+  {
+   "id": "night-shell",
+   "name": "Night shell",
+   "description": "A modern terminal app in Midnight colours: navy windows, cyan prompts, violet for what you press.",
+   "file": "night-shell.html"
+  },
+  {
+   "id": "steel",
+   "name": "Steel",
+   "description": "Chrome without the pink: brushed silver and ice blue, liquid-metal art, metal edges only where they count.",
+   "file": "steel.html"
+  }
+ ]
+}

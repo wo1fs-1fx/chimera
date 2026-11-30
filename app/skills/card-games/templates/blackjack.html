@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blackjack</title>
+<style>
+  :root { --felt: #143a2c; --felt-dark: #0a1d16; --ink: #eef1f4; --dim: #9fb0a8; --gold: #f2c14e; --lose: #ff8f8f;
+    --card: #f7f4ed; --black: #1c2027; --red: #c8343f; --cw: clamp(58px, 9vw, 96px); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; user-select: none; color: var(--ink);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: radial-gradient(ellipse at 50% 32%, #1e5240 0%, var(--felt) 42%, var(--felt-dark) 100%); }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; }
+  .title { font-weight: 800; letter-spacing: .05em; }
+  .bank { font-variant-numeric: tabular-nums; color: var(--dim); }
+  .bank b { color: var(--gold); font-size: 18px; margin-left: 6px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-rows: 1fr auto 1fr; place-items: center; padding: 0 16px; }
+  .seat { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .label { color: var(--dim); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+  .label b { color: var(--ink); background: rgba(0,0,0,.3); border-radius: 99px; padding: 2px 10px; margin-left: 6px; font-size: 14px; letter-spacing: 0; }
+  .hand { display: flex; min-height: calc(var(--cw) * 1.42); padding-left: calc(var(--cw) * .42); }
+  .card { width: var(--cw); height: calc(var(--cw) * 1.42); margin-left: calc(var(--cw) * -.42); position: relative;
+    border-radius: 9px; background: var(--card); color: var(--black); font-weight: 700;
+    box-shadow: 0 6px 18px rgba(0,0,0,.4); animation: deal .3s ease-out both; }
+  .card.red { color: var(--red); }
+  .card .c { position: absolute; font-size: calc(var(--cw) * .21); line-height: 1.05; text-align: center; }
+  .card .tl { top: 7px; left: 7px; }
+  .card .br { bottom: 7px; right: 7px; transform: rotate(180deg); }
+  .card .mid { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(var(--cw) * .5); }
+  .card.back { border: 4px solid var(--card); background: repeating-linear-gradient(45deg, #2c3d6b 0 6px, #22325c 6px 12px); }
+  .card.flip { animation: flip .28s ease-out both; }
+  @keyframes deal { from { transform: translate(38vw, -42vh) rotate(-16deg); opacity: 0; } }
+  @keyframes flip { from { transform: scaleX(0); } }
+  .msg { min-height: 40px; font-size: 22px; font-weight: 800; text-align: center; text-shadow: 0 2px 10px rgba(0,0,0,.45); }
+  .msg.win { color: var(--gold); }
+  .msg.lose { color: var(--lose); }
+  .msg small { display: block; font-size: 13px; font-weight: 500; color: var(--dim); }
+  footer { display: flex; flex-wrap: wrap; gap: 14px 22px; justify-content: center; align-items: center; padding: 14px 16px 20px;
+    background: rgba(6,14,11,.6); border-top: 1px solid rgba(255,255,255,.07); }
+  .row { display: flex; gap: 10px; align-items: center; }
+  button { font: 700 15px system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .chip { width: 50px; height: 50px; border-radius: 50%; color: #fff; border: 4px dashed rgba(255,255,255,.8);
+    box-shadow: 0 3px 10px rgba(0,0,0,.45), inset 0 0 0 4px rgba(0,0,0,.18); }
+  .chip[data-chip="5"] { background: #b8323c; }
+  .chip[data-chip="25"] { background: #2f8a57; }
+  .chip[data-chip="100"] { background: #2b2f36; }
+  .chip[data-chip="500"] { background: #7046b8; }
+  .chip:not(:disabled):hover { transform: translateY(-2px); }
+  .bet { min-width: 86px; text-align: center; color: var(--dim); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+  .bet b { display: block; color: var(--gold); font-size: 24px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  .act { border: 0; border-radius: 10px; padding: 11px 16px; color: var(--ink); background: #27302d; }
+  .act.primary { background: var(--gold); color: #231c08; }
+  .act.quiet { background: transparent; color: var(--dim); }
+  kbd { font: 600 11px ui-monospace, Menlo, monospace; opacity: .6; margin-left: 6px; }
+  @media (prefers-reduced-motion: reduce) { .card, .card.flip { animation: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">♠ Blackjack</div>
+  <div class="bank">Chips<b id="bank">1000</b></div>
+</header>
+<main>
+  <section class="seat"><div class="label">Dealer<b id="dtotal">–</b></div><div class="hand" id="dealer"></div></section>
+  <div class="msg" id="msg">Place your bet and deal<small>Blackjack pays 3 to 2 · dealer stands on 17</small></div>
+  <section class="seat"><div class="hand" id="player"></div><div class="label">You<b id="ptotal">–</b></div></section>
+</main>
+<footer>
+  <div class="row">
+    <button class="chip" data-chip="5">5</button><button class="chip" data-chip="25">25</button>
+    <button class="chip" data-chip="100">100</button><button class="chip" data-chip="500">500</button>
+    <button class="act quiet" id="clear">Clear</button>
+  </div>
+  <div class="bet">Bet<b id="bet">25</b></div>
+  <div class="row">
+    <button class="act primary" id="deal">Deal<kbd>Space</kbd></button>
+    <button class="act" id="hit">Hit<kbd>H</kbd></button>
+    <button class="act" id="stand">Stand<kbd>S</kbd></button>
+    <button class="act" id="double">Double<kbd>D</kbd></button>
+  </div>
+</footer>
+<script>
+"use strict";
+
+// ===== Settings: change these first =====
+const START_CHIPS = 1000, MIN_BET = 5, BANK_KEY = "blackjack-chips";
+const DEAL_MS = 240, DEALER_MS = 420; // pauses between cards
+const RESHUFFLE_AT = 15; // fewer cards left than this: a new shuffled deck before the hand
+
+// ===== Cards: a deck made in code, shuffled with Fisher-Yates =====
+// A card is a string: rank then suit letter, like "AS", "10H", "QD".
+const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+const SUITS = { S: "♠", H: "♥", D: "♦", C: "♣" };
+const SUIT_NAMES = { S: "spades", H: "hearts", D: "diamonds", C: "clubs" };
+const rankOf = (c) => c.slice(0, -1), suitOf = (c) => c.slice(-1);
+function newDeck() { const d = []; for (const s in SUITS) for (const r of RANKS) d.push(r + s); return d; }
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+// Blackjack's rules for a hand's worth: aces are 11 unless that would bust, then 1.
+function value(c) { const r = rankOf(c); return r === "A" ? 11 : "JQK".includes(r) ? 10 : Number(r); }
+function total(hand) {
+  let t = 0, aces = 0;
+  for (const c of hand) { t += value(c); if (rankOf(c) === "A") aces++; }
+  while (t > 21 && aces) { t -= 10; aces--; }
+  return t;
+}
+const isBlackjack = (hand) => hand.length === 2 && total(hand) === 21;
+
+// ===== Saved chips: storage can be blocked (a sandboxed page), so always in try =====
+function loadChips() { try { const v = Number(localStorage.getItem(BANK_KEY)); return v >= MIN_BET ? v : START_CHIPS; } catch (e) { return START_CHIPS; } }
+function saveChips(v) { try { localStorage.setItem(BANK_KEY, String(v)); } catch (e) {} }
+
+// ===== The game =====
+const $ = (id) => document.getElementById(id);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const fmt = (n) => (Number.isInteger(n) ? n.toLocaleString("en") : n.toFixed(1));
+const game = {
+  state: "betting", // betting, dealing, player, dealer, done
+  deck: shuffle(newDeck()), shuffles: 1,
+  player: [], dealer: [], hole: false, // hole: the dealer's second card is face down
+  bank: loadChips(), bet: 25, stake: 0, // stake: what's on this hand (the bet, or twice it after a double)
+  result: "", net: 0,
+  newDeck, shuffle, total, isBlackjack,
+
+  draw() {
+    if (!this.deck.length) { this.deck = shuffle(newDeck()); this.shuffles++; }
+    return this.deck.pop(); // the end of the array is the top of the deck
+  },
+  // Put these cards on top of a fresh deck, the first one dealt first ("AS KH 9C 7D").
+  stack(cards) {
+    const top = String(cards).trim().split(/\s+/);
+    this.deck = shuffle(newDeck().filter((c) => !top.includes(c))).concat(top.reverse());
+  },
+  addBet(v) {
+    if (this.state !== "betting" && this.state !== "done") return;
+    this.bet = v ? Math.min(this.bank, this.bet + v) : 0;
+    render();
+  },
+
+  async deal() {
+    if (this.state !== "betting" && this.state !== "done") return;
+    if (this.bank < MIN_BET) { this.bank = START_CHIPS; this.bet = 25; } // out of chips: a fresh stack
+    if (this.bet < MIN_BET || this.bet > this.bank) return say("Pick a bet with the chips", "", "lose");
+    if (this.deck.length < RESHUFFLE_AT) { this.deck = shuffle(newDeck()); this.shuffles++; }
+    this.state = "dealing";
+    this.stake = this.bet;
+    this.bank -= this.stake;
+    this.player = []; this.dealer = []; this.hole = true; this.result = "";
+    say("");
+    for (const who of ["player", "dealer", "player", "dealer"]) {
+      this[who].push(this.draw());
+      render();
+      await wait(DEAL_MS);
+    }
+    if (isBlackjack(this.player) || isBlackjack(this.dealer)) { this.hole = false; return this.finish(); }
+    this.state = "player";
+    render();
+  },
+
+  hit() {
+    if (this.state !== "player") return;
+    this.player.push(this.draw());
+    if (total(this.player) > 21) { this.hole = false; return this.finish(); }
+    render();
+    if (total(this.player) === 21) return this.stand(); // nothing better to do on 21
+  },
+
+  async double() {
+    if (this.state !== "player" || this.player.length !== 2 || this.bank < this.stake) return;
+    this.state = "dealer"; // no more moves while the card comes
+    this.bank -= this.stake;
+    this.stake *= 2;
+    this.player.push(this.draw());
+    render();
+    await wait(DEAL_MS);
+    if (total(this.player) > 21) { this.hole = false; return this.finish(); }
+    return this.dealerPlays();
+  },
+
+  stand() {
+    if (this.state !== "player") return;
+    return this.dealerPlays();
+  },
+
+  // The dealer turns the hole card over and draws to 17, then stands (on every 17).
+  async dealerPlays() {
+    this.state = "dealer";
+    this.hole = false;
+    render();
+    await wait(DEALER_MS);
+    while (total(this.dealer) < 17) {
+      this.dealer.push(this.draw());
+      render();
+      await wait(DEALER_MS);
+    }
+    this.finish();
+  },
+
+  finish() {
+    const p = total(this.player), d = total(this.dealer);
+    const pbj = isBlackjack(this.player), dbj = isBlackjack(this.dealer);
+    let pay = 0; // what comes back to the chips, the stake included
+    if (p > 21) this.result = "lose";
+    else if (pbj && !dbj) { this.result = "blackjack"; pay = this.stake * 2.5; } // 3 to 2
+    else if (dbj && !pbj) this.result = "lose";
+    else if (d > 21 || p > d) { this.result = "win"; pay = this.stake * 2; }
+    else if (p === d) { this.result = "push"; pay = this.stake; }
+    else this.result = "lose";
+    this.bank += pay;
+    this.net = pay - this.stake;
+    this.state = "done";
+    saveChips(this.bank);
+    const next = this.bank < MIN_BET ? "Out of chips: deal for a fresh " + fmt(START_CHIPS) : "Space or Deal for the next hand";
+    if (this.result === "blackjack") say("Blackjack! +" + fmt(this.net), next, "win");
+    else if (this.result === "win") say((d > 21 ? "Dealer busts. " : "") + "You win +" + fmt(this.net), next, "win");
+    else if (this.result === "push") say("Push: your bet comes back", next, "");
+    else say(p > 21 ? "Bust" : dbj ? "Dealer has blackjack" : "Dealer wins", next, "lose");
+    render();
+  },
+};
+window.game = game; // tests (and the console) can look at the game's state
+
+// ===== Drawing the table =====
+function cardEl(card, faceDown) {
+  const el = document.createElement("div");
+  el.dataset.key = faceDown ? "back" : card;
+  if (faceDown) { el.className = "card back"; el.setAttribute("aria-label", "face-down card"); return el; }
+  const r = rankOf(card), s = SUITS[suitOf(card)];
+  el.className = "card" + ("HD".includes(suitOf(card)) ? " red" : "");
+  el.setAttribute("aria-label", r + " of " + SUIT_NAMES[suitOf(card)]);
+  el.innerHTML = `<span class="c tl">${r}<br>${s}</span><span class="mid">${s}</span><span class="c br">${r}<br>${s}</span>`;
+  return el;
+}
+// Cards already on the table stay (so they don't deal again); a turned card flips.
+function drawHand(el, hand, hideSecond) {
+  while (el.children.length > hand.length) el.lastChild.remove();
+  hand.forEach((card, i) => {
+    const down = hideSecond && i === 1, node = el.children[i];
+    if (node && node.dataset.key === (down ? "back" : card)) return;
+    const fresh = cardEl(card, down);
+    if (node) { fresh.classList.add("flip"); el.replaceChild(fresh, node); } else el.appendChild(fresh);
+  });
+}
+function say(text, small = "", kind = "") {
+  const m = $("msg");
+  m.className = "msg " + kind;
+  m.textContent = text;
+  if (small) { const s = document.createElement("small"); s.textContent = small; m.appendChild(s); }
+}
+function render() {
+  const g = game, between = g.state === "betting" || g.state === "done";
+  drawHand($("dealer"), g.dealer, g.hole);
+  drawHand($("player"), g.player, false);
+  $("dtotal").textContent = !g.dealer.length ? "–" : g.hole ? value(g.dealer[0]) + " + ?" : total(g.dealer);
+  $("ptotal").textContent = g.player.length ? total(g.player) : "–";
+  $("bank").textContent = fmt(g.bank);
+  $("bet").textContent = fmt(between ? g.bet : g.stake);
+  $("deal").disabled = !between;
+  $("hit").disabled = $("stand").disabled = g.state !== "player";
+  $("double").disabled = g.state !== "player" || g.player.length !== 2 || g.bank < g.stake;
+  for (const b of document.querySelectorAll("[data-chip], #clear")) b.disabled = !between;
+}
+
+// ===== Input: buttons (mouse and touch), and keys =====
+for (const b of document.querySelectorAll("button")) {
+  b.addEventListener("pointerdown", (e) => e.preventDefault()); // a click doesn't take the keyboard's focus
+}
+for (const b of document.querySelectorAll("[data-chip]")) b.addEventListener("click", () => game.addBet(Number(b.dataset.chip)));
+$("clear").addEventListener("click", () => game.addBet(0));
+$("deal").addEventListener("click", () => game.deal());
+$("hit").addEventListener("click", () => game.hit());
+$("stand").addEventListener("click", () => game.stand());
+$("double").addEventListener("click", () => game.double());
+const KEYS = { KeyH: () => game.hit(), KeyS: () => game.stand(), KeyD: () => game.double(), Space: () => game.deal(), Enter: () => game.deal() };
+window.addEventListener("keydown", (e) => {
+  const act = KEYS[e.code];
+  if (!act || e.repeat) return;
+  if ((e.code === "Space" || e.code === "Enter") && e.target.closest && e.target.closest("button")) return; // a focused button presses itself
+  e.preventDefault();
+  act();
+});
+render();
+</script>
+</body>
+</html>
