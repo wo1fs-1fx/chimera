@@ -76,6 +76,8 @@ def run(out):
 
         # 2. Models (the Tools block is left out: it lists what this real Mac happens to have installed)
         open_view(c, "models", (1340, 900, 1.2))
+        c.eval("document.querySelector('#models-tabs [data-mtab=browse]').click()")  # the picks are under Browse
+        time.sleep(0.8)
         c.until("document.querySelectorAll('#picks > *').length >= 5", 30, "the picks")
         c.eval("""(() => { const h = [...document.querySelectorAll('#view-models h2')].find(h => h.textContent.trim() === 'Tools');
           let el = h && h.parentElement; while (el) { const next = el.nextElementSibling; el.style.display = 'none'; el = next; } })()""")
@@ -90,7 +92,7 @@ def run(out):
             time.sleep(1.1)
         open_view(c, "chat", (W, 700))
         type_and_send(c, QUESTION, device="Gaming PC")
-        c.until("document.querySelector('#messages').innerText.includes('Rate this reply')", 60, "the reply")
+        c.until("!!document.querySelector('#messages .thumb')", 60, "the reply")  # its thumbs show once it's done
         time.sleep(1.5)
         print("reply line:", c.eval("document.querySelector('#messages').innerText").replace("\n", " | ")[-260:])
         c.shot(os.path.join(OUT, "chat.png"))
@@ -107,7 +109,7 @@ def run(out):
             print("long task (mid-run) ok")
         except RuntimeError as e:
             print("no mid-run frame:", e)
-        c.until("document.querySelector('#messages').innerText.includes('finished page') && document.querySelector('#messages').innerText.includes('Rate this reply')", 120, "the finished task")
+        c.until("document.querySelector('#messages').innerText.includes('finished page') && !!document.querySelector('#messages .thumb')", 120, "the finished task")
         time.sleep(1.5)
         c.resize(W, 1000)
         time.sleep(0.8)

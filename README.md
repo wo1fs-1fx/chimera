@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 0.9.0</h1>
+<h1 align="center">Chimera 0.10.0</h1>
 
 <p align="center">
   <b>Split the task, not the model.</b><br>
@@ -24,6 +24,7 @@ Chimera is a free app for Mac, Windows and Linux. It links computers running [Ol
 - **Ask** a question in Chat. The best model the pool has free answers it.
 - **Split big jobs.** A long task runs its steps on several computers at once, then combines them.
 - **Share tools.** An image maker or Blender on one computer works for everyone. Chimera calls these **Heads**.
+- **Make games, apps and websites** from tested starting points, and play them right in the chat.
 - **Bring your own big model** that runs outside Ollama, and hand it your files.
 
 > [!IMPORTANT]
@@ -61,7 +62,7 @@ Chimera keeps running after you close its window. **Settings → Quit Chimera** 
 
 ## Long tasks
 
-Turn on **Long task** and describe a bigger job, such as *"Write a Python script that sorts my photos into folders by year."* You can watch which computer does each step.
+In a chat's **Session** panel, under **Model**, turn on **Send my messages as long tasks** and describe a bigger job, such as *"Write a Python script that sorts my photos into folders by year."* You can watch which computer does each step.
 
 <p align="center">
   <img src="docs/screenshots/long-task-done.png" width="760" alt="A finished long task: four steps on three computers, then the combined result">

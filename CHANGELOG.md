@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
 | **0.9.0** | Nov 9, 2026 | Engines (models outside Ollama), a new chat page, files and 3D turntables |
 | **0.8.0** | Nov 1, 2026 | Long tasks spread across computers, scripts repaired, scene and render checked |
 | **0.7.0** | Oct 30, 2026 | Hydra 1.0 helper model, script checks, Make a Head without code |
@@ -14,6 +15,26 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.4.0** | | One open pool that anyone, on any network, joins automatically |
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
+
+### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
+
+This release is about **making things in the chat**: games, apps and websites that start from tested templates and get played before you see them, with their own 3D models when a game needs them.
+
+- **Skills.** Chimera comes with 37 tested starting points for games, apps and websites, and 8 page styles ([the list](docs/guide.md#skills)). When a message points at one, such as *"make a platformer"*, the skill's notes and working template go with it, so the model builds from something that runs. Type `/` to call a style or a skill by name: *"/signal a landing page for my farm"*. Every template is tested in a hidden Chrome before any model gets it. When a model writes a page from one, Chimera plays it for a few seconds before the reply is done, and a line under the reply says whether it ran or quotes the line that broke, with **Ask it to fix that**. **Library → Skills** shows them, plays them, and lets you change them or add your own.
+- **Games with their own 3D models.** Ask for a third-person shooter or a sword duel, and the model first asks Chimera for what's in the game: rigged, animated characters, weapons, vehicles, props, trees, the ground and the sky. The picture, 3D and rig Heads make them, on any of your computers that has them. Everything made is kept on a shelf for next time. **Detail**, beside Thinking, says how many.
+- **Your documents.** **Library → Docs** indexes folders of PDFs, Word files, Markdown and more on your computer. With **Docs** on in a chat, the model answers from the best passages and cites them as [1], [2], which you can click to read.
+- **A simpler chat.** A **Session** panel beside each chat holds the less everyday controls: what answers, what fills the context window (with **Compact this chat** for long ones), the chat's folder, the files the model has seen, your notes, Docs and what the model can reach. **Hydra 1.0** or **Offline** says whether a chat may use your other computers. The model menu lists models by computer. Replies get a thumbs up or down. Code is in color, and **Edit** on a code block lets you fix a line yourself. The logo is in 3D.
+- **Your memory and notes.** A few lines about you in **Settings → Memory** (or type *remember that …*), notes for a group of chats, and a notes file in a chat's folder go to the models your chats use.
+- **Thinking for Ollama models.** **Thinking** now appears for Ollama models that can think, so you can turn it off or choose how much. A reply stops when its window is full, instead of quietly dropping the start of the chat. **Settings → Chats → Longest reply** caps it lower.
+- **More for engines.** An engine like DeepSeek is told which model it is, that it runs on your computer and how much room each reply has, and a **Window** slider in **Session → Context** sets its size. It can read, search, write and edit the files in its chat's folder, run Python or Blender scripts there in a sandbox, open the pages it writes in a hidden Chrome to check them, ask `qwen3.8` about a picture, and hand smaller jobs to a model on another of your computers. The pages it writes show under its reply, and **Save files** saves the files written out in a message into the chat's folder.
+- **New Heads.** `zimage-mac` makes pictures from words, or reworks a picture, with Z-Image Turbo on a Mac. `rig-transfer` turns a picture of a character into a rigged, animated 3D model for three.js games.
+- **Smaller things.** The network is named after the computer that hosts it. Resting the pointer on the version beside the logo shows when that build was made. **Models** has **On this computer** (with **Remove**), **Browse** and **Advanced**, where a Mac can set up striped drives for an engine's model.
+
+**Needs:** testing skills and playing pages need Google Chrome, Chromium or Edge on the computer you chat from. Pages built from some skills load their library from the internet (three.js, Matter.js, ECharts). Games' 3D models need the picture, 3D and rig Heads, and Blender on the computer you chat from. Searching documents by meaning needs `qwen3-embedding:0.6b`.
+
+**Not tested:** skills and Docs have only been used from one Mac (with a Windows PC's models lending), never from Windows or Linux. Games' 3D models have only been made on one Mac. The chat page has only been checked in Chrome.
+
+**Updating:** 0.10.0 shares a pool with computers on 0.6.1 or newer. Update the host first. A computer on 0.9.0 or older can't pass on a chat's Thinking choice, so its models think as they always did until it's updated, and the reply says so.
 
 ### 0.9.0: your own big model in the chat, and your files (Nov 9, 2026)
 

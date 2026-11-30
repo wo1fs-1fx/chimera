@@ -39,6 +39,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build "${FLAGS[@]}" -o "$OUT/linux/chim
 ( cd "$OUT" && rm -f Chimera-mac.zip Chimera-windows.zip Chimera-linux.tar.gz \
   && zip -qry Chimera-mac.zip Chimera.app \
   && ( cd windows && zip -q ../Chimera-windows.zip Chimera.exe ) \
-  && tar -czf Chimera-linux.tar.gz -C linux chimera )
+  && tar --numeric-owner -czf Chimera-linux.tar.gz -C linux chimera )
+# (--numeric-owner: the archive keeps no user or group names from the computer that built it)
 echo "Done:"
 ls -la "$OUT"
