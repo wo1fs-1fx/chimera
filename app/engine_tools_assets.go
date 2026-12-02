@@ -1,0 +1,867 @@
+package main
+
+// make_assets and asset_status (tool set 5, Nov 30): an engine's model asks Chimera to
+// make what a game needs (assets.go: rigged characters, weapons, vehicles, objects,
+// plants, the ground and the sky) and goes on writing while it's made. The user's ask:
+// have the other computers make the pictures and 3D shapes "while the main agent codes
+// the game slowly on the SSD". make_assets answers at once with each file's path in the
+// chat's folder and what it will hold, and the making starts in the background: on the
+// other lending computers that have the Heads for it (this one leaves its pictures and
+// 3D shapes to them while the engine writes, and rigs the characters, whose rig Head is
+// its own), and here too once the engine waits for them or has answered. Each one is
+// saved into the folder as soon as it's made, so a page check finds those that are
+// ready; asset_status says how they're going, or waits for them. The reply is done only
+// once everything it asked for is made (or Stop, which stops the making too).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// engineAssetsWaitMax is the longest one asset_status call waits.
+const engineAssetsWaitMax = 900
+
+// engineAssets is what one engine reply asks Chimera to make.
+type engineAssets struct {
+	g      *GenManager
+	gen    *generation
+	sessID string
+	detail string // the message's Detail (assets.go)
+	scope  pluginScope
+
+	waiting  atomic.Int32 // asset_status calls waiting for them: this computer helps too
+	answered atomic.Bool  // the engine has answered: this computer helps too
+
+	mu   sync.Mutex
+	ctx  context.Context // the reply's: Stop ends the making (runEngine sets it)
+	jobs []*engineAssetJob
+	used assetBudget // what this reply's earlier make_assets calls took of the Detail
+}
+
+// engineAssetJob is what one make_assets call started.
+type engineAssetJob struct {
+	t0    time.Time
+	asks  []assetAsk        // what it kept of the call (within the Detail), in the order asked
+	paths map[string]string // each one's path in the chat's folder
+	root  string            // the chat's folder, links resolved
+	run   *assetRun         // nil when everything came from the shelf
+	over  chan struct{}     // closed once the making is over
+
+	mu     sync.Mutex
+	made   map[string]assetMade // by name, once it's saved in the folder
+	failed map[string]string    // by name: why it wasn't made
+	where  []string             // the computers that made them
+	took   time.Duration
+}
+
+// newEngineAssets is what an engine reply with tool set 5 can ask Chimera to make.
+func (g *GenManager) newEngineAssets(gen *generation, sessID string, req chatReq) *engineAssets {
+	return &engineAssets{g: g, gen: gen, sessID: sessID, detail: detailOf(req.Detail), scope: req.pluginScope()}
+}
+
+// spare says whether this computer should leave its pictures and 3D shapes to the other
+// computers: its engine is writing, and nothing waits on them yet.
+func (ea *engineAssets) spare() bool { return ea.waiting.Load() == 0 && !ea.answered.Load() }
+
+func (ea *engineAssets) wakeRuns() {
+	ea.mu.Lock()
+	jobs := append([]*engineAssetJob(nil), ea.jobs...)
+	ea.mu.Unlock()
+	for _, j := range jobs {
+		if j.run != nil {
+			j.run.wake()
+		}
+	}
+}
+
+// progress is the line under the reply that says how the making goes (a reply's own
+// status line says what its engine is doing).
+func (ea *engineAssets) progress(msg string, f float64) {
+	if ea.gen != nil {
+		ea.gen.emit(genEvent{Type: "assets", Reason: msg, Fraction: f})
+	}
+}
+
+// assetsWords is what an engine is told with a skill that asks for models: its block
+// is make_assets here, what the chat's Detail allows, who makes them, what the folder
+// has and what's on the shelf (assetsWords' facts for an Ollama chat).
+func (ts *toolSet) assetsWords() string {
+	ea := ts.assets
+	if ea == nil || ts.app == nil {
+		return "[Chimera: this chat's tools can't ask Chimera for models (it started before make_assets), so build the models in code; the person can update the chat from its menu to have them made.]"
+	}
+	if ea.detail == "off" {
+		return "[Chimera: this chat's Detail is off, so make_assets makes nothing: build the models in code, and tell the person they can set Detail (beside Thinking, under the message box) and ask again.]"
+	}
+	a := ts.app
+	picture, mesh, character, names := assetAbilities(a.assetMakers(ea.scope))
+	if _, why := a.turntableBlender(); why != "" {
+		mesh = false
+	}
+	ea.mu.Lock()
+	used := ea.used
+	ea.mu.Unlock()
+	b := detailBudgets[ea.detail]
+	var s strings.Builder
+	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
+		"and it answers at once with each file's path while they're made. This chat's Detail is %s, so it may make up to %s. "+
+		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground and sky make a real place); never more than that.",
+		assetsFence, charactersFence, ea.detail, budgetWords(b))
+	if used != (assetBudget{}) {
+		fmt.Fprintf(&s, " This reply has asked for %s already.", budgetWords(used))
+	}
+	if !character {
+		s.WriteString(" No computer can make characters now, so don't ask for any.")
+	}
+	if !mesh {
+		s.WriteString(" No 3D tool is online, so don't ask for weapons, vehicles or objects: build those in code.")
+	}
+	if !picture {
+		s.WriteString(" No picture tool is online, so don't ask for plants, ground or sky.")
+	}
+	if len(names) > 0 {
+		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
+	}
+	if have := assetsInFolder(ts.folder); len(have) > 0 {
+		fmt.Fprintf(&s, " This chat's folder already has %s: use those by their paths, and ask only for new ones.", andList(have))
+	} else {
+		s.WriteString(" This chat has no models yet, so ask for every one the game will use, in one call.")
+	}
+	if a.shelf != nil {
+		if items := a.shelf.List(); len(items) > 0 {
+			fmt.Fprintf(&s, " Chimera's shelf holds models made in other chats. They aren't in this chat's folder: to use one, give its id as \"shelf\" in its entry, and it's copied in without being made again or counted.\n%s\n", shelfLines(items))
+		}
+	}
+	s.WriteString(" Then write the game while they're made, and call asset_status with wait_seconds before you check the page.]")
+	return s.String()
+}
+
+// assetsFromArgs reads make_assets' list: {"assets": [...]}, a bare list, an object of
+// kinds, or any of them written as a string.
+func assetsFromArgs(raw json.RawMessage) ([]assetAsk, error) {
+	b := []byte(strings.TrimSpace(string(raw)))
+	var s string
+	if len(b) > 0 && b[0] == '"' && json.Unmarshal(b, &s) == nil {
+		b = []byte(strings.TrimSpace(s))
+	}
+	const want = `make_assets needs a list like {"assets": [{"name": "rifle", "kind": "weapon", "look": "a black assault rifle with a scope", "size": 0.9}]}: each with a name, a kind (character, weapon, vehicle, object, plant, ground or sky) and a look.`
+	if len(b) == 0 || string(b) == "null" {
+		return nil, errors.New(want)
+	}
+	entries, ok := assetEntries(b)
+	if !ok {
+		return nil, errors.New(want)
+	}
+	asks := assetsFrom(entries)
+	if len(asks) == 0 {
+		return nil, errors.New(want)
+	}
+	return asks, nil
+}
+
+func (ts *toolSet) makeAssets(a toolArgs) (string, string, bool) {
+	ea := ts.assets
+	if ea == nil || ts.app == nil {
+		return "Chimera can't make assets in this reply.", "Asked for assets it can't have here", true
+	}
+	asks, err := assetsFromArgs(a.Assets)
+	if err != nil {
+		return err.Error(), "Couldn't read what it asked make_assets for", true
+	}
+	if ea.detail == "off" {
+		return "This chat's Detail is off, so Chimera makes nothing: build the game's models in code (shapes and boxes), " +
+			"and tell the person they can set Detail (beside Thinking, under the message box) and ask again.", "Asked for assets with Detail off", true
+	}
+	if ts.folder == "" && ts.makeFolder != nil {
+		folder, err := ts.makeFolder()
+		if err != nil {
+			return fmt.Sprintf("This chat has no folder, and Chimera couldn't make one for it (%v), so nothing can be made: build the models in code.", err),
+				"Couldn't make the assets: the chat has no folder", true
+		}
+		ts.folder = folder
+	}
+	if ts.folder == "" {
+		return "This chat has no folder to put them in, so nothing can be made: build the models in code.", "Couldn't make the assets: the chat has no folder", true
+	}
+	return ea.start(asks, ts.folder)
+}
+
+// start begins making what one make_assets call asks for, and says where each file
+// will be. It doesn't wait for any of them.
+func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, bool) {
+	app := ea.g.app
+	ea.mu.Lock()
+	ctx, used, earlier := ea.ctx, ea.used, len(ea.jobs)
+	ea.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	full := detailBudgets[ea.detail]
+	left := assetBudget{max(0, full.Characters-used.Characters), max(0, full.Props-used.Props), max(0, full.Flats-used.Flats)}
+	hits := map[string]shelfItem{}
+	if app.shelf != nil {
+		for _, a := range asks {
+			if it, ok := app.shelf.Find(a); ok {
+				hits[a.Name] = it
+			}
+		}
+	}
+	kept, cut := withinBudget(asks, left, func(a assetAsk) bool { _, ok := hits[a.Name]; return ok })
+	var told []string
+	if cut != "" {
+		if earlier > 0 {
+			cut = strings.TrimSuffix(cut, ".") + ", after what this reply's earlier make_assets took."
+		}
+		told = append(told, cut)
+	}
+
+	// What can't be made now is said at once, so the game isn't planned around it.
+	blender, blenderWhy := app.turntableBlender()
+	makers := app.assetMakers(ea.scope)
+	picture, mesh, character, _ := assetAbilities(makers)
+	var pose []byte
+	var rig characterFacts
+	poseWhy := "the rigging tool isn't ready on this computer"
+	if slices.ContainsFunc(kept, func(a assetAsk) bool { _, shelf := hits[a.Name]; return a.Kind == kindCharacter && !shelf }) {
+		if id := app.rigHead(); id != "" {
+			if p := app.tools.Plugin(id); p != nil {
+				pose, poseWhy = rigPose(p)
+				rig, _ = rigTemplateFacts(p)
+			}
+		}
+	}
+	failed := map[string]string{}
+	var toMake []assetAsk
+	for _, a := range kept {
+		if _, ok := hits[a.Name]; ok {
+			continue
+		}
+		why := ""
+		switch {
+		case a.Kind == kindCharacter && pose == nil:
+			why = poseWhy
+		case a.Kind == kindCharacter && !character:
+			why = "no computer can make characters now"
+		case budgetClass(a.Kind) == 1 && blender == "":
+			why = blenderWhy
+		case budgetClass(a.Kind) == 1 && !mesh:
+			why = "no 3D tool is online"
+		case budgetClass(a.Kind) == 2 && !picture:
+			why = "no picture tool is online"
+		}
+		if why != "" {
+			failed[a.Name] = why
+			continue
+		}
+		toMake = append(toMake, a)
+	}
+	if len(toMake) == 0 && len(hits) == 0 {
+		var b strings.Builder
+		b.WriteString("Nothing was made")
+		for _, a := range kept {
+			fmt.Fprintf(&b, "; %q: %s", a.Name, failed[a.Name])
+		}
+		b.WriteString(". Build those models in code instead.")
+		for _, t := range told {
+			b.WriteString(" " + t)
+		}
+		return b.String(), "Asked for assets that can't be made now", true
+	}
+	root, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "Nothing can be made: this chat's folder can't be opened. Build the models in code.", "Couldn't make the assets: the folder can't be opened", true
+	}
+
+	job := &engineAssetJob{t0: time.Now(), paths: map[string]string{}, root: root, over: make(chan struct{}),
+		made: map[string]assetMade{}, failed: failed}
+	taken := map[string]bool{}
+	for _, a := range kept {
+		job.asks = append(job.asks, a)
+		if failed[a.Name] != "" {
+			continue
+		}
+		if it, ok := hits[a.Name]; ok { // from the shelf: in the folder at once
+			m, err := ea.fromShelf(a, it, root)
+			if err != nil {
+				job.failed[a.Name] = err.Error()
+				continue
+			}
+			job.paths[a.Name], job.made[a.Name] = m.Path, m
+			taken[strings.ToLower(m.Path)] = true
+			continue
+		}
+		p := freeAssetPath(root, assetPath(a), taken)
+		job.paths[a.Name] = p
+		taken[strings.ToLower(p)] = true
+	}
+	var spent assetBudget
+	for _, a := range toMake {
+		switch budgetClass(a.Kind) {
+		case 0:
+			spent.Characters++
+		case 1:
+			spent.Props++
+		default:
+			spent.Flats++
+		}
+	}
+	ea.mu.Lock()
+	ea.jobs = append(ea.jobs, job)
+	ea.used = assetBudget{used.Characters + spent.Characters, used.Props + spent.Props, used.Flats + spent.Flats}
+	ea.mu.Unlock()
+
+	if len(toMake) == 0 {
+		close(job.over)
+	} else {
+		run := &assetRun{run: app.assetStep, makers: makers, blender: blender, pose: pose,
+			finish: func(ctx context.Context, mesh, photo []byte, fj finishJob, line func(string)) ([]byte, finishFacts, error) {
+				return app.finishAsset(ctx, blender, mesh, photo, fj, line)
+			},
+			progress: ea.progress, spare: ea.spare,
+			onDone: func(j *assetJob) { ea.save(job, j.made) }}
+		if _, ok := app.describeModel(); ok {
+			run.look, run.lookRoom = app.lookAtAsset, app.lookRoom
+		}
+		run.setup()
+		job.run = run
+		go ea.make(ctx, job, toMake)
+	}
+	return ea.plan(job, toMake, makers, rig, told), fmt.Sprintf("Asked Chimera for %s", plural(len(kept), "asset")), false
+}
+
+// make makes one call's assets, one set at a time on the computer (each step takes
+// most of a GPU).
+func (ea *engineAssets) make(ctx context.Context, job *engineAssetJob, asks []assetAsk) {
+	defer close(job.over)
+	app := ea.g.app
+	select {
+	case app.charactersTurn <- struct{}{}:
+	default:
+		ea.progress("Waiting for other things being made first…", 0)
+		select {
+		case app.charactersTurn <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+	}
+	defer func() { <-app.charactersTurn }()
+	jobs := job.run.Make(ctx, asks)
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	for _, j := range jobs {
+		if j.err != nil && !errors.Is(j.err, context.Canceled) && job.failed[j.made.Name] == "" {
+			log.Printf("assets: %s failed: %v", j.made.Name, j.err)
+			job.failed[j.made.Name] = j.err.Error()
+		}
+		for _, w := range j.where {
+			if !slices.Contains(job.where, w) {
+				job.where = append(job.where, w)
+			}
+		}
+	}
+	job.took = time.Since(job.t0)
+}
+
+// save puts an asset that's just been made into the chat's folder at its path, on the
+// shelf, and on the reply, where the chat shows it.
+func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
+	app := ea.g.app
+	if app.shelf != nil {
+		if it, err := app.shelf.Add(m); err != nil {
+			log.Printf("assets: %s isn't on the shelf: %v", m.Name, err)
+		} else {
+			m.ShelfID = it.ID
+		}
+	}
+	job.mu.Lock()
+	planned := job.paths[m.Name]
+	job.mu.Unlock()
+	rel, err := saveAssetAt(job.root, planned, m.Data)
+	job.mu.Lock()
+	if err != nil {
+		job.failed[m.Name] = "it couldn't be saved: " + err.Error()
+		job.mu.Unlock()
+		return
+	}
+	m.Path = rel
+	job.paths[m.Name], job.made[m.Name] = rel, m
+	job.mu.Unlock()
+	ea.keepFiles(m)
+}
+
+// fromShelf copies one made before into the chat's folder.
+func (ea *engineAssets) fromShelf(a assetAsk, it shelfItem, root string) (assetMade, error) {
+	data, thumb, err := ea.g.app.shelf.Use(it)
+	if err != nil {
+		return assetMade{}, fmt.Errorf("it couldn't be taken from the shelf: %w", err)
+	}
+	m := assetMade{assetAsk: a, Data: data, Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, MIME: "model/gltf-binary", Warning: it.Warning}
+	m.Kind, m.Size = it.Kind, it.Size
+	if m.Look == "" {
+		m.Look = it.Look
+	}
+	if strings.HasSuffix(it.File, ".png") {
+		m.MIME = "image/png"
+	}
+	rel, err := saveAsset(root, assetPath(m.assetAsk), m.Data)
+	if err != nil {
+		return assetMade{}, fmt.Errorf("it couldn't be saved: %w", err)
+	}
+	m.Path = rel
+	ea.keepFiles(m)
+	return m, nil
+}
+
+// keepFiles puts an asset, the drawing it was built from and a character's pose sheet
+// on the reply.
+func (ea *engineAssets) keepFiles(m assetMade) {
+	if ea.gen == nil {
+		return
+	}
+	ext := path.Ext(m.Path)
+	type file struct {
+		name, mime string
+		data       []byte
+	}
+	files := []file{{m.Name + ext, m.MIME, m.Data}}
+	if ext != ".png" && m.Picture != nil {
+		files = append(files, file{m.Name + "-drawing.png", "image/png", m.Picture})
+	}
+	if m.Poses != nil {
+		files = append(files, file{m.Name + "-poses.png", "image/png", m.Poses})
+	}
+	for _, f := range files {
+		sf, err := ea.g.app.sessions.SaveFile(ea.sessID, f.name, f.mime, f.data)
+		if err != nil {
+			ea.gen.addNote("Couldn't keep " + f.name + " with the chat: " + err.Error())
+			continue
+		}
+		ea.gen.emit(genEvent{Type: "file", File: &sf})
+	}
+}
+
+// freeAssetPath is where an asset will be saved: its own name, or numbered when the
+// folder has another file of that name or this call gave it to another asset.
+func freeAssetPath(root, rel string, taken map[string]bool) string {
+	ext := path.Ext(rel)
+	stem := strings.TrimSuffix(rel, ext)
+	for n := 1; n < 100; n++ {
+		try := rel
+		if n > 1 {
+			try = fmt.Sprintf("%s-%d%s", stem, n, ext)
+		}
+		if taken[strings.ToLower(try)] {
+			continue
+		}
+		if dst, err := saveTarget(root, try, false); err == nil {
+			if _, err := os.Lstat(dst); err == nil {
+				continue
+			}
+		}
+		return try
+	}
+	return rel
+}
+
+// saveAssetAt writes an asset at the path it was given, unless another file has come
+// there meanwhile; then it's numbered (saveAsset).
+func saveAssetAt(root, rel string, data []byte) (string, error) {
+	if dst, err := saveTarget(root, rel, true); err == nil {
+		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+			return rel, writeSaved(dst, data, 0o644)
+		}
+	}
+	return saveAsset(root, rel, data)
+}
+
+// rigTemplateFacts is what a rig Head's characters will be, from its template beside
+// its pose picture: the height and the animations, in their order.
+func rigTemplateFacts(p *installedPlugin) (characterFacts, bool) {
+	var f characterFacts
+	if p == nil || p.Manifest.PosePicture == "" {
+		return f, false
+	}
+	b, err := os.ReadFile(filepath.Join(p.Dir, filepath.Dir(filepath.FromSlash(p.Manifest.PosePicture)), "template.json"))
+	if err != nil || len(b) > 4<<20 {
+		return f, false
+	}
+	var t struct {
+		Lo, Hi []float64
+		FPS    float64 `json:"fps"`
+		Clips  json.RawMessage
+	}
+	if json.Unmarshal(b, &t) != nil {
+		return f, false
+	}
+	if len(t.Lo) == 3 && len(t.Hi) == 3 && t.Hi[2] > t.Lo[2] { // Blender's +Z is up
+		f.Height = t.Hi[2] - t.Lo[2]
+	}
+	fps := t.FPS
+	if fps <= 0 {
+		fps = 24
+	}
+	dec := json.NewDecoder(strings.NewReader(string(t.Clips)))
+	if tok, err := dec.Token(); err == nil && tok == json.Delim('{') {
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				break
+			}
+			var frames float64
+			if dec.Decode(&frames) != nil {
+				break
+			}
+			if name, ok := k.(string); ok && name != "" {
+				f.Clips = append(f.Clips, fmt.Sprintf("%s %.2f s", name, math.Max(0, frames-1)/fps))
+			}
+		}
+	}
+	return f, f.Height > 0 || len(f.Clips) > 0
+}
+
+// plan is what make_assets answers: where each file will be and what it will hold, and
+// how to go on meanwhile.
+func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []assetMaker, rig characterFacts, told []string) string {
+	var b strings.Builder
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	reused := 0
+	for _, a := range job.asks {
+		if job.made[a.Name].Reused {
+			reused++
+		}
+	}
+	switch {
+	case len(toMake) > 0 && reused > 0:
+		fmt.Fprintf(&b, "Chimera is making %s %s and took %s from the shelf.", plural(len(toMake), "asset"), makersWords(toMake, makers, ea.spare()), plural(reused, "more"))
+	case len(toMake) > 0:
+		fmt.Fprintf(&b, "Chimera is making %s %s.", plural(len(toMake), "asset"), makersWords(toMake, makers, ea.spare()))
+	default:
+		fmt.Fprintf(&b, "Chimera took %s from the shelf: they're in the folder now.", plural(reused, "asset"))
+	}
+	b.WriteString(" Each is saved into this chat's folder as soon as it's ready, at these paths, which your page loads them by (models with three.js's GLTFLoader, pictures with TextureLoader, set colorSpace = THREE.SRGBColorSpace). Sizes are in metres; +Y is up.")
+	kinds := map[string]bool{}
+	for _, a := range job.asks {
+		if why, ok := job.failed[a.Name]; ok {
+			fmt.Fprintf(&b, "\n- %q (%s) won't be made: %s. Build it in code.", a.Name, a.Kind, why)
+			continue
+		}
+		kinds[a.Kind] = true
+		if m, ok := job.made[a.Name]; ok {
+			b.WriteString("\n- " + assetLine(m) + " Ready now, from the shelf.")
+			continue
+		}
+		b.WriteString("\n- " + plannedLine(a, job.paths[a.Name], rig))
+	}
+	for _, t := range told {
+		b.WriteString("\n" + t)
+	}
+	if kinds[kindCharacter] && kinds[kindWeapon] {
+		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
+	}
+	if len(toMake) > 0 {
+		b.WriteString("\nThey aren't in the folder yet: a character takes about 4 minutes, a 3D prop about 2, a plant, the ground or the sky under one, and the computers make several at once. " +
+			"Write the game now, against these paths. Then call asset_status with wait_seconds (up to 900) before you check the page with check_page: a file that isn't ready doesn't load. " +
+			"Make the page cope with one that never comes (leave it out, or a plain shape in its place).")
+	}
+	return capResult(b.String())
+}
+
+// makersWords says who makes them: what each other computer does (pictures, 3D shapes),
+// and the rest here. On Nov 30 it said "the pictures and 3D shapes on FX2" when FX2
+// could only make 3D shapes and this computer drew every picture.
+func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
+	var pics, shapes []string // the other computers that draw, and that make 3D shapes
+	here := false
+	for _, m := range makers {
+		switch {
+		case m.Looker:
+		case m.Device == "":
+			here = true
+		default:
+			if m.Image != "" || m.Draw != "" {
+				pics = append(pics, m.Name)
+			}
+			if m.Mesh != "" {
+				shapes = append(shapes, m.Name)
+			}
+		}
+	}
+	if !slices.ContainsFunc(toMake, func(a assetAsk) bool { return budgetClass(a.Kind) == 1 }) {
+		shapes = nil // nothing 3D to make but characters, which are rigged here
+	}
+	var parts []string
+	switch {
+	case len(pics) > 0 && slices.Equal(pics, shapes):
+		parts = append(parts, "the pictures and 3D shapes on "+andList(pics))
+	default:
+		if len(pics) > 0 {
+			parts = append(parts, "the pictures on "+andList(pics))
+		}
+		if len(shapes) > 0 {
+			parts = append(parts, "the 3D shapes on "+andList(shapes))
+		}
+	}
+	if len(parts) == 0 {
+		return "on this computer"
+	}
+	s := "(" + strings.Join(parts, " and ")
+	if spare && here {
+		s += " while you write here"
+	}
+	if slices.ContainsFunc(toMake, func(a assetAsk) bool { return a.Kind == kindCharacter }) {
+		return s + "; the characters rigged and the rest on this computer)"
+	}
+	return s + "; the rest on this computer)"
+}
+
+// plannedLine is what one asset being made will be, from what was asked.
+func plannedLine(a assetAsk, rel string, rig characterFacts) string {
+	switch a.Kind {
+	case kindCharacter:
+		h := rig.Height
+		if h <= 0 {
+			h = 1.8
+		}
+		s := fmt.Sprintf("%s (character %q: %s): rigged and painted, about %.1f m tall, standing on y = 0, facing +Z, nothing in its hands.", rel, a.Name, a.Look, h)
+		if len(rig.Clips) > 0 {
+			s += fmt.Sprintf(" Animations by name: %s. They play in place.", strings.Join(rig.Clips, ", "))
+		}
+		return s + " Its bones include hand_r and hand_l."
+	case kindWeapon:
+		return fmt.Sprintf("%s (weapon %q: %s): %.2f m long, the tip or muzzle pointing +Z, top +Y, its grip at the origin (asset_status says if it couldn't find the grip).", rel, a.Name, a.Look, a.Size)
+	case kindVehicle:
+		return fmt.Sprintf("%s (vehicle %q: %s): %.2f m long (z), front facing +Z, standing on y = 0 at the origin. Its wheels don't turn: it's scenery or cover.", rel, a.Name, a.Look, a.Size)
+	case kindObject:
+		return fmt.Sprintf("%s (object %q: %s): %.2f m on its longest side, facing +Z, standing on y = 0 at the origin.", rel, a.Name, a.Look, a.Size)
+	case kindPlant:
+		return fmt.Sprintf("%s (plant %q: %s): %.1f m tall, two crossed picture cards with alphaTest, standing on y = 0; only 8 triangles, so clone it freely.", rel, a.Name, a.Look, a.Size)
+	case kindGround:
+		return fmt.Sprintf("%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", rel, a.Name, a.Look, a.Size, a.Size)
+	case kindSky:
+		return fmt.Sprintf("%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", rel, a.Name, a.Look)
+	}
+	return rel
+}
+
+var stepWordsNow = map[string]string{"draw": "drawing it", "rig": "rigging it", "picture": "its picture", "mesh": "its 3D shape",
+	"look": "a look at its picture", "finish": "finishing it in Blender"}
+
+func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string, bool) {
+	ea := ts.assets
+	if ea == nil {
+		return "Chimera can't make assets in this reply.", "Asked how assets were going here", true
+	}
+	ea.mu.Lock()
+	jobs := append([]*engineAssetJob(nil), ea.jobs...)
+	ea.mu.Unlock()
+	if len(jobs) == 0 {
+		return "Nothing has been asked for in this reply: call make_assets first.", "Asked how assets were going before asking for any", true
+	}
+	wait := time.Duration(math.Min(math.Max(float64(a.WaitSeconds), 0), engineAssetsWaitMax) * float64(time.Second))
+	t0 := time.Now()
+	if wait > 0 && !jobsOver(jobs) {
+		ea.waiting.Add(1)
+		ea.wakeRuns() // this computer helps too while it waits
+		timer := time.NewTimer(wait)
+	waiting:
+		for _, j := range jobs {
+			select {
+			case <-j.over:
+			case <-timer.C:
+				break waiting
+			case <-ctx.Done():
+				break waiting
+			}
+		}
+		timer.Stop()
+		ea.waiting.Add(-1)
+		ea.wakeRuns()
+	}
+	text, ready, all := ea.report(jobs)
+	shown := fmt.Sprintf("Asked how the assets are going: %d of %d ready", ready, all)
+	if waited := time.Since(t0); wait > 0 {
+		shown = fmt.Sprintf("Waited %s for the assets: %d of %d ready", fmtDurShort(waited), ready, all)
+	}
+	return text, shown, false
+}
+
+func jobsOver(jobs []*engineAssetJob) bool {
+	for _, j := range jobs {
+		select {
+		case <-j.over:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// report says how each asset of this reply is going.
+func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all int) {
+	var lines []string
+	var failed []string
+	being := 0
+	kinds := map[string]bool{}
+	var where []string
+	for _, j := range jobs {
+		states := map[string]assetState{}
+		if j.run != nil {
+			for _, s := range j.run.States() {
+				states[s.Name] = s
+			}
+		}
+		j.mu.Lock()
+		for _, a := range j.asks {
+			all++
+			if m, ok := j.made[a.Name]; ok {
+				ready++
+				kinds[m.Kind] = true
+				line := assetLine(m)
+				if m.Reused {
+					line += " (From the shelf.)"
+				}
+				if m.Warning != "" {
+					line += " Note: " + m.Warning
+				}
+				lines = append(lines, line+" Ready.")
+				continue
+			}
+			if why, ok := j.failed[a.Name]; ok {
+				failed = append(failed, fmt.Sprintf("%q (%s) wasn't made: %s.", a.Name, a.Kind, why))
+				continue
+			}
+			select {
+			case <-j.over:
+				failed = append(failed, fmt.Sprintf("%q (%s) wasn't made: it was stopped.", a.Name, a.Kind))
+				continue
+			default:
+			}
+			being++
+			st := states[a.Name]
+			now := "waiting for a computer"
+			if st.Step != "" {
+				now = stepWordsNow[st.Step] + " on " + st.On
+			}
+			lines = append(lines, fmt.Sprintf("%s (%s %q): being made, %d%% done: %s.", j.paths[a.Name], a.Kind, a.Name, int(math.Round(st.Part*100)), now))
+		}
+		for _, w := range j.where {
+			if !slices.Contains(where, w) {
+				where = append(where, w)
+			}
+		}
+		j.mu.Unlock()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d of %s ready", ready, plural(all, "asset"))
+	if being > 0 {
+		fmt.Fprintf(&b, ", %d being made", being)
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(&b, ", %d not made", len(failed))
+	}
+	b.WriteString(":")
+	for _, l := range lines {
+		b.WriteString("\n- " + l)
+	}
+	for _, f := range failed {
+		b.WriteString("\n- " + f)
+	}
+	if kinds[kindCharacter] && kinds[kindWeapon] {
+		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
+	}
+	switch {
+	case being > 0:
+		b.WriteString("\nCall asset_status again with wait_seconds to wait for the rest; meanwhile a page that loads one that isn't ready won't find it.")
+	case len(failed) > 0:
+		b.WriteString("\nThe rest are in this chat's folder now: make the page work without the ones that weren't made, then check it with check_page.")
+	default:
+		if len(where) > 0 {
+			fmt.Fprintf(&b, "\nThey're all in this chat's folder now (made on %s): check the page that loads them with check_page.", andList(where))
+		} else {
+			b.WriteString("\nThey're all in this chat's folder now: check the page that loads them with check_page.")
+		}
+	}
+	return capResult(b.String()), ready, all
+}
+
+// settle waits, once the engine has answered (or failed), for what its reply asked
+// for, and puts the line on the reply saying what was made and where. Stop stops it.
+func (ea *engineAssets) settle(ctx context.Context, final genEvent) genEvent {
+	ea.answered.Store(true)
+	ea.wakeRuns() // this computer helps with the rest now
+	ea.mu.Lock()
+	jobs := append([]*engineAssetJob(nil), ea.jobs...)
+	ea.mu.Unlock()
+	if len(jobs) == 0 {
+		return final
+	}
+	if !jobsOver(jobs) && ea.gen != nil {
+		ea.gen.emit(genEvent{Type: "status", Reason: "Making the assets it asked for…"})
+	}
+	for _, j := range jobs {
+		<-j.over // Stop ends the making too: its context is the reply's
+	}
+	var names, reused, where []string
+	var made []assetMade
+	var failed []string
+	took := time.Duration(0)
+	for _, j := range jobs {
+		j.mu.Lock()
+		for _, a := range j.asks {
+			if m, ok := j.made[a.Name]; ok {
+				made = append(made, m)
+				if m.Reused {
+					reused = append(reused, m.Name)
+				} else {
+					names = append(names, m.Name)
+				}
+			} else if why, ok := j.failed[a.Name]; ok {
+				failed = append(failed, fmt.Sprintf("%q couldn't be made: %s", a.Name, why))
+			}
+		}
+		for _, w := range j.where {
+			if !slices.Contains(where, w) {
+				where = append(where, w)
+			}
+		}
+		took = max(took, j.took)
+		j.mu.Unlock()
+	}
+	ea.progress("", 0)
+	if ea.gen != nil {
+		if len(made) > 0 {
+			ea.gen.addNote(madeNote(names, reused, where, took, made))
+		}
+		for _, f := range failed {
+			ea.gen.addNote(f + ".")
+		}
+	}
+	if ctx.Err() != nil && final.Type == "done" {
+		final.Type = "cancelled"
+	}
+	return final
+}
+
+// fmtDurShort is "45 s", "3 min" or "1 h 5 min".
+func fmtDurShort(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s", int(d.Round(time.Second)/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Round(time.Minute)/time.Minute))
+	}
+	return fmt.Sprintf("%d h %d min", int(d/time.Hour), int((d%time.Hour).Round(time.Minute)/time.Minute))
+}

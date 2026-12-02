@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image/jpeg"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,27 +30,83 @@ func TestFakeEngineServer(t *testing.T) {
 		t.Skip("only runs as an engine for the other tests")
 	}
 	port, logPath := args[1], args[2]
+	// It sees pictures when it's given a vision projector, as InferSSD's server does
+	// (LLAMA_ARG_MMPROJ in its environment), unless the projector's name says it doesn't load.
+	proj := os.Getenv("LLAMA_ARG_MMPROJ")
+	sees := proj != "" && !strings.Contains(filepath.Base(proj), "noload")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
+	mux.HandleFunc("GET /props", func(w http.ResponseWriter, r *http.Request) {
+		// Each time it's asked, in a file of its own (requests.jsonl's last line is the last request).
+		if f, err := os.OpenFile(logPath+".props", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			fmt.Fprintf(f, "%s %s\n", proj, os.Getenv("LLAMA_ARG_IMAGE_MAX_TOKENS"))
+			f.Close()
+		}
+		json.NewEncoder(w).Encode(map[string]any{"modalities": map[string]any{"vision": sees, "audio": false}, "chat_template": strings.Repeat("{{ x }}", 1000)})
+	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if len(args) > 3 {
 			req["_context"] = args[3] // the window it was started with
 		}
+		if proj != "" { // what its environment held
+			req["_mmproj"], req["_image_max"] = proj, os.Getenv("LLAMA_ARG_IMAGE_MAX_TOKENS")
+		}
 		b, _ := json.Marshal(req)
 		if f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			f.Write(append(b, '\n'))
 			f.Close()
 		}
-		last := ""
+		// A message's content is its words, or parts: pictures (JPEG data URLs) and words.
+		words := func(c any) (string, int, string) {
+			if s, ok := c.(string); ok {
+				return s, 0, ""
+			}
+			var text strings.Builder
+			pics, bad := 0, ""
+			parts, _ := c.([]any)
+			for _, p := range parts {
+				pm, _ := p.(map[string]any)
+				switch pm["type"] {
+				case "text":
+					s, _ := pm["text"].(string)
+					text.WriteString(s)
+				case "image_url":
+					pics++
+					iu, _ := pm["image_url"].(map[string]any)
+					u, _ := iu["url"].(string)
+					data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(u, "data:image/jpeg;base64,"))
+					if !strings.HasPrefix(u, "data:image/jpeg;base64,") || err != nil {
+						bad = "not a JPEG data URL"
+					} else if _, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil {
+						bad = "a picture that isn't a JPEG: " + err.Error()
+					}
+				default:
+					bad = fmt.Sprintf("unsupported content[].type %v", pm["type"])
+				}
+			}
+			return text.String(), pics, bad
+		}
+		last, lastPics := "", 0
 		var since []string // what tools gave back since the newest message of yours
+		var sincePics []int
 		for _, m := range req["messages"].([]any) {
-			switch mm := m.(map[string]any); mm["role"] {
+			mm := m.(map[string]any)
+			text, pics, bad := words(mm["content"])
+			switch {
+			case bad != "":
+				http.Error(w, `{"error":{"code":400,"message":"`+bad+`"}}`, 400)
+				return
+			case pics > 0 && !sees: // as llama.cpp's server says without a projector
+				http.Error(w, `{"error":{"code":500,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"server_error"}}`, 500)
+				return
+			}
+			switch mm["role"] {
 			case "user":
-				last, since = mm["content"].(string), nil
+				last, lastPics, since, sincePics = text, pics, nil, nil
 			case "tool":
-				since = append(since, mm["content"].(string))
+				since, sincePics = append(since, text), append(sincePics, pics)
 			}
 		}
 		fl := w.(http.Flusher)
@@ -64,7 +122,7 @@ func TestFakeEngineServer(t *testing.T) {
 		// "use <tool> <argument>" asks for that tool, when it has tools: first the
 		// call, and once it has what the call gave back, an answer quoting it.
 		if _, has := req["tools"]; has {
-			words := asTyped(last)
+			words := strings.TrimPrefix(asTyped(last), picturesGoneLine+"\n\n")
 			if i := strings.Index(words, "\n\nAttached file"); i >= 0 {
 				words = words[:i]
 			}
@@ -106,6 +164,15 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("edit_file", map[string]any{"path": f[2], "old_string": old, "new_string": put}))
 				case f[1] == "ask_computer" && len(since) == 0:
 					calls = append(calls, one("ask_computer", map[string]any{"task": arg}))
+				case f[1] == "make_game" && len(since) < 3: // "use make_game <assets JSON>": ask, write, wait, answer
+					switch len(since) {
+					case 0:
+						calls = append(calls, one("make_assets", map[string]any{"assets": json.RawMessage(arg)}))
+					case 1:
+						calls = append(calls, one("write_file", map[string]any{"path": "game.html", "content": "<!doctype html><title>game</title>\n"}))
+					default:
+						calls = append(calls, one("asset_status", map[string]any{"wait_seconds": 60}))
+					}
 				}
 			}
 			if len(calls) > 0 {
@@ -132,9 +199,12 @@ func TestFakeEngineServer(t *testing.T) {
 			}
 			if len(since) > 0 {
 				var b strings.Builder
-				for _, s := range since {
+				for i, s := range since {
 					first, _, _ := strings.Cut(s, "\n")
 					b.WriteString("[" + first + "] ")
+					if sincePics[i] > 0 { // a picture came with what it gave back
+						fmt.Fprintf(&b, "[+%d picture] ", sincePics[i])
+					}
 				}
 				delta("content", "Tool said: "+strings.TrimSpace(b.String()))
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
@@ -157,6 +227,9 @@ func TestFakeEngineServer(t *testing.T) {
 		}
 		delta("content", "Hello ")
 		delta("content", "there.")
+		if lastPics > 0 {
+			delta("content", fmt.Sprintf(" I see %s.", countOf(lastPics, "picture", "pictures")))
+		}
 		send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
 		send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 12, "completion_tokens": 4},
 			"timings": map[string]float64{"predicted_n": 4, "predicted_per_second": 3.82}})
@@ -606,7 +679,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceEdit + ": list_files", "edit_file changes part of a file there", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceAssets + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {

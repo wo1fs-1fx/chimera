@@ -114,6 +114,19 @@ func (t *ToolScanner) scan() {
 	}
 }
 
+// refreshPython looks for a Python now, rather than at the next scan, when there was none:
+// an install may have just put uv's in place.
+func (t *ToolScanner) refreshPython() {
+	if t.Path("python") != "" {
+		return
+	}
+	if p := findPython(); p != "" {
+		t.mu.Lock()
+		t.ext["python"] = ToolInfo{ID: "python", Name: "Python", Have: true, Via: p, Path: p, Version: strings.TrimSpace(runOut(5*time.Second, p, "--version"))}
+		t.mu.Unlock()
+	}
+}
+
 func (t *ToolScanner) Path(id string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -317,6 +330,12 @@ func findPython() string {
 			}
 		}
 		cands = []string{"python3", "python"}
+		// uv's own Pythons, which the picture and 3D tools' installs fetch on a PC with none
+		// (asset_tools_win.go): the Heads' run.py needs one to start
+		if ad := os.Getenv("APPDATA"); ad != "" {
+			found, _ := filepath.Glob(filepath.Join(ad, "uv", "python", "cpython-3.*-windows-x86_64-none", "python.exe"))
+			cands = append(cands, found...)
+		}
 	default:
 		cands = []string{"python3"}
 	}

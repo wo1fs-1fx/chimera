@@ -27,11 +27,13 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 4 since Nov 29 (set 3 and edit_file); set 3 was set 2 and read_skill, with the
-// skills listed in the note; set 2 the four that read, and write_file, run_script,
-// check_page and ask_computer; set 1 the four that read. Chats keep the one they
-// started with, definitions and note alike, until they're updated ("Update this chat").
-const toolSetVersion = toolSetEdit
+// set 5 since Nov 30 (set 4 and make_assets, asset_status, with the skills that ask
+// for assets listed too); set 4 was set 3 and edit_file; set 3 was set 2 and
+// read_skill, with the skills listed in the note; set 2 the four that read, and
+// write_file, run_script, check_page and ask_computer; set 1 the four that read.
+// Chats keep the one they started with, definitions and note alike, until they're
+// updated ("Update this chat").
+const toolSetVersion = toolSetAssets
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -48,6 +50,11 @@ type ChatStart struct {
 	// Replies written before this keep their thinking and tool rounds to themselves:
 	// they were written before the chat had tools (an older chat that was updated).
 	ToolsSince time.Time `json:"tools_since,omitempty"`
+	// Sees: the engine was to see pictures when the start was made (Dec 1, engine_pictures.go),
+	// so the note and the tools are set 5's seeing twins, and the chat's pictures go to it as
+	// pictures. Only with today's tool set; a chat from before keeps not seeing until it's
+	// updated ("Update this chat" makes a new start).
+	Sees bool `json:"sees,omitempty"`
 }
 
 // ChatNotes is what a chat is told about you and its work: your memory, its group's
@@ -275,34 +282,37 @@ func chatSystemNote(st *ChatStart) string {
 const chatPagesNote = "This chat shows your reply as Markdown, and a complete web page you write in one ```html code block runs right in the chat once your reply is finished, in a sandboxed frame that can load scripts from public CDNs. So when you're asked for a game, an app, an animation or a demo, write it as one self-contained HTML file in a single ```html block, with its CSS in a <style> element and its JavaScript in a <script> element inside it, unless the person asks for something else. Don't split it into separate .js or .css files, and don't write it in Python: Python doesn't run here. A script for another program (Blender, a terminal) isn't a page: write that as the script itself, in its own code block. Draw what it needs with code (canvas, SVG or CSS) rather than loading picture files."
 
 // engineSend is how a chat goes to an engine: Chimera's note exactly as this chat
-// sends it, and whether it offers the tools. The first time a chat goes to an
-// engine, the note is made and kept with the chat (sess.Start), so call it before
-// the chat is saved.
-func (g *GenManager) engineSend(sess *Session, engine string) (note string, tools bool) {
+// sends it, whether it offers the tools, and whether it sees pictures. The first time a
+// chat goes to an engine, the note is made and kept with the chat (sess.Start), so call
+// it before the chat is saved. sees is whether the engine is to see pictures now
+// (EngineManager.Sees): it decides only a start made here, which keeps it.
+func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note string, tools, chatSees bool) {
 	spec, ok := g.app.engines.Spec(engine)
 	if !ok {
-		return "", false // RunWith says there's no such engine
+		return "", false, false // RunWith says there's no such engine
 	}
 	st := sess.Start
 	if st == nil { // a chat from before notes: what it was always sent
-		return spec.legacyNote(), false
+		return spec.legacyNote(), false, false
 	}
 	can := spec.toolsOn()
 	if st.Engine == engine && (st.Tools == 0 || can) && (st.Note == "") == spec.NoNote {
-		return st.Note, st.Tools > 0 && can
+		return st.Note, st.Tools > 0 && can, st.Sees && st.Tools > 0 && can
 	}
 	// The chat's first reply from this engine, or the engine can't take what the chat
 	// started with any more (no tools, or no note): the note and tools as they are now
-	// (the newest set), kept from here. chat.go hands RunWith that set.
-	st.Engine, st.Tools, st.Skills = engine, 0, nil
+	// (the newest set), kept from here. chat.go hands RunWith that set. It sees pictures
+	// only with that set's seeing twin.
+	st.Engine, st.Tools, st.Skills, st.Sees = engine, 0, nil, false
 	if can {
 		st.Tools = toolSetVersion
+		st.Sees = sees && seeingSet(st.Tools)
 	}
-	if st.Tools >= toolSetSkills { // sets 3 and 4 list the skills
-		st.Skills = g.app.skillIndex()
+	if st.Tools >= toolSetSkills { // sets 3 to 5 list the skills
+		st.Skills = g.app.skillIndexFor(st.Tools)
 	}
-	st.Note = spec.modelNoteWith(st.Tools, st.Skills, notesBlock(st.Notes))
-	return st.Note, can
+	st.Note = spec.modelNoteSees(st.Tools, st.Sees, st.Skills, notesBlock(st.Notes))
+	return st.Note, can, st.Sees
 }
 
 // toldSkills is the list of skills an engine chat's model knows: the list after the
@@ -365,7 +375,7 @@ func startTokens(st *ChatStart) int {
 		n = estimateTokens(st.Note) + roomLineTokens
 	}
 	if st.Tools > 0 {
-		n += toolDefTokensFor(st.Tools)
+		n += toolDefTokensOf(st.Tools, st.Sees)
 	}
 	return n
 }
@@ -382,6 +392,7 @@ type sessionView struct {
 	ToolSet     int      `json:"tool_set,omitempty"`     // that set's number (engine_tools.go)
 	ToolTokens  int      `json:"tool_tokens,omitempty"`  // what its tools' definitions take of NoteTokens
 	NotesTokens int      `json:"notes_tokens,omitempty"` // what its notes add to another engine's note
+	Sees        bool     `json:"sees,omitempty"`         // its pictures go to that engine as pictures (ChatStart.Sees)
 }
 
 func (a *App) sessionView(s *Session) sessionView {
@@ -392,7 +403,8 @@ func (a *App) sessionView(s *Session) sessionView {
 	}
 	v.NoteFor, v.NoteTokens, v.Tools = s.Start.Engine, startTokens(s.Start), s.Start.Tools > 0
 	if s.Start.Tools > 0 {
-		v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[s.Start.Tools], s.Start.Tools, toolDefTokensFor(s.Start.Tools)
+		v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[s.Start.Tools], s.Start.Tools, toolDefTokensOf(s.Start.Tools, s.Start.Sees)
+		v.Sees = s.Start.Sees
 	}
 	v.NotesTokens = notesTokens(s.Start.Notes)
 	return v

@@ -1,0 +1,79 @@
+{
+  "chimera_plugin": 1,
+  "id": "hunyuan3d-win",
+  "name": "Hunyuan3D 3D shapes (NVIDIA)",
+  "version": "0.1.0",
+  "summary": "An untextured 3D model (GLB) of the object in one picture, made with Hunyuan3D 2.1's shape model on this PC's NVIDIA graphics card.",
+  "when_to_use": "Someone attaches a picture of a single object and asks for a 3D model, mesh, GLB, asset or printable model of it, untextured (a plain grey shape) — for Blender, a game, AR, 3D printing.",
+  "when_not_to_use": "Textured models (this PC makes plain shapes only), pictures of whole scenes, rooms or several objects, anything without a picture, or 2D edits like shadows, backgrounds and upscaling.",
+  "tags": [
+    "3d",
+    "3d model",
+    "mesh",
+    "glb",
+    "hunyuan3d",
+    "image to 3d",
+    "asset",
+    "blender",
+    "untextured",
+    "nvidia",
+    "cuda"
+  ],
+  "task_kinds": [
+    "mesh-generation"
+  ],
+  "accepts": [
+    "image/png",
+    "image/jpeg",
+    "image/webp"
+  ],
+  "optional_input": false,
+  "produces": [
+    "model/gltf-binary"
+  ],
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "",
+  "env": [
+    "HUNYUAN3D_WIN_DIR",
+    "U2NET_HOME"
+  ],
+  "timeout_s": 3600,
+  "options": {
+    "type": "object",
+    "properties": {
+      "texture": {
+        "type": "boolean",
+        "description": "must be no: this PC makes untextured shapes only"
+      },
+      "octree_resolution": {
+        "type": "integer",
+        "minimum": 128,
+        "maximum": 512,
+        "description": "mesh detail; 256 is the default, 384-512 is finer and slower"
+      },
+      "steps": {
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 50,
+        "description": "shape diffusion steps (default 30)"
+      },
+      "guidance": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 15,
+        "description": "how closely the shape follows the picture (default 5)"
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "a fixed seed to repeat a result"
+      },
+      "remove_background": {
+        "type": "boolean",
+        "description": "cut the object out of its background first (default yes; no only if the picture is already a cut-out)"
+      }
+    }
+  }
+}

@@ -10,6 +10,7 @@
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="asset-tools.css">
 </head>
 <body>
 
@@ -129,10 +130,16 @@
     <div class="mtab" id="mtab-mine">
       <div class="section-head"><h2 class="section-title">On this computer</h2><span class="section-note" id="owned-note"></span></div>
       <div class="owned" id="owned"></div>
+      <div id="asset-tools-mine"></div>
       <p class="fine">Remove takes a model off this computer for good and frees its space; you can download it again from Browse. Engines like DeepSeek live outside Ollama, in engines.json.</p>
     </div>
 
     <div class="mtab" id="mtab-browse" hidden>
+      <div id="asset-tools-wrap" hidden>
+        <div class="section-head"><h2 class="section-title">Picture and 3D tools</h2><span class="section-note">What game assets are drawn and built with, here and for your network</span></div>
+        <div class="asset-tools" id="asset-tools"></div>
+        <div class="spaced"></div>
+      </div>
       <div class="section-head"><h2 class="section-title">Recommended for this computer</h2><span class="section-note">The biggest model that fits with room to spare, for each job</span></div>
       <div class="picks" id="picks"></div>
       <div class="section-head spaced"><h2 class="section-title">All models</h2><span class="section-note" id="catalog-note">Same names and versions on every computer keep the network consistent</span></div>
@@ -343,7 +350,7 @@
           <details class="rail-sec" id="rs-context" open>
             <summary class="rail-title">Context</summary>
             <div class="ctx-line" id="ctx-line" hidden></div>
-            <label class="sel ctx-sel" id="ctx-wrap" hidden title="How many tokens the model holds at once: the whole chat, its thinking and its answer. A bigger window takes more memory, and the model restarts with it on your next message."><span>Window</span><input type="range" id="ctx-range" min="0" max="12" step="1" aria-label="Context window"><output id="ctx-val" for="ctx-range"></output></label>
+            <label class="sel ctx-sel" id="ctx-wrap" hidden title="How many tokens the model holds at once: the whole chat, the pictures it's shown, its thinking and its answer. A bigger window takes more memory, and the model restarts with it on your next message."><span>Window</span><input type="range" id="ctx-range" min="0" max="12" step="1" aria-label="Context window"><output id="ctx-val" for="ctx-range"></output></label>
             <div class="ctx-break" id="rail-ctx-break"></div>
             <div class="ctx-compact" id="rail-compact"></div>
           </details>
@@ -610,5 +617,6 @@
 <script src="chimera-3d/chimera-logo-3d.js"></script>
 <script src="highlight.js"></script>
 <script src="app.js"></script>
+<script src="asset-tools.js"></script>
 </body>
 </html>

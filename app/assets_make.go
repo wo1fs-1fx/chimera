@@ -32,6 +32,34 @@ type assetMaker struct {
 	Draw   string // one that can redraw a given picture (a character over the rig's pose)
 	Mesh   string // a Head that makes a 3D mesh from a picture
 	Rig    string // this computer's rig Head
+	// Looker is this computer's lane for the vision model's looks, beside its GPU steps:
+	// a weapon another computer drew isn't held up behind a rig here (Make adds it).
+	Looker bool
+}
+
+// lane is what a maker does one step at a time in: a computer, or this one's looks.
+func (m assetMaker) lane() string {
+	if m.Looker {
+		return "look"
+	}
+	return m.Device
+}
+
+// has says whether a maker has what a kind of step needs.
+func (m assetMaker) has(kind string) bool {
+	switch kind {
+	case "draw":
+		return m.Draw != ""
+	case "rig":
+		return m.Rig != ""
+	case "picture":
+		return m.Image != ""
+	case "mesh":
+		return m.Mesh != ""
+	case "look":
+		return m.Device == ""
+	}
+	return false
 }
 
 func pictureHead(p PluginInfo) (fromWords, redraw bool) {
@@ -42,12 +70,23 @@ func pictureHead(p PluginInfo) (fromWords, redraw bool) {
 	return p.OptionalInput || len(p.Accepts) == 0, p.OptionalInput && len(p.Accepts) > 0 && acceptsType(p.Accepts, "image/png")
 }
 
+// meshHead says whether a Head makes a 3D mesh from a picture. Heads made by hand name
+// the job in their own words: the one on FX2 from Oct 25 says "3d" and "mesh" (Nov 30).
 func meshHead(p PluginInfo) bool {
-	return p.Have && slices.Contains(p.Produces, "model/gltf-binary") && len(p.Accepts) > 0 && acceptsType(p.Accepts, "image/png") &&
-		(slices.Contains(p.TaskKinds, "mesh-generation") || slices.Contains(p.Caps, "image-to-3d") || slices.Contains(p.Caps, "mesh-gen"))
+	if !p.Have || !slices.Contains(p.Produces, "model/gltf-binary") || len(p.Accepts) == 0 || !acceptsType(p.Accepts, "image/png") {
+		return false
+	}
+	for _, k := range append(append([]string(nil), p.TaskKinds...), p.Caps...) {
+		switch strings.ToLower(k) {
+		case "mesh-generation", "image-to-3d", "mesh-gen", "mesh", "3d", "3d-generation", "image-to-mesh":
+			return true
+		}
+	}
+	return false
 }
 
 func (m *assetMaker) add(plugins []PluginInfo) {
+	meshKind := false // the mesh Head says mesh-generation, as Chimera's own do
 	for _, p := range plugins {
 		words, redraw := pictureHead(p)
 		if words && m.Image == "" {
@@ -56,8 +95,8 @@ func (m *assetMaker) add(plugins []PluginInfo) {
 		if redraw && m.Draw == "" {
 			m.Draw = p.ID
 		}
-		if meshHead(p) && m.Mesh == "" {
-			m.Mesh = p.ID
+		if meshHead(p) && (m.Mesh == "" || !meshKind && slices.Contains(p.TaskKinds, "mesh-generation")) {
+			m.Mesh, meshKind = p.ID, slices.Contains(p.TaskKinds, "mesh-generation")
 		}
 	}
 }
@@ -196,11 +235,14 @@ type assetJob struct {
 	made    assetMade
 	err     error
 	done    bool
+	stepNow string // the step being done to it now ("" while it waits), and where
+	onNow   string
 	cut     []byte // the cut-out the mesh is painted from
 	mesh    []byte
 	facing  string
 	grip    *[2]float64
 	redrawn bool // a vehicle drawn at an angle is drawn once more
+	unseen  bool // a weapon or vehicle the vision model didn't look at (no room beside a running engine, or no answer)
 	sizing  bool // finishing started
 	part    float64
 	where   []string
@@ -220,8 +262,20 @@ type assetRun struct {
 	look     func(ctx context.Context, kind string, cut []byte) (assetSeen, bool)
 	finish   func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
 	progress func(string, float64)
+	// lookRoom says whether the vision model has room now beside what runs here (nil:
+	// always); without it, this computer's GPU lane looks once it's free.
+	lookRoom func() bool
+	// spare says whether this computer should leave its pictures and 3D shapes to the
+	// other computers that can make them: an engine is writing here (nil: never). It's
+	// asked often, so it must be quick; call wake when it changes.
+	spare func() bool
+	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
+	onDone func(j *assetJob)
 
 	ctx      context.Context
+	once     sync.Once
+	allDone  chan struct{} // closed once every asset is made or has failed
+	queued   bool          // every asset asked for is in jobs
 	mu       sync.Mutex
 	cond     *sync.Cond
 	jobs     []*assetJob
@@ -235,34 +289,63 @@ type assetRun struct {
 
 var stepWords = map[string]string{"draw": "drawing", "rig": "rigging", "picture": "picture of", "mesh": "3D of", "look": "looking at"}
 
+// lookRoomPoll is how often the look lane asks again whether the vision model has room.
+const lookRoomPoll = 2 * time.Second
+
 func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
-	if s.avoid[m.Device] {
+	if s.avoid[m.Device] || m.Looker && s.kind != "look" || !m.has(s.kind) {
 		return false
 	}
-	switch s.kind {
-	case "draw":
-		return m.Draw != ""
-	case "rig":
-		return m.Rig != ""
-	case "picture":
-		return m.Image != ""
-	case "mesh":
-		return m.Mesh != ""
-	case "look":
-		return m.Device == ""
+	// While an engine writes here, this computer leaves the pictures and 3D shapes to
+	// the others that can make them, and rigs only (the rig Head is its own).
+	if m.Device == "" && s.kind != "look" && s.kind != "rig" && r != nil && r.spare != nil && r.spare() {
+		for _, o := range r.makers {
+			if o.Device != "" && !s.avoid[o.Device] && o.has(s.kind) {
+				return false
+			}
+		}
 	}
-	return false
+	return true
+}
+
+// wake has every lane look again at what it can take (spare changed). It may be
+// called from any goroutine, before Make or while it runs.
+func (r *assetRun) wake() {
+	r.setup()
+	r.mu.Lock()
+	r.cond.Broadcast()
+	r.mu.Unlock()
+}
+
+func (r *assetRun) setup() {
+	r.once.Do(func() {
+		r.cond = sync.NewCond(&r.mu)
+		r.doing = map[string]string{}
+		r.blenders = make(chan struct{}, 1)
+		r.allDone = make(chan struct{})
+	})
+}
+
+// overLocked closes allDone once every asset is queued, and made or failed.
+func (r *assetRun) overLocked() {
+	if r.queued && r.open == 0 {
+		select {
+		case <-r.allDone:
+		default:
+			close(r.allDone)
+		}
+	}
 }
 
 // Make makes every asked-for asset; each job says how it went.
 func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
+	r.setup()
+	r.mu.Lock()
 	r.ctx = ctx
-	r.cond = sync.NewCond(&r.mu)
-	r.doing = map[string]string{}
-	r.blenders = make(chan struct{}, 1)
-	if r.look != nil && !slices.ContainsFunc(r.makers, func(m assetMaker) bool { return m.Device == "" }) {
-		r.makers = append(r.makers, assetMaker{Name: "this computer"}) // to look with
+	if r.look != nil { // this computer's looks go in a lane of their own
+		r.makers = append(r.makers, assetMaker{Name: "this computer", Looker: true})
 	}
+	r.mu.Unlock()
 	stop := context.AfterFunc(ctx, func() {
 		r.mu.Lock()
 		r.cond.Broadcast()
@@ -284,6 +367,8 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 		}
 		r.pushLocked(&assetStep{job: j, kind: first, avoid: map[string]bool{}})
 	}
+	r.queued = true
+	r.overLocked()
 	r.mu.Unlock()
 	var workers sync.WaitGroup
 	for _, m := range r.makers {
@@ -318,17 +403,52 @@ func (r *assetRun) pushLocked(s *assetStep) {
 	r.failLocked(s.job, fmt.Errorf("no %s online can make it", what))
 }
 
-// nextLocked takes the best step m can run: one finishing an asset before one starting
-// another, then in the order asked.
+// nextLocked takes the best step m can run: a look first (it's quick, and another
+// computer may be waiting on it), then one no other computer can take (this one's
+// drawing and rigging of characters are the longest way through, so it starts the next
+// character before a 3D shape another computer could make), then one finishing an asset
+// before one starting another, then in the order asked.
 func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 	rank := map[string]int{"look": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2}
+	only := func(s *assetStep) bool {
+		return !slices.ContainsFunc(r.makers, func(o assetMaker) bool { return o.lane() != m.lane() && s.canRun(o, r) })
+	}
+	// feeds: a prop's picture whose 3D shape another computer would make while it has
+	// nothing to do. On Nov 30 the Studio drew and rigged both characters first, and
+	// FX2, which could only make 3D shapes, waited 11 minutes for its first picture.
+	hungry := map[string]bool{}
+	for _, o := range r.makers {
+		if o.lane() != m.lane() && !o.Looker && o.Mesh != "" && !slices.ContainsFunc(r.ready, func(x *assetStep) bool { return x.canRun(o, r) }) {
+			hungry[o.Device] = true
+		}
+	}
+	feeds := func(s *assetStep) bool { return len(hungry) > 0 && s.kind == "picture" && budgetClass(s.job.made.Kind) == 1 }
+	type key struct {
+		look, feeds, only bool
+		rank, idx         int
+	}
+	before := func(a, b key) bool {
+		switch {
+		case a.look != b.look:
+			return a.look
+		case a.feeds != b.feeds:
+			return a.feeds
+		case a.only != b.only:
+			return a.only
+		case a.rank != b.rank:
+			return a.rank < b.rank
+		}
+		return a.idx < b.idx
+	}
 	best := -1
+	var bk key
 	for i, s := range r.ready {
 		if !s.canRun(m, r) {
 			continue
 		}
-		if best < 0 || rank[s.kind] < rank[r.ready[best].kind] || rank[s.kind] == rank[r.ready[best].kind] && s.job.idx < r.ready[best].job.idx {
-			best = i
+		k := key{s.kind == "look", feeds(s), only(s), rank[s.kind], s.job.idx}
+		if best < 0 || before(k, bk) {
+			best, bk = i, k
 		}
 	}
 	if best < 0 {
@@ -339,6 +459,16 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 	return s
 }
 
+// lookWaitsForRoom says whether this computer's look lane should leave a look to its GPU
+// lane for now: the vision model has no room beside what runs here, and the GPU lane
+// (which has Heads of its own) will look once it's free.
+func (r *assetRun) lookWaitsForRoom(m assetMaker) bool {
+	if !m.Looker || r.lookRoom == nil || !slices.ContainsFunc(r.makers, func(o assetMaker) bool { return o.Device == "" && !o.Looker }) {
+		return false
+	}
+	return !r.lookRoom()
+}
+
 func (r *assetRun) work(m assetMaker) {
 	for {
 		r.mu.Lock()
@@ -347,6 +477,21 @@ func (r *assetRun) work(m assetMaker) {
 			if r.open == 0 || r.ctx.Err() != nil {
 				r.mu.Unlock()
 				return
+			}
+			if m.Looker && slices.ContainsFunc(r.ready, func(s *assetStep) bool { return s.kind == "look" }) {
+				// Room for the vision model is measured outside the lock; with none, the
+				// GPU lane takes the look when it's free, or this lane does a moment later.
+				r.mu.Unlock()
+				if r.lookWaitsForRoom(m) {
+					select {
+					case <-r.ctx.Done():
+					case <-r.allDone:
+					case <-time.After(lookRoomPoll):
+					}
+					r.mu.Lock()
+					continue
+				}
+				r.mu.Lock()
 			}
 			if s = r.nextLocked(m); s != nil {
 				break
@@ -362,7 +507,8 @@ func (r *assetRun) work(m assetMaker) {
 			where = "this computer"
 		}
 		doing := stepWords[s.kind] + " " + s.job.made.Name
-		r.doing[m.Device] = doing + " on " + where
+		r.doing[m.lane()] = doing + " on " + where
+		s.job.stepNow, s.job.onNow = s.kind, where
 		r.reportLocked(true)
 		r.mu.Unlock()
 
@@ -374,7 +520,8 @@ func (r *assetRun) work(m assetMaker) {
 		})
 
 		r.mu.Lock()
-		delete(r.doing, m.Device)
+		delete(r.doing, m.lane())
+		s.job.stepNow, s.job.onNow = "", ""
 		switch {
 		case r.ctx.Err() != nil:
 		case s.kind == "look":
@@ -507,6 +654,8 @@ func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
 			return
 		}
 		j.facing, j.grip = seen.Facing, seen.Grip
+	} else if j.made.Kind == kindWeapon || j.made.Kind == kindVehicle {
+		j.unseen = true
 	}
 	r.pushLocked(&assetStep{job: j, kind: "mesh", avoid: map[string]bool{}})
 }
@@ -580,6 +729,7 @@ func (r *assetRun) size(j *assetJob) {
 	defer func() { <-r.blenders }()
 	r.mu.Lock()
 	r.doing["blender"] = "finishing " + j.made.Name
+	j.stepNow, j.onNow = "finish", "this computer"
 	r.reportLocked(true)
 	job := finishJob{Kind: j.made.Kind, Size: j.made.Size, Facing: j.facing, Grip: j.grip, Triangles: assetTriangles[j.made.Kind]}
 	mesh, cut := j.mesh, j.cut
@@ -588,6 +738,7 @@ func (r *assetRun) size(j *assetJob) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.doing, "blender")
+	j.stepNow, j.onNow = "", ""
 	defer r.cond.Broadcast()
 	if r.ctx.Err() != nil {
 		return
@@ -601,6 +752,16 @@ func (r *assetRun) size(j *assetJob) {
 	if facts.Outline < 0.45 {
 		j.made.Warning = "the 3D shape doesn't match its picture well."
 	}
+	if j.unseen {
+		// Said, so whoever uses it knows (a running engine's memory isn't the vision model's).
+		note := "the vision model didn't look at it (no room beside a running engine, or no answer), so "
+		if j.made.Kind == kindWeapon {
+			note += "it's assumed to point right in its picture and is centred on the origin, not held at its grip."
+		} else {
+			note += "it's assumed to face right in its picture, and it wasn't checked to be drawn side on."
+		}
+		j.made.Warning = strings.TrimSpace(j.made.Warning + " " + note)
+	}
 	r.doneLocked(j)
 }
 
@@ -610,6 +771,14 @@ func (r *assetRun) doneLocked(j *assetJob) {
 	}
 	j.done, j.part = true, 1
 	r.open--
+	r.overLocked()
+	if r.onDone != nil {
+		r.local.Add(1)
+		go func() {
+			defer r.local.Done()
+			r.onDone(j)
+		}()
+	}
 	r.reportLocked(true)
 	r.cond.Broadcast()
 }
@@ -620,8 +789,32 @@ func (r *assetRun) failLocked(j *assetJob, err error) {
 	}
 	j.done, j.err, j.part = true, err, 1
 	r.open--
+	r.overLocked()
 	r.reportLocked(true)
 	r.cond.Broadcast()
+}
+
+// assetState is how one asked-for asset is going (asset_status).
+type assetState struct {
+	Name, Kind string
+	Done       bool
+	Err        error
+	Part       float64
+	Step, On   string   // what's being done to it now and where ("" while it waits)
+	Where      []string // the computers that made it
+}
+
+// States is how each asset is going now, in the order asked (none before Make starts).
+func (r *assetRun) States() []assetState {
+	r.setup()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]assetState, 0, len(r.jobs))
+	for _, j := range r.jobs {
+		out = append(out, assetState{Name: j.made.Name, Kind: j.made.Kind, Done: j.done, Err: j.err, Part: j.part,
+			Step: j.stepNow, On: j.onNow, Where: append([]string(nil), j.where...)})
+	}
+	return out
 }
 
 // reportLocked tells the window how far it all is and who is doing what.
@@ -663,6 +856,22 @@ type assetSeen struct {
 	SideOn bool // drawn exactly from the side
 }
 
+// lookRoom says whether the vision model could look now beside what runs here: it's
+// loaded already, or there's room in memory for it (with none, a look gives up at once).
+func (a *App) lookRoom() bool {
+	m, ok := a.describeModel()
+	if !ok || a.ollama == nil || !a.ollama.Running() || a.modelInUse(m) {
+		return true
+	}
+	if a.engines.AnyRunning() {
+		// Beside an engine the GPU lane finishing its step makes no room (the memory is the
+		// engine's), so the look goes now and lookAtAsset decides whether it can.
+		return true
+	}
+	room, _ := a.roomToLoad(m.SizeBytes)
+	return room
+}
+
 // lookAtAsset asks a vision model here which way a weapon or vehicle points in its
 // picture, where a hand holds a weapon, and whether a vehicle was drawn side on.
 func (a *App) lookAtAsset(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
@@ -673,8 +882,9 @@ func (a *App) lookAtAsset(ctx context.Context, kind string, cut []byte) (assetSe
 	}
 	was := a.modelInUse(m)
 	if !was {
-		free, known := freeMemoryNow()
-		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
+		// With an engine running here, only memory that isn't the engine's counts (roomToLoad):
+		// a look loaded on its idle pages pushes its cache out.
+		if ok, why := a.roomToLoad(m.SizeBytes); !ok {
 			log.Printf("assets: no look at the %s: %s", kind, why)
 			return none, false
 		}

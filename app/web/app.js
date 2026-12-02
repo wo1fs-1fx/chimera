@@ -545,6 +545,7 @@ function renderModels() {
   renderCatalog();
   renderInstalled();
   renderTools();
+  if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
   $("#pull-btn").disabled = S.ollama.status !== "running";
 }
 
@@ -567,9 +568,9 @@ function renderOwned() {
   const o = S.ollama, engs = S.engines || [], rows = [];
   for (const e of engs) {
     let btn = "";
-    if (e.status === "ready" && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
+    if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
-    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
+    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
   let note = "";
   if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. Open it from Network.</p>`);
@@ -1081,13 +1082,20 @@ async function openChatNotes() {
 async function updateChatStart(id) {
   let sess;
   try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
-  let chars = 0;
-  for (const m of sess.messages || []) chars += (m.content || "").length + (m.files_note || "").length;
-  const tokens = Math.round(chars / 3), mins = Math.max(1, Math.round(tokens / 28 / 60));
+  // An engine picked that sees pictures sees this chat's once it's updated (engine_pictures.go):
+  // the pictures it was shown before go again as pictures.
+  const eng = engineFor($("#sel-model").value), sight = !!(eng && eng.sees);
+  let chars = 0, pics = 0;
+  for (const m of sess.messages || []) {
+    chars += (m.content || "").length + (m.files_note || "").length;
+    if (sight) for (const f of m.attached || []) if (f.seen && f.seen.sum) pics += f.seen.tokens || 0;
+  }
+  const tokens = Math.round(chars / 3) + pics, mins = Math.max(1, Math.round(tokens / 28 / 60));
   const what = sess.legacy
     ? "It gets an engine's tools (reading and writing its folder, having pictures looked at, running scripts, checking pages, asking your other computers) and your notes as they are now"
     : "It starts again with Chimera's note, the tools and your notes as they are now";
-  if (!confirm(`${what}. An engine like DeepSeek then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens, roughly ${plural(mins, "minute")}.\n\nUpdate “${sess.title}”?`)) return;
+  const sees = sight && !sess.sees ? `, and ${eng.name} sees the pictures you attach to it from then on` : "";
+  if (!confirm(`${what}${sees}. ${eng ? eng.name : "An engine like DeepSeek"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens, roughly ${plural(mins, "minute")}.\n\nUpdate “${sess.title}”?`)) return;
   try {
     await api("POST", `/api/sessions/${id}/update-start`);
     toast("Updated: your next message goes with it");
@@ -1232,7 +1240,7 @@ async function joinNetwork() {
 const chat = {
   sessions: [], groups: [], current: null, sess: null, busy: null, count: 0,
   files: [], // attached, not sent yet: {file, path, url}
-  turnOff: false, describeOff: false, glbOff: false, // the switches for those files: turntables, what pictures show, GLBs for pages (on unless switched off)
+  turnOff: false, describeOff: false, glbOff: false, // the switches for those files: turntables, pictures (described, or shown to an engine that sees), GLBs for pages (on unless switched off)
   uploadCtl: null, // the copying of a message's files, while it lasts (Stop ends it)
   q: "", found: null, selecting: false, selected: new Set(),
   folder: "", group: "", // for a chat that doesn't exist yet: its folder and group, set on the first send
@@ -1361,12 +1369,117 @@ function addFiles(list) {
   if (chat.files.length + list.length > ATTACH_MAX) { toast(`Attach up to ${fmtNum(ATTACH_MAX)} files with one message.`, true); return; }
   const big = list.find((x) => x.file.size > ATTACH_FILE_MAX);
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
+  const added = [];
   for (const x of list) {
     if (chat.files.some((y) => y.path === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
-    chat.files.push({ file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" });
+    const f = { file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
+    chat.files.push(f);
+    added.push(f);
   }
   renderAttachments();
   $("#prompt").focus();
+  return sizePictures(added);
+}
+// The size of each picture just attached (PNG, JPEG, GIF or WebP), read from its first 64 KB
+// as Chimera reads it (attach_facts.go; a JPEG whose size isn't there is read on, as Go reads it),
+// kept on its entry: a numbered run is then one line of the list only when its pictures are alike
+// in size, as the model's list has it (lineKeys), so Show pictures and the window line count four
+// numbered pictures of different sizes as four. Drawn again once they're read; one that can't be
+// read keeps no size, as before.
+async function sizePictures(added) {
+  const pics = added.filter((x) => /\.(png|jpe?g|gif|webp)$/i.test(x.path) || /^image\/(png|jpeg|gif|webp)$/.test((x.file && x.file.type) || ""));
+  let sized = false;
+  await Promise.all(pics.map(async (x) => {
+    try {
+      const head = new Uint8Array(await x.file.slice(0, 65536).arrayBuffer());
+      const s = pictureSize(head) || (await jpegSizeOn(x.file, head));
+      if (s) { x.kind = "picture"; x.width = s[0]; x.height = s[1]; sized = true; }
+    } catch (err) { /* left as it was */ }
+  }));
+  if (sized && pics.some((x) => chat.files.includes(x))) renderAttachments();
+}
+// pictureSize is a picture's size in pixels from its first bytes, [width, height], as
+// attach_facts.go reads it: a PNG's IHDR, a GIF's screen, a WebP's VP8X, VP8L or VP8 header, a
+// JPEG's SOF0 to SOF2 (what Go reads), turned when its EXIF says the camera was held on its side
+// (5 to 8), as a browser shows it. null for anything else, or a size it can't find there.
+function pictureSize(b) {
+  const u32 = (i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+  const str = (i, n) => String.fromCharCode(...b.subarray(i, i + n));
+  if (b.length >= 24 && str(0, 8) === "\x89PNG\r\n\x1a\n" && str(12, 4) === "IHDR") return [u32(16), u32(20)];
+  if (b.length >= 10 && (str(0, 6) === "GIF87a" || str(0, 6) === "GIF89a")) return [b[6] | (b[7] << 8), b[8] | (b[9] << 8)];
+  if (b.length >= 30 && str(0, 4) === "RIFF" && str(8, 4) === "WEBP") {
+    const v = (b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)) >>> 0;
+    switch (str(12, 4)) {
+      case "VP8X": return [1 + (b[24] | (b[25] << 8) | (b[26] << 16)), 1 + (b[27] | (b[28] << 8) | (b[29] << 16))];
+      case "VP8L": return [(v & 0x3fff) + 1, ((v >>> 14) & 0x3fff) + 1];
+      case "VP8 ": return [(b[26] | (b[27] << 8)) & 0x3fff, (b[28] | (b[29] << 8)) & 0x3fff];
+    }
+    return null;
+  }
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return null;
+  const { turn, size } = jpegStart(b);
+  return size && turn >= 5 && turn <= 8 ? [size[1], size[0]] : size;
+}
+// jpegStart walks a JPEG's segments up to its pixels as attach_facts.go's exifOrientation walks
+// them (a byte that doesn't start a marker ends it): the first EXIF's turn (tiffOrientation) and
+// the first SOF's size (null when it isn't there).
+function jpegStart(b) {
+  const u16 = (i) => (b[i] << 8) | b[i + 1], str = (i, n) => String.fromCharCode(...b.subarray(i, i + n));
+  let turn = 0, exif = false, size = null;
+  for (let i = 2; i + 4 <= b.length;) {
+    if (b[i] !== 0xff) break;
+    const m = b[i + 1];
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+    if (m === 0xda || m === 0xd9) break;
+    const n = u16(i + 2);
+    if (n < 2) break;
+    if (m === 0xe1 && !exif && str(i + 4, 6) === "Exif\0\0") {
+      exif = true;
+      const t = b.subarray(i + 10, Math.min(b.length, i + 2 + n)), le = t[0] === 0x49 && t[1] === 0x49;
+      const r16 = (k) => (le ? t[k] | (t[k + 1] << 8) : (t[k] << 8) | t[k + 1]);
+      const r32 = (k) => (le ? (t[k] | (t[k + 1] << 8) | (t[k + 2] << 16) | (t[k + 3] << 24)) >>> 0 : ((t[k] << 24) >>> 0) + (t[k + 1] << 16) + (t[k + 2] << 8) + t[k + 3]);
+      const ifd = t.length >= 8 && (le || (t[0] === 0x4d && t[1] === 0x4d)) ? r32(4) : 0;
+      if (ifd >= 8 && ifd + 2 <= t.length) {
+        for (let k = 0, c = r16(ifd); k < c && ifd + 2 + 12 * k + 12 <= t.length; k++) {
+          if (r16(ifd + 2 + 12 * k) === 0x0112) { turn = r16(ifd + 10 + 12 * k); break; }
+        }
+      }
+    }
+    if (m >= 0xc0 && m <= 0xc2 && !size && i + 9 <= b.length) size = [u16(i + 7), u16(i + 5)];
+    i += 2 + n;
+  }
+  return { turn, size };
+}
+// jpegSizeOn is the size of a JPEG whose first 64 KB (head) don't give it: its SOF lies past them,
+// after a long XMP, ICC or EXIF header, or behind fill or stray bytes. Its segments are walked
+// from its start as Go's image/jpeg walks them (DecodeConfig, which attach_facts.go asks): stray
+// bytes, FF 00 and fill bytes before a marker skipped, read on in file, 400 segments at most. It's
+// turned as head's EXIF says, where Go reads the turn. null for anything else, or a size Go
+// wouldn't find.
+async function jpegSizeOn(file, head) {
+  if (head.length < 4 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) return null;
+  const { turn } = jpegStart(head);
+  for (let at = 2, n = 0; n < 400 && at < file.size; n++) {
+    const b = new Uint8Array(await file.slice(at, at + 65536).arrayBuffer());
+    let i = 0;
+    while (i < b.length && b[i] !== 0xff) i++;
+    while (i + 1 < b.length && b[i + 1] === 0xff) i++;
+    if (i + 2 > b.length) return null;
+    const m = b[i + 1];
+    if (m === 0x00 || (m >= 0xd0 && m <= 0xd7)) { at += i + 2; continue; } // FF 00 is skipped as stray bytes; a restart marker has no length
+    if (i + 4 > b.length) return null;
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m >= 0xc0 && m <= 0xc2) {
+      if (i + 9 > b.length) return null;
+      const w = (b[i + 7] << 8) | b[i + 8], h = (b[i + 5] << 8) | b[i + 6];
+      return turn >= 5 && turn <= 8 ? [h, w] : [w, h];
+    }
+    // Go skips APP0 to APP15, COM, DHT, DQT and DRI by their length: any other marker before a SOF
+    // (its pixels, another kind of frame, an unknown one) leaves it with no size.
+    if (len < 2 || !((m >= 0xe0 && m <= 0xef) || m === 0xfe || m === 0xc4 || m === 0xdb || m === 0xdd)) return null;
+    at += i + 2 + len;
+  }
+  return null;
 }
 // For a Head, one picture at a time: a new one takes the old one's place.
 function takeFiles(list) {
@@ -1429,26 +1542,71 @@ function renderAttachments() {
   }
   let hint = "";
   if (fs.length && !attachFits()) hint = `<p class="attach-hint warn">${esc(attachHint())}</p>`;
-  else if (fs.length && eng) hint = `<p class="attach-hint">When you send, ${fs.length === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here load from it), and ${esc(eng.name)} is told what each one is.</p>` + prepSwitches(fs);
+  else if (fs.length && eng) {
+    const shows = chatSees(eng) && !chat.describeOff && showCount(fs, turning()) > 0; // the pictures go to it themselves
+    hint = `<p class="attach-hint">When you send, ${fs.length === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here load from it), and ${esc(eng.name)} is told what each one is${shows ? " and shown the pictures" : ""}.</p>` + prepSwitches(fs);
+  }
   setHTML(box, chips.join("") + hint);
   $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : "What should a Head do with this picture? (e.g. add a soft studio shadow)";
+  railSoon(); // the window line counts the pictures an engine that sees will be shown
 }
 // The switches for what an engine's files get first: GLBs for web pages and turntables
-// of the 3D models, and a line on what each picture shows. On unless switched off for the message.
-const MODEL_EXT = /\.(glb|gltf|obj|fbx|stl|ply)$/i, WEB_EXT = /\.(obj|fbx|stl|ply)$/i, PIC_EXT = /\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|avif)$/i;
+// of the 3D models, and a line on what each picture shows, or, for an engine that sees
+// (engine_pictures.go), the pictures themselves. On unless switched off for the message.
+const MODEL_EXT = /\.(glb|gltf|obj|fbx|stl|ply)$/i, WEB_EXT = /\.(obj|fbx|stl|ply)$/i, PIC_EXT = /\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp|avif|psd)$/i, isPictureFile = (x) => PIC_EXT.test(x.path) || /^image\/(?!svg)/.test((x.file && x.file.type) || ""); // a pasted picture may have no name
+const turning = () => !!((S && S.attach_tools) || {}).turntables && !chat.turnOff; // the 3D models get turntables
 function prepSwitches(fs) {
-  const t = (S && S.attach_tools) || {};
+  const t = (S && S.attach_tools) || {}, eng = attachEngine(), sees = chatSees(eng);
   const models = fs.filter((x) => MODEL_EXT.test(x.path)).length;
-  const pics = new Set(fs.filter((x) => PIC_EXT.test(x.path)).map((x) => x.path.replace(/\d+(\.[^./]+)$/, "#$1"))).size; // a numbered run is one
+  const pics = showCount(fs, false); // one for each line of the list the model gets (a numbered run is one)
   const sw = (key, on, can, label, why) => `<label class="check prep" title="${esc(why)}"><input type="checkbox" data-prep="${key}"${can && on ? " checked" : ""}${can ? "" : " disabled"}><span>${label}</span></label>`;
   const out = [], webs = fs.filter((x) => WEB_EXT.test(x.path)).length;
   if (webs) out.push(sw("glb", !chat.glbOff, !!t.turntables, `Web GLBs${webs > 1 ? ` (${Math.min(webs, 24)})` : ""}`,
     t.turntables ? "Blender saves each OBJ, FBX, STL or PLY beside it as a compressed GLB (Draco meshes, textures inside), a few seconds each, so a page can load the real model quickly: a 15 MB OBJ becomes about 1 MB" : `No GLBs here: ${t.no_turntables || "Blender isn't installed on this computer"}`));
   if (models) out.push(sw("turn", !chat.turnOff, !!t.turntables, `Turntables${models > 1 ? ` (${Math.min(models, 12)})` : ""}`,
     t.turntables ? `Blender renders each 3D model turning once (72 frames, 800 px, about a minute and a half each, in a sandbox) into the chat's folder, so a page can spin it without a 3D library` : `No turntables here: ${t.no_turntables || "Blender isn't installed on this computer"}`));
-  if (pics) out.push(sw("describe", !chat.describeOff, !!t.describe, `Describe pictures${pics > 1 ? ` (${Math.min(pics, 40)})` : ""}`,
-    t.describe ? `${t.describe} looks at each picture first (up to 40, a few seconds each) and writes what it shows, for a model that reads only text` : "No vision model here to describe pictures (qwen3.8 can be added in Models)"));
+  // An engine that sees is shown the pictures themselves (attach_prep.go's showPictures), the
+  // same switch: no vision model needed, up to see_max a message, the rest by their facts.
+  const n = sees ? showCount(fs, turning()) : 0, max = (eng && eng.see_max) || 6;
+  if (n) out.push(sw("describe", !chat.describeOff, true, `Show pictures${n > 1 ? ` (${Math.min(n, max)}${n > max ? ` of ${n}` : ""})` : ""}`,
+    `${eng.name} sees each picture itself: up to ${max} go with your message, before its words, as copies at most 1,024 px across, each taking up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window (a numbered run, or a 3D model's turntable, counts once, by its first frame). The rest go by their facts, and its look_at can show it any of them`));
+  else if (pics && !sees) {
+    let why = t.describe ? `${t.describe} looks at each picture first (up to 40, a few seconds each) and writes what it shows, for a model that reads only text` : "No vision model here to describe pictures (qwen3.8 can be added in Models)";
+    if (eng && eng.no_sight) why += `. ${eng.name} can't see pictures now: ${eng.no_sight}`;
+    else if (eng && eng.sees) why += `. This chat started before ${eng.name} could see pictures: Update this chat (Session, Connectors) to show it yours`;
+    out.push(sw("describe", !chat.describeOff, !!t.describe, `Describe pictures${pics > 1 ? ` (${Math.min(pics, 40)})` : ""}`, why));
+  }
   return out.length ? `<div class="prep-switches">${out.join("")}</div>` : "";
+}
+// showCount is how many pictures a message's files would show an engine that sees, as
+// showPictures picks them: one per line of the list the model gets (a numbered run once,
+// by its first frame; an SVG goes as its code), and a turntable's first frame for each 3D
+// model Blender turns (12 at most), before see_max. The window line counts them at their
+// most till they're made.
+function showCount(fs, turns) {
+  const pics = fs.filter(isPictureFile), keys = lineKeys(pics);
+  return new Set(pics.map((x) => keys.get(x))).size + (turns ? Math.min(12, fs.filter((x) => MODEL_EXT.test(x.path)).length) : 0);
+}
+// lineKeys groups files as the list a model gets does (attachLines in attach.go): four or more
+// whose names differ only by a number, one step apart and written one way (all padded to one
+// width, or none), alike in kind and size, are a run, one line. It gives each file its line's key.
+function lineKeys(files) {
+  const keys = new Map(), runs = new Map();
+  for (const f of files) {
+    const cut = f.path.lastIndexOf("/") + 1, m = /^(.*?)(\d+)(\D*)$/.exec(f.path.slice(cut));
+    keys.set(f, f.path);
+    if (!m || m[2].length > 9) continue;
+    const k = ["#", f.path.slice(0, cut), m[1], m[3], f.kind || "", f.width || 0, f.height || 0].join("\u0000");
+    if (!runs.has(k)) runs.set(k, []);
+    runs.get(k).push({ f, n: Number(m[2]), d: m[2] });
+  }
+  for (const [k, run] of runs) {
+    if (run.length < 4) continue;
+    run.sort((a, b) => a.n - b.n);
+    const steps = run.every((x, j) => !j || x.n === run[j - 1].n + 1), width = new Set(run.map((x) => x.d.length)).size === 1;
+    if (steps && (width || !run.some((x) => x.d.length > 1 && x.d[0] === "0"))) for (const x of run) keys.set(x.f, k);
+  }
+  return keys;
 }
 function removeAttachment(key) {
   const groups = attachGroups();
@@ -1469,7 +1627,7 @@ function syncAttachButton() {
   const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
   files.classList.toggle("dim", !eng);
   files.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed;
-  pic.title = eng ? "Add pictures (or drop or paste them)" : "Add a picture for a Head to work on (you can also paste or drop one)";
+  pic.title = eng ? (chatSees(eng) ? `Add pictures: ${eng.name} sees them itself (or drop or paste them)` : "Add pictures (or drop or paste them)") : "Add a picture for a Head to work on (you can also paste or drop one)";
 }
 function pickFiles(pictures) {
   const input = $("#file-attach");
@@ -1514,21 +1672,27 @@ const readBase64 = (file) => new Promise((ok, no) => {
 
 // The files attached to a message of yours: a line saying how many and where,
 // a few of its pictures, a few names, and what the model was told about them.
+// Pictures an engine that sees was shown with it (engine_pictures.go: a file's seen)
+// come first, as the copies it got (kept with the chat), marked with an eye.
 function attachedHTML(m) {
   const list = m.attached || m._attaching || [];
   if (!list.length) return "";
   const sid = m._session || chat.current || "";
   const src = (f) => f.url || (m.attached && sid ? `/api/sessions/${encodeURIComponent(sid)}/attached/${f.path.split("/").map(encodeURIComponent).join("/")}` : "");
-  // One picture of each numbered run ("f00.webp" … "f71.webp", a turn's frames), eight at most.
-  const runs = new Set();
-  const pics = list.filter((f) => {
-    if (f.kind !== "picture" || !/\.(png|jpe?g|webp|gif)$/i.test(f.path) || !src(f)) return false;
-    if (f.made === "turntable" && !/\d\.[^./]+$/.test(f.path)) return false; // its poster is frame 0 again
-    const run = f.path.replace(/\d+(\.[^./]+)$/, "#$1");
-    if (run !== f.path && runs.has(run)) return false;
-    runs.add(run);
-    return true;
-  }).slice(0, 8);
+  const copy = (f) => (f.seen && f.seen.sum && sid ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(f.seen.sum)}` : "");
+  // One picture of each numbered run ("f00.webp" … "f71.webp", a turn's frames), eight at most;
+  // each the model was shown has its own (of a run, it takes the place of the others).
+  const runs = new Map(), pics = [];
+  for (const f of list) {
+    if (f.kind !== "picture" || !((/\.(png|jpe?g|webp|gif)$/i.test(f.path) && src(f)) || copy(f))) continue;
+    if (f.made === "turntable" && !/\d\.[^./]+$/.test(f.path)) continue; // its poster is frame 0 again
+    const run = f.path.replace(/\d+(\.[^./]+)$/, "#$1"), at = run !== f.path ? runs.get(run) : undefined;
+    if (copy(f) && at !== undefined && !copy(pics[at])) pics[at] = f;
+    else if (copy(f) || at === undefined) { runs.set(run, pics.length); pics.push(f); }
+  }
+  const rank = (f) => (copy(f) ? f.seen.n || 0 : 1e9); // the ones it was shown first, in the order it saw them
+  pics.sort((a, b) => rank(a) - rank(b));
+  pics.splice(8);
   // What Chimera made for them (turntables) is counted apart from what was attached.
   const attached = list.filter((f) => !f.made), made = list.filter((f) => f.made === "turntable");
   const names = attached.filter((f) => f.kind !== "picture").slice(0, 6), more = attached.length - pics.filter((f) => !f.made).length - names.length;
@@ -1537,13 +1701,37 @@ function attachedHTML(m) {
   const what = attached.length === 1 ? esc(attached[0].path) : plural(attached.length, "file");
   const madeLine = madeHTML(list);
   const tip = (f) => f.shows ? `${f.path}\n${f.shows}` : f.path;
+  const thumb = (f) => {
+    const u = copy(f);
+    if (!u) return `<a href="${esc(src(f))}" target="_blank" rel="noopener" title="${esc(tip(f))}"><img src="${esc(src(f))}" alt="${esc(f.shows || f.path)}" loading="lazy"></a>`;
+    const s = f.seen, how = `${f.path}\nShown to the model as picture ${s.n || 1}: a copy ${s.w} × ${s.h}, about ${fmtNum(s.tokens)} tokens of its window${s.filled ? `, its see-through parts on ${s.filled} grey` : ""}`;
+    return `<a href="${esc(u)}" target="_blank" rel="noopener" title="${esc(f.shows ? `${how}\n${f.shows}` : how)}"><img src="${esc(u)}" alt="${esc(f.shows || f.path)}" loading="lazy"><span class="seen-badge">${EYE_ICON}</span></a>`;
+  };
   return `<div class="attached">
     <div class="att-head">${FOLDER_ICON}<span>${what} · ${fmtBytes(total)}, ${m._attaching ? "copied into" : "in"} ${where}</span></div>
-    ${pics.length ? `<div class="att-pics">${pics.map((f) => f.made === "turntable" ? spinThumb(f, list, src) : `<a href="${esc(src(f))}" target="_blank" rel="noopener" title="${esc(tip(f))}"><img src="${esc(src(f))}" alt="${esc(f.shows || f.path)}" loading="lazy"></a>`).join("")}</div>` : ""}
-    ${madeLine}
+    ${pics.length ? `<div class="att-pics">${pics.map((f) => f.made === "turntable" ? spinThumb(f, list, src) : thumb(f)).join("")}</div>` : ""}
+    ${madeLine}${seenHTML(m, list)}
     ${list.length > 1 && (names.length || more > 0) ? `<ul class="att-names">${names.map((f) => `<li>${esc(f.path)}</li>`).join("")}${more > 0 ? `<li class="fine">and ${fmtNum(more)} more</li>` : ""}</ul>` : ""}
     ${m.files_note ? `<details class="att-told"><summary>What the model was told about ${list.length === 1 ? "it" : "them"}</summary><pre>${esc(m.files_note)}</pre></details>` : ""}
   </div>`;
+}
+// The line on what an engine that sees was shown of a message's pictures: how many, what they
+// take of its window, and how many others went by their facts only. The engine is named as
+// the files note names it ("were shown to Qwen3.8 Flash Next with this message").
+function seenHTML(m, list) {
+  const shown = list.filter((f) => f.seen && f.seen.sum);
+  if (!shown.length) return "";
+  // The lines of pictures the model got (a numbered run once; not a turntable's poster, nor an
+  // SVG, which goes as its code), and whether each was shown.
+  const pics = list.filter((f) => f.kind === "picture" && !/\.svg$/i.test(f.path)), keys = lineKeys(pics), lines = new Map();
+  for (const f of pics) {
+    const k = keys.get(f);
+    if (f.made === "turntable" && k === f.path) continue; // its poster
+    lines.set(k, lines.get(k) || !!(f.seen && f.seen.sum));
+  }
+  const others = [...lines.values()].filter((v) => !v).length, tokens = shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
+  const to = (/(?:was|were) shown to (.+?) with this message/.exec(m.files_note || "") || [])[1] || "the model";
+  return `<div class="att-seen">${EYE_ICON}<span>Shown to ${esc(to)} as ${shown.length === 1 ? "a picture" : `${fmtNum(shown.length)} pictures`}, about ${fmtNum(tokens)} tokens of its window${others ? `; ${plural(others, "other picture")} went by ${others === 1 ? "its" : "their"} facts only` : ""}</span></div>`;
 }
 
 // ---------- turntables you can turn ----------
@@ -1558,8 +1746,9 @@ function spinThumb(first, list, src) {
   if (urls.length < 2) return `<a href="${esc(src(first))}" target="_blank" rel="noopener"><img src="${esc(src(first))}" alt="${esc(first.path)}" loading="lazy"></a>`;
   const id = urls[0], name = (first.from || first.path).split("/").pop();
   spinSets.set(id, { urls, name, first: first.path.split("/").pop(), shows: first.shows || "" });
-  return `<button type="button" class="att-spin" data-spin="${esc(id)}" title="${esc(`The turntable of ${name}: ${urls.length} frames, as the model was told about them. Drag to turn it; click to open it.`)}">` +
-    `<img src="${esc(urls[0])}" alt="${esc(first.shows || `turntable of ${name}`)}" loading="lazy" draggable="false"><span class="spin-badge">360°</span></button>`;
+  const seen = frames.find((x) => x.seen && x.seen.sum); // its first frame, shown to an engine that sees
+  return `<button type="button" class="att-spin" data-spin="${esc(id)}" title="${esc(`The turntable of ${name}: ${urls.length} frames, as the model was told about them${seen ? `, and the first was shown to it as a picture (about ${fmtNum(seen.seen.tokens)} tokens of its window)` : ""}. Drag to turn it; click to open it.`)}">` +
+    `<img src="${esc(urls[0])}" alt="${esc(first.shows || `turntable of ${name}`)}" loading="lazy" draggable="false"><span class="spin-badge">360°</span>${seen ? `<span class="seen-badge">${EYE_ICON}</span>` : ""}</button>`;
 }
 function spinState(el) {
   if (!el._spin) {
@@ -1681,7 +1870,8 @@ function madeHTML(list) {
 // Once the message is saved: its files as they are in the chat's folder, and
 // what the model was told.
 // The last one asked for wins: it was asked later, so it can't know less (the files
-// are saved again once their turntables and descriptions are made).
+// are saved again once their turntables and descriptions, or the pictures an engine
+// that sees was shown, are made).
 const attachedAsks = new Map();
 async function refreshAttached(sid, idx, el) {
   const key = `${sid}:${idx}`, my = (attachedAsks.get(key) || 0) + 1;
@@ -1689,9 +1879,10 @@ async function refreshAttached(sid, idx, el) {
   try {
     const sess = await api("GET", `/api/sessions/${sid}`);
     const m = sess.messages[idx];
+    if (chat.current === sid) chat.sess = sessFields(sess); // its start as this message left it: the tools and sight it goes with
     // The element may have been redrawn since (by an earlier answer): find it again.
     const cur = el.isConnected ? el : chat.current === sid ? $(`#messages .msg.user[data-index="${idx}"]`) : null;
-    if (m && m.role === "user" && cur && attachedAsks.get(key) === my) { m._session = sid; cur.replaceWith(messageEl(m, idx)); }
+    if (m && m.role === "user" && cur && attachedAsks.get(key) === my) { m._session = sid; cur.replaceWith(messageEl(m, idx)); railSoon(); } // the window line counts the pictures it was shown
   } catch { /* the reply goes on; the chat shows them when it's opened again */ }
   loadSessions(); // its folder, if one was just made for it
 }
@@ -1877,8 +2068,9 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const preview = closed && !opts.live && (page || svg) ? (svg || /<!doctype html|<html[\s>]/i.test(code) ? "auto" : "manual") : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
-  // Colored as it's written too, unless it's long: then once it's finished (highlight.js).
-  const colored = opts.live && !closed && lines > 300 ? esc(code) : highlightCode(code, lang, closed);
+  // Colored as it's written too, however long (highlight.js): a long reply is drawn
+  // again less often instead (painter), so the page stays quick.
+  const colored = highlightCode(code, lang, closed);
   const edit = opts.edit ? `<button type="button" data-code-act="edit" title="Change this code yourself">Edit</button>` : "";
   const edited = opts.edit && was !== undefined && was !== code
     ? `<span class="code-edited">edited by you</span><button type="button" class="code-putback" data-code-act="putback" title="Put back the code the model wrote">Put back</button>` : "";
@@ -2454,11 +2646,13 @@ function fillRounds(el, m) {
   if (!box) return;
   const rounds = m.rounds || [];
   if (box.children.length > rounds.length) box.innerHTML = "";
-  for (let i = box.children.length; i < rounds.length; i++) box.insertAdjacentHTML("beforeend", roundHTML(rounds[i]));
+  for (let i = box.children.length; i < rounds.length; i++) box.insertAdjacentHTML("beforeend", roundHTML(rounds[i], m._session || chat.current || ""));
   box.hidden = !rounds.length;
 }
 
-function roundHTML(r) {
+// sid is the chat's: a call that showed an engine that sees a picture (look_at, check_page's
+// screenshot) has it kept with the chat, shown in its fold, with an eye on its line.
+function roundHTML(r, sid) {
   let h = '<div class="round">';
   if (r.thinking) {
     const secs = r.think_s || 0;
@@ -2469,8 +2663,12 @@ function roundHTML(r) {
   if ((r.calls || []).length) {
     h += '<div class="tool-calls">';
     for (const c of r.calls) {
+      const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
       h += `<details class="tool-call${c.error ? " err" : ""}"><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
-        + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary><pre class="tool-result">${esc(c.result || "")}</pre></details>`;
+        + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
+        + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
+        + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
+        + `<pre class="tool-result">${esc(c.result || "")}</pre></details>`;
     }
     h += "</div>";
   }
@@ -2518,10 +2716,13 @@ function fillAssistant(el, m) {
     const pct = Math.round((m._fraction || 0) * 100);
     html += `<div class="plugin-progress"><span style="width:${pct}%"></span></div>`;
   }
+  const held = heldCode(body); // and when it's done, as you left it
   body.innerHTML = html + filesHTML(m) + pagesHTML(m);
+  holdCode(body, held);
   citeChips(el, body);
   fillDocsCited(el, m);
-  meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
+  if (live && m._assets) meta.innerHTML = `${esc(m._runner || "Sending…")}<span class="assets-line">${esc(m._assets)}</span>`;
+  else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
@@ -2663,7 +2864,7 @@ function fillTask(el, m) {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
   }
-  if (!$(".code.editing", body)) body.innerHTML = html;
+  if (!$(".code.editing", body)) { const held = heldCode(body); body.innerHTML = html; holdCode(body, held); }
   if (m.status === "error") meta.innerHTML = `<span class="err">${esc(m.error || t.error || "The task didn't finish.")}</span>`;
   else if (pending) meta.textContent = "";
   else {
@@ -2803,19 +3004,49 @@ function renderMessages(sess) {
   box.scrollTop = box.scrollHeight;
 }
 
+// A reply being written is drawn again at most once a frame, and less often when a draw
+// takes long (a long reply, its code colored): it waits three times as long as the last
+// draw took, so drawing takes at most a quarter of the page's time. 1,500 lines of colored
+// code take about 25 ms to draw on the Studio, so they're drawn about ten times a second.
 function painter(el, m, fill) {
-  let raf = 0;
+  let raf = 0, timer = 0, quiet = 0;
   const box = $("#messages");
-  return () => {
-    if (raf) return;
-    raf = requestAnimationFrame(() => {
-      raf = 0;
-      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-      fill(el, m);
-      if (nearBottom) box.scrollTop = box.scrollHeight;
-      else $("#to-bottom").hidden = false;
-    });
+  const draw = () => {
+    raf = 0;
+    const t0 = performance.now();
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    fill(el, m);
+    const h = box.scrollHeight; // lays the page out now, so the time below counts it
+    if (nearBottom) box.scrollTop = h;
+    else $("#to-bottom").hidden = false;
+    const took = performance.now() - t0;
+    quiet = took > 4 ? performance.now() + Math.min(1000, took * 3) : 0;
   };
+  return () => {
+    if (raf || timer) return;
+    const wait = quiet - performance.now();
+    if (wait > 0) timer = setTimeout(() => { timer = 0; raf = requestAnimationFrame(draw); }, wait);
+    else raf = requestAnimationFrame(draw);
+  };
+}
+// A reply's blocks are drawn anew while it's written: one you opened (Show all) or
+// scrolled stays as you left it, and one scrolled to its end follows the newest lines.
+function heldCode(body) {
+  return $$(":scope > .code", body).map((b) => {
+    const pre = $(":scope > pre", b);
+    if (!pre) return null;
+    const end = pre.scrollTop > 0 && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+    return { n: b.dataset.code, open: b.classList.contains("open"), top: pre.scrollTop, left: pre.scrollLeft, end };
+  }).filter((h) => h && (h.open || h.top || h.left));
+}
+function holdCode(body, held) {
+  for (const h of held) {
+    const b = $(`:scope > .code[data-code="${h.n}"]`, body), pre = b && $(":scope > pre", b);
+    if (!pre) continue;
+    if (h.open) { b.classList.add("open"); const more = $(":scope > .code-more", b); if (more) more.textContent = "Show less"; }
+    pre.scrollTop = h.end ? pre.scrollHeight : h.top;
+    pre.scrollLeft = h.left;
+  }
 }
 
 // How the play of a page written from a skill went (page_play.go): under the reply, with
@@ -2875,6 +3106,9 @@ function liveMessage(el) {
           break;
         }
         case "file": if (ev.file) m.files = (m.files || []).concat([ev.file]); break;
+        case "assets": // how the models an engine asked for are coming along, beside what it writes
+          m._assets = ev.reason ? `${ev.reason}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}` : "";
+          break;
         case "folder": // its write_file made the chat a folder: the head and Session show it
           if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
           loadSessions();
@@ -3250,10 +3484,12 @@ function exportChat(sess) {
       if (turned.length) lines.push(`_Turntables made here: ${turned.map((f) => `${f.turntable}/`).join(", ")}_`, "");
       const glbs = (m.attached || []).filter((f) => f.made === "glb");
       if (glbs.length) lines.push(`_GLBs made here for web pages: ${glbs.map((f) => f.path).join(", ")}_`, "");
+      const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum).sort((a, b) => (a.seen.n || 0) - (b.seen.n || 0));
+      if (shown.length) lines.push(`_Shown to the model as pictures: ${shown.map((f) => f.path).join(", ")}_`, "");
     }
     else {
       lines.push(`**${m.model || "Reply"}**${m.device ? ` on ${m.device}` : ""}:`, "");
-      for (const r of m.rounds || []) for (const c of r.calls || []) lines.push(`_Tool: ${c.shown || c.name}_`, "");
+      for (const r of m.rounds || []) for (const c of r.calls || []) lines.push(`_Tool: ${c.shown || c.name}${c.picture ? " (it was shown the picture)" : ""}_`, "");
       lines.push(m.content || (m.error ? `_${m.error}_` : ""), "");
     }
   }
@@ -3355,6 +3591,8 @@ function renderChatHead() {
   const g = s ? chat.groups.find((x) => x.id === s.group) : chat.groups.find((x) => x.id === chat.group);
   $("#chat-group").textContent = g ? g.name : "";
   $("#chat-group").hidden = !g;
+  syncAttachButton(); // whether this chat's engine is shown the pictures
+  if (chat.files.length) renderAttachments();
   railSoon(); // its folder and notes are in Session
 }
 
@@ -3447,8 +3685,14 @@ const railSess = () => (chat.current && chat.sess && chat.sess.loaded && chat.se
 function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
-  else if (eng) h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
-  else {
+  else if (eng) {
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
+    // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
+    const s = railSess();
+    if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;
+    else if (eng.sees) h += `<span class="sub">It can see pictures, but this chat started before it could: Update this chat (Connectors) to show it yours.</span>`;
+    else if (chatBlind(eng, s)) h += `<span class="sub">This chat's pictures go to it as a line saying they can't reach it, until it can see again.</span>`;
+  } else {
     const p = pickedModel(), joined = S.network.joined, devs = lendingDevices();
     if (!p.model && offline()) {
       h = `<b>Pick a model</b><span class="sub">Offline uses the one you choose, from this computer's. A picture alone goes to a Head here.</span>`;
@@ -3494,16 +3738,20 @@ function railFiles() {
     if (m.role === "user") {
       for (const n of m.skills || []) skillsUsed.set(n, n === m.style ? "the style you called" : "sent with your message");
       for (const f of m.attached || m._attaching || []) {
+        const shown = !!(f.seen && f.seen.sum); // shown to an engine that sees (engine_pictures.go)
         if (f.made === "turntable") {
           const k = `turn:${f.from || runOf(f.path)}`;
           if (!made.has(k)) made.set(k, { label: `${folderName(f.from || f.path)} turntable`, frames: 0, path: f.path, from: f.from, m });
           if (/\d\.[^./]+$/.test(f.path)) made.get(k).frames++;
+          if (shown) made.get(k).shown = true;
           continue;
         }
         if (f.made) { if (!made.has(f.path)) made.set(f.path, { label: f.path, glb: f.made === "glb", from: f.from, m }); continue; }
         const k = f.kind === "picture" ? runOf(f.path) : f.path;
-        if (!attached.has(k)) attached.set(k, { f, m, n: 0 });
-        attached.get(k).n++;
+        if (!attached.has(k)) attached.set(k, { f, m, n: 0, seenN: 0 });
+        const row = attached.get(k);
+        row.n++;
+        if (shown) { row.seenN++; row.shown = row.shown || f; } // the first it was shown stands for the row
       }
       for (const p of m._previews || []) if (!attached.has(p.name)) attached.set(p.name, { f: { path: p.name, kind: "picture", url: p.url }, m, n: 1, head: true });
       for (const f of m.files || []) if (!attached.has(f.name)) attached.set(f.name, { f: { path: f.name, kind: isImage(f) ? "picture" : "", url: fileURL(f, m) }, m, n: 1, head: true });
@@ -3513,6 +3761,7 @@ function railFiles() {
       const a = c.args || {};
       if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
+      if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
       if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
         // What it changed and tried: a file it wrote, a script it ran, a page it opened, with how it went.
@@ -3523,7 +3772,7 @@ function railFiles() {
         into.set(`${verb}:${p}`, { p, verb, said, err: c.error, n: ((into.get(`${verb}:${p}`) || {}).n || 0) + 1 });
         continue;
       }
-      const verb = { read_file: "read", look_at: "looked at", list_files: "listed" }[c.name] || c.name;
+      const verb = { read_file: "read", look_at: c.picture ? "saw" : "looked at", list_files: "listed" }[c.name] || c.name; // saw: shown the picture itself
       const path = String(a.path || (c.name === "list_files" ? "." : "")).replace(/^\.\/+/, "") || ".";
       if (!used.has(path)) used.set(path, { verbs: new Map(), ok: false, dir: c.name === "list_files" });
       const u = used.get(path);
@@ -3569,16 +3818,20 @@ function railFiles() {
     h += `<div class="rail-group"><div class="rail-sub">Searched for</div>${list(rows)}</div>`;
   }
   if (attached.size) {
-    const rows = [...attached.values()].map(({ f, m, n, head }) => {
-      const pic = f.kind === "picture" && /\.(png|jpe?g|webp|gif)$/i.test(f.path) ? src(f, m) : "";
+    const rows = [...attached.values()].map(({ f, m, n, head, shown, seenN }) => {
+      // A picture it was shown: the copy it got, which a browser can show even for a HEIC or TIFF.
+      const pic = f.kind === "picture" && /\.(png|jpe?g|webp|gif)$/i.test(f.path) ? src(f, m) : shown && (m._session || sid) ? `/api/files/${encodeURIComponent(m._session || sid)}/${encodeURIComponent(shown.seen.sum)}` : "";
       const label = n > 1 ? f.path.replace(/\d+(\.[^./]+)$/, "…$1") : f.path;
-      const row = `${badge(f.path, pic)}${name(label)}<span class="how">${n > 1 ? `${fmtNum(n)} files` : head ? "to a Head" : f.bytes ? fmtBytes(f.bytes) : ""}</span>`;
+      // How many of a row it was shown: "first" only when that's all (a numbered run, by its first frame).
+      const many = !seenN ? "" : seenN === n ? ", all shown" : seenN === 1 && shown === f ? ", first shown" : `, ${fmtNum(seenN)} shown`;
+      const how = n > 1 ? `${fmtNum(n)} files${many}` : head ? "to a Head" : `${f.bytes ? fmtBytes(f.bytes) : ""}${shown ? `${f.bytes ? ", " : ""}shown` : ""}`;
+      const row = `${badge(f.path, pic)}${name(label)}<span class="how">${how}</span>`;
       return pic ? `<li><a href="${esc(pic)}" target="_blank" rel="noopener" class="row">${row}</a></li>` : `<li>${row}</li>`;
     });
     h += `<div class="rail-group"><div class="rail-sub">You attached</div>${list(rows)}</div>`;
   }
   if (made.size) {
-    const rows = [...made.values()].map((x) => `${x.glb ? badge(x.label) : `<span class="kind">360</span>`}${name(x.label)}<span class="how">${x.glb ? "web GLB" : `${fmtNum(x.frames)} frames`}</span>`).map((r) => `<li>${r}</li>`);
+    const rows = [...made.values()].map((x) => `${x.glb ? badge(x.label) : `<span class="kind">360</span>`}${name(x.label)}<span class="how">${x.glb ? "web GLB" : `${fmtNum(x.frames)} frames${x.shown ? ", first shown" : ""}`}</span>`).map((r) => `<li>${r}</li>`);
     h += `<div class="rail-group"><div class="rail-sub">Chimera made for it</div>${list(rows)}</div>`;
   }
   if (returned.length) {
@@ -3692,6 +3945,14 @@ function editNotesFile() {
   ta.focus();
 }
 
+// What make_assets can do now: who makes the models, or why nothing can.
+function makesWhat() {
+  const a = S.assets || {}, can = a.character || a.mesh || a.picture;
+  if (!can) return ["no picture or 3D tool is ready", false];
+  const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
+  return [`has models made for games, on ${where}`, true];
+}
+
 // What the model can reach from this chat: an engine's tools and what readies your files
 // for it, or the Heads and computers a chat through Ollama and the network can use.
 function railConnectors(eng, task) {
@@ -3706,23 +3967,34 @@ function railConnectors(eng, task) {
     const newest = eng.tool_names || [], missing = newest.filter((n) => !names.includes(n));
     const folder = s ? s.folder : chat.folder, where = folder ? esc(folderName(folder)) : "the chat's folder (it has none yet)";
     const others = offline() ? 0 : lendingDevices().filter((d) => d.id !== S.device.id).length;
+    const sees = chatSees(eng, s); // it's shown pictures itself (engine_pictures.go), no vision model between
+    const blind = chatBlind(eng, s); // begun seeing, and it can't see now: no vision model between either
     const WHAT = {
       list_files: ["lists the folder", true], read_file: ["reads files", true], search_files: ["searches them", true],
-      look_at: [t.describe ? `pictures, through ${t.describe}` : "no vision model here", !!t.describe],
+      look_at: sees ? ["shows it a picture itself", true] : blind ? [`can't show it pictures now: ${blindWhy(eng)}`, false]
+        : [t.describe ? `pictures, through ${t.describe}` : "no vision model here", !!t.describe],
       write_file: ["writes and changes files (old versions kept)", true],
       edit_file: ["changes part of a file (old versions kept)", true],
       run_script: ["runs Python or Blender, sandboxed", true],
-      check_page: ["opens its pages in a hidden Chrome", true],
+      check_page: [sees ? "opens its pages in a hidden Chrome and sees a screenshot" : blind ? "opens its pages in a hidden Chrome (it can't see the screenshot now)" : "opens its pages in a hidden Chrome", true],
       ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
+      make_assets: makesWhat(), asset_status: ["says how they're going", true],
     };
     const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
+    // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
+    const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
+    let upd = "";
+    if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
+    else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length)) ? `<p class="rail-note">${s.legacy ? "" : `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}. `}DeepSeek then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
-      ${row(!!t.describe, esc(t.describe || "A vision model"), t.describe ? "describes pictures" : "not here")}</ul>
+      ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)
+        : row(!!t.describe, esc(t.describe || "A vision model"), t.describe ? "describes pictures" : "not here")}</ul>
       ${t.turntables ? "" : `<p class="rail-note">${esc(t.no_turntables || "")}</p>`}</div>`;
   } else {
     const mine = ((S.profile && S.profile.plugins) || []).filter((p) => p.have);
@@ -3745,7 +4017,8 @@ function railConnectors(eng, task) {
 function sessFields(sess) {
   return { ...(chat.sess && chat.sess.id === sess.id ? chat.sess : {}), id: sess.id, title: sess.title, folder: sess.folder || "", group: sess.group || "",
     start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
-    tools: !!sess.tools, tool_names: sess.tool_names || [], tool_set: sess.tool_set || 0,
+    tools: !!sess.tools, tool_names: sess.tool_names || [], tool_set: sess.tool_set || 0, tool_tokens: sess.tool_tokens || 0,
+    sees: !!sess.sees, // its pictures go to its engine as pictures (engine_pictures.go)
     notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null, loaded: true };
 }
 // A chat made by its first message: Session gets its start, folder and tools once it has them.
@@ -4171,10 +4444,23 @@ function lendingDevices() {
 
 // ---------- engines (this computer's own models outside Ollama) ----------
 const engineFor = (value) => (S && S.engines || []).find((e) => e.model === value);
+const typingStarts = {}; // engine id → when this page last started it as someone typed (typingStartFor)
+// Another model picked, by hand or as the mode changed, after typing started an engine that
+// nothing has used: it stops, so it doesn't hold the memory while another model answers (the
+// server checks, ?when=unpicked).
+function releaseTypedStarts() {
+  const eng = engineFor($("#sel-model").value);
+  for (const e of (S && S.engines) || []) {
+    if (e.typed && (!eng || eng.id !== e.id)) api("POST", `/api/engines/${encodeURIComponent(e.id)}/stop?when=unpicked`).catch(() => {});
+  }
+}
+// typingWould says whether typing to the picked engine e would start it now.
+const typingWould = (e) => typingStartFor((S && S.engines) || [], e, "abc", chat.files, (S && S.attach_tools) || {}, chat, typingStarts, Date.now(), chat.busy, chatSees(e)) === e.id;
 const driveName = (p) => (/^\/Volumes\/([^/]+)/.exec(p || "") || [])[1] || (p ? "this computer's drive" : "");
-function engineLine(e) {
+// engineLine says how an engine stands; typing: typing to it would start it now (typingWould).
+function engineLine(e, typing) {
   switch (e.status) {
-    case "stopped": return `${e.name} starts when you send${e.model_path ? `, reading the model from ${driveName(e.model_path)}` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
+    case "stopped": return `${e.name} starts ${typing ? "as you type to it" : "when you send"}${e.model_path ? `, reading the model from ${driveName(e.model_path)}` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
     case "starting": return `Starting ${e.name}…`;
     case "ready": return e.busy ? `${e.name} is writing.` : `${e.name} is ready${e.external ? " (started outside Chimera)" : e.ready_secs ? ` (it took ${fmtDur(e.ready_secs)} to start)` : ""}. It stops after ${e.idle_minutes} minutes unused.`;
     case "stopping": return `Stopping ${e.name}…`;
@@ -4187,11 +4473,13 @@ function renderEngineLine(e) {
   if (!e) { box.hidden = true; composerWarn("engine", ""); return; }
   box.hidden = false;
   let btn = "";
-  if (e.status === "ready" && !e.external) btn = `<button type="button" class="link small" data-engine-stop="${esc(e.id)}">Stop it now</button>`;
+  if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="link small" data-engine-stop="${esc(e.id)}">Stop it now</button>`;
   else if (e.status === "stopped") btn = `<button type="button" class="link small" data-engine-start="${esc(e.id)}">Start it now</button>`;
   else if (e.status === "error" || e.status === "missing") btn = `<button type="button" class="link small" data-engine-start="${esc(e.id)}">Try again</button>`;
   const lending = S.lending && S.lending.state && S.lending.state !== "disconnected";
-  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
+  // Set up to see pictures (a vision projector in engines.json) but it can't now: why (engine_pictures.go).
+  const blind = e.no_sight ? `<span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : "";
+  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e, typingWould(e)))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${blind}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
   // What needs you shows under the message box too: the rest of it is in Session.
   const bad = e.status === "error" || e.status === "missing";
   composerWarn("engine", bad ? `<span class="err">${esc(engineLine(e))}</span>${btn}` : e.waiting ? `<span>${esc(e.waiting)}</span>` : "");
@@ -4218,10 +4506,13 @@ function ctxSteps(e) {
 // 64 more a message): your messages (with their notes and room lines), notes on your files,
 // its replies, and only with tools its thinking and tool rounds (earlier thinking not with
 // thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
-// and what you're typing.
-function chatParts(tools) {
+// and what you're typing. sees is how the pictures an engine was shown go (engine_pictures.go):
+// true as pictures, at the tokens Chimera recorded for each; false as the line that takes their
+// place; undefined for a model that isn't an engine, which never gets them.
+const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message's pictures and a call's, as Chimera counts them
+function chatParts(tools, sees) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
-  const p = { mine: 0, files: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
+  const p = { mine: 0, files: 0, pictures: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }))
@@ -4241,6 +4532,9 @@ function chatParts(tools) {
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       if (tools && m.room_line) p.mine += 64;
+      const shown = sees === undefined ? [] : (m.attached || []).filter((f) => f.seen && f.seen.sum);
+      if (shown.length && sees) p.pictures += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
+      else if (shown.length) p.mine += PICS_LINE_TOKENS;
       continue;
     }
     p.replies += est(m.content);
@@ -4248,7 +4542,11 @@ function chatParts(tools) {
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
       p.thinking += est((r.thinking || "") + (r.text || ""));
-      for (const c of r.calls || []) p.calls += est(c.name + JSON.stringify(c.args || {})) + est(c.result);
+      for (const c of r.calls || []) {
+        p.calls += est(c.name + JSON.stringify(c.args || {})) + est(c.result);
+        if (c.picture && sees) p.pictures += c.picture.tokens || 0; // look_at's picture, check_page's screenshot
+        else if (c.picture && sees !== undefined) p.calls += PIC_LINE_TOKENS;
+      }
     }
   }
   const draft = $("#prompt").value;
@@ -4262,7 +4560,7 @@ function chatParts(tools) {
 const CTX_PARTS = [
   ["system", "Chimera's note", "#7d848b"], ["tools", "Tool definitions", "#5a6168"], ["notes", "Your notes", "#e2b062"],
   ["summary", "Summary of earlier messages", "#b39ddb"], ["mine", "Your messages", "#93d4ee"], ["files", "Notes on your files", "#9fcf9f"],
-  ["skills", "Skills it was given", "#f2a1c0"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
+  ["pictures", "Pictures it's shown", "#c8d65f"], ["skills", "Skills it was given", "#f2a1c0"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
   ["draft", "What you're typing", "#f2f4f5"],
 ];
 function ctxBreakHTML(vals, window) {
@@ -4316,14 +4614,19 @@ function renderContext(e, preview) {
   if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
   else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
-  const parts = chatParts(tools);
+  // Pictures (engine_pictures.go): what this chat's engine was shown, as Chimera recorded them,
+  // and those you're attaching, at the most they'll take.
+  const sees = chatSees(e, cs), parts = chatParts(tools, sees);
+  const drafted = sees && chat.files.length && !chat.describeOff ? Math.min(showCount(chat.files, turning()), e.see_max || 6) : 0;
+  parts.pictures += drafted * (e.picture_tokens || 0);
   const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT, left = ctx - used - 512;
   const pct = Math.min(100, Math.round((100 * used) / ctx));
   const level = $("#sel-think").value;
   let cls = "", warn = "";
   if (left < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context, or compact the chat.</span>`; }
   else if (left < 32768 && (level === "high" || level === "max")) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
-  const files = chat.files && chat.files.length ? ", plus notes on the files you attach" : "";
+  const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
+  const files = chat.files && chat.files.length ? `, plus notes on the files you attach${shown}` : "";
   let restart = "";
   if (e.running_context && e.running_context !== ctx) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(ctx)} (about 1 to 2 minutes).`;
   else if (preview && preview !== e.context) restart = " Let go to set it.";
@@ -4362,8 +4665,23 @@ function compactSpan(keep) {
   const upto = users[users.length - keep];
   if (upto < 2) return null;
   const from = chat.sess && chat.sess.compact && chat.sess.compact.upto <= upto ? chat.sess.compact.upto : 1;
+  // The pictures an engine was shown in that part go as the chat's own engine is to get them next
+  // (compact.go's compactBefore counts them the same way): as pictures while it sees, else as the
+  // lines in their place; a call's only with the chat's tools. None for a chat whose note isn't an engine's.
+  const cs = railSess(), eng = cs && cs.note_for ? ((S && S.engines) || []).find((x) => x.id === cs.note_for) : null;
+  const sees = cs && cs.note_for ? chatSees(eng, cs) : undefined;
   let tokens = 0;
-  for (const el of els) { const i = Number(el.dataset.index); if (i >= 1 && i < upto) tokens += Math.floor(((el._m.content || "") + (el._m.files_note || "") + (el._m.notes_line || "") + (el._m.skill_line || "")).length / 3) + 64; }
+  for (const el of els) {
+    const i = Number(el.dataset.index), m = el._m;
+    if (i < 1 || i >= upto) continue;
+    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.skill_line || "")).length / 3) + 64;
+    if (sees === undefined) continue;
+    const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
+    if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
+    else if (shown.length) tokens += PICS_LINE_TOKENS;
+    if (!cs.tools) continue;
+    for (const r of m.rounds || []) for (const c of r.calls || []) if (c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;
+  }
   return { upto, from, tokens };
 }
 function openCompact() {
@@ -4446,11 +4764,12 @@ function renderEngines() {
   setHTML(box, list.map((e) => {
     const bits = [`up to <b>${ctxWord(e.context)}</b> context`, `answers up to ${ctxWord(e.max_tokens)} tokens`];
     if (e.thinking && e.thinking.length) bits.push(`thinking ${esc(e.thinking.join(", "))}`);
+    if (e.sees) bits.push("sees pictures (its vision projector loads with it)");
     let btn = "";
-    if (e.status === "ready" && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
+    if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status === "ready" && e.busy ? "writing" : e.status)}</span> ${btn}</span>
-      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. Only your own chats on this computer use it: it's never lent.${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}</span></div>`;
+      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. Only your own chats on this computer use it: it's never lent.${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span></div>`;
   }).join(""));
 }
 
@@ -4860,6 +5179,7 @@ function refreshPickers() {
     selM.innerHTML = htmlM; selM._html = htmlM; selM._mode = netMode;
     // Hydra with no pick of its own is Best available, not Offline's choice carried over.
     selM.value = kept !== null && (has(kept) || (kept === "" && !offline())) ? kept : has(now) && (offline() || !switched) ? now : "";
+    if (selM.value !== now) releaseTypedStarts();
   }
   const eng = engineFor(selM.value);
   // "Only my devices" matters only in an open pool with someone else's computer in it: in a
@@ -4906,7 +5226,7 @@ function refreshPickers() {
 const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground or sky · high 3, 6 and 5 · max 4, 12 and 8";
 function syncDetail(eng) {
   const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
-  wrap.hidden = !!eng || $("#chk-task").checked || !(a.character || a.mesh || a.picture);
+  wrap.hidden = (eng && !engineMakesAssets(eng)) || $("#chk-task").checked || !(a.character || a.mesh || a.picture);
   if (wrap.hidden) return;
   if (!sel._set) {
     let want = "low";
@@ -4918,6 +5238,17 @@ function syncDetail(eng) {
   const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
   wrap.title = `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. Each 3D item takes about 3 minutes on one computer; now made on ${where}.`;
   fitSelect(sel);
+}
+
+// Whether an engine's reply in this chat can ask Chimera for assets (make_assets, tool
+// set 5): a chat keeps the tools it started with; a new one, or one this engine hasn't
+// answered yet, gets the engine's newest.
+function engineMakesAssets(eng) {
+  const s = railSess();
+  let names = eng.tool_names || [];
+  if (s && s.legacy) names = [];
+  else if (s && s.note_for === eng.id) names = s.tools ? s.tool_names || [] : [];
+  return names.includes("make_assets");
 }
 
 // The shelf: assets made before (shelf.go), in the Library.
@@ -5424,6 +5755,7 @@ $("#docs-q").addEventListener("input", () => { clearTimeout(docsTryTimer); docsT
 // its template playing live, and its notes and template to change.
 const skills = { list: [], builtins: [], allOff: false, chrome: true, loaded: false, error: "", poll: 0 };
 const PEOPLE_ICON = '<svg class="chimera-ico" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 9h1v-1h8v1h1v6h-10zM3 2h1v-1h4v1h1v4h-1v1h-4v-1h-1zM10 3h1v-1h2v1h1v3h-1v1h-2v-1h-1zM11 8h3v1h1v6h-3v-6h-1z"/></svg>'; // from the design kit (users)
+const EYE_ICON = '<svg class="chimera-ico" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 7h1v-1h1v-1h2v-1h6v1h2v1h1v1h1v2h-1v1h-1v1h-2v1h-6v-1h-2v-1h-1v-1h-1zM4 7v2h1v1h2v-1h-1v-2h1v-1h-2v1zM9 6v1h1v2h-1v1h2v-1h1v-2h-1v-1z"/></svg>'; // from the design kit (eye): what an engine that sees was shown
 const SKILL_ICON = '<svg class="skill-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7.5" width="12.5" height="12.5" rx="2.5"/><path d="M8 4.5h9.2a2.3 2.3 0 0 1 2.3 2.3V16"/></svg>';
 let skillDlg = null; // the skill open in its dialog: { name, box, files, skill, cur, edits, play }
 
@@ -6655,6 +6987,60 @@ $("#chk-task").addEventListener("change", () => composeCalls());
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-use-cmd]"); if (b) useCommand(b.dataset.useCmd); });
 let ctxTimer = 0;
 $("#prompt").addEventListener("input", () => { clearTimeout(ctxTimer); ctxTimer = setTimeout(() => S && renderContext(engineFor($("#sel-model").value)), 250); });
+// Typing to an engine that's stopped starts it, so it's up by the time the message goes: 19 of
+// 35 engine replies had waited 9-14 s for a start (Nov 30). typingStartFor decides; the server
+// checks again (?when=typing), and such a start gives way if the message goes to another model,
+// another model is picked, or the message's files need the memory first.
+// typingStartFor is the engine typing should start now ("" for none): the one picked, stopped and
+// not stopped by hand; no other engine starting, running or stopping (they share InferSSD's device
+// lock, and two would not fit in memory together); no reply of this chat's being written (the
+// server also waits while any model here works); three letters or more that aren't, and couldn't
+// still become, a "remember that …" line (those go to the memory, see send()); no picture to
+// describe or 3D model to turn attached (that's done with the memory free, before the engine
+// starts); and none started from this page in five minutes, so a message typed and never sent
+// costs one start at most. sees: this chat's pictures go to the engine itself (chatSees), as
+// copies that load nothing, so pictures don't hold it back then (a 3D model's turntable still
+// does: Blender renders it first).
+function typingStartFor(engines, eng, text, files, tools, switches, starts, now, busy, sees) {
+  if (!eng || eng.status !== "stopped" || eng.hand_stop || busy) return "";
+  if (engines.some((e) => e.id !== eng.id && ["starting", "ready", "stopping"].includes(e.status))) return "";
+  text = text.trim();
+  const low = text.toLowerCase();
+  if (text.length < 3) return "";
+  if (text.length <= 280 && !text.includes("\n") && ("remember that ".startsWith(low) || low.startsWith("remember that"))) return "";
+  if (files.some((x) => (!sees && tools.describe && !switches.describeOff && isPictureFile(x)) || (tools.turntables && !switches.turnOff && MODEL_EXT.test(x.path)))) return "";
+  if (now - (starts[eng.id] || 0) < 5 * 60e3) return "";
+  return eng.id;
+}
+// chatSees says whether this chat's pictures go to engine e as pictures (engine_pictures.go),
+// as Chimera decides it for the next message (engineSend and EngineManager.Sees): e sees now,
+// or would once started (sees), and the chat is new, moves to e (a new start, made seeing), or
+// began with e seeing. A chat from before notes, or one begun with e before it could see,
+// doesn't until it's updated. cs is the chat as Session has it (null for a new one).
+function chatSees(e, cs = railSess()) {
+  if (!e || !e.sees) return false;
+  if (!cs) return true;
+  if (cs.legacy) return false;
+  return cs.note_for === e.id ? !!cs.sees : true;
+}
+// chatBlind says whether this chat began seeing with engine e, which can't see now (Go's blind in
+// RunWith): its pictures go as a line in their place, and look_at and check_page say why, with
+// no vision model in between. blindWhy is why, in Go's words.
+const chatBlind = (e, cs = railSess()) => !!(e && cs && !cs.legacy && cs.sees && cs.note_for === e.id && !chatSees(e, cs));
+const blindWhy = (e) => e.no_sight || (e.see_max ? "its server is running without its vision projector" : "engines.json names no vision projector for it now");
+function startEngineAsTyping() {
+  if (!S) return;
+  const eng = engineFor($("#sel-model").value);
+  const id = typingStartFor(S.engines || [], eng, $("#prompt").value, chat.files, S.attach_tools || {}, chat, typingStarts, Date.now(), chat.busy, chatSees(eng));
+  if (!id) return;
+  const at = Date.now();
+  typingStarts[id] = at;
+  // Refused (a model here busy, a message's files being readied…): it may try again 15 s on.
+  const retry = () => { if (typingStarts[id] === at) typingStarts[id] = at - 5 * 60e3 + 15e3; };
+  api("POST", `/api/engines/${encodeURIComponent(id)}/start?when=typing`).then((r) => { if (!r || !r.started) retry(); }, retry);
+}
+$("#prompt").addEventListener("input", startEngineAsTyping);
+$("#sel-model").addEventListener("change", releaseTypedStarts);
 $("#sel-think").addEventListener("change", () => S && renderContext(engineFor($("#sel-model").value)));
 $("#ctx-range").addEventListener("input", (e) => {
   const r = e.target, eng = engineFor($("#sel-model").value);
@@ -6679,6 +7065,11 @@ $("#attachments").addEventListener("change", (e) => {
   if (k === "turn") chat.turnOff = !e.target.checked;
   if (k === "describe") chat.describeOff = !e.target.checked;
   if (k === "glb") chat.glbOff = !e.target.checked;
+  if (!k) return;
+  // For an engine that sees, the switches decide which pictures it's shown (a turntable's first
+  // frame among them): the line above them, Show pictures' count and the window line follow.
+  if (chatSees(attachEngine())) { renderAttachments(); const sw = $(`#attachments [data-prep="${k}"]`); if (sw) sw.focus(); }
+  railSoon();
 });
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });

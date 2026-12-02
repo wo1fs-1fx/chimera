@@ -1,0 +1,15 @@
+/* asset-tools.css: the picture and 3D tools on the Models page (asset-tools.js). Its
+   rows are the Models page's own (.own), with a line on the install and its bar. */
+.asset-tools { display: grid; gap: 6px; max-width: 980px; }
+#asset-tools-mine:not(:empty) { display: grid; gap: 6px; max-width: 980px; margin-top: 6px; }
+.atool .own-main .sub { overflow-wrap: anywhere; }
+.atool-line { color: var(--pewter); font-size: 12.5px; line-height: 1.5; margin-top: 4px; overflow-wrap: anywhere; }
+.atool-line .err { color: var(--brick); }
+.atool .pull-bar { display: block; margin-top: 6px; max-width: 420px; }
+.atool-room { color: var(--lead); font-size: 12px; margin-top: 4px; }
+.atool-room.warn { color: var(--amber); }
+.atool-fine { color: var(--lead); font-size: 11.5px; margin-top: 3px; opacity: .85; }
+@media (max-width: 640px) {
+  .atool { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  .atool .own-size { display: none; }
+}

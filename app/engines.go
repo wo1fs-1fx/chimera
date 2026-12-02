@@ -13,8 +13,10 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -22,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +59,12 @@ type EngineSpec struct {
 	// Tools: the model may read the chat's folder and have a picture there looked at
 	// (engine_tools.go). On unless set false, for a server that can't take tools.
 	Tools *bool `json:"tools,omitempty"`
+	// Vision is the full path of the model's vision projector (an mmproj GGUF), which its
+	// server loads from LLAMA_ARG_MMPROJ, so the model sees pictures (Dec 1: engine_pictures.go).
+	// VisionMaxTokens is the most one picture may take of its window (LLAMA_ARG_IMAGE_MAX_TOKENS;
+	// 1,024 when it's 0, one 1,024-pixel square copy).
+	Vision          string `json:"vision,omitempty"`
+	VisionMaxTokens int    `json:"vision_max_tokens,omitempty"`
 
 	// Set from engine-settings.json (the chat's Context slider), not from engines.json:
 	BaseContext int  `json:"-"` // the window engines.json gives it
@@ -88,7 +97,9 @@ type EngineView struct {
 	Status          string   `json:"status"` // stopped, starting, ready, stopping, error, missing
 	Error           string   `json:"error,omitempty"`
 	Busy            bool     `json:"busy"`
-	External        bool     `json:"external,omitempty"` // was already running: not Chimera's to stop
+	External        bool     `json:"external,omitempty"`  // was already running: not Chimera's to stop
+	HandStop        bool     `json:"hand_stop,omitempty"` // stopped with a Stop button: typing to it doesn't start it
+	Typed           bool     `json:"typed,omitempty"`     // started as someone typed to it, and nothing has used it yet
 	ModelPath       string   `json:"model_path,omitempty"`
 	Context         int      `json:"context"`
 	MaxTokens       int      `json:"max_tokens"`
@@ -116,6 +127,13 @@ type EngineView struct {
 	ToolTokens int      `json:"tool_tokens,omitempty"`
 	// Waiting: its model file has been waited on a while (macOS asking whether Chimera may read the drive).
 	Waiting string `json:"waiting,omitempty"`
+	// Sight (Dec 1, engine_pictures.go): a new chat with it sees pictures (its projector is set up
+	// and there, or its running server said so), or why not when engines.json names a projector
+	// (NoSight). SeeMax is how many pictures go with a message, PictureTokens the most one takes.
+	Sees          bool   `json:"sees,omitempty"`
+	NoSight       string `json:"no_sight,omitempty"`
+	SeeMax        int    `json:"see_max,omitempty"`
+	PictureTokens int    `json:"picture_tokens,omitempty"`
 }
 
 const enginePrefix = "engine:"
@@ -155,6 +173,42 @@ func (s EngineSpec) context() int {
 }
 
 func (s EngineSpec) toolsOn() bool { return s.Tools == nil || *s.Tools }
+
+// visionMax is the most one picture may take of the window, as its server is told.
+func (s EngineSpec) visionMax() int {
+	if s.VisionMaxTokens > 0 {
+		return s.VisionMaxTokens
+	}
+	return 1024
+}
+
+// visionPath is the engine's vision projector when engines.json names one and it's there
+// (a look at the file, not a read: macOS may hold a read on an external drive until the
+// person answers its prompt), else "" and why not ("" when none is named).
+func (s EngineSpec) visionPath() (string, string) {
+	if s.Vision == "" {
+		return "", ""
+	}
+	if !filepath.IsAbs(s.Vision) || !strings.EqualFold(filepath.Ext(s.Vision), ".gguf") {
+		return "", "its vision projector in engines.json has to be a full path to a .gguf file"
+	}
+	st, err := os.Stat(s.Vision)
+	switch {
+	case err != nil:
+		return "", "its vision projector isn't at " + s.Vision + " (is the drive plugged in?)"
+	case !st.Mode().IsRegular():
+		return "", "its vision projector, " + s.Vision + ", isn't a file"
+	}
+	return s.Vision, ""
+}
+
+// visionEnv is what its server's environment gets for a projector: nothing without one.
+func (s EngineSpec) visionEnv(proj string) []string {
+	if proj == "" {
+		return nil
+	}
+	return []string{"LLAMA_ARG_MMPROJ=" + proj, "LLAMA_ARG_IMAGE_MAX_TOKENS=" + strconv.Itoa(s.visionMax())}
+}
 
 func (s EngineSpec) maxTokens() int {
 	if s.FillAnswer {
@@ -263,6 +317,7 @@ type engine struct {
 	watch     *exec.Cmd // kills the server if Chimera dies first
 	watchPipe *os.File  // its end of the watchdog's pipe
 	exited    chan struct{}
+	settled   chan struct{} // closed once the server's exit has been recorded (after exited)
 	readyIn   time.Duration
 	readyAt   time.Time
 	lastUsed  time.Time
@@ -272,6 +327,35 @@ type engine struct {
 	cancels   map[int]context.CancelFunc
 	nextReq   int
 	turn      chan struct{} // one reply at a time
+	// Its server's sight: the projector Chimera started it with ("" for none, or not Chimera's),
+	// whether it sees pictures by its own word (GET /props), and why not. For a server started
+	// outside Chimera, asked is what engines.json named when it answered (askedFor): its word
+	// counts for that projector only ("" when it hasn't answered).
+	proj    string
+	sees    bool
+	seesWhy string
+	asked   string
+	// A start under way (claimLocked): starting is closed when it ends, startStop calls it off,
+	// and callingOff says it was called off (a stop, or a start from typing giving way), so it
+	// ends stopped rather than in error. No other start can claim the engine meanwhile.
+	startStop  context.CancelFunc
+	callingOff bool
+	claimedAt  time.Time // when its start began
+	// Started because someone typed to it (TypingStart), and no reply has used it yet: such a
+	// start gives way when a message goes elsewhere or its files need the memory (StopTyped).
+	typed bool
+	// Stopped with a Stop button (StopByHand): typing doesn't start it again until a reply or
+	// its Start button does.
+	handStop bool
+}
+
+// startClaim is one start of an engine (claimLocked): its context, called off with cancel,
+// the channel closed when it ends, and the settings it starts with.
+type startClaim struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+	spec   EngineSpec
 }
 
 // EngineManager runs the engines in engines.json.
@@ -291,12 +375,33 @@ type EngineManager struct {
 	reading  map[string]time.Time // model files being read for it, since when
 	engines  map[string]*engine
 	client   *http.Client
+	prepping int // messages whose files are being readied before their engine starts: typing starts none meanwhile
+	// blind remembers starts whose projector didn't work (its header said it isn't one, its
+	// server said it can't see, stopped as it loaded it, or stopped saving its prompt cache with
+	// it), by projector and server program (visionKey), with why: a start leaves that projector
+	// out, and a new chat isn't promised sight it won't get, until engines.json or the files
+	// change. One whose file couldn't be read (blindStart.unread) is read again. In memory only.
+	blind map[string]blindStart
+	// rereads are the reads of such unread projectors under way (rereadLocked), each closed when
+	// it ends, and rereadAt when each was last read.
+	rereads  map[string]chan struct{}
+	rereadAt map[string]time.Time
+}
+
+// blindStart is why a start's projector didn't work (EngineManager.blind). unread: its file
+// couldn't be opened or read (macOS refused Chimera its drive, or asked and wasn't answered in
+// time), which isn't the file's own word: it's read again (rereadLocked), and forgotten once its
+// header reads as a projector, which a start then passes again.
+type blindStart struct {
+	why    string
+	unread bool
 }
 
 func NewEngineManager(app *App, dataDir string) *EngineManager {
 	m := &EngineManager{app: app, path: filepath.Join(dataDir, "engines.json"), logs: filepath.Join(dataDir, "engines"),
 		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, modelMax: map[string]int{}, reading: map[string]time.Time{},
 		engines: map[string]*engine{},
+		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{},
 		client:  &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
 	m.reloadLocked()
 	return m
@@ -316,6 +421,11 @@ func (m *EngineManager) reloadLocked() {
 	}
 	if st.ModTime().Equal(m.modTime) && setsTime.Equal(m.setsTime) {
 		return
+	}
+	if !st.ModTime().Equal(m.modTime) {
+		// engines.json changed: a projector that didn't work is tried again. engine-settings.json
+		// changing (the Context slider, a copy on a drive) changes nothing about the projector.
+		m.blind = map[string]blindStart{}
 	}
 	m.modTime, m.setsTime = st.ModTime(), setsTime
 	m.settings = map[string]engineSetting{}
@@ -375,6 +485,7 @@ func (m *EngineManager) getLocked(id string) (*engine, bool) {
 
 // Views lists the engines for the interface.
 func (m *EngineManager) Views() []EngineView {
+	sight := m.sights() // before taking the lock: it looks at the projectors' files
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
@@ -382,19 +493,25 @@ func (m *EngineManager) Views() []EngineView {
 	for _, s := range m.specs {
 		e, _ := m.getLocked(s.ID)
 		v := EngineView{ID: s.ID, Model: enginePrefix + s.ID, Name: s.Name, Note: s.Note, Status: e.status, Error: e.err,
-			Busy: e.busy > 0, External: e.external, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
+			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
 			BaseContext: s.BaseContext, ContextSteps: contextSteps}
-		if note := s.modelNoteWith(s.newChatTools(), m.app.skillIndex(), ""); note != "" {
+		// A new chat's note and tools: the seeing ones when it would see (ChatStart.Sees).
+		sees := sight[s.ID].sees && s.toolsOn()
+		if note := s.modelNoteSees(s.newChatTools(), sees, m.app.skillIndexFor(s.newChatTools()), ""); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if note := s.legacyNote(); note != "" {
 			v.LegacyNoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if s.toolsOn() {
-			v.NoteTokens += toolDefTokens
+			v.NoteTokens += toolDefTokensOf(toolSetVersion, sees)
 			v.Tools = true
-			v.ToolNames, v.ToolTokens = toolSetNames[toolSetVersion], toolDefTokens
+			v.ToolNames, v.ToolTokens = toolSetNames[toolSetVersion], toolDefTokensOf(toolSetVersion, sees)
+		}
+		if s.Vision != "" {
+			v.Sees, v.NoSight = sees, sight[s.ID].why
+			v.SeeMax, v.PictureTokens = showMax, pictureTokens(describePx, describePx, s.visionMax())
 		}
 		if p, _ := s.modelPath(); p != "" {
 			v.MaxContext = m.modelMaxLocked(p)
@@ -655,28 +772,61 @@ func (m *EngineManager) WaitingFor(path string) string {
 // ggufContextLength reads a GGUF file's header for its context_length (0 if it
 // isn't a GGUF or doesn't say). It reads only the metadata at the start.
 func ggufContextLength(path string) int {
+	n := 0
+	ggufScan(path, func(k string, t uint32, v uint64, _ string) bool {
+		if strings.HasSuffix(k, ".context_length") && (t == 4 || t == 5 || t == 10 || t == 11) {
+			n = int(v)
+			return true
+		}
+		return false
+	})
+	return n
+}
+
+// errNotGGUF is ggufScan's answer for a file it read that isn't a GGUF file, or is one cut short.
+var errNotGGUF = errors.New("not a GGUF file")
+
+// ggufScan reads a GGUF file's header, calling fn with each key, its type and its value (an
+// integer's, or a string's), until fn says to stop. It reads only the metadata at the start. It
+// gives nil when the header read well that far, errNotGGUF when the file read and isn't one (or
+// ends too soon), and the error itself when the file couldn't be opened or read: that's no
+// answer about the file (macOS refusing Chimera its drive, say).
+func ggufScan(path string, fn func(key string, t uint32, num uint64, str string) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0
+		return err
 	}
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 1<<20)
+	var readErr error // a read that failed for a reason other than the file ending
+	read := func(err error) bool {
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && readErr == nil {
+			readErr = err
+		}
+		return err == nil
+	}
+	bad := func() error {
+		if readErr != nil {
+			return readErr
+		}
+		return errNotGGUF
+	}
 	var head struct {
 		Magic   [4]byte
 		Version uint32
 		Tensors uint64
 		KVs     uint64
 	}
-	if binary.Read(r, binary.LittleEndian, &head) != nil || string(head.Magic[:]) != "GGUF" || head.Version < 2 || head.KVs > 1<<20 {
-		return 0
+	if !read(binary.Read(r, binary.LittleEndian, &head)) || string(head.Magic[:]) != "GGUF" || head.Version < 2 || head.KVs > 1<<20 {
+		return bad()
 	}
 	str := func() (string, bool) {
 		var n uint64
-		if binary.Read(r, binary.LittleEndian, &n) != nil || n > 1<<24 {
+		if !read(binary.Read(r, binary.LittleEndian, &n)) || n > 1<<24 {
 			return "", false
 		}
 		b := make([]byte, n)
-		if _, err := io.ReadFull(r, b); err != nil {
+		if _, err := io.ReadFull(r, b); !read(err) {
 			return "", false
 		}
 		return string(b), true
@@ -691,7 +841,7 @@ func ggufContextLength(path string) int {
 		case 9:
 			var et uint32
 			var n uint64
-			if binary.Read(r, binary.LittleEndian, &et) != nil || binary.Read(r, binary.LittleEndian, &n) != nil || n > 1<<28 {
+			if !read(binary.Read(r, binary.LittleEndian, &et)) || !read(binary.Read(r, binary.LittleEndian, &n)) || n > 1<<28 {
 				return 0, false
 			}
 			for i := uint64(0); i < n; i++ {
@@ -706,7 +856,7 @@ func ggufContextLength(path string) int {
 			return 0, false
 		}
 		b := make([]byte, 8)
-		if _, err := io.ReadFull(r, b[:w]); err != nil {
+		if _, err := io.ReadFull(r, b[:w]); !read(err) {
 			return 0, false
 		}
 		return binary.LittleEndian.Uint64(b), true
@@ -714,21 +864,27 @@ func ggufContextLength(path string) int {
 	for i := uint64(0); i < head.KVs; i++ {
 		k, ok := str()
 		if !ok {
-			return 0
+			return bad()
 		}
 		var t uint32
-		if binary.Read(r, binary.LittleEndian, &t) != nil {
-			return 0
+		if !read(binary.Read(r, binary.LittleEndian, &t)) {
+			return bad()
 		}
-		v, ok := skip(t)
+		var v uint64
+		var s string
+		if t == 8 {
+			s, ok = str()
+		} else {
+			v, ok = skip(t)
+		}
 		if !ok {
-			return 0
+			return bad()
 		}
-		if strings.HasSuffix(k, ".context_length") && (t == 4 || t == 5 || t == 10 || t == 11) {
-			return int(v)
+		if fn(k, t, v, s) {
+			return nil
 		}
 	}
-	return 0
+	return nil
 }
 
 // TextBudget is how much of attached files' text (in characters) goes with a
@@ -770,6 +926,616 @@ func (m *EngineManager) Name(id string) string {
 	return id
 }
 
+// noToolsSight is why an engine with "tools": false doesn't see: only chats with today's tool
+// set do (its note and definitions have their seeing twins).
+const noToolsSight = `it has no tools ("tools": false in engines.json), and only a chat with tools sees pictures`
+
+// Sees says whether a chat that starts now with the engine sees pictures, and why not when
+// engines.json names a projector: what its server said (GET /props) when it runs with that
+// projector, or was started outside Chimera and asked about the projector engines.json names
+// now; else what engines.json and the files promise (configSight), since a server Chimera
+// started without the projector is started again with it for a chat that sees (RunWith), and
+// one started outside Chimera is asked at the next reply (Start). A server started outside
+// Chimera that has stopped is let go of here, as that reply's start would: what it says is
+// then what Chimera's own will see. It only looks at files and that server's port, outside the
+// lock.
+func (m *EngineManager) Sees(id string) (bool, string) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok {
+		m.mu.Unlock()
+		return false, ""
+	}
+	spec := e.spec
+	adopted := e.status == "ready" && e.external && e.starting == nil && !e.callingOff
+	m.mu.Unlock()
+	switch {
+	case spec.Vision == "":
+		return false, ""
+	case !spec.toolsOn():
+		return false, noToolsSight
+	}
+	if adopted && !portBusy(spec.Port) && m.letGoOutside(e) {
+		log.Printf("engines: %s's server, started outside Chimera, isn't on port %d any more; let go of", id, spec.Port)
+	}
+	m.mu.Lock()
+	ready := e.status == "ready" && !e.callingOff
+	said := ready && (e.external && e.asked != "" && e.asked == askedFor(spec) || e.cmd != nil && e.proj != "" && e.proj == spec.Vision)
+	sees, why, outside := e.sees, e.seesWhy, e.external
+	m.mu.Unlock()
+	switch {
+	case said && outside && !sees && why != "":
+		return false, why + m.outsideFix(spec) // the person reads this one: what they can do about it
+	case said:
+		return sees, why
+	}
+	return m.configSight(spec)
+}
+
+// outsideBlind is why a server started outside Chimera, which it adopted, doesn't see: what the
+// model is told (a look's result). The person is also told what to do about it (outsideFix).
+const outsideBlind = "its server was started outside Chimera without its vision projector"
+
+// outsideFix is what the person can do about a server started outside Chimera that doesn't see:
+// Chimera starts its own once nothing answers on its port any more (Start), with its projector
+// when engines.json and the files promise it (configSight), else saying why that one won't see.
+func (m *EngineManager) outsideFix(spec EngineSpec) string {
+	sees, why := m.configSight(spec)
+	if sees {
+		return fmt.Sprintf(": stop the server on port %d, and Chimera starts its own, with its projector, at your next message", spec.Port)
+	}
+	if why == "" {
+		why = "engines.json names no vision projector for it now"
+	}
+	return fmt.Sprintf(": stop the server on port %d, and Chimera starts its own at your next message, but that one won't see pictures either: %s", spec.Port, why)
+}
+
+// askedFor is what a server started outside Chimera is asked about its sight for: the projector
+// engines.json names ("" when it names none, or the engine has no tools: then it isn't asked).
+func askedFor(spec EngineSpec) string {
+	if spec.Vision == "" || !spec.toolsOn() {
+		return ""
+	}
+	return spec.Vision
+}
+
+// letGoOutside lets go of a server started outside Chimera that nothing answers for on its port
+// any more (portBusy, looked at off the lock), if it's still the one adopted, as a stop does
+// (dropOutsideLocked). It says whether it did.
+func (m *EngineManager) letGoOutside(e *engine) bool {
+	m.mu.Lock()
+	gone := e.status == "ready" && e.external && e.starting == nil && !e.callingOff
+	if gone {
+		m.dropOutsideLocked(e)
+	}
+	m.mu.Unlock()
+	if gone {
+		m.app.notify()
+	}
+	return gone
+}
+
+// askOutside asks a server started outside Chimera, which it adopted, whether it sees pictures
+// (GET /props, off the lock), for the projector engines.json names now (want): engines.json named
+// it, or turned tools on, since it was asked. Its answer is kept as its own word (asked); one it
+// couldn't be asked is asked again at the next reply.
+func (m *EngineManager) askOutside(ctx context.Context, e *engine, port int, want string) {
+	sees, answered, why := m.props(ctx, port)
+	if answered && !sees {
+		why = outsideBlind
+	}
+	m.mu.Lock()
+	if e.status == "ready" && e.external && e.starting == nil && !e.callingOff {
+		e.sees, e.seesWhy, e.asked = sees, why, ""
+		if answered {
+			e.asked = want
+		}
+	}
+	m.mu.Unlock()
+	m.app.notify()
+}
+
+// configSight is what engines.json and the files promise of an engine's sight at its next
+// start: a projector is named and there, and no start with it (by this server program) was
+// told it doesn't work. A projector whose file couldn't be read is read again meanwhile (off
+// the lock, rereadLocked), so a stopped engine sees again once Chimera may read its drive.
+func (m *EngineManager) configSight(spec EngineSpec) (bool, string) {
+	if spec.Vision == "" {
+		return false, ""
+	}
+	if !spec.toolsOn() {
+		return false, noToolsSight
+	}
+	proj, why := spec.visionPath()
+	if proj == "" {
+		return false, why
+	}
+	key := visionKey(spec, proj)
+	m.mu.Lock()
+	b, blind := m.blind[key]
+	if blind && b.unread {
+		m.rereadLocked(key, proj, false)
+	}
+	m.mu.Unlock()
+	if blind {
+		return false, b.why
+	}
+	return true, ""
+}
+
+// projectorRereadEvery is how often a projector remembered as unreadable is read again for the
+// prediction (a variable, for tests).
+var projectorRereadEvery = 10 * time.Second
+
+// rereadLocked reads again, on a goroutine of its own (macOS may hold the open until the person
+// answers its prompt), the header of a projector remembered as unreadable (blindStart.unread),
+// with m.mu held: once it reads as a projector it's forgotten, and once it reads as something
+// else that's remembered as the file's word. One read at a time a projector, and, unless now,
+// at most one every projectorRereadEvery. It gives the read's channel, closed when it ends (nil
+// when none was begun).
+func (m *EngineManager) rereadLocked(key, proj string, now bool) chan struct{} {
+	if ch, ok := m.rereads[key]; ok {
+		return ch
+	}
+	if !now && time.Since(m.rereadAt[key]) < projectorRereadEvery {
+		return nil
+	}
+	ch := make(chan struct{})
+	m.rereads[key], m.rereadAt[key] = ch, time.Now()
+	go func() {
+		why, unread := projectorRead(proj)
+		m.mu.Lock()
+		changed := false
+		if b, ok := m.blind[key]; ok && b.unread {
+			switch {
+			case why == "":
+				delete(m.blind, key)
+				changed = true
+			case !unread || why != b.why:
+				m.blind[key] = blindStart{why: why, unread: unread}
+				changed = true
+			}
+		}
+		delete(m.rereads, key)
+		m.mu.Unlock()
+		close(ch)
+		if changed {
+			if why == "" {
+				log.Printf("engines: %s can be read now", proj)
+			}
+			m.app.notify()
+		}
+	}()
+	return ch
+}
+
+// readAgain reads again, for a reply of a chat that sees, a projector of this engine remembered
+// as unreadable, waiting for it as a start does (checkProjector): someone who has just let
+// Chimera read the drive shouldn't have to wait for the next look. It says whether the projector
+// reads as one now.
+func (m *EngineManager) readAgain(ctx context.Context, spec EngineSpec, status func(string)) bool {
+	proj, _ := spec.visionPath()
+	if proj == "" || !spec.toolsOn() {
+		return false
+	}
+	key := visionKey(spec, proj)
+	m.mu.Lock()
+	var ch chan struct{}
+	if b, ok := m.blind[key]; ok && b.unread {
+		ch = m.rereadLocked(key, proj, true)
+	}
+	m.mu.Unlock()
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		if status != nil {
+			status(fmt.Sprintf("Reading %s's vision projector… (if macOS asks whether Chimera may access its drive, click Allow)", spec.Name))
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return false
+		case <-time.After(projectorReadWait):
+			return false
+		}
+	}
+	m.mu.Lock()
+	_, still := m.blind[key]
+	m.mu.Unlock()
+	return !still
+}
+
+type engineSight struct {
+	sees bool
+	why  string
+}
+
+// sights is Sees for every engine, for Views.
+func (m *EngineManager) sights() map[string]engineSight {
+	m.mu.Lock()
+	m.reloadLocked()
+	var ids []string
+	for _, s := range m.specs {
+		if s.Vision != "" {
+			ids = append(ids, s.ID)
+		}
+	}
+	m.mu.Unlock()
+	out := map[string]engineSight{}
+	for _, id := range ids {
+		sees, why := m.Sees(id)
+		out[id] = engineSight{sees, why}
+	}
+	return out
+}
+
+// visionKey is how a start's projector is remembered (EngineManager.blind): the projector by
+// its path and size, and the server program by its path and when it changed.
+func visionKey(spec EngineSpec, proj string) string {
+	var size int64
+	if st, err := os.Stat(proj); err == nil {
+		size = st.Size()
+	}
+	prog := ""
+	if argv := spec.argv(""); len(argv) > 0 {
+		prog = argv[0]
+	}
+	var changed int64
+	if p, err := exec.LookPath(prog); err == nil {
+		prog = p
+		if st, err := os.Stat(p); err == nil {
+			changed = st.ModTime().UnixNano()
+		}
+	}
+	return fmt.Sprintf("%s|%d|%s|%d", proj, size, prog, changed)
+}
+
+// remember keeps why a projector didn't work, so its starts leave it out and new chats aren't
+// promised sight meanwhile (or, unread, until its file can be read).
+func (m *EngineManager) remember(key string, b blindStart) {
+	m.mu.Lock()
+	m.blind[key] = b
+	m.mu.Unlock()
+}
+
+// forget lets a projector be passed again (its file can be read now).
+func (m *EngineManager) forget(key string) {
+	m.mu.Lock()
+	delete(m.blind, key)
+	m.mu.Unlock()
+}
+
+// TypingStartBlocked says why an engine shouldn't start because someone began typing to it
+// ("" when it should): it isn't stopped, it was stopped by hand, its model file isn't there,
+// or another engine is starting, running or stopping. The engines share InferSSD's state
+// folder and its device lock, so a start beside another one fails, and typing alone shouldn't
+// stop anything.
+func (m *EngineManager) TypingStartBlocked(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.getLocked(id)
+	if !ok {
+		return "there's no such engine"
+	}
+	return m.typingBlockedLocked(id, e)
+}
+
+func (m *EngineManager) typingBlockedLocked(id string, e *engine) string {
+	if e.status != "stopped" {
+		return "it's " + e.status
+	}
+	if e.starting != nil { // a start called off that hasn't ended yet
+		return "it's stopping"
+	}
+	if e.handStop {
+		return "it was stopped by hand"
+	}
+	if m.prepping > 0 {
+		return "a message's files are being looked at first"
+	}
+	if p, want := e.spec.modelPath(); p == "" && want != "" {
+		return "its model file isn't there"
+	}
+	for oid, o := range m.engines {
+		if oid == id {
+			continue
+		}
+		if o.status == "starting" || o.status == "ready" || o.status == "stopping" {
+			return o.spec.Name + " is " + o.status
+		}
+		if o.starting != nil {
+			return o.spec.Name + " is stopping"
+		}
+	}
+	return ""
+}
+
+// HoldTypingStarts keeps typing from starting any engine until the func it gives back is called:
+// a message's pictures are being described or its models turned, with the memory free, before
+// its engine starts (runEngine). Calling it more than once is fine.
+func (m *EngineManager) HoldTypingStarts() func() {
+	m.mu.Lock()
+	m.prepping++
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			m.prepping--
+			m.mu.Unlock()
+		})
+	}
+}
+
+// TypingStart starts a stopped engine because someone began typing to it, so it's up by the
+// time the message goes, unless something is in its way (typingBlockedLocked). The check and
+// the claim are one step, so two windows typing to two engines at once can't both start one.
+// It stays marked typed until a reply uses it (RunWith).
+func (m *EngineManager) TypingStart(id string) (bool, string) {
+	// Not while a model here is working: the engine's cache takes what's free as it loads, and
+	// would be sized around it. The send starts it then, as before.
+	if why := m.app.localWorkBusy(); why != "" {
+		return false, why
+	}
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok {
+		m.mu.Unlock()
+		return false, "there's no such engine"
+	}
+	if why := m.typingBlockedLocked(id, e); why != "" {
+		m.mu.Unlock()
+		return false, why
+	}
+	c := m.claimLocked(context.Background(), e)
+	e.typed = true
+	m.mu.Unlock()
+	m.app.notify()
+	log.Printf("engines: %s: starting as someone types to it", id)
+	go func() {
+		if err := m.finishStart(e, c, nil); err != nil && c.ctx.Err() == nil {
+			log.Printf("engines: %s: %v", id, err)
+		}
+	}()
+	return true, ""
+}
+
+// StopTyped stops an engine that started because someone typed to it, if no reply has used
+// it yet, calling off its start if that's still under way, and says whether it did. A message
+// that goes to another engine (RunWith), or whose files need the memory first (runEngine), or
+// a model picked instead of it (the page) has it give way.
+func (m *EngineManager) StopTyped(id string) bool {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok || !e.typed || e.busy > 0 {
+		m.mu.Unlock()
+		return false
+	}
+	e.typed = false
+	m.mu.Unlock()
+	m.stopExcept(id, keepAll) // nothing has used it: there's no reply to end
+	log.Printf("engines: stopped %s, which had started as someone typed to it, before anything used it", id)
+	return true
+}
+
+// StopAllTyped stops every engine that started as someone typed to it and nothing has used,
+// saying so first (a message is going to another model, which shouldn't load beside them). With
+// waitHere, for work that may load a model on this computer, it also waits for any engine still
+// stopping (one given way just before, as another model was picked). It ends when ctx does; a
+// stop under way goes on by itself.
+func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), waitHere bool) {
+	if ids := m.typedOthers(""); len(ids) > 0 {
+		for _, id := range ids {
+			if say != nil {
+				say(fmt.Sprintf("Stopping %s, which started as you typed…", m.Name(id)))
+			}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, id := range ids {
+				m.StopTyped(id)
+			}
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
+		}
+	}
+	if !waitHere {
+		return
+	}
+	told := ""
+	for end := time.Now().Add(stopAllWait); time.Now().Before(end); {
+		name := m.windingDown("")
+		if name == "" {
+			return
+		}
+		if say != nil && name != told {
+			say("Waiting for " + name + " to stop…")
+			told = name
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// makeWay has the other engines give way before id starts: one that typing started and nothing
+// uses is stopped, and one still stopping is waited for (they share InferSSD's device lock, which
+// a server holds until it has exited). It ends early, with ctx's error, if ctx does.
+func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string)) error {
+	name := m.Name(id)
+	for _, oid := range m.typedOthers(id) {
+		if status != nil {
+			status(fmt.Sprintf("Stopping %s, which started as you typed, so %s can start…", m.Name(oid), name))
+		}
+		m.StopTyped(oid)
+	}
+	for {
+		other := m.windingDown(id)
+		if other == "" {
+			return nil
+		}
+		if status != nil {
+			status(fmt.Sprintf("Waiting for %s to stop, so %s can start…", other, name))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// dropTyped calls off a start begun as someone typed, or stops the engine it brought up, when the
+// one reply that waited for it was stopped and nothing else uses it: before typing started engines,
+// stopping a reply called off the start it had made itself.
+func (m *EngineManager) dropTyped(id string) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok || !e.typed || e.busy > 1 { // busy: this reply, which is ending
+		m.mu.Unlock()
+		return
+	}
+	e.typed = false
+	m.mu.Unlock()
+	go m.stopExcept(id, keepAll)
+}
+
+// TypedUnused says whether an engine started because someone typed to it and no reply has used it yet.
+func (m *EngineManager) TypedUnused(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.getLocked(id)
+	return ok && e.typed && e.busy == 0
+}
+
+// typedOthers are the engines other than id that started as someone typed to them and that
+// nothing has used yet.
+func (m *EngineManager) typedOthers(id string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for oid, o := range m.engines {
+		if oid != id && o.typed && o.busy == 0 {
+			out = append(out, oid)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Wanted marks an engine started on purpose (its Start button): not a start from typing, which
+// would give way to the next message elsewhere, nor one stopped by hand.
+func (m *EngineManager) Wanted(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.getLocked(id); ok {
+		e.typed, e.handStop = false, false
+	}
+}
+
+// StopByHand is Stop from a Stop button: typing to the engine doesn't start it again until a
+// message goes to it or its Start button is pressed. A start from typing that's still under way
+// is called off.
+func (m *EngineManager) StopByHand(id string) {
+	m.mu.Lock()
+	if e, ok := m.getLocked(id); ok {
+		e.handStop = true
+	}
+	m.mu.Unlock()
+	m.Stop(id)
+}
+
+// windingDown is the name of another engine that is stopping, or whose start was called off and
+// hasn't ended yet ("" when none is): InferSSD engines share a device lock, which a server holds
+// until it has exited, so another can't start meanwhile.
+func (m *EngineManager) windingDown(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for oid, o := range m.engines {
+		if oid != id && (o.status == "stopping" || (o.starting != nil && o.callingOff)) {
+			names = append(names, o.spec.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return ""
+}
+
+// AnyRunning says whether any engine is starting, running or stopping here (one whose
+// command names its model itself, with no model_paths, too: RunningFrom leaves those out).
+func (m *EngineManager) AnyRunning() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.engines {
+		if e.cmd != nil || e.starting != nil || e.status == "starting" || e.status == "ready" || e.status == "stopping" {
+			return true
+		}
+	}
+	return false
+}
+
+// RunningName is the name of an engine that's starting, running or stopping here: prefer
+// when that one is, else any ("" when none is).
+func (m *EngineManager) RunningName(prefer string) string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	up := func(e *engine) bool {
+		return e.cmd != nil || e.starting != nil || e.status == "starting" || e.status == "ready" || e.status == "stopping"
+	}
+	if e, ok := m.engines[prefer]; ok && up(e) {
+		return e.spec.Name
+	}
+	var names []string
+	for _, e := range m.engines {
+		if up(e) {
+			names = append(names, e.spec.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return ""
+}
+
+// Starting is the name of an engine that is starting here ("" when none is).
+func (m *EngineManager) Starting() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for _, e := range m.engines {
+		if e.status == "starting" || (e.starting != nil && !e.callingOff && e.status != "ready") {
+			names = append(names, e.spec.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return ""
+}
+
 // Start makes sure the engine's server is up, starting it if it isn't.
 // status is told what's happening while it waits.
 func (m *EngineManager) Start(ctx context.Context, id string, status func(string)) error {
@@ -780,44 +1546,126 @@ func (m *EngineManager) Start(ctx context.Context, id string, status func(string
 			m.mu.Unlock()
 			return fmt.Errorf("there's no engine called %s here (see engines.json)", id)
 		}
-		switch e.status {
-		case "ready":
+		switch {
+		case e.status == "ready" && !e.callingOff && e.external:
+			// A server started outside Chimera, which it adopted: Chimera isn't told when it stops (it
+			// didn't start it), so its port is looked at. Nothing answering there any more, it's let
+			// go of, and Chimera starts its own (with its projector, when engines.json names one).
+			// One still there is asked whether it sees when engines.json has named a projector (or
+			// turned tools on) since it was asked: whether it sees is its own word.
+			port, want, asked := e.spec.Port, askedFor(e.spec), e.asked
 			m.mu.Unlock()
-			return nil
-		case "starting", "stopping":
-			wait := e.starting
-			m.mu.Unlock()
-			if status != nil {
-				status("Waiting for " + e.spec.Name + " to start…")
+			if portBusy(port) {
+				if want != "" && asked != want {
+					m.askOutside(ctx, e, port, want)
+				}
+				return nil
 			}
-			if wait == nil {
-				time.Sleep(500 * time.Millisecond)
-				continue
-			}
-			select {
-			case <-wait:
-			case <-ctx.Done():
-				return ctx.Err()
+			if m.letGoOutside(e) {
+				log.Printf("engines: %s's server, started outside Chimera, isn't on port %d any more; starting Chimera's own", id, port)
 			}
 			continue
+		case e.status == "ready" && !e.callingOff:
+			m.mu.Unlock()
+			return nil
+		case e.starting != nil || e.status == "starting" || e.status == "stopping" || e.status == "ready":
+			// A start under way (one begun as someone typed, say), or one being called off or
+			// stopped: wait for it to end. No second start claims the engine meanwhile.
+			wait, since, name := e.starting, e.claimedAt, e.spec.Name
+			stopping := e.status == "stopping" || e.callingOff
+			m.mu.Unlock()
+			say := func() {
+				switch {
+				case status == nil:
+				case stopping:
+					status("Waiting for " + name + " to stop…")
+				case wait != nil && !since.IsZero():
+					status(fmt.Sprintf("Waiting for %s to start… (%d s)", name, int(time.Since(since).Seconds())))
+				default:
+					status("Waiting for " + name + " to start…")
+				}
+			}
+			say()
+			if wait == nil {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
+				continue
+			}
+			tick := time.NewTicker(time.Second)
+			done := false
+			for !done {
+				select {
+				case <-wait:
+					done = true
+				case <-ctx.Done():
+					tick.Stop()
+					return ctx.Err()
+				case <-tick.C:
+					say()
+				}
+			}
+			tick.Stop()
+			continue
 		}
-		e.status, e.err = "starting", ""
-		e.starting = make(chan struct{})
-		spec := e.spec
+		// A reply stopped meanwhile (with a Stop by hand, say) claims nothing: its start would
+		// begin nothing, and a claim counts as a use, which would undo that Stop (claimLocked).
+		if err := ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		c := m.claimLocked(ctx, e)
 		m.mu.Unlock()
 		m.app.notify()
-
-		err := m.launch(ctx, e, spec, status)
-		m.mu.Lock()
-		if err != nil {
-			e.status, e.err = "error", err.Error()
-		}
-		close(e.starting)
-		e.starting = nil
-		m.mu.Unlock()
-		m.app.notify()
-		return err
+		return m.finishStart(e, c, status)
 	}
+}
+
+// dropOutsideLocked lets go of a server started outside Chimera that has stopped (with m.mu held),
+// as a stop does (stopExcept): the engine is stopped, so its next start is Chimera's own.
+func (m *EngineManager) dropOutsideLocked(e *engine) {
+	e.status, e.external, e.err = "stopped", false, ""
+	e.sees, e.seesWhy, e.asked = false, "", ""
+	e.readyAt = time.Time{}
+}
+
+// claimLocked marks a stopped engine as starting (with m.mu held), so whatever else wants it
+// waits for this start (e.starting) and none claims it again until it has ended. A claim is a
+// real use: a stop by hand no longer holds off typing.
+func (m *EngineManager) claimLocked(ctx context.Context, e *engine) startClaim {
+	sctx, cancel := context.WithCancel(ctx)
+	c := startClaim{ctx: sctx, cancel: cancel, done: make(chan struct{}), spec: e.spec}
+	e.status, e.err = "starting", ""
+	e.starting, e.startStop, e.callingOff = c.done, cancel, false
+	e.claimedAt = time.Now()
+	e.handStop = false
+	return c
+}
+
+// finishStart runs a claimed engine's start and settles its status. A start that was called
+// off (a stop, a start from typing giving way, or its reply stopped) leaves it stopped; one
+// whose server ended by itself, couldn't be found or wasn't ready in time keeps why, in error.
+func (m *EngineManager) finishStart(e *engine, c startClaim, status func(string)) error {
+	defer c.cancel()
+	err := m.launch(c.ctx, e, c.spec, status)
+	m.mu.Lock()
+	if e.starting == c.done {
+		if err != nil {
+			if e.callingOff || (c.ctx.Err() != nil && errors.Is(err, c.ctx.Err())) {
+				e.status, e.err = "stopped", ""
+			} else {
+				e.status, e.err = "error", err.Error()
+			}
+			e.typed = false
+		}
+		e.starting, e.startStop, e.callingOff = nil, nil, false
+	}
+	m.mu.Unlock()
+	close(c.done)
+	m.app.notify()
+	return err
 }
 
 func (m *EngineManager) health(ctx context.Context, port int) bool {
@@ -830,7 +1678,37 @@ func (m *EngineManager) health(ctx context.Context, port int) bool {
 	}
 	io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
 	res.Body.Close()
-	return res.StatusCode == 200
+	return res.StatusCode == 200 && cctx.Err() == nil // not when its start was called off as it answered
+}
+
+// props asks an engine's server whether it sees pictures (llama.cpp's GET /props gives
+// modalities.vision, true once its projector loaded). answered is false when it couldn't
+// be asked: that isn't proof the server is blind, so it isn't remembered as such.
+func (m *EngineManager) props(ctx context.Context, port int) (sees, answered bool, why string) {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(cctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/props", port), nil)
+	res, err := m.client.Do(req)
+	if err != nil {
+		return false, false, "Chimera couldn't ask its server whether it sees pictures (GET /props: " + err.Error() + ")"
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return false, false, fmt.Sprintf("Chimera couldn't ask its server whether it sees pictures (GET /props said %d)", res.StatusCode)
+	}
+	var p struct {
+		Modalities struct {
+			Vision bool `json:"vision"`
+		} `json:"modalities"`
+	}
+	// The answer holds the whole chat template too.
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&p); err != nil {
+		return false, false, "Chimera couldn't read whether its server sees pictures (GET /props: " + err.Error() + ")"
+	}
+	if !p.Modalities.Vision {
+		return false, true, "its server says it can't see pictures: its vision projector didn't load"
+	}
+	return true, true, ""
 }
 
 func portBusy(port int) bool {
@@ -851,9 +1729,27 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	if portBusy(spec.Port) {
 		// Something already answers there: use it if it's a healthy server, but it isn't ours to stop.
 		if m.health(ctx, spec.Port) {
+			// Whether it sees is its own word: Chimera can't start it again with a projector. (An
+			// engine without tools never sees: Sees says so, and its server isn't asked.) Its
+			// answer counts for the projector engines.json names now (asked).
+			sees, why, answered := false, "", false
+			if spec.Vision != "" && spec.toolsOn() {
+				if sees, answered, why = m.props(ctx, spec.Port); answered && !sees {
+					why = outsideBlind
+				}
+			}
 			m.mu.Lock()
+			if ctx.Err() != nil { // called off as it answered
+				m.mu.Unlock()
+				return ctx.Err()
+			}
 			e.status, e.external, e.readyAt, e.readyIn, e.lastUsed = "ready", true, time.Now(), 0, time.Now()
+			e.typed = false // not Chimera's to stop, so it can't give way: it counts as running
 			e.modelPath = ""
+			e.proj, e.sees, e.seesWhy, e.asked = "", sees, why, ""
+			if answered {
+				e.asked = askedFor(spec)
+			}
 			m.mu.Unlock()
 			log.Printf("engines: %s was already running on port %d; using it", spec.ID, spec.Port)
 			return nil
@@ -868,9 +1764,37 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return fmt.Errorf("can't find %s", argv[0])
 	}
+	// Its vision projector, when engines.json names one and the engine has tools: only a chat with
+	// tools sees (Sees, noToolsSight), so without them a projector would only take memory (and
+	// llama.cpp turns cache reuse off with one). One that isn't there, isn't a projector (the MTP
+	// head beside it, say, which would stop the server starting at all), or that a start before
+	// found doesn't work, is left out, and the engine starts without it for the chats that don't see.
+	proj, projWhy := "", ""
+	switch {
+	case spec.Vision == "":
+	case !spec.toolsOn():
+		log.Printf("engines: %s starts without its vision projector: %s", spec.ID, noToolsSight)
+	default:
+		proj, projWhy = spec.visionPath()
+	}
+	if proj != "" {
+		why, err := m.projectorFor(ctx, spec, proj)
+		if err != nil {
+			return err // called off
+		}
+		if why != "" {
+			proj, projWhy = "", why
+		}
+	}
+	if projWhy != "" {
+		log.Printf("engines: %s starts without its vision projector: %s", spec.ID, projWhy)
+	}
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)
+	}
+	if ctx.Err() != nil { // called off before its server started
+		return ctx.Err()
 	}
 	where := "this computer"
 	if model != "" {
@@ -880,75 +1804,385 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		}
 	}
 	say(fmt.Sprintf("Starting %s from %s…", spec.Name, where))
-	_ = os.MkdirAll(m.logs, 0o755)
-	logf, err := os.Create(filepath.Join(m.logs, spec.ID+".log"))
-	if err != nil {
+	begun := time.Now()
+	ended, err := m.serve(ctx, e, spec, argv, model, where, proj, projWhy, say)
+	if !ended || proj == "" || ctx.Err() != nil {
 		return err
+	}
+	// Its server ended as it started, with the projector (one for another model, or cut short,
+	// say: llama.cpp's server stops when it can't load it). Started once more without it: only if
+	// that one gets ready was the projector the cause, and it's left out from then on (blind),
+	// so the chats that don't see aren't kept from their engine. Its log is read first, before the
+	// next start writes over it.
+	key, why := visionKey(spec, proj), projectorFailWords(filepath.Join(m.logs, spec.ID+".log"), begun)
+	m.mu.Lock()
+	if e.callingOff {
+		m.mu.Unlock()
+		return err
+	}
+	if b, ok := m.blind[key]; ok && b.why == cacheAbortWhy {
+		why = cacheAbortWhy // it ended on its prompt cache's abort (InferSSD #490), as its exit recorded: that's why, and what to do
+	}
+	e.status, e.err = "starting", "" // its exit was recorded as an error: this start goes on
+	m.mu.Unlock()
+	m.app.notify()
+	log.Printf("engines: %s ended as it started with its vision projector (%s); starting it again without", spec.ID, err)
+	again := "which its server couldn't load"
+	switch {
+	case why == cacheAbortWhy:
+		again = "since this InferSSD build can't keep its prompt cache on disk with one"
+	case strings.HasPrefix(why, projectorStoppedWords):
+		again = "with which its server stopped as it started"
+	}
+	say(fmt.Sprintf("Starting %s again without its vision projector, %s…", spec.Name, again))
+	if _, err2 := m.serve(ctx, e, spec, argv, model, where, "", why, say); err2 != nil {
+		return err2 // not the projector's doing, then: nothing is remembered
+	}
+	m.remember(key, blindStart{why: why})
+	log.Printf("engines: %s: %s; it's left out until engines.json or the files change", spec.ID, why)
+	return nil
+}
+
+// projectorFor says whether a start passes the engine's projector ("") or why not: a start
+// before found it doesn't work (blind), or its header says it isn't one, which is remembered.
+// A projector whose file couldn't be read is read again here: one that reads as a projector
+// now is passed, and forgotten as unreadable. err is the start's, called off meanwhile.
+func (m *EngineManager) projectorFor(ctx context.Context, spec EngineSpec, proj string) (string, error) {
+	key := visionKey(spec, proj)
+	m.mu.Lock()
+	b, known := m.blind[key]
+	m.mu.Unlock()
+	if known && !b.unread {
+		return b.why, nil
+	}
+	why, unread, err := checkProjector(ctx, proj)
+	switch {
+	case err != nil:
+		return "", err
+	case why == "":
+		if known {
+			m.forget(key)
+		}
+		return "", nil
+	}
+	m.remember(key, blindStart{why: why, unread: unread})
+	return why, nil
+}
+
+// projectorFailWords is why a server that ended as it started (at since) with a projector didn't
+// start with it, from its log, and from the server's own log too when the engine's is InferSSD's
+// launcher's few lines (launcherRunLog): a line saying the projector failed (llama.cpp's "failed
+// to load multimodal model", say), else the engine log's last line. A server whose log says it
+// loaded the projector stopped for another reason with it in (its warmup ran out of memory, say):
+// that's what it's said to have done, not that it couldn't load it.
+func projectorFailWords(logPath string, since time.Time) string {
+	logs := []string{logPath}
+	if run := launcherRunLog(logPath, since); run != "" {
+		logs = append(logs, run)
+	}
+	line, loaded := "", false
+	for _, p := range logs {
+		l, ok := projectorFailLine(p)
+		if line == "" {
+			line = l
+		}
+		loaded = loaded || ok
+	}
+	if line == "" {
+		line = endLine(logPath, since)
+	}
+	if loaded {
+		return projectorStoppedWords + " (" + line + ")"
+	}
+	return "its server couldn't load its vision projector (" + line + ")"
+}
+
+// projectorStoppedWords begin why a server that loaded its projector and then stopped as it started
+// had it left out (projectorFailWords).
+const projectorStoppedWords = "its server stopped as it started with its vision projector"
+
+// projectorLoaded is in the line llama.cpp's server writes once it has loaded its projector.
+const projectorLoaded = "loaded multimodal model"
+
+// projectorFailLine is the last line of a server's log that says its projector failed ("" when
+// none does): one naming it (multimodal, mmproj, mtmd or clip) and a failure (fail, error,
+// unable, invalid, GGML_ASSERT). It's looked for only after the line saying the projector loaded,
+// when the log has one, since nothing before that is why. loaded says the log has it (near its
+// start, or in its last lines).
+func projectorFailLine(path string) (line string, loaded bool) {
+	line = tailLine(path, func(l string) bool {
+		if loaded || strings.Contains(l, projectorLoaded) {
+			loaded = true // the lines before it: the projector loading
+			return false
+		}
+		l = strings.ToLower(l)
+		about := strings.Contains(l, "multimodal") || strings.Contains(l, "mmproj") || strings.Contains(l, "mtmd") || strings.Contains(l, "clip")
+		return about && (strings.Contains(l, "fail") || strings.Contains(l, "error") || strings.Contains(l, "unable") ||
+			strings.Contains(l, "invalid") || strings.Contains(l, "ggml_assert"))
+	})
+	return line, loaded || bytes.Contains(readHead(path, 64<<10), []byte(projectorLoaded))
+}
+
+// abortLine is the line of the abort InferSSD builds without the disk prompt cache fix have with a
+// vision projector (InferSSD #490: its prompt cache asked for the tokens of a prompt that holds a
+// picture, and ggml stopped it on an assert), in a server's log since a start at since ("" when
+// it isn't there). ggml prints a backtrace after the assert, so the line is looked for, not taken
+// as the log's last; and when the engine's log is InferSSD's launcher's few lines, in the
+// server's own log (launcherRunLog).
+func abortLine(logPath string, since time.Time) string {
+	abort := func(l string) bool { return strings.Contains(l, "GGML_ASSERT") && strings.Contains(l, "has_mtmd") }
+	if line := tailLine(logPath, abort); line != "" {
+		return line
+	}
+	if run := launcherRunLog(logPath, since); run != "" {
+		return tailLine(run, abort)
+	}
+	return ""
+}
+
+// launcherSettingsRe finds the line of JSON InferSSD's launcher (inferssd serve) writes as it
+// starts its server, which names the settings in that run's folder.
+var launcherSettingsRe = regexp.MustCompile(`(?m)^\{"settings":\s*("(?:[^"\\\n]|\\.)*")`)
+
+// launcherRunLog is the server's own log (server.log) in the run folder InferSSD's launcher names
+// in an engine's log, when it was written since the start at since ("" when there's none): while
+// its server runs, the launcher writes only a few lines of its own.
+func launcherRunLog(logPath string, since time.Time) string {
+	m := launcherSettingsRe.FindSubmatch(readHead(logPath, 64<<10))
+	if m == nil {
+		return ""
+	}
+	var settings string
+	if json.Unmarshal(m[1], &settings) != nil || !filepath.IsAbs(settings) {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(settings), "server.log")
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() || st.ModTime().Before(since.Truncate(time.Second)) {
+		return "" // another run's, or none
+	}
+	return p
+}
+
+// tailLine is the last line of a log's last 16 KB that match picks ("" when none does), cut to
+// 300 characters. match is asked of its lines from the last back.
+func tailLine(path string, match func(string) bool) string {
+	lines, _ := logTail(path)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if match(lines[i]) {
+			return cutLine(lines[i])
+		}
+	}
+	return ""
+}
+
+// logTail is a log's last 16 KB as its lines, trimmed, without the empty ones (the first may be
+// part of a line). Server logs can run to tens of megabytes: only that much is read.
+func logTail(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	from := max(0, st.Size()-16<<10)
+	b, err := io.ReadAll(io.NewSectionReader(f, from, st.Size()-from))
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, nil
+}
+
+// cutLine is a log's line cut to 300 characters, to quote.
+func cutLine(l string) string {
+	if len(l) > 300 {
+		return l[:300] + "…"
+	}
+	return l
+}
+
+// serve starts the engine's server with argv (and the projector proj, "" for none, else projWhy
+// is why it has none) and waits until it's ready. ended says its server ended by itself before
+// it was ready (its exit recorded by then), which launch may answer with a start without the
+// projector.
+func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, argv []string, model, where, proj, projWhy string, say func(string)) (ended bool, err error) {
+	_ = os.MkdirAll(m.logs, 0o755)
+	logPath := filepath.Join(m.logs, spec.ID+".log")
+	logf, err := os.Create(logPath)
+	if err != nil {
+		return false, err
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = spec.Dir
-	cmd.Env = engineEnv()
+	cmd.Env = engineEnv(spec.visionEnv(proj)...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	newProcessGroup(cmd)
 	hideWindow(cmd)
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		logf.Close()
-		return fmt.Errorf("couldn't start %s: %v", spec.Name, err)
+		return false, fmt.Errorf("couldn't start %s: %v", spec.Name, err)
 	}
-	exited := make(chan struct{})
+	exited, settled := make(chan struct{}), make(chan struct{})
+	watch, pipe := startWatchdog(cmd.Process.Pid)
+	// Recorded before anything waits for it, so a server that exits at once (another engine
+	// holding InferSSD's device lock, say) is still seen to have ended.
+	m.mu.Lock()
+	e.cmd, e.exited, e.settled, e.watch, e.watchPipe, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, pipe, false, model, spec.context()
+	e.proj, e.sees, e.seesWhy, e.asked = proj, false, projWhy, "" // it sees once it says so (GET /props, below)
+	m.mu.Unlock()
 	go func() {
+		defer close(settled)
 		_ = cmd.Wait()
 		logf.Close()
 		close(exited)
+		// With a projector, its log, read before the lock: a server that stopped saving its prompt
+		// cache with the projector loaded (the InferSSD builds without the fix, as it's ready or as
+		// it stops) has its projector left out from its next start, so it isn't stopped that way
+		// again, and the abort's line (abortLine) is why it stopped.
+		last, key := "", ""
+		if proj != "" {
+			if last = abortLine(logPath, started); last != "" {
+				key = visionKey(spec, proj)
+			}
+		}
+		if last == "" {
+			last = endLine(logPath, started) // read before the lock: the server's own log can be long
+		}
 		m.mu.Lock()
 		if e.cmd == cmd {
+			starting := e.status == "starting"
 			if e.status != "stopping" && e.status != "stopped" {
-				e.status = "error"
-				e.err = spec.Name + " stopped by itself: " + lastLogLine(filepath.Join(m.logs, spec.ID+".log"))
-				for _, c := range e.cancels {
-					c()
+				if e.status == "ready" { // the replies using it end; a start that fails says why itself (launch's <-exited)
+					for _, c := range e.cancels {
+						c()
+					}
 				}
+				e.status = "error"
+				e.err = spec.Name + " stopped by itself: " + exitWords(last, proj)
 			} else {
 				e.status = "stopped"
 			}
+			if key != "" {
+				m.blind[key] = blindStart{why: cacheAbortWhy}
+			}
 			e.cmd, e.ctx = nil, 0
+			e.proj, e.sees, e.seesWhy = "", false, ""
+			if !starting { // a start that ends says how it went itself (finishStart, or launch's start again without its projector)
+				e.typed = false // a server that ended isn't a start from typing any more
+			}
 			if e.watch != nil && e.watch.Process != nil {
 				_ = e.watch.Process.Kill()
 			}
 			e.watch, e.watchPipe = nil, nil
 		}
 		m.mu.Unlock()
+		if key != "" {
+			log.Printf("engines: %s: %s; its vision projector is left out until engines.json or the files change", spec.ID, cacheAbortWhy)
+		}
 		m.app.notify()
 	}()
-	watch, pipe := startWatchdog(cmd.Process.Pid)
-	m.mu.Lock()
-	e.cmd, e.exited, e.watch, e.watchPipe, e.external, e.modelPath, e.ctx = cmd, exited, watch, pipe, false, model, spec.context()
-	m.mu.Unlock()
 	log.Printf("engines: started %s (pid %d): %s", spec.ID, cmd.Process.Pid, strings.Join(argv, " "))
+	if proj != "" { // passed in its environment, which the line above doesn't show
+		log.Printf("engines: %s's vision projector: %s (up to %d tokens a picture)", spec.ID, proj, spec.visionMax())
+	}
+	// stopOwn stops this start's server and waits until its exit is recorded, ending no reply:
+	// the replies waiting for it hear how the start went from Start. A stop already under way
+	// (stopExcept) isn't signalled twice: InferSSD cuts its orderly stop short on a second Ctrl-C.
+	stopOwn := func() {
+		m.mu.Lock()
+		own := e.cmd == cmd && e.status != "stopping"
+		w := e.watch
+		if own {
+			e.status = "stopping"
+		}
+		m.mu.Unlock()
+		if own {
+			m.app.notify()
+			if w != nil && w.Process != nil {
+				_ = w.Process.Kill() // so it can't later signal a group whose number was reused
+			}
+			_ = interruptGroup(cmd)
+			select {
+			case <-exited:
+			case <-time.After(20 * time.Second):
+				killGroup(cmd)
+				<-exited
+			}
+		}
+		<-settled
+	}
+
+	// endedAsItStarted is its server ending by itself before it was ready: once its exit is
+	// recorded, why (its log's last line, or with a projector the abort's line if it had that
+	// one, read before another start writes over it).
+	endedAsItStarted := func() (bool, error) {
+		<-settled
+		line := ""
+		if proj != "" {
+			line = abortLine(logPath, started)
+		}
+		if line == "" {
+			line = endLine(logPath, started)
+		}
+		return true, fmt.Errorf("%s didn't start: %s", spec.Name, exitWords(line, proj))
+	}
 
 	deadline := time.Now().Add(spec.startTimeout())
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		if m.health(ctx, spec.Port) {
+			// With a projector, the server says whether it sees: one that says no is remembered,
+			// so its starts leave it out and new chats aren't promised sight until engines.json or
+			// the files change.
+			sees, why := false, projWhy
+			if proj != "" {
+				var answered bool
+				if sees, answered, why = m.props(ctx, spec.Port); answered && !sees {
+					m.remember(visionKey(spec, proj), blindStart{why: why})
+					log.Printf("engines: %s: %s", spec.ID, why)
+				}
+			}
 			m.mu.Lock()
+			if ctx.Err() != nil { // called off as it answered: it doesn't count as ready
+				m.mu.Unlock()
+				stopOwn()
+				return false, ctx.Err()
+			}
+			if proj != "" {
+				select {
+				case <-exited: // it ended while it was asked
+					m.mu.Unlock()
+					return endedAsItStarted()
+				default:
+				}
+			}
 			e.status, e.readyAt, e.readyIn, e.lastUsed = "ready", time.Now(), time.Since(started), time.Now()
+			e.sees, e.seesWhy = sees, why
 			m.mu.Unlock()
 			log.Printf("engines: %s is ready after %.0f s", spec.ID, time.Since(started).Seconds())
-			return nil
+			return false, nil
 		}
 		select {
 		case <-exited:
-			return fmt.Errorf("%s didn't start: %s", spec.Name, lastLogLine(filepath.Join(m.logs, spec.ID+".log")))
+			return endedAsItStarted()
 		case <-ctx.Done():
-			m.Stop(spec.ID)
-			return ctx.Err()
+			stopOwn()
+			return false, ctx.Err()
 		case <-tick.C:
 		}
 		if time.Now().After(deadline) {
-			m.Stop(spec.ID)
-			return fmt.Errorf("%s wasn't ready after %s", spec.Name, spec.startTimeout())
+			stopOwn()
+			return false, fmt.Errorf("%s wasn't ready after %s", spec.Name, spec.startTimeout())
 		}
 		line := fmt.Sprintf("Starting %s from %s… (%d s)", spec.Name, where, int(time.Since(started).Seconds()))
 		if w := m.WaitingFor(model); w != "" {
@@ -960,41 +2194,261 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 
 // engineEnv is a plain environment for an engine: some servers refuse to start
 // when they see variables they don't know (InferSSD refuses CONTEXT, MODEL and others).
-func engineEnv() []string {
+// extra is what the engine itself is told, after it: a vision projector's (visionEnv).
+func engineEnv(extra ...string) []string {
 	var env []string
 	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
 		if v := os.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
 	}
-	return env
+	return append(env, extra...)
 }
 
+// exitWords is a line of a server's log when it ended (its last, or the abort's: abortLine),
+// with what it means when it's the abort InferSSD builds without the disk prompt cache fix have
+// with a vision projector.
+func exitWords(line, proj string) string {
+	if proj != "" && cacheAbort(line) {
+		return line + ` (this InferSSD build can't keep its prompt cache on disk with a vision projector: take "vision" out of engines.json until it has the fix)`
+	}
+	return line
+}
+
+// cacheAbort says whether a line of a server's log is that abort: its prompt cache asked for the
+// tokens of a prompt that holds a picture (InferSSD #490).
+func cacheAbort(line string) bool {
+	return strings.Contains(line, "has_mtmd") || strings.Contains(line, "get_tokens")
+}
+
+// cacheAbortWhy is why such a server's projector is left out from its next start (blind).
+const cacheAbortWhy = "its server stopped saving its prompt cache with its vision projector loaded (this InferSSD build can't keep its prompt cache on disk with one: it needs a build with that fix)"
+
+// projectorReadWait is how long a start waits to read its projector's header: macOS holds a
+// read of a file on an external drive until the person answers its prompt.
+var projectorReadWait = 30 * time.Second
+
+// checkProjector reads a projector's header on a goroutine of its own: why it isn't one ("" when
+// it is), and unread when that isn't an answer about the file, which couldn't be opened or read,
+// or not in time. err is the start's, called off meanwhile.
+func checkProjector(ctx context.Context, proj string) (why string, unread bool, err error) {
+	type answer struct {
+		why    string
+		unread bool
+	}
+	got := make(chan answer, 1)
+	go func() { why, unread := projectorRead(proj); got <- answer{why, unread} }()
+	select {
+	case a := <-got:
+		return a.why, a.unread, nil
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	case <-time.After(projectorReadWait):
+		return "its vision projector couldn't be read in time (if macOS asks whether Chimera may access its drive, click Allow)", true, nil
+	}
+}
+
+// projectorWhy says why a file isn't a vision projector ("" when it is): its GGUF header says
+// general.type "mmproj", or has the clip.* keys a projector has. The MTP head that sits beside
+// Qwen3.8 Flash Next's projector, passed by mistake, would stop its server starting.
+func projectorWhy(path string) string {
+	why, _ := projectorRead(path)
+	return why
+}
+
+// projectorRead is projectorWhy, and whether the file couldn't be opened or read at all (unread):
+// that's no answer about the file (macOS refused Chimera its drive, say, which the person can
+// change), so it's read again later rather than taken as the file's word (rereadLocked).
+func projectorRead(path string) (why string, unread bool) {
+	ok := false
+	err := ggufScan(path, func(key string, t uint32, _ uint64, s string) bool {
+		if key == "general.type" && t == 8 && s == "mmproj" || strings.HasPrefix(key, "clip.") {
+			ok = true
+		}
+		return ok
+	})
+	switch {
+	case ok:
+		return "", false
+	case err == nil:
+		return "the file engines.json names as its vision projector (" + filepath.Base(path) + ") isn't one: its header has no general.type \"mmproj\" or clip keys (the model or its MTP head, perhaps)", false
+	case errors.Is(err, errNotGGUF):
+		return "its vision projector, " + path + ", can't be read as a GGUF file", false
+	}
+	how := "read"
+	var pe *fs.PathError
+	if errors.As(err, &pe) && pe.Op == "open" {
+		how = "opened"
+	}
+	why = "its vision projector couldn't be " + how + " (" + err.Error() + ")"
+	if errors.Is(err, fs.ErrPermission) {
+		why += ": if macOS asked whether Chimera may access its drive and was told no, allow Chimera in System Settings, Privacy & Security, Files and Folders"
+	}
+	return why, true
+}
+
+// lastLogLine is the line of a log's last 16 KB that says how its program ended (logEnd), cut to
+// 300 characters: "no log" when it can't be read, "its log is empty" when there's nothing in it.
 func lastLogLine(path string) string {
-	b, err := os.ReadFile(path)
+	lines, err := logTail(path)
 	if err != nil {
 		return "no log"
 	}
-	if len(b) > 16<<10 {
-		b = b[len(b)-16<<10:]
+	if len(lines) == 0 {
+		return "its log is empty"
 	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" {
-			if len(l) > 300 {
-				l = l[:300] + "…"
+	l, _ := logEnd(lines)
+	return cutLine(l)
+}
+
+// logEnd is the line of a log's lines that says how its program ended, and whether it tells why
+// rather than being just its last line. A log that ends in a backtrace (ggml writes one after an
+// abort, on macOS with notes on how it got it) has frames that say nothing a person can use, so
+// it's the abort's own line before them (an assert's, or ggml's "<file>:<line>: <message>"; a bare
+// "fatal error" gives way to the error line ggml wrote with it, after it or just before it, such as
+// Metal's "error: Insufficient Memory (…)"), else the line before the backtrace if it reads as a
+// failure (libc++abi's "terminating due to …", say). Anything else is its last line, which doesn't
+// tell: a routine line just before a backtrace (another thread's, written among its notes) isn't
+// why it ended.
+func logEnd(lines []string) (string, bool) {
+	last := lines[len(lines)-1]
+	n := len(lines)
+	for n > 0 && backtraceLine(lines[n-1]) {
+		n--
+	}
+	if n == len(lines) || n == 0 {
+		return last, false
+	}
+	for i := n - 1; i >= max(0, n-40); i-- {
+		if !ggmlAbortRe.MatchString(lines[i]) {
+			continue
+		}
+		if !strings.HasSuffix(lines[i], ": fatal error") {
+			return lines[i], true
+		}
+		for _, w := range lines[i+1:] { // ggml's own error line, which llama.cpp's log thread writes after the abort's
+			if !backtraceLine(w) && errorLineRe.MatchString(w) {
+				return w, true
 			}
-			return l
+		}
+		if i > 0 && !backtraceLine(lines[i-1]) && errorLineRe.MatchString(lines[i-1]) {
+			return lines[i-1], true
+		}
+		return lines[i], true
+	}
+	if failLine(lines[n-1]) {
+		return lines[n-1], true
+	}
+	return last, false
+}
+
+// errorLineRe is a line that reports an error ("error: Insufficient Memory (…)", "ggml_metal_synchronize:
+// error: command buffer 0 failed", "CUDA error: out of memory"), not one of InferSSD's telemetry
+// lines whose fields are named for errors ("read_errors=0", "error_cpus=5.44").
+var errorLineRe = regexp.MustCompile(`(?i)(?:^|[\s:])error:`)
+
+// failLineRe is a line that says something failed: an error line, or words such as "failed to",
+// "exiting due to", "out of memory", "terminating due to" (failLine leaves out InferSSD's settings
+// and telemetry lines, whose words may match: "threads cannot be pinned on this platform").
+var failLineRe = regexp.MustCompile(`(?i)(?:^|[\s:])(?:error|fatal)[:\s]|failed to |exiting due to |out of memory|insufficient memory|terminating due to|unable to |cannot |could not |segmentation fault`)
+
+// failLine says whether a line of a log reads as a failure (failLineRe).
+func failLine(l string) bool {
+	return failLineRe.MatchString(l) && !strings.HasPrefix(l, "{") && !strings.HasPrefix(l, "[ssd") && !strings.HasPrefix(l, "[graph_lane]")
+}
+
+// launcherTailHeader is the line InferSSD's launcher (inferssd serve) writes before its server
+// log's last lines when its server ends by itself, after its own line saying it failed.
+const launcherTailHeader = "Last lines of server.log:"
+
+// endLine is the line of an engine's log (written since the start at since) that says how its server
+// ended: lastLogLine's, except for InferSSD's launcher, which all of the Studio's engines start
+// through. That writes its server's output to the run's own server.log, and as the server ends only
+// its own line ("inferssd: owned native execution failed: server exited before a requested stop;
+// see <run>"), launcherTailHeader and that log's last ten lines, which after an abort are all
+// backtrace. Then the server's own log (launcherRunLog) gives the abort's line; else a line of those
+// ten that reads as a failure is why ("main: exiting due to model loading error"), else the
+// launcher's own line.
+func endLine(logPath string, since time.Time) string {
+	lines, err := logTail(logPath)
+	if err != nil {
+		return "no log"
+	}
+	h := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i] == launcherTailHeader {
+			h = i
+			break
 		}
 	}
-	return "its log is empty"
+	if h < 0 {
+		return lastLogLine(logPath)
+	}
+	if tail := lines[h+1:]; len(tail) > 0 {
+		if backtraceLine(tail[len(tail)-1]) {
+			if run := launcherRunLog(logPath, since); run != "" {
+				if rl, err := logTail(run); err == nil && len(rl) > 0 {
+					if l, tells := logEnd(rl); tells {
+						return cutLine(l)
+					}
+				}
+			}
+		}
+		if l, tells := logEnd(tail); tells {
+			return cutLine(l)
+		}
+		for i := len(tail) - 1; i >= 0; i-- {
+			if failLine(tail[i]) && !backtraceLine(tail[i]) {
+				return cutLine(tail[i])
+			}
+		}
+	}
+	if h > 0 {
+		return cutLine(lines[h-1])
+	}
+	return lastLogLine(logPath)
+}
+
+// ggmlAbortRe is the line ggml writes as it aborts (GGML_ABORT or GGML_ASSERT): the source file
+// and line, then why ("…/ggml-metal-context.m:229: fatal error", "…:393: GGML_ASSERT(x) failed").
+var ggmlAbortRe = regexp.MustCompile(`^\S+\.(?:c|cc|cpp|cxx|h|hpp|m|mm|cu|metal):\d+: \S`)
+
+// backtraceRes are the lines of a backtrace written after a crash: a frame as macOS's native
+// backtrace writes it ("2   libsystem_pthread.dylib   0x000000018a98cba8 thread_start + 8"), as
+// glibc's does ("./llama-server(+0x1a2b3)[0x55…]") and as gdb or lldb do, and the notes ggml and
+// gdb write around them.
+var backtraceRes = []*regexp.Regexp{
+	regexp.MustCompile(`^\d+\s+\S+\s+0x[0-9a-fA-F]+\s`),
+	regexp.MustCompile(`^\S*\(\S*\)\s*\[0x[0-9a-fA-F]+\]$`),
+	regexp.MustCompile(`^(?:\*\s*)?(?:frame\s+)?#\d+:?\s+0x[0-9a-fA-F]+`),
+	regexp.MustCompile(`^0x[0-9a-fA-F]+ in `),
+	regexp.MustCompile(`^WARNING: .*(?i:backtrace)`),
+	regexp.MustCompile(`^See: https://github\.com/ggml-org/llama\.cpp/`),
+	regexp.MustCompile(`^\[(?:New LWP \d+|New Thread |Thread debugging |Inferior \d+ \(process \d+\) detached)`),
+	regexp.MustCompile(`^Using host libthread_db `),
+}
+
+// backtraceLine says whether a line of a log is part of a backtrace (backtraceRes).
+func backtraceLine(l string) bool {
+	for _, re := range backtraceRes {
+		if re.MatchString(l) {
+			return true
+		}
+	}
+	return false
 }
 
 // Stop stops the engine's server if Chimera started it, and ends any reply it's writing.
 func (m *EngineManager) Stop(id string) { m.stopExcept(id, -1) }
 
-// stopExcept stops the server and ends every reply but request keep (a reply
-// that is restarting it with another window).
+// keepAll is stopExcept's keep that ends no reply.
+const keepAll = -2
+
+// stopExcept stops the server and ends every reply but request keep (a reply that is restarting
+// it with another window; keepAll: none). A start under way is called off, and stops what it
+// started itself. It returns once the engine is stopped, so whatever comes next (another
+// engine's start, typing to this one) sees it stopped. Never called from launch: it may wait
+// for the start under way to end.
 func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Lock()
 	e, ok := m.getLocked(id)
@@ -1002,48 +2456,73 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 		m.mu.Unlock()
 		return
 	}
-	for n, c := range e.cancels {
-		if n != keep {
-			c()
+	if keep != keepAll {
+		for n, c := range e.cancels {
+			if n != keep {
+				c()
+			}
 		}
+	}
+	e.typed = false
+	starting := e.starting
+	if starting != nil && e.startStop != nil && !e.callingOff {
+		e.callingOff = true
+		e.startStop()
 	}
 	if e.external {
 		e.status, e.external = "stopped", false // just forget it: it isn't ours
+		e.sees, e.seesWhy, e.asked = false, "", ""
 		m.mu.Unlock()
 		m.app.notify()
+		if starting != nil {
+			<-starting
+		}
 		return
 	}
-	cmd, exited, watch := e.cmd, e.exited, e.watch
+	cmd, exited, settled, watch := e.cmd, e.exited, e.settled, e.watch
 	if cmd == nil {
 		if e.status != "starting" {
 			e.status = "stopped"
 		}
 		m.mu.Unlock()
 		m.app.notify()
+		if starting != nil {
+			<-starting // the start called off ends, and stops its server if it had started one
+		}
 		return
 	}
+	already := e.status == "stopping"
 	e.status = "stopping"
 	m.mu.Unlock()
 	m.app.notify()
-	if watch != nil && watch.Process != nil {
-		_ = watch.Process.Kill() // so it can't later signal a group whose number was reused
+	if !already { // another stop under way has signalled it: a second Ctrl-C cuts InferSSD's stop short
+		if watch != nil && watch.Process != nil {
+			_ = watch.Process.Kill() // so it can't later signal a group whose number was reused
+		}
+		_ = interruptGroup(cmd) // a server shuts down cleanly on Ctrl-C
+		select {
+		case <-exited:
+		case <-time.After(20 * time.Second):
+			killGroup(cmd)
+			<-exited
+		}
 	}
-	_ = interruptGroup(cmd) // a server shuts down cleanly on Ctrl-C
-	select {
-	case <-exited:
-	case <-time.After(20 * time.Second):
-		killGroup(cmd)
-		<-exited
+	if settled != nil {
+		<-settled // launch's wait has recorded the exit
+	}
+	if starting != nil {
+		<-starting // and a start that was under way has ended
 	}
 	log.Printf("engines: stopped %s", id)
 }
 
-// StopAll stops every engine Chimera started, at once (when Chimera quits).
+// StopAll stops every engine Chimera started, at once (when Chimera quits), and calls off any
+// start under way, which would otherwise go on to start its server.
 func (m *EngineManager) StopAll() {
 	m.mu.Lock()
 	var ids []string
 	for id, e := range m.engines {
-		if e.cmd != nil {
+		if e.cmd != nil || e.starting != nil {
 			ids = append(ids, id)
 		}
 	}
@@ -1053,8 +2532,20 @@ func (m *EngineManager) StopAll() {
 		wg.Add(1)
 		go func(id string) { defer wg.Done(); m.Stop(id) }(id)
 	}
-	wg.Wait()
+	// At most a little past a server's own 20 s to stop: a start held up reading its model (macOS
+	// asking whether Chimera may read a drive, say) mustn't keep Chimera from quitting. The
+	// watchdog stops any server left once Chimera has gone (startWatchdog).
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(stopAllWait):
+		log.Printf("engines: quitting without waiting longer for the engines to stop")
+	}
 }
+
+// stopAllWait is how long StopAll waits for the engines to stop (a variable, for tests).
+var stopAllWait = 25 * time.Second
 
 // idleLoop stops servers nobody has used for a while: they hold a lot of memory.
 func (m *EngineManager) idleLoop() {
@@ -1131,6 +2622,16 @@ type engineRun struct {
 	// Wrote is what the model's earlier replies left in the folder with write_file
 	// and edit_file: lower-cased path to the SHA-256 the file had then (ToolCall.Sum).
 	Wrote map[string]string
+	// Assets is what make_assets makes for this reply (engine_tools_assets.go; nil: the
+	// chat's tools can't ask for any).
+	Assets *engineAssets
+	// Sees: the chat started seeing pictures (ChatStart.Sees, engine_pictures.go): with set 5's
+	// seeing twin, its pictures go as pictures while its server sees, kept in Pictures (nil:
+	// nowhere to keep them, and it doesn't see).
+	Sees     bool
+	Pictures *pictureStore
+	// AddNote puts a line after the reply's note (nil: a note event of its own).
+	AddNote func(string)
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -1138,6 +2639,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceAssets):
+		return toolSetAssets
 	case strings.Contains(note, toolsSentenceEdit):
 		return toolSetEdit
 	case strings.Contains(note, toolsSentenceSkills):
@@ -1203,21 +2706,70 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	defer func() { <-turn }()
 
-	m.mu.Lock()
-	was := 0
-	if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != spec.context() {
-		was = e.ctx
+	// Another engine that started as someone typed to it, and that nothing used, gives way:
+	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
+	// is still stopping (given way just before, or stopped by hand) is waited for.
+	if m.makeWay(rctx, id, status) != nil {
+		return genEvent{Type: "cancelled", Local: true}
 	}
-	m.mu.Unlock()
-	if was != 0 {
-		status(fmt.Sprintf("Restarting %s with a %s-token window (it had %s)…", spec.Name, fmtK(spec.context()), fmtK(was)))
-		m.stopExcept(id, n)
+	// started makes sure the server runs with the window this reply plans for: one running with
+	// another (the Context slider moved since it started, perhaps while a start begun as
+	// someone typed was under way) is started again with this one. The settings are read as
+	// they are now, after the waiting. For a chat that sees, a server Chimera started without
+	// the projector engines.json gives now (named since it started, or its drive back since)
+	// is started again with it, when that projector should work (configSight).
+	started := func() error {
+		for range 2 {
+			m.mu.Lock()
+			spec = e.spec
+			was := 0
+			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != spec.context() {
+				was = e.ctx
+			}
+			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.Vision
+			m.mu.Unlock()
+			again := false
+			if was == 0 && noProj {
+				// A projector whose file couldn't be read is read again first (readAgain): one that
+				// still can't be isn't worth a restart, and one that can now is.
+				if again, _ = m.configSight(spec); !again && m.readAgain(rctx, spec, status) {
+					again, _ = m.configSight(spec)
+				}
+			}
+			switch {
+			case was != 0:
+				status(fmt.Sprintf("Restarting %s with a %s-token window (it had %s)…", spec.Name, fmtK(spec.context()), fmtK(was)))
+				m.stopExcept(id, n)
+			case again:
+				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
+				m.stopExcept(id, n)
+			}
+			if err := m.Start(rctx, id, status); err != nil {
+				return err
+			}
+			if was != 0 || again {
+				return nil
+			}
+		}
+		return nil
 	}
-	if err := m.Start(rctx, id, status); err != nil {
+	if err := started(); err != nil {
 		if rctx.Err() != nil {
+			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
 			return genEvent{Type: "cancelled", Local: true}
 		}
 		return genEvent{Type: "error", Error: err.Error()}
+	}
+	// This reply uses it now. One that started as someone typed hasn't made room since: what
+	// loaded into Ollama meanwhile is let go, as a start would at the send.
+	m.mu.Lock()
+	wasTyped, adopted := e.typed, e.external
+	seesNow, seesWhy := e.sees, e.seesWhy // what its server said (GET /props)
+	e.typed, e.handStop = false, false
+	m.mu.Unlock()
+	if wasTyped && spec.FreeOllama {
+		status("Making room: unloading Ollama's idle models…")
+		m.app.unloadIdleOllama(rctx)
 	}
 	// Chimera's note to the model goes before the chat, and how much room this reply
 	// has at the end of the newest message. With tools, that line is kept with the
@@ -1235,12 +2787,41 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			set = toolSetOfNote(note)
 		}
 	}
-	prompt := engineTokens(msgs, tools, spec.thinkingOn(run.Thinking))
+	// Sight (engine_pictures.go): a chat that started seeing has set 5's seeing twin, whatever
+	// its server does now (its definitions and note stay the bytes it began with), and its
+	// pictures go as pictures while its server sees. When it doesn't, each goes as a line
+	// saying it can't reach the model, the same way every time, and look_at and check_page say
+	// why (blind).
+	chatSees := run.Sees && tools && seeingSet(set) && run.Pictures != nil
+	sees := chatSees && seesNow
+	var pics *picLoader
+	if sees {
+		pics = newPicLoader(run.Pictures)
+	}
+	blind := ""
+	if chatSees && !sees {
+		switch {
+		case seesWhy != "":
+			blind = seesWhy
+		case spec.Vision == "":
+			blind = "engines.json names no vision projector for it now"
+		default:
+			blind = "its server is running without its vision projector"
+		}
+	}
+	addNote := func(s string) {
+		if run.AddNote != nil {
+			run.AddNote(s)
+		} else {
+			emit(genEvent{Type: "note", Reason: s})
+		}
+	}
+	prompt := engineTokensWith(msgs, tools, spec.thinkingOn(run.Thinking), pics) // as it's sent: a picture whose copy is gone as its line
 	if note != "" {
 		prompt += estimateTokens(note) + roomLineTokens
 	}
 	if tools {
-		prompt += toolDefTokensFor(set)
+		prompt += toolDefTokensOf(set, chatSees)
 	}
 	room := spec.context() - prompt - 512
 	if room < 1024 {
@@ -1258,11 +2839,24 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			emit(genEvent{Type: "room", Reason: line})
 		}
 	}
-	base := engineMessages(send, tools)
+	base := engineMessages(send, tools, pics)
+	switch {
+	case blind != "" && hasPictures(msgs):
+		why := strings.TrimSuffix(blind, ".")
+		if adopted && seesWhy != "" { // its server's own word: the model is told only that (blind), the person what to do about it
+			why += m.outsideFix(spec)
+		}
+		addNote(fmt.Sprintf("%s couldn't see this chat's pictures in this reply: %s. A line saying so went in their place.", spec.Name, why))
+	case !chatSees && hasPictures(msgs): // shown to another engine before (this chat doesn't see with this one)
+		addNote(fmt.Sprintf("This chat's pictures can't go to %s, so a line saying so went in their place.", spec.Name))
+	case pics != nil && pics.missing > 0:
+		addNote(fmt.Sprintf("%s couldn't be shown some of this chat's pictures again: their copies kept with the chat are gone or changed, so a line saying so went in their place.", spec.Name))
+	}
 	var ts *toolSet
 	if tools {
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, offline: run.Offline, makeFolder: run.MakeFolder,
-			wrote: make(map[string]string, len(run.Wrote))}
+			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, outside: adopted,
+			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax()}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -1299,10 +2893,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body["model"] = spec.ModelName
 		}
 		if tools {
-			body["tools"] = toolDefsFor(set)
+			body["tools"] = toolDefsOf(set, chatSees)
 		}
 		spec.thinkingFields(run.Thinking, body)
-		part, failed := m.ask(rctx, e, spec, body, tools, status, emit)
+		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit)
 		if failed != nil {
 			return *failed
 		}
@@ -1328,20 +2922,20 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs}
 		for _, c := range part.calls {
 			vision := ""
-			if c.name == "look_at" {
+			if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
 				if vm, ok := m.app.describeModel(); ok {
 					vision = vm.Name
 				}
 			}
 			status(toolStatus(c.name, c.args, vision))
 			t0 := time.Now()
-			ts.lastFile, ts.lastSum = "", ""
+			ts.lastFile, ts.lastSum, ts.lastPic = "", "", nil
 			result, shown, bad := ts.run(rctx, c.name, c.args)
 			if rctx.Err() != nil {
 				break // Stop: the calls that finished are kept with the round
 			}
 			rec.Calls = append(rec.Calls, ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-				File: ts.lastFile, Sum: ts.lastSum})
+				File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic})
 		}
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})
@@ -1349,20 +2943,21 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if rctx.Err() != nil {
 			return finish(enginePart{})
 		}
-		extra = append(extra, roundMessages(rec)...)
+		extra = append(extra, roundMessagesWith(rec, pics)...)
 		// What the window holds now: what the server read and wrote, and what the
-		// calls gave back.
-		sentEst += roundTokens(rec)
+		// calls gave back (a picture one showed too, as it went).
+		sentEst += roundTokensWith(rec, pics)
 		used := sentEst
 		if part.prompt > 0 {
 			used = part.prompt + max(part.completion, 0)
 			for _, c := range rec.Calls {
-				used += estimateTokens(c.Result) + 16
+				used += estimateTokens(c.Result) + 16 + callPictureTokensWith(c, pics)
 			}
 		}
 		maxTok = min(budget-written, spec.context()-used-512)
 		if maxTok < 1024 {
-			emit(genEvent{Type: "note", Reason: fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name)})
+			// After the reply's other notes (its pictures', say), not in their place.
+			addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name))
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
 		}
 		status("Reading what the tools gave back…")
@@ -1388,7 +2983,8 @@ type engineCall struct {
 // ask sends one request to the engine's server and streams its reply: thinking and
 // words go out as they come, tool calls are gathered. failed is the reply's last
 // event when the request didn't finish (an error, or Stop before it answered).
-func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools bool, status func(string), emit func(genEvent)) (enginePart, *genEvent) {
+// adopted says the reply began on a server started outside Chimera.
+func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent)) (enginePart, *genEvent) {
 	var part enginePart
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))
@@ -1399,11 +2995,37 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 		if ctx.Err() != nil {
 			return part, &genEvent{Type: "cancelled", Local: true}
 		}
+		// A server started outside Chimera that stopped answering is let go of, as Start does once
+		// its port is empty, so the next message doesn't go to it again. One this reply began on
+		// that a look at the state let go of meanwhile (Sees, as a tool ran) is named the same way,
+		// while nothing has started in its place.
+		m.mu.Lock()
+		outside := e.external && e.status == "ready" && e.starting == nil
+		if outside {
+			m.dropOutsideLocked(e)
+		}
+		gone := adopted && !e.external && e.status == "stopped" && e.starting == nil
+		m.mu.Unlock()
+		if outside {
+			m.app.notify()
+			log.Printf("engines: %s's server, started outside Chimera, didn't answer (%v); let go of", spec.ID, err)
+		}
+		if outside || gone {
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %v. Its server was started outside Chimera: if it has stopped, Chimera starts its own at your next message.", spec.Name, err)}
+		}
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s didn't answer: %v", spec.Name, err)}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if bytes.Contains(msg, []byte("image input is not supported")) {
+			// Pictures went to a server that can't take them (one swapped outside Chimera since it
+			// said it sees, say): from the next request they go as the lines in their place.
+			m.mu.Lock()
+			e.sees, e.seesWhy = false, "its server refused pictures (it said image input isn't supported)"
+			m.mu.Unlock()
+			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)))}
+		}
 		hint := ""
 		if tools && res.StatusCode >= 400 && res.StatusCode < 500 {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
@@ -1583,13 +3205,20 @@ func callArgs(s string) json.RawMessage {
 // engineMessages is the chat as the server gets it. Without tools, each message's
 // words, as before tools; with them also each reply's thinking and its tool rounds
 // (the model's template keeps all of those when there are tools), and each earlier
-// message of yours with the line on the room left it was first sent with.
-func engineMessages(msgs []ChatMessage, tools bool) []map[string]any {
+// message of yours with the line on the room left it was first sent with. A message or
+// a call with pictures an engine that sees was shown (engine_pictures.go) goes with them
+// when pics gives them (a request that sees), else with a line in their place; one
+// builder for the first send and every later turn, so they go the same way.
+func engineMessages(msgs []ChatMessage, tools bool, pics *picLoader) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
 		if !tools {
 			if m.Role == "assistant" && m.Content == "" {
 				continue // a reply that only used tools (they were on then): as buildHistory leaves it out
+			}
+			if m.Role == "user" {
+				out = append(out, map[string]any{"role": m.Role, "content": userContent(m.Content, m.pictures(), pics)})
+				continue
 			}
 			out = append(out, map[string]any{"role": m.Role, "content": m.Content})
 			continue
@@ -1597,7 +3226,7 @@ func engineMessages(msgs []ChatMessage, tools bool) []map[string]any {
 		switch m.Role {
 		case "assistant":
 			for _, r := range m.toolRounds() {
-				out = append(out, roundMessages(r)...)
+				out = append(out, roundMessagesWith(r, pics)...)
 			}
 			if m.Content != "" || m.Thinking != "" || len(m.toolRounds()) == 0 {
 				out = append(out, map[string]any{"role": "assistant", "content": m.Content, "reasoning_content": m.Thinking})
@@ -1607,7 +3236,7 @@ func engineMessages(msgs []ChatMessage, tools bool) []map[string]any {
 			if line := m.roomLine(); line != "" {
 				c += "\n\n" + line
 			}
-			out = append(out, map[string]any{"role": "user", "content": c})
+			out = append(out, map[string]any{"role": "user", "content": userContent(c, m.pictures(), pics)})
 		default:
 			out = append(out, map[string]any{"role": m.Role, "content": m.Content})
 		}
@@ -1616,8 +3245,12 @@ func engineMessages(msgs []ChatMessage, tools bool) []map[string]any {
 }
 
 // roundMessages is a tool round as messages: the model's turn with its calls, then
-// what each call gave back.
-func roundMessages(r ToolRound) []map[string]any {
+// what each call gave back (a picture a call showed, as a line in its place).
+func roundMessages(r ToolRound) []map[string]any { return roundMessagesWith(r, nil) }
+
+// roundMessagesWith is roundMessages for a request that may see: a call that showed a
+// picture goes with it when pics gives it (toolContent).
+func roundMessagesWith(r ToolRound, pics *picLoader) []map[string]any {
 	calls := make([]map[string]any, 0, len(r.Calls))
 	for _, c := range r.Calls {
 		args := "{}"
@@ -1629,7 +3262,7 @@ func roundMessages(r ToolRound) []map[string]any {
 	}
 	out := []map[string]any{{"role": "assistant", "content": r.Text, "reasoning_content": r.Thinking, "tool_calls": calls}}
 	for _, c := range r.Calls {
-		out = append(out, map[string]any{"role": "tool", "tool_call_id": c.ID, "content": c.Result})
+		out = append(out, map[string]any{"role": "tool", "tool_call_id": c.ID, "content": toolContent(c, pics)})
 	}
 	return out
 }
@@ -1638,9 +3271,16 @@ func roundMessages(r ToolRound) []map[string]any {
 // Earlier replies' thinking only counts when this reply thinks: with thinking off
 // the template leaves it out.
 func engineTokens(msgs []ChatMessage, tools, thinking bool) int {
+	return engineTokensWith(msgs, tools, thinking, nil)
+}
+
+// engineTokensWith is engineTokens with the pictures as engineMessages sends them with pics (the
+// reply's loader; nil for a request that doesn't see): each picture that goes, its tokens, and a
+// line in place of those that can't (picturesTokensWith).
+func engineTokensWith(msgs []ChatMessage, tools, thinking bool, pics *picLoader) int {
 	n := 0
 	for _, m := range msgs {
-		n += estimateTokens(m.Content)
+		n += estimateTokens(m.Content) + picturesTokensWith(m.pictures(), pics)
 		if !tools {
 			continue
 		}
@@ -1651,17 +3291,21 @@ func engineTokens(msgs []ChatMessage, tools, thinking bool) int {
 			n += roomLineTokens
 		}
 		for _, r := range m.toolRounds() {
-			n += roundTokens(r)
+			n += roundTokensWith(r, pics)
 		}
 	}
 	return n
 }
 
 // roundTokens is about how many tokens a tool round adds.
-func roundTokens(r ToolRound) int {
+func roundTokens(r ToolRound) int { return roundTokensWith(r, nil) }
+
+// roundTokensWith is roundTokens with the pictures its calls showed, as roundMessagesWith sends
+// them with pics (callPictureTokensWith).
+func roundTokensWith(r ToolRound, pics *picLoader) int {
 	n := estimateTokens(r.Thinking + r.Text)
 	for _, c := range r.Calls {
-		n += estimateTokens(c.Name+string(c.Args)) + estimateTokens(c.Result)
+		n += estimateTokens(c.Name+string(c.Args)) + estimateTokens(c.Result) + callPictureTokensWith(c, pics)
 	}
 	return n
 }
@@ -1724,14 +3368,15 @@ const (
 	toolsSentenceMake   = "You have eight tools"
 	toolsSentenceSkills = "You have nine tools"
 	toolsSentenceEdit   = "You have ten tools"
+	toolsSentenceAssets = "You have twelve tools"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
-// and 4 list them: skills.go's IndexLines).
+// to 5 list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit:
-		return s.modelNoteSkillsFor(toolSetEdit, skills, notes)
+	case toolSetEdit, toolSetAssets:
+		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
 	}
@@ -1756,17 +3401,54 @@ func (s EngineSpec) modelNoteSkills(skills []string, notes string) string {
 }
 
 // modelNoteSkillsFor is the note of tool set 3 (modelNoteSkills, word for word as it
-// first went out) or 4, which counts ten tools and says what edit_file does after
-// write_file. Fixed from their first releases.
+// first went out), 4, which counts ten tools and says what edit_file does after
+// write_file, or 5, which counts twelve and says what make_assets and asset_status do
+// after read_skill. Fixed from their first releases.
 func (s EngineSpec) modelNoteSkillsFor(set int, skills []string, notes string) string {
+	return s.modelNoteSkillsSee(set, false, skills, notes)
+}
+
+// seesSentence is how the note of a chat whose engine sees pictures says so (noteSees): no
+// older note has it.
+const seesSentence = "You see pictures: the ones the person attaches come with their message"
+
+// noteSees says whether a note was made for a chat whose engine sees pictures.
+func noteSees(note string) bool { return strings.Contains(note, seesSentence) }
+
+// modelNoteSees is modelNoteWith for a chat that sees pictures (ChatStart.Sees, Dec 1): set
+// 5's note with look_at and check_page as they are for a model that sees, and how a message's
+// pictures come. Without sight, modelNoteWith's word for word.
+func (s EngineSpec) modelNoteSees(set int, sees bool, skills []string, notes string) string {
+	if sees && seeingSet(set) {
+		return s.modelNoteSkillsSee(set, true, skills, notes)
+	}
+	return s.modelNoteWith(set, skills, notes)
+}
+
+// modelNoteSkillsSee makes the notes of sets 3 to 5, set 5's with its seeing words when sees.
+// Each is fixed from its first release, the seeing one too (Dec 1).
+func (s EngineSpec) modelNoteSkillsSee(set int, sees bool, skills []string, notes string) string {
 	if s.NoNote {
 		return ""
 	}
-	count, edit := toolsSentenceSkills, ""
-	if set == toolSetEdit {
+	look := "look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. "
+	check := "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and what it looks like. "
+	seen := ""
+	if sees && seeingSet(set) {
+		look = "look_at shows you a picture there: it comes back to you as the picture itself, a copy at most 1,024 pixels across. "
+		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors and what didn't load, and shows you a screenshot of it. "
+		seen = seesSentence + ", before its words, and the note after it says which you were shown (of a numbered run or a turntable, its first frame); look_at shows you any other. "
+	}
+	count, edit, assets := toolsSentenceSkills, "", ""
+	if set >= toolSetEdit {
 		count = toolsSentenceEdit
 		edit = "edit_file changes part of a file there, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. " +
 			"A file you wrote in this chat, unchanged since, can be written over without mode replace. "
+	}
+	if set >= toolSetAssets {
+		count = toolsSentenceAssets
+		assets = "make_assets has Chimera make the models and pictures a game needs (rigged, animated characters, weapons, vehicles, objects, plants, the ground and the sky) " +
+			"on the person's computers while you go on writing: it answers at once with where each file will be, and asset_status says how they're going or waits for them. "
 	}
 	room := "The person's newest message ends with a line from Chimera in square brackets saying how big your context window is, how much of it this chat takes " +
 		"and how much room this reply has: the chat so far, your thinking and your answer all have to fit. A reply that runs out of room is cut off where it is " +
@@ -1774,18 +3456,18 @@ func (s EngineSpec) modelNoteSkillsFor(set int, skills []string, notes string) s
 	lines := []string{"You are " + s.Name + ", running on this person's own computer through Chimera, an app on it, not on a cloud service.",
 		room + " Earlier messages may still end with the line they were first sent with.",
 		count + ": list_files lists what's in this chat's folder, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), " +
-			"search_files finds the lines that hold some text, and look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. " +
+			"search_files finds the lines that hold some text, and " + look +
 			"write_file creates or changes a file in the folder; Chimera keeps the version it replaces, so the person can get it back. " + edit +
 			"run_script runs a Python script from the folder in a sandbox on this computer (in Blender when it imports bpy), in a copy of the folder with no internet: " +
 			"it reads the folder's files, its writes stay in the copy, and the pictures, models and text files it makes come back in the folder's runs/ folder. " +
-			"check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and what it looks like. " +
+			check +
 			"ask_computer hands a job in words to a model on another of the person's computers and gives you its answer. " +
-			"read_skill reads one of Chimera's skills, listed below. " +
+			"read_skill reads one of Chimera's skills, listed below. " + assets +
 			"Use them whenever an answer depends on what's in the folder, rather than guessing, and check what you make before you say it works: run a script you wrote, open a page you wrote. " +
 			"What they give back takes room in your window, so ask for what you need.",
 		"Files the person attaches are copied into this chat's folder. A note after their message lists each one by its path in that folder, " +
 			"with what Chimera could read from it (sizes, parts, animations and the like); your tools can read them, and the rest of the folder. " +
-			"A page or program you write can load them by those paths when it runs.",
+			seen + "A page or program you write can load them by those paths when it runs.",
 		"Your reply is shown as Markdown. An HTML page (or an SVG) in a code block can be shown in the chat, served from the chat's folder.",
 		"A file you write with write_file is in the folder at once, where the chat's pages, run_script and check_page find it. " +
 			"Files you only show in your reply aren't saved by themselves: Chimera offers the person to save a code block that has its path in the chat's folder " +
@@ -1917,6 +3599,24 @@ func (a *App) unloadIdleOllama(ctx context.Context) {
 			log.Printf("engines: unloaded %s from Ollama to make room", p.Name)
 		}
 	}
+}
+
+// localWorkBusy says what is using this computer's models right now ("" when nothing is): a
+// step it runs for the network, or a reply being written here. A start begun as someone types
+// waits for it: an engine's cache takes what's free as it loads, and would be sized around it.
+func (a *App) localWorkBusy() string {
+	if a.node != nil {
+		a.node.mu.Lock()
+		n := len(a.node.running)
+		a.node.mu.Unlock()
+		if n > 0 {
+			return "this computer is running a step for the network"
+		}
+	}
+	if a.gens != nil && a.gens.anyLocal() {
+		return "a reply is being written here"
+	}
+	return ""
 }
 
 // ollamaBusy says whether a loaded Ollama model is being used right now: by a

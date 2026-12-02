@@ -476,6 +476,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	dir := fmt.Sprintf("runs/%d", n)
 	var copied, skipped []string
 	var bytes int64
+	pics := false // a picture look_at can look at was copied
 	for _, m := range made {
 		where := path.Join(dir, m.rel)
 		switch {
@@ -513,11 +514,22 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 		bytes += m.size
 		x := quickFacts(dst, rel, m.size)
 		copied = append(copied, fmt.Sprintf("`%s` (%s)", rel, factsWords(x, m.size, 1)))
+		if x.Kind == "picture" && x.Format != "SVG" { // what look_at looks at (not an SVG, EXR or HDR)
+			pics = true
+		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "It made or changed %s.", countOf(len(made), "file", "files"))
 	if len(copied) > 0 {
-		fmt.Fprintf(&b, " Copied into this chat's folder, in %s/ (look_at can look at its pictures): %s.", dir, strings.Join(copied, ", "))
+		hint := ""
+		switch {
+		case !pics:
+		case ts.cantLook() != "":
+			hint = " (look_at can't look at its pictures in this reply: " + ts.cantLook() + ")"
+		default:
+			hint = " (look_at can look at its pictures)"
+		}
+		fmt.Fprintf(&b, " Copied into this chat's folder, in %s/%s: %s.", dir, hint, strings.Join(copied, ", "))
 	}
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, " Not copied: %s.", strings.Join(skipped, ", "))

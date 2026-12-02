@@ -222,13 +222,61 @@ func (a *App) compactModel() (ModelInfo, error) {
 			return ModelInfo{}, errors.New("there's no chat model in Ollama here that fits: download one in Models")
 		}
 	}
-	if len(a.engines.RunningFrom()) > 0 {
-		free, known := freeMemoryNow()
-		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
-			return ModelInfo{}, fmt.Errorf("there's no room beside the running engine to load %s for the summary (%s): stop the engine first, or compact once a model is in memory", m.Name, why)
+	if a.engines.AnyRunning() {
+		if ok, why := a.roomBesideEngines(m.SizeBytes); !ok {
+			return ModelInfo{}, noRoomError{fmt.Errorf("there's no room beside the running engine to load %s for the summary (%s): stop the engine first, or compact once a model is in memory", m.Name, why)}
 		}
 	}
 	return m, nil
+}
+
+// compactModelNow is compactModel, with an engine that started only because someone typed to
+// it, and that nothing has used, giving way when there's no room beside it (and one still
+// stopping waited for), as it does for a message's pictures. It starts again with the next message.
+func (a *App) compactModelNow(ctx context.Context) (ModelInfo, error) {
+	m, err := a.compactModel()
+	var nr noRoomError
+	if errors.As(err, &nr) && (len(a.engines.typedOthers("")) > 0 || a.engines.windingDown("") != "") {
+		a.engines.StopAllTyped(ctx, nil, true)
+		m, err = a.compactModel()
+	}
+	return m, err
+}
+
+// noRoomError is compactModel's error when a running engine holds the memory the summary's model needs.
+type noRoomError struct{ error }
+
+// compactBefore is what a chat's messages 2 to upto take as the chat sends them. The pictures an
+// engine was shown go as the chat's own engine is to get them next (RunWith): as pictures while
+// it sees, else as the lines in their place; a call's picture only with the chat's tools, which
+// send its rounds; a chat whose start isn't an engine's sends neither. The page's Compact dialog
+// (compactSpan in app.js) counts the pictures the same way. Neither can tell a copy kept with the
+// chat is gone (RunWith then sends the line in its place), so such a copy counts at its tokens.
+func (a *App) compactBefore(sess *Session, upto int) int {
+	engine, tools, sees := "", false, false
+	if st := sess.Start; st != nil && st.Engine != "" {
+		engine, tools = st.Engine, st.Tools > 0
+		if st.Sees {
+			sees, _ = a.engines.Sees(engine)
+		}
+	}
+	before := 0
+	for _, msg := range sess.Messages[1:upto] {
+		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.SkillLine+msg.DocsLine) + 64
+		if engine == "" {
+			continue
+		}
+		before += picturesTokens(shownPictures(msg.Attached), sees)
+		if !tools {
+			continue
+		}
+		for _, r := range msg.Rounds {
+			for _, c := range r.Calls {
+				before += callPictureTokens(c, sees)
+			}
+		}
+	}
+	return before
 }
 
 // compactChat writes a chat's summary and keeps it, leaving its first message and its newest
@@ -269,14 +317,12 @@ func (a *App) compactChat(ctx context.Context, id string, keep int) (*Compaction
 			return nil, errors.New("this chat is already compacted up to there")
 		}
 	}
-	m, err := a.compactModel()
+	defer a.engines.HoldTypingStarts()() // typing starts no engine while the summary's model works
+	m, err := a.compactModelNow(ctx)
 	if err != nil {
 		return nil, err
 	}
-	before := 0 // what those messages take as a chat sends them (as the page counts them)
-	for _, msg := range sess.Messages[1:upto] {
-		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.SkillLine+msg.DocsLine) + 64
-	}
+	before := a.compactBefore(sess, upto)
 	msgs := []ChatMessage{
 		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
 		{Role: "user", Content: "The chat's first message, kept as it is (for context only, don't summarize it):\n\n" + shortenForSummary(sess.Messages[0].Content, 4000) +

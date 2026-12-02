@@ -194,7 +194,13 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 	t.mu.Lock()
 	t.runs[run.id] = run
 	t.mu.Unlock()
-	go t.execute(ctx, run, req)
+	go func() {
+		// An engine that started as someone typed to it, and that nothing has used, gives way, and
+		// none starts from typing until the task ends: the task's models shouldn't load beside it.
+		defer t.app.engines.HoldTypingStarts()()
+		t.app.engines.StopAllTyped(ctx, nil, true)
+		t.execute(ctx, run, req)
+	}()
 	return run, nil
 }
 

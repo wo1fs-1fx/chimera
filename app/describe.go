@@ -17,6 +17,10 @@ package main
 // is loaded first and let go after, and the engine starts on a free Ollama. With the
 // engine already running (DeepSeek holds tens of GB), it runs only if there's room
 // beside it for the model (the user's choice, Nov 9).
+//
+// All of that is for engines that read only text. A chat whose engine sees pictures
+// (Dec 1: Qwen3.8 Flash Next with its vision projector) is shown the pictures
+// themselves instead: engineCopy makes the copy it gets, from the same readers.
 
 import (
 	"bytes"
@@ -35,6 +39,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +53,10 @@ const (
 	describeEach   = 90 * time.Second
 	describePx     = 1024
 	describePixMax = 60_000_000 // bigger pictures are shrunk by sips first, or skipped
+	// For an engine that sees: the pictures shown with one message (a numbered run or a
+	// turntable counts once, by its first frame), and how long making their copies may take.
+	showMax  = 6
+	showTime = time.Minute
 )
 
 const describeSystem = "You describe pictures for a web designer who can't see them. Be short, concrete and plain, and say only what you can see."
@@ -229,8 +238,59 @@ func freeMemory() (int64, bool) {
 	return 0, false
 }
 
+// freeBesideEngineNow is how much memory a model could have beside a running engine without
+// taking any of the engine's (a variable, for tests). On a Mac only free, speculative and
+// purgeable pages count. The inactive pages freeMemoryNow also counts are mostly the engine's
+// own: InferSSD sizes its expert cache to what is free when it starts, and pages of that cache
+// go inactive between uses. A model loaded on them pushes the cache into the compressor and
+// swap, and the engine's next prompt and tokens wait while it comes back (Nov 30: each look
+// with qwen3.8:27b beside Qwen3.8 Flash Next took the engine from 70 to 16 GB resident, the
+// next prompt 13-15 s longer, and swap up 10-12 GB).
+var freeBesideEngineNow = freeBesideEngine
+
+func freeBesideEngine() (int64, bool) {
+	if runtime.GOOS == "darwin" {
+		return vmStatBesideEngine(runOut(5*time.Second, "/usr/bin/vm_stat"))
+	}
+	return freeMemory()
+}
+
+// vmStatBesideEngine reads macOS's vm_stat for a model beside a running engine: free,
+// speculative and purgeable pages, not inactive ones (freeBesideEngineNow says why). vm_stat
+// prints "Pages free" without the speculative ones, so the three don't overlap.
+func vmStatBesideEngine(out string) (int64, bool) {
+	return vmStatPages(out, "Pages free", "Pages speculative", "Pages purgeable")
+}
+
+// roomBesideEngines says whether a model of size bytes can load now beside the engines running
+// here, and if not, why. While one is starting there's no room: what's free then is what its
+// cache is about to take (InferSSD sizes and commits it as it loads). Otherwise only free,
+// speculative and purgeable pages count (freeBesideEngineNow).
+func (a *App) roomBesideEngines(size int64) (bool, string) {
+	if name := a.engines.Starting(); name != "" {
+		return false, name + " is starting, and its cache is about to take the memory that's free"
+	}
+	free, known := freeBesideEngineNow()
+	return roomBeside(size, free, known)
+}
+
+// roomToLoad says whether a model of size bytes can load now: beside a running engine as
+// roomBesideEngines says, else by the usual reading (freeMemoryNow).
+func (a *App) roomToLoad(size int64) (bool, string) {
+	if a.engines.AnyRunning() {
+		return a.roomBesideEngines(size)
+	}
+	free, known := freeMemoryNow()
+	return roomBeside(size, free, known)
+}
+
 // vmStatFree reads macOS's vm_stat: free, inactive, speculative and purgeable pages.
 func vmStatFree(out string) (int64, bool) {
+	return vmStatPages(out, "Pages free", "Pages inactive", "Pages speculative", "Pages purgeable")
+}
+
+// vmStatPages adds up the bytes of the given kinds of pages in vm_stat's output.
+func vmStatPages(out string, kinds ...string) (int64, bool) {
 	page := int64(0)
 	if i := strings.Index(out, "page size of "); i >= 0 {
 		f := strings.Fields(out[i+len("page size of "):])
@@ -248,8 +308,7 @@ func vmStatFree(out string) (int64, bool) {
 		if !ok {
 			continue
 		}
-		switch strings.TrimSpace(k) {
-		case "Pages free", "Pages inactive", "Pages speculative", "Pages purgeable":
+		if slices.Contains(kinds, strings.TrimSpace(k)) {
 			if n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64); err == nil {
 				pages += n
 				got++
@@ -267,6 +326,33 @@ func vmStatFree(out string) (int64, bool) {
 // "light", or "" when there were none). tone is how light the picture is, measured
 // ("" when it couldn't be). A file that can't be read here gives an error.
 func visionCopy(ctx context.Context, full string, x fileFacts) (data []byte, filled, tone string, err error) {
+	var small *image.NRGBA
+	small, filled, tone, err = visionPicture(ctx, full, x)
+	if errors.Is(err, errOnlyWebP) {
+		// Ollama reads WebP itself; only its see-through parts come out black.
+		b, rerr := os.ReadFile(full)
+		if rerr != nil || len(b) > 32<<20 {
+			return nil, "", "", errors.New("it can't be read here")
+		}
+		return b, "", "", nil
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 88}); err != nil {
+		return nil, "", "", err
+	}
+	return buf.Bytes(), filled, tone, nil
+}
+
+// errOnlyWebP is a WebP that only sips could have read here, and didn't (or there's no sips).
+var errOnlyWebP = errors.New("it can't be read here")
+
+// visionPicture is a picture as both kinds of copy start (visionCopy, engineCopy): at most
+// describePx across, turned the way a JPEG says, its see-through parts filled with a grey that
+// stands out (filled: "dark" or "light", or "" when there were none), and how light it is.
+func visionPicture(ctx context.Context, full string, x fileFacts) (small *image.NRGBA, filled, tone string, err error) {
 	var img image.Image
 	switch x.Format {
 	case "PNG", "JPEG", "GIF":
@@ -280,18 +366,13 @@ func visionCopy(ctx context.Context, full string, x fileFacts) (data []byte, fil
 	default:
 		img, err = sipsCopy(ctx, full, x)
 		if err != nil && x.Format == "WebP" {
-			// Ollama reads WebP itself; only its see-through parts come out black.
-			b, rerr := os.ReadFile(full)
-			if rerr != nil || len(b) > 32<<20 {
-				return nil, "", "", errors.New("it can't be read here")
-			}
-			return b, "", "", nil
+			return nil, "", "", errOnlyWebP
 		}
 	}
 	if err != nil {
 		return nil, "", "", err
 	}
-	small := shrink(img, describePx)
+	small = shrink(img, describePx)
 	if x.Format == "JPEG" { // as a browser shows it: turned the way the camera said
 		small = orient(small, exifOrientation(readHead(full, 64<<10)))
 	}
@@ -313,11 +394,48 @@ func visionCopy(ctx context.Context, full string, x fileFacts) (data []byte, fil
 		fillBehind(small, bg)
 		filled = word
 	}
+	return small, filled, tone, nil
+}
+
+// engineCopy is a picture as an engine that sees gets it (Dec 1): visionPicture's copy, at
+// most describePx across with its see-through parts on grey (the engine's server reads only
+// a picture's colours, so they'd come out as whatever the file keeps there, often black),
+// each side made the nearest multiple of 32 pixels (Qwen3-VL's 16-pixel patches, merged 2 ×
+// 2: its server pads any other size with black bars, which the model then describes), as a
+// JPEG. Never a WebP passed through as it is: the server reads only JPEG and PNG. w and h are
+// the copy's size.
+func engineCopy(ctx context.Context, full string, x fileFacts) (data []byte, w, h int, filled string, err error) {
+	var small *image.NRGBA
+	small, filled, _, err = visionPicture(ctx, full, x)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	b := small.Bounds()
+	w, h = side32(b.Dx()), side32(b.Dy())
+	if w != b.Dx() || h != b.Dy() {
+		small = resample(small, w, h)
+	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 88}); err != nil {
-		return nil, "", "", err
+		return nil, 0, 0, "", err
 	}
-	return buf.Bytes(), filled, tone, nil
+	return buf.Bytes(), w, h, filled, nil
+}
+
+// side32 is a side of an engine's copy: the nearest multiple of 32 pixels, at least 32 (a
+// side of at most describePx stays within it).
+func side32(n int) int { return max(32, int(math.Round(float64(n)/32))*32) }
+
+// pictureTokens is about what a picture w × h pixels takes of an engine's window (Qwen3-VL): a
+// token for each 32 × 32 pixels, at least 8 and at most limit (what its server is told one
+// picture may take; 0: no limit), and 2 for the marks around it.
+func pictureTokens(w, h, limit int) int {
+	n := max(1, int(math.Round(float64(w)/32))) * max(1, int(math.Round(float64(h)/32)))
+	n = max(n, 8)
+	if limit > 0 {
+		n = min(n, limit)
+	}
+	return n + 2
 }
 
 func decodeFile(full string) (image.Image, error) {
@@ -377,10 +495,13 @@ func orient(img *image.NRGBA, o int) *image.NRGBA {
 	return out
 }
 
+// sipsPath is macOS's sips (a variable, for tests: a computer without it).
+var sipsPath = "/usr/bin/sips"
+
 // sipsCopy reads a picture Go can't (WebP, HEIC, TIFF, BMP…) with macOS's sips, as a
-// PNG at most describePx across.
+// PNG at most describePx across, never enlarged.
 func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error) {
-	if runtime.GOOS != "darwin" || !fileExists("/usr/bin/sips") {
+	if runtime.GOOS != "darwin" || !fileExists(sipsPath) {
 		return nil, errors.New("it can't be read here")
 	}
 	dir, err := os.MkdirTemp("", "chimera-look-*")
@@ -389,13 +510,19 @@ func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error
 	}
 	defer os.RemoveAll(dir)
 	out := filepath.Join(dir, "copy.png")
-	args := []string{"-s", "format", "png"}
-	if x.Width == 0 || x.Height == 0 || max(x.Width, x.Height) > describePx {
-		args = append(args, "-Z", strconv.Itoa(describePx)) // sips also enlarges, so only when it's big (or its size isn't known)
-	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "/usr/bin/sips", append(args, full, "--out", out)...)
+	// sips also enlarges, so it's told the most only when the picture is bigger: a size the facts
+	// don't know (a TIFF's) is asked of sips first, and only one it can't say is taken as big.
+	w, h := x.Width, x.Height
+	if w == 0 || h == 0 {
+		w, h = sipsSize(cctx, full)
+	}
+	args := []string{"-s", "format", "png"}
+	if w == 0 || h == 0 || max(w, h) > describePx {
+		args = append(args, "-Z", strconv.Itoa(describePx))
+	}
+	cmd := exec.CommandContext(cctx, sipsPath, append(args, full, "--out", out)...)
 	hideWindow(cmd)
 	if err := cmd.Run(); err != nil {
 		return nil, errors.New("it can't be read here")
@@ -404,6 +531,30 @@ func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error
 		return nil, errors.New("it can't be read here")
 	}
 	return decodeFile(out)
+}
+
+// sipsSize is a picture's size in pixels as sips reads it (0, 0 when it can't say).
+func sipsSize(ctx context.Context, full string) (w, h int) {
+	cmd := exec.CommandContext(ctx, sipsPath, "-g", "pixelWidth", "-g", "pixelHeight", full)
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, 0
+	}
+	for _, l := range strings.Split(string(out), "\n") { // its path, then "  pixelWidth: 300"…
+		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if !ok || err != nil || n <= 0 {
+			continue
+		}
+		switch k {
+		case "pixelWidth":
+			w = n
+		case "pixelHeight":
+			h = n
+		}
+	}
+	return w, h
 }
 
 // shrink is img at most side pixels across, each pixel the average of the ones it
@@ -415,8 +566,18 @@ func shrink(img image.Image, side int) *image.NRGBA {
 		return image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	}
 	scale := math.Max(1, float64(max(w, h))/float64(side))
-	nw, nh := max(1, int(math.Round(float64(w)/scale))), max(1, int(math.Round(float64(h)/scale)))
+	return resample(img, max(1, int(math.Round(float64(w)/scale))), max(1, int(math.Round(float64(h)/scale))))
+}
+
+// resample is img at nw × nh pixels: each pixel the average of the ones it covers (sampled
+// when it covers many), or the nearest one where it's made larger; see-through parts kept.
+func resample(img image.Image, nw, nh int) *image.NRGBA {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
 	out := image.NewNRGBA(image.Rect(0, 0, nw, nh))
+	if w <= 0 || h <= 0 {
+		return out
+	}
 	for y := 0; y < nh; y++ {
 		y0, y1 := y*h/nh, max((y+1)*h/nh, y*h/nh+1)
 		sy := max(1, (y1-y0)/4)

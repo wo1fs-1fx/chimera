@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -217,7 +219,15 @@ type lookEyes struct {
 	formats []any
 	unloads int
 	delay   time.Duration
+	loaded  bool // in memory, as /api/ps says: after a look, until it's let go
 	srv     *httptest.Server
+}
+
+// letGo is Ollama letting the model go, as it does 5 minutes after a look.
+func (e *lookEyes) letGo() {
+	e.mu.Lock()
+	e.loaded = false
+	e.mu.Unlock()
 }
 
 func newLookEyes(t *testing.T) *lookEyes {
@@ -231,13 +241,21 @@ func newLookEyes(t *testing.T) *lookEyes {
 		case "/api/show":
 			w.Write([]byte(`{"capabilities":["completion","vision"],"model_info":{}}`))
 		case "/api/ps":
-			w.Write([]byte(`{"models":[]}`))
+			e.mu.Lock()
+			loaded := e.loaded
+			e.mu.Unlock()
+			if loaded {
+				w.Write([]byte(`{"models":[{"name":"qwen3.8:27b","model":"qwen3.8:27b","size":18000000000}]}`))
+			} else {
+				w.Write([]byte(`{"models":[]}`))
+			}
 		case "/api/generate":
 			var req map[string]any
 			json.NewDecoder(r.Body).Decode(&req)
 			if req["keep_alive"] == float64(0) {
 				e.mu.Lock()
 				e.unloads++
+				e.loaded = false
 				e.mu.Unlock()
 			}
 			w.Write([]byte(`{"done":true}`))
@@ -260,6 +278,9 @@ func newLookEyes(t *testing.T) *lookEyes {
 			case <-r.Context().Done():
 				return
 			}
+			e.mu.Lock()
+			e.loaded = true
+			e.mu.Unlock()
 			w.Write([]byte(`{"message":{"role":"assistant","content":"It's orange, on a see-through background."}}`))
 		}
 	}))
@@ -294,20 +315,82 @@ func toolApp(t *testing.T, edit func(*EngineSpec)) (*App, string, *lookEyes) {
 func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	folder, _ := toolFolder(t)
 	a, _, e := toolApp(t, nil)
-	defer func(f func() (int64, bool)) { freeMemoryNow = f }(freeMemoryNow)
+	defer func(f, g func() (int64, bool)) { freeBesideEngineNow, freeMemoryNow = f, g }(freeBesideEngineNow, freeMemoryNow)
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true } // the old reading, which counted the engine's pages, would let it in
 
-	freeMemoryNow = func() (int64, bool) { return 3 << 30, true }
+	freeBesideEngineNow = func() (int64, bool) { return 3 << 30, true }
 	ts := &toolSet{app: a, engine: "Fake Flash", folder: folder}
 	res, shown, bad := toolCall(t, ts, "look_at", `{"path": "logo.png", "question": "What colour is it?"}`)
-	if !bad || !strings.Contains(res, "Nothing looked at `logo.png`: there isn't room in memory for qwen3.8:27b beside Fake Flash right now (it needs about") ||
-		!strings.Contains(res, "3 GB is free") || shown != "Couldn't look at `logo.png`: no room in memory for qwen3.8:27b" {
+	if !bad || !strings.HasPrefix(res, "Nothing looked at `logo.png`: the vision model, qwen3.8:27b, has no room in memory beside you, Fake Flash (it needs about") ||
+		!strings.Contains(res, "3 GB is free). ") || shown != "Couldn't look at `logo.png`: no room in memory for qwen3.8:27b" {
 		t.Fatalf("no room: %q (%s)", res, shown)
 	}
+	// It says that's unlikely to change in this reply and what to go on with, so the model doesn't
+	// ask again and again (Dec 1: Qwen3.8 Flash Next asked six times in one reply, told "right
+	// now"). A chat with only the four tools that read hears nothing of check_page or ask_computer.
+	if !strings.HasSuffix(res, "GB is free). That's unlikely to change before this reply ends, so don't call look_at again in it. "+
+		"Go on without what the picture shows, and say in your answer that it wasn't looked at. "+
+		"If the person wants it looked at, they can press Stop on Fake Flash and attach the picture to a new message: before Fake Flash starts again, "+
+		"Chimera has qwen3.8:27b write one line on what it shows (not an answer to your question), which comes with that message.") {
+		t.Fatalf("no room: %q", res)
+	}
+	for _, not := range []string{"right now", "check_page", "ask_computer"} {
+		if strings.Contains(res, not) {
+			t.Fatalf("no room: %q says %q", res, not)
+		}
+	}
+	// With today's tools, nothing else can look either.
+	if res, _, _ := toolCall(t, &toolSet{app: a, engine: "Fake Flash", folder: folder, set: toolSetVersion}, "look_at", `{"path": "logo.png"}`); !strings.Contains(res,
+		" so don't call look_at again in it. Nothing else can look for you meanwhile: check_page's look at a screenshot needs the same model, and ask_computer passes on words only. Go on without") {
+		t.Fatalf("no room, with today's tools: %q", res)
+	}
+	// An engine started outside Chimera has no Stop to press.
+	if res, _, _ := toolCall(t, &toolSet{app: a, engine: "Fake Flash", folder: folder, outside: true}, "look_at", `{"path": "logo.png"}`); !strings.HasSuffix(res,
+		"say in your answer that it wasn't looked at. Fake Flash was started outside Chimera, which can't stop it to make room for qwen3.8:27b.") || strings.Contains(res, "press Stop") {
+		t.Fatalf("no room beside a server started outside Chimera: %q", res)
+	}
+	// A picture Chimera described before: its line to go on with, and nothing about attaching it
+	// again, which would bring back the same line.
+	seen, sum := seenCacheFor(a.dataDir), fileSum(filepath.Join(folder, "logo.png"))
+	seen.put("qwen3.8:27b", sum, "logo, orange on see-through: a fox's head.")
+	if res, _, _ := toolCall(t, &toolSet{app: a, engine: "Fake Flash", folder: folder}, "look_at", `{"path": "logo.png"}`); !strings.HasSuffix(res,
+		" so don't call look_at again in it. Chimera had qwen3.8:27b describe it before, when it was attached here or in another chat: "+
+			"\"What it shows: logo, orange on see-through: a fox's head.\" That line is all there is of it now, the same whatever the question, "+
+			"so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.") ||
+		strings.Contains(res, "press Stop") || strings.Contains(res, "Go on without") {
+		t.Fatalf("no room, described before: %q", res)
+	}
+	seen.mu.Lock()
+	delete(seen.items, seenKey("qwen3.8:27b", sum))
+	seen.mu.Unlock()
 	if n, _ := e.asked(); n != 0 {
 		t.Fatal("it asked the vision model without room for it")
 	}
+	// check_page's look says the same, and to check the page again only after a change; after it,
+	// read_file doesn't send the model to look_at either.
+	pts := &toolSet{app: a, engine: "Fake Flash", folder: folder}
+	if ans, who, why := pts.askAboutShot(context.Background(), filepath.Join(folder, "logo.png"), "What does it show?"); ans != "" || who != "" ||
+		!strings.HasPrefix(why, "the vision model, qwen3.8:27b, has no room in memory beside you, Fake Flash (it needs about") ||
+		!strings.HasSuffix(why, "GB is free). That's unlikely to change before this reply ends, so don't check the page again only for a look: go by the errors and text above") {
+		t.Fatalf("no room for check_page's look: %q %q %q", ans, who, why)
+	}
+	if res, _, _ := toolCall(t, pts, "read_file", `{"path": "logo.png"}`); pts.noLook != noLookWhy ||
+		!strings.HasSuffix(res, "look_at can't look at it in this reply either: the vision model has no room in memory beside you.") {
+		t.Fatalf("read_file on a picture after check_page's look had no room: %q", res)
+	}
+	if n, _ := e.asked(); n != 0 {
+		t.Fatal("check_page's look asked the vision model without room for it")
+	}
+	// After that, read_file and list_files don't send it back to look_at in this reply.
+	if res, _, _ := toolCall(t, ts, "read_file", `{"path": "logo.png"}`); !strings.HasSuffix(res,
+		"so there are no words in it to read. look_at can't look at it in this reply either: the vision model has no room in memory beside you.") {
+		t.Fatalf("read_file on a picture after a look had no room: %q", res)
+	}
+	if res, _, _ := toolCall(t, ts, "list_files", `{"path": "logo.png"}`); res != "`logo.png` is a file, not a folder: read it with read_file." {
+		t.Fatalf("list_files on a picture after a look had no room: %q", res)
+	}
 
-	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true }
 	res, shown, bad = toolCall(t, ts, "look_at", `{"path": "logo.png", "question": "What colour is it?"}`)
 	if bad || !strings.HasPrefix(res, "qwen3.8:27b, a vision model on this computer, looked at `logo.png` (picture, PNG, 40 × 20, transparent background,") ||
 		!strings.Contains(res, "its see-through parts on") || !strings.HasSuffix(res, "and answered:\nIt's orange, on a see-through background.") ||
@@ -320,10 +403,31 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	if !strings.HasPrefix(prompt, "What colour is it?\nIts see-through parts are filled with plain") || format != nil {
 		t.Fatalf("the vision model was asked %q with format %v", prompt, format)
 	}
-	// A second look in the same reply doesn't need the room again: it's loaded now.
-	freeMemoryNow = func() (int64, bool) { return 1 << 30, true }
+	// Once a look worked, the other tools point to look_at again.
+	if res, _, _ := toolCall(t, ts, "read_file", `{"path": "logo.png"}`); !strings.HasSuffix(res, "so there are no words in it to read. Look at it with look_at instead.") {
+		t.Fatalf("read_file on a picture after a look worked: %q", res)
+	}
+	if res, _, _ := toolCall(t, ts, "list_files", `{"path": "logo.png"}`); res != "`logo.png` is a file, not a folder: read it with read_file (or, for a picture, look at it with look_at)." {
+		t.Fatalf("list_files on a picture after a look worked: %q", res)
+	}
+	// A second look doesn't need the room again while Ollama has the model in memory, for any
+	// toolSet; check_page's look that works clears its noLook.
+	freeBesideEngineNow = func() (int64, bool) { return 1 << 30, true }
 	if _, _, bad := toolCall(t, ts, "look_at", `{"path": "spin/f03.png"}`); bad {
 		t.Fatal("the second look was refused though the model was loaded for this reply")
+	}
+	if ans, who, why := pts.askAboutShot(context.Background(), filepath.Join(folder, "logo.png"), "What does it show?"); ans != "It's orange, on a see-through background." ||
+		who != "qwen3.8:27b" || why != "" || pts.noLook != "" {
+		t.Fatalf("check_page's look with the model loaded: %q %q %q (noLook %q)", ans, who, why, pts.noLook)
+	}
+	if res, _, _ := toolCall(t, pts, "read_file", `{"path": "logo.png"}`); !strings.HasSuffix(res, "so there are no words in it to read. Look at it with look_at instead.") {
+		t.Fatalf("read_file on a picture after check_page's look worked: %q", res)
+	}
+	// Once Ollama has let it go (5 minutes after a look), a later look needs the room again, though
+	// this reply loaded it before: it would load the model again on the engine's memory.
+	e.letGo()
+	if res, _, bad := toolCall(t, ts, "look_at", `{"path": "spin/f03.png"}`); !bad || !strings.HasPrefix(res, "Nothing looked at `spin/f03.png`: the vision model, qwen3.8:27b, has no room") {
+		t.Fatalf("a look after Ollama let the model go, without room: %q", res)
 	}
 	for args, want := range map[string]string{
 		`{"path": "notes.txt", "question": "?"}`:   "isn't a picture (it's a text",
@@ -336,7 +440,8 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 		}
 	}
 	ts.finish()
-	if n, unloads := e.asked(); n != 2 || unloads != 1 {
+	pts.finish() // it loaded nothing itself: the model was in memory when it looked
+	if n, unloads := e.asked(); n != 3 || unloads != 1 {
 		t.Fatalf("asked %d times, let go %d times", n, unloads)
 	}
 
@@ -344,6 +449,97 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	b, _ := engineApp(t, nil)
 	if res, _, bad := toolCall(t, &toolSet{app: b, engine: "Fake Flash", folder: folder}, "look_at", `{"path": "logo.png", "question": "?"}`); !bad || !strings.Contains(res, "There's no vision model on this computer") {
 		t.Fatalf("without a vision model: %q", res)
+	}
+}
+
+// run_script names look_at only when a picture it can look at came back, and not as something
+// to try after a look had no room in this reply.
+func TestWhatRunScriptSaysOfLookAt(t *testing.T) {
+	folder, _ := toolFolder(t)
+	work := t.TempDir()
+	png, err := os.ReadFile(filepath.Join(folder, "logo.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(work, "render.png"), png, 0o644)
+	os.WriteFile(filepath.Join(work, "plan.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), 0o644)
+	os.WriteFile(filepath.Join(work, "out.txt"), []byte("hello\n"), 0o644)
+	os.WriteFile(filepath.Join(work, "render.exr"), []byte("v/1\x01\x02\x00\x00\x00"), 0o644)
+	text := scriptMade{rel: "out.txt", size: 6, kind: "text"}
+	exr := scriptMade{rel: "render.exr", size: 8, kind: runKind("render.exr")}
+	svg := scriptMade{rel: "plan.svg", size: 41, kind: "picture"}
+	pic := scriptMade{rel: "render.png", size: int64(len(png)), kind: "picture"}
+	ts := &toolSet{folder: folder, set: toolSetVersion}
+	for _, c := range []struct {
+		made []scriptMade
+		want string
+	}{
+		{[]scriptMade{text}, " Copied into this chat's folder, in runs/1/: `runs/1/out.txt`"},
+		{[]scriptMade{svg, text}, " Copied into this chat's folder, in runs/2/: `runs/2/plan.svg`"},
+		{[]scriptMade{pic, text}, " Copied into this chat's folder, in runs/3/ (look_at can look at its pictures): `runs/3/render.png`"},
+		{[]scriptMade{exr}, " Copied into this chat's folder, in runs/4/: `runs/4/render.exr` ("}, // look_at refuses an EXR
+	} {
+		got := ts.copyBack(work, c.made)
+		if !strings.Contains(got, c.want) || !strings.Contains(c.want, "look_at") && strings.Contains(got, "look_at") {
+			t.Fatalf("%v: %q, want %q", c.made, got, c.want)
+		}
+	}
+	ts.noLook = noLookWhy
+	if got := ts.copyBack(work, []scriptMade{pic}); !strings.Contains(got,
+		" Copied into this chat's folder, in runs/5/ (look_at can't look at its pictures in this reply: the vision model has no room in memory beside you): `runs/5/render.png`") {
+		t.Fatalf("after a look had no room: %q", got)
+	}
+	if got := ts.copyBack(work, []scriptMade{exr}); strings.Contains(got, "look_at") {
+		t.Fatalf("an EXR after a look had no room: %q", got)
+	}
+}
+
+// Beside a server started outside Chimera, which it adopted and can't stop, a look with no room
+// doesn't tell the person to press Stop on it.
+func TestALookBesideAServerStartedOutsideChimera(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logPath, e := toolApp(t, nil)
+	defer func(f, g func() (int64, bool)) { freeBesideEngineNow, freeMemoryNow = f, g }(freeBesideEngineNow, freeMemoryNow)
+	freeBesideEngineNow = func() (int64, bool) { return 3 << 30, true }
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+	spec, _ := a.engines.Spec("fake")
+	// Its own deadline: if this test binary dies before its Cleanup runs, the stand-in ends too.
+	server := exec.Command(os.Args[0], "-test.timeout=5m", "-test.run=^TestFakeEngineServer$", "--", "fake-engine", strconv.Itoa(spec.Port), logPath)
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Process.Kill(); server.Wait() })
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if r, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", spec.Port)); err == nil {
+			r.Body.Close()
+			if r.StatusCode == 200 {
+				break
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatal("the stand-in server didn't start")
+		}
+	}
+	gen, err := a.gens.Start(chatReq{Message: "use look_at logo.png", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if v := engineView(t, a, "fake"); !v.External {
+		t.Fatalf("the server already there wasn't adopted: %+v", v)
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	reply := sess.Messages[len(sess.Messages)-1]
+	if len(reply.Rounds) != 1 || len(reply.Rounds[0].Calls) != 1 {
+		t.Fatalf("the rounds: %+v", reply.Rounds)
+	}
+	if c := reply.Rounds[0].Calls[0]; c.Name != "look_at" || !c.Error || !strings.HasSuffix(c.Result,
+		"say in your answer that it wasn't looked at. Fake Flash was started outside Chimera, which can't stop it to make room for qwen3.8:27b.") ||
+		strings.Contains(c.Result, "press Stop") {
+		t.Fatalf("the look: %+v", c)
+	}
+	if n, _ := e.asked(); n != 0 {
+		t.Fatal("it asked the vision model without room for it")
 	}
 }
 
@@ -535,8 +731,8 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 func TestStoppingAReplyWhileItsToolRuns(t *testing.T) {
 	folder, _ := toolFolder(t)
 	a, logPath, e := toolApp(t, nil)
-	defer func(f func() (int64, bool)) { freeMemoryNow = f }(freeMemoryNow)
-	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+	defer func(f func() (int64, bool)) { freeBesideEngineNow = f }(freeBesideEngineNow)
+	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true }
 	e.mu.Lock()
 	e.delay = 20 * time.Second
 	e.mu.Unlock()

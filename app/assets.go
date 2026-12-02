@@ -142,35 +142,55 @@ func assetsAsked(content string) (asks []assetAsk, note string, asked, legacy bo
 		}
 		return asks, note, asked, asked
 	}
+	raw, ok := assetEntries([]byte(block))
+	if !ok {
+		return nil, assetsUnreadable, true, false
+	}
+	asks = assetsFrom(raw)
+	if len(asks) == 0 {
+		return nil, assetsUnreadable, true, false
+	}
+	return asks, "", true, false
+}
+
+// assetEntries reads a list of things asked for: a list, or an object of them
+// ({"assets": [...]} or {"characters": [...], "props": [...], …}, each key a kind).
+func assetEntries(b []byte) ([]map[string]any, bool) {
 	var raw []map[string]any
-	if json.Unmarshal([]byte(block), &raw) != nil {
-		// an object instead: {"assets": [...]} or {"characters": [...], "props": [...], …}
-		var obj map[string]json.RawMessage
-		if json.Unmarshal([]byte(block), &obj) != nil {
-			return nil, assetsUnreadable, true, false
-		}
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			var list []map[string]any
-			if json.Unmarshal(obj[k], &list) != nil {
-				var one map[string]any
-				if json.Unmarshal(obj[k], &one) != nil {
-					continue
-				}
-				list = []map[string]any{one}
+	if json.Unmarshal(b, &raw) == nil {
+		return raw, true
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(b, &obj) != nil {
+		return nil, false
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		var list []map[string]any
+		if json.Unmarshal(obj[k], &list) != nil {
+			var one map[string]any
+			if json.Unmarshal(obj[k], &one) != nil {
+				continue
 			}
-			for _, m := range list {
-				if _, has := m["kind"]; !has && k != "assets" {
-					m["kind"] = k
-				}
-				raw = append(raw, m)
+			list = []map[string]any{one}
+		}
+		for _, m := range list {
+			if _, has := m["kind"]; !has && k != "assets" {
+				m["kind"] = k
 			}
+			raw = append(raw, m)
 		}
 	}
+	return raw, true
+}
+
+// assetsFrom is the things asked for, cleaned: each with a kind, a look (or a shelf id)
+// and a name of its own.
+func assetsFrom(raw []map[string]any) (asks []assetAsk) {
 	str := func(m map[string]any, keys ...string) string {
 		for _, k := range keys {
 			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
@@ -202,10 +222,7 @@ func assetsAsked(content string) (asks []assetAsk, note string, asked, legacy bo
 		seen[name] = true
 		asks = append(asks, assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf})
 	}
-	if len(asks) == 0 {
-		return nil, assetsUnreadable, true, false
-	}
-	return asks, "", true, false
+	return asks
 }
 
 var sizeNumberRe = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s*(m|metres?|meters?|cm|ft|feet)?\s*$`)
@@ -364,6 +381,47 @@ func assetPath(a assetAsk) string {
 	return "assets/" + a.Name + ".glb"
 }
 
+// assetLine is what one made file holds and how to use it.
+func assetLine(m assetMade) string {
+	var b strings.Builder
+	size := m.Facts.Size
+	switch m.Kind {
+	case kindCharacter:
+		fmt.Fprintf(&b, "%s (character %q: %s): rigged and painted, %.2f m tall, stands on y = 0, faces +Z, nothing in its hands.", m.Path, m.Name, m.Look, size[1])
+		if c := m.Facts.Character; c != nil {
+			if len(c.Clips) > 0 {
+				fmt.Fprintf(&b, " Animations by name: %s. They play in place.", strings.Join(c.Clips, ", "))
+			}
+			var bones []string
+			for _, n := range []string{"hand_r", "hand_l", "Head", "spine_02"} {
+				if c.Bones[n] {
+					bones = append(bones, n)
+				}
+			}
+			if len(bones) > 0 {
+				fmt.Fprintf(&b, " Bones include %s.", strings.Join(bones, ", "))
+			}
+		}
+	case kindWeapon:
+		grip := "its grip at the origin"
+		if !m.Facts.Grip {
+			grip = "centred on the origin"
+		}
+		fmt.Fprintf(&b, "%s (weapon %q: %s): %.2f m long, the tip or muzzle points +Z, top +Y, %s, %s triangles.", m.Path, m.Name, m.Look, size[2], grip, fmtNum(m.Facts.Triangles))
+	case kindVehicle:
+		fmt.Fprintf(&b, "%s (vehicle %q: %s): %.2f m long (z), %.2f wide, %.2f high, front faces +Z, stands on y = 0 at the origin, %s triangles. Its wheels don't turn: it's scenery or cover.", m.Path, m.Name, m.Look, size[2], size[0], size[1], fmtNum(m.Facts.Triangles))
+	case kindObject:
+		fmt.Fprintf(&b, "%s (object %q: %s): %.2f × %.2f × %.2f (x, y, z), faces +Z, stands on y = 0 at the origin, %s triangles.", m.Path, m.Name, m.Look, size[0], size[1], size[2], fmtNum(m.Facts.Triangles))
+	case kindPlant:
+		fmt.Fprintf(&b, "%s (plant %q: %s): %.2f tall, %.2f wide, two crossed picture cards with alphaTest, stands on y = 0; only %s triangles, so clone it freely.", m.Path, m.Name, m.Look, size[1], size[0], fmtNum(m.Facts.Triangles))
+	case kindGround:
+		fmt.Fprintf(&b, "%s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
+	case kindSky:
+		fmt.Fprintf(&b, "%s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", m.Path, m.Name, m.Look)
+	}
+	return b.String()
+}
+
 // assetSheet is Chimera's message after making them: what each file holds and how to use it.
 func assetSheet(made []assetMade, failed []string) string {
 	var b strings.Builder
@@ -371,41 +429,7 @@ func assetSheet(made []assetMade, failed []string) string {
 	kinds := map[string]bool{}
 	for _, m := range made {
 		kinds[m.Kind] = true
-		size := m.Facts.Size
-		switch m.Kind {
-		case kindCharacter:
-			fmt.Fprintf(&b, "\n- %s (character %q: %s): rigged and painted, %.2f m tall, stands on y = 0, faces +Z, nothing in its hands.", m.Path, m.Name, m.Look, size[1])
-			if c := m.Facts.Character; c != nil {
-				if len(c.Clips) > 0 {
-					fmt.Fprintf(&b, " Animations by name: %s. They play in place.", strings.Join(c.Clips, ", "))
-				}
-				var bones []string
-				for _, n := range []string{"hand_r", "hand_l", "Head", "spine_02"} {
-					if c.Bones[n] {
-						bones = append(bones, n)
-					}
-				}
-				if len(bones) > 0 {
-					fmt.Fprintf(&b, " Bones include %s.", strings.Join(bones, ", "))
-				}
-			}
-		case kindWeapon:
-			grip := "its grip at the origin"
-			if !m.Facts.Grip {
-				grip = "centred on the origin"
-			}
-			fmt.Fprintf(&b, "\n- %s (weapon %q: %s): %.2f m long, the tip or muzzle points +Z, top +Y, %s, %s triangles.", m.Path, m.Name, m.Look, size[2], grip, fmtNum(m.Facts.Triangles))
-		case kindVehicle:
-			fmt.Fprintf(&b, "\n- %s (vehicle %q: %s): %.2f m long (z), %.2f wide, %.2f high, front faces +Z, stands on y = 0 at the origin, %s triangles. Its wheels don't turn: it's scenery or cover.", m.Path, m.Name, m.Look, size[2], size[0], size[1], fmtNum(m.Facts.Triangles))
-		case kindObject:
-			fmt.Fprintf(&b, "\n- %s (object %q: %s): %.2f × %.2f × %.2f (x, y, z), faces +Z, stands on y = 0 at the origin, %s triangles.", m.Path, m.Name, m.Look, size[0], size[1], size[2], fmtNum(m.Facts.Triangles))
-		case kindPlant:
-			fmt.Fprintf(&b, "\n- %s (plant %q: %s): %.2f tall, %.2f wide, two crossed picture cards with alphaTest, stands on y = 0; only %s triangles, so clone it freely.", m.Path, m.Name, m.Look, size[1], size[0], fmtNum(m.Facts.Triangles))
-		case kindGround:
-			fmt.Fprintf(&b, "\n- %s (ground %q: %s): a %.0f m square seen from above. Set wrapS and wrapT to THREE.MirroredRepeatWrapping and repeat it every %.0f m.", m.Path, m.Name, m.Look, m.Size, m.Size)
-		case kindSky:
-			fmt.Fprintf(&b, "\n- %s (sky %q: %s): a wide panorama. Put it inside a large open cylinder (side THREE.BackSide, MeshBasicMaterial, fog: false) with MirroredRepeatWrapping, 3 times around.", m.Path, m.Name, m.Look)
-		}
+		b.WriteString("\n- " + assetLine(m))
 		if m.Reused {
 			b.WriteString(" (From the shelf.)")
 		}

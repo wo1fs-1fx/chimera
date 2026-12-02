@@ -166,7 +166,7 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	if sk, _ := a.skills.Get("duel"); !sk.Characters {
 		t.Fatalf("the skill doesn't ask for characters: %+v", sk)
 	}
-	if slices.ContainsFunc(a.skills.IndexLines(), func(l string) bool { return strings.HasPrefix(l, "- duel") }) {
+	if slices.ContainsFunc(a.skills.IndexLinesFor(toolSetEdit), func(l string) bool { return strings.HasPrefix(l, "- duel") }) {
 		t.Fatal("engines are offered a skill they can't use")
 	}
 

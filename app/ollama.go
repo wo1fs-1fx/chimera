@@ -71,10 +71,19 @@ type ChatMessage struct {
 
 // engineExtra is what an engine with tools is sent of a message besides its words: a
 // reply's tool rounds before its answer, or the line on the room left that a message
-// of yours was first sent with.
+// of yours was first sent with, and the pictures shown with it to an engine that sees
+// (their records: engines.go's request reads the copies kept with the chat).
 type engineExtra struct {
-	rounds []ToolRound
-	room   string
+	rounds   []ToolRound
+	room     string
+	pictures []SentPicture
+}
+
+func (m ChatMessage) pictures() []SentPicture {
+	if m.extra == nil {
+		return nil
+	}
+	return m.extra.pictures
 }
 
 func (m ChatMessage) toolRounds() []ToolRound {

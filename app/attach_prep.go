@@ -7,6 +7,10 @@ package main
 // own goroutine, so Stop ends it, and its progress is the reply's status line. What
 // it finished is kept with the message (its files and what the model is told), also
 // when it's stopped, so Write again and the chat's later turns have it.
+//
+// For a chat whose engine sees pictures (Dec 1, engine_pictures.go) the pictures
+// themselves go instead of the lines: copies kept with the chat (showPictures), the
+// same switch, which needs no memory and loads nothing.
 
 import (
 	"context"
@@ -23,27 +27,40 @@ type attachPrep struct {
 	turntables bool
 	describe   bool
 	webGLB     bool
-	notesLine  string // the line on your notes it goes with (chat_notes.go), after the files' note
-	skillLine  string // and what the message called with /names (skills_command.go), after that
+	// show: the pictures themselves go to the engine, which sees (its chat's note says so):
+	// in place of describe, never with it.
+	show      bool
+	notesLine string // the line on your notes it goes with (chat_notes.go), after the files' note
+	skillLine string // and what the message called with /names (skills_command.go), after that
+	// loads: something here loads that wants memory (Blender, or the vision model to describe):
+	// typing starts wait meanwhile, and an engine started by typing gives way (free). Making
+	// copies for an engine that sees loads nothing.
+	loads bool
+	// free is called just before something loads that wants the memory an engine started by
+	// typing would hold: the vision model for a picture not looked at before, or Blender for a
+	// turntable not made before (nil: nothing to free). Pictures shown to an engine that sees
+	// never need it.
+	free func()
 }
 
 // wantsPrep says whether a message's files need any of it.
 func wantsPrep(files []AttachedFile, p attachPrep) bool {
 	for _, f := range files {
-		if (p.turntables && turnable(f)) || (p.describe && f.Kind == "picture") || (p.webGLB && webable(f)) {
+		if (p.turntables && turnable(f)) || ((p.describe || p.show) && f.Kind == "picture") || (p.webGLB && webable(f)) {
 			return true
 		}
 	}
 	return false
 }
 
-// prepAttachments makes the turntables and descriptions, saves them with the message
-// and returns what the model is told about its files now ("" if nothing changed).
-func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engine string, p attachPrep) string {
+// prepAttachments makes the turntables and descriptions (or the copies an engine that sees
+// is shown), saves them with the message and returns what the model is told about its files
+// now, and the files as saved ("" and nil if nothing changed).
+func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engine string, p attachPrep) (string, []AttachedFile) {
 	a := g.app
 	sess, err := a.sessions.Get(gen.sessionID)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	ui := -1
 	for i, m := range sess.Messages {
@@ -52,7 +69,7 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 		}
 	}
 	if ui < 0 || sess.Messages[ui].AttachedIn == "" {
-		return ""
+		return "", nil
 	}
 	user := sess.Messages[ui]
 	folder := user.AttachedIn
@@ -67,11 +84,14 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 	}
 	if p.turntables && ctx.Err() == nil {
 		var n []string
-		files, n = a.addTurntables(ctx, folder, files, status)
+		files, n = a.addTurntables(ctx, folder, files, p.free, status)
 		notes = append(notes, n...)
 	}
-	if p.describe && ctx.Err() == nil {
-		notes = append(notes, a.describePictures(ctx, engine, folder, files, &ex, status)...)
+	switch {
+	case p.show && ctx.Err() == nil: // after the turntables: a turntable's first frame is shown too
+		notes = append(notes, a.showPictures(ctx, gen.sessionID, engine, folder, files, &ex, status)...)
+	case p.describe && ctx.Err() == nil:
+		notes = append(notes, a.describePictures(ctx, engine, folder, files, &ex, p.free, status)...)
 	}
 	files, note := describeAttachmentsWith(folder, files, a.engines.TextBudget(engine), ex)
 	if note == user.FilesNote && len(files) == len(user.Attached) {
@@ -81,9 +101,9 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 		}
 		if !changed {
 			if len(notes) > 0 {
-				gen.emit(genEvent{Type: "note", Reason: strings.Join(notes, " ")})
+				gen.addNote(strings.Join(notes, " ")) // after the message's own (its /names'), not in their place
 			}
-			return ""
+			return "", nil
 		}
 	}
 	_, _ = a.sessions.Update(gen.sessionID, func(s *Session) {
@@ -95,14 +115,14 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 	})
 	gen.emit(genEvent{Type: "attached"})
 	if len(notes) > 0 {
-		gen.emit(genEvent{Type: "note", Reason: strings.Join(notes, " ")})
+		gen.addNote(strings.Join(notes, " "))
 	}
-	return note
+	return note, files
 }
 
 // addTurntables renders the turntables of a message's 3D models (the first
 // turnMaxModels, in the list's order) and adds their frames to its files.
-func (a *App) addTurntables(ctx context.Context, folder string, files []AttachedFile, status func(string, float64)) ([]AttachedFile, []string) {
+func (a *App) addTurntables(ctx context.Context, folder string, files []AttachedFile, free func(), status func(string, float64)) ([]AttachedFile, []string) {
 	var models []int
 	for i, f := range files {
 		if turnable(f) {
@@ -149,6 +169,9 @@ func (a *App) addTurntables(ctx context.Context, folder string, files []Attached
 		}
 		name := path.Base(m.Path)
 		res, err := renderTurntable(ctx, blender, a.turnCache(), folder, m.Path, also, defaultTurn(), func(p turnProgress) {
+			if free != nil {
+				free() // a turntable not made before: Blender is about to start (the first progress comes after the reuse check)
+			}
 			part := 0.0
 			if p.Total > 0 {
 				part = float64(p.Done) / float64(p.Total)
@@ -284,9 +307,10 @@ func isBinaryFBX(folder, rel string) bool {
 	return strings.HasPrefix(string(readHead(full, 32)), "Kaydara FBX Binary")
 }
 
-// describePictures has the vision model write what each picture shows (one per line
-// of the list: a numbered run's first frame), into files[i].Shows.
-func (a *App) describePictures(ctx context.Context, engine, folder string, files []AttachedFile, ex *noteExtras, status func(string, float64)) []string {
+// pictureLines are a message's pictures, one per line of the list the model gets (a numbered
+// run's first frame; not a turntable's poster, which is its frame 0 again), in the list's
+// order as far as it goes, with every file's facts.
+func pictureLines(folder string, files []AttachedFile) ([]int, []fileFacts) {
 	facts := attachFacts(folder, files)
 	lines := attachLines(files, facts, attachOrder(files))
 	if len(lines) > attachListMax {
@@ -295,10 +319,111 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 	var pics []int
 	for _, l := range lines {
 		f := files[l.idx]
-		if facts[l.idx].Kind != "picture" || (f.Made == "turntable" && !l.seq) || f.Shows != "" {
+		if facts[l.idx].Kind != "picture" || (f.Made == "turntable" && !l.seq) {
 			continue
 		}
 		pics = append(pics, l.idx)
+	}
+	return pics, facts
+}
+
+// showPictures makes the copies of a message's pictures that an engine that sees is shown with
+// it, into files[i].Seen: one per line of the list (pictureLines), in its order, the first
+// showMax that can be shown (one that can't be read leaves its place to the next), each a copy
+// kept with the chat (engineCopy). No vision model and nothing to wait for: it loads nothing.
+// An SVG's code goes as text instead. The rest go by their facts, and the note says why
+// (ex.NotShown).
+func (a *App) showPictures(ctx context.Context, chat, engine, folder string, files []AttachedFile, ex *noteExtras, status func(string, float64)) []string {
+	all, facts := pictureLines(folder, files)
+	var pics []int
+	for _, i := range all {
+		if facts[i].Format != "SVG" && files[i].Seen.Sum == "" {
+			pics = append(pics, i)
+		}
+	}
+	if len(pics) == 0 {
+		return nil
+	}
+	spec, _ := a.engines.Spec(engine)
+	ex.ShownTo = spec.Name
+	store := a.picturesOf(chat)
+	sctx, cancel := context.WithTimeout(ctx, showTime)
+	defer cancel()
+	// The cap is on the pictures shown. When the time runs out (or the reply is stopped) at
+	// pics[k], late is what the places still free would have taken, and over the rest.
+	want := min(len(pics), showMax) // what the status line counts to
+	shown, unread, late, over := 0, 0, 0, 0
+	ranOut := func(k int) {
+		late = min(len(pics)-k, showMax-shown)
+		over = len(pics) - k - late
+	}
+	for k, i := range pics {
+		if shown == showMax {
+			over = len(pics) - k
+			break
+		}
+		if sctx.Err() != nil {
+			ranOut(k)
+			break
+		}
+		status(fmt.Sprintf("Getting your pictures ready for %s: %d of %d…", spec.Name, shown+1, want), float64(shown)/float64(want))
+		full, err := insideFolder(folder, files[i].Path)
+		if err != nil {
+			unread++
+			continue
+		}
+		data, w, h, filled, err := engineCopy(sctx, full, facts[i])
+		if err != nil {
+			if sctx.Err() != nil {
+				ranOut(k)
+				break
+			}
+			unread++
+			continue
+		}
+		p, err := store.keep(data, w, h, filled, spec.visionMax())
+		if err != nil {
+			unread++
+			continue
+		}
+		shown++
+		p.N = shown // numbered as they go, so the ones made are 1 to shown whatever was left out
+		files[i].Seen = p
+	}
+	var why []string
+	if over > 0 { // only pictures the cap really left out
+		why = append(why, fmt.Sprintf("a message shows up to %d", showMax))
+	}
+	if late > 0 && ctx.Err() == nil { // the minute ran out: a Stop isn't a reason to tell the model
+		why = append(why, fmt.Sprintf("%s left when the time for them ran out", fmtNum(late)))
+	}
+	if unread > 0 {
+		why = append(why, fmt.Sprintf("%s that can't be read here", fmtNum(unread)))
+	}
+	if late > 0 && ctx.Err() != nil {
+		// A Stop cut some off: the other reasons would read as theirs too, so none is given (the
+		// note says only that they weren't shown).
+		why = nil
+	}
+	ex.NotShown = strings.Join(why, "; ")
+	switch {
+	case ctx.Err() != nil || shown == len(pics):
+		return nil
+	case shown == 0:
+		return []string{fmt.Sprintf("No picture could be shown to %s (%s): they went with their facts.", spec.Name, ex.NotShown)}
+	}
+	return []string{fmt.Sprintf("Only %d of the %d pictures were shown to %s (%s); the rest went with their facts.", shown, len(pics), spec.Name, ex.NotShown)}
+}
+
+// describePictures has the vision model write what each picture shows (one per line
+// of the list: a numbered run's first frame), into files[i].Shows.
+func (a *App) describePictures(ctx context.Context, engine, folder string, files []AttachedFile, ex *noteExtras, free func(), status func(string, float64)) []string {
+	all, facts := pictureLines(folder, files)
+	var pics []int
+	for _, i := range all {
+		if files[i].Shows == "" {
+			pics = append(pics, i)
+		}
 	}
 	if len(pics) == 0 {
 		return nil
@@ -325,6 +450,13 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 	if pics = fresh; len(pics) == 0 {
 		return nil
 	}
+	looks := false // a picture the vision model will look at (it's given no SVG)
+	for _, i := range pics {
+		looks = looks || facts[i].Format != "SVG"
+	}
+	if looks && free != nil {
+		free()
+	}
 	defer cache.save()
 	client := a.ollama.Client()
 	loaded := false
@@ -335,11 +467,12 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		}
 	}
 	pcancel()
-	if a.engines.Running(engine) && !loaded {
-		free, known := freeMemoryNow()
-		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
-			ex.NotDescribed = fmt.Sprintf("%s was running, without room beside it for %s", a.engines.Name(engine), m.Name)
-			return []string{fmt.Sprintf("Pictures not described: %s was running and there wasn't room for %s beside it (%s).", a.engines.Name(engine), m.Name, why)}
+	// Beside any running engine (this chat's or another's) only memory that isn't the engine's counts.
+	if looks && a.engines.AnyRunning() && !loaded {
+		if ok, why := a.roomBesideEngines(m.SizeBytes); !ok {
+			name := a.engines.RunningName(engine)
+			ex.NotDescribed = fmt.Sprintf("%s was running, without room beside it for %s", name, m.Name)
+			return []string{fmt.Sprintf("Pictures not described: %s was running and there wasn't room for %s beside it (%s).", name, m.Name, why)}
 		}
 	}
 	dctx, cancel := context.WithTimeout(ctx, describeTime)
@@ -388,7 +521,7 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 	if over := len(pics) - todo; over > 0 {
 		why = append(why, fmt.Sprintf("%s over the %d a message gets looked at", fmtNum(over), describeMax))
 	}
-	if late > 0 {
+	if late > 0 && ctx.Err() == nil { // the minutes ran out: a Stop isn't a reason to tell the model
 		why = append(why, fmt.Sprintf("%s left when the %d minutes for looking ran out", fmtNum(late), int(describeTime.Minutes())))
 	}
 	if unread > 0 {

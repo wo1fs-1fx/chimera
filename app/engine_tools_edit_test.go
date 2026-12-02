@@ -36,8 +36,8 @@ func TestToolSetsTwoAndThreeStayAsTheyWent(t *testing.T) {
 // does, and that the model's own files need no mode replace.
 func TestToolSetFour(t *testing.T) {
 	s := EngineSpec{Name: "Fake Flash"}
-	if toolSetVersion != toolSetEdit || toolList(toolSetEdit) != "list_files, read_file, search_files, look_at, write_file, run_script, check_page, ask_computer, read_skill and edit_file" {
-		t.Fatalf("new chats: set %d, %s", toolSetVersion, toolList(toolSetEdit))
+	if toolList(toolSetEdit) != "list_files, read_file, search_files, look_at, write_file, run_script, check_page, ask_computer, read_skill and edit_file" {
+		t.Fatalf("set 4: %s", toolList(toolSetEdit))
 	}
 	note := s.modelNoteWith(toolSetEdit, []string{"- platformer: a side view platform game"}, "")
 	for _, want := range []string{toolsSentenceEdit + ": list_files", "edit_file changes part of a file there, swapping an exact stretch of its text for new text",
@@ -226,7 +226,7 @@ func TestWriteFileMakesTheChatAFolder(t *testing.T) {
 		}
 	}()
 	waitSaved(t, a, gen)
-	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, toolSetNames[toolSetEdit]) {
+	if names := toolNamesIn(lastRequest(t, logPath)); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
 		t.Fatalf("a new chat was offered %v", names)
 	}
 	sess, _ := a.sessions.Get(gen.sessionID)

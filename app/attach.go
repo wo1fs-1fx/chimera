@@ -7,7 +7,9 @@ package main
 // previewed and saved, and the model is told each file's path and what it is.
 // The model reads only text: it gets a text file's words and the facts of a
 // picture or a 3D model (its size, its parts, its length), never what a
-// picture shows.
+// picture shows. An engine that sees (Dec 1, engine_pictures.go) also gets the
+// first few pictures themselves, as copies kept with the chat; the rest, and
+// everything an engine that doesn't see gets, go by their facts.
 
 import (
 	"bytes"
@@ -61,12 +63,17 @@ type AttachedFile struct {
 	NoGLB string `json:"no_glb,omitempty"`
 	// What a vision model saw in a picture (describe.go).
 	Shows string `json:"shows,omitempty"`
+	// The copy of it shown with the message to an engine that sees (engine_pictures.go),
+	// kept with the chat: later turns send it again, in the order its number gives.
+	Seen SentPicture `json:"seen,omitzero"`
 }
 
 // noteExtras is what the note says of a message's files as a whole.
 type noteExtras struct {
 	DescribedBy  string // the vision model that wrote the "What it shows" lines
 	NotDescribed string // why some pictures have none (the rest weren't looked at)
+	ShownTo      string // the engine that sees, which was shown the pictures marked Seen
+	NotShown     string // why some pictures weren't shown to it (they went by their facts)
 }
 
 func (a *App) uploadDir() string { return filepath.Join(a.dataDir, "uploads") }
@@ -534,9 +541,9 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		b.WriteString("\nThe text files' words:\n")
 		b.WriteString(texts.String())
 	}
-	// Pictures by line: a numbered run is one, described by its first frame, and a
-	// turntable's poster is its frame 0 again.
-	pics, seen := 0, 0
+	// Pictures by line: a numbered run is one, described (or shown) by its first frame, and
+	// a turntable's poster is its frame 0 again.
+	pics, seen, shown, showable := 0, 0, 0, 0
 	for _, l := range lines {
 		f := files[l.idx]
 		if facts[l.idx].Kind != "picture" || (f.Made == "turntable" && !l.seq) {
@@ -546,8 +553,37 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		if f.Shows != "" {
 			seen++
 		}
+		if f.Seen.Sum != "" {
+			shown++
+		}
+		if facts[l.idx].Format != "SVG" { // an SVG's code goes as text instead
+			showable++
+		}
+	}
+	notShown := ""
+	if ex.NotShown != "" {
+		notShown = " (" + ex.NotShown + ")"
 	}
 	switch {
+	case shown > 0:
+		// Named as shown to that engine, not to "you": the chat may go to another model later.
+		to := ex.ShownTo
+		if to == "" {
+			to = "the model"
+		}
+		if shown == 1 {
+			fmt.Fprintf(&b, "\nPicture 1 was shown to %s with this message, before its words: a copy at most %s px across.", to, fmtNum(describePx))
+		} else {
+			fmt.Fprintf(&b, "\nPictures 1 to %d were shown to %s with this message, before its words, in that order: copies at most %s px across.", shown, to, fmtNum(describePx))
+		}
+		if shown < showable {
+			why := ex.NotShown
+			if why == "" {
+				why = "they weren't shown"
+			}
+			b.WriteString(" The other pictures come with only their facts (" + why + ").")
+		}
+		b.WriteString("\n")
 	case seen > 0:
 		fmt.Fprintf(&b, "\nThe \"what it shows\" parts were written by %s, a vision model on this computer, from a copy at most %s px across: it can be wrong about details, so treat words it read with care.", ex.DescribedBy, fmtNum(describePx))
 		if seen < pics {
@@ -559,11 +595,33 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		}
 		b.WriteString("\n")
 	case pics == 1 && len(files) == 1:
-		b.WriteString("\nOnly these facts about the picture come with this message, not what it shows.\n")
+		b.WriteString("\nOnly these facts about the picture come with this message, not what it shows" + notShown + ".\n")
 	case pics > 0:
-		b.WriteString("\nOnly these facts about the pictures come with this message, not what they show.\n")
+		b.WriteString("\nOnly these facts about the pictures come with this message, not what they show" + notShown + ".\n")
 	}
 	return files, strings.TrimRight(b.String(), "\n")
+}
+
+// shownWords is what a picture's line says of the copy shown with its message to an engine
+// that sees: its number among the message's of pictures shown, its size, and the grey under
+// its see-through parts.
+func shownWords(p SentPicture, of int) string {
+	s := fmt.Sprintf("shown with this message, as picture %d of %d (a copy %d × %d", p.N, of, p.W, p.H)
+	if p.Filled != "" {
+		s += ", its see-through parts on plain " + p.Filled + " grey, which isn't part of it"
+	}
+	return s + ")"
+}
+
+// shownCount is how many of a message's pictures were shown with it.
+func shownCount(files []AttachedFile) int {
+	n := 0
+	for _, f := range files {
+		if f.Seen.Sum != "" {
+			n++
+		}
+	}
+	return n
 }
 
 type attachLine struct {
@@ -661,6 +719,9 @@ func attachLines(files []AttachedFile, facts []fileFacts, order []int) []attachL
 			if first.Shows != "" {
 				text += fmt.Sprintf(". What `%s` shows: %s", path.Base(first.Path), first.Shows)
 			}
+			if first.Seen.Sum != "" {
+				text += fmt.Sprintf(". `%s` was %s", path.Base(first.Path), shownWords(first.Seen, shownCount(files)))
+			}
 			lines = append(lines, attachLine{idx: r.idx[0], seq: true, count: len(r.idx), bytes: sum, text: text})
 			continue
 		}
@@ -746,6 +807,9 @@ func attachFileLine(f AttachedFile, x fileFacts, all []AttachedFile) string {
 	}
 	if f.Shows != "" {
 		line += ". What it shows: " + f.Shows
+	}
+	if f.Seen.Sum != "" {
+		line += ". " + upperFirst(shownWords(f.Seen, shownCount(all)))
 	}
 	return line
 }

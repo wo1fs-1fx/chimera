@@ -62,6 +62,7 @@ type generation struct {
 	content   strings.Builder
 	thinking  strings.Builder
 	meta      genEvent // last "assigned"
+	elsewhere bool     // pinned to another computer: it loads no model here (anyLocal)
 	note      string
 	status    string // running, done, error, cancelled
 	final     *genEvent
@@ -82,6 +83,8 @@ type generation struct {
 	skillNames []string      // the skills its message went with: its page is played (page_play.go)
 	pageCheck  *PageCheck    // how that went
 	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
+	assetsMsg  string        // how the assets an engine asked for are going (engine_tools_assets.go)
+	assetsFrac float64
 }
 
 type GenManager struct {
@@ -117,7 +120,8 @@ type chatReq struct {
 	// chat's folder and the model is told what each one is (attach.go).
 	Attachments []chatAttachment `json:"attachments,omitempty"`
 	// For those files, both on unless set false: turntables of the 3D models, and a
-	// line on what each picture shows (attach_prep.go).
+	// line on what each picture shows (attach_prep.go), or, in a chat whose engine sees,
+	// the pictures themselves ("Show pictures" on the page: the same switch).
 	Turntables *bool  `json:"turntables,omitempty"`
 	Describe   *bool  `json:"describe,omitempty"`
 	WebGLB     *bool  `json:"web_glb,omitempty"`  // and a GLB of each OBJ, FBX, STL or PLY for web pages
@@ -266,7 +270,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if len(called) > 0 && imgData != nil {
 		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
 	}
-	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{}}
+	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{},
+		elsewhere: req.Target != "" && !req.Here && !req.Offline}
 	if !sess.Named && (len(sess.Messages) == 0 || sess.Title == "New chat") {
 		sess.Title = titleFrom(text)
 		if rest := withoutCalls(text, called); len(called) > 0 && rest != "" {
@@ -294,6 +299,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// now, kept with it; otherwise a change since the model was last told them goes as
 	// a line at the end of this message, kept with the message.
 	notes := g.app.notesNow(sess)
+	// A chat that saw pictures and starts again from its first message (Write again of its first
+	// reply, or that message changed) keeps its sight with the same engine: a moment that engine
+	// can't see is that reply's (RunWith sends lines in its pictures' place, and says why), not
+	// the chat's for good.
+	sawWith := ""
+	if len(sess.Messages) == 0 && sess.Start != nil && sess.Start.Sees {
+		sawWith = sess.Start.Engine
+	}
 	if len(sess.Messages) == 0 {
 		sess.Start = &ChatStart{Version: noteVersion, At: now, Notes: notes, ToolsSince: now}
 	} else {
@@ -323,15 +336,22 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
 	var history []ChatMessage
 	var skills *skillJob
+	predicted := false // the engine is to see pictures now (engine_pictures.go): decided once for this message
 	if toEngine {
-		note, tools := g.engineSend(sess, engine)
+		predicted, _ = g.app.engines.Sees(engine)
+		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine)
 		run.Note, run.NoTools = &note, !tools
 		if tools && sess.Start != nil && sess.Start.Tools > 0 {
 			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
 		}
+		run.AddNote = gen.addNote
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 			run.Wrote = modelWrote(sess.Messages)
+			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
+			if set := run.ToolSet; set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets {
+				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
+			}
 		}
 		// A chat whose note lists the skills hears once when they've changed since.
 		if st := sess.Start; tools && st != nil && st.Tools >= toolSetSkills && len(sess.Messages) > 0 {
@@ -342,7 +362,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 					user.NotesLine = kept.NotesLine
 				}
 			}
-			now := g.app.skillIndex()
+			now := g.app.skillIndexFor(st.Tools)
 			if line := skillsChangedLine(told, now); line != "" && kept.SkillsAfter == nil {
 				user.NotesLine = withNotesLine(user.NotesLine, line)
 				user.SkillsAfter = &now
@@ -387,7 +407,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			skills = g.app.skillJobFor(sess, text, req)
 		}
 	}
-	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)})
+	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)}
+	if pics := shownPictures(user.Attached); toEngine && len(pics) > 0 {
+		last.extra = &engineExtra{pictures: pics} // written again, or changed: it keeps the pictures it went with
+	}
+	history = append(history, last)
 	var img *SessionFile
 	if imgData != nil {
 		f, err := store.SaveFile(sess.ID, req.Images[0].Name, imgMIME, imgData)
@@ -417,20 +441,41 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	g.mu.Lock()
 	g.gens[gen.id] = gen
 	g.mu.Unlock()
+	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
+	// note says so), in place of a vision model's lines: the same switch (describe).
 	var prep *attachPrep
-	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: req.Describe == nil || *req.Describe,
+	describe := req.Describe == nil || *req.Describe
+	show := describe && run.Sees && predicted
+	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: describe && !show, show: show,
 		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine, skillLine: user.SkillLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		p.loads = wantsPrep(user.Attached, attachPrep{turntables: p.turntables, describe: p.describe, webGLB: p.webGLB})
 		prep = &p
+	}
+	// An engine that started as someone typed to it, and that nothing has used, gives way to a
+	// message for another model (the page stops it when another is picked, but not when the
+	// pick changes another way, a switch to Offline, say). One still stopping is waited for
+	// only when the reply may load a model here. Stop works meanwhile: the reply then ends as
+	// soon as it starts (each run checks gen.cancelled as it sets its own cancel).
+	here := req.Here || req.Offline || req.Target == ""
+	giveWay := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		gen.mu.Lock()
+		if gen.cancelFn == nil {
+			gen.cancelFn = cancel
+		}
+		gen.mu.Unlock()
+		g.app.engines.StopAllTyped(ctx, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }, here)
 	}
 	switch {
 	case img != nil:
-		go g.runPlugin(gen, req, text, img, imgData, nil)
+		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
 	case req.Model == "" && len(called) == 0: // "Best available": a Head may be the best available
-		go g.runWordsOrHead(gen, req, text, history)
+		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history) }()
 	default:
-		go g.run(gen, req, history)
+		go func() { giveWay(); g.run(gen, req, history) }()
 	}
 	return gen, nil
 }
@@ -445,10 +490,35 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	defer cancel()
 	gen.mu.Lock()
 	gen.cancelFn = cancel
+	if gen.cancelled { // stopped before it got this far
+		cancel()
+	}
 	gen.mu.Unlock()
 	if prep != nil {
-		if note := g.prepAttachments(ctx, gen, engine, *prep); note != "" && len(history) > 0 {
+		// While the files are readied, typing starts no engine (it would load beside the vision
+		// model or Blender). An engine that started only because someone typed to it gives way
+		// once something is about to load, so pictures are looked at and turntables made with its
+		// memory free, as before it started (it starts again for the reply). Copies of pictures
+		// for an engine that sees load nothing: one typing started stays up for them.
+		release := func() {}
+		if prep.loads {
+			release = g.app.engines.HoldTypingStarts()
+			var once sync.Once
+			prep.free = func() {
+				once.Do(func() {
+					g.app.engines.StopAllTyped(ctx, func(s string) {
+						gen.emit(genEvent{Type: "status", Reason: strings.TrimSuffix(s, "…") + ", so your files can be looked at first…"})
+					}, true)
+				})
+			}
+		}
+		note, files := g.prepAttachments(ctx, gen, engine, *prep)
+		release()
+		if note != "" && len(history) > 0 {
 			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine)
+		}
+		if pics := shownPictures(files); len(pics) > 0 && len(history) > 0 {
+			history[len(history)-1].extra = &engineExtra{pictures: pics} // as engineHistory gives it on later turns
 		}
 		if ctx.Err() != nil {
 			gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -471,8 +541,14 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 			}
 		}
 	}()
+	if run.Assets != nil {
+		run.Assets.ctx = ctx // Stop stops what it asked Chimera to make, too
+	}
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
+	if run.Assets != nil { // done once what it asked for is made (engine_tools_assets.go)
+		final = run.Assets.settle(ctx, final)
+	}
 	gen.emit(final)
 	g.saveResult(gen)
 	g.forgetLater(gen)
@@ -554,6 +630,26 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 	return n
 }
 
+// anyLocal says whether a reply is being written on this computer right now (one of its own
+// models or an engine).
+func (g *GenManager) anyLocal() bool {
+	g.mu.Lock()
+	gens := make([]*generation, 0, len(g.gens))
+	for _, gen := range g.gens {
+		gens = append(gens, gen)
+	}
+	g.mu.Unlock()
+	for _, gen := range gens {
+		gen.mu.Lock()
+		busy := gen.status == "running" && (gen.meta.Local || (gen.meta.Type == "" && !gen.elsewhere)) // not yet sent anywhere: it may load a model here
+		gen.mu.Unlock()
+		if busy {
+			return true
+		}
+	}
+	return false
+}
+
 // usingLocal says whether one of this computer's chats is writing with this Ollama model now.
 func (g *GenManager) usingLocal(model string, except ...string) bool {
 	g.mu.Lock()
@@ -609,8 +705,10 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 		c := ChatMessage{Role: m.Role, Content: m.Content}
 		if m.Role == "user" {
 			c.Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
-			if m.RoomLine != "" {
-				c.extra = &engineExtra{room: m.RoomLine}
+			// The pictures it was shown with, to an engine that sees: the request sends them, or
+			// lines in their place (engineMessages).
+			if pics := shownPictures(m.Attached); m.RoomLine != "" || len(pics) > 0 {
+				c.extra = &engineExtra{room: m.RoomLine, pictures: pics}
 			}
 		} else if keepsReplyWork(m, engineName, since) {
 			c.Thinking = m.Thinking
@@ -717,6 +815,8 @@ func (gen *generation) emit(ev genEvent) {
 		gen.plugin, gen.pluginName = ev.Plugin, ev.Model
 	case "status":
 		gen.statusMsg, gen.fraction = ev.Reason, ev.Fraction
+	case "assets":
+		gen.assetsMsg, gen.assetsFrac = ev.Reason, ev.Fraction
 	case "file":
 		if ev.File != nil {
 			gen.files = append(gen.files, *ev.File)
@@ -759,6 +859,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	}
 	if gen.statusMsg != "" && gen.final == nil {
 		replay = append(replay, genEvent{Type: "status", GenID: gen.id, Reason: gen.statusMsg, Fraction: gen.fraction})
+	}
+	if gen.assetsMsg != "" && gen.final == nil {
+		replay = append(replay, genEvent{Type: "assets", GenID: gen.id, Reason: gen.assetsMsg, Fraction: gen.assetsFrac})
 	}
 	for i := range gen.files {
 		replay = append(replay, genEvent{Type: "file", GenID: gen.id, File: &gen.files[i]})
@@ -833,6 +936,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	defer cancel()
 	gen.mu.Lock()
 	gen.cancelFn = cancel
+	if gen.cancelled { // stopped before it got this far (while an engine gave way, say)
+		cancel()
+	}
 	gen.mu.Unlock()
 	history, room := g.applySkills(ctx, gen, gen.skills, history, req)
 	history, docHits := g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
@@ -1005,6 +1111,9 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 	ctx, cancel := context.WithCancel(context.Background())
 	gen.mu.Lock()
 	gen.cancelFn = cancel
+	if gen.cancelled { // stopped before it got this far (while an engine gave way, say)
+		cancel()
+	}
 	gen.mu.Unlock()
 	choice := g.app.headForText(ctx, text, req.pluginScope())
 	cancel()

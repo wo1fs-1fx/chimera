@@ -235,8 +235,9 @@ func TestAnEngineChatTurnsItsModelsAndDescribesItsPictures(t *testing.T) {
 	}
 
 	// With the engine running and no room beside it, pictures aren't looked at, and the reply says why.
-	defer func(f func() (int64, bool)) { freeMemoryNow = f }(freeMemoryNow)
-	freeMemoryNow = func() (int64, bool) { return 3 << 30, true }
+	defer func(f, g func() (int64, bool)) { freeBesideEngineNow, freeMemoryNow = f, g }(freeBesideEngineNow, freeMemoryNow)
+	freeBesideEngineNow = func() (int64, bool) { return 3 << 30, true }
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true } // the old reading, which counted the engine's pages, would let it in
 	if !a.engines.Running("fake") {
 		t.Fatal("the engine should still be running")
 	}

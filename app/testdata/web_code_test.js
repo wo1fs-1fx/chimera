@@ -61,6 +61,24 @@ has("sh", 'cd "$HOME" && ./build.sh --release', "attr", "--release");
 has("", "import bpy\nprint(1)", "kw", "import");
 check(highlightCode("$ ls\nfoo.txt", "", false) === "$ ls\nfoo.txt", "unsure stays plain");
 
+// ---------- a block being written is colored, however long ----------
+// (Until Nov 29 one over 300 lines showed plain until it was finished.)
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const blocks = app.slice(app.indexOf("// ---------- code blocks ----------"), app.indexOf("function codeText(block)"));
+const { codeBlock } = new Function("highlightCode", "esc", "plural", "fmtNum", "PEOPLE_ICON", blocks + "\nreturn { codeBlock };")(
+  highlightCode, esc, (n, one) => `${n} ${n === 1 ? one : one + "s"}`, String, "");
+const inCode = (h) => h.slice(h.indexOf("<pre><code>") + 11, h.lastIndexOf("</code></pre>"));
+for (const [lang, src] of [["js", app], ["python", fs.readFileSync(path.join(here, "turntable.py"), "utf8")]]) {
+  const lines = src.split("\n").slice(0, 1200), code = lines.join("\n");
+  for (const n of [40, 301, lines.length]) {
+    const part = lines.slice(0, n).join("\n"), out = codeBlock(part, lang, 0, false, { live: true }), inner = inCode(out);
+    check((inner.match(/<span class="tk-/g) || []).length > n, `${n} lines of ${lang} being written are colored`);
+    check(un(inner) === part, `${n} lines of ${lang} being written keep every character`);
+    check(out.includes(`${n} lines, still writing`), `${n} lines of ${lang}: still writing`);
+  }
+  check(inCode(codeBlock(code, lang, 0, true, { live: true })) === highlightCode(code, lang), `${lang}: finished, the same colors as after`);
+}
+
 // ---------- writing a block back ----------
 const codes = (m) => messageParts(m).filter(isCodePart).map((p) => p.code);
 const words = (m) => messageParts(m).filter((p) => !isCodePart(p)).map((p) => p.text).join("\n").split("\n").filter((l) => l.trim()).join("\n");

@@ -18,6 +18,11 @@ package main
 // "tool_calls"); InferSSD turns DeepSeek V4.1's own DSML calls into those and back. A
 // reply then goes in rounds: thinking, perhaps a few words, the calls; Chimera runs
 // them and asks again with what they gave back, until the model answers.
+//
+// A chat whose engine sees pictures (Dec 1, engine_pictures.go) has set 5's seeing twin:
+// look_at shows the model the picture itself and check_page its screenshot, each a copy
+// kept with the chat by its sum, so later turns send the same bytes; no vision model in
+// between.
 
 import (
 	"bufio"
@@ -63,6 +68,9 @@ type ToolCall struct {
 	// the model (roundMessages sends the id, name, arguments and result).
 	File string `json:"file,omitempty"`
 	Sum  string `json:"sum,omitempty"`
+	// look_at or check_page in a chat whose engine sees: the picture it showed the model
+	// (its copy kept with the chat), which goes before the result on every later turn.
+	Picture *SentPicture `json:"picture,omitempty"`
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -100,6 +108,54 @@ var engineToolDefsEdit = json.RawMessage(strings.TrimSuffix(string(engineToolDef
 {"type":"function","function":{"name":"edit_file","description":"Change part of a text file in this chat's folder: it finds old_string in the file and puts new_string in its place, so a fix doesn't mean writing the whole file again. old_string has to match the file's text exactly, spaces and line breaks included, and be found once (take in a line or two around it until it is), unless replace_all is set. Chimera keeps the version it changes, so the person can get it back.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The file's path in the chat's folder, like \"src/main.js\"."},"old_string":{"type":"string","description":"The text to change, exactly as it is in the file now."},"new_string":{"type":"string","description":"What to put in its place (empty to delete it)."},"replace_all":{"type":"boolean","description":"Change every place old_string is found, not just one. Default false."}},"required":["path","old_string","new_string"]}}}
 ]`)
 
+// engineToolDefsAssets is tool set 5 (Nov 30, the user's ask to have the SSD engines
+// build games with models made on the other computers while they write): set 4's ten,
+// the same bytes, then make_assets and asset_status (engine_tools_assets.go). Fixed
+// from its first release, like the others.
+var engineToolDefsAssets = json.RawMessage(strings.TrimSuffix(string(engineToolDefsEdit), "\n]") + `,
+{"type":"function","function":{"name":"make_assets","description":"Have Chimera make models and pictures for a game you're building: rigged, animated characters, weapons, vehicles, objects, plants, the ground and the sky, each from a few words. They're made on the person's computers, minutes each, so it answers at once with the path each file will have in this chat's folder and what it will hold: write the game meanwhile, against those paths, and call asset_status before you check a page that loads them. How many it can make is the chat's Detail, which read_skill tells you with a skill that uses them.","parameters":{"type":"object","properties":{"assets":{"type":"array","description":"What to make: everything the game needs, in one call.","items":{"type":"object","properties":{"name":{"type":"string","description":"A short name it's saved by, like \"marine\" or \"rifle\"."},"kind":{"type":"string","enum":["character","weapon","vehicle","object","plant","ground","sky"]},"look":{"type":"string","description":"What it looks like, in a few words, like \"a rusty wrecked sedan\". A character: a person or creature standing, nothing in its hands."},"size":{"type":"number","description":"Its longest side in metres (a plant: its height). Not for characters, the ground or the sky."},"shelf":{"type":"string","description":"The id of one on Chimera's shelf, to use it again instead of making it."}},"required":["name","kind","look"]}}},"required":["assets"]}}},
+{"type":"function","function":{"name":"asset_status","description":"How the assets make_assets started are going: each one waiting, being made (and where), ready (with its real size, triangles and, for a character, its animations) or not made (and why). With wait_seconds it waits up to that long for them all to be ready. Call it before you check a page that loads them: a file that isn't ready yet doesn't load.","parameters":{"type":"object","properties":{"wait_seconds":{"type":"number","description":"How long to wait for them all, up to 900. Default 0: how they are now."}},"required":[]}}}
+]`)
+
+// engineToolDefsSees is tool set 5 for a chat whose engine sees pictures (Dec 1): set 5's
+// definitions with look_at's and check_page's put in words for a model that sees what they
+// show it (no vision model in between, so no question), the rest the same bytes. It's set
+// 5's twin, not a set of its own: a chat keeps its set and its sight (ChatStart.Sees), and
+// a later set would get its twin by swapping the same two. Fixed from its first release.
+var engineToolDefsSees = seeingDefs(engineToolDefsAssets)
+
+const (
+	lookAtSeeingDef    = `{"type":"function","function":{"name":"look_at","description":"Look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like): it's shown to you with what this gives back, as a copy at most 1,024 pixels across, so very small details and writing may be lost. An SVG is code: read it with read_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's path in the chat's folder."}},"required":["path"]}}}`
+	checkPageSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load and whether it drew anything (text, a canvas, WebGL), with a screenshot of it shown to you. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."}},"required":["path"]}}}`
+)
+
+// seeingDefs is a set's definitions with look_at's and check_page's lines swapped for the
+// seeing ones. Each must be there once: a set that differs can't have a twin made this way.
+func seeingDefs(defs json.RawMessage) json.RawMessage {
+	lines := strings.Split(string(defs), "\n")
+	swapped := 0
+	for i, l := range lines {
+		end := ""
+		if strings.HasSuffix(l, ",") {
+			end = ","
+		}
+		switch {
+		case strings.HasPrefix(l, `{"type":"function","function":{"name":"look_at",`):
+			lines[i], swapped = lookAtSeeingDef+end, swapped+1
+		case strings.HasPrefix(l, `{"type":"function","function":{"name":"check_page",`):
+			lines[i], swapped = checkPageSeeingDef+end, swapped+1
+		}
+	}
+	if swapped != 2 {
+		panic("seeingDefs: look_at and check_page aren't each one line of the set")
+	}
+	return json.RawMessage(strings.Join(lines, "\n"))
+}
+
+// seeingSet says whether a chat with this tool set can see pictures: only set 5 has its
+// seeing twin (definitions and note).
+func seeingSet(set int) bool { return set == toolSetAssets }
+
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
 // new chats get toolSetVersion, the newest (chat_notes.go).
 const (
@@ -107,6 +163,7 @@ const (
 	toolSetMake   = 2 // and write_file, run_script, check_page, ask_computer (Nov 27)
 	toolSetSkills = 3 // and read_skill (Nov 27, later)
 	toolSetEdit   = 4 // and edit_file (Nov 29)
+	toolSetAssets = 5 // and make_assets, asset_status (Nov 30)
 )
 
 var toolSetNames = map[int][]string{
@@ -114,11 +171,14 @@ var toolSetNames = map[int][]string{
 	toolSetMake:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer"},
 	toolSetSkills: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill"},
 	toolSetEdit:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file"},
+	toolSetAssets: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetAssets:
+		return engineToolDefsAssets
 	case toolSetEdit:
 		return engineToolDefsEdit
 	case toolSetSkills:
@@ -137,6 +197,19 @@ func toolDefTokensFor(set int) int {
 
 // toolDefTokens is what the newest set adds: what a new chat's tools take.
 var toolDefTokens = toolDefTokensFor(toolSetVersion)
+
+// toolDefsOf is a chat's definitions: its set's, or that set's seeing twin for a chat whose
+// engine sees (ChatStart.Sees). toolDefTokensOf is what they add.
+func toolDefsOf(set int, sees bool) json.RawMessage {
+	if sees && seeingSet(set) {
+		return engineToolDefsSees
+	}
+	return toolDefsFor(set)
+}
+
+func toolDefTokensOf(set int, sees bool) int {
+	return estimateTokens(string(toolDefsOf(set, sees))) + 300
+}
 
 // inToolSet says whether a set offers a tool. A toolSet that doesn't know its set
 // (0) has set 1's four, as before sets were numbered.
@@ -201,6 +274,40 @@ type toolSet struct {
 	// The file the call just run wrote or changed, and its sum: RunWith keeps them on
 	// the call (ToolCall.File and Sum).
 	lastFile, lastSum string
+	// assets is what this reply asks Chimera to make (make_assets; nil: it can't).
+	assets *engineAssets
+	// outside: the engine was started outside Chimera (a server already on its port, which
+	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
+	outside bool
+	// noLook is why a look had no room in this reply ("" while none was refused, or once one
+	// worked): read_file, list_files and run_script then don't send the model back to look_at.
+	noLook string
+	// sees: the chat sees pictures (ChatStart.Sees) and its engine's server takes them now, so
+	// look_at and check_page show it the picture itself, kept with the chat in pictures; blind
+	// is why not, when the chat sees and this reply's server can't (they say so then, with no
+	// vision model in between). limit is what a picture may take of the window (visionMax).
+	sees     bool
+	blind    string
+	pictures *pictureStore
+	limit    int
+	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
+	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
+	lastPic *SentPicture
+	shown   map[string]string
+}
+
+// showsPictures says whether look_at and check_page go by the chat's sight: they show the
+// picture, or say why they can't in this reply.
+func (ts *toolSet) showsPictures() bool { return ts.sees || ts.blind != "" }
+
+// cantLook is why look_at can't look in this reply ("" while it can): the vision model had no
+// room (noLook), or the chat sees and this reply's server can't (blind), which holds for the
+// whole reply, so read_file, list_files and run_script don't send the model to look_at.
+func (ts *toolSet) cantLook() string {
+	if ts.noLook != "" {
+		return ts.noLook
+	}
+	return strings.TrimSuffix(ts.blind, ".")
 }
 
 // say puts a line on the reply's status line, when there is one.
@@ -238,6 +345,8 @@ type toolArgs struct {
 	OldString  string   `json:"old_string"`
 	NewString  string   `json:"new_string"`
 	ReplaceAll flexBool `json:"replace_all"`
+	// make_assets (asset_status takes wait_seconds)
+	Assets json.RawMessage `json:"assets"`
 }
 
 type flexFloat float64
@@ -360,6 +469,10 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		return ts.readSkill(a)
 	case "edit_file":
 		return ts.edit(a)
+	case "make_assets":
+		return ts.makeAssets(a)
+	case "asset_status":
+		return ts.assetStatus(ctx, a)
 	}
 	return fmt.Sprintf("There's no tool called %q here. The tools are %s.", name, toolList(ts.set)), "Asked for a tool there isn't: " + name, true
 }
@@ -399,6 +512,13 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 			return "Reading " + f + " from the skill " + strings.TrimSpace(a.Name) + "…"
 		}
 		return "Reading the skill " + strings.TrimSpace(a.Name) + "…"
+	case "make_assets":
+		return "Asking Chimera to make the assets…"
+	case "asset_status":
+		if a.WaitSeconds > 0 {
+			return "Waiting for the assets…"
+		}
+		return "Seeing how the assets are going…"
 	}
 	return "Running " + name + "…"
 }
@@ -571,7 +691,11 @@ func (ts *toolSet) list(a toolArgs) (string, string, bool) {
 		return fmt.Sprintf("%s can't be opened: %v", shownPath(rel, true), err), "Couldn't list " + shownPath(rel, true), true
 	}
 	if !st.IsDir() {
-		return fmt.Sprintf("`%s` is a file, not a folder: read it with read_file (or, for a picture, look at it with look_at).", rel),
+		hint := " (or, for a picture, look at it with look_at)"
+		if ts.cantLook() != "" {
+			hint = "" // look_at can't look in this reply
+		}
+		return fmt.Sprintf("`%s` is a file, not a folder: read it with read_file%s.", rel, hint),
 			"Couldn't list `" + rel + "`: it's a file", true
 	}
 	join := func(name string) string {
@@ -849,7 +973,11 @@ func (ts *toolSet) read(a toolArgs) (string, string, bool) {
 	case !looksText(readHead(full, 64<<10)) || x.Kind == "picture" && x.Format != "SVG" || x.Kind == "video" || x.Kind == "audio" || x.Kind == "font" || x.Kind == "archive":
 		what := factsWords(x, st.Size(), 1)
 		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
-		if x.Kind == "picture" {
+		switch {
+		case x.Kind != "picture":
+		case ts.cantLook() != "":
+			msg += " look_at can't look at it in this reply either: " + ts.cantLook() + "."
+		default:
 			msg += " Look at it with look_at instead."
 		}
 		if x.Warn != "" {
@@ -1186,18 +1314,22 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return msg, "Couldn't look at `" + rel + "`: it isn't a picture", true
 	}
+	if ts.showsPictures() {
+		return ts.showPicture(ctx, full, rel, x, st.Size(), a)
+	}
 	m, ok := ts.app.describeModel()
 	if !ok {
 		return "There's no vision model on this computer to look with (Chimera looks with qwen3.8 from Ollama), so nothing looked at it.",
 			"Couldn't look at `" + rel + "`: no vision model here", true
 	}
 	client := ts.app.ollama.Client()
-	loaded := ts.looker != "" || ollamaLoaded(ctx, client, m.Name)
+	loaded := visionLoaded(ctx, client, m.Name, ts.looker)
 	if !loaded {
-		// The engine is running (this is its reply): only if there's room beside it (the user's choice, Nov 9).
-		free, known := freeMemoryNow()
-		if ok, why := roomBeside(m.SizeBytes, free, known); !ok {
-			return fmt.Sprintf("Nothing looked at `%s`: there isn't room in memory for %s beside %s right now (%s).", rel, m.Name, ts.engine, why),
+		// The engine is running (this is its reply): only if there's room beside it (the user's choice, Nov 9),
+		// not counting the engine's own idle memory (roomBesideEngines).
+		if ok, why := ts.app.roomBesideEngines(m.SizeBytes); !ok {
+			ts.noLook = noLookWhy
+			return ts.noRoomToLook(rel, full, m.Name, why),
 				fmt.Sprintf("Couldn't look at `%s`: no room in memory for %s", rel, m.Name), true
 		}
 	}
@@ -1215,7 +1347,7 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	defer cancel()
 	ans, err := client.ChatImageN(lctx, m.Name, lookAtSystem, prompt, data, nil, 700)
 	if !loaded && ts.looker == "" {
-		ts.looker = m.Name // it's loaded now, for the rest of this reply
+		ts.looker = m.Name // it's loaded now: let go of after the reply (finish)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1223,6 +1355,7 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return fmt.Sprintf("%s couldn't answer about `%s`: %v.", m.Name, rel, strings.TrimSuffix(err.Error(), ".")), "Couldn't look at `" + rel + "`", true
 	}
+	ts.noLook = "" // it's loaded now: looks work again in this reply
 	ans = strings.TrimSpace(ans)
 	if ans == "" {
 		return fmt.Sprintf("%s said nothing about `%s`.", m.Name, rel), shownQ, true
@@ -1232,6 +1365,96 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		how += fmt.Sprintf(", its see-through parts on %s grey", filled)
 	}
 	return capResult(fmt.Sprintf("%s, a vision model on this computer, looked at `%s` (%s; %s) and answered:\n%s", m.Name, rel, factsWords(x, st.Size(), 1), how, ans)), shownQ, false
+}
+
+// showPicture is look_at in a chat whose engine sees (Dec 1): the picture itself goes back to
+// the model, before this line on what it is, as a copy kept with the chat (engineCopy), so
+// every later turn sends the same bytes. No vision model looks, so there's no room to wait
+// for. A picture this reply showed already isn't sent again. When the chat sees and this
+// reply's server can't (ts.blind), it says so.
+func (ts *toolSet) showPicture(ctx context.Context, full, rel string, x fileFacts, size int64, a toolArgs) (string, string, bool) {
+	shown := "Looked at `" + rel + "`"
+	if q := strings.TrimSpace(a.Question); q != "" {
+		shown += ": " + shortLine(q, 90)
+	}
+	if !ts.sees {
+		return fmt.Sprintf("`%s` can't be shown to you in this reply: %s. Go on without what it shows, and say in your answer that you couldn't see it.", rel, strings.TrimSuffix(ts.blind, ".")),
+			"Couldn't show `" + rel + "`: " + ts.engine + " can't see pictures in this reply", true
+	}
+	data, w, h, filled, err := engineCopy(ctx, full, x)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped looking at `" + rel + "`", true
+		}
+		return fmt.Sprintf("`%s` (%s) can't be shown to you: %v.", rel, factsWords(x, size, 1), strings.TrimSuffix(err.Error(), ".")), "Couldn't show `" + rel + "`", true
+	}
+	p, err := ts.pictures.keep(data, w, h, filled, ts.limit)
+	if err != nil {
+		return fmt.Sprintf("`%s` can't be shown to you: Chimera couldn't keep its copy with the chat (%v).", rel, err), "Couldn't show `" + rel + "`", true
+	}
+	if ts.shown == nil {
+		ts.shown = map[string]string{}
+	}
+	switch was, ok := ts.shown[p.Sum]; {
+	case ok && was == "`"+rel+"`":
+		return fmt.Sprintf("`%s` was shown to you earlier in this reply, above: look at it there.", rel), shown, false
+	case ok:
+		return fmt.Sprintf("`%s` is the same picture as %s, which was shown to you earlier in this reply, above: look at it there.", rel, was), shown, false
+	}
+	ts.shown[p.Sum] = "`" + rel + "`"
+	ts.lastPic = &p
+	text := fmt.Sprintf("Above is `%s` (%s), shown to you at %d × %d pixels", rel, factsWords(x, size, 1), w, h)
+	if x.Frames > 1 {
+		text += ", its first frame"
+	}
+	if filled != "" {
+		text += fmt.Sprintf(". Its see-through parts are filled with plain %s grey, which isn't part of the picture", filled)
+	}
+	return text + ".", shown, false
+}
+
+// noLookWhy is what read_file, list_files and run_script say after a look had no room.
+const noLookWhy = "the vision model has no room in memory beside you"
+
+// noRoomToLook is look_at's answer when the vision model has no room beside the engine. Told
+// only that there wasn't room "right now", Qwen3.8 Flash Next asked five times more in one
+// reply (Dec 1, about 30 s of rounds), then had ask_computer, which gets words only, look at
+// the picture by its path here, and told the person to free memory or connect another
+// computer. So it says that's unlikely to change in this reply (InferSSD keeps the cache it
+// sized as it started; but another chat or a job lent here can still load the vision model,
+// or end and free memory, so look_at checks again each time), that nothing else can look
+// meanwhile, and what to go on with: the line Chimera's descriptions keep for this picture,
+// if there is one, or nothing, with how the person can have it described.
+func (ts *toolSet) noRoomToLook(rel, full, model, why string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Nothing looked at `%s`: the vision model, %s, has no room in memory beside you, %s (%s). ", rel, model, ts.engine, why)
+	b.WriteString("That's unlikely to change before this reply ends, so don't call look_at again in it.")
+	var others []string
+	if inToolSet(ts.set, "check_page") {
+		others = append(others, "check_page's look at a screenshot needs the same model")
+	}
+	if inToolSet(ts.set, "ask_computer") {
+		others = append(others, "ask_computer passes on words only")
+	}
+	if len(others) > 0 {
+		b.WriteString(" Nothing else can look for you meanwhile: " + strings.Join(others, ", and ") + ".")
+	}
+	seen := ""
+	if ts.app != nil && ts.app.dataDir != "" {
+		if sum := fileSum(full); sum != "" {
+			seen, _ = seenCacheFor(ts.app.dataDir).get(model, sum)
+		}
+	}
+	switch {
+	case seen != "":
+		// Attaching it again would bring back the same line (the cache), so no Stop for that.
+		fmt.Fprintf(&b, " Chimera had %s describe it before, when it was attached here or in another chat: \"What it shows: %s.\" That line is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen), "."))
+	case ts.outside:
+		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. %s was started outside Chimera, which can't stop it to make room for %s.", ts.engine, model)
+	default:
+		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. If the person wants it looked at, they can press Stop on %s and attach the picture to a new message: before %s starts again, Chimera has %s write one line on what it shows (not an answer to your question), which comes with that message.", ts.engine, ts.engine, model)
+	}
+	return b.String()
 }
 
 // finish lets go of a vision model the reply loaded, unless something else uses it now.
@@ -1247,16 +1470,36 @@ func (ts *toolSet) finish() {
 
 // ollamaLoaded says whether Ollama has the model in memory now.
 func ollamaLoaded(ctx context.Context, client *OllamaClient, name string) bool {
+	loaded, _ := ollamaHas(ctx, client, name)
+	return loaded
+}
+
+// ollamaHas says whether Ollama has the model in memory now, and whether it could be asked.
+func ollamaHas(ctx context.Context, client *OllamaClient, name string) (loaded, known bool) {
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ps, err := client.PS(pctx)
 	if err != nil {
-		return false
+		return false, false
 	}
 	for _, x := range ps {
 		if normModel(x.Name) == normModel(name) {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
+}
+
+// visionLoaded says whether a look can skip the room check: the vision model is in memory now,
+// by Ollama's own word. Ollama lets it go 5 minutes after a look (ChatImageN's keep_alive), so
+// one this reply loaded may be gone by a later look, which then needs the room again; before
+// Dec 1 a look loaded by this reply counted for the rest of it, and a later look could load the
+// model again on a running engine's memory. Only when Ollama can't be asked does this reply's
+// own load (looker) count.
+func visionLoaded(ctx context.Context, client *OllamaClient, name, looker string) bool {
+	loaded, known := ollamaHas(ctx, client, name)
+	if !known {
+		return looker != ""
+	}
+	return loaded
 }

@@ -607,14 +607,16 @@ func (s *SkillStore) Offered() []Skill {
 	return out
 }
 
-// IndexLines is the list an engine's new chat starts with: one line a skill, its
-// description cut to 60 characters, at most 3,000 characters in all.
-func (s *SkillStore) IndexLines() []string {
+// IndexLinesFor is the list an engine's chat with this tool set starts with: one line a
+// skill, its description cut to 60 characters, at most skillIndexMax in all. A style is
+// only given when called; the skills that ask for characters or assets need set 5's
+// make_assets.
+func (s *SkillStore) IndexLinesFor(set int) []string {
 	var lines []string
 	n := 0
 	for _, sk := range s.Offered() {
-		if sk.Characters || sk.Assets || sk.Style {
-			continue // engines can't ask for characters or assets yet; a style is only given when called
+		if sk.Style || (sk.Characters || sk.Assets) && set < toolSetAssets {
+			continue
 		}
 		line := "- " + sk.Name + ": " + capRunes(sk.Description, skillIndexDesc)
 		if n+len(line)+1 > skillIndexMax {

@@ -696,6 +696,9 @@ func (a *App) handleHeadTry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "That Head isn't installed on this computer.")
 		return
 	}
+	// Typing starts no engine while the Head works here, and one typing started gives way.
+	defer a.engines.HoldTypingStarts()()
+	a.engines.StopAllTyped(r.Context(), nil, true)
 	if req.Image != nil {
 		if _, err := base64.StdEncoding.DecodeString(req.Image.DataBase64); err != nil || req.Image.DataBase64 == "" {
 			writeErr(w, 400, "The picture didn't arrive in one piece.")

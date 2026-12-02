@@ -462,6 +462,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body tr:last-child td { border-bottom: 0; }
 .msg .meta { margin-top: 8px; color: var(--lead); font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .msg .meta .led { width: 7px; height: 7px; }
+.msg .meta .assets-line { flex-basis: 100%; color: var(--ice, var(--lead)); }
 .msg .note { color: var(--amber); font-size: 12.5px; margin-bottom: 6px; }
 .msg .err { color: var(--brick); }
 
@@ -563,6 +564,9 @@ details.tool-call.err > summary { color: var(--amber); }
 .tool-line { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tool-line code { font-size: 12px; padding: 0 4px; border-radius: 4px; background: #24282c; color: var(--silver); }
 .tool-secs { color: var(--lead); flex: none; }
+.tool-seen { flex: none; align-self: center; display: flex; }
+.tool-pic { display: block; padding: 10px 14px; border-top: 1px solid var(--edge-soft); }
+.tool-pic img { display: block; max-width: min(100%, 320px); max-height: 240px; border-radius: 8px; border: 1px solid var(--edge-soft); background: repeating-conic-gradient(#2a2e33 0% 25%, #24282c 0% 50%) 50% / 12px 12px; }
 .tool-result { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 14px; border-top: 1px solid var(--edge-soft);
   color: var(--pewter); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
@@ -864,6 +868,11 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .att-pics .att-spin img { width: 112px; height: 112px; user-select: none; -webkit-user-drag: none; }
 .att-spin:focus-visible { outline: 2px solid var(--silver); outline-offset: 2px; }
 .spin-badge { position: absolute; right: 5px; bottom: 5px; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, .6); color: var(--silver); font-size: 10.5px; pointer-events: none; }
+/* What an engine that sees was shown (engine_pictures.go): an eye on the picture, and a line under them. */
+.att-pics > a { position: relative; display: block; }
+.seen-badge { position: absolute; left: 4px; bottom: 4px; display: flex; padding: 2px 3px; border-radius: 5px; background: rgba(0, 0, 0, .6); pointer-events: none; }
+.seen-badge .chimera-ico, .att-seen .chimera-ico, .tool-seen .chimera-ico { width: 12px; height: 12px; }
+.att-seen { display: flex; align-items: center; gap: 6px; color: var(--lead); font-size: 12px; }
 .spin-view { z-index: 70; }
 .spin-panel { display: grid; grid-template-columns: min-content; gap: 12px; padding: 16px; border-radius: 18px; background: linear-gradient(180deg, #25292e, #1f2226); border: 1px solid var(--edge); box-shadow: 0 30px 80px rgba(0,0,0,.6); max-width: 100%; }
 .spin-stage { border-radius: 12px; cursor: grab; touch-action: none; outline: none; background: repeating-conic-gradient(#2a2e33 0% 25%, #24282c 0% 50%) 50% / 16px 16px; }

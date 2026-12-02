@@ -201,6 +201,7 @@ func (a *App) routes() http.Handler {
 	a.styleRoutes(mux)
 	a.docRoutes(mux)
 	a.shelfRoutes(mux)
+	a.assetToolRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

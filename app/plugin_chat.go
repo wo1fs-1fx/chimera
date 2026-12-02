@@ -52,6 +52,9 @@ func (g *GenManager) runPlugin(gen *generation, req chatReq, text string, img *S
 	defer cancel()
 	gen.mu.Lock()
 	gen.cancelFn = cancel
+	if gen.cancelled { // stopped before it got this far (while an engine gave way, say)
+		cancel()
+	}
 	gen.mu.Unlock()
 	final := g.app.runPluginChat(ctx, gen, req, text, img, data, picked)
 	gen.emit(final)

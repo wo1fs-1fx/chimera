@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -75,6 +76,14 @@ func (a *App) lookAt(ctx context.Context, c resultCheck, goal string, png []byte
 	m, ok := a.lookModel()
 	if !ok {
 		return c
+	}
+	// Beside a running engine the model loads only into memory that isn't the engine's, as
+	// every look does (roomBesideEngines); without room the check stays as it was.
+	if a.engines.AnyRunning() && !ollamaLoaded(ctx, a.ollama.Client(), m.Name) {
+		if ok, why := a.roomBesideEngines(m.SizeBytes); !ok {
+			log.Printf("look: none at the render beside the running engine: %s", why)
+			return c
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookAskTime)
 	defer cancel()

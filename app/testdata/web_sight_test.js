@@ -1,0 +1,348 @@
+// Run by web_sight_test.go with Node. What the chat page shows of an engine that sees pictures
+// (engine_pictures.go): Show pictures in place of Describe pictures for a chat that sees, how
+// many go and why a chat doesn't; the pictures a message showed it first among its thumbnails,
+// as the copies it got, with an eye and a line saying how many and what they took; a tool
+// call's picture in its fold; the window's parts counting them as Chimera sends them; and, for
+// messages, rounds and chats with no picture shown, exactly what the page drew before
+// (pinned by hash from the code before engines could see). Also: the size of each picture being
+// attached, read as Chimera reads it, so a numbered run is counted as the model's list has it, and
+// how much of each row of Session's Files it's seen it was shown.
+"use strict";
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const line = (p) => { const l = app.split("\n").find((x) => x.startsWith(p)); if (!l) throw new Error(`app.js has moved: no line starting ${JSON.stringify(p)}`); return l; };
+const part = (from, to) => {
+  const i = app.indexOf(from), j = app.indexOf(to, i);
+  if (i < 0 || j < i) throw new Error(`app.js has moved: ${JSON.stringify(from)} to ${JSON.stringify(to)} isn't where this check looks`);
+  return app.slice(i, j);
+};
+const fn = (from) => { const i = app.indexOf(from), j = app.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${from}`); return app.slice(i, j + 3); };
+
+// The parts of app.js these come from, with what they need of the page stubbed.
+const doms = { "#sel-think": { value: "high" }, "#prompt": { value: "", focus() {} }, "#sel-model": { value: "" }, "#rail-connectors": {}, "#rail-model": {}, "#rail-files": {}, "#rail-files-count": {} };
+let shown = [], picked = null; // the chat's messages on the page; the engine picked
+const chat = { current: "c1", sess: null, files: [], turnOff: false, describeOff: false, glbOff: false };
+const $ = (s) => doms[s] || { value: "" };
+const $$ = (s) => (s === "#messages .msg" ? shown : []);
+const document = { addEventListener() {} };
+const attachEngine = () => picked;
+const md = (s) => `<p>${s}</p>`;
+const railSess = () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null);
+// Session's parts (railConnectors, railModel, railFiles), for one engine on this computer and no
+// network; and what attaching files draws (counted).
+let railList = [], drawn = 0;
+const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => false, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
+  deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
+  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
+const code = ['"use strict";', "let S = null;",
+  line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
+  line("const FOLDER_ICON = "), line("const EYE_ICON = "), line("const ctxWordK = "), line("const ctxNum = "), fn("function fmtDur("), fn("function listWords("),
+  line("const IMAGE_MAX = "), line("const isPicFile = "), line("const extOf = "), line("const SKILL_ICON = "),
+  part("// list: [{file, path}], path being where", "// For a Head, one picture at a time"),
+  part("const MODEL_EXT = ", "function removeAttachment("),
+  part("// The files attached to a message of yours:", "// Once the message is saved:"),
+  part("function roundHTML(", "function toolCalls("),
+  part("// What the chat sends, part by part", "function renderContext("),
+  part("// Which messages a compaction keeping", "function openCompact("),
+  fn("function railModel("), fn("function railConnectors("),
+  part("function typingStartFor(", "function startEngineAsTyping("), fn("function railFiles("),
+  "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactSpan, railModel, railConnectors, addFiles, railFiles };",
+].join("\n");
+const page = new Function("$", "$$", "chat", "document", "attachEngine", "md", "railSess", ...Object.keys(rail), code)($, $$, chat, document, attachEngine, md, railSess, ...Object.values(rail));
+
+let fails = 0, checks = 0;
+const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
+const has = (html, words, what) => { for (const w of words) check(html.includes(w), `${what}: no ${JSON.stringify(w)} in ${html}`); };
+const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const count = (s, sub) => s.split(sub).length - 1;
+const sum = (c) => c.repeat(64);
+
+// ---------- the switch by the attachments ----------
+const tools = { describe: "qwen3.8:27b", turntables: true };
+const qwen = { id: "qw", name: "Fake Next", model: "engine:qw", tools: true, sees: true, see_max: 6, picture_tokens: 1026 };
+const ds = { id: "ds", name: "Fake Flash", model: "engine:ds", tools: true };
+const file = (p, type = "") => ({ path: p, file: { type } });
+const nine = "abcdefghi".split("").map((c) => file(`shot-${c}.png`, "image/png"));
+const switches = (fs, o = {}) => {
+  page.setS({ attach_tools: "tools" in o ? o.tools : tools });
+  picked = "eng" in o ? o.eng : qwen;
+  chat.sess = o.sess || null;
+  chat.describeOff = !!o.describeOff; chat.turnOff = !!o.turnOff;
+  return page.prepSwitches(fs);
+};
+let h = switches(nine);
+has(h, ['data-prep="describe" checked', ">Show pictures (6 of 9)<", "Fake Next sees each picture itself: up to 6 go with your message", "about 1.0K tokens of its window"], "nine pictures to a new chat with an engine that sees");
+check(!h.includes("Describe pictures"), "it isn't described");
+h = switches(nine, { tools: {} });
+check(h.includes('data-prep="describe" checked') && !h.includes("disabled"), "shown with no vision model on this computer");
+check(switches(nine, { describeOff: true }).includes('data-prep="describe">') && !switches(nine, { describeOff: true }).includes('data-prep="describe" checked'), "switched off for this message");
+check(switches([file("logo.png", "image/png")]).includes(">Show pictures<"), "one picture: no count");
+const run = Array.from({ length: 72 }, (_, i) => file(`turn/f${String(i).padStart(2, "0")}.webp`, "image/webp"));
+check(switches(run.concat([file("a.jpg", "image/jpeg"), file("b.png", "image/png")])).includes(">Show pictures (3)<"), "a numbered run counts once");
+const models = [file("x.obj"), file("y.stl")];
+check(switches([file("a.png", "image/png"), ...models]).includes(">Show pictures (3)<"), "a 3D model's turntable shows its first frame");
+check(switches([file("a.png", "image/png"), ...models], { turnOff: true }).includes(">Show pictures<"), "not with Turntables off");
+check(switches(models).includes(">Show pictures (2)<"), "models alone: their turntables' first frames");
+check(!switches(models, { tools: {} }).includes("Show pictures"), "no Blender for turntables, no pictures from models");
+check(!switches([file("x.svg", "image/svg+xml"), file("notes.txt", "text/plain")]).includes("pictures"), "an SVG goes as its code");
+check(switches([file("pasted", "image/png")]).includes(">Show pictures<"), "a pasted picture with no name, by its type");
+check(switches([file("pasted", "image/png")], { eng: ds }).includes(">Describe pictures<"), "and described for an engine that doesn't see (it had no switch before)");
+// Chats that don't see: an older one on the same engine, one from before notes, one whose engine can't see now.
+h = switches(nine, { sess: { id: "c1", loaded: true, note_for: "qw", tools: true, sees: false } });
+has(h, [">Describe pictures (9)<", "This chat started before Fake Next could see pictures: Update this chat"], "a chat begun on it before it could see");
+check(switches(nine, { sess: { id: "c1", loaded: true, legacy: true } }).includes(">Describe pictures (9)<"), "a chat from before notes");
+check(switches(nine, { sess: { id: "c1", loaded: true, note_for: "qw", tools: true, sees: true } }).includes(">Show pictures (6 of 9)<"), "a chat begun seeing");
+check(switches(nine, { sess: { id: "c1", loaded: true, note_for: "ds", tools: true } }).includes(">Show pictures (6 of 9)<"), "a chat moving to it starts seeing");
+h = switches(nine, { eng: { ...qwen, sees: false, no_sight: "its vision projector isn't at /Volumes/Drive/mm.gguf (is the drive plugged in?)" } });
+has(h, [">Describe pictures (9)<", "Fake Next can&#39;t see pictures now: its vision projector isn&#39;t at /Volumes/Drive/mm.gguf (is the drive plugged in?)"], "set up to see, but it can't now");
+h = switches(nine, { eng: { ...qwen, name: 'Q "<b>x</b>"' } });
+check(h.includes("Q &quot;&lt;b&gt;x&lt;/b&gt;&quot; sees each picture") && !h.includes("<b>x"), "the engine's name is escaped");
+check(switches(nine, { eng: ds }) === switches(nine, { eng: { ...ds, sees: false } }), "an engine without sight: as before");
+
+// What a message's files would show it, as the window line counts them before they're made.
+check(page.showCount(nine, true) === 9, "nine pictures");
+check(page.showCount(run.concat(models), true) === 3 && page.showCount(run.concat(models), false) === 1, "a run once, and the models' turntables only when they're made");
+check(page.showCount(Array.from({ length: 20 }, (_, i) => file(`m${i}-x.obj`)), true) === 12, "12 turntables at most");
+// Runs as the list a model gets has them (attachLines): four or more, one step apart, written one way.
+const seq = (names) => names.map((n) => file(n, "image/png"));
+check(page.showCount(seq(["s1.png", "s2.png", "s3.png"]), false) === 3, "three numbered files are three lines");
+check(page.showCount(seq(["s01.png", "s02.png", "s03.png", "s04.png"]), false) === 1, "four are a run");
+check(page.showCount(seq(["s1.png", "s2.png", "s4.png", "s5.png"]), false) === 4, "not one step apart: four lines");
+check(page.showCount(seq(["s8.png", "s9.png", "s10.png", "s11.png"]), false) === 1, "unpadded, widths may differ");
+check(page.showCount(seq(["s08.png", "s09.png", "s010.png", "s011.png"]), false) === 4, "padded to different widths: four lines");
+check(page.showCount(seq(["a/s1.png", "a/s2.png", "b/s3.png", "b/s4.png"]), false) === 4, "a run is in one folder");
+check(page.showCount(seq(["s1.png", "s2.png", "s3.png", "s4.jpg"]), false) === 4, "and of one kind of file");
+check(switches(seq(["s1.png", "s2.png", "s3.png"])).includes(">Show pictures (3)<") && switches(seq(["s1.png", "s2.png", "s3.png"]), { eng: ds }).includes(">Describe pictures (3)<"), "both switches count lines");
+
+// ---------- chatSees: the chat and its engine ----------
+check(!page.chatSees(null, null) && !page.chatSees(ds, null), "no engine, or one that doesn't see");
+check(page.chatSees(qwen, null), "a new chat");
+check(!page.chatSees(qwen, { legacy: true }), "a chat from before notes");
+check(!page.chatSees(qwen, { note_for: "qw", sees: false }) && page.chatSees(qwen, { note_for: "qw", sees: true }), "a chat begun with it keeps what it began with");
+check(page.chatSees(qwen, { note_for: "ds" }) && page.chatSees(qwen, { note_for: "" }), "a chat moving to it, or never on an engine");
+check(!page.chatSees({ ...qwen, sees: false }, { note_for: "qw", sees: true }), "begun seeing, but it can't see now");
+
+// ---------- a message's files ----------
+const seen = (n, c, more = {}) => ({ n, sum: sum(c), w: 1024, h: 768, tokens: 770, ...more });
+const named = "abcdefghij".split("").map((c) => ({ path: `pic-${c}.png`, kind: "picture", bytes: 1000 }));
+named[7] = { ...named[7], seen: seen(1, "a") };
+named[9] = { ...named[9], seen: seen(2, "b", { w: 512, h: 512, tokens: 258, filled: "dark" }), shows: "a fox" };
+const heic = { path: "photo.heic", kind: "picture", bytes: 900000, seen: seen(3, "c", { tokens: 1026, w: 1024, h: 1024 }) };
+let msg = { role: "user", _session: "c1", attached_in: "/Users/alex/Documents/Chimera/Owls", attached: named.concat([heic, { path: "notes.md", kind: "text", bytes: 10 }]),
+  files_note: "Attached files (12)…\nPictures 1 to 3 were shown to Fake Next with this message, before its words, in that order: copies at most 1,024 px across." };
+h = page.attachedHTML(msg);
+const thumbs = h.slice(h.indexOf('class="att-pics"'), h.indexOf("</div>", h.indexOf('class="att-pics"')));
+check(count(thumbs, "<a ") === 8, `eight thumbnails: ${count(thumbs, "<a ")}`);
+const order = [...thumbs.matchAll(/<img src="([^"]+)"/g)].map((x) => x[1]);
+check(order[0] === `/api/files/c1/${sum("a")}` && order[1] === `/api/files/c1/${sum("b")}` && order[2] === `/api/files/c1/${sum("c")}`, `the three it was shown first, in its order, as its copies: ${order.slice(0, 3)}`);
+check(order[3] === "/api/sessions/c1/attached/pic-a.png" && order[7] === "/api/sessions/c1/attached/pic-e.png", `then the rest as before: ${order.slice(3)}`);
+check(count(thumbs, 'class="seen-badge"') === 3, "an eye on each picture it was shown");
+has(h, ["pic-h.png\nShown to the model as picture 1: a copy 1024 × 768, about 770 tokens of its window",
+  "pic-j.png\nShown to the model as picture 2: a copy 512 × 512, about 258 tokens of its window, its see-through parts on dark grey\na fox",
+  "Shown to Fake Next as 3 pictures, about 2,054 tokens of its window; 8 other pictures went by their facts only", 'class="att-seen"'], "the pictures it was shown");
+check(!h.includes("/attached/photo.heic"), "a HEIC isn't shown by the browser: its copy is");
+check(h.includes("and 1 more") || h.includes(">notes.md<"), "the other files are still named");
+// One picture, a note that doesn't name the engine, and a path that would make a tag.
+h = page.attachedHTML({ role: "user", _session: "c1", attached: [{ path: "<b>x</b>.png", kind: "picture", bytes: 5, seen: seen(1, "d") }], files_note: "Attached file…" });
+has(h, ["Shown to the model as a picture, about 770 tokens of its window<", "&lt;b&gt;x&lt;/b&gt;.png"], "one picture");
+check(!h.includes("<b>x") && !h.includes("other picture"), "escaped, and nothing else to count");
+// A numbered run: the frame it was shown stands for it, wherever it is in the list.
+const frames = Array.from({ length: 5 }, (_, i) => ({ path: `run/f${i}.png`, kind: "picture", bytes: 10 }));
+frames[3] = { ...frames[3], seen: seen(1, "e") };
+h = page.attachedHTML({ role: "user", _session: "c1", attached: frames });
+check(h.includes(`/api/files/c1/${sum("e")}`) && count(h, "<img ") === 1, "one thumbnail for the run, the one it was shown");
+// Three numbered pictures aren't a run to Chimera: each it was shown has its own thumbnail.
+const three = ["s1.png", "s2.png", "s3.png"].map((p, i) => ({ path: p, kind: "picture", bytes: 10, seen: seen(i + 1, String(i + 1)) }));
+h = page.attachedHTML({ role: "user", _session: "c1", attached: three });
+check(count(h, 'class="seen-badge"') === 3 && h.includes("Shown to the model as 3 pictures") && !h.includes("other picture"), "three shown, three thumbnails");
+h = page.attachedHTML({ role: "user", _session: "c1", attached: three.slice(0, 2).concat([{ path: "s3.png", kind: "picture", bytes: 10 }]) });
+has(h, ["Shown to the model as 2 pictures, about 1,540 tokens of its window; 1 other picture went by its facts only"], "two of three shown");
+// A turntable whose first frame it was shown.
+const turn = Array.from({ length: 72 }, (_, i) => ({ path: `x-turntable/f${String(i).padStart(2, "0")}.webp`, kind: "picture", made: "turntable", from: "x.obj", bytes: 9 }));
+turn[0] = { ...turn[0], seen: seen(1, "f", { tokens: 1026 }) };
+h = page.attachedHTML({ role: "user", _session: "c1", attached: [{ path: "x.obj", kind: "3d", bytes: 9, turntable: "x-turntable" }, ...turn, { path: "x-turntable/poster.webp", kind: "picture", made: "turntable", from: "x.obj" }] });
+has(h, ['class="att-spin"', "72 frames, as the model was told about them, and the first was shown to it as a picture (about 1,026 tokens of its window)", '<span class="spin-badge">360°</span><span class="seen-badge">'], "a turntable it was shown");
+has(h, ["Shown to the model as a picture, about 1,026 tokens"], "its line");
+check(!h.includes("other picture"), "its other frames are the same run");
+// A message with no picture shown draws what it did before engines could see.
+const frames72 = (from, dir) => Array.from({ length: 72 }, (_, i) => ({ path: `${dir}/f${String(i).padStart(2, "0")}.webp`, kind: "picture", made: "turntable", from, bytes: 9000 }));
+const plain = { role: "user", _session: "c1", attached_in: "/Users/alex/Documents/Chimera/Owls", files_note: "Attached files (5): …",
+  attached: [{ path: "logo.png", kind: "picture", bytes: 4000, shows: "a black logo, the words \"Acme\"" }, { path: "notes.md", kind: "text", bytes: 300 },
+    { path: "x.obj", kind: "3d", bytes: 1e7, turntable: "x-turntable" }, ...frames72("x.obj", "x-turntable"), { path: "x-turntable/poster.webp", kind: "picture", made: "turntable", from: "x.obj" },
+    { path: "x-web.glb", kind: "3d", made: "glb", from: "x.obj", bytes: 1e6 }, { path: "photo.heic", kind: "picture", bytes: 900000 }] };
+h = page.attachedHTML(plain);
+check(sha(h) === "1ba9ea6b27fa59d7deb6cfef33f8616cb405628c8fee04de80d8c288614a993a", `a message with no picture shown changed: ${h}`);
+check(!h.includes("seen-badge") && !h.includes("att-seen") && !h.includes("/api/files/"), "no eye, no line, no copies");
+
+// ---------- a tool call's picture ----------
+const shot = { name: "check_page", args: { path: "game.html" }, result: "Above is a screenshot of it, shown to you at 1024 × 640 pixels.", shown: "Checked `game.html`", secs: 4, picture: { sum: sum("9"), w: 1024, h: 640, tokens: 642 } };
+h = page.roundHTML({ calls: [shot] }, "c1");
+has(h, [`<a class="tool-pic" href="/api/files/c1/${sum("9")}"`, 'alt="The picture it was shown" loading="lazy"', 'class="tool-seen" title="It was shown a picture with this: 1024 × 640, about 642 tokens of its window"', '<pre class="tool-result">Above is a screenshot'], "check_page's screenshot");
+check(h.indexOf("tool-seen") < h.indexOf("</summary>") && h.indexOf("tool-pic") > h.indexOf("</summary>"), "the eye on its line, the picture in its fold");
+check(!page.roundHTML({ calls: [shot] }, "").includes("tool-pic"), "with no chat to fetch it from, no picture");
+const plainRound = { thinking: "hmm", think_s: 3, text: "Let me look.", calls: [{ name: "read_file", args: { path: "a.txt" }, result: "hello <b>", shown: "Read `a.txt`", secs: 2 }, { name: "look_at", error: true, result: "no room", shown: "Couldn't look at `a.png`" }] };
+h = page.roundHTML(plainRound, "c1");
+check(sha(h) === "231ffb39ddc3b8da8472b8577d6d0ca2390ac1dd46bd03d5da4351f5f0994bdd", `a round with no picture changed: ${h}`);
+
+// ---------- the window's parts ----------
+const user = (content, more = {}) => ({ role: "user", content, ...more });
+const reply = (content, more = {}) => ({ role: "assistant", content, status: "", ...more });
+const look = { name: "look_at", args: { path: "a.png" }, result: "Above is `a.png`.", picture: { sum: sum("1"), w: 640, h: 480, tokens: 302 } };
+const put = (msgs, sess = { id: "c1", loaded: true }) => { shown = msgs.map((m, i) => ({ _m: m, dataset: { index: String(i) } })); chat.sess = sess; };
+const pics = [{ path: "a.png", kind: "picture", seen: seen(1, "1", { tokens: 1026 }) }, { path: "b.png", kind: "picture", seen: seen(2, "2") }, { path: "c.txt", kind: "text" }];
+const msgs = [user("look at these", { attached: pics }), reply("Two pictures.", { rounds: [{ calls: [look] }] })];
+put(msgs);
+const base = page.chatParts(true, undefined);
+let p = page.chatParts(true, true);
+check(p.pictures === 1026 + 770 + 302, `seeing: its pictures and the call's, as recorded: ${p.pictures}`);
+check(p.mine === base.mine && p.calls === base.calls, "and nothing else changes");
+p = page.chatParts(true, false);
+check(p.pictures === 0 && p.mine === base.mine + 23 && p.calls === base.calls + 19, `not seeing: the lines in their place: ${JSON.stringify(p)}`);
+check(base.pictures === 0 && JSON.stringify(page.chatParts(true)) === JSON.stringify(base), "a model that isn't an engine never gets them");
+p = page.chatParts(false, true);
+check(p.pictures === 1026 + 770, "without tools, the rounds don't go, nor their pictures");
+const longer = [user("first"), reply("one")].concat(msgs).concat([user("next"), reply("two")]);
+put(longer, { id: "c1", loaded: true, compact: { upto: 4, after: 200 } });
+check(page.chatParts(true, true).pictures === 0, "a compaction's summary takes the place of the pictures it sums up");
+put(longer, { id: "c1", loaded: true, compact: { upto: 2, after: 200 } });
+check(page.chatParts(true, true).pictures === 1026 + 770 + 302, "the ones after the part it sums up still go");
+put(msgs.concat(Array.from({ length: 40 }, (_, i) => (i % 2 ? reply(`a${i}`) : user(`q${i}`)))));
+check(page.chatParts(true, true).pictures === 0, "past the newest 40 messages, they don't go");
+put([]);
+check(Object.values(page.chatParts(true, true)).every((v) => typeof v === "number"), "only token counts in the parts");
+// The grid: a row for the pictures only when there are some.
+const vals = { system: 1200, tools: 900, notes: 40, summary: 300, mine: 3000, files: 700, skills: 100, replies: 5000, thinking: 800, calls: 2000, draft: 30 };
+h = page.ctxBreakHTML(vals, 32768);
+check(sha(h) === "55589c2807d9cfe81e8d3c31ed8f1230da8ef6cfc8dc77995b80d9f831ad962b" && page.ctxBreakHTML({ ...vals, pictures: 0 }, 32768) === h, `no pictures: the grid as before: ${h}`);
+h = page.ctxBreakHTML({ ...vals, pictures: 2098 }, 32768);
+has(h, ["<span>Pictures it's shown</span><b>2.0K</b>", 'title="Pictures it&#39;s shown"'], "a row and squares for the pictures");
+check(h.indexOf("Notes on your files") < h.indexOf("Pictures it") && h.indexOf("Pictures it") < h.indexOf("Skills it was given"), "after the notes on your files");
+
+// ---------- a chat begun seeing whose engine can't see now ----------
+const toolNames = ["list_files", "read_file", "search_files", "look_at", "write_file", "edit_file", "run_script", "check_page"];
+const blindQw = { ...qwen, sees: false, no_sight: "its vision projector isn't at /Volumes/Drive/mm.gguf (is the drive plugged in?)", tool_names: toolNames };
+const begun = (more = {}) => ({ id: "c1", loaded: true, note_for: "qw", tools: true, tool_names: toolNames, sees: true, ...more });
+check(page.chatBlind(blindQw, begun()), "begun seeing on it, and it can't see now");
+check(!page.chatBlind(qwen, begun()), "begun seeing on it, and it sees");
+check(!page.chatBlind(blindQw, begun({ note_for: "ds" })), "begun on another engine");
+check(!page.chatBlind(blindQw, { id: "c1", loaded: true, legacy: true }), "a chat from before notes");
+check(!page.chatBlind(blindQw, begun({ sees: false })), "begun blind");
+check(!page.chatBlind(blindQw, null) && !page.chatBlind(null, begun()), "a new chat, or no engine");
+// Session's Connectors: look_at and check_page say it can't be shown pictures now, and why (Go's
+// blind), not that a vision model looks for it; Model says its pictures go as a line.
+const connectors = (eng, sess) => {
+  page.setS({ engines: [eng], attach_tools: { describe: "qwen3.8:27b", turntables: true }, device: { id: "me" } });
+  chat.sess = sess;
+  page.railConnectors(eng, false);
+  return doms["#rail-connectors"]._html;
+};
+const rowOf = (h, tool) => { const i = h.indexOf(`<code>${tool}</code>`); return i < 0 ? "" : h.slice(h.lastIndexOf("<li", i), h.indexOf("</li>", i)); };
+h = connectors(blindQw, begun());
+has(rowOf(h, "look_at"), ['<li class="off">', "can&#39;t show it pictures now: its vision projector isn&#39;t at /Volumes/Drive/mm.gguf (is the drive plugged in?)"], "look_at in a chat begun seeing, its engine's drive gone");
+check(!h.includes("through qwen3.8"), `no vision model looks for it: ${rowOf(h, "look_at")}`);
+has(rowOf(h, "check_page"), ["opens its pages in a hidden Chrome (it can&#39;t see the screenshot now)"], "check_page then");
+check(rowOf(connectors({ ...blindQw, no_sight: "" }, begun()), "look_at").includes("can&#39;t show it pictures now: its server is running without its vision projector"), "its server running without its projector");
+check(rowOf(connectors({ id: "qw", name: "Fake Next", model: "engine:qw", tools: true, tool_names: toolNames }, begun()), "look_at").includes("can&#39;t show it pictures now: engines.json names no vision projector for it now"), "no projector named now");
+h = connectors({ ...qwen, tool_names: toolNames }, begun());
+check(rowOf(h, "look_at").includes("shows it a picture itself") && !rowOf(h, "look_at").includes('class="off"') && rowOf(h, "check_page").includes("and sees a screenshot"), "a chat that sees: as before");
+h = connectors(blindQw, begun({ sees: false }));
+check(rowOf(h, "look_at").includes("pictures, through qwen3.8:27b") && rowOf(h, "check_page").includes("hidden Chrome</span>"), `a chat begun blind: as before: ${rowOf(h, "look_at")}`);
+chat.sess = begun();
+page.railModel(blindQw, false);
+check(doms["#rail-model"]._html.includes("This chat's pictures go to it as a line saying they can't reach it, until it can see again."), "Model: its pictures go as a line");
+chat.sess = begun({ note_for: "ds" });
+page.railModel(blindQw, false);
+check(!doms["#rail-model"]._html.includes("go to it as a line"), "Model: not for a chat begun elsewhere");
+
+// ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
+const span = (eng, sess, pictures = true) => {
+  const strip = (m) => (pictures ? m : { ...m, attached: (m.attached || []).map(({ seen, ...f }) => f), rounds: (m.rounds || []).map((r) => ({ ...r, calls: r.calls.map(({ picture, ...c }) => c) })) });
+  page.setS({ engines: eng ? [eng] : [] });
+  put([user("first"), reply("ok"), user("look at these", { attached: pics }), reply("Two pictures.", { rounds: [{ calls: [look] }] }), user("next"), reply("two")].map(strip), sess);
+  return page.compactSpan(1);
+};
+const adds = (eng, sess) => span(eng, sess).tokens - span(eng, sess, false).tokens;
+check(span(qwen, begun()).upto === 4, "keeping the newest exchange sums up messages 2 to 4");
+check(adds(qwen, begun()) === 1026 + 770 + 302, `a chat that sees, on an engine that sees: ${adds(qwen, begun())}`);
+check(adds(qwen, begun({ tools: false })) === 1026 + 770, `without its tools, its rounds don't go: ${adds(qwen, begun({ tools: false }))}`);
+check(adds(qwen, begun({ sees: false })) === 23 + 19, `a chat begun blind: ${adds(qwen, begun({ sees: false }))}`);
+check(adds(blindQw, begun()) === 23 + 19, `its engine can't see now: ${adds(blindQw, begun())}`);
+check(adds(blindQw, begun({ tools: false })) === 23, `its engine can't see now, without tools: ${adds(blindQw, begun({ tools: false }))}`);
+check(adds(null, begun()) === 23 + 19, "its engine gone from engines.json: the lines");
+check(adds(qwen, { id: "c1", loaded: true, note_for: "" }) === 0 && adds(qwen, { id: "c1", loaded: true, legacy: true }) === 0, "never on an engine, or from before notes");
+check(adds(qwen, begun()) === adds(qwen, begun({ note_for: "qw" })) && span(blindQw, begun()).tokens !== span(qwen, begun()).tokens, "it goes by the chat's own engine");
+
+// ---------- Session → Files it's seen: how much of each row it was shown ----------
+const railRows = (msgs) => {
+  railList = msgs;
+  page.railFiles();
+  const out = {};
+  for (const m of (doms["#rail-files"]._html || "").matchAll(/<li>(?:<a href="([^"]*)"[^>]*>)?(?:(?!<li>).)*?<bdi>([^<]*)<\/bdi><\/span><span class="how">([^<]*)<\/span>/gs)) out[m[2]] = { how: m[3], pic: m[1] || "" };
+  return out;
+};
+const pic = (path, n, c) => ({ path, kind: "picture", bytes: 1000, ...(n ? { seen: seen(n, c) } : {}) });
+let rows = railRows([{ role: "user", attached: [pic("s1.png", 1, "a"), pic("s2.png", 2, "b"), pic("s3.png", 3, "c")] }]);
+check((rows["s….png"] || {}).how === "3 files, all shown", `three numbered pictures, all shown: ${JSON.stringify(rows)}`);
+rows = railRows([{ role: "user", attached: [pic("s1.png"), pic("s2.png", 1, "b"), pic("s3.png", 2, "c")] }]);
+check((rows["s….png"] || {}).how === "3 files, 2 shown", `the first unreadable, the other two shown: ${JSON.stringify(rows)}`);
+rows = railRows([{ role: "user", attached: Array.from({ length: 72 }, (_, i) => pic(`turn/f${String(i).padStart(2, "0")}.webp`, i ? 0 : 1, "f")) }]);
+check((rows["turn/f….webp"] || {}).how === "72 files, first shown", `a numbered run, shown by its first frame: ${JSON.stringify(rows)}`);
+rows = railRows([{ role: "user", attached: ["IMG_1234.HEIC", "IMG_1240.HEIC", "IMG_1251.HEIC"].map((p, i) => pic(p, i + 1, "abc"[i])) }]);
+check((rows["IMG_….HEIC"] || {}).how === "3 files, all shown" && rows["IMG_….HEIC"].pic === `/api/files/c1/${sum("a")}`, `photos a browser can't show, the first one it was shown standing for them: ${JSON.stringify(rows)}`);
+check(railRows([{ role: "user", attached: [pic("a.png", 1, "a"), pic("b.png")] }])["a.png"].how === "1000 bytes, shown", "a picture on its own: as before");
+railList = [];
+
+// ---------- the pictures being attached: their sizes, read as Chimera reads them ----------
+// The headers of pictures as attach_facts.go reads them: a PNG's IHDR, a JPEG's SOF0 after an EXIF
+// turn, a GIF's screen and a WebP's VP8X.
+const pngHead = (w, h) => { const b = new Uint8Array(33), v = new DataView(b.buffer); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]); v.setUint32(16, w); v.setUint32(20, h); b[24] = 8; b[25] = 6; return b; };
+const jpegHead = (w, h, turn = 0) => {
+  const out = [0xff, 0xd8];
+  if (turn) { // "Exif\0\0", then a TIFF header (big-endian) and one entry: Orientation = turn
+    const seg = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0];
+    out.push(0xff, 0xe1, 0, seg.length + 2, ...seg);
+  }
+  out.push(0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 12);
+  return new Uint8Array(out);
+};
+const gifHead = (w, h) => new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, w & 255, w >> 8, h & 255, h >> 8, 0, 0, 0]);
+const webpHead = (w, h) => { const b = new Uint8Array(30); b.set(Buffer.from("RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0", "latin1")); b.set([(w - 1) & 255, ((w - 1) >> 8) & 255, (w - 1) >> 16, (h - 1) & 255, ((h - 1) >> 8) & 255, (h - 1) >> 16], 24); return b; };
+const draft = (name, bytes, type = "image/png") => ({ path: name, file: new File([bytes], name.split("/").pop(), { type }) });
+const sizes = () => chat.files.map((x) => `${x.width}×${x.height}`).join(" ");
+(async () => {
+  chat.files = [];
+  let before = drawn;
+  await page.addFiles(["ref1.png", "ref2.png", "ref3.png", "ref4.png"].map((n, i) => draft(n, pngHead(100 * (i + 1), 80))));
+  check(page.showCount(chat.files, false) === 4, `four numbered pictures of different sizes are four lines: ${page.showCount(chat.files, false)} (${sizes()})`);
+  check(chat.files.every((x) => x.kind === "picture" && x.height === 80) && chat.files[3].width === 400 && drawn === before + 2, `their sizes, and drawn again once read: ${sizes()}, drawn ${drawn - before}`);
+  chat.files = [];
+  await page.addFiles(["f01.png", "f02.png", "f03.png", "f04.png", "f05.png"].map((n) => draft(`spin/${n}`, pngHead(320, 240))));
+  check(page.showCount(chat.files, false) === 1, `frames of one size are one run: ${page.showCount(chat.files, false)} (${sizes()})`);
+  chat.files = [];
+  await page.addFiles(["IMG_2041.JPG", "IMG_2042.JPG", "IMG_2043.JPG", "IMG_2044.JPG"].map((n, i) => draft(n, jpegHead(400, 300, i === 1 ? 6 : 0), "image/jpeg")));
+  check(page.showCount(chat.files, false) === 4 && sizes() === "400×300 300×400 400×300 400×300", `phone photos, one held upright: ${page.showCount(chat.files, false)} (${sizes()})`);
+  chat.files = [];
+  await page.addFiles([draft("a.gif", gifHead(7, 9), "image/gif"), draft("b.webp", webpHead(640, 480), "image/webp"), draft("c.png", new TextEncoder().encode("not a picture")), draft("d.txt", new TextEncoder().encode("hi"), "text/plain")]);
+  check(sizes() === "7×9 640×480 undefined×undefined undefined×undefined" && !chat.files[2].kind && !chat.files[3].kind, `a GIF's and a WebP's sizes, and none for what isn't one: ${sizes()}`);
+  // JPEGs whose size isn't in their first 64 KB (two long XMP segments before it, as Photoshop
+  // writes a long history), or comes after fill bytes, or after a comment and stray bytes (with an
+  // FF 00): read on, as Go's image/jpeg reads them, so five of one size are one run, as the model's
+  // list has them. One held upright is turned as the EXIF in its first 64 KB says.
+  const cat = (...ps) => { const out = new Uint8Array(ps.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of ps) { out.set(p, o); o += p.length; } return out; };
+  const sofAt = (j) => j.findIndex((v, k) => v === 0xff && j[k + 1] === 0xc0);
+  const xmp = (n) => { const s = new Uint8Array(n).fill(0x61); s.set([0xff, 0xe1, (n - 2) >> 8, (n - 2) & 255]); s.set(new TextEncoder().encode("http://ns.adobe.com/xmp/extension/\0"), 4); return s; };
+  const longHead = (w, h, turn = 0) => { const j = jpegHead(w, h, turn); return cat(j.subarray(0, sofAt(j)), xmp(40000), xmp(40000), j.subarray(sofAt(j))); };
+  const beforeSOF = (w, h, bytes) => { const j = jpegHead(w, h); return cat(j.subarray(0, sofAt(j)), new Uint8Array(bytes), j.subarray(sofAt(j))); };
+  chat.files = [];
+  await page.addFiles([jpegHead(640, 480), longHead(640, 480), beforeSOF(640, 480, [0xff, 0xff]), longHead(640, 480), beforeSOF(640, 480, [0xff, 0xfe, 0, 4, 0x68, 0x69, 0x12, 0x34, 0xff, 0x00])]
+    .map((b, i) => draft(`IMG_000${i + 1}.JPG`, b, "image/jpeg")));
+  check(page.showCount(chat.files, false) === 1 && sizes() === "640×480 640×480 640×480 640×480 640×480",
+    `five of one size, two with it past 64 KB, one after fill bytes and one after stray bytes, are one run: ${page.showCount(chat.files, false)} (${sizes()})`);
+  chat.files = [];
+  const pixelsFirst = cat(new Uint8Array([0xff, 0xd8]), xmp(35000), xmp(35000), new Uint8Array([0xff, 0xda, 0, 12, 1, 1, 0, 0, 0x3f, 0, 0, 0, 0, 0]), jpegHead(640, 480).subarray(2));
+  await page.addFiles([draft("upright.jpg", longHead(400, 300, 6), "image/jpeg"), draft("pixels-first.jpg", pixelsFirst, "image/jpeg")]);
+  check(sizes() === "300×400 undefined×undefined", `held upright, its size past 64 KB, and one whose pixels come before its size (Go finds none): ${sizes()}`);
+  chat.files = [];
+  console.log(`${checks - fails} of ${checks} checks passed`);
+  process.exit(fails ? 1 : 0);
+})().catch((err) => { console.log("FAIL:", (err && err.stack) || err); process.exit(1); });

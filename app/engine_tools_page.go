@@ -9,7 +9,8 @@ package main
 // gets a fresh profile (none of the person's) and is stopped, with everything it
 // started, when the call ends. The screenshot is kept in Chimera's data folder
 // (page-checks/), not the chat's, and a vision model looks at it only when there's room
-// beside the engine, as for look_at.
+// beside the engine, as for look_at. An engine that sees (Dec 1) gets the screenshot
+// itself instead, its copy kept with the chat (showShot).
 
 import (
 	"bytes"
@@ -544,21 +545,35 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if logs > 0 {
 		fmt.Fprintf(&b, "It logged %s to the console besides.\n", countOf(logs, "other line", "other lines"))
 	}
-	// What it looks like, when a vision model has room.
+	// What it looks like: shown to an engine that sees, else when a vision model has room.
 	if len(shot) > 0 && shotPath != "" {
-		q := strings.TrimSpace(a.Question)
-		if q == "" {
-			q = "What does this page show? Does anything look broken, missing, unstyled, cut off or blank?"
-		}
-		ts.say("Looking at a screenshot of " + rel + "…")
-		ans, who, why := ts.askAboutShot(ctx, shotPath, q)
-		switch {
-		case ans != "":
-			fmt.Fprintf(&b, "%s, a vision model on this computer, looked at a screenshot of it and answered:\n%s\n", who, ans)
-		case why != "":
-			b.WriteString("Nothing looked at the screenshot: " + why + ".\n")
+		if ts.showsPictures() {
+			b.WriteString(ts.showShot(ctx, rel, shotPath) + "\n")
+		} else {
+			q := strings.TrimSpace(a.Question)
+			if q == "" {
+				q = "What does this page show? Does anything look broken, missing, unstyled, cut off or blank?"
+			}
+			ts.say("Looking at a screenshot of " + rel + "…")
+			ans, who, why := ts.askAboutShot(ctx, shotPath, q)
+			switch {
+			case ans != "":
+				fmt.Fprintf(&b, "%s, a vision model on this computer, looked at a screenshot of it and answered:\n%s\n", who, ans)
+			case why != "":
+				b.WriteString("Nothing looked at the screenshot: " + why + ".\n")
+			}
 		}
 		fmt.Fprintf(&b, "The screenshot is kept outside the chat's folder, at %s.", shotPath)
+	} else if ts.showsPictures() {
+		// The seeing definition and note promise a screenshot with the result: why none is shown.
+		switch {
+		case len(shot) > 0: // taken, but it couldn't be kept (keepShot)
+			b.WriteString("The screenshot couldn't be shown to you: Chimera couldn't keep it.\n")
+		case cctx.Err() != nil:
+			b.WriteString("No screenshot could be taken of it: Chrome didn't give one before check_page's time ran out (a script that never stops keeps it from drawing the page), so none is shown to you.\n")
+		default:
+			b.WriteString("No screenshot could be taken of it: Chrome didn't give one, so none is shown to you.\n")
+		}
 	}
 	problems := len(exceptions) + len(errs) + len(failed)
 	short := "no errors"
@@ -667,8 +682,40 @@ func blankWords(png []byte, hasContent bool) string {
 	return ""
 }
 
+// showShot is check_page's screenshot for a chat whose engine sees (Dec 1): it goes to the
+// model itself, before the result, as a copy kept with the chat (page-checks/ keeps only the
+// newest screenshots, and a later turn sends this one again). It says what was shown, or why
+// nothing was; a screenshot this reply showed already isn't sent again.
+func (ts *toolSet) showShot(ctx context.Context, rel, file string) string {
+	if !ts.sees {
+		return "The screenshot can't be shown to you in this reply: " + strings.TrimSuffix(ts.blind, ".") + "."
+	}
+	st, err := os.Stat(file)
+	if err != nil {
+		return "The screenshot couldn't be shown to you (" + err.Error() + ")."
+	}
+	x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
+	data, w, h, _, err := engineCopy(ctx, file, x)
+	if err != nil {
+		return "The screenshot couldn't be shown to you (" + strings.TrimSuffix(err.Error(), ".") + ")."
+	}
+	p, err := ts.pictures.keep(data, w, h, "", ts.limit)
+	if err != nil {
+		return "The screenshot couldn't be shown to you: Chimera couldn't keep its copy with the chat (" + err.Error() + ")."
+	}
+	if ts.shown == nil {
+		ts.shown = map[string]string{}
+	}
+	if was, ok := ts.shown[p.Sum]; ok {
+		return "The screenshot looks just like " + was + ", which was shown to you earlier in this reply, above."
+	}
+	ts.shown[p.Sum] = "the screenshot of `" + rel + "`"
+	ts.lastPic = &p
+	return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels (the page ran at %d × %d).", w, h, pageW, pageH)
+}
+
 // askAboutShot has the vision model answer a question about a screenshot, on the
-// look_at rule: only if it's loaded (by this reply or anything else) or there's room
+// look_at rule: only if Ollama has it loaded now (visionLoaded) or there's room
 // beside the engine. It gives the answer and the model, or why nothing looked.
 func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, model, why string) {
 	if ts.app == nil {
@@ -679,11 +726,15 @@ func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, mo
 		return "", "", "there's no vision model on this computer (Chimera looks with qwen3.8 from Ollama)"
 	}
 	client := ts.app.ollama.Client()
-	loaded := ts.looker != "" || ollamaLoaded(ctx, client, m.Name)
+	loaded := visionLoaded(ctx, client, m.Name, ts.looker)
 	if !loaded {
-		free, known := freeMemoryNow()
-		if ok, w := roomBeside(m.SizeBytes, free, known); !ok {
-			return "", "", fmt.Sprintf("there isn't room in memory for %s beside %s right now (%s)", m.Name, ts.engine, w)
+		if ok, w := ts.app.roomBesideEngines(m.SizeBytes); !ok {
+			// As look_at says (noRoomToLook): unlikely to change in this reply, so a check of the
+			// page again only for a look would be wasted; one after a change still finds its errors.
+			ts.noLook = noLookWhy
+			return "", "", fmt.Sprintf("the vision model, %s, has no room in memory beside you, %s (%s). "+
+				"That's unlikely to change before this reply ends, so don't check the page again only for a look: go by the errors and text above",
+				m.Name, ts.engine, w)
 		}
 	}
 	st, err := os.Stat(file)
@@ -708,6 +759,7 @@ func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, mo
 		}
 		return "", "", fmt.Sprintf("%s couldn't answer (%v)", m.Name, err)
 	}
+	ts.noLook = "" // it's loaded now: looks work again in this reply
 	if ans = strings.TrimSpace(ans); ans == "" {
 		return "", "", m.Name + " said nothing about it"
 	}

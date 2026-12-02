@@ -1,0 +1,1133 @@
+package main
+
+// asset_tools.go: one-click installs, on the Models page, of the picture and 3D tools
+// that game assets are made with (assets_make.go), so another Mac in the network can
+// make them without a Terminal: Z-Image Turbo (mflux and its 33 GB model) and
+// Hunyuan3D 2.1's shape model (the Mac port, a Python of its own and 8 GB of weights),
+// each with the Head that runs it, which Chimera carries (builtin-heads/, copies of the
+// repo's heads/). On Nov 30 the person set their MacBook up by hand from a zip and had
+// to install mflux and fetch the right Hunyuan3D model themselves; this does it.
+//
+// Everything lands where the Heads look by default and where
+// scripts/chimera-studio-install.sh puts it: mflux as a uv tool (~/.local/bin), the
+// picture model in the Hugging Face cache, the port in ~/chimera-tools/hunyuan3d-2.1-mac,
+// rembg's model in ~/.u2net. uv itself is Chimera's own copy, fetched once into the data
+// folder and checked. Versions are pinned to what runs on the Studio: mflux 0.24.0, the
+// model revisions below (the Studio's 3D weights match them byte for byte), the port
+// and Tencent's code at the commits the Studio's script pins, and the port's Python
+// packages as frozen from its working venv (asset_tools_hunyuan3d.txt).
+//
+// Only shapes: game assets ask the 3D Head for untextured meshes, and texturing needs
+// another 15 GB and a compiled extension (the Studio's script still installs it).
+// Mac only for now: on Windows these run through ComfyUI and a Hunyuan3D server, which
+// the panel says.
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed builtin-heads
+var builtinHeads embed.FS
+
+//go:embed asset_tools_hunyuan3d.txt
+var hunyuanConstraints string
+
+const (
+	uvVersion    = "0.13.5"
+	mfluxVersion = "0.24.0"
+
+	hyPortRepo     = "VladimirTalyzin/hunyuan3d-2.1-mac"
+	hyPortSHA      = "6f4b63bd6419406f40291bca23a7c849bcaae2a3" // as scripts/chimera-studio-install.sh pins them
+	hyUpstreamRepo = "Tencent-Hunyuan/Hunyuan3D-2.1"
+	hyUpstreamSHA  = "82920d643c0dc2f7bfd7255f45f62d386edfe60c"
+)
+
+// What's fetched besides the models, and where from (tests stand in their own).
+var (
+	githubBase   = "https://github.com"
+	codeloadBase = "https://codeload.github.com"
+
+	uvTarSize   int64 = 14365303
+	uvTarSHA256       = "743f85035a1996ecb350659e01cd9faea9709829be09b1b4b03c73eaf3c9cd73" // uv-aarch64-apple-darwin.tar.gz, from its release
+
+	u2netSize   int64 = 175997641 // rembg's background model, as rembg itself fetches it
+	u2netSHA256       = "8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491"
+
+	// freeSpace is the room on the volume a path is on (tests make it small).
+	freeSpace = diskFreeBytes
+)
+
+// zimageModel is the files mflux reads (the repository's pictures and PDF in assets/ left
+// out).
+var zimageModel = hfModel{Repo: "Tongyi-MAI/Z-Image-Turbo", Rev: "f332072aa78be7aecdf3ee76d5c247082da564a6", Files: []hfFile{
+	{Path: "README.md", Size: 13684, Blob: "352aecd07acc46ad96d42ae6a7ef62f8f17172d5"},
+	{Path: "model_index.json", Size: 467, Blob: "570c63a7c5580f63d0a8ed622324f50015dcf914"},
+	{Path: "scheduler/scheduler_config.json", Size: 173, Blob: "2349bc43351afa730341d07dd44fce4ace1c4257"},
+	{Path: "text_encoder/config.json", Size: 726, Blob: "e49eccdc32f36da9c09cfa0e737084f9e0105e5e"},
+	{Path: "text_encoder/generation_config.json", Size: 239, Blob: "20a8a9156fc8c3f25295ca067f61fdf120d517c5"},
+	{Path: "text_encoder/model-00001-of-00003.safetensors", Size: 3957900840, SHA256: "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"},
+	{Path: "text_encoder/model-00002-of-00003.safetensors", Size: 3987450520, SHA256: "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"},
+	{Path: "text_encoder/model-00003-of-00003.safetensors", Size: 99630640, SHA256: "7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52"},
+	{Path: "text_encoder/model.safetensors.index.json", Size: 32819, Blob: "95c0a0059df040d75dc6c396b174382cf61d2f91"},
+	{Path: "tokenizer/merges.txt", Size: 1671853, Blob: "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"},
+	{Path: "tokenizer/tokenizer.json", Size: 11422654, SHA256: "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"},
+	{Path: "tokenizer/tokenizer_config.json", Size: 9732, Blob: "417d038a63fa3de29cfde265caedae14d1a58d92"},
+	{Path: "tokenizer/vocab.json", Size: 2776833, Blob: "4783fe10ac3adce15ac8f358ef5462739852c569"},
+	{Path: "transformer/config.json", Size: 473, Blob: "c579190a5e03d602a2fd9647221c9d0d9441f150"},
+	{Path: "transformer/diffusion_pytorch_model-00001-of-00003.safetensors", Size: 9973693184, SHA256: "95facd593e2549e8252acb571c653d57f7ddb7f1060d4e81712f152555a88804"},
+	{Path: "transformer/diffusion_pytorch_model-00002-of-00003.safetensors", Size: 9973714824, SHA256: "a4bbe43ee184a1fb5af4b412d27555f532893bdc3165b1149e304ed82b5d7015"},
+	{Path: "transformer/diffusion_pytorch_model-00003-of-00003.safetensors", Size: 4672282880, SHA256: "aba4e37a590e63210878160a718d916d80398f4e1f78ab6c9b2b2a00d92769fa"},
+	{Path: "transformer/diffusion_pytorch_model.safetensors.index.json", Size: 48969, Blob: "a3cadc1ed28e334ef58d4e6bbda107e25168ef47"},
+	{Path: "vae/config.json", Size: 805, Blob: "894fa30ac1950cef422189d2d4cef11043c62875"},
+	{Path: "vae/diffusion_pytorch_model.safetensors", Size: 167666902, SHA256: "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"},
+}}
+
+// hunyuanModel is Hunyuan3D 2.1's shape model, as the port's install.sh fetches it
+// (its paint model left out).
+var hunyuanModel = hfModel{Repo: "tencent/Hunyuan3D-2.1", Rev: "0b94677654c57bb9a6b6845cd7b704ccf551d327", Files: []hfFile{
+	{Path: "README.md", Size: 3998, Blob: "cbae35b1bdbe05e418205b0421a0a04f5f76849f"},
+	{Path: "hunyuan3d-dit-v2-1/config.yaml", Size: 2078, Blob: "695b7d5c6ba96a7f1f849430da23b21c682d8116"},
+	{Path: "hunyuan3d-dit-v2-1/model.fp16.ckpt", Size: 7366389768, SHA256: "6b519fc7242f78e9b5f47ea4d55668fe3d944a2d27332f4ca68d29a6ff603f5e"},
+	{Path: "hunyuan3d-vae-v2-1/config.yaml", Size: 409, Blob: "2421cf01f208851258a045d3d85ac4a01f93b6ed"},
+	{Path: "hunyuan3d-vae-v2-1/model.fp16.ckpt", Size: 655648152, SHA256: "5cbe97f25e6e7abd4bccc80ab07524ec0c86d24118486a9ba49bb5dfb070288a"},
+}}
+
+// assetToolSpec is one tool the Models page offers to install.
+type assetToolSpec struct {
+	ID, Name, What, Head, License string
+	From                          string  // where it downloads from, for the page's question
+	SizeGB                        float64 // about what it takes once installed
+}
+
+var assetToolSpecs = []assetToolSpec{
+	{ID: "zimage", Name: "Z-Image Turbo pictures", Head: "zimage-mac", SizeGB: 34, From: "Hugging Face, GitHub and the Python package index",
+		What:    "Draws pictures from words, and new versions of a picture: game props, plants, ground and sky, and characters' drawings. mflux and its model, on this Mac's GPU.",
+		License: "Z-Image Turbo is under the Apache 2.0 licence."},
+	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
+		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
+		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
+	// No Head of its own: rembg's model, which Hunyuan3D's Head (and the rig Head, and a
+	// 3D Head made by hand on the same port) cuts the object out of its picture with.
+	// Hunyuan3D's install gets it too; the person asked for a button of its own (Nov 30).
+	{ID: "rembg", Name: "Background remover", SizeGB: 0.18, From: "rembg's page on GitHub",
+		What:    "Cuts the object out of its picture before a 3D shape is built from it: rembg's u2net model, which the Hunyuan3D Heads use. Hunyuan3D's install gets it too.",
+		License: "U²-Net is under the Apache 2.0 licence."},
+}
+
+// assetPlatform is the system the installs are for (tests set "windows/amd64" to try the
+// PC's route on a Mac with stand-ins).
+var assetPlatform = runtime.GOOS + "/" + runtime.GOARCH
+
+func assetOnWindows() bool { return assetPlatform == "windows/amd64" }
+
+// toolSpecs is the tools this system installs: a Mac's, or a Windows PC's (asset_tools_win.go).
+func toolSpecs() []assetToolSpec {
+	if assetOnWindows() {
+		return assetToolSpecsWin
+	}
+	return assetToolSpecs
+}
+
+func assetToolSpecOf(id string) (assetToolSpec, bool) {
+	for _, s := range toolSpecs() {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return assetToolSpec{}, false
+}
+
+// assetToolsUnsupported says why the installs can't run on this computer ("" on a Mac
+// with Apple silicon).
+func assetToolsUnsupported() string {
+	switch {
+	case assetPlatform == "darwin/arm64", assetOnWindows():
+		return ""
+	case strings.HasPrefix(assetPlatform, "windows/"):
+		return "These installs need a Windows PC with an Intel or AMD processor and an NVIDIA card."
+	case strings.HasPrefix(assetPlatform, "darwin/"):
+		return "These need a Mac with Apple silicon."
+	}
+	return "These installs are for Macs with Apple silicon and Windows PCs with NVIDIA cards for now."
+}
+
+// assetToolsWhyNot is assetToolsUnsupported, and on Windows a PC with no NVIDIA card.
+func (a *App) assetToolsWhyNot() string {
+	if why := assetToolsUnsupported(); why != "" {
+		return why
+	}
+	if assetOnWindows() && runtime.GOOS == "windows" && !a.hasNvidia() {
+		return "These need an NVIDIA graphics card, and Chimera found none on this PC."
+	}
+	return ""
+}
+
+// assetToolPaths is where each part goes, as the Heads look for them (their environment
+// variables first).
+type assetToolPaths struct {
+	home, mflux, hub, port, u2net, uv string
+	zimageWin, hunyuanWin             string // a Windows PC's tools (asset_tools_win.go)
+}
+
+func (a *App) assetToolPaths() assetToolPaths {
+	home, _ := os.UserHomeDir()
+	env := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return homePath(v)
+		}
+		return def
+	}
+	return assetToolPaths{
+		home:  home,
+		mflux: env("MFLUX_BIN", filepath.Join(home, ".local", "bin", "mflux-generate-z-image-turbo")),
+		hub:   hfCacheDir(),
+		port:  env("HUNYUAN3D_MAC_DIR", filepath.Join(home, "chimera-tools", "hunyuan3d-2.1-mac")),
+		u2net: filepath.Join(env("U2NET_HOME", filepath.Join(home, ".u2net")), "u2net.onnx"),
+		uv:    filepath.Join(a.dataDir, "tools", "uv", uvExe()),
+
+		zimageWin:  env("ZIMAGE_WIN_DIR", filepath.Join(home, "chimera-tools", "zimage-win")),
+		hunyuanWin: env("HUNYUAN3D_WIN_DIR", filepath.Join(home, "chimera-tools", "hunyuan3d-win")),
+	}
+}
+
+func uvExe() string {
+	if assetOnWindows() {
+		return "uv.exe"
+	}
+	return "uv"
+}
+
+func (p assetToolPaths) weights() string { return filepath.Join(p.port, "weights", "Hunyuan3D-2.1") }
+func (p assetToolPaths) venvPython() string {
+	return filepath.Join(p.port, "venv", "bin", "python")
+}
+
+// codeThere: the port's code and Tencent's inside it.
+func (p assetToolPaths) codeThere() bool {
+	return fileExists(filepath.Join(p.port, "paint.py")) && fileExists(filepath.Join(p.port, "requirements_mac.txt")) &&
+		fileExists(filepath.Join(p.port, "Hunyuan3D-2.1", "hy3dshape", "hy3dshape", "pipelines.py"))
+}
+
+// packagesMark is the file that says the port's Python has the pinned packages.
+func (p assetToolPaths) packagesMark() string {
+	return filepath.Join(p.port, "venv", ".chimera-packages")
+}
+
+func constraintsSum() string {
+	h := sha256.Sum256([]byte(hunyuanConstraints))
+	return hex.EncodeToString(h[:])
+}
+
+func (p assetToolPaths) packagesThere() bool {
+	b, err := os.ReadFile(p.packagesMark())
+	return err == nil && strings.TrimSpace(string(b)) == constraintsSum() && fileExists(p.venvPython())
+}
+
+// toolNeed is what an install would still add: in words, and the bytes it downloads
+// and the room it takes besides.
+type toolNeed struct {
+	parts       []string
+	bytes, room int64
+}
+
+func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
+	var n toolNeed
+	if assetOnWindows() && id != "rembg" {
+		n = a.winNeed(id, p)
+		id = "" // the Head's part below
+	}
+	switch id {
+	case "zimage":
+		if !fileExists(p.mflux) {
+			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
+		}
+		if left := zimageModel.missingInCache(p.hub); left > 0 {
+			n.parts, n.bytes = append(n.parts, "the model ("+gbWords(left)+")"), n.bytes+left
+		}
+	case "hunyuan3d":
+		if !p.codeThere() {
+			n.parts, n.room = append(n.parts, "the Mac port's code"), n.room+250_000_000
+		}
+		if !p.packagesThere() {
+			n.parts, n.room = append(n.parts, "Python 3.11 and its packages"), n.room+4_500_000_000
+		}
+		if left := hunyuanModel.missingIn(p.weights()); left > 0 {
+			n.parts, n.bytes = append(n.parts, "the shape model ("+gbWords(left)+")"), n.bytes+left
+		}
+		if !sizeIs(p.u2net, u2netSize) {
+			n.parts, n.bytes = append(n.parts, "the background remover's model"), n.bytes+u2netSize-partSize(p.u2net+".incomplete", u2netSize)
+		}
+	case "rembg":
+		if !sizeIs(p.u2net, u2netSize) {
+			n.parts, n.bytes = append(n.parts, "the u2net model ("+gbWords(u2netSize)+")"), n.bytes+u2netSize-partSize(p.u2net+".incomplete", u2netSize)
+		}
+	}
+	return n
+}
+
+// assetToolNeeds is what an install of a tool would add, its Head included.
+func (a *App) assetToolNeeds(spec assetToolSpec, p assetToolPaths) toolNeed {
+	n := a.assetToolNeed(spec.ID, p)
+	if spec.Head != "" && a.tools != nil && a.tools.Plugin(spec.Head) == nil && !a.headOnDisk(spec.Head) {
+		n.parts = append(n.parts, "its Head")
+	}
+	return n
+}
+
+// gbWords is a size in words: "33 GB", "8.0 GB", "176 MB".
+func gbWords(n int64) string {
+	switch {
+	case n >= 10e9:
+		return fmt.Sprintf("%.0f GB", float64(n)/1e9)
+	case n >= 1e9:
+		return fmt.Sprintf("%.1f GB", float64(n)/1e9)
+	}
+	return fmt.Sprintf("%.0f MB", max(1, float64(n)/1e6))
+}
+
+// AssetToolView is one tool on the Models page.
+type AssetToolView struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	What    string        `json:"what"`
+	State   string        `json:"state"`           // ready, checking, missing, running, waiting, failed, stopped, unsupported
+	Note    string        `json:"note,omitempty"`  // why it isn't ready (the Head's own words when nothing's missing)
+	Needs   string        `json:"needs,omitempty"` // what an install would add
+	NeedGB  float64       `json:"need_gb,omitempty"`
+	FreeGB  float64       `json:"free_gb,omitempty"`
+	SizeGB  float64       `json:"size_gb"`
+	License string        `json:"license,omitempty"`
+	From    string        `json:"from,omitempty"`
+	Job     *AssetToolJob `json:"job,omitempty"`
+}
+
+// AssetToolJob is an install under way, or how the last one ended.
+type AssetToolJob struct {
+	State     string  `json:"state"` // running, waiting, done, failed, stopped
+	Phase     string  `json:"phase,omitempty"`
+	PhaseSecs float64 `json:"phase_secs,omitempty"`
+	Done      int64   `json:"done,omitempty"` // bytes of this phase's downloads
+	Total     int64   `json:"total,omitempty"`
+	Rate      float64 `json:"rate,omitempty"`
+	Secs      float64 `json:"secs"`
+	Error     string  `json:"error,omitempty"`
+	After     string  `json:"after,omitempty"` // the install it's waiting for
+}
+
+// AssetTools runs the installs, one at a time (they share the network and uv's cache).
+type AssetTools struct {
+	app *App
+
+	mu     sync.Mutex
+	jobs   map[string]*assetJobRun
+	queue  []string
+	run    string
+	cancel context.CancelFunc
+
+	uvOverride string // tests: a stand-in uv
+}
+
+type assetJobRun struct {
+	state, phase, err string
+	started, phaseAt  time.Time
+	ended             time.Time
+	prog              dlProgress
+}
+
+func NewAssetTools(a *App) *AssetTools {
+	return &AssetTools{app: a, jobs: map[string]*assetJobRun{}}
+}
+
+// Views is every tool as the Models page shows it.
+func (t *AssetTools) Views() []AssetToolView {
+	if t == nil {
+		return nil
+	}
+	why := t.app.assetToolsWhyNot()
+	p := t.app.assetToolPaths()
+	free := freeSpace(p.home)
+	specs := toolSpecs()
+	out := make([]AssetToolView, 0, len(specs))
+	for _, s := range specs {
+		v := AssetToolView{ID: s.ID, Name: s.Name, What: s.What, License: s.License, SizeGB: s.SizeGB, From: s.From}
+		if why != "" {
+			v.State, v.Note = "unsupported", why
+			out = append(out, v)
+			continue
+		}
+		var head *installedPlugin
+		if t.app.tools != nil && s.Head != "" {
+			head = t.app.tools.Plugin(s.Head)
+		}
+		need := t.app.assetToolNeeds(s, p)
+		ready := head != nil && head.Err == "" && head.Probe.Have
+		if s.Head == "" { // nothing to probe: what's on disk says
+			ready = len(need.parts) == 0
+		}
+		v.Job = t.jobView(s.ID)
+		switch {
+		case v.Job != nil && (v.Job.State == "running" || v.Job.State == "waiting"):
+			v.State = v.Job.State
+		case ready:
+			v.State = "ready"
+		case v.Job != nil && v.Job.State == "failed":
+			v.State, v.Note = "failed", v.Job.Error
+		case v.Job != nil && v.Job.State == "stopped":
+			v.State = "stopped"
+		case head == nil && s.Head != "" && t.app.headOnDisk(s.Head) && len(need.parts) == 0:
+			v.State = "checking" // just started: the Head is there, not looked at yet
+		case head != nil && head.Err == noSandboxNote && head.Probe.Have && len(need.parts) == 0:
+			// installed on Windows, where a Head runs only once the person allows it
+			v.State, v.Note = "allow", allowHeadsNote
+		default:
+			v.State = "missing"
+		}
+		if !ready {
+			if len(need.parts) > 0 {
+				v.Needs = andList(need.parts)
+			} else if head != nil && v.Note == "" && v.State != "allow" {
+				v.Note = pluginNote(head)
+			}
+			v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
+			v.FreeGB = float64(free) / 1e9
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// assetToolsMargin is room an install leaves free besides what it takes.
+const assetToolsMargin = 2_000_000_000
+
+// allowHeadsNote is what an installed tool on Windows still waits for: the person's OK.
+const allowHeadsNote = "Installed. Windows has no sandbox Chimera trusts, so Heads run on this PC only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
+
+func (t *AssetTools) jobView(id string) *AssetToolJob {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := t.jobs[id]
+	if r == nil {
+		return nil
+	}
+	j := &AssetToolJob{State: r.state, Phase: r.phase, Error: r.err}
+	end := r.ended
+	if r.state == "running" || r.state == "waiting" {
+		end = time.Now()
+	}
+	j.Secs = round1(end.Sub(r.started).Seconds())
+	if r.state == "running" {
+		j.PhaseSecs = round1(time.Since(r.phaseAt).Seconds())
+		j.Done, j.Total, j.Rate = r.prog.get()
+	}
+	if r.state == "waiting" && t.run != "" {
+		if s, ok := assetToolSpecOf(t.run); ok {
+			j.After = s.Name
+		}
+	}
+	return j
+}
+
+// Install starts installing what a tool still lacks, or queues it behind the install
+// running now.
+func (t *AssetTools) Install(id string) error {
+	if why := t.app.assetToolsWhyNot(); why != "" && t.uvOverride == "" {
+		return errors.New(why)
+	}
+	spec, ok := assetToolSpecOf(id)
+	if !ok {
+		return fmt.Errorf("there's no tool called %q", id)
+	}
+	p := t.app.assetToolPaths()
+	need := t.app.assetToolNeeds(spec, p)
+	if free := freeSpace(p.home); free > 0 && free < need.bytes+need.room+assetToolsMargin {
+		where := "this Mac"
+		if assetOnWindows() {
+			where = "this PC"
+		}
+		return fmt.Errorf("%s needs about %s free on %s, and it has %s. Make some room and try again.",
+			spec.Name, gbWords(need.bytes+need.room+assetToolsMargin), where, gbWords(free))
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if r := t.jobs[id]; r != nil && (r.state == "running" || r.state == "waiting") {
+		return nil
+	}
+	t.jobs[id] = &assetJobRun{state: "waiting", started: time.Now()}
+	t.queue = append(t.queue, id)
+	t.startNextLocked()
+	go t.app.notify()
+	return nil
+}
+
+func (t *AssetTools) startNextLocked() {
+	if t.run != "" || len(t.queue) == 0 {
+		return
+	}
+	id := t.queue[0]
+	t.queue = t.queue[1:]
+	r := t.jobs[id]
+	ctx, cancel := context.WithCancel(context.Background())
+	t.run, t.cancel = id, cancel
+	r.state, r.started, r.phaseAt = "running", time.Now(), time.Now()
+	go t.runJob(ctx, id, r)
+}
+
+func (t *AssetTools) runJob(ctx context.Context, id string, r *assetJobRun) {
+	ticking := make(chan struct{})
+	go func() { // the page's progress line
+		tick := time.NewTicker(1500 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				t.app.notify()
+			case <-ticking:
+				return
+			}
+		}
+	}()
+	err := t.install(ctx, id, r)
+	close(ticking)
+	t.mu.Lock()
+	spec, _ := assetToolSpecOf(id)
+	switch {
+	case ctx.Err() != nil:
+		r.state = "stopped"
+		log.Printf("asset tools: %s stopped (%s)", spec.Name, r.phase)
+	case err != nil:
+		r.state, r.err = "failed", err.Error()
+		log.Printf("asset tools: %s failed: %v", spec.Name, err)
+	default:
+		r.state = "done"
+		log.Printf("asset tools: %s installed in %s", spec.Name, time.Since(r.started).Round(time.Second))
+	}
+	r.ended = time.Now()
+	t.run, t.cancel = "", nil
+	t.startNextLocked()
+	t.mu.Unlock()
+	t.app.notify()
+}
+
+// Stop stops a tool's install (what it downloaded is kept, and the next install goes on
+// from there), or takes it out of the queue.
+func (t *AssetTools) Stop(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.run == id && t.cancel != nil {
+		t.cancel()
+		return
+	}
+	if i := slices.Index(t.queue, id); i >= 0 {
+		t.queue = slices.Delete(t.queue, i, i+1)
+		if r := t.jobs[id]; r != nil {
+			r.state, r.ended = "stopped", time.Now()
+		}
+		go t.app.notify()
+	}
+}
+
+// StopAll stops everything as Chimera quits.
+func (t *AssetTools) StopAll() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.queue = nil
+	if t.cancel != nil {
+		t.cancel()
+	}
+}
+
+func (t *AssetTools) setPhase(r *assetJobRun, s string) {
+	t.mu.Lock()
+	r.phase, r.phaseAt = s, time.Now()
+	r.prog.reset(0)
+	t.mu.Unlock()
+	log.Printf("asset tools: %s", s)
+	t.app.notify()
+}
+
+func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) error {
+	p := t.app.assetToolPaths()
+	var err error
+	switch {
+	case id == "zimage" && assetOnWindows():
+		err = t.installZImageWin(ctx, p, r)
+	case id == "hunyuan3d" && assetOnWindows():
+		err = t.installHunyuanWin(ctx, p, r)
+	case id == "zimage":
+		err = t.installZImage(ctx, p, r)
+	case id == "hunyuan3d":
+		err = t.installHunyuan(ctx, p, r)
+	case id == "rembg":
+		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
+		r.prog.reset(u2netSize)
+		err = fetchU2net(ctx, p, &r.prog)
+	}
+	if err != nil {
+		return err
+	}
+	spec, _ := assetToolSpecOf(id)
+	if spec.Head == "" {
+		return nil
+	}
+	t.setPhase(r, "Checking that "+spec.Name+" runs here")
+	dir, err := t.app.installBuiltinHead(spec.Head)
+	if err != nil {
+		return fmt.Errorf("its Head couldn't be added: %w", err)
+	}
+	t.app.tools.refreshPython() // a PC with no Python of its own has uv's now, for the Head's run.py
+	pl, err := t.app.tools.refreshPlugin(dir)
+	t.app.tools.Kick()
+	switch {
+	case err != nil:
+		return fmt.Errorf("its Head can't be read: %w", err)
+	case pl.Err == noSandboxNote && pl.Probe.Have:
+		return nil // installed: on Windows it waits for the person to allow Heads (state "allow")
+	case pl.Err != "":
+		return errors.New(pl.Err)
+	case !pl.Probe.Have:
+		return errors.New("everything is installed, but its Head says: " + strings.Join(pl.Probe.Missing, "; "))
+	}
+	return nil
+}
+
+func (t *AssetTools) installZImage(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
+	if !fileExists(p.mflux) {
+		uv, err := t.uvPath(ctx, p, r)
+		if err != nil {
+			return err
+		}
+		t.setPhase(r, "Installing mflux "+mfluxVersion+", which runs Z-Image on this Mac's GPU (about 1 GB)")
+		err = t.uvRun(ctx, uv, "tool", "install", "--managed-python", "--python", "3.14", "mflux=="+mfluxVersion)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !fileExists(p.mflux) {
+			if err == nil {
+				err = errors.New(p.mflux + " isn't there afterwards")
+			}
+			return fmt.Errorf("mflux didn't install: %w", err)
+		}
+	}
+	if zimageModel.missingInCache(p.hub) > 0 {
+		t.setPhase(r, "Downloading Z-Image Turbo's model from Hugging Face")
+		r.prog.reset(zimageModel.size())
+		if err := hfFetchAll(ctx, zimageModel, func(ctx context.Context, f hfFile) error {
+			return hfFetchToCache(ctx, p.hub, zimageModel, f, &r.prog)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := hfSetRef(p.hub, zimageModel); err != nil {
+		return err
+	}
+	hfDropStale(p.hub, zimageModel)
+	return nil
+}
+
+func (t *AssetTools) installHunyuan(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
+	if !p.codeThere() {
+		t.setPhase(r, "Downloading the Hunyuan3D 2.1 Mac port and Tencent's code (110 MB)")
+		if !fileExists(filepath.Join(p.port, "paint.py")) {
+			if err := fetchTarball(ctx, codeloadBase+"/"+hyPortRepo+"/tar.gz/"+hyPortSHA, p.port); err != nil {
+				return fmt.Errorf("the Mac port's code: %w", err)
+			}
+		}
+		up := filepath.Join(p.port, "Hunyuan3D-2.1")
+		if !fileExists(filepath.Join(up, "hy3dshape", "hy3dshape", "pipelines.py")) {
+			if err := fetchTarball(ctx, codeloadBase+"/"+hyUpstreamRepo+"/tar.gz/"+hyUpstreamSHA, up); err != nil {
+				return fmt.Errorf("Tencent's code: %w", err)
+			}
+		}
+		if !p.codeThere() {
+			return errors.New("the code downloaded, but its files aren't where the port expects them")
+		}
+	}
+	if !p.packagesThere() {
+		uv, err := t.uvPath(ctx, p, r)
+		if err != nil {
+			return err
+		}
+		if !pythonRuns(ctx, p.venvPython()) {
+			t.setPhase(r, "Setting up a Python 3.11 of its own")
+			args := []string{"venv", "--seed", "--managed-python", "--python", "3.11"}
+			if fileExists(filepath.Join(p.port, "venv")) {
+				args = append(args, "--clear")
+			}
+			if err := t.uvRun(ctx, uv, append(args, filepath.Join(p.port, "venv"))...); err != nil {
+				return fmt.Errorf("its Python couldn't be set up: %w", err)
+			}
+		}
+		t.setPhase(r, "Installing its Python packages: PyTorch and about 150 more (about 2 GB)")
+		cons := filepath.Join(p.port, ".chimera-constraints.txt")
+		if err := os.WriteFile(cons, []byte(hunyuanConstraints), 0o644); err != nil {
+			return err
+		}
+		if err := t.uvRun(ctx, uv, "pip", "install", "--python", p.venvPython(), "-r", filepath.Join(p.port, "requirements_mac.txt"),
+			"-c", cons, "torch", "torchvision"); err != nil {
+			return fmt.Errorf("its Python packages didn't install: %w", err)
+		}
+		if err := os.WriteFile(p.packagesMark(), []byte(constraintsSum()+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	left := hunyuanModel.missingIn(p.weights())
+	if !sizeIs(p.u2net, u2netSize) {
+		left += u2netSize
+	}
+	if left > 0 {
+		t.setPhase(r, "Downloading Hunyuan3D 2.1's shape model from Hugging Face")
+		r.prog.reset(hunyuanModel.size() + u2netSize)
+		if err := hfFetchAll(ctx, hunyuanModel, func(ctx context.Context, f hfFile) error {
+			return hfFetchToDir(ctx, p.weights(), hunyuanModel, f, &r.prog)
+		}); err != nil {
+			return err
+		}
+		if err := fetchU2net(ctx, p, &r.prog); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fetchU2net puts rembg's background model where rembg looks for it, as rembg itself
+// fetches it (from its GitHub release), unless it's there already.
+func fetchU2net(ctx context.Context, p assetToolPaths, prog *dlProgress) error {
+	if sizeIs(p.u2net, u2netSize) {
+		prog.add(u2netSize)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p.u2net), 0o755); err != nil {
+		return err
+	}
+	if err := fetchChecked(ctx, githubBase+"/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx", p.u2net, u2netSize, u2netSHA256, false, prog); err != nil {
+		return fmt.Errorf("the background remover's model: %w", err)
+	}
+	return nil
+}
+
+// pythonRuns says whether a Python starts.
+func pythonRuns(ctx context.Context, py string) bool {
+	if !fileExists(py) {
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, py, "-c", "import sys")
+	hideWindow(cmd)
+	return cmd.Run() == nil
+}
+
+// uvPath is Chimera's own uv, fetched and checked the first time it's needed.
+func (t *AssetTools) uvPath(ctx context.Context, p assetToolPaths, r *assetJobRun) (string, error) {
+	if t.uvOverride != "" {
+		return t.uvOverride, nil
+	}
+	have := exec.CommandContext(ctx, p.uv, "--version")
+	hideWindow(have)
+	if out, err := have.Output(); err == nil && strings.Contains(string(out), " "+uvVersion) {
+		return p.uv, nil
+	}
+	t.setPhase(r, "Getting uv "+uvVersion+", which installs Python and its packages (14 MB)")
+	dir := filepath.Dir(p.uv)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	name, size, sum := "uv-aarch64-apple-darwin.tar.gz", uvTarSize, uvTarSHA256
+	if assetOnWindows() {
+		name, size, sum = "uv-x86_64-pc-windows-msvc.zip", uvZipSize, uvZipSHA256
+	}
+	archive := filepath.Join(dir, name)
+	url := githubBase + "/astral-sh/uv/releases/download/" + uvVersion + "/" + name
+	if err := fetchChecked(ctx, url, archive, size, sum, false, &r.prog); err != nil {
+		return "", fmt.Errorf("uv couldn't be fetched: %w", err)
+	}
+	defer os.Remove(archive)
+	if assetOnWindows() {
+		if err := unzipKeep(archive, dir, func(n string) bool { return n == "uv.exe" || n == "uvx.exe" }); err != nil {
+			return "", fmt.Errorf("uv couldn't be unpacked: %w", err)
+		}
+	} else {
+		f, err := os.Open(archive)
+		if err != nil {
+			return "", err
+		}
+		err = untarStrip(f, dir, func(name string) bool { return name == "uv" || name == "uvx" })
+		f.Close()
+		if err != nil {
+			return "", fmt.Errorf("uv couldn't be unpacked: %w", err)
+		}
+	}
+	check := exec.CommandContext(ctx, p.uv, "--version")
+	hideWindow(check)
+	if out, err := check.Output(); err != nil || !strings.Contains(string(out), uvVersion) {
+		return "", fmt.Errorf("uv doesn't start: %v", err)
+	}
+	return p.uv, nil
+}
+
+// uvRun runs uv with a clean environment (no other Python's settings), stopping its
+// whole process group on Stop, and gives the end of what it printed when it fails.
+func (t *AssetTools) uvRun(ctx context.Context, uv string, args ...string) error {
+	cmd := exec.CommandContext(ctx, uv, args...)
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "CONDA_PREFIX", "PATH", "UV_PROJECT_ENVIRONMENT", "PIP_REQUIRE_VIRTUALENV":
+			continue
+		}
+		env = append(env, kv)
+	}
+	path := filepath.Dir(uv) + ":/usr/bin:/bin:/usr/sbin:/sbin"
+	if runtime.GOOS == "windows" { // Windows needs its own folders on the path to start anything
+		path = filepath.Dir(uv) + string(os.PathListSeparator) + os.Getenv("PATH")
+	}
+	cmd.Env = append(env, "PATH="+path, "NO_COLOR=1", "UV_NO_PROGRESS=1")
+	out := &tailBuffer{max: 4000}
+	cmd.Stdout, cmd.Stderr = out, out
+	newProcessGroup(cmd)
+	cmd.Cancel = func() error { return terminateGroup(cmd) }
+	cmd.WaitDelay = 10 * time.Second
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("uv %s: %v: %s", args[0], err, lastLines(out.String(), 6))
+	}
+	return nil
+}
+
+// lastLines is the end of a program's output, for an error.
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " / ")
+}
+
+// fetchTarball downloads a GitHub source archive and unpacks it into dst without its top
+// folder: first beside dst, then moved in, so a stop halfway leaves nothing half there,
+// and folders dst holds already (a Python, weights) stay.
+func fetchTarball(ctx context.Context, rawURL, dst string) error {
+	tmp := dst + ".partial"
+	_ = os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "Chimera/"+Version)
+	res, err := dlClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s said %s", req.URL.Host, res.Status)
+	}
+	if err := untarStrip(res.Body, tmp, nil); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	return mergeInto(tmp, dst)
+}
+
+// untarStrip unpacks a .tar.gz into dir, without each name's first folder: only plain
+// files and folders, nothing outside dir, 2 GB at most. keep (when given) picks files by
+// their path.
+func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	var total int64
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(path.Clean("/"+h.Name), "/")
+		if _, rest, ok := strings.Cut(name, "/"); ok {
+			name = rest
+		} else {
+			continue // the top folder itself, or the archive's comment
+		}
+		if name == "" || name == "." || strings.HasPrefix(name, "../") || keep != nil && !keep(name) {
+			continue
+		}
+		to := filepath.Join(dir, filepath.FromSlash(name))
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(to, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if total += h.Size; total > 2<<30 {
+				return errors.New("the archive is bigger than it should be")
+			}
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				return err
+			}
+			mode := os.FileMode(0o644)
+			if h.Mode&0o111 != 0 {
+				mode = 0o755
+			}
+			f, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(f, io.LimitReader(tr, h.Size))
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// mergeInto moves what src holds into dst, folder by folder, replacing files of the
+// same name and leaving dst's other files alone.
+func mergeInto(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if st, err := os.Lstat(to); err == nil && st.IsDir() {
+				if err := mergeInto(from, to); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if st, err := os.Lstat(to); err == nil && st.IsDir() != e.IsDir() {
+			return fmt.Errorf("%s is in the way", to)
+		}
+		if err := os.Rename(from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// headOnDisk says whether a Head of that ID is in the heads folder, looked at or not.
+func (a *App) headOnDisk(id string) bool {
+	return id != "" && fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json"))
+}
+
+// installBuiltinHead puts one of Chimera's own Heads (builtin-heads/) into the heads
+// folder, or brings the copy there up to date when it's one Chimera put there and nobody
+// changed since (as Chimera's own skills are kept up to date, skills.go). Any other Head of
+// that ID, the person's own copy or one they changed, stays as it is.
+func (a *App) installBuiltinHead(id string) (string, error) {
+	src := "builtin-heads/" + id
+	if _, err := fs.Stat(builtinHeads, src+"/plugin.json"); err != nil {
+		return "", fmt.Errorf("Chimera has no Head called %s", id)
+	}
+	plugins := filepath.Join(a.dataDir, "plugins")
+	dst := filepath.Join(plugins, id)
+	if a.tools != nil {
+		if p := a.tools.Plugin(id); p != nil {
+			dst = p.Dir
+		}
+	}
+	want := embeddedHeadSum(id)
+	rec := a.builtinHeadsRecord()
+	if fileExists(filepath.Join(dst, "plugin.json")) {
+		have := dirHeadSum(dst)
+		switch {
+		case have == want:
+		case rec[id] != "" && have == rec[id] && filepath.Dir(dst) == plugins:
+			if err := writeBuiltinHead(src, dst); err != nil {
+				return "", err
+			}
+			log.Printf("asset tools: brought Chimera's own %s Head up to date", id)
+		default:
+			return dst, nil // not Chimera's copy as it put it there: left alone
+		}
+	} else if err := writeBuiltinHead(src, dst); err != nil {
+		return "", err
+	}
+	rec[id] = want
+	a.saveBuiltinHeadsRecord(rec)
+	return dst, nil
+}
+
+// UpdateHeads brings the Heads Chimera installed, unchanged since, up to date with the ones
+// it carries now (at start, and before an install).
+func (t *AssetTools) UpdateHeads() {
+	if t == nil {
+		return
+	}
+	a := t.app
+	for id := range a.builtinHeadsRecord() {
+		if fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json")) {
+			if dir, err := a.installBuiltinHead(id); err == nil && a.tools != nil {
+				if p := a.tools.Plugin(id); p != nil && p.Dir == dir {
+					_, _ = a.tools.refreshPlugin(dir)
+				}
+			}
+		}
+	}
+}
+
+// writeBuiltinHead writes an embedded Head into dst: beside it first, then in its place.
+func writeBuiltinHead(src, dst string) error {
+	tmp := dst + ".partial"
+	_ = os.RemoveAll(tmp)
+	err := fs.WalkDir(builtinHeads, src, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(tmp, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(name, src), "/")))
+		if d.IsDir() {
+			return os.MkdirAll(to, 0o755)
+		}
+		b, err := builtinHeads.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, b, 0o644)
+	})
+	if err == nil {
+		_ = os.RemoveAll(dst) // the copy it replaces, or a folder of that name without a plugin.json
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+	}
+	return err
+}
+
+// The record of which Heads Chimera put in the heads folder, and as what (a hash of their
+// files), beside them: <data>/plugins/.chimera-heads.json (a file, so no Head).
+func (a *App) builtinHeadsRecord() map[string]string {
+	rec := map[string]string{}
+	if b, err := os.ReadFile(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json")); err == nil {
+		_ = json.Unmarshal(b, &rec)
+	}
+	return rec
+}
+
+func (a *App) saveBuiltinHeadsRecord(rec map[string]string) {
+	b, _ := json.MarshalIndent(rec, "", " ")
+	_ = os.MkdirAll(filepath.Join(a.dataDir, "plugins"), 0o755)
+	_ = os.WriteFile(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json"), b, 0o644)
+}
+
+// embeddedHeadSum and dirHeadSum hash a Head's files (their paths and bytes; hidden files
+// and Python's caches left out), the same way for the one Chimera carries and a copy on disk.
+func embeddedHeadSum(id string) string {
+	files := map[string][]byte{}
+	src := "builtin-heads/" + id
+	_ = fs.WalkDir(builtinHeads, src, func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := builtinHeads.ReadFile(name)
+			files[strings.TrimPrefix(name, src+"/")] = b
+		}
+		return nil
+	})
+	return headFilesSum(files)
+}
+
+func dirHeadSum(dir string) string {
+	files := map[string][]byte{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") || d.Name() == "__pycache__" {
+			if d.IsDir() && p != dir {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() {
+				return nil
+			}
+		}
+		if !d.IsDir() && d.Type().IsRegular() {
+			if rel, err := filepath.Rel(dir, p); err == nil {
+				b, _ := os.ReadFile(p)
+				files[filepath.ToSlash(rel)] = b
+			}
+		}
+		return nil
+	})
+	return headFilesSum(files)
+}
+
+func headFilesSum(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	h := sha256.New()
+	for _, n := range names {
+		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
+		h.Write(files[n])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+// ---------- the API ----------
+
+func (a *App) assetToolRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/asset-tools", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, a.assetTools.Views())
+	})
+	mux.HandleFunc("POST /api/asset-tools/{id}/install", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.assetTools.Install(r.PathValue("id")); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, a.assetTools.Views())
+	})
+	mux.HandleFunc("POST /api/asset-tools/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := assetToolSpecOf(r.PathValue("id")); !ok {
+			writeErr(w, http.StatusNotFound, "there's no tool called "+r.PathValue("id"))
+			return
+		}
+		a.assetTools.Stop(r.PathValue("id"))
+		writeJSON(w, http.StatusOK, a.assetTools.Views())
+	})
+}

@@ -65,7 +65,7 @@ func TestStylesAreOnlyGivenWhenCalled(t *testing.T) {
 	if want := []string{"acid", "blueprint", "club", "harbor", "lens", "mosaic", "race", "signal"}; !reflect.DeepEqual(styles, want) {
 		t.Fatalf("styles offered: %v", styles)
 	}
-	for _, line := range a.skills.IndexLines() {
+	for _, line := range a.skills.IndexLinesFor(toolSetEdit) {
 		for _, s := range styles {
 			if strings.HasPrefix(line, "- "+s+":") {
 				t.Errorf("an engine is told of the style %s: %q", s, line)

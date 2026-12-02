@@ -65,6 +65,9 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 			}
 		}
 		b.WriteString("Read a template with read_skill and its file, and build from it: it runs as it is. " + skillPlanLine)
+		if sk.Assets || sk.Characters { // its models: make_assets in set 5 (engine_tools_assets.go)
+			b.WriteString("\n\n" + ts.assetsWords())
+		}
 		ts.skills[key] = true
 		ts.markUsed(name)
 		return capResult(b.String()), "Read the skill " + name, false

@@ -50,6 +50,7 @@ type App struct {
 	skills        *SkillStore    // tested starting points models pull from (skills.go)
 	styles        *StyleStore    // the style lab's rounds and grades (styles.go)
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
+	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 
 	hubMu  sync.Mutex
 	hub    *Hub
@@ -96,16 +97,18 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.skills = NewSkillStore(a, dataDir)
 	a.styles = NewStyleStore(dataDir)
 	a.docs = NewDocStore(a, dataDir)
+	a.assetTools = NewAssetTools(a)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
 
-// skillIndex is the list of skills an engine's new chat starts with (none without a store).
-func (a *App) skillIndex() []string {
+// skillIndexFor is the list of skills an engine's chat with this tool set starts with
+// (none without a store): from set 5, the skills that ask for assets too.
+func (a *App) skillIndexFor(set int) []string {
 	if a == nil || a.skills == nil {
 		return nil
 	}
-	return a.skills.IndexLines()
+	return a.skills.IndexLinesFor(set)
 }
 
 func (a *App) Start() {
@@ -135,6 +138,9 @@ func (a *App) Start() {
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
 	a.skills.installBuiltins()
 	go a.skills.checkLoop(20 * time.Second)
+	// The Heads the picture and 3D installs put in, brought up to date once the first scan
+	// has found Python (asset_tools.go).
+	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
 	go a.node.membershipLoop()
 	go a.staleHubWatch()
 
@@ -393,8 +399,9 @@ func (a *App) rejoinSomewhere(cfg Config) {
 }
 
 func (a *App) Shutdown() {
-	a.engines.StopAll() // they hold a lot of memory: never leave one running
-	a.drives.StopAll()  // a model being copied: its part files go
+	a.engines.StopAll()    // they hold a lot of memory: never leave one running
+	a.drives.StopAll()     // a model being copied: its part files go
+	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	a.tasks.CancelAll()
 	a.node.Disconnect("now")
 	time.Sleep(300 * time.Millisecond)

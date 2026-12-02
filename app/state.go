@@ -103,6 +103,8 @@ type UIState struct {
 	AttachTools AttachToolsView `json:"attach_tools"`
 	// What the drives are doing: making a stripe, copying a model (drives.go).
 	DriveJob *DriveJob `json:"drive_job,omitempty"`
+	// The picture and 3D tools game assets are made with, and their installs (asset_tools.go).
+	AssetTools []AssetToolView `json:"asset_tools"`
 	// Your memory: how many entries a new chat starts with, and what they add to it
 	// (tokens). The entries themselves come from GET /api/memory (memory.go).
 	MemoryEntries int    `json:"memory_entries"`
@@ -149,12 +151,13 @@ func (a *App) buildState() UIState {
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
 			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, ReplyMax: cfg.ReplyMax,
 		},
-		DataDir:   a.dataDir,
-		Profile:   a.profile(),
-		Help:      []HelpItem{},
-		MadeHeads: a.tools.MadeHeads(),
-		Engines:   a.engines.Views(),
-		DriveJob:  a.drives.Job(),
+		DataDir:    a.dataDir,
+		Profile:    a.profile(),
+		Help:       []HelpItem{},
+		MadeHeads:  a.tools.MadeHeads(),
+		Engines:    a.engines.Views(),
+		DriveJob:   a.drives.Job(),
+		AssetTools: a.assetTools.Views(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {
 		s.MemoryUpdated = f.Updated.Format(time.RFC3339Nano)

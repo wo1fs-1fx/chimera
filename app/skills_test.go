@@ -199,7 +199,7 @@ func TestWhatsOfferedAndTheEnginesList(t *testing.T) {
 	}
 	trustSkill(t, s, "alpha")
 	trustSkill(t, s, "beta")
-	lines := s.IndexLines()
+	lines := s.IndexLinesFor(toolSetEdit)
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "- alpha: Alpha makes") || !strings.HasSuffix(lines[0], "…") ||
 		utf8.RuneCountInString(strings.TrimPrefix(lines[0], "- alpha: ")) != skillIndexDesc || lines[1] != "- beta: Beta." {
 		t.Fatalf("the list: %q", lines)
@@ -237,7 +237,7 @@ func TestWhatsOfferedAndTheEnginesList(t *testing.T) {
 		trustSkill(t, s, n)
 	}
 	total := 0
-	for _, l := range s.IndexLines() {
+	for _, l := range s.IndexLinesFor(toolSetEdit) {
 		total += len(l) + 1
 	}
 	if total > skillIndexMax || total < skillIndexMax-200 {
@@ -418,15 +418,15 @@ func TestNewEngineChatsListTheSkills(t *testing.T) {
 	waitSaved(t, a, gen)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !strings.Contains(note, toolsSentenceEdit+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
+	if !strings.Contains(note, toolsSentenceAssets+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
 		t.Fatalf("the note:\n%s", note)
 	}
-	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetEdit]) {
+	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
 		t.Fatalf("offered %v", names)
 	}
 	id := gen.sessionID
 	sess, _ := a.sessions.Get(id)
-	if sess.Start.Tools != toolSetEdit || !reflect.DeepEqual(sess.Start.Skills, []string{"- alpha: Alpha."}) || sess.Start.Note != note {
+	if sess.Start.Tools != toolSetVersion || !reflect.DeepEqual(sess.Start.Skills, []string{"- alpha: Alpha."}) || sess.Start.Note != note {
 		t.Fatalf("its start: %+v", sess.Start)
 	}
 	writeTestSkill(t, root, "beta", "Beta.", "", testSkillPage, "")

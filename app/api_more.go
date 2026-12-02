@@ -441,6 +441,9 @@ func (a *App) handleBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Ollama isn't running")
 		return
 	}
+	// Typing starts no engine while the model is timed here, and one typing started gives way.
+	defer a.engines.HoldTypingStarts()()
+	a.engines.StopAllTyped(r.Context(), nil, true)
 	var model ModelInfo
 	found := false
 	for _, m := range a.annotate(a.ollama.State().Models) {

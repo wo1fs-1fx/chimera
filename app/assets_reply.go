@@ -112,6 +112,10 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	}
 	defer func() { <-g.app.charactersTurn }()
 	if len(toMake) > 0 {
+		// While they're made here, typing starts no engine, and one typing started gives way:
+		// the picture, 3D and rig Heads want the memory.
+		defer g.app.engines.HoldTypingStarts()()
+		g.app.engines.StopAllTyped(ctx, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }, true)
 		g.freeOllama(ctx, gen)
 	}
 
@@ -146,7 +150,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			},
 			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) }}
 		if _, ok := g.app.describeModel(); ok {
-			run.look = g.app.lookAtAsset
+			run.look, run.lookRoom = g.app.lookAtAsset, g.app.lookRoom
 		}
 		jobs = run.Make(ctx, toMake)
 	}
@@ -171,7 +175,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				failed = append(failed, fmt.Sprintf("%q couldn't be taken from the shelf: %s", a.Name, err))
 				continue
 			}
-			m = assetMade{assetAsk: a, Data: data, Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true}
+			m = assetMade{assetAsk: a, Data: data, Picture: thumb, Facts: it.Facts, ShelfID: it.ID, Reused: true, Warning: it.Warning}
 			m.Kind, m.Size = it.Kind, it.Size
 			if m.Look == "" {
 				m.Look = it.Look

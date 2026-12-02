@@ -4,6 +4,14 @@ GET /health, and POST /v1/chat/completions streaming OpenAI-style chunks with
 reasoning_content (the thinking) before content, then usage and llama.cpp-style
 timings. It records every request it gets in --log (one JSON per line).
 
+It sees pictures as InferSSD's server does with a vision projector: when Chimera
+starts it with LLAMA_ARG_MMPROJ in its environment (unless that file's name says
+"noload"), GET /props answers {"modalities": {"vision": true}}, and a message's
+content may be parts, pictures (JPEG data URLs) and text, in any role. Pictures
+sent to it without a projector get llama.cpp's own refusal (500, "image input is
+not supported"). A reply to a message that came with pictures says how many it
+saw, and its tools' answers say which came with a picture.
+
 The reply depends on the last user message (its own words, not the list of
 attached files Chimera adds after them):
   "page"    an answer with a whole HTML page in a code block (and an image it links
@@ -13,6 +21,8 @@ attached files Chimera adds after them):
   "ponder"  with thinking on, thinks for 30 s before answering
   "long"    finishes with finish_reason "length"
   "crash"   the server exits mid-reply
+  "use make_game <JSON>"  asks make_assets for that list, writes game.html while they're
+            made, waits with asset_status, then answers (tool set 5)
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
             read_file, search_files, look_at, check_page, run_script, ask_computer;
             "use write_file <path> <text>" writes the text there; "use edit_file
@@ -21,7 +31,7 @@ attached files Chimera adds after them):
             what they gave
   anything  a short answer with a table and a Python block
 Usage: fake_engine.py --port N [--log FILE] [--start-delay S]"""
-import argparse, html, json, os, re, sys, time
+import argparse, base64, html, json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -31,6 +41,37 @@ ap.add_argument("--start-delay", type=float, default=0.5)
 ap.add_argument("--context", default="")
 a = ap.parse_args()
 time.sleep(a.start_delay)  # a real engine takes a while to load its model
+
+# Its vision projector, as Chimera passes it (engines.json's "vision"): it sees with one.
+PROJECTOR = os.environ.get("LLAMA_ARG_MMPROJ", "")
+SEES = PROJECTOR != "" and "noload" not in os.path.basename(PROJECTOR)
+# The line Chimera puts in place of pictures that can't reach the model (engine_pictures.go).
+GONE = "[Chimera: the pictures shown with this message can't reach you now.]"
+
+
+def words_of(content):
+    """A message's text, how many pictures came with it, and what's wrong with them
+    ("" when nothing is): its content is a string, or parts."""
+    if isinstance(content, str):
+        return content, 0, ""
+    text, pics, bad = [], 0, ""
+    for p in content if isinstance(content, list) else []:
+        kind = p.get("type") if isinstance(p, dict) else None
+        if kind == "text":
+            text.append(p.get("text") or "")
+        elif kind == "image_url":
+            pics += 1
+            url = ((p.get("image_url") or {}).get("url")) or ""
+            head = "data:image/jpeg;base64,"
+            try:
+                data = base64.b64decode(url[len(head):], validate=True) if url.startswith(head) else b""
+            except ValueError:
+                data = b""
+            if not data.startswith(b"\xff\xd8\xff"):
+                bad = "not a JPEG data URL"
+        else:
+            bad = "unsupported content[].type %r" % kind
+    return "".join(text), pics, bad
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Fake page</title>
@@ -66,8 +107,11 @@ img.onerror = function () { document.getElementById('state').textContent = 'fail
 
 def split_note(text):
     """A message's own words, and the list of attached files Chimera put after them
-    (without the line on the room left that Chimera adds to the newest message)."""
+    (without the line on the room left that Chimera adds to the newest message, or
+    the line in place of pictures that couldn't come)."""
     text = re.sub(r"\n*\[Chimera: [^\n]*\]$", "", text)
+    if text.startswith(GONE):
+        text = text[len(GONE):].lstrip("\n")
     if text.startswith("Attached file"):
         return "", text
     i = text.find("\n\nAttached file")
@@ -76,18 +120,19 @@ def split_note(text):
     return text, ""
 
 
-def answer_for(text):
+def answer_for(text, seen=0):
     words, note = split_note(text)
     t = words.lower()
     pics = re.findall(r"^- `([^`]+)`: picture", note, re.M)
+    saw = ("\n\nI see %d %s." % (seen, "picture" if seen == 1 else "pictures")) if seen else ""
     if "page" in t and pics:
-        return "Here's the page with your picture:\n\n```html\n" + PAGE_FILES.replace("{src}", html.escape(pics[0])) + "\n```\n"
+        return "Here's the page with your picture:\n\n```html\n" + PAGE_FILES.replace("{src}", html.escape(pics[0])) + "\n```\n" + saw
     if "page" in t:
-        return "Here's the page:\n\n```html\n" + PAGE + "\n```\n\nOpen it in the preview."
+        return "Here's the page:\n\n```html\n" + PAGE + "\n```\n\nOpen it in the preview." + saw
     if note:
-        return "I got these files: " + ", ".join(re.findall(r"^- `([^`]+)`", note, re.M)) + "."
+        return "I got these files: " + ", ".join(re.findall(r"^- `([^`]+)`", note, re.M)) + "." + saw
     return ("Short answer.\n\n| Part | Size |\n|---|---:|\n| Boom | 45 ft |\n| Deck | 19 ft |\n\n"
-            "```python\nprint('hello')\n```\n\n- one\n  - nested\n- [x] done\n")
+            "```python\nprint('hello')\n```\n\n- one\n  - nested\n- [x] done\n" + saw)
 
 
 def tool_calls_for(words, since):
@@ -102,6 +147,20 @@ def tool_calls_for(words, since):
             return [("read_file", {"path": arg or "notes.txt", "max_lines": 20})]
         if since == 1:
             return [("list_files", {})]
+        return []
+    # "use make_game <assets JSON>": ask Chimera for the assets, write a page that loads
+    # them while they're made, wait for them, then answer (tool set 5)
+    if name == "make_game":
+        if since == 0:
+            try:
+                assets = json.loads(arg)
+            except ValueError:
+                assets = arg
+            return [("make_assets", {"assets": assets})]
+        if since == 1:
+            return [("write_file", {"path": "game.html", "content": "<!doctype html><title>game</title>\n<p>A game.</p>\n"})]
+        if since == 2:
+            return [("asset_status", {"wait_seconds": 120})]
         return []
     if since > 0:
         return []
@@ -128,14 +187,20 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def send_json(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path == "/health":
-            body = b'{"status":"ok"}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_json(200, {"status": "ok"})
+            return
+        if self.path == "/props":  # llama.cpp's: whether its vision projector loaded (and its chat template)
+            self.send_json(200, {"modalities": {"vision": SEES, "audio": False}, "chat_template": "{{ x }}" * 1000})
             return
         self.send_response(404)
         self.send_header("Content-Length", "0")
@@ -152,12 +217,20 @@ class H(BaseHTTPRequestHandler):
         if a.log:
             with open(a.log, "a") as f:
                 f.write(json.dumps(req) + "\n")
-        last, since = "", []
+        last, last_pics, since, since_pics = "", 0, [], []
         for m in req.get("messages", []):
+            text, pics, bad = words_of(m.get("content", ""))
+            if bad:
+                self.send_json(400, {"error": {"code": 400, "message": bad}})
+                return
+            if pics and not SEES:  # as llama.cpp's server says without a projector
+                self.send_json(500, {"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj", "type": "server_error"}})
+                return
             if m.get("role") == "user":
-                last, since = m.get("content", ""), []
+                last, last_pics, since, since_pics = text, pics, [], []
             elif m.get("role") == "tool":
-                since.append(m.get("content", ""))
+                since.append(text)
+                since_pics.append(pics)
         words = split_note(last)[0]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -196,8 +269,8 @@ class H(BaseHTTPRequestHandler):
                 return
             if req.get("tools") and since:
                 lines = ["Here's what my tools gave back:", ""]
-                for t in since:
-                    lines.append("- " + t.split("\n", 1)[0])
+                for t, pics in zip(since, since_pics):
+                    lines.append("- " + t.split("\n", 1)[0] + (" [+%d picture]" % pics if pics else ""))
                 text = "\n".join(lines) + "\n"
                 for i in range(0, len(text), 40):
                     self.chunk({"choices": [{"delta": {"content": text[i:i + 40]}}]})
@@ -218,7 +291,7 @@ class H(BaseHTTPRequestHandler):
             if "crash" in words.lower():
                 self.chunk({"choices": [{"delta": {"content": "about to "}}]})
                 os._exit(3)
-            text = answer_for(last)
+            text = answer_for(last, last_pics)
             for i in range(0, len(text), 40):
                 self.chunk({"choices": [{"delta": {"content": text[i:i + 40]}}]})
                 n_out += 1

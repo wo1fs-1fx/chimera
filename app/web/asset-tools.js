@@ -1,0 +1,115 @@
+// asset-tools.js: the picture and 3D tools game assets are made with, on the Models
+// page (asset_tools.go): what each still needs, Install and Stop, and how far an install
+// is. The full list is at the top of Browse; On this computer lists the ones there or
+// on their way. Loaded after app.js, whose helpers it uses (S, api, esc, setHTML, toast,
+// fmtDur); renderModels draws it with the rest of the page.
+
+const atoolSeen = {}; // id → the state last drawn, to say when an install has ended
+
+const atoolGB = (n) => {
+  const gb = Number(n || 0) / 1e9;
+  return gb >= 100 ? `${Math.round(gb)} GB` : gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(gb * 1000))} MB`; // a tenth of a GB shows a download moving
+};
+const atoolSize = (gb) => (gb >= 1 ? `${Math.round(gb)} GB` : `${Math.round(gb * 1000)} MB`); // an install's rough size
+const atoolRate = (bps) => (bps >= 1e9 ? `${(bps / 1e9).toFixed(1)} GB/s` : `${Math.round(bps / 1e6)} MB/s`);
+
+function renderAssetTools() {
+  const tools = (typeof S !== "undefined" && S && S.asset_tools) || [];
+  const wrap = document.getElementById("asset-tools-wrap"), box = document.getElementById("asset-tools");
+  if (wrap && box) {
+    wrap.hidden = !tools.length;
+    const why = tools.length && tools.every((t) => t.state === "unsupported") ? tools[0].note : "";
+    setHTML(box, why ? `<p class="fine">${esc(why)}</p>` : tools.map((t) => atoolRow(t, false)).join(""));
+  }
+  const mine = document.getElementById("asset-tools-mine");
+  if (mine) setHTML(mine, tools.filter((t) => ["ready", "running", "waiting", "allow"].includes(t.state)).map((t) => atoolRow(t, true)).join(""));
+  for (const t of tools) {
+    if (atoolSeen[t.id] === "running" && t.state === "ready") toast(`${t.name} is installed and ready`);
+    if (atoolSeen[t.id] === "running" && t.state === "allow") toast(`${t.name} is installed: it runs once you allow Heads in Settings`);
+    atoolSeen[t.id] = t.state;
+  }
+}
+
+function atoolRow(t, compact) {
+  const j = t.job || {};
+  const btn = (attr, words, quiet = true) => `<button type="button" class="btn small${quiet ? " quiet" : ""}" ${attr}="${esc(t.id)}">${words}</button>`;
+  const led = { ready: "ice", checking: "amber", allow: "amber", running: "amber pulse", waiting: "amber", failed: "brick" }[t.state] || "off";
+  let state = "", line = "", bar = "", act = "";
+  switch (t.state) {
+    case "ready":
+      state = compact ? "Picture and 3D tool · ready" : "Ready";
+      break;
+    case "checking": // Chimera just started and hasn't looked at its Head yet
+      state = "Checking…";
+      break;
+    case "allow": // installed on Windows: a Head runs there only once the person allows it
+      state = "Installed: waiting for your OK";
+      line = esc(t.note || "");
+      act = btn("data-atool-settings", "Open Settings");
+      break;
+    case "running":
+      state = "Installing";
+      if (j.total > 0) {
+        const pct = Math.min(100, Math.floor((100 * j.done) / j.total));
+        const left = j.rate > 0 ? `, about ${fmtDur((j.total - j.done) / j.rate)} to go` : "";
+        line = `${esc(j.phase)}: ${atoolGB(j.done)} of ${atoolGB(j.total)}${j.rate > 0 ? ` at ${atoolRate(j.rate)}` : ""}${left}`;
+        bar = `<span class="pull-bar"><span style="width:${pct}%"></span></span>`;
+      } else {
+        line = `${esc(j.phase || "Starting")}…${j.phase_secs >= 20 ? ` ${fmtDur(j.phase_secs)} so far.` : ""}`;
+      }
+      act = btn("data-atool-stop", "Stop");
+      break;
+    case "waiting":
+      state = "Waiting";
+      line = `Starts when ${esc(j.after || "the other install")} is done.`;
+      act = btn("data-atool-stop", "Stop");
+      break;
+    case "failed":
+      state = "Didn't finish";
+      line = `<span class="err">${esc(t.note || "It stopped with an error.")}</span>`;
+      act = btn("data-atool-install", "Try again", false);
+      break;
+    case "stopped":
+      state = "Stopped";
+      line = `What it downloaded is kept, and Install goes on from there.${t.needs ? ` Still needs ${esc(t.needs)}.` : ""}`;
+      act = btn("data-atool-install", "Install", false);
+      break;
+    default:
+      state = t.needs ? "Not installed" : "Not ready";
+      line = t.needs ? `Needs ${esc(t.needs)}.` : esc(t.note || "");
+      act = btn("data-atool-install", t.needs ? "Install" : "Check again", !t.needs);
+  }
+  if (compact) {
+    return `<div class="own atool"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)}</span>${t.state === "ready" ? "" : `<div class="atool-line">${line}</div>${bar}`}</div><span class="own-size">${t.state === "ready" ? `about ${atoolSize(t.size_gb)}` : ""}</span><span class="own-act">${act}</span></div>`;
+  }
+  let room = "";
+  if (t.state !== "ready" && t.state !== "running" && t.state !== "waiting" && t.need_gb > 0) {
+    const short = t.free_gb > 0 && t.free_gb < t.need_gb + 2; // an install leaves 2 GB free besides
+    room = `<div class="atool-room${short ? " warn" : ""}">Takes about ${atoolGB(t.need_gb * 1e9)} of space here; this Mac has ${atoolGB(t.free_gb * 1e9)} free.</div>`;
+  }
+  return `<div class="own atool"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)} · ${esc(t.what)}</span>${line ? `<div class="atool-line">${line}</div>` : ""}${bar}${room}${t.license ? `<div class="atool-fine">${esc(t.license)}</div>` : ""}</div><span class="own-size">about ${atoolSize(t.size_gb)}</span><span class="own-act">${act}</span></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const go = e.target && e.target.closest && e.target.closest("[data-atool-settings]");
+  if (go) { // Settings → Advanced, where Heads are allowed: the person's own switch, never flipped here
+    setView("settings");
+    setAdvanced("settings", true);
+    const box = document.getElementById("settings-library");
+    if (box) box.scrollIntoView({ block: "start" });
+    return;
+  }
+  const b = e.target && e.target.closest && e.target.closest("[data-atool-install],[data-atool-stop]");
+  if (!b) return;
+  const install = b.hasAttribute("data-atool-install");
+  const id = install ? b.dataset.atoolInstall : b.dataset.atoolStop;
+  const t = ((S && S.asset_tools) || []).find((x) => x.id === id);
+  if (install && t && t.needs && !confirm(`Install ${t.name}? It adds ${t.needs}, about ${atoolGB(t.need_gb * 1e9)} of space in your home folder (this Mac has ${atoolGB(t.free_gb * 1e9)} free), downloaded from ${t.from || "the internet"}. You can keep using Chimera meanwhile.`)) return;
+  b.disabled = true;
+  try {
+    await api("POST", `/api/asset-tools/${encodeURIComponent(id)}/${install ? "install" : "stop"}`);
+  } catch (err) {
+    toast(err.message, true);
+    b.disabled = false;
+  }
+});

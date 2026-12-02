@@ -31,12 +31,14 @@ type shelfItem struct {
 	Look  string     `json:"look"`
 	Size  float64    `json:"size,omitempty"`
 	Facts assetFacts `json:"facts"`
-	File  string     `json:"file"`            // in the shelf folder
-	Thumb string     `json:"thumb,omitempty"` // the picture it was made from
-	Bytes int        `json:"bytes"`
-	Made  time.Time  `json:"made"`
-	Used  time.Time  `json:"used"`
-	Uses  int        `json:"uses"`
+	// Warning is what was said about it when it was made (not looked at, say), said again when reused.
+	Warning string    `json:"warning,omitempty"`
+	File    string    `json:"file"`            // in the shelf folder
+	Thumb   string    `json:"thumb,omitempty"` // the picture it was made from
+	Bytes   int       `json:"bytes"`
+	Made    time.Time `json:"made"`
+	Used    time.Time `json:"used"`
+	Uses    int       `json:"uses"`
 }
 
 type Shelf struct {
@@ -100,7 +102,7 @@ func (s *Shelf) Add(m assetMade) (shelfItem, error) {
 		ext = ".png"
 	}
 	it := shelfItem{ID: m.Name + "-" + randomID(3), Name: m.Name, Kind: m.Kind, Look: m.Look, Size: m.Size, Facts: m.Facts,
-		Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
+		Warning: m.Warning, Bytes: len(m.Data), Made: time.Now(), Used: time.Now()}
 	it.File = it.ID + ext
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return it, err
