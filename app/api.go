@@ -351,6 +351,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		LendPlugins            *bool     `json:"lend_plugins"`
 		UnsandboxedHeads       *bool     `json:"unsandboxed_heads"`
 		ReplyMax               *int      `json:"reply_max"`
+		SkillsAuto             *bool     `json:"skills_auto"`
 	}
 	if err := readJSON(r, &req, 1<<16); err != nil {
 		writeErr(w, 400, "bad request")
@@ -429,6 +430,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.ReplyMax != nil {
 			c.ReplyMax = replyMaxOK(*req.ReplyMax)
+		}
+		if req.SkillsAuto != nil {
+			c.SkillsAuto = *req.SkillsAuto
 		}
 		if req.LendPlugins != nil {
 			c.LendPlugins = *req.LendPlugins

@@ -534,6 +534,7 @@ func (o *skillOllama) lastChat() []ChatMessage {
 func TestOllamaChatsGetASkillPicked(t *testing.T) {
 	o := newSkillOllama(t)
 	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true }) // skills picked by their words, as before Dec 2
 	a.ollama = NewOllamaMonitor(a, o.srv.URL)
 	a.sysMu.Lock()
 	a.sys = detectSysInfo()
@@ -1073,5 +1074,127 @@ func TestAGameChatTakesNoOtherGame(t *testing.T) {
 		if sk, ok := a.skills.Get(n); !ok || sk.Game {
 			t.Errorf("%s is marked a game", n)
 		}
+	}
+}
+
+// Skills go only when a message calls them by /name, unless Settings lets Chimera pick them
+// (Dec 2, the user's: a website on FX2 got a look picked by its words, which took over the
+// request). Nothing is picked or asked, a /name still goes, the page is told which skill the
+// words fit, and a new engine chat's note says to use one only when the person asks; a chat
+// keeps the note it started with when the setting changes.
+func TestSkillsGoOnlyWhenCalled(t *testing.T) {
+	o := newSkillOllama(t)
+	a, logPath := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	writeTestSkill(t, a.skills.dir, "alpha", "Racing starter.", "racing, race, game", testSkillPage, "")
+	trustSkill(t, a.skills, "alpha")
+	if a.config().SkillsAuto {
+		t.Fatal("skills are picked by themselves by default")
+	}
+	words := "make a racing game with Mars in the background"
+	gen, err := a.gens.Start(chatReq{Message: words, Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if p, c := o.counts(); p != 0 || c != 1 {
+		t.Fatalf("%d picks asked, %d chats", p, c)
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	if u := sess.Messages[0]; u.SkillLine != "" || len(u.Skills) > 0 {
+		t.Fatalf("the message went with %v: %q", u.Skills, u.SkillLine)
+	}
+	if last := o.lastChat(); strings.Contains(last[len(last)-1].Content, "tested skill") {
+		t.Fatalf("the model was given a skill: %q", last[len(last)-1].Content)
+	}
+
+	// The page is told which skill the words fit, and none for a question or a message that calls one.
+	if got := a.suggestSkills("", words, chatReq{}); !reflect.DeepEqual(got, []string{"alpha"}) {
+		t.Fatalf("suggested %v", got)
+	}
+	for _, s := range []string{"/alpha " + words, "what makes a racing game fun?", "hello there friend", ""} {
+		if got := a.suggestSkills("", s, chatReq{}); got != nil {
+			t.Fatalf("%q: suggested %v", s, got)
+		}
+	}
+	srv := httptest.NewServer(a.routes())
+	defer srv.Close()
+	body := strings.NewReader(`{"text":"` + words + `"}`)
+	req, _ := http.NewRequest("POST", srv.URL+"/api/skills/suggest", body)
+	req.Header.Set("X-Chimera", "1")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Skills []string }
+	json.NewDecoder(res.Body).Decode(&got)
+	res.Body.Close()
+	if res.StatusCode != 200 || !reflect.DeepEqual(got.Skills, []string{"alpha"}) {
+		t.Fatalf("the route: %d %v", res.StatusCode, got.Skills)
+	}
+
+	// Called by name, it goes, and no model is asked to pick.
+	g2, err := a.gens.Start(chatReq{Message: "/alpha " + words, Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g2)
+	s2, _ := a.sessions.Get(g2.sessionID)
+	if u := s2.Messages[0]; !reflect.DeepEqual(u.Skills, []string{"alpha"}) || u.SkillLine == "" {
+		t.Fatalf("called by name, it went with %v", u.Skills)
+	}
+	if p, _ := o.counts(); p != 0 {
+		t.Fatalf("%d picks asked", p)
+	}
+
+	// A new engine chat's note lists the skills, to use only when asked.
+	g3, err := a.gens.Start(chatReq{Message: "hello", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g3)
+	_, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0])
+	if !strings.Contains(note, "Use one only when the person asks for it") || !strings.Contains(note, "The skills:\n- alpha: Racing starter.") ||
+		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceAssets+": list_files") {
+		t.Fatalf("the note:\n%s", note)
+	}
+	spec, _ := a.engines.Spec("fake")
+	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.modelNoteStart(toolSetVersion, false, true, a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+toolDefTokensOf(toolSetVersion, false) {
+		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
+	}
+
+	// With Settings' switch on: picked by the model here, and the note's words from before.
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true })
+	g4, err := a.gens.Start(chatReq{Message: words, Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g4)
+	s4, _ := a.sessions.Get(g4.sessionID)
+	if p, _ := o.counts(); p != 1 || !reflect.DeepEqual(s4.Messages[0].Skills, []string{"alpha"}) {
+		t.Fatalf("%d picks asked; it went with %v", p, s4.Messages[0].Skills)
+	}
+	g5, err := a.gens.Start(chatReq{Message: "hello", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g5)
+	s5, _ := a.sessions.Get(g5.sessionID)
+	if s5.Start.Note != spec.modelNoteSees(toolSetVersion, false, s5.Start.Skills, notesBlock(s5.Start.Notes)) || !strings.Contains(s5.Start.Note, "When a request matches one") {
+		t.Fatalf("with the switch on, the note:\n%s", s5.Start.Note)
+	}
+
+	// The chat that started while skills went only by name keeps its note.
+	g6, err := a.gens.Start(chatReq{SessionID: g3.sessionID, Message: "again", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g6)
+	if _, n := msgText(lastRequest(t, logPath)["messages"].([]any)[0]); n != note {
+		t.Fatal("the chat's note changed with the setting")
 	}
 }

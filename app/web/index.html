@@ -414,6 +414,8 @@
         <label class="row"><span>Longest reply</span>
           <select class="field" data-setting="reply_max" data-type="int0"><option value="0">Up to its window</option><option value="32768">32K tokens</option><option value="16384">16K tokens</option><option value="8192">8K tokens</option><option value="4096">4K tokens</option></select></label>
         <p class="fine">For chats on Ollama models, on this computer or your others: its thinking and its answer together. A reply that gets there stops, and says so. Up to its window stops it once its window is full, rather than letting Ollama drop the start of the chat to keep going. Engines go by their Context in Session.</p>
+        <label class="row toggle"><span>Pick skills by themselves</span><input type="checkbox" data-setting="skills_auto"></label>
+        <p class="fine">Off: a skill (a tested starting point for a game, a site or an app) goes with a message only when you call it with /name, and Chimera suggests one under the message box when your words fit it. On: Chimera also picks one by your words for chats on Ollama models, and new engine chats are told to use one whenever it fits.</p>
       </section>
 
       <section class="panel adv">

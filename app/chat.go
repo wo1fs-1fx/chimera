@@ -85,6 +85,7 @@ type generation struct {
 	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string        // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
+	pics       *attachPrep   // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
 }
 
 type GenManager struct {
@@ -179,9 +180,15 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		return nil, errors.New("type a message first")
 	}
 	if len(req.Attachments) > 0 {
+		pictures := true
+		for _, at := range req.Attachments {
+			pictures = pictures && pictureFile(at.Path)
+		}
 		switch {
-		case !isEngine:
-			return nil, errors.New("files go to this computer's own models (like DeepSeek): pick one in Model. Other models take one picture, for a Head")
+		case !isEngine && !pictures:
+			return nil, errors.New("pictures go with a message to any model; other files go to this computer's own models (like DeepSeek): pick one in Model")
+		case !isEngine && len(req.Attachments) > ollamaPicturesMax:
+			return nil, fmt.Errorf("send up to %d pictures with one message", ollamaPicturesMax)
 		case len(req.Images) > 0:
 			return nil, errors.New("send the picture as one of the files")
 		case len(req.Attachments) > attachCountMax:
@@ -400,15 +407,18 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
 			user.DocsLine, user.DocHits = kept.DocsLine, kept.DocHits // and the passages it went with
 		}
+		// Skills go only when called by /name, unless Settings lets them be picked by the
+		// message's words (the user's choice, Dec 2: a website picked dark-ui by itself and
+		// its look took over the request).
 		switch {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
-		case !req.Regenerate && imgData == nil:
+		case !req.Regenerate && imgData == nil && g.app.config().SkillsAuto:
 			skills = g.app.skillJobFor(sess, text, req)
 		}
 	}
 	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)}
-	if pics := shownPictures(user.Attached); toEngine && len(pics) > 0 {
+	if pics := shownPictures(user.Attached); len(pics) > 0 {
 		last.extra = &engineExtra{pictures: pics} // written again, or changed: it keeps the pictures it went with
 	}
 	history = append(history, last)
@@ -467,12 +477,20 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		gen.mu.Unlock()
 		g.app.engines.StopAllTyped(ctx, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }, here)
 	}
+	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
+	// whether they go as pictures or as lines; with Best available and one picture, a Head may
+	// take it first (runPicturesOrHead).
+	if !isEngine && len(req.Attachments) > 0 {
+		gen.pics = &attachPrep{text: text, notesLine: user.NotesLine, skillLine: user.SkillLine}
+	}
 	switch {
 	case img != nil:
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case req.Model == "" && len(called) == 0: // "Best available": a Head may be the best available
+	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
+		go func() { giveWay(); g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn) }()
+	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
 		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history) }()
 	default:
 		go func() { giveWay(); g.run(gen, req, history) }()
@@ -757,7 +775,11 @@ func chatHistory(msgs []SessionMessage) []ChatMessage {
 		if m.Role == "user" {
 			content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
 		}
-		out = append(out, ChatMessage{Role: m.Role, Content: content})
+		c := ChatMessage{Role: m.Role, Content: content}
+		if pics := shownPictures(m.Attached); m.Role == "user" && len(pics) > 0 {
+			c.extra = &engineExtra{pictures: pics} // run sends them, or a line in their place (ollamaPictures)
+		}
+		out = append(out, c)
 	}
 	return lastForty(out)
 }
@@ -940,6 +962,38 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		cancel()
 	}
 	gen.mu.Unlock()
+	// Pictures (ollama_pictures.go): those attached to this message are readied once, as copies
+	// for a model that sees or a vision model's lines for one that doesn't; then the chat's go
+	// with it as Ollama takes them, or a line in their place.
+	var route pictureRoute
+	gen.mu.Lock()
+	pics := gen.pics
+	gen.pics = nil
+	gen.mu.Unlock()
+	if pics != nil || hasChatPictures(history) {
+		route = g.app.picturesRoute(req)
+	}
+	if pics != nil {
+		pics.show, pics.describe, pics.to = route.sees, !route.sees, route.model
+		note, files := g.prepAttachments(ctx, gen, "", *pics)
+		if note != "" && len(history) > 0 {
+			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
+		}
+		if p := shownPictures(files); len(p) > 0 && len(history) > 0 {
+			history[len(history)-1].extra = &engineExtra{pictures: p}
+		}
+		if route.why != "" && ctx.Err() == nil {
+			gen.addNote(picturesAsWords(route.why, files))
+		}
+	} else if route.why != "" && hasChatPictures(history) {
+		gen.addNote("The chat's earlier pictures didn't go with it: " + route.why + ".")
+	}
+	if ctx.Err() != nil {
+		gen.emit(genEvent{Type: "cancelled", Local: true})
+		g.saveResult(gen)
+		g.forgetLater(gen)
+		return
+	}
 	history, room := g.applySkills(ctx, gen, gen.skills, history, req)
 	history, docHits := g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
 	if ctx.Err() != nil {
@@ -955,14 +1009,21 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// room: rewriting a skill's template, or the page. Think, NoShift and the longest reply
 	// in Settings: chat_think.go.
 	cfg := g.app.config()
-	need := historyTokens(history) + 2048 + room
+	picTokens := 0
+	if hasChatPictures(history) {
+		history, picTokens = ollamaPictures(history, newPicLoader(g.app.picturesOf(gen.sessionID)), route.sees)
+	}
+	need := historyTokens(history) + 2048 + room + picTokens
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
 		NeedCtx: need + g.app.thinkingRoom(req, need), Think: ollamaThink(req.Model, req.Thinking), NoShift: true}
+	if route.sees && req.Model == "" && stepImages(history) {
+		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
+	}
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
 	}
 	var final genEvent
-	if req.Offline || req.Here && req.Model != "" {
+	if req.Offline || req.Here && req.Model != "" || route.local && stepImages(history) {
 		final = g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
 	} else {
 		final = g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {

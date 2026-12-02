@@ -149,6 +149,7 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	defer ollama.Close()
 	t.Setenv("HOME", t.TempDir()) // the chat's folder is made under it
 	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true }) // skills picked by their words, as before Dec 2
 	a.ollama = NewOllamaMonitor(a, ollama.URL)
 	a.sysMu.Lock()
 	a.sys = detectSysInfo()

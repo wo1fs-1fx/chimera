@@ -498,7 +498,7 @@ func (m *EngineManager) Views() []EngineView {
 			BaseContext: s.BaseContext, ContextSteps: contextSteps}
 		// A new chat's note and tools: the seeing ones when it would see (ChatStart.Sees).
 		sees := sight[s.ID].sees && s.toolsOn()
-		if note := s.modelNoteSees(s.newChatTools(), sees, m.app.skillIndexFor(s.newChatTools()), ""); note != "" {
+		if note := s.modelNoteStart(s.newChatTools(), sees, !m.app.config().SkillsAuto, m.app.skillIndexFor(s.newChatTools()), ""); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens
 		}
 		if note := s.legacyNote(); note != "" {
@@ -3393,6 +3393,28 @@ func skillsParagraph(skills []string) string {
 		"and say which skill you used. The skills:\n" + strings.Join(skills, "\n")
 }
 
+// skillsParagraphCalled is how the note of a chat that starts while skills go only when called
+// (Settings' SkillsAuto off, the default since Dec 2) lists them: the same list, used only when
+// the person asks for one. A chat's note is kept with it, so older chats keep skillsParagraph's.
+func skillsParagraphCalled(skills []string) string {
+	if len(skills) == 0 {
+		return skillsParagraph(nil)
+	}
+	return "Chimera's skills are tested starting points for kinds of work: notes, and templates that were run in a browser and work as they are. " +
+		"Use one only when the person asks for it, by its name or with /name in their message (its notes and template then come with that message): " +
+		"read what else you need of it with read_skill, build from its template, and say which skill you used. " +
+		"Otherwise make what they ask for in your own way, even when a skill would fit. The skills:\n" + strings.Join(skills, "\n")
+}
+
+// modelNoteStart is the note a chat's first reply from an engine makes (engineSend): modelNoteSees,
+// or, when skills go only when called, the same with skillsParagraphCalled for its list.
+func (s EngineSpec) modelNoteStart(set int, sees, calledOnly bool, skills []string, notes string) string {
+	if !calledOnly || set < toolSetSkills || s.NoNote {
+		return s.modelNoteSees(set, sees, skills, notes)
+	}
+	return s.modelNoteSkillsSeeWith(set, sees && seeingSet(set), skillsParagraphCalled(skills), notes)
+}
+
 // modelNoteSkills is tool set 3's note: set 2's words with read_skill, and the list of
 // skills the chat starts with after Chimera's own text, before the person's notes.
 // Fixed from its first release, like the others.
@@ -3428,6 +3450,11 @@ func (s EngineSpec) modelNoteSees(set int, sees bool, skills []string, notes str
 // modelNoteSkillsSee makes the notes of sets 3 to 5, set 5's with its seeing words when sees.
 // Each is fixed from its first release, the seeing one too (Dec 1).
 func (s EngineSpec) modelNoteSkillsSee(set int, sees bool, skills []string, notes string) string {
+	return s.modelNoteSkillsSeeWith(set, sees, skillsParagraph(skills), notes)
+}
+
+// modelNoteSkillsSeeWith is modelNoteSkillsSee with its last paragraph, the skills', given.
+func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string, notes string) string {
 	if s.NoNote {
 		return ""
 	}
@@ -3472,7 +3499,7 @@ func (s EngineSpec) modelNoteSkillsSee(set int, sees bool, skills []string, note
 		"A file you write with write_file is in the folder at once, where the chat's pages, run_script and check_page find it. " +
 			"Files you only show in your reply aren't saved by themselves: Chimera offers the person to save a code block that has its path in the chat's folder " +
 			"in backticks alone on the line just above it (like `src/main.js`). For files the person needs, write them.",
-		skillsParagraph(skills)}
+		skillsPara}
 	if notes != "" {
 		lines = append(lines, notes)
 	}

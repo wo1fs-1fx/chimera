@@ -248,22 +248,42 @@ func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	return a.headFor(ctx, text, "", scope)
+}
+
+// headForPicture is headForText for a message with one picture (of type mime) and Best
+// available (Dec 2): the Head that fits it when the gate says the request is that Head's
+// job ("add a soft studio shadow"), else nil and a model that sees answers ("build a site
+// with this as its hero"). A picture with no words goes to the Head that takes it, as every
+// picture did before.
+func (a *App) headForPicture(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
+	return a.headFor(ctx, text, mime, scope)
+}
+
+func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
 	var cands []PluginCandidate
 	local := false
 	if a.config().Joined() && !scope.Offline {
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
-			cands, _ = c.Plugins(sctx, text, "", scope)
+			cands, _ = c.Plugins(sctx, text, mime, scope)
 			sc()
 		}
 	}
 	if len(cands) == 0 && !a.elsewhere(scope) {
-		cands, local = a.localPluginCandidates(text, ""), true
+		cands, local = a.localPluginCandidates(text, mime), true
 	}
 	if len(cands) == 0 {
 		return nil
 	}
 	best := cands[0]
+	if strings.TrimSpace(text) == "" { // a picture alone: nothing to ask about
+		choice := &pluginChoice{PluginCandidate: best, local: local}
+		if len(cands) > 1 {
+			choice.why = fmt.Sprintf("%d Heads could do this; %s is the best rated.", len(cands), best.Name)
+		}
+		return choice
+	}
 	// Someone else's Head is decided on another computer, never this one; a Head
 	// that runs here is the person's own, and this computer may help decide.
 	mine := local || a.headRunsHere(best.ID)

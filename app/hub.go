@@ -699,6 +699,10 @@ type NetInfo struct {
 	VerifyIdleMin int    `json:"verify_idle_min"`
 
 	Helper *HelperSummary `json:"helper,omitempty"` // the helper model the host hands out
+
+	// Can is what the hub's own build carries that older ones don't (chimeraCan): an asker
+	// sends pictures through it only when it says "images" (an older hub drops them).
+	Can []string `json:"can,omitempty"`
 }
 
 type DeviceView struct {
@@ -760,7 +764,7 @@ func (h *Hub) ownerTaskActiveLocked(owner string) bool {
 func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	now := time.Now()
 	snap := NetSnapshot{
-		Network:  NetInfo{HubID: h.st.HubID, Name: h.st.Name, Owner: h.st.Owner, Version: Version, VerifyIdleMin: h.st.VerifyIdleMin},
+		Network:  NetInfo{HubID: h.st.HubID, Name: h.st.Name, Owner: h.st.Owner, Version: Version, VerifyIdleMin: h.st.VerifyIdleMin, Can: chimeraCan},
 		Balances: map[string]float64{},
 		Admin:    h.isAdminLocked(viewer),
 	}
@@ -934,6 +938,9 @@ func modelOK(m ModelInfo, st *hubStep) bool {
 func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok bool) {
 	if st.Exclude[d.ID] {
 		return "", 0, false
+	}
+	if st.Kind == "" && !contains(d.can, "images") && stepImages(st.Messages) {
+		return "", 0, false // it would drop the pictures and answer blind
 	}
 	if st.Target != "" && st.Target != d.ID {
 		return "", 0, false
@@ -1481,8 +1488,25 @@ type submitReq struct {
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
-// when an older one will run a step differently than asked (DeviceView.Can).
-var chimeraCan = []string{"think", "no_shift"}
+// when an older one will run a step differently than asked (DeviceView.Can). "images": it
+// passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
+// computer is given a step that has them.
+var chimeraCan = []string{"think", "no_shift", "images"}
+
+// stepImages says whether a step's messages carry pictures.
+func stepImages(msgs []ChatMessage) bool {
+	for _, m := range msgs {
+		if m.imageCount() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// imagesNote is why a computer can't be given a step with pictures.
+func imagesNote(name string) string {
+	return name + " runs an older Chimera that can't take pictures. Update Chimera on " + name + " to send it pictures."
+}
 
 // usesOthers reports whether a step would run on someone else's device (and so
 // would cost the requester credits).
@@ -1634,6 +1658,8 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 			return t.Name + "'s Ollama isn't running."
 		case st.Private && !sameOwner(t.Owner, st.RequesterOwner):
 			return t.Name + " belongs to " + t.Owner + ". Private chats only run on your own devices."
+		case !contains(t.can, "images") && stepImages(st.Messages):
+			return imagesNote(t.Name)
 		}
 		if _, _, ok := h.fits(t, st); !ok {
 			if st.NeedCtx > 0 {

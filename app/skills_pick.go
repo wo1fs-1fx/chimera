@@ -177,6 +177,31 @@ func (a *App) skillJobFor(sess *Session, text string, req chatReq) *skillJob {
 	return j
 }
 
+// suggestSkills is the skill a message's words point at, for the page to offer as a /name
+// (Dec 2: skills go only when called, unless Settings lets them be picked): the one picking by
+// words would choose among skillJobFor's candidates, for a message that asks to make something
+// and calls none yet. Nothing is asked of a model.
+func (a *App) suggestSkills(sessionID, text string, req chatReq) []string {
+	if a.skills == nil || strings.TrimSpace(text) == "" || len(text) > 200<<10 || len(calledIn(text, a.skills.List())) > 0 {
+		return nil
+	}
+	sess := &Session{}
+	if sessionID != "" {
+		if s, err := a.sessions.Get(sessionID); err == nil {
+			sess = s
+		}
+	}
+	j := a.skillJobFor(sess, text, req)
+	if j == nil {
+		return nil
+	}
+	var out []string
+	for _, sk := range pickByWords(j) {
+		out = append(out, sk.Name)
+	}
+	return out
+}
+
 // gameChat says whether the chat started from a game: its later messages get no other
 // game's starting point by their words (one saying "zombies" pulled the top-down
 // shooter's 19K characters into a third-person shooter, Nov 29). A /name still adds one.

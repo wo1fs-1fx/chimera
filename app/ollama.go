@@ -63,10 +63,26 @@ type ChatMessage struct {
 	Role     string `json:"role"`
 	Content  string `json:"content"`
 	Thinking string `json:"thinking,omitempty"`
+	// Images are the pictures a message of yours goes with to an Ollama model that sees (Dec 2,
+	// ollama_pictures.go): base64 JPEGs, as Ollama's chat takes them. A network step carries them
+	// only to a computer whose Chimera says it can ("images" in chimeraCan): an older one would
+	// drop them and answer blind. Behind a pointer, so messages can still be compared.
+	Images *pictureData `json:"images,omitempty"`
 
 	// For an engine with tools only (engineHistory), never sent over the network. A
 	// pointer, so messages can still be compared.
 	extra *engineExtra
+}
+
+// pictureData is a message's pictures as Ollama's chat takes them: base64, one string each.
+type pictureData []string
+
+// imageCount is how many pictures a message carries.
+func (m ChatMessage) imageCount() int {
+	if m.Images == nil {
+		return 0
+	}
+	return len(*m.Images)
 }
 
 // engineExtra is what an engine with tools is sent of a message besides its words: a
@@ -344,7 +360,7 @@ func thinkValue(choice string) (any, bool) {
 func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []ChatMessage, t chatTurn, onDelta func(content, thinking string)) (ChatStats, error) {
 	clean := make([]ChatMessage, 0, len(msgs))
 	for _, m := range msgs {
-		clean = append(clean, ChatMessage{Role: m.Role, Content: m.Content})
+		clean = append(clean, ChatMessage{Role: m.Role, Content: m.Content, Images: m.Images})
 	}
 	body := map[string]any{"model": model, "messages": clean, "stream": true, "keep_alive": t.KeepAlive}
 	if len(t.Options) > 0 {

@@ -667,6 +667,8 @@ details.tool-call.err > summary { color: var(--amber); }
 .cmd-chip .x { color: var(--lead); font-size: 13px; line-height: 1; }
 .cmd-chip:hover .x { color: var(--silver); }
 .cmd-chip.over { border-style: dashed; color: var(--lead); text-decoration: line-through; }
+.cmd-chip.cmd-hint { border-style: dashed; background: none; color: var(--pewter); }
+.cmd-chip.cmd-hint:hover { color: var(--silver); border-color: var(--lead); }
 @media (max-width: 620px) { .sl-item { grid-template-columns: 40px minmax(0, 1fr); } .sl-about { grid-column: 2; } }
 
 /* ---------- Session: the rail beside a chat ---------- */

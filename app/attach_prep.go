@@ -28,8 +28,10 @@ type attachPrep struct {
 	describe   bool
 	webGLB     bool
 	// show: the pictures themselves go to the engine, which sees (its chat's note says so):
-	// in place of describe, never with it.
+	// in place of describe, never with it. For an Ollama model that sees (engine "",
+	// ollama_pictures.go), to is the model they're shown to ("" when the network picks it).
 	show      bool
+	to        string
 	notesLine string // the line on your notes it goes with (chat_notes.go), after the files' note
 	skillLine string // and what the message called with /names (skills_command.go), after that
 	// loads: something here loads that wants memory (Blender, or the vision model to describe):
@@ -89,7 +91,11 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 	}
 	switch {
 	case p.show && ctx.Err() == nil: // after the turntables: a turntable's first frame is shown too
-		notes = append(notes, a.showPictures(ctx, gen.sessionID, engine, folder, files, &ex, status)...)
+		if engine == "" {
+			notes = append(notes, a.showPicturesTo(ctx, gen.sessionID, p.to, ollamaPictureLimit, folder, files, &ex, status)...)
+		} else {
+			notes = append(notes, a.showPictures(ctx, gen.sessionID, engine, folder, files, &ex, status)...)
+		}
 	case p.describe && ctx.Err() == nil:
 		notes = append(notes, a.describePictures(ctx, engine, folder, files, &ex, p.free, status)...)
 	}
@@ -334,6 +340,13 @@ func pictureLines(folder string, files []AttachedFile) ([]int, []fileFacts) {
 // An SVG's code goes as text instead. The rest go by their facts, and the note says why
 // (ex.NotShown).
 func (a *App) showPictures(ctx context.Context, chat, engine, folder string, files []AttachedFile, ex *noteExtras, status func(string, float64)) []string {
+	spec, _ := a.engines.Spec(engine)
+	return a.showPicturesTo(ctx, chat, spec.Name, spec.visionMax(), folder, files, ex, status)
+}
+
+// showPicturesTo is showPictures for the model named to (or "the model", when the network picks
+// it), each picture counted at most limit tokens of its window.
+func (a *App) showPicturesTo(ctx context.Context, chat, to string, limit int, folder string, files []AttachedFile, ex *noteExtras, status func(string, float64)) []string {
 	all, facts := pictureLines(folder, files)
 	var pics []int
 	for _, i := range all {
@@ -344,8 +357,11 @@ func (a *App) showPictures(ctx context.Context, chat, engine, folder string, fil
 	if len(pics) == 0 {
 		return nil
 	}
-	spec, _ := a.engines.Spec(engine)
-	ex.ShownTo = spec.Name
+	ex.ShownTo = to
+	name := to
+	if name == "" {
+		name = "the model"
+	}
 	store := a.picturesOf(chat)
 	sctx, cancel := context.WithTimeout(ctx, showTime)
 	defer cancel()
@@ -366,7 +382,7 @@ func (a *App) showPictures(ctx context.Context, chat, engine, folder string, fil
 			ranOut(k)
 			break
 		}
-		status(fmt.Sprintf("Getting your pictures ready for %s: %d of %d…", spec.Name, shown+1, want), float64(shown)/float64(want))
+		status(fmt.Sprintf("Getting your pictures ready for %s: %d of %d…", name, shown+1, want), float64(shown)/float64(want))
 		full, err := insideFolder(folder, files[i].Path)
 		if err != nil {
 			unread++
@@ -381,7 +397,7 @@ func (a *App) showPictures(ctx context.Context, chat, engine, folder string, fil
 			unread++
 			continue
 		}
-		p, err := store.keep(data, w, h, filled, spec.visionMax())
+		p, err := store.keep(data, w, h, filled, limit)
 		if err != nil {
 			unread++
 			continue
@@ -410,9 +426,9 @@ func (a *App) showPictures(ctx context.Context, chat, engine, folder string, fil
 	case ctx.Err() != nil || shown == len(pics):
 		return nil
 	case shown == 0:
-		return []string{fmt.Sprintf("No picture could be shown to %s (%s): they went with their facts.", spec.Name, ex.NotShown)}
+		return []string{fmt.Sprintf("No picture could be shown to %s (%s): they went with their facts.", name, ex.NotShown)}
 	}
-	return []string{fmt.Sprintf("Only %d of the %d pictures were shown to %s (%s); the rest went with their facts.", shown, len(pics), spec.Name, ex.NotShown)}
+	return []string{fmt.Sprintf("Only %d of the %d pictures were shown to %s (%s); the rest went with their facts.", shown, len(pics), name, ex.NotShown)}
 }
 
 // describePictures has the vision model write what each picture shows (one per line

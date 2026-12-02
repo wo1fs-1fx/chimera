@@ -1252,7 +1252,7 @@ const chat = {
 // Chimera copies them into the chat's folder, where the chat's pages are shown
 // and saved, and tells the model each file's path and what it is. Every other
 // model takes one picture, for a Head to work on.
-const IMAGE_MAX = 25 * 1024 * 1024, ATTACH_MAX = 2000, ATTACH_FILE_MAX = 4 * 1024 ** 3;
+const ATTACH_MAX = 2000, ATTACH_FILE_MAX = 4 * 1024 ** 3;
 function fileURL(f, m) {
   return f.url || `/api/files/${encodeURIComponent((m && m._session) || chat.current || "")}/${encodeURIComponent(f.id)}`;
 }
@@ -1348,18 +1348,33 @@ window.addEventListener("message", async (e) => {
 });
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
-const headPicture = (f) => /^image\/(png|jpeg|webp)$/.test(f.type) && f.size <= IMAGE_MAX;
 const attachEngine = () => engineFor($("#sel-model").value);
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
-// Whether what's attached can go with the model picked now: anything with an
-// engine, else one picture (for a Head).
+// Whether what's attached can go with the model picked now: anything with an engine; else up
+// to six pictures, which go to the model with the message (a model that sees gets them; one
+// that doesn't, a line on what each shows), or, with Best available, maybe to a Head (Dec 2).
+const MODEL_PIC_EXT = /\.(png|jpe?g|webp|gif|heic|heif|avif|tiff?|bmp)$/i, PICTURES_MAX = 6;
+const modelPictures = (fs) => fs.length <= PICTURES_MAX && fs.every((x) => MODEL_PIC_EXT.test(x.path));
 function attachFits() {
   const fs = chat.files;
-  return !fs.length || !!attachEngine() || (fs.length === 1 && headPicture(fs[0].file) && !fs[0].path.includes("/"));
+  return !fs.length || !!attachEngine() || modelPictures(fs);
 }
 function attachHint() {
   const e = (S && S.engines || [])[0];
-  return `${e ? `Files go to ${e.name} (this computer's own): pick it in Model.` : "Files go to this computer's own models, and there are none here yet."} Other models take one picture, for a Head.`;
+  if (chat.files.every((x) => MODEL_PIC_EXT.test(x.path))) return `Send up to ${PICTURES_MAX} pictures with one message.`;
+  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : "Other files go to this computer's own models, and there are none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
+}
+// What happens to pictures sent to the model picked now (not an engine).
+function picturesHint(n) {
+  const p = pickedOllama($("#sel-model").value), them = n === 1 ? "it" : "them", each = n === 1 ? "it shows" : "each shows";
+  let to = `a model that sees gets ${them} with your words`;
+  if (p) {
+    const name = shortModel(p.m.name);
+    to = !(p.m.caps || []).includes("vision") ? `${name} doesn't see pictures, so it gets a line on what ${each}`
+      : p.noPictures ? `${p.device} runs an older Chimera that can't take pictures, so ${name} gets a line on what ${each}`
+        : `${name} sees ${them} with your words`;
+  } else if (!$("#sel-model").value && n === 1) to += ", unless your words ask a Head for its job (a 3D model, a studio shadow)";
+  return `When you send, ${n === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here can show ${them}), and ${to}.`;
 }
 
 // list: [{file, path}], path being where it is in what was attached ("logo.png", "site/img/logo.png").
@@ -1481,9 +1496,8 @@ async function jpegSizeOn(file, head) {
   }
   return null;
 }
-// For a Head, one picture at a time: a new one takes the old one's place.
+// Files dropped, pasted or picked join what's attached (pictures for any model, up to six; anything for an engine).
 function takeFiles(list) {
-  if (!attachEngine() && list.length === 1 && headPicture(list[0].file)) clearFiles();
   addFiles(list);
 }
 function clearFiles() {
@@ -1542,12 +1556,13 @@ function renderAttachments() {
   }
   let hint = "";
   if (fs.length && !attachFits()) hint = `<p class="attach-hint warn">${esc(attachHint())}</p>`;
+  else if (fs.length && !eng) hint = `<p class="attach-hint">${esc(picturesHint(fs.length))}</p>`;
   else if (fs.length && eng) {
     const shows = chatSees(eng) && !chat.describeOff && showCount(fs, turning()) > 0; // the pictures go to it themselves
     hint = `<p class="attach-hint">When you send, ${fs.length === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here load from it), and ${esc(eng.name)} is told what each one is${shows ? " and shown the pictures" : ""}.</p>` + prepSwitches(fs);
   }
   setHTML(box, chips.join("") + hint);
-  $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : "What should a Head do with this picture? (e.g. add a soft studio shadow)";
+  $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : fs.length === 1 ? "Ask about the picture, or what to make with it…" : "Ask about the pictures, or what to make with them…";
   railSoon(); // the window line counts the pictures an engine that sees will be shown
 }
 // The switches for what an engine's files get first: GLBs for web pages and turntables
@@ -1620,19 +1635,19 @@ function removeAttachment(key) {
   renderAttachments();
 }
 
-// The paperclip takes files and folders (for an engine), the picture button a picture
-// (for a Head, or among an engine's files).
-const filesNeed = "Files and folders go to this computer's engines, like DeepSeek: pick one below. A picture works with any model.";
+// The paperclip takes files and folders (for an engine), the picture button pictures (for any
+// model, or a Head with Best available, or among an engine's files).
+const filesNeed = "Files and folders go to this computer's engines, like DeepSeek: pick one below. Pictures work with any model.";
 function syncAttachButton() {
   const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
   files.classList.toggle("dim", !eng);
   files.title = eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed;
-  pic.title = eng ? (chatSees(eng) ? `Add pictures: ${eng.name} sees them itself (or drop or paste them)` : "Add pictures (or drop or paste them)") : "Add a picture for a Head to work on (you can also paste or drop one)";
+  pic.title = eng ? (chatSees(eng) ? `Add pictures: ${eng.name} sees them itself (or drop or paste them)` : "Add pictures (or drop or paste them)") : `Add pictures, up to ${PICTURES_MAX}: a model that sees gets them with your message (or drop or paste them)`;
 }
 function pickFiles(pictures) {
   const input = $("#file-attach");
-  input.multiple = !!attachEngine();
-  if (pictures) input.accept = "image/png,image/jpeg,image/webp"; else input.removeAttribute("accept");
+  input.multiple = !!attachEngine() || pictures;
+  if (pictures) input.accept = "image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,image/avif,image/tiff,image/bmp"; else input.removeAttribute("accept");
   input.click();
 }
 
@@ -1662,13 +1677,6 @@ async function uploadFiles(files, progress, signal) {
   await Promise.all(Array.from({ length: Math.min(4, files.length) }, one));
   return out;
 }
-
-const readBase64 = (file) => new Promise((ok, no) => {
-  const rd = new FileReader();
-  rd.onload = () => ok(String(rd.result).split(",")[1] || "");
-  rd.onerror = () => no(new Error("Couldn't read that picture."));
-  rd.readAsDataURL(file);
-});
 
 // The files attached to a message of yours: a line saying how many and where,
 // a few of its pictures, a few names, and what the model was told about them.
@@ -3275,6 +3283,49 @@ function slashPick(name) {
   closeSlash();
   ta.dispatchEvent(new Event("input", { bubbles: true }));
 }
+// A skill whose words fit the draft, suggested as a /name: skills go only when called, unless
+// Settings → Chats lets Chimera pick them (Dec 2). The server says which (POST /api/skills/suggest).
+const skillHint = { names: [], for: "", dismissed: new Set(), timer: 0, seq: 0 };
+function suggestSkillSoon() {
+  clearTimeout(skillHint.timer);
+  const text = $("#prompt").value.trim(), task = $("#chk-task").checked && !$("#task-wrap").hidden;
+  if (!text) skillHint.dismissed.clear(); // a new message: earlier "not this one"s are forgotten
+  if (!S || S.settings.skills_auto || task || text.split(/\s+/).length < 3 || draftCalls().length) {
+    if (skillHint.names.length) { skillHint.names = []; renderCalls(); }
+    return;
+  }
+  if (text === skillHint.for) return;
+  const my = ++skillHint.seq;
+  skillHint.timer = setTimeout(async () => {
+    try {
+      const r = await api("POST", "/api/skills/suggest", { text, session_id: chat.current || "", offline: offline(),
+        detail: $("#detail-wrap").hidden ? "" : $("#sel-detail").value });
+      if (my !== skillHint.seq || $("#prompt").value.trim() !== text) return; // typed on meanwhile
+      skillHint.names = (r.skills || []).filter((n) => !skillHint.dismissed.has(n));
+      skillHint.for = text;
+      if (!skills.loaded) await loadSkills();
+      renderCalls();
+    } catch { /* no suggestion */ }
+  }, 600);
+}
+// Puts the suggested /name at the start of the message.
+function takeSkillHint(name) {
+  const ta = $("#prompt"), at = ta.selectionStart, add = `/${name} `;
+  ta.value = add + ta.value.replace(/^\s+/, "");
+  skillHint.names = [];
+  ta.focus();
+  ta.setSelectionRange(at + add.length, at + add.length);
+  autosize();
+  composeCalls();
+}
+function hintHTML() {
+  if (!$("#prompt").value.trim()) { skillHint.names = []; skillHint.for = ""; return ""; } // sent, or cleared
+  const name = skillHint.names.find((n) => !skillHint.dismissed.has(n));
+  const c = name && commandList().find((x) => x.name === name);
+  if (!c || draftCalls().length) return "";
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(c.name)}" title="${esc(`A tested starting point fits what you're asking: ${c.about || c.name}. Click to start from it, with /${c.name} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>Start from /${esc(c.name)}?</span><span class="x" data-skill-nohint="${esc(c.name)}" title="Not this one" aria-label="Not this one">×</span></button>`;
+}
+
 // The chips for what the draft calls, and what it means for sending.
 function renderCalls() {
   const calls = draftCalls();
@@ -3282,10 +3333,9 @@ function renderCalls() {
   setHTML($("#cmd-chips"), calls.map((c) => {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
     return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x" aria-hidden="true">×</span></button>`;
-  }).join(""));
+  }).join("") + (calls.length ? "" : hintHTML()));
   const task = $("#chk-task").checked && !$("#task-wrap").hidden;
-  composerWarn("cmd", !calls.length ? "" : chat.files.length && !attachEngine() ? `<span>A picture goes to a Head, which takes no /names: take /${esc(calls[0].name)} or the picture out.</span>`
-    : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
+  composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
 }
 function composeCalls() {
   if (!skills.loaded && $("#prompt").value.includes("/")) { loadSkills().then(composeCalls); return; }
@@ -4149,15 +4199,13 @@ async function send() {
   if ((!text && !files.length) || chat.busy) return;
   const asTask = !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
   const eng = !asTask && attachEngine();
-  if (asTask && files.length) { toast("Pictures go to Heads, and files to this computer's own models: untick Long task to send this one.", true); return; }
+  const up = !asTask && files.length > 0; // an engine's files, or pictures for any model: copied in first
+  if (asTask && files.length) { toast("Pictures and files don't go with a long task: untick Long task to send this one.", true); return; }
   if (!attachFits()) { toast(attachHint(), true); return; }
-  if (!(files.length && !eng) && needsModel()) return; // a picture alone goes to a Head
+  if (!(files.length && !eng) && needsModel()) return; // pictures with Best available may go to a Head
   const body = asTask
     ? { session_id: chat.current || "", goal: text, private: $("#chk-private").checked, loop: $("#chk-loop").checked }
     : chatBody({ message: text });
-  if (files.length && !eng) {
-    try { body.images = [{ name: files[0].file.name || "picture.png", data: await readBase64(files[0].file) }]; } catch (e) { toast(e.message, true); return; }
-  }
   const switches = { turnOff: chat.turnOff, describeOff: chat.describeOff, glbOff: chat.glbOff };
   if (eng && files.length) {
     if (switches.turnOff) body.turntables = false;
@@ -4175,8 +4223,7 @@ async function send() {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text };
-  if (eng) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) ? "picture" : "", url: x.url }));
-  else mine._previews = files.map((x) => ({ url: x.url || URL.createObjectURL(x.file), name: x.file.name }));
+  if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
   const el = messageEl(asTask ? { role: "assistant", status: "pending", content: "", task: { phase: "planning", steps: [] } } : { role: "assistant", status: "pending", content: "", think_level: body.thinking }, base + 1);
@@ -4185,7 +4232,7 @@ async function send() {
   box.scrollTop = box.scrollHeight;
   syncRegen();
   const live = asTask ? liveTask(el) : liveMessage(el);
-  if (eng && files.length) {
+  if (up) {
     // Copy the files in first; nothing is sent until they're all there.
     chat.busy = { kind: "gen", id: "starting" };
     setBusy(true);
@@ -4591,7 +4638,7 @@ function renderContext(e, preview) {
     composerWarn("ctx", "");
     // An Ollama chat, or one on another computer's model: Chimera's own note and your notes as a
     // system message (none for a chat from before notes), then the chat. Its window is the model's.
-    const p = chatParts(false), legacy = cs && cs.legacy;
+    const p = chatParts(false, ollamaSees()), legacy = cs && cs.legacy;
     const vals = { ...p, system: legacy ? 0 : S.chat_note_tokens || 0, notes: legacy || notesOff ? 0 : cs ? cs.notes_tokens || 0 : S.notes_tokens || 0 };
     const total = CTX_PARTS.reduce((n, [k]) => n + (vals[k] || 0), 0);
     setHTML($("#rail-ctx-break"), `<p class="rail-note">This chat sends about ${ctxNum(total)} tokens. How much of it a model holds depends on the model and the computer that answers.</p>${ctxBreakHTML(vals, 0)}`);
@@ -5100,7 +5147,14 @@ function pickedOllama(v) {
   if (!p.device) return null;
   const d = (S.network.devices || []).find((x) => x.id === p.device);
   const m = d && (d.models || []).find((x) => x.name === p.model);
-  return m ? { m, device: d.name, old: !(d.can || []).includes("think") } : null;
+  return m ? { m, device: d.name, old: !(d.can || []).includes("think"), noPictures: !(d.can || []).includes("images") } : null;
+}
+// Whether the Ollama model picked now gets a chat's pictures themselves (ollama_pictures.go):
+// one that sees, on a computer whose Chimera takes them; Best available picks one that sees.
+function ollamaSees() {
+  const v = $("#sel-model").value, p = pickedOllama(v);
+  if (p) return (p.m.caps || []).includes("vision") && !p.noPictures;
+  return !v;
 }
 function ollamaThinkLevels(m) {
   if (!m || !(m.caps || []).includes("thinking")) return [];
@@ -6977,12 +7031,19 @@ $("#prompt").addEventListener("keydown", (e) => {
 });
 $("#prompt").addEventListener("input", autosize);
 $("#composer").addEventListener("keydown", slashKey, true); // before Enter sends
-$("#prompt").addEventListener("input", () => composeCalls());
+$("#prompt").addEventListener("input", () => { composeCalls(); suggestSkillSoon(); });
 $("#prompt").addEventListener("click", () => renderSlash());
 $("#prompt").addEventListener("keyup", (e) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) renderSlash(); });
 $("#prompt").addEventListener("blur", () => setTimeout(closeSlash, 120));
 $("#slash-menu").addEventListener("mousedown", (e) => { e.preventDefault(); const b = e.target.closest("[data-cmd]"); if (b) slashPick(b.dataset.cmd); });
-$("#cmd-chips").addEventListener("click", (e) => { const b = e.target.closest("[data-uncall]"); if (b) removeCall(b.dataset.uncall); });
+$("#cmd-chips").addEventListener("click", (e) => {
+  const no = e.target.closest("[data-skill-nohint]");
+  if (no) { skillHint.dismissed.add(no.dataset.skillNohint); skillHint.names = []; renderCalls(); $("#prompt").focus(); return; }
+  const hint = e.target.closest("[data-skill-hint]");
+  if (hint) { takeSkillHint(hint.dataset.skillHint); return; }
+  const b = e.target.closest("[data-uncall]");
+  if (b) removeCall(b.dataset.uncall);
+});
 $("#chk-task").addEventListener("change", () => composeCalls());
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-use-cmd]"); if (b) useCommand(b.dataset.useCmd); });
 let ctxTimer = 0;

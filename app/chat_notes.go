@@ -278,8 +278,9 @@ func chatSystemNote(st *ChatStart) string {
 
 // chatPagesNote tells a chat model what the page does with its reply (Nov 27, the user's ask:
 // models split a game into index.html and a game.js the chat had no folder to load from, so
-// nothing played). Engines have their own note (modelNoteV2) and can write files.
-const chatPagesNote = "This chat shows your reply as Markdown, and a complete web page you write in one ```html code block runs right in the chat once your reply is finished, in a sandboxed frame that can load scripts from public CDNs. So when you're asked for a game, an app, an animation or a demo, write it as one self-contained HTML file in a single ```html block, with its CSS in a <style> element and its JavaScript in a <script> element inside it, unless the person asks for something else. Don't split it into separate .js or .css files, and don't write it in Python: Python doesn't run here. A script for another program (Blender, a terminal) isn't a page: write that as the script itself, in its own code block. Draw what it needs with code (canvas, SVG or CSS) rather than loading picture files."
+// nothing played). Engines have their own note (modelNoteV2) and can write files. Since Dec 2
+// pictures attached for an Ollama model are in the chat's folder, for a page to show.
+const chatPagesNote = "This chat shows your reply as Markdown, and a complete web page you write in one ```html code block runs right in the chat once your reply is finished, in a sandboxed frame that can load scripts from public CDNs. So when you're asked for a game, an app, an animation or a demo, write it as one self-contained HTML file in a single ```html block, with its CSS in a <style> element and its JavaScript in a <script> element inside it, unless the person asks for something else. Don't split it into separate .js or .css files, and don't write it in Python: Python doesn't run here. A script for another program (Blender, a terminal) isn't a page: write that as the script itself, in its own code block. Draw what it needs with code (canvas, SVG or CSS) rather than loading picture files, except pictures the person attached: the page loads those from the chat's folder, by the paths the note with their message gives."
 
 // engineSend is how a chat goes to an engine: Chimera's note exactly as this chat
 // sends it, whether it offers the tools, and whether it sees pictures. The first time a
@@ -311,7 +312,8 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 	if st.Tools >= toolSetSkills { // sets 3 to 5 list the skills
 		st.Skills = g.app.skillIndexFor(st.Tools)
 	}
-	st.Note = spec.modelNoteSees(st.Tools, st.Sees, st.Skills, notesBlock(st.Notes))
+	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.
+	st.Note = spec.modelNoteStart(st.Tools, st.Sees, !g.app.config().SkillsAuto, st.Skills, notesBlock(st.Notes))
 	return st.Note, can, st.Sees
 }
 

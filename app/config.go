@@ -53,6 +53,11 @@ type Config struct {
 	// ReplyMax caps a chat's reply on an Ollama model, thinking included (num_predict);
 	// 0 lets it go on until its window is full (chat_think.go).
 	ReplyMax int `json:"reply_max,omitempty"`
+
+	// SkillsAuto lets Chimera pick a skill for a chat by the message's words, as it did
+	// until Dec 2 (skills_pick.go). Off, the default since then: a skill goes only when the
+	// message calls it with /name, and the page suggests one whose words fit.
+	SkillsAuto bool `json:"skills_auto,omitempty"`
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }

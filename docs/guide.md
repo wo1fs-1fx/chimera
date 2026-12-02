@@ -136,14 +136,14 @@ Six tabs run along the top.
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
-| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
+| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
 
 **The message box in Chat:**
 
 | Control | What it does |
 |---|---|
 | The clip | Attach files or a whole folder for an engine to work with. You can also drop or paste them. |
-| The picture | Attach a picture for a Head to work on. You can also paste or drop one. |
+| The picture | Attach pictures, up to six, for any model (see **Pictures** below). You can also paste or drop them. |
 | **Send** | Sends your message, and turns into a stop button while the reply is on its way. |
 | **Model** | **Best available** lets Chimera choose, preferring bigger models that fit comfortably and are already loaded. Or pick one: they're listed by computer, this one first (its engines and its Ollama models, which run right here), then each of your other computers that's lending. |
 | **Thinking** | Appears for a model that can think before it answers: off or on, or how much (more takes longer). |
@@ -173,6 +173,8 @@ Drag the edge of your chat list or of Session to make it wider or narrower (doub
 </p>
 
 **In a chat.** Replies render as Markdown, with tables, lists, and code blocks in color (as they're written, too) that have **Edit**, **Copy** and **Download**. A long block you open or scroll while it's being written stays that way, and scrolled to its end it follows the newest lines. **Edit** opens a block in an editor with line numbers, so you can fix a line or change a number yourself: **Save** (Cmd-S, Ctrl-S on Windows and Linux) puts your version into the reply, which the preview, **Save files** and the model on your next message then use, and **Put back** restores what the model wrote. A model's thinking sits in a box that folds away when it answers. Replies have **Copy**, and **Write again** redoes the last reply with the model you've picked now; **Edit** changes one of your messages and asks again. Search your chats with Cmd-K (Ctrl-K on Windows and Linux), drag chats into groups, and select and delete old ones. If a model writes a web page or an SVG, it runs right in the chat, sandboxed, and you can save it to the chat's folder. Chat models are told to write a game or an app as one self-contained HTML file, and when one still splits it into `index.html` and `game.js` (or a stylesheet) in the same reply, Chimera puts them together so it plays.
+
+**Pictures.** Drop, paste or attach up to six pictures and say what you want: *"what's in this photo?"*, *"build a website with this as its hero picture"*. They're copied into the chat's folder, so a page the model writes can show them (the preview loads them from there, and **Save to folder** puts the page beside them). A model that sees pictures, like `qwen3.8` or the `gemma4` models (the picker says *sees pictures* in **Models**), gets them with your words, as copies at most 1,024 px across, and later messages in the chat send them again. A model that doesn't see gets a line on what each one shows, written by `qwen3.8` on this computer if it's here; the reply says so. With **Best available**, the pictures go to a model that sees, in your network or on this computer, and a single picture goes to a Head instead when your words ask for the Head's job (*"a 3D model of this"*, *"put this on a white studio background"*). To another computer, pictures go only if it runs Chimera from December 2 or newer, and the computer hosting your network too: an older one gets the line on what each shows, and the reply says to update it. With an engine picked, pictures are files for the engine, as before. The thumbnails under your message show what the model was shown (an eye marks them) and **Session → Context** counts them.
 
 **Your memory and notes.** **Settings → Memory** holds a few lines about you that every new chat's model is told, like what you work on or how you like answers. Type *remember that …* on its own in the message box to add one. A group of chats can have notes of its own (the group's menu → **Notes**), and a `CHIMERA.md` (or `AGENTS.md`, or `CLAUDE.md`) in a chat's folder is read too. A chat keeps the notes it started with; when they change, it's told once, with your next message. Long tasks, Heads and the library never get them.
 
@@ -243,7 +245,7 @@ A **Head** is a tool installed on one computer that anyone in the pool can use. 
 
 Results come back into your chat with a **Save** link. Meshes download as GLB; open them in Blender with File → Import → glTF.
 
-- **Heads beat models when they fit the job.** A real render beats a model's guess, so when a Head does what you asked, Chimera uses it. A message with a picture always goes to a Head, whatever model is picked (unless an engine is picked: then the picture is a file for the engine). For words alone, the pool's fastest model double-checks first, so *"how does image generation work?"* stays a conversation and *"generate an image of…"* becomes a Head job. Picking a specific model in the message box always uses that model for words.
+- **Heads beat models when they fit the job.** A real render beats a model's guess, so when a Head does what you asked, Chimera uses it. With **Best available**, the helper model (or the pool's fastest) double-checks first, for words alone and for a message with one picture: *"how does image generation work?"* stays a conversation and *"generate an image of…"* becomes a Head job; *"a 3D model of this"* with a picture goes to the 3D Head, and *"build a website with this as its hero"* to a model that sees the picture. A picture with no words goes to the Head that takes it. Picking a specific model in the message box always uses that model, for pictures too (since December 2: before, a picture always went to a Head).
 - **Ratings decide, and owners earn.** When several Heads could do a job, the best-rated one is used, so rate the results. The owner of a Head earns bonus credits each time it does a job for someone else, plus 1 credit each time someone else gives the result a thumbs up.
 - **Your Head, your computer.** A Head runs on the computer that hosts it and returns the result to the chat. Your own computer's GPU is used only for Heads installed on it.
 
@@ -414,7 +416,9 @@ A skill is a tested starting point for one kind of thing: a folder with a `SKILL
 | `dark-ui` | A dark style kit: colours, buttons, menus, a dialog, a game HUD |
 
 - **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built, and each is tested again on your computer shortly after Chimera starts. Testing needs Google Chrome, Chromium or Edge.
-- **Picked for you.** Without a `/name`: when a message to one of your Ollama models (or another computer's) points at a skill, say "make a platformer", that model decides whether the skill fits, and if it does, the skill's notes and template go with your message. A line under your message says which skill went with it, and **Session → Files it's seen** lists it. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why. Engines like DeepSeek get the list of skills when a chat starts and read the one they need themselves.
+- **Only when you ask.** A skill goes with a message only when you call it by name, so a template never changes what you asked for behind your back. When your words fit one ("make a platformer", "a landing page for my bakery"), Chimera suggests it under the message box: **Start from /platformer?** adds it, and **×** leaves it out for that message. Engines like DeepSeek get the list of skills when a chat starts, and read one when you ask for it.
+- **Or picked for you.** **Settings → Chats → Pick skills by themselves** brings back the way it was before December 2: when a message to one of your Ollama models (or another computer's) points at a skill, that model decides whether the skill fits, and if it does, the skill's notes and template go with your message; new engine chats are told to use a skill whenever one fits. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one.
+- **What went with it.** A line under your message says which skill went with it, and **Session → Files it's seen** lists it. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why.
 - **Played after.** When an answer started from a skill, Chimera plays the page the model wrote for a few seconds in a hidden Chrome before the reply is done: it presses Space, Enter, the arrow keys and WASD, and taps it. A line under the reply says whether it ran or what broke, quoting the broken line of the page, and **Ask it to fix that** puts all of it in your message box.
 - **Yours to change.** **Library → Skills** shows each skill and how its test went. Open one to play its template, read its files and change them; saving tests it again. **New skill** makes one from a template you paste in, **Import a folder** brings in a skill in the format Claude Code and Hermes Agent use, and **Use skills** turns them all off. Skills are folders in Chimera's data folder (`skills/`).
 
@@ -476,6 +480,13 @@ In order, most common first:
 <summary><b>Chimera says Ollama isn't running</b></summary>
 
 Chimera needs Ollama open before a computer can connect. The **Network** tab shows Ollama's status and can open it for you. **Settings → Lending → Open Ollama when I connect** does it automatically.
+
+</details>
+
+<details>
+<summary><b>A model says it can't see my picture</b></summary>
+
+Only some models see pictures: in **Models**, a model that does says *sees pictures* (`qwen3.8` and the `gemma4` models do; most others don't). Pick one in the message box, or leave it on **Best available**, which sends pictures to a model that sees. A model that doesn't see gets a line on what each picture shows, written by `qwen3.8` on the computer you chat from, so download `qwen3.8` there to have those. A picture to another computer's model needs Chimera from December 2 or newer on that computer and on the one hosting your network; the reply says when one of them is older. Pictures don't go with a long task.
 
 </details>
 

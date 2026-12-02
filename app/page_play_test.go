@@ -42,6 +42,7 @@ func TestAPageWrittenFromASkillIsPlayed(t *testing.T) {
 	}
 	o := newSkillOllama(t)
 	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true }) // skills picked by their words, as before Dec 2
 	a.ollama = NewOllamaMonitor(a, o.srv.URL)
 	a.sysMu.Lock()
 	a.sys = detectSysInfo()

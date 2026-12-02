@@ -481,7 +481,10 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		fmt.Fprintf(&b, "Attached files: %s (%s in all), copied into this chat's folder, %s, with %s Chimera made from %s (%s): %s.",
 			fmtNum(attached), humanBytes(total), folder, strings.Join(what, " and "), them, humanBytes(madeBytes), strings.Join(whose, " and "))
 	}
-	b.WriteString(" A page written in this chat is shown and saved in that folder, so it can use them by these paths, relative to the page, written exactly as here")
+	// Since Dec 2 it says a page is only for a request that wants one: told that a page "is shown and
+	// saved in that folder", qwen3.8:27b added an unrequested page to a plain question about a picture
+	// in 3 of 8 tries (0 of 8 with these words), and said its page was saved when it wasn't.
+	b.WriteString(" Their paths in that folder, relative to a page there, written exactly as here (a page written in this chat runs from that folder, so it can load them by these paths; write a page only when one is asked for)")
 	for _, f := range files {
 		if strings.ContainsAny(f.Path, " ()'") {
 			b.WriteString(` (a path with spaces or brackets works as it is in HTML and in a script; in CSS, put it in quotes: url("…"))`)

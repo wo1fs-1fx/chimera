@@ -39,6 +39,21 @@ func (a *App) skillRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"skills": a.skills.List(), "all_off": a.skills.AllOff(), "chrome": chromePath() != "",
 			"builtins": builtinNames(), "folder": a.skills.dir})
 	})
+	// The skill a message being typed points at, for the page to suggest, since skills go only
+	// when called by /name unless Settings says otherwise (Dec 2): {"skills": [name]} or none.
+	mux.HandleFunc("POST /api/skills/suggest", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Text    string `json:"text"`
+			Session string `json:"session_id"`
+			Detail  string `json:"detail"`
+			Offline bool   `json:"offline"`
+		}
+		if err := readJSON(r, &req, 256<<10); err != nil {
+			writeErr(w, 400, "That couldn't be read.")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"skills": a.suggestSkills(req.Session, req.Text, chatReq{Detail: req.Detail, Offline: req.Offline})})
+	})
 	mux.HandleFunc("GET /api/skills/{name}", func(w http.ResponseWriter, r *http.Request) {
 		sk, ok := a.skills.Get(r.PathValue("name"))
 		if !ok {
