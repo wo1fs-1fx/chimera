@@ -690,6 +690,21 @@ func openFolder(p string) {
 
 var _ = os.Getenv
 
+// servedFileType is the Content-Type a chat's file is served with, from its bytes alone: a raster
+// image, or a sound or video the browser can play, else application/octet-stream (a download).
+func servedFileType(data []byte) string {
+	switch t := http.DetectContentType(data); t {
+	case "image/png", "image/jpeg", "image/webp", "image/gif", "audio/mpeg", "audio/wave", "audio/aiff", "video/mp4", "video/webm":
+		return t
+	case "application/ogg":
+		return "audio/ogg"
+	}
+	if bytes.HasPrefix(data, []byte("fLaC")) {
+		return "audio/flac"
+	}
+	return "application/octet-stream"
+}
+
 // fileRoutes serves the files kept with chats.
 func (a *App) fileRoutes(mux *http.ServeMux) {
 	// Files kept with a chat: pictures sent with a message, or made by a plugin.
@@ -700,19 +715,16 @@ func (a *App) fileRoutes(mux *http.ServeMux) {
 			writeErr(w, 404, "no such file")
 			return
 		}
-		// These bytes may come from another computer's plugin: only raster images are shown
-		// inline, anything else downloads, and nothing can run as a page on this origin.
-		mime := http.DetectContentType(data)
-		switch mime {
-		case "image/png", "image/jpeg", "image/webp", "image/gif":
-		default:
-			mime = "application/octet-stream"
+		// These bytes may come from another computer's plugin: only raster images and sound are
+		// shown inline (sound in the chat's player, with ranges so it can seek), anything else
+		// downloads, and nothing can run as a page on this origin.
+		w.Header().Set("Content-Type", servedFileType(data))
+		if w.Header().Get("Content-Type") == "application/octet-stream" {
 			w.Header().Set("Content-Disposition", "attachment")
 		}
-		w.Header().Set("Content-Type", mime)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(data)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 	})
 }

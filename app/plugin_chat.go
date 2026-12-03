@@ -301,6 +301,231 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 	return choice
 }
 
+// headPicture is the picture the chat's last reply was, when a Head made it and it
+// finished: the one a message of words alone may be asking to change. nil otherwise,
+// so a picture from further back is never picked up again.
+func headPicture(msgs []SessionMessage) *SessionFile {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "assistant" {
+			continue
+		}
+		if m.Plugin == "" || m.Status != "" {
+			return nil
+		}
+		if slices.ContainsFunc(m.Files, modelOrVideo) {
+			return nil // a 3D Head's preview or a rig's poses sheet isn't the picture the reply was
+		}
+		for j := len(m.Files) - 1; j >= 0; j-- {
+			switch m.Files[j].MIME {
+			case "image/png", "image/jpeg", "image/webp":
+				f := m.Files[j]
+				return &f
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+// modelOrVideo says whether a Head's file is a 3D model or a video (by its type, or its
+// name when the type is unknown).
+func modelOrVideo(f SessionFile) bool {
+	if strings.HasPrefix(f.MIME, "model/") || strings.HasPrefix(f.MIME, "video/") {
+		return true
+	}
+	name := strings.ToLower(f.Name)
+	for _, ext := range []string{".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply", ".usdz", ".mp4", ".webm", ".mov"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// pictureUse is one thing a message after a picture may ask for, with the
+// words a gate judges it by: change the picture, or make a 3D model or a video
+// from it.
+type pictureUse struct {
+	kind  string // "edit", "3d" or "video"
+	frame string // the question for the gate, with %q for the person's words
+	why   string // the note shown with the reply
+	hints []string
+	fits  func(PluginCandidate) bool
+}
+
+const pictureBefore = "The reply just before in this chat was a picture. Now the person says: %q. "
+
+var pictureUses = []pictureUse{
+	{kind: "edit", why: "Changing the picture above.",
+		frame: pictureBefore + "Answer yes only if they are asking to change that picture (add, remove, replace, " +
+			"move, recolour or restyle something in it), not if they ask a question about it, comment on it, " +
+			"or want something else made from it, such as a 3D model or a video.",
+		fits: editsPictures},
+	{kind: "3d", why: "Making a 3D model from the picture above.",
+		frame: pictureBefore + "Answer yes only if they are asking to turn that picture, or what is in it, into a 3D " +
+			"model, mesh or object, not if they ask a question about it or want the picture changed.",
+		hints: []string{"3d", "3-d", "mesh", "model", "glb", "gltf", "obj", "sculpt", "print", "rig"},
+		fits:  func(p PluginCandidate) bool { return producesKind(p, "model/") }},
+	{kind: "video", why: "Making a video from the picture above.",
+		frame: pictureBefore + "Answer yes only if they are asking to make a video, clip or animation from that " +
+			"picture (bring it to life, make it move), not if they ask a question about it or want a still picture changed.",
+		hints: []string{"video", "animat", "clip", "moving", "motion", "alive", "gif", "mp4", "film", "movie"},
+		fits:  func(p PluginCandidate) bool { return producesKind(p, "video/") }},
+}
+
+// pictureUseOrder puts the uses whose words appear in the message first, so
+// "turn it into a 3D model" is asked about 3D before an editor that could
+// restyle the picture says yes to it. Editing stays first otherwise.
+func pictureUseOrder(text string) []pictureUse {
+	low := strings.ToLower(text)
+	out := slices.Clone(pictureUses)
+	slices.SortStableFunc(out, func(x, y pictureUse) int {
+		return boolRank(mentions(low, y.hints)) - boolRank(mentions(low, x.hints))
+	})
+	return out
+}
+
+// hintEndings are what may follow a hint in a word of the message: "rigged", "animation",
+// "meshes", "3d-printed".
+var hintEndings = []string{"", "s", "es", "e", "d", "ed", "er", "ers", "ing", "ion", "ions", "able",
+	"ped", "ping", "ged", "ging", "led", "ling", "ure", "or"}
+
+// mentions says whether one of the hints is a word of the message (low, in lower case), or
+// starts one with a common ending: "rig" in "rig it" and "rigged", not in "right" or
+// "brighter"; "moving", not "removing"; "gif", not "gift".
+func mentions(low string, hints []string) bool {
+	for _, h := range hints {
+		for i := 0; i < len(low); {
+			j := strings.Index(low[i:], h)
+			if j < 0 {
+				break
+			}
+			at, end := i+j, i+j+len(h)
+			if at == 0 || !wordByte(low[at-1]) {
+				rest := end
+				for rest < len(low) && wordByte(low[rest]) {
+					rest++
+				}
+				if slices.Contains(hintEndings, low[end:rest]) {
+					return true
+				}
+			}
+			i = at + 1
+		}
+	}
+	return false
+}
+
+// wordByte says whether a byte is a letter or digit of a word (ASCII).
+func wordByte(b byte) bool { return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' }
+
+// pictureCandidates splits the Heads that take the picture by what they would
+// make from it; editors that say so ("image-edit") come first among editors.
+// Heads keep the hub's order (relevance, then rating) otherwise.
+func pictureCandidates(cands []PluginCandidate, use pictureUse) []PluginCandidate {
+	out := slices.DeleteFunc(slices.Clone(cands), func(p PluginCandidate) bool { return !use.fits(p) })
+	if use.kind == "edit" {
+		slices.SortStableFunc(out, func(x, y PluginCandidate) int {
+			return boolRank(slices.Contains(y.Caps, "image-edit")) - boolRank(slices.Contains(x.Caps, "image-edit"))
+		})
+	}
+	return out
+}
+
+// headForEdit decides whether a message of words alone, sent right after a picture
+// a Head made, asks for something done with that picture: changed ("add a goblin
+// driving"), turned into a 3D model, or made into a video. If so it returns a
+// Head that takes the picture (mime) and makes that. For each kind of thing the
+// best Head is asked (by the gate) in the order pictureUseOrder gives; the first
+// yes wins. nil when the words are about something else, or no Head takes
+// pictures. The words say what to do with the picture ("add a goblin driving"),
+// not which tool does it, so every Head that takes the picture counts: those its
+// own words match come first, then the rest.
+func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var cands []PluginCandidate
+	local := false
+	if a.config().Joined() && !scope.Offline {
+		if c, err := a.node.client(); err == nil {
+			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
+			cands, _ = c.Plugins(sctx, text, mime, scope)
+			if all, err := c.Plugins(sctx, "", mime, scope); err == nil {
+				cands = withRest(cands, all)
+			}
+			sc()
+		}
+	}
+	if len(cands) == 0 && !a.elsewhere(scope) {
+		cands, local = withRest(a.localPluginCandidates(text, mime), a.localPluginCandidates("", mime)), true
+	}
+	for _, use := range pictureUseOrder(text) {
+		group := pictureCandidates(cands, use)
+		if len(group) == 0 {
+			continue
+		}
+		best := group[0]
+		mine := local || a.headRunsHere(best.ID)
+		ok, asked := a.headGate(ctx, best, fmt.Sprintf(use.frame, text), !mine, scope.Offline)
+		if !asked { // no model to ask: words after a picture stay a conversation
+			return nil
+		}
+		if !ok {
+			continue
+		}
+		choice := &pluginChoice{PluginCandidate: best, local: local, why: use.why}
+		if len(group) > 1 {
+			reason := "is the best rated"
+			if use.kind == "edit" && slices.Contains(best.Caps, "image-edit") {
+				reason = "edits pictures"
+			}
+			choice.why = fmt.Sprintf("%s %d Heads could do this; %s %s.", use.why, len(group), best.Name, reason)
+		}
+		return choice
+	}
+	return nil
+}
+
+// withRest is first, then the candidates of all that first doesn't have, in all's order.
+func withRest(first, all []PluginCandidate) []PluginCandidate {
+	out := slices.Clone(first)
+	for _, p := range all {
+		if !slices.ContainsFunc(out, func(q PluginCandidate) bool { return q.ID == p.ID }) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// producesPictures says whether a Head gives back pictures.
+func producesPictures(p PluginCandidate) bool { return producesKind(p, "image/") }
+
+// editsPictures says whether a Head gives back pictures and nothing it makes from them: a 3D
+// Head's preview (hunyuan3d-mac) and a rig's poses sheet (rig-transfer) are pictures too, but
+// those Heads aren't ones to change a picture with.
+func editsPictures(p PluginCandidate) bool {
+	return producesPictures(p) && !producesKind(p, "model/") && !producesKind(p, "video/")
+}
+
+// producesKind says whether a Head gives back files of a kind ("image/", "model/", "video/").
+func producesKind(p PluginCandidate, prefix string) bool {
+	for _, t := range p.Produces {
+		if strings.HasPrefix(t, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 const headGatePrompt = `You decide whether a request should be handled by a tool or by a conversational AI model.
 Say yes only when the person is asking for the thing the tool makes or does — not when they are asking a question about it, talking about it, or want text. Reply with JSON only: {"use": true} or {"use": false}.`
 

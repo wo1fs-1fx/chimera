@@ -291,9 +291,10 @@ var blenderVersion = regexp.MustCompile(`Blender (\d+\.\d+(\.\d+)?)`)
 // systemApplications is where a Mac keeps its apps (tests point it elsewhere).
 var systemApplications = "/Applications"
 
-// findBlender is the newest Blender on this computer that says its version (the first one found
-// when none does): one on the PATH, the usual places, and the one Chimera's install put in
-// ~/Applications or ~/chimera-tools/blender (asset_tools_blender.go).
+// findBlender is the Blender on the PATH when it says it's 5.0 or newer (blenderOldest: someone
+// put it there, and it can do what Chimera asks of one), else the newest on this computer that
+// says its version (the first one found when none does): the PATH's, the usual places', and the
+// one Chimera's install put in ~/Applications or ~/chimera-tools/blender (asset_tools_blender.go).
 func findBlender() (path, version string) {
 	var cands []string
 	home := homeDir()
@@ -325,6 +326,9 @@ func findBlender() (path, version string) {
 	if p, err := exec.LookPath("blender"); err == nil {
 		if app := launcherTarget(p); app != "" {
 			p = app // a launcher script (Homebrew's): use the app it starts
+		}
+		if v := blenderVersionOf(p); v != "" && blenderAtLeast(v, blenderOldest) {
+			return p, "Blender " + v
 		}
 		cands = append([]string{p}, cands...)
 	}

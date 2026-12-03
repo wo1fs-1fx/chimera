@@ -1266,18 +1266,22 @@ function fileURL(f, m) {
   return f.url || `/api/files/${encodeURIComponent((m && m._session) || chat.current || "")}/${encodeURIComponent(f.id)}`;
 }
 function isImage(f) { return !f.mime || /^image\//.test(f.mime); }
+const isAudio = (f) => /^audio\//.test(f.mime || "") || (!f.mime && /\.(mp3|wav|ogg|opus|flac|aiff?)$/i.test(f.name || ""));
+const isVideo = (f) => /^video\/(mp4|webm)$/.test(f.mime || "") || (!f.mime && /\.(mp4|webm)$/i.test(f.name || ""));
 const isModel = (f) => f.mime === "model/gltf-binary" || /\.glb$/i.test(f.name || "");
 const DOWNLOAD_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.75v7.5M4.75 7.25L8 10.5l3.25-3.25M2.75 11v1.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const fileDownload = (u, name) => `<a class="btn small quiet file-get" href="${esc(u)}" download="${esc(name)}">${DOWNLOAD_ICON}<span>Download</span></a>`;
 // The files with a message: a model a Head made (GLB) shows in 3D (model_viewer.go), then the
-// pictures, then the rest. Files download only from their own button, never from the space
+// pictures, then videos and sounds in a player, then the rest. Files download only from their own button, never from the space
 // around them.
 function filesHTML(m) {
   const fs = (m._previews || []).concat(m.files || []);
   if (!fs.length) return "";
   const mine = m.role === "user";
   const models = mine ? [] : fs.filter(isModel);
-  const rest = fs.filter((f) => !models.includes(f));
+  const sounds = fs.filter((f) => !models.includes(f) && isAudio(f));
+  const videos = fs.filter((f) => !models.includes(f) && isVideo(f));
+  const rest = fs.filter((f) => !models.includes(f) && !sounds.includes(f) && !videos.includes(f));
   const views = models.map((f) => {
     const u = fileURL(f, m);
     return `<figure class="model3d" data-src="${esc(u)}">
@@ -1289,9 +1293,19 @@ function filesHTML(m) {
     return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
+  const films = videos.map((f) => {
+    const u = fileURL(f, m);
+    return `<figure class="video"><video controls loop playsinline preload="metadata" src="${esc(u)}"></video>
+      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span>${fileDownload(u, f.name)}</figcaption></figure>`;
+  }).join("");
+  const players = sounds.map((f) => {
+    const u = fileURL(f, m);
+    return `<figure class="audio"><audio controls preload="metadata" src="${esc(u)}"></audio>
+      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span>${fileDownload(u, f.name)}</figcaption></figure>`;
+  }).join("");
   const others = rest.filter((f) => !isImage(f)).map((f) =>
     `<div class="file-card"><span class="file-name">${esc(f.name)}${f.bytes ? `<span class="file-size"> · ${fmtBytes(f.bytes)}</span>` : ""}</span>${fileDownload(fileURL(f, m), f.name)}</div>`).join("");
-  return `<div class="files${mine ? " sent" : ""}">${views}${pictures}${others ? `<div class="file-cards">${others}</div>` : ""}</div>`;
+  return `<div class="files${mine ? " sent" : ""}">${views}${pictures}${films}${players}${others ? `<div class="file-cards">${others}</div>` : ""}</div>`;
 }
 
 // 3D previews mount when they're near the screen and unmount far from it, so a long chat holds

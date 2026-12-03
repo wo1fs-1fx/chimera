@@ -454,6 +454,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think
 		reply.ThinkLevel = ollamaThink(req.Model, req.Thinking)
 	}
+	var lastPic *SessionFile // a picture a Head just made, which these words may be asking to change
+	if imgData == nil && len(req.Attachments) == 0 {
+		lastPic = headPicture(sess.Messages)
+	}
 	sess.Messages = append(sess.Messages, user, reply)
 	if err := store.Save(sess); err != nil {
 		return nil, err
@@ -508,7 +512,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
 		go func() { giveWay(); g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn) }()
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
-		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history) }()
+		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic) }()
 	default:
 		go func() { giveWay(); g.run(gen, req, history) }()
 	}
@@ -1203,8 +1207,12 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 }
 
 // runWordsOrHead answers a message made of words: with a Head when one is the
-// right tool for it (see headForText), otherwise with a model as usual.
-func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage) {
+// right tool for it (see headForText), otherwise with a model as usual. When the
+// reply before was a picture a Head made (lastPic), the words may ask to change it
+// ("add a goblin driving") or to make something from it ("turn it into a 3D model",
+// "make it a video"): then that picture goes to a Head that does that
+// (headForEdit), the same as if it had been attached.
+func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile) {
 	ctx, cancel := context.WithCancel(context.Background())
 	gen.mu.Lock()
 	gen.cancelFn = cancel
@@ -1212,6 +1220,15 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 		cancel()
 	}
 	gen.mu.Unlock()
+	if lastPic != nil {
+		if data, err := os.ReadFile(g.app.sessions.FilePath(gen.sessionID, lastPic.ID)); err == nil {
+			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope()); choice != nil {
+				cancel()
+				g.runPlugin(gen, req, text, lastPic, data, choice)
+				return
+			}
+		}
+	}
 	choice := g.app.headForText(ctx, text, req.pluginScope())
 	cancel()
 	if choice == nil {

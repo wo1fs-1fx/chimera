@@ -296,8 +296,11 @@ func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models [
 	m.runBusy = true
 	m.mu.Unlock()
 
+	// Read here, on the caller's goroutine: tests shorten these and put them back
+	// when they end, while this goroutine may still be running.
+	retry, timeout := runCheckRetry, runCheckTimeout
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runCheckTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		err := client.TryRun(ctx, model)
 		cancel()
 		var refused *ollamaRefusal
@@ -310,11 +313,11 @@ func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models [
 				m.runDone, m.runAt = true, time.Now()
 				m.setRunErrLocked("")
 			case errors.As(err, &refused):
-				m.runDone, m.runAt, m.runNext = true, time.Now(), time.Now().Add(runCheckRetry)
+				m.runDone, m.runAt, m.runNext = true, time.Now(), time.Now().Add(retry)
 				m.setRunErrLocked("Ollama is running but can't run models (" + model + " wouldn't start: " +
 					errorLine(refused.msg, 240) + "). Reinstalling Ollama usually fixes this")
 			default: // no answer, the model just went, or Ollama is busy: try again later
-				m.runNext = time.Now().Add(runCheckRetry)
+				m.runNext = time.Now().Add(retry)
 			}
 		}
 		after := m.runErr

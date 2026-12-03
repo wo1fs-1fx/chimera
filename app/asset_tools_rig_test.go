@@ -360,7 +360,8 @@ func TestBlenderInstallsOnAPC(t *testing.T) {
 
 // TestChimeraUsesTheNewestBlender: of the Blenders here (apps, Chimera's own install, one on the
 // PATH), the newest that says its version wins, each asked once; one that doesn't say comes only
-// when no other does.
+// when no other does. One on the PATH that says 5.0 or newer is used whatever else there is
+// (someone put it there: hydra_test.py's stand-in Blender is found that way).
 func TestChimeraUsesTheNewestBlender(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -391,6 +392,18 @@ func TestChimeraUsesTheNewestBlender(t *testing.T) {
 	if _, v := findBlender(); v != "Blender 5.2.5" {
 		t.Errorf("a Blender that says nothing won: %s", v)
 	}
+	// one on the PATH that's too old loses too; one of 5.0 or newer is used, newer ones or not
+	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\necho 'Blender 4.2.3 LTS'\n"), 0o755)
+	if _, v := findBlender(); v != "Blender 5.2.5" {
+		t.Errorf("a PATH Blender too old for Chimera won: %s", v)
+	}
+	os.Remove(filepath.Join(bin, "blender"))
+	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\necho 'Blender 5.0.1'\n"), 0o755)
+	if p, v := findBlender(); p != filepath.Join(bin, "blender") || v != "Blender 5.0.1" {
+		t.Errorf("the PATH's Blender 5.0.1 lost: %s (%s)", p, v)
+	}
+	os.Remove(filepath.Join(bin, "blender"))
+	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	os.RemoveAll(filepath.Join(home, "Applications"))
 	os.RemoveAll(systemApplications)
 	if p, v := findBlender(); p != filepath.Join(bin, "blender") || v != "Blender" {
