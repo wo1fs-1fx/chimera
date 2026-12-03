@@ -81,6 +81,34 @@ func (d *hubDevice) hasTool(id string) bool {
 	return false
 }
 
+// usable says whether the device can run model m now. An engine it lends runs
+// outside Ollama (engines.go), so a computer whose Ollama isn't ready may still
+// lend one.
+func (d *hubDevice) usable(m ModelInfo) bool { return m.Engine || d.ollamaOK }
+
+// serving says whether the device can run anything: Ollama is ready, or it lends an engine.
+func (d *hubDevice) serving() bool {
+	if d.ollamaOK {
+		return true
+	}
+	for _, m := range d.models {
+		if m.Engine {
+			return true
+		}
+	}
+	return false
+}
+
+// lendsEngine says whether the device lends an engine by this name.
+func (d *hubDevice) lendsEngine(name string) bool {
+	for _, m := range d.models {
+		if m.Engine && name != "" && normModel(m.Name) == normModel(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // plugin returns what the device says about one of its plugins.
 func (d *hubDevice) plugin(id string) (PluginInfo, bool) {
 	for _, p := range d.profile.Plugins {
@@ -725,6 +753,20 @@ type DeviceView struct {
 	Can           []string      `json:"can,omitempty"` // what its build does that older ones don't (chimeraCan)
 }
 
+// runsModels says whether the computer can take chats now: its Ollama is ready,
+// or it lends an engine, which doesn't need Ollama (hubDevice.serving).
+func (d DeviceView) runsModels() bool {
+	if d.OllamaOK {
+		return true
+	}
+	for _, m := range d.Models {
+		if m.Engine {
+			return true
+		}
+	}
+	return false
+}
+
 type DemandView struct {
 	Model    string   `json:"model"` // "" = any model
 	Caps     []string `json:"caps,omitempty"`
@@ -911,15 +953,24 @@ func eta(m ModelInfo) float64 {
 	if speed <= 0 {
 		speed = 15
 	}
-	load := 0.0
-	if !m.Loaded {
-		load = m.SizeGB() / 2.5
+	return loadSecs(m) + 500/speed
+}
+
+// loadSecs is how long a model takes to be ready on its device: nothing when it's
+// loaded; for an engine, as long as its server last took to start; otherwise a
+// guess from its size.
+func loadSecs(m ModelInfo) float64 {
+	switch {
+	case m.Loaded:
+		return 0
+	case m.Engine && m.StartSecs > 0:
+		return m.StartSecs
 	}
-	return load + 500/speed
+	return m.SizeGB() / 2.5
 }
 
 func modelOK(m ModelInfo, st *hubStep) bool {
-	if m.Fits == "too_big" {
+	if m.Fits == "too_big" || !engineTakes(m, st) {
 		return false
 	}
 	for _, c := range st.NeedCaps {
@@ -931,6 +982,18 @@ func modelOK(m ModelInfo, st *hubStep) bool {
 		return false
 	}
 	return true
+}
+
+// autoPick says whether the hub may choose model m itself, for a step that doesn't
+// name a model (Best available, Largest, Fastest, a long task's step): not an engine
+// its computer lends by name only (engines.json "by_name_only"). A step that names
+// it still runs on it.
+func autoPick(m ModelInfo) bool { return !m.ByNameOnly }
+
+// engineTakes says whether model m can take step st as far as being an engine
+// goes: an engine's server can't be held to a format (JSON), as Ollama can.
+func engineTakes(m ModelInfo, st *hubStep) bool {
+	return !m.Engine || len(st.Format) == 0 || string(st.Format) == "null"
 }
 
 // fits reports whether device d could run step st, with which model, and how
@@ -993,6 +1056,9 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	if st.Model != "" {
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.Model) {
+				if !d.usable(m) || !engineTakes(m, st) {
+					return "", 0, false
+				}
 				if st.NeedCtx > 0 && m.CtxMax > 0 && m.CtxMax < st.NeedCtx {
 					return "", 0, false
 				}
@@ -1005,7 +1071,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	// choice, the one that answers soonest first. Without it, Prefer decides.
 	if st.PreferModel != "" {
 		for _, m := range d.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && d.usable(m) && modelOK(m, st) {
 				return m.Name, preferredScore - eta(m), true
 			}
 		}
@@ -1019,7 +1085,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	}
 	best, bestParams := -1e18, 0.0
 	for _, m := range d.models {
-		if !m.ForChat() || !modelOK(m, st) {
+		if !m.ForChat() || !d.usable(m) || !modelOK(m, st) || !autoPick(m) {
 			continue
 		}
 		var s float64
@@ -1069,7 +1135,7 @@ func (h *Hub) helperFreeLocked(st *hubStep, except *hubDevice) bool {
 			continue
 		}
 		for _, m := range o.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && o.usable(m) && modelOK(m, st) {
 				return true
 			}
 		}
@@ -1081,14 +1147,14 @@ func (h *Hub) helperFreeLocked(st *hubStep, except *hubDevice) bool {
 func (h *Hub) largestLocked(st *hubStep) float64 {
 	top := 0.0
 	for _, d := range h.st.Devices {
-		if !h.onlineLocked(d) || !d.lending || d.draining || !d.ollamaOK || st.Exclude[d.ID] {
+		if !h.onlineLocked(d) || !d.lending || d.draining || !d.serving() || st.Exclude[d.ID] {
 			continue
 		}
 		if st.HostOnly && !h.isAdminLocked(d) {
 			continue
 		}
 		for _, m := range d.models {
-			if m.ForChat() && modelOK(m, st) && m.ParamsB > top {
+			if m.ForChat() && d.usable(m) && modelOK(m, st) && autoPick(m) && m.ParamsB > top {
 				top = m.ParamsB
 			}
 		}
@@ -1097,12 +1163,12 @@ func (h *Hub) largestLocked(st *hubStep) float64 {
 }
 
 func (h *Hub) readyLocked(d *hubDevice) bool {
-	return h.onlineLocked(d) && d.lending && !d.draining && d.ollamaOK && h.activeLocked(d.ID) < d.slots
+	return h.onlineLocked(d) && d.lending && !d.draining && d.serving() && h.activeLocked(d.ID) < d.slots
 }
 
 func (h *Hub) possibleLocked(st *hubStep) bool {
 	for _, d := range h.st.Devices {
-		if !h.onlineLocked(d) || !d.lending || d.draining || !d.ollamaOK {
+		if !h.onlineLocked(d) || !d.lending || d.draining || !d.serving() {
 			continue
 		}
 		if _, _, ok := h.fits(d, st); ok {
@@ -1654,7 +1720,7 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 			return t.Name + " is offline."
 		case !t.lending || t.draining:
 			return t.Name + " isn't lending right now."
-		case !t.ollamaOK:
+		case !t.serving():
 			return t.Name + "'s Ollama isn't running."
 		case st.Private && !sameOwner(t.Owner, st.RequesterOwner):
 			return t.Name + " belongs to " + t.Owner + ". Private chats only run on your own devices."
@@ -1662,6 +1728,9 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 			return imagesNote(t.Name)
 		}
 		if _, _, ok := h.fits(t, st); !ok {
+			if !t.ollamaOK && !t.lendsEngine(st.Model) { // it lends only its engines now
+				return t.Name + "'s Ollama isn't running."
+			}
 			if st.NeedCtx > 0 {
 				return t.Name + " doesn't lend " + what + " with enough room for this much text."
 			}

@@ -619,7 +619,10 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 		!strings.Contains(first.Note, "Chimera made rifle, oak, ground and sky here") {
 		t.Fatalf("note: %q", first.Note)
 	}
-	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.png (sky", "MirroredRepeatWrapping", "Now write the whole game"} {
+	for _, want := range []string{"your assets are ready", "assets/rifle.glb (weapon", "its grip at the origin", "assets/oak.glb (plant", "assets/ground.png (ground", "assets/sky.png (sky", "MirroredRepeatWrapping", "Now write the whole game",
+		// what Detail left out is said to the model too, or it loads a file that isn't there
+		`- "moon" wasn't made: more than this chat's Detail allows (2 characters, 3 3D props and 3 of plants, ground and sky).`,
+		"Load only the files listed above: what wasn't made has no file, so leave it out of the game."} {
 		if !strings.Contains(by.Content, want) {
 			t.Errorf("Chimera's message lacks %q:\n%s", want, by.Content)
 		}

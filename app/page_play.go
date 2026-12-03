@@ -33,6 +33,10 @@ type PageCheck struct {
 	Secs     float64  `json:"secs"`
 	Chars    int      `json:"chars"`
 	Skills   []string `json:"skills,omitempty"` // the skills its message went with
+	// Held: played kept to its own folder and code libraries, since the chat had read the web
+	// (web_guard.go); Kept are the sites it tried to reach besides.
+	Held bool     `json:"held,omitempty"`
+	Kept []string `json:"kept,omitempty"`
 }
 
 const pagePlayTime = 60 * time.Second
@@ -293,7 +297,7 @@ func runPlayPageCLI(file string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	pc := playPage(context.Background(), html, dir)
+	pc := playPage(context.Background(), html, dir, false)
 	if cut && pc.Why == "" {
 		pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(html)}, pc.Problems...)
 	}
@@ -313,13 +317,13 @@ func runPlayPageCLI(file string) int {
 }
 
 // playPage plays a page, with folder (the chat's, or "") behind it.
-func playPage(ctx context.Context, html, folder string) (pc PageCheck) {
+func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck) {
 	t0 := time.Now()
-	pc.Chars = len(html)
+	pc.Chars, pc.Held = len(html), held
 	defer func() { pc.Secs = time.Since(t0).Seconds() }()
 	cctx, cancel := context.WithTimeout(ctx, pagePlayTime)
 	defer cancel()
-	rig, why := startPageRig(cctx)
+	rig, why := startPageRig(cctx, held)
 	if rig == nil {
 		pc.Why = why
 		return pc
@@ -329,7 +333,7 @@ func playPage(ctx context.Context, html, folder string) (pc PageCheck) {
 	if ctx.Err() != nil {
 		return PageCheck{Why: "stopped", Chars: len(html)}
 	}
-	pc.Played = run.Said
+	pc.Played, pc.Kept = run.Said, run.Kept
 	if run.Offline {
 		pc.Why = "something it loads from the internet couldn't be reached, so it couldn't be played now"
 		return pc

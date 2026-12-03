@@ -29,6 +29,9 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 		return "Say which file: edit_file needs its path in the chat's folder.", "Asked to change a file without saying which", true
 	}
 	shownP := "`" + p + "`"
+	if why := ts.notesFileRefused(p); why != "" {
+		return fmt.Sprintf("`%s` wasn't changed: %s", p, why), "Didn't change " + shownP + ": a notes file, which a model changes only when you ask for it by name", true
+	}
 	if ts.folder == "" {
 		return "This chat has no folder yet, so there's no file to change: write it whole with write_file first (that makes the chat its folder).",
 			"Couldn't change " + shownP + ": the chat has no folder", true

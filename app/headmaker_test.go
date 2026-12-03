@@ -388,3 +388,37 @@ func TestSaveHeadReplacesOnlyMadeHeads(t *testing.T) {
 		t.Fatalf("GET a made Head: %d %s", rr.Code, rr.Body)
 	}
 }
+
+// "gpu" is set by hand in a made Head's plugin.json (gpu_heads.go): changing the
+// Head in the maker keeps it.
+func TestChangingAMadeHeadKeepsItsGPUFlag(t *testing.T) {
+	a := testMakerApp(t)
+	f := programForm()
+	f.Maker.Command = "/bin/cp {{input}} {{out}}/x.png"
+	f.Maker.Options = nil
+	made := saveOrFail(t, a, f)
+	if made.Manifest.GPU {
+		t.Fatal("a made Head needs the GPU before anyone said so")
+	}
+	path := filepath.Join(made.Dir, "plugin.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["gpu"] = true
+	b, _ = json.MarshalIndent(m, "", "  ")
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.Replace, f.Summary = true, "Cuts the background out of a picture, now on the GPU."
+	if p := saveOrFail(t, a, f); !p.Manifest.GPU || p.Manifest.Version != "1.0.1" {
+		t.Fatalf("changed Head: gpu %v, version %s", p.Manifest.GPU, p.Manifest.Version)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `"gpu": true`) {
+		t.Fatalf("plugin.json lost it:\n%s", b)
+	}
+}

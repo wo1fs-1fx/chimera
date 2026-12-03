@@ -616,7 +616,7 @@ func TestAnEngineUsesItsToolsInRounds(t *testing.T) {
 	if reply.Content != "Tool said: [`notes.txt` (plain text, 3 lines, all of it):]" || reply.Thinking != "think hard. " || reply.Tokens != 12 || reply.Status != "" {
 		t.Fatalf("the answer: %+v", reply)
 	}
-	if room := sess.Messages[0].RoomLine; room == "" || second[1].(map[string]any)["content"] != "use read_file notes.txt\n\n"+room {
+	if room := sess.Messages[0].RoomLine; room == "" || second[1].(map[string]any)["content"] != "use read_file notes.txt\n\n"+sess.Messages[0].TimeLine+"\n\n"+room {
 		t.Fatalf("the message's line %q, sent %q", room, second[1].(map[string]any)["content"])
 	}
 	mu.Lock()

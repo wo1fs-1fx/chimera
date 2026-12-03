@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Star Garden</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0d12;color:#eef2f6;font:14px system-ui,-apple-system,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+#stage{position:fixed;overflow:hidden;background:#10141b}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{position:absolute;left:12px;right:12px;top:10px;display:flex;justify-content:space-between;font-weight:700;letter-spacing:.08em;text-transform:uppercase;pointer-events:none;text-shadow:0 1px 3px #000}
+#panel{position:fixed;display:block;z-index:4}
+#screen{position:fixed;inset:0;z-index:10;display:grid;place-items:center;text-align:center;padding:24px;background:#07090cc4;cursor:pointer}
+#screen h1{margin:0 0 10px;font-size:clamp(28px,8vw,60px);letter-spacing:.08em;text-transform:uppercase;color:#ffd76a}
+#screen p{margin:6px 0;color:#c9d2dc}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="view"></canvas><div id="hud"><span id="score"></span><span id="lives"></span></div></div>
+<canvas id="panel" hidden></canvas>
+<div id="screen"><div><h1>Star Garden</h1><p id="msg">Loading…</p><p id="how"></p></div></div>
+<script src="duo.js"></script>
+<script>
+"use strict";
+// --- Settings
+const TITLE = "Star Garden";
+const LEVELS = [{ stars: 6, mines: 2 }, { stars: 8, mines: 4 }, { stars: 10, mines: 6 }]; // stars to collect, mines drifting
+const SHIP = { speed: 260, boost: 2.1, lives: 3 };
+const COLORS = { sky: "#10141b", grid: "#1b2230", ship: "#7fd7ff", star: "#ffd76a", mine: "#ff5d6c", text: "#eef2f6" };
+const AREA = 520 * 520; // the world's area in its own units: the same on every screen
+
+// --- What's in play
+let state = "loading", score = 0, best = 0, lives = SHIP.lives, level = 0, got = 0, frozen = false, boost = 0, cool = 0, safe = 0, flash = 0;
+const ship = { x: 0, y: 0, vx: 0, vy: 0, r: 14, a: -Math.PI / 2, trail: [] };
+let stars = [], mines = [];
+
+// --- Screen: the game draws into the stage, the second half's panel shows the score
+const stage = document.getElementById("stage"), view = document.getElementById("view"), ctx = view.getContext("2d");
+const panel = document.getElementById("panel"), pctx = panel.getContext("2d");
+let world = { w: 520, h: 520 }, scale = 1;
+DUO.button("boost", "Boost");
+DUO.uses = ["left"]; // one stick: the right pad holds Boost
+DUO.set({ labels: { left: "Steer" } }); // shown under the stick until it's used
+DUO.on((L) => {
+  const r = L.game, k = Math.min(devicePixelRatio || 1, 2);
+  Object.assign(stage.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+  view.width = r.w * k; view.height = r.h * k;
+  const aspect = r.w / Math.max(1, r.h), was = world;
+  world = { w: Math.sqrt(AREA * aspect), h: Math.sqrt(AREA / aspect) };
+  scale = (r.w / world.w) * k;
+  for (const o of [ship, ...stars, ...mines]) if (o) { o.x *= world.w / was.w; o.y *= world.h / was.h; }
+  panel.hidden = !L.panel;
+  if (L.panel) {
+    Object.assign(panel.style, { left: L.panel.x + "px", top: L.panel.y + "px", width: L.panel.w + "px", height: L.panel.h + "px" });
+    panel.width = L.panel.w * k; panel.height = L.panel.h * k;
+  }
+  document.getElementById("hud").hidden = !!L.panel; // the panel says it in big type instead
+});
+
+// --- Game
+const keys = {};
+const key = (...c) => +c.some((k) => keys[k]);
+const rand = (a, b) => a + Math.random() * (b - a);
+function place(r) {
+  for (let i = 0; i < 40; i++) {
+    const p = { x: rand(r + 10, world.w - r - 10), y: rand(r + 30, world.h - r - 10) };
+    if (Math.hypot(p.x - ship.x, p.y - ship.y) > 120 || i === 39) return p;
+  }
+}
+function addStar() { stars.push({ ...place(9), r: 9, t: Math.random() * 6 }); }
+function addMine() { const a = rand(0, Math.PI * 2), s = rand(50, 90) + level * 18; mines.push({ ...place(13), r: 13, vx: Math.cos(a) * s, vy: Math.sin(a) * s }); }
+function startLevel(n) {
+  level = n; got = 0; stars = []; mines = [];
+  for (let i = 0; i < 3; i++) addStar();
+  for (let i = 0; i < LEVELS[n].mines; i++) addMine();
+}
+const screen = document.getElementById("screen");
+function show(title, message) {
+  screen.hidden = false;
+  screen.querySelector("h1").textContent = title;
+  document.getElementById("msg").textContent = message;
+  document.getElementById("how").textContent = DUO.touch ? "Left thumb steers · Boost on the right" : "WASD or the arrows steer · Space boosts";
+}
+function start() {
+  if (state === "playing") return;
+  Object.assign(ship, { x: world.w / 2, y: world.h / 2, vx: 0, vy: 0, trail: [] });
+  score = 0; lives = SHIP.lives; boost = cool = 0; safe = 1;
+  startLevel(0);
+  state = "playing";
+  screen.hidden = true;
+}
+function end(result, title) {
+  state = result;
+  DUO.sound(result === "won" ? "win" : "lose");
+  best = Math.max(best, score);
+  setTimeout(() => show(title, `${score} stars · Tap or press Enter to play again`), 700);
+}
+function step(dt) {
+  const s = DUO.stick("left");
+  let ax = key("KeyD", "ArrowRight") - key("KeyA", "ArrowLeft") + s.x, ay = key("KeyS", "ArrowDown") - key("KeyW", "ArrowUp") + s.y;
+  const l = Math.hypot(ax, ay);
+  if (l > 1) { ax /= l; ay /= l; }
+  if ((DUO.pressed("boost") || key("Space", "ShiftLeft", "ShiftRight")) && cool <= 0) { boost = 0.6; cool = 2.4; DUO.sound("dash"); }
+  boost -= dt; cool -= dt; safe -= dt; flash -= dt;
+  const top = SHIP.speed * (boost > 0 ? SHIP.boost : 1);
+  ship.vx += (ax * top - ship.vx) * Math.min(1, dt * 6);
+  ship.vy += (ay * top - ship.vy) * Math.min(1, dt * 6);
+  ship.x = Math.max(ship.r, Math.min(world.w - ship.r, ship.x + ship.vx * dt));
+  ship.y = Math.max(ship.r, Math.min(world.h - ship.r, ship.y + ship.vy * dt));
+  if (Math.hypot(ship.vx, ship.vy) > 20) ship.a = Math.atan2(ship.vy, ship.vx);
+  ship.trail.push({ x: ship.x, y: ship.y }); if (ship.trail.length > 18) ship.trail.shift();
+  for (const m of mines) {
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    if (m.x < m.r || m.x > world.w - m.r) { m.vx *= -1; m.x = Math.max(m.r, Math.min(world.w - m.r, m.x)); }
+    if (m.y < m.r || m.y > world.h - m.r) { m.vy *= -1; m.y = Math.max(m.r, Math.min(world.h - m.r, m.y)); }
+    if (safe <= 0 && Math.hypot(m.x - ship.x, m.y - ship.y) < m.r + ship.r * 0.8) {
+      lives--; safe = 1.5; flash = 0.3; DUO.sound("hurt");
+      if (lives <= 0) return end("lost", "Out of ships");
+    }
+  }
+  for (const st of [...stars]) {
+    st.t += dt;
+    if (Math.hypot(st.x - ship.x, st.y - ship.y) < st.r + ship.r) {
+      stars.splice(stars.indexOf(st), 1);
+      score++; got++; DUO.sound("pick");
+      if (got >= LEVELS[level].stars) {
+        if (level + 1 >= LEVELS.length) return end("won", "The garden is full");
+        startLevel(level + 1);
+        return;
+      }
+      addStar();
+    }
+  }
+}
+function draw() {
+  const W = view.width, H = view.height;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = COLORS.sky; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1;
+  for (let x = 0; x < world.w; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, world.h); ctx.stroke(); }
+  for (let y = 0; y < world.h; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(world.w, y); ctx.stroke(); }
+  for (const st of stars) {
+    const r = st.r * (1 + Math.sin(st.t * 4) * 0.12);
+    ctx.shadowColor = COLORS.star; ctx.shadowBlur = 16; ctx.fillStyle = COLORS.star;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, q = i % 2 ? r * 0.45 : r; ctx.lineTo(st.x + Math.cos(a) * q, st.y + Math.sin(a) * q); }
+    ctx.fill();
+  }
+  ctx.shadowBlur = 10; ctx.shadowColor = COLORS.mine; ctx.fillStyle = COLORS.mine;
+  for (const m of mines) { ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill(); }
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = COLORS.ship; ctx.globalAlpha = 0.35; ctx.lineWidth = 4; ctx.beginPath();
+  ship.trail.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke(); ctx.globalAlpha = 1;
+  if (state === "playing" || state === "won" || state === "title") {
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.a);
+    ctx.globalAlpha = safe > 0 && Math.floor(safe * 10) % 2 ? 0.4 : 1;
+    ctx.fillStyle = boost > 0 ? "#ffffff" : COLORS.ship;
+    ctx.beginPath(); ctx.moveTo(ship.r * 1.3, 0); ctx.lineTo(-ship.r, ship.r * 0.85); ctx.lineTo(-ship.r * 0.5, 0); ctx.lineTo(-ship.r, -ship.r * 0.85); ctx.fill();
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  if (flash > 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = `rgba(255,60,80,${flash})`; ctx.fillRect(0, 0, W, H); }
+  document.getElementById("score").textContent = `${score} ★ · Level ${level + 1}`;
+  document.getElementById("lives").textContent = "♥".repeat(Math.max(0, lives));
+  if (!panel.hidden) drawPanel();
+  DUO.draw();
+}
+function drawPanel() { // its top half: the thumb pads hold the bottom
+  const w = panel.width, h = panel.height, u = Math.min(w, h) / 10;
+  pctx.fillStyle = "#0d1118"; pctx.fillRect(0, 0, w, h);
+  pctx.fillStyle = COLORS.text; pctx.textAlign = "center"; pctx.textBaseline = "middle";
+  pctx.font = `800 ${u * 2.2}px system-ui,sans-serif`; pctx.fillText(`${score} ★`, w / 2, h * 0.12);
+  pctx.font = `600 ${u * 0.7}px system-ui,sans-serif`; pctx.fillStyle = "#9fb0c2";
+  pctx.fillText(`Level ${level + 1} of ${LEVELS.length} · best ${best}`, w / 2, h * 0.21);
+  const need = LEVELS[level].stars, cx = w / 2, cy = h * 0.31, rr = u * 1.1;
+  pctx.lineWidth = u * 0.25; pctx.strokeStyle = "#222b38"; pctx.beginPath(); pctx.arc(cx, cy, rr, 0, Math.PI * 2); pctx.stroke();
+  pctx.strokeStyle = COLORS.star; pctx.beginPath(); pctx.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + (got / need) * Math.PI * 2); pctx.stroke();
+  pctx.fillStyle = COLORS.mine; pctx.font = `700 ${u}px system-ui,sans-serif`; pctx.fillText("♥".repeat(Math.max(0, lives)), w / 2, h * 0.43);
+}
+const clock = { t: performance.now() };
+function frame(now) {
+  const dt = Math.min((now - clock.t) / 1000, 1 / 20);
+  clock.t = now;
+  if (state === "playing" && !frozen && !DUO.hidden) step(dt);
+  else for (const st of stars) st.t += dt;
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// --- Input
+addEventListener("keydown", (e) => {
+  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+  keys[e.code] = true;
+  if (!e.repeat && (e.code === "Enter" || e.code === "Space") && state !== "playing") start();
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+screen.addEventListener("pointerdown", () => { if (state !== "loading") start(); });
+
+window.game = { get state() { return state; }, get score() { return score; }, get lives() { return lives; }, set lives(n) { lives = n; },
+  get level() { return level + 1; }, get got() { return got; }, set got(n) { got = n; }, ship, get stars() { return stars; }, get mines() { return mines; },
+  get world() { return world; }, set frozen(f) { frozen = f; }, get boost() { return boost; }, duo: DUO, levels: LEVELS };
+Object.assign(ship, { x: world.w / 2, y: world.h / 2 });
+state = "title";
+show(TITLE, "Tap or press Enter to start");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

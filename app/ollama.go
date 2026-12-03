@@ -202,6 +202,38 @@ func readOllamaError(resp *http.Response) error {
 	return fmt.Errorf("Ollama returned %s", resp.Status)
 }
 
+// ollamaRefusal is an error Ollama itself sent back when asked to run a model,
+// as opposed to Ollama not answering at all.
+type ollamaRefusal struct{ msg string }
+
+func (e *ollamaRefusal) Error() string { return e.msg }
+
+// TryRun asks Ollama to load model, write one token and unload it again. It
+// tells "Ollama answers" apart from "Ollama can run a model": a half-finished
+// install answers every other call but fails here, for example with
+// "llama-server binary not found". Ollama failing the request (status 500) is
+// an *ollamaRefusal; anything else (no answer, model gone, busy) proves nothing.
+func (c *OllamaClient) TryRun(ctx context.Context, model string) error {
+	b, _ := json.Marshal(map[string]any{"model": model, "prompt": "Hi", "stream": false, "keep_alive": "0s",
+		"options": map[string]any{"num_predict": 1}})
+	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/generate", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	case http.StatusInternalServerError:
+		return &ollamaRefusal{readOllamaError(resp).Error()}
+	default:
+		return readOllamaError(resp)
+	}
+}
+
 func (c *OllamaClient) Version(ctx context.Context) (string, error) {
 	var v struct {
 		Version string `json:"version"`

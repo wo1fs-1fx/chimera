@@ -418,7 +418,7 @@ func TestNewEngineChatsListTheSkills(t *testing.T) {
 	waitSaved(t, a, gen)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !strings.Contains(note, toolsSentenceAssets+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
+	if !strings.Contains(note, toolsSentenceWeb+": list_files") || !strings.Contains(note, "The skills:\n- alpha: Alpha.") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
@@ -569,11 +569,11 @@ func TestOllamaChatsGetASkillPicked(t *testing.T) {
 	}
 	sent := o.lastChat()
 	first := sent[len(sent)-1].Content
-	if !strings.HasPrefix(first, "make a racing game with Mars in the background\n\n[Chimera: a tested skill from Chimera fits this message: alpha.") ||
+	sess, _ := a.sessions.Get(id)
+	if !strings.HasPrefix(first, "make a racing game with Mars in the background\n\n"+sess.Messages[0].TimeLine+"\n\n[Chimera: a tested skill from Chimera fits this message: alpha.") ||
 		!strings.Contains(first, "## The skill alpha: templates/alpha.html, tested as it is\n\n```html\n<!doctype html>") {
 		t.Fatalf("the message went as %q", first)
 	}
-	sess, _ := a.sessions.Get(id)
 	if !reflect.DeepEqual(sess.Messages[0].Skills, []string{"alpha"}) || sess.Messages[0].SkillLine == "" || sess.Messages[0].Content != "make a racing game with Mars in the background" {
 		t.Fatalf("saved as %+v", sess.Messages[0])
 	}
@@ -588,7 +588,8 @@ func TestOllamaChatsGetASkillPicked(t *testing.T) {
 		t.Fatalf("%d picks asked after a message with no skill's words", p)
 	}
 	sent = o.lastChat()
-	if sent[1].Content != first || sent[len(sent)-1].Content != "now make it faster" {
+	sess, _ = a.sessions.Get(id)
+	if sent[1].Content != first || sent[len(sent)-1].Content != "now make it faster\n\n"+sess.Messages[2].TimeLine {
 		t.Fatalf("the next turn went as %+v", sent)
 	}
 	// A skill given already isn't given again; Write again asks nothing.
@@ -996,6 +997,13 @@ func TestEachOfChimerasSkillsGetsItsRequests(t *testing.T) {
 		{"build a simple 3d sword fighting game with rigged characters", "third-person-duel"},
 		{"make a souls like duel in a castle courtyard", "third-person-duel"},
 		{"create a third-person melee combat game", "third-person-duel"},
+		// The iPhone Duo skills (Dec 2).
+		{"make a game for my iphone duo where a bee collects flowers", "duo-game"},
+		{"make a touch game for a foldable phone with a virtual joystick", "duo-game"},
+		{"make a mobile game where you dodge falling rocks", "duo-game"},
+		{"make a 3d twin stick shooter for my iphone duo", "duo-3d"},
+		{"make a 3d mobile game where a robot fights drones", "duo-3d"},
+		{"make a 3d game for my foldable phone with knights and skeletons", "duo-3d"},
 		// Words that point elsewhere or at nothing (Nov 28's keyword changes).
 		{"make a physics based platformer game", "platformer"},
 		{"make a multiple choice game about dogs", "quiz-app"},
@@ -1159,7 +1167,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 	waitSaved(t, a, g3)
 	_, note := msgText(lastRequest(t, logPath)["messages"].([]any)[0])
 	if !strings.Contains(note, "Use one only when the person asks for it") || !strings.Contains(note, "The skills:\n- alpha: Racing starter.") ||
-		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceAssets+": list_files") {
+		strings.Contains(note, "When a request matches one") || !strings.Contains(note, toolsSentenceWeb+": list_files") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	spec, _ := a.engines.Spec("fake")

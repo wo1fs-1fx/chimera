@@ -133,16 +133,16 @@ func TestToolSetFiveStaysAsItWent(t *testing.T) {
 		"set 5's note, by its sight":            {sha(s.modelNoteSees(toolSetAssets, false, skills, notes)), note},
 		"set 5's note, no notes, by its sight":  {sha(s.modelNoteSees(toolSetAssets, false, nil, "")), bare},
 		"set 5's note, the words before sight":  {sha(s.modelNoteSkillsFor(toolSetAssets, skills, notes)), note},
-		"set 5's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetAssets, nil, ""))},
+		"set 6's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetWeb, nil, ""))},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s changed: %s", name, c.got)
 		}
 	}
-	if toolDefTokensOf(toolSetAssets, false) != toolDefTokens {
-		t.Errorf("set 5's definitions count %d, not %d", toolDefTokensOf(toolSetAssets, false), toolDefTokens)
+	if toolDefTokensOf(toolSetWeb, false) != toolDefTokens {
+		t.Errorf("set 6's definitions count %d, not %d", toolDefTokensOf(toolSetWeb, false), toolDefTokens)
 	}
-	// Sight is set 5's alone: the older sets have no seeing twin.
+	// Sight is sets 5 and 6's alone: the older sets have no seeing twin.
 	for _, set := range []int{0, toolSetRead, toolSetMake, toolSetSkills, toolSetEdit} {
 		if string(toolDefsOf(set, true)) != string(toolDefsFor(set)) || s.modelNoteSees(set, true, skills, notes) != s.modelNoteWith(set, skills, notes) {
 			t.Errorf("set %d has a seeing twin", set)
@@ -607,7 +607,7 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	// pictures in their order before one part with the words, the note and the room line.
 	req := lastRequest(t, logPath)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetAssets, true), &twin)
+	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
 	if req["_mmproj"] != proj || !reflect.DeepEqual(req["tools"], twin) {
 		t.Fatalf("the request's projector %v, and tools %v", req["_mmproj"], req["tools"] != nil)
 	}
@@ -628,18 +628,18 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	}
 	m = sess.Messages[0]
 	text := parts[4].(map[string]any)
-	if text["type"] != "text" || m.RoomLine == "" || text["text"] != "What do these show?\n\n"+m.FilesNote+"\n\n"+m.RoomLine {
+	if text["type"] != "text" || m.RoomLine == "" || m.TimeLine == "" || text["text"] != "What do these show?\n\n"+m.FilesNote+"\n\n"+m.TimeLine+"\n\n"+m.RoomLine {
 		t.Fatalf("the text part: %q", text["text"])
 	}
 	// The room line counts the pictures (1,272 tokens) with the note and the definitions.
 	took, _ := strconv.Atoi(strings.ReplaceAll(regexp.MustCompile(`takes about ([\d,]+) of`).FindStringSubmatch(m.RoomLine)[1], ",", ""))
-	if least := estimateTokens(st.Note) + toolDefTokensOf(toolSetAssets, true) + 1272; took < least {
+	if least := estimateTokens(st.Note) + toolDefTokensOf(toolSetVersion, true) + 1272; took < least {
 		t.Fatalf("the line says %d, the note, definitions and pictures alone %d", took, least)
 	}
-	if v := a.sessionView(sess); !v.Sees || v.ToolTokens != toolDefTokensOf(toolSetAssets, true) || v.NoteTokens != estimateTokens(st.Note)+roomLineTokens+toolDefTokensOf(toolSetAssets, true) {
+	if v := a.sessionView(sess); !v.Sees || v.ToolTokens != toolDefTokensOf(toolSetVersion, true) || v.NoteTokens != estimateTokens(st.Note)+roomLineTokens+toolDefTokensOf(toolSetVersion, true) {
 		t.Fatalf("the chat's view: sees %v, %d and %d tokens", v.Sees, v.NoteTokens, v.ToolTokens)
 	}
-	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.modelNoteSees(toolSetVersion, true, a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+toolDefTokensOf(toolSetVersion, true) ||
+	if v := engineView(t, a, "fake"); !v.Sees || v.NoteTokens != estimateTokens(spec.modelNoteStart(toolSetVersion, true, !a.config().SkillsAuto, a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+toolDefTokensOf(toolSetVersion, true) ||
 		v.ToolTokens != toolDefTokensOf(toolSetVersion, true) {
 		t.Fatalf("the engine's view: %+v", v)
 	}
@@ -663,7 +663,7 @@ func TestASeeingChatSendsItsPicturesAsPictures(t *testing.T) {
 	msgs = lastRequest(t, logPath)["messages"].([]any)
 	again := msgs[1].(map[string]any)["content"]
 	sess, _ = a.sessions.Get(sess.ID)
-	if images(again) != first || len(again.([]any)) != 5 || again.([]any)[4].(map[string]any)["text"] != "What do these show?\n\n"+m.FilesNote+"\n\n"+sess.Messages[0].RoomLine {
+	if images(again) != first || len(again.([]any)) != 5 || again.([]any)[4].(map[string]any)["text"] != "What do these show?\n\n"+m.FilesNote+"\n\n"+m.TimeLine+"\n\n"+sess.Messages[0].RoomLine || sess.Messages[0].TimeLine != m.TimeLine {
 		t.Fatal("written again, the message didn't go as it did")
 	}
 	if sess.Messages[1].Content != "Hello there. I see 4 pictures." {
@@ -739,7 +739,7 @@ func TestASeeingChatWhoseServerCantSeeNow(t *testing.T) {
 	first, _ := json.Marshal(firstReq["messages"].([]any)[1])
 	sess, _ := a.sessions.Get(gen.sessionID)
 	st := *sess.Start
-	text := sess.Messages[0].Content + "\n\n" + sess.Messages[0].FilesNote + "\n\n" + sess.Messages[0].RoomLine
+	text := sess.Messages[0].Content + "\n\n" + sess.Messages[0].FilesNote + "\n\n" + sess.Messages[0].TimeLine + "\n\n" + sess.Messages[0].RoomLine
 
 	a.engines.Stop("fake")
 	if err := os.Rename(proj, proj+".away"); err != nil {
@@ -754,7 +754,7 @@ func TestASeeingChatWhoseServerCantSeeNow(t *testing.T) {
 	req := reqs[len(reqs)-2] // the round's first request
 	msgs := req["messages"].([]any)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetAssets, true), &twin)
+	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
 	if req["_mmproj"] != nil || !reflect.DeepEqual(req["tools"], twin) {
 		t.Fatal("blind, it should keep its definitions, and its server can't have had the projector")
 	}
@@ -856,7 +856,7 @@ func TestPicturesShownToOneEngineDontGoToAnother(t *testing.T) {
 	if sess.Start.Sees || sess.Start.Engine != "other" || req["_mmproj"] != nil {
 		t.Fatalf("the other engine's start: %+v", sess.Start)
 	}
-	if _, c := msgText(req["messages"].([]any)[1]); c != picturesGoneLine+"\n\nlook\n\n"+m.FilesNote+"\n\n"+m.RoomLine {
+	if _, c := msgText(req["messages"].([]any)[1]); c != picturesGoneLine+"\n\nlook\n\n"+m.FilesNote+"\n\n"+m.TimeLine+"\n\n"+m.RoomLine {
 		t.Fatalf("the message with a picture went to the other engine as %q", c)
 	}
 	if r := sess.Messages[3]; r.Content != "Hello there." || r.Note != "This chat's pictures can't go to Other Engine, so a line saying so went in their place." {
@@ -1072,7 +1072,7 @@ func TestAChatBegunBlindStaysSoUntilItsUpdated(t *testing.T) {
 	req := lastRequest(t, logPath)
 	sess, _ = a.sessions.Get(sess.ID)
 	var twin any
-	json.Unmarshal(toolDefsOf(toolSetAssets, true), &twin)
+	json.Unmarshal(toolDefsOf(toolSetVersion, true), &twin) // a chat's start of today
 	if !sess.Start.Sees || req["_mmproj"] != proj || !reflect.DeepEqual(req["tools"], twin) || !noteSees(sess.Start.Note) {
 		t.Fatalf("updated: sees %v, projector %v", sess.Start.Sees, req["_mmproj"])
 	}

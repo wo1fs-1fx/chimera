@@ -69,6 +69,9 @@ type Skill struct {
 	// A look rather than a starting point (metadata.style): given only when the person
 	// calls it with /name (skills_command.go), never picked or listed by itself.
 	Style bool `json:"style,omitempty"`
+	// Files of its assets/ its pages load from beside them (metadata.beside: duo.js), put
+	// into the chat's folder whenever it's given (skills_beside.go).
+	Beside []string `json:"beside,omitempty"`
 	// Mostly a look already (metadata.look): not picked beside a style the person calls.
 	Look     bool        `json:"look,omitempty"`
 	Title    string      `json:"title,omitempty"`  // how the / menu names it (metadata.title)
@@ -306,6 +309,11 @@ func readSkillDir(dir string) (*Skill, error) {
 	sk.Characters = head["metadata.characters"] == "true"
 	sk.Assets = head["metadata.assets"] == "true"
 	sk.Style, sk.Look = head["metadata.style"] == "true", head["metadata.look"] == "true"
+	for _, n := range strings.Split(head["metadata.beside"], ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			sk.Beside = append(sk.Beside, n)
+		}
+	}
 	sk.Title, sk.About, sk.From = oneLine(head["metadata.title"]), oneLine(head["metadata.about"]), head["metadata.from"]
 	for _, c := range strings.Split(head["metadata.colors"], ",") {
 		if c = strings.TrimSpace(c); swatchRe.MatchString(c) { // they go into the page's styles
@@ -321,6 +329,9 @@ func readSkillDir(dir string) (*Skill, error) {
 	sk.Files, sk.Hash = files, hash
 	if ferr != nil && sk.Problem == "" {
 		sk.Problem = ferr.Error()
+	}
+	if n := missingBeside(sk); n != "" && sk.Problem == "" {
+		sk.Problem = fmt.Sprintf("its SKILL.md puts %s beside its pages, but its assets/ has no file of that name", n)
 	}
 	return sk, nil
 }

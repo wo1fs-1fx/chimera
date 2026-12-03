@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,7 @@ type App struct {
 	perf          *PerfStore
 	tools         *ToolScanner
 	engines       *EngineManager // models of this computer's own, outside Ollama (engines.go)
+	gpuHeads      gpuHeadRuns    // the Heads running here that need the GPU (gpu_heads.go)
 	drives        *DriveManager  // drives and stripes for engines' models (drives.go)
 	previews      previewStore   // pages from chats, shown sandboxed (api_chat.go)
 	memory        *MemoryStore   // your memory, which new chats start with (memory.go, chat_notes.go)
@@ -51,6 +53,10 @@ type App struct {
 	styles        *StyleStore    // the style lab's rounds and grades (styles.go)
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
+	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
+
+	muxOnce sync.Once
+	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
 
 	hubMu  sync.Mutex
 	hub    *Hub
@@ -98,6 +104,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.styles = NewStyleStore(dataDir)
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
+	a.phones = newPhoneManager(a)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -133,6 +140,7 @@ func (a *App) Start() {
 	}()
 	go a.ollama.loop()
 	go a.tools.loop()
+	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	go a.engines.idleLoop()
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
@@ -399,6 +407,7 @@ func (a *App) rejoinSomewhere(cfg Config) {
 }
 
 func (a *App) Shutdown() {
+	a.phones.stop()
 	a.engines.StopAll()    // they hold a lot of memory: never leave one running
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one

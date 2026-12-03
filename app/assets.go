@@ -440,6 +440,9 @@ func assetSheet(made []assetMade, failed []string) string {
 	for _, f := range failed {
 		b.WriteString("\n- " + f)
 	}
+	if len(failed) > 0 {
+		b.WriteString("\nLoad only the files listed above: what wasn't made has no file, so leave it out of the game.")
+	}
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
 	}

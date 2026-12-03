@@ -52,12 +52,7 @@ func workerGuess(m ModelInfo) float64 {
 	return secs + workerLoad(m) + workerExtras(m)
 }
 
-func workerLoad(m ModelInfo) float64 {
-	if m.Loaded {
-		return 0
-	}
-	return m.SizeGB() / 2.5
-}
+func workerLoad(m ModelInfo) float64 { return loadSecs(m) }
 
 func workerExtras(m ModelInfo) float64 {
 	extra := 0.0
@@ -106,7 +101,7 @@ func (h *Hub) workerAboutToAskLocked(st *hubStep, d *hubDevice, score float64) b
 			continue
 		}
 		for _, m := range o.models {
-			if m.ForChat() && modelOK(m, st) && h.workerScoreLocked(st, o, m) > score+workerSpreadCost {
+			if m.ForChat() && o.usable(m) && modelOK(m, st) && autoPick(m) && h.workerScoreLocked(st, o, m) > score+workerSpreadCost {
 				return true
 			}
 		}

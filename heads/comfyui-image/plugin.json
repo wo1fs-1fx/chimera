@@ -15,6 +15,7 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "localhost",
+  "gpu": true,
   "env": ["COMFYUI_URL", "COMFYUI_CHECKPOINT"],
   "timeout_s": 1800,
 

@@ -49,6 +49,8 @@ type genEvent struct {
 	Rounds []ToolRound `json:"rounds,omitempty"`
 	// How the play of a page it wrote from a skill went (page_play.go).
 	PageCheck *PageCheck `json:"page_check,omitempty"`
+	// The pictures the reply asked for, and what's been found for each so far (web_pictures.go).
+	Pictures []ReplyPicture `json:"pictures,omitempty"`
 	// The reply Chimera started next, after making characters this one asked for (characters.go).
 	Next string `json:"next,omitempty"`
 
@@ -68,6 +70,7 @@ type generation struct {
 	final     *genEvent
 	subs      map[chan genEvent]struct{}
 	stepID    string
+	stepOver  bool // its step on the network has ended: Stop stops what follows here (its pictures, a page's play)
 	cancelFn  func()
 	cancelled bool
 
@@ -75,17 +78,18 @@ type generation struct {
 	pluginName string
 	statusMsg  string // what the plugin is doing now
 	fraction   float64
-	files      []SessionFile // what it made
-	thinkAt    time.Time     // its first thinking
-	rounds     []ToolRound   // an engine's tool rounds before what it's writing now
-	roomLine   string        // the line on the room left its message went with (engines with tools)
-	skills     *skillJob     // skills its message's words point at, to pick from first (skills_pick.go)
-	skillNames []string      // the skills its message went with: its page is played (page_play.go)
-	pageCheck  *PageCheck    // how that went
-	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
-	assetsMsg  string        // how the assets an engine asked for are going (engine_tools_assets.go)
+	files      []SessionFile  // what it made
+	thinkAt    time.Time      // its first thinking
+	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
+	roomLine   string         // the line on the room left its message went with (engines with tools)
+	skills     *skillJob      // skills its message's words point at, to pick from first (skills_pick.go)
+	skillNames []string       // the skills its message went with: its page is played (page_play.go)
+	pageCheck  *PageCheck     // how that went
+	pictures   []ReplyPicture // the pictures it asked for, as found so far (web_pictures.go)
+	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
+	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
-	pics       *attachPrep   // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
+	pics       *attachPrep // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
 }
 
 type GenManager struct {
@@ -139,7 +143,8 @@ type chatReq struct {
 	Group   string   `json:"group,omitempty"`
 	Folder  string   `json:"folder,omitempty"`
 	NoNotes bool     `json:"no_notes,omitempty"`
-	Docs    []string `json:"docs,omitempty"` // and the collections it answers from (docs_chat.go)
+	Docs    []string `json:"docs,omitempty"`   // and the collections it answers from (docs_chat.go)
+	NoWeb   bool     `json:"no_web,omitempty"` // and no_web to keep its messages off the web (web_chat.go)
 }
 
 type chatImage struct {
@@ -228,6 +233,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		sess.NoNotes = req.NoNotes
 		sess.Docs = g.app.docs.validIDs(req.Docs)
+		sess.NoWeb = req.NoWeb
 	}
 	for _, m := range sess.Messages {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
@@ -339,6 +345,15 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			user.NotesAfter = &n
 		}
 	}
+	// The date and time on this computer, after the message's words, in every chat that has a start
+	// (chats from before notes send what they always did): kept with the message, so later turns
+	// send the same, and a message answered again keeps the one it went with.
+	if sess.Start != nil {
+		user.TimeLine = timeLine(userAt)
+		if req.Regenerate {
+			user.TimeLine = kept.TimeLine
+		}
+	}
 	toEngine := isEngine && imgData == nil
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
 	var history []ChatMessage
@@ -355,6 +370,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 			run.Wrote = modelWrote(sess.Messages)
+			run.ReadWeb = readTheWeb(sess.Messages)                  // check_page keeps pages off the internet (web_guard.go)
+			run.Asked = personsWords(sess.Messages, user)            // the notes files they name (web_guard.go)
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
@@ -396,7 +413,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	} else {
 		history = chatHistory(compactedMessages(sess))
-		if sys := chatSystemNote(sess.Start); sys != "" {
+		if sys := chatSystemNoteFor(sess.Start, g.app.chatPicturesOn(sess, req)); sys != "" {
 			history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
 		}
 		// Skills for a model with no tools (skills_pick.go): a message answered again keeps
@@ -405,7 +422,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// tried again, perhaps with a bigger model.
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
-			user.DocsLine, user.DocHits = kept.DocsLine, kept.DocHits // and the passages it went with
+			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries // and the passages it went with
 		}
 		// Skills go only when called by /name, unless Settings lets them be picked by the
 		// message's words (the user's choice, Dec 2: a website picked dark-ui by itself and
@@ -417,7 +434,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			skills = g.app.skillJobFor(sess, text, req)
 		}
 	}
-	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)}
+	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), sentNotes(user)), user.SkillLine), user.DocsLine)}
 	if pics := shownPictures(user.Attached); len(pics) > 0 {
 		last.extra = &engineExtra{pictures: pics} // written again, or changed: it keeps the pictures it went with
 	}
@@ -457,7 +474,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	describe := req.Describe == nil || *req.Describe
 	show := describe && run.Sees && predicted
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: describe && !show, show: show,
-		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine, skillLine: user.SkillLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		p.loads = wantsPrep(user.Attached, attachPrep{turntables: p.turntables, describe: p.describe, webGLB: p.webGLB})
 		prep = &p
 	}
@@ -481,7 +498,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
 	// take it first (runPicturesOrHead).
 	if !isEngine && len(req.Attachments) > 0 {
-		gen.pics = &attachPrep{text: text, notesLine: user.NotesLine, skillLine: user.SkillLine}
+		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 	}
 	switch {
 	case img != nil:
@@ -722,7 +739,7 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 		}
 		c := ChatMessage{Role: m.Role, Content: m.Content}
 		if m.Role == "user" {
-			c.Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
+			c.Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine)
 			// The pictures it was shown with, to an engine that sees: the request sends them, or
 			// lines in their place (engineMessages).
 			if pics := shownPictures(m.Attached); m.RoomLine != "" || len(pics) > 0 {
@@ -773,7 +790,7 @@ func chatHistory(msgs []SessionMessage) []ChatMessage {
 		}
 		content := m.Content
 		if m.Role == "user" {
-			content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
+			content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine)
 		}
 		c := ChatMessage{Role: m.Role, Content: content}
 		if pics := shownPictures(m.Attached); m.Role == "user" && len(pics) > 0 {
@@ -828,6 +845,8 @@ func (gen *generation) emit(ev genEvent) {
 		gen.roomLine = ev.Reason
 	case "page_check":
 		gen.pageCheck = ev.PageCheck
+	case "pictures":
+		gen.pictures = ev.Pictures
 	case "requeued":
 		gen.content.Reset()
 		gen.thinking.Reset()
@@ -901,6 +920,9 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	if gen.pageCheck != nil {
 		replay = append(replay, genEvent{Type: "page_check", GenID: gen.id, PageCheck: gen.pageCheck})
 	}
+	if len(gen.pictures) > 0 {
+		replay = append(replay, genEvent{Type: "pictures", GenID: gen.id, Pictures: append([]ReplyPicture(nil), gen.pictures...)})
+	}
 	if gen.final != nil {
 		return append(replay, *gen.final), nil
 	}
@@ -937,6 +959,9 @@ func (g *GenManager) Cancel(id string) error {
 	gen.cancelled = true
 	fn := gen.cancelFn
 	stepID := gen.stepID
+	if gen.stepOver {
+		stepID = "" // the hub says yes to calling off a step that's over, and nothing would stop here
+	}
 	gen.mu.Unlock()
 	if stepID != "" {
 		if c, err := g.app.node.client(); err == nil {
@@ -996,6 +1021,8 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	history, room := g.applySkills(ctx, gen, gen.skills, history, req)
 	history, docHits := g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
+	history, webHits := g.applyWeb(ctx, gen, history, req)  // and the web (web_chat.go), numbered after them
+	docHits += webHits
 	if ctx.Err() != nil {
 		gen.emit(genEvent{Type: "cancelled", Local: true})
 		g.saveResult(gen)
@@ -1022,16 +1049,23 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
 	}
+	// Pictures it asks for in its words are looked for as it writes them (web_pictures.go).
+	finder := g.newPicFinder(ctx, gen, req)
+	emit := finder.watch(gen.emit)
 	var final genEvent
 	if req.Offline || req.Here && req.Model != "" || route.local && stepImages(history) {
-		final = g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
+		final = g.app.runLocalPrompt(ctx, sreq, "", emit)
 	} else {
-		final = g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
+		final = g.app.runPrompt(ctx, sreq, emit, func(id string) {
 			gen.mu.Lock()
 			gen.stepID = id
 			gen.mu.Unlock()
 		})
 	}
+	gen.mu.Lock()
+	gen.stepOver = true
+	gen.mu.Unlock()
+	finder.finish(final)
 	// Characters it asked for are made before it's done, and Chimera's message about them
 	// and the next reply follow it (characters.go).
 	var next *followUp
@@ -1045,12 +1079,12 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if final.Type == "done" && !asked && len(gen.skillNames) > 0 && ctx.Err() == nil {
 		content, _, _ := gen.Snapshot()
 		if page, ok := pageInReply(content); ok {
-			folder := ""
+			folder, held := "", false
 			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
-				folder = s.Folder
+				folder, held = s.Folder, readTheWeb(s.Messages) // a chat that read the web: played off the internet (web_guard.go)
 			}
 			gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
-			pc := playPage(ctx, page, folder)
+			pc := playPage(ctx, page, folder, held)
 			if fenceInPage(content, page) && pc.Why == "" {
 				pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)
 			}
@@ -1100,7 +1134,7 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 		return
 	}
 	history := chatHistory(compactedMessages(sess))
-	if sys := chatSystemNote(sess.Start); sys != "" {
+	if sys := chatSystemNoteFor(sess.Start, g.app.chatPicturesOn(sess, next.req)); sys != "" {
 		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
 	}
 	next.gen.minRoom = skillRoom(sess.Messages)
@@ -1113,6 +1147,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
+	pictures := append([]ReplyPicture(nil), gen.pictures...)
 	final := genEvent{Type: "error", Error: "stopped"}
 	if gen.final != nil {
 		final = *gen.final
@@ -1131,6 +1166,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			m.Thinking = thinking
 			m.Rounds = rounds
 			m.PageCheck = pageCheck
+			m.Pictures = pictures
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
 			}

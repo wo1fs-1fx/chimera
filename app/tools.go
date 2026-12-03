@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +110,35 @@ func (t *ToolScanner) scan() {
 	t.mu.Unlock()
 	if changed {
 		t.app.notify()
+	}
+}
+
+// refreshBlender looks for Blender now, rather than at the next scan: an install has just put
+// one in place.
+func (t *ToolScanner) refreshBlender() {
+	p, v := findBlender()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if p != "" {
+		t.ext["blender"] = ToolInfo{ID: "blender", Name: "Blender", Have: true, Via: v, Path: p, Version: v}
+	}
+}
+
+// useBlender makes Chimera use a Blender an install has just put in place and checked, until
+// the next look finds one (tests on a Mac stand in for a PC's).
+func (t *ToolScanner) useBlender(p, version string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ext["blender"] = ToolInfo{ID: "blender", Name: "Blender", Have: true, Via: version, Path: p, Version: version}
+}
+
+// reprobeNotReady asks the Heads that couldn't run here again, now that something they need
+// (Blender, say) is in place.
+func (t *ToolScanner) reprobeNotReady() {
+	for _, p := range t.installed() {
+		if !p.Probe.Have {
+			_, _ = t.refreshPlugin(p.Dir)
+		}
 	}
 }
 
@@ -260,26 +288,39 @@ func findBinary(names, extra []string) string {
 
 var blenderVersion = regexp.MustCompile(`Blender (\d+\.\d+(\.\d+)?)`)
 
+// systemApplications is where a Mac keeps its apps (tests point it elsewhere).
+var systemApplications = "/Applications"
+
+// findBlender is the newest Blender on this computer that says its version (the first one found
+// when none does): one on the PATH, the usual places, and the one Chimera's install put in
+// ~/Applications or ~/chimera-tools/blender (asset_tools_blender.go).
 func findBlender() (path, version string) {
 	var cands []string
+	home := homeDir()
+	glob := func(parts ...string) {
+		m, _ := filepath.Glob(filepath.Join(parts...))
+		cands = append(cands, m...)
+	}
 	switch runtime.GOOS {
 	case "darwin":
-		// Versions can sit side by side ("Blender.app", "Blender 2.app", "Blender 4.2.app"): newest first.
-		var apps []string
-		for _, root := range []string{"/Applications", filepath.Join(homeDir(), "Applications")} {
+		// Versions can sit side by side ("Blender.app", "Blender 2.app", "Blender 4.2.app").
+		for _, root := range []string{systemApplications, filepath.Join(home, "Applications")} {
 			m, _ := filepath.Glob(filepath.Join(root, "Blender*.app"))
-			apps = append(apps, m...)
-		}
-		sort.SliceStable(apps, func(i, j int) bool { return versionLess(bundleVersion(apps[j]), bundleVersion(apps[i])) })
-		for _, app := range apps {
-			cands = append(cands, filepath.Join(app, "Contents/MacOS/Blender"))
+			for _, app := range m {
+				cands = append(cands, filepath.Join(app, "Contents/MacOS/Blender"))
+			}
 		}
 	case "windows":
-		matches, _ := filepath.Glob(filepath.Join(os.Getenv("ProgramFiles"), "Blender Foundation", "Blender*", "blender.exe"))
-		sort.Sort(sort.Reverse(sort.StringSlice(matches)))
-		cands = matches
+		glob(os.Getenv("ProgramFiles"), "Blender Foundation", "Blender*", "blender.exe")
+		glob(home, "chimera-tools", "blender", "blender-*-windows-*", "blender.exe")
 	default:
 		cands = []string{"/snap/bin/blender", "/usr/bin/blender", "/usr/local/bin/blender"}
+		// Blender for Linux comes as a folder to unpack anywhere: where people do, and Chimera's.
+		glob("/opt", "blender*", "blender")
+		glob(home, "Downloads", "blender-*-linux-*", "blender")
+	}
+	if runtime.GOOS != "windows" {
+		glob(home, "chimera-tools", "blender", "blender-*", "blender")
 	}
 	if p, err := exec.LookPath("blender"); err == nil {
 		if app := launcherTarget(p); app != "" {
@@ -287,17 +328,57 @@ func findBlender() (path, version string) {
 		}
 		cands = append([]string{p}, cands...)
 	}
+	seen := map[string]bool{}
 	for _, p := range cands {
-		if !fileExists(p) {
+		if seen[p] || !fileExists(p) {
 			continue
 		}
-		out := runOut(8*time.Second, p, "--version")
-		if m := blenderVersion.FindStringSubmatch(out); m != nil {
-			return p, "Blender " + m[1]
+		seen[p] = true
+		v := blenderVersionOf(p)
+		if path == "" || v != "" && (version == "" || versionLess(version, v)) {
+			path, version = p, v
 		}
-		return p, "Blender"
 	}
-	return "", ""
+	switch {
+	case path == "":
+		return "", ""
+	case version == "":
+		return path, "Blender"
+	}
+	return path, "Blender " + version
+}
+
+type blenderSeenAt struct {
+	mod     time.Time
+	size    int64
+	version string
+}
+
+var blenderSeen sync.Map // a Blender's path → its version, while the program is the same file
+
+// blenderVersionOf is a Blender's version ("5.2.2"; "" when it doesn't say): an app's own
+// Info.plist on a Mac, else what --version prints, asked once per program.
+func blenderVersionOf(p string) string {
+	if i := strings.Index(p, ".app/"); i >= 0 {
+		if v := bundleVersion(p[:i+4]); v != "" {
+			return v
+		}
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return ""
+	}
+	if v, ok := blenderSeen.Load(p); ok {
+		if s := v.(blenderSeenAt); s.mod.Equal(fi.ModTime()) && s.size == fi.Size() {
+			return s.version
+		}
+	}
+	m := blenderVersion.FindStringSubmatch(runOut(8*time.Second, p, "--version"))
+	if m == nil {
+		return "" // asked again at the next look: it may only have been slow to start
+	}
+	blenderSeen.Store(p, blenderSeenAt{fi.ModTime(), fi.Size(), m[1]})
+	return m[1]
 }
 
 var bundleVersionRe = regexp.MustCompile(`<key>CFBundleShortVersionString</key>\s*<string>([0-9.]+)</string>`)
@@ -338,6 +419,9 @@ func findPython() string {
 		}
 	default:
 		cands = []string{"python3"}
+		// uv's own Pythons, which the installs fetch (asset_tools_win.go), on a PC with none
+		found, _ := filepath.Glob(filepath.Join(homeDir(), ".local", "share", "uv", "python", "cpython-3.*-linux-x86_64-gnu", "bin", "python3"))
+		cands = append(cands, found...)
 	}
 	for _, c := range cands {
 		p := c

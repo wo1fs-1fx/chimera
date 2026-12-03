@@ -120,9 +120,11 @@ func TestCompactingAChat(t *testing.T) {
 	g, _ := a.gens.Start(chatReq{SessionID: id, Message: "now add a timer", Model: "qwen3:14b", Here: true})
 	waitSaved(t, a, g)
 	sent := o.last()
-	if len(sent) != 8 || sent[0].Role != "system" || sent[1].Content != "make a 2d car racing game with Mars in the background" ||
+	now, _ := a.sessions.Get(id)
+	typed := func(i int) string { return now.Messages[i].Content + "\n\n" + now.Messages[i].TimeLine } // each with the date and time it was sent
+	if len(sent) != 8 || sent[0].Role != "system" || sent[1].Content != typed(0) || now.Messages[0].TimeLine == "" ||
 		sent[2].Role != "assistant" || !strings.HasPrefix(sent[2].Content, "[Chimera: to save room, messages 2 to 4 of this chat were shortened") ||
-		!strings.Contains(sent[2].Content, "## Goal") || sent[3].Content != "add a finish line" || sent[7].Content != "now add a timer" {
+		!strings.Contains(sent[2].Content, "## Goal") || sent[3].Content != typed(4) || sent[7].Content != typed(8) || now.Messages[8].Content != "now add a timer" {
 		t.Fatalf("a compacted chat went as %+v", sent)
 	}
 

@@ -24,7 +24,8 @@ attached files Chimera adds after them):
   "use make_game <JSON>"  asks make_assets for that list, writes game.html while they're
             made, waits with asset_status, then answers (tool set 5)
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
-            read_file, search_files, look_at, check_page, run_script, ask_computer;
+            read_file, search_files, look_at, check_page, run_script, web_search,
+            read_url, ask_computer;
             "use write_file <path> <text>" writes the text there; "use edit_file
             <path> <old> => <new>" changes it; "use twice <file>"
             reads it, then lists the folder), and once the calls are answered, says
@@ -107,9 +108,10 @@ img.onerror = function () { document.getElementById('state').textContent = 'fail
 
 def split_note(text):
     """A message's own words, and the list of attached files Chimera put after them
-    (without the line on the room left that Chimera adds to the newest message, or
-    the line in place of pictures that couldn't come)."""
+    (without the line on the room left that Chimera adds to the newest message, the
+    date and time before it, or the line in place of pictures that couldn't come)."""
     text = re.sub(r"\n*\[Chimera: [^\n]*\]$", "", text)
+    text = re.sub(r"\n*\[Chimera: on the person's computer it's [^\n]*\]$", "", text)
     if text.startswith(GONE):
         text = text[len(GONE):].lstrip("\n")
     if text.startswith("Attached file"):
@@ -171,6 +173,8 @@ def tool_calls_for(words, since):
         "look_at": [("look_at", {"path": arg, "question": "What does it show, and what colours are in it?"})],
         "check_page": [("check_page", {"path": arg, "wait_seconds": 1})],
         "run_script": [("run_script", {"path": arg})],
+        "web_search": [("web_search", {"query": arg})],
+        "read_url": [("read_url", {"url": arg})],
         "write_file": [("write_file", {"path": f[2], "content": " ".join(f[3:]) + "\n"})] if len(f) >= 3 else [],
         # "use edit_file <path> <old> => <new>"
         "edit_file": [("edit_file", {"path": f[2], "old_string": " ".join(f[3:]).split(" => ", 1)[0],

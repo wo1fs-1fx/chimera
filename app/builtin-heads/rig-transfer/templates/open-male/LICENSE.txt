@@ -1,0 +1,8 @@
+The open-male rig template is built (with ../../template.py and ../../open-male.json) from two packs
+by Quaternius, both dedicated to the public domain under CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/):
+
+- Universal Base Characters, the free Standard version: the body and its skeleton.
+- Universal Animation Library, the free Standard version: its 20 animations.
+
+https://quaternius.com

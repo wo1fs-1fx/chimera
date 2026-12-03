@@ -86,11 +86,21 @@ type SessionMessage struct {
 	// On a reply to one: the numbers it cited of them.
 	DocsLine string   `json:"docs_line,omitempty"`
 	DocHits  []DocHit `json:"doc_hits,omitempty"`
+	// WebQueries are the searches made for it (web_chat.go): their results are among DocHits,
+	// collection "web", and their line is in DocsLine.
+	WebQueries []string `json:"web_queries,omitempty"`
+	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
+	// in chats that have a start, kept so later turns send it the same.
+	TimeLine string `json:"time_line,omitempty"`
 	Cites    []int    `json:"cites,omitempty"`
 
 	// On a reply to a message that went with a skill: how the play of the page it wrote
 	// went (page_play.go).
 	PageCheck *PageCheck `json:"page_check,omitempty"`
+
+	// On a reply that asked for pictures with ![what it shows](picture) (web_pictures.go): what
+	// Chimera found for each, the copies kept with the chat.
+	Pictures []ReplyPicture `json:"pictures,omitempty"`
 
 	// On a reply whose code you changed by hand (code_edit.go): what the model wrote,
 	// to put back. Content is your version, which is what later turns send.
@@ -125,6 +135,10 @@ type Session struct {
 	Compact *Compaction `json:"compact,omitempty"`
 	// Docs: the collections of your documents it answers from (docs_chat.go); none, off.
 	Docs []string `json:"docs,omitempty"`
+	// NoWeb: this chat's messages go without the web. Otherwise a small model picks those that
+	// need it, and Chimera searches for them before the reply (web_chat.go): on by default since
+	// Dec 2, so a chat that had "web" (on) from before is on as it was, and one without it is now.
+	NoWeb bool `json:"no_web,omitempty"`
 }
 
 type SessionSummary struct {

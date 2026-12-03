@@ -16,6 +16,7 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "",
+  "gpu": true,
   "env": ["MFLUX_BIN", "HF_HUB_CACHE"],
   "timeout_s": 3600,
 

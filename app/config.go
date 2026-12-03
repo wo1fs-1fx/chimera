@@ -58,6 +58,17 @@ type Config struct {
 	// until Dec 2 (skills_pick.go). Off, the default since then: a skill goes only when the
 	// message calls it with /name, and the page suggests one whose words fit.
 	SkillsAuto bool `json:"skills_auto,omitempty"`
+
+	// WebOff switches web search off (websearch.go): engines' web_search and read_url, and
+	// chats' Web switch. On by default: Chimera searches DuckDuckGo itself, with no key. (The
+	// Ollama key web search used for a few hours on Dec 2 has no field: the save every start
+	// makes leaves it out of the file.)
+	WebOff bool `json:"web_off,omitempty"`
+
+	// PhoneOn lets paired phones on this network use Chimera (phone.go), on PhonePort
+	// (0: phonePortDefault, 7477). Off by default: it's a listener on every address.
+	PhoneOn   bool `json:"phone_on,omitempty"`
+	PhonePort int  `json:"phone_port,omitempty"`
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }

@@ -994,6 +994,9 @@ func bwrapScriptArgs(bwrap, name string, args []string, dir string, rw ...string
 	if home := realHome(); home != "" && home != "/home" && home != "/root" {
 		argv = append(argv, "--tmpfs", home)
 	}
+	if d := linuxToolBind(name); d != "" {
+		argv = append(argv, "--ro-bind", d, d)
+	}
 	argv = append(argv, "--bind", dir, dir)
 	for _, d := range rw {
 		if d != "" {
@@ -1002,6 +1005,29 @@ func bwrapScriptArgs(bwrap, name string, args []string, dir string, rw ...string
 	}
 	argv = append(argv, "--chdir", dir, "--")
 	return append(argv, append([]string{name}, args...)...)
+}
+
+// linuxToolBind is the folder of a program's own files when the script sandbox would hide it,
+// bound back read-only: a Blender unpacked in the home folder (Chimera's install puts it in
+// ~/chimera-tools/blender, people in ~/Downloads). Never a home folder itself or a folder right in
+// one (~/.local holds more than one program's files).
+func linuxToolBind(name string) string {
+	d := toolHome(name)
+	for _, h := range []string{realHome(), "/home", "/root", "/tmp", "/run"} {
+		rel, err := filepath.Rel(h, d)
+		if h == "" || err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		deep := 1 // home/<folder>/<program>
+		if h == "/home" {
+			deep = 2 // /home/<someone>/<folder>/<program>
+		}
+		if strings.Count(rel, "/") >= deep {
+			return d
+		}
+		return ""
+	}
+	return ""
 }
 
 func realHome() string {

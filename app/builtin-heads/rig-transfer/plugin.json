@@ -1,0 +1,67 @@
+{
+  "chimera_plugin": 1,
+  "id": "rig-transfer",
+  "name": "Rigging and animations",
+  "version": "0.2.0",
+  "summary": "Rigs a figure from its front picture: a skeleton, skinning and animations, copied from a base rig.",
+  "when_to_use": "Someone attaches a front picture of a character and asks to rig it, give it a skeleton, or make it an animated character for a game.",
+  "when_not_to_use": "3D models of objects or vehicles, new pictures, questions about a picture, anything that wants words back.",
+  "tags": [
+    "rig",
+    "rigged",
+    "rigging",
+    "skeleton",
+    "bones",
+    "skinned",
+    "animate",
+    "animated",
+    "animation",
+    "playable"
+  ],
+  "task_kinds": [
+    "rigging"
+  ],
+  "pose_picture": "templates/open-male/template.png",
+  "accepts": [
+    "image/png",
+    "image/jpeg",
+    "image/webp"
+  ],
+  "produces": [
+    "image/png",
+    "text/html",
+    "model/gltf-binary"
+  ],
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "",
+  "gpu": true,
+  "env": [
+    "HUNYUAN3D_MAC_DIR",
+    "HUNYUAN3D_WIN_DIR",
+    "HF_HUB_CACHE",
+    "U2NET_HOME"
+  ],
+  "timeout_s": 3600,
+  "options": {
+    "type": "object",
+    "properties": {
+      "template": {
+        "type": "string",
+        "description": "a rig template, only when the words name one"
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "a fixed seed to repeat a result"
+      },
+      "octree_resolution": {
+        "type": "integer",
+        "minimum": 128,
+        "maximum": 512,
+        "description": "mesh detail; 256 is the default"
+      }
+    }
+  }
+}

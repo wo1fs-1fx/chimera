@@ -22,6 +22,17 @@ import (
 )
 
 func (a *App) routes() http.Handler {
+	return a.guard(a.handler())
+}
+
+// handler is the interface's routes, made once: the local listener serves them through
+// guard, and paired phones get them through the phone listener's guard (phone.go).
+func (a *App) handler() http.Handler {
+	a.muxOnce.Do(func() { a.mux = a.buildRoutes() })
+	return a.mux
+}
+
+func (a *App) buildRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	// The 3D logo's clips (web/chimera-3d): not every system's MIME table knows these,
@@ -182,6 +193,16 @@ func (a *App) routes() http.Handler {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/chat", a.handleChat)
+	// Settings → Web search → Try a search: one search, to see DuckDuckGo answers (websearch.go).
+	mux.HandleFunc("POST /api/web/check", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+		defer cancel()
+		if err := a.tryWebSearch(ctx); err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error(), "web": a.webView()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "web": a.webView()})
+	})
 	mux.HandleFunc("POST /api/uploads", a.handleUpload)                          // a file for a message about to be sent (attach.go)
 	mux.HandleFunc("GET /api/sessions/{id}/attached/{path...}", a.serveAttached) // a picture attached to one of its messages
 	mux.HandleFunc("GET /api/chat/{gen}/stream", a.handleChatStream)
@@ -257,7 +278,8 @@ func (a *App) routes() http.Handler {
 			a.Quit()
 		}()
 	})
-	return a.guard(mux)
+	a.phoneRoutes(mux)
+	return mux
 }
 
 func (a *App) guard(next http.Handler) http.Handler {
@@ -352,6 +374,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		UnsandboxedHeads       *bool     `json:"unsandboxed_heads"`
 		ReplyMax               *int      `json:"reply_max"`
 		SkillsAuto             *bool     `json:"skills_auto"`
+		WebOff                 *bool     `json:"web_off"` // web search switched off (websearch.go)
 	}
 	if err := readJSON(r, &req, 1<<16); err != nil {
 		writeErr(w, 400, "bad request")
@@ -433,6 +456,9 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.SkillsAuto != nil {
 			c.SkillsAuto = *req.SkillsAuto
+		}
+		if req.WebOff != nil {
+			c.WebOff = *req.WebOff
 		}
 		if req.LendPlugins != nil {
 			c.LendPlugins = *req.LendPlugins

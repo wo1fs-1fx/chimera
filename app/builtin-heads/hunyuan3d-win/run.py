@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-r"""Hunyuan3D shape Head for Chimera, for Windows PCs with an NVIDIA card: one picture in, an
+r"""Hunyuan3D shape Head for Chimera, for PCs with an NVIDIA card (Windows or Linux): one picture in, an
 untextured 3D model (GLB) out, made with Hunyuan3D 2.1's shape model on the GPU.
 
 Chimera installs what it needs from Models → Browse → Picture and 3D tools, in
-%USERPROFILE%\chimera-tools\hunyuan3d-win: Tencent's code (only its hy3dshape part is used), a Python
+~/chimera-tools/hunyuan3d-win (%USERPROFILE%\chimera-tools\hunyuan3d-win on Windows): Tencent's code (only its hy3dshape part is used), a Python
 of its own with PyTorch for CUDA, and the shape model's weights; rembg's background model goes to
 ~\.u2net. No server: each job starts that Python on job.py, which cuts the object out of its
 picture, builds the shape and exits. Texturing isn't installed (game assets don't use it, and it
@@ -34,7 +34,7 @@ def clock(s):
 
 
 def venv_python():
-    """The tool's own Python: Scripts\\python.exe on Windows (bin/python where tests make it)."""
+    """The tool's own Python: Scripts\\python.exe on Windows, bin/python on Linux."""
     for p in (os.path.join(TOOL, "venv", "Scripts", "python.exe"), os.path.join(TOOL, "venv", "bin", "python")):
         if os.path.isfile(p):
             return p
@@ -52,7 +52,7 @@ def gpu():
 
 def link_dirs(path):
     """The folders a chain of symlinks passes through, ending with the Python install it points at:
-    what a sandbox has to let the job read (a Mac's, when this Head is tried there; Windows has none)."""
+    what a sandbox has to let the job read (bubblewrap's on Linux, a Mac's when this Head is tried there; Windows has none)."""
     dirs, p = [], path
     for _ in range(16):
         dirs.append(os.path.dirname(p))

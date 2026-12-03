@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-"""Rigged-character Head for Chimera, for Macs: a front picture of a character standing like a rig
-template in, a rigged, textured, animated GLB out, with a viewer page and a sheet of poses.
+"""Rigged-character Head for Chimera: a front picture of a character standing like a rig template in,
+a rigged, textured, animated GLB out, with a viewer page and a sheet of poses. On a Mac with Apple
+silicon, or a PC (Windows or Linux) with an NVIDIA card.
 
-1. The 3D Head's own scripts (Hunyuan3D 2.1 Mac port) build the mesh: shape3d/run.py and job.py,
-   copied from heads/hunyuan3d-mac at install (a Head can't read another Head's folder).
-2. cutout.py, on the port's Python, cuts the character out and checks its pose.
-3. rig.py, in Blender, puts the template's skeleton, skinning and animations on it and paints it.
+1. The 3D Head's own scripts build the bare shape with Hunyuan3D 2.1: shape3d/run.py and job.py,
+   copies of this computer's 3D Head (heads/hunyuan3d-mac on a Mac, heads/hunyuan3d-win on a PC)
+   that Chimera puts there when it installs this Head (a Head can't read another Head's folder).
+   Untextured: rig.py paints the character from its picture anyway, so Hunyuan3D's own texturing
+   (15 GB more, and a compiled extension) isn't needed.
+2. cutout.py, on the 3D Head's Python, cuts the character out and checks its pose.
+3. rig.py, in Blender, thins the shape to 40,000 triangles, puts the template's skeleton, skinning
+   and animations on it and paints it.
 
-Templates live in templates/<name>/ (built with template.py from a rigged character pack; they
-hold the pack's skeleton and animations, so they stay on this computer)."""
+Templates live in templates/<name>/ (built with template.py from a rigged character pack). Chimera
+carries open-male, built from Quaternius's public-domain (CC0) packs; a template built from a paid
+pack holds that pack's skeleton and animations, so it stays on the computer it was built on."""
 import base64, importlib.util, json, os, random, re, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "templates")
+QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window for each step
+INSTALL = "Models → Browse → Picture and 3D tools → Rigged characters → Install, in Chimera"
 
 # The words that ask for each option. Chimera reads the options with a small model, which
 # sometimes fills in ones nobody asked for.
@@ -33,14 +41,25 @@ def progress(fraction, message):
 
 
 def shape3d():
-    """The 3D Head's run.py: the copy in shape3d/, or the sibling folder in the Chimera sources."""
-    for path in (os.path.join(HERE, "shape3d", "run.py"), os.path.join(HERE, "..", "hunyuan3d-mac", "run.py")):
+    """The 3D Head's run.py: the copy in shape3d/, or a 3D Head beside this one in the Chimera
+    sources (the Mac's first on a Mac)."""
+    siblings = ("hunyuan3d-mac", "hunyuan3d-win") if sys.platform == "darwin" else ("hunyuan3d-win",)
+    for path in [os.path.join(HERE, "shape3d", "run.py")] + [os.path.join(HERE, "..", s, "run.py") for s in siblings]:
         if os.path.isfile(path):
             spec = importlib.util.spec_from_file_location("shape3d_run", path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module, os.path.normpath(path)
     return None, ""
+
+
+def shape_python(module):
+    """The 3D Head's own Python, which has rembg, Pillow and numpy: the Mac port's (PY), or a PC
+    tool's (venv_python())."""
+    py = getattr(module, "PY", "")
+    if not py and hasattr(module, "venv_python"):
+        py = module.venv_python()
+    return py
 
 
 def templates():
@@ -57,21 +76,57 @@ def blender():
     return path if os.path.isfile(path) else ""
 
 
+def blender_home(path):
+    """What the sandbox has to let Blender read: its whole .app on a Mac, else the folder its program
+    is in (an unpacked Blender from blender.org keeps everything beside it)."""
+    real = os.path.realpath(path)
+    if ".app/" in real:
+        return real[:real.index(".app/") + 4]
+    return os.path.dirname(real)
+
+
+OLDEST = (5, 0)  # the template holds Blender 5.2's animations, which older Blenders don't read
+
+
+def blender_version(path):
+    """Blender's version from the folder of its own files that comes with it: 5.2 in
+    blender-5.2.5-linux-x64/5.2, Blender.app/Contents/Resources/5.2, /usr/share/blender/5.2 for a
+    Linux distribution's. None when there's no such folder."""
+    home = blender_home(path)
+    real = os.path.realpath(path)
+    for place in (os.path.join(home, "Contents", "Resources"), home,
+                  os.path.join(os.path.dirname(os.path.dirname(real)), "share", "blender")):
+        try:
+            names = os.listdir(place)
+        except OSError:
+            continue
+        found = sorted((tuple(int(x) for x in n.split(".")) for n in names if re.fullmatch(r"\d+\.\d+", n)), reverse=True)
+        if found:
+            return found[0]
+    return None
+
+
 def probe():
     missing, reads = [], []
     module, _ = shape3d()
     if module is None:
-        missing.append("the 3D Head's run.py and job.py aren't in shape3d/ (see README.md)")
+        missing.append("the 3D Head's run.py and job.py aren't in shape3d/: " + INSTALL)
     else:
         p = module.probe()
-        reads = p.get("sandbox", {}).get("read", [])
-        if not p.get("have") or "pbr-texture" not in p.get("caps", []):
-            missing += p.get("missing") or ["the 3D Head can't run here"]
-    if not blender():
-        missing.append("Blender isn't installed on this computer, or Chimera hasn't found it")
+        reads = list(p.get("sandbox", {}).get("read", []))
+        if not p.get("have"):  # shapes are all this needs: texturing missing is fine
+            missing += [m for m in p.get("missing") or [] if not m.startswith("texturing:")] or ["the 3D Head can't run here"]
+    b = blender()
+    if not b:
+        missing.append("Blender isn't installed on this computer, or Chimera hasn't found it: " + INSTALL)
+    else:
+        reads.append(blender_home(b))
+        v = blender_version(b)
+        if v and v < OLDEST:
+            missing.append("Chimera found Blender %d.%d, and the rig needs %d.%d or newer: %s" % (v + OLDEST + (INSTALL,)))
     if not templates():
         missing.append("there is no rig template in templates/: build one with template.py (see README.md)")
-    return {"have": not missing, "caps": ["character-rigging", "image-to-rigged-3d"], "missing": missing, "sandbox": {"read": reads}}
+    return {"have": not missing, "caps": ["character-rigging", "image-to-rigged-3d"], "missing": missing, "sandbox": {"read": sorted(set(reads))}}
 
 
 def clock(s):
@@ -82,7 +137,7 @@ def clock(s):
 def run_shape(path, req, out_dir, span):
     """Runs the 3D Head's run.py and passes its progress on, squeezed into span."""
     proc = subprocess.Popen([sys.executable, path, out_dir], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env=os.environ)
+                            env=os.environ, creationflags=QUIET)
     lines = []
 
     def watch():
@@ -109,7 +164,7 @@ def run_blender(job_path, cache, span):
     env = dict(os.environ, BLENDER_USER_RESOURCES=os.path.join(cache, "blender"))
     cmd = [blender(), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
            "--python", os.path.join(HERE, "rig.py"), "--", job_path]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, creationflags=QUIET)
     log = []
     for raw in proc.stdout:
         line = raw.decode("utf-8", "replace").rstrip()
@@ -161,8 +216,8 @@ def run(req, out_dir):
     env = module.job_env(cache)
     os.makedirs(env["NUMBA_CACHE_DIR"], exist_ok=True)
     cut = os.path.join(work, "cutout.png")
-    done = subprocess.run([module.PY, os.path.join(HERE, "cutout.py"), picture, cut, os.path.join(template, "template-alpha.png")],
-                          capture_output=True, text=True, env=env, timeout=600)
+    done = subprocess.run([shape_python(module), os.path.join(HERE, "cutout.py"), picture, cut, os.path.join(template, "template-alpha.png")],
+                          capture_output=True, text=True, env=env, timeout=600, creationflags=QUIET)
     lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
     if done.returncode != 0 or not lines:
         return {"ok": False, "error": "Couldn't cut the character out: " + (done.stderr.strip().splitlines() or ["?"])[-1], "retryable": False}, 1
@@ -170,10 +225,11 @@ def run(req, out_dir):
     if check.get("error"):
         return {"ok": False, "error": "Couldn't use that picture: " + check["error"] + ".", "retryable": False}, 2
 
-    progress(0.03, "Building the 3D mesh with Hunyuan3D")
+    progress(0.03, "Building the 3D shape with Hunyuan3D")
     seed = int(opts.get("seed", random.randint(0, 2**31 - 1)))
+    # The bare shape: rig.py paints the character from its picture, so a texture would be thrown away.
     shape_req = {"image": {"name": base + ".png", "data_base64": base64.b64encode(open(cut, "rb").read()).decode()},
-                 "options": dict({k: opts[k] for k in ("octree_resolution",) if k in opts}, seed=seed, remove_background=False)}
+                 "options": dict({k: opts[k] for k in ("octree_resolution",) if k in opts}, seed=seed, remove_background=False, texture=False)}
     sub = os.path.join(work, "shape")
     os.makedirs(sub, exist_ok=True)
     shaped = run_shape(path, shape_req, sub, (0.03, 0.62))

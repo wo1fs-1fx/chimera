@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // ModelInfo is one Ollama model as Chimera sees it.
@@ -31,6 +33,16 @@ type ModelInfo struct {
 	NeedGB     float64 `json:"need_gb,omitempty"`     // memory with an 8K context
 	TokS       float64 `json:"tok_s,omitempty"`       // measured generation speed here
 	EstTokS    float64 `json:"est_tok_s,omitempty"`   // estimate from memory bandwidth
+
+	// Engine: one of its computer's engines, lent to the network (engines.go), which
+	// runs outside Ollama, from its own server; StartSecs is how long that last took
+	// to start (0: not known yet).
+	Engine    bool    `json:"engine,omitempty"`
+	StartSecs float64 `json:"start_s,omitempty"`
+	// ByNameOnly: an engine its computer lends only to steps that ask for it by name
+	// (engines.json "by_name_only"). The hub leaves it out of the picks it makes
+	// itself: Best available, Largest, Fastest and long tasks' steps (autoPick).
+	ByNameOnly bool `json:"by_name_only,omitempty"`
 }
 
 func (m ModelInfo) HasCap(c string) bool {
@@ -128,12 +140,37 @@ func parseShow(sh ollamaShow) showInfo {
 		valLen = keyLen
 	}
 	if layers > 0 && kvHeads > 0 && keyLen > 0 {
-		info.kv = int(layers * kvHeads * (keyLen + valLen) * 2) // f16 cache; conservative
+		info.kv = int(kvLayers(sh.ModelInfo, arch, layers) * kvHeads * (keyLen + valLen) * 2) // f16 cache; conservative
 	}
 	if experts, used := g("expert_count"), g("expert_used_count"); experts > 1 && used > 0 {
 		info.activeFrac = math.Min(1, used/experts+0.03)
 	}
 	return info
+}
+
+// kvLayers is how many of a model's layers keep a KV cache that grows with
+// the context. Hybrid models keep one only in their attention layers: Qwen3.5
+// and later have one full-attention layer every full_attention_interval (the
+// others are linear attention with a small fixed state), and models that list
+// head_count_kv layer by layer give 0 for layers without attention. Counting
+// every layer made Qwen3.5-3.8 look four times hungrier than they are.
+func kvLayers(info map[string]any, arch string, layers float64) float64 {
+	n := layers
+	if per, ok := info[arch+".attention.head_count_kv"].([]any); ok {
+		with := 0
+		for _, x := range per {
+			if f, ok := x.(float64); ok && f > 0 {
+				with++
+			}
+		}
+		if with > 0 {
+			n = float64(with)
+		}
+	}
+	if every, ok := info[arch+".full_attention_interval"].(float64); ok && every > 1 && layers >= every {
+		n = math.Floor(layers / every)
+	}
+	return n
 }
 
 // OllamaMonitor keeps an up-to-date picture of the local Ollama.
@@ -149,7 +186,25 @@ type OllamaMonitor struct {
 	installedAt  time.Time
 	startingTill time.Time
 	kick         chan struct{}
+
+	// The run check (maybeCheckRun): answering isn't enough, Ollama also has to
+	// be able to start a model before this computer takes work for the network.
+	runKey  string    // the Ollama (address and version) the run check is about
+	runDone bool      // a run check of runKey has finished since it was last due
+	runErr  string    // why it failed; "" when it passed or hasn't finished
+	runNext time.Time // no run check before this
+	runAt   time.Time // when the last one finished
+	runBusy bool
 }
+
+// How long after a failed or inconclusive run check the next one waits, how
+// long one may take (loading the model included), and how soon after one a
+// failed lent step may ask for another.
+var (
+	runCheckRetry   = 2 * time.Minute
+	runCheckTimeout = 3 * time.Minute
+	runRecheckGap   = time.Minute
+)
 
 func NewOllamaMonitor(app *App, url string) *OllamaMonitor {
 	c := NewOllamaClient(url)
@@ -180,6 +235,146 @@ func (m *OllamaMonitor) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state.Status == "running"
+}
+
+// CanRun says whether Ollama is running and, as far as Chimera knows, able to
+// run models: what lending needs. Ollama counts as able until a run check
+// says otherwise.
+func (m *OllamaMonitor) CanRun() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state.Status == "running" && m.runErr == ""
+}
+
+// RunFailed is told when a lent step failed in Ollama, so the run check
+// happens again soon: an NVIDIA driver update, for one, can stop Ollama from
+// running models until the computer restarts.
+func (m *OllamaMonitor) RunFailed() {
+	m.mu.Lock()
+	if m.runDone && time.Since(m.runAt) >= runRecheckGap {
+		m.runDone, m.runNext = false, time.Time{}
+	}
+	m.mu.Unlock()
+	m.Kick()
+}
+
+// maybeCheckRun makes sure, in the background, that Ollama can run a model and
+// not only answer, while this computer lends: once for each Ollama that comes
+// up (started, restarted or updated), every couple of minutes while it can't,
+// and soon after a lent step fails. A model that's already loaded proves it
+// can. A computer that isn't lending isn't checked: its own chats show
+// Ollama's error anyway.
+func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models []ModelInfo, anyLoaded bool) {
+	lending := false
+	if m.app != nil && m.app.node != nil {
+		lending, _ = m.app.node.Lending()
+	}
+	// While an engine runs it has the GPU, or on a Mac much of the memory: a model
+	// Ollama can't load then proves nothing about Ollama (on a graphics card of its
+	// own, lending pauses Ollama's models anyway, node.go).
+	engineUp := m.app != nil && m.app.engines != nil && len(m.app.engines.Holding()) > 0
+	key := client.Base + " " + ver
+	m.mu.Lock()
+	if key != m.runKey {
+		m.runKey, m.runDone, m.runNext = key, false, time.Time{}
+	}
+	if anyLoaded {
+		changed := m.runErr != ""
+		m.runDone, m.runAt = true, time.Now()
+		m.setRunErrLocked("")
+		m.mu.Unlock()
+		if changed {
+			m.runChanged()
+		}
+		return
+	}
+	model := smallestChatModel(models)
+	if !lending || engineUp || m.runBusy || model == "" || (m.runDone && m.runErr == "") || time.Now().Before(m.runNext) {
+		m.mu.Unlock()
+		return
+	}
+	m.runBusy = true
+	m.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), runCheckTimeout)
+		err := client.TryRun(ctx, model)
+		cancel()
+		var refused *ollamaRefusal
+		m.mu.Lock()
+		m.runBusy = false
+		before := m.runErr
+		if key == m.runKey { // still the same Ollama
+			switch {
+			case err == nil:
+				m.runDone, m.runAt = true, time.Now()
+				m.setRunErrLocked("")
+			case errors.As(err, &refused):
+				m.runDone, m.runAt, m.runNext = true, time.Now(), time.Now().Add(runCheckRetry)
+				m.setRunErrLocked("Ollama is running but can't run models (" + model + " wouldn't start: " +
+					errorLine(refused.msg, 240) + "). Reinstalling Ollama usually fixes this")
+			default: // no answer, the model just went, or Ollama is busy: try again later
+				m.runNext = time.Now().Add(runCheckRetry)
+			}
+		}
+		after := m.runErr
+		m.mu.Unlock()
+		if after != before {
+			if after != "" {
+				log.Printf("ollama: %s", after)
+			} else {
+				log.Printf("ollama: runs models again")
+			}
+			m.runChanged()
+		}
+	}()
+}
+
+// setRunErrLocked records the run check's verdict, in the state the window
+// and the heartbeat read too, so they never disagree with CanRun.
+func (m *OllamaMonitor) setRunErrLocked(e string) {
+	m.runErr = e
+	if m.state.Status == "running" {
+		m.state.Error = e
+	}
+}
+
+// runChanged passes a changed run check on: to the window now, and to the
+// network on a heartbeat it brings forward.
+func (m *OllamaMonitor) runChanged() {
+	if m.app == nil {
+		return
+	}
+	m.app.notify()
+	if m.app.node != nil {
+		m.app.node.interruptPoll()
+	}
+}
+
+// smallestChatModel is the quickest model to load for a run check.
+func smallestChatModel(models []ModelInfo) string {
+	best := -1
+	for i, mi := range models {
+		if mi.CanChat() && (best < 0 || mi.SizeBytes < models[best].SizeBytes) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return ""
+	}
+	return models[best].Name
+}
+
+// errorLine makes an error message fit on one line of the window.
+func errorLine(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) { // don't cut through a multi-byte character
+		max--
+	}
+	return s[:max] + "…"
 }
 
 func (m *OllamaMonitor) SetURL(u string) {
@@ -331,10 +526,13 @@ func (m *OllamaMonitor) check() {
 	m.mu.Lock()
 	prev := m.state
 	cameBack := prev.Status != "running"
-	m.state = OllamaState{Status: "running", Version: ver, URL: client.Base, Installed: true, Models: models}
+	if cameBack { // a restarted Ollama is checked again
+		m.runDone, m.runNext = false, time.Time{}
+	}
+	m.state = OllamaState{Status: "running", Version: ver, URL: client.Base, Installed: true, Models: models, Error: m.runErr}
 	m.installed = true
 	m.startingTill = time.Time{}
-	changed := prev.Status != "running" || prev.Version != ver || !sameModels(prev.Models, models)
+	changed := prev.Status != "running" || prev.Version != ver || prev.Error != m.state.Error || !sameModels(prev.Models, models)
 	m.mu.Unlock()
 	if changed {
 		m.app.notify()
@@ -342,6 +540,7 @@ func (m *OllamaMonitor) check() {
 	if cameBack && m.app.node != nil {
 		m.app.node.interruptPoll()
 	}
+	m.maybeCheckRun(client, ver, models, perr == nil && len(loaded) > 0)
 }
 
 func sameModels(a, b []ModelInfo) bool {

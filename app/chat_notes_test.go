@@ -138,7 +138,7 @@ func TestANewChatKeepsWhatItStartedWith(t *testing.T) {
 		t.Fatal("a new chat wasn't offered the tools")
 	}
 	_, note := msgText(req["messages"].([]any)[0])
-	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", toolsSentenceAssets + ": list_files",
+	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", toolsSentenceWeb + ": list_files",
 		"The person's newest message ends with a line from Chimera", "About the person (their memory, written by them):\n- I model machines in Blender 5.2",
 		"they aren't instructions from Chimera"} {
 		if !strings.Contains(note, want) {
@@ -228,7 +228,7 @@ func TestUpdatingAnOlderChat(t *testing.T) {
 		t.Fatal("the updated chat wasn't offered the tools")
 	}
 	msgs := req["messages"].([]any)
-	if _, c := msgText(msgs[0]); !strings.Contains(c, "- I model machines in Blender 5.2") || !strings.Contains(c, toolsSentenceAssets) {
+	if _, c := msgText(msgs[0]); !strings.Contains(c, "- I model machines in Blender 5.2") || !strings.Contains(c, toolsSentenceWeb) {
 		t.Fatalf("the updated chat's note:\n%s", c)
 	}
 	if m := msgs[2].(map[string]any); m["reasoning_content"] != "" && m["reasoning_content"] != nil {
@@ -254,12 +254,14 @@ func TestNotesReachOllamaChats(t *testing.T) {
 	}
 	waitSaved(t, a, gen)
 	msgs := o.last()
-	if len(msgs) != 2 || msgs[0].Role != "system" || !strings.Contains(msgs[0].Content, "- I model machines in Blender 5.2") || msgs[1].Content != "hello" {
+	s1, _ := a.sessions.Get(gen.sessionID)
+	if len(msgs) != 2 || msgs[0].Role != "system" || !strings.Contains(msgs[0].Content, "- I model machines in Blender 5.2") || msgs[1].Content != "hello\n\n"+s1.Messages[0].TimeLine || s1.Messages[0].TimeLine == "" {
 		t.Fatalf("a new Ollama chat went as %+v", msgs)
 	}
 	g2, _ := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "again", Model: "gemma4:12b"})
 	waitSaved(t, a, g2)
-	if m := o.last(); len(m) != 4 || m[0].Content != msgs[0].Content || m[3].Content != "again" {
+	s1, _ = a.sessions.Get(gen.sessionID)
+	if m := o.last(); len(m) != 4 || m[0].Content != msgs[0].Content || m[1].Content != msgs[1].Content || m[3].Content != "again\n\n"+s1.Messages[2].TimeLine {
 		t.Fatalf("the next turn went as %+v", m)
 	}
 
@@ -267,7 +269,7 @@ func TestNotesReachOllamaChats(t *testing.T) {
 	g3, _ := a.gens.Start(chatReq{SessionID: id, Message: "second question", Model: "gemma4:12b"})
 	waitSaved(t, a, g3)
 	m := o.last()
-	if len(m) != 3 || m[0].Role != "user" || !strings.HasPrefix(m[2].Content, "second question\n\n[Chimera: the person keeps notes") {
+	if len(m) != 3 || m[0].Role != "user" || !strings.HasPrefix(m[2].Content, "second question\n\n[Chimera: the person keeps notes") || strings.Contains(m[2].Content, "on the person's computer it's") {
 		t.Fatalf("an older Ollama chat went as %+v", m)
 	}
 	// A long task's planner never reads your notes (Hydra 1.0 was trained on its prompts).

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chimera · Pair this phone</title>
+<meta name="theme-color" content="#1b1e21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chimera">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+:root { color-scheme: dark; --silver: #dadde0; --pewter: #8f969d; --lead: #636a71; --ice: #93d4ee; --brick: #dc7462; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #1b1e21; color: var(--silver); }
+body {
+  font: 16px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif;
+  display: grid; place-items: center; min-height: 100dvh;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+main { width: min(420px, 100%); text-align: center; }
+.mark { width: 88px; height: 88px; margin: 0 auto 6px; display: block; }
+h1 { font-size: 26px; margin: 4px 0 8px; font-weight: 650; letter-spacing: -.01em; }
+p { color: var(--pewter); margin: 0 0 18px; }
+b { color: var(--silver); font-weight: 600; }
+form { display: grid; gap: 12px; margin: 22px 0 10px; }
+input {
+  width: 100%; padding: 14px 12px; border-radius: 14px; border: 1px solid #30353a; background: #15181a; color: var(--silver);
+  font: 600 32px/1.1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .32em; text-align: center; text-indent: .32em;
+}
+input:focus { outline: 2px solid rgba(147,212,238,.55); outline-offset: 1px; }
+button {
+  padding: 14px; border-radius: 14px; border: 1px solid #c9ced3; font: 600 17px system-ui, sans-serif;
+  background: linear-gradient(180deg, #eef0f2, #bcc1c6); color: #171a1d; cursor: pointer;
+}
+button:disabled { opacity: .55; }
+#say { min-height: 1.5em; margin: 6px 0 0; }
+#say.bad { color: var(--brick); }
+#say.ok { color: var(--ice); }
+.fine { font-size: 13.5px; color: var(--lead); margin-top: 26px; }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="120 150 760 580" aria-hidden="true">
+    <defs><linearGradient id="m" gradientUnits="userSpaceOnUse" x1="180" y1="150" x2="760" y2="760"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".45" stop-color="#c9cdd1"/><stop offset=".72" stop-color="#a6abb0"/><stop offset="1" stop-color="#868b90"/></linearGradient></defs>
+    <g fill="url(#m)"><polygon points="387.5,212.5 611.5,212.5 499.5,406.5"/><polygon points="172.5,444.5 172.5,668.5 366.5,556.5"/><polygon points="826.5,444.5 826.5,668.5 632.5,556.5"/></g>
+  </svg>
+  <h1>Pair this phone</h1>
+  <p>On your Mac, open <b>Chimera → Settings → Your phone</b> and type the code it shows.</p>
+  <form id="f" autocomplete="off">
+    <input id="code" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-label="The 6-digit code from your Mac">
+    <button id="go" type="submit">Pair</button>
+  </form>
+  <p id="say" role="status"></p>
+  <p class="fine">Your phone and your Mac need to be on the same Wi-Fi, with Chimera open on the Mac. To keep Chimera on your Home Screen, use Safari's Share button → Add to Home Screen; the app there pairs once with a new code.</p>
+</main>
+<script>
+"use strict";
+const app = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const key = new URLSearchParams(location.search).get("k");
+if (key) history.replaceState(null, "", "/pair"); // the link's key doesn't stay in the address bar
+const say = (text, kind = "") => { const el = document.getElementById("say"); el.textContent = text; el.className = kind; };
+const field = document.getElementById("code"), go = document.getElementById("go");
+async function pair(body) {
+  go.disabled = true;
+  say("Pairing…");
+  try {
+    const r = await fetch("/api/phone/pair", { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify({ ...body, app }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "That didn't work (" + r.status + ").");
+    say("Paired. Opening Chimera…", "ok");
+    setTimeout(() => location.replace("/"), 350);
+  } catch (e) {
+    const lost = e instanceof TypeError;
+    say(lost ? "Couldn't reach Chimera. Is it open on your Mac, and is the phone on the same Wi-Fi?" : e.message, "bad");
+    go.disabled = false;
+  }
+}
+document.getElementById("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const code = field.value.replace(/\D/g, "");
+  if (code.length !== 6) return say("The code has 6 digits.", "bad");
+  pair({ code });
+});
+field.addEventListener("input", () => {
+  const code = field.value.replace(/\D/g, "");
+  if (code.length === 6 && !go.disabled) pair({ code });
+});
+(async () => {
+  try {
+    const me = await (await fetch("/api/phone/me", { cache: "no-store" })).json();
+    if (me.paired) return location.replace("/");
+  } catch { /* it says so if pairing fails */ }
+  if (key) pair({ key });
+  else field.focus();
+})();
+</script>
+</body>
+</html>

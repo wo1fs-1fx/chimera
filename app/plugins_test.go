@@ -458,7 +458,7 @@ func TestPluginReadPathsMustBeSpecific(t *testing.T) {
 func TestBwrapHidesTheDataFolderAfterTheReads(t *testing.T) {
 	data := "/srv/chimera"
 	plug, run := data+"/plugins/x", data+"/plugin-runs/x-1"
-	argv := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, []string{"/srv", plug, "/usr"}, []string{run}, []string{data}, false), " ")
+	argv := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, []string{"/srv", plug, "/usr"}, []string{run}, []string{data}, false, false), " ")
 	order := []string{"--tmpfs /home", "--ro-bind /srv /srv", "--ro-bind /usr /usr", "--tmpfs " + data, "--ro-bind " + plug + " " + plug, "--bind " + run + " " + run, "--chdir " + run + " -- python3 run.py"}
 	at := -1
 	for _, o := range order {
@@ -484,11 +484,11 @@ func TestLocalhostNetworkSandbox(t *testing.T) {
 	if strings.Contains(off, "localhost") {
 		t.Fatalf("a Head without network: localhost must get no loopback rule:\n%s", off)
 	}
-	argv := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, nil, []string{t.TempDir()}, nil, true), " ")
+	argv := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, nil, []string{t.TempDir()}, nil, true, false), " ")
 	if !strings.Contains(argv, "--unshare-all --die-with-parent --new-session --share-net") {
 		t.Fatalf("bwrap should share the network for a localhost Head: %s", argv)
 	}
-	plain := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, nil, []string{t.TempDir()}, nil, false), " ")
+	plain := strings.Join(bwrapArgs("bwrap", "python3", []string{"run.py"}, nil, []string{t.TempDir()}, nil, false, false), " ")
 	if strings.Contains(plain, "--share-net") {
 		t.Fatalf("bwrap must not share the network for an ordinary Head: %s", plain)
 	}

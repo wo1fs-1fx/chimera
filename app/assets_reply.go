@@ -63,6 +63,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			hits[a.Name] = it
 		}
 	}
+	wanted := asks
 	asks, cut := withinBudget(asks, budget, func(a assetAsk) bool { _, ok := hits[a.Name]; return ok })
 	if cut != "" {
 		gen.addNote(cut)
@@ -70,6 +71,14 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 
 	var toMake []assetAsk
 	var failed []string
+	// What Detail left out is said in Chimera's message too, not only on the reply: told
+	// nothing, a model loads the file it asked for (Duo test 2, Dec 2: assets/dune.glb, a 404).
+	var unmade []string
+	for _, a := range wanted {
+		if !slices.ContainsFunc(asks, func(k assetAsk) bool { return k.Name == a.Name }) {
+			unmade = append(unmade, fmt.Sprintf("%q wasn't made: more than this chat's Detail allows (%s).", a.Name, budgetWords(budget)))
+		}
+	}
 	blender, blenderWhy := g.app.turntableBlender()
 	for _, a := range asks {
 		if _, ok := hits[a.Name]; ok {
@@ -259,9 +268,9 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		Offline: req.Offline, Thinking: req.Thinking, Detail: detail}
 	ngen := &generation{id: randomID(6), sessionID: gen.sessionID, status: "running", subs: map[chan genEvent]struct{}{},
 		skillNames: append([]string(nil), gen.skillNames...)}
-	sheet := assetSheet(made, failed)
+	sheet := assetSheet(made, append(failed[:len(failed):len(failed)], unmade...))
 	if legacy {
-		sheet = characterSheet(asCharacters(made), failed)
+		sheet = characterSheet(asCharacters(made), append(failed[:len(failed):len(failed)], unmade...))
 	}
 	return &followUp{gen: ngen, req: nextReq,
 		user:  SessionMessage{Role: "user", By: byChimera, Content: sheet, At: now},

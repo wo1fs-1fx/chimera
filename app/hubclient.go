@@ -169,6 +169,16 @@ func (c *HubClient) Progress(ctx context.Context, id, content, thinking string) 
 	return out.Cancel, err
 }
 
+// Report is Progress with a line on what a chat step is doing now, when that
+// changed (a lent engine starting, say): the asker sees it as it sees a Head's.
+func (c *HubClient) Report(ctx context.Context, id string, p progressReq) (bool, error) {
+	var out struct {
+		Cancel bool `json:"cancel"`
+	}
+	_, err := c.call(ctx, "POST", "/v1/steps/"+id+"/progress", p, &out)
+	return out.Cancel, err
+}
+
 func (c *HubClient) Complete(ctx context.Context, id string, stats ChatStats) error {
 	_, err := c.call(ctx, "POST", "/v1/steps/"+id+"/complete", completeReq{Stats: stats}, nil)
 	return err

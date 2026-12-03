@@ -203,7 +203,7 @@ func TestThePlayQuotesTheBrokenLine(t *testing.T) {
 		t.Skip("no Chrome here")
 	}
 	page := "<!doctype html><html><body><p>a game</p><script>\nconst packs = [];\naddEventListener(\"keydown\", () => {\n  packs = [];\n});\n</script></body></html>"
-	pc := playPage(context.Background(), page, "")
+	pc := playPage(context.Background(), page, "", false)
 	if got := strings.Join(pc.Problems, "\n"); pc.OK || !strings.Contains(got, "Line 4 is `packs = [];`. `packs` is a const, declared on line 2: `const packs = [];`") {
 		t.Fatalf("%v %q %s", pc.OK, got, pc.Why)
 	}

@@ -100,6 +100,54 @@ type pageLog struct {
 	requests   map[string]string // request id -> its address
 	loaded     chan struct{}
 	loadOnce   sync.Once
+	// held: the page may reach only its own server and code libraries (heldChrome,
+	// web_guard.go); kept is what it tried to reach besides, which isn't a fault of its own.
+	held bool
+	kept []string
+}
+
+// heldBack takes the pictures a held page was kept from out of broken (they're kept, not
+// broken), and says which sites it was kept from.
+func (l *pageLog) heldBack(broken []string) []string {
+	if !l.held {
+		return broken
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, b := range broken {
+		if (strings.HasPrefix(b, "http://") || strings.HasPrefix(b, "https://") || strings.HasPrefix(b, "//")) && !heldOK(absLink(b), l.base) {
+			l.add(&l.kept, absLink(b))
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// absLink is a picture's address as the page wrote it, made whole when it starts with //.
+func absLink(s string) string {
+	if strings.HasPrefix(s, "//") {
+		return "https:" + s
+	}
+	return s
+}
+
+// keptHosts are the sites a held page was kept from, each once, in order.
+func (l *pageLog) keptHosts() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range l.kept {
+		h := k
+		if u, err := url.Parse(k); err == nil && u.Host != "" {
+			h = u.Host
+		}
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // missing says whether an address of the page's own points at no file in the chat's
@@ -300,6 +348,10 @@ func (l *pageLog) take(m cdpMsg) {
 			return
 		}
 		l.seenFail[p.RequestID] = true
+		if l.held && !heldOK(u, l.base) { // kept off the internet (web_guard.go), not broken
+			l.add(&l.kept, u)
+			return
+		}
 		why := p.ErrorText
 		switch {
 		case l.missing(u):
@@ -362,8 +414,19 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", ln.Addr().(*net.TCPAddr).Port, tok)
 	pageURL := base + escapePath(rel)
 
+	// After the chat read the web, the page reaches only its own folder and code libraries:
+	// what a page told the model can't have it send anything elsewhere (web_guard.go).
+	held := ts.webBefore || ts.webSeen
+	var extra []string
+	if held {
+		var unhold func()
+		if extra, unhold, err = heldChrome(ln.Addr().(*net.TCPAddr).Port); err != nil {
+			return "Nothing was checked: Chimera couldn't keep the page off the internet (" + err.Error() + ").", "Couldn't check " + shown, true
+		}
+		defer unhold()
+	}
 	ts.say("Starting a hidden Chrome to check " + rel + "…")
-	h, err := startHeadless(cctx, chrome, pageW, pageH)
+	h, err := startHeadless(cctx, chrome, pageW, pageH, extra...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "Stopped.", "Stopped checking " + shown, true
@@ -380,7 +443,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: Chimera couldn't talk to Chrome (" + err.Error() + ").", "Couldn't check " + shown, true
 	}
 	defer cc.close()
-	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}}
+	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
 	go func() {
 		for m := range cc.events {
 			log.take(m)
@@ -464,7 +527,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 
 	// What it said, gathered so far (events still coming in are left out).
+	facts.Broken = log.heldBack(facts.Broken)
 	log.mu.Lock()
+	kept := log.keptHosts()
 	exceptions, errs, warns, failed, logs := append([]string(nil), log.exceptions...), append([]string(nil), log.errors...),
 		append([]string(nil), log.warnings...), append([]string(nil), log.failed...), log.logs
 	log.mu.Unlock()
@@ -539,6 +604,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	list("Console errors", errs)
 	list("Didn't load", failed)
 	list("Warnings", warns)
+	if len(kept) > 0 {
+		b.WriteString("Kept from loading: " + heldWhy(kept) + ". That's Chimera's doing, not the page's; it works as before in the person's own window once they show it.\n")
+	}
 	if len(exceptions)+len(errs)+len(failed) == 0 {
 		b.WriteString("No script errors, console errors or failed loads.\n")
 	}

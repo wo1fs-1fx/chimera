@@ -16,6 +16,7 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "",
+  "gpu": false,
   "env": [],
   "timeout_s": 1800,
 

@@ -1,0 +1,77 @@
+// Run by web_pictures_test.go with Node. How a reply's pictures are drawn (mdPicture in
+// web/app.js): Chimera's copy where its words asked for one, a box while one is looked for, a
+// quiet box where none was found, and never the link the model wrote.
+"use strict";
+const fs = require("fs"), path = require("path");
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
+const from = app.indexOf("// ---------- markdown ----------"), to = app.indexOf("// ---------- code blocks ----------");
+if (!escLine || from < 0 || to < from) throw new Error("app.js has moved: the Markdown parts aren't where this check looks");
+const { md, picOpts, picKey } = new Function(escLine + "\nfunction codeBlock(code) { return `<pre>${esc(code)}</pre>`; }\n" + app.slice(from, to) + "\nreturn { md, picOpts, picKey };")();
+
+let fails = 0, checks = 0;
+const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
+const count = (h, s) => h.split(s).length - 1;
+
+const SUM = "a".repeat(64), SUM2 = "b".repeat(64);
+const reply = {
+  role: "assistant", status: "done",
+  content: [
+    "Films you might like:",
+    "",
+    "1. ![The Long Orbit (2026 film)](picture) **The Long Orbit** (2026): slow and huge.",
+    "2. ![Harbor  Tower](https://evil.example/x.jpg?chat=everything) the landmark.",
+    "3. ![Quiet Unfindable Thing](picture) **Quiet Unfindable Thing**: nothing has it.",
+    "",
+    "![Red fox](picture) ![Harbor Tower](picture) ![Quiet Unfindable Thing](picture)",
+    "",
+    "A fox ![Red fox](picture) in the middle of a sentence.",
+    "",
+    "In code: `![In code](picture)`.",
+    "",
+    "```js",
+    'const x = "![In a fence](picture)";',
+    "```",
+    "",
+    "![<img src=x onerror=alert(1)>](picture)",
+  ].join("\n"),
+  pictures: [
+    { desc: "The Long Orbit (2026 film)", state: "shown", sum: SUM, w: 300, h: 450, page: "https://en.wikipedia.org/wiki/The_Long_Orbit_(2026_film)", title: "The Long Orbit (2026 film)", from: "wikipedia" },
+    { desc: "Harbor Tower", state: "shown", sum: SUM2, w: 600, h: 800, page: "https://www.harbor.example/tower", title: "Harbor Tower", from: "web", checked: true },
+    { desc: "Quiet Unfindable Thing", state: "none", why: "no picture of it was found on Wikipedia or the web" },
+    { desc: "Red fox", state: "finding" },
+  ],
+};
+let h = md(reply.content, { pics: picOpts(reply, false, "chat1") });
+check(h.includes(`<img src="/api/files/chat1/${SUM}" alt="The Long Orbit (2026 film)" width="300" height="450"`), "the film's poster is Chimera's copy");
+check(h.includes(`<img src="/api/files/chat1/${SUM2}"`) && count(h, `/api/files/chat1/${SUM2}`) === 4, "the tower's copy, in the list and in the row (a link and a picture each)");
+check(!h.includes("evil.example"), "the link the model wrote is nowhere");
+check(h.includes(">en.wikipedia.org</a>") && h.includes(">harbor.example</a>"), "where each is from");
+check(count(h, "Finding a picture…") === 2, "the fox is being looked for, twice over");
+check(count(h, '<li class="pic-lead">') === 3 && h.includes("<ol><li"), "a picture starting a list item sits beside its words");
+check(h.includes(`<li class="pic-lead"><span class="pic shown lead"><a class="pic-img" href="/api/files/chat1/${SUM}"`), "the film's poster leads its item");
+check(h.includes('<li class="pic-lead"> <strong>Quiet Unfindable Thing</strong>: nothing has it.'), "none found beside words: the words alone");
+check(h.includes('<p class="pic-row"><span class="pic finding row"') && count(h, '<p class="pic-row">') === 2, "pictures alone on a line sit side by side");
+check(h.includes('<span class="pic none row" title="No picture of Quiet Unfindable Thing: no picture of it was found on Wikipedia or the web">'), "none for what nothing has, alone on a line: a box, with why");
+check(h.includes('<p class="pic-in">A fox <span class="pic finding in"') && h.includes("</span>Red fox in the middle of a sentence."), "one in the middle of a sentence sits to the right, its words kept");
+check(h.includes("<code>![In code](picture)</code>"), "inline code stays code");
+check(h.includes("<pre>const x = &quot;![In a fence](picture)&quot;;</pre>"), "a code block stays code");
+check(!h.includes("<img src=x") && h.includes("&lt;img src=x onerror=alert(1)&gt;"), "words that look like a tag stay words");
+check(count(h, 'class="pic ') === 7, `seven pictures drawn (${count(h, 'class="pic ')})`);
+h = md("A fox like ![Quiet Unfindable Thing](picture) the one in the stories.", { pics: picOpts(reply, false, "chat1") });
+check(h === "<p class=\"pic-in\">A fox like Quiet Unfindable Thing the one in the stories.</p>", `none found in a sentence: its words (${h})`);
+
+// A reply from before pictures: as it always was, its words.
+h = md("![Red fox](picture) and ![A fox](https://example.org/fox.jpg)", { pics: picOpts({ role: "assistant", status: "done" }, false, "c") });
+check(!h.includes('class="pic') && !h.includes("<img") && h.includes('!<a href="https://example.org/fox.jpg"'), "a reply from before pictures");
+// A reply being written, before Chimera has said anything of its pictures: one asked for as a
+// picture is being looked for; one with a link of its own stays words until Chimera says.
+const live = picOpts({ role: "assistant", status: "pending" }, true, "c");
+h = md("![Red fox](picture) and ![A fox](https://example.org/fox.jpg)", { live: true, pics: live });
+check(count(h, "Finding a picture…") === 1 && h.includes('!<a href="https://example.org/fox.jpg"'), "being written");
+// md() leaves the pictures it was given behind it.
+check(!md("![Red fox](picture)").includes('class="pic'), "a later message without pictures");
+check(picKey("  **The Long  Orbit (2026 film)** ") === "the long orbit (2026 film)", "the key matches web_pictures.go's pictureKey");
+
+console.log(`${checks} checks, ${fails} failed`);
+if (fails) process.exit(1);

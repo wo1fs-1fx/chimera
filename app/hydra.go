@@ -999,7 +999,7 @@ func (a *App) parallelism(private bool) int {
 	n := 0
 	if snap != nil && a.config().Joined() {
 		for _, d := range snap.Devices {
-			if d.Lending && !d.Draining && d.OllamaOK && (!private || sameOwner(d.Owner, a.config().Owner)) {
+			if d.Lending && !d.Draining && d.runsModels() && (!private || sameOwner(d.Owner, a.config().Owner)) {
 				n += max(1, d.Slots)
 			}
 		}

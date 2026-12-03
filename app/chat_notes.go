@@ -27,13 +27,13 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 5 since Nov 30 (set 4 and make_assets, asset_status, with the skills that ask
-// for assets listed too); set 4 was set 3 and edit_file; set 3 was set 2 and
+// set 6 since Dec 2 (set 5 and web_search, read_url); set 5 was set 4 and make_assets,
+// asset_status (Nov 30, with the skills that ask for assets listed too); set 4 was set 3 and edit_file; set 3 was set 2 and
 // read_skill, with the skills listed in the note; set 2 the four that read, and
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetAssets
+const toolSetVersion = toolSetWeb
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -252,6 +252,16 @@ func diffNotes(was, now []string) (added, gone []string) {
 
 // withNotesLine is a message as sent: its words (and files note), then the line on
 // notes that changed.
+// timeLine is the date and time on this computer, as a message tells a model (a model knows them
+// no other way: asked the date on Dec 2, qwen3.8:27b said it has no clock).
+func timeLine(t time.Time) string {
+	return "[Chimera: on the person's computer it's " + t.Format("Monday, January 2, 2006, 3:04 PM MST") + ".]"
+}
+
+// sentNotes is what goes after a message's words and files note: the line on your notes it went
+// with, if any, and the date and time it was sent (timeLine).
+func sentNotes(m SessionMessage) string { return withNotesLine(m.NotesLine, m.TimeLine) }
+
 func withNotesLine(text, line string) string {
 	if line == "" {
 		return text
@@ -265,15 +275,48 @@ func withNotesLine(text, line string) string {
 // chatSystemNote is the system message an Ollama chat or a chat on another
 // computer's model starts with: the notes it began with ("" for none, and for chats
 // from before notes, which never had a system message).
-func chatSystemNote(st *ChatStart) string {
+func chatSystemNote(st *ChatStart) string { return chatSystemNoteFor(st, false) }
+
+// chatSystemNoteFor is chatSystemNote for a chat that may show pictures from the web, or not
+// (chatPicturesOn): such a chat is also told how to ask for one (chatPicturesNote).
+func chatSystemNoteFor(st *ChatStart, pictures bool) string {
 	if st == nil {
 		return ""
 	}
 	note := "You're answering through Chimera, an app on this person's own computers.\n\n" + chatPagesNote
+	if pictures {
+		note += "\n\n" + chatPicturesNote
+	}
 	if block := notesBlock(st.Notes); block != "" {
 		note += "\n\n" + block
 	}
 	return note
+}
+
+// chatPicturesNote tells a chat model it can show pictures from the web in its reply (Dec 2, the
+// user's ask: answers like Gemini's, a film's poster by each film it suggests). Chimera finds
+// each one and shows it where the words ask (web_pictures.go). Only for a chat that may use the
+// web (chatPicturesOn). Since Dec 2, night (the user's "Yes, fix both"), it says the model should
+// show them: qwen3.8:27b, asked for 10 films with Thinking off, asked for posters in 13 of 20
+// replies with the words before ("Where one would help, such as…") and 8 of 10 with these, and
+// for books, albums, shows, an animal, places and machines in 13 of 21 replies against 9 of 24,
+// with none in a Python answer, a game or an explanation. Since Dec 3 (the user's "Yes, build
+// them", after their chat about new films showed few posters) it says naming the thing is all it
+// takes, with no link or search result needed: a model with web results in front of it took them
+// for where pictures come from. Measured the same way, it did about as well as the words before,
+// not clearly better: pictures in 17 of 25 replies to the standard prompts (117 asked) against 9 of
+// 13 (56), and in 12 of 14 replays of that chat's turns (with the list and the reminder in its web
+// line, webLine) against 5 of 6, none in an answer that needs none; asked for "10 cool looking
+// posters" after the list, its films were all the list's (0 of 39 off it, against 10 of 20), but
+// about one reply in three to that still says it can't show posters, whatever the words. A longer
+// wording ("…so you never need a link, a file or a picture in search results…", and "You won't see
+// the picture, so don't describe how it looks") did no better and named its example film twice.
+const chatPicturesNote = "Your reply can show pictures from the web, too, and should wherever a picture helps: a poster or cover for each film, show, book or album you suggest, and a picture of an animal, a place, a building or a product you describe. Start the line or list item about it with ![name](picture), naming the one thing it shows the way an encyclopedia names it (a film with its year, a product with its maker and model), for example: 1. ![The Odyssey (2026 film)](picture) **The Odyssey** (2026): … Chimera finds a picture of it on the web and shows it there (naming it is all it takes, with no link or search result needed); one on a line of its own is shown bigger. Don't write a link to a picture yourself, don't use this inside code or a page you write, and show at most 10 pictures in a reply."
+
+// chatPicturesOn says whether a chat's replies may show pictures from the web: web search on in
+// Settings, the chat not kept off the web, and the message not sent Offline.
+func (a *App) chatPicturesOn(sess *Session, req chatReq) bool {
+	return a.webOn() && sess != nil && !sess.NoWeb && !req.Offline
 }
 
 // chatPagesNote tells a chat model what the page does with its reply (Nov 27, the user's ask:

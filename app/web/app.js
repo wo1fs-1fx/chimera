@@ -15,6 +15,7 @@ async function api(method, path, body) {
     headers: { "X-Chimera": "1", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (r.status === 401) { location.replace("/pair"); return new Promise(() => {}); } // a phone that isn't paired any more (phone.go)
   let data = null;
   try { data = await r.json(); } catch { /* no body */ }
   if (!r.ok) throw new Error((data && data.error) || `Something went wrong (${r.status}).`);
@@ -246,6 +247,7 @@ function renderDeck() {
   } else if (st === "paused") {
     line = L.reason || "Paused.";
   }
+  if ((st === "connected" || st === "busy") && L.note) line += ` ${L.note}`; // lending only an engine now (node.go)
   const el = $("#state-line");
   el.textContent = line;
   el.classList.toggle("error", err);
@@ -328,13 +330,17 @@ function openDisconnectDialog() {
 function deviceStatus(d) {
   // A computer that's off is no fault (in a network of your own, the others are often off): grey, not red.
   if (!d.online) return { led: "off", text: d.last_seen_sec < 0 ? "Offline" : `Offline, ${agoSec(d.last_seen_sec)}`, cls: "", off: true };
-  if (!d.ollama_ok) return { led: "amber", text: "Ollama off", cls: "amber" };
+  if (!d.ollama_ok && !lendsEngine(d)) return { led: "amber", text: "Ollama not ready", cls: "amber" }; // off, or can't run models
   if (d.draining) return { led: "amber pulse", text: "Finishing up", cls: "amber" };
   if (d.lending && d.busy > 0) return { led: "ice pulse", text: d.slots > 1 ? `Busy, ${d.busy} of ${d.slots}` : "Running a step", cls: "ice" };
   if (d.lending) return { led: "ice", text: "Lending", cls: "ice" };
   return { led: "off", text: "Not lending", cls: "" };
 }
 
+// A computer that lends an engine (engines.go) runs it without Ollama.
+const lendsEngine = (d) => (d.models || []).some((m) => m.engine);
+// A model a computer can run now: Ollama's need its Ollama ready, an engine doesn't.
+const runnableOn = (d, m) => d.ollama_ok || m.engine;
 // A model's name as lists show it: one from Hugging Face without its "hf.co/<who>/" (the
 // whole name is in the tooltip, and long ones are cut with … where they're shown).
 const shortModel = (n) => String(n || "").replace(/^(hf\.co|huggingface\.co)\/[^/]+\//, "");
@@ -342,7 +348,7 @@ function unitHTML(d) {
   const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info);
   const models = (d.models || []).filter(canChat);
   const chips = models.slice(0, 4).map((m) =>
-    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.loaded ? ", loaded in memory" : ""}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
+    `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama, one reply at a time" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
   const more = models.length > 4 ? `<span class="chip more">${models.length - 4} more</span>` : "";
   let slots = "";
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;
@@ -821,9 +827,11 @@ function renderActivity() {
 // ---------- settings ----------
 function renderSettings() {
   const set = S.settings;
+  renderWebSettings();
   renderNetworkSettings();
   renderLibrarySettings();
   renderMemorySettings();
+  if (typeof renderPhoneSettings === "function") renderPhoneSettings(); // phone.js
   $$("[data-setting]").forEach((el) => {
     if (document.activeElement === el) return;
     const v = set[el.dataset.setting];
@@ -1125,7 +1133,8 @@ function renderSetupGate() {
   if (needs && setupStep === null) openSetup("first");
   const o = S.ollama;
   let line = "";
-  if (o.status === "running") line = `<span class="led ice"></span><span>Ollama is running with ${plural(o.models.length, "model")}.</span>`;
+  if (o.status === "running" && o.error) line = `<span class="led amber"></span><span>${esc(o.error)}.</span>`;
+  else if (o.status === "running") line = `<span class="led ice"></span><span>Ollama is running with ${plural(o.models.length, "model")}.</span>`;
   else if (o.status === "missing") line = `<span class="led brick"></span><span>Ollama isn't installed. You'll need it to lend your GPU.</span><a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
   else if (o.status === "starting") line = `<span class="led amber pulse"></span><span>Opening Ollama…</span>`;
   else line = `<span class="led brick"></span><span>Ollama isn't running. You'll need it to lend your GPU.</span><button class="btn small" data-act="open-ollama">Open Ollama</button>`;
@@ -1902,14 +1911,19 @@ async function refreshAttached(sid, idx, el) {
 // code, bold, italics, strikethrough, and http, https and mailto links.
 // opts.edit offers Edit on its code blocks; opts.original is the reply as the model
 // wrote it, when you've changed its code.
+let mdPics = null; // the reply md() is drawing: its pictures (picOpts), for mdInline
 function md(src, opts = {}) {
   const was = opts.edit && opts.original ? messageParts(opts.original).filter(isCodePart) : null;
   let n = 0;
-  return messageParts(src, opts.live).map((p) => {
-    if (!isCodePart(p)) return mdBlocks(p.text);
-    const k = n++;
-    return codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined);
-  }).join("");
+  const before = mdPics;
+  mdPics = opts.pics || null; // a reply's pictures, drawn where its words ask for them
+  try {
+    return messageParts(src, opts.live).map((p) => {
+      if (!isCodePart(p)) return mdBlocks(p.text);
+      const k = n++;
+      return codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined);
+    }).join("");
+  } finally { mdPics = before; }
 }
 const isCodePart = (p) => p.code !== undefined;
 // A message in parts: its words, and its code blocks with their fences as written.
@@ -1966,21 +1980,84 @@ function withCodeBlock(src, n, code) {
   return parts.map((q, j) => (j === i ? block : isCodePart(q) ? q.raw : q.text)).join("\n");
 }
 function mdInline(t) {
-  const codes = [];
+  const codes = [], pics = [];
   t = String(t).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
   t = esc(t);
+  mdInline.layout = "";
+  if (mdPics) {
+    t = t.replace(PIC_RE, (all, alt, link) => {
+      const pic = mdPicture(alt, link);
+      if (pic === null) return all;
+      pics.push(pic);
+      return `\u0001${pics.length - 1}\u0001`;
+    });
+    if (pics.length) { // a picture that starts its line sits beside its words, one later in it to their right; ones alone on it, side by side
+      const rest = t.replace(/\u0001\d+\u0001/g, "").trim();
+      mdInline.layout = !rest ? "row" : /^\s*\u0001\d+\u0001/.test(t) ? "lead" : "in";
+    }
+  }
   t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   t = t.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?'"])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
   t = t.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
   t = t.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
   t = t.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  if (pics.length) {
+    const layout = mdInline.layout;
+    t = t.replace(/\u0001(\d+)\u0001/g, (_, k) => {
+      const p = pics[+k], role = layout === "row" ? "row" : layout === "lead" && +k === 0 ? "lead" : "in";
+      if (role === "row") return p.html(role); // alone on its line: a box even where none was found
+      if (p.state === "none") return role === "in" ? p.words : ""; // beside words, nothing to show: the words alone
+      return role === "in" ? p.html(role) + p.words : p.html(role); // in a sentence its words stay there
+    });
+  }
   return t.replace(/\u0000(\d+)\u0000/g, (_, k) => `<code>${esc(codes[+k])}</code>`);
 }
+// ---------- pictures a reply asked for (web_pictures.go) ----------
+// A chat model asks for a picture with ![what it shows](picture); Chimera finds one on the web and
+// keeps a copy with the chat. md() draws a reply that has them (opts.pics, from picOpts) with each
+// such marker as its picture, a box while it's being found, or a quiet box where none was found.
+// The link a model wrote is never loaded: only Chimera's copy is shown.
+const PIC_RE = /!\[([^\]\n]{1,1200})\]\(([^)\n]{0,6000})\)/g; // web_pictures.go's picAskRe, on escaped words
+// How a picture's words and what was found for it are matched (web_pictures.go's pictureKey).
+const picKey = (s) => String(s || "").replace(/\s+/g, " ").trim().replace(/^["'*_ ]+|["'*_ ]+$/g, "").toLowerCase();
+const unesc = (s) => String(s).replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e]));
+// md()'s pictures for a reply: what was found for each (m.pictures, from its pictures events and
+// then the saved chat). A reply being written draws ![…](picture) as being found until it's told.
+// mdPicture gives a picture's words and its HTML for where it sits (mdInline): "lead" at the start
+// of a line or a list item, "in" later in one, "row" alone on one.
+function picOpts(m, live, chat) {
+  if (!m || (!m.pictures && !live)) return null;
+  const byKey = new Map();
+  for (const p of m.pictures || []) byKey.set(picKey(p.desc), p);
+  return { byKey, live: !!live, any: !!m.pictures, chat };
+}
+function mdPicture(altEsc, link) {
+  const desc = unesc(altEsc).replace(/\s+/g, " ").trim();
+  const p = mdPics.byKey.get(picKey(desc));
+  if (!p && !(mdPics.live && /^\s*picture\s*$/i.test(unesc(link))) && !mdPics.any) return null; // as before: its words
+  const words = esc(desc.replace(/^["'*_ ]+|["'*_ ]+$/g, ""));
+  if (p && p.state === "shown" && p.sum && mdPics.chat) {
+    const src = `/api/files/${encodeURIComponent(mdPics.chat)}/${encodeURIComponent(p.sum)}`;
+    const host = p.page ? hostOf(p.page) : "";
+    const from = host ? `<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer" title="${esc(p.title || host)}">${esc(host)}</a>` : "";
+    const tip = `${desc}${p.title && p.title !== desc ? ` (${p.title})` : ""}${host ? `, from ${host}` : ""}`;
+    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
+  }
+  if (!p ? mdPics.live : p.state === "finding") return { state: "finding", words, html: (role) => `<span class="pic finding ${role}" title="Finding a picture of ${esc(desc)}…"><span class="pic-box">Finding a picture…</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
+  const why = p && p.why ? `: ${p.why}` : "";
+  return { state: "none", words, html: (role) => `<span class="pic none ${role}" title="${esc(`No picture of ${desc}${why}`)}"><span class="pic-box">No picture found</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
+}
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 function mdBlocks(text) {
   const lines = text.split("\n");
   let out = "", para = [];
-  const flushPara = () => { if (para.length) { out += `<p>${mdInline(para.join("\n")).replace(/\n/g, "<br>")}</p>`; para = []; } };
+  const flushPara = () => {
+    if (!para.length) return;
+    const h = mdInline(para.join("\n")).replace(/\n/g, "<br>");
+    out += `<p${mdInline.layout ? ` class="pic-${mdInline.layout}"` : ""}>${h}</p>`;
+    para = [];
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     let m;
@@ -2040,7 +2117,8 @@ function mdList(lines) {
     let t = it.text, box = "";
     const tm = t.match(/^\[([ xX])\]\s+(.*)$/);
     if (tm) { box = `<span class="task-box${tm[1] !== " " ? " on" : ""}" role="img" aria-label="${tm[1] !== " " ? "done" : "not done"}"></span>`; t = tm[2]; }
-    html += `<li${box ? ' class="task-item"' : ""}>${box}${mdInline(t)}`;
+    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : ""].filter(Boolean).join(" ");
+    html += `<li${cls ? ` class="${cls}"` : ""}>${box}${h}`;
   }
   while (stack.length) html += `</li></${stack.pop().tag}>`;
   return html;
@@ -2073,7 +2151,9 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const lines = code ? code.split("\n").length : 0;
   const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
   // A finished page or drawing can be shown; a whole page is shown straight away.
-  const preview = closed && !opts.live && (page || svg) ? (svg || /<!doctype html|<html[\s>]/i.test(code) ? "auto" : "manual") : "";
+  // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
+  const preview = closed && !opts.live && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
+  const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(HELD_TIP)}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
   // Colored as it's written too, however long (highlight.js): a long reply is drawn
@@ -2083,13 +2163,33 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const edited = opts.edit && was !== undefined && was !== code
     ? `<span class="code-edited">edited by you</span><button type="button" class="code-putback" data-code-act="putback" title="Put back the code the model wrote">Put back</button>` : "";
   return `<div class="code${long ? " long" : ""}" data-code="${n}" data-lang="${esc(lang)}"${preview ? ` data-preview="${preview}"` : ""}>
-<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
+<div class="code-head"><span class="code-lang">${esc(lang || "code")}</span><span class="code-lines">${plural(lines, "line")}${closed || !opts.live ? "" : ", still writing"}</span>${heldNote}${edited}<span class="code-tools">${tabs}${edit}<button type="button" data-code-act="copy">Copy</button><button type="button" data-code-act="download">Download</button></span></div>
 <pre><code>${colored}</code></pre>${long ? `<button type="button" class="code-more" data-code-act="more">Show all ${fmtNum(lines)} lines</button>` : ""}</div>`;
 }
 function codeText(block) { return $(":scope > pre > code", block).textContent; }
 async function copyText(text, what = "Copied") {
-  try { await navigator.clipboard.writeText(text); toast(what); }
-  catch { toast("Couldn't copy. Select it and copy by hand.", true); }
+  if (await writeClip(text)) toast(what);
+  else toast("Couldn't copy. Select it and copy by hand.", true);
+}
+// The clipboard: navigator.clipboard on this computer's own page; a phone on the Wi-Fi opens
+// Chimera over plain http, where only the old way works (in the same tap, before any await).
+async function writeClip(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* the old way */ }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:-9999px;font-size:16px;border:0;padding:0;margin:0";
+  document.body.appendChild(ta);
+  const sel = document.getSelection(), had = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  if (had) { sel.removeAllRanges(); sel.addRange(had); }
+  return ok;
 }
 function downloadText(text, name, type = "text/plain") {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -2178,14 +2278,28 @@ function markLaterPages(msgs) {
     for (const p of pagesWritten(msgs[i])) later.add(p.path.toLowerCase());
   }
 }
-function pagesHTML(m) {
+// A message that brought the web into the chat: results searched for it (web_chat.go), or an
+// engine's own web_search and read_url. From then on a page a reply writes isn't shown by
+// itself, since what a page said may have steered it (web_guard.go): Show it shows it as before.
+function readsWeb(m) {
+  if (!m) return false;
+  if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return true;
+  return (m.rounds || []).some((r) => (r.calls || []).some((c) => c && !c.error && (c.name === "web_search" || c.name === "read_url")));
+}
+function markHeldPages(msgs) {
+  let seen = false;
+  for (const m of msgs) { seen = seen || readsWeb(m); m._held = seen; }
+}
+const HELD_TIP = "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
+function pagesHTML(m, held = false) {
   if (m.status === "pending") return ""; // shown once the reply is done with it
   const later = m._pagesLater || new Set();
   return pagesWritten(m).map((p) => {
-    const again = later.has(p.path.toLowerCase());
-    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : ""}`;
-    return `<div class="pagefile" data-preview="${again ? "manual" : "auto"}" data-page-path="${esc(p.path)}">
-<div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine">${what}</span><span class="grow"></span>${again ? `<button type="button" class="btn small quiet" data-code-act="preview">Show it</button>` : ""}</div></div>`;
+    const again = later.has(p.path.toLowerCase()), ask = again || held;
+    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : held ? ": this chat has read the web, so it's shown when you ask" : ""}`;
+    const tip = held ? ` title="${esc(HELD_TIP)}"` : "";
+    return `<div class="pagefile" data-preview="${ask ? "manual" : "auto"}" data-page-path="${esc(p.path)}">
+<div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;
   }).join("");
 }
 // A page from the chat's folder: the server reads it, and what it loads, from there each
@@ -2234,18 +2348,34 @@ function showCode(block) {
 }
 function toggleFullscreen(p) {
   if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
-  if (!p || !p.requestFullscreen) { toast("Full screen isn't available here.", true); return; }
-  p.requestFullscreen().catch(() => toast("Full screen isn't available here.", true));
+  const was = $(".pseudo-full");
+  if (was) { pseudoFull(was, false); return; }
+  if (!p) return;
+  // An iPhone's Safari has no full screen for a part of a page: the part fills the window instead.
+  if (!p.requestFullscreen || document.fullscreenEnabled === false) { pseudoFull(p, true); return; }
+  p.requestFullscreen().catch(() => pseudoFull(p, true));
+}
+function pseudoFull(p, on) {
+  p.classList.toggle("pseudo-full", on);
+  document.documentElement.classList.toggle("has-pseudo-full", on);
+  fullButtons(on ? p : null);
 }
 // A page shown full screen keeps its bar on top, with a way back out.
-document.addEventListener("fullscreenchange", () => {
-  const fs = document.fullscreenElement;
+function fullButtons(fs) {
+  let keys = true;
+  try { keys = matchMedia("(hover: hover)").matches; } catch { /* keep it */ }
   $$('[data-code-act="full"], [data-model-act="full"]').forEach((b) => {
     const on = !!fs && fs.contains(b);
-    b.textContent = on ? "Exit full screen (Esc)" : "Full screen";
+    b.textContent = on ? (keys ? "Exit full screen (Esc)" : "Exit full screen") : "Full screen";
     b.classList.toggle("exit-full", on);
   });
-});
+}
+document.addEventListener("fullscreenchange", () => fullButtons(document.fullscreenElement));
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const p = $(".pseudo-full");
+  if (p) { e.preventDefault(); e.stopPropagation(); pseudoFull(p, false); }
+}, true);
 let previewSeen = null;
 function watchPreviews(root) {
   const autos = $$('.code[data-preview="auto"], .pagefile[data-preview="auto"]', root);
@@ -2464,7 +2594,7 @@ function redrawCode(msg, r, changed, watching) {
     const k = Number(old.dataset.code), p = parts[k];
     if (!p || old.classList.contains("editing")) continue;
     const holder = document.createElement("div");
-    holder.innerHTML = codeBlock(p.code, p.lang, k, p.closed, { edit: true }, was && was[k] ? was[k].code : undefined);
+    holder.innerHTML = codeBlock(p.code, p.lang, k, p.closed, { edit: true, held: afterWeb(msg, m) }, was && was[k] ? was[k].code : undefined);
     const fresh = holder.firstElementChild;
     if (old.dataset.shown || old.dataset.code === changed) fresh.dataset.shown = old.dataset.shown || "1";
     if (old.classList.contains("open")) {
@@ -2588,9 +2718,12 @@ function messageEl(m, idx) {
         : `Sent with Chimera's tested skill${many} ${others.map(link).join(" and ")}, to start from`;
       ($(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<div class="skill-told">${SKILL_ICON}<span>${said}</span></div>`);
     }
-    if ((m.doc_hits || []).length) { // passages from your docs it went with (docs_chat.go)
-      const hits = m.doc_hits;
-      ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told docs-told"><summary>Sent with ${plural(hits.length, "passage")} from your docs</summary><ol>${hits.map((h, i) => `<li><button type="button" class="linkish" data-doc-hit="${i}">[${h.n}] ${esc(docWhere(h))}</button></li>`).join("")}</ol></details>`);
+    if ((m.doc_hits || []).length) { // passages from your docs (docs_chat.go) and results from the web (web_chat.go) it went with
+      const all = m.doc_hits, item = (h) => `<li><button type="button" class="linkish" data-doc-hit="${all.indexOf(h)}">[${h.n}] ${esc(docWhere(h))}</button></li>`;
+      const mine = all.filter((h) => h.collection !== "web"), web = all.filter((h) => h.collection === "web"), qs = m.web_queries || [];
+      let told = mine.length ? `<details class="att-told docs-told"><summary>Sent with ${plural(mine.length, "passage")} from your docs</summary><ol>${mine.map(item).join("")}</ol></details>` : "";
+      if (web.length) told += `<details class="att-told docs-told web-told"><summary>Sent with ${plural(web.length, "result")} from the web${qs.length ? `, searched for ${qs.map((q) => `“${esc(q)}”`).join(", ")}` : ""}</summary><ol>${web.map((h) => `<li><button type="button" class="linkish" data-doc-hit="${all.indexOf(h)}">[${h.n}] ${esc(h.name)}</button> <a class="web-link" href="${esc(h.path)}" target="_blank" rel="noopener noreferrer">${esc(h.heading || h.path)}</a>${h.read ? ` <span class="fine">(its page read)</span>` : ""}${h.left ? ` <span class="fine" title="Words on it that told AI models what to do: Chimera leaves those out and says where">(left out ${plural(h.left, "part")} that spoke to AI models)</span>` : ""}</li>`).join("")}</ol></details>`;
+      ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", told);
     }
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
@@ -2702,7 +2835,7 @@ function fillAssistant(el, m) {
   syncLive3d(el, live && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
-    if (!$(".code.editing", body)) { body.innerHTML = (m.content ? md(m.content, editable(el, m)) : "") + pagesHTML(m); watchPreviews(body); }
+    if (!$(".code.editing", body)) { const held = afterWeb(el, m); body.innerHTML = (m.content ? md(m.content, { ...editable(el, m), held, pics: picOpts(m, false, m._session || chat.current) }) : "") + pagesHTML(m, held); watchPreviews(body); }
     meta.innerHTML = `<span class="err">${esc(m.error || "Something went wrong.")}</span>`;
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
@@ -2715,7 +2848,9 @@ function fillAssistant(el, m) {
   const key = drawnKey(m);
   if (!live && (el._drawn === key || $(".code.editing", body))) { meta.textContent = metaText(m); fillRate(el, m); return; }
   el._drawn = live ? "" : key;
-  let html = md(m.content, live ? { live } : editable(el, m));
+  const held = !live && afterWeb(el, m); // its pages wait for a click (web_guard.go)
+  const pics = picOpts(m, live, m._session || chat.current);
+  let html = md(m.content, live ? { live, pics } : { ...editable(el, m), held, pics });
   if (live && !m.plugin && (m.content || !m.thinking)) {
     const caret = '<span class="caret"></span>';
     html = html.endsWith("</p>") ? html.slice(0, -4) + caret + "</p>" : html + caret;
@@ -2724,9 +2859,9 @@ function fillAssistant(el, m) {
     const pct = Math.round((m._fraction || 0) * 100);
     html += `<div class="plugin-progress"><span style="width:${pct}%"></span></div>`;
   }
-  const held = heldCode(body); // and when it's done, as you left it
-  body.innerHTML = html + filesHTML(m) + pagesHTML(m);
-  holdCode(body, held);
+  const kept = heldCode(body); // and when it's done, as you left it
+  body.innerHTML = html + filesHTML(m) + pagesHTML(m, held);
+  holdCode(body, kept);
   citeChips(el, body);
   fillDocsCited(el, m);
   if (live && m._assets) meta.innerHTML = `${esc(m._runner || "Sending…")}<span class="assets-line">${esc(m._assets)}</span>`;
@@ -2739,7 +2874,13 @@ function fillAssistant(el, m) {
   fillRate(el, m);
 }
 
-const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || []).length}`;
+const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || []).length}|${(m.pictures || []).map((p) => p.state[0] + (p.sum || "").slice(0, 8)).join("")}`;
+// Whether this reply's pages wait for a click: it, or a message before it, brought the web in.
+function afterWeb(el, m) {
+  if (m && (m._held || readsWeb(m))) return true;
+  for (let p = el && el.previousElementSibling; p; p = p.previousElementSibling) if (p._m && readsWeb(p._m)) return true;
+  return false;
+}
 // md()'s choices for a finished reply: Edit on its code, and the code the model wrote
 // where you've changed it (a reply's place in the chat is how a change is saved).
 const editable = (el, m) => (el.dataset.index === undefined || m.status === "pending" ? {} : { edit: true, original: m.as_written });
@@ -2996,6 +3137,7 @@ function renderMessages(sess) {
   chat.count = sess ? sess.messages.length : 0;
   if (!sess || !sess.messages.length) { box.innerHTML = EMPTY_CHAT; mountEmpty3d(); renderChatHead(); return; }
   markLaterPages(sess.messages);
+  markHeldPages(sess.messages);
   sess.messages.forEach((m, i) => { m._session = sess.id; box.appendChild(messageEl(m, i)); });
   // A compacted chat: what the model gets as a summary is dimmed, and a line marks where it ends.
   const c = sess.compact;
@@ -3079,6 +3221,10 @@ function fillPageCheck(el, m) {
     box.className = "page-told bad";
     box.innerHTML = `<span class="led brick"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}, and it broke: ${esc(probs[0] || "")}${probs.length > 1 ? `<span class="pt-more">${probs.slice(1).map((p) => `<span>${esc(p)}</span>`).join("")}</span>` : ""}<span class="pt-what">${esc(pc.played || "")}</span><button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button></span>`;
   }
+  if (pc.held && (pc.kept || []).length) {
+    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what" title="${esc(HELD_TIP)}">This chat has read the web, so it was played reaching only its folder and code libraries: kept from ${esc(listWords(pc.kept))}.</span>`;
+    if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
+  }
   if (m.as_written) {
     const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what">That was before you changed its code.</span>`;
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
@@ -3142,6 +3288,7 @@ function liveMessage(el) {
         }
         case "rounds": m.rounds = ev.rounds || []; break;
         case "page_check": m.page_check = ev.page_check || null; break;
+        case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : "";
@@ -3717,6 +3864,7 @@ function renderRail() {
   const eng = engineFor($("#sel-model").value), task = $("#chk-task").checked && !$("#task-wrap").hidden;
   renderContext(eng); // the ring beside Send follows the chat as it changes, open or not
   syncDocsBadge();
+  syncWebBadge();
   const at = chat.current || "new";
   if (rail.chat !== at) { rail.chat = at; $("#rail .rail-body").scrollTop = 0; } // another chat: back to its top
   if (!rail.open) return;
@@ -3725,6 +3873,7 @@ function renderRail() {
   railFiles();
   railNotes();
   railDocs();
+  railWeb();
   railConnectors(eng, task);
   $("#task-note").hidden = !task;
 }
@@ -4095,6 +4244,8 @@ async function openSession(id) {
   chat.sess = sessFields(sess);
   renderChatHead();
   renderMessages(sess);
+  followChat(sess); // the model it answers with
+  if (S) refreshPickers();
   const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
   if (pending) {
     const els = $$(".msg.assistant", $("#messages"));
@@ -4107,9 +4258,11 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = [];
+  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false;
+  chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
+  if (S) refreshPickers();
   $("#prompt").focus();
 }
 
@@ -4144,12 +4297,37 @@ async function attachStream(url, live, busy) {
   const ctl = new AbortController(), my = ++streamSeq;
   chat.stream = ctl; chat.busy = busy;
   setBusy(true);
+  let ended = false, lost = false;
   try {
     const res = await fetch(url, { signal: ctl.signal });
-    if (res.ok) await readSSE(res, (ev) => live.on(ev));
-  } catch { /* finished meanwhile, or left for another chat */ }
+    if (res.ok) {
+      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; live.on(ev); });
+      lost = !ended && !ctl.signal.aborted;
+    }
+  } catch { lost = !ctl.signal.aborted; /* else: left for another chat */ }
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
   loadSessions();
+  if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
+}
+
+// A reply's stream that broke before the reply ended: a phone that slept or left the app, or
+// Wi-Fi that dropped. The reply goes on in Chimera, so once Chimera answers again the chat is
+// opened afresh, which follows the reply where it is now, or shows it done.
+const streamEnds = (ev) => ev.type === "done" || ev.type === "cancelled" || ev.type === "error";
+const lostAt = [];
+async function pickUpAgain(sid) {
+  const seq = streamSeq, now = Date.now();
+  while (lostAt.length && now - lostAt[0] > 60000) lostAt.shift();
+  lostAt.push(now);
+  if (lostAt.length > 6) { toast("Lost the connection to Chimera: open the chat again to follow the reply.", true); return; }
+  for (let i = 0; i < 90; i++) {
+    await new Promise((r) => setTimeout(r, Math.min(4000, 400 * (i + 1))));
+    if (chat.current !== sid || streamSeq !== seq) return; // another chat, or a newer message
+    if (document.hidden) continue;
+    try { await api("GET", `/api/sessions/${sid}`); } catch { continue; } // not reachable yet
+    if (chat.current === sid && streamSeq === seq) await openSession(sid);
+    return;
+  }
 }
 
 // What a chat message goes with: the picked model, and where it may run.
@@ -4162,16 +4340,18 @@ function chatBody(extra) {
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 
-  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; }
+  if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; }
   return b;
 }
 
 // Posts a chat request and streams its reply into el.
 async function postReply(url, body, live, base) {
   const ctl = new AbortController(), my = ++streamSeq;
+  if (body.session_id && body.session_id === chat.current) keepChatModel(); // the model it goes with stands for the chat
   chat.stream = ctl;
   chat.busy = { kind: url === "/api/task" ? "task" : "gen", id: "starting" };
   setBusy(true);
+  let ended = false, lost = false;
   try {
     const res = await fetch(url, { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
     if (!res.ok) {
@@ -4179,13 +4359,18 @@ async function postReply(url, body, live, base) {
       if (base !== undefined) chat.count = base; // nothing was saved
       live.fail(j.error || "Couldn't send that.");
     } else {
-      await readSSE(res, (ev) => live.on(ev));
+      await readSSE(res, (ev) => { if (streamEnds(ev)) ended = true; live.on(ev); });
+      lost = !ended && !ctl.signal.aborted;
     }
   } catch {
-    if (!ctl.signal.aborted) live.fail("Lost the connection to Chimera.");
+    lost = !ctl.signal.aborted;
   }
+  // Once the reply had started it goes on in Chimera: pick it up again rather than call it lost.
+  const started = my === streamSeq && chat.busy && chat.busy.id && chat.busy.id !== "starting";
+  if (lost && !started) { live.fail("Lost the connection to Chimera."); lost = false; }
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
   loadSessions();
+  if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
 
 async function send() {
@@ -4367,13 +4552,26 @@ function fileBlocks(src) {
     .map((b) => ({ ...b, copies: found.filter((x) => key(x) === key(b)).length }));
 }
 const isScriptPath = (p) => /\.(command|sh)$/i.test(p);
+// Files agents read as the person's own instructions (web_guard.go's notesFileNames): one a
+// reply wrote is ticked only when the person's own messages in this chat name it.
+const NOTES_FILES = ["CHIMERA.md", "AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md"];
+function notesFileOf(p) {
+  const base = String(p || "").replace(/\\/g, "/").split("/").pop().toLowerCase();
+  return NOTES_FILES.find((n) => n.toLowerCase() === base) || "";
+}
+function unaskedNotes(p) {
+  const n = notesFileOf(p);
+  if (!n) return "";
+  const words = $$("#messages .msg.user").map((e) => (e._m && !e._m.by ? e._m.content || "" : "")).join("\n").toLowerCase();
+  return words.includes(n.toLowerCase()) ? "" : n;
+}
 function setSaveFiles(tools, content) {
   const btn = tools && $('[data-msg-act="save-files"]', tools);
   if (!btn) return;
   const fb = content ? fileBlocks(content) : [];
   btn.hidden = !fb.length;
   if (!fb.length) return;
-  const sure = fb.filter((b) => !b.loose && b.closed).length;
+  const sure = fb.filter((b) => !b.loose && b.closed && !unaskedNotes(b.path)).length;
   btn.textContent = sure ? `Save ${plural(sure, "file")}` : "Save files…";
   btn.title = "Save the code blocks that have a file's path above them into this chat's folder";
 }
@@ -4403,16 +4601,17 @@ async function openSaveFiles(el) {
   const state = new Map(whole.map((b, k) => [b, check.results[k] || {}]));
   where.innerHTML = check.folder ? `Into <code>${esc(check.folder)}</code>` : "This chat has no folder yet: saving makes one for it in Documents › Chimera.";
   list.innerHTML = blocks.map((b, k) => {
-    const r = state.get(b) || {}, can = b.closed && (r.status === "new" || r.status === "changed");
+    const r = state.get(b) || {}, can = b.closed && (r.status === "new" || r.status === "changed"), notes = can ? unaskedNotes(b.path) : "";
     const what = !b.closed ? `<span class="err">cut off before its end, so it can't be saved</span>`
       : r.status === "refused" ? `<span class="err">${esc(r.reason || "can't be saved there")}</span>`
       : r.status === "same" ? "already in the folder, the same"
       : r.status === "changed" ? `<span class="warn">replaces the different one there (${plural(r.lines || 0, "line")})</span>` : "new";
     const label = b.label.length > 110 ? b.label.slice(0, 107) + "…" : b.label;
     return `<li class="sf-row${can ? "" : " off"}" data-k="${k}">
-      <label class="sf-main"><input type="checkbox" data-pick ${can && !b.loose ? "checked" : ""} ${can ? "" : "disabled"}>
+      <label class="sf-main"><input type="checkbox" data-pick ${can && !b.loose && !notes ? "checked" : ""} ${can ? "" : "disabled"}>
         <code>${esc(b.path)}</code><span class="sf-meta">${plural(b.lines, "line")}${b.copies > 1 ? `, the later of ${b.copies} copies` : ""} · ${what}</span></label>
       ${b.loose && can ? `<p class="sf-why">Found in “${esc(label)}”: tick it if this block is the whole file.</p>` : ""}
+      ${notes ? `<p class="sf-why">${esc(notes)} is a notes file: Chimera, Claude Code and other agents read it as your own instructions. Tick it only if you meant to have one.</p>` : ""}
       ${can && isScriptPath(b.path) ? `<label class="sf-run"><input type="checkbox" data-run ${r.runs ? "checked" : ""}> Let it run when double-clicked${r.runs ? " (it does now)" : ""}</label>` : ""}
     </li>`;
   }).join("");
@@ -4458,7 +4657,8 @@ async function msgAction(t) {
     case "save-files": openSaveFiles(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt");
-      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}\n\nFix that and send the whole page again, as one HTML file.`;
+      const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
+      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\nFix that and send the whole page again, as one HTML file.`;
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;
@@ -4486,7 +4686,7 @@ function autosize() {
 }
 
 function lendingDevices() {
-  return S.network.joined ? S.network.devices.filter((d) => d.online && d.lending && d.ollama_ok) : [];
+  return S.network.joined ? S.network.devices.filter((d) => d.online && d.lending && (d.ollama_ok || lendsEngine(d))) : [];
 }
 
 // ---------- engines (this computer's own models outside Ollama) ----------
@@ -4526,7 +4726,12 @@ function renderEngineLine(e) {
   const lending = S.lending && S.lending.state && S.lending.state !== "disconnected";
   // Set up to see pictures (a vision projector in engines.json) but it can't now: why (engine_pictures.go).
   const blind = e.no_sight ? `<span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : "";
-  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e, typingWould(e)))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${blind}${lending ? `<span class="warn">Lending is on, so someone's job could use this computer's memory while it runs.</span>` : ""}`);
+  // On a graphics card of its own an engine that runs has it, so lending offers none of Ollama's
+  // models then (holds_gpu, node.go); a Mac's memory is shared, and they're lent beside it.
+  const lentToo = e.lend ? "It's lent to your network too, so others can start it. " : "";
+  const lendWord = !lending ? "" : e.holds_gpu ? (e.lend ? `${lentToo}While it runs, your Ollama models aren't lent.` : "While it runs, your Ollama models aren't lent: it has the GPU.")
+    : `${lentToo}Lending is on, so someone's job could use this computer's memory while it runs.`;
+  setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e, typingWould(e)))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${blind}${lendWord ? `<span class="warn">${esc(lendWord)}</span>` : ""}`);
   // What needs you shows under the message box too: the rest of it is in Session.
   const bad = e.status === "error" || e.status === "missing";
   composerWarn("engine", bad ? `<span class="err">${esc(engineLine(e))}</span>${btn}` : e.waiting ? `<span>${esc(e.waiting)}</span>` : "");
@@ -4575,7 +4780,7 @@ function chatParts(tools, sees) {
     if (m._summary) { p.summary += comp.after || 0; continue; }
     if (m.role === "user") {
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       if (tools && m.room_line) p.mine += 64;
@@ -4721,7 +4926,7 @@ function compactSpan(keep) {
   for (const el of els) {
     const i = Number(el.dataset.index), m = el._m;
     if (i < 1 || i >= upto) continue;
-    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.skill_line || "")).length / 3) + 64;
+    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "")).length / 3) + 64;
     if (sees === undefined) continue;
     const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
     if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
@@ -4816,7 +5021,7 @@ function renderEngines() {
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status === "ready" && e.busy ? "writing" : e.status)}</span> ${btn}</span>
-      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. Only your own chats on this computer use it: it's never lent.${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span></div>`;
+      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. ${e.lend ? `Lent to your network as <b>${esc(e.id)}</b> ("lend" in engines.json): other computers' chats can start it too.` : "Only your own chats on this computer use it: it's not lent."}${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span></div>`;
   }).join(""));
 }
 
@@ -5136,6 +5341,65 @@ function pickedModel(v = $("#sel-model").value) {
   return { model: v };
 }
 
+// Each chat answers with its own model (Dec 2): opening a chat puts the picker on the model its
+// newest reply came from, when that's still offered, so a chat continued on another device (a
+// phone, whose picker starts on Best available) goes on with it rather than with whatever that
+// device last picked. A pick made in a chat, or the one a message there was sent with, stands
+// while the chat has the messages this window counted then; a new chat starts on this device's
+// own pick (modelKey), as before. chatModels: chat id → {value, count}.
+const chatModels = new Map();
+let chatModelSeq = 0, chatModelWait = null; // bumped as the open chat's model is set; a chat loaded before the state came
+// The picker value for the model a chat's newest reply came from, or null for none to follow:
+// an engine ("engine:<id>", saved by its name), this computer's Ollama model ("here:", a reply
+// written here) or another computer's ("dev:<its id>:", found by its name: the one lending now
+// first, then the owner the reply was saved with, since a computer set up again keeps its name
+// but gets a new id and maybe a new owner name, as FX4 did). Replies from Heads and long tasks
+// are passed over, and so are ones with no computer yet (still waiting) and ones Best available
+// sent to this computer through the network (a pick of its own model runs here without it):
+// that chat was on Best available, so the reply before decides.
+function replyModel(messages, engines, devices, self) {
+  for (let i = (messages || []).length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "assistant" || m.plugin || m.task || m.task_id) continue;
+    const e = (engines || []).find((x) => x.name === m.model || x.model === m.model);
+    if (e) return e.model;
+    if (!m.model) continue;
+    if (m.local) return `here:${m.model}`;
+    if (!m.device || m.device === self) continue;
+    const ds = (devices || []).filter((d) => d.name === m.device);
+    const lends = (d) => d.online && d.lending, theirs = (d) => !m.owner || sameOwner(d.owner, m.owner);
+    const d = ds.find((x) => lends(x) && theirs(x)) || ds.find(lends) || ds.find(theirs) || ds[0];
+    return d ? `dev:${d.id}:${m.model}` : null;
+  }
+  return null;
+}
+// What a chat opened now answers with: this window's pick or send in it while the chat has the
+// messages it had then, else what its newest reply came from (derive).
+function chatModelEntry(had, messages, derive) {
+  const n = (messages || []).length;
+  return had && had.count === n ? had : { value: derive(messages), count: n };
+}
+// The value the picker takes: the open chat's model (own), else this device's own pick for the
+// mode (kept), else what it holds now while the chat and the mode are the same, else Best
+// available. has says whether a value is offered; off is Offline, which has no Best available.
+function pickerValue(has, off, own, kept, now, moved, switched) {
+  const ok = (v) => typeof v === "string" && (has(v) || (v === "" && !off));
+  return ok(own) ? own : ok(kept) ? kept : has(now) && !moved && (off || !switched) ? now : "";
+}
+// The open chat's model, from the chat just loaded (openSession); refreshPickers applies it.
+function followChat(sess) {
+  if (!sess || chat.current !== sess.id) return;
+  if (!S) { chatModelWait = sess; return; } // refreshPickers does this once the state is here
+  chatModelWait = null;
+  chatModels.set(sess.id, chatModelEntry(chatModels.get(sess.id), sess.messages, (ms) => replyModel(ms, S.engines, (S.network || {}).devices, (S.device || {}).name)));
+  chatModelSeq++;
+}
+// A model picked in the open chat, or the one a message there goes with: it stands for the chat.
+function keepChatModel() {
+  if (chat.current) chatModels.set(chat.current, { value: $("#sel-model").value, count: chat.count });
+}
+const chatModel = () => { const c = chat.current && chatModels.get(chat.current); return c ? c.value : null; };
+
 // The Ollama model a pick names (here: or dev:), the computer it's on and whether that
 // computer's Chimera is too old to pass a Thinking choice on; null for Best available or an engine.
 function pickedOllama(v) {
@@ -5176,7 +5440,7 @@ function fitSelect(sel) {
   measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   sel.style.width = `${Math.ceil(measure.measureText(o.textContent).width * 1.04) + 32}px`;
 }
-const idlePlaceholder = () => `${offline() ? "Message this computer" : "Message the pool"}, or type / for a style or skill`;
+const idlePlaceholder = () => `${offline() ? "Message this computer" : "Message the pool"}${innerWidth > 520 ? ", or type / for a style or skill" : ""}`; // a phone: one line
 // Offline uses the model you choose: there's no "best" to fall back on.
 function needsModel() {
   if (!offline() || $("#sel-model").value) return false;
@@ -5217,22 +5481,26 @@ function refreshPickers() {
   } else if (engines.length || ollama.length) groups.push([`${S.device.name || "This computer"} (this computer)`, engines.concat(ollama)]);
   if (joined && !offline()) {
     for (const d of lendingDevices().filter((x) => x.id !== S.device.id)) {
-      const ms = (d.models || []).filter(forChat).sort(bySize);
+      const ms = (d.models || []).filter((m) => forChat(m) && runnableOn(d, m)).sort(bySize);
       if (ms.length) groups.push([deviceLabel(d.name, d.owner), ms.map((m) => ({ value: `dev:${d.id}:${m.name}`, label: shortModel(m.name) }))]);
     }
   }
   const all = groups.flatMap(([, xs]) => xs);
   const first = offline() ? `<option value="" disabled>Choose a model</option>` : `<option value="">Best available</option>`;
   const htmlM = first + groups.map(([label, xs]) => `<optgroup label="${esc(label)}">${xs.map(opt).join("")}</optgroup>`).join("");
-  if (selM._html !== htmlM) {
-    // Each mode keeps its own pick; else what's picked now, when this mode has it.
+  if (chatModelWait) followChat(chatModelWait); // a chat opened before the state came
+  const moved = selM._chat !== chatModelSeq; // another chat opened, or a new one
+  if (selM._html !== htmlM || moved) {
+    // The open chat's own model (chatModels); else each mode keeps its own pick; else what's
+    // picked now, when this mode has it and it's the same chat.
     const has = (v) => all.some((o) => o.value === v);
     let kept = null;
     try { kept = localStorage.getItem(modelKey()); } catch { /* private mode */ }
     const now = selM.value, switched = selM._mode !== netMode;
-    selM.innerHTML = htmlM; selM._html = htmlM; selM._mode = netMode;
+    if (selM._html !== htmlM) { selM.innerHTML = htmlM; selM._html = htmlM; }
+    selM._mode = netMode; selM._chat = chatModelSeq;
     // Hydra with no pick of its own is Best available, not Offline's choice carried over.
-    selM.value = kept !== null && (has(kept) || (kept === "" && !offline())) ? kept : has(now) && (offline() || !switched) ? now : "";
+    selM.value = pickerValue(has, offline(), chatModel(), kept, now, moved, switched);
     if (selM.value !== now) releaseTypedStarts();
   }
   const eng = engineFor(selM.value);
@@ -5686,11 +5954,12 @@ function showPassage(h) {
   if (!h) return;
   const box = document.createElement("div");
   box.className = "overlay";
-  const where = [h.page ? `Page ${h.page}` : "", h.heading || "", h.line ? `lines ${h.line} to ${h.line + Math.max(0, (h.lines || 1) - 1)}` : ""].filter(Boolean).join(" · ");
-  box.innerHTML = `<div class="dialog passage-dlg" role="dialog" aria-modal="true" aria-label="A passage from your docs">
-    <h2 class="dialog-title">${h.n ? `[${h.n}] ` : ""}${esc(h.name)}</h2>${where ? `<p>${esc(where)}</p>` : ""}
+  const web = h.collection === "web";
+  const where = web ? "" : [h.page ? `Page ${h.page}` : "", h.heading || "", h.line ? `lines ${h.line} to ${h.line + Math.max(0, (h.lines || 1) - 1)}` : ""].filter(Boolean).join(" · ");
+  box.innerHTML = `<div class="dialog passage-dlg" role="dialog" aria-modal="true" aria-label="${web ? "A result from the web" : "A passage from your docs"}">
+    <h2 class="dialog-title">${h.n ? `[${h.n}] ` : ""}${esc(h.name)}</h2>${where ? `<p>${esc(where)}</p>` : ""}${web ? `<p class="fine">From a web page, as a web search found it: <a href="${esc(h.path)}" target="_blank" rel="noopener noreferrer">${esc(h.path)}</a></p>` : ""}
     <div class="passage-text"></div>
-    <div class="dialog-buttons psg-buttons"><button type="button" class="btn" data-psg="open">Open the file</button><button type="button" class="btn quiet" data-psg="reveal">Show in Finder</button><button type="button" class="btn quiet" data-psg="close">Close</button></div></div>`;
+    <div class="dialog-buttons psg-buttons">${web ? `<a class="btn" href="${esc(h.path)}" target="_blank" rel="noopener noreferrer">Open the page</a>` : `<button type="button" class="btn" data-psg="open">Open the file</button><button type="button" class="btn quiet" data-psg="reveal">Show in Finder</button>`}<button type="button" class="btn quiet" data-psg="close">Close</button></div></div>`;
   $(".passage-text", box).textContent = h.text;
   document.body.appendChild(box);
   const close = () => { box.remove(); document.removeEventListener("keydown", onKey, true); };
@@ -5723,6 +5992,71 @@ function syncDocsBadge() {
   b.hidden = !names.length || !!engineFor($("#sel-model").value);
   b.textContent = names.length ? `Docs: ${names.join(", ")}` : "Docs";
 }
+
+// Session → Web: whether this chat's messages that need the web are searched for first
+// (web_chat.go), on unless switched off. Engines search for themselves, with web_search and
+// read_url (engine_tools_web.go).
+const chatWeb = () => { const s = railSess(); return s ? !s.no_web : !chat.noWeb; };
+function railWeb() {
+  const el = $("#rail-web");
+  if (!el || !S) return;
+  const eng = engineFor($("#sel-model").value), w = S.settings.web_search || {}, on = chatWeb();
+  if (!w.on) { setHTML(el, `<p class="rail-note">Web search is switched off in Settings, under Web search.</p><button type="button" class="btn small" data-web-go="settings">Open Settings</button>`); return; }
+  setHTML(el, `<label class="check rail-doc"><input type="checkbox" id="rail-web-on"${on ? " checked" : ""}${eng ? " disabled" : ""}><span>Search the web when a message needs it</span></label>`
+    + `<p class="rail-note">${eng ? `${esc(eng.name)} searches the web itself when it needs to, with its web_search tool (in chats it starts from now on), so this switch is for the other models.`
+      : on ? "A small model here picks the messages that need current facts (news, weather, prices, versions), Chimera searches DuckDuckGo and reads the top pages, and what they say goes with your message, numbered: the reply cites it like [1]. Other messages go as they are."
+        : "This chat's messages go without the web. Tick it to have those that need current facts searched for before the reply."}</p>`);
+}
+function syncWebBadge() {
+  const b = $("#web-badge");
+  if (b) b.hidden = !S || chatWeb() || !!engineFor($("#sel-model").value) || !(S.settings.web_search || {}).on; // shown only when this chat is kept off the web
+}
+function renderWebSettings() {
+  const el = $("#web-state");
+  if (!el || !S) return;
+  const w = S.settings.web_search || {}, on = $("#web-on");
+  if (on && document.activeElement !== on) on.checked = !!w.on;
+  const used = w.searches || w.reads ? `Today: ${plural(w.searches || 0, "search", "searches")} and ${plural(w.reads || 0, "page")} read. ` : "";
+  const out = $("#web-check-out"), said = out ? out.innerHTML : ""; // what a try said, kept across redraws
+  setHTML(el, w.on
+    ? `<div class="btn-row"><button type="button" class="btn small" id="web-check">Try a search</button><span class="fine" id="web-check-out">${said || used}</span></div>`
+    : `<p class="fine">Web search is off: engines' web_search and read_url say so, and chats' Web switch does nothing.</p>`);
+}
+async function tryWebSearch() {
+  const out = $("#web-check-out");
+  if (out) out.textContent = "Searching…";
+  try {
+    const r = await api("POST", "/api/web/check", {});
+    const o = $("#web-check-out");
+    if (o) o.textContent = r.ok ? "It works: DuckDuckGo answered a search." : r.error;
+  } catch (e) { const o = $("#web-check-out"); if (o) o.textContent = e.message; }
+}
+$("#web-on").addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  try {
+    await api("POST", "/api/settings", { web_off: !on });
+    S.settings.web_search = { ...(S.settings.web_search || {}), on };
+    toast(on ? "Web search is on" : "Web search is off");
+    renderWebSettings();
+    railSoon();
+  } catch (err) { toast(err.message, true); e.target.checked = !on; }
+});
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("#web-check, [data-web-go], #web-badge");
+  if (!t) return;
+  if (t.id === "web-check") tryWebSearch();
+  else if (t.id === "web-badge") showRailAt("rs-web");
+  else if (t.dataset.webGo) setView(t.dataset.webGo);
+});
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "rail-web-on") return;
+  const s = railSess(), on = e.target.checked;
+  if (s) {
+    try { await api("PATCH", `/api/sessions/${encodeURIComponent(s.id)}`, { web: on }); s.no_web = !on; } catch (err) { toast(err.message, true); e.target.checked = !on; }
+  } else chat.noWeb = !on;
+  syncWebBadge();
+  railSoon();
+});
 
 // A reply's citations: [1] becomes a chip that shows the passage its message went with.
 function prevHits(el) {
@@ -5775,8 +6109,10 @@ function fillDocsCited(el, m) {
   box.hidden = !hits.length || live;
   if (box.hidden) return;
   const cited = (m.cites || citesIn(m.content || "", hits.length)).filter((n) => n >= 1 && n <= hits.length);
-  setHTML(box, cited.length ? `<span class="dc-label">From your docs:</span>${cited.map((n) => `<button type="button" class="linkish" data-cite="${n}">[${n}] ${esc(docWhere(hits[n - 1]))}</button>`).join("")}`
-    : `<span class="dc-label">It was given ${plural(hits.length, "passage")} from your docs and cited none of them.</span>`);
+  const web = (h) => h && h.collection === "web", from = (list) => (list.every(web) ? "From the web:" : list.some(web) ? "From your docs and the web:" : "From your docs:");
+  const given = hits.every(web) ? plural(hits.length, "result") + " from the web" : hits.some(web) ? plural(hits.length, "passage") + " from your docs and the web" : plural(hits.length, "passage") + " from your docs";
+  setHTML(box, cited.length ? `<span class="dc-label">${from(cited.map((n) => hits[n - 1]))}</span>${cited.map((n) => `<button type="button" class="linkish" data-cite="${n}">[${n}] ${esc(docWhere(hits[n - 1]))}</button>`).join("")}`
+    : `<span class="dc-label">It was given ${given} and cited none of them.</span>`);
 }
 
 document.addEventListener("click", (e) => {
@@ -6611,8 +6947,8 @@ document.addEventListener("click", async (e) => {
   }
   if (t.dataset.session && chat.selecting) { togglePick(t.dataset.session); return; }
   if (t.dataset.copy) {
-    try { await navigator.clipboard.writeText(t.dataset.copy); toast(`Copied ${t.dataset.copy}`); }
-    catch { toast("Couldn't copy. Select it and copy by hand.", true); }
+    if (await writeClip(t.dataset.copy)) toast(`Copied ${t.dataset.copy}`);
+    else toast("Couldn't copy. Select it and copy by hand.", true);
     return;
   }
   if (t.dataset.session) { openSession(t.dataset.session); return; }
@@ -6691,7 +7027,7 @@ document.addEventListener("change", async (e) => {
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
   if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
   if (el.id === "sel-detail") { fitSelect(el); try { localStorage.setItem("chimera.detail", el.value); } catch { /* private mode */ } return; }
-  if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } }
+  if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } keepChatModel(); }
   if (el.id === "sel-model" || el.id === "chk-private") refreshPickers();
   if (el.id === "chk-task") setTaskMode(el.checked);
   if (el.id === "chk-loop") {
@@ -7119,7 +7455,9 @@ $("#ctx-range").addEventListener("change", async (e) => {
 $("#btn-attach").addEventListener("click", () => pickFiles(true));
 $("#btn-files").addEventListener("click", () => {
   if (!attachEngine()) { toast(filesNeed); return; }
-  openMenu($("#btn-files"), [mi("Files…", () => pickFiles(false)), mi("A folder…", () => $("#folder-attach").click())]);
+  // An iPhone or iPad can't pick a folder from a page.
+  const folders = !/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  openMenu($("#btn-files"), [mi("Files…", () => pickFiles(false)), ...(folders ? [mi("A folder…", () => $("#folder-attach").click())] : [])]);
 });
 $("#attachments").addEventListener("change", (e) => {
   const k = e.target && e.target.dataset ? e.target.dataset.prep : "";

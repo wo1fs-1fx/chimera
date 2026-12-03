@@ -716,6 +716,10 @@ type DocHit struct {
 	Words      bool    `json:"words,omitempty"`   // the word search found it
 	Meaning    bool    `json:"meaning,omitempty"` // the meaning search found it
 	Picked     bool    `json:"picked,omitempty"`  // the small model sorting the candidates picked it (docs_rerank.go)
+	Read       bool    `json:"read,omitempty"`    // a web result whose page was read: Text is what it says (web_chat.go)
+	Left       int     `json:"left,omitempty"`    // a web result's parts that spoke to AI models, left out (web_guard.go)
+	List       int     `json:"list,omitempty"`    // a web result whose page is mostly a list: its entries, of which Text gives the first Listed (web_chat.go)
+	Listed     int     `json:"listed,omitempty"`
 }
 
 type docRanked struct {

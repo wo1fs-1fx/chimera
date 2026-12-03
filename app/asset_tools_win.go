@@ -1,28 +1,30 @@
 package main
 
-// asset_tools_win.go: the picture and 3D tool installs on a Windows PC with an NVIDIA card
-// (asset_tools.go has the Mac's). The user wanted them on their PC too (Nov 30), where
-// mflux and the Mac port of Hunyuan3D don't run. There each tool is a Python of its own
-// with PyTorch for CUDA, run per job by a Head Chimera carries (builtin-heads/zimage-win,
-// builtin-heads/hunyuan3d-win), with no server to keep running:
+// asset_tools_win.go: the picture and 3D tool installs on a PC with an NVIDIA card, Windows or
+// Linux (asset_tools.go has the Mac's). The user wanted them on their PC too (Nov 30), where
+// mflux and the Mac port of Hunyuan3D don't run, and on Linux when that PC moved to Ubuntu (Dec
+// 3). There each tool is a Python of its own with PyTorch for CUDA, run per job by a Head Chimera
+// carries (builtin-heads/zimage-win, builtin-heads/hunyuan3d-win: "win" from where they began),
+// with no server to keep running:
 //
 //   - Z-Image Turbo with diffusers 0.42.1 (ZImagePipeline, and ZImageImg2ImgPipeline for a
 //     picture redrawn, so a character's drawing can be made here too), its 20 files as plain
-//     files in chimera-tools\zimage-win\model; its parts take turns on a 16 GB card (model CPU
+//     files in ~/chimera-tools/zimage-win/model; its parts take turns on a 16 GB card (model CPU
 //     offload).
 //   - Hunyuan3D 2.1's shape model with Tencent's code as it is (CUDA needs none of the Mac
-//     port's patches) in chimera-tools\hunyuan3d-win, and rembg's model in ~\.u2net.
+//     port's patches) in ~/chimera-tools/hunyuan3d-win, and rembg's model in ~/.u2net.
 //
 // Each Python is uv's own 3.11 with torch 2.14.1 and torchvision 0.29.1 from PyTorch's CUDA
 // 12.6 index (the newest torch built for Windows there, and an older driver will do than
-// for 13.0), then the rest from a list resolved for Windows with uv pip compile
-// (asset_tools_*_win.txt): diffusers 0.42 needs huggingface_hub 1.x and so transformers 5,
+// for 13.0; on Linux it brings NVIDIA's CUDA libraries from that index too), then the rest from a
+// list resolved with uv pip compile (asset_tools_*_win.txt, the same for Windows and Linux but for
+// a line that says which): diffusers 0.42 needs huggingface_hub 1.x and so transformers 5,
 // while Hunyuan3D's code keeps diffusers 0.35 and transformers 4.57, hence two Pythons.
 // The install then asks PyTorch whether it sees the card, and says so if it doesn't.
 //
-// Windows has no sandbox Chimera trusts, so a Head runs there only once the person turns
-// on Settings → Advanced → Heads → Run Heads without a sandbox. That's their call: the
-// install never turns it on, and the panel says what's left (state "allow").
+// Windows has no sandbox Chimera trusts (nor a Linux PC without bubblewrap), so a Head runs there
+// only once the person turns on Settings → Advanced → Heads → Run Heads without a sandbox. That's
+// their call: the install never turns it on, and the panel says what's left (state "allow").
 
 import (
 	"archive/zip"
@@ -55,29 +57,38 @@ var (
 
 	uvZipSize   int64 = 15264056
 	uvZipSHA256       = "a38b8d1902b7cfbc76b423ba1bb456f623f42064cdc72628b6075b89afd1019a" // uv-x86_64-pc-windows-msvc.zip, from its release
+
+	uvLinuxSize   int64 = 16682639
+	uvLinuxSHA256       = "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f" // uv-x86_64-unknown-linux-gnu.tar.gz, from its release
 )
 
-var assetToolSpecsWin = []assetToolSpec{
+var assetToolSpecsPC = []assetToolSpec{
 	{ID: "zimage", Name: "Z-Image Turbo pictures", Head: "zimage-win", SizeGB: 40, From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 		What:    "Draws pictures from words, and new versions of a picture: game props, plants, ground and sky, and characters' drawings. diffusers and its model, on this PC's NVIDIA card.",
 		License: "Z-Image Turbo is under the Apache 2.0 licence."},
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-win", SizeGB: 15, From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own, on this PC's NVIDIA card; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
-	assetToolSpecs[2], // the background remover, as on a Mac
+	rigSpec,
+	blenderSpec,
+	rembgSpec, // the background remover, as on a Mac
 }
 
-// winVenvPython is a Windows tool's Python: Scripts\python.exe in its venv.
-func winVenvPython(dir string) string {
-	return filepath.Join(dir, "venv", "Scripts", "python.exe")
+// pcVenvPython is a PC tool's Python: Scripts\python.exe in its venv on Windows, bin/python on
+// Linux.
+func pcVenvPython(dir string) string {
+	if assetOnWindows() {
+		return filepath.Join(dir, "venv", "Scripts", "python.exe")
+	}
+	return filepath.Join(dir, "venv", "bin", "python")
 }
 
-// winPackagesMark says what a Windows tool's Python was installed with.
-func winPackagesMark(dir string) string { return filepath.Join(dir, "venv", ".chimera-packages") }
+// pcPackagesMark says what a PC tool's Python was installed with.
+func pcPackagesMark(dir string) string { return filepath.Join(dir, "venv", ".chimera-packages") }
 
-func winPackagesThere(dir, lock string) bool {
-	b, err := os.ReadFile(winPackagesMark(dir))
-	return err == nil && strings.TrimSpace(string(b)) == lockSum(lock) && fileExists(winVenvPython(dir)) &&
+func pcPackagesThere(dir, lock string) bool {
+	b, err := os.ReadFile(pcPackagesMark(dir))
+	return err == nil && strings.TrimSpace(string(b)) == lockSum(lock) && fileExists(pcVenvPython(dir)) &&
 		fileExists(filepath.Join(dir, "venv", ".chimera-cuda.json"))
 }
 
@@ -91,12 +102,12 @@ func hunyuanWinCodeThere(dir string) bool {
 	return fileExists(filepath.Join(dir, "Hunyuan3D-2.1", "hy3dshape", "hy3dshape", "pipelines.py"))
 }
 
-// winNeed is what an install on Windows would still add.
-func (a *App) winNeed(id string, p assetToolPaths) toolNeed {
+// pcNeed is what an install on a PC would still add.
+func (a *App) pcNeed(id string, p assetToolPaths) toolNeed {
 	var n toolNeed
 	switch id {
 	case "zimage":
-		if !winPackagesThere(p.zimageWin, zimageWinLock) {
+		if !pcPackagesThere(p.zimageWin, zimageWinLock) {
 			n.parts, n.room = append(n.parts, "Python 3.11 with PyTorch for CUDA and diffusers"), n.room+7_000_000_000
 		}
 		if left := zimageModel.missingIn(filepath.Join(p.zimageWin, "model")); left > 0 {
@@ -106,7 +117,7 @@ func (a *App) winNeed(id string, p assetToolPaths) toolNeed {
 		if !hunyuanWinCodeThere(p.hunyuanWin) {
 			n.parts, n.room = append(n.parts, "Tencent's Hunyuan3D 2.1 code"), n.room+250_000_000
 		}
-		if !winPackagesThere(p.hunyuanWin, hunyuanWinLock) {
+		if !pcPackagesThere(p.hunyuanWin, hunyuanWinLock) {
 			n.parts, n.room = append(n.parts, "Python 3.11 with PyTorch for CUDA and its packages"), n.room+7_000_000_000
 		}
 		if left := hunyuanModel.missingIn(filepath.Join(p.hunyuanWin, "weights", "Hunyuan3D-2.1")); left > 0 {
@@ -119,8 +130,8 @@ func (a *App) winNeed(id string, p assetToolPaths) toolNeed {
 	return n
 }
 
-func (t *AssetTools) installZImageWin(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
-	if err := t.winPython(ctx, p, r, p.zimageWin, zimageWinLock, "PyTorch for CUDA, diffusers and the rest"); err != nil {
+func (t *AssetTools) installZImagePC(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
+	if err := t.pcPython(ctx, p, r, p.zimageWin, zimageWinLock, "PyTorch for CUDA, diffusers and the rest"); err != nil {
 		return err
 	}
 	model := filepath.Join(p.zimageWin, "model")
@@ -136,7 +147,7 @@ func (t *AssetTools) installZImageWin(ctx context.Context, p assetToolPaths, r *
 	return nil
 }
 
-func (t *AssetTools) installHunyuanWin(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
+func (t *AssetTools) installHunyuanPC(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
 	if !hunyuanWinCodeThere(p.hunyuanWin) {
 		t.setPhase(r, "Downloading Tencent's Hunyuan3D 2.1 code (106 MB)")
 		if err := fetchTarball(ctx, codeloadBase+"/"+hyUpstreamRepo+"/tar.gz/"+hyUpstreamSHA, filepath.Join(p.hunyuanWin, "Hunyuan3D-2.1")); err != nil {
@@ -146,7 +157,7 @@ func (t *AssetTools) installHunyuanWin(ctx context.Context, p assetToolPaths, r 
 			return errors.New("Tencent's code downloaded, but its hy3dshape isn't where it should be")
 		}
 	}
-	if err := t.winPython(ctx, p, r, p.hunyuanWin, hunyuanWinLock, "PyTorch for CUDA and about 70 more"); err != nil {
+	if err := t.pcPython(ctx, p, r, p.hunyuanWin, hunyuanWinLock, "PyTorch for CUDA and about 70 more"); err != nil {
 		return err
 	}
 	weights := filepath.Join(p.hunyuanWin, "weights", "Hunyuan3D-2.1")
@@ -169,19 +180,19 @@ func (t *AssetTools) installHunyuanWin(ctx context.Context, p assetToolPaths, r 
 	return nil
 }
 
-// winPython makes a tool's own Python on Windows: uv's 3.11, PyTorch for CUDA from
-// PyTorch's index, then the rest of the tool's list from the Python package index (torch is
-// there already, so nothing replaces it with PyPI's build, which has no CUDA), then whether
-// PyTorch sees the card.
-func (t *AssetTools) winPython(ctx context.Context, p assetToolPaths, r *assetJobRun, dir, lock, what string) error {
-	if winPackagesThere(dir, lock) {
+// pcPython makes a tool's own Python on a PC: uv's 3.11, PyTorch for CUDA from PyTorch's index,
+// then the rest of the tool's list from the Python package index (torch is there already, so
+// nothing replaces it with PyPI's build, which on Windows has no CUDA and on Linux another CUDA's
+// libraries), then whether PyTorch sees the card.
+func (t *AssetTools) pcPython(ctx context.Context, p assetToolPaths, r *assetJobRun, dir, lock, what string) error {
+	if pcPackagesThere(dir, lock) {
 		return nil
 	}
 	uv, err := t.uvPath(ctx, p, r)
 	if err != nil {
 		return err
 	}
-	py := winVenvPython(dir)
+	py := pcVenvPython(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -195,7 +206,11 @@ func (t *AssetTools) winPython(ctx context.Context, p assetToolPaths, r *assetJo
 			return fmt.Errorf("its Python couldn't be set up: %w", err)
 		}
 	}
-	t.setPhase(r, "Installing PyTorch for NVIDIA cards (about 2.5 GB)")
+	torchSize := "about 2.5 GB"
+	if !assetOnWindows() {
+		torchSize = "about 3.5 GB, with NVIDIA's CUDA libraries"
+	}
+	t.setPhase(r, "Installing PyTorch for NVIDIA cards ("+torchSize+")")
 	if err := t.uvRun(ctx, uv, "pip", "install", "--python", py, "--index-url", torchIndexWin, torchWin, torchvisionWin); err != nil {
 		return fmt.Errorf("PyTorch didn't install: %w", err)
 	}
@@ -217,9 +232,13 @@ func (t *AssetTools) winPython(ctx context.Context, p assetToolPaths, r *assetJo
 		return err
 	}
 	if !g.CUDA {
-		return fmt.Errorf("PyTorch is installed but can't use an NVIDIA card here (%s). Update the NVIDIA driver (Game Ready or Studio, from nvidia.com), restart the PC, then press Install again", firstNonEmpty(g.Why, "it sees no CUDA device"))
+		fix := "Update the NVIDIA driver (Game Ready or Studio, from nvidia.com), restart the PC, then press Install again"
+		if !assetOnWindows() {
+			fix = "Install or update NVIDIA's own driver (on Ubuntu: Software & Updates → Additional Drivers, or sudo ubuntu-drivers install), restart, check that nvidia-smi lists the card, then press Install again"
+		}
+		return fmt.Errorf("PyTorch is installed but can't use an NVIDIA card here (%s). %s", firstNonEmpty(g.Why, "it sees no CUDA device"), fix)
 	}
-	return os.WriteFile(winPackagesMark(dir), []byte(lockSum(lock)+"\n"), 0o644)
+	return os.WriteFile(pcPackagesMark(dir), []byte(lockSum(lock)+"\n"), 0o644)
 }
 
 // cudaFacts is what PyTorch says about the card (the Heads read it back from the venv).

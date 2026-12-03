@@ -490,6 +490,10 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 			skipped = append(skipped, fmt.Sprintf("`%s` (%s, over %s in all)", m.rel, humanBytes(m.size), humanBytes(runBackBytesMax)))
 			continue
 		}
+		if ts.notesFileRefused(m.rel) != "" { // a notes file a page could have asked a script for (web_guard.go)
+			skipped = append(skipped, fmt.Sprintf("`%s` (a notes file, which agents read as the person's own words: kept only when they ask for it by name)", m.rel))
+			continue
+		}
 		src := filepath.Join(work, filepath.FromSlash(m.rel))
 		if fi, err := os.Lstat(src); err != nil || !fi.Mode().IsRegular() { // written by the script: never follow a link
 			continue

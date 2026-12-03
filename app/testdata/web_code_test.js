@@ -79,6 +79,22 @@ for (const [lang, src] of [["js", app], ["python", fs.readFileSync(path.join(her
   check(inCode(codeBlock(code, lang, 0, true, { live: true })) === highlightCode(code, lang), `${lang}: finished, the same colors as after`);
 }
 
+// ---------- a page after the chat read the web waits for a click (web_guard.go) ----------
+{
+  const HELD_TIP = "held";
+  const { codeBlock: cb } = new Function("highlightCode", "esc", "plural", "fmtNum", "PEOPLE_ICON", "HELD_TIP", blocks + "\nreturn { codeBlock };")(
+    highlightCode, esc, (n, one) => `${n} ${n === 1 ? one : one + "s"}`, String, "", HELD_TIP);
+  const page = "<!doctype html>\n<html><body><p>hi</p></body></html>", svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+  check(cb(page, "html", 0, true, {}).includes('data-preview="auto"'), "a whole page is shown by itself");
+  check(!cb(page, "html", 0, true, {}).includes("code-held"), "with no hint");
+  const held = cb(page, "html", 0, true, { held: true });
+  check(held.includes('data-preview="manual"') && held.includes("code-held") && held.includes("shown when you click Preview"), "after the web it waits for Preview, and says so");
+  const pic = cb(svg, "svg", 0, true, { held: true });
+  check(pic.includes('data-preview="manual"') && pic.includes("shown when you click Picture"), "a drawing after the web waits for Picture");
+  check(!cb(page, "html", 0, false, { held: true }).includes("code-held"), "a page cut off has no preview to wait for");
+  check(!cb("print(1)", "python", 0, true, { held: true }).includes("code-held"), "nor has code that isn't a page");
+}
+
 // ---------- writing a block back ----------
 const codes = (m) => messageParts(m).filter(isCodePart).map((p) => p.code);
 const words = (m) => messageParts(m).filter((p) => !isCodePart(p)).map((p) => p.text).join("\n").split("\n").filter((l) => l.trim()).join("\n");

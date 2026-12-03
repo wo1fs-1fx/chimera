@@ -25,7 +25,7 @@ let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
 const has = (html, words, what) => { for (const w of words) check(html.includes(w), `${what}: no ${JSON.stringify(w)} in ${html}`); };
 
-const base = { id: "zimage", name: "Z-Image Turbo pictures", what: "Draws pictures.", size_gb: 34, license: "Apache 2.0." };
+const base = { id: "zimage", name: "Z-Image Turbo pictures", what: "Draws pictures.", size_gb: 34, license: "Apache 2.0.", where: "this Mac" };
 const row = (t, compact) => page.atoolRow({ ...base, ...t }, compact);
 
 let h = row({ state: "missing", needs: "mflux and the model (33 GB)", need_gb: 35.3, free_gb: 370.9 });
@@ -35,6 +35,20 @@ h = row({ state: "missing", needs: "the model (33 GB)", need_gb: 35.3, free_gb: 
 check(h.includes('class="atool-room warn"'), "too little room (with 2 GB to spare) is marked");
 h = row({ state: "missing", id: "rembg", needs: "the u2net model (176 MB)", need_gb: 0.176, free_gb: 371, size_gb: 0.18 });
 has(h, ["Takes about 176 MB of space here", "about 180 MB"], "a small one in MB");
+h = row({ state: "missing", needs: "the model (33 GB)", need_gb: 35.3, free_gb: 0, where: "this PC" });
+has(h, ["Takes about 35.3 GB of space here."], "free space not known (a PC Chimera can't ask)");
+check(!h.includes("free") && !h.includes("warn"), `no free-space words or warning when it isn't known: ${h}`);
+h = row({ state: "missing", needs: "Blender 5.2.5 (346 MB download)", need_gb: 1.6, free_gb: 120, where: "this PC" });
+has(h, ["Takes about 1.6 GB of space here; this PC has 120 GB free."], "a PC says so");
+h = row({ state: "ready", id: "blender", name: "Blender", size_gb: 1.3, note: "Chimera uses Blender 5.2.2: /Applications/Blender 3.app." });
+has(h, ["Ready · Draws pictures.", "Chimera uses Blender 5.2.2: /Applications/Blender 3.app.", "about 1.3 GB"], "a ready Blender says which it is");
+h = row({ state: "ready", id: "blender", name: "Blender", size_gb: 1.3, note: "Chimera uses Blender 5.2.2: /Applications/Blender 3.app." }, true);
+has(h, ["<b>Blender</b><span class=\"sub\">Ready</span>", "Chimera uses Blender 5.2.2", "about 1.3 GB"], "and on On this computer");
+h = row({ state: "ready" }, true);
+check(h.includes("Picture and 3D tool · ready") && !h.includes("atool-line"), `a ready tool with nothing to say has no line: ${h}`);
+h = row({ state: "unsupported", id: "zimage", note: "These need an NVIDIA graphics card, and Chimera found none on this PC." });
+has(h, ["Not for this computer", "These need an NVIDIA graphics card"], "one row unsupported among others");
+check(!h.includes("<button") && !h.includes("Takes about"), "nothing to press or room to count for one that can't be here");
 h = row({ state: "missing", needs: "", note: "the model download lacks vae/", need_gb: 2 });
 has(h, ["Not ready", "the model download lacks vae/", ">Check again<"], "nothing missing on disk, but its Head says no");
 
@@ -85,6 +99,10 @@ check((boxes["asset-tools-mine"].html.match(/class="own atool"/g) || []).length 
 page.setS({ asset_tools: tools.map((t) => ({ ...t, state: "unsupported", note: "These installs are for Macs. On Windows, <ComfyUI>…" })) });
 page.renderAssetTools();
 check(boxes["asset-tools"].html.startsWith('<p class="fine">These installs are for Macs. On Windows, &lt;ComfyUI&gt;') && !boxes["asset-tools"].html.includes("atool"), "elsewhere: what's needed, no rows");
+page.setS({ asset_tools: [{ ...base, state: "unsupported", note: "These need an NVIDIA graphics card." }, { ...base, id: "blender", name: "Blender", state: "missing", needs: "Blender 5.2.5 (384 MB download)", need_gb: 1.7, free_gb: 0, where: "this PC" }] });
+page.renderAssetTools();
+check((boxes["asset-tools"].html.match(/class="own atool"/g) || []).length === 2, "a PC with no NVIDIA card still offers Blender: two rows, not the one line");
+check(boxes["asset-tools"].html.includes('data-atool-install="blender"') && !boxes["asset-tools"].html.includes('data-atool-install="zimage"'), "Blender can be installed, the GPU tool can't");
 page.setS({ asset_tools: [] });
 page.renderAssetTools();
 check(boxes["asset-tools-wrap"].hidden === true, "an older Chimera's state: the part hides");

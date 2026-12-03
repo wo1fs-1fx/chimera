@@ -7,9 +7,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,8 @@ type runningStep struct {
 
 	cancel     context.CancelFunc
 	stopReason string // "disconnect" or "requester"
+	engine     string // the lent engine it runs on (engines.go), or ""
+	ollama     bool   // a chat on one of Ollama's models
 }
 
 type Node struct {
@@ -127,13 +131,145 @@ func (n *Node) runningModel(model string) bool {
 	return false
 }
 
-func (n *Node) isShared(model string) bool {
-	for _, m := range n.sharedModels() {
-		if normModel(m.Name) == normModel(model) {
+// lentModels is what this computer offers the network now: its shared Ollama
+// models and the engines that engines.json lends. On a computer with a graphics
+// card of its own (separateGPU), an engine that runs, or that a step is about to
+// start, has the card: then that engine alone is offered, if it's lent, and none
+// of Ollama's models.
+func (n *Node) lentModels() []ModelInfo {
+	if n.app.engines == nil {
+		return n.sharedModels()
+	}
+	held := n.gpuHolders()
+	engines := n.app.engines.Lent()
+	var out []ModelInfo
+	if len(held) == 0 {
+		for _, m := range n.sharedModels() {
+			if !hasModel(engines, m.Name) { // an engine by the same name answers for it
+				out = append(out, m)
+			}
+		}
+	}
+	for _, e := range engines {
+		if len(held) == 0 || holds(held, e.Name) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// lentProfile is this computer's profile as the network sees it: while an engine
+// has the GPU, the Heads that need it can't run here (gpu_heads.go).
+func (n *Node) lentProfile() DeviceProfile {
+	p := n.app.profile()
+	if held := n.gpuHolders(); len(held) > 0 {
+		pauseGPUHeads(&p, held[0].Name)
+	}
+	return p
+}
+
+func hasModel(models []ModelInfo, name string) bool {
+	for _, m := range models {
+		if normModel(m.Name) == normModel(name) {
 			return true
 		}
 	}
 	return false
+}
+
+func holds(held []EngineSpec, id string) bool {
+	for _, s := range held {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// gpuHolders is the engines that have this computer's GPU: those that run or are
+// starting, and those a step for the network is about to start. Only a graphics
+// card with memory of its own is had that way (separateGPU): a Mac's is shared,
+// so there none are, and Ollama's models go on being lent beside its engines.
+func (n *Node) gpuHolders() []EngineSpec {
+	if n.app.engines == nil || !n.app.separateGPU() {
+		return nil
+	}
+	held := n.app.engines.Holding()
+	n.mu.Lock()
+	var steps []string
+	for _, rs := range n.running {
+		if rs.engine != "" {
+			steps = append(steps, rs.engine)
+		}
+	}
+	n.mu.Unlock()
+	for _, id := range steps {
+		if s, ok := n.app.engines.Spec(id); ok && !holds(held, id) {
+			held = append(held, s)
+		}
+	}
+	return held
+}
+
+// nothingToLend is why this computer lends nothing now.
+func (n *Node) nothingToLend() string {
+	if held := n.gpuHolders(); len(held) > 0 {
+		return held[0].Name + " is running on this computer and has its GPU, so your Ollama models are paused. Lending resumes when it stops."
+	}
+	return "No shared models right now."
+}
+
+// lendsEngines says whether engines.json lends any engine.
+func (n *Node) lendsEngines() bool {
+	return n.app.engines != nil && len(n.app.engines.lentSpecs()) > 0
+}
+
+// offersOllama says whether a chat on this Ollama model may run here now.
+func (n *Node) offersOllama(model string) bool {
+	for _, m := range n.lentModels() {
+		if !m.Engine && normModel(m.Name) == normModel(model) {
+			return true
+		}
+	}
+	return false
+}
+
+// ollamaSteps is how many steps this computer is running on Ollama for the network.
+func (n *Node) ollamaSteps() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	k := 0
+	for _, rs := range n.running {
+		if rs.ollama {
+			k++
+		}
+	}
+	return k
+}
+
+// waitGPUWork waits until nothing else on this computer has the GPU that an engine
+// that's starting needs (engines.go): the steps it runs for the network on Ollama,
+// and the Heads running here that need the GPU (gpu_heads.go). waiting is told
+// what's left each time that changes.
+func (n *Node) waitGPUWork(ctx context.Context, waiting func(steps int, heads []string)) error {
+	told := ""
+	for {
+		k, heads := n.ollamaSteps(), n.app.runningGPUHeads()
+		if k == 0 && len(heads) == 0 {
+			return nil
+		}
+		if now := fmt.Sprint(k, heads); now != told {
+			told = now
+			if waiting != nil {
+				waiting(k, heads)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func (n *Node) heartbeat() {
@@ -160,7 +296,7 @@ func (n *Node) heartbeat() {
 		Lending:       n.lending && n.pausedReason == "",
 		Draining:      n.draining,
 		Slots:         cfg.MaxSlots,
-		OllamaOK:      ost.Status == "running",
+		OllamaOK:      ost.Status == "running" && ost.Error == "", // answering and able to run models
 		OllamaVersion: ost.Version,
 		AppVersion:    Version,
 		Can:           chimeraCan,
@@ -168,8 +304,8 @@ func (n *Node) heartbeat() {
 		LendPlugins:   cfg.LendPlugins,
 	}
 	n.mu.Unlock()
-	hb.Models = n.sharedModels()
-	hb.Profile = n.app.profile()
+	hb.Models = n.lentModels()
+	hb.Profile = n.lentProfile()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -242,8 +378,8 @@ func (n *Node) Lending() (lending, draining bool) {
 	return n.lending, n.draining
 }
 
-// Connect starts lending this computer's models. Ollama is required: if it
-// isn't running we try to open it first.
+// Connect starts lending this computer's models. Ollama is required, unless
+// engines.json lends an engine: if it isn't running we try to open it first.
 func (n *Node) Connect() error {
 	cfg := n.app.config()
 	if !cfg.Joined() {
@@ -277,23 +413,31 @@ func (n *Node) Connect() error {
 		return errors.New(msg)
 	}
 
+	engines := n.lendsEngines() // an engine is lent without Ollama
 	if !n.app.ollama.Running() {
-		if !cfg.AutoStartOllama {
-			return fail("Ollama isn't running. Open Ollama first, then Connect.")
+		switch {
+		case !cfg.AutoStartOllama:
+			if !engines {
+				return fail("Ollama isn't running. Open Ollama first, then Connect.")
+			}
+		default:
+			if err := n.app.ollama.Start(30 * time.Second); err != nil {
+				if !engines {
+					return fail(err.Error())
+				}
+				break
+			}
+			time.Sleep(1200 * time.Millisecond) // let the model list load
+			n.app.ollama.Refresh()
+			time.Sleep(800 * time.Millisecond)
 		}
-		if err := n.app.ollama.Start(30 * time.Second); err != nil {
-			return fail(err.Error())
-		}
-		time.Sleep(1200 * time.Millisecond) // let the model list load
-		n.app.ollama.Refresh()
-		time.Sleep(800 * time.Millisecond)
 	}
 	// Right after launch the hardware check (system_profiler on a Mac) may not
 	// be done yet, and until it is every model looks too big to share.
 	for i := 0; i < 40 && n.app.sysInfo().OS == ""; i++ {
 		time.Sleep(250 * time.Millisecond)
 	}
-	if len(n.sharedModels()) == 0 {
+	if len(n.sharedModels()) == 0 && !engines {
 		if len(n.app.ollama.State().Models) == 0 {
 			return fail("Ollama has no models yet. Pull one under This device, then Connect.")
 		}
@@ -306,7 +450,7 @@ func (n *Node) Connect() error {
 	n.draining = false
 	n.pausedReason = ""
 	n.mu.Unlock()
-	log.Printf("Connected: lending %d model(s)", len(n.sharedModels()))
+	log.Printf("Connected: lending %d model(s)", len(n.lentModels()))
 	n.app.notify()
 	signal1(n.beatNow)
 	n.ensureLoop()
@@ -441,13 +585,13 @@ func (n *Node) lendLoop() {
 			n.waitWake(time.Second)
 			continue
 		}
-		if !n.app.ollama.Running() {
+		if !n.app.ollama.Running() && !n.lendsEngines() {
 			n.setPaused("Ollama stopped. Lending resumes when it's back.")
 			n.waitWake(2 * time.Second)
 			continue
 		}
-		if len(n.sharedModels()) == 0 {
-			n.setPaused("No shared models right now.")
+		if len(n.lentModels()) == 0 {
+			n.setPaused(n.nothingToLend())
 			n.waitWake(2 * time.Second)
 			continue
 		}
@@ -520,10 +664,19 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 	if a.Kind == "run_plugin" {
 		label = "the " + a.Plugin + " plugin"
 	}
-	rs := &runningStep{ID: a.StepID, Model: label, Purpose: a.Purpose, Requester: a.Requester, RequesterDevice: a.RequesterDevice, Started: time.Now(), cancel: cancel}
+	// A chat on a lent engine is that engine's from now: it has the GPU, so no more
+	// of Ollama's steps come (lentModels), and it starts once those running finish.
+	chat, engine := a.Kind == "" || a.Kind == "chat", ""
+	if chat && n.app.engines != nil {
+		if id, ok := n.app.engines.LentID(a.Model); ok {
+			engine, label = id, n.app.engines.Name(id)
+		}
+	}
+	rs := &runningStep{ID: a.StepID, Model: label, Purpose: a.Purpose, Requester: a.Requester, RequesterDevice: a.RequesterDevice, Started: time.Now(), cancel: cancel,
+		engine: engine, ollama: chat && engine == ""}
 	n.mu.Lock()
 	n.running[a.StepID] = rs
-	if a.Model != "" && (a.Kind == "" || a.Kind == "chat") {
+	if a.Model != "" && rs.ollama {
 		n.usedModels[normModel(a.Model)] = true
 	}
 	n.mu.Unlock()
@@ -542,31 +695,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			signal1(n.wake)
 		}()
 
-		var bmu sync.Mutex
-		var content, thinking strings.Builder
-		post := func() bool {
-			bmu.Lock()
-			cs, ts := content.String(), thinking.String()
-			content.Reset()
-			thinking.Reset()
-			bmu.Unlock()
-			pctx, pc := context.WithTimeout(context.Background(), 8*time.Second)
-			defer pc()
-			cancelReq, err := c.Progress(pctx, a.StepID, cs, ts)
-			if err != nil {
-				bmu.Lock() // keep the text for the next try
-				rest := content.String()
-				restT := thinking.String()
-				content.Reset()
-				thinking.Reset()
-				content.WriteString(cs + rest)
-				thinking.WriteString(ts + restT)
-				bmu.Unlock()
-				return false
-			}
-			return cancelReq
-		}
-
+		out := &relay{c: c, id: a.StepID}
 		if a.Kind == "run_plugin" {
 			n.runPluginStep(ctx, cancel, c, a, rs)
 			return
@@ -582,15 +711,13 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 				case res = <-done:
 					break wait
 				case <-time.After(5 * time.Second):
-					if post() { // the requester asked to stop: cancel the script
+					if out.post() { // the requester asked to stop: cancel the script
 						cancel()
 					}
 				}
 			}
-			bmu.Lock()
-			content.WriteString(res.JSON())
-			bmu.Unlock()
-			post()
+			out.add(res.JSON(), "")
+			out.post()
 			fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 			defer fc()
 			_ = c.Complete(fctx, a.StepID, ChatStats{})
@@ -598,42 +725,23 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			return
 		}
 
-		if !n.isShared(a.Model) {
+		if rs.engine != "" {
+			n.runEngineStep(ctx, cancel, c, a, rs, out)
+			return
+		}
+
+		if !n.offersOllama(a.Model) {
+			why := a.Model + " isn't shared on " + n.app.config().DeviceName
+			if held := n.gpuHolders(); len(held) > 0 {
+				why = n.app.config().DeviceName + " is running " + held[0].Name + ", which has its GPU"
+			}
 			fctx, fc := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = c.Fail(fctx, a.StepID, failReq{Error: a.Model + " isn't shared on " + n.app.config().DeviceName, Retryable: true})
+			_ = c.Fail(fctx, a.StepID, failReq{Error: why, Retryable: true})
 			fc()
 			return
 		}
 
-		stopFlusher := make(chan struct{})
-		flusherDone := make(chan struct{})
-		go func() {
-			defer close(flusherDone)
-			tk := time.NewTicker(150 * time.Millisecond)
-			defer tk.Stop()
-			last := time.Now()
-			for {
-				select {
-				case <-stopFlusher:
-					return
-				case <-tk.C:
-				}
-				bmu.Lock()
-				has := content.Len() > 0 || thinking.Len() > 0
-				bmu.Unlock()
-				if has || time.Since(last) > time.Second {
-					last = time.Now()
-					if post() {
-						n.mu.Lock()
-						rs.stopReason = "requester"
-						n.mu.Unlock()
-						cancel()
-						return
-					}
-				}
-			}
-		}()
-
+		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
 		opts := map[string]any{}
 		for k, v := range a.Options {
 			opts[k] = v
@@ -643,16 +751,13 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		}
 		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: "15m", Think: a.Think, NoShift: a.NoShift}
 		stats, err := n.app.ollama.Client().ChatStreamTurn(ctx, a.Model, a.Messages, turn, func(cs, ts string) {
-			bmu.Lock()
-			content.WriteString(cs)
-			thinking.WriteString(ts)
-			bmu.Unlock()
+			out.add(cs, ts)
 			n.mu.Lock()
 			rs.Tokens++
 			n.mu.Unlock()
 		})
-		close(stopFlusher)
-		<-flusherDone
+		close(stopRelay)
+		<-relayDone
 
 		n.mu.Lock()
 		reason, toks := rs.stopReason, rs.Tokens
@@ -660,7 +765,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			post()
+			out.post()
 			n.app.perf.Record(a.Model, stats)
 			if cerr := c.Complete(fctx, a.StepID, stats); cerr != nil {
 				log.Printf("step %s: reporting completion: %v", a.StepID, cerr)
@@ -670,21 +775,237 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		}
 		switch reason {
 		case "requester":
-			post()
+			out.post()
 			_ = c.Fail(fctx, a.StepID, failReq{Error: "cancelled", Cancelled: true, ApproxTokens: toks})
 		case "disconnect":
 			_ = c.Fail(fctx, a.StepID, failReq{Error: n.app.config().DeviceName + " disconnected", Retryable: true})
 		default:
 			log.Printf("step %s failed: %v", a.StepID, err)
+			n.app.ollama.RunFailed() // can Ollama still run models at all?
 			_ = c.Fail(fctx, a.StepID, failReq{Error: n.app.config().DeviceName + ": " + err.Error(), Retryable: true})
 		}
 	}()
+}
+
+// relay sends what a chat step writes to the hub as it comes: the words since
+// the last post, and a line on what it's doing when that changes (a lent engine
+// starting, say), which the asker sees as it sees a Head's. A post that fails
+// keeps its words for the next.
+type relay struct {
+	c  *HubClient
+	id string
+
+	mu                sync.Mutex
+	content, thinking strings.Builder
+	status, sent      string // the line now, and the last one the hub got
+}
+
+func (r *relay) add(content, thinking string) {
+	r.mu.Lock()
+	r.content.WriteString(content)
+	r.thinking.WriteString(thinking)
+	r.mu.Unlock()
+}
+
+func (r *relay) say(status string) {
+	r.mu.Lock()
+	r.status = status
+	r.mu.Unlock()
+}
+
+// waiting says whether there's something the hub hasn't been sent.
+func (r *relay) waiting() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.content.Len() > 0 || r.thinking.Len() > 0 || r.status != r.sent
+}
+
+// post sends it, and says whether the requester asked to stop.
+func (r *relay) post() bool {
+	r.mu.Lock()
+	p := progressReq{Content: r.content.String(), Thinking: r.thinking.String()}
+	if r.status != r.sent {
+		p.Status = r.status
+	}
+	r.content.Reset()
+	r.thinking.Reset()
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	stop, err := r.c.Report(ctx, r.id, p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil { // keep the words for the next try
+		rest, restT := r.content.String(), r.thinking.String()
+		r.content.Reset()
+		r.thinking.Reset()
+		r.content.WriteString(p.Content + rest)
+		r.thinking.WriteString(p.Thinking + restT)
+		return false
+	}
+	if p.Status != "" {
+		r.sent = p.Status
+	}
+	return stop
+}
+
+// relayUntil posts what the step writes every 150 ms while there's something new,
+// and at least once a second, so the hub knows it's alive, until stop is closed;
+// done is closed once it has stopped. A requester who asks to stop cancels the step.
+func (n *Node) relayUntil(out *relay, rs *runningStep, cancel context.CancelFunc) (stop, done chan struct{}) {
+	stop, done = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tk := time.NewTicker(150 * time.Millisecond)
+		defer tk.Stop()
+		last := time.Now()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+			}
+			if out.waiting() || time.Since(last) > time.Second {
+				last = time.Now()
+				if out.post() {
+					n.mu.Lock()
+					rs.stopReason = "requester"
+					n.mu.Unlock()
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return stop, done
+}
+
+// runEngineStep has a lent engine answer a chat step for another computer. The
+// engine starts if it isn't running (after the steps on Ollama here finish), its
+// words and what it's doing go back as they come, and anything that goes wrong
+// hands the step back to the hub, which tries another computer.
+func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *HubClient, a *Assignment, rs *runningStep, out *relay) {
+	device := n.app.config().DeviceName
+	run, why := n.engineRunFor(rs.engine, a)
+	stopRelay, relayDone := n.relayUntil(out, rs, cancel)
+	start := time.Now()
+	var firstAt time.Time
+	final := genEvent{Type: "error", Error: why}
+	if why == "" {
+		// Its words and what it's doing go to the hub. (A "replay", a server sending its
+		// thinking again as its answer, can't be taken back from there: it's rare.)
+		final = n.app.engines.RunWith(ctx, rs.engine, a.Messages, run, func(ev genEvent) {
+			switch ev.Type {
+			case "status":
+				out.say(ev.Reason)
+			case "delta":
+				if firstAt.IsZero() {
+					firstAt = time.Now()
+				}
+				out.add(ev.Content, ev.Thinking)
+				n.mu.Lock()
+				rs.Tokens++
+				n.mu.Unlock()
+			}
+		})
+	}
+	close(stopRelay)
+	<-relayDone
+
+	n.mu.Lock()
+	reason, toks := rs.stopReason, rs.Tokens
+	n.mu.Unlock()
+	fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
+	defer fc()
+	switch {
+	case final.Type == "done":
+		out.post()
+		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, TotalDuration: int64(time.Since(start))}
+		switch {
+		case final.TokPerSec > 0:
+			stats.EvalDuration = int64(float64(final.Tokens) / final.TokPerSec * 1e9)
+		case !firstAt.IsZero():
+			stats.EvalDuration = int64(time.Since(firstAt)) // a server that doesn't time itself
+		}
+		if err := c.Complete(fctx, a.StepID, stats); err != nil {
+			log.Printf("step %s: reporting completion: %v", a.StepID, err)
+		}
+		log.Printf("Finished a step for %s on %s: %d tokens at %.1f tok/s", a.Requester, rs.Model, stats.EvalCount, stats.TokPerSec())
+	case reason == "requester":
+		out.post()
+		_ = c.Fail(fctx, a.StepID, failReq{Error: "cancelled", Cancelled: true, ApproxTokens: toks})
+	case reason == "disconnect":
+		_ = c.Fail(fctx, a.StepID, failReq{Error: device + " disconnected", Retryable: true})
+	default:
+		msg := final.Error
+		if final.Type == "cancelled" || msg == "" {
+			msg = rs.Model + " was stopped there" // from its own chat, or Chimera quitting
+		}
+		log.Printf("step %s failed on %s: %s", a.StepID, rs.Model, msg)
+		_ = c.Fail(fctx, a.StepID, failReq{Error: device + ": " + msg, Retryable: true})
+	}
+}
+
+// engineRunFor is how an engine answers a step from the network: with the step's
+// own messages (no note of Chimera's and no tools: those are for chats here, with
+// their folders), its Thinking choice where the engine takes it, the asker's
+// longest reply and sampling. why says why it can't take the step at all.
+func (n *Node) engineRunFor(id string, a *Assignment) (run engineRun, why string) {
+	spec, ok := n.app.engines.Spec(id)
+	if !ok {
+		return run, "that engine isn't in engines.json any more"
+	}
+	if len(a.Format) > 0 && string(a.Format) != "null" {
+		return run, spec.Name + " can't be held to the answer format this step needs"
+	}
+	none := ""
+	run = engineRun{Lent: true, Note: &none, NoTools: true}
+	if slices.Contains(spec.Thinking, a.Think) { // "off" or a level it has; else its own default
+		run.Thinking = a.Think
+	}
+	if v, ok := optNumber(a.Options["num_predict"]); ok && v > 0 {
+		run.MaxTokens = int(v)
+	}
+	for _, k := range []string{"temperature", "top_p", "seed"} {
+		if v, ok := optNumber(a.Options[k]); ok {
+			if run.Sampling == nil {
+				run.Sampling = map[string]any{}
+			}
+			run.Sampling[k] = v
+		}
+	}
+	return run, ""
+}
+
+// optNumber is a number among a step's options, as JSON or Go left it.
+func optNumber(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case int:
+		return float64(x), true
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	}
+	return 0, false
 }
 
 // runPluginStep runs a plugin for someone in the network: its progress goes
 // back as status lines (every few seconds even when it says nothing, so the hub
 // never thinks it stalled), and what it made goes back as files.
 func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *HubClient, a *Assignment, rs *runningStep) {
+	// A Head that needs the GPU doesn't run while an engine has it. The hub stops
+	// offering it then (lentProfile), but this step may have been on its way; it goes
+	// back before reading its options, and runPlugin checks again as it starts.
+	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.Manifest.GPU {
+		if why := n.app.gpuTaken(p.Manifest.Name); why != "" {
+			fctx, fc := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = c.Fail(fctx, a.StepID, failReq{Error: why, Retryable: true})
+			fc()
+			return
+		}
+	}
 	var smu sync.Mutex
 	status, frac, dirty := "Starting the "+a.Plugin+" plugin", 0.0, true
 	post := func() {
@@ -795,6 +1116,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 type LendingView struct {
 	State   string        `json:"state"` // disconnected, connecting, connected, draining, paused
 	Reason  string        `json:"reason,omitempty"`
+	Note    string        `json:"note,omitempty"` // connected, but lending only engines (lendNote)
 	Error   string        `json:"error,omitempty"`
 	Running []runningView `json:"running"`
 	Shared  int           `json:"shared"`
@@ -811,6 +1133,11 @@ type runningView struct {
 }
 
 func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
+	var held, lent []EngineSpec
+	if n.app.engines != nil {
+		held, lent = n.gpuHolders(), n.app.engines.lentSpecs()
+	}
+	gpuHeads := len(held) > 0 && n.app.tools.hasGPUHeads()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v := LendingView{State: "disconnected", Error: n.lendErr, Running: []runningView{}}
@@ -819,14 +1146,14 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		v.State = "connecting"
 	case n.draining:
 		v.State = "draining"
-	case n.lending && !ollamaUp:
+	case n.lending && !ollamaUp && len(lent) == 0:
 		v.State, v.Reason = "paused", "Ollama stopped. Lending resumes when it's back."
 	case n.lending && !n.hubOK && !n.lastBeat.IsZero():
 		v.State, v.Reason = "paused", "Can't reach the network's host right now. Lending resumes when it's back."
 	case n.lending && n.pausedReason != "":
 		v.State, v.Reason = "paused", n.pausedReason
 	case n.lending:
-		v.State = "connected"
+		v.State, v.Note = "connected", lendNote(held, lent, ollamaUp, gpuHeads)
 	}
 	for _, rs := range n.running {
 		v.Running = append(v.Running, runningView{
@@ -835,6 +1162,26 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		})
 	}
 	return v, n.hubOK, n.hubErr, n.snap
+}
+
+// lendNote says why a computer that's lending offers only its engines now: one
+// has the GPU, or Ollama isn't ready. "" when it offers everything it shares.
+// gpuHeads says Heads that need the GPU are installed here: they pause too.
+func lendNote(held, lent []EngineSpec, ollamaUp, gpuHeads bool) string {
+	if len(held) > 0 && gpuHeads {
+		return "While " + held[0].Name + " runs it has the GPU, so your Ollama models and the Heads that need the GPU are paused until it stops."
+	}
+	if len(held) > 0 {
+		return "While " + held[0].Name + " runs it has the GPU, so your Ollama models are paused until it stops."
+	}
+	if !ollamaUp && len(lent) > 0 {
+		names := make([]string, len(lent))
+		for i, s := range lent {
+			names[i] = s.Name
+		}
+		return "Ollama isn't ready, so only " + strings.Join(names, " and ") + " is lent."
+	}
+	return ""
 }
 
 // devices is the network's computers as the hub last reported them (nil before it has).

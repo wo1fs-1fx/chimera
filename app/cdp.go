@@ -317,16 +317,19 @@ type headless struct {
 
 // startHeadless starts Chrome headless, with a profile of its own (none of the
 // person's) and DevTools on a free port it picks, and waits for it to say which.
-func startHeadless(ctx context.Context, chrome string, width, height int) (*headless, error) {
+// extra are more switches (heldChrome's, to keep its pages off the internet).
+func startHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
 	profile, err := os.MkdirTemp("", "chimera-chrome-*")
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(chrome, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+profile,
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
 		"--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio", "--disable-extensions",
 		"--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
 		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
-		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height), "about:blank")
+		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height)}
+	args = append(append(args, extra...), "about:blank")
+	cmd := exec.Command(chrome, args...)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	newProcessGroup(cmd)
 	hideWindow(cmd)

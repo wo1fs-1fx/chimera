@@ -1,0 +1,55 @@
+{
+ "name": "open-male",
+ "camera": {
+  "centre": [
+   -1.1920928955078125e-07,
+   0.017706699669361115,
+   0.9002832770347595
+  ],
+  "ortho": 2.0075743198394775,
+  "size": [
+   1024,
+   1024
+  ]
+ },
+ "silhouette": [
+  0.037109375,
+  0.962890625,
+  0.046875,
+  0.953125
+ ],
+ "lo": [
+  -0.9294326305389404,
+  -0.12803739309310913,
+  -0.009510006755590439
+ ],
+ "hi": [
+  0.9294323921203613,
+  0.16345079243183136,
+  1.8100765943527222
+ ],
+ "clips": {
+  "Idle": 61,
+  "Walk": 33,
+  "Run": 23,
+  "Sprint": 17,
+  "JumpStart": 33,
+  "JumpLoop": 61,
+  "JumpLand": 31,
+  "Roll": 36,
+  "Punch": 22,
+  "SwordAttack": 38,
+  "SpellCast": 13,
+  "GetHit": 9,
+  "Death": 59,
+  "Interact": 49,
+  "PistolIdle": 41,
+  "PistolAim": 5,
+  "PistolAimUp": 5,
+  "PistolAimDown": 5,
+  "PistolShoot": 16,
+  "PistolReload": 41
+ },
+ "fps": 24,
+ "bones": 65
+}

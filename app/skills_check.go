@@ -123,15 +123,20 @@ type pageRig struct {
 	pa   *App // a preview store of the rig's own
 	srv  *http.Server
 	port int
+	// held: its pages reach only their own folder and code libraries (heldChrome, web_guard.go),
+	// for a page from a chat that has read the web; unhold ends what keeps them there.
+	held   bool
+	unhold func()
 }
 
-// startPageRig starts one; why says why it couldn't ("" when it could).
-func startPageRig(ctx context.Context) (r *pageRig, why string) {
+// startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
+// off the internet but for their own folder and code libraries (web_guard.go).
+func startPageRig(ctx context.Context, held bool) (r *pageRig, why string) {
 	chrome := chromePath()
 	if chrome == "" {
 		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in"
 	}
-	r = &pageRig{pa: &App{}}
+	r = &pageRig{pa: &App{}, held: held}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"
@@ -145,7 +150,13 @@ func startPageRig(ctx context.Context) (r *pageRig, why string) {
 		r.stop()
 		return nil, why
 	}
-	if r.h, err = startHeadless(ctx, chrome, pageW, pageH); err != nil {
+	var extra []string
+	if held {
+		if extra, r.unhold, err = heldChrome(r.port); err != nil {
+			return fail("Chimera couldn't keep the page off the internet (" + err.Error() + ")")
+		}
+	}
+	if r.h, err = startHeadless(ctx, chrome, pageW, pageH, extra...); err != nil {
 		return fail("Chrome couldn't start here (" + err.Error() + ")")
 	}
 	ws, err := r.h.pageSocket(ctx)
@@ -188,6 +199,9 @@ func (r *pageRig) stop() {
 	if r.srv != nil {
 		r.srv.Close()
 	}
+	if r.unhold != nil {
+		r.unhold()
+	}
 }
 
 // pageRun is how one page went: what its script gave back, and what went wrong.
@@ -195,6 +209,7 @@ type pageRun struct {
 	Said     string
 	Problems []string // with "not in the chat's folder" for a file that isn't there
 	Offline  bool     // something it loads from the internet couldn't be reached
+	Kept     []string // held: the sites it was kept from (web_guard.go)
 }
 
 // run opens html with folder behind it (logFolder is where a missing file was looked
@@ -204,7 +219,7 @@ type pageRun struct {
 func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scriptName string) (out pageRun) {
 	tok := r.pa.previews.add(html, folder)
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
-	log := &pageLog{base: base, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}}
+	log := &pageLog{base: base, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
 	r.cur.Store(log)
 	defer func() {
 		r.cur.Store(nil)
@@ -270,10 +285,12 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			}
 		}
 	}
+	facts.Broken = log.heldBack(facts.Broken)
 	if len(facts.Broken) > 0 {
 		problems = append(problems, "pictures that didn't show: "+strings.Join(facts.Broken, ", "))
 	}
 	log.mu.Lock()
+	out.Kept = log.keptHosts()
 	for _, s := range log.exceptions {
 		problems = append(problems, "script error: "+s)
 	}
@@ -308,7 +325,7 @@ func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), skillCheckTime)
 	defer cancel()
-	rig, why := startPageRig(ctx)
+	rig, why := startPageRig(ctx, false)
 	if rig == nil {
 		c.Status, c.Why = "untested", why
 		return c

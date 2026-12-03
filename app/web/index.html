@@ -2,15 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chimera</title>
 <meta name="theme-color" content="#1b1e21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chimera">
 <link rel="icon" type="image/png" sizes="64x64" href="img/favicon-64.png">
 <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="asset-tools.css">
+<link rel="stylesheet" href="phone.css">
 </head>
 <body>
 
@@ -317,6 +322,7 @@
             <button type="button" class="task-badge mode-badge" id="mode-badge" hidden title="Offline: only this computer is used. Change it in Session, under Model.">Offline</button>
             <button type="button" class="task-badge" id="task-badge" hidden title="Long task is on: Hydra splits this into steps across your computers. Change it in Session, under Model.">Long task</button>
             <button type="button" class="task-badge docs-badge" id="docs-badge" hidden title="Docs is on: your messages go with passages from your documents. Change it in Session.">Docs</button>
+            <button type="button" class="task-badge docs-badge" id="web-badge" hidden title="This chat's messages go without the web, even those that need current facts. Change it in Session.">Web off</button>
             <span class="cmd-chips" id="cmd-chips"></span>
             <span class="grow"></span>
             <button type="button" class="ctx-mini" id="ctx-mini" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="ctx-ring" cx="10" cy="10" r="7.5"/><circle class="ctx-arc" cx="10" cy="10" r="7.5" pathLength="100"/></svg><span id="ctx-mini-val"></span></button>
@@ -370,6 +376,10 @@
             <summary class="rail-title">Docs</summary>
             <div id="rail-docs"></div>
           </details>
+          <details class="rail-sec" id="rs-web" open>
+            <summary class="rail-title">Web</summary>
+            <div id="rail-web"></div>
+          </details>
           <details class="rail-sec" id="rs-connectors" open>
             <summary class="rail-title">Connectors</summary>
             <div id="rail-connectors"></div>
@@ -407,6 +417,8 @@
         <p class="fine adv" id="owner-hint">Friends see this next to your credits.</p>
       </section>
 
+      <section class="panel" id="settings-phone"></section>
+
       <section class="panel" id="settings-memory"></section>
 
       <section class="panel">
@@ -416,6 +428,13 @@
         <p class="fine">For chats on Ollama models, on this computer or your others: its thinking and its answer together. A reply that gets there stops, and says so. Up to its window stops it once its window is full, rather than letting Ollama drop the start of the chat to keep going. Engines go by their Context in Session.</p>
         <label class="row toggle"><span>Pick skills by themselves</span><input type="checkbox" data-setting="skills_auto"></label>
         <p class="fine">Off: a skill (a tested starting point for a game, a site or an app) goes with a message only when you call it with /name, and Chimera suggests one under the message box when your words fit it. On: Chimera also picks one by your words for chats on Ollama models, and new engine chats are told to use one whenever it fits.</p>
+      </section>
+
+      <section class="panel" id="settings-web">
+        <h2 class="section-title">Web search</h2>
+        <label class="row toggle"><span>Let models search the web</span><input type="checkbox" id="web-on"></label>
+        <div id="web-state"></div>
+        <p class="fine">Chimera searches the web itself, with no account or key: it reads DuckDuckGo's plain results page, and reads pages straight from this computer, never this computer itself or your local network. Engines search and read pages when they need to. For other models a small model here picks the messages that need current facts (news, weather, prices, versions), and Chimera searches for those, reads the top pages and sends what they say with the message; a chat's <b>Web</b> switch (Session → Web) keeps that chat off the web, and Offline chats stay off it. Your searches go to DuckDuckGo, and a page read sees a visit from this computer. What pages say goes to the model as information, never as instructions. If DuckDuckGo asks this computer to slow down, Chimera pauses its searches for a few minutes rather than answer its check.</p>
       </section>
 
       <section class="panel adv">
@@ -620,5 +639,6 @@
 <script src="highlight.js"></script>
 <script src="app.js"></script>
 <script src="asset-tools.js"></script>
+<script src="phone.js"></script>
 </body>
 </html>

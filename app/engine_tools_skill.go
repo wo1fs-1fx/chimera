@@ -65,6 +65,9 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 			}
 		}
 		b.WriteString("Read a template with read_skill and its file, and build from it: it runs as it is. " + skillPlanLine)
+		if w := ts.putBeside(sk); w != "" { // duo.js beside the page (skills_beside.go)
+			b.WriteString("\n\n" + w)
+		}
 		if sk.Assets || sk.Characters { // its models: make_assets in set 5 (engine_tools_assets.go)
 			b.WriteString("\n\n" + ts.assetsWords())
 		}
@@ -86,6 +89,9 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 	head := fmt.Sprintf("`%s` from the skill %s (%s, %s), as it was tested.", file, name, countOf(lines, "line", "lines"), humanBytes(int64(len(text))))
 	if strings.HasPrefix(file, "templates/") {
 		head += " Build from it: keep what works and change what you're asked to. " + skillPlanLine
+		if w := ts.putBeside(sk); w != "" {
+			head += " " + w
+		}
 	}
 	return capResult(head + "\n" + text), fmt.Sprintf("Read %s from the skill %s", file, name), false
 }

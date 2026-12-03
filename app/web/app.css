@@ -413,7 +413,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .chat-title:hover:not(:disabled) { background: rgba(255,255,255,.05); }
 .chat-title:disabled { cursor: default; color: var(--pewter); }
 .grow { flex: 1; }
-.messages { overflow-y: auto; padding: 26px 32px 18px; display: flex; flex-direction: column; gap: 22px; }
+.messages { overflow-y: auto; overflow-x: hidden; padding: 26px 32px 18px; display: flex; flex-direction: column; gap: 22px; } /* the chat scrolls up and down only: wide tables and code scroll in their own boxes */
 .to-bottom {
   position: absolute; right: 26px; bottom: 150px; z-index: 5; width: 36px; height: 36px; border-radius: 50%;
   border: 1px solid #383e45; background: #2a2f34; color: var(--silver); cursor: pointer; font-size: 16px;
@@ -422,7 +422,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .chat-empty { margin: auto; max-width: 56ch; text-align: center; color: var(--pewter); }
 .chat-empty p { margin: 10px 0 0; }
 .msg { max-width: 78ch; }
-.msg.user { align-self: flex-start; display: grid; gap: 4px; }
+.msg.user { align-self: flex-start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: min(78ch, 100%); } /* what goes with it (a web search's results) can't make it wider than the chat */
 .msg.user .bubble { padding: 11px 15px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--edge-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.assistant { align-self: stretch; max-width: 1040px; min-width: 0; }
 .msg-tools { display: flex; gap: 2px; margin-top: 6px; }
@@ -448,6 +448,26 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body li { margin: .15em 0; }
 .msg .body li > ul, .msg .body li > ol { margin: .2em 0; }
 .msg .body li.task-item { list-style: none; margin-left: -1.3em; }
+/* Pictures a reply asked for (web_pictures.go): Chimera's copies, found on the web. */
+.msg .body .pic { display: inline-flex; flex-direction: column; gap: 5px; vertical-align: top; margin: 4px 12px 6px 0; max-width: 260px; }
+.msg .body .pic-img { display: block; line-height: 0; }
+.msg .body .pic img { display: block; max-width: 260px; max-height: 360px; width: auto; height: auto; border-radius: 10px; border: 1px solid var(--edge-soft); background: var(--well); }
+.msg .body .pic-cap { font-size: 12px; line-height: 1.35; color: var(--pewter); max-width: 260px; overflow-wrap: anywhere; }
+.msg .body .pic-cap a { color: var(--pewter); text-decoration-color: var(--edge); }
+.msg .body .pic-cap a:hover { color: var(--silver); }
+.msg .body .pic-box { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 160px; height: 220px; padding: 10px; border-radius: 10px; border: 1px dashed var(--edge); color: var(--lead); font-size: 12px; line-height: 1.3; text-align: center; }
+.msg .body .pic.finding .pic-box { border: 1px solid var(--edge-soft); background: linear-gradient(100deg, var(--well) 30%, var(--panel-2) 50%, var(--well) 70%) 0 0 / 300% 100%; animation: pic-find 1.4s linear infinite; }
+@keyframes pic-find { to { background-position: -150% 0; } }
+/* One that starts a line or a list item sits small at the left of its words (a film's poster by
+   what's said of it), one later in a line small at their right; ones alone on a line, side by side. */
+.msg .body .pic.lead { float: left; margin: 3px 14px 6px 0; max-width: 112px; }
+.msg .body .pic.in { float: right; margin: 3px 0 6px 14px; max-width: 112px; }
+.msg .body .pic.lead img, .msg .body .pic.in img { max-width: 112px; max-height: 168px; }
+.msg .body .pic.lead .pic-box, .msg .body .pic.in .pic-box { width: 112px; height: 160px; }
+.msg .body .pic.lead .pic-desc, .msg .body .pic.in .pic-desc { display: none; }
+.msg .body .pic-lead::after, .msg .body .pic-in::after { content: ""; display: block; clear: both; }
+.msg .body li.pic-lead, .msg .body li.pic-in { margin-bottom: .6em; }
+@media (prefers-reduced-motion: reduce) { .msg .body .pic.finding .pic-box { animation: none; } }
 .task-box { display: inline-block; width: 13px; height: 13px; margin: 0 7px 0 0; vertical-align: -2px; border: 1.5px solid var(--pewter); border-radius: 3px; }
 .task-box.on { background: var(--ice); border-color: var(--ice); box-shadow: inset 0 0 0 2px var(--well); }
 .msg .body blockquote { margin: 0 0 .8em; padding: 2px 0 2px 14px; border-left: 3px solid var(--edge); color: var(--pewter); }
@@ -457,7 +477,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body code { font-family: var(--mono); font-size: .88em; background: var(--well); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge-soft); }
 .table-wrap { overflow-x: auto; margin: 0 0 .9em; border: 1px solid var(--edge-soft); border-radius: 10px; }
 .msg .body table { border-collapse: collapse; width: 100%; font-size: 13px; }
-.msg .body th, .msg .body td { padding: 7px 11px; border-bottom: 1px solid var(--edge-soft); text-align: left; vertical-align: top; }
+.msg .body th, .msg .body td { padding: 7px 11px; border-bottom: 1px solid var(--edge-soft); text-align: left; vertical-align: top; overflow-wrap: break-word; } /* columns as wide as their words: a narrow table scrolls in its box rather than splitting "Company" */
 .msg .body th { background: #23272b; color: var(--silver); font-weight: 560; white-space: nowrap; }
 .msg .body tr:last-child td { border-bottom: 0; }
 .msg .meta { margin-top: 8px; color: var(--lead); font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -521,6 +541,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 /* Changing a reply's code: the colors painted under a see-through text box. */
 .code-head { flex-wrap: wrap; }
 .code-edited { color: var(--amber); font-size: 11.5px; }
+.code-held { color: var(--lead); font-size: 11.5px; cursor: help; }
 .code-putback { border: 0; background: none; cursor: pointer; color: var(--pewter); font-size: 11.5px; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 .code-putback:hover { color: var(--silver); }
 .ce-tools { margin-left: auto; display: flex; gap: 6px; }
@@ -1601,3 +1622,9 @@ label.sf-main, .sf-run { cursor: pointer; }
   .sk-files { flex-direction: row; flex-wrap: wrap; max-height: 96px; }
   .sk-group { display: none; }
 }
+
+/* Web search (websearch.go): Settings' switch, and a message's results */
+#web-check-out { align-self: center; }
+.web-told .web-link { color: var(--lead); font-size: 12px; margin-left: 4px; }
+.web-told .web-link:hover { color: var(--silver); }
+.psg-buttons a.btn { text-decoration: none; }

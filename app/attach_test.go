@@ -519,9 +519,10 @@ func TestAnEngineChatGetsItsFilesInItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSaved(t, a, g4)
-	// With tools, an earlier message goes with the line on the room it was first sent with.
+	// With tools, an earlier message goes with the line on the room it was first sent with, after
+	// the date and time it was sent.
 	sess, _ = a.sessions.Get(sess.ID)
-	if got := firstUser(); got != "Build it darker\n\n"+m.FilesNote+"\n\n"+sess.Messages[0].RoomLine || sess.Messages[0].RoomLine == "" {
+	if got := firstUser(); got != "Build it darker\n\n"+m.FilesNote+"\n\n"+sess.Messages[0].TimeLine+"\n\n"+sess.Messages[0].RoomLine || sess.Messages[0].RoomLine == "" || sess.Messages[0].TimeLine == "" {
 		t.Fatalf("later, the first message went as %q", got)
 	}
 	if len(sess.Messages[0].Attached) != 2 || sess.Messages[0].Content != "Build it darker" {

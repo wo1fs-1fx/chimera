@@ -80,6 +80,7 @@ type SettingsView struct {
 	UnsandboxedHeads       bool     `json:"unsandboxed_heads"`
 	ReplyMax               int      `json:"reply_max"` // a chat's longest reply on an Ollama model; 0: up to its window
 	SkillsAuto             bool     `json:"skills_auto"` // skills picked by a message's words, not only by /name
+	WebSearch              WebView  `json:"web_search"`  // whether web search is on, and today's searches
 }
 
 type UIState struct {
@@ -135,13 +136,21 @@ type AttachToolsView struct {
 
 func (a *App) buildState() UIState {
 	cfg := a.config()
-	lv, hubOK, hubErr, snap := a.node.view(a.ollama.Running())
-	lv.Shared = len(a.node.sharedModels())
+	ost := a.ollama.State()
+	lv, hubOK, hubErr, snap := a.node.view(a.ollama.CanRun())
+	if lv.State == "paused" && ost.Status == "running" && ost.Error != "" {
+		lv.Reason = ost.Error + ". Lending resumes when it can."
+	}
+	for _, m := range a.node.lentModels() { // what can run: an engine without Ollama, too
+		if m.Engine || a.ollama.CanRun() {
+			lv.Shared++
+		}
+	}
 	s := UIState{
 		Version: Version,
 		Built:   builtWords(),
 		Device:  DeviceSelf{ID: cfg.DeviceID, Name: cfg.DeviceName, Owner: cfg.Owner, Info: a.sysInfo()},
-		Ollama:  a.ollama.State(),
+		Ollama:  ost,
 		Lending: lv,
 		Hosting: a.hostingView(),
 		Settings: SettingsView{
@@ -151,6 +160,7 @@ func (a *App) buildState() UIState {
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
 			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto,
+			WebSearch: a.webView(),
 		},
 		DataDir:    a.dataDir,
 		Profile:    a.profile(),
@@ -166,7 +176,7 @@ func (a *App) buildState() UIState {
 	if mem := a.memory.Active(); len(mem) > 0 {
 		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
-	s.ChatNoteTokens = estimateTokens(chatSystemNote(&ChatStart{})) + 64
+	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{}, a.webOn())) + 64
 	s.Ollama.Models = a.annotate(s.Ollama.Models)
 	_, noTurn := a.turntableBlender()
 	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))

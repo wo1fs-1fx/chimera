@@ -1,6 +1,8 @@
 # macOS
 .DS_Store
 Icon?
+# (Icon? is for Finder's "Icon\r" files, but on a Mac it also catches the app's icons folder)
+!app/web/icons/
 
 # Build outputs / packaged releases (regenerate with app/build.sh)
 dist/
@@ -21,3 +23,10 @@ app/chimera
 
 # Python byte-code caches (the test scripts make them)
 __pycache__/
+
+# Rig templates: only the open (CC0) one ships; a template built from a paid pack never goes in
+heads/rig-transfer/templates/*
+!heads/rig-transfer/templates/open-male/
+app/builtin-heads/rig-transfer/templates/*
+!app/builtin-heads/rig-transfer/templates/open-male/
+heads/rig-transfer/shape3d/

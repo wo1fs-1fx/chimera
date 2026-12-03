@@ -85,6 +85,7 @@ type headForm struct {
 	Maker        HeadSpec `json:"maker"`
 	BodyText     *string  `json:"body_text,omitempty"` // the JSON to send, as typed (checked here, stored as JSON)
 	Replace      bool     `json:"replace,omitempty"`   // change the made Head with this id
+	gpu          bool     // kept when a made Head is changed: "gpu" is set by hand in its plugin.json
 }
 
 var (
@@ -501,6 +502,7 @@ type madeManifest struct {
 	Entry         string          `json:"entry"`
 	Interpreter   string          `json:"interpreter"`
 	Network       string          `json:"network,omitempty"`
+	GPU           bool            `json:"gpu,omitempty"`
 	TimeoutS      int             `json:"timeout_s"`
 	Options       json.RawMessage `json:"options,omitempty"`
 	Maker         HeadSpec        `json:"maker"`
@@ -510,7 +512,7 @@ func (f headForm) manifest(version string) ([]byte, error) {
 	s := f.Maker
 	m := madeManifest{Format: 1, ID: f.ID, Name: f.Name, Version: version, Summary: f.Summary, WhenToUse: f.WhenToUse,
 		WhenNotToUse: f.WhenNotToUse, Tags: f.Tags, TaskKinds: []string{}, Accepts: []string{}, OptionalInput: s.Input == "either",
-		Entry: "run.py", Interpreter: "python3", TimeoutS: f.TimeoutS, Options: s.optionsSchema(), Maker: s}
+		Entry: "run.py", Interpreter: "python3", GPU: f.gpu, TimeoutS: f.TimeoutS, Options: s.optionsSchema(), Maker: s}
 	if m.Tags == nil {
 		m.Tags = []string{}
 	}
@@ -568,7 +570,7 @@ func (a *App) saveHead(f headForm) (*installedPlugin, error) {
 		case err == nil && len(old.Maker) == 0:
 			return nil, headError{409, fmt.Sprintf("%s wasn't made with the Head maker, so change its plugin.json by hand instead.", f.ID)}
 		case err == nil:
-			version = nextVersion(old.Version)
+			version, f.gpu = nextVersion(old.Version), old.GPU
 		}
 	} else if fileExists(dir) && !f.Replace {
 		return nil, headError{409, fmt.Sprintf("The heads folder already has a folder called %s. Give this Head another name.", f.ID)}

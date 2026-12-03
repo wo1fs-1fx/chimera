@@ -349,6 +349,9 @@ func characterSheet(made []madeCharacter, failed []string) string {
 	for _, f := range failed {
 		b.WriteString("\n- " + f)
 	}
+	if len(failed) > 0 {
+		b.WriteString("\nLoad only the files listed above: what wasn't made has no file, so leave it out of the game.")
+	}
 	b.WriteString("\nNow write the whole game with these files, as one complete HTML file in a single ```html code block.]")
 	return b.String()
 }

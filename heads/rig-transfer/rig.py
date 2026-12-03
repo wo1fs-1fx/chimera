@@ -6,6 +6,8 @@ job.json: {"template": folder, "mesh": the 3D Head's GLB, "picture": the cut-out
 "glb": output, "poses": output preview}. Prints "PROGRESS <0..1> <message>" lines and writes
 result.json beside job.json.
 
+0. Thins the 3D Head's bare shape to 40,000 triangles and unwraps it (a textured one, from a 3D
+   Head that paints, is thinned only if it has more and keeps its own UVs).
 1. Turns, scales and moves the mesh to where the template stands. A picture drawn over the
    template's own (same frame) is placed pixel for pixel, so a helmet or a plume doesn't shrink
    the body.
@@ -27,6 +29,7 @@ from mathutils.geometry import barycentric_transform
 ARM = ("lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky", "ForeArm", "Hand")
 LOW = ("pelvis", "spine_01", "thigh", "calf", "Hips", "UpLeg", "Leg")
 TEXTURE = 2048
+MOST = 40000  # triangles kept of the 3D Head's shape
 
 
 def progress(fraction, message):
@@ -66,6 +69,45 @@ def load_mesh(path):
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     ob.name = "character"
     return ob
+
+
+def triangle_count(me):
+    me.calc_loop_triangles()
+    return len(me.loop_triangles)
+
+
+def thin(ob, most):
+    """Hunyuan3D's bare shape comes straight from marching cubes, often several hundred thousand
+    triangles: thinned to what its own paint step used to leave (and three.js plays well)."""
+    tris = triangle_count(ob.data)
+    if tris <= most * 1.1:
+        return tris
+    mod = ob.modifiers.new("thin", "DECIMATE")
+    mod.ratio = most / tris
+    select_only(ob)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    return triangle_count(ob.data)
+
+
+def unwrap(ob):
+    """A bare shape has no UVs to bake its paint into: Smart UV Project, as Chimera's prop finisher
+    does (app/asset_finish.py)."""
+    me = ob.data
+    me.uv_layers.new(name="UVMap")
+    select_only(ob)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def smooth(ob):
+    """A bare shape's GLB has no normals, so Blender reads its faces as flat: smooth shading, as the
+    textured shape had, or the character looks faceted in three.js and every triangle gets its own
+    three vertices in the GLB."""
+    me = ob.data
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    me.update()
 
 
 class Source:
@@ -522,8 +564,13 @@ def main():
     source = Source(rig)
     progress(0.1, "Fitting the mesh to the template")
     ob = load_mesh(job["mesh"])
+    made = triangle_count(ob.data)
+    thin(ob, MOST)
+    if not ob.data.uv_layers:  # the bare shape (a textured one keeps the UVs its paint step made)
+        unwrap(ob)
+    smooth(ob)
     image, px, box = cutout_box(job["picture"])
-    result = {"verts": len(ob.data.vertices), "faces": len(ob.data.polygons)}
+    result = {"verts": len(ob.data.vertices), "faces": len(ob.data.polygons), "made": made}
     result.update(place(ob, source, meta, box, image.size))
     progress(0.25, "Copying the skin weights")
     result.update(skin(ob, source))

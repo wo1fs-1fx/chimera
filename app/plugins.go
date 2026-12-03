@@ -83,6 +83,11 @@ type PluginManifest struct {
 	// Network: "" (none, the default) or "localhost" — the Head may talk to servers on this
 	// computer only (ComfyUI, a Hunyuan3D server, …). Still no internet.
 	Network string `json:"network,omitempty"`
+	// GPU: the Head needs most of this computer's graphics card while it runs (it makes
+	// pictures, video or 3D models). It takes turns with an engine (engines.go): it isn't
+	// offered or run while an engine has the GPU, and an engine that's starting waits
+	// for it to finish (gpu_heads.go).
+	GPU bool `json:"gpu,omitempty"`
 	// Maker: what the Head maker asked when it made this Head (see headmaker.go);
 	// absent for a Head written by hand.
 	Maker json.RawMessage `json:"maker,omitempty"`
@@ -123,6 +128,7 @@ type PluginInfo struct {
 	Have          bool            `json:"have"`
 	Note          string          `json:"note,omitempty"` // what's missing, when it can't run
 	OptionalInput bool            `json:"optional_input,omitempty"`
+	GPU           bool            `json:"gpu,omitempty"` // needs most of the GPU (PluginManifest.GPU)
 }
 
 // StepFile is a file a step produced, carried back to whoever asked.
@@ -337,7 +343,7 @@ func (t *ToolScanner) PluginInfos() []PluginInfo {
 		pi := PluginInfo{ID: m.ID, Name: m.Name, Version: m.Version, Summary: m.Summary, WhenToUse: m.WhenToUse,
 			WhenNotToUse: m.WhenNotToUse, TaskKinds: m.TaskKinds, Tags: m.Tags, Accepts: m.Accepts,
 			Produces: m.Produces, Caps: p.Probe.Caps, Options: m.Options, Have: p.Probe.Have && p.Err == "",
-			OptionalInput: m.OptionalInput}
+			OptionalInput: m.OptionalInput, GPU: m.GPU}
 		switch {
 		case p.Err != "":
 			pi.Note = p.Err
@@ -426,6 +432,13 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if len(input) > pluginInputMax {
 		return pluginRunResult{Error: "The input is too large for a plugin."}
 	}
+	if p.Manifest.GPU {
+		done, why := a.useGPU(p.Manifest.Name)
+		if why != "" {
+			return pluginRunResult{Error: why, Retryable: true}
+		}
+		defer done()
+	}
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {
 		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " plugin.", Retryable: true}
@@ -456,7 +469,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	}
 	// Chimera's own data folder (its network token, chats, the hub's ledger) is hidden from the
 	// plugin wherever it lives, apart from the step's run folder and the plugin's cache inside it.
-	argv, how, ok := pluginSandboxed(interp, args, reads, []string{runDir, cache}, []string{a.dataDir}, stage, p.Manifest.Network == "localhost")
+	argv, how, ok := pluginSandboxed(interp, args, reads, []string{runDir, cache}, []string{a.dataDir}, stage, p.Manifest.Network == "localhost", p.Manifest.GPU)
 	if !ok && a.config().UnsandboxedHeads {
 		// Windows (no sandbox Chimera trusts): the owner chose to run Heads anyway. Head code is
 		// theirs — installed by hand, never received over the network — so what the sandbox would
@@ -717,13 +730,15 @@ var _ io.Writer = (*limitedBuffer)(nil)
 // and the folders it may write.
 // localNet lets the plugin reach servers on this computer only (a Head wrapping
 // ComfyUI or a 3D model server); the internet stays blocked on macOS, and on
-// Linux the network namespace is shared, so the log says so.
-func pluginSandboxed(name string, args, reads, writes, hide []string, stage string, localNet bool) (argv []string, how string, ok bool) {
+// Linux the network namespace is shared, so the log says so. gpu (a Head whose
+// plugin.json says "gpu": true) lets it use an NVIDIA card on Linux, where
+// bubblewrap's own /dev has none (a Mac's GPU needs nothing more).
+func pluginSandboxed(name string, args, reads, writes, hide []string, stage string, localNet, gpu bool) (argv []string, how string, ok bool) {
 	switch runtime.GOOS {
 	case "darwin":
 		return macPluginSandbox(name, args, reads, writes, hide, localNet)
 	case "linux":
-		return linuxPluginSandbox(name, args, reads, writes, hide, stage, localNet)
+		return linuxPluginSandbox(name, args, reads, writes, hide, stage, localNet, gpu)
 	default:
 		return nil, "", false
 	}
@@ -920,14 +935,20 @@ func macPluginSandbox(name string, args, reads, writes, hide []string, localNet 
 
 // bwrapArgs runs name under bubblewrap: no network, the home folders and /tmp empty, the
 // folders the plugin reads (r) bound back read-only and the ones it writes (w) read-write, and
-// Chimera's data folder (hd) hidden even inside a folder it reads.
-func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet bool) []string {
+// Chimera's data folder (hd) hidden even inside a folder it reads. gpu passes the NVIDIA card's
+// device nodes in (nvidiaNodes).
+func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet, gpu bool) []string {
 	argv := []string{bwrap, "--unshare-all", "--die-with-parent", "--new-session"}
 	if localNet { // keep this computer's network so the Head can reach its local server
 		argv = append(argv, "--share-net")
 	}
-	argv = append(argv,
-		"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+	argv = append(argv, "--ro-bind", "/", "/", "--dev", "/dev")
+	if gpu {
+		for _, n := range nvidiaNodes() {
+			argv = append(argv, "--dev-bind", n, n)
+		}
+	}
+	argv = append(argv, "--proc", "/proc",
 		"--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/tmp")
 	if home := realHome(); home != "" && home != "/home" && home != "/root" {
 		argv = append(argv, "--tmpfs", home)
@@ -950,12 +971,36 @@ func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet bool) []str
 	return append(argv, append([]string{name}, args...)...)
 }
 
-func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage string, localNet bool) ([]string, string, bool) {
+// devDir is where the device nodes are (tests point it elsewhere).
+var devDir = "/dev"
+
+// nvidiaNodes are the NVIDIA driver's device nodes here that exist (nothing inside the sandbox can
+// make them): each card's, and the control, memory and mode-setting ones CUDA opens. Checked on
+// FX4 (Dec 3, Ubuntu 26.04, driver 620): with these in a bubblewrap sandbox nvidia-smi sees the
+// card and PyTorch runs on it; /dev/nvidia-caps isn't needed, and /dev/dri isn't for CUDA (it opens
+// only while someone is logged in at the screen).
+func nvidiaNodes() []string {
+	cards, _ := filepath.Glob(filepath.Join(devDir, "nvidia[0-9]*"))
+	var out []string
+	for _, p := range append(cards, filepath.Join(devDir, "nvidiactl"), filepath.Join(devDir, "nvidia-uvm"),
+		filepath.Join(devDir, "nvidia-uvm-tools"), filepath.Join(devDir, "nvidia-modeset")) {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage string, localNet, gpu bool) ([]string, string, bool) {
 	r := existingPaths(append(append([]string{}, reads...), toolHome(name)))
 	w := existingPaths(writes)
 	hd := existingPaths(hide)
 	if p, err := exec.LookPath("bwrap"); err == nil && len(w) > 0 {
-		return bwrapArgs(p, name, args, r, w, hd, localNet), sandboxHow(localNet), true
+		how := sandboxHow(localNet)
+		if gpu && len(nvidiaNodes()) > 0 {
+			how += ", with the NVIDIA card"
+		}
+		return bwrapArgs(p, name, args, r, w, hd, localNet, gpu), how, true
 	}
 	// A user + mount + network namespace: no network, the home folders hidden
 	// behind empty mounts, and the folders the plugin needs bound back in

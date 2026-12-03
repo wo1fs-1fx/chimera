@@ -164,6 +164,10 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("edit_file", map[string]any{"path": f[2], "old_string": old, "new_string": put}))
 				case f[1] == "ask_computer" && len(since) == 0:
 					calls = append(calls, one("ask_computer", map[string]any{"task": arg}))
+				case f[1] == "web_search" && len(since) == 0:
+					calls = append(calls, one("web_search", map[string]any{"query": arg}))
+				case f[1] == "read_url" && len(since) == 0:
+					calls = append(calls, one("read_url", map[string]any{"url": arg}))
 				case f[1] == "make_game" && len(since) < 3: // "use make_game <assets JSON>": ask, write, wait, answer
 					switch len(since) {
 					case 0:
@@ -271,10 +275,14 @@ func engineApp(t *testing.T, edit func(*EngineSpec)) (*App, string) {
 }
 
 // asTyped is a message as the person wrote it (with its files' note): what was
-// sent, without the line on the room left that Chimera adds to the newest one.
+// sent, without the line on the room left that Chimera adds to the newest one, and
+// the date and time every message of a chat with a start ends with (timeLine).
 func asTyped(s string) string {
 	if i := strings.LastIndex(s, "\n\n[Chimera: "); i >= 0 && strings.HasSuffix(s, "]") {
-		return s[:i]
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "\n\n[Chimera: on the person's computer it's "); i >= 0 && strings.HasSuffix(s, "]") && !strings.Contains(s[i+2:], "\n") {
+		s = s[:i]
 	}
 	return s
 }
@@ -593,7 +601,7 @@ func TestTheContextSliderKeepsItsSettingApartAndRestartsTheServer(t *testing.T) 
 	if req["_context"] != "65536" {
 		t.Fatalf("not restarted with the new window: %v", req["_context"])
 	}
-	if mt := req["max_tokens"].(float64); mt < 60000 {
+	if mt := req["max_tokens"].(float64); mt < 56000 { // far over engines.json's 8,192: the room the 64K window leaves
 		t.Fatalf("a window set by hand should let the answer use the room left: max_tokens %v", mt)
 	}
 	if !strings.Contains(strings.Join(statuses, " | "), "Restarting Fake Flash with a 64K-token window (it had 32K)") {
@@ -679,7 +687,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceAssets + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceWeb + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
@@ -690,7 +698,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 		t.Fatal("the request didn't offer the tools")
 	}
 	firstSent := msgs[1].(map[string]any)["content"].(string)
-	room := regexp.MustCompile(`^first question\n\n\[Chimera: this chat now takes about ([\d,]+) of your 32,768-token window\. This reply can use up to ([\d,]+) tokens, thinking included; it's cut off after that\.\]$`)
+	room := regexp.MustCompile(`^first question\n\n\[Chimera: on the person's computer it's [^\n\]]+\.\]\n\n\[Chimera: this chat now takes about ([\d,]+) of your 32,768-token window\. This reply can use up to ([\d,]+) tokens, thinking included; it's cut off after that\.\]$`)
 	user := msgs[1].(map[string]any)["content"].(string)
 	m := room.FindStringSubmatch(user)
 	if m == nil {
@@ -763,8 +771,8 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 		!strings.Contains(plain, "The person's newest message ends with a line from Chimera") || strings.Contains(plain, "list_files") {
 		t.Fatalf("without tools the request went with tools %v and the note:\n%s", req["tools"], plain)
 	}
-	if got := msgs[1].(map[string]any)["content"]; got != "first question" {
-		t.Fatalf("without tools an earlier message went as %q", got)
+	if s, _ := c.sessions.Get(g1.sessionID); msgs[1].(map[string]any)["content"] != "first question\n\n"+s.Messages[0].TimeLine || s.Messages[0].TimeLine == "" {
+		t.Fatalf("without tools an earlier message went as %q (with the date and time it was sent, and no room line)", msgs[1].(map[string]any)["content"])
 	}
 	if v := c.engines.Views()[0]; v.NoteTokens != estimateTokens(plain)+roomLineTokens || v.Tools {
 		t.Fatalf("without tools the page counts %d (tools %v)", v.NoteTokens, v.Tools)

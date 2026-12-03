@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Last Yard</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0e100e;color:#eee;font:14px system-ui,-apple-system,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+#stage{position:fixed;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
+#hud{position:absolute;left:12px;top:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;pointer-events:none;text-shadow:0 1px 3px #000}
+#bar{width:min(220px,38vw);height:10px;background:#000a;border:1px solid #fff3;border-radius:3px;overflow:hidden;margin-bottom:5px}
+#bar i{display:block;height:100%;background:#c94a3b}
+#stage.hit::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 90px #c00;pointer-events:none}
+#panel{position:fixed;display:block;z-index:4}
+#screen{position:fixed;inset:0;z-index:10;display:grid;place-items:center;text-align:center;padding:24px;background:#0a0b0ab8;cursor:pointer}
+#screen h1{margin:0 0 10px;font-size:clamp(28px,8vw,62px);letter-spacing:.1em;text-transform:uppercase}
+#screen p{margin:6px 0;color:#d4d8d4}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="stage"><div id="hud"><div id="bar"><i></i></div><span id="info"></span></div></div>
+<canvas id="panel" hidden></canvas>
+<div id="screen"><div><h1></h1><p id="msg">Loading…</p><p id="how"></p></div></div>
+<script src="duo.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
+
+// --- Settings (list only files that are in this chat's folder)
+const TITLE = "Last Yard";
+const HERO = { file: "characters/marine.glb", hp: 100, speed: 4.2, dash: 12 };
+const ENEMY = { file: "characters/zombie.glb", hp: 60, speed: 1.6, damage: 10, reach: 1.2 };
+// Chimera's weapons point +Z with the grip at the origin
+const GUNS = [{ file: "assets/rifle.glb", name: "Rifle", damage: 24, every: 0.13, mag: 30 }];
+const PROPS = [["assets/car.glb", -5, -4, 0.6], ["assets/crate.glb", 4, -2, 0.3], ["assets/crate.glb", -3, 7, 1.1], ["assets/crate.glb", 6, 6, 2]]; // file, x, z, turn
+const PLANTS = [["assets/oak.glb", 16]]; // file, how many round the edge
+const GROUND = "assets/ground.png"; // the camera looks down on the yard, so it needs no sky
+const HALF = 15; // the yard runs from -HALF to HALF
+const WAVES = [4, 7, 11];
+const FOG = 0x7d857c;
+
+// --- Scene: drawn into the stage DUO places
+const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = v(0, 1, 0);
+let seed = 7;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const stage = document.getElementById("stage"), panel = document.getElementById("panel"), pctx = panel.getContext("2d");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // 3× costs more than it shows
+renderer.shadowMap.enabled = true;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(FOG);
+scene.fog = new THREE.Fog(FOG, 26, 70);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+DUO.button("dash", "Dash");
+DUO.set({ over: true, labels: { left: "Move", right: "Aim + fire" } }); // thumbs over the whole screen
+const place = (el, r) => Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+DUO.on((L) => {
+  const r = L.game;
+  place(stage, r);
+  renderer.setSize(Math.max(1, r.w), Math.max(1, r.h), false);
+  camera.aspect = r.w / Math.max(1, r.h);
+  camera.updateProjectionMatrix();
+  panel.hidden = !L.panel;
+  if (L.panel) {
+    const k = Math.min(devicePixelRatio || 1, 2);
+    place(panel, L.panel);
+    panel.width = L.panel.w * k; panel.height = L.panel.h * k;
+  }
+});
+const sun = new THREE.DirectionalLight(0xfff0dc, 2.4);
+sun.position.set(10, 20, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -HALF - 4, right: HALF + 4, top: HALF + 4, bottom: -HALF - 4, far: 60 });
+scene.add(sun, new THREE.HemisphereLight(0xdde8ff, 0x55483a, 1.8));
+
+// --- Files
+const gltf = new GLTFLoader(), textures = new THREE.TextureLoader();
+const model = (file) => gltf.loadAsync(file).catch((e) => (console.warn(file, e.message), null));
+const picture = (file) => textures.loadAsync(file).then((t) => ((t.colorSpace = THREE.SRGBColorSpace), t)).catch(() => null);
+const shade = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+function block(w, h, d, color) { // stands in for a missing model
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
+  m.position.y = h / 2;
+  return new THREE.Group().add(m);
+}
+
+// --- The yard: solid props block walking and shots
+const boxes = [];
+const local = (p, b) => p.clone().sub(b.at).applyAxisAngle(UP, -b.turn);
+function solid(o) {
+  const turn = o.rotation.y;
+  o.rotation.y = 0;
+  const box = new THREE.Box3().setFromObject(o).translate(v(-o.position.x, 0, -o.position.z));
+  o.rotation.y = turn;
+  boxes.push({ box, at: o.position, turn });
+}
+function push(p, r) {
+  for (const b of boxes) {
+    const q = local(p, b), { min, max } = b.box;
+    const d = [q.x - min.x + r, max.x + r - q.x, q.z - min.z + r, max.z + r - q.z];
+    const k = d.indexOf(Math.min(...d));
+    if (d[k] <= 0) continue;
+    if (k < 2) q.x += k ? d[k] : -d[k]; else q.z += k === 3 ? d[k] : -d[k];
+    const w = q.applyAxisAngle(UP, b.turn).add(b.at);
+    p.x = w.x; p.z = w.z;
+  }
+  p.x = Math.max(-HALF, Math.min(HALF, p.x));
+  p.z = Math.max(-HALF, Math.min(HALF, p.z));
+}
+function wallAt(ray) {
+  let best = 60;
+  for (const b of boxes) {
+    const r = new THREE.Ray(local(ray.origin, b), ray.direction.clone().applyAxisAngle(UP, -b.turn));
+    const hit = r.intersectBox(b.box, v());
+    if (hit) best = Math.min(best, hit.distanceTo(r.origin));
+  }
+  return best;
+}
+async function world() {
+  const ground = await picture(GROUND);
+  if (ground) { ground.wrapS = ground.wrapT = THREE.MirroredRepeatWrapping; ground.repeat.set(HALF, HALF); }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 5, HALF * 5), new THREE.MeshStandardMaterial({ color: ground ? 0xffffff : 0x56524a, map: ground, roughness: 0.95 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+  const files = [...new Set([...PROPS, ...PLANTS].map((p) => p[0]))];
+  const got = Object.fromEntries(await Promise.all(files.map(async (f) => [f, await model(f)])));
+  for (const [file, x, z, turn] of PROPS) {
+    const o = got[file] ? got[file].scene.clone() : block(2, 1.2, 1, 0x6a5a48);
+    o.position.set(x, 0, z);
+    o.rotation.y = turn;
+    shade(o);
+    scene.add(o);
+    solid(o);
+  }
+  for (const [file, n] of PLANTS) for (let i = 0; i < n; i++) {
+    const o = got[file] ? got[file].scene.clone() : block(0.4, 4, 0.4, 0x3a4a2a);
+    const a = ((i + rand() * 0.7) / n) * Math.PI * 2, r = HALF + 2 + rand() * 6;
+    o.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    o.rotation.y = rand() * 3;
+    o.scale.setScalar(0.8 + rand() * 0.45);
+    shade(o);
+    scene.add(o);
+  }
+}
+
+// --- Bodies: legs and upper body animate apart
+const UPPER = /^(spine|neck|head|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)/i;
+const part = (c, upper) => new THREE.AnimationClip(c.name + (upper ? "^" : "_"), c.duration, c.tracks.filter((t) => UPPER.test(t.name) === upper));
+class Body {
+  constructor(file, layered) {
+    this.root = new THREE.Group();
+    this.model = clone(file.scene);
+    this.root.add(this.model);
+    shade(this.root);
+    this.model.traverse((o) => { o.frustumCulled = false; });
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const clips = layered ? file.animations.flatMap((c) => [part(c, true), part(c, false)]) : file.animations;
+    this.clips = Object.fromEntries(clips.map((c) => [c.name, c]));
+    this.now = {};
+    scene.add(this.root);
+  }
+  play(slot, name, { loop = true, speed = 1, restart = false, fade = 0.15 } = {}) {
+    const idle = this.clips["Idle" + (/[\^_]$/.test(name) ? name.slice(-1) : "")];
+    const a = this.mixer.clipAction(this.clips[name] || idle), was = this.now[slot];
+    a.timeScale = speed;
+    if (was === a && !restart) return a;
+    a.reset();
+    a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    a.clampWhenFinished = !loop;
+    if (was && was !== a) { was.fadeOut(fade); a.fadeIn(fade); }
+    this.now[slot] = a.play();
+    return a;
+  }
+}
+function turnTo(o, dir, rate) {
+  const t = Math.atan2(dir.x, dir.z) - o.rotation.y;
+  o.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, rate);
+}
+
+// --- Weapons in the right hand, pointing where the aim pose aims
+const guns = [];
+async function arm() {
+  const hand = hero.model.getObjectByName("hand_r");
+  hero.play("legs", "Idle_");
+  hero.play("upper", "PistolAim^");
+  hero.mixer.update(0.01);
+  hero.root.updateMatrixWorld(true);
+  const held = hand.getWorldQuaternion(new THREE.Quaternion()).invert();
+  for (const [i, g] of GUNS.entries()) {
+    const file = await model(g.file);
+    const o = file ? file.scene : block(0.06, 0.1, 0.6, 0x222222);
+    shade(o);
+    const length = new THREE.Box3().setFromObject(o).max.z;
+    o.quaternion.copy(held);
+    o.position.set(0, 0.08, 0.02);
+    o.visible = i === 0;
+    hand.add(o);
+    guns.push({ ...g, o, length, ammo: g.mag });
+  }
+  if (guns.length > 1) DUO.button("swap", "Swap");
+}
+
+// --- Effects
+const fx = [];
+function line(a, b, color, life) {
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color }));
+  scene.add(l);
+  fx.push({ o: l, life });
+}
+function burst(at, color) {
+  for (let i = 0; i < 8; i++) {
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), new THREE.MeshBasicMaterial({ color }));
+    s.position.copy(at);
+    scene.add(s);
+    fx.push({ o: s, life: 0.35, v: v(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(4) });
+  }
+}
+
+// --- Game: one thumb moves, the other aims and fires (or WASD or arrows, and the mouse)
+let hero, enemyFile, state = "loading", hp = 100, gun = 0, cool = 0, reload = 0, shot = 9, dashT = 0, dashCool = 0;
+let wave = 0, kills = 0, nextWave = 0, frozen = false, mouseAim = false;
+let enemies = [];
+const keys = {}, aim = v(0, 0, -1), mouse = new THREE.Vector2(), caster = new THREE.Raycaster(), chest = new THREE.Plane(UP, -1.1);
+const down = (...c) => +c.some((k) => keys[k]);
+function spawn(n) {
+  for (let i = 0; i < n; i++) {
+    const z = new Body(enemyFile, false);
+    let p;
+    do { const a = rand() * Math.PI * 2; p = v(Math.cos(a) * (HALF - 1), 0, Math.sin(a) * (HALF - 1)); } while (p.distanceTo(hero.root.position) < 10);
+    z.root.position.copy(p);
+    Object.assign(z, { hp: ENEMY.hp, dead: false, stun: 0, attack: 0, landed: false, gone: 0 });
+    z.play("all", "Walk");
+    z.mixer.update(rand());
+    enemies.push(z);
+  }
+}
+function shoot() {
+  const g = guns[gun];
+  if (!g.ammo) { reload = reload > 0 ? reload : 1.4; return; }
+  g.ammo--;
+  DUO.sound("shot");
+  cool = g.every;
+  shot = 0;
+  hero.play("upper", "PistolShoot^", { loop: false, restart: true, fade: 0.03, speed: 2 });
+  const ray = new THREE.Ray(hero.root.position.clone().setY(1.15), aim.clone().setY(0).normalize());
+  let best = wallAt(ray), target = null;
+  for (const z of enemies) {
+    if (z.dead) continue;
+    const at = v();
+    if (ray.distanceSqToSegment(z.root.position.clone().setY(0.2), z.root.position.clone().setY(1.7), at) < 0.3) { // a little forgiving for thumbs
+      const d = at.distanceTo(ray.origin);
+      if (d < best) { best = d; target = z; }
+    }
+  }
+  const muzzle = g.o.localToWorld(v(0, 0.04, g.length)), end = ray.at(best, v());
+  line(muzzle, end, 0xffe0a0, 0.05);
+  if (!target) return burst(end, 0x8a8070);
+  target.hp -= g.damage;
+  DUO.sound(target.hp <= 0 ? "boom" : "hit");
+  burst(end, 0x7a1010);
+  if (target.hp <= 0) { target.dead = true; kills++; target.play("all", "Death", { loop: false, restart: true }); }
+  else if (rand() < 0.35) { target.stun = 0.35; target.play("all", "GetHit", { loop: false, restart: true }); }
+}
+function hurt(n) {
+  if (dashT > 0) return; // a dash dodges
+  hp = Math.max(0, hp - n);
+  DUO.sound("hurt");
+  stage.classList.add("hit");
+  setTimeout(() => stage.classList.remove("hit"), 150);
+  if (hp <= 0) { hero.play("upper", "Death^", { loop: false }); hero.play("legs", "Death_", { loop: false }); end("lost", "You fell", "Tap or press Enter: again"); }
+}
+function heroTurn(dt) {
+  const ms = DUO.stick("left"), as = DUO.stick("right");
+  const move = v(down("KeyD", "ArrowRight") - down("KeyA", "ArrowLeft") + ms.x, 0, down("KeyS", "ArrowDown") - down("KeyW", "ArrowUp") + ms.y);
+  if (move.length() > 1) move.normalize();
+  // aim: the right thumb, else the mouse, else where it walks
+  let aiming = false, trigger = down("KeyF", "KeyJ", "Space") || firing;
+  if (as.on && as.mag > 0.25) { aim.set(as.x, 0, as.y).normalize(); aiming = true; trigger ||= as.mag > 0.55; mouseAim = false; }
+  else if (mouseAim) {
+    caster.setFromCamera(mouse, camera);
+    const at = caster.ray.intersectPlane(chest, v());
+    if (at) { at.sub(hero.root.position).setY(0); if (at.lengthSq() > 0.04) aim.copy(at.normalize()); }
+    aiming = true;
+  }
+  if ((DUO.pressed("dash") || down("ShiftLeft", "ShiftRight")) && dashCool <= 0) {
+    dashT = 0.22; dashCool = 1.1; DUO.sound("dash");
+    hero.play("legs", (hero.clips.Roll_ ? "Roll" : "Sprint") + "_", { loop: false, restart: true, speed: 1.6 });
+  }
+  if (DUO.pressed("swap") && guns.length > 1) pick((gun + 1) % guns.length);
+  dashT -= dt; dashCool -= dt;
+  const moving = move.lengthSq() > 0.01;
+  const speed = dashT > 0 ? HERO.dash : HERO.speed * Math.min(1, move.length() * 1.25);
+  if (moving || dashT > 0) {
+    hero.root.position.addScaledVector(moving ? move.clone().normalize() : aim, speed * dt);
+    push(hero.root.position, 0.35);
+  }
+  turnTo(hero.root, aiming || !moving ? aim : move, dt * 16);
+  if (!aiming && moving) aim.copy(move).normalize(); // looks where it walks
+  if (dashT <= 0) {
+    const back = moving && move.dot(aim) < -0.3;
+    hero.play("legs", (moving ? (speed > HERO.speed * 0.75 && !back ? "Sprint" : "Walk") : "Idle") + "_", { speed: back ? -1 : 1 });
+  }
+  cool -= dt;
+  shot += dt;
+  if (reload > 0) { reload -= dt; if (reload <= 0) guns[gun].ammo = guns[gun].mag; }
+  if (trigger && dashT <= 0 && reload <= 0 && cool <= 0) shoot();
+  if (reload > 0) hero.play("upper", "PistolReload^", { loop: false });
+  else if (aiming || shot < 0.3) { if (shot > 0.25) hero.play("upper", "PistolAim^"); }
+  else hero.play("upper", (moving ? "Walk" : "Idle") + "^");
+}
+function enemyTurn(z, dt) {
+  if (z.dead) return (z.gone += dt) < 4 || (scene.remove(z.root), false);
+  if (frozen || state !== "playing") return true;
+  const p = z.root.position, to = hero.root.position.clone().sub(p).setY(0), dist = to.length();
+  if (z.stun > 0) { z.stun -= dt; return true; }
+  turnTo(z.root, to, dt * 6);
+  if (z.attack > 0) {
+    z.attack -= dt;
+    if (!z.landed && z.attack < 0.5 && dist < ENEMY.reach + 0.35) { z.landed = true; hurt(ENEMY.damage); }
+    return true;
+  }
+  if (dist < ENEMY.reach) {
+    z.attack = 1.1;
+    z.landed = false;
+    z.play("all", "Punch", { loop: false, restart: true });
+    return true;
+  }
+  p.addScaledVector(to.normalize(), (ENEMY.speed + wave * 0.3) * dt);
+  for (const o of enemies) {
+    if (o === z || o.dead) continue;
+    const d = p.clone().sub(o.root.position).setY(0), l = d.length();
+    if (l > 0 && l < 0.7) p.addScaledVector(d, (0.7 - l) / l);
+  }
+  push(p, 0.35);
+  z.play("all", "Walk");
+  return true;
+}
+function pick(n) { guns[gun].o.visible = false; gun = n; guns[gun].o.visible = true; reload = 0; }
+const screen = document.getElementById("screen");
+function show(title, message) {
+  screen.hidden = false;
+  screen.querySelector("h1").textContent = title;
+  document.getElementById("msg").textContent = message;
+  document.getElementById("how").textContent = DUO.touch ? "Left thumb moves · right thumb aims and fires · Dash dodges"
+    : "WASD moves · the mouse aims · click, F or Space fires · Shift dashes";
+}
+function end(result, title, message) {
+  state = result;
+  DUO.sound(result === "won" ? "win" : "lose");
+  setTimeout(() => show(title, message), 1400);
+}
+function start() {
+  if (state === "loading" || state === "playing") return;
+  for (const z of enemies) scene.remove(z.root);
+  enemies = [];
+  hp = HERO.hp; wave = 0; kills = 0; nextWave = 0; reload = 0; cool = 0; dashT = 0;
+  for (const g of guns) g.ammo = g.mag;
+  hero.root.position.set(0, 0, 4);
+  aim.set(0, 0, -1);
+  hero.mixer.stopAllAction();
+  hero.now = {};
+  state = "playing";
+  screen.hidden = true;
+  spawn(WAVES[0]);
+}
+
+// --- Input (the Duo block reads the thumbs)
+let firing = false;
+addEventListener("keydown", (e) => {
+  if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === "Enter" || (e.code === "Space" && state !== "playing")) start();
+  if (e.code === "KeyQ" && guns.length > 1) pick((gun + 1) % guns.length);
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+stage.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0) firing = true; });
+addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") firing = false; });
+stage.addEventListener("pointermove", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const r = stage.getBoundingClientRect();
+  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  mouseAim = true;
+});
+screen.addEventListener("pointerdown", () => start());
+
+// --- The panel: the book's second half shows the yard from above, in its top half (thumbs hold the bottom)
+function drawPanel() {
+  const w = panel.width, h = panel.height, s = Math.min(w, h * 0.4) / (HALF * 2.2), cx = w / 2, cy = h * 0.24;
+  pctx.fillStyle = "#111411"; pctx.fillRect(0, 0, w, h);
+  pctx.strokeStyle = "#3d463d"; pctx.lineWidth = 2; pctx.strokeRect(cx - HALF * s, cy - HALF * s, HALF * 2 * s, HALF * 2 * s);
+  pctx.fillStyle = "#5a5d55";
+  for (const b of boxes) pctx.fillRect(cx + b.at.x * s - 0.6 * s, cy + b.at.z * s - 0.6 * s, 1.2 * s, 1.2 * s);
+  pctx.fillStyle = "#e0503c";
+  for (const z of enemies) if (!z.dead) { pctx.beginPath(); pctx.arc(cx + z.root.position.x * s, cy + z.root.position.z * s, 0.45 * s, 0, 7); pctx.fill(); }
+  if (hero) {
+    const p = hero.root.position;
+    pctx.fillStyle = "#7fd0ff"; pctx.beginPath(); pctx.arc(cx + p.x * s, cy + p.z * s, 0.55 * s, 0, 7); pctx.fill();
+  }
+  pctx.fillStyle = hp > 30 ? "#eee" : "#e0503c"; pctx.textAlign = "center"; pctx.font = `800 ${Math.min(w, h) / 12}px system-ui,sans-serif`;
+  pctx.fillText(`Wave ${wave + 1}/${WAVES.length} · ${kills} down · health ${Math.round(hp)}`, cx, h * 0.46, w * 0.92);
+}
+
+// --- Loop
+const clock = new THREE.Clock(), camAt = v(0, 12, 12);
+function frame() {
+  const dt = Math.min(clock.getDelta(), 1 / 20);
+  if (DUO.hidden) return;
+  if (state === "playing") {
+    heroTurn(dt);
+    if (state === "playing" && enemies.every((z) => z.dead) && (nextWave += dt) > 2) {
+      if (++wave >= WAVES.length) { wave--; end("won", "The yard holds", "Tap or press Enter: again"); }
+      else { nextWave = 0; spawn(WAVES[wave]); }
+    }
+  }
+  enemies = enemies.filter((z) => enemyTurn(z, dt));
+  for (const z of enemies) z.mixer.update(dt);
+  hero.mixer.update(dt);
+  // from above and behind, further up on a tall screen
+  const far = Math.max(1, 1 / Math.sqrt(camera.aspect));
+  const want = hero.root.position.clone().add(v(0, 12.5 * far, 8.5 * far));
+  camAt.lerp(want, 1 - Math.exp(-dt * 6));
+  camera.position.copy(camAt);
+  camera.lookAt(camAt.clone().sub(v(0, 12.5 * far, 8.5 * far)).add(v(0, 0.8, 0)));
+  for (const e of [...fx]) {
+    e.life -= dt;
+    if (e.v) { e.v.y -= 9 * dt; e.o.position.addScaledVector(e.v, dt); }
+    if (e.life <= 0) { scene.remove(e.o); e.o.geometry.dispose(); fx.splice(fx.indexOf(e), 1); }
+  }
+  document.querySelector("#bar i").style.width = (hp / HERO.hp) * 100 + "%";
+  const g = guns[gun];
+  document.getElementById("info").textContent = `${g.name} ${reload > 0 ? "reloading" : g.ammo + "/" + g.mag} · wave ${wave + 1}/${WAVES.length} · ${kills} down`;
+  renderer.render(scene, camera);
+  if (!panel.hidden) drawPanel();
+  DUO.draw();
+}
+
+window.game = { get state() { return state; }, get hp() { return hp; }, set hp(n) { hp = n; }, get kills() { return kills; }, get wave() { return wave + 1; },
+  get ammo() { return guns[gun]?.ammo; }, get enemies() { return enemies; }, get hero() { return hero; }, guns, boxes, renderer, camera, duo: DUO,
+  get aim() { return aim; }, set aim(a) { aim.set(a.x, 0, a.z).normalize(); mouseAim = false; }, get dashing() { return dashT > 0; }, set frozen(f) { frozen = f; } };
+screen.querySelector("h1").textContent = TITLE;
+try {
+  const [a, b] = await Promise.all([gltf.loadAsync(HERO.file), gltf.loadAsync(ENEMY.file)]);
+  enemyFile = b;
+  hero = new Body(a, true);
+  await world();
+  await arm();
+  hero.root.position.set(0, 0, 4);
+  hero.root.rotation.y = Math.PI;
+  hero.play("legs", "Idle_");
+  renderer.setAnimationLoop(frame);
+  state = "title";
+  show(TITLE, "Tap or press Enter to start");
+} catch (err) {
+  console.error(err);
+  document.getElementById("msg").textContent = err.message;
+}
+</script>
+</body>
+</html>

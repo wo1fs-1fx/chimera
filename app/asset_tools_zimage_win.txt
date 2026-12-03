@@ -1,6 +1,7 @@
-# Z-Image Turbo on Windows (NVIDIA) with diffusers: the Python packages besides PyTorch, which comes
-# first from PyTorch's CUDA 12.6 index (asset_tools.go). Resolved for Windows and Python 3.11 with
-# uv pip compile (Nov 30 2026), nothing newer than Nov 16. diffusers 0.42 needs huggingface_hub 1.x,
+# Z-Image Turbo on a PC with an NVIDIA card, Windows or Linux, with diffusers: the Python packages
+# besides PyTorch, which comes first from PyTorch's CUDA 12.6 index (asset_tools_win.go). Resolved for
+# Windows and for Linux (manylinux 2.35) and Python 3.11 with uv pip compile (Nov 30 and Dec 3 2026),
+# nothing newer than Nov 16: the same list for both. diffusers 0.42 needs huggingface_hub 1.x,
 # so transformers 5: a Python of its own, apart from Hunyuan3D's.
 accelerate==1.16.0
 annotated-doc==0.0.6

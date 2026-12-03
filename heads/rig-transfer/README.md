@@ -6,7 +6,7 @@ A front picture of a character standing like a **rig template** in, and out come
 - `<name>_viewer.html`: double-click to watch the animations (three.js from jsDelivr, so it needs the internet);
 - `<name>_poses.png`: six views in different poses.
 
-Ask with the picture attached: "rig this character". About 3 minutes on an M3 Ultra. The reply gives
+Ask with the picture attached: "rig this character". About 2 minutes on an M3 Ultra. The reply gives
 the seed; "rig this character, seed 4242" makes the same mesh again.
 
 For new characters, draw them from the template's own picture (`templates/<name>/template.png`) with the
@@ -24,21 +24,26 @@ picture Head.
 
 ## The open template (CC0)
 
-`open-male.json` builds a template from Quaternius's public-domain (CC0 1.0) packs, which you can ship:
-download the free "Standard" zips of [Universal Base Characters](https://quaternius.itch.io/universal-base-characters)
-and [Universal Animation Library](https://quaternius.itch.io/universal-animation-library), unpack both
-into `~/assets/quaternius/`, then build it as below. It has 20 animations (idle, walk, run, sprint,
+`templates/open-male/` comes with this Head (and with Chimera): a template built from Quaternius's
+public-domain (CC0 1.0) packs, `LICENSE.txt` beside it. It has 20 animations (idle, walk, run, sprint,
 jump start, loop and land, roll, punch, sword attack, spell cast, get hit, death, interact, and with a
 pistol: idle, aim, aim up and down, shoot and reload), a T-pose, and a dark grey mannequin as its pose
 picture. The third-person shooter skill needs the pistol ones.
 
-## Install (macOS)
+To build it again: download the free "Standard" zips of
+[Universal Base Characters](https://quaternius.itch.io/universal-base-characters) and
+[Universal Animation Library](https://quaternius.itch.io/universal-animation-library), unpack both
+into `~/assets/quaternius/`, then build `open-male.json` as below.
 
-Needs Blender, and the Hunyuan3D 2.1 Mac port set up for the 3D Head (`heads/hunyuan3d-mac`).
+## Install
 
-1. Copy this folder into `~/Library/Application Support/Chimera/plugins/rig-transfer/`.
-2. Copy the 3D Head's `run.py` and `job.py` into its `shape3d/` (a Head can't read another Head's folder).
-3. Build a template (below) into its `templates/`.
+In Chimera: Models → Browse → Picture and 3D tools → Rigged characters → Install. On a Mac with Apple
+silicon, or a Windows or Linux PC with an NVIDIA card. It installs what's missing first (Blender, and
+Hunyuan3D's shape model with the 3D Head), then this Head with its template.
+
+By hand: copy this folder into the heads folder (`~/Library/Application Support/Chimera/plugins/`
+on a Mac), then copy the 3D Head's `run.py` and `job.py` into its `shape3d/` (`heads/hunyuan3d-mac`
+on a Mac, `heads/hunyuan3d-win` on a PC): a Head can't read another Head's folder.
 
 ## Templates
 
@@ -62,8 +67,9 @@ Korea, including to the models it makes.
 
 ## How it works
 
-Hunyuan3D builds a 40,000-triangle mesh from the cut-out picture. Blender turns it to face front and
-places it where the template stands (pixel for pixel when the picture was drawn over the template's),
+Hunyuan3D builds the bare shape from the cut-out picture, untextured: the paint comes from the picture
+here. Blender thins it to 40,000 triangles, unwraps it, turns it to face front and places it where
+the template stands (pixel for pixel when the picture was drawn over the template's),
 copies each vertex's bone weights from the nearest point of the template's body, cuts faces that fuse
 a forearm to the hips or legs, and keeps four weights per vertex. The front is painted from the
 picture, the sides and back from colours spread over the surface, into one matte texture. The

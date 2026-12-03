@@ -1,0 +1,223 @@
+/* Chimera on a phone (phone.js, phone.go): Settings → Your phone, the page opened from a phone,
+   the chat filling the screen on a phone or a narrow window, and full screen where a page's
+   parts can't have it (an iPhone's Safari). */
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+/* ---------- Settings → Your phone ---------- */
+.phone-pair { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 18px; align-items: start; margin: 14px 0 8px; }
+.phone-qr { background: #fff; border-radius: 14px; padding: 6px; line-height: 0; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.phone-qr svg { display: block; width: 100%; height: auto; }
+.phone-how p { margin: 0 0 6px; color: var(--pewter); }
+.phone-how b { color: var(--silver); font-weight: 600; overflow-wrap: anywhere; }
+.phone-code { margin: 4px 0 8px; color: var(--silver); font-size: 30px; font-weight: 600; line-height: 1.1; letter-spacing: .14em; }
+.phone-how .btn.small { margin-left: 6px; }
+.phone-addrs { flex-wrap: wrap; margin: 10px 0 4px; }
+.phone-addrs button { white-space: nowrap; }
+.phone-head { margin-top: 18px; }
+.phone-devs { display: grid; }
+.phone-dev { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--edge-soft); }
+.phone-dev .grow { display: grid; min-width: 0; }
+.phone-dev .fine { margin: 0; }
+.phone-sizes { color: var(--lead); overflow-wrap: anywhere; }
+.phone-warn { color: var(--amber); }
+.phone-urls { overflow-wrap: anywhere; color: var(--lead); }
+.phone-me { margin: 10px 0 0; color: var(--pewter); }
+.phone-me b { color: var(--silver); }
+@media (max-width: 600px) {
+  .phone-pair { grid-template-columns: 1fr; }
+  .phone-qr { width: min(240px, 100%); }
+}
+
+/* ---------- opened from a phone: what only works at the Mac itself isn't offered ---------- */
+html.remote #btn-quit,
+html.remote .row:has(#btn-open-folder),
+html.remote #data-dir,
+html.remote #dock-row,
+html.remote #dock-hint,
+html.remote .row:has([data-setting="app_window"]),
+html.remote .row:has([data-setting="app_window"]) + .fine { display: none !important; }
+
+/* ---------- touch: nothing waits for a hover that never comes ---------- */
+@media (hover: none) {
+  .chat-row .more, .group-head .more, .msg.user .msg-tools { opacity: 1; }
+}
+html.touch .msgbox textarea { font-size: 16px; }
+html.touch .mb-ib, html.touch .mb-send { min-width: 40px; height: 40px; }
+
+/* ---------- a phone's notch and home bar (viewport-fit=cover) ---------- */
+html.touch .bar { height: auto; min-height: calc(60px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+html.touch main { padding-left: max(28px, env(safe-area-inset-left)); padding-right: max(28px, env(safe-area-inset-right)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }
+html.touch .overlay { padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+html.touch .toast { bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
+
+/* ---------- a narrow screen: one row of header ---------- */
+@media (max-width: 760px) {
+  .bar { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto; row-gap: 0; column-gap: 8px; height: auto; min-height: 50px; padding: 0 10px; }
+  html.touch .bar { min-height: calc(50px + env(safe-area-inset-top)); padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+  .brand-name { display: none; }
+  .modes { grid-column: 2; grid-row: 1; justify-self: stretch; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px; }
+  .modes::-webkit-scrollbar { display: none; }
+  .mode { flex: none; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+  .bar-status { grid-column: 3; grid-row: 1; gap: 6px; }
+  #bar-net-name { display: none; } /* the light says it */
+  main { padding: 14px 12px 28px; }
+  html.touch main { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+  .settings .panel { padding: 18px 16px; }
+}
+
+/* ---------- a narrow screen: the sections in one menu (phone.js: .mode-pick) ----------
+   Six sections don't fit across a phone held upright (the Duo's outer screen is 382 px), and a row
+   of them that scrolls sideways is cut at both ends: the one you're on, with a menu of the others. */
+.mode-pick { display: none; }
+@media (max-width: 560px) {
+  .bar .modes { display: none; }
+  .mode-pick {
+    grid-column: 2; grid-row: 1; justify-self: start; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%;
+    height: 36px; padding: 0 10px 0 13px; border: 1px solid var(--edge-soft); border-radius: 10px; background: var(--well);
+    color: var(--silver); font: inherit; font-size: 14px; font-weight: 560; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .mode-pick span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mode-pick svg { width: 15px; height: 15px; flex: none; color: var(--pewter); transition: transform .15s; }
+  .mode-pick[aria-expanded="true"] { background: var(--panel-2); }
+  .mode-pick[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* your own message keeps to its words; what went with it (files, web results) sits under it */
+  .msg.user > .bubble { justify-self: start; }
+}
+html.touch .menu { max-width: calc(100vw - 16px); }
+html.touch .menu button { padding: 11px 12px; font-size: 15px; }
+
+/* ---------- the chat is the screen (phone.js: html.shell) ----------
+   The page is pinned to the window's edges, so a fold, a turn or a page going full screen can't
+   leave it sized for the screen before. Only while the keyboard is up does it follow the visible
+   part's size and place (--vv-h, --vv-top), which the keyboard shrinks and the page doesn't. */
+html.shell, html.shell body { overflow: hidden; overscroll-behavior: none; }
+html.shell body {
+  position: fixed; left: 0; right: 0; top: 0; bottom: 0; height: auto; min-height: 0;
+  display: flex; flex-direction: column;
+}
+html.shell.kb-open body { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
+html.shell .bar { flex: none; position: relative; }
+html.shell main { flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; padding: 0 !important; display: flex; flex-direction: column; }
+html.shell #view-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+html.shell #view-chat > .chat { flex: 1; min-height: 0; height: auto !important; border: 0; border-radius: 0; }
+html.shell .chat-head { padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+html.shell .composer { padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+html.shell.kb-open .composer { padding-bottom: 6px; }
+html.shell .to-bottom { bottom: 120px; right: 14px; }
+@media (max-width: 760px) {
+  html.shell .messages { padding: 16px 12px 12px; gap: 18px; }
+  html.shell .chat-title { max-width: 46%; }
+  html.shell .rail-toggle span { display: none; }
+  .chat.rail-open .rail { width: 100% !important; }
+  .chat.list-drawer .chat-list { width: min(var(--list-w), 92%); }
+  .composer-meta .sel select { max-width: 46vw; }
+}
+
+/* ---------- full screen where a part of the page can't have it (an iPhone's Safari) ---------- */
+html.has-pseudo-full, html.has-pseudo-full body { overflow: hidden; }
+.pseudo-full {
+  position: fixed !important; inset: 0 !important; z-index: 400 !important; margin: 0 !important;
+  width: auto !important; height: auto !important; max-width: none !important; max-height: none !important;
+  border-radius: 0 !important; resize: none !important; background: #0f1113;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.preview.pseudo-full .preview-bar { padding: 8px 12px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.preview.pseudo-full .preview-bar::-webkit-scrollbar { display: none; }
+.preview.pseudo-full .preview-bar > * { flex: none; }
+.preview.pseudo-full .preview-bar .grow { flex: 1 0 0; }
+.model3d.pseudo-full { display: flex !important; flex-direction: column; background: #202327; }
+.model3d.pseudo-full .model3d-stage { flex: 1; height: auto !important; border: 0; border-radius: 0; }
+.model3d.pseudo-full figcaption { margin: 0; padding: 8px 12px; }
+
+/* The first-run card is about setting up the Mac: a phone never shows it. */
+html.remote #setup { display: none !important; }
+
+/* ---------- a page in a chat on a phone: its bars on one row each ---------- */
+html.touch .preview-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+html.touch .preview-bar::-webkit-scrollbar { display: none; }
+html.touch .preview-bar > * { flex: none; }
+@media (max-width: 520px) {
+  html.touch .code-head { flex-wrap: nowrap; padding-left: 10px; }
+  html.touch .code-head .code-lines { display: none; }
+  html.touch .code-tools { overflow-x: auto; scrollbar-width: none; }
+  html.touch .code-tools::-webkit-scrollbar { display: none; }
+  html.touch .code-tools button { padding: 5px 7px; flex: none; }
+  html.touch .preview-bar { gap: 2px; padding: 5px 6px; } /* its four buttons fit across the Duo's outer screen */
+  html.touch .preview-bar .btn.small { padding-left: 8px; padding-right: 8px; }
+}
+
+/* ---------- full screen on a phone: the page gets all of it (phone.js: pfImmersive) ---------- */
+.preview.pseudo-full.immersive { display: block !important; padding: 0 !important; background: #000; }
+.preview.immersive > iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+.preview.immersive > .preview-bar {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 3; border: 0;
+  padding: max(16px, calc(env(safe-area-inset-top) + 7px)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
+  background: rgba(17, 19, 22, .9); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4); transition: transform .22s ease, opacity .22s ease;
+}
+.preview.immersive > .preview-bar > .fine, .preview.immersive > .preview-bar > .grow { display: none; }
+.preview.immersive > .preview-bar [data-code-act="full"] { order: -1; } /* first, away from a phone's own corner buttons */
+.preview.immersive.bar-away > .preview-bar { transform: translateY(-110%); opacity: 0; pointer-events: none; }
+/* The handle: its pill sits a little below the screen's top edge, where iOS keeps touches for its
+   own pull-down (the Duo's pages have no top margin there), and the button around it reaches to
+   the edge and well below the pill. It stays a moment after a tap (grab-held: phone.js), so that
+   tap's own click lands on it, not on the bar sliding in or the game under it. */
+.pf-grab { display: none; }
+.preview.immersive.bar-away > .pf-grab, .preview.immersive.grab-held > .pf-grab {
+  display: block; position: absolute; z-index: 4; top: 0; left: 50%; width: 200px; height: calc(env(safe-area-inset-top) + 64px); margin-left: -100px;
+  padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.preview.immersive.bar-away > .pf-grab::after {
+  content: ""; position: absolute; left: 74px; right: 74px; top: max(25px, calc(env(safe-area-inset-top) + 13px)); height: 6px; border-radius: 3px;
+  background: rgba(255, 255, 255, .8); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 1px 6px rgba(0, 0, 0, .5);
+}
+
+/* Thumb controls over a game played with keys: a stick for the arrow keys, Space and Enter. */
+.tpad { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.tpad-stick {
+  position: absolute; left: 0; bottom: 0; width: 46%; height: 54%; pointer-events: auto; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.tpad-stick i {
+  position: absolute; left: max(84px, calc(env(safe-area-inset-left) + 74px)); top: auto;
+  bottom: max(58px, calc(env(safe-area-inset-bottom) + 30px)); width: 112px; height: 112px; margin: -56px 0 0 -56px;
+  border-radius: 50%; border: 2px solid rgba(255, 255, 255, .34); background: rgba(255, 255, 255, .07);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); transition: opacity .2s;
+}
+.tpad-stick i[style*="top"] { bottom: auto; }
+.tpad-stick i::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%;
+  background: rgba(255, 255, 255, .34); transform: translate(var(--kx, 0px), var(--ky, 0px));
+}
+.tpad-stick.on i { border-color: rgba(255, 255, 255, .55); background: rgba(255, 255, 255, .1); }
+.tpad-stick.on i::after { background: rgba(255, 255, 255, .6); }
+.tpad-b {
+  position: absolute; pointer-events: auto; touch-action: none; padding: 0; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .4); background: rgba(255, 255, 255, .1); color: #fff;
+  font: 600 13px/1 system-ui, -apple-system, sans-serif; text-shadow: 0 1px 2px #000;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.tpad-a { width: 78px; height: 78px; right: max(22px, calc(env(safe-area-inset-right) + 12px)); bottom: max(34px, calc(env(safe-area-inset-bottom) + 14px)); }
+.tpad-e { width: 60px; height: 60px; right: max(112px, calc(env(safe-area-inset-right) + 102px)); bottom: max(96px, calc(env(safe-area-inset-bottom) + 76px)); font-size: 12px; }
+.tpad-b.on { background: rgba(255, 255, 255, .42); border-color: rgba(255, 255, 255, .7); }
+
+/* ---------- the Duo's outer screen: a strip beside the page (phone.js: html.side-strip) ----------
+   The phone keeps a strip down the screen's trailing edge for its own status and camera, outside the
+   page, and fills it with a colour of the page's. So on that screen the page's edge is one colour from
+   top to bottom, the chat's (which the strip takes), and the lines across the page fade out before it. */
+html.side-strip, html.side-strip body,
+html.side-strip .bar, html.side-strip .chat-head, html.side-strip .composer { background: #1e2124; }
+html.side-strip .bar { box-shadow: none; }
+html.side-strip .bar, html.side-strip .chat-head, html.side-strip .composer {
+  border-image: linear-gradient(90deg, var(--edge-soft) calc(100% - 72px), rgba(41, 45, 50, 0)) 1;
+}
+
+/* ---------- a page in a chat on a phone, paused while it's out of sight (phone.js: pfPark) ---------- */
+.preview.parked > iframe { visibility: hidden; }
+.preview.parked { position: relative; }
+.preview.parked::after {
+  content: "Paused while it was out of sight. Tap to run it again."; position: absolute; left: 0; right: 0; bottom: 0; top: var(--parked-top, 44px);
+  display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center;
+  color: var(--lead); font-size: 13px; background: var(--well); cursor: pointer;
+}

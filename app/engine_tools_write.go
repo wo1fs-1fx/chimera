@@ -40,6 +40,9 @@ func (ts *toolSet) write(a toolArgs) (string, string, bool) {
 		return "Say which file: write_file needs its path in the chat's folder.", "Asked to write a file without saying which", true
 	}
 	shownP := "`" + p + "`"
+	if why := ts.notesFileRefused(p); why != "" {
+		return fmt.Sprintf("`%s` wasn't written: %s", p, why), "Didn't write " + shownP + ": a notes file, which a model writes only when you ask for it by name", true
+	}
 	if ts.folder == "" && ts.makeFolder == nil {
 		return "This chat has no folder yet, so there's nowhere to write: the person can pick one (Session, Folder) or attach files, which makes one. " +
 				"Until then, put each file in its own fenced code block with its path in backticks on the line above, and Chimera offers to save them.",

@@ -606,6 +606,9 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 // giveSkills keeps the line with the message and puts it on the history's newest one:
 // the skills it went with, their names, and the style among them (if called).
 func (g *GenManager) giveSkills(gen *generation, history []ChatMessage, line string, names []string, style string) bool {
+	if words := g.putSkillsBeside(gen, names); words != "" { // duo.js beside the page (skills_beside.go)
+		line += "\n\n" + words
+	}
 	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if s.Messages[i].GenID == gen.id && i > 0 && s.Messages[i-1].Role == "user" {

@@ -34,14 +34,33 @@ type DeviceProfile struct {
 	Plugins      []PluginInfo `json:"plugins,omitempty"` // plugins installed here
 }
 
-// usableMemory is how much memory a model can use on this computer.
+// gibToGB turns the memory sizes computers report (RAMGB and VRAMGB count
+// 2^30 bytes, so a 16 GB card says 16) into the decimal GB that model sizes
+// are measured in, as Ollama shows them. Mixing the two made every computer
+// look about 7% smaller than it is: 1.2 GB on a 16 GB card.
+const gibToGB = float64(1<<30) / 1e9
+
+// separateGPU says whether this computer's GPU is a card with memory of its own
+// (an NVIDIA or AMD one): an engine that runs fills it, so the network gets none
+// of Ollama's models meanwhile (node.go's gpuHolders) and an engine's start waits
+// for the network's steps on Ollama (engines.go's launch). A Mac's GPU shares the
+// computer's memory, and a computer without a GPU runs everything on its
+// processor: there Ollama's models are lent beside a running engine, as before
+// engines could be lent, competing with it for memory.
+func (a *App) separateGPU() bool {
+	_, accel := usableMemory(a.sysInfo())
+	return accel != "Apple GPU" && accel != "CPU only"
+}
+
+// usableMemory is how much memory a model can use on this computer, in the
+// decimal GB of ModelInfo.SizeGB.
 func usableMemory(s SysInfo) (float64, string) {
 	if s.OS == "macOS" {
 		share := 0.67 // macOS lets the GPU use about two thirds of RAM on smaller Macs...
 		if s.RAMGB >= 48 {
 			share = 0.75 // ...and about three quarters on bigger ones
 		}
-		return round1(s.RAMGB * share), "Apple GPU"
+		return round1(s.RAMGB * gibToGB * share), "Apple GPU"
 	}
 	best, accel := 0.0, ""
 	for _, g := range s.GPUs {
@@ -61,9 +80,9 @@ func usableMemory(s SysInfo) (float64, string) {
 		}
 	}
 	if best >= 2 { // integrated GPUs report a sliver of memory; Ollama runs those on the CPU
-		return round1(math.Max(0, best-0.5)), accel
+		return round1(math.Max(0, best*gibToGB-0.5)), accel
 	}
-	return round1(s.RAMGB * 0.5), "CPU only"
+	return round1(s.RAMGB * gibToGB * 0.5), "CPU only"
 }
 
 // Memory bandwidth decides generation speed. Most specific names first.
@@ -161,6 +180,24 @@ func (p *PerfStore) Record(model string, st ChatStats) {
 		e.LoadS = round1(float64(st.LoadDuration) / 1e9)
 	}
 	e.Runs++
+	e.Updated = time.Now()
+	p.m[key] = e
+	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {
+		_ = writeFileAtomic(p.path, b)
+	}
+}
+
+// RecordLoad keeps how long a model took to be ready: an engine's server, to start
+// (engines.go), which the network weighs it by while it isn't running.
+func (p *PerfStore) RecordLoad(model string, secs float64) {
+	if secs <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := normModel(model)
+	e := p.m[key]
+	e.LoadS = round1(secs)
 	e.Updated = time.Now()
 	p.m[key] = e
 	if b, err := json.MarshalIndent(p.m, "", "  "); err == nil {

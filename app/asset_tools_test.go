@@ -29,7 +29,7 @@ import (
 // TestBuiltInHeadsMatchTheRepo: the Heads Chimera carries for its installs are the
 // repo's heads/, byte for byte (copy them again with cp -R ../heads/<id> builtin-heads/).
 func TestBuiltInHeadsMatchTheRepo(t *testing.T) {
-	for _, s := range append(append([]assetToolSpec(nil), assetToolSpecs...), assetToolSpecsWin...) {
+	for _, s := range append(append([]assetToolSpec(nil), assetToolSpecs...), assetToolSpecsPC...) {
 		id := s.Head
 		if id == "" {
 			continue // the background remover: no Head of its own
@@ -69,6 +69,9 @@ func TestBuiltInHeadsMatchTheRepo(t *testing.T) {
 				return nil
 			}
 			rel, _ := filepath.Rel(repo, p)
+			if id == "rig-transfer" && gitIgnoredRigFile(filepath.ToSlash(rel)) {
+				return nil // a template built from a paid pack, or the 3D Head's copies: never shipped
+			}
 			if !embedded[filepath.ToSlash(rel)] && !strings.HasPrefix(d.Name(), ".") {
 				t.Errorf("heads/%s/%s isn't in builtin-heads/", id, rel)
 			}
@@ -84,6 +87,12 @@ func TestBuiltInHeadsMatchTheRepo(t *testing.T) {
 			}
 		}
 	}
+}
+
+// gitIgnoredRigFile is what .gitignore keeps out of heads/rig-transfer: any template but the open
+// one, and shape3d/.
+func gitIgnoredRigFile(rel string) bool {
+	return strings.HasPrefix(rel, "shape3d/") || strings.HasPrefix(rel, "templates/") && !strings.HasPrefix(rel, "templates/open-male/")
 }
 
 // ---------- a stand-in Hugging Face and GitHub ----------
@@ -594,7 +603,8 @@ func TestInstallingThePictureAnd3DTools(t *testing.T) {
 	// Chimera starting again: the Heads are there but not looked at yet
 	b := NewApp(r.app.dataDir, 0, 0, "http://127.0.0.1:1")
 	for _, v := range b.assetTools.Views() {
-		if want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready"}[v.ID]; v.State != want || v.Needs != "" {
+		want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready", "rig": "missing", "blender": "missing"}[v.ID]
+		if v.State != want || v.Needs != "" && v.ID != "rig" && v.ID != "blender" {
 			t.Errorf("just started, %s: %s (%q), want %s", v.ID, v.State, v.Needs, want)
 		}
 	}
@@ -753,13 +763,20 @@ func TestAssetToolRoutes(t *testing.T) {
 	}
 	w := do("GET", "/api/asset-tools", false)
 	var list []AssetToolView
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list) != 3 || list[0].ID != "zimage" || list[1].ID != "hunyuan3d" || list[2].ID != "rembg" {
+	var ids []string
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
-	if w := do("POST", "/api/asset-tools/blender/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
+	for _, v := range list {
+		ids = append(ids, v.ID)
+	}
+	if strings.Join(ids, " ") != "zimage hunyuan3d rig blender rembg" {
+		t.Fatalf("list: %v", ids)
+	}
+	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
 		t.Errorf("unknown install: %d %s", w.Code, w.Body)
 	}
-	if w := do("POST", "/api/asset-tools/blender/stop", true); w.Code != 404 {
+	if w := do("POST", "/api/asset-tools/houdini/stop", true); w.Code != 404 {
 		t.Errorf("unknown stop: %d", w.Code)
 	}
 	if w := do("POST", "/api/asset-tools/zimage/install", false); w.Code != 403 {
@@ -768,7 +785,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 3 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 5 {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }
@@ -898,7 +915,7 @@ func TestInstallingOnAWindowsPC(t *testing.T) {
 	r.app.tools.mu.Lock()
 	r.app.tools.plugins["zimage-win"].Err = noSandboxNote
 	r.app.tools.mu.Unlock()
-	if v := r.view("zimage"); v.State != "allow" || v.Note != allowHeadsNote || v.Needs != "" {
+	if v := r.view("zimage"); v.State != "allow" || v.Note != allowHeadsNote() || v.Needs != "" {
 		t.Errorf("waiting for the OK: %+v", v)
 	}
 	// again: nothing to download or install

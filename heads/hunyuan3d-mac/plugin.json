@@ -16,6 +16,7 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "",
+  "gpu": true,
   "env": ["HUNYUAN3D_MAC_DIR", "HF_HUB_CACHE", "U2NET_HOME"],
   "timeout_s": 3600,
 

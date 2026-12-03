@@ -7,7 +7,7 @@ const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8")
 const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
 const from = app.indexOf("// The pages an engine wrote or changed"), to = app.indexOf("// A page from the chat's folder:");
 if (!escLine || from < 0 || to < from) throw new Error("app.js has moved: the page parts aren't where this check looks");
-const { pagesWritten, markLaterPages, pagesHTML } = new Function(escLine + "\n" + app.slice(from, to) + "\nreturn { pagesWritten, markLaterPages, pagesHTML };")();
+const { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages } = new Function(escLine + "\n" + app.slice(from, to) + "\nreturn { pagesWritten, markLaterPages, pagesHTML, readsWeb, markHeldPages };")();
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -52,6 +52,25 @@ h = pagesHTML(first);
 check(/data-preview="manual" data-page-path="fox.html"/.test(h) && h.includes("a later reply changed it again") && h.includes('data-code-act="preview">Show it'), "the earlier reply offers fox.html");
 check(/data-preview="auto" data-page-path="about.html"/.test(h), "about.html is still shown in the earlier reply");
 check(/data-preview="auto" data-page-path="Fox.html"/.test(pagesHTML(later)), "the later reply shows it");
+
+// After the chat read the web, a page a reply writes waits for Show it (web_guard.go): from the
+// message whose results came from the web, or the reply whose own web_search or read_url worked.
+const hits = (coll) => ({ role: "user", content: "q", doc_hits: [{ collection: coll, n: 1 }] });
+check(readsWeb(hits("web")), "a message sent with web results reads the web");
+check(!readsWeb(hits("docs-1")), "one sent with the person's own docs doesn't");
+check(readsWeb(reply([call("web_search", { query: "x" })])) && readsWeb(reply([call("read_url", { url: "https://a.example/" })])), "an engine's search or read does");
+check(!readsWeb(reply([call("web_search", { query: "x" }, { error: true })])), "a search that didn't work doesn't");
+check(!readsWeb(reply([call("write_file", { path: "a.html" })])) && !readsWeb(null) && !readsWeb({ role: "user" }), "nor anything else");
+const chat = [{ role: "user" }, reply([call("write_file", { path: "a.html" }, { file: "a.html" })]), hits("web"), reply([]), { role: "user" }, reply([call("write_file", { path: "b.html" }, { file: "b.html" })])];
+markHeldPages(chat);
+same(chat.map((x) => !!x._held), [false, false, true, true, true, true], "held from the message that read the web on");
+const engine = [{ role: "user" }, reply([call("web_search", { query: "x" }), call("write_file", { path: "c.html" }, { file: "c.html" })])];
+markHeldPages(engine);
+same(engine.map((x) => !!x._held), [false, true], "a reply that searched itself is held");
+h = pagesHTML(chat[1], false);
+check(/data-preview="auto" data-page-path="a.html"/.test(h) && !h.includes("read the web"), "a page from before the web is shown by itself");
+h = pagesHTML(chat[5], true);
+check(/data-preview="manual" data-page-path="b.html"/.test(h) && h.includes("this chat has read the web, so it's shown when you ask") && h.includes('data-code-act="preview" title='), "after it, Show it, with why");
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

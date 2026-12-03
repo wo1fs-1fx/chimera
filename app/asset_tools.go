@@ -17,10 +17,14 @@ package main
 // and Tencent's code at the commits the Studio's script pins, and the port's Python
 // packages as frozen from its working venv (asset_tools_hunyuan3d.txt).
 //
-// Only shapes: game assets ask the 3D Head for untextured meshes, and texturing needs
-// another 15 GB and a compiled extension (the Studio's script still installs it).
-// Mac only for now: on Windows these run through ComfyUI and a Hunyuan3D server, which
-// the panel says.
+// Only shapes: game assets and rigged characters ask the 3D Head for untextured meshes, and
+// texturing needs another 15 GB and a compiled extension (the Studio's script still installs it).
+//
+// On a Mac with Apple silicon, and on a Windows or Linux PC with an NVIDIA card, where each tool
+// is a Python of its own with PyTorch for CUDA (asset_tools_win.go). Rigged characters (Dec 3, the
+// person's ask: "cook them into the app so it just works out of the box") need no download of
+// their own: Chimera carries the rig Head with its template (builtin-heads/rig-transfer), and its
+// install installs what it builds on first, Blender (asset_tools_blender.go) and Hunyuan3D.
 
 import (
 	"archive/tar"
@@ -116,8 +120,10 @@ var hunyuanModel = hfModel{Repo: "tencent/Hunyuan3D-2.1", Rev: "0b94677654c57bb9
 // assetToolSpec is one tool the Models page offers to install.
 type assetToolSpec struct {
 	ID, Name, What, Head, License string
-	From                          string  // where it downloads from, for the page's question
-	SizeGB                        float64 // about what it takes once installed
+	From                          string   // where it downloads from, for the page's question
+	SizeGB                        float64  // about what it takes once installed
+	Deps                          []string // tools it builds on, installed first when they aren't ready
+	Anywhere                      bool     // needs no graphics card: offered wherever there's a build of it
 }
 
 var assetToolSpecs = []assetToolSpec{
@@ -127,24 +133,47 @@ var assetToolSpecs = []assetToolSpec{
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
-	// No Head of its own: rembg's model, which Hunyuan3D's Head (and the rig Head, and a
-	// 3D Head made by hand on the same port) cuts the object out of its picture with.
-	// Hunyuan3D's install gets it too; the person asked for a button of its own (Nov 30).
-	{ID: "rembg", Name: "Background remover", SizeGB: 0.18, From: "rembg's page on GitHub",
-		What:    "Cuts the object out of its picture before a 3D shape is built from it: rembg's u2net model, which the Hunyuan3D Heads use. Hunyuan3D's install gets it too.",
-		License: "U²-Net is under the Apache 2.0 licence."},
+	rigSpec,
+	blenderSpec,
+	rembgSpec,
 }
 
-// assetPlatform is the system the installs are for (tests set "windows/amd64" to try the
-// PC's route on a Mac with stand-ins).
+// rigSpec is rigged characters: the rig Head and its open template, which Chimera carries, on
+// Blender and the 3D Head (Dec 3).
+var rigSpec = assetToolSpec{ID: "rig", Name: "Rigged characters", Head: "rig-transfer", SizeGB: 0.004, Deps: []string{"blender", "hunyuan3d"},
+	From:    "Chimera itself, which carries the rig Head and its template",
+	What:    "Turns a drawing of a character, standing as the template's mannequin does, into a rigged and animated 3D character for games, with 20 animations (walking, running, rolling, sword and pistol moves and more): Hunyuan3D builds its shape, and Blender puts the template's skeleton on it and paints it from the drawing. The template comes with Chimera; Blender and Hunyuan3D 3D shapes are installed first if they aren't.",
+	License: "The template is built from Quaternius's public-domain packs (CC0). Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."}
+
+// rembgSpec has no Head of its own: rembg's model, which Hunyuan3D's Head (and the rig Head, and
+// a 3D Head made by hand on the same port) cuts the object out of its picture with. Hunyuan3D's
+// install gets it too; the person asked for a button of its own (Nov 30).
+var rembgSpec = assetToolSpec{ID: "rembg", Name: "Background remover", SizeGB: 0.18, From: "rembg's page on GitHub",
+	What:    "Cuts the object out of its picture before a 3D shape is built from it: rembg's u2net model, which the Hunyuan3D Heads use. Hunyuan3D's install gets it too.",
+	License: "U²-Net is under the Apache 2.0 licence."}
+
+// assetPlatform is the system the installs are for (tests set "windows/amd64" or "linux/amd64"
+// to try a PC's route on a Mac with stand-ins).
 var assetPlatform = runtime.GOOS + "/" + runtime.GOARCH
 
 func assetOnWindows() bool { return assetPlatform == "windows/amd64" }
 
-// toolSpecs is the tools this system installs: a Mac's, or a Windows PC's (asset_tools_win.go).
+// assetOnPC: a Windows or Linux PC with an Intel or AMD processor, whose tools run on an NVIDIA
+// card (asset_tools_win.go).
+func assetOnPC() bool { return assetPlatform == "windows/amd64" || assetPlatform == "linux/amd64" }
+
+// assetWhere is this computer, as the page says it.
+func assetWhere() string {
+	if strings.HasPrefix(assetPlatform, "darwin/") {
+		return "this Mac"
+	}
+	return "this PC"
+}
+
+// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go).
 func toolSpecs() []assetToolSpec {
-	if assetOnWindows() {
-		return assetToolSpecsWin
+	if assetOnPC() {
+		return assetToolSpecsPC
 	}
 	return assetToolSpecs
 }
@@ -159,35 +188,49 @@ func assetToolSpecOf(id string) (assetToolSpec, bool) {
 }
 
 // assetToolsUnsupported says why the installs can't run on this computer ("" on a Mac
-// with Apple silicon).
+// with Apple silicon, or a Windows or Linux PC).
 func assetToolsUnsupported() string {
 	switch {
-	case assetPlatform == "darwin/arm64", assetOnWindows():
+	case assetPlatform == "darwin/arm64", assetOnPC():
 		return ""
 	case strings.HasPrefix(assetPlatform, "windows/"):
 		return "These installs need a Windows PC with an Intel or AMD processor and an NVIDIA card."
+	case strings.HasPrefix(assetPlatform, "linux/"):
+		return "These installs need a Linux PC with an Intel or AMD processor and an NVIDIA card."
 	case strings.HasPrefix(assetPlatform, "darwin/"):
 		return "These need a Mac with Apple silicon."
 	}
-	return "These installs are for Macs with Apple silicon and Windows PCs with NVIDIA cards for now."
+	return "These installs are for Macs with Apple silicon, and Windows and Linux PCs with NVIDIA cards."
 }
 
-// assetToolsWhyNot is assetToolsUnsupported, and on Windows a PC with no NVIDIA card.
+// assetToolsWhyNot is assetToolsUnsupported, and on a PC one with no NVIDIA card.
 func (a *App) assetToolsWhyNot() string {
 	if why := assetToolsUnsupported(); why != "" {
 		return why
 	}
-	if assetOnWindows() && runtime.GOOS == "windows" && !a.hasNvidia() {
+	if assetOnPC() && runtime.GOOS+"/"+runtime.GOARCH == assetPlatform && !a.hasNvidia() {
+		if runtime.GOOS == "linux" {
+			return "These need an NVIDIA graphics card with NVIDIA's own driver, and Chimera found none on this PC (nvidia-smi lists none)."
+		}
 		return "These need an NVIDIA graphics card, and Chimera found none on this PC."
 	}
 	return ""
+}
+
+// assetToolWhyNot says why one tool can't be installed here ("" when it can).
+func (a *App) assetToolWhyNot(s assetToolSpec) string {
+	if s.Anywhere {
+		return blenderUnsupported()
+	}
+	return a.assetToolsWhyNot()
 }
 
 // assetToolPaths is where each part goes, as the Heads look for them (their environment
 // variables first).
 type assetToolPaths struct {
 	home, mflux, hub, port, u2net, uv string
-	zimageWin, hunyuanWin             string // a Windows PC's tools (asset_tools_win.go)
+	zimageWin, hunyuanWin             string // a PC's tools (asset_tools_win.go)
+	blenderDir                        string // where Blender's install keeps its download, and on a PC Blender
 }
 
 func (a *App) assetToolPaths() assetToolPaths {
@@ -208,6 +251,7 @@ func (a *App) assetToolPaths() assetToolPaths {
 
 		zimageWin:  env("ZIMAGE_WIN_DIR", filepath.Join(home, "chimera-tools", "zimage-win")),
 		hunyuanWin: env("HUNYUAN3D_WIN_DIR", filepath.Join(home, "chimera-tools", "hunyuan3d-win")),
+		blenderDir: filepath.Join(home, "chimera-tools", "blender"),
 	}
 }
 
@@ -253,11 +297,12 @@ type toolNeed struct {
 
 func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	var n toolNeed
-	if assetOnWindows() && id != "rembg" {
-		n = a.winNeed(id, p)
-		id = "" // the Head's part below
+	if assetOnPC() && (id == "zimage" || id == "hunyuan3d") {
+		return a.pcNeed(id, p)
 	}
 	switch id {
+	case "blender":
+		return a.blenderNeed(p)
 	case "zimage":
 		if !fileExists(p.mflux) {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
@@ -286,11 +331,16 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	return n
 }
 
-// assetToolNeeds is what an install of a tool would add, its Head included.
+// assetToolNeeds is what an install of a tool would add, its Head included (not what it
+// builds on: AssetTools.needs adds that).
 func (a *App) assetToolNeeds(spec assetToolSpec, p assetToolPaths) toolNeed {
 	n := a.assetToolNeed(spec.ID, p)
 	if spec.Head != "" && a.tools != nil && a.tools.Plugin(spec.Head) == nil && !a.headOnDisk(spec.Head) {
-		n.parts = append(n.parts, "its Head")
+		if spec.ID == "rig" {
+			n.parts = append(n.parts, "the rig Head with its template (from Chimera)")
+		} else {
+			n.parts = append(n.parts, "its Head")
+		}
 	}
 	return n
 }
@@ -315,10 +365,11 @@ type AssetToolView struct {
 	Note    string        `json:"note,omitempty"`  // why it isn't ready (the Head's own words when nothing's missing)
 	Needs   string        `json:"needs,omitempty"` // what an install would add
 	NeedGB  float64       `json:"need_gb,omitempty"`
-	FreeGB  float64       `json:"free_gb,omitempty"`
+	FreeGB  float64       `json:"free_gb,omitempty"` // 0 when it isn't known
 	SizeGB  float64       `json:"size_gb"`
 	License string        `json:"license,omitempty"`
 	From    string        `json:"from,omitempty"`
+	Where   string        `json:"where"` // "this Mac" or "this PC"
 	Job     *AssetToolJob `json:"job,omitempty"`
 }
 
@@ -364,64 +415,121 @@ func (t *AssetTools) Views() []AssetToolView {
 	if t == nil {
 		return nil
 	}
-	why := t.app.assetToolsWhyNot()
 	p := t.app.assetToolPaths()
 	free := freeSpace(p.home)
 	specs := toolSpecs()
 	out := make([]AssetToolView, 0, len(specs))
 	for _, s := range specs {
-		v := AssetToolView{ID: s.ID, Name: s.Name, What: s.What, License: s.License, SizeGB: s.SizeGB, From: s.From}
-		if why != "" {
-			v.State, v.Note = "unsupported", why
-			out = append(out, v)
-			continue
-		}
-		var head *installedPlugin
-		if t.app.tools != nil && s.Head != "" {
-			head = t.app.tools.Plugin(s.Head)
-		}
-		need := t.app.assetToolNeeds(s, p)
-		ready := head != nil && head.Err == "" && head.Probe.Have
-		if s.Head == "" { // nothing to probe: what's on disk says
-			ready = len(need.parts) == 0
-		}
-		v.Job = t.jobView(s.ID)
-		switch {
-		case v.Job != nil && (v.Job.State == "running" || v.Job.State == "waiting"):
-			v.State = v.Job.State
-		case ready:
-			v.State = "ready"
-		case v.Job != nil && v.Job.State == "failed":
-			v.State, v.Note = "failed", v.Job.Error
-		case v.Job != nil && v.Job.State == "stopped":
-			v.State = "stopped"
-		case head == nil && s.Head != "" && t.app.headOnDisk(s.Head) && len(need.parts) == 0:
-			v.State = "checking" // just started: the Head is there, not looked at yet
-		case head != nil && head.Err == noSandboxNote && head.Probe.Have && len(need.parts) == 0:
-			// installed on Windows, where a Head runs only once the person allows it
-			v.State, v.Note = "allow", allowHeadsNote
-		default:
-			v.State = "missing"
-		}
-		if !ready {
-			if len(need.parts) > 0 {
-				v.Needs = andList(need.parts)
-			} else if head != nil && v.Note == "" && v.State != "allow" {
-				v.Note = pluginNote(head)
-			}
-			v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
-			v.FreeGB = float64(free) / 1e9
-		}
-		out = append(out, v)
+		out = append(out, t.view(s, p, free))
 	}
 	return out
+}
+
+// view is one tool as the Models page shows it.
+func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetToolView {
+	v := AssetToolView{ID: s.ID, Name: s.Name, What: s.What, License: s.License, SizeGB: s.SizeGB, From: s.From, Where: assetWhere()}
+	if why := t.app.assetToolWhyNot(s); why != "" {
+		v.State, v.Note = "unsupported", why
+		return v
+	}
+	var head *installedPlugin
+	if t.app.tools != nil && s.Head != "" {
+		head = t.app.tools.Plugin(s.Head)
+	}
+	need := t.needs(s, p)
+	ready := head != nil && head.Err == "" && head.Probe.Have
+	own := s.Head != "" && t.app.ownHead(s.Head)
+	switch {
+	case s.ID == "blender":
+		_, _, ready = t.app.blenderNow()
+	case s.Head == "": // nothing to probe: what's on disk says
+		ready = len(need.parts) == 0
+	}
+	v.Job = t.jobView(s.ID)
+	switch {
+	case v.Job != nil && (v.Job.State == "running" || v.Job.State == "waiting"):
+		v.State = v.Job.State
+	case ready:
+		v.State = "ready"
+	case v.Job != nil && v.Job.State == "failed":
+		v.State, v.Note = "failed", v.Job.Error
+	case v.Job != nil && v.Job.State == "stopped":
+		v.State = "stopped"
+	case head == nil && s.Head != "" && t.app.headOnDisk(s.Head) && len(need.parts) == 0:
+		v.State = "checking" // just started: the Head is there, not looked at yet
+	case head != nil && head.Err == noSandboxNote && head.Probe.Have && len(need.parts) == 0:
+		// installed where Chimera can't sandbox Heads: one runs only once the person allows it
+		v.State, v.Note = "allow", allowHeadsNote()
+	default:
+		v.State = "missing"
+	}
+	if ready && s.ID == "blender" {
+		v.Note = t.app.blenderNote() // which Blender it is
+	}
+	if !ready {
+		if len(need.parts) > 0 {
+			v.Needs = andList(need.parts)
+		}
+		if v.Note == "" && v.State != "allow" {
+			switch {
+			case s.ID == "blender":
+				v.Note = t.app.blenderNote()
+			case own && head != nil && len(need.parts) == 0:
+				v.Note = "Your own " + s.Head + " Head is installed here, which Chimera leaves as it is. It says: " + pluginNote(head)
+			case head != nil && len(need.parts) == 0:
+				v.Note = pluginNote(head)
+			}
+		}
+		v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
+		v.FreeGB = float64(free) / 1e9
+	}
+	return v
+}
+
+// ready says whether a tool is installed: ready to use, or on a PC waiting only for the
+// person's OK to run Heads unsandboxed.
+func (t *AssetTools) ready(id string) bool {
+	s, ok := assetToolSpecOf(id)
+	if !ok {
+		return false
+	}
+	v := t.view(s, t.app.assetToolPaths(), 0)
+	return v.State == "ready" || v.State == "allow"
+}
+
+// needs is what installing a tool would add, with what it builds on that isn't ready yet
+// (unless its Head is someone's own, which Chimera leaves as it is: that one needs what it needs).
+func (t *AssetTools) needs(s assetToolSpec, p assetToolPaths) toolNeed {
+	own := t.app.assetToolNeeds(s, p)
+	if s.Head != "" && t.app.ownHead(s.Head) {
+		return own
+	}
+	var n toolNeed
+	for _, dep := range s.Deps {
+		d, ok := assetToolSpecOf(dep)
+		if !ok || t.ready(dep) {
+			continue
+		}
+		dn := t.needs(d, p)
+		n.parts = append(n.parts, d.Name)
+		n.bytes, n.room = n.bytes+dn.bytes, n.room+dn.room
+	}
+	n.parts = append(n.parts, own.parts...)
+	n.bytes, n.room = n.bytes+own.bytes, n.room+own.room
+	return n
 }
 
 // assetToolsMargin is room an install leaves free besides what it takes.
 const assetToolsMargin = 2_000_000_000
 
-// allowHeadsNote is what an installed tool on Windows still waits for: the person's OK.
-const allowHeadsNote = "Installed. Windows has no sandbox Chimera trusts, so Heads run on this PC only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
+// allowHeadsNote is what an installed tool still waits for where Chimera can't sandbox Heads:
+// the person's OK.
+func allowHeadsNote() string {
+	if strings.HasPrefix(assetPlatform, "linux/") {
+		return "Installed. Chimera can't sandbox Heads on this PC: it needs bubblewrap (sudo apt install bubblewrap on Ubuntu), the better fix. Until then Heads run here only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
+	}
+	return "Installed. Windows has no sandbox Chimera trusts, so Heads run on this PC only once you allow them: Settings → Advanced → Heads → Run Heads without a sandbox. That's your call: they then run with your normal permissions."
+}
 
 func (t *AssetTools) jobView(id string) *AssetToolJob {
 	t.mu.Lock()
@@ -449,35 +557,45 @@ func (t *AssetTools) jobView(id string) *AssetToolJob {
 }
 
 // Install starts installing what a tool still lacks, or queues it behind the install
-// running now.
+// running now; what it builds on that isn't ready is queued before it.
 func (t *AssetTools) Install(id string) error {
-	if why := t.app.assetToolsWhyNot(); why != "" && t.uvOverride == "" {
-		return errors.New(why)
-	}
 	spec, ok := assetToolSpecOf(id)
 	if !ok {
 		return fmt.Errorf("there's no tool called %q", id)
 	}
+	if why := t.app.assetToolWhyNot(spec); why != "" && t.uvOverride == "" {
+		return errors.New(why)
+	}
 	p := t.app.assetToolPaths()
-	need := t.app.assetToolNeeds(spec, p)
-	if free := freeSpace(p.home); free > 0 && free < need.bytes+need.room+assetToolsMargin {
-		where := "this Mac"
-		if assetOnWindows() {
-			where = "this PC"
+	var first []string
+	for _, dep := range spec.Deps {
+		if !t.ready(dep) && !(spec.Head != "" && t.app.ownHead(spec.Head)) {
+			first = append(first, dep)
 		}
+	}
+	need := t.needs(spec, p)
+	if free := freeSpace(p.home); free > 0 && free < need.bytes+need.room+assetToolsMargin {
 		return fmt.Errorf("%s needs about %s free on %s, and it has %s. Make some room and try again.",
-			spec.Name, gbWords(need.bytes+need.room+assetToolsMargin), where, gbWords(free))
+			spec.Name, gbWords(need.bytes+need.room+assetToolsMargin), assetWhere(), gbWords(free))
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if r := t.jobs[id]; r != nil && (r.state == "running" || r.state == "waiting") {
-		return nil
+	for _, dep := range first {
+		t.queueLocked(dep)
 	}
-	t.jobs[id] = &assetJobRun{state: "waiting", started: time.Now()}
-	t.queue = append(t.queue, id)
+	t.queueLocked(id)
 	t.startNextLocked()
 	go t.app.notify()
 	return nil
+}
+
+// queueLocked puts an install in the queue, unless it's running or waiting already.
+func (t *AssetTools) queueLocked(id string) {
+	if r := t.jobs[id]; r != nil && (r.state == "running" || r.state == "waiting") {
+		return
+	}
+	t.jobs[id] = &assetJobRun{state: "waiting", started: time.Now()}
+	t.queue = append(t.queue, id)
 }
 
 func (t *AssetTools) startNextLocked() {
@@ -572,15 +690,20 @@ func (t *AssetTools) setPhase(r *assetJobRun, s string) {
 func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) error {
 	p := t.app.assetToolPaths()
 	var err error
+	spec, _ := assetToolSpecOf(id)
 	switch {
-	case id == "zimage" && assetOnWindows():
-		err = t.installZImageWin(ctx, p, r)
-	case id == "hunyuan3d" && assetOnWindows():
-		err = t.installHunyuanWin(ctx, p, r)
+	case id == "zimage" && assetOnPC():
+		err = t.installZImagePC(ctx, p, r)
+	case id == "hunyuan3d" && assetOnPC():
+		err = t.installHunyuanPC(ctx, p, r)
 	case id == "zimage":
 		err = t.installZImage(ctx, p, r)
 	case id == "hunyuan3d":
 		err = t.installHunyuan(ctx, p, r)
+	case id == "blender":
+		err = t.installBlender(ctx, p, r)
+	case id == "rig" && !t.app.ownHead(spec.Head):
+		err = t.depsReady(spec)
 	case id == "rembg":
 		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
 		r.prog.reset(u2netSize)
@@ -589,7 +712,6 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	if err != nil {
 		return err
 	}
-	spec, _ := assetToolSpecOf(id)
 	if spec.Head == "" {
 		return nil
 	}
@@ -608,8 +730,27 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		return nil // installed: on Windows it waits for the person to allow Heads (state "allow")
 	case pl.Err != "":
 		return errors.New(pl.Err)
+	case !pl.Probe.Have && t.app.ownHead(spec.Head):
+		return errors.New("your own " + spec.Head + " Head is installed here, which Chimera leaves as it is, and it says: " + strings.Join(pl.Probe.Missing, "; "))
 	case !pl.Probe.Have:
 		return errors.New("everything is installed, but its Head says: " + strings.Join(pl.Probe.Missing, "; "))
+	}
+	return nil
+}
+
+// depsReady says which tool a tool builds on isn't installed (its own install, queued before
+// this one, failed or was stopped).
+func (t *AssetTools) depsReady(s assetToolSpec) error {
+	for _, dep := range s.Deps {
+		if t.ready(dep) {
+			continue
+		}
+		d, _ := assetToolSpecOf(dep)
+		why := ""
+		if j := t.jobView(dep); j != nil && j.Error != "" {
+			why = " (" + j.Error + ")"
+		}
+		return fmt.Errorf("%s needs %s, which isn't installed%s. Install it on its own row, then this one", s.Name, d.Name, why)
 	}
 	return nil
 }
@@ -757,8 +898,11 @@ func (t *AssetTools) uvPath(ctx context.Context, p assetToolPaths, r *assetJobRu
 		return "", err
 	}
 	name, size, sum := "uv-aarch64-apple-darwin.tar.gz", uvTarSize, uvTarSHA256
-	if assetOnWindows() {
+	switch {
+	case assetOnWindows():
 		name, size, sum = "uv-x86_64-pc-windows-msvc.zip", uvZipSize, uvZipSHA256
+	case assetOnPC():
+		name, size, sum = "uv-x86_64-unknown-linux-gnu.tar.gz", uvLinuxSize, uvLinuxSHA256
 	}
 	archive := filepath.Join(dir, name)
 	url := githubBase + "/astral-sh/uv/releases/download/" + uvVersion + "/" + name
@@ -955,13 +1099,41 @@ func (a *App) headOnDisk(id string) bool {
 	return id != "" && fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json"))
 }
 
+// headDir is where the Head of that ID is installed here ("" when it isn't).
+func (a *App) headDir(id string) string {
+	if a.tools != nil {
+		if p := a.tools.Plugin(id); p != nil {
+			return p.Dir
+		}
+	}
+	if a.headOnDisk(id) {
+		return filepath.Join(a.dataDir, "plugins", id)
+	}
+	return ""
+}
+
+// ownHead says whether the Head of that ID installed here is someone's own, which
+// installBuiltinHead leaves as it is: not the one Chimera carries, nor an older copy Chimera put
+// there that nobody changed since (FX4's rig Head built on ComfyUI, Dec 3, is one).
+func (a *App) ownHead(id string) bool {
+	dir := a.headDir(id)
+	if dir == "" {
+		return false
+	}
+	have := cachedHeadSum(dir)
+	if have == embeddedHeadSum(id) {
+		return false
+	}
+	rec := a.builtinHeadsRecord()
+	return rec[id] == "" || have != rec[id] || filepath.Dir(dir) != filepath.Join(a.dataDir, "plugins")
+}
+
 // installBuiltinHead puts one of Chimera's own Heads (builtin-heads/) into the heads
 // folder, or brings the copy there up to date when it's one Chimera put there and nobody
 // changed since (as Chimera's own skills are kept up to date, skills.go). Any other Head of
 // that ID, the person's own copy or one they changed, stays as it is.
 func (a *App) installBuiltinHead(id string) (string, error) {
-	src := "builtin-heads/" + id
-	if _, err := fs.Stat(builtinHeads, src+"/plugin.json"); err != nil {
+	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil {
 		return "", fmt.Errorf("Chimera has no Head called %s", id)
 	}
 	plugins := filepath.Join(a.dataDir, "plugins")
@@ -978,14 +1150,14 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 		switch {
 		case have == want:
 		case rec[id] != "" && have == rec[id] && filepath.Dir(dst) == plugins:
-			if err := writeBuiltinHead(src, dst); err != nil {
+			if err := writeBuiltinHead(id, dst); err != nil {
 				return "", err
 			}
 			log.Printf("asset tools: brought Chimera's own %s Head up to date", id)
 		default:
 			return dst, nil // not Chimera's copy as it put it there: left alone
 		}
-	} else if err := writeBuiltinHead(src, dst); err != nil {
+	} else if err := writeBuiltinHead(id, dst); err != nil {
 		return "", err
 	}
 	rec[id] = want
@@ -1011,24 +1183,66 @@ func (t *AssetTools) UpdateHeads() {
 	}
 }
 
-// writeBuiltinHead writes an embedded Head into dst: beside it first, then in its place.
-func writeBuiltinHead(src, dst string) error {
-	tmp := dst + ".partial"
-	_ = os.RemoveAll(tmp)
+// headExtras are files a Head gets from another of Chimera's Heads when it's installed: the rig
+// Head builds its shapes with this computer's 3D Head's own scripts, copied into its shape3d/,
+// since a Head can't read another Head's folder. path in the Head → path in builtin-heads/.
+func headExtras(id string) map[string]string {
+	if id != "rig-transfer" {
+		return nil
+	}
+	three := "hunyuan3d-mac"
+	if assetOnPC() {
+		three = "hunyuan3d-win"
+	}
+	return map[string]string{"shape3d/run.py": three + "/run.py", "shape3d/job.py": three + "/job.py"}
+}
+
+// builtinHeadFiles is one of Chimera's own Heads as it's installed on this computer: its files
+// (path → bytes), with headExtras.
+func builtinHeadFiles(id string) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	src := "builtin-heads/" + id
 	err := fs.WalkDir(builtinHeads, src, func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err != nil || d.IsDir() {
 			return err
-		}
-		to := filepath.Join(tmp, filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(name, src), "/")))
-		if d.IsDir() {
-			return os.MkdirAll(to, 0o755)
 		}
 		b, err := builtinHeads.ReadFile(name)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(to, b, 0o644)
+		files[strings.TrimPrefix(name, src+"/")] = b
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	for to, from := range headExtras(id) {
+		b, err := builtinHeads.ReadFile("builtin-heads/" + from)
+		if err != nil {
+			return nil, err
+		}
+		files[to] = b
+	}
+	return files, nil
+}
+
+// writeBuiltinHead writes one of Chimera's own Heads into dst: beside it first, then in its place.
+func writeBuiltinHead(id, dst string) error {
+	files, err := builtinHeadFiles(id)
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".partial"
+	_ = os.RemoveAll(tmp)
+	for name, b := range files {
+		to := filepath.Join(tmp, filepath.FromSlash(name))
+		if err = os.MkdirAll(filepath.Dir(to), 0o755); err == nil {
+			err = os.WriteFile(to, b, 0o644)
+		}
+		if err != nil {
+			break
+		}
+	}
 	if err == nil {
 		_ = os.RemoveAll(dst) // the copy it replaces, or a folder of that name without a plugin.json
 		err = os.Rename(tmp, dst)
@@ -1056,19 +1270,52 @@ func (a *App) saveBuiltinHeadsRecord(rec map[string]string) {
 }
 
 // embeddedHeadSum and dirHeadSum hash a Head's files (their paths and bytes; hidden files
-// and Python's caches left out), the same way for the one Chimera carries and a copy on disk.
+// and Python's caches left out), the same way for the one Chimera carries, as it's installed on
+// this computer, and a copy on disk.
 func embeddedHeadSum(id string) string {
-	files := map[string][]byte{}
-	src := "builtin-heads/" + id
-	_ = fs.WalkDir(builtinHeads, src, func(name string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			b, _ := builtinHeads.ReadFile(name)
-			files[strings.TrimPrefix(name, src+"/")] = b
+	key := assetPlatform + "\x00" + id
+	if v, ok := embeddedSums.Load(key); ok {
+		return v.(string)
+	}
+	files, _ := builtinHeadFiles(id)
+	sum := headFilesSum(files)
+	embeddedSums.Store(key, sum)
+	return sum
+}
+
+var embeddedSums sync.Map // the platform and a Head's ID → embeddedHeadSum (what Chimera carries doesn't change)
+
+// cachedHeadSum is dirHeadSum, worked out again only when the Head's files change (their names,
+// sizes or times): the Models page asks on every look, and the rig Head holds 3.6 MB.
+func cachedHeadSum(dir string) string {
+	h := sha256.New()
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if p != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "__pycache__") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info, err := d.Info(); err == nil && !d.IsDir() {
+			fmt.Fprintf(h, "%s\x00%d\x00%d\x00", p, info.Size(), info.ModTime().UnixNano())
 		}
 		return nil
 	})
-	return headFilesSum(files)
+	stamp := hex.EncodeToString(h.Sum(nil))
+	if v, ok := dirSums.Load(dir); ok {
+		if c := v.([2]string); c[0] == stamp {
+			return c[1]
+		}
+	}
+	sum := dirHeadSum(dir)
+	dirSums.Store(dir, [2]string{stamp, sum})
+	return sum
 }
+
+var dirSums sync.Map // a Head's folder → [its files' stamp, dirHeadSum]
 
 func dirHeadSum(dir string) string {
 	files := map[string][]byte{}

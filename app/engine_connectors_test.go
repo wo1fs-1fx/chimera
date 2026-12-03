@@ -89,7 +89,7 @@ func TestToolSetOneStaysAsItWent(t *testing.T) {
 	if !strings.HasPrefix(string(engineToolDefsEdit), strings.TrimSuffix(string(engineToolDefsSkills), "\n]")) {
 		t.Fatal("set 4 doesn't start with set 3's nine, as they were")
 	}
-	if toolSetVersion != toolSetAssets || toolDefTokens != toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
+	if toolSetVersion != toolSetWeb || toolDefTokens != toolDefTokensFor(toolSetWeb) || toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
 		toolDefTokensFor(toolSetSkills) <= toolDefTokensFor(toolSetMake) || toolDefTokensFor(toolSetMake) <= toolDefTokensFor(toolSetRead) {
 		t.Fatalf("new chats: set %d, %d tokens", toolSetVersion, toolDefTokens)
 	}
@@ -184,7 +184,7 @@ func TestAChatKeepsItsToolSet(t *testing.T) {
 	if c := s2.Messages[len(s2.Messages)-1].Rounds[0].Calls[0]; c.Error || c.Shown != "Wrote `made.txt` (new, 1 line)" {
 		t.Fatalf("the write: %+v", c)
 	}
-	if v := a.sessionView(s2); v.ToolSet != toolSetVersion || len(v.ToolNames) != 12 {
+	if v := a.sessionView(s2); v.ToolSet != toolSetVersion || len(v.ToolNames) != 14 {
 		t.Fatalf("after the update the page is told %+v", v)
 	}
 

@@ -262,7 +262,7 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 	}
 	before := 0
 	for _, msg := range sess.Messages[1:upto] {
-		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.SkillLine+msg.DocsLine) + 64
+		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.TimeLine+msg.SkillLine+msg.DocsLine) + 64
 		if engine == "" {
 			continue
 		}

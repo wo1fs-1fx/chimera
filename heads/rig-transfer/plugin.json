@@ -2,7 +2,7 @@
   "chimera_plugin": 1,
   "id": "rig-transfer",
   "name": "Rigging and animations",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "summary": "Rigs a figure from its front picture: a skeleton, skinning and animations, copied from a base rig.",
   "when_to_use": "Someone attaches a front picture of a character and asks to rig it, give it a skeleton, or make it an animated character for a game.",
   "when_not_to_use": "3D models of objects or vehicles, new pictures, questions about a picture, anything that wants words back.",
@@ -35,8 +35,10 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "",
+  "gpu": true,
   "env": [
     "HUNYUAN3D_MAC_DIR",
+    "HUNYUAN3D_WIN_DIR",
     "HF_HUB_CACHE",
     "U2NET_HOME"
   ],

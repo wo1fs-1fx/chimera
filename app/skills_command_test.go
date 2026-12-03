@@ -123,7 +123,7 @@ func TestCalledStylesAndSkillsGoWithTheMessage(t *testing.T) {
 	if strings.Contains(string(pick), "/signal") || strings.Contains(string(pick), `"signal"`) {
 		t.Fatalf("the picker saw the style: %s", pick)
 	}
-	if !strings.HasPrefix(sent, "/signal make a racing game\n\n[Chimera: the person asked for the Signal style with /signal. Chimera also picked the alpha skill to build with.") ||
+	if !strings.HasPrefix(sent, "/signal make a racing game\n\n"+s.Messages[0].TimeLine+"\n\n[Chimera: the person asked for the Signal style with /signal. Chimera also picked the alpha skill to build with.") ||
 		!strings.Contains(sent, "## The Signal style: its notes") || !strings.Contains(sent, "## The Signal style: its style sheet, from its sample page\n\n```css\n:root { --ink: #0d0e0f;") ||
 		!strings.Contains(sent, "## The skill alpha: templates/alpha.html, tested as it is") || strings.Contains(sent, "a sample page in it, tested") || strings.Contains(sent, "tests/signal.test.js") {
 		t.Fatalf("the message went as %q", sent)
@@ -173,7 +173,7 @@ func TestCalledStylesAndSkillsGoWithTheMessage(t *testing.T) {
 
 	// A name nobody has goes as written.
 	s, sent = send(chatReq{Message: "/nosuchthing hello"})
-	if sent != "/nosuchthing hello" || s.Messages[0].Style != "" || len(s.Messages[0].Skills) != 0 {
+	if sent != "/nosuchthing hello\n\n"+s.Messages[0].TimeLine || s.Messages[0].Style != "" || len(s.Messages[0].Skills) != 0 {
 		t.Fatalf("an unknown name: %q %+v", sent, s.Messages[0])
 	}
 
@@ -209,10 +209,10 @@ func TestEnginesGetWhatsCalled(t *testing.T) {
 	msgs := lastRequest(t, logPath)["messages"].([]any)
 	_, last := msgText(msgs[len(msgs)-1])
 	last = asTyped(last)
-	if !strings.HasPrefix(last, "/signal a page for my farm\n\n[Chimera: the person asked for the Signal style with /signal.") || !strings.Contains(last, "a sample page in it, tested as it is") {
+	s, _ := a.sessions.Get(gen.sessionID)
+	if !strings.HasPrefix(last, "/signal a page for my farm\n\n"+s.Messages[0].TimeLine+"\n\n[Chimera: the person asked for the Signal style with /signal.") || !strings.Contains(last, "a sample page in it, tested as it is") {
 		t.Fatalf("the engine got %q", last)
 	}
-	s, _ := a.sessions.Get(gen.sessionID)
 	if s.Messages[0].Style != "signal" || s.Title != "a page for my farm" {
 		t.Fatalf("saved as %+v, titled %q", s.Messages[0], s.Title)
 	}

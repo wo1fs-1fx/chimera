@@ -29,7 +29,7 @@ func TestToolSetFive(t *testing.T) {
 			t.Errorf("%s changed: %s", name, c.got)
 		}
 	}
-	if toolSetVersion != toolSetAssets || toolList(toolSetAssets) != "list_files, read_file, search_files, look_at, write_file, run_script, check_page, ask_computer, read_skill, edit_file, make_assets and asset_status" {
+	if toolSetVersion != toolSetWeb || toolList(toolSetAssets) != "list_files, read_file, search_files, look_at, write_file, run_script, check_page, ask_computer, read_skill, edit_file, make_assets and asset_status" {
 		t.Fatalf("new chats: set %d, %s", toolSetVersion, toolList(toolSetAssets))
 	}
 	five, four := string(toolDefsFor(toolSetAssets)), string(toolDefsFor(toolSetEdit))
@@ -490,10 +490,10 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	if len(a.shelf.List()) != 4 {
 		t.Errorf("on the shelf: %d", len(a.shelf.List()))
 	}
-	// The engine was asked with set 5 and told what make_assets does.
+	// The engine was asked with the newest set, which has make_assets, and told what it does.
 	b, _ := os.ReadFile(logPath)
-	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentenceAssets) {
-		t.Error("the engine wasn't given set 5")
+	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentenceWeb) || !strings.Contains(string(b), "make_assets has Chimera make the models") {
+		t.Error("the engine wasn't given make_assets")
 	}
 }
 

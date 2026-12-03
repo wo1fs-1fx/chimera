@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -168,6 +169,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			Folder  *string   `json:"folder"`
 			NoNotes *bool     `json:"no_notes"` // your notes switched off (or on again) for this chat
 			Docs    *[]string `json:"docs"`     // the collections it answers from (docs_chat.go); [] for none
+			Web     *bool     `json:"web"`      // its messages searched for on the web when they need it (web_chat.go), or not
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -206,6 +208,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 			if req.NoNotes != nil {
 				s.NoNotes = *req.NoNotes
+			}
+			if req.Web != nil {
+				s.NoWeb = !*req.Web
 			}
 		})
 		if err != nil {
@@ -573,7 +578,11 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	if (rel == "" || rel == "index.html") && pg.file == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(pg.html))
+		page := pg.html
+		if onPhonePreview(r) {
+			page = withPhoneScript(page) // thumb controls for a game played with keys (phone_preview.go)
+		}
+		_, _ = w.Write([]byte(page))
 		return
 	}
 	if pg.folder == "" {
@@ -612,6 +621,13 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	default:
 		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
+	if onPhonePreview(r) && isPageFile(full) && st.Size() <= previewMax {
+		if b, err := io.ReadAll(io.LimitReader(f, previewMax+1)); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(withPhoneScript(string(b))))
+			return
+		}
 	}
 	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 }

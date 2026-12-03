@@ -213,3 +213,4 @@ paste the contract and the TEMPLATE, and describe your tool's command or API.
 - [ ] Every setting has a sensible default.
 - [ ] *Give up after* is long enough for the slowest run, but not hours more.
 - [ ] Its server (if any) starts with your computer, or you start it before you Connect.
+- [ ] If it needs most of the GPU (pictures, video, 3D), its `plugin.json` says `"gpu": true`, so it takes turns with an engine on a computer with a graphics card of its own. Add it by hand; the maker keeps it when you change the Head.

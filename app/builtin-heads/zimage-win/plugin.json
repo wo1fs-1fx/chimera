@@ -49,6 +49,7 @@
   "entry": "run.py",
   "interpreter": "python3",
   "network": "",
+  "gpu": true,
   "env": [
     "ZIMAGE_WIN_DIR"
   ],

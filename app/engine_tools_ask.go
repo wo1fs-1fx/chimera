@@ -62,7 +62,7 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 	var others []DeviceView
 	if _, _, _, snap := app.node.view(app.ollama != nil && app.ollama.Running()); snap != nil {
 		for _, d := range snap.Devices {
-			if d.ID != cfg.DeviceID && d.Online && d.Lending && d.OllamaOK {
+			if d.ID != cfg.DeviceID && d.Online && d.Lending && d.runsModels() {
 				others = append(others, d)
 			}
 		}

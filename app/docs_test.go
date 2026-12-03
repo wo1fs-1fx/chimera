@@ -389,7 +389,7 @@ func TestDocsInAChat(t *testing.T) {
 	sent := lastSent()
 	if len(s.Docs) != 1 || s.Docs[0] != c.ID || len(u.DocHits) == 0 || u.DocHits[0].N != 1 || u.DocHits[0].Heading != "Kubota KX033-4 › Bucket" ||
 		!strings.HasPrefix(u.DocsLine, `[Chimera: passages from the person's own documents ("Machines")`) || !strings.Contains(sent, "\n\n[1] Machines/kx033.md · Kubota KX033-4 › Bucket\n```\nThe standard bucket is 450 mm wide") ||
-		!strings.HasPrefix(sent, "How wide is the KX033's bucket?\n\n[Chimera: passages") {
+		!strings.HasPrefix(sent, "How wide is the KX033's bucket?\n\n"+u.TimeLine+"\n\n[Chimera: passages") || u.TimeLine == "" {
 		t.Fatalf("the message went with %d passages: %s", len(u.DocHits), sent)
 	}
 	if fmt.Sprint(r.Cites) != "[1]" || !strings.Contains(r.Note, "It cited [9], which isn't one of the") {

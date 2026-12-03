@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Picture maker Head for Chimera, for Windows PCs with an NVIDIA card: words in, a picture out,
+"""Picture maker Head for Chimera, for PCs with an NVIDIA card (Windows or Linux): words in, a picture out,
 with Z-Image Turbo run by diffusers on the GPU. With a picture attached it reworks that picture
 instead (diffusers' image-to-image), keeping as much of its layout as "keep" says.
 
 Chimera installs what it needs from Models → Browse → Picture and 3D tools: a Python of its own with
-PyTorch for CUDA and diffusers, and the model as plain files, in %USERPROFILE%\\chimera-tools\\zimage-win.
+PyTorch for CUDA and diffusers, and the model as plain files, in ~/chimera-tools/zimage-win
+(%USERPROFILE%\\chimera-tools\\zimage-win on Windows).
 No server: each job starts that Python on job.py, which loads the model, makes the pictures and exits.
 This file is the part Chimera runs; it needs the standard library only. It reads its options the
 way the Mac Head (zimage-mac) does, so a request means the same on either.
@@ -76,7 +77,7 @@ def progress(fraction, message):
 
 
 def venv_python():
-    """The tool's own Python: Scripts\\python.exe on Windows (bin/python where tests make it)."""
+    """The tool's own Python: Scripts\\python.exe on Windows, bin/python on Linux."""
     for p in (os.path.join(TOOL, "venv", "Scripts", "python.exe"), os.path.join(TOOL, "venv", "bin", "python")):
         if os.path.isfile(p):
             return p
@@ -120,7 +121,7 @@ def model_missing():
 
 def link_dirs(path):
     """The folders a chain of symlinks passes through, ending with the Python install it points at:
-    what a sandbox has to let the job read (a Mac's, when this Head is tried there; Windows has none)."""
+    what a sandbox has to let the job read (bubblewrap's on Linux, a Mac's when this Head is tried there; Windows has none)."""
     dirs, p = [], path
     for _ in range(16):
         dirs.append(os.path.dirname(p))
