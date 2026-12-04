@@ -209,6 +209,8 @@ paste the contract and the TEMPLATE, and describe your tool's command or API.
 ## Before you lend it
 
 - [ ] *When the pool should use it* says the cases in people's words, and *Not for* rules out the near misses.
+      A word of a request found only in *Not for* counts against the Head, so don't put the words of its own
+      job there ("3D models of objects" in a rig Head's *Not for* counts against "a rigged 3D model").
 - [ ] Try works with a request that should use it, with the picture types people will send.
 - [ ] Every setting has a sensible default.
 - [ ] *Give up after* is long enough for the slowest run, but not hours more.

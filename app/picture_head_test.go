@@ -5,14 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"testing"
 )
 
 // The picture Head (heads/zimage-mac), the 3D Head (heads/hunyuan3d-mac) and the rig Head
 // (heads/rig-transfer) all take pictures, so their words have to keep them apart: each is
-// offered first for its own requests, and never for another's (between offered Heads, star
-// ratings decide).
+// offered first for its own requests, and never for another's (star ratings only decide
+// between Heads that match a request about as well).
 func TestThePictureHeadAndThe3DHeadGetTheirOwnRequests(t *testing.T) {
 	load := func(dir string) PluginInfo {
 		var m PluginManifest
@@ -23,30 +22,15 @@ func TestThePictureHeadAndThe3DHeadGetTheirOwnRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return PluginInfo{ID: m.ID, Name: m.Name, Summary: m.Summary, WhenToUse: m.WhenToUse, Tags: m.Tags,
-			TaskKinds: m.TaskKinds, Accepts: m.Accepts, OptionalInput: m.OptionalInput}
+		return PluginInfo{ID: m.ID, Name: m.Name, Summary: m.Summary, WhenToUse: m.WhenToUse, WhenNotToUse: m.WhenNotToUse,
+			Tags: m.Tags, TaskKinds: m.TaskKinds, Accepts: m.Accepts, OptionalInput: m.OptionalInput, Have: true}
 	}
 	heads := []PluginInfo{load("zimage-mac"), load("hunyuan3d-mac"), load("rig-transfer")}
-	// The Heads a request would offer, best first, as localPluginCandidates ranks them.
+	// The Heads a request would offer, best first, as Offline ranks them (and the hub, before ratings).
 	ranked := func(text, mime string) []string {
-		terms := pluginTerms(text, mime != "")
-		type scored struct {
-			id  string
-			rel float64
-		}
-		var out []scored
-		for _, p := range heads {
-			if mime != "" && !acceptsType(p.Accepts, mime) || mime == "" && len(p.Accepts) > 0 && !p.OptionalInput {
-				continue
-			}
-			if rel := pluginRelevance(terms, p); len(terms) == 0 || rel >= pluginMinRelevance {
-				out = append(out, scored{p.ID, rel})
-			}
-		}
-		sort.SliceStable(out, func(i, j int) bool { return out[i].rel > out[j].rel })
 		var ids []string
-		for _, s := range out {
-			ids = append(ids, s.id)
+		for _, c := range pluginCandidatesFrom(heads, text, mime) {
+			ids = append(ids, c.ID)
 		}
 		return ids
 	}

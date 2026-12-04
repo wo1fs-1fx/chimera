@@ -182,8 +182,10 @@ def main():
           json.dumps({k: {f: v.get(f) for f in ("status", "rated", "stars", "uses", "version")} for k, v in ent.items()}))
     check("2. the plugin was verified by its first run", ent.get("demo-shadow", {}).get("status") == "verified", ent.get("demo-shadow", {}).get("status"))
 
-    # ---- 3: the rating now decides between the two relevant plugins ----
-    evs = chat(A_UI, dict(image_body("add a soft studio shadow"), session_id=sid))
+    # ---- 3: the rating now decides between the two plugins, which match "add a shadow" equally ----
+    # (stars pick only between plugins that match about as well: "add a soft studio shadow" still goes to
+    # demo-shadow, which matches it much better, 1.25 against 0.50, whatever its stars)
+    evs = chat(A_UI, dict(image_body("add a shadow"), session_id=sid))
     plugin_ev = next((e for e in evs if e["type"] == "plugin"), {})
     check("3. the better-rated relevant plugin is picked", plugin_ev.get("plugin") == "demo-shadow-b" and evs[-1]["type"] == "done",
           json.dumps(plugin_ev) + " / " + " ".join(e.get("reason", "") for e in evs if e["type"] == "note"))

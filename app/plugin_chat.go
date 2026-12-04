@@ -1,7 +1,8 @@
 package main
 
 // A chat message that comes with a picture is a job for a plugin. The app asks
-// the hub which plugins fit the request (relevant ones, best rated first) and
+// the hub which plugins fit the request (the most relevant first, the best rated
+// among those that match about as well; rankPluginCandidates) and
 // runs the plugin on whichever computer has it. That computer also lets a model
 // of its own turn the request's words into the plugin's options ("light from
 // the left, darker shadow"), so asking for someone else's plugin never spins up
@@ -207,7 +208,8 @@ func (a *App) runPluginHere(ctx context.Context, gen *generation, p PluginCandid
 
 // choosePlugin picks the plugin for a request: the network's answer when this
 // computer is in one (relevant plugins on the devices the request may run on,
-// best rated first), otherwise the most relevant plugin installed here.
+// ranked by rankPluginCandidates), otherwise the best of those installed here,
+// ranked the same way.
 func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginScope) (pluginChoice, string, error) {
 	if a.config().Joined() && !scope.Offline {
 		if c, err := a.node.client(); err == nil {
@@ -218,7 +220,7 @@ func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginS
 				best := cands[0]
 				why := ""
 				if len(cands) > 1 {
-					why = fmt.Sprintf("%d Heads could do this; %s is the best rated.", len(cands), best.Name)
+					why = fmt.Sprintf("%d Heads could do this; %s fits it best.", len(cands), best.Name)
 				}
 				return pluginChoice{PluginCandidate: best}, why, nil
 			}
@@ -281,7 +283,7 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 	if strings.TrimSpace(text) == "" { // a picture alone: nothing to ask about
 		choice := &pluginChoice{PluginCandidate: best, local: local}
 		if len(cands) > 1 {
-			choice.why = fmt.Sprintf("%d Heads could do this; %s is the best rated.", len(cands), best.Name)
+			choice.why = fmt.Sprintf("%d Heads could do this; %s fits it best.", len(cands), best.Name)
 		}
 		return choice
 	}
@@ -297,7 +299,7 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 	}
 	choice := &pluginChoice{PluginCandidate: best, local: local}
 	if len(cands) > 1 {
-		choice.why = fmt.Sprintf("%d Heads could do this; %s is the best rated.", len(cands), best.Name)
+		choice.why = fmt.Sprintf("%d Heads could do this; %s fits it best.", len(cands), best.Name)
 	}
 	return choice
 }
@@ -479,7 +481,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 		}
 		choice := &pluginChoice{PluginCandidate: best, local: local, why: use.why, use: use.kind}
 		if len(group) > 1 {
-			reason := "is the best rated"
+			reason := "fits it best"
 			if use.kind == "edit" && slices.Contains(best.Caps, "image-edit") {
 				reason = "edits pictures"
 			}
@@ -591,10 +593,19 @@ func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notH
 	return ans.Use, true
 }
 
+// localPluginCandidates are the Heads installed here that could run a request,
+// best first: what Offline picks from.
 func (a *App) localPluginCandidates(text, mime string) []PluginCandidate {
+	return pluginCandidatesFrom(a.tools.PluginInfos(), text, mime)
+}
+
+// pluginCandidatesFrom lists the Heads among ps that could run a request (its
+// words, and a picture of type mime or none) the way the hub would rank them
+// with no ratings: the same relevance, the same minimum, the same order.
+func pluginCandidatesFrom(ps []PluginInfo, text, mime string) []PluginCandidate {
 	terms := pluginTerms(text, mime != "")
 	var out []PluginCandidate
-	for _, p := range a.tools.PluginInfos() {
+	for _, p := range ps {
 		if !p.Have {
 			continue
 		}
@@ -604,15 +615,16 @@ func (a *App) localPluginCandidates(text, mime string) []PluginCandidate {
 		if mime == "" && len(p.Accepts) > 0 && !p.OptionalInput {
 			continue
 		}
-		rel := pluginRelevance(terms, p)
+		match := pluginMatch(terms, p)
+		rel := relevanceOf(match)
 		if len(terms) > 0 && rel < pluginMinRelevance {
 			continue
 		}
 		out = append(out, PluginCandidate{ID: p.ID, Name: p.Name, Version: p.Version, Summary: p.Summary,
 			WhenToUse: p.WhenToUse, Accepts: p.Accepts, Produces: p.Produces, Caps: p.Caps, Options: p.Options,
-			Devices: 1, Relevance: rel, Score: pluginPriorStars})
+			Devices: 1, Relevance: rel, Score: pluginPriorStars, match: match})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Relevance > out[j].Relevance })
+	rankPluginCandidates(out)
 	return out
 }
 

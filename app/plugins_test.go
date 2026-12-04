@@ -50,16 +50,28 @@ func TestPluginSearchRelevanceThenRating(t *testing.T) {
 	if got[0].ID != "perspective-shadow" {
 		t.Fatalf("unrated: the more relevant plugin should lead, got %s", got[0].ID)
 	}
-	// Ratings decide between relevant plugins: quick-shadow gets 5s, perspective 2s and 3s.
+	// Ratings decide between plugins that match about as well: quick-shadow gets 5s, perspective 2s and 3s.
 	for _, r := range []int{5, 5, 5} {
 		h.ratePluginLocked("quick-shadow", r)
 	}
 	for _, r := range []int{2, 3} {
 		h.ratePluginLocked("perspective-shadow", r)
 	}
+	got = h.pluginCandidatesLocked(asker, "add a shadow", "image/png", false, pluginScope{})
+	if len(got) != 2 || got[0].ID != "quick-shadow" || got[0].Rating != 5 || got[0].Rated != 3 {
+		t.Fatalf("the better rated of two plugins that match equally should lead: %+v", got)
+	}
+	// Not over one that matches much better: a soft studio shadow under a machine is
+	// perspective-shadow's job (1.25 before the cap, quick-shadow 0.75).
 	got = h.pluginCandidatesLocked(asker, "add a soft studio shadow under this machine", "image/png", false, pluginScope{})
-	if got[0].ID != "quick-shadow" || got[0].Rating != 5 || got[0].Rated != 3 {
-		t.Fatalf("the better rated plugin should lead: %+v", got[0])
+	if got[0].ID != "perspective-shadow" || got[1].ID != "quick-shadow" {
+		t.Fatalf("the much more relevant plugin should still lead: %+v", got)
+	}
+	// Relevance is compared before the cap: both match "a drop shadow for this studio product photo"
+	// fully (1.00 shown), but perspective-shadow matches more of it (1.42 against 1.00).
+	got = h.pluginCandidatesLocked(asker, "a drop shadow for this studio product photo", "image/png", false, pluginScope{})
+	if len(got) != 2 || got[0].ID != "perspective-shadow" || got[0].Relevance != 1 || got[1].Relevance != 1 {
+		t.Fatalf("the plugin that matches more of the request should lead: %+v", got)
 	}
 	// An irrelevant request finds neither shadow plugin.
 	if got := h.pluginCandidatesLocked(asker, "make this picture bigger and sharper", "image/png", false, pluginScope{}); len(got) != 1 || got[0].ID != "upscale" {
@@ -88,7 +100,7 @@ func TestPluginSearchKeepsToRunOnAndOnlyMine(t *testing.T) {
 	for _, r := range []int{5, 5, 5} {
 		h.ratePluginLocked(theirs.ID, r)
 	}
-	const q = "can u turn this into a textured 3d model"
+	const q = "can u turn this into a 3d mesh" // both match it about as well (1.25 and 1.17), so the stars decide
 	if got := h.pluginCandidatesLocked(asker, q, "image/png", false, pluginScope{}); len(got) != 2 || got[0].ID != theirs.ID {
 		t.Fatalf("anywhere: want both, the better rated first, got %+v", got)
 	}

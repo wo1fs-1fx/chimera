@@ -7,7 +7,7 @@ are, and the pool routes requests to it. The person asking needs nothing install
 
 When someone asks for what a Head makes, Chimera prefers the Head over an AI model — a deterministic
 tool that does one job well beats a general model guessing (a real shadow render beats an image model's
-idea of a shadow). Star ratings decide between Heads that could all do a job, and **the Head's owner
+idea of a shadow). Star ratings decide between Heads that fit a job about as well, and **the Head's owner
 earns credits for bridging the gap**: half the run's charge again, never less than 0.1 per run for
 someone else, plus 1 credit each time someone else rates the result 4 or 5 stars.
 
@@ -122,7 +122,7 @@ logic between calls. Copy `TEMPLATE/`, rename the folder to your id, edit `plugi
 | `id` | `^[a-z0-9][a-z0-9-]{1,47}$`, unique in the pool |
 | `name`, `summary` | Shown to people; also matched against requests (the name weighs most) |
 | `when_to_use`, `tags`, `task_kinds` | Matched against requests. The fastest model also reads `when_to_use` to decide whether a words-only request is a job for this Head, so write the cases in the words people use |
-| `when_not_to_use` | Shown in the Library ("Not for: …") |
+| `when_not_to_use` | Shown in the Library ("Not for: …"). A word of a request found here, and nowhere in the fields above, counts against the Head, so name the near misses in the words people use ("whole scenes or rooms"). Words in brackets don't count: use them to say who does it instead ("(a 3D model Head does those)") |
 | `accepts` | MIME types of a picture the Head takes (`image/*` works). **Empty = words only**, no file needed |
 | `optional_input` | `true`: works both with a picture and from words alone |
 | `produces` | MIME types it returns; the asker keeps only these (`image/png`, `image/*`, `model/gltf-binary`, `model/*`, `audio/*`, `text/plain`, …) |
@@ -146,7 +146,8 @@ The entry script's contract:
 | `CHIMERA_CACHE` | a folder kept between runs (models, analyses) |
 
 How a request reaches a Head: with a picture attached, the hub lists Heads that accept that picture
-type and match the words, best rated first, and the top one runs. With words only, the same list is
+type and match the words, the most relevant first (star ratings decide between Heads that match about
+as well, and a word the Head says it's not for counts against it), and the top one runs. With words only, the same list is
 made from Heads that need no picture; then the pool's fastest model is asked, with the Head's own
 description in front of it, *should this tool handle the request?* — so "generate an image of a red
 car" goes to the image Head and "how does image generation work?" stays a conversation. Picking a

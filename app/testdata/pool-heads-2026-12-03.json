@@ -1,0 +1,294 @@
+[
+  {
+    "id": "hunyuan3d-mac",
+    "name": "Hunyuan3D textured 3D model from a picture",
+    "summary": "A textured 3D model (GLB with a PBR material) of the object in one picture, made with Hunyuan3D 2.1 on this Mac's GPU, with a four-view preview picture.",
+    "when_to_use": "Someone attaches a picture of a single object and asks for a 3D model, mesh, GLB, asset or printable model of it, textured or not — for Blender, a game, AR, 3D printing.",
+    "when_not_to_use": "Pictures of whole scenes, rooms or several objects, anything without a picture, or 2D edits like shadows, backgrounds and upscaling.",
+    "tags": [
+      "3d",
+      "3d model",
+      "mesh",
+      "glb",
+      "texture",
+      "textured",
+      "pbr",
+      "hunyuan3d",
+      "image to 3d",
+      "asset",
+      "blender"
+    ],
+    "task_kinds": [
+      "mesh-generation"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": false,
+    "produces": [
+      "model/gltf-binary",
+      "image/png"
+    ],
+    "device": "FX3"
+  },
+  {
+    "id": "zimage-mac",
+    "name": "Z-Image Turbo pictures",
+    "summary": "A photo-quality picture from words, or a new version of an attached picture that keeps its layout. Z-Image Turbo, on this Mac's GPU.",
+    "when_to_use": "Someone asks to make, generate, draw, paint or render a picture, image, photo, illustration, artwork, wallpaper or poster from a description, or attaches a picture and asks for a new version of it, another style, a photographic look or a variation.",
+    "when_not_to_use": "3D meshes, studio shadows for product shots, questions about a picture, writing code or web pages, anything that wants words back.",
+    "tags": [
+      "generate",
+      "image",
+      "picture",
+      "photo",
+      "photograph",
+      "draw",
+      "paint",
+      "painting",
+      "illustration",
+      "artwork",
+      "wallpaper",
+      "poster",
+      "variation",
+      "version",
+      "restyle",
+      "style",
+      "watercolor",
+      "watercolour",
+      "sketch",
+      "realistic",
+      "photorealistic",
+      "cinematic",
+      "z-image",
+      "text to image"
+    ],
+    "task_kinds": [
+      "image-generation"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": true,
+    "produces": [
+      "image/png"
+    ],
+    "device": "FX3"
+  },
+  {
+    "id": "comfyui-3d",
+    "name": "3D model from a picture or words",
+    "summary": "A textured 3D model (GLB with PBR materials) of the object in a picture, or of something described in words, made with Pixal3D and TRELLIS.2 in ComfyUI on this computer.",
+    "when_to_use": "Someone asks for a 3D model, mesh, GLB, 3D asset or printable model: of the object in a picture they attach (or the picture just made), or of something they describe (\"a 3D model of a rubber duck\"). Also \"turn this into 3D\" or \"make it a 3D mesh\".",
+    "when_not_to_use": "Pictures, changes to a picture, rigging or animating a character, whole scenes or rooms, and anything that wants words back.",
+    "tags": [
+      "3d",
+      "3d model",
+      "mesh",
+      "glb",
+      "textured",
+      "pbr",
+      "image to 3d",
+      "text to 3d",
+      "asset",
+      "game asset",
+      "blender",
+      "3d print",
+      "pixal3d",
+      "trellis"
+    ],
+    "task_kinds": [
+      "mesh-generation"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": true,
+    "produces": [
+      "model/gltf-binary"
+    ],
+    "device": "FX4"
+  },
+  {
+    "id": "comfyui-image",
+    "name": "ComfyUI image generation",
+    "summary": "Generates a picture from a text description with the model set up in ComfyUI on this computer, or edits a picture it is given by following an instruction (add, remove or change something in it).",
+    "when_to_use": "Someone asks to generate, make, draw, render or create an image, picture, illustration, concept art, wallpaper or photo of something from a description, or to change a picture: add, remove, replace or restyle something in it (\"add a goblin driving\", \"make it night\", \"change the truck to red\").",
+    "when_not_to_use": "Questions about images, describing what a picture shows, or anything that wants words back.",
+    "tags": [
+      "generate",
+      "image",
+      "picture",
+      "draw",
+      "render",
+      "illustration",
+      "concept art",
+      "text to image",
+      "edit",
+      "image edit",
+      "add to picture",
+      "change picture",
+      "stable diffusion",
+      "sdxl",
+      "flux"
+    ],
+    "task_kinds": [
+      "image-generation",
+      "image-editing"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": true,
+    "produces": [
+      "image/png"
+    ],
+    "device": "FX4"
+  },
+  {
+    "id": "comfyui-music",
+    "name": "ACE-Step music generation",
+    "summary": "Makes a song or instrumental track (MP3) from a description of its style, with lyrics sung if given, using ACE-Step 1.5 XL Turbo in ComfyUI on this computer.",
+    "when_to_use": "Someone asks to generate, make, compose or write a song, music, a track, a beat, a jingle, a loop, background music, a soundtrack or an instrumental, with or without lyrics.",
+    "when_not_to_use": "Speech or a voice reading text, sound effects, editing or remixing an audio file they attached, questions about music, or anything that wants words back.",
+    "tags": [
+      "generate",
+      "music",
+      "song",
+      "track",
+      "beat",
+      "instrumental",
+      "lyrics",
+      "soundtrack",
+      "jingle",
+      "compose",
+      "audio",
+      "text to music",
+      "ace-step"
+    ],
+    "task_kinds": [
+      "music-generation"
+    ],
+    "optional_input": false,
+    "produces": [
+      "audio/*"
+    ],
+    "device": "FX4"
+  },
+  {
+    "id": "comfyui-video",
+    "name": "Video from a picture or words",
+    "summary": "A short video (MP4, 3 seconds at 24 frames a second, up to 5) that brings a picture to life, or of something described in words, made with Wan 2.2 in ComfyUI on this computer.",
+    "when_to_use": "Someone asks for a video, clip, animation or moving version of a picture they attach (or the picture just made): \"make it move\", \"animate this\", \"turn this into a video\", \"make the car drive away\". Or a short video of something they describe.",
+    "when_not_to_use": "Pictures, changes to a picture, 3D models, music or sound, editing a video they already have, and anything that wants words back.",
+    "tags": [
+      "video",
+      "animate",
+      "animation",
+      "clip",
+      "motion",
+      "moving",
+      "image to video",
+      "text to video",
+      "mp4",
+      "wan"
+    ],
+    "task_kinds": [
+      "video-generation"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": true,
+    "produces": [
+      "video/mp4"
+    ],
+    "device": "FX4"
+  },
+  {
+    "id": "rig-transfer",
+    "name": "Rigging and animations",
+    "summary": "Rigs a figure from its front picture: a skeleton, skinning and animations, copied from a base rig.",
+    "when_to_use": "Someone attaches a front picture of a character and asks to rig it, give it a skeleton, or make it an animated character for a game.",
+    "when_not_to_use": "3D models of objects or vehicles, new pictures, questions about a picture, anything that wants words back.",
+    "tags": [
+      "rig",
+      "rigged",
+      "rigging",
+      "skeleton",
+      "bones",
+      "skinned",
+      "animate",
+      "animated",
+      "animation",
+      "playable"
+    ],
+    "task_kinds": [
+      "rigging"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": false,
+    "produces": [
+      "image/png",
+      "text/html",
+      "model/gltf-binary"
+    ],
+    "device": "FX4"
+  },
+  {
+    "id": "room-3d",
+    "name": "3D room scene from a photo",
+    "summary": "Rebuilds the room in a photo as a 3D scene: every piece of furniture becomes its own textured, game-ready object, placed where the photo shows it, rendered in Blender (EEVEE) and saved as one GLB of the whole room.",
+    "when_to_use": "Someone attaches a photo of a room or an indoor space (an office, a bedroom, a kitchen, a shop) and asks to turn it into a 3D scene, environment or game level, to rebuild or recreate the room in 3D or in Blender, or to make everything in the room 3D.",
+    "when_not_to_use": "A single object or a character (a 3D model Head does those), new pictures or changes to a picture, outdoor landscapes, rigging, anything that wants words back.",
+    "tags": [
+      "room",
+      "3d room",
+      "3d scene",
+      "scene",
+      "interior",
+      "environment",
+      "level",
+      "game level",
+      "layout",
+      "furniture",
+      "office",
+      "bedroom",
+      "kitchen",
+      "living room",
+      "space",
+      "rebuild",
+      "reconstruct",
+      "recreate",
+      "diorama"
+    ],
+    "task_kinds": [
+      "scene-reconstruction"
+    ],
+    "accepts": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ],
+    "optional_input": false,
+    "produces": [
+      "model/gltf-binary",
+      "image/jpeg"
+    ],
+    "device": "FX4"
+  }
+]

@@ -3,8 +3,8 @@ package main
 // The network's plugins as the hub sees them: what the online devices say they
 // have installed, one library entry per plugin (where people's star ratings
 // for its results collect), and the search a requester's app uses to pick a
-// plugin for a request: only plugins relevant to what was asked, and among
-// those the best rated.
+// plugin for a request: only plugins relevant to what was asked, the most
+// relevant first, and the best rated among those that match about as well.
 
 import (
 	"encoding/json"
@@ -23,6 +23,8 @@ const (
 	pluginStarBonus  = 1.0 // …plus this many credits each time someone else rates its result 4 or 5 stars
 
 	pluginMinRelevance = 0.25 // at least one solid match with what the plugin says it does
+	pluginNotForCost   = 1.5  // a word the plugin says it's not for costs what a word of its summary earns
+	pluginRatingBand   = 0.2  // ratings decide only between plugins this close in relevance (one weak word)
 	pluginPriorStars   = 3.5  // a plugin starts as if it had two 3.5-star ratings, so one
 	pluginPriorWeight  = 2.0  // lucky 5 doesn't beat a plugin with a long record of 4s
 )
@@ -60,6 +62,8 @@ type PluginCandidate struct {
 	Uses      int             `json:"uses"`
 	EntryID   string          `json:"entry_id,omitempty"`
 	Status    string          `json:"status,omitempty"`
+
+	match float64 // Relevance before the cap, which the ranking compares (rankPluginCandidates)
 }
 
 func clampFloat(v, lo, hi float64) float64 {
@@ -260,8 +264,15 @@ func pluginTerms(q string, withInput bool) []string {
 	return out
 }
 
-// pluginRelevance is how well a request's words match what a plugin says it does.
-func pluginRelevance(terms []string, p PluginInfo) float64 {
+// pluginMatch is how well a request's words match what a plugin says it does,
+// before relevanceOf caps it. Each word counts where it's found
+// first: the name 3, tags 2.5, the summary 1.5, when to use 1, so two strong
+// matches make 1. A word found in none of those but in what the plugin says
+// it's not for counts against it: comfyui-3d's "whole scenes or rooms" against
+// "a 3D model of this room". There it must be the word itself, perhaps with an
+// ending ("rooms"), and words in brackets don't count: they say who does it
+// instead ("a 3D model Head does those"), not what's left out.
+func pluginMatch(terms []string, p PluginInfo) float64 {
 	if len(terms) == 0 {
 		return 0
 	}
@@ -269,6 +280,7 @@ func pluginRelevance(terms []string, p PluginInfo) float64 {
 	tags := strings.ToLower(strings.Join(append(append([]string{}, p.Tags...), p.TaskKinds...), " "))
 	summary := strings.ToLower(p.Summary)
 	when := strings.ToLower(p.WhenToUse)
+	notFor := strings.ToLower(withoutBrackets(p.WhenNotToUse))
 	sum := 0.0
 	for _, t := range terms {
 		switch {
@@ -280,9 +292,72 @@ func pluginRelevance(terms []string, p PluginInfo) float64 {
 			sum += 1.5
 		case strings.Contains(when, t):
 			sum += 1
+		case mentions(notFor, []string{t}):
+			sum -= pluginNotForCost
 		}
 	}
-	return round2(math.Min(1, sum/6)) // two strong matches make a plugin fully relevant
+	return sum / 6
+}
+
+// relevanceOf is a pluginMatch from 0 to 1: the relevance a candidate shows,
+// and what pluginMinRelevance is checked against.
+func relevanceOf(match float64) float64 { return round2(clampFloat(match, 0, 1)) }
+
+// withoutBrackets is s without what's in round brackets.
+func withoutBrackets(s string) string {
+	var b strings.Builder
+	depth := 0
+	for _, r := range s {
+		switch {
+		case r == '(':
+			if depth == 0 {
+				b.WriteByte(' ')
+			}
+			depth++
+		case r == ')' && depth > 0:
+			depth--
+		case depth == 0:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// rankPluginCandidates puts the best candidate first. The most relevant lead,
+// compared before the cap; the star rating decides only between candidates
+// within pluginRatingBand of the most relevant one left, then relevance, uses
+// and the ID. So a well rated Head doesn't take requests it only half matches,
+// and between Heads that match about as well, people's stars still pick. The
+// hub ranks with this, and so does Offline (pluginCandidatesFrom), where every
+// Head has the same prior and no uses.
+func rankPluginCandidates(cs []PluginCandidate) {
+	sort.Slice(cs, func(i, j int) bool {
+		if cs[i].match != cs[j].match {
+			return cs[i].match > cs[j].match
+		}
+		return cs[i].ID < cs[j].ID
+	})
+	for start := 0; start < len(cs); {
+		end := start + 1
+		for end < len(cs) && cs[start].match-cs[end].match <= pluginRatingBand {
+			end++
+		}
+		group := cs[start:end]
+		sort.Slice(group, func(i, j int) bool {
+			a, b := group[i], group[j]
+			if a.Score != b.Score {
+				return a.Score > b.Score
+			}
+			if a.match != b.match {
+				return a.match > b.match
+			}
+			if a.Uses != b.Uses {
+				return a.Uses > b.Uses
+			}
+			return a.ID < b.ID
+		})
+		start = end
+	}
 }
 
 func acceptsType(accepts []string, mime string) bool {
@@ -298,8 +373,8 @@ func acceptsType(accepts []string, mime string) bool {
 
 // pluginScope is where a request may run: the device picked in "Run on" and
 // "Only my devices". The search only counts plugins on those devices, the same
-// limits fits puts on the step itself, so the best rated plugin is one the step
-// can actually go to.
+// limits fits puts on the step itself, so the plugin it puts first is one the
+// step can actually go to.
 type pluginScope struct {
 	Target  string // a device ID, or "" for any
 	Private bool   // only the asker's own devices
@@ -314,7 +389,7 @@ func mimeBase(t string) string {
 
 // pluginCandidatesLocked lists the plugins that could run for viewer's request:
 // relevant to the words (when there are any) and able to take the input, ranked
-// by their ratings. all=true lists every plugin in the network.
+// by rankPluginCandidates. all=true lists every plugin in the network.
 func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, all bool, scope pluginScope) []PluginCandidate {
 	type agg struct {
 		info    PluginInfo
@@ -354,7 +429,8 @@ func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, a
 	var out []PluginCandidate
 	for id, a := range found {
 		p := a.info
-		rel := pluginRelevance(terms, p)
+		match := pluginMatch(terms, p)
+		rel := relevanceOf(match)
 		e := h.pluginEntryLocked(id)
 		if !all {
 			if len(terms) > 0 && rel < pluginMinRelevance {
@@ -373,7 +449,7 @@ func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, a
 		avg, score := pluginRating(e)
 		c := PluginCandidate{ID: id, Name: p.Name, Version: p.Version, Summary: p.Summary, WhenToUse: p.WhenToUse,
 			Accepts: p.Accepts, Produces: p.Produces, Options: p.Options, Devices: a.devices, Relevance: rel,
-			Rating: avg, Score: score}
+			Rating: avg, Score: score, match: match}
 		for cp := range a.caps {
 			c.Caps = append(c.Caps, cp)
 		}
@@ -383,19 +459,7 @@ func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, a
 		}
 		out = append(out, c)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Score != b.Score { // the star rating decides between relevant plugins
-			return a.Score > b.Score
-		}
-		if a.Relevance != b.Relevance {
-			return a.Relevance > b.Relevance
-		}
-		if a.Uses != b.Uses {
-			return a.Uses > b.Uses
-		}
-		return a.ID < b.ID
-	})
+	rankPluginCandidates(out)
 	return out
 }
 
