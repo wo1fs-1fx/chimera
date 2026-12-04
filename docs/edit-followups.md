@@ -36,6 +36,13 @@ auto-join off.
   - **The base** is the newest page the model was sent.
   - **When the edits fit,** a `replay` swaps the reply for the model's words plus the whole page in
     a `tickFence`d html block, thinking kept. The page is always played.
+  - **The edits go with the code blocks they're in,** whatever the fence: `` ```` ``, `~~~`,
+    `` ``` html ``, `` ```html:index.html ``, a line before the first FIND, or a block never
+    closed. What stands between the edits goes too. The model's other words and code blocks stay,
+    and a block left open is closed. A block that one of the chat's readers could take for a page,
+    or close in another place, goes as well. So the reply holds that page and only that one, for
+    the play, Change it and the next change. Before, a fence left open swallowed the page, and
+    the next change went into the page from before the edits.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
     page, in the same reply. A note says why.
 - **Storage (S1b).**

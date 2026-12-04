@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -435,6 +437,183 @@ func TestEditedReplyShowsTheWholePage(t *testing.T) {
 	}
 }
 
+// Whatever fences a reply puts round its edits or near them, the reply as kept holds the page its
+// edits made, and only that page, in a block every reader of the chat closes where it ends: a
+// fence left open swallowed the page, and the next change went into the page from before (the
+// review, Dec 3). The readers are pageInReply and newestPage, and md and holdsPage in app.js,
+// read here by mdRead.
+func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
+	typo := "<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END"
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	// The reply's shapes: words and code blocks before its edits, the fences round them, and after.
+	befores := []string{
+		"",
+		"Fixed the typo.",
+		"**game.html**",
+		"The bug is in this line:\n\n```js\nctx.fillStyle = COLOURS.hazard;\n```", // a closed block right before
+		"The rule:\n\n~~~css\n.card { padding: 12px; }\n~~~",
+		"Its notes:\n\n~~~md\n```js\nstart()\n```\n~~~",        // pageBlock takes ``` in a ~~~ block for a block
+		"1. The script:\n\n    ```js\n    draw(ctx);\n    ```", // app.js takes a fence indented as code for words
+		"The page as it was:\n\n```html\n" + editTestPage + "\n```",
+	}
+	opens := []string{"```", "```html", "```text", "````", "````text", "``` html", "```html:index.html", "~~~", "~~~html", "```diff"}
+	insides := [][2]string{{"", ""}, {"// Edit 1: the typo\n", ""}, {"<!-- the typo -->\n", ""}, {"Edit 1:\n", ""}, {"", "\n// that's all"}}
+	afters := []string{"", "It runs now.", "```js\nctx.fillStyle = COLORS.hazard;\n```\n\nIt runs now.", "Try it:\n\n```js\nstart()", "~~~\nnpm start"}
+	// The edits (\x00), fenced: in one block, with a line before the first or after the last; each in
+	// a block of its own (\x01); in a block never closed; in none.
+	var edits []string
+	for _, open := range opens {
+		end := open[:len(open)-len(strings.TrimLeft(open, open[:1]))]
+		for _, in := range insides {
+			edits = append(edits, open+"\n"+in[0]+"\x00"+in[1]+"\n"+end)
+		}
+		edits = append(edits, "\x01"+open+"\n\x00\n"+end, open+"\n\x00")
+	}
+	edits = append(edits, "\x00")
+	n := 0
+	for _, before := range befores {
+		for _, shape := range edits {
+			for _, after := range afters {
+				for _, two := range []bool{false, true} {
+					n++
+					body := typo
+					if two {
+						body = typo + []string{"\n\n", "\n\nAnd the title:\n\n"}[n%2] + title
+					}
+					fenced := strings.Replace(strings.TrimPrefix(shape, "\x01"), "\x00", body, 1)
+					if each, ok := strings.CutPrefix(shape, "\x01"); ok && two {
+						fenced = strings.Replace(each, "\x00", typo, 1) + "\n\n" + strings.Replace(each, "\x00", title, 1)
+					}
+					reply := strings.TrimLeft(before+"\n\n"+fenced+"\n\n"+after, "\n")
+					if n%3 == 0 {
+						reply = strings.ReplaceAll(reply, "\n", "\r\n")
+					}
+					checkEditedReply(t, reply, []string{"", "**game.html**"}[n%2])
+				}
+			}
+		}
+	}
+	if n != 5680 {
+		t.Fatalf("%d replies", n)
+	}
+	// What it keeps: the words and other blocks round the edits, a block never closed closed.
+	for _, c := range []struct{ reply, want string }{
+		{"The bug is in this line:\n\n```js\nctx.fillStyle = COLOURS.hazard;\n```\n\n" + typo + "\n\nIt runs now.",
+			"The bug is in this line:\n\n```js\nctx.fillStyle = COLOURS.hazard;\n```\n\n```html\n" + fixed + "\n```\n\nIt runs now."},
+		{"Fixed the typo.\n\n```html\n<!-- the typo -->\n" + typo + "\n```", "Fixed the typo.\n\n```html\n" + fixed + "\n```"},
+		{"Fixed the typo.\n\n````text\n" + typo + "\n````\n\nIt runs now.", "Fixed the typo.\n\n```html\n" + fixed + "\n```\n\nIt runs now."},
+		{"Fixed the typo.\n\n``` html\n" + typo + "\n```", "Fixed the typo.\n\n```html\n" + fixed + "\n```"},
+		{"Fixed the typo.\n\n```html\n" + typo, "Fixed the typo.\n\n```html\n" + fixed + "\n```"},
+		{typo + "\n\nTry it:\n\n```js\nstart()", "```html\n" + fixed + "\n```\n\nTry it:\n\n```js\nstart()\n```"},
+		{"Its notes:\n\n~~~md\n```js\nstart()\n```\n~~~\n\n" + typo, "Its notes:\n\n```html\n" + fixed + "\n```"},
+	} {
+		if got := editedReply(c.reply, fixed, ""); got != c.want {
+			t.Errorf("%q\nkept as\n%q\nnot\n%q", c.reply, got, c.want)
+		}
+	}
+}
+
+// checkEditedReply checks that a reply whose edits fit the page is kept holding the page they
+// made, and only that, as every reader of the chat reads it.
+func checkEditedReply(t *testing.T, reply, label string) {
+	t.Helper()
+	edits, bad := parsePageEdits(reply)
+	r := editPage(editTestPage, edits)
+	if bad != "" || len(r.Misses) > 0 || r.Applied != len(edits) || !strings.Contains(r.Page, "ctx.fillStyle = COLORS.hazard;") {
+		t.Fatalf("the edits of %q: %q %v", reply, bad, r.Misses)
+	}
+	got := editedReply(reply, r.Page, label)
+	fail := func(why string, args ...any) {
+		t.Helper()
+		t.Fatalf("%s\nreply %q\nkept as %q", fmt.Sprintf(why, args...), reply, got)
+	}
+	if p, ok := pageInReply(got); !ok || p != r.Page {
+		fail("pageInReply found the page: %v; it's the edited page: %v", ok, p == r.Page)
+	}
+	msgs := []SessionMessage{{Role: "user", Content: "make a game"}, {Role: "assistant", Content: "```html\n" + editTestPage + "\n```"},
+		{Role: "user", Content: "Fix that.", EditLine: pageEditAsk}, {Role: "assistant", Content: got, Edits: reply}}
+	if now := newestPage(msgs); now.At != 3 || now.Page != r.Page {
+		fail("the next change goes into message %d's page", now.At)
+	}
+	if label != "" && pageLabel(got) != label {
+		fail("its label is %q", pageLabel(got))
+	}
+	if pageMarkAnyRe.MatchString(got) {
+		fail("an edit's marker is left in it")
+	}
+	blocks, words := mdRead(got)
+	var pages []string
+	for _, b := range blocks {
+		if !b.closed {
+			fail("app.js reads a block left open: %q", b.code)
+		}
+		if mdPageLangRe.MatchString(b.lang) && mdPageRe.MatchString(b.code) && !editMarksRe.MatchString(b.code) { // as holdsPage takes one
+			pages = append(pages, b.code)
+		}
+		for _, l := range strings.Split(b.code, "\n") { // what pageBlock would read otherwise
+			s := strings.TrimSpace(l)
+			if b.fence[0] == '~' && strings.HasPrefix(s, "```") || b.fence[0] == '`' && strings.HasPrefix(s, b.fence) && strings.Trim(s, "`") == "" {
+				fail("pageBlock reads the block %q otherwise", b.code)
+			}
+		}
+	}
+	if len(pages) != 1 || pages[0] != r.Page {
+		fail("holdsPage finds %d pages, the edited one first: %v", len(pages), len(pages) > 0 && pages[0] == r.Page)
+	}
+	for _, l := range words {
+		if s := strings.TrimSpace(l); strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
+			fail("a fence is left in its words: %q", l)
+		}
+	}
+}
+
+var (
+	// a line opening a code block, as messageParts reads one: its indent, fence and language; and
+	// what holdsPage takes for a page in a closed block
+	mdOpenRe     = regexp.MustCompile("^(\\s{0,3})(`{3,}|~{3,})\\s*([\\w+#.-]*)")
+	mdPageLangRe = regexp.MustCompile(`^html?$`)
+	mdPageRe     = regexp.MustCompile(`(?i)<html|<!doctype html|<body`)
+)
+
+// mdBlock is a code block as app.js's messageParts reads one.
+type mdBlock struct {
+	fence, lang, code string
+	closed            bool
+}
+
+// mdRead is a message as app.js's messageParts reads it, line for line: its code blocks, and the
+// lines of its words. (A message with no fence, a page written bare, isn't read here.)
+func mdRead(src string) (blocks []mdBlock, words []string) {
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n"), "\n")
+	for i := 0; i < len(lines); {
+		f := mdOpenRe.FindStringSubmatch(lines[i])
+		if f == nil {
+			words = append(words, lines[i])
+			i++
+			continue
+		}
+		b, indent := mdBlock{fence: f[2], lang: strings.ToLower(f[3])}, len(f[1])
+		end := regexp.MustCompile("^\\s{0,3}" + regexp.QuoteMeta(f[2][:1]) + "{" + fmt.Sprint(len(f[2])) + ",}\\s*$")
+		var code []string
+		for i++; i < len(lines); i++ {
+			if end.MatchString(lines[i]) {
+				b.closed = true
+				i++
+				break
+			}
+			l := lines[i]
+			for k := 0; k < indent && strings.HasPrefix(l, " "); k++ {
+				l = l[1:]
+			}
+			code = append(code, l)
+		}
+		b.code = strings.Join(code, "\n")
+		blocks = append(blocks, b)
+	}
+	return blocks, words
+}
+
 // How a chat with edits in it goes to its model (the lab's S1b): edited replies as the
 // model wrote them, one copy of the page, older ones as a line saying so.
 func TestTheHistoryOfAChatWithEdits(t *testing.T) {
@@ -569,6 +748,64 @@ func (o *editOllama) count() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return len(o.asked)
+}
+
+// editChat is a chat with editOllama's models, end to end through GenManager.
+type editChat struct {
+	t   *testing.T
+	a   *App
+	o   *editOllama
+	sid string
+}
+
+func newEditChat(t *testing.T) *editChat {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here") // the play is tried, and says why it couldn't
+	o := newEditOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	return &editChat{t: t, a: a, o: o}
+}
+
+// ask sends a message in the chat, on this computer's qwen3:14b unless it names a model, and
+// gives it and its reply as the chat keeps them.
+func (c *editChat) ask(req chatReq) (SessionMessage, SessionMessage) {
+	c.t.Helper()
+	req.SessionID, req.Here = c.sid, true
+	if req.Model == "" {
+		req.Model = "qwen3:14b"
+	}
+	gen, err := c.a.gens.Start(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	waitSaved(c.t, c.a, gen)
+	s, _ := c.a.sessions.Get(gen.sessionID)
+	c.sid = s.ID
+	return s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]
+}
+
+// End to end: edits in a block that opens with a line of its own go into the page, which the
+// reply holds and plays, and the next change goes into that page, not the one before (the
+// review, Dec 3).
+func TestTheNextChangeGoesIntoAPageEditedInAnyFence(t *testing.T) {
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	c.o.answer("Fixed the typo.\n\n```\n// Edit 1: the typo\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END\n```")
+	_, reply := c.ask(chatReq{Message: "Fix the colour name", Edits: true})
+	if p, _ := pageInReply(reply.Content); p != fixed || reply.Content != "Fixed the typo.\n\n```html\n"+fixed+"\n```" || reply.PageCheck == nil {
+		t.Fatalf("the fix isn't the reply's page, played: %v\n%s", reply.PageCheck != nil, reply.Content)
+	}
+	c.o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END")
+	_, reply = c.ask(chatReq{Message: "Change the headline", Edits: true})
+	if p, _ := pageInReply(reply.Content); p != strings.Replace(fixed, "Catch the stars", "Catch them all", 1) {
+		t.Fatalf("the next change lost the fix:\n%s", reply.Content)
+	}
 }
 
 // Ask it to fix that and Change it, end to end on a chat's model: the edits go into the

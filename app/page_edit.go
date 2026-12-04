@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // pageEditAsk is the EditLine of a message answered with edits: the chat form of
@@ -677,33 +678,150 @@ func wordsGone(was, now string) []string {
 
 // editedReply is a reply whose edits went into the page, as the chat keeps and shows it:
 // its words, with the whole page where its edits were, in a fence the page can't close
-// (and under the label its page had, for Save files).
+// (and under the label its page had, for Save files). Its edits go, and with them each code
+// block they're in, whole, whatever its fence (```` or ~~~, "``` html", "```html:index.html")
+// or what else it holds (a line before the first FIND), and what stands between them. Its other
+// code blocks stay, a block never closed closed. One that a reader of the chat could take for a
+// page, or close elsewhere, goes too: pageInReply, newestPage and app.js's holdsPage find the
+// page Chimera put in, and only that one. Left open, the block of edits swallowed the page, and
+// the next change went into the page from before it (the review, Dec 3).
 func editedReply(reply, page, label string) string {
 	reply = strings.ReplaceAll(reply, "\r\n", "\n")
 	locs := pageEditRe.FindAllStringIndex(reply, -1)
 	if len(locs) == 0 {
 		return reply
 	}
-	head := strings.TrimRight(reply[:locs[0][0]], " \t\n")
-	if i := strings.LastIndexByte(head, '\n'); fenceLineRe.MatchString(head[i+1:]) { // the block its edits were in
-		head = strings.TrimRight(head[:i+1], " \t\n")
+	parts := replyParts(reply, locs)
+	first, last := -1, -1 // the parts the page goes in place of
+	for i, p := range parts {
+		if p.edits {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
 	}
-	tail := strings.TrimLeft(reply[locs[len(locs)-1][1]:], " \t\n")
-	if i := strings.IndexByte(tail+"\n", '\n'); fenceLineRe.MatchString(tail[:i]) {
-		tail = strings.TrimLeft(tail[min(i+1, len(tail)):], " \t\n")
+	var head, tail []string
+	for i, p := range parts {
+		if i >= first && i <= last || p.fence != "" && !p.plain {
+			continue
+		}
+		if p.fence != "" && !p.shut {
+			p.text += "\n" + p.fence
+		}
+		if i < first {
+			head = append(head, p.text)
+		} else {
+			tail = append(tail, p.text)
+		}
 	}
 	fence := tickFence(page)
 	block := fence + "html\n" + strings.TrimRight(page, "\n") + "\n" + fence
 	if label != "" {
 		block = label + "\n\n" + block
 	}
-	var parts []string
-	for _, p := range []string{head, block, tail} {
+	var out []string
+	for _, p := range []string{strings.TrimRight(strings.Join(head, "\n"), " \t\n"), block, strings.TrimLeft(strings.Join(tail, "\n"), " \t\n")} {
 		if p != "" {
-			parts = append(parts, p)
+			out = append(out, p)
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(out, "\n\n")
+}
+
+// replyPart is a stretch of a reply: its words, an edit, or a code block (from its opening
+// fence to the end of its closing one, or of the reply when it's never closed).
+type replyPart struct {
+	text  string
+	fence string // a code block's opening backticks or tildes
+	edits bool   // an edit, or a code block with edits in it
+	shut  bool   // a code block's closing fence is in it
+	plain bool   // a code block every reader of the chat reads as this one, and not as a page
+}
+
+// replyParts is a reply's words, edits (at locs, whole lines) and code blocks, as the chat's
+// readers find the blocks: pageBlock, and md and holdsPage in app.js. A line beginning with
+// three or more backticks or tildes opens one, whatever follows them on the line, and only a
+// line of as many or more of them closes it. The readers part where a fence is indented as
+// code, or for ``` in a ~~~ block (pageBlock knows only backticks): such a block isn't plain.
+func replyParts(reply string, locs [][]int) []replyPart {
+	type line struct {
+		text string
+		edit bool
+	}
+	var lines []line
+	for at, e := 0, 0; at <= len(reply); {
+		for e < len(locs) && locs[e][0] < at {
+			e++
+		}
+		if e < len(locs) && locs[e][0] == at {
+			lines = append(lines, line{reply[at:locs[e][1]], true})
+			at, e = locs[e][1]+1, e+1
+			continue
+		}
+		end := strings.IndexByte(reply[at:], '\n')
+		if end < 0 {
+			end = len(reply) - at
+		}
+		lines = append(lines, line{text: reply[at : at+end]})
+		at += end + 1
+	}
+	var parts []replyPart
+	var words []string
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		fence, indent := fenceOf(l.text)
+		if fence == "" && !l.edit {
+			words = append(words, l.text)
+			continue
+		}
+		if len(words) > 0 {
+			parts, words = append(parts, replyPart{text: strings.Join(words, "\n")}), nil
+		}
+		if l.edit {
+			parts = append(parts, replyPart{text: l.text, edits: true})
+			continue
+		}
+		b := replyPart{fence: fence, plain: indent <= 3}
+		block := []string{l.text}
+		for i++; i < len(lines); i++ {
+			l := lines[i]
+			block = append(block, l.text)
+			if l.edit {
+				b.edits = true
+				continue
+			}
+			if f, in := fenceOf(l.text); f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimSpace(l.text) == f {
+				b.shut, b.plain = true, b.plain && in <= 3
+				break
+			}
+			if fence[0] == '~' && strings.HasPrefix(strings.TrimSpace(l.text), "```") {
+				b.plain = false
+			}
+		}
+		body := block[1:]
+		if b.shut {
+			body = body[:len(body)-1]
+		}
+		b.text, b.plain = strings.Join(block, "\n"), b.plain && !wholePage(strings.Join(body, "\n"))
+		parts = append(parts, b)
+	}
+	if len(words) > 0 {
+		parts = append(parts, replyPart{text: strings.Join(words, "\n")})
+	}
+	return parts
+}
+
+// fenceOf is the backticks or tildes a line of a reply opens or closes a code block with, three
+// or more, and the spaces before them; "" for a line that doesn't.
+func fenceOf(l string) (string, int) {
+	t := strings.TrimLeftFunc(l, unicode.IsSpace)
+	for _, c := range "`~" {
+		if n := len(t) - len(strings.TrimLeft(t, string(c))); n >= 3 {
+			return t[:n], utf8.RuneCountInString(l[:len(l)-len(t)])
+		}
+	}
+	return "", 0
 }
 
 // pageLabelRe is a line naming an HTML file, which a code block under it is saved as.
