@@ -766,6 +766,7 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 		// spaces before a fence that Go and JavaScript read differently (U+0085 is one to Go only,
 		// U+FEFF to JavaScript only), and ones both read as spaces
 		"Look:\n\u0085```js\nfoo()\n```", "Look:\n\ufeff```js\nfoo()\n```", "Look:\n```js\nfoo()\n\ufeff```\nbar()\n```",
+		"Look:\n```js\nfoo()\n```\ufeff", "Look:\n```js\nfoo()\n```\u0085",
 		"Look:\n\u00a0```js\nfoo()\n```", "Look:\n\u3000```js\nfoo()\n```",
 	}
 	opens := []string{"```", "```html", "```text", "````", "````text", "``` html", "```html:index.html", "~~~", "~~~html", "```diff"}
@@ -805,7 +806,7 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 			}
 		}
 	}
-	if n != 9230 {
+	if n != 10650 {
 		t.Fatalf("%d replies", n)
 	}
 	// What it keeps: the words and other blocks round the edits, a block never closed closed.
@@ -1799,12 +1800,12 @@ func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
 		found + "Fix that and send the whole page again, as one HTML file.":   true,
 		found + "Fix that and send the whole page again, as one HTML file.\n": true,
 		found + "Fix that.": false, // a problem that says "whole page" isn't asking
-		found + "Fix that, and keep the whole page dark.":                     false,
-		found + "Fix that.\n\nThen rewrite the whole page.":                   false,
-		found + "Fix that, and give the whole page a dark background.":        false,
-		found + "Fix that, and make the menu show on the whole page.":         false,
-		found + "Fix that. Don't send the whole page, just the edits.":        false,
-		"Send the whole page again.":                                          false, // not Ask it to fix that's
+		found + "Fix that, and keep the whole page dark.":              false,
+		found + "Fix that.\n\nThen rewrite the whole page.":            false,
+		found + "Fix that, and give the whole page a dark background.": false,
+		found + "Fix that, and make the menu show on the whole page.":  false,
+		found + "Fix that. Don't send the whole page, just the edits.": false,
+		"Send the whole page again.":                                   false, // not Ask it to fix that's
 	} {
 		if fixAsksWholePage(text) != want {
 			t.Errorf("asks for the whole page: %v\n%s", !want, text)

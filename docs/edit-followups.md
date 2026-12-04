@@ -87,10 +87,10 @@ auto-join off.
     its message asked for a change) is an older copy whatever its title. Otherwise a page is one
     when it names the same file (in the same folder: snake/index.html isn't tetris/index.html), or
     else has the same `<title>`; pages with neither count as one. A page told by its file from one
-    told by its title, or from one with neither, is another page.
-    Another page goes whole, as before edits: a chat with snake.html and tetris.html used to send
-    no snake page after one edit to tetris, and tell the model it was an older tetris. A page
-    renamed in a message typed as usual can't be told from a new one, so it goes whole too.
+    told by its title, or from one with neither, is another page. Another page goes whole, as
+    before edits: a chat with snake.html and tetris.html used to send no snake page after one edit
+    to tetris, and tell the model it was an older tetris. A page renamed in a message typed as
+    usual can't be told from a new one, so it goes whole too.
   - A message answered with a whole page is re-sent asking for one, so the model never sees itself
     answer an edit request with a page. A message answered with edits, also when they came back
     for the whole page, is re-sent asking for edits.

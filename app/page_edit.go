@@ -1039,8 +1039,8 @@ func replyParts(reply string, locs [][]int) []replyPart {
 				b.edits = true
 				continue
 			}
-			if f, in, odd := fenceOf(l.text); f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimFunc(l.text, fenceSpace) == f {
-				b.shut, b.plain = true, b.plain && in <= 3 && !odd
+			if f, in, _ := fenceOf(l.text); f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimFunc(l.text, fenceSpace) == f {
+				b.shut, b.plain = true, b.plain && in <= 3 && !strings.ContainsAny(l.text, "\u0085\ufeff") // before the fence or after it
 				break
 			}
 			if fence[0] == '~' && strings.HasPrefix(strings.TrimSpace(l.text), "```") {
@@ -1243,9 +1243,10 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 	if onePage {
 		older = olderCopies(msgs, now.At)
 		for i, m := range msgs {
-			if _, ok := pageInReply(m.Content); ok && i != now.At && !older[i] && m.Role == "assistant" && m.Status != "pending" && m.Status != "error" {
-				now.Others = true
+			if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || i == now.At || older[i] || now.Others {
+				continue
 			}
+			_, now.Others = pageInReply(m.Content)
 		}
 	}
 	var out []ChatMessage
