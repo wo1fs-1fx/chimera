@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1431,5 +1432,106 @@ func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
 	user, _ = c.ask(chatReq{Message: strings.TrimSuffix(oldFix, " and send the whole page again, as one HTML file.") + "."})
 	if user.EditLine != pageEditAsk {
 		t.Fatalf("Ask it to fix that's own words: %q", user.EditLine)
+	}
+}
+
+// Ask it to fix that's message asks an engine and a long task for the whole page: neither answers
+// with edits, and their replies aren't put into the page. Its words leave that to Chimera now
+// ("Fix that."), and only a chat model was sent the line, so an engine or a long task was asked for
+// no page at all (the review, Dec 3). Later turns send an engine the line as it went, and never one
+// asking for edits: an engine is sent each reply as the chat shows it, with the whole page.
+func TestAFixAsksAnEngineAndALongTaskForTheWholePage(t *testing.T) {
+	c := newEditChat(t)
+	logPath := filepath.Join(c.a.dataDir, "requests.jsonl")
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	c.o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END")
+	if _, reply := c.ask(chatReq{Message: "Change the headline", Edits: true}); reply.Edits == "" {
+		t.Fatalf("the change didn't go in: %q", reply.Note)
+	}
+	fix := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- script error: Uncaught ReferenceError: COLOURS is not defined (the page, line 27, column 23)\n\nFix that."
+	oldFix := strings.TrimSuffix(fix, ".") + " and send the whole page again, as one HTML file."
+	toEngine := func(req chatReq) (SessionMessage, []string) {
+		t.Helper()
+		req.SessionID, req.Model = c.sid, "engine:fake"
+		gen, err := c.a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, c.a, gen)
+		s, _ := c.a.sessions.Get(c.sid)
+		var sent []string
+		for _, m := range lastRequest(t, logPath)["messages"].([]any) {
+			if mm := m.(map[string]any); mm["role"] == "user" {
+				sent = append(sent, asTyped(mm["content"].(string)))
+			}
+		}
+		return s.Messages[len(s.Messages)-2], sent
+	}
+	user, sent := toEngine(chatReq{Message: fix})
+	if user.EditLine != pageWholeAsk || sent[len(sent)-1] != fix+"\n\n"+pageWholeAsk {
+		t.Fatalf("the fix sent to an engine: %q\n%s", user.EditLine, sent[len(sent)-1])
+	}
+	_, sent = toEngine(chatReq{Message: "thanks"})
+	if sent[len(sent)-2] != fix+"\n\n"+pageWholeAsk || sent[len(sent)-3] != "Change the headline" {
+		t.Fatalf("an engine's later turn sends:\n%s\n---\n%s", sent[len(sent)-3], sent[len(sent)-2])
+	}
+	// Change it sent to an engine asks for the whole page too; old words go as they are.
+	if user, sent = toEngine(chatReq{Message: "Make the stars green", Edits: true}); user.EditLine != pageWholeAsk || sent[len(sent)-1] != "Make the stars green\n\n"+pageWholeAsk {
+		t.Fatalf("Change it sent to an engine: %q\n%s", user.EditLine, sent[len(sent)-1])
+	}
+	if user, sent = toEngine(chatReq{Message: oldFix}); user.EditLine != "" || sent[len(sent)-1] != oldFix {
+		t.Fatalf("the fix in old words sent to an engine: %q\n%s", user.EditLine, sent[len(sent)-1])
+	}
+
+	// A long task: the message keeps its words, and the task is asked for the whole page.
+	task := func(goal string) (SessionMessage, string) {
+		t.Helper()
+		run, err := c.a.tasks.Start(taskReq{SessionID: c.sid, Goal: goal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.cancel() // what it's asked is all this needs
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			run.mu.Lock()
+			done, asked := run.finished, run.rec.Goal
+			run.mu.Unlock()
+			s, _ := c.a.sessions.Get(c.sid)
+			if n := len(s.Messages); done && s.Messages[n-1].Status != "pending" {
+				return s.Messages[n-2], asked
+			}
+			if time.Now().After(end) {
+				t.Fatal("the task never finished")
+			}
+		}
+	}
+	if user, asked := task(fix); user.Content != fix || user.EditLine != pageWholeAsk || asked != fix+"\n\n"+pageWholeAsk {
+		t.Fatalf("the fix as a long task: %q\n%s", user.EditLine, asked)
+	}
+	if user, asked := task(oldFix); user.EditLine != "" || asked != oldFix {
+		t.Fatalf("the fix in old words as a long task: %q\n%s", user.EditLine, asked)
+	}
+	if user, asked := task("make a racing game"); user.EditLine != "" || asked != "make a racing game" {
+		t.Fatalf("a long task: %q\n%s", user.EditLine, asked)
+	}
+}
+
+// Its files looked at first, Ask it to fix that's message still asks an engine for the whole page:
+// the message is put together again with what they show, and the line went missing there.
+func TestAFixWithFilesAsksAnEngineForTheWholePage(t *testing.T) {
+	a, logPath, _, up := prepApp(t)
+	fix := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- the logo doesn't show\n\nFix that."
+	gen, err := a.gens.Start(chatReq{Message: fix, Model: "engine:fake", Thinking: "off", Turntables: new(bool), WebGLB: new(bool),
+		Attachments: []chatAttachment{up("logo.png", pngOf(t, logoOn(60, 30, color.NRGBA{255, 255, 255, 255})))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	m := s.Messages[0]
+	msgs := lastRequest(t, logPath)["messages"].([]any)
+	if got := asTyped(msgs[len(msgs)-1].(map[string]any)["content"].(string)); m.EditLine != pageWholeAsk || len(m.Attached) != 1 || m.Attached[0].Shows == "" ||
+		got != withFilesNote(fix, m.FilesNote)+"\n\n"+pageWholeAsk {
+		t.Fatalf("the engine got (edit line %q):\n%s", m.EditLine, got)
 	}
 }

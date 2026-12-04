@@ -330,6 +330,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	toEngine := isEngine && imgData == nil
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
+	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
+	// or such a message answered again or changed (page_edit.go).
+	changeAsked := req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != ""
 	var history []ChatMessage
 	var skills *skillJob
 	var sent pageNow // the page as it stands now in what's sent (page_edit.go)
@@ -377,6 +380,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			}
 			g.app.skills.MarkUsed(user.Skills...)
 		}
+		// Its reply isn't edits put into the page: a change asks for the whole page (page_edit.go).
+		user.EditLine = wholePageLine(text, changeAsked)
 	} else {
 		// A change asked for to the page the chat has (Ask it to fix that, Change it, or such a
 		// message answered again or changed) is answered with edits to the page as the model is
@@ -384,8 +389,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// writes from its skill. Ask it to fix that's message in words that ask for the whole page
 		// (as the version before edits wrote them) goes as it is.
 		whole := fixAsksWholePage(text)
-		change := !whole && (asksForFix(text) || req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != "") &&
-			imgData == nil && len(called) == 0
+		change := !whole && (asksForFix(text) || changeAsked) && imgData == nil && len(called) == 0
 		msgs := compactedMessages(sess)
 		history, sent = chatHistoryPage(msgs, change)
 		switch {
@@ -395,8 +399,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			if g.app.bigEnoughForEdits(req) {
 				gen.edit.think = ollamaThink(req.Model, "off")
 			}
-		case asksForFix(text) && !whole:
-			user.EditLine = pageWholeAsk // what Ask it to fix that's own words asked before
+		default: // no page sent to put edits in, a picture, or a /name call: the whole page
+			user.EditLine = wholePageLine(text, change)
 		}
 		if sent.Attach {
 			gen.pageAfter = estimateTokens(sent.Page)
@@ -455,7 +459,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	g.mu.Unlock()
 	var prep *attachPrep
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: req.Describe == nil || *req.Describe,
-		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine, skillLine: user.SkillLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: user.NotesLine, skillLine: user.SkillLine, editLine: user.EditLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		prep = &p
 	}
 	switch {
@@ -484,7 +488,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	gen.mu.Unlock()
 	if prep != nil {
 		if note := g.prepAttachments(ctx, gen, engine, *prep); note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine)
+			history[len(history)-1].Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine), prep.editLine)
 		}
 		if ctx.Err() != nil {
 			gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -635,7 +639,9 @@ func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAtta
 // engineMessages sends when the engine has tools (its template then keeps them all,
 // so sending them as they first went lets the server keep what it read). Only this
 // engine's own replies since the chat had tools keep their thinking and rounds
-// (keepsReplyWork): another model's thinking isn't the engine's.
+// (keepsReplyWork): another model's thinking isn't the engine's. A message's line asking
+// for the whole page goes with it; one asking for edits doesn't, since each reply goes as
+// the chat shows it, with the whole page (page_edit.go).
 func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
@@ -644,7 +650,11 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 		}
 		c := ChatMessage{Role: m.Role, Content: m.Content}
 		if m.Role == "user" {
-			c.Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
+			edit := m.EditLine
+			if edit == pageEditAsk {
+				edit = ""
+			}
+			c.Content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine), edit)
 			if m.RoomLine != "" {
 				c.extra = &engineExtra{room: m.RoomLine}
 			}

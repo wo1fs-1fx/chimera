@@ -76,6 +76,13 @@ auto-join off.
     reloaded since, or one changed to ask for the whole page) asks for the whole page in its own
     words, so it goes as it is, with the thinking picked. It used to go asking for edits after
     those words, with thinking off.
+  - **Engines and long tasks** don't answer with edits, and their replies aren't put into the
+    page. So Ask it to fix that, or a change asked for to the page, sent to an engine or as a long
+    task goes with "Send the whole page again, as one HTML file." (`wholePageLine`), kept with the
+    message, as it does to a chat model when no page is sent to put edits in. An engine's later
+    turns send that line too, never the one asking for edits: it's sent each reply as the chat
+    shows it, with the whole page. Before, only a chat model got the line, so an engine or a long
+    task asked to fix a page was asked for no page at all.
   - Edit requests go with thinking off on 12B-and-up models, at the window the chat already uses,
     so the model isn't loaded again.
   - **Change it** under the newest page is the only way to ask for a typed change as edits.

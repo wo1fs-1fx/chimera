@@ -46,9 +46,24 @@ the lines to put there instead
 
 To add lines, FIND the line they go after and put it back with them. If the lines you FIND appear more than once, include the lines around them to name the place you mean. Keep every line that doesn't need to change exactly as it is.`
 
-// pageWholeAsk is its EditLine instead when edits weren't used: no page to put them in, or
-// they didn't fit it, so the whole page was asked for.
+// pageWholeAsk is its EditLine instead when edits weren't used: no page to put them in, they
+// didn't fit it, so the whole page was asked for, or the message went to an engine or as a long
+// task (wholePageLine).
 const pageWholeAsk = "Send the whole page again, as one HTML file."
+
+// wholePageLine is the EditLine of a message asking for a change to the page that isn't answered
+// with edits: Ask it to fix that's (whose words leave the whole page to Chimera to ask for, "Fix
+// that."), or another change (change: Change it, or one answered again). That's when no page is
+// sent to put edits in, and always for an engine or a long task: their replies aren't put into
+// the page. Only a chat model was sent the line, so an engine or a long task asked to fix a page
+// was asked for no page at all (the review, Dec 3). "" for any other message, and for a fix whose
+// own words ask for the whole page (fixAsksWholePage).
+func wholePageLine(text string, change bool) string {
+	if (change || asksForFix(text)) && !fixAsksWholePage(text) {
+		return pageWholeAsk
+	}
+	return ""
+}
 
 // pageNowHead goes before the page as it stands now, after the newest message, when only
 // an edited reply holds it; pageGone and pageGoneLater stand for an older copy of it.
