@@ -131,9 +131,11 @@ auto-join off.
     reloaded since) asks for the whole page in its own words, so it goes as it is, with the
     thinking picked. It used to go asking for edits after those words, with thinking off. So does
     a fix whose added words ask, in a sentence, for the whole page to be sent ("Then rewrite the
-    whole page", "send the full page again"). Any line that named the whole page after "send",
-    "give" or "show" counted, so "give the whole page a dark background" went with no line at
-    all, and "send the full page" went asking for edits after it.
+    whole page", "send the full page again", "Can you send the whole page again?", "I need the
+    whole page back", "Send the whole page again with the fix, please"), but not one saying not
+    to ("Do not, under any circumstances, send the whole page"). Any line that named the whole
+    page after "send", "give" or "show" counted, so "give the whole page a dark background" went
+    with no line at all, and "send the full page" went asking for edits after it.
   - **Under an older page,** one a change doesn't go into, Ask it to fix that's message ends with
     that sentence still, so the whole page is asked for. Its edits went into the newest page, and
     the page that broke stayed as it was. The server tells a fix's page by the play that found the

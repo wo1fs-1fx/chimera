@@ -2007,6 +2007,20 @@ func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
 		found + "Fix that. Don't send the whole page, just the edits.":    false,
 		found + "Fix that, and don't send the whole page.":                false,
 		"Send the whole page again.":                                      false, // not Ask it to fix that's
+		// Asked as people ask, and not to when it says so (Dec 4).
+		found + "Fix that. Can you send the whole page again?":                    true,
+		found + "Fix that. Could you rewrite the full page?":                      true,
+		found + "Fix that. Please rewrite the entire page from scratch.":          true,
+		found + "Fix that. Send the whole page again with the fix.":               true,
+		found + "Fix that. Send the whole page, please.":                          true,
+		found + "Fix that. I need the whole page back.":                           true,
+		found + "Fix that. Rewrite the whole thing.":                              true,
+		found + "Fix that. Don't worry about the style, send the whole page.":     true,
+		found + "Fix that. Do not, under any circumstances, send the whole page.": false,
+		found + "Fix that. And whatever you do, never send the whole page.":       false,
+		found + "Fix that. Make the canvas fill the whole page.":                  false,
+		found + "Fix that. Also, show the whole page in dark mode.":               false,
+		found + "Fix that. Then show the full page title in the header.":          false,
 	} {
 		if fixAsksWholePage(text) != want {
 			t.Errorf("asks for the whole page: %v\n%s", !want, text)
