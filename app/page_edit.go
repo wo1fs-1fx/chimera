@@ -65,26 +65,34 @@ type pageEdit struct {
 }
 
 var (
-	pageEditRe = regexp.MustCompile(`(?ms)^[ \t]*<{5,}[ \t]*(?i:(FIND|AFTER))\b[^\n]*\n(.*?)^[ \t]*={5,}[ \t]*\n(.*?)^[ \t]*>{5,}[ \t]*(?i:END)\b[^\n]*`)
+	// an edit: its opening marker, FIND or AFTER, what it finds, what goes there, its END marker
+	pageEditRe = regexp.MustCompile(`(?ms)^[ \t]*(<{5,}[ \t]*(?i:(FIND|AFTER))\b)[^\n]*\n(.*?)^[ \t]*={5,}[ \t]*\n(.*?)^[ \t]*(>{5,}[ \t]*(?i:END)\b)[^\n]*`)
 	// a line an edit is made of; an edit with one inside it ran into the next
 	pageMarkRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|={5,}[ \t]*$|>{5,}[ \t]*(?i:END)\b)`)
 	pageOpenRe = regexp.MustCompile(`(?m)^[ \t]*<{5,}[ \t]*(?i:FIND|AFTER)\b`)
+	// an edit's opening or end marker anywhere, also where it isn't read: after other text on
+	// its line ("1. <<<<<<< FIND"), in a quote, or as SEARCH and REPLACE
+	pageMarkAnyRe = regexp.MustCompile(`(?i)<{5,}[ \t]*(?:FIND|AFTER|SEARCH|REPLACE)\b|>{5,}[ \t]*(?:END|REPLACE)\b`)
 	// what makes a code block edits rather than a page
 	editMarksRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|>{5,}[ \t]*(?i:END)\b)`)
 )
 
 // parsePageEdits reads a reply's edits. All of them have to be whole to be used, so it
 // says why not when one isn't: one that stopped (a reply cut off), ran into the next, has
-// nothing to find, or adds a line of backticks (which would end its block in the chat).
-// A repeated edit counts once.
+// nothing to find, adds a line of backticks (which would end its block in the chat), or
+// can't be read, which would leave it out while the others went in. A repeated edit counts
+// once.
 func parsePageEdits(reply string) ([]pageEdit, string) {
 	reply = strings.ReplaceAll(reply, "\r\n", "\n")
-	ms := pageEditRe.FindAllStringSubmatch(reply, -1)
+	ms := pageEditRe.FindAllStringSubmatchIndex(reply, -1)
 	var out []pageEdit
+	read := map[int]bool{} // where the markers of the edits read begin
 	for _, m := range ms {
-		e := pageEdit{Find: unfence(strings.TrimSuffix(m[2], "\n")), Replace: unfence(strings.TrimSuffix(m[3], "\n")), After: strings.EqualFold(m[1], "AFTER")}
+		find, repl := reply[m[6]:m[7]], reply[m[8]:m[9]]
+		read[m[2]], read[m[10]] = true, true
+		e := pageEdit{Find: unfence(strings.TrimSuffix(find, "\n")), Replace: unfence(strings.TrimSuffix(repl, "\n")), After: strings.EqualFold(reply[m[4]:m[5]], "AFTER")}
 		switch {
-		case pageMarkRe.MatchString(m[2]) || pageMarkRe.MatchString(m[3]):
+		case pageMarkRe.MatchString(find) || pageMarkRe.MatchString(repl):
 			return nil, "one of its edits runs into the next: a line of its markers is missing"
 		case strings.TrimSpace(e.Find) == "":
 			return nil, "one of its edits has nothing to FIND"
@@ -95,13 +103,36 @@ func parsePageEdits(reply string) ([]pageEdit, string) {
 			out = append(out, e)
 		}
 	}
+	unread := unreadMark(reply, read)
 	if len(pageOpenRe.FindAllStringIndex(reply, -1)) > len(ms) {
 		if !pageSplitRe.MatchString(reply) { // qwen3.8:27b once gave each edit as two FIND blocks, before and after
 			return nil, "its edits have no ======= line between the lines they find and the new ones"
 		}
-		return nil, "its last edit isn't finished"
+		if unread == "" {
+			return nil, "its last edit isn't finished"
+		}
+	}
+	if unread != "" {
+		return nil, "one of its edits isn't in the form asked for: " + inlineCode(clipped(unread))
 	}
 	return out, ""
+}
+
+// unreadMark is the line of a marker in a reply that no edit read, if there is one, but an
+// opening marker at the start of its line (of an edit that isn't finished).
+func unreadMark(reply string, read map[int]bool) string {
+	for _, at := range pageMarkAnyRe.FindAllStringIndex(reply, -1) {
+		from := strings.LastIndexByte(reply[:at[0]], '\n') + 1
+		if read[at[0]] || pageOpenRe.MatchString(reply[from:at[1]]) {
+			continue
+		}
+		line := reply[from:]
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			line = line[:i]
+		}
+		return strings.TrimSpace(line)
+	}
+	return ""
 }
 
 var pageSplitRe = regexp.MustCompile(`(?m)^[ \t]*={5,}[ \t]*$`)

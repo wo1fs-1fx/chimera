@@ -76,6 +76,73 @@ func TestPageEditsAreRead(t *testing.T) {
 	}
 }
 
+// An edit the parser can't read makes the whole reply unread, so it never goes in half: one
+// whose opener comes after other text on its line, in a quote, or in another form (the review,
+// Dec 3).
+func TestAnEditItCantReadIsNoEdit(t *testing.T) {
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	for _, c := range []struct{ name, reply, line string }{
+		{"numbered", "1. " + headline + "\n\n2.\n" + title, "1. <<<<<<< FIND"},
+		{"a list item", "- " + headline + "\n- " + title, "- <<<<<<< FIND"},
+		{"quoted", "> " + strings.ReplaceAll(headline, "\n", "\n> ") + "\n\n" + title, "> <<<<<<< FIND"},
+		{"after it", title + "\n\nAnd the headline: " + headline, "And the headline: <<<<<<< FIND"},
+		{"SEARCH and REPLACE", "<<<<<<< SEARCH\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> REPLACE\n\n" + title, "<<<<<<< SEARCH"},
+		{"SEARCH alone", "<<<<<<< SEARCH\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> REPLACE", "<<<<<<< SEARCH"},
+		{"FIND ended by REPLACE", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> REPLACE", ">>>>>>> REPLACE"},
+		{"a marker after END", title + " <<<<<<< FIND\n  <h1>Catch the stars</h1>", ">>>>>>> END <<<<<<< FIND"},
+		{"a marker inside new lines", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title> 2. <<<<<<< FIND\n>>>>>>> END", "<title>Comet Catcher</title> 2. <<<<<<< FIND"},
+	} {
+		got, bad := parsePageEdits(c.reply)
+		if len(got) != 0 || bad != "one of its edits isn't in the form asked for: "+inlineCode(c.line) {
+			t.Errorf("%s: %q %#v", c.name, bad, got)
+		}
+	}
+	// Both openers at the start of their lines: both are read.
+	if got, bad := parsePageEdits("1.\n" + headline + "\n\n2.\n" + title); bad != "" || len(got) != 2 {
+		t.Fatalf("numbered on lines of their own: %q %#v", bad, got)
+	}
+}
+
+// End to end: a reply with an edit Chimera can't read changes nothing, and the whole page is
+// asked for, as for any edits that don't fit.
+func TestAReplyWithAnEditItCantReadGoesInWhole(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
+	o := newEditOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	req := chatReq{Model: "qwen3:14b", Here: true, Message: "make a little game"}
+	o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	gen, err := a.gens.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	raw := "Renamed it.\n\n1. <<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch Comets</h1>\n>>>>>>> END\n\n2.\n<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	renamed := strings.Replace(strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1), "Catch the stars", "Catch Comets", 1)
+	o.answer(raw, "Renamed.\n\n```html\n"+renamed+"\n```")
+	before := o.count()
+	req.SessionID, req.Message, req.Edits = gen.sessionID, "Rename it Comet Catcher", true
+	gen, err = a.gens.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	user, reply := s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]
+	if o.count() != before+2 || reply.Edits != "" || reply.EditsFailed != raw || user.EditLine != pageWholeAsk ||
+		!strings.Contains(reply.Note, "isn't in the form asked for: `1. <<<<<<< FIND`") {
+		t.Fatalf("%d requests, edits %q, failed %v, %q", o.count()-before, reply.Edits, reply.EditsFailed == raw, reply.Note)
+	}
+	if p, _ := pageInReply(reply.Content); p != renamed {
+		t.Fatalf("the whole page asked for isn't the reply's page: %s", reply.Content)
+	}
+}
+
 // The applier: whole lines, then a piece of one line, then spacing, then line by line;
 // one place only, all or nothing, and the guards the lab's README asks for.
 func TestEditPage(t *testing.T) {

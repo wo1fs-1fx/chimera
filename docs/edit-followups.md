@@ -16,7 +16,9 @@ auto-join off.
   characters, trimmed), then the same lines spaced differently, then line by line.
   - **One place only.** A FIND that matches twice is refused, also when it's a line of its own
     in one place and part of a longer line in another.
-  - **All or nothing.**
+  - **All or nothing.** That includes an edit it can't read, such as one whose `<<<<<<< FIND`
+    comes after other text on its line ("1. <<<<<<< FIND"), one in a quote, or `<<<<<<< SEARCH`:
+    then none go in.
   - **Guards.** It refuses a REPLACE that leaves lines out: a line of dots that isn't one of the
     lines it finds (whatever else on the page has dots), or, in an edit that drops a line it
     finds, a comment standing for it ("// ... rest unchanged", "// existing drawing code",
