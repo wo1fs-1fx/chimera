@@ -68,8 +68,21 @@ func TestALinkOnTheWayToAHeadsFolderIsMadeAgain(t *testing.T) {
 	if !strings.Contains(named, made) || strings.Contains(named, "--ro-bind "+link) || !strings.Contains(named, "--ro-bind "+real+" "+real) {
 		t.Errorf("a folder named by its link:\n%s", named)
 	}
-	// a link outside the emptied folders is there as it is (the root is bound whole)
-	outside, err := filepath.EvalSymlinks(t.TempDir())
+	// a folder inside Chimera's data folder is bound after the data folder is emptied, as it was
+	os.MkdirAll(filepath.Join(head, "real-models"), 0o755)
+	os.Symlink(filepath.Join(head, "real-models"), filepath.Join(head, "models"))
+	in := strings.Join(bwrapArgs("bwrap", "python3", nil, []string{filepath.Join(head, "models")}, []string{run}, []string{data}, false, false), " ")
+	if strings.Contains(in, "--symlink") {
+		t.Errorf("a link inside the data folder:\n%s", in)
+	}
+	// a link outside the emptied folders is there as it is (the root is bound whole); not in the
+	// temporary folder, which on Linux is in /tmp, one of them (FX4, Dec 3)
+	scratch, err := os.MkdirTemp("/var/tmp", "chimera-links-")
+	if err != nil {
+		t.Skipf("no folder outside the emptied ones to try a link in: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(scratch) })
+	outside, err := filepath.EvalSymlinks(scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,13 +91,6 @@ func TestALinkOnTheWayToAHeadsFolderIsMadeAgain(t *testing.T) {
 	far := filepath.Join(outside, "opt", "bin")
 	out := strings.Join(bwrapArgs("bwrap", "python3", nil, []string{far}, []string{run}, []string{data}, false, false), " ")
 	if strings.Contains(out, "--symlink") || !strings.Contains(out, "--ro-bind "+far+" "+far) {
-		t.Errorf("a link outside the home folder:\n%s", out)
-	}
-	// a folder inside Chimera's data folder is bound after the data folder is emptied, as it was
-	os.MkdirAll(filepath.Join(head, "real-models"), 0o755)
-	os.Symlink(filepath.Join(head, "real-models"), filepath.Join(head, "models"))
-	in := strings.Join(bwrapArgs("bwrap", "python3", nil, []string{filepath.Join(head, "models")}, []string{run}, []string{data}, false, false), " ")
-	if strings.Contains(in, "--symlink") {
-		t.Errorf("a link inside the data folder:\n%s", in)
+		t.Errorf("a link outside the emptied folders:\n%s", out)
 	}
 }
