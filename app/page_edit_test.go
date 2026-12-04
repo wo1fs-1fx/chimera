@@ -1793,19 +1793,27 @@ func TestEditsSentAnywayInAChatWithAnotherPageAskForTheWholePage(t *testing.T) {
 // said to be written "instead of edits" (the review, Dec 3).
 func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
 	found := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- console error: the whole page failed to send its score\n\n"
-	// Only the version before's own words: words added to the message aren't read, either way. Any
-	// that named the whole page after send, give or show counted, so these went with no line at all
-	// (Dec 4).
+	// A sentence that asks for the whole page to be sent, in other words too. Any line that named the
+	// whole page after send, give or show counted, so these went with no line at all, and those that
+	// asked in other words went asking for edits after them (Dec 4).
 	for text, want := range map[string]bool{
-		found + "Fix that and send the whole page again, as one HTML file.":   true,
-		found + "Fix that and send the whole page again, as one HTML file.\n": true,
+		found + fixWholeAsk: true,
+		found + "Fix that and send the whole page again, as one HTML file.\n":                 true,
+		found + "Fix that and send the whole page again, as one HTML file. Keep the colours.": true,
+		found + "Fix that.\n\nThen rewrite the whole page.":                                   true,
+		found + "Fix that.\n\nSend the whole page again.":                                     true,
+		found + "Fix that and send the whole fixed page again.":                               true,
+		found + "Fix that and send the full page again.":                                      true,
+		found + "Fix that and send the entire page again, as one HTML file.":                  true,
+		found + "Fix that, and send me the whole page, not edits.":                            true,
 		found + "Fix that.": false, // a problem that says "whole page" isn't asking
-		found + "Fix that, and keep the whole page dark.":              false,
-		found + "Fix that.\n\nThen rewrite the whole page.":            false,
-		found + "Fix that, and give the whole page a dark background.": false,
-		found + "Fix that, and make the menu show on the whole page.":  false,
-		found + "Fix that. Don't send the whole page, just the edits.": false,
-		"Send the whole page again.":                                   false, // not Ask it to fix that's
+		found + "Fix that, and keep the whole page dark.":                 false,
+		found + "Fix that, and give the whole page a dark background.":    false,
+		found + "Fix that, and make the menu show on the whole page.":     false,
+		found + "Fix that and return the score to the whole page header.": false,
+		found + "Fix that. Don't send the whole page, just the edits.":    false,
+		found + "Fix that, and don't send the whole page.":                false,
+		"Send the whole page again.":                                      false, // not Ask it to fix that's
 	} {
 		if fixAsksWholePage(text) != want {
 			t.Errorf("asks for the whole page: %v\n%s", !want, text)

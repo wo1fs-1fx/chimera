@@ -202,14 +202,32 @@ func asksForFix(text string) bool {
 const fixWholeAsk = "Fix that and send the whole page again, as one HTML file."
 
 // fixAsksWholePage says whether Ask it to fix that's message asks for the whole page in its own
-// words: it ends with fixWholeAsk, as the version before edits wrote it (from a chat saved then, or
-// a tab not reloaded since), or as it's written under a page a change doesn't go into. It goes as it
-// is, with the thinking picked: not as a change answered with edits, nor with a line asking for the
-// whole page again (page_edit.go). Words added to it aren't read: any that named the whole page after
-// send, give or show counted ("give the whole page a dark background", "don't send the whole page").
+// words: as the version before edits wrote it (fixWholeAsk, from a chat saved then, or a tab not
+// reloaded since), as it's written under a page a change doesn't go into, or in words added to it
+// ("Then rewrite the whole page"). It goes as it is, with the thinking picked: not as a change
+// answered with edits, nor with a line asking for the whole page again (page_edit.go). The problems
+// it lists, one per "- " line, don't count.
 func fixAsksWholePage(text string) bool {
-	return asksForFix(text) && strings.HasSuffix(strings.TrimSpace(text), fixWholeAsk)
+	if !asksForFix(text) {
+		return false
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "- ") && wholePageAskRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
 }
+
+// wholePageAskRe is a sentence asking for the whole page to be sent: "send the whole page again, as
+// one HTML file", "then rewrite the whole page", "send the full fixed page". Its verb begins the
+// sentence or follows "and", "then" or "please", and the page ends it, so not "give the whole page a
+// dark background", "make the menu show on the whole page" or "don't send the whole page". Any line
+// with send, give or show before "whole page" counted.
+var wholePageAskRe = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s+|\b(?:and|then|please|also|just|so)\s+)(?:please\s+)?` +
+	`(?:send|write|rewrite|re-write|give|return|show|output|paste)(?:\s+(?:me|us|back))?(?:\s+out)?\s+(?:the\s+|a\s+)?` +
+	`(?:whole|full|entire|complete)\s+(?:[a-z-]+\s+)?(?:page|file|html)\b(?:\s+(?:again|back|out|in full))*` +
+	`(?:,?\s+as\s+(?:one|a|a single)\s+html\s+file)?(?:,?\s+(?:not|instead of)\s+(?:just\s+)?(?:the\s+)?(?:edits|changes))?\s*(?:[.!?]|$)`)
 
 // givenSkills are the skills a chat's messages went with, of those it still sends.
 func givenSkills(sess *Session) map[string]bool {

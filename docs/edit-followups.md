@@ -117,10 +117,11 @@ auto-join off.
   - The fix text ends "Fix that.". As the version before wrote it, it ends "Fix that and send the
     whole page again, as one HTML file." Such a message (from a chat saved then, or a tab not
     reloaded since) asks for the whole page in its own words, so it goes as it is, with the
-    thinking picked. It used to go asking for edits after those words, with thinking off. Only
-    that sentence, at its end, counts: words added to the message aren't read. Any that named the
-    whole page after "send", "give" or "show" counted, so "give the whole page a dark background"
-    went with no line at all.
+    thinking picked. It used to go asking for edits after those words, with thinking off. So does
+    a fix whose added words ask, in a sentence, for the whole page to be sent ("Then rewrite the
+    whole page", "send the full page again"). Any line that named the whole page after "send",
+    "give" or "show" counted, so "give the whole page a dark background" went with no line at
+    all, and "send the full page" went asking for edits after it.
   - **Under an older page,** one a change doesn't go into, Ask it to fix that's message ends with
     that sentence still, so the whole page is asked for. Its edits went into the newest page, and
     the page that broke stayed as it was.
