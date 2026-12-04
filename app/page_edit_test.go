@@ -2203,6 +2203,7 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		Holds []bool     `json:"holds"`
 		Under [][]int    `json:"under"`
 		Tools [][]string `json:"tools"`
+		Fix   [][]int    `json:"fix"`
 		Ms    int        `json:"ms"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Holds) != len(replies) || len(got.Under) != len(chats) {
@@ -2240,6 +2241,11 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		}
 		if c.under >= 0 && c.msgs[c.under].Task != nil && !slices.Equal(got.Tools[i], []string{"change"}) {
 			t.Errorf("%s: the long task's reply shows %v", c.name, got.Tools[i])
+		}
+		// Ask it to fix that asks for edits only under the page a change goes into; under another, its
+		// words ask for the whole page. It asked for edits under any, which went into the newest page.
+		if fix := []int{}; server >= 0 && !slices.Equal(got.Fix[i], append(fix, server)) || server < 0 && len(got.Fix[i]) > 0 {
+			t.Errorf("%s: Ask it to fix that asks for edits under %v, but a change goes into %d", c.name, got.Fix[i], server)
 		}
 	}
 

@@ -103,9 +103,11 @@ auto-join off.
   - **Edits sent all the same**, for such a message or for Chimera's own after things were made,
     go into the page as it stands now, with the same applier and fallback as Change it's, and are
     played. Edits in a form it can't read (`<<<<<<< SEARCH`, in a quote) ask for the whole page,
-    as they do for Change it. Later turns send that reply as the chat shows it, with the whole
-    page, as its message asked. Before, they were kept as written: the page didn't change, nothing
-    said so, and the next change went into the page without them.
+    as they do for Change it. So do edits in a chat that sends another page whole: the message
+    isn't read, so nothing says which page they're for, and a change typed about snake.html, after
+    one to tetris.html, went into tetris. Later turns send that reply as the chat shows it, with
+    the whole page, as its message asked. Before, they were kept as written: the page didn't
+    change, nothing said so, and the next change went into the page without them.
   - **The line stays last.** Skills and docs found for the message go before it, as later turns
     send them.
 - **The instruction.**
@@ -117,6 +119,9 @@ auto-join off.
     that sentence, at its end, counts: words added to the message aren't read. Any that named the
     whole page after "send", "give" or "show" counted, so "give the whole page a dark background"
     went with no line at all.
+  - **Under an older page,** one a change doesn't go into, Ask it to fix that's message ends with
+    that sentence still, so the whole page is asked for. Its edits went into the newest page, and
+    the page that broke stayed as it was.
   - **Engines and long tasks** don't answer with edits, and their replies aren't put into the
     page. So Ask it to fix that, or a change asked for to the page, sent to an engine or as a long
     task goes with "Send the whole page again, as one HTML file." (`wholePageLine`), kept with the

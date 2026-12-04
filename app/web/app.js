@@ -2814,6 +2814,21 @@ function syncChange() {
   }
 }
 
+// The reply whose page a change goes into, as the server reads it: the newest that holds one, of
+// those the model is sent (newestPage), whether or not the chat shows it as a page.
+function changeBase() {
+  const all = $$(".msg.assistant", $("#messages"));
+  for (let i = all.length - 1; i >= 0; i--) if (!all[i].classList.contains("compacted") && holdsPage(all[i]._m)) return all[i];
+  return null;
+}
+// How Ask it to fix that's message ends under a reply. Under the page a change goes into, Chimera asks
+// for edits to it ("Fix that."). Under another, the words ask for the whole page, as they did before
+// edits (fixWholeAsk, skills_pick.go): the edits went into the newest page, and the page that broke
+// stayed as it was.
+function fixAsk(el) {
+  return el === changeBase() ? "Fix that." : "Fix that and send the whole page again, as one HTML file.";
+}
+
 // What a message's line on the page asked for (page_edit.go): edits, for a change to the page; the
 // whole page, when edits weren't used; or, typed after edits, the whole page if the reply changes it.
 function editTold(m) {
@@ -4290,7 +4305,7 @@ async function msgAction(t) {
     case "change": changePage(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt");
-      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}\n\nFix that.`; // Chimera asks for edits to the page (page_edit.go)
+      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;

@@ -2,8 +2,8 @@
 // Prints, as JSON, what app.js's own code makes of them: whether holdsPage reads a page in each
 // reply, and under which reply of each chat syncChange shows Change it, with the tools shown there.
 // The test holds these against pageInReply and newestPage: Change it is to sit under the reply
-// whose page a change goes into, or under none. And how many edits fillEdits says each of the
-// edits given was.
+// whose page a change goes into, or under none; and Ask it to fix that is to ask for edits under
+// that reply only. And how many edits fillEdits says each of the edits given was.
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -28,8 +28,8 @@ let box = null;
 const chat = { busy: null, current: "s1" };
 const $ = (sel, root) => (root ? root.q(sel) : sel === "#messages" ? box : null);
 const $$ = (sel, root) => (root || box).all(sel);
-const { holdsPage, syncChange } = new Function("$", "$$", "chat", "pickedModel", "engineFor",
-  [take("isCodePart"), take("messageParts"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange };")(
+const { holdsPage, syncChange, fixAsk } = new Function("$", "$$", "chat", "pickedModel", "engineFor",
+  [take("isCodePart"), take("messageParts"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange, fixAsk };")(
   $, $$, chat, () => ({ model: "qwen3:14b", here: true }), () => undefined);
 
 function reply(m, i, compacted) {
@@ -42,7 +42,7 @@ function reply(m, i, compacted) {
     q: (sel) => { if (!(sel in parts)) throw new Error(`syncChange looks for ${sel}: add it here`); return parts[sel]; } };
 }
 
-const out = { holds: [], under: [], tools: [], counts: [] };
+const out = { holds: [], under: [], tools: [], fix: [], counts: [] };
 for (const content of cases.replies || []) out.holds.push(!!holdsPage({ role: "assistant", content }));
 // A model's reply can hold a long run of spaces: reading it takes milliseconds, not seconds.
 const t0 = Date.now();
@@ -56,6 +56,7 @@ for (const c of cases.chats || []) {
   const shown = els.filter((e) => !e.change.hidden && !e.tools.hidden);
   out.under.push(shown.map((e) => e.index));
   out.tools.push(shown.length ? shown[0].tools.children.filter((x) => !x.hidden).map((x) => x.dataset.msgAct) : []);
+  out.fix.push(els.filter((e) => fixAsk(e) === "Fix that.").map((e) => e.index)); // where Ask it to fix that asks for edits
 }
 // What it wrote, under a reply: the edits as fillEdits counts them.
 const fillEdits = new Function("$", "plural", take("fillEdits") + "\nreturn fillEdits;")((sel, root) => root.q(sel), new Function(take("plural") + "\nreturn plural;")());
