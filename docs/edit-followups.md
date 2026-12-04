@@ -25,8 +25,14 @@ auto-join off.
     edit's markers enclose, so a page showing a conflict in its `<pre>` still is. Words naming the
     form in a sentence ("I used one <<<<<<< FIND block per change") aren't an edit, nor is what a
     page written whole in the reply holds. A whole page written instead of edits is taken as it
-    is when no edit was read, whatever its words say of the form ("I didn't use `<<<<<<< FIND`.");
-    beside edits it can't read, only when it's for the page and not another file.
+    is when no edit was read, whatever its words say of the form ("I didn't use `<<<<<<< FIND`.").
+    Beside markers it can't read, it's taken only when it's for the page and not another file,
+    and no edit in another form stands apart from it (a `<<<<<<< SEARCH` block with its `=======`
+    and `>>>>>>> REPLACE`), unless the page is the page sent with that edit's change in: then the
+    edit only shows what changed. Otherwise such a page may be a new page the edit links to, or the
+    page as it was, quoted before the change: taken as the page, it dropped the change. Where the
+    whole page can't be asked for (the model's window can't hold one, or the next reply writes it
+    anyway), the page is taken as before.
   - **Guards.** It refuses a REPLACE that leaves lines out.
     - **A line of dots** that isn't one of the lines it finds, whatever else on the page has dots:
       also `...rest`, `. . .`, `{...}`, or dots with a comment after them. A line of script that

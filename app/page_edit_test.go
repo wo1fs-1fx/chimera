@@ -364,6 +364,49 @@ func TestAWholePageThatNamesTheEditFormIsTaken(t *testing.T) {
 	if _, reply := c.ask(chatReq{Message: "Add an about page", Edits: true}); c.o.count() != before+2 || !strings.Contains(reply.Note, "isn't in the form asked for") {
 		t.Errorf("edits beside another file's page: %d requests, %q", c.o.count()-before, reply.Note)
 	}
+	// Nor is a page beside an edit in another form, whatever names it: a new page the edit links to,
+	// or the page as it was, quoted before the change. Taken as the page, it dropped the change, and
+	// the note said the page was written whole (Dec 4).
+	search := "<<<<<<< SEARCH\n<a href=\"#help\">Help</a>\n=======\n<a href=\"about.html\">About</a>\n>>>>>>> REPLACE"
+	for _, reply := range []string{
+		search + "\n\nAnd here is the new about page:\n\n```html\n" + about + "\n```",
+		search + "\n\nHere is about.html:\n\n```html\n" + about + "\n```",
+		"Your page now:\n\n```html\n" + editTestPage + "\n```\n\nThe change:\n\n" + search,
+		"1. " + search + "\n\n```html\n" + about + "\n```",
+		"1. <<<<<<< SEARCH\n2. <a href=\"#help\">Help</a>\n3. =======\n4. <a href=\"about.html\">About</a>\n5. >>>>>>> REPLACE\n\n```html\n" + about + "\n```",
+		"> <<<<<<< SEARCH\n> <a href=\"#help\">Help</a>\n> =======\n> <a href=\"about.html\">About</a>\n> >>>>>>> REPLACE\n\n```html\n" + about + "\n```",
+	} {
+		c := newEditChat(t)
+		c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+		c.ask(chatReq{Message: "make a little game"})
+		c.o.answer(reply, "Added.\n\n```html\n"+renamed+"\n```")
+		before := c.o.count()
+		if _, r := c.ask(chatReq{Message: "Add an about page and link it from the nav", Edits: true}); c.o.count() != before+2 ||
+			!strings.Contains(r.Note, "isn't in the form asked for") || strings.Contains(r.Note, "It wrote the whole page out instead of edits.") {
+			t.Errorf("a page beside an edit in another form: %d requests, %q\n%s", c.o.count()-before, r.Note, reply)
+		}
+	}
+	// But a page that is the page with the edit's change in is taken: the edit only shows what
+	// changed, before or after it, quoted or not.
+	linked := strings.Replace(editTestPage, "<a href=\"#help\">Help</a>", "<a href=\"about.html\">About</a>", 1)
+	quoted := "> " + strings.ReplaceAll(search, "\n", "\n> ")
+	for _, reply := range []string{
+		"Here's the whole page:\n\n```html\n" + linked + "\n```\n\nThe change:\n\n" + search,
+		"The change:\n\n" + search + "\n\nAnd the whole page:\n\n```html\n" + linked + "\n```",
+		quoted + "\n\n```html\n" + linked + "\n```",
+	} {
+		c := newEditChat(t)
+		c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+		c.ask(chatReq{Message: "make a little game"})
+		c.o.answer(reply, "Added.\n\n```html\n"+renamed+"\n```")
+		before := c.o.count()
+		if _, r := c.ask(chatReq{Message: "Link the help to an about page", Edits: true}); c.o.count() != before+1 ||
+			!strings.Contains(r.Note, "It wrote the whole page out instead of edits.") {
+			t.Errorf("a page that holds the edit beside it: %d requests, %q\n%s", c.o.count()-before, r.Note, reply)
+		} else if p, _ := pageInReply(r.Content); p != linked {
+			t.Errorf("a page that holds the edit beside it: not taken\n%s", reply)
+		}
+	}
 }
 
 // The applier: whole lines, then a piece of one line, then spacing, then line by line;
@@ -1995,6 +2038,21 @@ func TestNoWholePageWhenTheWindowCantHoldOne(t *testing.T) {
 	if o.count() != before+1 || reply.Content != missed || reply.Edits != "" || user.EditLine != pageEditAsk ||
 		!strings.Contains(reply.Note, "A whole page wouldn't fit either") || strings.Contains(reply.Note, "Ask it to go on") {
 		t.Fatalf("%d requests, %q, %q", o.count()-before, reply.Note, user.EditLine)
+	}
+	// A page beside an edit in another form is taken there, as it was before such edits asked for
+	// the whole page: with none to ask for, it was kept as edits that didn't fit, under a note saying
+	// the page stayed as it was, and became the page all the same (Dec 4).
+	about := strings.Replace(big, "<h1>Catch the stars</h1>", "<h1>About</h1>", 1)
+	o.answer("<<<<<<< SEARCH\n<a href=\"#help\">Help</a>\n=======\n<a href=\"about.html\">About</a>\n>>>>>>> REPLACE\n\n```html\n" + about + "\n```")
+	before = o.count()
+	req.Message = "Add an about page"
+	if gen, err = a.gens.Start(req); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ = a.sessions.Get(gen.sessionID)
+	if reply = s.Messages[len(s.Messages)-1]; o.count() != before+1 || !strings.Contains(reply.Note, "It wrote the whole page out instead of edits.") || strings.Contains(reply.Note, "stays as it was") {
+		t.Fatalf("a page beside another form, with no room for a whole page: %d requests, %q", o.count()-before, reply.Note)
 	}
 }
 

@@ -1842,12 +1842,16 @@ var modelSizeRe = regexp.MustCompile(`[:\-_](\d+(?:\.\d+)?)b\b`)
 func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent, later bool) genEvent {
 	job := gen.edit
 	content, thinking, _ := gen.Snapshot()
-	// A whole page written instead of edits is taken as it is when no edit was read, also beside
-	// markers it can't read, unless it's a page for another file: words naming the form ("I didn't
-	// use `<<<<<<< FIND`."), or edits in another form it wrote the page for. Such words asked for the
-	// whole page a second time, and kept the first as edits that didn't fit (Dec 4).
+	w, who := g.app.chatWindow(req)
+	asks := !later && !(w > 0 && job.need > w) // a whole page can be asked for here (below)
+	// A whole page written instead of edits is taken as it is when no edit was read. Beside markers
+	// it can't read, it's taken too, unless it's a page for another file, or an edit in another form
+	// stands beside it (editBesidePage) and the whole page can be asked for. Words naming the form
+	// ("I didn't use `<<<<<<< FIND`.") asked for the whole page a second time, and kept the first as
+	// edits that didn't fit (Dec 4). Where it can't be asked for, the reply's page became the page
+	// all the same, under a note saying the page stayed as it was.
 	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && len(edits) == 0 &&
-		(bad == "" || !pageEditRe.MatchString(content) && !otherFile(pageLabel(content), job.label)) {
+		(bad == "" || !pageEditRe.MatchString(content) && !otherFile(pageLabel(content), job.label) && !(asks && editBesidePage(content, job.base))) {
 		if page, ok := pageInReply(content); ok && len(page) >= len(job.base)/2 {
 			job.whole = true // a whole page, as asked for next time (or it would answer edits with pages)
 			gen.addNote("It wrote the whole page out instead of edits.")
@@ -1867,7 +1871,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	// They don't fit: the page stays as it was, and the whole page is asked for, if the model's
 	// window can hold one. Otherwise that would only be cut off too: with a skill line and the page,
 	// the 12B here (16K) ran out of room for a rename's edits, and then for the page (Dec 3).
-	if w, who := g.app.chatWindow(req); w > 0 && job.need > w {
+	if !asks {
 		log.Printf("chat %s: the edits didn't fit the page (%s), and a whole page wouldn't fit %s", gen.sessionID, why, who)
 		job.kept = true
 		gen.addNote(fmt.Sprintf("Its edits didn't fit the page (%s), so the page stays as it was. A whole page wouldn't fit either: it would need about %s tokens, and %s holds %s. Ask again, or pick a model with a bigger window.",
@@ -1905,6 +1909,56 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 		gen.addNote("It sent edits again, and they didn't fit either (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was. Ask again.")
 	}
 	return next
+}
+
+var (
+	// an edit in another form, its three lines each at the start of a line or after a number, a
+	// list mark or a quote mark ("<<<<<<< SEARCH", "=======", ">>>>>>> REPLACE"), with what it finds
+	// and what goes there
+	otherEditRe = regexp.MustCompile(`(?ms)^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*<{4,}[ \t]*[A-Za-z][^\n]*\n(.*?)^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*={5,}[ \t]*\n(.*?)^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*>{4,}[ \t]*[A-Za-z]`)
+	// quote marks at the start of a line
+	quoteMarksRe = regexp.MustCompile(`^(?:[ \t]*>)+[ \t]?`)
+)
+
+// editBesidePage says whether a reply holds an edit in a form Chimera can't read apart from its
+// page, other than one that only shows the change the page holds. A whole page beside such an edit
+// isn't written instead of edits: it may be a new page the edit links to, or the page as it was,
+// quoted before the change. Taken as the page, the edit was dropped, and the note said the page was
+// written whole (Dec 4). A page that is the page sent (base) with the edits' changes put in is the
+// changed page, and the edits only show what changed: asking for it again cost a whole page.
+func editBesidePage(content, base string) bool {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	page, from, to, ok := pageBlock(content)
+	if ok {
+		content = content[:from] + content[to:]
+	}
+	var edits []pageEdit
+	for _, m := range otherEditRe.FindAllStringSubmatch(content, -1) {
+		e := pageEdit{Find: m[1], Replace: m[2]}
+		if strings.HasPrefix(strings.TrimLeft(m[0], " \t"), ">") {
+			e = pageEdit{Find: unquoted(m[1]), Replace: unquoted(m[2])}
+		}
+		if strings.TrimSpace(e.Find+e.Replace) != "" { // not words or art between such lines
+			edits = append(edits, e)
+		}
+	}
+	if len(edits) == 0 {
+		return false
+	}
+	if !ok || base == "" {
+		return true
+	}
+	r := editPage(base, edits)
+	return len(r.Misses) > 0 || r.Applied == 0 || evenSpaces(r.Page) != evenSpaces(page)
+}
+
+// unquoted is lines without the quote marks they begin with.
+func unquoted(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = quoteMarksRe.ReplaceAllString(l, "")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // putEdits puts a reply's edits into the page its request was sent, all or none, and shows the
