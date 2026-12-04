@@ -43,6 +43,10 @@ function reply(m, i, compacted) {
 
 const out = { holds: [], under: [], tools: [] };
 for (const content of cases.replies) out.holds.push(!!holdsPage({ role: "assistant", content }));
+// A model's reply can hold a long run of spaces: reading it takes milliseconds, not seconds.
+const t0 = Date.now();
+holdsPage({ role: "assistant", content: "Here it is.\n\n```html\n<!doctype html>\n<html><body>" + " ".repeat(2e5) + "x</body></html>\n```" });
+out.ms = Date.now() - t0;
 for (const c of cases.chats) {
   const k = c.compact, dim = (i) => !!k && k.upto >= 2 && k.upto <= c.messages.length && i >= 1 && i < k.upto;
   const els = c.messages.map((m, i) => (m.role === "assistant" ? reply(m, i, dim(i)) : null)).filter(Boolean);

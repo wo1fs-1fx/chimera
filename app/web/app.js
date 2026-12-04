@@ -2748,8 +2748,13 @@ function syncRegen() {
 // same way, with Go's line ends and spaces: a closed ``` block tagged html, htm or "html" and
 // more, at any indent, with a whole page in it and no edits; or, in a reply with no fence at
 // all, a page written bare. Not a ~~~ block, nor ```html:index.html.
-const GO_TRIM = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
-const goTrim = (s) => s.replace(GO_TRIM, "");
+const GO_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/; // unicode.IsSpace, which strings.TrimSpace trims
+function goTrim(s) { // a scan, not a pattern: one ending in $ slows to seconds on a long run of spaces
+  let a = 0, b = s.length;
+  while (a < b && GO_SPACE.test(s[a])) a++;
+  while (b > a && GO_SPACE.test(s[b - 1])) b--;
+  return s.slice(a, b);
+}
 const EDIT_MARKS = /(?:^|\n)[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/i;
 const WHOLE_PAGE = /<html|<!doctype html|<body/i;
 function pageIn(content) {

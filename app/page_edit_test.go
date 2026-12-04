@@ -1846,9 +1846,13 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		Holds []bool     `json:"holds"`
 		Under [][]int    `json:"under"`
 		Tools [][]string `json:"tools"`
+		Ms    int        `json:"ms"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil || len(got.Holds) != len(replies) || len(got.Under) != len(chats) {
 		t.Fatalf("%v\n%.2000s", err, raw)
+	}
+	if got.Ms > 3000 {
+		t.Errorf("holdsPage took %d ms on a line of 200,000 spaces", got.Ms)
 	}
 	bad := 0
 	for i, content := range replies {
