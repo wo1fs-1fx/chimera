@@ -45,7 +45,8 @@ auto-join off.
     the play, Change it and the next change. Before, a fence left open swallowed the page, and
     the next change went into the page from before the edits.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
-    page, in the same reply. A note says why.
+    page, in the same reply. A note says why. Stop ends the play of that page, also on a model
+    reached through the network, where Stop used to go to the finished step that wrote it.
   - **Edits sent back for the whole page** go into the same page, all or nothing, like the first
     ones. If they don't fit either, the page stays as it was and the note says so. Before, they
     were kept as written: not put in, not played, and the next change went into the old page.

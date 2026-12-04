@@ -1124,14 +1124,28 @@ func (g *GenManager) putEdits(gen *generation, content, thinking string, final g
 	return ""
 }
 
-// prompt sends a chat's request to its model, here or through the network.
+// prompt sends a chat's request to its model, here or through the network. While a step
+// through the network writes it, Stop goes to that step; once it's done, to what Chimera does
+// with the reply (its edits, the play of its page, things it asked for). After the whole page
+// asked for, Stop went to that finished step, which the hub answers all the same, and the play
+// ran on (the review, Dec 3). Stop sent to the step as it finished stops them too.
 func (g *GenManager) prompt(ctx context.Context, gen *generation, req chatReq, sreq submitReq) genEvent {
 	if req.Offline || req.Here && req.Model != "" {
 		return g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
 	}
-	return g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
+	stoppedBefore := false // Stop before the step: it went to what ran then
+	final := g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
 		gen.mu.Lock()
-		gen.stepID = id
+		gen.stepID, stoppedBefore = id, gen.cancelled
 		gen.mu.Unlock()
 	})
+	gen.mu.Lock()
+	sent := gen.stepID != "" && gen.cancelled && !stoppedBefore // Stop went to the step
+	gen.stepID = ""
+	stop := gen.cancelFn
+	gen.mu.Unlock()
+	if sent && stop != nil {
+		stop()
+	}
+	return final
 }

@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // editTestPage is a page as the lab's templates write them: lines that repeat (</div>),
@@ -1084,6 +1086,138 @@ func TestEditsGoInBesideARequestForAssets(t *testing.T) {
 	if c.o.count() != before+2 || reply.Content != "Another sword.\n\n"+missed+"\n\n"+fromShelf || reply.Edits != "" ||
 		!strings.Contains(reply.Note, "Its edits didn't fit the page (`<h2>Nope</h2>` isn't on the page), so the page stays as it was, and the next reply writes the whole game with what was made.") {
 		t.Fatalf("edits that don't fit, beside something made: %d requests, %q", c.o.count()-before, reply.Note)
+	}
+}
+
+// stepHub is a hub for a chat's steps: each answers with the next reply, and a cancel is noted
+// and answered as the hub answers it, also for a step that's finished. With hold set, a step
+// answers only once a cancel has come: it finished as Stop reached the hub.
+type stepHub struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	replies []string
+	steps   []string
+	cancels []string
+	hold    chan struct{}
+}
+
+func newStepHub(t *testing.T) *stepHub {
+	h := &stepHub{}
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/v1/steps":
+			reply := "ok"
+			if len(h.replies) > 0 {
+				reply, h.replies = h.replies[0], h.replies[1:]
+			}
+			h.steps = append(h.steps, reply)
+			json.NewEncoder(w).Encode(map[string]string{"id": fmt.Sprint("s", len(h.steps))})
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/events"):
+			var n int
+			fmt.Sscanf(r.URL.Path, "/v1/steps/s%d/events", &n)
+			if hold := h.hold; hold != nil {
+				h.mu.Unlock()
+				<-hold
+				h.mu.Lock()
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			d, _ := json.Marshal(hubEvent{Type: "delta", Content: h.steps[n-1]})
+			e, _ := json.Marshal(hubEvent{Type: "done", Stats: &ChatStats{EvalCount: 50, PromptEvalCount: 500}})
+			fmt.Fprintf(w, "data: %s\n\ndata: %s\n\n", d, e)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cancel"):
+			h.cancels = append(h.cancels, r.URL.Path)
+			if h.hold != nil {
+				close(h.hold)
+				h.hold = nil
+			}
+			w.Write([]byte(`{"ok":true}`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+// Stop ends the play of a page that came back whole after edits that didn't fit, on a model
+// reached through the network. Stop went to the step that wrote the page, which the hub had
+// finished, and the play ran on for up to a minute (the review, Dec 3). And Stop sent to a step
+// as it finishes stops what Chimera does with its reply too.
+func TestStopEndsThePlayAfterAWholePageOverTheNetwork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in Chrome is a shell script")
+	}
+	chrome := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHIMERA_CHROME", chrome) // a Chrome that never comes up: the play waits for it, up to pagePlayTime
+	h := newStepHub(t)
+	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = h.srv.URL, "tok" })
+	var sid string
+	start := func(msg string, replies ...string) *generation {
+		t.Helper()
+		h.mu.Lock()
+		h.replies = replies
+		h.mu.Unlock()
+		gen, err := a.gens.Start(chatReq{SessionID: sid, Message: msg, Model: "qwen3:14b", Edits: sid != ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid = gen.sessionID
+		return gen
+	}
+	until := func(what string, ok func(*generation) bool, gen *generation) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			gen.mu.Lock()
+			yes := ok(gen)
+			gen.mu.Unlock()
+			if yes {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("waited 10 s for %s", what)
+			}
+		}
+	}
+	waitSaved(t, a, start("make a little game", "Here it is.\n\n```html\n"+editTestPage+"\n```"))
+
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	gen := start("Change the heading", missed, "Here.\n\n```html\n"+editTestPage+"\n```")
+	until("the play", func(g *generation) bool { return strings.HasPrefix(g.statusMsg, "Playing the page") }, gen)
+	if err := a.gens.Cancel(gen.id); err != nil {
+		t.Fatal(err)
+	}
+	until("Stop to end the play", func(g *generation) bool { return g.final != nil }, gen)
+	waitSaved(t, a, gen)
+	h.mu.Lock()
+	steps, cancels := len(h.steps), slices.Clone(h.cancels)
+	h.hold = make(chan struct{})
+	h.mu.Unlock()
+	if steps != 3 || len(cancels) != 0 {
+		t.Fatalf("%d steps, and Stop went to the hub: %v", steps, cancels)
+	}
+
+	// Stop as the step finishes: the hub has it done, and the edits and the play don't follow.
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	gen = start("Change the headline", headline)
+	until("the step", func(g *generation) bool { return g.stepID != "" }, gen)
+	if err := a.gens.Cancel(gen.id); err != nil {
+		t.Fatal(err)
+	}
+	until("Stop to end the reply", func(g *generation) bool { return g.final != nil }, gen)
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(sid)
+	reply := s.Messages[len(s.Messages)-1]
+	h.mu.Lock()
+	cancels = slices.Clone(h.cancels)
+	h.mu.Unlock()
+	if len(cancels) != 1 || reply.Content != headline || reply.PageCheck != nil {
+		t.Fatalf("Stop as the step finished: cancels %v, played %v\n%s", cancels, reply.PageCheck != nil, reply.Content)
 	}
 }
 
