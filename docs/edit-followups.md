@@ -60,6 +60,8 @@ auto-join off.
       keeps half its words), more words count, which the first version let through: "the rest",
       "nothing below", "is the same", "identical to before", "as in the original", "no other
       changes", or a comment that is only "same", "as is" or "ditto".
+    - **A comment at the end of a piece's new text,** where the page line goes on after the piece
+      ("drawMoon(); // moved" before " drawHUD();"): it would comment out the rest of the line.
     - It also refuses a cut-off reply, a missing `=======`, and an added line of backticks.
       Deleted lines leave no blank line behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in

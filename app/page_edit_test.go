@@ -776,6 +776,32 @@ func TestLinesLeftOutAtOnePlaceOfAnEdit(t *testing.T) {
 	}
 }
 
+// The rest of a page line goes on after a piece's new text: a comment at its end would comment it
+// out, so the edit is refused (Dec 4). Without one, or with one that's closed, it goes in.
+func TestACommentEndingAPieceKeepsTheRestOfItsLine(t *testing.T) {
+	page := "<script>\nfunction frame() { drawShip(); drawRocks(); drawHUD(); }\n</script>"
+	for _, e := range []pageEdit{
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks();\ndrawMoon(); // the moon, too"},
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks(); drawMoon(); // existing code"},
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks(); /* and the moon"},
+		{Find: "drawShip(); drawRocks();", Replace: "drawMoon(); // the moon", After: true},
+	} {
+		if r := editPage(page, []pageEdit{e}); r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "comment out the rest of its line (`drawHUD(); }`)") {
+			t.Errorf("%q: should have been refused: %q\n%s", e.Replace, r.Misses, r.Page)
+		}
+	}
+	for _, e := range []pageEdit{
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks(); drawMoon();"},
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks(); /* moon */ drawMoon();"},
+		{Find: "drawShip(); drawRocks();", Replace: "drawShip(); drawRocks(); load(\"https://example.test/moon.png\");"},
+		{Find: "drawShip(); drawRocks(); drawHUD(); }", Replace: "drawShip(); drawRocks(); drawHUD(); } // all of it"},
+	} {
+		if r := editPage(page, []pageEdit{e}); len(r.Misses) > 0 || r.Applied != 1 || !strings.Contains(r.Page, "drawHUD();") {
+			t.Errorf("%q: should have gone in: %q\n%s", e.Replace, r.Misses, r.Page)
+		}
+	}
+}
+
 // A FIND that's a line of its own in one place and part of a longer line in another matches
 // twice: it's refused, also line by line, and not put in at the line of its own.
 func TestAFindThatIsAlsoPartOfALine(t *testing.T) {

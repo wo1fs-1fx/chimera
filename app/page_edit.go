@@ -322,6 +322,12 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 		f := strings.TrimSpace(find[0])
 		switch at, n := pieceAt(text, f); {
 		case n == 1:
+			// The rest of the page line goes on after the new text: a comment at its end would take
+			// it in ("drawMoon(); // moved" before " drawHUD();"), and the page lost it, with
+			// nothing thrown for the play to see (Dec 4).
+			if rest := restOfLine(text, at+len(f)); rest != "" && len(repl) > 0 && endsInComment(repl[len(repl)-1]) {
+				return text, "", "its new text ends in a comment, which would comment out the rest of its line (" + inlineCode(clipped(rest)) + ")"
+			}
 			return putPiece(text, at, f, repl, e.After), "piece", ""
 		case n > 1:
 			return text, "", fmt.Sprintf("%s is on the page %d times: copy more of its line to name the place", inlineCode(clipped(f)), n)
@@ -457,6 +463,33 @@ func putPiece(text string, at int, f string, repl []string, after bool) string {
 		}
 	}
 	return out
+}
+
+// lineCommentRe is a comment to the end of the line: // where it isn't part of a URL ("https://")
+// or right after a quote.
+var lineCommentRe = regexp.MustCompile("(?:^|[^:/\"'`\\\\])//")
+
+// endsInComment says whether a line ends in a comment that runs to the end of its line, which
+// would take in whatever came after it there: "// gold", "drawMoon(); // moved", or a /* or <!--
+// that isn't closed.
+func endsInComment(l string) bool {
+	if lineCommentRe.MatchString(l) {
+		return true
+	}
+	if i := strings.LastIndex(l, "/*"); i >= 0 && !strings.Contains(l[i:], "*/") {
+		return true
+	}
+	i := strings.LastIndex(l, "<!--")
+	return i >= 0 && !strings.Contains(l[i:], "-->")
+}
+
+// restOfLine is what follows at on its line, trimmed.
+func restOfLine(text string, at int) string {
+	rest := text[at:]
+	if i := strings.IndexByte(rest, '\n'); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.TrimSpace(rest)
 }
 
 // blockHits is where find's lines stand together on the page, compared by norm. Places
