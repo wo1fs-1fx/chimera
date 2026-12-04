@@ -172,7 +172,9 @@ auto-join off.
     keep their own pick, and a model list that changes can change it. A box left open hides, with
     what was typed, until another model is picked. Before, only a pick made by hand showed or hid
     Change it, so after a switch to Offline it stayed for Offline's engine, which isn't asked for
-    edits, and after switching back it stayed hidden.
+    edits, and after switching back it stayed hidden. A box with words in it also waits, hidden,
+    while a reply is on its way, and comes back under the same page after it; a message sent to the
+    engine meanwhile took it away, with what was typed.
 
 ## The lab's saved replies, through the new applier
 

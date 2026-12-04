@@ -219,6 +219,48 @@ func TestWhatItWroteCountsEveryEdit(t *testing.T) {
 	}
 }
 
+// A Change it box with words typed in it waits, hidden, while a reply is on its way, and comes back
+// under the same page after it: with an engine picked the box hides, and a message sent to the
+// engine meanwhile took it away with what was typed (Dec 4). It goes once a newer page is the one
+// a change goes into. app.js's syncChange runs with Node.
+func TestAChangeItBoxWaitsWhileAReplyIsOnItsWay(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	page := func(h1 string) string {
+		return "Here it is.\n\n```html\n<!doctype html>\n<html><head><title>Star Dodger</title></head>\n<body><h1>" + h1 + "</h1></body>\n</html>\n```"
+	}
+	words := []SessionMessage{{Role: "user", Content: "make a little game"}, {Role: "assistant", Content: page("Catch the stars")},
+		{Role: "user", Content: "what does it draw with?"}, {Role: "assistant", Content: "A canvas."}}
+	newer := slices.Clone(words)
+	newer[3].Content = page("Catch them all")
+	type chatJSON struct {
+		Messages []SessionMessage `json:"messages"`
+		Typed    int              `json:"typed"`
+		Busy     bool             `json:"busy"`
+	}
+	b, _ := json.Marshal(map[string]any{"chats": []chatJSON{{words, 1, true}, {words, 1, false}, {newer, 1, false}}})
+	file := filepath.Join(t.TempDir(), "cases.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, "testdata/web_change_test.js", file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	type box struct{ Kept, Shown bool }
+	var got struct{ Boxes []box }
+	if err := json.Unmarshal(out, &got); err != nil || len(got.Boxes) != 3 {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for i, want := range []box{{Kept: true}, {Kept: true, Shown: true}, {}} {
+		if got.Boxes[i] != want {
+			t.Errorf("chat %d: the box %+v, not %+v", i, got.Boxes[i], want)
+		}
+	}
+}
+
 // The context panel counts what a chat sends as it's sent: to a chat model, an edited reply as the
 // model wrote it when its message asked for edits, and every line on the page; to an engine, with
 // tools or not, each reply as the chat shows it, and no line asking for edits, as engineHistory

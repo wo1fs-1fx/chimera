@@ -2813,7 +2813,7 @@ function syncChange() {
     const b = $('[data-msg-act="change"]', el);
     if (b) b.hidden = !(on && el === newest);
     const f = $(".change-form", el);
-    if (f && el === newest) f.hidden = !on;
+    if (f && (el === newest || busy)) f.hidden = !on || el !== newest; // it waits, hidden, while a reply is on its way
     else if (f) f.remove();
     if (el._m && el._m.task) {
       const t = $(".msg-tools", el);
