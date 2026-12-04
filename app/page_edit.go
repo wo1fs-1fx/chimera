@@ -303,7 +303,7 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 		hits = findLines(lines, find, strings.Trim)
 	}
 	if len(hits) == 1 && len(find) == 1 { // a line of its own here can be part of a longer line there
-		hits = append(hits, inLongerLines(lines, strings.TrimSpace(find[0]))...)
+		hits = append(hits, inLongerLines(lines, find[0], strings.TrimSpace)...)
 		slices.Sort(hits)
 	}
 	if len(hits) > 1 {
@@ -324,9 +324,14 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 			return text, "", fmt.Sprintf("%s is on the page %d times: copy more of its line to name the place", inlineCode(clipped(f)), n)
 		}
 	}
-	// 3. The same lines spaced differently (<h1 > for <h1>, a run of spaces for one).
+	// 3. The same lines spaced differently (<h1 > for <h1>, a run of spaces for one), one place
+	// only here too: a line of its own spaced so can be part of a longer line spaced so.
 	for _, norm := range []func(string) string{evenSpaces, noSpace} {
 		at := blockHits(lines, find, norm)
+		if len(at) == 1 && len(find) == 1 {
+			at = append(at, inLongerLines(lines, find[0], norm)...)
+			slices.Sort(at)
+		}
 		if len(at) > 1 {
 			return text, "", manyPlaces(at)
 		}
@@ -405,14 +410,19 @@ func nameRune(b byte) bool {
 }
 
 // inLongerLines is the lines a line of text stands in as a piece of a longer one, as pieceAt
-// finds pieces, whatever its length: a FIND that's a line of its own in one place and part of a
-// line in another matches twice, and nothing in it says which it means. "lives = 3;", too short
-// to be found as a piece, went in at its line in reset() while die() held it too.
-func inLongerLines(lines []string, f string) []int {
+// finds pieces, whatever its length, both compared by norm (strings.TrimSpace, or evenSpaces and
+// noSpace for lines spaced differently): a FIND that's a line of its own in one place and part of a
+// line in another matches twice, and nothing in it says which it means. "lives = 3;", too short to
+// be found as a piece, went in at its line in reset() while die() held it too; spaced differently
+// ("lives  =  3;", "lives=3;"), it still did (Dec 4).
+func inLongerLines(lines []string, f string, norm func(string) string) []int {
+	f = norm(f)
 	var at []int
 	for i, l := range lines {
-		if _, n := piecesAt(l, f); n > 0 && strings.TrimSpace(l) != f {
-			at = append(at, i)
+		if l = norm(l); l != f {
+			if _, n := piecesAt(l, f); n > 0 {
+				at = append(at, i)
+			}
 		}
 	}
 	return at
@@ -476,8 +486,8 @@ func lineByLine(text string, find, repl []string) (string, bool) {
 			continue
 		}
 		lines := strings.Split(out, "\n")
-		at := onceOn(lines, find[i])
-		if at >= 0 && len(inLongerLines(lines, f)) > 0 {
+		at, norm := onceOn(lines, find[i])
+		if at >= 0 && len(inLongerLines(lines, f, norm)) > 0 {
 			return text, false // a line of its own, and part of another
 		}
 		if at >= 0 {
@@ -498,12 +508,12 @@ func lineByLine(text string, find, repl []string) (string, bool) {
 }
 
 // onceOn is where a line stands on the page, if it stands there once: trimmed, then with
-// its spaces evened out, then with none.
-func onceOn(lines []string, l string) int {
+// its spaces evened out, then with none; and how it was found.
+func onceOn(lines []string, l string) (int, func(string) string) {
 	for _, norm := range []func(string) string{strings.TrimSpace, evenSpaces, noSpace} {
 		want := norm(l)
 		if want == "" {
-			return -1
+			return -1, nil
 		}
 		at, n := -1, 0
 		for i, x := range lines {
@@ -513,12 +523,12 @@ func onceOn(lines []string, l string) int {
 		}
 		switch {
 		case n == 1:
-			return at
+			return at, norm
 		case n > 1:
-			return -1
+			return -1, nil
 		}
 	}
-	return -1
+	return -1, nil
 }
 
 func evenSpaces(s string) string { return strings.Join(strings.Fields(s), " ") }

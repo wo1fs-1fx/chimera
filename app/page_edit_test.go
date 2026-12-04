@@ -600,6 +600,13 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 		{"a short statement, also in a one-line function", lives, pageEdit{Find: "lives = 3;", Replace: "lives = 5;"}, "lines 8, 11"},
 		{"a short statement with its indent", lives, pageEdit{Find: "    lives = 3;", Replace: "    lives = 5;"}, "lines 8, 11"},
 		{"a short statement, line by line", lives, pageEdit{Find: "<h1>Stars</h1>\nlives = 3;", Replace: "<h1>Lives</h1>\nlives = 5;"}, ""},
+		// Spaced differently, it's still both (Dec 4).
+		{"a short statement with two spaces", lives, pageEdit{Find: "lives  =  3;", Replace: "lives = 5;"}, "lines 8, 11"},
+		{"a short statement with no spaces", lives, pageEdit{Find: "lives=3;", Replace: "lives=5;"}, "lines 8, 11"},
+		{"a short statement with tabs", lives, pageEdit{Find: "\tlives =\t3;", Replace: "\tlives = 5;"}, "lines 8, 11"},
+		{"after a short statement spaced differently", lives, pageEdit{Find: "lives  =  3;", Replace: "speed = 1;", After: true}, "lines 8, 11"},
+		{"a statement spaced differently", game, pageEdit{Find: `ctx.fillStyle  =  "#ffffff";`, Replace: `ctx.fillStyle = "#ffd400";`}, "lines 8, 11"},
+		{"spaced differently, line by line", lives, pageEdit{Find: "<h1>Stars</h1>\nlives  =  3;", Replace: "<h1>Lives</h1>\nlives = 5;"}, ""},
 	} {
 		r := editPage(c.page, []pageEdit{c.e})
 		if r.Page != c.page || r.Applied != 0 || len(r.Misses) != 1 || c.lines != "" && !strings.Contains(r.Misses[0], "in 2 places ("+c.lines+")") {

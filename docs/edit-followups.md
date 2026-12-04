@@ -15,7 +15,8 @@ auto-join off.
   It finds an edit's lines in four steps: whole lines, then a unique piece of one line (12+
   characters, trimmed), then the same lines spaced differently, then line by line.
   - **One place only.** A FIND that matches twice is refused, also when it's a line of its own
-    in one place and part of a longer line in another, however short it is.
+    in one place and part of a longer line in another, however short it is, and spaced
+    differently ("lives  =  3;", "lives=3;") too.
   - **All or nothing.** That includes an edit it can't read, such as one whose `<<<<<<< FIND`
     comes after other text on its line ("1. <<<<<<< FIND"), one in a quote, `<<<<<<< SEARCH`,
     conflict markers with other words (`<<<<<<< HEAD`) or fewer brackets (`<<<< FIND`), or a
