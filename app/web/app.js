@@ -2837,8 +2837,9 @@ function fillEdits(el, m) {
   det.hidden = !raw || m.status === "pending";
   if (det.hidden || det._raw === raw) return;
   det._raw = raw;
-  // every edit it wrote, also one Chimera couldn't read ("1. <<<<<<< FIND", SEARCH), which kept them all out (page_edit.go)
-  const n = (raw.match(/<{5,}[ \t]*(?:FIND|AFTER|SEARCH)\b/gi) || []).length;
+  // every edit it wrote, also one Chimera couldn't read ("1. <<<<<<< FIND", SEARCH, "<<<<<<< HEAD"), which kept them all out
+  // (page_edit.go); not words naming the form in a sentence
+  const n = raw.split("\n").filter((l) => /^[ \t]*<{4,}[ \t]*\w/.test(l) || /<{5,}[ \t]*(?:FIND|AFTER|SEARCH)\b[^A-Za-z]*$/i.test(l)).length;
   $("summary", det).textContent = m.edits ? `What it wrote: ${plural(n, "edit")} to the page, which Chimera put in` : `Its ${plural(n, "edit")} that didn't fit the page`;
   $("pre", det).textContent = raw;
 }

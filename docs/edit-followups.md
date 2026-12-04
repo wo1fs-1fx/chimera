@@ -17,8 +17,11 @@ auto-join off.
   - **One place only.** A FIND that matches twice is refused, also when it's a line of its own
     in one place and part of a longer line in another, however short it is.
   - **All or nothing.** That includes an edit it can't read, such as one whose `<<<<<<< FIND`
-    comes after other text on its line ("1. <<<<<<< FIND"), one in a quote, or `<<<<<<< SEARCH`:
-    then none go in.
+    comes after other text on its line ("1. <<<<<<< FIND"), one in a quote, `<<<<<<< SEARCH`,
+    conflict markers with other words (`<<<<<<< HEAD`) or fewer brackets (`<<<< FIND`), or a
+    `=======` that no edit read: then none go in. Words naming the form in a sentence ("I used one
+    <<<<<<< FIND block per change") aren't an edit, nor is what a page written whole in the reply
+    holds, so such a page is taken as it is.
   - **Guards.** It refuses a REPLACE that leaves lines out.
     - **A line of dots** that isn't one of the lines it finds, whatever else on the page has dots:
       also `...rest`, `. . .`, `{...}`, or dots with a comment after them. A line of script that

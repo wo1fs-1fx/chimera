@@ -100,6 +100,13 @@ func TestAnEditItCantReadIsNoEdit(t *testing.T) {
 		{"FIND ended by REPLACE", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> REPLACE", ">>>>>>> REPLACE"},
 		{"a marker after END", title + " <<<<<<< FIND\n  <h1>Catch the stars</h1>", ">>>>>>> END <<<<<<< FIND"},
 		{"a marker inside new lines", "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title> 2. <<<<<<< FIND\n>>>>>>> END", "<title>Comet Catcher</title> 2. <<<<<<< FIND"},
+		// Conflict markers with other words, or shorter ones, and a ======= that no edit read: the
+		// headline went missing while the title went in.
+		{"HEAD and updated", strings.NewReplacer("<<<<<<< FIND", "<<<<<<< HEAD", ">>>>>>> END", ">>>>>>> updated").Replace(headline) + "\n\n" + title, "<<<<<<< HEAD"},
+		{"ORIGINAL and UPDATED", strings.NewReplacer("<<<<<<< FIND", "<<<<<<< ORIGINAL", ">>>>>>> END", ">>>>>>> UPDATED").Replace(headline) + "\n\n" + title, "<<<<<<< ORIGINAL"},
+		{"OLD and NEW", title + "\n\n" + strings.NewReplacer("<<<<<<< FIND", "<<<<<<< OLD", ">>>>>>> END", ">>>>>>> NEW").Replace(headline), "<<<<<<< OLD"},
+		{"four brackets", strings.NewReplacer("<<<<<<< FIND", "<<<< FIND", "=======", "====", ">>>>>>> END", ">>>> END").Replace(headline) + "\n\n" + title, "<<<< FIND"},
+		{"a ======= of its own", "FIND:\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n\n" + title, "======="},
 	} {
 		got, bad := parsePageEdits(c.reply)
 		if len(got) != 0 || bad != "one of its edits isn't in the form asked for: "+inlineCode(c.line) {
@@ -109,6 +116,20 @@ func TestAnEditItCantReadIsNoEdit(t *testing.T) {
 	// Both openers at the start of their lines: both are read.
 	if got, bad := parsePageEdits("1.\n" + headline + "\n\n2.\n" + title); bad != "" || len(got) != 2 {
 		t.Fatalf("numbered on lines of their own: %q %#v", bad, got)
+	}
+	// Words that name the form, in a sentence, are no edit; nor is a page written whole that holds them.
+	for _, reply := range []string{
+		"I used one <<<<<<< FIND block per change, ending each with >>>>>>> END as asked.\n\n" + headline + "\n\n" + title,
+		"Each edit is a `<<<<<<< FIND` block.\n\n" + headline + "\n\n" + title,
+		headline + "\n\n" + title + "\n\nThe page as it is now:\n\n```html\n" + strings.Replace(editTestPage, "</h1>", "</h1>\n  <pre>\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n  </pre>", 1) + "\n```",
+	} {
+		if got, bad := parsePageEdits(reply); bad != "" || len(got) != 2 {
+			t.Errorf("words naming the form: %q %d edits\n%s", bad, len(got), reply)
+		}
+	}
+	// A reply cut off in its last edit is still named so, its ======= read as that edit's.
+	if _, bad := parsePageEdits(title + "\n\n<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch"); bad != "its last edit isn't finished" {
+		t.Fatalf("cut off: %q", bad)
 	}
 }
 
@@ -148,6 +169,69 @@ func TestAReplyWithAnEditItCantReadGoesInWhole(t *testing.T) {
 	}
 	if p, _ := pageInReply(reply.Content); p != renamed {
 		t.Fatalf("the whole page asked for isn't the reply's page: %s", reply.Content)
+	}
+}
+
+// Under a reply, "What it wrote" counts every edit it wrote, also those in a form Chimera can't read,
+// which kept them all out; not words naming the form in a sentence. app.js's fillEdits runs with Node.
+func TestWhatItWroteCountsEveryEdit(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	cases := []struct {
+		raw  string
+		want int
+	}{
+		{headline + "\n\n" + title, 2},
+		{"1. " + headline + "\n\n2.\n" + title, 2},
+		{"> " + strings.ReplaceAll(headline, "\n", "\n> ") + "\n\n" + title, 2},
+		{strings.NewReplacer("FIND", "SEARCH", "END", "REPLACE").Replace(headline) + "\n\n" + title, 2},
+		{strings.NewReplacer("<<<<<<< FIND", "<<<<<<< HEAD", ">>>>>>> END", ">>>>>>> updated").Replace(headline) + "\n\n" + title, 2},
+		{strings.NewReplacer("<<<<<<< FIND", "<<<< FIND", "=======", "====", ">>>>>>> END", ">>>> END").Replace(headline) + "\n\n" + title, 2},
+		{"I used one <<<<<<< FIND block per change.\n\n" + title, 1},
+	}
+	var raws []string
+	for _, c := range cases {
+		raws = append(raws, c.raw)
+	}
+	b, _ := json.Marshal(map[string]any{"edits": raws})
+	file := filepath.Join(t.TempDir(), "cases.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, "testdata/web_change_test.js", file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var got struct{ Counts []int }
+	if err := json.Unmarshal(out, &got); err != nil || len(got.Counts) != len(cases) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for i, c := range cases {
+		if got.Counts[i] != c.want {
+			t.Errorf("%d edits, not %d:\n%s", got.Counts[i], c.want, c.raw)
+		}
+	}
+}
+
+// A whole page written instead of edits is taken as it is, also when its words name the form it was
+// asked for. The mention was read as an edit it couldn't read, so the whole page was asked for again,
+// and the first page kept as edits that didn't fit (Dec 4).
+func TestAWholePageThatNamesTheEditFormIsTaken(t *testing.T) {
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	renamed := strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1)
+	c.o.answer("The rename touches several places, so rather than <<<<<<< FIND blocks here is the whole page:\n\n```html\n"+renamed+"\n```",
+		"Renamed.\n\n```html\n"+renamed+"\n```")
+	before := c.o.count()
+	user, reply := c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+	if p, _ := pageInReply(reply.Content); p != renamed || c.o.count() != before+1 || reply.EditsFailed != "" || user.EditLine != pageWholeAsk ||
+		!strings.Contains(reply.Note, "It wrote the whole page out instead of edits.") {
+		t.Fatalf("%d requests, failed %q, edit line %q, %q\n%s", c.o.count()-before, reply.EditsFailed, user.EditLine, reply.Note, reply.Content)
 	}
 }
 

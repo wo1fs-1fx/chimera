@@ -118,6 +118,9 @@ var (
 	// an edit's opening or end marker anywhere, also where it isn't read: after other text on
 	// its line ("1. <<<<<<< FIND"), in a quote, or as SEARCH and REPLACE
 	pageMarkAnyRe = regexp.MustCompile(`(?i)<{5,}[ \t]*(?:FIND|AFTER|SEARCH|REPLACE)\b|>{5,}[ \t]*(?:END|REPLACE)\b`)
+	// a line that begins with a marker of an edit in another form: other words ("<<<<<<< HEAD",
+	// ">>>>>>> UPDATED") or fewer brackets ("<<<< FIND")
+	pageMarkLineRe = regexp.MustCompile(`(?m)^[ \t]*((?:<{4,}|>{4,})[ \t]*[A-Za-z0-9])`)
 	// what makes a code block edits rather than a page
 	editMarksRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|>{5,}[ \t]*(?i:END)\b)`)
 )
@@ -131,10 +134,10 @@ func parsePageEdits(reply string) ([]pageEdit, string) {
 	reply = strings.ReplaceAll(reply, "\r\n", "\n")
 	ms := pageEditRe.FindAllStringSubmatchIndex(reply, -1)
 	var out []pageEdit
-	read := map[int]bool{} // where the markers of the edits read begin
+	read := map[int]bool{} // where the markers of the edits read begin, and their ======= lines
 	for _, m := range ms {
 		find, repl := reply[m[6]:m[7]], reply[m[8]:m[9]]
-		read[m[2]], read[m[10]] = true, true
+		read[m[2]], read[m[7]], read[m[10]] = true, true, true
 		e := pageEdit{Find: unfence(strings.TrimSuffix(find, "\n")), Replace: unfence(strings.TrimSuffix(repl, "\n")), After: strings.EqualFold(reply[m[4]:m[5]], "AFTER")}
 		switch {
 		case pageMarkRe.MatchString(find) || pageMarkRe.MatchString(repl):
@@ -163,18 +166,52 @@ func parsePageEdits(reply string) ([]pageEdit, string) {
 	return out, ""
 }
 
-// unreadMark is the line of a marker in a reply that no edit read, if there is one. An opening
-// marker at the start of its line doesn't count: that's an edit that isn't finished, which
-// parsePageEdits names as such.
+// unreadMark is the line of a marker in a reply that no edit read, if there is one: FIND, AFTER,
+// SEARCH, REPLACE or END after other text on its line, a line that begins with a marker of
+// another form, or a line of ======= of its own. Beside edits that were read, such a block
+// went missing while they went in. An opening marker at the start of its line doesn't count, nor
+// the ======= after it: that's an edit that isn't finished, which parsePageEdits names as such.
+// Nor do words naming the form in a sentence ("I used one <<<<<<< FIND block per change"), or
+// what a page written whole in the reply holds.
 func unreadMark(reply string, read map[int]bool) string {
-	for _, at := range pageMarkAnyRe.FindAllStringIndex(reply, -1) {
-		from := strings.LastIndexByte(reply[:at[0]], '\n') + 1
-		if read[at[0]] || pageOpenRe.MatchString(reply[from:at[1]]) {
-			continue
+	var at []int
+	for _, m := range pageMarkAnyRe.FindAllStringIndex(reply, -1) {
+		at = append(at, m[0])
+	}
+	for _, m := range pageMarkLineRe.FindAllStringSubmatchIndex(reply, -1) {
+		at = append(at, m[2])
+	}
+	opens := pageOpenRe.FindAllStringIndex(reply, -1)
+	for i, o := range opens { // an opener no edit read, and its =======, are an edit not finished
+		if !read[strings.IndexByte(reply[o[0]:], '<')+o[0]] {
+			next := len(reply)
+			if i+1 < len(opens) {
+				next = opens[i+1][0]
+			}
+			if s := pageSplitRe.FindStringIndex(reply[o[1]:next]); s != nil {
+				read[o[1]+s[0]] = true
+			}
 		}
+	}
+	for _, m := range pageSplitRe.FindAllStringIndex(reply, -1) {
+		at = append(at, m[0])
+	}
+	slices.Sort(at)
+	_, pageFrom, pageTo, page := pageBlock(reply)
+	for _, a := range slices.Compact(at) {
+		from := strings.LastIndexByte(reply[:a], '\n') + 1
 		line := reply[from:]
 		if i := strings.IndexByte(line, '\n'); i >= 0 {
 			line = line[:i]
+		}
+		mark := pageMarkAnyRe.FindStringIndex(reply[a : from+len(line)])
+		switch {
+		case read[a] || page && a >= pageFrom && a < pageTo:
+			continue
+		case pageOpenRe.MatchString(reply[from : from+len(line)]) && strings.TrimSpace(reply[from:a]) == "":
+			continue // an edit that isn't finished
+		case mark != nil && strings.TrimSpace(reply[from:a]) != "" && strings.IndexFunc(reply[a+mark[1]:from+len(line)], unicode.IsLetter) >= 0:
+			continue // words naming the form
 		}
 		return strings.TrimSpace(line)
 	}

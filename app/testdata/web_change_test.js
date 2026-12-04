@@ -2,7 +2,8 @@
 // Prints, as JSON, what app.js's own code makes of them: whether holdsPage reads a page in each
 // reply, and under which reply of each chat syncChange shows Change it, with the tools shown there.
 // The test holds these against pageInReply and newestPage: Change it is to sit under the reply
-// whose page a change goes into, or under none.
+// whose page a change goes into, or under none. And how many edits fillEdits says each of the
+// edits given was.
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -41,13 +42,13 @@ function reply(m, i, compacted) {
     q: (sel) => { if (!(sel in parts)) throw new Error(`syncChange looks for ${sel}: add it here`); return parts[sel]; } };
 }
 
-const out = { holds: [], under: [], tools: [] };
-for (const content of cases.replies) out.holds.push(!!holdsPage({ role: "assistant", content }));
+const out = { holds: [], under: [], tools: [], counts: [] };
+for (const content of cases.replies || []) out.holds.push(!!holdsPage({ role: "assistant", content }));
 // A model's reply can hold a long run of spaces: reading it takes milliseconds, not seconds.
 const t0 = Date.now();
 holdsPage({ role: "assistant", content: "Here it is.\n\n```html\n<!doctype html>\n<html><body>" + " ".repeat(2e5) + "x</body></html>\n```" });
 out.ms = Date.now() - t0;
-for (const c of cases.chats) {
+for (const c of cases.chats || []) {
   const k = c.compact, dim = (i) => !!k && k.upto >= 2 && k.upto <= c.messages.length && i >= 1 && i < k.upto;
   const els = c.messages.map((m, i) => (m.role === "assistant" ? reply(m, i, dim(i)) : null)).filter(Boolean);
   box = { all: (sel) => { if (sel !== ".msg.assistant") throw new Error(`syncChange looks for ${sel}: add it here`); return els; } };
@@ -55,5 +56,12 @@ for (const c of cases.chats) {
   const shown = els.filter((e) => !e.change.hidden && !e.tools.hidden);
   out.under.push(shown.map((e) => e.index));
   out.tools.push(shown.length ? shown[0].tools.children.filter((x) => !x.hidden).map((x) => x.dataset.msgAct) : []);
+}
+// What it wrote, under a reply: the edits as fillEdits counts them.
+const fillEdits = new Function("$", "plural", take("fillEdits") + "\nreturn fillEdits;")((sel, root) => root.q(sel), new Function(take("plural") + "\nreturn plural;")());
+for (const raw of cases.edits || []) {
+  const summary = {}, det = { q: (sel) => (sel === "summary" ? summary : {}) };
+  fillEdits({ q: () => det }, { edits_failed: raw });
+  out.counts.push(+/\d+/.exec(summary.textContent)[0]);
 }
 console.log(JSON.stringify(out));
