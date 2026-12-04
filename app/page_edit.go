@@ -118,8 +118,9 @@ func parsePageEdits(reply string) ([]pageEdit, string) {
 	return out, ""
 }
 
-// unreadMark is the line of a marker in a reply that no edit read, if there is one, but an
-// opening marker at the start of its line (of an edit that isn't finished).
+// unreadMark is the line of a marker in a reply that no edit read, if there is one. An opening
+// marker at the start of its line doesn't count: that's an edit that isn't finished, which
+// parsePageEdits names as such.
 func unreadMark(reply string, read map[int]bool) string {
 	for _, at := range pageMarkAnyRe.FindAllStringIndex(reply, -1) {
 		from := strings.LastIndexByte(reply[:at[0]], '\n') + 1
