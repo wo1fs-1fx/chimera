@@ -1,0 +1,208 @@
+# Edits instead of the whole page: the live check (Dec 3, 2026)
+
+**Ask it to fix that** and **Change it** now get FIND/REPLACE edits from the model, not the whole
+page again. This note compares the built feature, run live through Chimera's own chat code, with
+the mend lab that designed it (`mend-lab/README.md`, beside the repo).
+
+Everything ran on this Mac only, against a private Ollama (Ollama.app's own binary, 0.40.19) on
+127.0.0.1:11555. No hub or pool was used, and no network model was called. The live runs drove
+Chimera's chat code directly; only the browser check ran a scratch Chimera server, with pool
+auto-join off.
+
+## What was built
+
+- **The applier** (`app/page_edit.go`, next to Hydra's `applyEdits`, which is unchanged).
+  It finds an edit's lines in four steps: whole lines, then a unique piece of one line (12+
+  characters, trimmed), then the same lines spaced differently, then line by line.
+  - **One place only.** A FIND that matches twice is refused.
+  - **All or nothing.**
+  - **Guards.** It refuses a REPLACE that leaves lines out ("// ... rest unchanged"), a cut-off
+    reply, a missing `=======`, and an added line of backticks. Deleted lines leave no blank line
+    behind.
+  - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in
+    the reply's note: "Its edits took these words off the page: …".
+  - It also reads an insert-only `<<<<<<< AFTER` form. The edit line doesn't offer it (see the A/B
+    below).
+- **The hook** (`applyPageEdits` in `GenManager.run`), after the reply ends and before the page
+  play.
+  - **The base** is the newest page the model was sent.
+  - **When the edits fit,** a `replay` swaps the reply for the model's words plus the whole page in
+    a `tickFence`d html block, thinking kept. The page is always played.
+  - **On any miss,** the page stays as it was and the same message is asked again for the whole
+    page, in the same reply. A note says why.
+- **Storage (S1b).**
+  - `Edits` keeps the reply as the model wrote it, and `EditsFailed` keeps edits that didn't fit.
+    `AsWritten` stays for hand edits.
+  - Later turns send `Edits`, attach the page as it stands now to the newest message, and replace
+    older copies with a one-line note.
+  - A message answered with a whole page is re-sent asking for one, so the model never sees itself
+    answer an edit request with a page.
+- **The instruction.**
+  - `EditLine`, stored like `SkillLine`, holds the lab's edit text word for word.
+  - The fix text ends "Fix that.".
+  - Edit requests go with thinking off on 12B-and-up models, at the window the chat already uses,
+    so the model isn't loaded again.
+  - **Change it** under the newest page is the only way to ask for a typed change as edits.
+    Nothing is guessed from wording.
+
+## The lab's saved replies, through the new applier
+
+No model was called here. The lab's saved replies went through `parsePageEdits` and `editPage`
+(the 45 first replies with thinking off, the hard fix, the thinking-on runs, and the second
+follow-ups in a row), and the pages were scored with the lab's own checks.
+
+- **Edit blocks.** 90 of 93 went in, the same as the lab's forgiving prototype.
+- **Edits alone.** 8 / 14 / 14 passed on gemma4:e4b / 12B / 27B, the same as the prototype.
+- **As the pipeline** (all or nothing, the lab's whole-page run on a miss):
+
+  | model | passed | fell back | output tokens vs whole pages | lab |
+  |---|---|---|---|---|
+  | gemma4:e4b | 9 of 15 | 2 | 24.9% | 9 of 15, 25% |
+  | 12B | 14 of 15 | 0 | 4.5% | 14 of 15, 4.5% |
+  | 27B | 15 of 15 | 1 (Arc → Halo) | 10.4% | 15 of 15, 10% |
+
+- **Second follow-ups in a row.** S1, S1b and S2 passed exactly as in the lab. Under S0 the 27B's
+  five whole pages are now taken as written and all pass; the lab scored them as failed edits.
+- **One reply scores differently from the prototype:** the 27B's hard fix with thinking on.
+  - Its first edit's lines weren't together on the page.
+  - The prototype put in the second edit alone, and that happened to fix the page.
+  - All or nothing refuses the reply, and the pipeline takes the whole page, which passed.
+- **The dropped card** (27B, S1b) now shows as "Its edits took these words off the page: “Free
+  engraving”, …".
+
+## Live, through Chimera's own chat code
+
+The lab's 15 follow-ups and its 5 pairs went through `GenManager.Start` on the private Ollama, so
+they used the real history, edit line, thinking switch, hook, fallback and page play. Each chat was
+seeded with the lab's canned first exchange. "Ask it to fix that" was sent as its new text; the
+tweaks were sent as **Change it**. The pages were scored with the lab's own checks.
+
+Chimera's defaults applied, not the lab's: no temperature or seed (the lab used 0.2 and seed 7),
+and the chat's own window. One run each, so a difference of one pass is noise.
+
+**The lab's layout** (first message without a skill line, as in the lab):
+
+| | 27B live | 27B lab pipeline | 12B live | 12B lab pipeline |
+|---|---|---|---|---|
+| passed, single follow-ups | **15 of 15** | 15 of 15 | **12 of 15** | 14 of 15 |
+| edits that went in / fell back to a whole page | 14 / 1 | 14 / 1 | 15 / 0 | 15 / 0 |
+| output tokens vs the lab's whole pages | **11.5%** (9.7K of 84K) | 10% | **4.3%** (3.8K of 88K) | 4.5% |
+| wait per follow-up, median (page play included) | 37 s | 31 s, no play | 25 s | 12.5 s, no play |
+| passed, two in a row (S1b) | **5 of 5** | 4 of 5 | **4 of 5** | 5 of 5 |
+| second request's prompt vs the first's | +5% | (S1b) | +5% | (S1b) |
+
+- **Thinking was off** on every edit request (no thinking characters), and every page was played
+  (about 6 s each). All 30 single pages ran without errors.
+- **The 27B's one fallback** (sr-card) gave each edit as two FIND blocks, before and after, with
+  no `=======`. All or nothing refused it, the same message was asked again for the whole page,
+  and that page passed. That follow-up cost 6.7K tokens and 147 s in all. The 14 that went in as
+  edits took 65 to 1,154 tokens each.
+- **The 12B's three misses all ran without errors**, so the page play can't see them:
+  - **cg-rename:** it renamed the game and left `<title>`. The lab's 12B did the same.
+  - **sr-rename:** "Arc → Halo everywhere" left one Arc. Renames everywhere are the lab's "not a
+    fit".
+  - **sr-card:** the dropped anchor, now from the 12B: the new card went in place of "Free
+    engraving". The note under the reply named it: "Its edits took these words off the page:
+    “Free engraving”, …".
+  - Its failed pair is the same `<title>` miss.
+- **The waits differ from the lab's for known reasons.**
+  - The page play adds about 6 s.
+  - The 12B read each prompt fresh at about 470 tokens a second. Its lab runner often reused what
+    it had already read.
+
+**With the skill line** that real chats carry. The first message also carried the skill's notes and
+template (15–20K characters, ending "as one complete HTML file"), which the lab left out. Prompts
+were 9.6–14K tokens.
+
+| | 27B | 12B |
+|---|---|---|
+| passed, single follow-ups | **15 of 15** | **13 of 15** |
+| edits that went in / fell back | 15 / 0 | 14 / 1 |
+| output tokens vs the lab's whole pages | **4.4%** | **6.8%** |
+| wait per follow-up, median | 52 s | 40 s |
+| passed, two in a row (S1b) | 3 of 5 | **5 of 5** |
+
+- **The skill line didn't pull either model back to whole pages.** All 50 requests were answered
+  with edits; one of them (the 12B's rename, below) was cut off by its window.
+- **The 27B's two failed pairs both ran.**
+  - One set the countdown a few minutes off.
+  - The other was the dropped card again; the note named "Free engraving".
+- **The 12B's misses:**
+  - The `<title>` miss again.
+  - **A rename with no room for a page.** This 12B runs with a 16K window here, and the forced skill
+    line left about 2K tokens for the reply. Its rename edits ran out of room, and so did the
+    whole page asked for after them, so the reply had no page. In a real chat Chimera leaves a
+    skill out that the window can't hold. But a long chat can reach the same point. So Chimera now
+    keeps the page and says why, without asking for a page that can't fit (commit `e77afc2`).
+
+## The dropped card: offering `<<<<<<< AFTER` (A/B)
+
+Asked to add a fifth card, the 27B and sometimes the 12B put it in place of the card they found.
+The page still runs. The lab's other option is an insert-only form: `<<<<<<< AFTER` the lines that
+stay, then the new ones.
+
+The test: the lab's edit line, against one that also offers AFTER "to add lines without changing
+any". Both ran through Chimera on the requests that add something: sr-card alone and after sr-ribbon,
+three times each, plus lp-footer and db-range once.
+
+| | lab's edit line | AFTER offered |
+|---|---|---|
+| 27B, sr-card alone | 2 of 3 | 1 of 3 |
+| 27B, sr-card second in a row | **0 of 3** (card dropped each time) | **3 of 3** (AFTER used each time) |
+| 27B, lp-footer and db-range | 2 of 2 | 1 of 2 |
+| 12B, all of them | 8 of 8 | 7 of 8 |
+| **all** | **12 of 16** | **12 of 16** |
+
+- **It's a tie.** Every run that used AFTER passed (6 of 6), and none misused it. One of the six
+  passed through the whole-page fallback, because another of its edits missed.
+- **Every failure with AFTER offered** was a model ignoring it and dropping the card with a FIND.
+- The 27B's other miss with AFTER offered set the wrong default range, a content error.
+- **So the edit line stays as the lab measured it.** AFTER was only tried on requests that add
+  something, so whether a model would misuse it on fixes or copy changes is unknown.
+- **The parser and applier already take AFTER.** Switching it on is one constant
+  (`pageEditAsk`), after running the 15 follow-ups with it. The second-in-a-row result (0 of 3
+  against 3 of 3) is the reason to try that.
+- **Until then, the guard is the note.** It named the lost card every time: "Its edits took these
+  words off the page: “Free engraving”, …".
+
+## The page in a browser
+
+A scratch Chimera on its own data folder (pool auto-join off, port 7591) showed the live runs' chats
+in the browser pane.
+
+- **Ask it to fix that's message** ends "Fix that." and shows "Sent as a change to the page".
+- **The edited reply** shows the model's line, the whole page as a normal html block (Preview,
+  Edit, Copy, Download, Save to folder), the play's result, and "What it wrote: N edits to the
+  page" with the raw edits.
+- **Change it** shows only under the newest page. It opens a box, and Escape closes it.
+- **One real Change it, sent with the 12B,** came back as 1 edit in 164 tokens. The page played,
+  and Change it moved to the new reply.
+- **The console** showed only the two errors from before this change (a missing icon and the
+  service worker).
+
+## What this doesn't cover
+
+- **The first page here is the skill's template,** as in the lab. In real chats the model's own
+  page differs from the template the skill line still carries. FINDs copied from the template would
+  miss and fall back to a whole page: safe, but slower. Not measured.
+- **Silent misses are still possible.** The page play only catches errors that are thrown:
+  - the 12B's missed `<title>` (3 times in 4 tries);
+  - partial renames everywhere;
+  - the dropped card (named in the note);
+  - one wrong countdown.
+
+  Renames everywhere remain a poor fit for edits. Change it's fine print says to type those in the
+  message box.
+- **gemma4:e4b wasn't run live.** Its thinking stays as you picked. The replay matched the lab's
+  9 of 15 pipeline.
+- **The prompt cache.** Each edit reply moves the one copy of the page, so the history changes from
+  that point on every turn. Not measured.
+- **One run each, at Chimera's default temperature,** so a difference of one pass is noise.
+
+## Where things are
+
+- Branch `edit-followups` (from `main`): commits `ddcb6c4` and `e77afc2`, then this note.
+- `mend-lab/chimera-live/` (beside the repo) has the replay, live and A/B scripts, and every run's
+  replies, pages and scores. The scripts are Go test files added with `go test -overlay`, so
+  nothing in the repo changes; its README says how to run them.
+- `go test ./...` in `app/` passes (467 s). New tests are in `app/page_edit_test.go`.
