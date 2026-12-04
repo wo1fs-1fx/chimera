@@ -99,6 +99,20 @@ auto-join off.
     so the model isn't loaded again.
   - **Change it** under the newest page is the only way to ask for a typed change as edits.
     Nothing is guessed from wording.
+  - **Where Change it shows.** Under the reply whose page a change goes into: the newest page of
+    what the model is sent, read as the server reads pages (app.js's `holdsPage` reads them the
+    same way, Go's line ends and spaces included), a long task's or a Head's too, but not one a
+    compaction sums up. It shows only when that's also the newest page the chat shows. So a
+    newer page in a block Chimera doesn't play (`~~~html`, `` ```html:index.html ``) leaves it
+    out, and a change typed in the message box starts from that page. Before, it went by the
+    pages the chat shows, and the change went elsewhere:
+    - under such a page, into an older one;
+    - under a page summed up by a compaction, into no page at all;
+    - under an older page, into a long task's newer one.
+
+    A message changed in the summed-up part sends the whole chat again, as the server does, and
+    the dimming goes at once. A test runs app.js's own code with Node against `pageInReply` and
+    `newestPage`.
 
 ## The lab's saved replies, through the new applier
 

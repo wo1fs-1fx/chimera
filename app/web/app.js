@@ -2743,27 +2743,66 @@ function syncRegen() {
   syncChange();
 }
 
-// Edits to the page (page_edit.go). A reply holds a page when it has a whole one in a closed
-// html block, or written bare, as pageInReply finds it; a block of edits isn't one.
-const EDIT_MARKS = /^[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/im;
-function holdsPage(m) {
-  if (!m || m.task || m.plugin || m.status === "pending" || m.status === "error") return false;
-  if (m._holdsFor !== m.content) { // read once for each version of the reply
-    m._holdsFor = m.content;
-    m._holds = messageParts(m.content || "").some((p) => isCodePart(p) && p.closed && (p.bare || /^html?$/.test(p.lang)) && /<html|<!doctype html|<body/i.test(p.code) && !EDIT_MARKS.test(p.code));
+// Edits to the page (page_edit.go). A change goes into the newest page of what the chat sends
+// (newestPage of compactedMessages), as pageBlock reads a reply's page, so pageIn reads it the
+// same way, with Go's line ends and spaces: a closed ``` block tagged html, htm or "html" and
+// more, at any indent, with a whole page in it and no edits; or, in a reply with no fence at
+// all, a page written bare. Not a ~~~ block, nor ```html:index.html.
+const GO_TRIM = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+const goTrim = (s) => s.replace(GO_TRIM, "");
+const EDIT_MARKS = /(?:^|\n)[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/i;
+const WHOLE_PAGE = /<html|<!doctype html|<body/i;
+function pageIn(content) {
+  const text = content.replaceAll("\r\n", "\n");
+  if (!/(?:^|\n)[\t\n\f\r ]{0,3}(?:```|~~~)/.test(text)) return /<!doctype html[\s\S]*?<\/html>/i.test(text) && !EDIT_MARKS.test(text);
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = goTrim(lines[i]);
+    if (!l.startsWith("```")) continue;
+    const fence = /^`+/.exec(l)[0], lang = goTrim(l.slice(fence.length)).toLowerCase();
+    let j = i + 1;
+    for (; j < lines.length; j++) { const t = goTrim(lines[j]); if (t.startsWith(fence) && /^`+$/.test(t)) break; }
+    if (j >= lines.length) return false; // never closed: cut off in it
+    const body = lines.slice(i + 1, j).join("\n");
+    if ((lang === "html" || lang === "htm" || lang.startsWith("html ")) && WHOLE_PAGE.test(body) && !EDIT_MARKS.test(body)) return true;
+    i = j;
   }
-  return m._holds;
+  return false;
 }
-// Change it shows under the newest reply that holds a page: the page later edits go into.
+// A reply's page, read once for each version of it: held, as the server reads it (a long task's
+// and a Head's replies too); and shown, as the chat shows one (md(): a closed html or htm block,
+// or a page written bare). A reply still being written, or that broke off, holds none.
+function replyPage(m) {
+  if (!m || !m.content || m.status === "pending" || m.status === "error") return { held: false, shown: false };
+  if (m._pageFor !== m.content) {
+    m._pageFor = m.content;
+    m._page = { held: pageIn(m.content), shown: messageParts(m.content).some((p) => isCodePart(p) && p.closed && (p.bare || /^html?$/.test(p.lang)) && WHOLE_PAGE.test(p.code) && !EDIT_MARKS.test(p.code)) };
+  }
+  return m._page;
+}
+const holdsPage = (m) => replyPage(m).held, showsPage = (m) => replyPage(m).shown;
+// Change it shows under the reply whose page a change goes into: the newest that holds one, of
+// those the model is sent (not one a compaction sums up), when that's also the newest page the
+// chat shows. A newer page in a block Chimera doesn't take for one (~~~html), or one summed up,
+// leaves it out, as does one Chimera takes that the chat shows as words: the change would go into
+// another page than the newest you see. A long task's reply shows no tool but this one.
 function syncChange() {
   const all = $$(".msg.assistant", $("#messages"));
   const busy = !!chat.busy || all.some((el) => el._m && el._m.status === "pending");
   let newest = null;
-  for (let i = all.length - 1; i >= 0 && !newest && !busy; i--) if (holdsPage(all[i]._m)) newest = all[i];
+  for (let i = all.length - 1; i >= 0 && !busy; i--) {
+    const el = all[i], held = !el.classList.contains("compacted") && holdsPage(el._m), shown = showsPage(el._m);
+    if (held || shown) { if (held && shown) newest = el; break; }
+  }
+  const on = !!newest && !!chat.current && !engineFor(pickedModel().model); // an engine edits files itself
   for (const el of all) {
     const b = $('[data-msg-act="change"]', el);
-    if (b) b.hidden = !(el === newest && !busy && chat.current && !engineFor(pickedModel().model));
+    if (b) b.hidden = !(on && el === newest);
     if (el !== newest) { const f = $(".change-form", el); if (f) f.remove(); }
+    if (el._m && el._m.task) {
+      const t = $(".msg-tools", el);
+      if (t) { t.hidden = !(on && el === newest); for (const x of t.children) if (x !== b) x.hidden = true; }
+    }
   }
 }
 
@@ -4076,7 +4115,14 @@ function editMessage(el) {
     const reply = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking }, idx + 1);
     $("#messages").appendChild(reply);
     chat.count = idx + 2;
-    await postReply("/api/chat", body, liveMessage(reply));
+    // A message a compaction summed up: once it's taken, the chat goes to the model whole again
+    // (Start), so nothing shows dimmed, and Change it looks at all of it.
+    const live = liveMessage(reply), c = chat.sess && chat.sess.compact;
+    if (c && idx < c.upto) {
+      const on = live.on;
+      live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };
+    }
+    await postReply("/api/chat", body, live);
   });
 }
 

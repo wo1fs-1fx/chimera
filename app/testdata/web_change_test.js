@@ -1,0 +1,55 @@
+// Run by page_edit_test.go with Node, on the replies and chats it writes to the file named first.
+// Prints, as JSON, what app.js's own code makes of them: whether holdsPage reads a page in each
+// reply, and under which reply of each chat syncChange shows Change it, with the tools shown there.
+// The test holds these against pageInReply and newestPage: Change it is to sit under the reply
+// whose page a change goes into, or under none.
+"use strict";
+const fs = require("fs"), path = require("path"), vm = require("vm");
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const cases = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+
+// A declaration in app.js, whole: from its first line to the first end that compiles.
+function take(name) {
+  const m = new RegExp(`^(?:function ${name}\\(|const ${name} = )`, "m").exec(app);
+  if (!m) throw new Error(`app.js has no ${name}`);
+  const end = m[0].startsWith("function") ? "}" : ";";
+  for (let at = app.indexOf(end, m.index); at >= 0; at = app.indexOf(end, at + 1)) {
+    try { new vm.Script(app.slice(m.index, at + 1)); return app.slice(m.index, at + 1); } catch { /* not its end yet */ }
+  }
+  throw new Error(`app.js's ${name} has no end`);
+}
+const from = app.indexOf("// Edits to the page (page_edit.go)."), to = app.indexOf("// What a message's line on the page asked for");
+if (from < 0 || to < from) throw new Error("app.js has moved: Change it's code isn't where this check looks");
+
+// The chat as messageEl and renderMessages draw it, as far as Change it looks: each reply with its
+// tools (a long task's hidden), dimmed where a compaction sums it up.
+let box = null;
+const chat = { busy: null, current: "s1" };
+const $ = (sel, root) => (root ? root.q(sel) : sel === "#messages" ? box : null);
+const $$ = (sel, root) => (root || box).all(sel);
+const { holdsPage, syncChange } = new Function("$", "$$", "chat", "pickedModel", "engineFor",
+  [take("isCodePart"), take("messageParts"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange };")(
+  $, $$, chat, () => ({ model: "qwen3:14b", here: true }), () => undefined);
+
+function reply(m, i, compacted) {
+  const tool = (act, hidden) => ({ dataset: { msgAct: act }, hidden });
+  const change = tool("change", true);
+  const tools = { hidden: !!m.task, children: [tool("copy", false), tool("regen", true), change, tool("save-files", true)] };
+  tools.q = (sel) => (sel === '[data-msg-act="change"]' ? change : null);
+  const parts = { '[data-msg-act="change"]': change, ".msg-tools": tools, ".change-form": null };
+  return { _m: m, index: i, dataset: { index: String(i) }, classList: { contains: (c) => c === "compacted" && compacted }, tools, change,
+    q: (sel) => { if (!(sel in parts)) throw new Error(`syncChange looks for ${sel}: add it here`); return parts[sel]; } };
+}
+
+const out = { holds: [], under: [], tools: [] };
+for (const content of cases.replies) out.holds.push(!!holdsPage({ role: "assistant", content }));
+for (const c of cases.chats) {
+  const k = c.compact, dim = (i) => !!k && k.upto >= 2 && k.upto <= c.messages.length && i >= 1 && i < k.upto;
+  const els = c.messages.map((m, i) => (m.role === "assistant" ? reply(m, i, dim(i)) : null)).filter(Boolean);
+  box = { all: (sel) => { if (sel !== ".msg.assistant") throw new Error(`syncChange looks for ${sel}: add it here`); return els; } };
+  syncChange();
+  const shown = els.filter((e) => !e.change.hidden && !e.tools.hidden);
+  out.under.push(shown.map((e) => e.index));
+  out.tools.push(shown.length ? shown[0].tools.children.filter((x) => !x.hidden).map((x) => x.dataset.msgAct) : []);
+}
+console.log(JSON.stringify(out));

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -1710,5 +1711,196 @@ func TestTheLineAskingForThePageGoesAfterASkill(t *testing.T) {
 	sent, _ := c.o.requests(1)
 	if last := sent[0][len(sent[0])-1].Content; user.SkillLine == "" || user.EditLine != pageTypedAsk || !strings.HasSuffix(last, "\n\n"+user.SkillLine+"\n\n"+pageTypedAsk) {
 		t.Fatalf("the message went as (skill %v, edit line %q):\n%s", user.SkillLine != "", user.EditLine, last)
+	}
+}
+
+// Change it sits under the reply whose page a change goes into, or under none (the review, Dec 3).
+// app.js read a page as the chat shows one and put Change it under the newest such reply, while the
+// server puts a change into newestPage of what the chat sends. So a page in a ~~~html or
+// ```html:index.html block got Change it although the change went into an older page, one a
+// compaction sums up got it although no page was sent, and a long task's page got none, the
+// change going into it from under an older reply. Here app.js's own holdsPage and syncChange run
+// with Node (testdata/web_change_test.js) on replies of every shape and on chats.
+func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	page := "<!doctype html>\n<html><head><title>Star Dodger</title></head>\n<body><h1>Catch the stars</h1></body>\n</html>"
+	// Replies of every shape: the fence round a page, what closes it, what's in it, what's round it,
+	// and the line ends and spaces Go and JavaScript read differently.
+	opens := []string{"```html", "```HTML", "``` html", "```htm", "````html", "```html:index.html", "```html title=\"index.html\"", "```html\ttitle",
+		"~~~html", "```", "```xhtml", "```html5", " ```html", "   ```html", "    ```html", "\t```html", "\u00a0```html", "\u0085```html", "\u2028```html",
+		"\ufeff```html", "```html\u00a0", "```html\u0085", "```html\u3000", "\v```html", "\f```html"}
+	closes := []string{"```", "````", "``", " ```", "    ```", "\t```", "```\u00a0", "\u0085```", "\u2028```", "\ufeff```", "``` x", "~~~", ""}
+	bodies := []string{page, "<body><h1>Hi</h1></body>", "<p>Hi</p>", "<!DOCTYPE HTML>\n<HTML><BODY>Hi</BODY></HTML>",
+		"<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet</title>\n>>>>>>> END\n" + page, page + "\n  >>>>>>> end",
+		strings.Replace(page, "<h1>", "<pre>\n```\ncode\n```\n</pre><h1>", 1)}
+	befores := []string{"", "Here it is.", "```js\nstart()\n```", "~~~md\n```js\nstart()\n```\n~~~", "    ```js\n    start()\n    ```", "~~~\nnpm start\n~~~",
+		"<<<<<<< FIND\na\n=======\nb\n>>>>>>> END"}
+	afters := []string{"", "It runs now.", "```css\n.a { }\n```", "```js\nstart()", "~~~\nnpm start"}
+	eols := []string{"\n", "\r\n", "\r", "\u2028"}
+	join := func(eol string, parts ...string) string {
+		var keep []string
+		for _, p := range parts {
+			if p != "" {
+				keep = append(keep, strings.ReplaceAll(p, "\n", eol))
+			}
+		}
+		return strings.Join(keep, eol+eol)
+	}
+	var replies []string
+	n := 0
+	for _, open := range opens {
+		for _, close := range closes {
+			for _, body := range bodies {
+				for _, eol := range eols {
+					n++
+					replies = append(replies, join(eol, befores[n%len(befores)], open+"\n"+body+"\n"+close, afters[n%len(afters)]))
+				}
+			}
+		}
+	}
+	for _, before := range befores {
+		for _, after := range afters {
+			for _, open := range []string{"```html", "~~~html", "    ```html", "```html:index.html"} {
+				for _, eol := range eols {
+					replies = append(replies, join(eol, before, open+"\n"+page+"\n"+open[:strings.LastIndexAny(open, "`~")+1], after))
+				}
+			}
+		}
+	}
+	// Pages written bare, with no fence, or with a fence or an edit somewhere else in the reply.
+	for _, around := range [][2]string{{"Here it is.", "Done."}, {"", ""}, {"<<<<<<< FIND\na\n=======\nb\n>>>>>>> END", ""}, {"~~~", ""}, {"    ```js", "    ```"},
+		{"   ```", ""}, {"\u2028```", ""}, {"Notes:", "  >>>>>>> END"}} {
+		for _, bare := range []string{page, strings.ToUpper(page), strings.TrimSuffix(page, "</html>"), "<html><body>Hi</body></html>"} {
+			for _, eol := range eols {
+				replies = append(replies, join(eol, around[0], bare, around[1]))
+			}
+		}
+	}
+
+	// Chats: Change it shows under (under) the reply whose page a change goes into, or none.
+	pg := func(h1 string) string { return strings.Replace(page, "Catch the stars", h1, 1) }
+	fenced := func(open, h1, close string) string { return "Here it is.\n\n" + open + "\n" + pg(h1) + "\n" + close }
+	u := func(s string) SessionMessage { return SessionMessage{Role: "user", Content: s} }
+	r := func(s string) SessionMessage { return SessionMessage{Role: "assistant", Content: s} }
+	first := []SessionMessage{u("make a little game"), r(fenced("```html", "Page one", "```")), u("change it")}
+	then := func(m SessionMessage) []SessionMessage { return append(slices.Clone(first), m) }
+	two := r(fenced("```html", "Page two", "```"))
+	task, head, broke, stopped := two, two, two, two
+	task.TaskID, task.Task = "t1", &TaskRecord{Phase: "done"}
+	head.Plugin = "p1"
+	broke.Status, broke.Error = "error", "Lost the connection."
+	stopped.Status = "cancelled"
+	words := []SessionMessage{u("how do I play?"), r("Use the arrow keys."), u("which stars count?"), r("The yellow ones.")}
+	summed := &Compaction{Upto: 2, Summary: "A star game was made.", Model: "x", At: time.Now()}
+	holding := &Compaction{Upto: 2, Summary: "A star game:\n\n```html\n" + pg("The summary's") + "\n```", Model: "x", At: time.Now()}
+	type chatCase struct {
+		name    string
+		msgs    []SessionMessage
+		compact *Compaction
+		under   int
+	}
+	chats := []chatCase{
+		{"a page, then words", append(slices.Clone(first[:2]), words...), nil, 1},
+		{"a newer page", then(two), nil, 3},
+		{"the page summed up by a compaction", append(slices.Clone(first[:2]), words...), summed, -1},
+		{"a page after the part a compaction sums up", append(append(slices.Clone(first[:2]), words...), u("make it blue"), two), summed, 7},
+		{"a summary that holds a page", append(slices.Clone(first[:2]), words...), holding, -1},
+		{"a long task's page, the newest", then(task), nil, 3},
+		{"a long task's reply with no page", then(func() SessionMessage { m := task; m.Content = "Done: it's in the folder."; return m }()), nil, 1},
+		{"a Head's reply with a page", then(head), nil, 3},
+		{"a reply that broke, with a page", then(broke), nil, 1},
+		{"a reply stopped, with a page", then(stopped), nil, 3},
+		{"a newer page in ~~~html", then(r(fenced("~~~html", "Page two", "~~~"))), nil, -1},
+		{"a newer page in ```html:index.html", then(r(fenced("```html:index.html", "Page two", "```"))), nil, -1},
+		{"a newer page in ``` html", then(r(fenced("``` html", "Page two", "```"))), nil, 3},
+		{"a newer page in ````html", then(r(fenced("````html", "Page two", "````"))), nil, 3},
+		{"a newer page written bare", then(r("Here it is.\n\n" + pg("Page two"))), nil, 3},
+		{"a newer reply of edits with <body> in what they find", then(r("```html\n<<<<<<< FIND\n<body><h1>Page one</h1>\n=======\n<body><h1>Two</h1>\n>>>>>>> END\n```")), nil, 1},
+		{"a newer page Chimera reads, which the chat shows as words", then(r("```js\nstart()\n```\n\n    ```html\n" + pg("Page two") + "\n    ```")), nil, -1},
+		{"no page", []SessionMessage{u("hi"), r("Hello."), u("how are you?"), r("Fine.")}, nil, -1},
+	}
+	type chatJSON struct {
+		Messages []SessionMessage `json:"messages"`
+		Compact  *Compaction      `json:"compact"`
+	}
+	in := struct {
+		Replies []string   `json:"replies"`
+		Chats   []chatJSON `json:"chats"`
+	}{Replies: replies}
+	for _, c := range chats {
+		in.Chats = append(in.Chats, chatJSON{c.msgs, c.compact})
+	}
+	b, _ := json.Marshal(in)
+	file := filepath.Join(t.TempDir(), "cases.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := exec.Command(node, "testdata/web_change_test.js", file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	var got struct {
+		Holds []bool     `json:"holds"`
+		Under [][]int    `json:"under"`
+		Tools [][]string `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Holds) != len(replies) || len(got.Under) != len(chats) {
+		t.Fatalf("%v\n%.2000s", err, raw)
+	}
+	bad := 0
+	for i, content := range replies {
+		if _, ok := pageInReply(content); ok != got.Holds[i] {
+			if bad++; bad <= 12 {
+				t.Errorf("pageInReply %v, holdsPage %v: %q", ok, got.Holds[i], content)
+			}
+		}
+	}
+	if bad > 0 {
+		t.Errorf("holdsPage reads %d of %d replies otherwise than pageInReply", bad, len(replies))
+	}
+	for i, c := range chats {
+		sess := &Session{Messages: c.msgs, Compact: c.compact}
+		server := newestPage(compactedMessages(sess)).At
+		if k := c.compact; server >= 0 && k != nil && k.Upto >= 2 && k.Upto <= len(c.msgs) { // compactedMessages' index, back in the chat
+			server = map[bool]int{true: -1, false: server + k.Upto - 2}[server == 1]
+		}
+		want := []int{}
+		if c.under >= 0 {
+			want = []int{c.under}
+			if c.under != server {
+				t.Errorf("%s: the test wants Change it under %d, but a change goes into %d", c.name, c.under, server)
+			}
+		}
+		if !slices.Equal(got.Under[i], want) {
+			t.Errorf("%s: Change it shows under %v, not %v (a change goes into %d)", c.name, got.Under[i], want, server)
+		}
+		if c.under >= 0 && c.msgs[c.under].Task != nil && !slices.Equal(got.Tools[i], []string{"change"}) {
+			t.Errorf("%s: the long task's reply shows %v", c.name, got.Tools[i])
+		}
+	}
+
+	// End to end: a change sent from where Change it shows goes into that reply's page.
+	for _, cc := range chats {
+		if cc.under < 0 {
+			continue
+		}
+		t.Run(cc.name, func(t *testing.T) {
+			c := newEditChat(t)
+			s := c.a.sessions.New()
+			s.Messages, s.Compact = slices.Clone(cc.msgs), cc.compact
+			if err := c.a.sessions.Save(s); err != nil {
+				t.Fatal(err)
+			}
+			c.sid = s.ID
+			c.o.answer("Renamed it.\n\n<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END")
+			user, reply := c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+			base, _ := pageInReply(cc.msgs[cc.under].Content)
+			if p, _ := pageInReply(reply.Content); user.EditLine != pageEditAsk || p != strings.Replace(base, "Star Dodger", "Comet Catcher", 1) {
+				t.Fatalf("edit line %q; the page it made:\n%s", user.EditLine, p)
+			}
+		})
 	}
 }
