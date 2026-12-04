@@ -349,6 +349,11 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 			t.Errorf("%s: should have been refused: %d applied, %q", c.name, r.Applied, r.Misses)
 		}
 	}
+	// Part of two longer lines is two places, even with a line of its own spaced differently.
+	spaced := strings.Replace(footer, "    <a href=\"#shop\">Shop</a>", "    <a href=\"#shop\" >Shop</a>\n    <p><a href=\"#shop\">Shop</a> or <a href=\"#help\">Help</a></p>", 1)
+	if r := editPage(spaced, []pageEdit{{Find: `<a href="#shop">Shop</a>`, Replace: `<a href="#shop">Store</a>`}}); r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "is on the page 2 times") {
+		t.Errorf("part of two lines, and spaced differently: %d applied, %q", r.Applied, r.Misses)
+	}
 	// Once on the page, whole or in part, it goes in as before.
 	alone := strings.Replace(game, "{ ctx.fillStyle = \"#ffffff\"; ctx.fillRect", "{ ctx.fillStyle = \"#fff\"; ctx.fillRect", 1)
 	if r := editPage(alone, []pageEdit{{Find: `ctx.fillStyle = "#ffffff";`, Replace: `ctx.fillStyle = "#ffd400";`}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "    ctx.fillStyle = \"#ffd400\";\n") {

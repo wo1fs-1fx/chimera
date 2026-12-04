@@ -219,15 +219,15 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 		return putLines(lines, hits[0], find, repl, e.After), "lines", ""
 	}
 	// 2. A piece of one line: style and app templates put several elements on one line, and
-	// 12 of the 13 edits the 12B and 27B missed in the lab had copied part of a long one.
-	var many string
+	// 12 of the 13 edits the 12B and 27B missed in the lab had copied part of a long one. A
+	// piece in several places is refused here: a line spaced differently doesn't name one.
 	if len(find) == 1 {
 		f := strings.TrimSpace(find[0])
 		switch at, n := pieceAt(text, f); {
 		case n == 1:
 			return putPiece(text, at, f, repl, e.After), "piece", ""
 		case n > 1:
-			many = fmt.Sprintf("%s is on the page %d times: copy more of its line to name the place", inlineCode(clipped(f)), n)
+			return text, "", fmt.Sprintf("%s is on the page %d times: copy more of its line to name the place", inlineCode(clipped(f)), n)
 		}
 	}
 	// 3. The same lines spaced differently (<h1 > for <h1>, a run of spaces for one).
@@ -246,9 +246,6 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 		if out, ok := lineByLine(text, find, repl); ok {
 			return out, "line by line", ""
 		}
-	}
-	if many != "" {
-		return text, "", many
 	}
 	return text, "", notOnPage(lines, find)
 }
