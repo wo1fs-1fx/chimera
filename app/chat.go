@@ -899,12 +899,14 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			final.Type, next = "cancelled", nil
 		}
 	}
-	// Edits to the page go into it, or the whole page is asked for (page_edit.go).
-	if final.Type == "done" && !asked && gen.edit != nil && ctx.Err() == nil {
-		final = g.applyPageEdits(ctx, gen, req, sreq, final)
+	// Edits to the page go into it, or the whole page is asked for (page_edit.go); also in a reply
+	// that asked for things to be made, whose edits were lost when nothing was (the review, Dec 3).
+	// When something was, Chimera's next message asks for the whole game with it.
+	if final.Type == "done" && gen.edit != nil && ctx.Err() == nil {
+		final = g.applyPageEdits(ctx, gen, req, sreq, final, next != nil)
 	}
 	// A whole page written from a skill, or for a change to the page, is played before the
-	// reply is done (page_play.go).
+	// reply is done (page_play.go); not one that asked for things to be made, which it needs.
 	if final.Type == "done" && !asked && (len(gen.skillNames) > 0 || gen.edit != nil) && ctx.Err() == nil {
 		content, _, _ := gen.Snapshot()
 		if page, ok := pageInReply(content); ok {

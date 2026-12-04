@@ -967,7 +967,7 @@ type pageEditJob struct {
 	edits  string // the reply as the model wrote it, when its edits went in
 	failed string // the edits that didn't fit, when the whole page was asked for
 	need   int    // the window a whole page would need, thinking aside
-	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, or edits sent for one didn't fit either
+	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, edits sent for one didn't fit either, or the next reply writes it
 }
 
 // bigEnoughForEdits says whether a chat's model is a 12B or bigger: those are asked for
@@ -1013,7 +1013,9 @@ var modelSizeRe = regexp.MustCompile(`[:\-_](\d+(?:\.\d+)?)b\b`)
 // reply was cut off), the page stays as it was and the same message is asked again for the
 // whole page, into this reply; final is then that one's end. A whole page written instead
 // of edits is taken as it is, and so are edits sent again for the whole page, when they fit.
-func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent) genEvent {
+// later says the next reply writes the whole page anyway (Chimera's message on things this one
+// asked for, which were made): then it isn't asked for here.
+func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent, later bool) genEvent {
 	job := gen.edit
 	content, thinking, _ := gen.Snapshot()
 	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && bad == "" && len(edits) == 0 {
@@ -1025,6 +1027,12 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	}
 	why := g.putEdits(gen, content, thinking, final, "")
 	if why == "" {
+		return final
+	}
+	if later {
+		log.Printf("chat %s: the edits didn't fit the page (%s); the next reply writes it whole", gen.sessionID, why)
+		job.kept = true
+		gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was, and the next reply writes the whole game with what was made.")
 		return final
 	}
 	// They don't fit: the page stays as it was, and the whole page is asked for, if the model's

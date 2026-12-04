@@ -35,7 +35,8 @@ auto-join off.
   play.
   - **The base** is the newest page the model was sent.
   - **When the edits fit,** a `replay` swaps the reply for the model's words plus the whole page in
-    a `tickFence`d html block, thinking kept. The page is always played.
+    a `tickFence`d html block, thinking kept. The page is always played, unless the reply also
+    asked for things to be made (below).
   - **The edits go with the code blocks they're in,** whatever the fence: `` ```` ``, `~~~`,
     `` ``` html ``, `` ```html:index.html ``, a line before the first FIND, or a block never
     closed. What stands between the edits goes too. The model's other words and code blocks stay,
@@ -48,6 +49,11 @@ auto-join off.
   - **Edits sent back for the whole page** go into the same page, all or nothing, like the first
     ones. If they don't fit either, the page stays as it was and the note says so. Before, they
     were kept as written: not put in, not played, and the next change went into the old page.
+  - **Beside a request for things to be made** (a game skill's `chimera-assets` block), the edits
+    go in all the same. Before, they were dropped whenever nothing was made (Detail off, say).
+    When something is made, Chimera's next message asks for the whole game with it, from the
+    edited page, so edits that don't fit don't ask for the whole page here as well. Such a reply
+    isn't played, as before: its page needs what it asked for.
 - **Storage (S1b).**
   - `Edits` keeps the reply as the model wrote it, and `EditsFailed` keeps edits that didn't fit.
     `AsWritten` stays for hand edits.

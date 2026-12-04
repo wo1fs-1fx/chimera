@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -1007,6 +1009,81 @@ func TestEditsSentForTheWholePageGoIn(t *testing.T) {
 	}
 	if now := newestPage(s.Messages); now.Page != renamed {
 		t.Fatalf("the page isn't as it was: message %d", now.At)
+	}
+}
+
+// Edits in a reply that also asks for things to be made go into the page, whether or not anything
+// is made. With Detail off they were kept as written, and nothing said so (the review, Dec 3).
+// When something is made, Chimera's next message asks for the whole game with it, from that page;
+// so edits that don't fit don't ask for the whole page in this reply as well. A reply that asks
+// for things isn't played, as before: its page needs them.
+func TestEditsGoInBesideARequestForAssets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the chat's folder, for what's made
+	c := newEditChat(t)
+	dir := writeTestSkill(t, c.a.skills.dir, "duel", "Duel starter.", "duel, fight", testSkillPage, "")
+	md, _ := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(strings.Replace(string(md), "metadata:\n", "metadata:\n  assets: \"true\"\n", 1)), 0o644)
+	trustSkill(t, c.a.skills, "duel")
+	s := c.a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "make a duel game", Skills: []string{"duel"}, SkillLine: "[Chimera: a tested skill went with this]"},
+		{Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"}}
+	if err := c.a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	c.sid = s.ID
+	headline := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Fight the dragon</h1>\n>>>>>>> END"
+	dragon := "```chimera-assets\n[{\"name\":\"dragon\",\"kind\":\"character\",\"look\":\"a red dragon\"}]\n```"
+	changed := strings.Replace(editTestPage, "Catch the stars", "Fight the dragon", 1)
+
+	// Detail off: nothing is made, and the edits go in.
+	c.o.answer("Added a dragon.\n\n" + headline + "\n\n" + dragon)
+	before := c.o.count()
+	user, reply := c.ask(chatReq{Message: "Add a dragon to fight", Edits: true, Detail: "off"})
+	if p, _ := pageInReply(reply.Content); p != changed || reply.Content != "Added a dragon.\n\n```html\n"+changed+"\n```\n\n"+dragon || c.o.count() != before+1 ||
+		reply.Edits == "" || user.EditLine != pageEditAsk || reply.PageCheck != nil ||
+		!strings.Contains(reply.Note, "Detail is Off, so nothing was made.") || !strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("with nothing made: %d requests, played %v, %q\n%s", c.o.count()-before, reply.PageCheck != nil, reply.Note, reply.Content)
+	}
+
+	// Something made (here from the shelf): the edits go in, and the next reply writes the whole
+	// game from the page they made.
+	sword, err := c.a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "sword", Kind: kindWeapon, Look: "a sword"}, Data: []byte("glTF"), MIME: "model/gltf-binary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromShelf := "```chimera-assets\n[{\"name\":\"sword\",\"kind\":\"weapon\",\"shelf\":\"" + sword.ID + "\"}]\n```"
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Sword Duel</title>\n>>>>>>> END"
+	titled := strings.Replace(changed, "Star Dodger", "Sword Duel", 1)
+	game := strings.Replace(titled, "</h1>", "</h1>\n  <p>Now with a sword.</p>", 1)
+	c.o.answer("Gave it a sword.\n\n"+title+"\n\n"+fromShelf, "Here's the game.\n\n```html\n"+game+"\n```")
+	before = c.o.count()
+	c.ask(chatReq{Message: "Give the knight a sword", Edits: true, Detail: "low"})
+	s, _ = c.a.sessions.Get(c.sid)
+	n := len(s.Messages)
+	reply, by, next := s.Messages[n-3], s.Messages[n-2], s.Messages[n-1]
+	sent, _ := c.o.requests(1)
+	if p, _ := pageInReply(reply.Content); p != titled || reply.Edits == "" || c.o.count() != before+2 || reply.PageCheck != nil ||
+		!strings.Contains(reply.Note, "took sword from the shelf") || !strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("with something made: %d requests, %q\n%s", c.o.count()-before, reply.Note, reply.Content)
+	}
+	if h := sent[0]; by.By != byChimera || !strings.Contains(by.Content, "Now write the whole game") ||
+		!strings.HasSuffix(h[len(h)-1].Content, pageNowHead+"\n\n```html\n"+titled+"\n```") || h[len(h)-2].Content != reply.Edits {
+		t.Fatalf("the next reply's request:\n%s", h[len(h)-1].Content)
+	}
+	if p, _ := pageInReply(next.Content); p != game || next.PageCheck == nil {
+		t.Fatalf("the next reply: %s", next.Content)
+	}
+
+	// Edits that don't fit, beside something made: the page stays, and the next reply writes the game.
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	c.o.answer("Another sword.\n\n"+missed+"\n\n"+fromShelf, "Here's the game.\n\n```html\n"+game+"\n```")
+	before = c.o.count()
+	c.ask(chatReq{Message: "Give the enemy a sword too", Edits: true, Detail: "low"})
+	s, _ = c.a.sessions.Get(c.sid)
+	reply = s.Messages[len(s.Messages)-3]
+	if c.o.count() != before+2 || reply.Content != "Another sword.\n\n"+missed+"\n\n"+fromShelf || reply.Edits != "" ||
+		!strings.Contains(reply.Note, "Its edits didn't fit the page (`<h2>Nope</h2>` isn't on the page), so the page stays as it was, and the next reply writes the whole game with what was made.") {
+		t.Fatalf("edits that don't fit, beside something made: %d requests, %q", c.o.count()-before, reply.Note)
 	}
 }
 
