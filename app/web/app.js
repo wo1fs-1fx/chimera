@@ -2763,6 +2763,19 @@ function goLead(s) { // the spaces a line begins with (leadSpace)
 }
 const EDIT_MARKS = /(?:^|\n)[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/i;
 const WHOLE_PAGE = /<html|<!doctype html|<body/i;
+// A whole page apart from edits in another form, what their markers enclose aside (pageApart): a
+// ```html block of a <<<<<<< SEARCH edit to <body> isn't one.
+const EDIT_OPEN = /^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*<{4,}[ \t]*[A-Za-z0-9]/, EDIT_CLOSE = /^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*>{4,}[ \t]*[A-Za-z0-9]/;
+function pageApart(body) {
+  const kept = [];
+  let inEdit = false;
+  for (const l of body.split("\n")) {
+    if (!inEdit && EDIT_OPEN.test(l)) inEdit = true;
+    else if (inEdit) inEdit = !EDIT_CLOSE.test(l);
+    else kept.push(l);
+  }
+  return WHOLE_PAGE.test(kept.join("\n"));
+}
 function pageIn(content) {
   const text = content.replaceAll("\r\n", "\n");
   if (!/(?:^|\n)[\t\n\f\r ]{0,3}(?:```|~~~)/.test(text)) return /<!doctype html[\s\S]*?<\/html>/i.test(text) && !EDIT_MARKS.test(text);
@@ -2775,7 +2788,7 @@ function pageIn(content) {
     for (; j < lines.length; j++) { const t = goTrim(lines[j]); if (t.startsWith(fence) && /^`+$/.test(t) && goLead(lines[j]) <= 3) break; }
     if (j >= lines.length) return false; // never closed: cut off in it
     const body = lines.slice(i + 1, j).join("\n");
-    if ((lang === "html" || lang === "htm" || lang.startsWith("html ")) && WHOLE_PAGE.test(body) && !EDIT_MARKS.test(body)) return true;
+    if ((lang === "html" || lang === "htm" || lang.startsWith("html ")) && WHOLE_PAGE.test(body) && !EDIT_MARKS.test(body) && pageApart(body)) return true;
     i = j;
   }
   return false;
@@ -2787,7 +2800,7 @@ function replyPage(m) {
   if (!m || !m.content || m.status === "pending" || m.status === "error") return { held: false, shown: false };
   if (m._pageFor !== m.content) {
     m._pageFor = m.content;
-    m._page = { held: pageIn(m.content), shown: messageParts(m.content).some((p) => isCodePart(p) && p.closed && (p.bare || /^html?$/.test(p.lang)) && WHOLE_PAGE.test(p.code) && !EDIT_MARKS.test(p.code)) };
+    m._page = { held: pageIn(m.content), shown: messageParts(m.content).some((p) => isCodePart(p) && p.closed && (p.bare || /^html?$/.test(p.lang)) && WHOLE_PAGE.test(p.code) && !EDIT_MARKS.test(p.code) && pageApart(p.code)) };
   }
   return m._page;
 }

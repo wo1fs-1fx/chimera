@@ -207,8 +207,8 @@ func chatSkills(sess *Session) []string {
 // <html, <!doctype html or <body in it. A block cut off before its fence closes isn't one.
 // A reply with no code fence at all may hold a page written out bare (qwen3.5:9b did, 2
 // of 35 times, Nov 28): the chat shows that as a page (md() in app.js), so it's played as
-// one, from <!doctype html to the first </html> as the chat takes it. A block of FIND and
-// REPLACE edits isn't a page, even when what it finds has <body> in it (page_edit.go).
+// one, from <!doctype html to the first </html> as the chat takes it. A block of edits isn't a
+// page, in any form, even when what it finds has <body> in it (page_edit.go).
 func pageInReply(content string) (string, bool) {
 	page, _, _, ok := pageBlock(content)
 	return page, ok

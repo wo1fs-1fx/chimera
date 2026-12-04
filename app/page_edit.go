@@ -131,6 +131,9 @@ var (
 	pageMarkLineRe = regexp.MustCompile(`(?m)^[ \t]*((?:<{4,}|>{4,})[ \t]*[A-Za-z0-9])`)
 	// what makes a code block edits rather than a page
 	editMarksRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|>{5,}[ \t]*(?i:END)\b)`)
+	// a line opening or ending an edit in any form, also numbered or in a list or a quote (pageApart)
+	editOpenRe  = regexp.MustCompile(`^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*<{4,}[ \t]*[A-Za-z0-9]`)
+	editCloseRe = regexp.MustCompile(`^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*>{4,}[ \t]*[A-Za-z0-9]`)
 	// a line of an edit's marker in any form, also numbered, in a list or a quote ("> <<<<<<< FIND"),
 	// with other words ("<<<<<<< SEARCH", ">>>>>>> UPDATED") or fewer brackets
 	editLineRe = regexp.MustCompile(`(?m)^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*(?:<{4,}|>{4,})[ \t]*[A-Za-z0-9]`)
@@ -1265,9 +1268,10 @@ var pageLabelRe = regexp.MustCompile("(?i)^(?:#{1,6}\\s+)?(?:[-*+]\\s+)?(?:(?:fi
 // pageBlock is the biggest whole page in a reply, as pageInReply finds it, and where it
 // stands: from its opening fence to the end of its closing one, or the page itself when it
 // was written bare. The reply's line ends are \n here. A code block of edits isn't a page,
-// even with <body> in what it finds. A fence indented four spaces or more is text, as it is to
-// md() in app.js: a code sample's fence in a page's <pre> ended the page there, so Change it
-// edited a page cut short that the chat showed whole, and the reply lost the page's end.
+// even with <body> in what it finds, in any form (pageApart). A fence indented four spaces or
+// more is text, as it is to md() in app.js: a code sample's fence in a page's <pre> ended the
+// page there, so Change it edited a page cut short that the chat showed whole, and the reply
+// lost the page's end.
 func pageBlock(content string) (page string, from, to int, ok bool) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if !pageFenceRe.MatchString(content) {
@@ -1299,12 +1303,33 @@ func pageBlock(content string) (page string, from, to int, ok bool) {
 			break // never closed: the reply was cut off in it
 		}
 		body := strings.Join(lines[i+1:j], "\n")
-		if (lang == "html" || lang == "htm" || strings.HasPrefix(lang, "html ")) && wholePage(body) && len(body) > len(page) && !editMarksRe.MatchString(body) {
+		if (lang == "html" || lang == "htm" || strings.HasPrefix(lang, "html ")) && wholePage(body) && len(body) > len(page) && !editMarksRe.MatchString(body) && pageApart(body) {
 			page, from, to, ok = body, starts[i], starts[j]+len(lines[j]), true
 		}
 		i = j
 	}
 	return page, from, to, ok
+}
+
+// pageApart says whether a code block holds a whole page apart from edits in another form: what
+// the lines of an edit's markers enclose, from its opener to its end ("<<<<<<< SEARCH" to ">>>>>>>
+// REPLACE", "<<<<<<< HEAD" to ">>>>>>> updated"), aside. A ```html block of such an edit to <body>
+// was a page, and its markers what a page holds, so it went missing while the edits beside it went
+// in (Dec 4). A page with a conflict shown in its <pre> is still a page.
+func pageApart(body string) bool {
+	var kept []string
+	in := false
+	for _, l := range strings.Split(body, "\n") {
+		switch {
+		case !in && editOpenRe.MatchString(l):
+			in = true
+		case in:
+			in = !editCloseRe.MatchString(l)
+		default:
+			kept = append(kept, l)
+		}
+	}
+	return wholePage(strings.Join(kept, "\n"))
 }
 
 // pageLabel is the line naming the file over a reply's page, if it has one.

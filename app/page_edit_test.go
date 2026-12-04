@@ -109,6 +109,11 @@ func TestAnEditItCantReadIsNoEdit(t *testing.T) {
 		{"OLD and NEW", title + "\n\n" + strings.NewReplacer("<<<<<<< FIND", "<<<<<<< OLD", ">>>>>>> END", ">>>>>>> NEW").Replace(headline), "<<<<<<< OLD"},
 		{"four brackets", strings.NewReplacer("<<<<<<< FIND", "<<<< FIND", "=======", "====", ">>>>>>> END", ">>>> END").Replace(headline) + "\n\n" + title, "<<<< FIND"},
 		{"a ======= of its own", "FIND:\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n\n" + title, "======="},
+		// In an html block, an edit in another form to <body> or <html> isn't a page written whole
+		// (Dec 4): the dark background went missing while the title went in.
+		{"SEARCH in an html block, to <body>", "Done.\n\n```html\n<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE\n```\n\n" + title, "<<<<<<< SEARCH"},
+		{"HEAD in an html block, to <html>", "```html\n<<<<<<< HEAD\n<html lang=\"en\">\n=======\n<html lang=\"fr\">\n>>>>>>> updated\n```\n\n" + title, "<<<<<<< HEAD"},
+		{"four brackets in an html block, to <body>", "```html\n<<<< FIND\n<body>\n====\n<body class=\"dark\">\n>>>> END\n```\n\n" + title, "<<<< FIND"},
 	} {
 		got, bad := parsePageEdits(c.reply)
 		if len(got) != 0 || bad != "one of its edits isn't in the form asked for: "+inlineCode(c.line) {
@@ -171,6 +176,19 @@ func TestAReplyWithAnEditItCantReadGoesInWhole(t *testing.T) {
 	}
 	if p, _ := pageInReply(reply.Content); p != renamed {
 		t.Fatalf("the whole page asked for isn't the reply's page: %s", reply.Content)
+	}
+	// So does one in an html block that edits <body>, beside an edit it reads: the title went in and
+	// the dark background was lost (Dec 4).
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	raw = "Dark, and renamed.\n\n```html\n<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE\n```\n\n<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	dark := strings.NewReplacer("<body>", "<body class=\"dark\">", "Star Dodger", "Comet Catcher").Replace(editTestPage)
+	c.o.answer(raw, "Here it is.\n\n```html\n"+dark+"\n```")
+	before = c.o.count()
+	_, reply = c.ask(chatReq{Message: "make it dark and rename it Comet Catcher", Edits: true})
+	if p, _ := pageInReply(reply.Content); p != dark || c.o.count() != before+2 || reply.EditsFailed != raw || !strings.Contains(reply.Note, "isn't in the form asked for: `<<<<<<< SEARCH`") {
+		t.Fatalf("an edit to <body> in an html block: %d requests, failed %v, %q\n%s", c.o.count()-before, reply.EditsFailed == raw, reply.Note, reply.Content)
 	}
 }
 
@@ -2379,7 +2397,9 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 	closes := []string{"```", "````", "``", " ```", "    ```", "\t```", "```\u00a0", "\u0085```", "\u2028```", "\ufeff```", "``` x", "~~~", ""}
 	bodies := []string{page, "<body><h1>Hi</h1></body>", "<p>Hi</p>", "<!DOCTYPE HTML>\n<HTML><BODY>Hi</BODY></HTML>",
 		"<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet</title>\n>>>>>>> END\n" + page, page + "\n  >>>>>>> end",
-		strings.Replace(page, "<h1>", "<pre>\n```\ncode\n```\n</pre><h1>", 1)}
+		strings.Replace(page, "<h1>", "<pre>\n```\ncode\n```\n</pre><h1>", 1),
+		"<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE", "1. <<<< HEAD\n<html lang=\"en\">\n====\n<html lang=\"fr\">\n>>>> updated",
+		strings.Replace(page, "<h1>", "<pre>\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n</pre><h1>", 1)}
 	befores := []string{"", "Here it is.", "```js\nstart()\n```", "~~~md\n```js\nstart()\n```\n~~~", "    ```js\n    start()\n    ```", "~~~\nnpm start\n~~~",
 		"<<<<<<< FIND\na\n=======\nb\n>>>>>>> END"}
 	afters := []string{"", "It runs now.", "```css\n.a { }\n```", "```js\nstart()", "~~~\nnpm start"}
@@ -2463,6 +2483,7 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		{"a newer page in ````html", then(r(fenced("````html", "Page two", "````"))), nil, 3},
 		{"a newer page written bare", then(r("Here it is.\n\n" + pg("Page two"))), nil, 3},
 		{"a newer reply of edits with <body> in what they find", then(r("```html\n<<<<<<< FIND\n<body><h1>Page one</h1>\n=======\n<body><h1>Two</h1>\n>>>>>>> END\n```")), nil, 1},
+		{"a newer reply of edits in another form with <body> in what they find", then(r("```html\n<<<<<<< SEARCH\n<body><h1>Page one</h1>\n=======\n<body><h1>Two</h1>\n>>>>>>> REPLACE\n```")), nil, 1},
 		// a fence indented as code is words to every reader: the newest page is message 1's
 		{"a newer page indented as code, which the chat shows as words", then(r("```js\nstart()\n```\n\n    ```html\n" + pg("Page two") + "\n    ```")), nil, 1},
 		{"a newer page cut by a sample's fence indented as code", then(r("Here it is.\n\n```html\n" + strings.Replace(pg("Page two"), "<h1>", "<pre>\n    ```bash\n    npm start\n    ```\n</pre><h1>", 1) + "\n```")), nil, 3},
