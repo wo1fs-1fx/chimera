@@ -1683,7 +1683,12 @@ var modelSizeRe = regexp.MustCompile(`[:\-_](\d+(?:\.\d+)?)b\b`)
 func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent, later bool) genEvent {
 	job := gen.edit
 	content, thinking, _ := gen.Snapshot()
-	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && bad == "" && len(edits) == 0 {
+	// A whole page written instead of edits is taken as it is when no edit was read, also beside
+	// markers it can't read, unless it's a page for another file: words naming the form ("I didn't
+	// use `<<<<<<< FIND`."), or edits in another form it wrote the page for. Such words asked for the
+	// whole page a second time, and kept the first as edits that didn't fit (Dec 4).
+	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && len(edits) == 0 &&
+		(bad == "" || !pageEditRe.MatchString(content) && !otherFile(pageLabel(content), job.label)) {
 		if page, ok := pageInReply(content); ok && len(page) >= len(job.base)/2 {
 			job.whole = true // a whole page, as asked for next time (or it would answer edits with pages)
 			gen.addNote("It wrote the whole page out instead of edits.")

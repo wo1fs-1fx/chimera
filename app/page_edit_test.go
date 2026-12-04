@@ -335,17 +335,34 @@ func TestTheContextCountsWhatAnEngineIsSent(t *testing.T) {
 // asked for. The mention was read as an edit it couldn't read, so the whole page was asked for again,
 // and the first page kept as edits that didn't fit (Dec 4).
 func TestAWholePageThatNamesTheEditFormIsTaken(t *testing.T) {
+	renamed := strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1)
+	for _, words := range []string{
+		"The rename touches several places, so rather than <<<<<<< FIND blocks here is the whole page:",
+		// However the words name it, at the end of a line or at its start (Dec 4).
+		"Here's the whole page instead of <<<<<<< FIND:", "I didn't use `<<<<<<< FIND`.", "I rewrote the page instead of using <<<<<<< FIND",
+		"<<<<<<< FIND blocks weren't needed, so here is the whole page:",
+	} {
+		c := newEditChat(t)
+		c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+		c.ask(chatReq{Message: "make a little game"})
+		c.o.answer(words+"\n\n```html\n"+renamed+"\n```", "Renamed.\n\n```html\n"+renamed+"\n```")
+		before := c.o.count()
+		user, reply := c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+		if p, _ := pageInReply(reply.Content); p != renamed || c.o.count() != before+1 || reply.EditsFailed != "" || user.EditLine != pageWholeAsk ||
+			!strings.Contains(reply.Note, "It wrote the whole page out instead of edits.") {
+			t.Errorf("%q: %d requests, failed %q, edit line %q, %q", words, c.o.count()-before, reply.EditsFailed, user.EditLine, reply.Note)
+		}
+	}
+	// Edits it can't read beside a page for another file aren't a whole page written instead.
 	c := newEditChat(t)
 	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
 	c.ask(chatReq{Message: "make a little game"})
-	renamed := strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1)
-	c.o.answer("The rename touches several places, so rather than <<<<<<< FIND blocks here is the whole page:\n\n```html\n"+renamed+"\n```",
-		"Renamed.\n\n```html\n"+renamed+"\n```")
+	about := strings.Replace(editTestPage, "<h1>Catch the stars</h1>", "<h1>About</h1>", 1)
+	c.o.answer("<<<<<<< SEARCH\n<a href=\"#help\">Help</a>\n=======\n<a href=\"about.html\">About</a>\n>>>>>>> REPLACE\n\n**about.html**\n\n```html\n"+about+"\n```",
+		"Added.\n\n```html\n"+renamed+"\n```")
 	before := c.o.count()
-	user, reply := c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
-	if p, _ := pageInReply(reply.Content); p != renamed || c.o.count() != before+1 || reply.EditsFailed != "" || user.EditLine != pageWholeAsk ||
-		!strings.Contains(reply.Note, "It wrote the whole page out instead of edits.") {
-		t.Fatalf("%d requests, failed %q, edit line %q, %q\n%s", c.o.count()-before, reply.EditsFailed, user.EditLine, reply.Note, reply.Content)
+	if _, reply := c.ask(chatReq{Message: "Add an about page", Edits: true}); c.o.count() != before+2 || !strings.Contains(reply.Note, "isn't in the form asked for") {
+		t.Errorf("edits beside another file's page: %d requests, %q", c.o.count()-before, reply.Note)
 	}
 }
 

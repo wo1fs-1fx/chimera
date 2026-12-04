@@ -24,7 +24,9 @@ auto-join off.
     written whole, even when it changes `<body>` or `<html>`: a page is one apart from what an
     edit's markers enclose, so a page showing a conflict in its `<pre>` still is. Words naming the
     form in a sentence ("I used one <<<<<<< FIND block per change") aren't an edit, nor is what a
-    page written whole in the reply holds, so such a page is taken as it is.
+    page written whole in the reply holds. A whole page written instead of edits is taken as it
+    is when no edit was read, whatever its words say of the form ("I didn't use `<<<<<<< FIND`.");
+    beside edits it can't read, only when it's for the page and not another file.
   - **Guards.** It refuses a REPLACE that leaves lines out.
     - **A line of dots** that isn't one of the lines it finds, whatever else on the page has dots:
       also `...rest`, `. . .`, `{...}`, or dots with a comment after them. A line of script that
