@@ -16,7 +16,8 @@ auto-join off.
   characters, trimmed), then the same lines spaced differently, then line by line.
   - **One place only.** A FIND that matches twice is refused.
   - **All or nothing.**
-  - **Guards.** It refuses a REPLACE that leaves lines out ("// ... rest unchanged"), a cut-off
+  - **Guards.** It refuses a REPLACE that leaves lines out ("// ... rest unchanged", or a line of
+    dots that isn't one of the lines it finds, whatever else on the page has dots), a cut-off
     reply, a missing `=======`, and an added line of backticks. Deleted lines leave no blank line
     behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in

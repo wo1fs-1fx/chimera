@@ -167,7 +167,7 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	if e.After && len(repl) == 0 || !e.After && sameLines(find, repl) {
 		return text, "same", ""
 	}
-	if l := elidedIn(repl, find, text); l != "" {
+	if l := elidedIn(repl, find); l != "" {
 		return text, "", "its new lines leave some out (" + inlineCode(clipped(l)) + "), and only the lines an edit gives go in"
 	}
 	lines := strings.Split(text, "\n")
@@ -461,9 +461,10 @@ var (
 )
 
 // elidedIn is a line of an edit's new lines that stands for lines left out ("// ... rest
-// unchanged", "<!-- … -->", "..."), if one does: it isn't among the lines it finds, nor
-// anywhere on the page.
-func elidedIn(repl, find []string, page string) string {
+// unchanged", "<!-- … -->", "..."), if one does: it isn't one of the lines it finds, which
+// would keep it. That the page has it somewhere else doesn't: a page with [...list] or
+// "Loading…" in it would let any line of dots through.
+func elidedIn(repl, find []string) string {
 	for _, l := range repl {
 		s, commented := strings.TrimSpace(l), false
 		for {
@@ -479,7 +480,7 @@ func elidedIn(repl, find []string, page string) string {
 			continue
 		}
 		t := strings.TrimSpace(l)
-		if slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) || strings.Contains(page, t) {
+		if slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) {
 			continue
 		}
 		return t

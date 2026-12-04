@@ -155,10 +155,39 @@ func TestEditPage(t *testing.T) {
 	if r := editPage("a\nb\n", one("\n\nb\n\n", "\nc\n\n")); r.Page != "a\nc\n" {
 		t.Fatalf("blank lines round an edit: %q", r.Page)
 	}
-	// A line that only looks like it leaves lines out is one when the page has it too.
+	// A line that only looks like it leaves lines out is a line of the page when the edit finds it.
 	page := "<p>\n...\n</p>"
 	if r := editPage(page, one("<p>\n...\n</p>", "<p>\n...\n</p>\n<p>more</p>")); len(r.Misses) > 0 || r.Page != page+"\n<p>more</p>" {
 		t.Fatalf("%v %q", r.Misses, r.Page)
+	}
+}
+
+// A line of dots where the lines it finds were leaves them out, also on a page that has
+// dots somewhere else: spread syntax ([...list]) or "Loading…" (the review, Dec 3).
+func TestDotsLeaveLinesOutOnAnyPage(t *testing.T) {
+	spread := strings.Replace(editTestPage, "    function draw(ctx) {", "    const out = [...list];\n    function draw(ctx) {", 1)
+	loading := strings.Replace(editTestPage, "  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>\n  <p>Loading…</p>\n  <p>\n    ...\n  </p>", 1)
+	rail := "  <div class=\"rail\">\n    <div class=\"card\">\n      <h3>Free engraving</h3>\n      <p>Your initials, laser-cut.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>\n  </div>"
+	newCard := "\n    <div class=\"card\">\n      <h3>Trade in</h3>\n      <p>Get credit.</p>\n    </div>\n  </div>"
+	draw := "    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }"
+	for _, c := range []struct {
+		name, page string
+		e          pageEdit
+		dots       string
+	}{
+		{"cards as ... on a page with [...list]", spread, pageEdit{Find: rail, Replace: "  <div class=\"rail\">\n    ..." + newCard}, "..."},
+		{"cards as … on a page with Loading…", loading, pageEdit{Find: rail, Replace: "  <div class=\"rail\">\n    …" + newCard}, "…"},
+		{"cards as ... on a page with a line of dots elsewhere", loading, pageEdit{Find: rail, Replace: "  <div class=\"rail\">\n    ..." + newCard}, "..."},
+		{"a script's body as ... on a page with [...list]", spread, pageEdit{Find: draw, Replace: "    function draw(ctx) {\n      if (!ctx) return;\n      ...\n    }"}, "..."},
+	} {
+		r := editPage(c.page, []pageEdit{c.e})
+		if r.Page != c.page || r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+c.dots+"`)") {
+			t.Errorf("%s: should have been refused: %d applied, %q", c.name, r.Applied, r.Misses)
+		}
+	}
+	// A line of dots the edit finds is kept, not standing for lines: it goes in.
+	if r := editPage(loading, []pageEdit{{Find: "  <p>\n    ...\n  </p>", Replace: "  <p>\n    ...\n  </p>\n  <p>more</p>"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "    ...\n  </p>\n  <p>more</p>") {
+		t.Fatalf("a line of dots it finds: %v", r.Misses)
 	}
 }
 
