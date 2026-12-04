@@ -752,6 +752,7 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 	typo := "<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END"
 	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
 	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	dragon := "```chimera-assets\n[{\"name\":\"dragon\",\"kind\":\"character\",\"look\":\"a red dragon\"}]\n```"
 	// The reply's shapes: words and code blocks before its edits, the fences round them, and after.
 	befores := []string{
 		"",
@@ -817,6 +818,8 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 		{"Fixed the typo.\n\n```html\n" + typo, "Fixed the typo.\n\n```html\n" + fixed + "\n```"},
 		{typo + "\n\nTry it:\n\n```js\nstart()", "```html\n" + fixed + "\n```\n\nTry it:\n\n```js\nstart()\n```"},
 		{"Its notes:\n\n~~~md\n```js\nstart()\n```\n~~~\n\n" + typo, "Its notes:\n\n```html\n" + fixed + "\n```"},
+		// a request for things to be made, between two edits, stays, after the page: it went with them
+		{"A dragon.\n\n" + typo + "\n\n" + dragon + "\n\n" + title, "A dragon.\n\n```html\n" + fixed + "\n```\n\n" + dragon},
 	} {
 		if got := editedReply(c.reply, fixed, ""); got != c.want {
 			t.Errorf("%q\nkept as\n%q\nnot\n%q", c.reply, got, c.want)

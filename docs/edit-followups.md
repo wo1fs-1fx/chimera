@@ -51,12 +51,13 @@ auto-join off.
     asked for things to be made (below).
   - **The edits go with the code blocks they're in,** whatever the fence: `` ```` ``, `~~~`,
     `` ``` html ``, `` ```html:index.html ``, a line before the first FIND, or a block never
-    closed. What stands between the edits goes too. The model's other words and code blocks stay,
-    and a block left open is closed. A block that one of the chat's readers could take for a page,
-    or open or close in another place, goes as well: also one whose fence comes after a space only
-    Go or only JavaScript takes for one (U+0085, U+FEFF). So the reply holds that page and only
-    that one, for the play, Change it and the next change. Before, a fence left open swallowed the
-    page, and the next change went into the page from before the edits.
+    closed. What stands between the edits goes too, but for a request for things to be made (a
+    `chimera-assets` block), which stays after the page. The model's other words and code blocks
+    stay, and a block left open is closed. A block that one of the chat's readers could take for a
+    page, or open or close in another place, goes as well: also one whose fence comes after a
+    space only Go or only JavaScript takes for one (U+0085, U+FEFF). So the reply holds that page
+    and only that one, for the play, Change it and the next change. Before, a fence left open
+    swallowed the page, and the next change went into the page from before the edits.
   - **A page for another file** beside the edits (a new about.html under its own label, and an
     edit linking to it) stays, after the page if it stood between the edits, when it's smaller
     than the edited page, which readers that take a reply's biggest page still find. It went with

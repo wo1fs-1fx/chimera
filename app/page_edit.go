@@ -898,8 +898,11 @@ func editedReply(reply, page, label string) string {
 		other := p.page && p.plain && otherPage(parts, i, page, label)
 		switch {
 		case i >= first && i <= last:
-			if other { // with its label, after the page
+			switch {
+			case other: // with its label, after the page
 				between = append(between, parts[i-1].label+"\n\n"+p.text)
+			case p.plain && p.shut && askBlockRe.MatchString(p.text): // a request for things to be made
+				between = append(between, p.text)
 			}
 			continue
 		case p.fence != "" && (!p.plain || p.page && !other):
@@ -927,6 +930,10 @@ func editedReply(reply, page, label string) string {
 	}
 	return strings.Join(out, "\n\n")
 }
+
+// askBlockRe is the fence of a block asking for things to be made (assets.go), which stays in an
+// edited reply also when it stood between edits.
+var askBlockRe = regexp.MustCompile("^[ \t]*`{3,}[ \t]*chimera-(?:assets|characters)[ \t]*\n")
 
 // replyPart is a stretch of a reply: its words, an edit, or a code block (from its opening
 // fence to the end of its closing one, or of the reply when it's never closed).
