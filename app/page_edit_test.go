@@ -1334,6 +1334,23 @@ func TestEditsGoInBesideARequestForAssets(t *testing.T) {
 		!strings.Contains(reply.Note, "Its edits didn't fit the page (`<h2>Nope</h2>` isn't on the page), so the page stays as it was, and the next reply writes the whole game with what was made.") {
 		t.Fatalf("edits that don't fit, beside something made: %d requests, %q", c.o.count()-before, reply.Note)
 	}
+
+	// The chat's first change, whose edits don't fit beside something made: the next reply, answered
+	// with edits, has them put into the page, as after edits that went in. They were kept as written.
+	s = c.a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "make a duel game", Skills: []string{"duel"}, SkillLine: "[Chimera: a tested skill went with this]"},
+		{Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"}}
+	if err := c.a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	c.sid = s.ID
+	c.o.answer("Gave it a sword.\n\n"+missed+"\n\n"+fromShelf, "Added the sword.\n\n"+headline)
+	c.ask(chatReq{Message: "Give the knight a sword", Edits: true, Detail: "low"})
+	s, _ = c.a.sessions.Get(c.sid)
+	next = s.Messages[len(s.Messages)-1]
+	if p, _ := pageInReply(next.Content); p != changed || next.Edits == "" || next.PageCheck == nil || !strings.Contains(next.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("the next reply's edits, after the first change didn't fit: played %v, %q\n%s", next.PageCheck != nil, next.Note, next.Content)
+	}
 }
 
 // stepHub is a hub for a chat's steps: each answers with the next reply, and a cancel is noted
@@ -1792,6 +1809,32 @@ func TestAMessageTypedAfterEditsAsksForTheWholePage(t *testing.T) {
 	before = c.o.count()
 	if _, reply = c.ask(chatReq{Message: "make the title bigger"}); reply.Edits != "" || reply.Note != "" || c.o.count() != before+1 || reply.Content != "Bigger.\n\n```html\n"+blue+"\n```" {
 		t.Fatalf("a whole page: %q\n%s", reply.Note, reply.Content)
+	}
+}
+
+// A chat whose model was shown its own edits, though none of them went in, is a chat with edits: a
+// message typed after it asks for the whole page, and edits sent for it all the same go in. Only a
+// reply whose edits went in counted, so after a change whose edits didn't fit, and whose edits
+// sent for the whole page didn't fit either, the next typed message went with no line, and edits
+// sent for it were kept as written (Dec 4).
+func TestATypedMessageAfterEditsThatNeverWentIn(t *testing.T) {
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	c.o.answer(missed, missed)
+	if _, reply := c.ask(chatReq{Message: "Add a subheading", Edits: true}); reply.Content != missed || reply.Edits != "" {
+		t.Fatalf("the edits that never went in: %q\n%s", reply.Note, reply.Content)
+	}
+	headline := "Done.\n\n<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	c.o.answer(headline)
+	user, reply := c.ask(chatReq{Message: "make the headline Catch them all"})
+	sent, _ := c.o.requests(1)
+	if last := sent[0][len(sent[0])-1].Content; user.EditLine != pageTypedAsk || !strings.HasSuffix(last, pageTypedAsk) {
+		t.Fatalf("the typed message went with %q:\n%s", user.EditLine, last)
+	}
+	if p, _ := pageInReply(reply.Content); p != strings.Replace(editTestPage, "Catch the stars", "Catch them all", 1) || reply.Edits != headline || reply.PageCheck == nil {
+		t.Fatalf("its edits: played %v, %q\n%s", reply.PageCheck != nil, reply.Note, reply.Content)
 	}
 }
 

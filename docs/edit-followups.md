@@ -85,7 +85,10 @@ auto-join off.
     whole page again, as one HTML file, not edits." (`pageTypedAsk`), which later turns send too.
     Shown its own edits, a model answers in their form. The words aren't read to tell a change
     from a question, so the line asks for the whole page only if the reply changes it, and a
-    question still gets words. Before, nothing asked for the whole page.
+    question still gets words. Before, nothing asked for the whole page. A chat with edits is one
+    whose model is shown its own: also edits kept as written, that never went in (they didn't fit,
+    nor those sent for the whole page, or things were made beside them). Only a reply whose edits
+    went in counted, so the message after such a change went with no line.
   - **Edits sent all the same**, for such a message or for Chimera's own after things were made,
     go into the page as it stands now, with the same applier and fallback as Change it's, and are
     played. Edits in a form it can't read (`<<<<<<< SEARCH`, in a quote) ask for the whole page,

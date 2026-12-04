@@ -1078,7 +1078,7 @@ type pageNow struct {
 	Page    string
 	At      int  // its reply's index in the messages sent, -1 for none
 	Attach  bool // no reply sent holds it as it is (its own is sent as the edits it wrote): it goes after the newest message
-	OnePage bool // the chat sends one copy of it: it has edits, or its next message asks for them (chatHistoryPage)
+	OnePage bool // the chat sends one copy of it: its model is shown edits, or its next message asks for them (chatHistoryPage)
 }
 
 func newestPage(msgs []SessionMessage) pageNow {
@@ -1116,11 +1116,15 @@ func (p pageNow) line() string {
 // goes as the model wrote it (sentAsEdits), one copy of the page goes (pageNow.line goes after
 // the newest message when no reply holds it as it is), and each older copy goes as a line
 // saying so (olderCopies). Other pages in the chat, and other chats, go as they always have.
+// A chat with edits is one whose model is shown edits: a reply's went in, or a reply to a request
+// for edits goes as it was written, its edits not put in (they didn't fit, nor those sent for the
+// whole page; or things were made beside them). Shown them, a model answers in their form too.
 func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNow) {
 	now := newestPage(msgs)
 	onePage := editing
-	for _, m := range msgs {
-		onePage = onePage || m.Edits != ""
+	for i, m := range msgs {
+		onePage = onePage || m.Edits != "" || m.Role == "assistant" && m.Status != "pending" && m.Status != "error" && m.Content != "" &&
+			i > 0 && msgs[i-1].Role == "user" && msgs[i-1].EditLine == pageEditAsk
 	}
 	now.OnePage = onePage
 	var older map[int]bool
