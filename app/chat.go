@@ -884,7 +884,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
 		NeedCtx: need + g.app.thinkingRoom(req, need), Think: ollamaThink(req.Model, req.Thinking), NoShift: true}
 	if gen.edit != nil {
-		sreq.Think = gen.edit.think
+		sreq.Think, gen.edit.need = gen.edit.think, need
 	}
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
@@ -929,7 +929,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			gen.addNote(docsCiteNote(unknown, docHits))
 		}
 	}
-	if final.Type == "done" && final.DoneReason == "length" {
+	if final.Type == "done" && final.DoneReason == "length" && (gen.edit == nil || !gen.edit.kept) { // edits kept say why themselves
 		content, _, _ := gen.Snapshot()
 		gen.addNote(cutNote(strings.TrimSpace(content) == "", cfg.ReplyMax, final.Tokens))
 	}

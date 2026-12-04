@@ -96,10 +96,15 @@ func parsePageEdits(reply string) ([]pageEdit, string) {
 		}
 	}
 	if len(pageOpenRe.FindAllStringIndex(reply, -1)) > len(ms) {
+		if !pageSplitRe.MatchString(reply) { // qwen3.8:27b once gave each edit as two FIND blocks, before and after
+			return nil, "its edits have no ======= line between the lines they find and the new ones"
+		}
 		return nil, "its last edit isn't finished"
 	}
 	return out, ""
 }
+
+var pageSplitRe = regexp.MustCompile(`(?m)^[ \t]*={5,}[ \t]*$`)
 
 // pageEdited is what a reply's edits made of a page: the page with all of them in, or as it
 // was when any of them fits nowhere (Misses says why each).
@@ -684,6 +689,8 @@ type pageEditJob struct {
 	whole  bool   // its edits didn't fit, so the whole page was asked for
 	edits  string // the reply as the model wrote it, when its edits went in
 	failed string // the edits that didn't fit, when the whole page was asked for
+	need   int    // the window a whole page would need, thinking aside
+	kept   bool   // its edits didn't fit and the window can't hold a whole page: it stays as written
 }
 
 // bigEnoughForEdits says whether a chat's model is a 12B or bigger: those are asked for
@@ -775,7 +782,16 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 		log.Printf("chat %s: %d edits went into the page (%d found by a forgiving step, %d changed nothing)", gen.sessionID, r.Applied, r.Eased, r.Same)
 		return final
 	}
-	// They don't fit: the page stays as it was, and the whole page is asked for.
+	// They don't fit: the page stays as it was, and the whole page is asked for, if the model's
+	// window can hold one. Otherwise that would only be cut off too: with a skill line and the page,
+	// the 12B here (16K) ran out of room for a rename's edits, and then for the page (Dec 3).
+	if w, who := g.app.chatWindow(req); w > 0 && job.need > w {
+		log.Printf("chat %s: the edits didn't fit the page (%s), and a whole page wouldn't fit %s", gen.sessionID, why, who)
+		job.kept = true
+		gen.addNote(fmt.Sprintf("Its edits didn't fit the page (%s), so the page stays as it was. A whole page wouldn't fit either: it would need about %s tokens, and %s holds %s. Ask again, or pick a model with a bigger window.",
+			strings.TrimSuffix(why, "."), fmtK(job.need), who, fmtK(w)))
+		return final
+	}
 	log.Printf("chat %s: the edits didn't fit the page (%s); asking for the whole page", gen.sessionID, why)
 	if ctx.Err() != nil {
 		return final

@@ -2789,7 +2789,7 @@ function changePage(el) {
   if (chat.busy || !chat.current || $(".change-form", el)) return;
   const form = document.createElement("form");
   form.className = "edit-form change-form";
-  form.innerHTML = `<textarea class="field" rows="2" placeholder="What should it change? One or two things, like “make the stars green”."></textarea><div class="btn-row"><button class="btn small primary" type="submit">Change it</button><button class="btn small quiet" type="button" data-change-cancel>Cancel</button><span class="fine">It answers with edits to this page, not the whole page again. For bigger changes, write below as usual.</span></div>`;
+  form.innerHTML = `<textarea class="field" rows="2" placeholder="What should it change? One or two things, like “make the stars green”."></textarea><div class="btn-row"><button class="btn small primary" type="submit">Change it</button><button class="btn small quiet" type="button" data-change-cancel>Cancel</button><span class="fine">It answers with edits to this page, not the whole page again. For a rename everywhere or a bigger change, write below as usual.</span></div>`;
   $(".reply-actions", el).before(form);
   const ta = $("textarea", form);
   ta.focus();

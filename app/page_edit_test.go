@@ -65,6 +65,7 @@ func TestPageEditsAreRead(t *testing.T) {
 		"nothing to FIND":          "<<<<<<< FIND\n\n=======\nb\n>>>>>>> END",
 		"a line of backticks":      "<<<<<<< FIND\na\n=======\na\n```\n>>>>>>> END",
 		"isn't finished\x00no END": "<<<<<<< FIND\na\n=======\nb",
+		"no ======= line":          "<<<<<<< FIND\na\n>>>>>>> END\n<<<<<<< FIND\na\nb\n>>>>>>> END", // before and after as two FINDs (qwen3.8:27b, Dec 3)
 	} {
 		if got, bad := parsePageEdits(r); len(got) != 0 || !strings.Contains(bad, strings.Split(why, "\x00")[0]) {
 			t.Errorf("%s: %q %#v", why, bad, got)
@@ -481,5 +482,46 @@ func TestAChangeToThePageIsAnsweredWithEdits(t *testing.T) {
 	_, user, _ = ask(chatReq{Message: fix})
 	if user.EditLine != pageWholeAsk {
 		t.Fatalf("a fix with no page: %q", user.EditLine)
+	}
+}
+
+// Edits that don't fit, in a chat whose model can't hold a whole page: asking for one would
+// only be cut off too, so the page stays as it was and the note says why.
+func TestNoWholePageWhenTheWindowCantHoldOne(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
+	o := newEditOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	req := chatReq{Model: "qwen3:14b", Here: true}
+	w, _ := a.chatWindow(req)
+	if w == 0 {
+		t.Skip("no window known for the model")
+	}
+	big := strings.Replace(editTestPage, "</head>", "<!-- "+strings.Repeat("notes on the game ", w/5)+"-->\n</head>", 1)
+	o.answer("Here it is.\n\n```html\n" + big + "\n```")
+	req.Message = "make a little game"
+	gen, err := a.gens.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	missed := "<<<<<<< FIND\n<h2>Nope</h2>\n=======\n<h2>Yes</h2>\n>>>>>>> END"
+	o.answer(missed, "```html\n"+big+"\n```")
+	before := o.count()
+	req.SessionID, req.Message, req.Edits = gen.sessionID, "Change the heading", true
+	gen, err = a.gens.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	user, reply := s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]
+	if o.count() != before+1 || reply.Content != missed || reply.Edits != "" || user.EditLine != pageEditAsk ||
+		!strings.Contains(reply.Note, "A whole page wouldn't fit either") || strings.Contains(reply.Note, "Ask it to go on") {
+		t.Fatalf("%d requests, %q, %q", o.count()-before, reply.Note, user.EditLine)
 	}
 }
