@@ -1018,6 +1018,23 @@ func TestAnotherPageBesideTheEditsStays(t *testing.T) {
 			t.Errorf("%s: kept as:\n%s", what, got)
 		}
 	}
+	// A block of the edits under another file's label isn't a page for that file, though it holds
+	// <body> or <html>: it stayed as raw edits, and Save files saved them as game.html (Dec 4).
+	dark := "<<<<<<< FIND\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> END"
+	lang := "<<<<<<< FIND\n<html lang=\"en\">\n=======\n<html lang=\"fr\">\n>>>>>>> END"
+	for _, c := range []struct{ reply, label string }{
+		{"**game.html**\n\n```html\n" + dark + "\n```", ""},
+		{"Done.\n\n`game.html`\n\n```html\n" + lang + "\n```", "**index.html**"},
+		{"Dark now.\n\n**game.html**\n\n```html\n" + dark + "\n```\n\n" + title, ""},
+	} {
+		edits, _ := parsePageEdits(c.reply)
+		r := editPage(editTestPage, edits)
+		got := editedReply(c.reply, r.Page, c.label)
+		blocks, _ := mdRead(got)
+		if p, _ := pageInReply(got); r.Applied != len(edits) || p != r.Page || pageMarkAnyRe.MatchString(got) || editMarksRe.MatchString(got) || len(blocks) != 1 {
+			t.Errorf("an edit under another file's label: %d applied, %d code blocks, kept as:\n%s", r.Applied, len(blocks), got)
+		}
+	}
 }
 
 // checkEditedReply checks that a reply whose edits fit the page is kept holding the page they

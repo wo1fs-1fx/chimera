@@ -1134,9 +1134,10 @@ type replyPart struct {
 // otherPage says whether code block i of a reply is a whole page for another file than the page
 // its edits went into (under label), and smaller: a new about.html beside an edit linking to it.
 // It stays, and readers that take a reply's biggest page (pageBlock, holdsPage in app.js) still
-// find the edited one.
+// find the edited one. A block of the edits isn't one, whatever its label: an edit to <body> under
+// "**game.html**" stayed as raw edits, and Save files saved them as game.html (Dec 4).
 func otherPage(parts []replyPart, i int, page, label string) bool {
-	if i == 0 || len(parts[i].body) >= len(strings.TrimRight(page, "\n")) {
+	if i == 0 || parts[i].edits || len(parts[i].body) >= len(strings.TrimRight(page, "\n")) {
 		return false
 	}
 	return otherFile(parts[i-1].label, label)

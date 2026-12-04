@@ -73,9 +73,10 @@ auto-join off.
   - **A page for another file** beside the edits (a new about.html under its own label, and an
     edit linking to it) stays, after the page if it stood between the edits, when it's smaller
     than the edited page, which readers that take a reply's biggest page still find. It went with
-    the blocks above, so the nav linked to a file the chat never offered to save. A message typed
-    as usual answered so has its edits put in too: they were left out, and the next change went
-    into the other page.
+    the blocks above, so the nav linked to a file the chat never offered to save. A block of the
+    edits isn't one, whatever its label: an edit to `<body>` under "**game.html**" stayed as raw
+    edits, and Save files saved them as game.html. A message typed as usual answered so has its
+    edits put in too: they were left out, and the next change went into the other page.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
     page, in the same reply. A note says why. Stop ends the play of that page, also on a model
     reached through the network, where Stop used to go to the finished step that wrote it.
