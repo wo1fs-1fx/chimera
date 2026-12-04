@@ -674,6 +674,79 @@ func TestTheHistoryOfAChatWithEdits(t *testing.T) {
 	}
 }
 
+// Only earlier versions of the page as it stands now go as a line saying so: another page in the
+// chat goes whole. Every page in a chat with edits went as a line, so after one edit to tetris.html
+// the model got no snake.html, and was told it was an older tetris (the review, Dec 3).
+func TestOnlyEarlierVersionsOfThePageGoAsALine(t *testing.T) {
+	snake := strings.NewReplacer("Star Dodger", "Snake", "Catch the stars", "Eat the apples").Replace(editTestPage)
+	tetris := strings.NewReplacer("Star Dodger", "Tetris", "Catch the stars", "Stack the blocks").Replace(editTestPage)
+	raw := "Headline changed.\n\n<<<<<<< FIND\n  <h1>Stack the blocks</h1>\n=======\n  <h1>Stack them all</h1>\n>>>>>>> END"
+	edited := strings.Replace(tetris, "Stack the blocks", "Stack them all", 1)
+	chat := func(snakeLabel, tetrisLabel, snake, tetris, edited string) []SessionMessage {
+		head := func(l string) string {
+			if l == "" {
+				return ""
+			}
+			return l + "\n\n"
+		}
+		return []SessionMessage{
+			{Role: "user", Content: "make a snake game"},
+			{Role: "assistant", Content: "Snake.\n\n" + head(snakeLabel) + "```html\n" + snake + "\n```"},
+			{Role: "user", Content: "now a separate tetris game, in its own file"},
+			{Role: "assistant", Content: "Tetris.\n\n" + head(tetrisLabel) + "```html\n" + tetris + "\n```"},
+			{Role: "user", Content: "Change the headline", EditLine: pageEditAsk},
+			{Role: "assistant", Content: editedReply(raw, edited, tetrisLabel), Edits: raw},
+		}
+	}
+	check := func(what string, msgs []SessionMessage, snakeWhole bool) {
+		t.Helper()
+		for _, editing := range []bool{false, true} { // a typed message after it, and the next change
+			h, now := chatHistoryPage(msgs, editing)
+			if now.At != 5 || !now.Attach || h[5].Content != raw || h[3].Content != "Tetris.\n\n"+strings.TrimPrefix(pageLabel(msgs[3].Content)+"\n\n", "\n\n")+pageGone {
+				t.Fatalf("%s: the edited page's earlier version doesn't go as a line: %+v\n%q", what, now, h[3].Content)
+			}
+			if whole := h[1].Content == msgs[1].Content; whole != snakeWhole {
+				t.Fatalf("%s: the snake page goes whole: %v\n%q", what, whole, h[1].Content)
+			}
+		}
+	}
+	// Named files: snake.html isn't a version of tetris.html.
+	check("two files", chat("**snake.html**", "**tetris.html**", snake, tetris, edited), true)
+	check("two files, with folders", chat("### File: games/snake.html", "`games/tetris.html`", snake, tetris, edited), true)
+	// No names: their <title>s tell them apart.
+	check("two titles", chat("", "", snake, tetris, edited), true)
+	// A file named as before, whatever its title, is the same page; so is one with neither name nor
+	// title, as all of a chat's pages were.
+	check("one file", chat("**game.html**", "**game.html**", snake, tetris, edited), false)
+	untitled := func(p string) string { return regexp.MustCompile(`\s*<title>.*</title>`).ReplaceAllString(p, "") }
+	check("no titles", chat("", "", untitled(snake), untitled(tetris), untitled(edited)), false)
+
+	// A page made from the one before it, by edits or for a change asked for to it, is a version
+	// of it whatever its title says: a rename asked for as a change goes as a line too.
+	renamed := strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1)
+	msgs := []SessionMessage{
+		{Role: "user", Content: "make a game"},
+		{Role: "assistant", Content: "Here.\n\n```html\n" + editTestPage + "\n```"},
+		{Role: "user", Content: "Rename it Comet Catcher", EditLine: pageWholeAsk},
+		{Role: "assistant", Content: "Renamed.\n\n```html\n" + renamed + "\n```"},
+		{Role: "user", Content: "Change the headline", EditLine: pageEditAsk},
+		{Role: "assistant", Content: editedReply(raw, renamed, ""), Edits: raw},
+	}
+	if h, _ := chatHistoryPage(msgs, false); h[1].Content != "Here.\n\n"+pageGone || h[3].Content != "Renamed.\n\n"+pageGone {
+		t.Fatalf("a rename asked for as a change:\n%q\n%q", h[1].Content, h[3].Content)
+	}
+	// Renamed in a message typed as usual, it can't be told from a new page, and goes whole.
+	msgs[2].EditLine = ""
+	if h, _ := chatHistoryPage(msgs, false); h[1].Content != msgs[1].Content || h[3].Content != "Renamed.\n\n"+pageGone {
+		t.Fatalf("a rename typed as usual:\n%q\n%q", h[1].Content, h[3].Content)
+	}
+	// So does Ask it to fix that's message as the version before edits wrote it.
+	msgs[2].Content = pageFixAsk + " Chimera played it in a hidden Chrome and found:\n- a problem\n\nFix that and send the whole page again, as one HTML file."
+	if h, _ := chatHistoryPage(msgs, false); h[1].Content != "Here.\n\n"+pageGone {
+		t.Fatalf("an old fix's page:\n%q", h[1].Content)
+	}
+}
+
 // editOllama is an Ollama for chats about a page: its replies in turn, and what each
 // request was.
 type editOllama struct {
@@ -1259,5 +1332,36 @@ func TestNoWholePageWhenTheWindowCantHoldOne(t *testing.T) {
 	if o.count() != before+1 || reply.Content != missed || reply.Edits != "" || user.EditLine != pageEditAsk ||
 		!strings.Contains(reply.Note, "A whole page wouldn't fit either") || strings.Contains(reply.Note, "Ask it to go on") {
 		t.Fatalf("%d requests, %q, %q", o.count()-before, reply.Note, user.EditLine)
+	}
+}
+
+// End to end, the review's chat: snake.html, then tetris.html in a file of its own, a change to
+// tetris that goes in as edits, then a message about the snake game. The snake page goes whole
+// with it, as it did before edits; the older tetris goes as a line, and the edited one after it.
+func TestAChangeToOnePageLeavesTheOtherWhole(t *testing.T) {
+	c := newEditChat(t)
+	snake := strings.NewReplacer("Star Dodger", "Snake", "Catch the stars", "Eat the apples").Replace(editTestPage)
+	tetris := strings.NewReplacer("Star Dodger", "Tetris", "Catch the stars", "Stack the blocks").Replace(editTestPage)
+	c.o.answer("Snake.\n\n**snake.html**\n\n```html\n" + snake + "\n```")
+	c.ask(chatReq{Message: "make a snake game"})
+	c.o.answer("Tetris.\n\n**tetris.html**\n\n```html\n" + tetris + "\n```")
+	c.ask(chatReq{Message: "now make a separate tetris game in its own file"})
+	c.o.answer("Headline changed.\n\n<<<<<<< FIND\n  <h1>Stack the blocks</h1>\n=======\n  <h1>Stack them all</h1>\n>>>>>>> END")
+	_, reply := c.ask(chatReq{Message: "Change the headline to Stack them all", Edits: true})
+	edited := strings.Replace(tetris, "Stack the blocks", "Stack them all", 1)
+	if p, _ := pageInReply(reply.Content); p != edited || reply.Edits == "" {
+		t.Fatalf("the change to tetris: %q\n%s", reply.Note, reply.Content)
+	}
+	sent, _ := c.o.requests(1)
+	if h := sent[0]; h[len(h)-2].Content != "Tetris.\n\n**tetris.html**\n\n```html\n"+tetris+"\n```" || h[len(h)-4].Content != "Snake.\n\n**snake.html**\n\n```html\n"+snake+"\n```" {
+		t.Fatalf("the request for edits to tetris:\n%s\n---\n%s", h[len(h)-4].Content, h[len(h)-2].Content)
+	}
+	c.o.answer("ok")
+	c.ask(chatReq{Message: "now add a high score to the snake game and send snake.html again"})
+	sent, _ = c.o.requests(1)
+	h := sent[0]
+	if h[len(h)-6].Content != "Snake.\n\n**snake.html**\n\n```html\n"+snake+"\n```" || h[len(h)-4].Content != "Tetris.\n\n**tetris.html**\n\n"+pageGone ||
+		!strings.Contains(h[len(h)-1].Content, pageNowHead+"\n\n```html\n"+edited+"\n```") {
+		t.Fatalf("the message about the snake game:\n%s\n---\n%s\n---\n%s", h[len(h)-6].Content, h[len(h)-4].Content, h[len(h)-1].Content)
 	}
 }

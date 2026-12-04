@@ -918,13 +918,17 @@ func (p pageNow) line() string {
 // chatHistoryPage is chatHistory, and the page as it stands now. In a chat with edits in it
 // (or whose next message asks for them: editing), a reply whose edits went into the page
 // goes as the model wrote it, one copy of the page goes (pageNow.line goes after the newest
-// message when no reply holds it as it is), and each older copy goes as a line saying so.
-// Other chats go as they always have.
+// message when no reply holds it as it is), and each older copy goes as a line saying so
+// (olderCopies). Other pages in the chat, and other chats, go as they always have.
 func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNow) {
 	now := newestPage(msgs)
 	onePage := editing
 	for _, m := range msgs {
 		onePage = onePage || m.Edits != ""
+	}
+	var older map[int]bool
+	if onePage {
+		older = olderCopies(msgs, now.At)
 	}
 	var out []ChatMessage
 	var from []int // the message each of out's came from
@@ -938,7 +942,7 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 			content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine), m.EditLine)
 		case m.Edits != "":
 			content = m.Edits
-		case onePage && i != now.At:
+		case older[i]:
 			if _, a, b, ok := pageBlock(content); ok {
 				gone := pageGoneLater
 				if now.Attach {
@@ -956,6 +960,93 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 		now.Attach = true // its reply is past the last forty: the page goes after the newest message
 	}
 	return kept, now
+}
+
+// olderCopies is the replies before reply at that hold an older copy of its page. Going back from
+// it: the page each copy was made from (madeFrom), and any page with the same key as a copy. A
+// page with another file's name, or another <title>, is another page and goes whole: a chat with
+// snake.html and tetris.html, after one edit to tetris, sent no snake page, and told the model it
+// was an older tetris (the review, Dec 3). A page renamed in a message typed as usual can't be
+// told from a new one, so it goes whole too, as every page went before edits.
+func olderCopies(msgs []SessionMessage, at int) map[int]bool {
+	older := map[int]bool{}
+	if at < 0 {
+		return older
+	}
+	k, _ := keyOf(msgs[at].Content)
+	keys, from := []pageKey{k}, madeFrom(msgs, at)
+	for i := at - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || m.Content == "" {
+			continue
+		}
+		k, ok := keyOf(m.Content)
+		if !ok {
+			continue
+		}
+		if from || slices.ContainsFunc(keys, k.same) {
+			older[i] = true
+			keys, from = append(keys, k), madeFrom(msgs, i)
+		} else {
+			from = false // the page before a copy was made from it, not one further back
+		}
+	}
+	return older
+}
+
+// madeFrom says whether reply i's page was made from the page before it in the chat: its edits
+// went into it, or its message asked for a change to it (Ask it to fix that, in its words of any
+// version, Change it, or Chimera's own message asking for the whole game with what was made).
+func madeFrom(msgs []SessionMessage, i int) bool {
+	if msgs[i].Edits != "" {
+		return true
+	}
+	if i == 0 || msgs[i-1].Role != "user" {
+		return false
+	}
+	u := msgs[i-1]
+	return u.EditLine == pageEditAsk || u.EditLine == pageWholeAsk || asksForFix(u.Content) || u.By == byChimera
+}
+
+// pageKey is what tells one page in a chat from another: the file its label names (lowercase,
+// without its folder), and its <title> (its words, lowercase).
+type pageKey struct{ name, title string }
+
+var (
+	pageFileRe  = regexp.MustCompile(`(?i)[\w.-]+\.html?\b`)
+	pageTitleRe = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
+	pageBodyRe  = regexp.MustCompile(`(?i)<body\b`)
+)
+
+// keyOf is the key of a reply's page, if it holds one. Its <title> is the one before its <body>,
+// not an SVG's further on.
+func keyOf(content string) (pageKey, bool) {
+	page, ok := pageInReply(content)
+	if !ok {
+		return pageKey{}, false
+	}
+	k := pageKey{name: strings.ToLower(pageFileRe.FindString(pageLabel(content)))}
+	head := page
+	if at := pageBodyRe.FindStringIndex(page); at != nil {
+		head = page[:at[0]]
+	}
+	if m := pageTitleRe.FindStringSubmatch(head); m != nil {
+		k.title = strings.ToLower(strings.Join(strings.Fields(html.UnescapeString(m[1])), " "))
+	}
+	return k, true
+}
+
+// same says whether two pages are one, as far as their keys tell: the same file when both name
+// one, else the same <title> when both have one. Two pages with neither count as one, as all of a
+// chat's pages did.
+func (k pageKey) same(o pageKey) bool {
+	switch {
+	case k.name != "" && o.name != "":
+		return k.name == o.name
+	case k.title != "" && o.title != "":
+		return k.title == o.title
+	}
+	return true
 }
 
 // pageEditJob is a reply that's to be edits to the page: what they go into, and how it went.
