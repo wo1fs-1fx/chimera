@@ -34,17 +34,32 @@ auto-join off.
       object.
     - **A comment standing for lines,** in an edit that drops a line it finds. When the edit
       leaves lines out with nothing in their place, that's any comment speaking of lines still
-      there or elsewhere ("// Draw the ship here", "// remaining draw calls as before"). That's
-      counted place by place, between the lines it keeps as they were or changed: four new
-      lines of a gradient at the top of `draw()` no longer let "// then draw the ship and stars
-      as before" stand for the two calls at its end. When it gives a new line wherever it drops
-      one, only one that can mean nothing else: "// ... rest unchanged", "// rest of the code
-      remains the same", "<!-- existing cards -->", "// code unchanged", or one saying lines it
-      took out stay ("<!-- engraving and warranty cards as before -->", where new cards took their
-      place). Words in brackets ("// <existing code>") and code with such a comment after it
-      ("// drawShip(); drawStars(); // unchanged") count too. "// Remaining lives", "// Speed stays
-      the same" or "// Original code used COLOURS, which isn't defined" goes in beside the line it
-      changes, and so does any comment in an edit that keeps every line it finds.
+      there or elsewhere ("// Draw the ship here", "// remaining draw calls as before", "// ship
+      and stars kept"). That's counted place by place, between the lines it keeps as they were or
+      changed: four new lines of a gradient at the top of `draw()` no longer let "// then draw the
+      ship and stars as before" stand for the two calls at its end. When it gives a new line
+      wherever it drops one, only one that can mean nothing else: "// ... rest unchanged", "// rest
+      of the code remains the same", "<!-- existing cards -->", "// existing code for drawing the
+      ship", "// code unchanged", or one saying lines it left out stay, naming them ("<!--
+      engraving and warranty cards as before -->", "// existing ship and star drawing", where new
+      lines took their place), also when it says something else was replaced. Words in brackets
+      ("// <existing code>") and code with such a comment after it ("// drawShip(); drawStars();
+      // unchanged") count too. "// Remaining lives" or "// Original code used COLOURS, which
+      isn't defined" goes in beside the line it changes, and so does any comment in an edit that
+      keeps every line it finds.
+    - **The first version's words still count** in any edit that drops or changes a line it
+      finds: "unchanged", "stays the same", "as before", "existing code", "everything else",
+      "rest of the function", and the like. Rules that read lines changed in place let "//
+      Everything below stays the same" and "// existing code for drawing the ship" through where
+      new lines of the same kind stood in for the ship's (the ground's `fillStyle` and `fillRect`),
+      and the page lost the ship with nothing said. Nothing in the new lines tells a line changed in
+      place from another of its kind put in its place (the 27B put a new card in place of the one
+      it found), so a comment with those words beside a line it changes ("// Speed stays the
+      same") costs a whole page, as it did at first. Where a line of code it drops doesn't come
+      back changed in place at all (no new line begins the same way, up to its first sign, and
+      keeps half its words), more words count, which the first version let through: "the rest",
+      "nothing below", "is the same", "identical to before", "as in the original", "no other
+      changes", or a comment that is only "same", "as is" or "ditto".
     - It also refuses a cut-off reply, a missing `=======`, and an added line of backticks.
       Deleted lines leave no blank line behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in

@@ -558,16 +558,25 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 	// What a comment says, not a word in it: these go in, beside the line they change, which gives a
 	// new line for the one it drops.
 	for _, l := range []string{
-		"// Reset everything else", "// Keep the previous score...", "// Pause: leave the speed unchanged",
-		"<!-- Same as before, but green -->", "// and so on for each level", "// Rest timer", "// Draw the ship here",
+		"// Rest timer", "// Draw the ship here",
 		"// Remaining lives", "// Previous position", "// Original speed", "// Other enemies move faster", "// Existing high score",
 		"// The ship goes here", "// Score goes here", "// the rest", "// Untouched tiles stay grey", "// Original size was 20",
-		"// Speed stays the same", "// Colors unchanged", "// The rest of the HUD reads this", "// existing listeners are removed first",
+		"// The rest of the HUD reads this", "// existing listeners are removed first",
 	} {
 		e := drawWith(l, "ctx.fillStyle = COLORS.hazard;")
 		if r := editPage(editTestPage, []pageEdit{e}); len(r.Misses) > 0 || !strings.Contains(r.Page, "      "+l+"\n      ctx.fillStyle = COLORS.hazard;") {
 			t.Errorf("%s: a comment of its own should go in: %q", l, r.Misses)
 		}
+	}
+	// But one with the words the guard's first version read as lines left out costs a whole page
+	// there, as it did at first: a line of the same kind put in place of another (the ground's
+	// fillStyle for the ship's) reads just like one changed in place, and such a comment then stood
+	// for the lines it took out (Dec 4).
+	for _, l := range []string{
+		"// Reset everything else", "// Keep the previous score...", "// Pause: leave the speed unchanged",
+		"<!-- Same as before, but green -->", "// and so on for each level", "// Speed stays the same", "// Colors unchanged",
+	} {
+		refused("beside a changed line: "+l, drawWith(l, "ctx.fillStyle = COLORS.hazard;"), l)
 	}
 	// An edit that leaves lines it finds out with nothing in their place: any comment there that speaks
 	// of lines still there or elsewhere stands for them, also one that would be a comment beside a
@@ -658,25 +667,101 @@ func TestLinesLeftOutAtOnePlaceOfAnEdit(t *testing.T) {
 			"\n    <div class=\"card\">\n      <h3>Trade in</h3>\n      <p>Old for new.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Gift wrap</h3>\n      <p>For free.</p>\n    </div>\n  </div>"}, l)
 	}
 	// A comment that explains the line beside it, which it changes, goes in; so does one beside a
-	// line drawn another way, and one beside a heading changed in place.
+	// heading changed in place. One with the first version's words ("existing code") doesn't (above).
 	for _, l := range []string{
 		"// Original code used COLOURS, which isn't defined", "// The original code had a typo here", "// Previous code drew the ship twice",
-		"// Other functions still read COLORS", "// Existing code expects COLORS", "// Old code referenced COLOURS", "// Other code paths use COLORS too",
+		"// Other functions still read COLORS", "// Old code referenced COLOURS", "// Other code paths use COLORS too",
 		"// More lines may need this later", "// Same function, faster now", "// Remaining code relies on COLORS",
 	} {
 		if r := editPage(editTestPage, []pageEdit{{Find: "      ctx.fillStyle = COLOURS.hazard;", Replace: "      " + l + "\n      ctx.fillStyle = COLORS.hazard;"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, l) {
 			t.Errorf("%s, beside the line it fixes: %q", l, r.Misses)
 		}
 	}
-	triangle := "  ctx.beginPath();\n  ctx.moveTo(5, 0);\n  ctx.lineTo(10, 10);\n  ctx.lineTo(0, 10);\n  ctx.fill();"
-	if r := editPage(game, []pageEdit{{Find: "  ctx.fillRect(0, 0, 10, 10);", Replace: "  // A triangle instead of a square, the same size as before\n" + triangle}}); len(r.Misses) > 0 || !strings.Contains(r.Page, triangle) {
-		t.Errorf("a comment beside a line drawn another way: %q", r.Misses)
+	refused("existing code for what calls swapped for others did", game, pageEdit{Find: draw, Replace: fmt.Sprintf(swapped, "// existing calls for the ship and stars")},
+		"// existing calls for the ship and stars")
+	// New lines of the same kind in place of the ones it drops read like lines changed in place: the
+	// ground's fillStyle and fillRect for the ship's. A comment saying the ship is still there stands
+	// for the ship's lines all the same, and so does one saying what lines are for, whatever names it
+	// gives, or after code it comments out (Dec 4).
+	scene := "function drawScene() {\n  ctx.fillStyle = \"#000\";\n  ctx.fillRect(0, 0, 400, 300);\n  ctx.fillStyle = \"#fff\";\n  ctx.fillRect(ship.x, ship.y, 10, 10);\n}"
+	sceneGame := strings.Replace(game, draw, scene, 1)
+	ground := "function drawScene() {\n  ctx.fillStyle = \"#000\";\n  ctx.fillRect(0, 0, 400, 300);\n  ctx.fillStyle = \"#3a3\";\n  ctx.fillRect(0, 280, 400, 20);\n  %s\n}"
+	for _, l := range []string{
+		"// existing code for drawing the ship", "// Everything below stays the same", "// original code for the ship",
+		"// the ship is drawn as before", "// ship unchanged",
+	} {
+		refused("ground lines in place of the ship's: "+l, sceneGame, pageEdit{Find: scene, Replace: fmt.Sprintf(ground, l)}, l)
+	}
+	move := "function update() {\n  x += vx;\n  y += vy;\n  paint();\n}"
+	moveGame := strings.Replace(game, draw, move, 1)
+	for _, l := range []string{"// existing logic for movement", "// previous logic to update positions", "// other code to move things"} {
+		refused("wrapping in place of moving: "+l, moveGame, pageEdit{Find: move, Replace: "function update() {\n  " + l + "\n  if (x > 400) x = 0;\n  if (y > 300) y = 0;\n  paint();\n}"}, l)
+	}
+	refused("calls commented out, saying what they're for", game, pageEdit{Find: draw, Replace: fmt.Sprintf(short, "// drawShip(); drawStars(); // existing calls for the ship and stars")},
+		"// drawShip(); drawStars(); // existing calls for the ship and stars")
+	// A comment saying the lines it left out stay costs a whole page, also when it says something else
+	// was taken out or replaced: "kept as they are; drawBorder() removed" stood for the two calls.
+	border := "function draw() {\n  ctx.fillStyle = \"#111\";\n  drawBorder();\n  drawShip();\n  drawStars();\n}"
+	borderGame := strings.Replace(game, draw, border, 1)
+	for _, l := range []string{
+		"// drawShip() and drawStars() kept as they are; drawBorder() removed", "// ship and stars still drawn, border dropped",
+		"// glow instead of the border; ship and stars kept", "// keep drawing the ship and stars; the border was removed",
+	} {
+		refused("a glow for the border: "+l, borderGame, pageEdit{Find: border, Replace: "function draw() {\n  ctx.fillStyle = \"#111\";\n  ctx.shadowBlur = 8;\n  " + l + "\n}"}, l)
+	}
+	// CSS rules for ids dropped behind a comment, on a line of its own or after the rule it keeps.
+	styles := "    #score { color: #fff; }\n    #lives { color: #f55; }\n    #timer { color: #fc3; }"
+	styled := strings.Replace(editTestPage, "    .card { padding: 12px; }", "    .card { padding: 12px; }\n"+styles, 1)
+	for _, l := range []string{"/* lives and timer unchanged */", "/* Everything below stays the same */"} {
+		refused("id rules left out: "+l, styled, pageEdit{Find: styles, Replace: "    #score { color: #fff; font-size: 20px; }\n    " + l}, l)
+	}
+	for _, l := range []string{"#score { color: #fff; font-size: 20px; } /* rest unchanged */", "#score { color: #fff; font-size: 20px; } /* other rules unchanged */"} {
+		refused("id rules left out after the one kept: "+l, styled, pageEdit{Find: styles, Replace: "    " + l}, l)
+	}
+	for _, e := range []pageEdit{
+		{Find: "    #score { color: #fff; }", Replace: "    #score { color: #fff; font-size: 20px; }"},
+		{Find: "    #score { color: #fff; }", Replace: "    * { box-sizing: border-box; }\n    #score { color: #fff; }"},
+	} {
+		if r := editPage(styled, []pageEdit{e}); len(r.Misses) > 0 || r.Applied != 1 {
+			t.Errorf("a rule changed or added: %q", r.Misses)
+		}
 	}
 	for _, l := range []string{"<!-- More cards coming soon -->", "<!-- Same card, new heading -->"} {
 		if r := editPage(editTestPage, []pageEdit{{Find: "      <h3>Free engraving</h3>", Replace: "      " + l + "\n      <h3>Free engraving, now in gold</h3>"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, l) {
 			t.Errorf("%s, beside the heading it changes: %q", l, r.Misses)
 		}
 	}
+	// Where new lines of code took the place of the lines it drops, a comment the guard's first
+	// version read as standing for lines still does, whatever else it says: here the two calls were
+	// lost with nothing said (Dec 4). Where no line it drops comes back changed in place, so do more
+	// words, which the first version let through. A comment beside a line drawn another way costs a
+	// whole page, as it did at first.
+	outline := "function draw() {\n  ctx.fillStyle = \"red\";\n  ctx.fillRect(0, 0, 10, 10);\n  ctx.strokeStyle = \"#fff\";\n  ctx.strokeRect(0, 0, 10, 10);\n  %s\n}"
+	changed := "function draw() {\n  ctx.fillStyle = \"navy\";\n  ctx.fillRect(0, 0, 10, 10);\n  ctx.strokeStyle = \"#fff\";\n  ctx.lineWidth = 2;\n  ctx.strokeRect(0, 0, 10, 10);\n  %s\n}"
+	first := "function draw() {\n  %s\n  ctx.fillStyle = \"red\";\n  ctx.fillRect(0, 0, 10, 10);\n  ctx.strokeStyle = \"#fff\";\n  ctx.strokeRect(0, 0, 10, 10);\n}"
+	for _, l := range []string{
+		"// Everything below stays the same", "// Rest of the function is the same as before", "// the remaining drawing is unchanged",
+		"// unchanged from the original", "// do the rest as before", "// TODO: existing code", "// draw everything else",
+		"// keep the rest", "// and the rest", "// draw the rest", "// Nothing below this line changes",
+		// and ones the first version let through too
+		"// same", "// identical", "// existing", "// ditto", "// as is", "// (same as original)", "// as in the original",
+		"// identical to before", "// everything after this is the same", "// Keep everything below as-is", "// no other changes needed",
+		"// (no other changes)", "// existing ship and star drawing", "// call the existing draw helpers", "// draw the ship, the stars, etc.",
+	} {
+		for _, shape := range []string{outline, changed, first} {
+			refused("new lines where the calls were: "+l, game, pageEdit{Find: draw, Replace: fmt.Sprintf(shape, l)}, l)
+		}
+	}
+	calls := "<script>\nfunction draw() {\n  drawShip(ctx);\n  drawStars(ctx);\n}\n</script>"
+	for _, l := range []string{"// Everything below stays the same", "// ship and stars unchanged"} {
+		e := pageEdit{Find: "  drawShip(ctx);\n  drawStars(ctx);", Replace: "  drawBorder(ctx);\n  drawGrid(ctx);\n  " + l}
+		if r := editPage(calls, []pageEdit{e}); r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+l+"`)") {
+			t.Errorf("calls like the ones they replace, then %s: should have been refused: %q", l, r.Misses)
+		}
+	}
+	triangle := "  ctx.beginPath();\n  ctx.moveTo(5, 0);\n  ctx.lineTo(10, 10);\n  ctx.lineTo(0, 10);\n  ctx.fill();"
+	refused("a comment beside a line drawn another way", game, pageEdit{Find: "  ctx.fillRect(0, 0, 10, 10);", Replace: "  // A triangle instead of a square, the same size as before\n" + triangle},
+		"// A triangle instead of a square, the same size as before")
 	// End to end: Change it answered with the gradient's edit asks for the whole page, and says why.
 	c := newEditChat(t)
 	c.o.answer("Here it is.\n\n```html\n" + game + "\n```")
