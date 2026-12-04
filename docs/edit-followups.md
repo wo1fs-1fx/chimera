@@ -135,35 +135,51 @@ were 9.6–14K tokens.
     skill out that the window can't hold. But a long chat can reach the same point. So Chimera now
     keeps the page and says why, without asking for a page that can't fit (commit `e77afc2`).
 
-## The dropped card: offering `<<<<<<< AFTER` (A/B)
+## The dropped card: offering `<<<<<<< AFTER`
 
 Asked to add a fifth card, the 27B and sometimes the 12B put it in place of the card they found.
 The page still runs. The lab's other option is an insert-only form: `<<<<<<< AFTER` the lines that
 stay, then the new ones.
 
-The test: the lab's edit line, against one that also offers AFTER "to add lines without changing
-any". Both ran through Chimera on the requests that add something: sr-card alone and after sr-ribbon,
-three times each, plus lp-footer and db-range once.
+The test compares the lab's edit line with one that offers AFTER "to add lines without changing
+any" in place of its sentence "To add lines, FIND the line they go after and put it back with
+them". Both ran through Chimera in the lab's layout. The bar was set before the run: switch AFTER
+on only if each model passes as many follow-ups as with the lab's line (give or take one), no fix
+or copy change misuses it, and the pairs don't get worse.
+
+**All 15 follow-ups and the 5 pairs, once each:**
 
 | | lab's edit line | AFTER offered |
 |---|---|---|
-| 27B, sr-card alone | 2 of 3 | 1 of 3 |
-| 27B, sr-card second in a row | **0 of 3** (card dropped each time) | **3 of 3** (AFTER used each time) |
-| 27B, lp-footer and db-range | 2 of 2 | 1 of 2 |
-| 12B, all of them | 8 of 8 | 7 of 8 |
-| **all** | **12 of 16** | **12 of 16** |
+| 27B | **20 of 20** | 18 of 20 |
+| 12B | 16 of 20 | 16 of 20; **17** with the fix below |
+| AFTER used on a fix, a copy change or a rename | n/a | never |
 
-- **It's a tie.** Every run that used AFTER passed (6 of 6), and none misused it. One of the six
-  passed through the whole-page fallback, because another of its edits missed.
-- **Every failure with AFTER offered** was a model ignoring it and dropping the card with a FIND.
-- The 27B's other miss with AFTER offered set the wrong default range, a content error.
-- **So the edit line stays as the lab measured it.** AFTER was only tried on requests that add
-  something, so whether a model would misuse it on fixes or copy changes is unknown.
-- **The parser and applier already take AFTER.** Switching it on is one constant
-  (`pageEditAsk`), after running the 15 follow-ups with it. The second-in-a-row result (0 of 3
-  against 3 of 3) is the reason to try that.
-- **Until then, the guard is the note.** It named the lost card every time: "Its edits took these
-  words off the page: “Free engraving”, …".
+**A first A/B, three times each, on the requests that add something** (sr-card alone and after
+sr-ribbon, three times each, plus lp-footer and db-range once): 12 of 16 both ways.
+
+What both runs show:
+
+- **No misuse.** Across 10 uses, AFTER only ever went with a request that adds something.
+- **One new hazard, now handled.** Once in its five uses, the 12B gave AFTER's new lines starting with
+  the card it found, as FIND would. The card came out twice. The applier now drops such a repeat,
+  and that reply then passes.
+- **Where it helps and where it hurts.** Counting every live run today, on "add a fifth card":
+
+  | the 27B dropped the card | lab's edit line | AFTER offered |
+  |---|---|---|
+  | as a single follow-up | 0 of 5 | **3 of 4** |
+  | as the second in a row | **4 of 5** | 0 of 4 |
+
+  As a single follow-up the 27B mostly ignored AFTER and used FIND, now without the "put it back"
+  sentence. Second in a row it used AFTER, and that fixed it.
+- **So AFTER stays off.** The 27B's −2 is outside the bar, and the mechanism is plain: taking out
+  "put it back with them" costs single requests what AFTER wins on second requests.
+- **The next thing to try** keeps that sentence and offers AFTER as well. The parser and applier
+  already take AFTER, and the repeat is handled, so it's one constant (`pageEditAsk`) and a run
+  of `live.py run after` (see `mend-lab/chimera-live/`).
+- **Until then, the guard is the note.** It named the lost card in every run where a card was lost:
+  "Its edits took these words off the page: “Free engraving”, …".
 
 ## The page in a browser
 
@@ -201,7 +217,8 @@ in the browser pane.
 
 ## Where things are
 
-- Branch `edit-followups` (from `main`): commits `ddcb6c4` and `e77afc2`, then this note.
+- Branch `edit-followups` (from `main`): `ddcb6c4` (the feature), `e77afc2` (two fixes from the live
+  runs), `b24aa8a` (this note), then the AFTER run with the applier's fix for a repeated anchor.
 - `mend-lab/chimera-live/` (beside the repo) has the replay, live and A/B scripts, and every run's
   replies, pages and scores. The scripts are Go test files added with `go test -overlay`, so
   nothing in the repo changes; its README says how to run them.

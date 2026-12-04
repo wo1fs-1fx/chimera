@@ -159,6 +159,11 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	if len(find) == 0 {
 		return text, "", "it has nothing to find"
 	}
+	// AFTER's new lines that begin with the lines it found are FIND's habit of putting them back:
+	// the 12B did that once in five uses, and the card it found came out twice (Dec 3).
+	if e.After && len(repl) > len(find) && sameLines(repl[:len(find)], find) {
+		repl = repl[len(find):]
+	}
 	if e.After && len(repl) == 0 || !e.After && sameLines(find, repl) {
 		return text, "same", ""
 	}

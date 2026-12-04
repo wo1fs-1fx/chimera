@@ -111,6 +111,8 @@ func TestEditPage(t *testing.T) {
 			miss: "leave some out (`// ... rest unchanged`)"},
 		{name: "after the lines it finds", edits: []pageEdit{{Find: "      <p>Repairs on us.</p>\n    </div>", Replace: "    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>", After: true}},
 			from: "      <p>Repairs on us.</p>\n    </div>\n", to: "      <p>Repairs on us.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>\n"},
+		{name: "after the lines it finds, put back as FIND would", edits: []pageEdit{{Find: "      <p>Repairs on us.</p>\n    </div>", Replace: "      <p>Repairs on us.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>", After: true}},
+			from: "      <p>Repairs on us.</p>\n    </div>\n", to: "      <p>Repairs on us.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>\n"},
 		{name: "after a piece", edits: []pageEdit{{Find: `<a href="#help">Help</a>`, Replace: `<a href="#faq">FAQ</a>`, After: true}},
 			from: `<a href="#help">Help</a> `, to: "<a href=\"#help\">Help</a>\n<a href=\"#faq\">FAQ</a> ", eased: 1},
 		{name: "taken out, with no blank line left", edits: one("    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>", ""),
