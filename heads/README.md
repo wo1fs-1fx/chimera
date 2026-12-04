@@ -150,7 +150,9 @@ type and match the words, the most relevant first (star ratings decide between H
 as well, and a word the Head says it's not for counts against it), and the top one runs. With words only, the same list is
 made from Heads that need no picture; then the pool's fastest model is asked, with the Head's own
 description in front of it, *should this tool handle the request?* — so "generate an image of a red
-car" goes to the image Head and "how does image generation work?" stays a conversation. Picking a
+car" goes to the image Head and "how does image generation work?" stays a conversation. On a no, the
+next Head on the list is asked, up to three, so a Head that turns a request down passes it on to one
+that may do it ("make this car a game asset": not the first 3D Head, but the second). Picking a
 specific model in the composer keeps a words-only message away from Heads.
 
 The asker's computer only sends the request and shows what comes back. The computer that has the Head

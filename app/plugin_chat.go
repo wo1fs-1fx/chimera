@@ -245,8 +245,9 @@ func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginS
 // from words and match the request at all; then a quick yes/no from the fastest
 // model, with the Head's own description in front of it, so Heads don't take
 // over ordinary conversation ("how does image generation work?" stays a chat).
-// With no model to ask, only a very strong word match counts. Returns the Head
-// when one should run.
+// On a no, the next Head is asked about, up to headGateHeads. With no model to
+// ask, only a very strong word match counts, for the first Head. Returns the
+// Head when one should run.
 func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *pluginChoice {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -255,10 +256,10 @@ func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *
 }
 
 // headForPicture is headForText for a message with one picture (of type mime) and Best
-// available (Dec 2): the Head that fits it when the gate says the request is that Head's
-// job ("add a soft studio shadow"), else nil and a model that sees answers ("build a site
-// with this as its hero"). A picture with no words goes to the Head that takes it, as every
-// picture did before.
+// available (Dec 2): the first Head the gate says the request is a job for ("add a soft
+// studio shadow"), else nil and a model that sees answers ("build a site with this as its
+// hero"). A picture with no words goes to the Head that takes it, as every picture did
+// before.
 func (a *App) headForPicture(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
 	return a.headFor(ctx, text, mime, scope)
 }
@@ -287,22 +288,38 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 		}
 		return choice
 	}
-	// Someone else's Head is decided on another computer, never this one; a Head
-	// that runs here is the person's own, and this computer may help decide.
-	mine := local || a.headRunsHere(best.ID)
-	use, asked := a.headGate(ctx, best, text, !mine, scope.Offline)
-	if !asked { // no model around to ask: only a request that plainly names the Head's job
-		use = best.Relevance >= 0.75
+	// The gate is asked about the Heads in order until one is a yes, up to
+	// headGateHeads. Someone else's Head is decided on another computer, never this
+	// one; a Head that runs here is the person's own, and this computer may help decide.
+	for i, p := range cands[:min(len(cands), headGateHeads)] {
+		mine := local || a.headRunsHere(p.ID)
+		use, asked := a.headGate(ctx, p, text, !mine, scope.Offline)
+		if !asked { // no model around to ask: only a request that plainly names the Head's job
+			if i == 0 {
+				use = best.Relevance >= 0.75
+			}
+			if !use {
+				return nil // and no other Head is asked about
+			}
+		}
+		if use {
+			choice := &pluginChoice{PluginCandidate: p, local: local}
+			if len(cands) > 1 {
+				choice.why = fmt.Sprintf("%d Heads could do this; %s fits it best.", len(cands), p.Name)
+			}
+			return choice
+		}
 	}
-	if !use {
-		return nil
-	}
-	choice := &pluginChoice{PluginCandidate: best, local: local}
-	if len(cands) > 1 {
-		choice.why = fmt.Sprintf("%d Heads could do this; %s fits it best.", len(cands), best.Name)
-	}
-	return choice
+	return nil
 }
+
+// headGateHeads is how many Heads the gate is asked about for one request, in the hub's
+// order, until one is a yes. The first can be a no for something the next one does: with a
+// photo, "make this car a game asset" was a no for comfyui-3d and a yes for hunyuan3d-mac
+// (Hydra 1.0 on FX4, 3 Dec). A question is a no for each, so this keeps what that costs to a
+// few quick checks (about 0.1 s each there). Every Head the gate said yes to on FX4 was the
+// first or second asked.
+const headGateHeads = 3
 
 // headPicture is the picture the chat's last reply was, when a Head made it and it
 // finished: the one a message of words alone may be asking to change. nil otherwise,

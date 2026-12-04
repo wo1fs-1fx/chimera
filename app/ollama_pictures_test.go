@@ -29,6 +29,9 @@ type picOllama struct {
 	chats []map[string]any
 	looks []map[string]any
 	gates []map[string]any
+	// gate, when set, answers "should a Head do this?" from what the gate was shown (the
+	// Head and the request); ok false fails the question, as a model that can't answer.
+	gate func(shown string) (use, ok bool)
 }
 
 func newPicOllama(t *testing.T) *picOllama {
@@ -69,6 +72,13 @@ func newPicOllama(t *testing.T) *picOllama {
 				msgs, _ := req["messages"].([]any)
 				last, _ := msgs[len(msgs)-1].(map[string]any)
 				use := strings.Contains(fmt.Sprint(last["content"]), "Request: make ")
+				if o.gate != nil {
+					var ok bool
+					if use, ok = o.gate(fmt.Sprint(last["content"])); !ok {
+						http.Error(w, `{"error":"the model stopped"}`, http.StatusInternalServerError)
+						return
+					}
+				}
 				b, _ := json.Marshal(map[string]any{"message": map[string]string{"role": "assistant", "content": fmt.Sprintf(`{"use": %v}`, use)}, "done": true, "eval_count": 3})
 				w.Write(append(b, '\n'))
 				return
