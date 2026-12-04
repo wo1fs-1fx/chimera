@@ -288,6 +288,39 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 	}
 }
 
+// The note names text whose words left the page, not text a change only added to, bolded or
+// linked, and never a piece of code in an attribute.
+func TestTheWordsAnEditTookOff(t *testing.T) {
+	more := strings.Replace(editTestPage, "  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>\n  <p>Only $5 today</p>\n"+
+		"  <button onclick=\"cards.forEach(c => c.flip())\">Flip all</button>\n  <p>Tom &amp; Jerry</p>", 1)
+	one := func(find, repl string) []pageEdit { return []pageEdit{{Find: find, Replace: repl}} }
+	for _, c := range []struct {
+		name  string
+		edits []pageEdit
+		gone  []string
+	}{
+		{"a word added to the headline", one("  <h1>Catch the stars</h1>", "  <h1>Catch the stars tonight</h1>"), nil},
+		{"a sentence added to a card", one("      <p>Repairs on us.</p>", "      <p>Repairs on us. Parts too.</p>"), nil},
+		{"a word made bold", one("      <p>Your initials, laser-cut.</p>", "      <p>Your initials, <b>laser-cut</b>.</p>"), nil},
+		{"a price made bold", one("  <p>Only $5 today</p>", "  <p>Only <b>$5</b> today</p>"), nil},
+		{"a word linked", one("  <p>Only $5 today</p>", "  <p>Only $5 <a href=\"#buy\">today</a></p>"), nil},
+		{"a typo fixed", one("      <p>Your initials, laser-cut.</p>", "      <p>Your initials, laser cut.</p>"), nil},
+		{"the case of a headline", one("  <h1>Catch the stars</h1>", "  <h1>CATCH THE STARS</h1>"), nil},
+		{"an entity written plainly", one("  <p>Tom &amp; Jerry</p>", "  <p>Tom & Jerry</p>"), nil},
+		{"a fix to a handler with > in it", one(`  <button onclick="cards.forEach(c => c.flip())">Flip all</button>`, `  <button onclick="cards.forEach(c => c.flip(true))">Flip all</button>`), nil},
+		{"a comment and a style", append(one("  <h1>Catch the stars</h1>", "  <!-- the stars -->\n  <h1>Catch the stars</h1>"), one(".card { padding: 12px; }", ".card { padding: 16px; }")...), nil},
+		{"the card it found, dropped for a new one", one("    <div class=\"card\">\n      <h3>Free engraving</h3>\n      <p>Your initials, laser-cut.</p>\n    </div>",
+			"    <div class=\"card\">\n      <h3>Trade in</h3>\n      <p>Get credit.</p>\n    </div>"), []string{"Free engraving", "Your initials, laser-cut."}},
+		{"a headline reworded", one("  <h1>Catch the stars</h1>", "  <h1>Catch them all</h1>"), []string{"Catch the stars"}},
+		{"a button dropped", one(`  <button onclick="cards.forEach(c => c.flip())">Flip all</button>`, ""), []string{"Flip all"}},
+	} {
+		r := editPage(more, c.edits)
+		if len(r.Misses) > 0 || r.Applied == 0 || !slices.Equal(r.Removed, c.gone) {
+			t.Errorf("%s: %v, took off %q, want %q", c.name, r.Misses, r.Removed, c.gone)
+		}
+	}
+}
+
 // A code block of edits isn't a page, even with <body> in what it finds.
 func TestEditsAreNoPage(t *testing.T) {
 	for _, reply := range []string{

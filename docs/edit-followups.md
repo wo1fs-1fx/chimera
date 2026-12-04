@@ -24,7 +24,9 @@ auto-join off.
     every line it finds, goes in. It also refuses a cut-off reply, a missing `=======`, and an
     added line of backticks. Deleted lines leave no blank line behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in
-    the reply's note: "Its edits took these words off the page: …".
+    the reply's note: "Its edits took these words off the page: …". It names text whose words
+    mostly left the page's visible text (scripts, styles and comments aside), so a word added,
+    bolded or linked, or a typo fixed, isn't named.
   - It also reads an insert-only `<<<<<<< AFTER` form. The edit line doesn't offer it (see the A/B
     below).
 - **The hook** (`applyPageEdits` in `GenManager.run`), after the reply ends and before the page

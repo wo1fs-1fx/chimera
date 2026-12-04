@@ -578,32 +578,66 @@ func dropsLines(find, repl []string) bool {
 
 var (
 	pageHiddenRe = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->`)
-	pageTagRe    = regexp.MustCompile(`(?s)<[^>]*>`)
+	// a tag, with any > in its quoted values (onclick="cards.forEach(c => c.flip())")
+	pageTagRe = regexp.MustCompile(`<[a-zA-Z/!?](?:[^>"']|"[^"]*"|'[^']*')*>`)
 )
 
-// pageWords is a page's visible words, as the runs of text between its tags.
-func pageWords(page string) []string {
+// pageRuns is a page's visible text, as the runs of it between its tags: not its scripts,
+// styles or comments.
+func pageRuns(page string) []string {
 	var out []string
 	for _, part := range pageTagRe.Split(pageHiddenRe.ReplaceAllString(page, "<x>"), -1) {
-		if t := strings.Join(strings.Fields(html.UnescapeString(part)), " "); strings.IndexFunc(t, unicode.IsLetter) >= 0 {
+		if t := strings.Join(strings.Fields(html.UnescapeString(part)), " "); t != "" {
 			out = append(out, t)
 		}
 	}
 	return out
 }
 
-// wordsGone is the visible words a change took off a page: asked to add a fifth card, the
-// lab's 27B put it in place of the card it found, 4 times of 5, and the page still ran.
+// runWords is a run of text's words, lowercase: "Laser-cut." is laser and cut.
+func runWords(run string) []string {
+	return strings.FieldsFunc(strings.ToLower(run), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// wordsGone is the visible text a change took off a page: asked to add a fifth card, the
+// lab's 27B put it in place of the card it found, 4 times of 5, and the page still ran. It's
+// the runs of text, in the page's order, that aren't on the page any more and whose words
+// mostly aren't either; a word added to a run, part of one made bold or a link, or a typo
+// fixed in one takes nothing off.
 func wordsGone(was, now string) []string {
-	left := map[string]int{}
-	for _, t := range pageWords(now) {
-		left[t]++
+	runs, left := map[string]int{}, map[string]int{}
+	for _, t := range pageRuns(now) {
+		runs[t]++
+		for _, w := range runWords(t) {
+			left[w]++
+		}
+	}
+	old := pageRuns(was)
+	changed := make([]bool, len(old))
+	for i, t := range old { // a run still there as it was keeps its words
+		if runs[t] > 0 {
+			runs[t]--
+			for _, w := range runWords(t) {
+				left[w]--
+			}
+		} else {
+			changed[i] = true
+		}
 	}
 	var gone []string
-	for _, t := range pageWords(was) {
-		if left[t] > 0 {
-			left[t]--
-		} else if !slices.Contains(gone, t) {
+	for i, t := range old {
+		if !changed[i] || strings.IndexFunc(t, unicode.IsLetter) < 0 {
+			continue
+		}
+		ws, lost := runWords(t), 0
+		for _, w := range ws {
+			if left[w] > 0 {
+				left[w]--
+			} else {
+				lost++
+			}
+		}
+		if 2*lost > len(ws) && !slices.Contains(gone, t) {
 			gone = append(gone, t)
 		}
 	}
