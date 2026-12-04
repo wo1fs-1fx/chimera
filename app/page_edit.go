@@ -971,8 +971,10 @@ func labelFile(label string) string {
 // readers find the blocks: pageBlock (and holdsPage in app.js, which reads as it does), and md
 // and showsPage in app.js. A line beginning with three or more backticks or tildes opens one,
 // whatever follows them on the line, and only a line of as many or more of them closes it. The
-// readers part where a fence is indented as code, or for ``` in a ~~~ block (pageBlock knows
-// only backticks): such a block isn't plain.
+// readers part where a fence is indented as code, for ``` in a ~~~ block (pageBlock knows only
+// backticks), or where a fence comes after a space only one of them takes for one (U+0085 is a
+// space to Go, U+FEFF to JavaScript): such a block isn't plain. A snippet's fence after U+FEFF
+// opened a block to md() alone, which swallowed the page Chimera put in.
 func replyParts(reply string, locs [][]int) []replyPart {
 	type line struct {
 		text string
@@ -1010,7 +1012,7 @@ func replyParts(reply string, locs [][]int) []replyPart {
 	}
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
-		fence, indent := fenceOf(l.text)
+		fence, indent, odd := fenceOf(l.text)
 		if fence == "" && !l.edit {
 			words = append(words, l.text)
 			continue
@@ -1020,7 +1022,7 @@ func replyParts(reply string, locs [][]int) []replyPart {
 			parts = append(parts, replyPart{text: l.text, edits: true})
 			continue
 		}
-		b := replyPart{fence: fence, plain: indent <= 3}
+		b := replyPart{fence: fence, plain: indent <= 3 && !odd}
 		block := []string{l.text}
 		for i++; i < len(lines); i++ {
 			l := lines[i]
@@ -1029,8 +1031,8 @@ func replyParts(reply string, locs [][]int) []replyPart {
 				b.edits = true
 				continue
 			}
-			if f, in := fenceOf(l.text); f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimSpace(l.text) == f {
-				b.shut, b.plain = true, b.plain && in <= 3
+			if f, in, odd := fenceOf(l.text); f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimFunc(l.text, fenceSpace) == f {
+				b.shut, b.plain = true, b.plain && in <= 3 && !odd
 				break
 			}
 			if fence[0] == '~' && strings.HasPrefix(strings.TrimSpace(l.text), "```") {
@@ -1050,16 +1052,21 @@ func replyParts(reply string, locs [][]int) []replyPart {
 }
 
 // fenceOf is the backticks or tildes a line of a reply opens or closes a code block with, three
-// or more, and the spaces before them; "" for a line that doesn't.
-func fenceOf(l string) (string, int) {
-	t := strings.TrimLeftFunc(l, unicode.IsSpace)
+// or more, after spaces that one of the chat's readers takes for spaces; how many spaces; and
+// whether one of them is a space to only one of the readers (odd).
+func fenceOf(l string) (string, int, bool) {
+	t := strings.TrimLeftFunc(l, fenceSpace)
 	for _, c := range "`~" {
 		if n := len(t) - len(strings.TrimLeft(t, string(c))); n >= 3 {
-			return t[:n], leadSpace(l)
+			lead := l[:len(l)-len(t)]
+			return t[:n], utf8.RuneCountInString(lead), strings.ContainsAny(lead, "\u0085\ufeff")
 		}
 	}
-	return "", 0
+	return "", 0, false
 }
+
+// fenceSpace is a space to Go's readers (unicode.IsSpace) or to JavaScript's (\s, with U+FEFF).
+func fenceSpace(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
 
 // leadSpace is how many spaces a line begins with, of any kind (a tab is one, as md() counts).
 func leadSpace(l string) int {

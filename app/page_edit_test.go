@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // editTestPage is a page as the lab's templates write them: lines that repeat (</div>),
@@ -718,6 +720,10 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 		"Its notes:\n\n~~~md\n```js\nstart()\n```\n~~~",        // pageBlock takes ``` in a ~~~ block for a block
 		"1. The script:\n\n    ```js\n    draw(ctx);\n    ```", // app.js takes a fence indented as code for words
 		"The page as it was:\n\n```html\n" + editTestPage + "\n```",
+		// spaces before a fence that Go and JavaScript read differently (U+0085 is one to Go only,
+		// U+FEFF to JavaScript only), and ones both read as spaces
+		"Look:\n\u0085```js\nfoo()\n```", "Look:\n\ufeff```js\nfoo()\n```", "Look:\n```js\nfoo()\n\ufeff```\nbar()\n```",
+		"Look:\n\u00a0```js\nfoo()\n```", "Look:\n\u3000```js\nfoo()\n```",
 	}
 	opens := []string{"```", "```html", "```text", "````", "````text", "``` html", "```html:index.html", "~~~", "~~~html", "```diff"}
 	insides := [][2]string{{"", ""}, {"// Edit 1: the typo\n", ""}, {"<!-- the typo -->\n", ""}, {"Edit 1:\n", ""}, {"", "\n// that's all"}}
@@ -756,7 +762,7 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 			}
 		}
 	}
-	if n != 5680 {
+	if n != 9230 {
 		t.Fatalf("%d replies", n)
 	}
 	// What it keeps: the words and other blocks round the edits, a block never closed closed.
@@ -863,7 +869,7 @@ func checkEditedReply(t *testing.T, reply, label string) {
 			pages = append(pages, b.code)
 		}
 		for _, l := range strings.Split(b.code, "\n") { // what pageBlock would read otherwise
-			s := strings.TrimSpace(l)
+			s := strings.TrimFunc(l, isAnySpace)
 			if b.fence[0] == '~' && strings.HasPrefix(s, "```") || b.fence[0] == '`' && strings.HasPrefix(s, b.fence) && strings.Trim(s, "`") == "" {
 				fail("pageBlock reads the block %q otherwise", b.code)
 			}
@@ -873,16 +879,22 @@ func checkEditedReply(t *testing.T, reply, label string) {
 		fail("showsPage finds %d pages, the edited one first: %v", len(pages), len(pages) > 0 && pages[0] == r.Page)
 	}
 	for _, l := range words {
-		if s := strings.TrimSpace(l); strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
+		if s := strings.TrimFunc(l, isAnySpace); strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
 			fail("a fence is left in its words: %q", l)
 		}
 	}
 }
 
+// isAnySpace is a space to Go (unicode.IsSpace) or to JavaScript (\s, jsSpace).
+func isAnySpace(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
+
+// jsSpace is what \s matches in JavaScript, as app.js's messageParts reads a line: U+FEFF, not U+0085.
+const jsSpace = `[\t\n\v\f\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
+
 var (
 	// a line opening a code block, as messageParts reads one: its indent, fence and language; and
 	// what showsPage takes for a page in a closed block
-	mdOpenRe     = regexp.MustCompile("^(\\s{0,3})(`{3,}|~{3,})\\s*([\\w+#.-]*)")
+	mdOpenRe     = regexp.MustCompile("^(" + jsSpace + "{0,3})(`{3,}|~{3,})" + jsSpace + "*([\\w+#.-]*)")
 	mdPageLangRe = regexp.MustCompile(`^html?$`)
 	mdPageRe     = regexp.MustCompile(`(?i)<html|<!doctype html|<body`)
 )
@@ -904,8 +916,8 @@ func mdRead(src string) (blocks []mdBlock, words []string) {
 			i++
 			continue
 		}
-		b, indent := mdBlock{fence: f[2], lang: strings.ToLower(f[3])}, len(f[1])
-		end := regexp.MustCompile("^\\s{0,3}" + regexp.QuoteMeta(f[2][:1]) + "{" + fmt.Sprint(len(f[2])) + ",}\\s*$")
+		b, indent := mdBlock{fence: f[2], lang: strings.ToLower(f[3])}, utf8.RuneCountInString(f[1])
+		end := regexp.MustCompile("^" + jsSpace + "{0,3}" + regexp.QuoteMeta(f[2][:1]) + "{" + fmt.Sprint(len(f[2])) + ",}" + jsSpace + "*$")
 		var code []string
 		for i++; i < len(lines); i++ {
 			if end.MatchString(lines[i]) {
