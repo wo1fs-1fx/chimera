@@ -185,6 +185,7 @@ type OllamaMonitor struct {
 	installed    bool
 	installedAt  time.Time
 	startingTill time.Time
+	upAt         time.Time // when it was last seen to start answering; zero while it doesn't
 	kick         chan struct{}
 
 	// The run check (maybeCheckRun): answering isn't enough, Ollama also has to
@@ -235,6 +236,15 @@ func (m *OllamaMonitor) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.state.Status == "running"
+}
+
+// UpSince is when this computer's Ollama was last seen to start answering: zero
+// while it isn't answering, or before the first check. A Head's probe that saw the
+// same time on both sides of it saw Ollama answer throughout (probeNow, plugins.go).
+func (m *OllamaMonitor) UpSince() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.upAt
 }
 
 // CanRun says whether Ollama is running and, as far as Chimera knows, able to
@@ -449,6 +459,7 @@ func (m *OllamaMonitor) check() {
 		changed := next.Status != m.state.Status || len(m.state.Models) > 0
 		m.state = next
 		m.lastTags = time.Time{}
+		m.upAt = time.Time{}
 		m.mu.Unlock()
 		if changed {
 			m.app.notify()
@@ -531,6 +542,7 @@ func (m *OllamaMonitor) check() {
 	cameBack := prev.Status != "running"
 	if cameBack { // a restarted Ollama is checked again
 		m.runDone, m.runNext = false, time.Time{}
+		m.upAt = time.Now()
 	}
 	m.state = OllamaState{Status: "running", Version: ver, URL: client.Base, Installed: true, Models: models, Error: m.runErr}
 	m.installed = true
@@ -542,6 +554,9 @@ func (m *OllamaMonitor) check() {
 	}
 	if cameBack && m.app.node != nil {
 		m.app.node.interruptPoll()
+	}
+	if cameBack && m.app.tools != nil {
+		m.app.tools.OllamaAnswers() // Heads whose probe failed while it didn't are asked again
 	}
 	m.maybeCheckRun(client, ver, models, perr == nil && len(loaded) > 0)
 }

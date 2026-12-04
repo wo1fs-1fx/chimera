@@ -110,6 +110,16 @@ type installedPlugin struct {
 	Err      string
 	modTime  time.Time
 	probedAt time.Time
+	// noOllama: this computer's Ollama didn't answer all the while its probe ran (it
+	// wasn't answering, or not yet checked, or it stopped or started answering meanwhile;
+	// probeNow), so a probe that failed may have failed only for want of it.
+	noOllama bool
+}
+
+// failedWithoutOllama says whether the Head's last probe said it can't run here while
+// Ollama wasn't answering: worth asking again once it answers (OllamaAnswers in tools.go).
+func (p *installedPlugin) failedWithoutOllama() bool {
+	return p.noOllama && !p.Probe.Have
 }
 
 // PluginInfo is what a device tells the network about one of its plugins.
@@ -261,15 +271,22 @@ func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
 		old := t.plugins[m.ID]
 		t.mu.Unlock()
 		p := &installedPlugin{Dir: dir, Manifest: m, modTime: mod}
-		if old != nil && old.Dir == dir && old.modTime.Equal(mod) && time.Since(old.probedAt) < pluginProbeEvery {
-			p.Probe, p.Err, p.probedAt = old.Probe, old.Err, old.probedAt
+		// A probe is kept for pluginProbeEvery, unless it failed while Ollama wasn't
+		// answering and Ollama answers now: on a computer where Chimera starts Ollama
+		// itself, the first probes run before it answers, and a Head that needs it
+		// (room-3d asks it for a vision model) would wait up to 10 minutes for the next.
+		awaited := old != nil && old.failedWithoutOllama() && t.ollamaAnswering()
+		if old != nil && old.Dir == dir && old.modTime.Equal(mod) && time.Since(old.probedAt) < pluginProbeEvery && !awaited {
+			p.Probe, p.Err, p.probedAt, p.noOllama = old.Probe, old.Err, old.probedAt, old.noOllama
 		} else {
-			p.Probe, p.Err = t.probePlugin(p)
-			p.probedAt = time.Now()
-			if p.Err != "" {
+			t.probeNow(p)
+			switch {
+			case p.Err != "":
 				log.Printf("plugins: %s: %s", m.ID, p.Err)
-			} else if !p.Probe.Have {
+			case !p.Probe.Have:
 				log.Printf("plugins: %s can't run here: %s", m.ID, strings.Join(p.Probe.Missing, "; "))
+			case awaited:
+				log.Printf("plugins: %s can run here now that Ollama answers", m.ID)
 			}
 		}
 		if !sandbox && p.Err == "" && !t.app.config().UnsandboxedHeads {
@@ -278,6 +295,16 @@ func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
 		found[m.ID] = p
 	}
 	return found
+}
+
+// probeNow probes p, noting whether this computer's Ollama answered all the while: the
+// same UpSince on both sides of the probe (zero is not answering).
+func (t *ToolScanner) probeNow(p *installedPlugin) {
+	before := t.ollamaUpSince()
+	p.Probe, p.Err = t.probePlugin(p)
+	p.probedAt = time.Now()
+	after := t.ollamaUpSince()
+	p.noOllama = before.IsZero() || !after.Equal(before)
 }
 
 func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {

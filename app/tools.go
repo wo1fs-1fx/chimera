@@ -111,7 +111,50 @@ func (t *ToolScanner) scan() {
 	if changed {
 		t.app.notify()
 	}
+	// Ollama may have started answering while this scan probed a Head that failed for want
+	// of it: the monitor's word (OllamaAnswers) came before the Head was stored, so scan again.
+	if t.waitingForOllama() {
+		t.Kick()
+	}
 }
+
+// OllamaAnswers is told by the Ollama monitor when this computer's Ollama starts answering:
+// once Chimera has started it (after every start, on a computer where Chimera starts
+// Ollama itself, the Heads' first probes have run before that), or when it comes back. A
+// scan then asks again the Heads whose probe failed while it wasn't answering; every other
+// Head keeps its probe, so a blip asks again only what failed during it.
+func (t *ToolScanner) OllamaAnswers() {
+	if t.waitingForOllama() {
+		t.Kick()
+	}
+}
+
+// waitingForOllama says whether a Head here last failed its probe while Ollama wasn't
+// answering, and Ollama answers now.
+func (t *ToolScanner) waitingForOllama() bool {
+	if !t.ollamaAnswering() {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, p := range t.plugins {
+		if p.failedWithoutOllama() {
+			return true
+		}
+	}
+	return false
+}
+
+// ollamaUpSince is when this computer's Ollama was last seen to start answering: zero while
+// it isn't (or there's no monitor, in tests).
+func (t *ToolScanner) ollamaUpSince() time.Time {
+	if t.app == nil || t.app.ollama == nil {
+		return time.Time{}
+	}
+	return t.app.ollama.UpSince()
+}
+
+func (t *ToolScanner) ollamaAnswering() bool { return !t.ollamaUpSince().IsZero() }
 
 // refreshBlender looks for Blender now, rather than at the next scan: an install has just put
 // one in place.

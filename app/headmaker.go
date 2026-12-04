@@ -29,7 +29,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 //go:embed headkit/run.py
@@ -599,8 +598,7 @@ func (t *ToolScanner) refreshPlugin(dir string) (*installedPlugin, error) {
 		return nil, err
 	}
 	p := &installedPlugin{Dir: dir, Manifest: m, modTime: mod}
-	p.Probe, p.Err = t.probePlugin(p)
-	p.probedAt = time.Now()
+	t.probeNow(p)
 	if !canSandbox() && p.Err == "" && !t.app.config().UnsandboxedHeads {
 		p.Err = noSandboxNote
 	}
