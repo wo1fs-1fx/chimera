@@ -16,10 +16,12 @@ auto-join off.
   characters, trimmed), then the same lines spaced differently, then line by line.
   - **One place only.** A FIND that matches twice is refused.
   - **All or nothing.**
-  - **Guards.** It refuses a REPLACE that leaves lines out ("// ... rest unchanged", or a line of
-    dots that isn't one of the lines it finds, whatever else on the page has dots), a cut-off
-    reply, a missing `=======`, and an added line of backticks. Deleted lines leave no blank line
-    behind.
+  - **Guards.** It refuses a REPLACE that leaves lines out: a line of dots that isn't one of the
+    lines it finds (whatever else on the page has dots), or, in an edit that drops a line it
+    finds, a comment standing for it ("// ... rest unchanged", "// existing drawing code",
+    "<!-- other cards -->"). A comment that says something else, or one in an edit that keeps
+    every line it finds, goes in. It also refuses a cut-off reply, a missing `=======`, and an
+    added line of backticks. Deleted lines leave no blank line behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in
     the reply's note: "Its edits took these words off the page: …".
   - It also reads an insert-only `<<<<<<< AFTER` form. The edit line doesn't offer it (see the A/B

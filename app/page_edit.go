@@ -167,7 +167,7 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	if e.After && len(repl) == 0 || !e.After && sameLines(find, repl) {
 		return text, "same", ""
 	}
-	if l := elidedIn(repl, find); l != "" {
+	if l := elidedIn(repl, find, e.After); l != "" {
 		return text, "", "its new lines leave some out (" + inlineCode(clipped(l)) + "), and only the lines an edit gives go in"
 	}
 	lines := strings.Split(text, "\n")
@@ -456,36 +456,103 @@ func clipped(s string) string {
 var (
 	// comment marks around a line, taken off to see what it says
 	commentEndsRe = regexp.MustCompile(`^(?:<!--|\{?/\*+|//+|#+|\*+)\s*|\s*(?:-->|\*+/\}?)$`)
-	dotsOnlyRe    = regexp.MustCompile(`^(?:\.{3,}|…+|\[\s*(?:\.{3,}|…)\s*\])$`)
-	elidedRe      = regexp.MustCompile(`(?i)(?:\.{3}|…).*\b(?:rest|remaining|unchanged|same|existing|other|others|omitted|previous|before|etc)\b|\b(?:rest|remaining|unchanged|existing|other|others|omitted|previous)\b.*(?:\.{3}|…)|\b(?:unchanged|stays the same|remains? the same|as before|omitted for brevity|existing code|everything else|all the rest|and so on|rest of the (?:code|page|file|script|styles?|css|markup|html|lines|function))\b`)
+	dotsOnlyRe    = regexp.MustCompile(`^(?:\.{3,}|…+|\[\s*(?:\.{3,}|…)\s*\]|\(\s*(?:\.{3,}|…)\s*\))$`)
+	dotsFirstRe   = regexp.MustCompile(`^(?:\.{3,}|…|\[\s*(?:\.{3,}|…))`)
+	// what a line standing for lines left out says, as a whole (see saying)
+	leftOutRe = regexp.MustCompile(`^(?:` +
+		// "existing drawing code", "keep the existing logic", "rest of your code", "keep the rest as is";
+		// not "existing listeners are removed first", "rest timer"
+		`(?:(?:keep|keeping|leave|leaving|and|plus)\s+)?(?:(?:all|the|your|its|my|our|these|those)\s+)*` +
+		`(?:existing|untouched|omitted|snipped|everything else|all else|rest(?:\s+of\b|\s+(?:as is|unchanged|untouched)$|$))(?:\s+\S+){0,3}` +
+		// "other cards", "remaining code", "original code here"; not after keep ("keep the previous score")
+		`|(?:(?:all|the|your|its|my|our|these|those)\s+)*(?:remaining|others?|original|previous)\b(?:\s+[^\s,]+){0,3}` +
+		// "cards unchanged", "the two cards from before", "your code here", "cards 1-2 here"; not "draw it here"
+		`|(?:(?:all|the|your|its|my|our|these|those)\s+)*\S+(?:\s+\S+)?\s+(?:unchanged|untouched|omitted|as is|as before|(?:stays?|remains?) (?:here|the same)|go(?:es)? here|from (?:before|above))` +
+		`|(?:all|the|your|its|my|our|these|those)\s+(?:\S+\s+){0,2}(?:here|above)|\S+\s+\d+(?:\s*[-–]\s*\d+)?\s+here` +
+		// "same as above", "etc."; not "same as before, but green"
+		`|same as (?:above|before|earlier|the original)|as (?:above|before)|etc|and so on|unchanged|(?:stays?|remains?) the same|no changes?` +
+		`)$`)
 )
 
 // elidedIn is a line of an edit's new lines that stands for lines left out ("// ... rest
-// unchanged", "<!-- … -->", "..."), if one does: it isn't one of the lines it finds, which
-// would keep it. That the page has it somewhere else doesn't: a page with [...list] or
-// "Loading…" in it would let any line of dots through.
-func elidedIn(repl, find []string) string {
+// unchanged", "<!-- existing cards -->", "..."), if one does: it isn't one of the lines it
+// finds, which would keep it. That the page has it somewhere else doesn't: a page with
+// [...list] or "Loading…" in it would let any line of dots through.
+func elidedIn(repl, find []string, after bool) string {
+	drops := !after && dropsLines(find, repl)
 	for _, l := range repl {
-		s, commented := strings.TrimSpace(l), false
-		for {
-			t := strings.TrimSpace(commentEndsRe.ReplaceAllString(s, ""))
-			if t == s {
-				break
-			}
-			s, commented = t, true
-		}
-		elided := dotsOnlyRe.MatchString(s) ||
-			(commented || !strings.ContainsAny(s, "<>;=(){}")) && len(s) < 120 && (commented || strings.Contains(s, "...") || strings.Contains(s, "…")) && elidedRe.MatchString(s)
-		if s == "" || !elided {
-			continue
-		}
 		t := strings.TrimSpace(l)
-		if slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) {
+		if t == "" || slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) {
 			continue
 		}
-		return t
+		if leftOut(t, drops) {
+			return t
+		}
 	}
 	return ""
+}
+
+// leftOut says whether a line of an edit's new lines stands for lines it doesn't give. A line
+// of dots does, and so does text with dots that says so ("... rest of the cards ..."): either
+// would show on the page or break its script. A comment does when the edit drops a line it
+// finds, which the comment then stands for, if it begins with dots ("// ... draw the ship
+// ...") or says as a whole that lines are still there ("// existing drawing code", "<!-- other
+// cards -->"); a comment that says something else ("// Reset everything else") is a comment.
+// Elsewhere a comment is only a comment, whatever it says: nothing is lost by it.
+func leftOut(l string, drops bool) bool {
+	s, commented := l, false
+	for {
+		t := strings.TrimSpace(commentEndsRe.ReplaceAllString(s, ""))
+		if t == s {
+			break
+		}
+		s, commented = t, true
+	}
+	switch {
+	case s == "":
+		return false
+	case dotsOnlyRe.MatchString(s):
+		return !commented || drops
+	case commented && !drops || len(s) >= 120 || strings.ContainsAny(s, "<>;={}"):
+		return false
+	case commented:
+		return dotsFirstRe.MatchString(s) || leftOutRe.MatchString(saying(s))
+	}
+	return !strings.ContainsAny(s, "()") && (strings.Contains(s, "...") || strings.Contains(s, "…")) && leftOutRe.MatchString(saying(s))
+}
+
+// saying is what a comment or a line of text says, to read it as a whole: lowercase, without
+// the dots at its ends, brackets round all of it or the stop after it.
+func saying(s string) string {
+	s = strings.ToLower(strings.Join(strings.Fields(s), " "))
+	for {
+		t := strings.TrimSpace(strings.Trim(s, ".…"))
+		t = strings.TrimRight(t, ",:;!?")
+		if n := len(t); n >= 2 && (t[0] == '(' && t[n-1] == ')' || t[0] == '[' && t[n-1] == ']') {
+			t = strings.TrimSpace(t[1 : n-1])
+		}
+		if t == s {
+			return s
+		}
+		s = t
+	}
+}
+
+// dropsLines says whether an edit's new lines leave out a line it finds, changed or gone.
+func dropsLines(find, repl []string) bool {
+	left := map[string]int{}
+	for _, l := range repl {
+		left[strings.TrimSpace(l)]++
+	}
+	for _, f := range find {
+		if t := strings.TrimSpace(f); t != "" {
+			if left[t] == 0 {
+				return true
+			}
+			left[t]--
+		}
+	}
+	return false
 }
 
 var (

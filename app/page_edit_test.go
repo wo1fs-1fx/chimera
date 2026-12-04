@@ -191,6 +191,71 @@ func TestDotsLeaveLinesOutOnAnyPage(t *testing.T) {
 	}
 }
 
+// A comment where lines it finds were, saying they're still there without dots
+// ("// existing drawing code", "<!-- other cards -->"), leaves them out too. A comment that
+// says something else goes in, and so does any comment in an edit that drops no line.
+func TestCommentsThatLeaveLinesOut(t *testing.T) {
+	rail := "  <div class=\"rail\">\n    <div class=\"card\">\n      <h3>Free engraving</h3>\n      <p>Your initials, laser-cut.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>\n  </div>"
+	railWith := func(l string) pageEdit {
+		return pageEdit{Find: rail, Replace: "  <div class=\"rail\">\n    " + l + "\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>\n  </div>"}
+	}
+	draw := "    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }"
+	drawWith := func(l, then string) pageEdit {
+		return pageEdit{Find: draw, Replace: "    function draw(ctx) {\n      " + l + "\n      " + then + "\n    }"}
+	}
+	refused := func(name string, e pageEdit, line string) {
+		t.Helper()
+		if r := editPage(editTestPage, []pageEdit{e}); r.Applied != 0 || r.Page != editTestPage || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+line+"`)") {
+			t.Errorf("%s: should have been refused: %d applied, %q", name, r.Applied, r.Misses)
+		}
+	}
+	for _, l := range []string{
+		"<!-- existing cards -->", "<!-- existing content -->", "<!-- Existing cards stay here -->", "<!-- other cards -->",
+		"<!-- (original cards) -->", "<!-- previous cards -->", "<!-- rest of your cards -->", "<!-- keep the rest as is -->",
+		"<!-- keep existing cards -->", "<!-- cards unchanged -->", "<!-- cards 1-2 here -->", "<!-- the two cards from before -->",
+		"<!-- … existing cards … -->", "<!-- same as before -->", "<!-- ... -->",
+	} {
+		refused("HTML "+l, railWith(l), l)
+	}
+	for _, l := range []string{
+		"// existing drawing code", "// keep the existing logic", "// rest of your code", "// rest of your ...", "// rest of function",
+		"// original code here", "// original ...", "// same as above", "// remaining code", "// other code", "// other draw calls",
+		"// existing code", "// unchanged", "// (unchanged)", "// etc.", "/* ... */", "// …", "// [...]", "// ... draw the ship ...",
+		"// ... (drawing code)", "// ...the rest", "// ... keep as is ...", "# rest of the code",
+	} {
+		refused("script "+l, drawWith(l, "ctx.strokeStyle = COLORS.hazard;"), l)
+	}
+	// What a comment says, not a word in it: these go in, beside the line they change.
+	for _, l := range []string{
+		"// Reset everything else", "// Keep the previous score...", "// Pause: leave the speed unchanged",
+		"<!-- Same as before, but green -->", "// and so on for each level", "// Rest timer", "// Draw the ship here",
+	} {
+		e := drawWith(l, "ctx.fillStyle = COLORS.hazard;")
+		if r := editPage(editTestPage, []pageEdit{e}); len(r.Misses) > 0 || !strings.Contains(r.Page, "      "+l+"\n      ctx.fillStyle = COLORS.hazard;") {
+			t.Errorf("%s: a comment of its own should go in: %q", l, r.Misses)
+		}
+	}
+	// An edit that keeps every line it finds leaves none out, whatever its comment says.
+	card := "    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>"
+	for _, e := range []pageEdit{
+		{Find: card, Replace: card + "\n    <!-- other cards -->\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>"},
+		{Find: card, Replace: "    <!-- existing cards -->\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>", After: true},
+		{Find: "      ctx.fillStyle = COLOURS.hazard;", Replace: "      ctx.fillStyle = COLOURS.hazard;\n      // Keep the existing score\n      ctx.lineWidth = 2;"},
+	} {
+		if r := editPage(editTestPage, []pageEdit{e}); len(r.Misses) > 0 || r.Applied != 1 || !strings.Contains(r.Page, card) {
+			t.Errorf("an edit that drops nothing: %q", r.Misses)
+		}
+	}
+	// A line of dots is no comment: it would show on the page, or break its script.
+	refused("dots, dropping nothing", pageEdit{Find: card, Replace: card + "\n    ...\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>"}, "...")
+	refused("dotted words, dropping nothing", pageEdit{Find: card, Replace: card + "\n    ... rest of the cards ...\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>"}, "... rest of the cards ...")
+	// Code isn't read as a comment: a CSS rule whose name starts like one.
+	css := "    .card { padding: 12px; }"
+	if r := editPage(editTestPage, []pageEdit{{Find: css, Replace: "    #existing-cards { display: none; }"}}); len(r.Misses) > 0 || r.Applied != 1 {
+		t.Errorf("a CSS rule: %q", r.Misses)
+	}
+}
+
 // A code block of edits isn't a page, even with <body> in what it finds.
 func TestEditsAreNoPage(t *testing.T) {
 	for _, reply := range []string{
