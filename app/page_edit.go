@@ -1055,10 +1055,15 @@ func fenceOf(l string) (string, int) {
 	t := strings.TrimLeftFunc(l, unicode.IsSpace)
 	for _, c := range "`~" {
 		if n := len(t) - len(strings.TrimLeft(t, string(c))); n >= 3 {
-			return t[:n], utf8.RuneCountInString(l[:len(l)-len(t)])
+			return t[:n], leadSpace(l)
 		}
 	}
 	return "", 0
+}
+
+// leadSpace is how many spaces a line begins with, of any kind (a tab is one, as md() counts).
+func leadSpace(l string) int {
+	return utf8.RuneCountInString(l[:len(l)-len(strings.TrimLeftFunc(l, unicode.IsSpace))])
 }
 
 // pageLabelRe is a line naming an HTML file, which a code block under it is saved as.
@@ -1067,7 +1072,9 @@ var pageLabelRe = regexp.MustCompile("(?i)^(?:#{1,6}\\s+)?(?:[-*+]\\s+)?(?:(?:fi
 // pageBlock is the biggest whole page in a reply, as pageInReply finds it, and where it
 // stands: from its opening fence to the end of its closing one, or the page itself when it
 // was written bare. The reply's line ends are \n here. A code block of edits isn't a page,
-// even with <body> in what it finds.
+// even with <body> in what it finds. A fence indented four spaces or more is text, as it is to
+// md() in app.js: a code sample's fence in a page's <pre> ended the page there, so Change it
+// edited a page cut short that the chat showed whole, and the reply lost the page's end.
 func pageBlock(content string) (page string, from, to int, ok bool) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if !pageFenceRe.MatchString(content) {
@@ -1084,14 +1091,14 @@ func pageBlock(content string) (page string, from, to int, ok bool) {
 	}
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(l, "```") {
+		if !strings.HasPrefix(l, "```") || leadSpace(lines[i]) > 3 {
 			continue
 		}
 		fence := l[:len(l)-len(strings.TrimLeft(l, "`"))]
 		lang := strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, "`")))
 		j := i + 1
 		for ; j < len(lines); j++ {
-			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" {
+			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" && leadSpace(lines[j]) <= 3 {
 				break
 			}
 		}

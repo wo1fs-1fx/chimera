@@ -628,6 +628,39 @@ func TestTheWordsAnEditTookOff(t *testing.T) {
 	}
 }
 
+// A fence indented four spaces or more is a line of text to the chat's readers, as it is to md() in
+// app.js: inside a page (a code sample in a <pre>) it doesn't end the page's block, and round a page
+// it doesn't make one. pageBlock ended the page there, so Change it edited a page cut short, which
+// the chat showed whole, and the reply lost the page's end; and a page indented as code, which the
+// chat shows as words, was the page a change went into (Dec 4).
+func TestAFenceIndentedAsCodeIsText(t *testing.T) {
+	docs := "<!doctype html>\n<html><head><title>Docs</title></head>\n<body>\n  <h1>Install</h1>\n  <main>\n    <pre><code>\n    ```bash\n    npm install star-dodger\n    ```\n    </code></pre>\n    <h2>Play</h2>\n    <p>Use the arrow keys.</p>\n  </main>\n</body>\n</html>"
+	reply := "Here are the docs.\n\n```html\n" + docs + "\n```"
+	if p, ok := pageInReply(reply); !ok || p != docs || fenceInPage(reply, p) {
+		t.Fatalf("the page with a fence indented inside it: %v, whole %v", ok, p == docs)
+	}
+	small := "<!doctype html>\n<html><body><h1>Small</h1></body></html>"
+	big := "    <!doctype html>\n    <html><body><h1>Big</h1><p>" + strings.Repeat("x", 200) + "</p></body></html>"
+	if p, _ := pageInReply("Here.\n\n```html\n" + small + "\n```\n\nOr this one:\n\n    ```html\n" + big + "\n    ```"); p != small {
+		t.Fatalf("the page indented as code was taken: %q", p)
+	}
+	// Three spaces or fewer are a fence, as before: a line of backticks inside a page ends its block.
+	cut := strings.Replace(docs, "    ```bash\n    npm install star-dodger\n    ```", "   ```bash\n   npm install star-dodger\n   ```", 1)
+	if p, _ := pageInReply("```html\n" + cut + "\n```"); strings.Contains(p, "<h2>Play") || !fenceInPage("```html\n"+cut+"\n```", p) {
+		t.Fatalf("a fence indented three spaces didn't end the block: %q", p)
+	}
+
+	// End to end: a change near the page's top keeps the page's end.
+	c := newEditChat(t)
+	c.o.answer(reply)
+	c.ask(chatReq{Message: "make a docs page for star dodger"})
+	c.o.answer("<<<<<<< FIND\n  <h1>Install</h1>\n=======\n  <h1>Install it</h1>\n>>>>>>> END")
+	_, edited := c.ask(chatReq{Message: "Change the heading to Install it", Edits: true})
+	if p, _ := pageInReply(edited.Content); p != strings.Replace(docs, "<h1>Install</h1>", "<h1>Install it</h1>", 1) {
+		t.Fatalf("the edited page lost its end:\n%s", edited.Content)
+	}
+}
+
 // A code block of edits isn't a page, even with <body> in what it finds.
 func TestEditsAreNoPage(t *testing.T) {
 	for _, reply := range []string{
@@ -2228,7 +2261,9 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		{"a newer page in ````html", then(r(fenced("````html", "Page two", "````"))), nil, 3},
 		{"a newer page written bare", then(r("Here it is.\n\n" + pg("Page two"))), nil, 3},
 		{"a newer reply of edits with <body> in what they find", then(r("```html\n<<<<<<< FIND\n<body><h1>Page one</h1>\n=======\n<body><h1>Two</h1>\n>>>>>>> END\n```")), nil, 1},
-		{"a newer page Chimera reads, which the chat shows as words", then(r("```js\nstart()\n```\n\n    ```html\n" + pg("Page two") + "\n    ```")), nil, -1},
+		// a fence indented as code is words to every reader: the newest page is message 1's
+		{"a newer page indented as code, which the chat shows as words", then(r("```js\nstart()\n```\n\n    ```html\n" + pg("Page two") + "\n    ```")), nil, 1},
+		{"a newer page cut by a sample's fence indented as code", then(r("Here it is.\n\n```html\n" + strings.Replace(pg("Page two"), "<h1>", "<pre>\n    ```bash\n    npm start\n    ```\n</pre><h1>", 1) + "\n```")), nil, 3},
 		{"no page", []SessionMessage{u("hi"), r("Hello."), u("how are you?"), r("Fine.")}, nil, -1},
 	}
 	type chatJSON struct {

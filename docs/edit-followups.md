@@ -146,6 +146,11 @@ auto-join off.
     - under a page summed up by a compaction, into no page at all;
     - under an older page, into a long task's newer one.
 
+    A fence indented four spaces or more is text to every reader, as it is to the chat: a code
+    sample's fence in a page's `<pre>` doesn't end the page, and a page indented as code, which
+    the chat shows as words, isn't one. The server ended the page at such a fence, so a change
+    went into a page cut short that the chat showed whole, and the reply lost the page's end.
+
     A message changed in the summed-up part sends the whole chat again, as the server does, and
     the dimming goes at once. A test runs app.js's own code with Node against `pageInReply` and
     `newestPage`.
