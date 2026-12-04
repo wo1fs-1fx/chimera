@@ -58,8 +58,8 @@ auto-join off.
 - **Storage (S1b).**
   - `Edits` keeps the reply as the model wrote it, and `EditsFailed` keeps edits that didn't fit.
     `AsWritten` stays for hand edits.
-  - Later turns send `Edits`, attach the page as it stands now to the newest message, and replace
-    older copies with a one-line note.
+  - Later turns send a reply to a request for edits as its `Edits`, attach the page as it stands
+    now to the newest message, and replace older copies with a one-line note.
   - **Only older copies of that page.** A page made from the one before it (its edits went in, or
     its message asked for a change) is an older copy whatever its title. Otherwise a page is one
     when it names the same file, or else has the same `<title>`; pages with neither count as one.
@@ -69,6 +69,18 @@ auto-join off.
   - A message answered with a whole page is re-sent asking for one, so the model never sees itself
     answer an edit request with a page. A message answered with edits, also when they came back
     for the whole page, is re-sent asking for edits.
+  - **A message typed as usual** in a chat with edits goes with "If you change the page, send the
+    whole page again, as one HTML file, not edits." (`pageTypedAsk`), which later turns send too.
+    Shown its own edits, a model answers in their form. The words aren't read to tell a change
+    from a question, so the line asks for the whole page only if the reply changes it, and a
+    question still gets words. Before, nothing asked for the whole page.
+  - **Edits sent all the same**, for such a message or for Chimera's own after things were made,
+    go into the page as it stands now, with the same applier and fallback as Change it's, and are
+    played. Later turns send that reply as the chat shows it, with the whole page, as its message
+    asked. Before, they were kept as written: the page didn't change, nothing said so, and the
+    next change went into the page without them.
+  - **The line stays last.** Skills and docs found for the message go before it, as later turns
+    send them.
 - **The instruction.**
   - `EditLine`, stored like `SkillLine`, holds the lab's edit text word for word.
   - The fix text ends "Fix that.". As the version before wrote it, it ends "Fix that and send the

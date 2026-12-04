@@ -2388,9 +2388,8 @@ function messageEl(m, idx) {
         : `Sent with Chimera's tested skill${many} ${others.map(link).join(" and ")}, to start from`;
       ($(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<div class="skill-told">${SKILL_ICON}<span>${said}</span></div>`);
     }
-    if (m.edit_line || m.edit_ask) { // a change to the page: answered with edits to it, or the whole page (page_edit.go)
-      const edits = m.edit_line ? /^Don't write the page out again/.test(m.edit_line) : true;
-      const said = edits ? "Sent as a change to the page: it answers with edits, which Chimera puts in" : "Sent asking for the whole page again";
+    if (m.edit_line || m.edit_ask) { // a change to the page, or a message typed after edits (page_edit.go)
+      const said = editTold(m);
       ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told edit-told"><summary>${esc(said)}</summary><pre></pre></details>`);
       $(".edit-told pre", el).textContent = m.edit_line || "";
       if (!m.edit_line) $(".edit-told pre", el).hidden = true;
@@ -2766,6 +2765,20 @@ function syncChange() {
     if (b) b.hidden = !(el === newest && !busy && chat.current && !engineFor(pickedModel().model));
     if (el !== newest) { const f = $(".change-form", el); if (f) f.remove(); }
   }
+}
+
+// What a message's line on the page asked for (page_edit.go): edits, for a change to the page; the
+// whole page, when edits weren't used; or, typed after edits, the whole page if the reply changes it.
+function editTold(m) {
+  if (!m.edit_line || /^Don't write the page out again/.test(m.edit_line)) return "Sent as a change to the page: it answers with edits, which Chimera puts in";
+  if (/^If you change the page/.test(m.edit_line)) return "Sent asking for the whole page if it changes the page";
+  return "Sent asking for the whole page again";
+}
+
+// What's sent of a reply (asked: the line on the page its message went with): an edited reply goes as
+// the model wrote it when its message asked for edits, else as the chat shows it (page_edit.go).
+function replySent(m, asked, tools) {
+  return !tools && m.edits && /^Don't write the page out again/.test(asked || "") ? m.edits : m.content;
 }
 
 // What a reply's edits were, under it: Chimera showed the whole page they made, and later
@@ -4314,9 +4327,11 @@ function chatParts(tools) {
   let last = list.slice(-40);
   if (list.length > 40) while (last.length && last[0].m.role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
   const thinkOff = $("#sel-think").value === "off"; // the template leaves earlier thinking out then
+  let asked = ""; // the line on the page the message before a reply went with
   for (const { m } of last) {
-    if (m._summary) { p.summary += comp.after || 0; continue; }
+    if (m._summary) { p.summary += comp.after || 0; asked = ""; continue; }
     if (m.role === "user") {
+      asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
       else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.edit_line && !tools ? `\n\n${m.edit_line}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
@@ -4324,7 +4339,7 @@ function chatParts(tools) {
       if (tools && m.room_line) p.mine += 64;
       continue;
     }
-    p.replies += est(!tools && m.edits ? m.edits : m.content); // an edited reply goes as the model wrote it (page_edit.go)
+    p.replies += est(replySent(m, asked, tools));
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {

@@ -602,10 +602,12 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 // giveSkills keeps the line with the message and puts it on the history's newest one:
 // the skills it went with, their names, and the style among them (if called).
 func (g *GenManager) giveSkills(gen *generation, history []ChatMessage, line string, names []string, style string) bool {
+	edit := "" // the line on the page it went with, which stays last (page_edit.go)
 	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if s.Messages[i].GenID == gen.id && i > 0 && s.Messages[i-1].Role == "user" {
 				s.Messages[i-1].SkillLine, s.Messages[i-1].Skills, s.Messages[i-1].Style = line, names, style
+				edit = s.Messages[i-1].EditLine
 			}
 		}
 	})
@@ -618,7 +620,7 @@ func (g *GenManager) giveSkills(gen *generation, history []ChatMessage, line str
 			gen.skillNames = append(gen.skillNames, n)
 		}
 	}
-	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
+	history[len(history)-1].Content = beforeEditLine(history[len(history)-1].Content, line, edit)
 	gen.emit(genEvent{Type: "attached"})
 	return true
 }

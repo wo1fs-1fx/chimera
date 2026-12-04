@@ -87,6 +87,7 @@ type generation struct {
 	pageCheck  *PageCheck    // how that went
 	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
 	edit       *pageEditJob  // its message asked for edits to the page (page_edit.go)
+	editAnyway *pageEditJob  // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int           // tokens of the page sent after its message, which it may write again
 }
 
@@ -332,7 +333,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
 	// or such a message answered again or changed (page_edit.go).
-	changeAsked := req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != ""
+	changeAsked := req.Edits || (req.Regenerate || req.EditAt != nil) && changeLine(kept.EditLine)
 	var history []ChatMessage
 	var skills *skillJob
 	var sent pageNow // the page as it stands now in what's sent (page_edit.go)
@@ -395,12 +396,22 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		switch {
 		case change && sent.Page != "":
 			user.EditLine = pageEditAsk
-			gen.edit = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), think: ollamaThink(req.Model, req.Thinking)}
+			gen.edit = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), line: pageEditAsk, think: ollamaThink(req.Model, req.Thinking)}
 			if g.app.bigEnoughForEdits(req) {
 				gen.edit.think = ollamaThink(req.Model, "off")
 			}
 		default: // no page sent to put edits in, a picture, or a /name call: the whole page
 			user.EditLine = wholePageLine(text, change)
+		}
+		// Any other message, in a chat whose model is shown its own edits and the page as it stands
+		// now, asks for the whole page if its reply changes the page (pageTypedAsk), and edits it
+		// sends all the same go into that page, not kept as written (page_edit.go). Its words aren't
+		// taken for a request for edits. Chimera's own ask for the whole game themselves.
+		if gen.edit == nil && sent.OnePage && sent.Page != "" && imgData == nil {
+			if user.EditLine == "" && user.By != byChimera && !whole {
+				user.EditLine = pageTypedAsk
+			}
+			gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), line: user.EditLine}
 		}
 		if sent.Attach {
 			gen.pageAfter = estimateTokens(sent.Page)
@@ -882,9 +893,10 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		g.forgetLater(gen)
 		return
 	}
-	if room == 0 && (len(gen.skillNames) > 0 || gen.edit != nil || gen.pageAfter > 0) {
-		// a later reply in a chat that had a skill, or one asked to change the page, may write
-		// the page again (edits that don't fit end in the whole page)
+	if room == 0 && (len(gen.skillNames) > 0 || gen.edit != nil || gen.editAnyway != nil || gen.pageAfter > 0) {
+		// a later reply in a chat that had a skill, or one asked to change the page or asked for
+		// the whole page if it does, may write the page again (edits that don't fit end in the
+		// whole page)
 		room = max(pageRoom(history), gen.pageAfter)
 	}
 	room = max(room, gen.minRoom)
@@ -909,6 +921,17 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if final.Type == "done" && ctx.Err() == nil {
 		if next, asked = g.assetsFor(ctx, gen, req); asked && ctx.Err() != nil {
 			final.Type, next = "cancelled", nil
+		}
+	}
+	// Edits sent for a message that didn't ask for them go into the page as it stands now all the
+	// same: they were kept as written, and the next change went into the page without them (the
+	// review, Dec 3).
+	if final.Type == "done" && gen.edit == nil && gen.editAnyway != nil && ctx.Err() == nil {
+		if content, _, _ := gen.Snapshot(); editsInstead(content) {
+			gen.editAnyway.need = need
+			gen.mu.Lock()
+			gen.edit = gen.editAnyway
+			gen.mu.Unlock()
 		}
 	}
 	// Edits to the page go into it, or the whole page is asked for (page_edit.go); also in a reply
@@ -976,10 +999,14 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 		g.forgetLater(next.gen)
 		return
 	}
-	history, sent := chatHistoryPage(compactedMessages(sess), false)
+	msgs := compactedMessages(sess)
+	history, sent := chatHistoryPage(msgs, false)
 	if n := len(history) - 1; sent.Attach && n >= 0 && history[n].Role == "user" { // the page as it stands now (page_edit.go)
 		history[n].Content = withNotesLine(history[n].Content, sent.line())
 		next.gen.pageAfter = estimateTokens(sent.Page)
+	}
+	if sent.OnePage && sent.Page != "" { // edits sent for the whole game go into that page (page_edit.go)
+		next.gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content)}
 	}
 	if sys := chatSystemNote(sess.Start); sys != "" {
 		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)

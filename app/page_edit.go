@@ -51,6 +51,35 @@ To add lines, FIND the line they go after and put it back with them. If the line
 // task (wholePageLine).
 const pageWholeAsk = "Send the whole page again, as one HTML file."
 
+// pageTypedAsk is the EditLine of a message typed as usual in a chat that shows its model its own
+// edits and the page as it stands now: shown them, a model answers in their form (qwen3.8:27b, 5
+// times of 5 in the lab), and a message typed as usual is for renames everywhere and bigger changes,
+// which edits do badly. Its words aren't read to tell a change from a question, so it asks for the
+// whole page only if the reply changes the page.
+const pageTypedAsk = "If you change the page, send the whole page again, as one HTML file, not edits."
+
+// beforeEditLine is a message as sent with a line put on it (the skills or docs it goes with) before
+// the line on the page its message went with (edit, its EditLine), which stays last, as later
+// turns send the message (chatHistoryPage).
+func beforeEditLine(content, line, edit string) string {
+	if el := "\n\n" + edit; edit != "" && strings.HasSuffix(content, el) {
+		return withNotesLine(withNotesLine(strings.TrimSuffix(content, el), line), edit)
+	}
+	return withNotesLine(content, line)
+}
+
+// changeLine says whether an EditLine is one a change asked for to the page went with: asking for
+// edits, or for the whole page when they weren't used. A message typed as usual (pageTypedAsk)
+// stays one, written again or changed.
+func changeLine(l string) bool { return l == pageEditAsk || l == pageWholeAsk }
+
+// editsInstead says whether a reply gives edits and no page. To a message that didn't ask for
+// edits, they go into the page as it stands now all the same (GenManager.run), as Change it's do.
+func editsInstead(content string) bool {
+	_, page := pageInReply(content)
+	return !page && editMarksRe.MatchString(content)
+}
+
 // wholePageLine is the EditLine of a message asking for a change to the page that isn't answered
 // with edits: Ask it to fix that's (whose words leave the whole page to Chimera to ask for, "Fix
 // that."), or another change (change: Change it, or one answered again). That's when no page is
@@ -903,9 +932,10 @@ func pageLabel(content string) string {
 // holds, as the chat keeps it (your own changes to its code in, a compacted part's pages
 // out), and where.
 type pageNow struct {
-	Page   string
-	At     int  // its reply's index in the messages sent, -1 for none
-	Attach bool // no reply sent holds it as it is (its own is sent as the edits it wrote): it goes after the newest message
+	Page    string
+	At      int  // its reply's index in the messages sent, -1 for none
+	Attach  bool // no reply sent holds it as it is (its own is sent as the edits it wrote): it goes after the newest message
+	OnePage bool // the chat sends one copy of it: it has edits, or its next message asks for them (chatHistoryPage)
 }
 
 func newestPage(msgs []SessionMessage) pageNow {
@@ -915,10 +945,18 @@ func newestPage(msgs []SessionMessage) pageNow {
 			continue
 		}
 		if p, ok := pageInReply(m.Content); ok {
-			return pageNow{Page: p, At: i, Attach: m.Edits != ""}
+			return pageNow{Page: p, At: i, Attach: sentAsEdits(msgs, i)}
 		}
 	}
 	return pageNow{At: -1}
+}
+
+// sentAsEdits says whether reply i goes to its model as the edits it wrote: they went into the
+// page, and its message asked for edits. One that sent edits all the same, to a message that
+// asked for the whole page (typed as usual, or Chimera's own), goes as the chat shows it, with the
+// whole page, so the model isn't shown answering a request for the whole page with edits.
+func sentAsEdits(msgs []SessionMessage, i int) bool {
+	return msgs[i].Edits != "" && i > 0 && msgs[i-1].Role == "user" && msgs[i-1].EditLine == pageEditAsk
 }
 
 // line is what goes after the newest message for it.
@@ -932,15 +970,16 @@ func (p pageNow) line() string {
 
 // chatHistoryPage is chatHistory, and the page as it stands now. In a chat with edits in it
 // (or whose next message asks for them: editing), a reply whose edits went into the page
-// goes as the model wrote it, one copy of the page goes (pageNow.line goes after the newest
-// message when no reply holds it as it is), and each older copy goes as a line saying so
-// (olderCopies). Other pages in the chat, and other chats, go as they always have.
+// goes as the model wrote it (sentAsEdits), one copy of the page goes (pageNow.line goes after
+// the newest message when no reply holds it as it is), and each older copy goes as a line
+// saying so (olderCopies). Other pages in the chat, and other chats, go as they always have.
 func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNow) {
 	now := newestPage(msgs)
 	onePage := editing
 	for _, m := range msgs {
 		onePage = onePage || m.Edits != ""
 	}
+	now.OnePage = onePage
 	var older map[int]bool
 	if onePage {
 		older = olderCopies(msgs, now.At)
@@ -955,7 +994,7 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 		switch {
 		case m.Role == "user":
 			content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine), m.EditLine)
-		case m.Edits != "":
+		case sentAsEdits(msgs, i):
 			content = m.Edits
 		case older[i]:
 			if _, a, b, ok := pageBlock(content); ok {
@@ -1068,6 +1107,7 @@ func (k pageKey) same(o pageKey) bool {
 type pageEditJob struct {
 	base   string // the page as the model was sent it
 	label  string // the line naming its file over it, if any
+	line   string // the EditLine its message went with, which the whole page asked for replaces
 	think  string // the thinking its request went with
 	whole  bool   // it answers a request for the whole page: its edits didn't fit, or it wrote one instead
 	edits  string // the reply as the model wrote it, when its edits went in
@@ -1161,7 +1201,7 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	gen.emit(genEvent{Type: "status", Reason: "Its edits didn't fit the page: asking for the whole page…"})
 	msgs := slices.Clone(sreq.Messages)
 	last := &msgs[len(msgs)-1]
-	last.Content = withNotesLine(strings.TrimRight(strings.TrimSuffix(last.Content, pageEditAsk), "\n"), pageWholeAsk)
+	last.Content = withNotesLine(strings.TrimRight(strings.TrimSuffix(last.Content, job.line), "\n"), pageWholeAsk)
 	sreq.Messages = msgs
 	next := g.prompt(ctx, gen, req, sreq)
 	next.Tokens += final.Tokens

@@ -1004,11 +1004,12 @@ func TestAChangeToThePageIsAnsweredWithEdits(t *testing.T) {
 		t.Fatalf("a cut-off edit reply: %d requests, %q", o.count()-before, reply.Note)
 	}
 
-	// Words alone aren't a request for edits, however small they sound.
+	// Words alone aren't a request for edits, however small they sound: in a chat with edits they
+	// ask for the whole page if the reply changes it.
 	o.answer("```html\n" + editTestPage + "\n```")
 	_, user, _ = ask(chatReq{Message: "make the stars blue"})
 	sent, think = o.requests(1)
-	if user.EditLine != "" || strings.Contains(last(sent[0]), "FIND") || think[0] != nil {
+	if user.EditLine != pageTypedAsk || strings.Contains(last(sent[0]), "FIND") || !strings.HasSuffix(last(sent[0]), "\n\n"+pageTypedAsk) || think[0] != nil {
 		t.Fatalf("a typed message asked for edits: %q %v", user.EditLine, think[0])
 	}
 
@@ -1533,5 +1534,181 @@ func TestAFixWithFilesAsksAnEngineForTheWholePage(t *testing.T) {
 	if got := asTyped(msgs[len(msgs)-1].(map[string]any)["content"].(string)); m.EditLine != pageWholeAsk || len(m.Attached) != 1 || m.Attached[0].Shows == "" ||
 		got != withFilesNote(fix, m.FilesNote)+"\n\n"+pageWholeAsk {
 		t.Fatalf("the engine got (edit line %q):\n%s", m.EditLine, got)
+	}
+}
+
+// A message typed as usual after edits asks for the whole page if its reply changes the page, and
+// edits it sends all the same go into the page, as Change it's do. It went with the model's own
+// edits before it and the page after it, and nothing asking for the whole page; a model that copied
+// their form had its edits kept as written: the page didn't change, nothing was played or said, and
+// the next change went into the page without them (the review, Dec 3). Its words are never taken
+// for a request for edits: it keeps the thinking picked, and so does Write again.
+func TestAMessageTypedAfterEditsAsksForTheWholePage(t *testing.T) {
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n**game.html**\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	green := "The stars are green now.\n\n<<<<<<< FIND\n    const COLORS = { hazard: \"#f55\", star: \"#fc3\" };\n=======\n    const COLORS = { hazard: \"#f55\", star: \"#3c6\" };\n>>>>>>> END"
+	c.o.answer(green)
+	c.ask(chatReq{Message: "make the stars green", Edits: true})
+	greened := strings.Replace(editTestPage, `star: "#fc3"`, `star: "#3c6"`, 1)
+
+	// Typed, and answered with edits, as the model's own last reply was.
+	typed := "add a line under the headline saying press P to pause"
+	pause := "Added the line.\n\n<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch the stars</h1>\n  <p>Press P to pause</p>\n>>>>>>> END"
+	paused := strings.Replace(greened, "<h1>Catch the stars</h1>", "<h1>Catch the stars</h1>\n  <p>Press P to pause</p>", 1)
+	c.o.answer(pause)
+	before := c.o.count()
+	user, reply := c.ask(chatReq{Message: typed, Thinking: "on"})
+	sent, think := c.o.requests(1)
+	if last := sent[0][len(sent[0])-1].Content; user.EditLine != pageTypedAsk || think[0] != nil ||
+		last != typed+"\n\n"+pageNowHead+"\n\n```html\n"+greened+"\n```\n\n"+pageTypedAsk {
+		t.Fatalf("the typed message: %q, think %v\n%s", user.EditLine, think[0], last)
+	}
+	if p, _ := pageInReply(reply.Content); p != paused || reply.Content != "Added the line.\n\n**game.html**\n\n```html\n"+paused+"\n```" ||
+		reply.Edits != pause || reply.PageCheck == nil || reply.ThinkLevel != "" || c.o.count() != before+1 || !strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("its edits: %d requests, played %v, %q\n%s", c.o.count()-before, reply.PageCheck != nil, reply.Note, reply.Content)
+	}
+
+	// Later turns send that reply as the chat shows it, with the whole page, as its message asked,
+	// and the page isn't sent again after the newest message. Words alone are kept as they are.
+	c.o.answer("You're welcome.")
+	before = c.o.count()
+	user, reply = c.ask(chatReq{Message: "thanks"})
+	sent, _ = c.o.requests(1)
+	h := sent[0]
+	if h[len(h)-1].Content != "thanks\n\n"+pageTypedAsk || h[len(h)-2].Content != "Added the line.\n\n**game.html**\n\n```html\n"+paused+"\n```" ||
+		h[len(h)-3].Content != typed+"\n\n"+pageTypedAsk || h[len(h)-4].Content != green || !strings.HasSuffix(h[len(h)-6].Content, pageGoneLater) {
+		t.Fatalf("the next request:\n%s\n---\n%s\n---\n%s\n---\n%s", h[len(h)-4].Content, h[len(h)-3].Content, h[len(h)-2].Content, h[len(h)-1].Content)
+	}
+	if reply.Content != "You're welcome." || reply.Edits != "" || reply.PageCheck != nil || reply.Note != "" || c.o.count() != before+1 {
+		t.Fatalf("words alone: %d requests, %q\n%s", c.o.count()-before, reply.Note, reply.Content)
+	}
+	// Written again, it's still a message typed as usual.
+	c.o.answer("Glad to help.")
+	if user, reply = c.ask(chatReq{Regenerate: true, Thinking: "on"}); user.EditLine != pageTypedAsk || reply.ThinkLevel != "" {
+		t.Fatalf("written again: %q %q", user.EditLine, reply.ThinkLevel)
+	}
+	if _, think = c.o.requests(1); think[0] != nil {
+		t.Fatalf("written again, think %v", think[0])
+	}
+
+	// The next change goes into the page with the line.
+	c.o.answer("<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END")
+	_, reply = c.ask(chatReq{Message: "Rename the title", Edits: true})
+	titled := strings.Replace(paused, "Star Dodger", "Comet Catcher", 1)
+	if p, _ := pageInReply(reply.Content); p != titled {
+		t.Fatalf("the next change: %s", reply.Content)
+	}
+
+	// Typed edits that don't fit: the page stays, and the whole page is asked for in the same reply.
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	blue := strings.Replace(titled, `star: "#3c6"`, `star: "#36f"`, 1)
+	c.o.answer(missed, "Blue.\n\n```html\n"+blue+"\n```")
+	before = c.o.count()
+	user, reply = c.ask(chatReq{Message: "make the stars blue"})
+	sent, _ = c.o.requests(2)
+	if c.o.count() != before+2 || !strings.HasSuffix(sent[0][len(sent[0])-1].Content, pageTypedAsk) ||
+		sent[1][len(sent[1])-1].Content != strings.TrimSuffix(sent[0][len(sent[0])-1].Content, pageTypedAsk)+pageWholeAsk {
+		t.Fatalf("%d requests; the second:\n%s", c.o.count()-before, sent[1][len(sent[1])-1].Content)
+	}
+	if p, _ := pageInReply(reply.Content); p != blue || reply.EditsFailed != missed || reply.Edits != "" || user.EditLine != pageTypedAsk ||
+		!strings.Contains(reply.Note, "Its edits didn't fit the page") {
+		t.Fatalf("typed edits that didn't fit: %q %q\n%s", user.EditLine, reply.Note, reply.Content)
+	}
+	// A whole page, as asked, is taken as it is.
+	c.o.answer("Bigger.\n\n```html\n" + blue + "\n```")
+	before = c.o.count()
+	if _, reply = c.ask(chatReq{Message: "make the title bigger"}); reply.Edits != "" || reply.Note != "" || c.o.count() != before+1 || reply.Content != "Bigger.\n\n```html\n"+blue+"\n```" {
+		t.Fatalf("a whole page: %q\n%s", reply.Note, reply.Content)
+	}
+}
+
+// Chimera's own message after things a reply asked for were made asks for the whole game; edits
+// sent for it all the same go into the page as it stands now, and it's played, instead of being kept
+// as written (the review, Dec 3).
+func TestEditsForChimerasOwnMessageGoIn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the chat's folder, for what's made
+	c := newEditChat(t)
+	dir := writeTestSkill(t, c.a.skills.dir, "duel", "Duel starter.", "duel, fight", testSkillPage, "")
+	md, _ := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(strings.Replace(string(md), "metadata:\n", "metadata:\n  assets: \"true\"\n", 1)), 0o644)
+	trustSkill(t, c.a.skills, "duel")
+	s := c.a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "make a duel game", Skills: []string{"duel"}, SkillLine: "[Chimera: a tested skill went with this]"},
+		{Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"}}
+	if err := c.a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	c.sid = s.ID
+	sword, err := c.a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "sword", Kind: kindWeapon, Look: "a sword"}, Data: []byte("glTF"), MIME: "model/gltf-binary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromShelf := "```chimera-assets\n[{\"name\":\"sword\",\"kind\":\"weapon\",\"shelf\":\"" + sword.ID + "\"}]\n```"
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Sword Duel</title>\n>>>>>>> END"
+	titled := strings.Replace(editTestPage, "Star Dodger", "Sword Duel", 1)
+	sworded := "Gave the knight the sword.\n\n<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch the stars</h1>\n  <p>Now with a sword.</p>\n>>>>>>> END"
+	game := strings.Replace(titled, "</h1>", "</h1>\n  <p>Now with a sword.</p>", 1)
+	c.o.answer("Gave it a sword.\n\n"+title+"\n\n"+fromShelf, sworded)
+	before := c.o.count()
+	c.ask(chatReq{Message: "Give the knight a sword", Edits: true, Detail: "low"})
+	s, _ = c.a.sessions.Get(c.sid)
+	n := len(s.Messages)
+	by, next := s.Messages[n-2], s.Messages[n-1]
+	if p, _ := pageInReply(next.Content); by.By != byChimera || p != game || next.Edits != sworded || next.PageCheck == nil || c.o.count() != before+2 ||
+		!strings.Contains(next.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("the next reply: %d requests, played %v, %q\n%s", c.o.count()-before, next.PageCheck != nil, next.Note, next.Content)
+	}
+}
+
+// With passages from the chat's docs, a message typed after edits keeps its line asking for the whole
+// page last, after them, as later turns send it, so it's the line the whole page asked for replaces.
+func TestTheLineAskingForThePageGoesAfterTheDocs(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
+	o := newDocsOllama(t)
+	a := docsApp(t, o)
+	dir := filepath.Join(t.TempDir(), "Machines")
+	writeFiles(t, dir, map[string]string{"kx033.md": kxDoc})
+	c, _ := a.docs.Add("Machines", []string{dir})
+	waitIndexed(t, a)
+	raw := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>The KX033</h1>\n>>>>>>> END"
+	s := a.sessions.New()
+	s.Docs = []string{c.ID}
+	s.Messages = []SessionMessage{{Role: "user", Content: "make a page about my digger"}, {Role: "assistant", Content: "```html\n" + editTestPage + "\n```"},
+		{Role: "user", Content: "Change the headline", EditLine: pageEditAsk},
+		{Role: "assistant", Content: editedReply(raw, strings.Replace(editTestPage, "Catch the stars", "The KX033", 1), ""), Edits: raw}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	o.reply = "It's 450 mm wide [1]."
+	gen, err := a.gens.Start(chatReq{SessionID: s.ID, Message: "How wide is the KX033's bucket?", Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ = a.sessions.Get(s.ID)
+	u := s.Messages[len(s.Messages)-2]
+	o.mu.Lock()
+	sent := o.chats[len(o.chats)-1]
+	o.mu.Unlock()
+	if last := sent[len(sent)-1].Content; u.DocsLine == "" || u.EditLine != pageTypedAsk || !strings.HasSuffix(last, "```\n\n"+u.DocsLine+"\n\n"+pageTypedAsk) {
+		t.Fatalf("the message went as (docs %v, edit line %q):\n%s", u.DocsLine != "", u.EditLine, last)
+	}
+}
+
+// So does a skill called by name with such a message.
+func TestTheLineAskingForThePageGoesAfterASkill(t *testing.T) {
+	c := newEditChat(t)
+	writeTestSkill(t, c.a.skills.dir, "duel", "Duel starter.", "duel, fight", testSkillPage, "")
+	trustSkill(t, c.a.skills, "duel")
+	c.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	c.o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END")
+	c.ask(chatReq{Message: "Change the headline", Edits: true})
+	c.o.answer("A duel.\n\n```html\n" + testSkillPage + "\n```")
+	user, _ := c.ask(chatReq{Message: "/duel make it a duel"})
+	sent, _ := c.o.requests(1)
+	if last := sent[0][len(sent[0])-1].Content; user.SkillLine == "" || user.EditLine != pageTypedAsk || !strings.HasSuffix(last, "\n\n"+user.SkillLine+"\n\n"+pageTypedAsk) {
+		t.Fatalf("the message went as (skill %v, edit line %q):\n%s", user.SkillLine != "", user.EditLine, last)
 	}
 }
