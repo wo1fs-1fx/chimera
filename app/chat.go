@@ -381,8 +381,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// A change asked for to the page the chat has (Ask it to fix that, Change it, or such a
 		// message answered again or changed) is answered with edits to the page as the model is
 		// sent it, when it's sent one (page_edit.go). A picture goes to a Head, and a /name call
-		// writes from its skill.
-		change := (asksForFix(text) || req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != "") &&
+		// writes from its skill. Ask it to fix that's message in words that ask for the whole page
+		// (as the version before edits wrote them) goes as it is.
+		whole := fixAsksWholePage(text)
+		change := !whole && (asksForFix(text) || req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != "") &&
 			imgData == nil && len(called) == 0
 		msgs := compactedMessages(sess)
 		history, sent = chatHistoryPage(msgs, change)
@@ -393,7 +395,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			if g.app.bigEnoughForEdits(req) {
 				gen.edit.think = ollamaThink(req.Model, "off")
 			}
-		case asksForFix(text):
+		case asksForFix(text) && !whole:
 			user.EditLine = pageWholeAsk // what Ask it to fix that's own words asked before
 		}
 		if sent.Attach {

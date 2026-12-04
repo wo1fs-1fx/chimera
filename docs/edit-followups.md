@@ -71,7 +71,11 @@ auto-join off.
     for the whole page, is re-sent asking for edits.
 - **The instruction.**
   - `EditLine`, stored like `SkillLine`, holds the lab's edit text word for word.
-  - The fix text ends "Fix that.".
+  - The fix text ends "Fix that.". As the version before wrote it, it ends "Fix that and send the
+    whole page again, as one HTML file." Such a message (from a chat saved then, a tab not
+    reloaded since, or one changed to ask for the whole page) asks for the whole page in its own
+    words, so it goes as it is, with the thinking picked. It used to go asking for edits after
+    those words, with thinking off.
   - Edit requests go with thinking off on 12B-and-up models, at the window the chat already uses,
     so the model isn't loaded again.
   - **Change it** under the newest page is the only way to ask for a typed change as edits.

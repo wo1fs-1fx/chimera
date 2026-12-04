@@ -1365,3 +1365,71 @@ func TestAChangeToOnePageLeavesTheOtherWhole(t *testing.T) {
 		t.Fatalf("the message about the snake game:\n%s\n---\n%s\n---\n%s", h[len(h)-6].Content, h[len(h)-4].Content, h[len(h)-1].Content)
 	}
 }
+
+// Ask it to fix that's message as the version before edits wrote it asks for the whole page in
+// its own words: from a chat saved then, or a tab not reloaded since, it goes as it is, with the
+// thinking picked. It went as a request for edits too, after its own "send the whole page again",
+// with thinking off; the whole page that came back was kept asking for the whole page twice, and
+// said to be written "instead of edits" (the review, Dec 3).
+func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
+	found := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- console error: the whole page failed to send its score\n\n"
+	for text, want := range map[string]bool{
+		found + "Fix that and send the whole page again, as one HTML file.": true,
+		found + "Fix that.\n\nThen rewrite the whole page.":                 true,
+		found + "Fix that.": false, // a problem that says "whole page" isn't asking
+		found + "Fix that, and keep the whole page dark.": false,
+		"Send the whole page again.":                      false, // not Ask it to fix that's
+	} {
+		if fixAsksWholePage(text) != want {
+			t.Errorf("asks for the whole page: %v\n%s", !want, text)
+		}
+	}
+	c := newEditChat(t)
+	oldFix := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- script error: Uncaught ReferenceError: COLOURS is not defined (the page, line 27, column 23)\n\nFix that and send the whole page again, as one HTML file."
+	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	s := c.a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "make a little game"}, {Role: "assistant", Content: "Here it is.\n\n```html\n" + editTestPage + "\n```"},
+		{Role: "user", Content: oldFix}, {Role: "assistant", Content: "Fixed.\n\n```html\n" + fixed + "\n```"}}
+	if err := c.a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	c.sid = s.ID
+	asItIs := func(what string, user, reply SessionMessage) {
+		t.Helper()
+		sent, think := c.o.requests(1)
+		if last := sent[0][len(sent[0])-1].Content; last != oldFix || think[0] != nil || user.EditLine != "" || reply.ThinkLevel != "" || reply.Edits != "" ||
+			strings.Contains(reply.Note, "instead of edits") {
+			t.Fatalf("%s: think %v, edit line %q, %q\n%s", what, think[0], user.EditLine, reply.Note, last)
+		}
+	}
+	// Written again, with Thinking on, as a chat saved before edits has it.
+	c.o.answer("Fixed again.\n\n```html\n" + fixed + "\n```")
+	user, reply := c.ask(chatReq{Regenerate: true, Thinking: "on"})
+	asItIs("written again", user, reply)
+	// Sent from a tab not reloaded since edits came in.
+	c.o.answer("Fixed.\n\n```html\n" + fixed + "\n```")
+	user, reply = c.ask(chatReq{Message: oldFix, Thinking: "on"})
+	asItIs("from an old tab", user, reply)
+	// One that an earlier build of edits kept as a request for edits is written again as it is too.
+	s, _ = c.a.sessions.Get(c.sid)
+	s.Messages[len(s.Messages)-2].EditLine = pageEditAsk
+	if err := c.a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	c.o.answer("Fixed.\n\n```html\n" + fixed + "\n```")
+	user, reply = c.ask(chatReq{Regenerate: true, Thinking: "on"})
+	asItIs("kept asking for edits", user, reply)
+	// Later turns send it once, as it was written.
+	c.o.answer("You're welcome.")
+	c.ask(chatReq{Message: "thanks"})
+	sent, _ := c.o.requests(1)
+	if h := sent[0]; h[len(h)-3].Content != oldFix {
+		t.Fatalf("later turns send the old fix as:\n%s", h[len(h)-3].Content)
+	}
+	// Ask it to fix that's own words now still ask for edits.
+	c.o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END")
+	user, _ = c.ask(chatReq{Message: strings.TrimSuffix(oldFix, " and send the whole page again, as one HTML file.") + "."})
+	if user.EditLine != pageEditAsk {
+		t.Fatalf("Ask it to fix that's own words: %q", user.EditLine)
+	}
+}
