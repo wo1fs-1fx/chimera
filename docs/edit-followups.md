@@ -124,7 +124,9 @@ auto-join off.
     all, and "send the full page" went asking for edits after it.
   - **Under an older page,** one a change doesn't go into, Ask it to fix that's message ends with
     that sentence still, so the whole page is asked for. Its edits went into the newest page, and
-    the page that broke stayed as it was.
+    the page that broke stayed as it was. The server tells a fix's page by the play that found the
+    problems it lists, so a fix sent from anywhere goes the same way; when no kept play found
+    them, it asks for edits only in a chat with no other page.
   - **Engines and long tasks** don't answer with edits, and their replies aren't put into the
     page. So Ask it to fix that, or a change asked for to the page, sent to an engine or as a long
     task goes with "Send the whole page again, as one HTML file." (`wholePageLine`), kept with the

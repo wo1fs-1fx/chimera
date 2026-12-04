@@ -392,6 +392,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		whole := fixAsksWholePage(text)
 		change := !whole && (asksForFix(text) || changeAsked) && imgData == nil && len(called) == 0
 		msgs := compactedMessages(sess)
+		// Ask it to fix that about another page than the one a change goes into asks for the whole
+		// page, as before edits: its edits went into the newest page (page_edit.go).
+		if change && !req.Edits && asksForFix(text) && !fixesNewest(msgs, text) {
+			change = false
+		}
 		history, sent = chatHistoryPage(msgs, change)
 		switch {
 		case change && sent.Page != "":

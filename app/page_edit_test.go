@@ -1786,6 +1786,56 @@ func TestEditsSentAnywayInAChatWithAnotherPageAskForTheWholePage(t *testing.T) {
 	}
 }
 
+// Ask it to fix that's message, sent from wherever, is about the page whose play found the problems it
+// lists. When that isn't the page a change goes into, it asks for the whole page, as before edits:
+// its edits went into the newest page, which was played and shown as fixed, and the page that broke
+// stayed as it was (Dec 4). So it does when no kept play found them and the chat has another page.
+func TestAFixForAnOlderPageAsksForTheWholePage(t *testing.T) {
+	snake := strings.NewReplacer("Star Dodger", "Snake", "Catch the stars", "Eat the apples").Replace(editTestPage)
+	tetris := strings.NewReplacer("Star Dodger", "Tetris", "Catch the stars", "Stack the blocks").Replace(editTestPage)
+	problem := "script error: Uncaught ReferenceError: COLOURS is not defined (the page, line 27, column 23)"
+	fix := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- " + problem + "\n\nFix that."
+	broke := &PageCheck{Problems: []string{problem}, Played: "pressed keys"}
+	ran := &PageCheck{OK: true, Played: "pressed keys"}
+	for _, c := range []struct {
+		name              string
+		snakePC, tetrisPC *PageCheck
+		pages             int // 1: tetris alone
+		edits             bool
+	}{
+		{"under the older page", broke, ran, 2, false},
+		{"under the newest page", ran, broke, 2, true},
+		{"no kept play, another page", nil, nil, 2, false},
+		{"no kept play, one page", nil, nil, 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cc := newEditChat(t)
+			s := cc.a.sessions.New()
+			s.Messages = []SessionMessage{{Role: "user", Content: "make a snake game"},
+				{Role: "assistant", Content: "Snake.\n\n**snake.html**\n\n```html\n" + snake + "\n```", PageCheck: c.snakePC},
+				{Role: "user", Content: "now a separate tetris game"},
+				{Role: "assistant", Content: "Tetris.\n\n**tetris.html**\n\n```html\n" + tetris + "\n```", PageCheck: c.tetrisPC}}
+			if c.pages == 1 {
+				s.Messages = s.Messages[2:]
+			}
+			if err := cc.a.sessions.Save(s); err != nil {
+				t.Fatal(err)
+			}
+			cc.sid = s.ID
+			cc.o.answer("Fixed.\n\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END")
+			user, reply := cc.ask(chatReq{Message: fix})
+			sent, _ := cc.o.requests(1)
+			last := sent[0][len(sent[0])-1].Content
+			if c.edits && (user.EditLine != pageEditAsk || reply.Edits == "") {
+				t.Fatalf("asks for edits to the newest page: %q, %q", user.EditLine, reply.Note)
+			}
+			if !c.edits && (user.EditLine != pageWholeAsk || !strings.HasSuffix(last, "Fix that.\n\n"+pageWholeAsk) || reply.Edits != "") {
+				t.Fatalf("asks for the whole page: %q, edits %v\n%s", user.EditLine, reply.Edits != "", last)
+			}
+		})
+	}
+}
+
 // Ask it to fix that's message as the version before edits wrote it asks for the whole page in
 // its own words: from a chat saved then, or a tab not reloaded since, it goes as it is, with the
 // thinking picked. It went as a request for edits too, after its own "send the whole page again",

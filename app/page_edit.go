@@ -1242,12 +1242,7 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 	var older map[int]bool
 	if onePage {
 		older = olderCopies(msgs, now.At)
-		for i, m := range msgs {
-			if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || i == now.At || older[i] || now.Others {
-				continue
-			}
-			_, now.Others = pageInReply(m.Content)
-		}
+		now.Others = otherPages(msgs, now.At, older)
 	}
 	var out []ChatMessage
 	var from []int // the message each of out's came from
@@ -1279,6 +1274,60 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 		now.Attach = true // its reply is past the last forty: the page goes after the newest message
 	}
 	return kept, now
+}
+
+// otherPages says whether a chat's replies hold a page besides reply at's and its older copies.
+func otherPages(msgs []SessionMessage, at int, older map[int]bool) bool {
+	for i, m := range msgs {
+		if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || i == at || older[i] {
+			continue
+		}
+		if _, ok := pageInReply(m.Content); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// fixesNewest says whether Ask it to fix that's message is about the page a change goes into (the
+// newest page of msgs): the play that found the problems it lists was that page's, or, when no kept
+// play found them (they were written over, or the play wasn't kept), the chat has no other page. The
+// fix button shows under every page whose play failed, and a fix under snake.html, before
+// tetris.html, had its edits put into tetris (Dec 4).
+func fixesNewest(msgs []SessionMessage, text string) bool {
+	at := newestPage(msgs).At
+	if at < 0 {
+		return true // no page to put edits in: the whole page is asked for anyway
+	}
+	if i := fixFor(msgs, text); i >= 0 {
+		return i == at
+	}
+	return !otherPages(msgs, at, olderCopies(msgs, at))
+}
+
+// fixFor is the reply whose play found every problem Ask it to fix that's message lists, one per "- "
+// line, the newest first; -1 when none did.
+func fixFor(msgs []SessionMessage, text string) int {
+	listed := map[string]bool{}
+	for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(l), "- "); ok {
+			listed[strings.TrimSpace(p)] = true
+		}
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		pc := msgs[i].PageCheck
+		if msgs[i].Role != "assistant" || pc == nil || len(pc.Problems) == 0 {
+			continue
+		}
+		all := true
+		for _, p := range pc.Problems {
+			all = all && listed[strings.TrimSpace(strings.SplitN(p, "\n", 2)[0])]
+		}
+		if all {
+			return i
+		}
+	}
+	return -1
 }
 
 // olderCopies is the replies before reply at that hold an older copy of its page. Going back from
