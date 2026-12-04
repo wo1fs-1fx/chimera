@@ -88,9 +88,10 @@ auto-join off.
     question still gets words. Before, nothing asked for the whole page.
   - **Edits sent all the same**, for such a message or for Chimera's own after things were made,
     go into the page as it stands now, with the same applier and fallback as Change it's, and are
-    played. Later turns send that reply as the chat shows it, with the whole page, as its message
-    asked. Before, they were kept as written: the page didn't change, nothing said so, and the
-    next change went into the page without them.
+    played. Edits in a form it can't read (`<<<<<<< SEARCH`, in a quote) ask for the whole page,
+    as they do for Change it. Later turns send that reply as the chat shows it, with the whole
+    page, as its message asked. Before, they were kept as written: the page didn't change, nothing
+    said so, and the next change went into the page without them.
   - **The line stays last.** Skills and docs found for the message go before it, as later turns
     send them.
 - **The instruction.**

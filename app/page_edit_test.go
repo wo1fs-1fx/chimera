@@ -1795,6 +1795,34 @@ func TestAMessageTypedAfterEditsAsksForTheWholePage(t *testing.T) {
 	}
 }
 
+// Edits in a form Chimera can't read, sent for a message typed as usual after edits, are no page
+// either: as for Change it, the page stays as it was and the whole page is asked for. A reply in
+// <<<<<<< SEARCH form was kept as written, with no page and nothing said (Dec 4).
+func TestEditsInAnotherFormForATypedMessageAskForTheWholePage(t *testing.T) {
+	headline := "  <h1>Catch the stars</h1>\n=======\n  <h1>Catch the stars</h1>\n  <p>Press P to pause</p>\n"
+	for _, c := range []struct{ name, reply, line string }{
+		{"SEARCH and REPLACE", "Added the line.\n\n<<<<<<< SEARCH\n" + headline + ">>>>>>> REPLACE", "<<<<<<< SEARCH"},
+		{"HEAD and updated", "Added the line.\n\n<<<<<<< HEAD\n" + headline + ">>>>>>> updated", "<<<<<<< HEAD"},
+		{"quoted", "Added the line.\n\n> <<<<<<< FIND\n> " + strings.ReplaceAll(strings.TrimSuffix(headline, "\n"), "\n", "\n> ") + "\n> >>>>>>> END", "> <<<<<<< FIND"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cc := newEditChat(t)
+			cc.o.answer("Here it is.\n\n```html\n" + editTestPage + "\n```")
+			cc.ask(chatReq{Message: "make a little game"})
+			cc.o.answer("<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END")
+			cc.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+			paused := strings.Replace(strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1), "<h1>Catch the stars</h1>", "<h1>Catch the stars</h1>\n  <p>Press P to pause</p>", 1)
+			cc.o.answer(c.reply, "Added.\n\n```html\n"+paused+"\n```")
+			before := cc.o.count()
+			_, reply := cc.ask(chatReq{Message: "add a line under the headline saying press P to pause"})
+			if p, _ := pageInReply(reply.Content); p != paused || cc.o.count() != before+2 || reply.EditsFailed != c.reply ||
+				!strings.Contains(reply.Note, "isn't in the form asked for: "+inlineCode(c.line)) {
+				t.Fatalf("%d requests, failed %v, %q\n%s", cc.o.count()-before, reply.EditsFailed == c.reply, reply.Note, reply.Content)
+			}
+		})
+	}
+}
+
 // Chimera's own message after things a reply asked for were made asks for the whole game; edits
 // sent for it all the same go into the page as it stands now, and it's played, instead of being kept
 // as written (the review, Dec 3).

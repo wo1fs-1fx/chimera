@@ -73,11 +73,13 @@ func beforeEditLine(content, line, edit string) string {
 // stays one, written again or changed.
 func changeLine(l string) bool { return l == pageEditAsk || l == pageWholeAsk }
 
-// editsInstead says whether a reply gives edits and no page. To a message that didn't ask for
-// edits, they go into the page as it stands now all the same (GenManager.run), as Change it's do.
+// editsInstead says whether a reply gives edits and no page: a line of an edit's marker in any
+// form (editLineRe). To a message that didn't ask for edits, they go into the page as it stands
+// now all the same (GenManager.run), as Change it's do, or the whole page is asked for when they
+// can't be read. Edits in <<<<<<< SEARCH form were kept as written, with no page and nothing said.
 func editsInstead(content string) bool {
 	_, page := pageInReply(content)
-	return !page && editMarksRe.MatchString(content)
+	return !page && editLineRe.MatchString(content)
 }
 
 // wholePageLine is the EditLine of a message asking for a change to the page that isn't answered
@@ -123,6 +125,9 @@ var (
 	pageMarkLineRe = regexp.MustCompile(`(?m)^[ \t]*((?:<{4,}|>{4,})[ \t]*[A-Za-z0-9])`)
 	// what makes a code block edits rather than a page
 	editMarksRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|>{5,}[ \t]*(?i:END)\b)`)
+	// a line of an edit's marker in any form, also numbered, in a list or a quote ("> <<<<<<< FIND"),
+	// with other words ("<<<<<<< SEARCH", ">>>>>>> UPDATED") or fewer brackets
+	editLineRe = regexp.MustCompile(`(?m)^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*(?:<{4,}|>{4,})[ \t]*[A-Za-z0-9]`)
 )
 
 // parsePageEdits reads a reply's edits. All of them have to be whole to be used, so it
