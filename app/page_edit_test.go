@@ -1480,8 +1480,11 @@ func TestStopEndsThePlayAfterAWholePageOverTheNetwork(t *testing.T) {
 	h.mu.Lock()
 	cancels = slices.Clone(h.cancels)
 	h.mu.Unlock()
-	if len(cancels) != 1 || reply.Content != headline || reply.PageCheck != nil {
-		t.Fatalf("Stop as the step finished: cancels %v, played %v\n%s", cancels, reply.PageCheck != nil, reply.Content)
+	// The reply is kept as stopped, saying its edits didn't go in: it was kept as a finished reply of
+	// raw edits, with no note, as if they had (Dec 4).
+	if len(cancels) != 1 || reply.Content != headline || reply.PageCheck != nil || reply.Status != "cancelled" ||
+		!strings.Contains(reply.Note, "Stopped before its edits went into the page, so the page stays as it was.") {
+		t.Fatalf("Stop as the step finished: cancels %v, played %v, status %q, %q\n%s", cancels, reply.PageCheck != nil, reply.Status, reply.Note, reply.Content)
 	}
 }
 

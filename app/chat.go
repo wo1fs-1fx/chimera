@@ -940,6 +940,15 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if final.Type == "done" && gen.edit != nil && ctx.Err() == nil {
 		final = g.applyPageEdits(ctx, gen, req, sreq, final, next != nil)
 	}
+	// Stopped before its edits went into the page (Stop as the step that wrote them finished, which
+	// the hub had done): it's kept as stopped, and says so. It was kept as a finished reply of raw
+	// edits, with no note, and later turns showed it to the model as if they had gone in (Dec 4).
+	if final.Type == "done" && ctx.Err() != nil && (gen.edit != nil || gen.editAnyway != nil) {
+		if content, _, _ := gen.Snapshot(); editsInstead(content) {
+			final.Type = "cancelled"
+			gen.addNote("Stopped before its edits went into the page, so the page stays as it was.")
+		}
+	}
 	// A whole page written from a skill, or for a change to the page, is played before the
 	// reply is done (page_play.go); not one that asked for things to be made, which it needs.
 	if final.Type == "done" && !asked && (len(gen.skillNames) > 0 || gen.edit != nil) && ctx.Err() == nil {

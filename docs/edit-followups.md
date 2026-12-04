@@ -59,6 +59,9 @@ auto-join off.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
     page, in the same reply. A note says why. Stop ends the play of that page, also on a model
     reached through the network, where Stop used to go to the finished step that wrote it.
+  - **Stopped before its edits went in** (Stop pressed as the step that wrote them finished), a
+    reply is kept as stopped, with a note that the page stays as it was. It was kept as a finished
+    reply of raw edits, with no note.
   - **Edits sent back for the whole page** go into the same page, all or nothing, like the first
     ones. If they don't fit either, the page stays as it was and the note says so. Before, they
     were kept as written: not put in, not played, and the next change went into the old page.
