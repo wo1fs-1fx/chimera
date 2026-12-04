@@ -301,7 +301,7 @@ were 9.6–14K tokens.
 - **The skill line didn't pull either model back to whole pages.** All 50 requests were answered
   with edits; one of them (the 12B's rename, below) was cut off by its window.
 - **The 27B's two failed pairs both ran.**
-  - One set the countdown a few minutes off.
+  - One set the countdown about 20 minutes high.
   - The other was the dropped card again; the note named "Free engraving".
 - **The 12B's misses:**
   - The `<title>` miss again.
