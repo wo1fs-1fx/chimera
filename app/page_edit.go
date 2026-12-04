@@ -3,7 +3,7 @@ package main
 // Edits instead of the whole page (Dec 3). Asked to fix a page or change one or two things
 // in it, a model in a chat wrote the whole page again: on this Mac one "Ask it to fix that"
 // took 34,238 tokens and about 15 minutes for a fix of two edits, and rewrote 68% of the
-// page's lines on the way. The mend lab (mend-lab/README.md) ran 15 fixes and small changes
+// page's lines on the way. The mend lab (kept locally, outside the repo) ran 15 fixes and small changes
 // on five pages, both ways, on gemma4:e4b, a 12B and qwen3.8:27b. As edits in hydra_mend's
 // form, put in by a forgiving applier, all or nothing, with the whole page asked for when
 // they don't fit, the 27B passed 15 of 15 and the 12B 14 of 15, as many as whole pages did,

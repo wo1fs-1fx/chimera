@@ -2,7 +2,7 @@
 
 **Ask it to fix that** and **Change it** now get FIND/REPLACE edits from the model, not the whole
 page again. This note compares the built feature, run live through Chimera's own chat code, with
-the mend lab that designed it (`mend-lab/README.md`, beside the repo).
+the mend lab that designed it (its scripts and results are kept locally, outside the repo).
 
 Everything ran on this Mac only, against a private Ollama (Ollama.app's own binary, 0.40.19) on
 127.0.0.1:11555. No hub or pool was used, and no network model was called. The live runs drove
@@ -177,7 +177,7 @@ What both runs show:
   "put it back with them" costs single requests what AFTER wins on second requests.
 - **The next thing to try** keeps that sentence and offers AFTER as well. The parser and applier
   already take AFTER, and the repeat is handled, so it's one constant (`pageEditAsk`) and a run
-  of `live.py run after` (see `mend-lab/chimera-live/`).
+  of the live harness with it.
 - **Until then, the guard is the note.** It named the lost card in every run where a card was lost:
   "Its edits took these words off the page: “Free engraving”, …".
 
@@ -219,7 +219,7 @@ in the browser pane.
 
 - Branch `edit-followups` (from `main`): `ddcb6c4` (the feature), `e77afc2` (two fixes from the live
   runs), `b24aa8a` (this note), then the AFTER run with the applier's fix for a repeated anchor.
-- `mend-lab/chimera-live/` (beside the repo) has the replay, live and A/B scripts, and every run's
-  replies, pages and scores. The scripts are Go test files added with `go test -overlay`, so
-  nothing in the repo changes; its README says how to run them.
+- The replay, live and A/B scripts, and every run's replies, pages and scores, are kept locally,
+  outside the repo. The scripts are Go test files added with `go test -overlay`, so nothing in the
+  repo changes.
 - `go test ./...` in `app/` passes (467 s). New tests are in `app/page_edit_test.go`.
