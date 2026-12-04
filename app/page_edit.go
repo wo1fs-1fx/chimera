@@ -626,6 +626,8 @@ var (
 	dotsLastRe  = regexp.MustCompile(`(?:\.{3,}|…)\s*[\])]?$`)
 	// a comment that is code: commented-out markup, a CSS rule, a statement
 	codeLikeRe = regexp.MustCompile(`[{}]|[^=!<>]=[^=]|\w\.\w+\(|\w\([^)]*\)\s*;|;\s*$|</?[a-zA-Z!][^>]*>`)
+	// words in angle brackets or braces, which aren't code: "<existing code>", "{existing code}"
+	bracketedRe = regexp.MustCompile(`^[<{]\s*(\pL[\pL\pN\s'/-]*?)\s*[>}]$`)
 	// a line of script spreading a value ("...defaults,", "...rest.slice(1)"), and a line before it
 	// that opens a list, a call or an object, or goes on one: a spread stands nowhere else
 	spreadRe = regexp.MustCompile(`^\.{3}[\w$(\[{]`)
@@ -636,8 +638,8 @@ var (
 // what it says of them (phStatus, after "is", "stays"...: phST), what it calls them (phStruct:
 // code, not the ship or the score), and how (phQual).
 const (
-	phStatus = `(?:unchanged|untouched|unmodified|intact|the same|same|as is|as-is|as before|as above|as they are|as they were|as it is|as it was|omitted|omitted for brevity|for brevity|elided|skipped|snipped|not shown|here|from before|from above|above|below|preserved|kept)`
-	phST     = `(?:(?:(?:is|are|was|were|stays?|remains?|goes|go|continues?|left|kept|exactly)\s+)*` + phStatus + `|(?:stays?|remains?|continues?)(?:\s+below)?)`
+	phStatus = `(?:unchanged|untouched|unmodified|intact|identical|the same|same|as is|as-is|as before|as above|as they are|as they were|as it is|as it was|omitted|omitted for brevity|for brevity|elided|skipped|snipped|not shown|here|from before|from above|above|below|preserved|kept)`
+	phST     = `(?:(?:(?:is|are|was|were|stays?|remains?|goes|go|continues?|left|kept|exactly)\s+)*` + phStatus + `|(?:stays?|remains?|continues?|follows?)(?:\s+below)?)`
 	phQual   = `(?:existing|remaining|other|others|original|previous|old|unchanged|untouched|unmodified|same|more|your)`
 	phStruct = `(?:code|logic|implementations?|functions?|methods?|handlers?|helpers?|markup|html|css|styles?|scripts?|lines?|file|body|contents?|parts?|sections?|blocks?|cards?|items?|elements?|entries|entry|rows?|calls?|definitions?|declarations?|properties|property|rules?|stuff|bits|setup|statements?)`
 	phDet    = `(?:the|your|its|my|our|these|those|this|that|all|any)`
@@ -655,8 +657,9 @@ var (
 		// "rest unchanged", "the rest stays the same", "leave the rest as is"; not "rest timer"
 		`|(?:(?:keep|leave)\s+)?(?:the\s+)?(?:rest|remainder)\s+` + phST +
 		// "existing drawing code", "your code here", "the two existing cards go here", "other draw
-		// calls"; not "other enemies move faster" or "existing listeners are removed first"
-		`|(?:(?:keep|leave|put|insert|add|paste|place|and|plus)\s+)?(?:` + phDet + `\s+)*(?:(?:\d+(?:-\d+)?|first|last|two|three|four|both|and)\s+)*` + phQual + `\s+(?:\S+\s+){0,2}?` + phStruct + `\b.*` +
+		// calls", "existing code for drawing the ship"; not "other enemies move faster", "existing
+		// listeners are removed first" or "original code used COLOURS, which isn't defined"
+		`|(?:(?:keep|leave|put|insert|add|paste|place|and|plus)\s+)?(?:` + phDet + `\s+)*(?:(?:\d+(?:-\d+)?|first|last|two|three|four|both|and)\s+)*` + phQual + `\s+(?:\S+\s+){0,2}?` + phStruct + `(?:\s+` + phST + `|\s+(?:for|to)\s+.*)?` +
 		// "code unchanged", "the draw function is unchanged", "lines 50-80 unchanged", "first two cards
 		// unchanged"; not "speed stays the same" or "the ship goes here"
 		`|(?:` + phDet + `\s+)?(?:\S+\s+){0,2}?` + phStruct + `(?:\s+(?:\d+(?:-\d+)?|and))*\s+` + phST +
@@ -675,15 +678,17 @@ var (
 // finds, which would keep it. That the page has it somewhere else doesn't: a page with
 // [...list] or "Loading…" in it would let any line of dots through.
 func elidedIn(repl, find []string, after bool) string {
-	drops := !after && dropsLines(find, repl)
-	lossy := drops && leavesOut(find, repl)
+	var c cut
+	if !after && dropsLines(find, repl) {
+		c = cutOf(find, repl)
+	}
 	prev := ""
 	for _, l := range repl {
 		t := strings.TrimSpace(l)
 		if t == "" {
 			continue
 		}
-		if !slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) && leftOut(t, prev, drops, lossy) {
+		if !slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) && leftOut(t, prev, c) {
 			return t
 		}
 		prev = t
@@ -692,23 +697,26 @@ func elidedIn(repl, find []string, after bool) string {
 }
 
 // leftOut says whether a line of an edit's new lines stands for lines it doesn't give (prev is
-// the new line before it). A line of dots does, alone or before a comment, and so does text
-// that begins with dots, or ends with them saying lines are still there ("... rest of the cards
-// ..."): either would show on the page or break its script. A line of script that spreads a
-// value ("...defaults,") doesn't, where one can stand. A comment does when the edit drops a line
-// it finds, which the comment then stands for. If the edit leaves a line out with nothing in its
-// place (lossy), any comment that speaks of lines still there or elsewhere does ("// Draw the
-// ship here", "// other drawing calls"). If it gives a new line for each it drops, only one that
-// can mean nothing else does: dots at its start, "// rest of the code", "<!-- existing cards
-// -->", "// code unchanged"; not "// Remaining lives" or "// Speed stays the same". Elsewhere a
-// comment is only a comment, whatever it says: nothing is lost by it.
-func leftOut(l, prev string, drops, lossy bool) bool {
+// the new line before it; c, what the edit leaves out). A line of dots does, alone or before a
+// comment, and so does text that begins with dots, or ends with them saying lines are still there
+// ("... rest of the cards ..."): either would show on the page or break its script. A line of
+// script that spreads a value ("...defaults,") doesn't, where one can stand. A comment does when
+// the edit drops a line it finds, which the comment then stands for. If the edit leaves lines out
+// with nothing in their place (lossy), any comment that speaks of lines still there or elsewhere
+// does ("// Draw the ship here", "// other drawing calls"). If it gives a new line wherever it
+// drops one, only one that can mean nothing else does: dots at its start, "// rest of the code",
+// "<!-- existing cards -->", "// code unchanged"; or one that says lines it took out stay
+// ("<!-- engraving and warranty cards as before -->", where other cards took their place). Not
+// "// Remaining lives", "// Speed stays the same" or "// Original code used COLOURS, which isn't
+// defined", beside the line they change. Elsewhere a comment is only a comment, whatever it says:
+// nothing is lost by it.
+func leftOut(l, prev string, c cut) bool {
 	s, commented := uncommented(l)
 	switch {
 	case s == "":
 		return false
 	case dotsOnly(s):
-		return !commented || drops
+		return !commented || c.drops
 	case !commented:
 		switch {
 		case dotsFirstRe.MatchString(s):
@@ -721,8 +729,17 @@ func leftOut(l, prev string, drops, lossy bool) bool {
 			return dotsLastWordRe.MatchString(sayingWords(s))
 		}
 		return false
-	case !drops || len(s) >= 120 || codeLikeRe.MatchString(s):
+	case !c.drops || len(s) >= 120:
 		return false
+	case codeLikeRe.MatchString(s):
+		// Code commented out is a comment, but words in brackets aren't code ("<existing code>"), and
+		// code with a comment after it can say it's still there ("drawShip(); drawStars(); // unchanged").
+		in := bracketedRe.FindStringSubmatch(s)
+		if in == nil {
+			after, _ := uncommented(commentAfterRe.FindString(s))
+			return after != "" && leftOutRe.MatchString(sayingWords(after))
+		}
+		s = in[1]
 	}
 	w := sayingWords(s)
 	switch {
@@ -730,8 +747,10 @@ func leftOut(l, prev string, drops, lossy bool) bool {
 		return true
 	case dotsLastRe.MatchString(s) && (len(strings.Fields(w)) <= 2 || dotsLastWordRe.MatchString(w)):
 		return true
+	case stillThereRe.MatchString(w) && slices.ContainsFunc(namedWords(s), func(n string) bool { return c.gone[n] }):
+		return true
 	}
-	return lossy && (dotsRe.MatchString(s) || placeholderWordRe.MatchString(w))
+	return c.lossy && (dotsRe.MatchString(s) || placeholderWordRe.MatchString(w))
 }
 
 // uncommented is a line without the comment marks round it, and whether it had any.
@@ -754,42 +773,191 @@ func dotsOnly(s string) bool {
 }
 
 // sayingWords is what a comment or a line of text says, word by word: lowercase, without its
-// dots, brackets or stops.
+// dots, brackets, stops or arrows ("existing code -> unchanged").
 func sayingWords(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+	var out []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '\''
-	}), " ")
+	}) {
+		if strings.Trim(w, "-'") != "" {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
-// leavesOut says whether an edit's new lines leave a line it finds out with nothing in its place:
-// more of the lines it finds are gone than new lines of code come, comments and dots aside.
-func leavesOut(find, repl []string) bool {
-	left := map[string]int{}
-	for _, f := range find {
-		if t := strings.TrimSpace(f); t != "" {
-			left[t]++
-		}
-	}
-	added := 0
-	for _, l := range repl {
-		t := strings.TrimSpace(l)
-		if t == "" {
-			continue
-		}
-		if left[t] > 0 {
-			left[t]--
-			continue
-		}
-		if s, commented := uncommented(t); !commented && !dotsOnly(s) {
-			added++
-		}
-	}
-	gone := 0
-	for _, n := range left {
-		gone += n
-	}
-	return gone > added
+// cut is what an edit that drops a line it finds leaves out.
+type cut struct {
+	drops bool            // a line it finds, changed or gone (dropsLines)
+	lossy bool            // lines with nothing in their place, at some place in it
+	gone  map[string]bool // the words of the lines of code it finds that none of its new lines keeps (namedWords)
 }
+
+// cutOf is what an edit that drops a line it finds leaves out. It's lossy when, at some place in
+// it, more lines of code it finds are gone than new lines of code come, comments and dots aside.
+// Its places are between the lines it keeps, as they were or changed (keptLines). Counted over the
+// whole edit, new lines at one place hid lines left out at another: four lines of a gradient at the
+// top of draw() let "// then draw the ship and stars as before" stand for the two calls at its end,
+// and the page drew neither (Dec 4).
+func cutOf(find, repl []string) cut {
+	a, b := nonBlank(find), nonBlank(repl)
+	c := cut{drops: true, gone: map[string]bool{}}
+	ka, kb := -1, -1
+	for _, k := range append(keptLines(a, b), [2]int{len(a), len(b)}) {
+		if codeCount(a[ka+1:k[0]]) > codeCount(b[kb+1:k[1]]) {
+			c.lossy = true
+		}
+		for _, l := range a[ka+1 : k[0]] {
+			if codeLine(l) {
+				for _, w := range namedWords(l) {
+					c.gone[w] = true
+				}
+			}
+		}
+		ka, kb = k[0], k[1]
+	}
+	return c
+}
+
+// nonBlank is lines trimmed, without the blank ones.
+func nonBlank(lines []string) []string {
+	var out []string
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// codeLine says whether a line is code: not a comment, nor dots.
+func codeLine(l string) bool {
+	s, commented := uncommented(l)
+	return !commented && !dotsOnly(s)
+}
+
+// codeCount is how many of lines are code (codeLine).
+func codeCount(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		if codeLine(l) {
+			n++
+		}
+	}
+	return n
+}
+
+// keptLines is the lines of find (a) that its new lines (b) keep, in order, each with the new line
+// it stands as: the same line, or a line of code changed but keeping most of its words
+// (ctx.fillStyle = "red" as ctx.fillStyle = g), the most alike first. None in an edit too big to
+// compare line by line, which then counts as one place.
+func keptLines(a, b []string) [][2]int {
+	n, m := len(a), len(b)
+	if n == 0 || m == 0 || n*m > 1<<20 {
+		return nil
+	}
+	wa, wb := make([][]string, n), make([][]string, m)
+	for i, l := range a {
+		wa[i] = codeWords(l)
+	}
+	for j, l := range b {
+		wb[j] = codeWords(l)
+	}
+	match := func(i, j int) float64 {
+		if a[i] == b[j] {
+			return 2
+		}
+		return alike(wa[i], wb[j])
+	}
+	w := make([]float64, (n+1)*(m+1)) // the most a[i:] and b[j:] keep, at w[i*(m+1)+j]
+	at := func(i, j int) float64 { return w[i*(m+1)+j] }
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			best := max(at(i+1, j), at(i, j+1))
+			if s := match(i, j); s > 0 {
+				best = max(best, s+at(i+1, j+1))
+			}
+			w[i*(m+1)+j] = best
+		}
+	}
+	var kept [][2]int
+	for i, j := 0, 0; i < n && j < m; {
+		switch s := match(i, j); {
+		case s > 0 && at(i, j) == s+at(i+1, j+1):
+			kept = append(kept, [2]int{i, j})
+			i, j = i+1, j+1
+		case at(i+1, j) >= at(i, j+1):
+			i++
+		default:
+			j++
+		}
+	}
+	return kept
+}
+
+// codeWords is a line of code's names and words, lowercase, numbers aside; none for a comment.
+func codeWords(l string) []string {
+	if !codeLine(l) {
+		return nil
+	}
+	var out []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(l), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '$'
+	}) {
+		if strings.IndexFunc(w, func(r rune) bool { return !unicode.IsDigit(r) }) >= 0 && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// alike is how alike two lines of code are by their words (codeWords), from 0.5 for half of them
+// shared to 1; 0 for less than half.
+func alike(x, y []string) float64 {
+	if len(x) == 0 || len(y) == 0 {
+		return 0
+	}
+	both := 0
+	for _, w := range x {
+		if slices.Contains(y, w) {
+			both++
+		}
+	}
+	if s := 2 * float64(both) / float64(len(x)+len(y)); s >= 0.5 {
+		return s
+	}
+	return 0
+}
+
+// namedWords is the words a line names, lowercase, four letters or more: its names split where their
+// case changes (drawShip is draw and ship), and the words of its text; not the words that say lines
+// stay ("same", "kept"), nor common ones.
+func namedWords(l string) []string {
+	var out []string
+	for _, run := range strings.FieldsFunc(l, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		rs, from := []rune(run), 0
+		for i := 1; i <= len(rs); i++ {
+			if i < len(rs) && !(unicode.IsLower(rs[i-1]) && unicode.IsUpper(rs[i])) {
+				continue
+			}
+			if w := strings.ToLower(string(rs[from:i])); utf8.RuneCountInString(w) >= 4 && !stillThereRe.MatchString(w) && !commonWords[w] && !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+			from = i
+		}
+	}
+	return out
+}
+
+var (
+	// a comment's words saying lines are still there: "as before", "unchanged", "stay here"
+	stillThereRe = regexp.MustCompile(`\b(?:unchanged|untouched|unmodified|intact|identical|same|as before|as above|from before|as is|as-is|as they are|as they were|as it is|as it was|stays?|remains?|kept|keep|preserved|here|continues?|still)\b`)
+	// words of four letters or more that name nothing on a page
+	commonWords = map[string]bool{"this": true, "that": true, "these": true, "those": true, "with": true, "from": true, "your": true,
+		"their": true, "have": true, "will": true, "they": true, "them": true, "then": true, "than": true, "when": true, "what": true,
+		"there": true, "were": true, "been": true, "into": true, "only": true, "also": true, "each": true, "more": true, "most": true,
+		"some": true, "other": true, "rest": true, "code": true, "line": true, "lines": true}
+)
 
 // dropsLines says whether an edit's new lines leave out a line it finds, changed or gone.
 func dropsLines(find, repl []string) bool {

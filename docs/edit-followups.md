@@ -30,10 +30,16 @@ auto-join off.
       object.
     - **A comment standing for lines,** in an edit that drops a line it finds. When the edit
       leaves lines out with nothing in their place, that's any comment speaking of lines still
-      there or elsewhere ("// Draw the ship here", "// remaining draw calls as before"). When it
-      gives a new line for each it drops, only one that can mean nothing else: "// ... rest
-      unchanged", "// rest of the code remains the same", "<!-- existing cards -->", "// code
-      unchanged". "// Remaining lives" or "// Speed stays the same" goes in beside the line it
+      there or elsewhere ("// Draw the ship here", "// remaining draw calls as before"). That's
+      counted place by place, between the lines it keeps as they were or changed: four new
+      lines of a gradient at the top of `draw()` no longer let "// then draw the ship and stars
+      as before" stand for the two calls at its end. When it gives a new line wherever it drops
+      one, only one that can mean nothing else: "// ... rest unchanged", "// rest of the code
+      remains the same", "<!-- existing cards -->", "// code unchanged", or one saying lines it
+      took out stay ("<!-- engraving and warranty cards as before -->", where new cards took their
+      place). Words in brackets ("// <existing code>") and code with such a comment after it
+      ("// drawShip(); drawStars(); // unchanged") count too. "// Remaining lives", "// Speed stays
+      the same" or "// Original code used COLOURS, which isn't defined" goes in beside the line it
       changes, and so does any comment in an edit that keeps every line it finds.
     - It also refuses a cut-off reply, a missing `=======`, and an added line of backticks.
       Deleted lines leave no blank line behind.

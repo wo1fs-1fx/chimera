@@ -577,6 +577,85 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 	}
 }
 
+// Lines left out at one place of an edit are left out, however many new lines it puts in at
+// another: four lines of a gradient at the top of draw() let a comment stand for the two calls at
+// its end, and the page drew neither the ship nor the stars, with nothing said (Dec 4). So is a
+// comment saying lines it took out stay, where other lines took their place, and words in brackets
+// or code with such a comment after it. A comment that explains the line beside it goes in.
+func TestLinesLeftOutAtOnePlaceOfAnEdit(t *testing.T) {
+	draw := "function draw() {\n  ctx.fillStyle = \"red\";\n  ctx.fillRect(0, 0, 10, 10);\n  drawShip();\n  drawStars();\n}"
+	game := strings.Replace(editTestPage, "    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }", draw+
+		"\nfunction drawShip() { ctx.fillRect(5, 5, 2, 2); }\nfunction drawStars() { ctx.fillRect(1, 1, 1, 1); }", 1)
+	gradient := "function draw() {\n  const g = ctx.createLinearGradient(0, 0, 0, 10);\n  g.addColorStop(0, \"#001\");\n  g.addColorStop(1, \"#113\");\n  ctx.fillStyle = g;\n  ctx.fillRect(0, 0, 10, 10);\n  %s\n}"
+	alpha := "function draw() {\n  ctx.fillStyle = \"blue\";\n  ctx.globalAlpha = 0.5;\n  ctx.fillRect(0, 0, 20, 20);\n  ctx.globalAlpha = 1;\n  %s\n}"
+	short := "function draw() {\n  ctx.fillStyle = \"blue\";\n  %s\n}"
+	swapped := "function draw() {\n  ctx.fillStyle = \"red\";\n  ctx.fillRect(0, 0, 10, 10);\n  ctx.save();\n  %s\n  ctx.restore();\n}"
+	refused := func(name, page string, e pageEdit, line string) {
+		t.Helper()
+		if r := editPage(page, []pageEdit{e}); r.Applied != 0 || r.Page != page || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+line+"`)") {
+			t.Errorf("%s: should have been refused: %d applied, %q", name, r.Applied, r.Misses)
+		}
+	}
+	for _, l := range []string{
+		"// then draw the ship and stars as before", "// Rest of the function is the same as before", "// Everything below stays the same",
+		"// the remaining drawing is unchanged", "// ship and stars drawn as before", "// unchanged from the original",
+		"// draw everything else", "// unchanged: drawShip, drawStars", "// TODO: existing code",
+	} {
+		refused("after a gradient: "+l, game, pageEdit{Find: draw, Replace: fmt.Sprintf(gradient, l)}, l)
+	}
+	for _, l := range []string{
+		"// do the rest as before", "// call drawShip() and drawStars() as before", "// continue with the existing draw calls",
+		"// keep the existing drawShip() and drawStars() calls", "// ship & stars unchanged", "// draw the ship and the stars (unchanged)",
+	} {
+		refused("after lines changed and added: "+l, game, pageEdit{Find: draw, Replace: fmt.Sprintf(alpha, l)}, l)
+	}
+	// Words in brackets aren't code, and code commented out can say it's still there.
+	for _, l := range []string{"// <existing code>", "// {existing code}", "// drawShip(); drawStars(); // unchanged"} {
+		refused("in place of lines: "+l, game, pageEdit{Find: draw, Replace: fmt.Sprintf(short, l)}, l)
+		refused("after lines changed and added: "+l, game, pageEdit{Find: draw, Replace: fmt.Sprintf(alpha, l)}, l)
+	}
+	// Lines it took out, other lines in their place, and a comment saying they stay.
+	refused("calls swapped for others", game, pageEdit{Find: draw, Replace: fmt.Sprintf(swapped, "// ship and stars drawn as before")}, "// ship and stars drawn as before")
+	rail := "  <div class=\"rail\">\n    <div class=\"card\">\n      <h3>Free engraving</h3>\n      <p>Your initials, laser-cut.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>\n  </div>"
+	for _, l := range []string{"<!-- engraving and warranty cards as before -->", "<!-- Free engraving / Two-year warranty unchanged -->",
+		"<!-- Free engraving and Two-year warranty cards stay here -->"} {
+		refused("new cards in place of the two: "+l, editTestPage, pageEdit{Find: rail, Replace: "  <div class=\"rail\">\n    " + l +
+			"\n    <div class=\"card\">\n      <h3>Trade in</h3>\n      <p>Old for new.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Gift wrap</h3>\n      <p>For free.</p>\n    </div>\n  </div>"}, l)
+	}
+	// A comment that explains the line beside it, which it changes, goes in; so does one beside a
+	// line drawn another way, and one beside a heading changed in place.
+	for _, l := range []string{
+		"// Original code used COLOURS, which isn't defined", "// The original code had a typo here", "// Previous code drew the ship twice",
+		"// Other functions still read COLORS", "// Existing code expects COLORS", "// Old code referenced COLOURS", "// Other code paths use COLORS too",
+		"// More lines may need this later", "// Same function, faster now", "// Remaining code relies on COLORS",
+	} {
+		if r := editPage(editTestPage, []pageEdit{{Find: "      ctx.fillStyle = COLOURS.hazard;", Replace: "      " + l + "\n      ctx.fillStyle = COLORS.hazard;"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, l) {
+			t.Errorf("%s, beside the line it fixes: %q", l, r.Misses)
+		}
+	}
+	triangle := "  ctx.beginPath();\n  ctx.moveTo(5, 0);\n  ctx.lineTo(10, 10);\n  ctx.lineTo(0, 10);\n  ctx.fill();"
+	if r := editPage(game, []pageEdit{{Find: "  ctx.fillRect(0, 0, 10, 10);", Replace: "  // A triangle instead of a square, the same size as before\n" + triangle}}); len(r.Misses) > 0 || !strings.Contains(r.Page, triangle) {
+		t.Errorf("a comment beside a line drawn another way: %q", r.Misses)
+	}
+	for _, l := range []string{"<!-- More cards coming soon -->", "<!-- Same card, new heading -->"} {
+		if r := editPage(editTestPage, []pageEdit{{Find: "      <h3>Free engraving</h3>", Replace: "      " + l + "\n      <h3>Free engraving, now in gold</h3>"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, l) {
+			t.Errorf("%s, beside the heading it changes: %q", l, r.Misses)
+		}
+	}
+	// End to end: Change it answered with the gradient's edit asks for the whole page, and says why.
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n```html\n" + game + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	whole := strings.Replace(game, draw, fmt.Sprintf(gradient, "drawShip();\n  drawStars();"), 1)
+	c.o.answer("Gradient background.\n\n<<<<<<< FIND\n"+draw+"\n=======\n"+fmt.Sprintf(gradient, "// then draw the ship and stars as before")+"\n>>>>>>> END",
+		"Here it is.\n\n```html\n"+whole+"\n```")
+	before := c.o.count()
+	_, reply := c.ask(chatReq{Message: "make the background a gradient", Edits: true})
+	if p, _ := pageInReply(reply.Content); p != whole || c.o.count() != before+2 || reply.Edits != "" || !strings.Contains(reply.Note, "leave some out (`// then draw the ship and stars as before`)") {
+		t.Fatalf("%d requests, edits %q, %q\n%s", c.o.count()-before, reply.Edits, reply.Note, reply.Content)
+	}
+}
+
 // A FIND that's a line of its own in one place and part of a longer line in another matches
 // twice: it's refused, also line by line, and not put in at the line of its own.
 func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
