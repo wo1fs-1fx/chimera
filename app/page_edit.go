@@ -1058,8 +1058,10 @@ func wordsGone(was, now string) []string {
 // page, or close elsewhere, goes too: pageInReply, newestPage and app.js's showsPage and
 // holdsPage find the page Chimera put in, and only that one. Left open, the block of edits
 // swallowed the page, and the next change went into the page from before it (the review, Dec 3).
+// A carriage return of its own ends a line here, as it does to md(): before a snippet's fence, Go
+// read the fence as words and md() as a fence, whose block swallowed the page (Dec 4).
 func editedReply(reply, page, label string) string {
-	reply = strings.ReplaceAll(reply, "\r\n", "\n")
+	reply = strings.ReplaceAll(strings.ReplaceAll(reply, "\r\n", "\n"), "\r", "\n")
 	locs := pageEditRe.FindAllStringIndex(reply, -1)
 	if len(locs) == 0 {
 		return reply
@@ -1257,9 +1259,13 @@ func fenceOf(l string) (string, int, bool) {
 // fenceSpace is a space to Go's readers (unicode.IsSpace) or to JavaScript's (\s, with U+FEFF).
 func fenceSpace(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
 
-// leadSpace is how many spaces a line begins with, of any kind (a tab is one, as md() counts).
+// mdSpace is a space to md() in app.js (JavaScript's \s): one to Go too (unicode.IsSpace), but
+// U+0085, and U+FEFF.
+func mdSpace(r rune) bool { return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r) }
+
+// leadSpace is how many spaces a line begins with, as md() counts them (a tab is one).
 func leadSpace(l string) int {
-	return utf8.RuneCountInString(l[:len(l)-len(strings.TrimLeftFunc(l, unicode.IsSpace))])
+	return utf8.RuneCountInString(l[:len(l)-len(strings.TrimLeftFunc(l, mdSpace))])
 }
 
 // pageLabelRe is a line naming an HTML file, which a code block under it is saved as.
@@ -1271,7 +1277,9 @@ var pageLabelRe = regexp.MustCompile("(?i)^(?:#{1,6}\\s+)?(?:[-*+]\\s+)?(?:(?:fi
 // even with <body> in what it finds, in any form (pageApart). A fence indented four spaces or
 // more is text, as it is to md() in app.js: a code sample's fence in a page's <pre> ended the
 // page there, so Change it edited a page cut short that the chat showed whole, and the reply
-// lost the page's end.
+// lost the page's end. A fence after a space md() doesn't take for one (U+0085) is text too, and
+// one after U+FEFF, which it does take, is a fence (mdSpace): the server ended a page at the
+// first, and the chat at the second (Dec 4).
 func pageBlock(content string) (page string, from, to int, ok bool) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if !pageFenceRe.MatchString(content) {
@@ -1287,15 +1295,15 @@ func pageBlock(content string) (page string, from, to int, ok bool) {
 		starts[i] = n
 	}
 	for i := 0; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
+		l := strings.TrimFunc(lines[i], mdSpace)
 		if !strings.HasPrefix(l, "```") || leadSpace(lines[i]) > 3 {
 			continue
 		}
 		fence := l[:len(l)-len(strings.TrimLeft(l, "`"))]
-		lang := strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, "`")))
+		lang := strings.ToLower(strings.TrimFunc(strings.TrimLeft(l, "`"), mdSpace))
 		j := i + 1
 		for ; j < len(lines); j++ {
-			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" && leadSpace(lines[j]) <= 3 {
+			if t := strings.TrimFunc(lines[j], mdSpace); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" && leadSpace(lines[j]) <= 3 {
 				break
 			}
 		}

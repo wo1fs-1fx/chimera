@@ -814,15 +814,35 @@ func TestAFenceIndentedAsCodeIsText(t *testing.T) {
 	if p, _ := pageInReply("```html\n" + cut + "\n```"); strings.Contains(p, "<h2>Play") || !fenceInPage("```html\n"+cut+"\n```", p) {
 		t.Fatalf("a fence indented three spaces didn't end the block: %q", p)
 	}
+	// So the spaces before a fence are those md() takes: after U+0085, a space to Go only, it's text,
+	// and the page goes on; after U+FEFF, one to JavaScript only, it ends the page, as the chat shows
+	// it. The server ended the page at the first and the chat at the second (Dec 4).
+	for _, sp := range []string{"\u0085", "\ufeff", "\u00a0\u00a0\u00a0\u00a0", "\u3000"} {
+		odd := strings.Replace(docs, "    ```bash\n    npm install star-dodger\n    ```", sp+"```bash\nnpm install star-dodger\n"+sp+"```", 1)
+		reply := "Here are the docs.\n\n```html\n" + odd + "\n```"
+		p, _ := pageInReply(reply)
+		var shown []string
+		blocks, _ := mdRead(reply)
+		for _, b := range blocks {
+			if b.closed && mdPageLangRe.MatchString(b.lang) && mdPageRe.MatchString(b.code) {
+				shown = append(shown, b.code)
+			}
+		}
+		if len(shown) != 1 || p != shown[0] || strings.Contains(p, "<h2>Play") != (sp == "\u0085" || sp == "\u00a0\u00a0\u00a0\u00a0") {
+			t.Errorf("a fence after %+q: the page %q, shown %q", sp, p, shown)
+		}
+	}
 
-	// End to end: a change near the page's top keeps the page's end.
-	c := newEditChat(t)
-	c.o.answer(reply)
-	c.ask(chatReq{Message: "make a docs page for star dodger"})
-	c.o.answer("<<<<<<< FIND\n  <h1>Install</h1>\n=======\n  <h1>Install it</h1>\n>>>>>>> END")
-	_, edited := c.ask(chatReq{Message: "Change the heading to Install it", Edits: true})
-	if p, _ := pageInReply(edited.Content); p != strings.Replace(docs, "<h1>Install</h1>", "<h1>Install it</h1>", 1) {
-		t.Fatalf("the edited page lost its end:\n%s", edited.Content)
+	// End to end: a change near the page's top keeps the page's end, also after U+0085.
+	for _, docs := range []string{docs, strings.Replace(docs, "    ```bash\n    npm install star-dodger\n    ```", "\u0085```bash\nnpm install star-dodger\n\u0085```", 1)} {
+		c := newEditChat(t)
+		c.o.answer("Here are the docs.\n\n```html\n" + docs + "\n```")
+		c.ask(chatReq{Message: "make a docs page for star dodger"})
+		c.o.answer("<<<<<<< FIND\n  <h1>Install</h1>\n=======\n  <h1>Install it</h1>\n>>>>>>> END")
+		_, edited := c.ask(chatReq{Message: "Change the heading to Install it", Edits: true})
+		if p, _ := pageInReply(edited.Content); p != strings.Replace(docs, "<h1>Install</h1>", "<h1>Install it</h1>", 1) {
+			t.Fatalf("the edited page lost its end:\n%s", edited.Content)
+		}
 	}
 }
 
@@ -889,6 +909,8 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 		"Look:\n\u0085```js\nfoo()\n```", "Look:\n\ufeff```js\nfoo()\n```", "Look:\n```js\nfoo()\n\ufeff```\nbar()\n```",
 		"Look:\n```js\nfoo()\n```\ufeff", "Look:\n```js\nfoo()\n```\u0085",
 		"Look:\n\u00a0```js\nfoo()\n```", "Look:\n\u3000```js\nfoo()\n```",
+		// a carriage return of its own, a line end to md() (Dec 4)
+		"Look:\r```js\nfoo()\n```", "Look:\r```js\rfoo()\r```",
 	}
 	opens := []string{"```", "```html", "```text", "````", "````text", "``` html", "```html:index.html", "~~~", "~~~html", "```diff"}
 	insides := [][2]string{{"", ""}, {"// Edit 1: the typo\n", ""}, {"<!-- the typo -->\n", ""}, {"Edit 1:\n", ""}, {"", "\n// that's all"}}
@@ -927,7 +949,7 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 			}
 		}
 	}
-	if n != 10650 {
+	if n != 12070 {
 		t.Fatalf("%d replies", n)
 	}
 	// What it keeps: the words and other blocks round the edits, a block never closed closed.
@@ -2416,7 +2438,8 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		"<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet</title>\n>>>>>>> END\n" + page, page + "\n  >>>>>>> end",
 		strings.Replace(page, "<h1>", "<pre>\n```\ncode\n```\n</pre><h1>", 1),
 		"<<<<<<< SEARCH\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> REPLACE", "1. <<<< HEAD\n<html lang=\"en\">\n====\n<html lang=\"fr\">\n>>>> updated",
-		strings.Replace(page, "<h1>", "<pre>\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n</pre><h1>", 1)}
+		strings.Replace(page, "<h1>", "<pre>\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n</pre><h1>", 1),
+		strings.Replace(page, "<h1>", "<pre>\n\u0085```\ncode\n\u0085```\n</pre><h1>", 1), strings.Replace(page, "<h1>", "<pre>\n\ufeff```\ncode\n\ufeff```\n</pre><h1>", 1)}
 	befores := []string{"", "Here it is.", "```js\nstart()\n```", "~~~md\n```js\nstart()\n```\n~~~", "    ```js\n    start()\n    ```", "~~~\nnpm start\n~~~",
 		"<<<<<<< FIND\na\n=======\nb\n>>>>>>> END"}
 	afters := []string{"", "It runs now.", "```css\n.a { }\n```", "```js\nstart()", "~~~\nnpm start"}

@@ -2745,20 +2745,13 @@ function syncRegen() {
 
 // Edits to the page (page_edit.go). A change goes into the newest page of what the chat sends
 // (newestPage of compactedMessages), as pageBlock reads a reply's page, so pageIn reads it the
-// same way, with Go's line ends and spaces: a closed ``` block tagged html, htm or "html" and
-// more, its fences indented three spaces or fewer (as md() takes them), with a whole page in it
-// and no edits; or, in a reply with no fence at all, a page written bare. Not a ~~~ block, nor
-// ```html:index.html.
-const GO_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/; // unicode.IsSpace, which strings.TrimSpace trims
-function goTrim(s) { // a scan, not a pattern: one ending in $ slows to seconds on a long run of spaces
-  let a = 0, b = s.length;
-  while (a < b && GO_SPACE.test(s[a])) a++;
-  while (b > a && GO_SPACE.test(s[b - 1])) b--;
-  return s.slice(a, b);
-}
-function goLead(s) { // the spaces a line begins with (leadSpace)
+// same way, with Go's line ends: a closed ``` block tagged html, htm or "html" and more, its
+// fences indented three spaces or fewer, as md() counts spaces (not U+0085, and U+FEFF: pageBlock
+// counts them so too), with a whole page in it and no edits; or, in a reply with no fence at all,
+// a page written bare. Not a ~~~ block, nor ```html:index.html.
+function mdLead(s) { // the spaces a line begins with (leadSpace); a scan, not a pattern, which slows on a long run of them
   let a = 0;
-  while (a < s.length && GO_SPACE.test(s[a])) a++;
+  while (a < s.length && /\s/.test(s[a])) a++;
   return a;
 }
 const EDIT_MARKS = /(?:^|\n)[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/i;
@@ -2781,11 +2774,11 @@ function pageIn(content) {
   if (!/(?:^|\n)[\t\n\f\r ]{0,3}(?:```|~~~)/.test(text)) return /<!doctype html[\s\S]*?<\/html>/i.test(text) && !EDIT_MARKS.test(text);
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const l = goTrim(lines[i]);
-    if (!l.startsWith("```") || goLead(lines[i]) > 3) continue;
-    const fence = /^`+/.exec(l)[0], lang = goTrim(l.slice(fence.length)).toLowerCase();
+    const l = lines[i].trim();
+    if (!l.startsWith("```") || mdLead(lines[i]) > 3) continue;
+    const fence = /^`+/.exec(l)[0], lang = l.slice(fence.length).trim().toLowerCase();
     let j = i + 1;
-    for (; j < lines.length; j++) { const t = goTrim(lines[j]); if (t.startsWith(fence) && /^`+$/.test(t) && goLead(lines[j]) <= 3) break; }
+    for (; j < lines.length; j++) { const t = lines[j].trim(); if (t.startsWith(fence) && /^`+$/.test(t) && mdLead(lines[j]) <= 3) break; }
     if (j >= lines.length) return false; // never closed: cut off in it
     const body = lines.slice(i + 1, j).join("\n");
     if ((lang === "html" || lang === "htm" || lang.startsWith("html ")) && WHOLE_PAGE.test(body) && !EDIT_MARKS.test(body) && pageApart(body)) return true;

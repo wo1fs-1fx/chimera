@@ -66,9 +66,10 @@ auto-join off.
     `chimera-assets` block), which stays after the page. The model's other words and code blocks
     stay, and a block left open is closed. A block that one of the chat's readers could take for a
     page, or open or close in another place, goes as well: also one whose fence comes after a
-    space only Go or only JavaScript takes for one (U+0085, U+FEFF). So the reply holds that page
-    and only that one, for the play, Change it and the next change. Before, a fence left open
-    swallowed the page, and the next change went into the page from before the edits.
+    space only Go or only JavaScript takes for one (U+0085, U+FEFF). A carriage return of its own
+    ends a line, as it does in the chat. So the reply holds that page and only that one, for the
+    play, Change it and the next change. Before, a fence left open swallowed the page, and the
+    next change went into the page from before the edits.
   - **A page for another file** beside the edits (a new about.html under its own label, and an
     edit linking to it) stays, after the page if it stood between the edits, when it's smaller
     than the edited page, which readers that take a reply's biggest page still find. It went with
@@ -153,11 +154,11 @@ auto-join off.
     Nothing is guessed from wording.
   - **Where Change it shows.** Under the reply whose page a change goes into: the newest page of
     what the model is sent, read as the server reads pages (app.js's `holdsPage` reads them the
-    same way, Go's line ends and spaces included), a long task's or a Head's too, but not one a
-    compaction sums up. It shows only when that's also the newest page the chat shows. So a
-    newer page in a block Chimera doesn't play (`~~~html`, `` ```html:index.html ``) leaves it
-    out, and a change typed in the message box starts from that page. Before, it went by the
-    pages the chat shows, and the change went elsewhere:
+    same way, Go's line ends included), a long task's or a Head's too, but not one a compaction
+    sums up. It shows only when that's also the newest page the chat shows. So a newer page in a
+    block Chimera doesn't play (`~~~html`, `` ```html:index.html ``) leaves it out, and a change
+    typed in the message box starts from that page. Before, it went by the pages the chat shows,
+    and the change went elsewhere:
     - under such a page, into an older one;
     - under a page summed up by a compaction, into no page at all;
     - under an older page, into a long task's newer one;
@@ -169,6 +170,9 @@ auto-join off.
     sample's fence in a page's `<pre>` doesn't end the page, and a page indented as code, which
     the chat shows as words, isn't one. The server ended the page at such a fence, so a change
     went into a page cut short that the chat showed whole, and the reply lost the page's end.
+    The spaces before and after a fence are the ones the chat takes too: after U+0085, a space to
+    Go only, a fence is text, and after U+FEFF, a space to JavaScript only, it's a fence. The
+    server ended a page at the first, and the chat at the second.
 
     A message changed in the summed-up part sends the whole chat again, as the server does, and
     the dimming goes at once. A test runs app.js's own code with Node against `pageInReply` and
