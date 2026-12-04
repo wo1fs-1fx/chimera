@@ -30,7 +30,7 @@ const chat = { busy: null, current: "s1" };
 const $ = (sel, root) => (root ? root.q(sel) : sel === "#messages" ? box : null);
 const $$ = (sel, root) => (root || box).all(sel);
 const { holdsPage, syncChange, fixAsk } = new Function("$", "$$", "chat", "pickedModel", "engineFor",
-  [take("isCodePart"), take("messageParts"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange, fixAsk };")(
+  [take("isCodePart"), take("messageParts"), take("pagesWritten"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange, fixAsk };")(
   $, $$, chat, () => ({ model: "qwen3:14b", here: true }), () => undefined);
 
 function reply(m, i, compacted) {

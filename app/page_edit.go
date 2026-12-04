@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"log"
@@ -1146,10 +1147,19 @@ type pageNow struct {
 	Others  bool // with OnePage, the chat also sends another page whole, which edits sent all the same may be for
 }
 
+// A reply that wrote a page into the chat's folder with an engine's tools stops the search: the
+// chat shows that page under it, from the folder, and no reply holds it. A change went into the
+// older reply's page, dropping the engine's (Dec 4).
 func newestPage(msgs []SessionMessage) pageNow {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || m.Content == "" {
+		if m.Role != "assistant" || m.Status == "pending" {
+			continue
+		}
+		if wrotePage(m) {
+			break
+		}
+		if m.Status == "error" || m.Content == "" {
 			continue
 		}
 		if p, ok := pageInReply(m.Content); ok {
@@ -1157,6 +1167,36 @@ func newestPage(msgs []SessionMessage) pageNow {
 		}
 	}
 	return pageNow{At: -1}
+}
+
+// wrotePage says whether a reply wrote a page into the chat's folder with its tools (an engine's
+// write_file or edit_file of an HTML file), as app.js's pagesWritten finds them.
+func wrotePage(m SessionMessage) bool {
+	for _, r := range m.Rounds {
+		for _, c := range r.Calls {
+			if c.Error || c.Name != "write_file" && c.Name != "edit_file" {
+				continue
+			}
+			path := c.File
+			if path == "" {
+				var args struct {
+					Path string `json:"path"`
+				}
+				raw := []byte(c.Args)
+				var s string
+				if json.Unmarshal(raw, &s) == nil { // arguments sent as a string of JSON
+					raw = []byte(s)
+				}
+				if json.Unmarshal(raw, &args) == nil {
+					path = args.Path
+				}
+			}
+			if p := strings.ToLower(strings.TrimSpace(path)); strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".htm") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sentAsEdits says whether reply i goes to its model as the edits it wrote: they went into the

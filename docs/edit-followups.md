@@ -145,7 +145,10 @@ auto-join off.
     pages the chat shows, and the change went elsewhere:
     - under such a page, into an older one;
     - under a page summed up by a compaction, into no page at all;
-    - under an older page, into a long task's newer one.
+    - under an older page, into a long task's newer one;
+    - under an older reply's page, after an engine wrote a newer one into the chat's folder (shown
+      under its reply from there), into the older page, dropping the engine's. Now no page is sent
+      to put edits in, and there's no Change it, until a reply holds a page again.
 
     A fence indented four spaces or more is text to every reader, as it is to the chat: a code
     sample's fence in a page's `<pre>` doesn't end the page, and a page indented as code, which

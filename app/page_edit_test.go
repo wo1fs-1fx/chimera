@@ -2277,6 +2277,18 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 		{"a newer page indented as code, which the chat shows as words", then(r("```js\nstart()\n```\n\n    ```html\n" + pg("Page two") + "\n    ```")), nil, 1},
 		{"a newer page cut by a sample's fence indented as code", then(r("Here it is.\n\n```html\n" + strings.Replace(pg("Page two"), "<h1>", "<pre>\n    ```bash\n    npm start\n    ```\n</pre><h1>", 1) + "\n```")), nil, 3},
 		{"no page", []SessionMessage{u("hi"), r("Hello."), u("how are you?"), r("Fine.")}, nil, -1},
+		// The newest page the chat shows is the one an engine wrote into the chat's folder, which no
+		// reply holds: a change went into the older reply's page, dropping the engine's (Dec 4).
+		{"a newer page an engine wrote into the chat's folder", then(func() SessionMessage {
+			m := r("I rewrote index.html: the stars twinkle now.")
+			m.Rounds = []ToolRound{{Calls: []ToolCall{{Name: "write_file", Args: json.RawMessage(`{"path":"index.html","content":"<!doctype html>"}`), File: "index.html"}}}}
+			return m
+		}()), nil, -1},
+		{"an engine's reply that wrote a script, not a page", then(func() SessionMessage {
+			m := r("I added game.js.")
+			m.Rounds = []ToolRound{{Calls: []ToolCall{{Name: "write_file", Args: json.RawMessage(`{"path":"game.js","content":"start()"}`), File: "game.js"}}}}
+			return m
+		}()), nil, 1},
 	}
 	type chatJSON struct {
 		Messages []SessionMessage `json:"messages"`

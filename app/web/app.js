@@ -2795,15 +2795,17 @@ const holdsPage = (m) => replyPage(m).held, showsPage = (m) => replyPage(m).show
 // Change it shows under the reply whose page a change goes into: the newest that holds one, of
 // those the model is sent (not one a compaction sums up), when that's also the newest page the
 // chat shows. A newer page in a block Chimera doesn't take for one (~~~html), or one summed up,
-// leaves it out, as does one Chimera takes that the chat shows as words: the change would go into
-// another page than the newest you see. A long task's reply shows no tool but this one. With an
-// engine picked there's none: a box left open hides, with what was typed, until another model is.
+// leaves it out, as does one Chimera takes that the chat shows as words, or one an engine wrote
+// into the chat's folder, which no reply holds: the change would go into another page than the
+// newest you see. A long task's reply shows no tool but this one. With an engine picked there's
+// none: a box left open hides, with what was typed, until another model is.
 function syncChange() {
   const all = $$(".msg.assistant", $("#messages"));
   const busy = !!chat.busy || all.some((el) => el._m && el._m.status === "pending");
   let newest = null;
   for (let i = all.length - 1; i >= 0 && !busy; i--) {
     const el = all[i], held = !el.classList.contains("compacted") && holdsPage(el._m), shown = showsPage(el._m);
+    if (el._m && pagesWritten(el._m).length) break; // newestPage stops there too
     if (held || shown) { if (held && shown) newest = el; break; }
   }
   const on = !!newest && !!chat.current && !engineFor(pickedModel().model); // an engine edits files itself
@@ -2824,7 +2826,11 @@ function syncChange() {
 // those the model is sent (newestPage), whether or not the chat shows it as a page.
 function changeBase() {
   const all = $$(".msg.assistant", $("#messages"));
-  for (let i = all.length - 1; i >= 0; i--) if (!all[i].classList.contains("compacted") && holdsPage(all[i]._m)) return all[i];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const m = all[i]._m;
+    if (m && m.status !== "pending" && pagesWritten(m).length) return null; // an engine's page, which no reply holds
+    if (!all[i].classList.contains("compacted") && holdsPage(m)) return all[i];
+  }
   return null;
 }
 // How Ask it to fix that's message ends under a reply. Under the page a change goes into, Chimera asks
