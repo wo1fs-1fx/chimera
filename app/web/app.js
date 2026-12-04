@@ -2507,6 +2507,7 @@ function fillAssistant(el, m) {
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
     regen.hidden = !(lastAssistant(el) && !m.plugin && chat.current);
+    syncChange(); // a reply that broke holds no page: Change it stays under the one before
     setSaveFiles(tools, m.content);
     fillRate(el, m);
     return;
@@ -3927,9 +3928,12 @@ function sendFace(busy) {
   b.title = label;
   b.classList.toggle("primary", !busy);
 }
+// Change it hides while a reply is on its way, so it's put back as the chat stands once none is:
+// after a reply, also when a frame was drawn before its stream ended, and after a send that
+// failed (a 409, a lost connection), which used to leave it hidden until the chat was opened again.
 function setBusy(on) {
   sendFace(on);
-  if (!on) chat.busy = null;
+  if (!on) { chat.busy = null; syncChange(); }
 }
 
 // The reply this window is following. Leaving its chat only stops following it:

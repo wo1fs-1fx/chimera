@@ -113,6 +113,11 @@ auto-join off.
     A message changed in the summed-up part sends the whole chat again, as the server does, and
     the dimming goes at once. A test runs app.js's own code with Node against `pageInReply` and
     `newestPage`.
+
+    It hides while a reply is on its way, and comes back as soon as none is: after a reply or a
+    long task, also when a frame was drawn before the stream ended, and after a send that failed
+    (a reply another window started, a lost connection). Before, those left it hidden until the
+    chat was opened again.
   - **Change it's box** sends what's typed in it and nothing else: files left in the message box
     stay there for the next message, and don't stop the change. The box goes once the change is
     sent, and a change that can't go keeps it, with what was typed. Before, files in the message
