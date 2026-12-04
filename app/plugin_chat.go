@@ -26,7 +26,7 @@ type pluginChoice struct {
 	PluginCandidate
 	local bool   // installed on this computer; run it here
 	why   string // why this one, for the reply's note ("2 Heads could do this; …")
-	use   string // for the picture above: "edit", "3d" or "video" (headForEdit)
+	use   string // for the picture above: "edit", "3d" or "video" (headForEdit); "song" for the song above (headForSong)
 }
 
 // pluginScope is where the request may run, for picking its Head.

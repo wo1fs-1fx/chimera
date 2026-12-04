@@ -454,10 +454,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	var lastPic *SessionFile // a picture a Head just made, which these words may be asking to change
 	var lastWords string     // and the words it was drawn from
+	// or a song a Head just made (song_above.go)
+	var lastSong *SessionFile
 	if imgData == nil && len(req.Attachments) == 0 {
 		if lastPic = headPicture(sess.Messages); lastPic != nil {
 			lastWords = headPictureWords(sess.Messages)
 		}
+		lastSong = headSong(sess.Messages)
 	}
 	sess.Messages = append(sess.Messages, user, reply)
 	if err := store.Save(sess); err != nil {
@@ -513,7 +516,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
 		go func() { giveWay(); g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn) }()
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
-		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic, lastWords) }()
+		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong) }()
 	default:
 		go func() { giveWay(); g.run(gen, req, history) }()
 	}
@@ -1233,8 +1236,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 // reply before was a picture a Head made (lastPic), the words may ask to change it
 // ("add a goblin driving") or to make something from it ("turn it into a 3D model",
 // "make it a video"): then that picture goes to a Head that does that
-// (headForEdit), the same as if it had been attached.
-func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile, lastWords string) {
+// (headForEdit), the same as if it had been attached. A song a Head made (lastSong)
+// goes the same way to a Head that changes songs ("add a rap vocal", song_above.go).
+func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile, lastWords string, lastSong *SessionFile) {
 	ctx, cancel := context.WithCancel(context.Background())
 	gen.mu.Lock()
 	gen.cancelFn = cancel
@@ -1250,6 +1254,13 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 				g.runPlugin(gen, req, words, pic, picData, choice)
 				return
 			}
+		}
+	}
+	if lastSong != nil {
+		if song, data, choice := g.songForHead(ctx, gen, req, text, lastSong); choice != nil {
+			cancel()
+			g.runPlugin(gen, req, text, song, data, choice)
+			return
 		}
 	}
 	choice := g.app.headForText(ctx, text, req.pluginScope())
