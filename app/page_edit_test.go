@@ -893,6 +893,12 @@ func TestOnlyEarlierVersionsOfThePageGoAsALine(t *testing.T) {
 	check("one file", chat("**game.html**", "**game.html**", snake, tetris, edited), false)
 	untitled := func(p string) string { return regexp.MustCompile(`\s*<title>.*</title>`).ReplaceAllString(p, "") }
 	check("no titles", chat("", "", untitled(snake), untitled(tetris), untitled(edited)), false)
+	// A file in another folder is another file; and a page told by its file from one told by its
+	// title, or from one with neither, is another page: they counted as one, and the snake page
+	// went as a line (Dec 4).
+	check("two folders", chat("**snake/index.html**", "**tetris/index.html**", snake, tetris, edited), true)
+	check("a file and a title", chat("**snake.html**", "", untitled(snake), tetris, edited), true)
+	check("a title and neither", chat("", "", snake, untitled(tetris), untitled(edited)), true)
 
 	// A page made from the one before it, by edits or for a change asked for to it, is a version
 	// of it whatever its title says: a rename asked for as a change goes as a line too.

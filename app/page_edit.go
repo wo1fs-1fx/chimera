@@ -1210,11 +1210,11 @@ func madeFrom(msgs []SessionMessage, i int) bool {
 }
 
 // pageKey is what tells one page in a chat from another: the file its label names (lowercase,
-// without its folder), and its <title> (its words, lowercase).
+// with its folder: snake/index.html isn't tetris/index.html), and its <title> (its words, lowercase).
 type pageKey struct{ name, title string }
 
 var (
-	pageFileRe  = regexp.MustCompile(`(?i)[\w.-]+\.html?\b`)
+	pageFileRe  = regexp.MustCompile(`(?i)[\w./-]+\.html?\b`)
 	pageTitleRe = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
 	pageBodyRe  = regexp.MustCompile(`(?i)<body\b`)
 )
@@ -1226,7 +1226,10 @@ func keyOf(content string) (pageKey, bool) {
 	if !ok {
 		return pageKey{}, false
 	}
-	k := pageKey{name: strings.ToLower(pageFileRe.FindString(pageLabel(content)))}
+	k := pageKey{name: strings.ToLower(strings.TrimPrefix(pageFileRe.FindString(pageLabel(content)), "/"))}
+	for strings.HasPrefix(k.name, "./") {
+		k.name = k.name[2:]
+	}
 	head := page
 	if at := pageBodyRe.FindStringIndex(page); at != nil {
 		head = page[:at[0]]
@@ -1239,7 +1242,8 @@ func keyOf(content string) (pageKey, bool) {
 
 // same says whether two pages are one, as far as their keys tell: the same file when both name
 // one, else the same <title> when both have one. Two pages with neither count as one, as all of a
-// chat's pages did.
+// chat's pages did; a page told by its file from one told by its title, or from one with neither,
+// is another page.
 func (k pageKey) same(o pageKey) bool {
 	switch {
 	case k.name != "" && o.name != "":
@@ -1247,7 +1251,7 @@ func (k pageKey) same(o pageKey) bool {
 	case k.title != "" && o.title != "":
 		return k.title == o.title
 	}
-	return true
+	return k == pageKey{} && o == pageKey{}
 }
 
 // pageEditJob is a reply that's to be edits to the page: what they go into, and how it went.
