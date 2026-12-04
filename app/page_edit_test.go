@@ -404,6 +404,9 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 		"  function drawShip(x, y) {\n    ctx.fillStyle = \"#ffffff\";\n    ctx.fillRect(x, y, 10, 10);\n  }\n" +
 		"  function drawStar(x, y) { ctx.fillStyle = \"#ffffff\"; ctx.fillRect(x, y, 2, 2); }\n</script>\n</body>\n</html>"
 	footer := strings.Replace(editTestPage, "  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>\n  <footer>\n    <a href=\"#shop\">Shop</a>\n  </footer>", 1)
+	lives := "<!doctype html>\n<html>\n<body>\n<h1>Stars</h1>\n<canvas id=\"c\"></canvas>\n<script>\n" +
+		"  function reset() {\n    lives = 3;\n    speed = 2;\n  }\n" +
+		"  function die() { if (lives <= 0) { lives = 3; } }\n</script>\n</body>\n</html>"
 	for _, c := range []struct {
 		name, page string
 		e          pageEdit
@@ -413,6 +416,10 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 		{"with its indent", game, pageEdit{Find: `    ctx.fillStyle = "#ffffff";`, Replace: `    ctx.fillStyle = "#ffd400";`}, "lines 8, 11"},
 		{"a link, also in the nav's line", footer, pageEdit{Find: `<a href="#shop">Shop</a>`, Replace: `<a href="#shop">Store</a>`}, "lines 12, 25"},
 		{"line by line", game, pageEdit{Find: "<h1>Stars</h1>\nctx.fillStyle = \"#ffffff\";", Replace: "<h1>Yellow stars</h1>\nctx.fillStyle = \"#ffd400\";"}, ""},
+		// Shorter than a piece found on its own (12 characters), it's still part of the other line.
+		{"a short statement, also in a one-line function", lives, pageEdit{Find: "lives = 3;", Replace: "lives = 5;"}, "lines 8, 11"},
+		{"a short statement with its indent", lives, pageEdit{Find: "    lives = 3;", Replace: "    lives = 5;"}, "lines 8, 11"},
+		{"a short statement, line by line", lives, pageEdit{Find: "<h1>Stars</h1>\nlives = 3;", Replace: "<h1>Lives</h1>\nlives = 5;"}, ""},
 	} {
 		r := editPage(c.page, []pageEdit{c.e})
 		if r.Page != c.page || r.Applied != 0 || len(r.Misses) != 1 || c.lines != "" && !strings.Contains(r.Misses[0], "in 2 places ("+c.lines+")") {
@@ -431,6 +438,9 @@ func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
 	}
 	if r := editPage(alone, []pageEdit{{Find: "<h1>Stars</h1>\nctx.fillStyle = \"#ffffff\";", Replace: "<h1>Yellow stars</h1>\nctx.fillStyle = \"#ffd400\";"}}); len(r.Misses) > 0 || r.Eased != 1 || !strings.Contains(r.Page, "    ctx.fillStyle = \"#ffd400\";\n") {
 		t.Errorf("line by line, once on the page: %q", r.Misses)
+	}
+	if r := editPage(lives, []pageEdit{{Find: "speed = 2;", Replace: "speed = 4;"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "    speed = 4;\n") {
+		t.Errorf("a short line once on the page: %q", r.Misses)
 	}
 }
 

@@ -322,7 +322,15 @@ func putLines(lines []string, at int, find, repl []string, after bool) string {
 // piece shorter than pieceMin isn't looked for, and one that begins or ends inside a name
 // (COLOURS.hazard in MYCOLOURS.hazard) doesn't count.
 func pieceAt(text, f string) (int, int) {
-	if len(f) < pieceMin || strings.Contains(f, "\n") {
+	if len(f) < pieceMin {
+		return -1, 0
+	}
+	return piecesAt(text, f)
+}
+
+// piecesAt is pieceAt for a piece of any length.
+func piecesAt(text, f string) (int, int) {
+	if f == "" || strings.Contains(f, "\n") {
 		return -1, 0
 	}
 	at, n := -1, 0
@@ -349,12 +357,13 @@ func nameRune(b byte) bool {
 }
 
 // inLongerLines is the lines a line of text stands in as a piece of a longer one, as pieceAt
-// finds pieces: a FIND that's a line of its own in one place and part of a line in another
-// matches twice, and nothing in it says which it means.
+// finds pieces, whatever its length: a FIND that's a line of its own in one place and part of a
+// line in another matches twice, and nothing in it says which it means. "lives = 3;", too short
+// to be found as a piece, went in at its line in reset() while die() held it too.
 func inLongerLines(lines []string, f string) []int {
 	var at []int
 	for i, l := range lines {
-		if _, n := pieceAt(l, f); n > 0 && strings.TrimSpace(l) != f {
+		if _, n := piecesAt(l, f); n > 0 && strings.TrimSpace(l) != f {
 			at = append(at, i)
 		}
 	}
