@@ -95,6 +95,16 @@ type SessionMessage struct {
 	// On a reply whose code you changed by hand (code_edit.go): what the model wrote,
 	// to put back. Content is your version, which is what later turns send.
 	AsWritten string `json:"as_written,omitempty"`
+
+	// Edits to the page instead of the whole page again (page_edit.go). On your message that
+	// asked for a change to the page (Ask it to fix that, Change it): the line it went with,
+	// asking for edits, or for the whole page when edits weren't used, sent the same on
+	// later turns. On a reply whose edits went into the page: Edits is the reply as the model
+	// wrote it, which later turns send (Content is its words with the whole page, which you
+	// see); EditsFailed is edits that didn't fit, before the whole page was asked for.
+	EditLine    string `json:"edit_line,omitempty"`
+	Edits       string `json:"edits,omitempty"`
+	EditsFailed string `json:"edits_failed,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).

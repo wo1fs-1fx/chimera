@@ -1,0 +1,485 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// editTestPage is a page as the lab's templates write them: lines that repeat (</div>),
+// a long line holding several elements, and a script with a wrong name in it.
+const editTestPage = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Star Dodger</title>
+  <style>
+    :root { --accent: #9b8cff; }
+    .card { padding: 12px; }
+  </style>
+</head>
+<body>
+  <nav class="bar"><a href="#">Home</a> <a href="#shop">Shop</a> <a href="#help">Help</a> <span class="ribbon">Free returns for 30 days</span></nav>
+  <div class="rail">
+    <div class="card">
+      <h3>Free engraving</h3>
+      <p>Your initials, laser-cut.</p>
+    </div>
+    <div class="card">
+      <h3>Two-year warranty</h3>
+      <p>Repairs on us.</p>
+    </div>
+  </div>
+  <h1>Catch the stars</h1>
+  <script>
+    const COLORS = { hazard: "#f55", star: "#fc3" };
+    function draw(ctx) {
+      ctx.fillStyle = COLOURS.hazard;
+    }
+  </script>
+</body>
+</html>`
+
+func TestPageEditsAreRead(t *testing.T) {
+	reply := "Typo fixed, and an AFTER.\n\n```text\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END\n```\n\n<<<<<<< AFTER\n  <h1>Catch the stars</h1>\n=======\n  <p>Use the arrows.</p>\n>>>>>>> END\n"
+	got, bad := parsePageEdits(reply)
+	if bad != "" || len(got) != 2 || got[0].After || got[0].Find != "      ctx.fillStyle = COLOURS.hazard;" || !got[1].After || got[1].Replace != "  <p>Use the arrows.</p>" {
+		t.Fatalf("%q %#v", bad, got)
+	}
+	if got, bad := parsePageEdits(strings.ReplaceAll(reply, "\n", "\r\n")); bad != "" || len(got) != 2 {
+		t.Fatalf("Windows line ends: %q %#v", bad, got)
+	}
+	if got, _ := parsePageEdits("<<<<<<< find\na\n=======\nb\n>>>>>>> end"); len(got) != 1 {
+		t.Fatalf("lowercase markers: %#v", got)
+	}
+	if got, _ := parsePageEdits("<<<<<<< FIND\na\n=======\nb\n>>>>>>> END\n<<<<<<< FIND\na\n=======\nb\n>>>>>>> END"); len(got) != 1 {
+		t.Fatalf("a repeated edit counts once: %#v", got)
+	}
+	for why, r := range map[string]string{
+		"isn't finished":           "<<<<<<< FIND\na\n=======\nb\n>>>>>>> END\n<<<<<<< FIND\nc\n=======\nd",  // the reply was cut off
+		"runs into the next":       "<<<<<<< FIND\na\n>>>>>>> END\n<<<<<<< FIND\nb\n=======\nc\n>>>>>>> END", // no =======
+		"nothing to FIND":          "<<<<<<< FIND\n\n=======\nb\n>>>>>>> END",
+		"a line of backticks":      "<<<<<<< FIND\na\n=======\na\n```\n>>>>>>> END",
+		"isn't finished\x00no END": "<<<<<<< FIND\na\n=======\nb",
+	} {
+		if got, bad := parsePageEdits(r); len(got) != 0 || !strings.Contains(bad, strings.Split(why, "\x00")[0]) {
+			t.Errorf("%s: %q %#v", why, bad, got)
+		}
+	}
+	if got, bad := parsePageEdits("Here's the whole page:\n\n```html\n" + editTestPage + "\n```"); len(got) != 0 || bad != "" {
+		t.Fatalf("a whole page has no edits: %q %#v", bad, got)
+	}
+}
+
+// The applier: whole lines, then a piece of one line, then spacing, then line by line;
+// one place only, all or nothing, and the guards the lab's README asks for.
+func TestEditPage(t *testing.T) {
+	one := func(find, repl string) []pageEdit { return []pageEdit{{Find: find, Replace: repl}} }
+	for _, c := range []struct {
+		name  string
+		edits []pageEdit
+		from  string // the change it makes: this text...
+		to    string // ...becomes this, the rest of the page as it was
+		miss  string // or the page stays as it was, and this is said of it
+		eased int
+		also  [2]string // and this text becomes this too
+	}{
+		{name: "whole lines", edits: one("      ctx.fillStyle = COLOURS.hazard;", "      ctx.fillStyle = COLORS.hazard;"),
+			from: "COLOURS.hazard", to: "COLORS.hazard"},
+		{name: "whole lines, indent left out", edits: one("ctx.fillStyle = COLOURS.hazard;\n", "ctx.fillStyle = COLORS.hazard;"),
+			from: "      ctx.fillStyle = COLOURS.hazard;", to: "      ctx.fillStyle = COLORS.hazard;"},
+		{name: "two places", edits: one("    </div>", "    </section>"), miss: "in 2 places (lines 17, 21)"},
+		{name: "a piece of a long line", edits: one(`<span class="ribbon">Free returns for 30 days</span>`, `<span class="ribbon">Free delivery on every order</span>`),
+			from: "Free returns for 30 days", to: "Free delivery on every order", eased: 1},
+		{name: "a piece with an indent in front", edits: one(`    <a href="#shop">Shop</a>`, `    <a href="#shop">Store</a>`),
+			from: `<a href="#shop">Shop</a>`, to: `<a href="#shop">Store</a>`, eased: 1},
+		{name: "too short a piece", edits: one("Shop</a>", "Store</a>"), miss: "`Shop</a>` is only part of line 12"},
+		{name: "a piece inside a name", edits: one("OLOURS.hazard;", "OLORS.hazard;"), miss: "only part of line"},
+		{name: "spaced differently", edits: one("<h1 >Catch the stars</h1 >", "<h1>Catch every star</h1>"),
+			from: "  <h1>Catch the stars</h1>", to: "  <h1>Catch every star</h1>", eased: 1},
+		{name: "line by line", edits: one("      <h3>Free engraving</h3>\n  <h1>Catch the stars</h1>", "      <h3>Free gift wrap</h3>\n  <h1>Catch them all</h1>"),
+			from: "Free engraving</h3>", to: "Free gift wrap</h3>", also: [2]string{"Catch the stars", "Catch them all"}, eased: 1},
+		{name: "not on the page", edits: one("  <h2>Catch the stars</h2>", "  <h2>Stars</h2>"), miss: "`<h2>Catch the stars</h2>` isn't on the page"},
+		{name: "all or nothing", edits: append(one("      ctx.fillStyle = COLOURS.hazard;", "      ctx.fillStyle = COLORS.hazard;"), one("  <h2>Nope</h2>", "")...),
+			miss: "edit 2: `<h2>Nope</h2>` isn't on the page"},
+		{name: "new lines that leave some out", edits: one("    function draw(ctx) {\n      ctx.fillStyle = COLOURS.hazard;\n    }", "    function draw(ctx) {\n      // ... rest unchanged\n      ctx.fillStyle = COLORS.hazard;\n    }"),
+			miss: "leave some out (`// ... rest unchanged`)"},
+		{name: "after the lines it finds", edits: []pageEdit{{Find: "      <p>Repairs on us.</p>\n    </div>", Replace: "    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>", After: true}},
+			from: "      <p>Repairs on us.</p>\n    </div>\n", to: "      <p>Repairs on us.</p>\n    </div>\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>\n"},
+		{name: "after a piece", edits: []pageEdit{{Find: `<a href="#help">Help</a>`, Replace: `<a href="#faq">FAQ</a>`, After: true}},
+			from: `<a href="#help">Help</a> `, to: "<a href=\"#help\">Help</a>\n<a href=\"#faq\">FAQ</a> ", eased: 1},
+		{name: "taken out, with no blank line left", edits: one("    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>", ""),
+			from: "    </div>\n    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>\n  </div>", to: "    </div>\n  </div>"},
+		{name: "a change that changes nothing, beside one that does", edits: append(one("  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>"), one("<title>Star Dodger</title>", "<title>Comet Catcher</title>")...),
+			from: "Star Dodger", to: "Comet Catcher"},
+		{name: "only changes that change nothing", edits: one("  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>"), miss: "-"},
+	} {
+		r := editPage(editTestPage, c.edits)
+		if c.miss != "" {
+			if r.Page != editTestPage || (c.miss != "-" && (len(r.Misses) != 1 || !strings.Contains(r.Misses[0], c.miss))) || c.miss == "-" && r.Applied != 0 {
+				t.Errorf("%s: should have left the page as it was: %+v", c.name, r.Misses)
+			}
+			continue
+		}
+		want := strings.Replace(editTestPage, c.from, c.to, 1)
+		if c.also[0] != "" {
+			want = strings.Replace(want, c.also[0], c.also[1], 1)
+		}
+		if len(r.Misses) > 0 || r.Page != want || r.Eased != c.eased {
+			t.Errorf("%s: %v, eased %d\n%s", c.name, r.Misses, r.Eased, r.Page)
+		}
+	}
+	// A card put in place of the one it found (the lab's dropped anchor): its words are named.
+	r := editPage(editTestPage, one("    <div class=\"card\">\n      <h3>Free engraving</h3>\n      <p>Your initials, laser-cut.</p>\n    </div>",
+		"    <div class=\"card\">\n      <h3>Trade in</h3>\n      <p>Get credit.</p>\n    </div>"))
+	if !slices.Equal(r.Removed, []string{"Free engraving", "Your initials, laser-cut."}) {
+		t.Fatalf("the words it took off the page: %q", r.Removed)
+	}
+	if r := editPage(editTestPage, one("ctx.fillStyle = COLOURS.hazard;", "ctx.fillStyle = COLORS.hazard;")); len(r.Removed) > 0 {
+		t.Fatalf("a change to the script takes no words off the page: %q", r.Removed)
+	}
+	if r := editPage(editTestPage, one("\n  \n", "x")); len(r.Misses) != 1 || r.Page != editTestPage {
+		t.Fatalf("an edit with nothing to find: %+v", r.Misses)
+	}
+	// Blank lines don't pile up: taking out a line between two blank ones leaves one.
+	if r := editPage("a\n\nX\n\nb", one("X", "")); r.Page != "a\n\nb" {
+		t.Fatalf("%q", r.Page)
+	}
+	if r := editPage("a\nb\n", one("\n\nb\n\n", "\nc\n\n")); r.Page != "a\nc\n" {
+		t.Fatalf("blank lines round an edit: %q", r.Page)
+	}
+	// A line that only looks like it leaves lines out is one when the page has it too.
+	page := "<p>\n...\n</p>"
+	if r := editPage(page, one("<p>\n...\n</p>", "<p>\n...\n</p>\n<p>more</p>")); len(r.Misses) > 0 || r.Page != page+"\n<p>more</p>" {
+		t.Fatalf("%v %q", r.Misses, r.Page)
+	}
+}
+
+// A code block of edits isn't a page, even with <body> in what it finds.
+func TestEditsAreNoPage(t *testing.T) {
+	for _, reply := range []string{
+		"```html\n<<<<<<< FIND\n<body>\n=======\n<body class=\"dark\">\n>>>>>>> END\n```",
+		"<<<<<<< FIND\n<!doctype html>\n<html>\n=======\n<!doctype html>\n<html lang=\"en\">\n</html>\n>>>>>>> END",
+	} {
+		if p, ok := pageInReply(reply); ok {
+			t.Errorf("%q was taken for a page: %q", reply, p)
+		}
+	}
+}
+
+func TestEditedReplyShowsTheWholePage(t *testing.T) {
+	reply := "Typo: `COLOURS` → `COLORS`.\n\n```text\n<<<<<<< FIND\na\n=======\nb\n>>>>>>> END\n\n<<<<<<< FIND\nc\n=======\nd\n>>>>>>> END\n```\n\nIt runs now."
+	got := editedReply(reply, editTestPage, "")
+	if got != "Typo: `COLOURS` → `COLORS`.\n\n```html\n"+editTestPage+"\n```\n\nIt runs now." {
+		t.Fatalf("%q", got)
+	}
+	if p, ok := pageInReply(got); !ok || p != editTestPage || fenceInPage(got, p) {
+		t.Fatalf("the page in it: %v", ok)
+	}
+	// A page with a line of backticks in it gets a fence it can't close, and its file's label.
+	fenced := strings.Replace(editTestPage, "</body>", "<pre>\n```\nnpm start\n```\n</pre>\n</body>", 1)
+	got = editedReply("<<<<<<< FIND\na\n=======\nb\n>>>>>>> END", fenced, "**game.html**")
+	if !strings.HasPrefix(got, "**game.html**\n\n````html\n") {
+		t.Fatalf("%q", got[:40])
+	}
+	if p, ok := pageInReply(got); !ok || p != fenced {
+		t.Fatalf("the page with backticks in it: %v", ok)
+	}
+	if l := pageLabel("Here:\n\n**game.html**\n\n```html\n" + editTestPage + "\n```"); l != "**game.html**" {
+		t.Fatalf("label %q", l)
+	}
+	if l := pageLabel("Here is the updated game.html\n\n```html\n" + editTestPage + "\n```"); l != "" {
+		t.Fatalf("a sentence isn't a label: %q", l)
+	}
+}
+
+// How a chat with edits in it goes to its model (the lab's S1b): edited replies as the
+// model wrote them, one copy of the page, older ones as a line saying so.
+func TestTheHistoryOfAChatWithEdits(t *testing.T) {
+	v1 := editTestPage
+	v2 := strings.Replace(v1, "COLOURS.hazard", "COLORS.hazard", 1)
+	raw := "Typo fixed.\n\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END"
+	msgs := []SessionMessage{
+		{Role: "user", Content: "make a game", SkillLine: "[Chimera: a skill]"},
+		{Role: "assistant", Content: "Here it is.\n\n```html\n" + v1 + "\n```\n\nHave fun."},
+		{Role: "user", Content: "The page you wrote breaks when it runs.\n\nFix that.", EditLine: pageEditAsk},
+		{Role: "assistant", Content: editedReply(raw, v2, ""), Edits: raw},
+	}
+	// A chat with no edits goes as it always has, also when the next message asks for none.
+	plain, now := chatHistoryPage(msgs[:2], false)
+	if plain[1].Content != msgs[1].Content || plain[0].Content != "make a game\n\n[Chimera: a skill]" || now.Page != v1 || now.Attach {
+		t.Fatalf("a chat without edits: %+v %+v", plain, now)
+	}
+	// The first request for edits: the page is in the reply, as the lab's main runs had it.
+	h, now := chatHistoryPage(msgs[:2], true)
+	if h[1].Content != msgs[1].Content || now.Page != v1 || now.Attach || now.line() != "" {
+		t.Fatalf("the first request for edits: %+v", now)
+	}
+	// After an edited reply: it goes as written, the page goes after the newest message.
+	h, now = chatHistoryPage(msgs, true)
+	if h[1].Content != "Here it is.\n\n"+pageGone+"\n\nHave fun." || h[2].Content != msgs[2].Content+"\n\n"+pageEditAsk || h[3].Content != raw {
+		t.Fatalf("%q\n%q\n%q", h[1].Content, h[2].Content, h[3].Content)
+	}
+	if !now.Attach || now.Page != v2 || now.line() != pageNowHead+"\n\n```html\n"+v2+"\n```" {
+		t.Fatalf("the page as it stands now: %+v", now)
+	}
+	if h2, _ := chatHistoryPage(msgs, false); !slices.Equal(h, h2) {
+		t.Fatal("a chat with edits goes the same way whatever the next message asks")
+	}
+	// Your own change to its code is the page as it stands now.
+	yours := slices.Clone(msgs)
+	mine := strings.Replace(v2, "Catch the stars", "Catch them all", 1)
+	yours[3].AsWritten, yours[3].Content = yours[3].Content, editedReply(raw, mine, "")
+	if _, now := chatHistoryPage(yours, true); now.Page != mine {
+		t.Fatalf("your change isn't in the page sent: %+v", now.Page == v2)
+	}
+	// A whole page written after it is the page as it stands now, in its own reply.
+	v3 := strings.Replace(v2, "Star Dodger", "Comet Catcher", 1)
+	later := append(slices.Clone(msgs), SessionMessage{Role: "user", Content: "Rename it", EditLine: pageWholeAsk},
+		SessionMessage{Role: "assistant", Content: "Renamed.\n\n```html\n" + v3 + "\n```"})
+	h, now = chatHistoryPage(later, true)
+	if now.Attach || now.Page != v3 || h[5].Content != later[5].Content || h[1].Content != "Here it is.\n\n"+pageGoneLater+"\n\nHave fun." || h[3].Content != raw {
+		t.Fatalf("a whole page after edits: %+v\n%q", now, h[1].Content)
+	}
+	// A compacted chat's summed-up part sends no page to put edits in.
+	sess := &Session{Messages: msgs[:2], Compact: &Compaction{Upto: 2, Summary: "a game"}}
+	sess.Messages = append(sess.Messages, SessionMessage{Role: "user", Content: "thanks"}, SessionMessage{Role: "assistant", Content: "You're welcome."})
+	if _, now := chatHistoryPage(compactedMessages(sess), true); now.Page != "" || now.At != -1 {
+		t.Fatalf("a page that was compacted is no base: %+v", now)
+	}
+}
+
+// editOllama is an Ollama for chats about a page: its replies in turn, and what each
+// request was.
+type editOllama struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	replies []editReply
+	asked   []map[string]any
+}
+
+type editReply struct {
+	content string
+	length  bool // it stopped at its limit
+}
+
+func newEditOllama(t *testing.T) *editOllama {
+	o := &editOllama{}
+	o.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		switch r.URL.Path {
+		case "/api/version":
+			w.Write([]byte(`{"version":"0.40.19"}`))
+		case "/api/tags":
+			w.Write([]byte(`{"models":[{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"digest":"q","details":{"parameter_size":"14.8B"}},` +
+				`{"name":"tiny:4b","model":"tiny:4b","size":3000000000,"digest":"t","details":{"parameter_size":"4.0B"}}]}`))
+		case "/api/show":
+			w.Write([]byte(`{"capabilities":["completion","thinking"],"model_info":{"qwen3.context_length":40960}}`))
+		case "/api/ps":
+			w.Write([]byte(`{"models":[{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"context_length":32768}]}`))
+		case "/api/chat":
+			var req map[string]any
+			json.NewDecoder(r.Body).Decode(&req)
+			o.asked = append(o.asked, req)
+			reply := editReply{content: "ok"}
+			if len(o.replies) > 0 {
+				reply, o.replies = o.replies[0], o.replies[1:]
+			}
+			end := map[string]any{"message": map[string]string{"role": "assistant", "content": reply.content}, "done": true, "eval_count": 100, "prompt_eval_count": 1000}
+			if reply.length {
+				end["done_reason"] = "length"
+			}
+			b, _ := json.Marshal(end)
+			w.Write(append(b, '\n'))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(o.srv.Close)
+	return o
+}
+
+func (o *editOllama) answer(rs ...string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, r := range rs {
+		o.replies = append(o.replies, editReply{content: r})
+	}
+}
+
+// requests is what the last n requests sent: their messages, and their think.
+func (o *editOllama) requests(n int) ([][]ChatMessage, []any) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var msgs [][]ChatMessage
+	var think []any
+	for _, req := range o.asked[len(o.asked)-n:] {
+		b, _ := json.Marshal(req["messages"])
+		var m []ChatMessage
+		json.Unmarshal(b, &m)
+		msgs, think = append(msgs, m), append(think, req["think"])
+	}
+	return msgs, think
+}
+
+func (o *editOllama) count() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.asked)
+}
+
+// Ask it to fix that and Change it, end to end on a chat's model: the edits go into the
+// page and are kept as the model wrote them, later requests send the page once, edits
+// that don't fit end in the whole page, and an edited page is always played.
+func TestAChangeToThePageIsAnsweredWithEdits(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here") // the play is tried, and says why it couldn't
+	o := newEditOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	var sid string
+	ask := func(req chatReq) (*Session, SessionMessage, SessionMessage) {
+		t.Helper()
+		req.SessionID, req.Here = sid, true
+		if req.Model == "" {
+			req.Model = "qwen3:14b"
+		}
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		sid = s.ID
+		n := len(s.Messages)
+		return s, s.Messages[n-2], s.Messages[n-1]
+	}
+	last := func(msgs []ChatMessage) string { return msgs[len(msgs)-1].Content }
+
+	o.answer("Here it is.\n\n**game.html**\n\n```html\n" + editTestPage + "\n```")
+	ask(chatReq{Message: "make a little game"})
+
+	// Ask it to fix that: no whole page asked for, edits with thinking off on a 14B.
+	fixed := strings.Replace(editTestPage, "COLOURS.hazard", "COLORS.hazard", 1)
+	raw := "Typo: `COLOURS` → `COLORS`.\n\n```text\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END\n```"
+	o.answer(raw)
+	fix := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- script error: Uncaught ReferenceError: COLOURS is not defined (the page, line 27, column 23)\n\nFix that."
+	_, user, reply := ask(chatReq{Message: fix})
+	sent, think := o.requests(1)
+	if !strings.HasSuffix(last(sent[0]), fix+"\n\n"+pageEditAsk) || think[0] != false || !strings.Contains(sent[0][len(sent[0])-2].Content, editTestPage) {
+		t.Fatalf("the fix's request: think %v\n%s", think[0], last(sent[0]))
+	}
+	if user.EditLine != pageEditAsk || reply.Edits != raw || reply.EditsFailed != "" || reply.ThinkLevel != "off" ||
+		reply.Content != "Typo: `COLOURS` → `COLORS`.\n\n**game.html**\n\n```html\n"+fixed+"\n```" {
+		t.Fatalf("the fix as kept: %q %q\n%s", user.EditLine, reply.ThinkLevel, reply.Content)
+	}
+	if pc := reply.PageCheck; pc == nil || pc.Why == "" || !strings.Contains(reply.Note, "put its 1 edit into the page") {
+		t.Fatalf("an edited page is played, and the note says what went in: %+v %q", pc, reply.Note)
+	}
+
+	// Change it: the page as it stands now goes after the message, older copies as a line.
+	green := strings.Replace(fixed, `star: "#fc3"`, `star: "#3c6"`, 1)
+	raw2 := "The stars are green now.\n\n<<<<<<< FIND\nstar: \"#fc3\" };\n=======\nstar: \"#3c6\" };\n>>>>>>> END"
+	o.answer(raw2)
+	_, user, reply = ask(chatReq{Message: "Make the stars green", Edits: true})
+	sent, think = o.requests(1)
+	h := sent[0]
+	if think[0] != false || h[len(h)-2].Content != raw || !strings.Contains(h[len(h)-4].Content, pageGone) || strings.Contains(h[len(h)-4].Content, "<html") ||
+		last(h) != "Make the stars green\n\n"+pageNowHead+"\n\n```html\n"+fixed+"\n```\n\n"+pageEditAsk {
+		t.Fatalf("the second request for edits:\n%s\n---\n%s", h[len(h)-4].Content, last(h))
+	}
+	if reply.Edits != raw2 || !strings.Contains(reply.Content, green) || user.EditLine != pageEditAsk {
+		t.Fatalf("the second edit as kept: %s", reply.Content)
+	}
+	if p, _ := pageInReply(reply.Content); p != green {
+		t.Fatal("the page with both changes isn't the reply's page")
+	}
+
+	// Edits that don't fit: the page stays, the whole page is asked for in the same reply.
+	renamed := strings.Replace(green, "Star Dodger", "Comet Catcher", 1)
+	missed := "Renamed.\n\n<<<<<<< FIND\n<title>Star Hopper</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	o.answer(missed, "Renamed.\n\n```html\n"+renamed+"\n```")
+	before := o.count()
+	_, user, reply = ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+	if o.count() != before+2 {
+		t.Fatalf("%d requests for edits that didn't fit", o.count()-before)
+	}
+	sent, think = o.requests(2)
+	if !strings.HasSuffix(last(sent[0]), pageEditAsk) || last(sent[1]) != strings.TrimSuffix(last(sent[0]), pageEditAsk)+pageWholeAsk ||
+		!strings.Contains(last(sent[1]), green) || think[1] != false {
+		t.Fatalf("the request for the whole page:\n%s", last(sent[1]))
+	}
+	if reply.Content != "Renamed.\n\n```html\n"+renamed+"\n```" || reply.Edits != "" || reply.EditsFailed != missed || user.EditLine != pageWholeAsk ||
+		reply.Tokens != 200 || !strings.Contains(reply.Note, "didn't fit the page (`<title>Star Hopper</title>` isn't on the page") || reply.PageCheck == nil {
+		t.Fatalf("the whole page asked for: %q %q %d %q", reply.Edits, user.EditLine, reply.Tokens, reply.Note)
+	}
+
+	// The next request for edits finds the page in that reply, as it is.
+	o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END")
+	_, _, reply = ask(chatReq{Message: "Change the headline to Catch them all", Edits: true})
+	sent, _ = o.requests(1)
+	if strings.Contains(last(sent[0]), pageNowHead) || sent[0][len(sent[0])-2].Content != "Renamed.\n\n```html\n"+renamed+"\n```" ||
+		!strings.Contains(sent[0][len(sent[0])-3].Content, pageWholeAsk) {
+		t.Fatalf("after a whole page:\n%s", last(sent[0]))
+	}
+	if p, _ := pageInReply(reply.Content); p != strings.Replace(renamed, "Catch the stars", "Catch them all", 1) {
+		t.Fatalf("edits into the whole page: %s", reply.Content)
+	}
+
+	// A whole page written instead of edits is taken, and kept as answering a request for one.
+	o.answer("Here's the page.\n\n```html\n" + editTestPage + "\n```")
+	_, user, reply = ask(chatReq{Message: "Make the title bigger", Edits: true})
+	if user.EditLine != pageWholeAsk || reply.Edits != "" || !strings.Contains(reply.Note, "wrote the whole page out") || reply.PageCheck == nil {
+		t.Fatalf("a whole page instead of edits: %q %q", user.EditLine, reply.Note)
+	}
+
+	// A reply cut off in its edits isn't used: the whole page is asked for.
+	o.mu.Lock()
+	o.replies = append(o.replies, editReply{content: "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch", length: true}, editReply{content: "```html\n" + editTestPage + "\n```"})
+	o.mu.Unlock()
+	before = o.count()
+	_, _, reply = ask(chatReq{Message: "Change the headline", Edits: true})
+	if o.count() != before+2 || !strings.Contains(reply.Note, "stopped before its edits were finished") || reply.Cut {
+		t.Fatalf("a cut-off edit reply: %d requests, %q", o.count()-before, reply.Note)
+	}
+
+	// Words alone aren't a request for edits, however small they sound.
+	o.answer("```html\n" + editTestPage + "\n```")
+	_, user, _ = ask(chatReq{Message: "make the stars blue"})
+	sent, think = o.requests(1)
+	if user.EditLine != "" || strings.Contains(last(sent[0]), "FIND") || think[0] != nil {
+		t.Fatalf("a typed message asked for edits: %q %v", user.EditLine, think[0])
+	}
+
+	// Answered again, a request for edits asks for edits again.
+	o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch more stars</h1>\n>>>>>>> END")
+	ask(chatReq{Message: "Change the headline to Catch more stars", Edits: true})
+	o.answer("<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch every star</h1>\n>>>>>>> END")
+	_, user, reply = ask(chatReq{Regenerate: true})
+	if user.EditLine != pageEditAsk || reply.Edits == "" || !strings.Contains(reply.Content, "Catch every star") {
+		t.Fatalf("answered again: %q %q", user.EditLine, reply.Content)
+	}
+
+	// A model under 12B keeps the thinking picked; edits still go into the page.
+	o.answer("<<<<<<< FIND\n  <h1>Catch every star</h1>\n=======\n  <h1>Catch them</h1>\n>>>>>>> END")
+	_, _, reply = ask(chatReq{Message: "Shorter headline", Edits: true, Model: "tiny:4b"})
+	if _, think = o.requests(1); think[0] != nil || reply.Edits == "" {
+		t.Fatalf("a small model: think %v, edits %q", think[0], reply.Edits)
+	}
+
+	// Ask it to fix that with no page sent to put edits in asks for the whole page, as before.
+	o.answer("ok")
+	sid = ""
+	_, user, _ = ask(chatReq{Message: fix})
+	if user.EditLine != pageWholeAsk {
+		t.Fatalf("a fix with no page: %q", user.EditLine)
+	}
+}

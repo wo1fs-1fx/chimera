@@ -1,0 +1,808 @@
+package main
+
+// Edits instead of the whole page (Dec 3). Asked to fix a page or change one or two things
+// in it, a model in a chat wrote the whole page again: on this Mac one "Ask it to fix that"
+// took 34,238 tokens and about 15 minutes for a fix of two edits, and rewrote 68% of the
+// page's lines on the way. The mend lab (mend-lab/README.md) ran 15 fixes and small changes
+// on five pages, both ways, on gemma4:e4b, a 12B and qwen3.8:27b. As edits in hydra_mend's
+// form, put in by a forgiving applier, all or nothing, with the whole page asked for when
+// they don't fit, the 27B passed 15 of 15 and the 12B 14 of 15, as many as whole pages did,
+// at 10% and 4.5% of their output tokens.
+//
+// So a message that asks for a change to the page (Ask it to fix that, or Change it under
+// a page) goes with an EditLine asking for edits, and the reply's edits go into the newest
+// page the model was sent: whole lines first, then a unique piece of one line, then the
+// same lines spaced differently, then line by line. An edit that matches more than one
+// place, leaves lines out ("// ... rest unchanged"), or was cut off fits nowhere; so does
+// the reply. Then the page stays as it was and the same message is asked again for the
+// whole page. One that fits is shown as the model's words with the whole page, and played.
+//
+// Later turns send an edited reply as the model wrote it, with the page as it stands now
+// after the newest message, and older copies of the page as a line saying so (the lab's
+// S1b): sent the whole page as its reply, qwen3.8:27b answered the next request for edits
+// with a whole page 5 times of 5; this way every model stayed on edits, at half the prompt.
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"log"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// pageEditAsk is the EditLine of a message answered with edits: the chat form of
+// editFormat that the mend lab measured (its run.py's EDITS).
+const pageEditAsk = `Don't write the page out again. Say in one short line what you changed, then give only edits, as many as you need, each exactly in this form:
+
+<<<<<<< FIND
+the exact lines to change, copied from the page, with their indentation
+=======
+the lines to put there instead
+>>>>>>> END
+
+To add lines, FIND the line they go after and put it back with them. If the lines you FIND appear more than once, include the lines around them to name the place you mean. Keep every line that doesn't need to change exactly as it is.`
+
+// pageWholeAsk is its EditLine instead when edits weren't used: no page to put them in, or
+// they didn't fit it, so the whole page was asked for.
+const pageWholeAsk = "Send the whole page again, as one HTML file."
+
+// pageNowHead goes before the page as it stands now, after the newest message, when only
+// an edited reply holds it; pageGone and pageGoneLater stand for an older copy of it.
+const (
+	pageNowHead   = "The page as it stands now, with your earlier edits applied:"
+	pageGone      = "[Chimera: an earlier version of the page was here. The page as it stands now is in the newest message.]"
+	pageGoneLater = "[Chimera: an earlier version of the page was here. The page as it stands now is further down.]"
+)
+
+// pageEdit is one edit of a page: lines to FIND and what goes there instead, or AFTER
+// lines that stay, what goes after them.
+type pageEdit struct {
+	Find, Replace string
+	After         bool
+}
+
+var (
+	pageEditRe = regexp.MustCompile(`(?ms)^[ \t]*<{5,}[ \t]*(?i:(FIND|AFTER))\b[^\n]*\n(.*?)^[ \t]*={5,}[ \t]*\n(.*?)^[ \t]*>{5,}[ \t]*(?i:END)\b[^\n]*`)
+	// a line an edit is made of; an edit with one inside it ran into the next
+	pageMarkRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|={5,}[ \t]*$|>{5,}[ \t]*(?i:END)\b)`)
+	pageOpenRe = regexp.MustCompile(`(?m)^[ \t]*<{5,}[ \t]*(?i:FIND|AFTER)\b`)
+	// what makes a code block edits rather than a page
+	editMarksRe = regexp.MustCompile(`(?m)^[ \t]*(?:<{5,}[ \t]*(?i:FIND|AFTER)\b|>{5,}[ \t]*(?i:END)\b)`)
+)
+
+// parsePageEdits reads a reply's edits. All of them have to be whole to be used, so it
+// says why not when one isn't: one that stopped (a reply cut off), ran into the next, has
+// nothing to find, or adds a line of backticks (which would end its block in the chat).
+// A repeated edit counts once.
+func parsePageEdits(reply string) ([]pageEdit, string) {
+	reply = strings.ReplaceAll(reply, "\r\n", "\n")
+	ms := pageEditRe.FindAllStringSubmatch(reply, -1)
+	var out []pageEdit
+	for _, m := range ms {
+		e := pageEdit{Find: unfence(strings.TrimSuffix(m[2], "\n")), Replace: unfence(strings.TrimSuffix(m[3], "\n")), After: strings.EqualFold(m[1], "AFTER")}
+		switch {
+		case pageMarkRe.MatchString(m[2]) || pageMarkRe.MatchString(m[3]):
+			return nil, "one of its edits runs into the next: a line of its markers is missing"
+		case strings.TrimSpace(e.Find) == "":
+			return nil, "one of its edits has nothing to FIND"
+		case fenceLines(e.Find) != fenceLines(e.Replace):
+			return nil, "one of its edits adds or takes out a line of backticks"
+		}
+		if !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	if len(pageOpenRe.FindAllStringIndex(reply, -1)) > len(ms) {
+		return nil, "its last edit isn't finished"
+	}
+	return out, ""
+}
+
+// pageEdited is what a reply's edits made of a page: the page with all of them in, or as it
+// was when any of them fits nowhere (Misses says why each).
+type pageEdited struct {
+	Page    string
+	Applied int      // edits put in
+	Same    int      // edits that change nothing, passed over
+	Eased   int      // of Applied, those found by a forgiving step
+	Misses  []string // why each edit that didn't go in didn't
+	Removed []string // words on the page the edits took off it, in the page's order
+}
+
+// editPage puts edits into a page, in order, all or none.
+func editPage(page string, edits []pageEdit) pageEdited {
+	text := strings.ReplaceAll(page, "\r\n", "\n")
+	r := pageEdited{Page: page}
+	for i, e := range edits {
+		next, how, miss := placeEdit(text, e)
+		switch {
+		case miss != "":
+			if len(edits) > 1 {
+				miss = fmt.Sprintf("edit %d: %s", i+1, miss)
+			}
+			r.Misses = append(r.Misses, miss)
+		case how == "same":
+			r.Same++
+		default:
+			text = next
+			r.Applied++
+			if how != "lines" {
+				r.Eased++
+			}
+		}
+	}
+	if len(r.Misses) > 0 || r.Applied == 0 {
+		return r
+	}
+	r.Page = text
+	r.Removed = wordsGone(page, text)
+	return r
+}
+
+// pieceMin is the shortest piece of a line an edit may find on its own: the lab's forgiving
+// applier took 12 characters, found once.
+const pieceMin = 12
+
+// placeEdit puts one edit into the page: how it was found ("lines", "piece", "spacing",
+// "line by line"; "same" for an edit that changes nothing), or why it fits nowhere.
+func placeEdit(text string, e pageEdit) (string, string, string) {
+	find := blankTrimmed(strings.Split(e.Find, "\n"))
+	repl := blankTrimmed(strings.Split(e.Replace, "\n"))
+	if len(find) == 0 {
+		return text, "", "it has nothing to find"
+	}
+	if e.After && len(repl) == 0 || !e.After && sameLines(find, repl) {
+		return text, "same", ""
+	}
+	if l := elidedIn(repl, find, text); l != "" {
+		return text, "", "its new lines leave some out (" + inlineCode(clipped(l)) + "), and only the lines an edit gives go in"
+	}
+	lines := strings.Split(text, "\n")
+	// 1. Whole lines, as hydra_mend finds them: without the spaces at their ends, then
+	// without their indent. Only one place: a page repeats lines like </div> and }.
+	hits := findLines(lines, find, strings.TrimRight)
+	if len(hits) == 0 {
+		hits = findLines(lines, find, strings.Trim)
+	}
+	if len(hits) > 1 {
+		return text, "", manyPlaces(hits)
+	}
+	if len(hits) == 1 {
+		return putLines(lines, hits[0], find, repl, e.After), "lines", ""
+	}
+	// 2. A piece of one line: style and app templates put several elements on one line, and
+	// 12 of the 13 edits the 12B and 27B missed in the lab had copied part of a long one.
+	var many string
+	if len(find) == 1 {
+		f := strings.TrimSpace(find[0])
+		switch at, n := pieceAt(text, f); {
+		case n == 1:
+			return putPiece(text, at, f, repl, e.After), "piece", ""
+		case n > 1:
+			many = fmt.Sprintf("%s is on the page %d times: copy more of its line to name the place", inlineCode(clipped(f)), n)
+		}
+	}
+	// 3. The same lines spaced differently (<h1 > for <h1>, a run of spaces for one).
+	for _, norm := range []func(string) string{evenSpaces, noSpace} {
+		at := blockHits(lines, find, norm)
+		if len(at) > 1 {
+			return text, "", manyPlaces(at)
+		}
+		if len(at) == 1 {
+			return putLines(lines, at[0], find, repl, e.After), "spacing", ""
+		}
+	}
+	// 4. Line by line, when its lines are on the page but not together: as many new lines as
+	// found ones, and each that changes stands once on the page.
+	if !e.After && len(find) == len(repl) {
+		if out, ok := lineByLine(text, find, repl); ok {
+			return out, "line by line", ""
+		}
+	}
+	if many != "" {
+		return text, "", many
+	}
+	return text, "", notOnPage(lines, find)
+}
+
+// putLines puts an edit's new lines in place of the lines it found at at (or after them),
+// moved to the indent they really have. Lines taken out leave no blank line behind, nor
+// two blank lines meeting where they were.
+func putLines(lines []string, at int, find, repl []string, after bool) string {
+	got := lines[at : at+len(find)]
+	end := at + len(find)
+	var out []string
+	switch {
+	case after:
+		out = slices.Concat(lines[:end], reindented(repl, find, got), lines[end:])
+	case len(repl) == 0:
+		head, rest := lines[:at], lines[end:]
+		if len(head) > 0 && len(rest) > 0 && strings.TrimSpace(head[len(head)-1]) == "" && strings.TrimSpace(rest[0]) == "" {
+			rest = rest[1:]
+		}
+		out = slices.Concat(head, rest)
+	default:
+		out = slices.Concat(lines[:at], reindented(repl, find, got), lines[end:])
+	}
+	return strings.Join(out, "\n")
+}
+
+// pieceAt is where a piece of a line stands on the page, and how many times it does. A
+// piece shorter than pieceMin isn't looked for, and one that begins or ends inside a name
+// (COLOURS.hazard in MYCOLOURS.hazard) doesn't count.
+func pieceAt(text, f string) (int, int) {
+	if len(f) < pieceMin || strings.Contains(f, "\n") {
+		return -1, 0
+	}
+	at, n := -1, 0
+	for from := 0; ; {
+		i := strings.Index(text[from:], f)
+		if i < 0 {
+			break
+		}
+		i += from
+		from = i + 1
+		if nameRune(f[0]) && i > 0 && nameRune(text[i-1]) || nameRune(f[len(f)-1]) && i+len(f) < len(text) && nameRune(text[i+len(f)]) {
+			continue
+		}
+		if n == 0 {
+			at = i
+		}
+		n++
+	}
+	return at, n
+}
+
+func nameRune(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// putPiece puts an edit's new text in place of the piece found at at, or after it. A line
+// that's left with nothing on it goes.
+func putPiece(text string, at int, f string, repl []string, after bool) string {
+	end := at + len(f)
+	if after {
+		return text[:end] + "\n" + strings.Join(repl, "\n") + text[end:]
+	}
+	out := text[:at] + strings.TrimSpace(strings.Join(repl, "\n")) + text[end:]
+	if len(repl) == 0 {
+		ls := strings.LastIndex(out[:at], "\n") + 1
+		le := strings.IndexByte(out[at:], '\n')
+		if le < 0 {
+			le = len(out) - at
+		}
+		if strings.TrimSpace(out[ls:at+le]) == "" {
+			switch {
+			case at+le < len(out):
+				out = out[:ls] + out[at+le+1:]
+			case ls > 0:
+				out = out[:ls-1]
+			default:
+				out = ""
+			}
+		}
+	}
+	return out
+}
+
+// blockHits is where find's lines stand together on the page, compared by norm. Places
+// don't overlap.
+func blockHits(lines, find []string, norm func(string) string) []int {
+	var hits []int
+	for i := 0; i+len(find) <= len(lines); i++ {
+		same := true
+		for j := range find {
+			if norm(lines[i+j]) != norm(find[j]) {
+				same = false
+				break
+			}
+		}
+		if same {
+			hits = append(hits, i)
+			i += len(find) - 1
+		}
+	}
+	return hits
+}
+
+// lineByLine changes each line of find that its new line changes, where that line stands
+// once on the page, whole or as a piece of a longer one; false when one doesn't.
+func lineByLine(text string, find, repl []string) (string, bool) {
+	out, changed := text, 0
+	for i := range find {
+		f, r := strings.TrimSpace(find[i]), strings.TrimSpace(repl[i])
+		if f == r {
+			continue
+		}
+		lines := strings.Split(out, "\n")
+		if at := onceOn(lines, find[i]); at >= 0 {
+			ind := lines[at][:len(lines[at])-len(strings.TrimLeft(lines[at], " \t"))]
+			if r == "" {
+				ind = ""
+			}
+			lines[at] = ind + r
+			out = strings.Join(lines, "\n")
+		} else if at, n := pieceAt(out, f); n == 1 {
+			out = out[:at] + r + out[at+len(f):]
+		} else {
+			return text, false
+		}
+		changed++
+	}
+	return out, changed > 0
+}
+
+// onceOn is where a line stands on the page, if it stands there once: trimmed, then with
+// its spaces evened out, then with none.
+func onceOn(lines []string, l string) int {
+	for _, norm := range []func(string) string{strings.TrimSpace, evenSpaces, noSpace} {
+		want := norm(l)
+		if want == "" {
+			return -1
+		}
+		at, n := -1, 0
+		for i, x := range lines {
+			if norm(x) == want {
+				at, n = i, n+1
+			}
+		}
+		switch {
+		case n == 1:
+			return at
+		case n > 1:
+			return -1
+		}
+	}
+	return -1
+}
+
+func evenSpaces(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// noSpace is a line with no spaces at all: small models put them in tags (<h1 >).
+func noSpace(s string) string { return strings.Join(strings.Fields(s), "") }
+
+// blankTrimmed is lines without the blank ones at either end.
+func blankTrimmed(lines []string) []string {
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func sameLines(a, b []string) bool {
+	return slices.EqualFunc(a, b, func(x, y string) bool { return strings.TrimSpace(x) == strings.TrimSpace(y) })
+}
+
+// manyPlaces says an edit found several places, at these lines.
+func manyPlaces(hits []int) string {
+	var at []string
+	for i, h := range hits {
+		if i == 4 {
+			at = append(at, "…")
+			break
+		}
+		at = append(at, fmt.Sprint(h+1))
+	}
+	return fmt.Sprintf("what it finds is on the page in %d places (lines %s): include a line around it that names the place", len(hits), strings.Join(at, ", "))
+}
+
+// notOnPage says why an edit found nothing, in words a model could act on: a line of it
+// that isn't on the page (with the line most like it), or lines that are, but not together.
+func notOnPage(lines, find []string) string {
+	var apart []string
+	for _, f := range find {
+		t := strings.TrimSpace(f)
+		if t == "" {
+			continue
+		}
+		at := slices.IndexFunc(lines, func(x string) bool { return strings.TrimSpace(x) == t })
+		if in := slices.IndexFunc(lines, func(x string) bool { return strings.Contains(x, t) }); at < 0 && in >= 0 && len(find) == 1 {
+			return fmt.Sprintf("%s is only part of line %d: copy the whole line", inlineCode(clipped(t)), in+1)
+		}
+		if at < 0 && !strings.Contains(strings.Join(lines, "\n"), t) {
+			msg := inlineCode(clipped(t)) + " isn't on the page"
+			near, best := -1, 0
+			for i, x := range lines {
+				if s := sharedStart(noSpace(x), noSpace(t)); s > best {
+					near, best = i, s
+				}
+			}
+			if best > 10 {
+				msg += fmt.Sprintf("; line %d is %s", near+1, inlineCode(clipped(strings.TrimSpace(lines[near]))))
+			}
+			return msg
+		}
+		if at >= 0 {
+			apart = append(apart, fmt.Sprint(at+1))
+		}
+	}
+	if len(apart) > 1 {
+		return "its lines are on the page, but not together in that order (lines " + strings.Join(apart, ", ") + ")"
+	}
+	return "what it finds isn't on the page as it gives it"
+}
+
+func sharedStart(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+func clipped(s string) string {
+	if r := []rune(s); len(r) > 100 {
+		return string(r[:100]) + "…"
+	}
+	return s
+}
+
+var (
+	// comment marks around a line, taken off to see what it says
+	commentEndsRe = regexp.MustCompile(`^(?:<!--|\{?/\*+|//+|#+|\*+)\s*|\s*(?:-->|\*+/\}?)$`)
+	dotsOnlyRe    = regexp.MustCompile(`^(?:\.{3,}|…+|\[\s*(?:\.{3,}|…)\s*\])$`)
+	elidedRe      = regexp.MustCompile(`(?i)(?:\.{3}|…).*\b(?:rest|remaining|unchanged|same|existing|other|others|omitted|previous|before|etc)\b|\b(?:rest|remaining|unchanged|existing|other|others|omitted|previous)\b.*(?:\.{3}|…)|\b(?:unchanged|stays the same|remains? the same|as before|omitted for brevity|existing code|everything else|all the rest|and so on|rest of the (?:code|page|file|script|styles?|css|markup|html|lines|function))\b`)
+)
+
+// elidedIn is a line of an edit's new lines that stands for lines left out ("// ... rest
+// unchanged", "<!-- … -->", "..."), if one does: it isn't among the lines it finds, nor
+// anywhere on the page.
+func elidedIn(repl, find []string, page string) string {
+	for _, l := range repl {
+		s, commented := strings.TrimSpace(l), false
+		for {
+			t := strings.TrimSpace(commentEndsRe.ReplaceAllString(s, ""))
+			if t == s {
+				break
+			}
+			s, commented = t, true
+		}
+		elided := dotsOnlyRe.MatchString(s) ||
+			(commented || !strings.ContainsAny(s, "<>;=(){}")) && len(s) < 120 && (commented || strings.Contains(s, "...") || strings.Contains(s, "…")) && elidedRe.MatchString(s)
+		if s == "" || !elided {
+			continue
+		}
+		t := strings.TrimSpace(l)
+		if slices.ContainsFunc(find, func(f string) bool { return strings.TrimSpace(f) == t }) || strings.Contains(page, t) {
+			continue
+		}
+		return t
+	}
+	return ""
+}
+
+var (
+	pageHiddenRe = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->`)
+	pageTagRe    = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
+// pageWords is a page's visible words, as the runs of text between its tags.
+func pageWords(page string) []string {
+	var out []string
+	for _, part := range pageTagRe.Split(pageHiddenRe.ReplaceAllString(page, "<x>"), -1) {
+		if t := strings.Join(strings.Fields(html.UnescapeString(part)), " "); strings.IndexFunc(t, unicode.IsLetter) >= 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// wordsGone is the visible words a change took off a page: asked to add a fifth card, the
+// lab's 27B put it in place of the card it found, 4 times of 5, and the page still ran.
+func wordsGone(was, now string) []string {
+	left := map[string]int{}
+	for _, t := range pageWords(now) {
+		left[t]++
+	}
+	var gone []string
+	for _, t := range pageWords(was) {
+		if left[t] > 0 {
+			left[t]--
+		} else if !slices.Contains(gone, t) {
+			gone = append(gone, t)
+		}
+	}
+	return gone
+}
+
+// editedReply is a reply whose edits went into the page, as the chat keeps and shows it:
+// its words, with the whole page where its edits were, in a fence the page can't close
+// (and under the label its page had, for Save files).
+func editedReply(reply, page, label string) string {
+	reply = strings.ReplaceAll(reply, "\r\n", "\n")
+	locs := pageEditRe.FindAllStringIndex(reply, -1)
+	if len(locs) == 0 {
+		return reply
+	}
+	head := strings.TrimRight(reply[:locs[0][0]], " \t\n")
+	if i := strings.LastIndexByte(head, '\n'); fenceLineRe.MatchString(head[i+1:]) { // the block its edits were in
+		head = strings.TrimRight(head[:i+1], " \t\n")
+	}
+	tail := strings.TrimLeft(reply[locs[len(locs)-1][1]:], " \t\n")
+	if i := strings.IndexByte(tail+"\n", '\n'); fenceLineRe.MatchString(tail[:i]) {
+		tail = strings.TrimLeft(tail[min(i+1, len(tail)):], " \t\n")
+	}
+	fence := tickFence(page)
+	block := fence + "html\n" + strings.TrimRight(page, "\n") + "\n" + fence
+	if label != "" {
+		block = label + "\n\n" + block
+	}
+	var parts []string
+	for _, p := range []string{head, block, tail} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// pageLabelRe is a line naming an HTML file, which a code block under it is saved as.
+var pageLabelRe = regexp.MustCompile("(?i)^(?:#{1,6}\\s+)?(?:[-*+]\\s+)?(?:(?:file ?name|file|path)\\s*:\\s*)?(?:\\*\\*|__|`)?[\\w./-]+\\.html?(?:\\*\\*|__|`)?:?$")
+
+// pageBlock is the biggest whole page in a reply, as pageInReply finds it, and where it
+// stands: from its opening fence to the end of its closing one, or the page itself when it
+// was written bare. The reply's line ends are \n here. A code block of edits isn't a page,
+// even with <body> in what it finds.
+func pageBlock(content string) (page string, from, to int, ok bool) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	if !pageFenceRe.MatchString(content) {
+		if loc := barePageRe.FindStringIndex(content); loc != nil && !editMarksRe.MatchString(content) {
+			return content[loc[0]:loc[1]], loc[0], loc[1], true
+		}
+		return "", 0, 0, false
+	}
+	lines := strings.Split(content, "\n")
+	starts := make([]int, len(lines))
+	for i, n := 1, 0; i < len(lines); i++ {
+		n += len(lines[i-1]) + 1
+		starts[i] = n
+	}
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(l, "```") {
+			continue
+		}
+		fence := l[:len(l)-len(strings.TrimLeft(l, "`"))]
+		lang := strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, "`")))
+		j := i + 1
+		for ; j < len(lines); j++ {
+			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" {
+				break
+			}
+		}
+		if j >= len(lines) {
+			break // never closed: the reply was cut off in it
+		}
+		body := strings.Join(lines[i+1:j], "\n")
+		if (lang == "html" || lang == "htm" || strings.HasPrefix(lang, "html ")) && wholePage(body) && len(body) > len(page) && !editMarksRe.MatchString(body) {
+			page, from, to, ok = body, starts[i], starts[j]+len(lines[j]), true
+		}
+		i = j
+	}
+	return page, from, to, ok
+}
+
+// pageLabel is the line naming the file over a reply's page, if it has one.
+func pageLabel(content string) string {
+	_, from, _, ok := pageBlock(content)
+	if !ok {
+		return ""
+	}
+	before := strings.TrimRight(strings.ReplaceAll(content, "\r\n", "\n")[:from], " \t\n")
+	l := strings.TrimSpace(before[strings.LastIndexByte(before, '\n')+1:])
+	if len(l) < 120 && pageLabelRe.MatchString(l) {
+		return l
+	}
+	return ""
+}
+
+// pageNow is the page as it stands now in what a chat sends its model: the newest a reply
+// holds, as the chat keeps it (your own changes to its code in, a compacted part's pages
+// out), and where.
+type pageNow struct {
+	Page   string
+	At     int  // its reply's index in the messages sent, -1 for none
+	Attach bool // no reply sent holds it as it is (its own is sent as the edits it wrote): it goes after the newest message
+}
+
+func newestPage(msgs []SessionMessage) pageNow {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "assistant" || m.Status == "pending" || m.Status == "error" || m.Content == "" {
+			continue
+		}
+		if p, ok := pageInReply(m.Content); ok {
+			return pageNow{Page: p, At: i, Attach: m.Edits != ""}
+		}
+	}
+	return pageNow{At: -1}
+}
+
+// line is what goes after the newest message for it.
+func (p pageNow) line() string {
+	if !p.Attach || p.Page == "" {
+		return ""
+	}
+	fence := tickFence(p.Page)
+	return pageNowHead + "\n\n" + fence + "html\n" + strings.TrimRight(p.Page, "\n") + "\n" + fence
+}
+
+// chatHistoryPage is chatHistory, and the page as it stands now. In a chat with edits in it
+// (or whose next message asks for them: editing), a reply whose edits went into the page
+// goes as the model wrote it, one copy of the page goes (pageNow.line goes after the newest
+// message when no reply holds it as it is), and each older copy goes as a line saying so.
+// Other chats go as they always have.
+func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNow) {
+	now := newestPage(msgs)
+	onePage := editing
+	for _, m := range msgs {
+		onePage = onePage || m.Edits != ""
+	}
+	var out []ChatMessage
+	var from []int // the message each of out's came from
+	for i, m := range msgs {
+		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
+			continue
+		}
+		content := m.Content
+		switch {
+		case m.Role == "user":
+			content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine), m.EditLine)
+		case m.Edits != "":
+			content = m.Edits
+		case onePage && i != now.At:
+			if _, a, b, ok := pageBlock(content); ok {
+				gone := pageGoneLater
+				if now.Attach {
+					gone = pageGone
+				}
+				content = strings.ReplaceAll(content, "\r\n", "\n")
+				content = content[:a] + gone + content[b:]
+			}
+		}
+		out = append(out, ChatMessage{Role: m.Role, Content: content})
+		from = append(from, i)
+	}
+	kept := lastForty(out)
+	if now.At >= 0 && onePage && !slices.Contains(from[len(out)-len(kept):], now.At) {
+		now.Attach = true // its reply is past the last forty: the page goes after the newest message
+	}
+	return kept, now
+}
+
+// pageEditJob is a reply that's to be edits to the page: what they go into, and how it went.
+type pageEditJob struct {
+	base   string // the page as the model was sent it
+	label  string // the line naming its file over it, if any
+	think  string // the thinking its request went with
+	whole  bool   // its edits didn't fit, so the whole page was asked for
+	edits  string // the reply as the model wrote it, when its edits went in
+	failed string // the edits that didn't fit, when the whole page was asked for
+}
+
+// bigEnoughForEdits says whether a chat's model is a 12B or bigger: those are asked for
+// edits with thinking off. In the lab thinking didn't shorten for edits, and with it off the
+// 27B passed all five thinking tasks, the hard fix too, at a third of the tokens; the real
+// fix this began from thought for about 22K tokens. Of smaller models the lab can't say.
+func (a *App) bigEnoughForEdits(req chatReq) bool {
+	if req.Model == "" {
+		return false
+	}
+	b := 0.0
+	if m, _, ok := a.chatModel(req); ok {
+		b = m.ParamsB
+	}
+	if b == 0 && a.ollama != nil {
+		for _, m := range a.ollama.State().Models {
+			if normModel(m.Name) == normModel(req.Model) {
+				b = max(b, m.ParamsB, parseParamsB(m.ParamSize))
+			}
+		}
+	}
+	if b == 0 && a.node != nil {
+		for _, d := range a.node.devices() {
+			for _, m := range d.Models {
+				if normModel(m.Name) == normModel(req.Model) {
+					b = max(b, m.ParamsB, parseParamsB(m.ParamSize))
+				}
+			}
+		}
+	}
+	if b == 0 { // by its name: qwen3.8:27b, mistral-small-24b
+		if m := modelSizeRe.FindStringSubmatch(strings.ToLower(req.Model)); m != nil {
+			b = parseParamsB(m[1] + "b")
+		}
+	}
+	return b >= 11.5
+}
+
+var modelSizeRe = regexp.MustCompile(`[:\-_](\d+(?:\.\d+)?)b\b`)
+
+// applyPageEdits puts a finished reply's edits into the page it was sent, and shows the
+// reply as its words with the whole page. When they don't all fit (or there are none, or the
+// reply was cut off), the page stays as it was and the same message is asked again for the
+// whole page, into this reply; final is then that one's end. A whole page written instead
+// of edits is taken as it is.
+func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent) genEvent {
+	job := gen.edit
+	content, thinking, _ := gen.Snapshot()
+	edits, bad := parsePageEdits(content)
+	var why string
+	switch {
+	case final.DoneReason == "length":
+		why = "it stopped before its edits were finished"
+	case bad != "":
+		why = bad
+	case len(edits) == 0:
+		if page, ok := pageInReply(content); ok && len(page) >= len(job.base)/2 {
+			job.whole = true // a whole page, as asked for next time (or it would answer edits with pages)
+			gen.addNote("It wrote the whole page out instead of edits.")
+			return final
+		}
+		why = "it gave no edits"
+	}
+	var r pageEdited
+	if why == "" {
+		if r = editPage(job.base, edits); len(r.Misses) > 0 {
+			why = strings.Join(r.Misses, "; ")
+		} else if r.Applied == 0 {
+			why = "its edits change nothing"
+		}
+	}
+	if why == "" {
+		job.edits = content
+		gen.emit(genEvent{Type: "replay", Content: editedReply(content, r.Page, job.label), Thinking: thinking, Edits: content})
+		note := fmt.Sprintf("Chimera put its %s into the page, shown whole below: %s tokens instead of the whole page again (about %s).",
+			plural(r.Applied, "edit"), fmtNum(final.Tokens), fmtK(estimateTokens(job.base)))
+		if len(r.Removed) > 0 {
+			var q []string
+			for i, t := range r.Removed {
+				if i == 4 {
+					q = append(q, "…")
+					break
+				}
+				q = append(q, "“"+clipped(t)+"”")
+			}
+			note += " Its edits took these words off the page: " + strings.Join(q, ", ") + "."
+		}
+		gen.addNote(note)
+		log.Printf("chat %s: %d edits went into the page (%d found by a forgiving step, %d changed nothing)", gen.sessionID, r.Applied, r.Eased, r.Same)
+		return final
+	}
+	// They don't fit: the page stays as it was, and the whole page is asked for.
+	log.Printf("chat %s: the edits didn't fit the page (%s); asking for the whole page", gen.sessionID, why)
+	if ctx.Err() != nil {
+		return final
+	}
+	job.whole, job.failed = true, content
+	gen.addNote("Its edits didn't fit the page (" + strings.TrimSuffix(why, ".") + "), so Chimera kept the page as it was and asked for the whole page.")
+	gen.emit(genEvent{Type: "replay", EditsFailed: content})
+	gen.emit(genEvent{Type: "status", Reason: "Its edits didn't fit the page: asking for the whole page…"})
+	msgs := slices.Clone(sreq.Messages)
+	last := &msgs[len(msgs)-1]
+	last.Content = withNotesLine(strings.TrimRight(strings.TrimSuffix(last.Content, pageEditAsk), "\n"), pageWholeAsk)
+	sreq.Messages = msgs
+	next := g.prompt(ctx, gen, req, sreq)
+	next.Tokens += final.Tokens
+	next.PromptTokens += final.PromptTokens
+	next.Credits += final.Credits
+	return next
+}
+
+// prompt sends a chat's request to its model, here or through the network.
+func (g *GenManager) prompt(ctx context.Context, gen *generation, req chatReq, sreq submitReq) genEvent {
+	if req.Offline || req.Here && req.Model != "" {
+		return g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
+	}
+	return g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
+		gen.mu.Lock()
+		gen.stepID = id
+		gen.mu.Unlock()
+	})
+}

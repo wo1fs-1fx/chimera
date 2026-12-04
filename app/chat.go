@@ -51,6 +51,10 @@ type genEvent struct {
 	PageCheck *PageCheck `json:"page_check,omitempty"`
 	// The reply Chimera started next, after making characters this one asked for (characters.go).
 	Next string `json:"next,omitempty"`
+	// On a replay of a reply whose edits went into the page: the reply as the model wrote it;
+	// or, when they didn't fit and the whole page is being asked for, those edits (page_edit.go).
+	Edits       string `json:"edits,omitempty"`
+	EditsFailed string `json:"edits_failed,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -82,6 +86,8 @@ type generation struct {
 	skillNames []string      // the skills its message went with: its page is played (page_play.go)
 	pageCheck  *PageCheck    // how that went
 	minRoom    int           // room this reply needs for a page it rewrites (characters.go)
+	edit       *pageEditJob  // its message asked for edits to the page (page_edit.go)
+	pageAfter  int           // tokens of the page sent after its message, which it may write again
 }
 
 type GenManager struct {
@@ -135,6 +141,9 @@ type chatReq struct {
 	Folder  string   `json:"folder,omitempty"`
 	NoNotes bool     `json:"no_notes,omitempty"`
 	Docs    []string `json:"docs,omitempty"` // and the collections it answers from (docs_chat.go)
+	// Edits: the message is a change to the page the chat has (Change it under a page), to be
+	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
+	Edits bool `json:"edits,omitempty"`
 }
 
 type chatImage struct {
@@ -323,6 +332,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
 	var history []ChatMessage
 	var skills *skillJob
+	var sent pageNow // the page as it stands now in what's sent (page_edit.go)
 	if toEngine {
 		note, tools := g.engineSend(sess, engine)
 		run.Note, run.NoTools = &note, !tools
@@ -368,7 +378,27 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			g.app.skills.MarkUsed(user.Skills...)
 		}
 	} else {
-		history = chatHistory(compactedMessages(sess))
+		// A change asked for to the page the chat has (Ask it to fix that, Change it, or such a
+		// message answered again or changed) is answered with edits to the page as the model is
+		// sent it, when it's sent one (page_edit.go). A picture goes to a Head, and a /name call
+		// writes from its skill.
+		change := (asksForFix(text) || req.Edits || (req.Regenerate || req.EditAt != nil) && kept.EditLine != "") &&
+			imgData == nil && len(called) == 0
+		msgs := compactedMessages(sess)
+		history, sent = chatHistoryPage(msgs, change)
+		switch {
+		case change && sent.Page != "":
+			user.EditLine = pageEditAsk
+			gen.edit = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), think: ollamaThink(req.Model, req.Thinking)}
+			if g.app.bigEnoughForEdits(req) {
+				gen.edit.think = ollamaThink(req.Model, "off")
+			}
+		case asksForFix(text):
+			user.EditLine = pageWholeAsk // what Ask it to fix that's own words asked before
+		}
+		if sent.Attach {
+			gen.pageAfter = estimateTokens(sent.Page)
+		}
 		if sys := chatSystemNote(sess.Start); sys != "" {
 			history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
 		}
@@ -383,11 +413,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		switch {
 		case len(called) > 0 && user.SkillLine == "":
 			skills = g.app.calledJob(sess, text, req, called)
-		case !req.Regenerate && imgData == nil:
+		case !req.Regenerate && imgData == nil && gen.edit == nil:
 			skills = g.app.skillJobFor(sess, text, req)
 		}
 	}
-	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine)})
+	history = append(history, ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(
+		withFilesNote(text, user.FilesNote), user.NotesLine), user.SkillLine), user.DocsLine), sent.line()), user.EditLine)})
 	var img *SessionFile
 	if imgData != nil {
 		f, err := store.SaveFile(sess.ID, req.Images[0].Name, imgMIME, imgData)
@@ -402,6 +433,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think
 		reply.ThinkLevel = ollamaThink(req.Model, req.Thinking)
+		if gen.edit != nil {
+			reply.ThinkLevel = gen.edit.think
+		}
 	}
 	sess.Messages = append(sess.Messages, user, reply)
 	if err := store.Save(sess); err != nil {
@@ -648,20 +682,11 @@ func buildHistory(msgs []SessionMessage) []ChatMessage {
 
 // chatHistory is the chat as a chat model gets it: buildHistory's, with the line
 // each of your messages went with when your notes had changed, and the skills
-// Chimera gave it.
+// Chimera gave it; in a chat with edits to its page, as chatHistoryPage says
+// (page_edit.go), which also gives the page to send after the newest message.
 func chatHistory(msgs []SessionMessage) []ChatMessage {
-	var out []ChatMessage
-	for _, m := range msgs {
-		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
-			continue
-		}
-		content := m.Content
-		if m.Role == "user" {
-			content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(content, m.FilesNote), m.NotesLine), m.SkillLine), m.DocsLine)
-		}
-		out = append(out, ChatMessage{Role: m.Role, Content: content})
-	}
-	return lastForty(out)
+	out, _ := chatHistoryPage(msgs, false)
+	return out
 }
 
 // lastForty is the last 40 messages, starting with one of yours: a chat sent
@@ -835,36 +860,36 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	gen.cancelFn = cancel
 	gen.mu.Unlock()
 	history, room := g.applySkills(ctx, gen, gen.skills, history, req)
-	history, docHits := g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
+	docHits := 0
+	if gen.edit == nil { // a change to the page is about the page, and its edit line goes last
+		history, docHits = g.applyDocs(ctx, gen, history, req) // the chat's documents (docs_chat.go)
+	}
 	if ctx.Err() != nil {
 		gen.emit(genEvent{Type: "cancelled", Local: true})
 		g.saveResult(gen)
 		g.forgetLater(gen)
 		return
 	}
-	if room == 0 && len(gen.skillNames) > 0 {
-		room = pageRoom(history) // a later reply in a chat that had a skill writes its page again
+	if room == 0 && (len(gen.skillNames) > 0 || gen.edit != nil || gen.pageAfter > 0) {
+		// a later reply in a chat that had a skill, or one asked to change the page, may write
+		// the page again (edits that don't fit end in the whole page)
+		room = max(pageRoom(history), gen.pageAfter)
 	}
 	room = max(room, gen.minRoom)
 	// room: rewriting a skill's template, or the page. Think, NoShift and the longest reply
-	// in Settings: chat_think.go.
+	// in Settings: chat_think.go. Edits go with thinking off on a 12B or bigger (page_edit.go),
+	// in the window the chat's other replies have, so the model isn't loaded again for them.
 	cfg := g.app.config()
 	need := historyTokens(history) + 2048 + room
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
 		NeedCtx: need + g.app.thinkingRoom(req, need), Think: ollamaThink(req.Model, req.Thinking), NoShift: true}
+	if gen.edit != nil {
+		sreq.Think = gen.edit.think
+	}
 	if cfg.ReplyMax > 0 {
 		sreq.Options = map[string]any{"num_predict": cfg.ReplyMax}
 	}
-	var final genEvent
-	if req.Offline || req.Here && req.Model != "" {
-		final = g.app.runLocalPrompt(ctx, sreq, "", gen.emit)
-	} else {
-		final = g.app.runPrompt(ctx, sreq, gen.emit, func(id string) {
-			gen.mu.Lock()
-			gen.stepID = id
-			gen.mu.Unlock()
-		})
-	}
+	final := g.prompt(ctx, gen, req, sreq)
 	// Characters it asked for are made before it's done, and Chimera's message about them
 	// and the next reply follow it (characters.go).
 	var next *followUp
@@ -874,8 +899,13 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			final.Type, next = "cancelled", nil
 		}
 	}
-	// A whole page written from a skill is played before the reply is done (page_play.go).
-	if final.Type == "done" && !asked && len(gen.skillNames) > 0 && ctx.Err() == nil {
+	// Edits to the page go into it, or the whole page is asked for (page_edit.go).
+	if final.Type == "done" && !asked && gen.edit != nil && ctx.Err() == nil {
+		final = g.applyPageEdits(ctx, gen, req, sreq, final)
+	}
+	// A whole page written from a skill, or for a change to the page, is played before the
+	// reply is done (page_play.go).
+	if final.Type == "done" && !asked && (len(gen.skillNames) > 0 || gen.edit != nil) && ctx.Err() == nil {
 		content, _, _ := gen.Snapshot()
 		if page, ok := pageInReply(content); ok {
 			folder := ""
@@ -932,7 +962,11 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 		g.forgetLater(next.gen)
 		return
 	}
-	history := chatHistory(compactedMessages(sess))
+	history, sent := chatHistoryPage(compactedMessages(sess), false)
+	if n := len(history) - 1; sent.Attach && n >= 0 && history[n].Role == "user" { // the page as it stands now (page_edit.go)
+		history[n].Content = withNotesLine(history[n].Content, sent.line())
+		next.gen.pageAfter = estimateTokens(sent.Page)
+	}
 	if sys := chatSystemNote(sess.Start); sys != "" {
 		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
 	}
@@ -946,6 +980,10 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
+	var edit pageEditJob
+	if gen.edit != nil {
+		edit = *gen.edit
+	}
 	final := genEvent{Type: "error", Error: "stopped"}
 	if gen.final != nil {
 		final = *gen.final
@@ -959,6 +997,13 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			}
 			if roomLine != "" && i > 0 && s.Messages[i-1].Role == "user" {
 				s.Messages[i-1].RoomLine = roomLine // later turns send it as it went (engineHistory)
+			}
+			// Edits that went into the page are what later turns send of it; a message answered
+			// with the whole page is sent asking for one, so the model isn't shown answering a
+			// request for edits with a page (page_edit.go).
+			m.Edits, m.EditsFailed = edit.edits, edit.failed
+			if edit.whole && i > 0 && s.Messages[i-1].Role == "user" && s.Messages[i-1].EditLine == pageEditAsk {
+				s.Messages[i-1].EditLine = pageWholeAsk
 			}
 			m.Content = content
 			m.Thinking = thinking
