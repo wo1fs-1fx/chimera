@@ -256,6 +256,38 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 	}
 }
 
+// A FIND that's a line of its own in one place and part of a longer line in another matches
+// twice: it's refused, also line by line, and not put in at the line of its own.
+func TestAFindThatIsAlsoPartOfALine(t *testing.T) {
+	game := "<!doctype html>\n<html>\n<body>\n<h1>Stars</h1>\n<canvas id=\"c\"></canvas>\n<script>\n" +
+		"  function drawShip(x, y) {\n    ctx.fillStyle = \"#ffffff\";\n    ctx.fillRect(x, y, 10, 10);\n  }\n" +
+		"  function drawStar(x, y) { ctx.fillStyle = \"#ffffff\"; ctx.fillRect(x, y, 2, 2); }\n</script>\n</body>\n</html>"
+	footer := strings.Replace(editTestPage, "  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>\n  <footer>\n    <a href=\"#shop\">Shop</a>\n  </footer>", 1)
+	for _, c := range []struct {
+		name, page string
+		e          pageEdit
+		lines      string
+	}{
+		{"a statement, also in a one-line function", game, pageEdit{Find: `ctx.fillStyle = "#ffffff";`, Replace: `ctx.fillStyle = "#ffd400";`}, "lines 8, 11"},
+		{"with its indent", game, pageEdit{Find: `    ctx.fillStyle = "#ffffff";`, Replace: `    ctx.fillStyle = "#ffd400";`}, "lines 8, 11"},
+		{"a link, also in the nav's line", footer, pageEdit{Find: `<a href="#shop">Shop</a>`, Replace: `<a href="#shop">Store</a>`}, "lines 12, 25"},
+		{"line by line", game, pageEdit{Find: "<h1>Stars</h1>\nctx.fillStyle = \"#ffffff\";", Replace: "<h1>Yellow stars</h1>\nctx.fillStyle = \"#ffd400\";"}, ""},
+	} {
+		r := editPage(c.page, []pageEdit{c.e})
+		if r.Page != c.page || r.Applied != 0 || len(r.Misses) != 1 || c.lines != "" && !strings.Contains(r.Misses[0], "in 2 places ("+c.lines+")") {
+			t.Errorf("%s: should have been refused: %d applied, %q", c.name, r.Applied, r.Misses)
+		}
+	}
+	// Once on the page, whole or in part, it goes in as before.
+	alone := strings.Replace(game, "{ ctx.fillStyle = \"#ffffff\"; ctx.fillRect", "{ ctx.fillStyle = \"#fff\"; ctx.fillRect", 1)
+	if r := editPage(alone, []pageEdit{{Find: `ctx.fillStyle = "#ffffff";`, Replace: `ctx.fillStyle = "#ffd400";`}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "    ctx.fillStyle = \"#ffd400\";\n") {
+		t.Errorf("a line once on the page: %q", r.Misses)
+	}
+	if r := editPage(alone, []pageEdit{{Find: "<h1>Stars</h1>\nctx.fillStyle = \"#ffffff\";", Replace: "<h1>Yellow stars</h1>\nctx.fillStyle = \"#ffd400\";"}}); len(r.Misses) > 0 || r.Eased != 1 || !strings.Contains(r.Page, "    ctx.fillStyle = \"#ffd400\";\n") {
+		t.Errorf("line by line, once on the page: %q", r.Misses)
+	}
+}
+
 // A code block of edits isn't a page, even with <body> in what it finds.
 func TestEditsAreNoPage(t *testing.T) {
 	for _, reply := range []string{

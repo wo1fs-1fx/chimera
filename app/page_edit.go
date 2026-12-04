@@ -177,6 +177,10 @@ func placeEdit(text string, e pageEdit) (string, string, string) {
 	if len(hits) == 0 {
 		hits = findLines(lines, find, strings.Trim)
 	}
+	if len(hits) == 1 && len(find) == 1 { // a line of its own here can be part of a longer line there
+		hits = append(hits, inLongerLines(lines, strings.TrimSpace(find[0]))...)
+		slices.Sort(hits)
+	}
 	if len(hits) > 1 {
 		return text, "", manyPlaces(hits)
 	}
@@ -270,6 +274,19 @@ func nameRune(b byte) bool {
 	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
+// inLongerLines is the lines a line of text stands in as a piece of a longer one, as pieceAt
+// finds pieces: a FIND that's a line of its own in one place and part of a line in another
+// matches twice, and nothing in it says which it means.
+func inLongerLines(lines []string, f string) []int {
+	var at []int
+	for i, l := range lines {
+		if _, n := pieceAt(l, f); n > 0 && strings.TrimSpace(l) != f {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
 // putPiece puts an edit's new text in place of the piece found at at, or after it. A line
 // that's left with nothing on it goes.
 func putPiece(text string, at int, f string, repl []string, after bool) string {
@@ -328,7 +345,11 @@ func lineByLine(text string, find, repl []string) (string, bool) {
 			continue
 		}
 		lines := strings.Split(out, "\n")
-		if at := onceOn(lines, find[i]); at >= 0 {
+		at := onceOn(lines, find[i])
+		if at >= 0 && len(inLongerLines(lines, f)) > 0 {
+			return text, false // a line of its own, and part of another
+		}
+		if at >= 0 {
 			ind := lines[at][:len(lines[at])-len(strings.TrimLeft(lines[at], " \t"))]
 			if r == "" {
 				ind = ""
