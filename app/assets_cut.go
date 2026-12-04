@@ -31,14 +31,34 @@ const (
 // a box of what's left in the original (fractions from the top left). holes also clears
 // backdrop seen through the object (a tree's gaps), which a solid object keeps.
 func cutOut(data []byte, holes bool) (*image.NRGBA, image.Rectangle, error) {
+	c, err := cutAway(data, holes)
+	if err != nil {
+		return nil, image.Rectangle{}, err
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, c.box.Dx(), c.box.Dy()))
+	draw.Draw(out, out.Bounds(), c.img, c.box.Min, draw.Src)
+	return out, c.box, nil
+}
+
+// aCut is a picture with its backdrop see-through, at its own size: what's left is in box,
+// edge is the share of the picture's edge that was backdrop and left the share of the
+// picture that's left.
+type aCut struct {
+	img        *image.NRGBA
+	box        image.Rectangle
+	edge, left float64
+}
+
+// cutAway is cutOut before the crop.
+func cutAway(data []byte, holes bool) (aCut, error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, image.Rectangle{}, fmt.Errorf("the picture can't be read: %w", err)
+		return aCut{}, fmt.Errorf("the picture can't be read: %w", err)
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w < 8 || h < 8 || w*h > 64<<20 {
-		return nil, image.Rectangle{}, errors.New("the picture is an odd size")
+		return aCut{}, errors.New("the picture is an odd size")
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(img, img.Bounds(), src, b.Min, draw.Src)
@@ -110,7 +130,13 @@ func cutOut(data []byte, holes bool) (*image.NRGBA, image.Rectangle, error) {
 		}
 	}
 	if float64(n) < cutMinFg*float64(w*h) {
-		return nil, image.Rectangle{}, errors.New("nothing was left after cutting out the backdrop")
+		return aCut{}, errors.New("nothing was left after cutting out the backdrop")
+	}
+	onEdge := 0
+	for _, i := range edge {
+		if back[i] {
+			onEdge++
+		}
 	}
 	// See-through backdrop, with a soft edge one pixel wide. The colour under a see-through
 	// pixel is its nearest solid neighbour's, so smaller mipmaps don't get a pale rim.
@@ -141,9 +167,7 @@ func cutOut(data []byte, holes bool) (*image.NRGBA, image.Rectangle, error) {
 		}
 	}
 	bleed(img, back, 6)
-	out := image.NewNRGBA(image.Rect(0, 0, box.Dx(), box.Dy()))
-	draw.Draw(out, out.Bounds(), img, box.Min, draw.Src)
-	return out, box, nil
+	return aCut{img: img, box: box, edge: float64(onEdge) / float64(len(edge)), left: float64(n) / float64(w*h)}, nil
 }
 
 // keepBig drops specks: foreground pieces under 2% of the largest one.

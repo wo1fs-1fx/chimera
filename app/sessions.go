@@ -44,6 +44,7 @@ type SessionMessage struct {
 
 	Files  []SessionFile `json:"files,omitempty"`   // pictures sent with a message, or made by a plugin
 	Plugin string        `json:"plugin,omitempty"`  // the plugin that made this reply (its rating goes there)
+	Drawn  string        `json:"drawn,omitempty"`   // the words a Head that can only draw got for the picture above (picture_above.go)
 	StepID string        `json:"step_id,omitempty"` // the network step that ran it (rated once, by its asker)
 
 	// Files attached for an engine (attach.go): copied into AttachedIn (the chat's

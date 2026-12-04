@@ -25,6 +25,7 @@ type pluginChoice struct {
 	PluginCandidate
 	local bool   // installed on this computer; run it here
 	why   string // why this one, for the reply's note ("2 Heads could do this; …")
+	use   string // for the picture above: "edit", "3d" or "video" (headForEdit)
 }
 
 // pluginScope is where the request may run, for picking its Head.
@@ -475,7 +476,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 		if !ok {
 			continue
 		}
-		choice := &pluginChoice{PluginCandidate: best, local: local, why: use.why}
+		choice := &pluginChoice{PluginCandidate: best, local: local, why: use.why, use: use.kind}
 		if len(group) > 1 {
 			reason := "is the best rated"
 			if use.kind == "edit" && slices.Contains(best.Caps, "image-edit") {

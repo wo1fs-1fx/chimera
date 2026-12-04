@@ -90,6 +90,7 @@ type generation struct {
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
 	pics       *attachPrep // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
+	drawn      string      // the words a Head that can only draw got for the picture above (picture_above.go)
 }
 
 type GenManager struct {
@@ -455,8 +456,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		reply.ThinkLevel = ollamaThink(req.Model, req.Thinking)
 	}
 	var lastPic *SessionFile // a picture a Head just made, which these words may be asking to change
+	var lastWords string     // and the words it was drawn from
 	if imgData == nil && len(req.Attachments) == 0 {
-		lastPic = headPicture(sess.Messages)
+		if lastPic = headPicture(sess.Messages); lastPic != nil {
+			lastWords = headPictureWords(sess.Messages)
+		}
 	}
 	sess.Messages = append(sess.Messages, user, reply)
 	if err := store.Save(sess); err != nil {
@@ -512,7 +516,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
 		go func() { giveWay(); g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn) }()
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
-		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic) }()
+		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic, lastWords) }()
 	default:
 		go func() { giveWay(); g.run(gen, req, history) }()
 	}
@@ -1151,7 +1155,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
-	pictures := append([]ReplyPicture(nil), gen.pictures...)
+	pictures, drawn := append([]ReplyPicture(nil), gen.pictures...), gen.drawn
 	final := genEvent{Type: "error", Error: "stopped"}
 	if gen.final != nil {
 		final = *gen.final
@@ -1174,7 +1178,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
 			}
-			m.Files, m.Plugin = files, plugin
+			m.Files, m.Plugin, m.Drawn = files, plugin, drawn
 			if plugin != "" {
 				m.StepID = stepID
 			}
@@ -1212,7 +1216,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 // ("add a goblin driving") or to make something from it ("turn it into a 3D model",
 // "make it a video"): then that picture goes to a Head that does that
 // (headForEdit), the same as if it had been attached.
-func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile) {
+func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, history []ChatMessage, lastPic *SessionFile, lastWords string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	gen.mu.Lock()
 	gen.cancelFn = cancel
@@ -1223,8 +1227,9 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 	if lastPic != nil {
 		if data, err := os.ReadFile(g.app.sessions.FilePath(gen.sessionID, lastPic.ID)); err == nil {
 			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope()); choice != nil {
+				words, pic, picData := g.pictureAbove(ctx, gen, choice, text, lastPic, data, lastWords)
 				cancel()
-				g.runPlugin(gen, req, text, lastPic, data, choice)
+				g.runPlugin(gen, req, words, pic, picData, choice)
 				return
 			}
 		}

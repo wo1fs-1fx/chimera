@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -953,10 +954,15 @@ func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet, gpu bool) 
 	if home := realHome(); home != "" && home != "/home" && home != "/root" {
 		argv = append(argv, "--tmpfs", home)
 	}
-	// Mounts apply in order: the folders the plugin reads, then Chimera's data folder hidden (a
-	// folder it reads may contain it), then what it needs inside the data folder bound back.
-	for _, d := range outside(r, hd) {
+	// Mounts apply in order: the folders the plugin reads, then the links on the way to them
+	// made again (sandboxLinks), then Chimera's data folder hidden (a folder it reads may contain
+	// it), then what it needs inside the data folder bound back.
+	links, reads := sandboxLinks(outside(r, hd))
+	for _, d := range reads {
 		argv = append(argv, "--ro-bind", d, d)
+	}
+	for _, l := range links {
+		argv = append(argv, "--symlink", l[0], l[1])
 	}
 	for _, d := range hd {
 		argv = append(argv, "--tmpfs", d)
@@ -969,6 +975,97 @@ func bwrapArgs(bwrap, name string, args, r, w, hd []string, localNet, gpu bool) 
 	}
 	argv = append(argv, "--chdir", w[0], "--")
 	return append(argv, append([]string{name}, args...)...)
+}
+
+// sandboxLinks makes the links on the way to the folders a plugin reads (r) again inside the
+// sandbox, where the home folders and /tmp start empty: bubblewrap binds a folder at its path and
+// makes the folders above it plain ones, so a link above it became a folder holding only what was
+// bound. On FX4 (Dec 3) the 3D Head's venv named its Python by uv's minor-version link,
+// ~/.local/share/uv/python/cpython-3.11-linux-x86_64-gnu, which pointed at cpython-3.11.17-…; bound
+// as a path through it, bin/ was all the link's folder held, so Python found no standard library
+// and stopped. Each such link is made again, pointing where it points (relative, so it reads the
+// same before and after bubblewrap moves into the sandbox's root), and a folder read through one is
+// bound by its real path instead. A link inside a folder bound whole, or outside the emptied
+// folders, is there as it is. Returns the links (target, where) and the folders to bind.
+func sandboxLinks(r []string) (links [][2]string, reads []string) {
+	var empty []string
+	for _, d := range []string{"/home", "/root", "/tmp", realHome()} {
+		if d != "" && d != "/" {
+			empty = append(empty, d, resolved(d))
+		}
+	}
+	in := func(p string, dirs []string) bool {
+		for _, d := range dirs {
+			if p == d || insideDir(d, p) {
+				return true
+			}
+		}
+		return false
+	}
+	var bound []string
+	for _, d := range r {
+		bound = append(bound, d, resolved(d))
+	}
+	held := func(link string) bool { // inside a folder bound whole, which holds the link itself
+		for _, d := range bound {
+			if d != link && insideDir(d, link) {
+				return true
+			}
+		}
+		return false
+	}
+	made := map[string]bool{}
+	for _, p := range r {
+		through := false
+		for _, l := range linksOnTheWay(p) {
+			link, real := l[0], l[1]
+			if !in(link, empty) || slices.Contains(empty, link) {
+				continue
+			}
+			through = true
+			if held(link) || made[link] {
+				continue
+			}
+			made[link] = true
+			to, err := filepath.Rel(filepath.Dir(link), real)
+			if err != nil {
+				to = real
+			}
+			links = append(links, [2]string{to, link})
+		}
+		if through {
+			p = resolved(p)
+		}
+		if !slices.Contains(reads, p) {
+			reads = append(reads, p)
+		}
+	}
+	return links, reads
+}
+
+// linksOnTheWay are the links met on the way to p, each with the real path it leads to.
+func linksOnTheWay(p string) [][2]string {
+	var out [][2]string
+	cur, rest := "/", strings.Split(strings.Trim(filepath.Clean(p), "/"), "/")
+	for len(rest) > 0 && rest[0] != "" && len(out) < 40 {
+		next := filepath.Join(cur, rest[0])
+		rest = rest[1:]
+		fi, err := os.Lstat(next)
+		if err != nil {
+			break
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		real, err := filepath.EvalSymlinks(next)
+		if err != nil {
+			break
+		}
+		out = append(out, [2]string{next, real})
+		cur = real
+	}
+	return out
 }
 
 // devDir is where the device nodes are (tests point it elsewhere).
