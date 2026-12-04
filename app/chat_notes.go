@@ -280,12 +280,26 @@ func chatSystemNote(st *ChatStart) string { return chatSystemNoteFor(st, false) 
 // chatSystemNoteFor is chatSystemNote for a chat that may show pictures from the web, or not
 // (chatPicturesOn): such a chat is also told how to ask for one (chatPicturesNote).
 func chatSystemNoteFor(st *ChatStart, pictures bool) string {
+	return chatSystemNoteHeads(st, pictures, false)
+}
+
+// chatSystemNoteHeads is chatSystemNoteFor for a chat whose messages hold a Head's reply
+// (heads, hasHeadReply): such a chat is also told that the Heads' work isn't the model's
+// (chatHeadsNote).
+func chatSystemNoteHeads(st *ChatStart, pictures, heads bool) string {
 	if st == nil {
 		return ""
 	}
 	note := "You're answering through Chimera, an app on this person's own computers.\n\n" + chatPagesNote
 	if pictures {
 		note += "\n\n" + chatPicturesNote
+	}
+	if heads {
+		note += "\n\n" + chatHeadsNote
+		if pictures {
+			note += chatHeadsPicturesNote
+		}
+		note += chatHeadsAskedNote
 	}
 	if block := notesBlock(st.Notes); block != "" {
 		note += "\n\n" + block
@@ -312,6 +326,79 @@ func chatSystemNoteFor(st *ChatStart, pictures bool) string {
 // wording ("…so you never need a link, a file or a picture in search results…", and "You won't see
 // the picture, so don't describe how it looks") did no better and named its example film twice.
 const chatPicturesNote = "Your reply can show pictures from the web, too, and should wherever a picture helps: a poster or cover for each film, show, book or album you suggest, and a picture of an animal, a place, a building or a product you describe. Start the line or list item about it with ![name](picture), naming the one thing it shows the way an encyclopedia names it (a film with its year, a product with its maker and model), for example: 1. ![The Odyssey (2026 film)](picture) **The Odyssey** (2026): … Chimera finds a picture of it on the web and shows it there (naming it is all it takes, with no link or search result needed); one on a line of its own is shown bigger. Don't write a link to a picture yourself, don't use this inside code or a page you write, and show at most 10 pictures in a reply."
+
+// chatHeadsNote tells a chat model, in a chat that holds a Head's reply, that the Heads' work
+// isn't its own (Dec 3). That day deepseek-r1:70b, given "add a goblin driving it" after two
+// Z-Image Turbo pictures, answered with a Head's reply of its own, a goblin in its words, and no
+// picture was made (the user's "Picture above test 4"): a Head's reply went to it as its own turn.
+// Replayed straight to Ollama as Chimera sent it, deepseek-r1:70b faked one in 19 of 20 replies (in
+// the Head's own form, or with a made-up picture link) and qwen3.8:27b in 20 of 20, thinking or not.
+// With this and each Head's reply as Chimera's line after the person's message (headReplyLine),
+// none did: qwen3.8:27b in 20 replies thinking and 20 not, gemma4:12b in 10 (10 of 10 before), each
+// saying it can't and giving words a picture tool could draw it from, and "nice, thanks!" still got
+// an ordinary answer. deepseek-r1:70b, gone from the Studio by then, wasn't asked with these words;
+// with the same line and the sentence worded a little differently it faked none in 10. Each alone
+// did much less (10 replies each, deepseek-r1:70b, qwen3.8:27b and qwen3.8:27b with thinking off:
+// the sentence alone faked in 1, 4 and 10, the line alone in 7, 6 and at least 5). The part on
+// ![name](picture) goes only where the chat is told it can show pictures from the web
+// (chatPicturesNote): with no such line a model wrote one for the goblin, which Chimera would look
+// for on the web.
+const (
+	chatHeadsNote         = "In this chat, some of the person's messages went to one of Chimera's tools (a Head) instead of you, and a line from Chimera after each says what the tool made. That work was the tool's, not yours: you can't make or change such pictures or 3D models yourself, or hand a request to a tool. When the person asks for one, never write a reply that says one was made"
+	chatHeadsPicturesNote = ", and don't use ![name](picture) for it (that only finds pictures of real things on the web)"
+	chatHeadsAskedNote    = ": say you can't make it yourself, and you may give the words a picture tool could draw it from."
+)
+
+// headReplyLine is a Head's reply as a chat model gets it in a chat with a start
+// (chatHistoryFor): Chimera's line, after the person's message the Head answered, saying which of
+// its tools that was and what it made, with the Head's own words quoted. It isn't a turn of the
+// model's own: whatever stands in its turn, the model writes again. As the model's turn, this very
+// line came back from deepseek-r1:70b in 10 of 10 replies, a goblin's picture in it.
+func headReplyLine(m SessionMessage) string {
+	name := m.Model
+	if name == "" {
+		name = m.Plugin
+	}
+	var files []string
+	for _, f := range m.Files {
+		files = append(files, f.Name+" ("+headFileWord(f)+")")
+	}
+	line := "[Chimera: this message went to " + name + ", one of Chimera's tools (a Head), not to you."
+	if len(files) > 0 {
+		return line + " It made " + andList(files) + " and said: “" + strings.TrimSpace(m.Content) + "”]"
+	}
+	return line + " It said: “" + strings.TrimSpace(m.Content) + "”]"
+}
+
+// headFileWord is what a file a Head made is, in a few words.
+func headFileWord(f SessionFile) string {
+	name := strings.ToLower(f.Name)
+	switch {
+	case strings.HasPrefix(f.MIME, "image/") && f.Width > 0 && f.Height > 0:
+		return fmt.Sprintf("a %d×%d picture", f.Width, f.Height)
+	case strings.HasPrefix(f.MIME, "image/"):
+		return "a picture"
+	case strings.HasPrefix(f.MIME, "video/") || strings.HasSuffix(name, ".mp4") || strings.HasSuffix(name, ".webm") || strings.HasSuffix(name, ".mov"):
+		return "a video"
+	case modelOrVideo(f):
+		return "a 3D model"
+	case strings.HasPrefix(f.MIME, "audio/"):
+		return "a sound"
+	case strings.HasPrefix(f.MIME, "text/html"):
+		return "a page"
+	}
+	return "a file"
+}
+
+// hasHeadReply says whether a chat's messages, as they're sent, hold a Head's finished reply.
+func hasHeadReply(msgs []SessionMessage) bool {
+	for _, m := range msgs {
+		if m.Role == "assistant" && m.Plugin != "" && m.Status != "pending" && m.Status != "error" && m.Content != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // chatPicturesOn says whether a chat's replies may show pictures from the web: web search on in
 // Settings, the chat not kept off the web, and the message not sent Offline.

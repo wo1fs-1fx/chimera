@@ -413,10 +413,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			g.app.skills.MarkUsed(user.Skills...)
 		}
 	} else {
-		history = chatHistory(compactedMessages(sess))
-		if sys := chatSystemNoteFor(sess.Start, g.app.chatPicturesOn(sess, req)); sys != "" {
-			history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
-		}
+		history = g.app.chatSent(sess, req)
 		// Skills for a model with no tools (skills_pick.go): a message answered again keeps
 		// what it went with (skills or none); a new or changed one is looked at before its reply.
 		// One that called skills by name and went without (the model couldn't hold them) is
@@ -789,11 +786,35 @@ func buildHistory(msgs []SessionMessage) []ChatMessage {
 
 // chatHistory is the chat as a chat model gets it: buildHistory's, with the line
 // each of your messages went with when your notes had changed, and the skills
-// Chimera gave it.
-func chatHistory(msgs []SessionMessage) []ChatMessage {
+// Chimera gave it. It's what a chat from before notes gets (chatHistoryFor with no start).
+func chatHistory(msgs []SessionMessage) []ChatMessage { return chatHistoryFor(msgs, nil) }
+
+// chatSent is a chat as a chat model gets it (on Ollama, here or on another computer): the system
+// note it starts with, if any, then its messages (chatHistoryFor), for a message sent as req.
+func (a *App) chatSent(sess *Session, req chatReq) []ChatMessage {
+	sent := compactedMessages(sess)
+	history := chatHistoryFor(sent, sess.Start)
+	if sys := chatSystemNoteHeads(sess.Start, a.chatPicturesOn(sess, req), hasHeadReply(sent)); sys != "" {
+		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
+	}
+	return history
+}
+
+// chatHistoryFor is chatHistory for a chat with this start: in a chat that has one, a Head's
+// reply isn't a turn of the model's own but Chimera's line after the message it answered
+// (headReplyLine). A chat from before notes (no start) gets what it always got.
+func chatHistoryFor(msgs []SessionMessage, st *ChatStart) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "") {
+			continue
+		}
+		if st != nil && m.Role == "assistant" && m.Plugin != "" {
+			if n := len(out); n > 0 && out[n-1].Role == "user" {
+				out[n-1].Content = withNotesLine(out[n-1].Content, headReplyLine(m))
+			} else {
+				out = append(out, ChatMessage{Role: "user", Content: headReplyLine(m)})
+			}
 			continue
 		}
 		content := m.Content
@@ -1141,10 +1162,7 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 		g.forgetLater(next.gen)
 		return
 	}
-	history := chatHistory(compactedMessages(sess))
-	if sys := chatSystemNoteFor(sess.Start, g.app.chatPicturesOn(sess, next.req)); sys != "" {
-		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)
-	}
+	history := g.app.chatSent(sess, next.req)
 	next.gen.minRoom = skillRoom(sess.Messages)
 	go g.run(next.gen, next.req, history)
 }

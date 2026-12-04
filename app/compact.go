@@ -120,6 +120,9 @@ func compactTranscript(sess *Session, from, upto int) string {
 			if m.Model != "" {
 				who += " (" + m.Model + ")"
 			}
+			if m.Plugin != "" { // a Head's reply: its tool's work, not the model's (headReplyLine)
+				who = "Chimera's tool " + m.Model + " (a Head), not the model"
+			}
 		}
 		body := m.Content
 		if m.Role == "user" && m.FilesNote != "" {
