@@ -1316,10 +1316,10 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 		a.Requester, a.RequesterDevice = "the network", "library"
 	}
 	if st.Kind == "" || st.Kind == "chat" {
-		max := 0
+		max, engine := 0, false
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.RunModel) {
-				max = m.CtxMax
+				max, engine = m.CtxMax, m.Engine
 			}
 		}
 		a.NumCtx = ctxBucket(st.NeedCtx, max)
@@ -1327,6 +1327,12 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 		// Only where the window holds what the step needs: a chat longer than this
 		// computer's window is still answered, its start dropped as before.
 		a.NoShift = st.NoShift && st.NeedCtx <= a.NumCtx
+		// And a chat's reply stops at its window even where that computer's Ollama
+		// doesn't (replyCap); options reach every worker's Ollama, older ones too. Not
+		// for a lent engine, whose num_predict is the asker's Longest reply.
+		if st.NoShift && !engine {
+			a.Options = withReplyCap(a.Options, a.NumCtx, st.Messages)
+		}
 	}
 	return a
 }

@@ -154,7 +154,7 @@ Six tabs run along the top.
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
-| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
+| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves; with no limit set, a reply still stops once it has filled the model's window, so a model that repeats itself can't run on for minutes), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
 
 **The message box in Chat:**
 

@@ -213,6 +213,9 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	for k, v := range req.Options {
 		opts[k] = v
 	}
+	if req.NoShift { // a chat: it stops at its window even where Ollama doesn't (replyCap)
+		opts = withReplyCap(opts, numCtx, req.Messages)
+	}
 	turn := chatTurn{Options: opts, Format: req.Format, KeepAlive: "15m", Think: req.Think,
 		NoShift: req.NoShift && req.NeedCtx <= numCtx} // as the hub does (assignmentFor)
 	if !m.HasCap("thinking") {

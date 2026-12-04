@@ -81,6 +81,38 @@ func cutNote(noAnswer bool, replyMax, tokens int) string {
 	return "It stopped where its window filled up. Ask it to go on."
 }
 
+// replyCap is the longest a chat's reply on an Ollama model may run when nothing else caps
+// it (no Longest reply in Settings): what its window leaves after the chat. Ollama's shift
+// false alone doesn't stop every model there: on Dec 4 2026, with Ollama 0.40.21, the
+// Studio's qwen3.8:27b (an MLX model, whose runner ignores num_ctx) wrote 8,892 tokens in a
+// 512-token window with shift false, and a bench chat with Thinking off repeated its five
+// answers for 11 minutes (about 60,000 tokens) in an 8K one; num_predict stopped it where
+// asked. The chat is counted at 4 bytes a token, fewer tokens than Ollama counts (on
+// qwen3.8, prose was 3.9 bytes a token, Go 3.5, HTML 2.9), so the cap is never short of
+// what the window holds: where shift false works the window still decides. A chat longer
+// than its window keeps a quarter of it for the reply.
+func replyCap(numCtx int, msgs []ChatMessage) int {
+	n := 0
+	for _, m := range msgs {
+		n += len(m.Content) / 4
+	}
+	return max(numCtx-n, numCtx/4)
+}
+
+// withReplyCap is opts with num_predict set to replyCap when nothing has set one (a copy:
+// opts may be a step's own map), for a chat that asked to stop at its window.
+func withReplyCap(opts map[string]any, numCtx int, msgs []ChatMessage) map[string]any {
+	if _, ok := opts["num_predict"]; ok || numCtx <= 0 {
+		return opts
+	}
+	out := make(map[string]any, len(opts)+1)
+	for k, v := range opts {
+		out[k] = v
+	}
+	out["num_predict"] = replyCap(numCtx, msgs)
+	return out
+}
+
 // replyMaxOK is a Longest reply setting as it's kept: 0 (up to its window), else 1,024 to
 // 262,144 tokens.
 func replyMaxOK(n int) int {

@@ -109,6 +109,16 @@ func (o *thinkOllama) sent() (last, before map[string]any) {
 	return last, before
 }
 
+// capOf is the cap replyCap gives the messages req sent in a window of numCtx.
+func capOf(req map[string]any, numCtx int) float64 {
+	var msgs []ChatMessage
+	for _, m := range req["messages"].([]any) {
+		c, _ := m.(map[string]any)["content"].(string)
+		msgs = append(msgs, ChatMessage{Content: c})
+	}
+	return float64(replyCap(numCtx, msgs))
+}
+
 func optNum(req map[string]any, k string) float64 {
 	o, _ := req["options"].(map[string]any)
 	f, _ := o[k].(float64)
@@ -143,8 +153,13 @@ func TestOllamaChatsThinkAsAskedAndStopAtTheirWindow(t *testing.T) {
 	}
 
 	m, req := ask(chatReq{Model: "qwen3:14b", Thinking: "off"})
-	if req["think"] != false || req["shift"] != false || optNum(req, "num_ctx") != 8192 || optNum(req, "num_predict") != 0 || m.ThinkLevel != "off" {
+	if req["think"] != false || req["shift"] != false || optNum(req, "num_ctx") != 8192 || m.ThinkLevel != "off" {
 		t.Fatalf("thinking off: %v, the reply %+v", req, m)
+	}
+	// With no Longest reply set, the reply is still held to what its window leaves
+	// (replyCap): an MLX model's Ollama runner ignores the window and shift false.
+	if got := optNum(req, "num_predict"); got != capOf(req, 8192) || got < 7000 || got >= 8192 {
+		t.Fatalf("no cap at the window: %v of 8192", got)
 	}
 	for _, choice := range []string{"", "on", "low"} { // the model as it is
 		// thinking needs room of its own (thinkRoom): 32K, not the 8K the words alone ask for
@@ -164,8 +179,8 @@ func TestOllamaChatsThinkAsAskedAndStopAtTheirWindow(t *testing.T) {
 		}
 	}
 	// A chat longer than its window is still answered, its start dropped as before.
-	if _, req := ask(chatReq{Model: "small:4b", Message: strings.Repeat("a long chat ", 2600)}); req["shift"] != nil || optNum(req, "num_ctx") != 8192 {
-		t.Fatalf("longer than the window: %v", req["shift"])
+	if _, req := ask(chatReq{Model: "small:4b", Message: strings.Repeat("a long chat ", 2600)}); req["shift"] != nil || optNum(req, "num_ctx") != 8192 || optNum(req, "num_predict") != 2048 {
+		t.Fatalf("longer than the window: %v, %v", req["shift"], req["options"])
 	}
 	// The longest reply in Settings, and a reply that stops short.
 	a.updateConfig(func(c *Config) { c.ReplyMax = 4096 })
@@ -176,7 +191,7 @@ func TestOllamaChatsThinkAsAskedAndStopAtTheirWindow(t *testing.T) {
 	}
 	a.updateConfig(func(c *Config) { c.ReplyMax = 0 })
 	o.next("", "Let me think about this. ", "length", 31000)
-	if m, req := ask(chatReq{Model: "qwen3:14b"}); optNum(req, "num_predict") != 0 || !m.Cut ||
+	if m, req := ask(chatReq{Model: "qwen3:14b"}); optNum(req, "num_predict") != capOf(req, 32768) || !m.Cut ||
 		m.Note != "It was still thinking when its window filled up, so it never answered. Turn Thinking off for this model and send it again." {
 		t.Fatalf("thought until the window was full: %q", m.Note)
 	}
@@ -199,8 +214,25 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 	}
 	st := step("off", 5000)
 	h.assignLocked(st, w, "qwen3:14b")
-	if a := h.assignmentFor(st, w); a.Think != "off" || !a.NoShift || a.NumCtx != 8192 {
+	if a := h.assignmentFor(st, w); a.Think != "off" || !a.NoShift || a.NumCtx != 8192 || a.Options["num_predict"] != 8192 {
 		t.Fatalf("assigned %+v", a)
+	}
+	// The cap the hub sends goes on a copy: the step's own options stay as they were.
+	st.Messages, st.Options = []ChatMessage{{Role: "user", Content: strings.Repeat("abcd", 1000)}}, map[string]any{"temperature": 0.5}
+	if a := h.assignmentFor(st, w); a.Options["num_predict"] != 8192-1000 || a.Options["temperature"] != 0.5 || len(st.Options) != 1 {
+		t.Fatalf("the cap from 1,000 tokens of chat: %v (the step's own %v)", a.Options, st.Options)
+	}
+	st.Options = map[string]any{"num_predict": 4096} // the asker's Longest reply wins
+	if a := h.assignmentFor(st, w); a.Options["num_predict"] != 4096 {
+		t.Fatalf("the Longest reply: %v", a.Options)
+	}
+	st.Options = nil
+	w.models = append(w.models, ModelInfo{Name: "flash", CtxMax: 131072, Engine: true})
+	if a := h.assignmentFor(&hubStep{ID: "s2", RunModel: "flash", NoShift: true, NeedCtx: 5000}, w); a.Options["num_predict"] != nil {
+		t.Fatalf("a lent engine got a cap at a window it doesn't have: %v", a.Options)
+	}
+	if a := h.assignmentFor(&hubStep{ID: "s3", RunModel: "qwen3:14b", NeedCtx: 5000}, w); a.Options["num_predict"] != nil {
+		t.Fatalf("a step that isn't a chat got a cap: %v", a.Options)
 	}
 	if st.Note != "Studio Mac runs an older Chimera that can't pass the Thinking choice on, so qwen3:14b thinks as it always does there. Update Chimera on Studio Mac to have it." {
 		t.Fatalf("an older worker: %q", st.Note)
@@ -212,8 +244,9 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 		t.Fatalf("a worker that passes it on: %q", st.Note)
 	}
 	st = step("", 40000)
+	st.Messages = []ChatMessage{{Role: "user", Content: strings.Repeat("a long chat ", 10000)}} // 120,000 bytes
 	h.assignLocked(st, w, "qwen3:14b")
-	if a := h.assignmentFor(st, w); a.Think != "" || a.NoShift || a.NumCtx != 32768 || st.Note != "" {
+	if a := h.assignmentFor(st, w); a.Think != "" || a.NoShift || a.NumCtx != 32768 || a.Options["num_predict"] != 32768/4 || st.Note != "" {
 		t.Fatalf("longer than its window: %+v %q", a, st.Note)
 	}
 	for _, d := range h.snapshotLocked(asker).Devices { // what the page reads to say so before sending
@@ -271,7 +304,7 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 	if m := ask("qwen3:14b", "off"); m.Status != "" || m.Content != "ok" || m.Note != "" || m.ThinkLevel != "off" {
 		t.Fatalf("the reply from the other computer: %+v", m)
 	}
-	if last, _ := o.sent(); last["think"] != false || last["shift"] != false || optNum(last, "num_ctx") != 8192 {
+	if last, _ := o.sent(); last["think"] != false || last["shift"] != false || optNum(last, "num_ctx") != 8192 || optNum(last, "num_predict") != capOf(last, 8192) {
 		t.Fatalf("the other computer's Ollama got %v", last)
 	}
 	if m := ask("llama3.1:8b", "off"); m.Status != "" || m.Content != "ok" {
@@ -305,5 +338,30 @@ func TestThinkingChoicesAndTheRoomForAPage(t *testing.T) {
 	}
 	if got := pageRoom(h[:1]); got != 0 {
 		t.Fatalf("no page yet: %d", got)
+	}
+}
+
+// A worker whose hub sends no cap with a chat (a hub from before replyCap) caps it itself;
+// one the hub capped, or the asker's Longest reply, is left as it came.
+func TestAWorkerCapsAChatsReplyAtItsWindow(t *testing.T) {
+	msgs := []ChatMessage{{Role: "system", Content: strings.Repeat("x", 400)}, {Role: "user", Content: strings.Repeat("y", 3600)}}
+	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs}); o["num_predict"] != 8192-1000 || o["num_ctx"] != 8192 {
+		t.Fatalf("an old hub's chat: %v", o)
+	}
+	in := map[string]any{"num_predict": 4096.0}
+	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs, Options: in}); o["num_predict"] != 4096.0 {
+		t.Fatalf("the Longest reply: %v", o)
+	}
+	if o := stepOptions(&Assignment{NumCtx: 8192, Messages: msgs}); o["num_predict"] != nil {
+		t.Fatalf("a step that isn't a chat, or longer than the window: %v", o)
+	}
+	// A chat as long as its window still keeps a quarter of it for the reply.
+	if got := replyCap(8192, []ChatMessage{{Content: strings.Repeat("z", 40000)}}); got != 2048 {
+		t.Fatalf("a chat longer than its window: %d", got)
+	}
+	// Counted at 4 bytes a token, fewer than Ollama counts, so the window still decides
+	// where shift false works: never short of what it holds.
+	if got := replyCap(32768, []ChatMessage{{Content: strings.Repeat("w", 8000)}, {Content: "hi"}}); got != 32768-2000 {
+		t.Fatalf("the cap: %d", got)
 	}
 }

@@ -655,6 +655,23 @@ func (n *Node) setPaused(reason string) {
 	}
 }
 
+// stepOptions is what a chat step's Ollama gets as options: the step's own, its window,
+// and for a chat that stops at its window a cap at it (replyCap), which a hub from before
+// replyCap doesn't send.
+func stepOptions(a *Assignment) map[string]any {
+	opts := map[string]any{}
+	for k, v := range a.Options {
+		opts[k] = v
+	}
+	if a.NumCtx > 0 {
+		opts["num_ctx"] = a.NumCtx
+	}
+	if a.NoShift {
+		opts = withReplyCap(opts, a.NumCtx, a.Messages)
+	}
+	return opts
+}
+
 func (n *Node) runStep(c *HubClient, a *Assignment) {
 	ctx, cancel := context.WithCancel(context.Background())
 	label := a.Model
@@ -742,13 +759,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		}
 
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
-		opts := map[string]any{}
-		for k, v := range a.Options {
-			opts[k] = v
-		}
-		if a.NumCtx > 0 {
-			opts["num_ctx"] = a.NumCtx
-		}
+		opts := stepOptions(a)
 		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: "15m", Think: a.Think, NoShift: a.NoShift}
 		stats, err := n.app.ollama.Client().ChatStreamTurn(ctx, a.Model, a.Messages, turn, func(cs, ts string) {
 			out.add(cs, ts)
