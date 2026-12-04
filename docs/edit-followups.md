@@ -128,7 +128,9 @@ auto-join off.
     message, as it does to a chat model when no page is sent to put edits in. An engine's later
     turns send that line too, never the one asking for edits: it's sent each reply as the chat
     shows it, with the whole page. Before, only a chat model got the line, so an engine or a long
-    task asked to fix a page was asked for no page at all.
+    task asked to fix a page was asked for no page at all. The context panel counts what's sent
+    the same way: it counted an engine without tools as a chat model, and left the line out for
+    one with tools.
   - Edit requests go with thinking off on 12B-and-up models, at the window the chat already uses,
     so the model isn't loaded again.
   - **Change it** under the newest page is the only way to ask for a typed change as edits.

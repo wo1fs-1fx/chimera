@@ -2837,10 +2837,15 @@ function editTold(m) {
   return "Sent asking for the whole page again";
 }
 
-// What's sent of a reply (asked: the line on the page its message went with): an edited reply goes as
-// the model wrote it when its message asked for edits, else as the chat shows it (page_edit.go).
-function replySent(m, asked, tools) {
-  return !tools && m.edits && /^Don't write the page out again/.test(asked || "") ? m.edits : m.content;
+// What's sent of a reply (asked: the line on the page its message went with): to a chat model, an
+// edited reply goes as the model wrote it when its message asked for edits; to an engine, with tools
+// or not, and otherwise, as the chat shows it (page_edit.go, engineHistory in chat.go).
+function replySent(m, asked, engine) {
+  return !engine && m.edits && /^Don't write the page out again/.test(asked || "") ? m.edits : m.content;
+}
+// The line on the page a message is sent with: an engine is sent any but the one asking for edits.
+function editLineSent(m, engine) {
+  return engine && /^Don't write the page out again/.test(m.edit_line || "") ? "" : m.edit_line || "";
 }
 
 // What a reply's edits were, under it: Chimera showed the whole page they made, and later
@@ -4382,11 +4387,12 @@ function ctxSteps(e) {
   return steps.sort((a, b) => a - b);
 }
 // What the chat sends, part by part, counted the way Chimera counts it (3 characters a token,
-// 64 more a message): your messages (with their notes and room lines), notes on your files,
-// its replies, and only with tools its thinking and tool rounds (earlier thinking not with
-// thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
-// and what you're typing.
-function chatParts(tools) {
+// 64 more a message): your messages (with their notes, room lines and lines on the page), notes on
+// your files, its replies, and only with tools its thinking and tool rounds (earlier thinking not
+// with thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
+// and what you're typing. An engine (engine), with tools or not, is sent edited replies as the
+// chat shows them, and no line asking for edits.
+function chatParts(tools, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
@@ -4406,13 +4412,13 @@ function chatParts(tools) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.edit_line && !tools ? `\n\n${m.edit_line}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       if (tools && m.room_line) p.mine += 64;
       continue;
     }
-    p.replies += est(replySent(m, asked, tools));
+    p.replies += est(replySent(m, asked, engine));
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
@@ -4462,7 +4468,7 @@ function renderContext(e, preview) {
     composerWarn("ctx", "");
     // An Ollama chat, or one on another computer's model: Chimera's own note and your notes as a
     // system message (none for a chat from before notes), then the chat. Its window is the model's.
-    const p = chatParts(false), legacy = cs && cs.legacy;
+    const p = chatParts(false, false), legacy = cs && cs.legacy;
     const vals = { ...p, system: legacy ? 0 : S.chat_note_tokens || 0, notes: legacy || notesOff ? 0 : cs ? cs.notes_tokens || 0 : S.notes_tokens || 0 };
     const total = CTX_PARTS.reduce((n, [k]) => n + (vals[k] || 0), 0);
     setHTML($("#rail-ctx-break"), `<p class="rail-note">This chat sends about ${ctxNum(total)} tokens. How much of it a model holds depends on the model and the computer that answers.</p>${ctxBreakHTML(vals, 0)}`);
@@ -4485,7 +4491,7 @@ function renderContext(e, preview) {
   if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
   else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
-  const parts = chatParts(tools);
+  const parts = chatParts(tools, true);
   const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT, left = ctx - used - 512;
   const pct = Math.min(100, Math.round((100 * used) / ctx));
   const level = $("#sel-think").value;

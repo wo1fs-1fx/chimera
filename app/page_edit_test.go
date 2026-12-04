@@ -217,6 +217,58 @@ func TestWhatItWroteCountsEveryEdit(t *testing.T) {
 	}
 }
 
+// The context panel counts what a chat sends as it's sent: to a chat model, an edited reply as the
+// model wrote it when its message asked for edits, and every line on the page; to an engine, with
+// tools or not, each reply as the chat shows it, and no line asking for edits, as engineHistory
+// sends them. It counted an engine without tools as a chat model, and left out an engine's line
+// asking for the whole page when it had tools (Dec 4). app.js runs with Node.
+func TestTheContextCountsWhatAnEngineIsSent(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	raw := "<<<<<<< FIND\na\n=======\nb\n>>>>>>> END"
+	shown := "Fixed.\n\n```html\n" + editTestPage + "\n```"
+	type m struct {
+		Role     string `json:"role"`
+		Content  string `json:"content,omitempty"`
+		Edits    string `json:"edits,omitempty"`
+		EditLine string `json:"edit_line,omitempty"`
+	}
+	cases := []struct {
+		M      m      `json:"m"`
+		Asked  string `json:"asked"`
+		Engine bool   `json:"engine"`
+		want   string
+	}{
+		{M: m{Role: "assistant", Content: shown, Edits: raw}, Asked: pageEditAsk, want: raw},
+		{M: m{Role: "assistant", Content: shown, Edits: raw}, Asked: pageEditAsk, Engine: true, want: shown},
+		{M: m{Role: "assistant", Content: shown, Edits: raw}, Asked: pageTypedAsk, want: shown},
+		{M: m{Role: "user", Content: "Change the headline", EditLine: pageEditAsk}, want: pageEditAsk},
+		{M: m{Role: "user", Content: "Change the headline", EditLine: pageEditAsk}, Engine: true, want: ""},
+		{M: m{Role: "user", Content: "Fix that.", EditLine: pageWholeAsk}, Engine: true, want: pageWholeAsk},
+		{M: m{Role: "user", Content: "thanks", EditLine: pageTypedAsk}, Engine: true, want: pageTypedAsk},
+	}
+	b, _ := json.Marshal(map[string]any{"sent": cases})
+	file := filepath.Join(t.TempDir(), "cases.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, "testdata/web_change_test.js", file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var got struct{ Sent []string }
+	if err := json.Unmarshal(out, &got); err != nil || len(got.Sent) != len(cases) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for i, c := range cases {
+		if got.Sent[i] != c.want {
+			t.Errorf("%s (asked %.20q, engine %v) counted as sent:\n%.60q\nnot\n%.60q", c.M.Role, c.Asked, c.Engine, got.Sent[i], c.want)
+		}
+	}
+}
+
 // A whole page written instead of edits is taken as it is, also when its words name the form it was
 // asked for. The mention was read as an edit it couldn't read, so the whole page was asked for again,
 // and the first page kept as edits that didn't fit (Dec 4).

@@ -3,7 +3,8 @@
 // reply, and under which reply of each chat syncChange shows Change it, with the tools shown there.
 // The test holds these against pageInReply and newestPage: Change it is to sit under the reply
 // whose page a change goes into, or under none; and Ask it to fix that is to ask for edits under
-// that reply only. And how many edits fillEdits says each of the edits given was.
+// that reply only. And how many edits fillEdits says each of the edits given was, and what the
+// context panel counts as sent of each message given, to a chat model and to an engine.
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -42,7 +43,7 @@ function reply(m, i, compacted) {
     q: (sel) => { if (!(sel in parts)) throw new Error(`syncChange looks for ${sel}: add it here`); return parts[sel]; } };
 }
 
-const out = { holds: [], under: [], tools: [], fix: [], counts: [] };
+const out = { holds: [], under: [], tools: [], fix: [], counts: [], sent: [] };
 for (const content of cases.replies || []) out.holds.push(!!holdsPage({ role: "assistant", content }));
 // A model's reply can hold a long run of spaces: reading it takes milliseconds, not seconds.
 const t0 = Date.now();
@@ -65,4 +66,7 @@ for (const raw of cases.edits || []) {
   fillEdits({ q: () => det }, { edits_failed: raw });
   out.counts.push(+/\d+/.exec(summary.textContent)[0]);
 }
+// What's counted as sent of a message (its line on the page) or a reply (asked: its message's line).
+const { replySent, editLineSent } = new Function(take("replySent") + "\n" + take("editLineSent") + "\nreturn { replySent, editLineSent };")();
+for (const c of cases.sent || []) out.sent.push(c.m.role === "user" ? editLineSent(c.m, c.engine) : replySent(c.m, c.asked, c.engine));
 console.log(JSON.stringify(out));
