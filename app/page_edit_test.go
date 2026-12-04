@@ -559,6 +559,21 @@ func TestTheWordsAnEditTookOff(t *testing.T) {
 			t.Errorf("%s: %v, took off %q, want %q", c.name, r.Misses, r.Removed, c.gone)
 		}
 	}
+	// A tag with a stray quote in it is still a tag: the note names its words, not its markup.
+	typo := strings.NewReplacer(`<a href="#shop">Shop</a>`, `<a href="#shop" target="_blank"">Shop</a>`,
+		"  <h1>Catch the stars</h1>", "  <h1 title='Don't stop'>Catch the stars</h1>").Replace(editTestPage)
+	nav := `  <nav class="bar"><a href="#">Home</a> <a href="#shop" target="_blank"">Shop</a> <a href="#help">Help</a> <span class="ribbon">Free returns for 30 days</span></nav>`
+	for _, c := range []struct {
+		e    pageEdit
+		gone []string
+	}{
+		{pageEdit{Find: nav, Replace: strings.Replace(nav, ` <a href="#shop" target="_blank"">Shop</a>`, "", 1)}, []string{"Shop"}},
+		{pageEdit{Find: "  <h1 title='Don't stop'>Catch the stars</h1>", Replace: ""}, []string{"Catch the stars"}},
+	} {
+		if r := editPage(typo, []pageEdit{c.e}); len(r.Misses) > 0 || !slices.Equal(r.Removed, c.gone) {
+			t.Errorf("a tag with a stray quote: %v, took off %q, want %q", r.Misses, r.Removed, c.gone)
+		}
+	}
 }
 
 // A code block of edits isn't a page, even with <body> in what it finds.

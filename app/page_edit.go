@@ -208,7 +208,7 @@ func unreadMark(reply string, read map[int]bool) string {
 		switch {
 		case read[a] || page && a >= pageFrom && a < pageTo:
 			continue
-		case pageOpenRe.MatchString(reply[from : from+len(line)]) && strings.TrimSpace(reply[from:a]) == "":
+		case pageOpenRe.MatchString(reply[from:from+len(line)]) && strings.TrimSpace(reply[from:a]) == "":
 			continue // an edit that isn't finished
 		case mark != nil && strings.TrimSpace(reply[from:a]) != "" && strings.IndexFunc(reply[a+mark[1]:from+len(line)], unicode.IsLetter) >= 0:
 			continue // words naming the form
@@ -789,8 +789,10 @@ func dropsLines(find, repl []string) bool {
 
 var (
 	pageHiddenRe = regexp.MustCompile(`(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->`)
-	// a tag, with any > in its quoted values (onclick="cards.forEach(c => c.flip())")
-	pageTagRe = regexp.MustCompile(`<[a-zA-Z/!?](?:[^>"']|"[^"]*"|'[^']*')*>`)
+	// a tag, with any > in its quoted values (onclick="cards.forEach(c => c.flip())"); or, when a
+	// stray quote leaves none that close before the next tag (target="_blank"", title='Don't'), to
+	// its first >, as a tag
+	pageTagRe = regexp.MustCompile(`<[a-zA-Z/!?](?:[^<>"']|"[^<"]*"|'[^<']*')*>|<[a-zA-Z/!?][^>]*>`)
 )
 
 // pageRuns is a page's visible text, as the runs of it between its tags: not its scripts,
