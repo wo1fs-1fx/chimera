@@ -1615,6 +1615,34 @@ func TestAChangeToOnePageLeavesTheOtherWhole(t *testing.T) {
 	}
 }
 
+// In a chat with another page sent whole, edits sent all the same for a message typed as usual
+// don't say which page they're for, and the message isn't read: they're kept out, and the whole
+// page is asked for. A change typed about snake.html, after one to tetris.html, went into tetris,
+// which was played and became the page as it stands now, and snake stayed as it was (Dec 4).
+func TestEditsSentAnywayInAChatWithAnotherPageAskForTheWholePage(t *testing.T) {
+	c := newEditChat(t)
+	snake := strings.NewReplacer("Star Dodger", "Snake", "Catch the stars", "Eat the apples").Replace(editTestPage)
+	tetris := strings.NewReplacer("Star Dodger", "Tetris", "Catch the stars", "Stack the blocks").Replace(editTestPage)
+	c.o.answer("Snake.\n\n**snake.html**\n\n```html\n" + snake + "\n```")
+	c.ask(chatReq{Message: "make a snake game"})
+	c.o.answer("Tetris.\n\n**tetris.html**\n\n```html\n" + tetris + "\n```")
+	c.ask(chatReq{Message: "now make a separate tetris game in its own file"})
+	c.o.answer("Headline.\n\n<<<<<<< FIND\n  <h1>Stack the blocks</h1>\n=======\n  <h1>Stack them all</h1>\n>>>>>>> END")
+	if _, r := c.ask(chatReq{Message: "Change the headline to Stack them all", Edits: true}); r.Edits == "" {
+		t.Fatalf("the change to tetris didn't go in: %q", r.Note)
+	}
+	blue := "Snake hazards are blue now.\n\n<<<<<<< FIND\n    const COLORS = { hazard: \"#f55\", star: \"#fc3\" };\n=======\n    const COLORS = { hazard: \"#36f\", star: \"#fc3\" };\n>>>>>>> END"
+	blueSnake := strings.Replace(snake, `hazard: "#f55"`, `hazard: "#36f"`, 1)
+	c.o.answer(blue, "Blue.\n\n**snake.html**\n\n```html\n"+blueSnake+"\n```")
+	before := c.o.count()
+	_, reply := c.ask(chatReq{Message: "in the snake game, make the hazards blue"})
+	sent, _ := c.o.requests(1)
+	if p, _ := pageInReply(reply.Content); p != blueSnake || c.o.count() != before+2 || reply.EditsFailed != blue || reply.Edits != "" ||
+		!strings.HasSuffix(sent[0][len(sent[0])-1].Content, pageWholeAsk) || !strings.Contains(reply.Note, "another page") {
+		t.Fatalf("%d requests, failed %v, %q\n%s", c.o.count()-before, reply.EditsFailed == blue, reply.Note, reply.Content)
+	}
+}
+
 // Ask it to fix that's message as the version before edits wrote it asks for the whole page in
 // its own words: from a chat saved then, or a tab not reloaded since, it goes as it is, with the
 // thinking picked. It went as a request for edits too, after its own "send the whole page again",
@@ -1622,12 +1650,19 @@ func TestAChangeToOnePageLeavesTheOtherWhole(t *testing.T) {
 // said to be written "instead of edits" (the review, Dec 3).
 func TestAFixAskingForTheWholePageGoesAsItIs(t *testing.T) {
 	found := pageFixAsk + " Chimera played it in a hidden Chrome (pressed keys) and found:\n- console error: the whole page failed to send its score\n\n"
+	// Only the version before's own words: words added to the message aren't read, either way. Any
+	// that named the whole page after send, give or show counted, so these went with no line at all
+	// (Dec 4).
 	for text, want := range map[string]bool{
-		found + "Fix that and send the whole page again, as one HTML file.": true,
-		found + "Fix that.\n\nThen rewrite the whole page.":                 true,
+		found + "Fix that and send the whole page again, as one HTML file.":   true,
+		found + "Fix that and send the whole page again, as one HTML file.\n": true,
 		found + "Fix that.": false, // a problem that says "whole page" isn't asking
-		found + "Fix that, and keep the whole page dark.": false,
-		"Send the whole page again.":                      false, // not Ask it to fix that's
+		found + "Fix that, and keep the whole page dark.":                     false,
+		found + "Fix that.\n\nThen rewrite the whole page.":                   false,
+		found + "Fix that, and give the whole page a dark background.":        false,
+		found + "Fix that, and make the menu show on the whole page.":         false,
+		found + "Fix that. Don't send the whole page, just the edits.":        false,
+		"Send the whole page again.":                                          false, // not Ask it to fix that's
 	} {
 		if fixAsksWholePage(text) != want {
 			t.Errorf("asks for the whole page: %v\n%s", !want, text)

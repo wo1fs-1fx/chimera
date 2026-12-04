@@ -411,7 +411,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			if user.EditLine == "" && user.By != byChimera && !whole {
 				user.EditLine = pageTypedAsk
 			}
-			gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), line: user.EditLine}
+			gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), line: user.EditLine, others: sent.Others}
 		}
 		if sent.Attach {
 			gen.pageAfter = estimateTokens(sent.Page)
@@ -1019,7 +1019,7 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 		next.gen.pageAfter = estimateTokens(sent.Page)
 	}
 	if sent.OnePage && sent.Page != "" { // edits sent for the whole game go into that page (page_edit.go)
-		next.gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content)}
+		next.gen.editAnyway = &pageEditJob{base: sent.Page, label: pageLabel(msgs[sent.At].Content), others: sent.Others}
 	}
 	if sys := chatSystemNote(sess.Start); sys != "" {
 		history = append([]ChatMessage{{Role: "system", Content: sys}}, history...)

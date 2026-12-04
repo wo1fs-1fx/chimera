@@ -197,26 +197,19 @@ func asksForFix(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), pageFixAsk)
 }
 
-// fixAsksWholePage says whether Ask it to fix that's message asks for the whole page in its own
-// words, as the version before edits wrote it ("Fix that and send the whole page again, as one
-// HTML file."): from a chat saved then, or a tab not reloaded since, or changed to ask so. It goes
-// as it is, with the thinking picked: not as a change answered with edits, nor with a line asking
-// for the whole page again (page_edit.go). The problems it lists, one per "- " line, don't count.
-func fixAsksWholePage(text string) bool {
-	if !asksForFix(text) {
-		return false
-	}
-	for _, l := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(l), "- ") && wholePageAskRe.MatchString(l) {
-			return true
-		}
-	}
-	return false
-}
+// fixWholeAsk is how Ask it to fix that's message ended before edits, asking for the whole page in
+// its own words; it still does under a page a change doesn't go into (app.js).
+const fixWholeAsk = "Fix that and send the whole page again, as one HTML file."
 
-// wholePageAskRe is words asking for the whole page: "send the whole page again", "rewrite the
-// whole page"; not "keep the whole page dark".
-var wholePageAskRe = regexp.MustCompile(`(?i)\b(?:send|write|rewrite|give|return|show)\b[^.\n]*\bwhole page\b`)
+// fixAsksWholePage says whether Ask it to fix that's message asks for the whole page in its own
+// words: it ends with fixWholeAsk, as the version before edits wrote it (from a chat saved then, or
+// a tab not reloaded since), or as it's written under a page a change doesn't go into. It goes as it
+// is, with the thinking picked: not as a change answered with edits, nor with a line asking for the
+// whole page again (page_edit.go). Words added to it aren't read: any that named the whole page after
+// send, give or show counted ("give the whole page a dark background", "don't send the whole page").
+func fixAsksWholePage(text string) bool {
+	return asksForFix(text) && strings.HasSuffix(strings.TrimSpace(text), fixWholeAsk)
+}
 
 // givenSkills are the skills a chat's messages went with, of those it still sends.
 func givenSkills(sess *Session) map[string]bool {

@@ -1129,6 +1129,7 @@ type pageNow struct {
 	At      int  // its reply's index in the messages sent, -1 for none
 	Attach  bool // no reply sent holds it as it is (its own is sent as the edits it wrote): it goes after the newest message
 	OnePage bool // the chat sends one copy of it: its model is shown edits, or its next message asks for them (chatHistoryPage)
+	Others  bool // with OnePage, the chat also sends another page whole, which edits sent all the same may be for
 }
 
 func newestPage(msgs []SessionMessage) pageNow {
@@ -1180,6 +1181,11 @@ func chatHistoryPage(msgs []SessionMessage, editing bool) ([]ChatMessage, pageNo
 	var older map[int]bool
 	if onePage {
 		older = olderCopies(msgs, now.At)
+		for i, m := range msgs {
+			if _, ok := pageInReply(m.Content); ok && i != now.At && !older[i] && m.Role == "assistant" && m.Status != "pending" && m.Status != "error" {
+				now.Others = true
+			}
+		}
 	}
 	var out []ChatMessage
 	var from []int // the message each of out's came from
@@ -1312,6 +1318,7 @@ type pageEditJob struct {
 	failed string // the edits that didn't fit, when the whole page was asked for
 	need   int    // the window a whole page would need, thinking aside
 	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, edits sent for one didn't fit either, or the next reply writes it
+	others bool   // its message didn't ask for edits, and the chat sends another page whole: edits sent all the same don't say which they're for
 }
 
 // bigEnoughForEdits says whether a chat's model is a 12B or bigger: those are asked for
@@ -1430,6 +1437,10 @@ func (g *GenManager) putEdits(gen *generation, content, thinking string, final g
 	edits, bad := parsePageEdits(content)
 	var why string
 	switch {
+	case job.others:
+		// The message isn't read, and nothing in edits names their page: a change typed about
+		// snake.html, after one to tetris.html, went into tetris (Dec 4).
+		why = "the chat has another page, and nothing says which page they're for"
 	case final.DoneReason == "length":
 		why = "it stopped before its edits were finished"
 	case bad != "":

@@ -111,10 +111,12 @@ auto-join off.
 - **The instruction.**
   - `EditLine`, stored like `SkillLine`, holds the lab's edit text word for word.
   - The fix text ends "Fix that.". As the version before wrote it, it ends "Fix that and send the
-    whole page again, as one HTML file." Such a message (from a chat saved then, a tab not
-    reloaded since, or one changed to ask for the whole page) asks for the whole page in its own
-    words, so it goes as it is, with the thinking picked. It used to go asking for edits after
-    those words, with thinking off.
+    whole page again, as one HTML file." Such a message (from a chat saved then, or a tab not
+    reloaded since) asks for the whole page in its own words, so it goes as it is, with the
+    thinking picked. It used to go asking for edits after those words, with thinking off. Only
+    that sentence, at its end, counts: words added to the message aren't read. Any that named the
+    whole page after "send", "give" or "show" counted, so "give the whole page a dark background"
+    went with no line at all.
   - **Engines and long tasks** don't answer with edits, and their replies aren't put into the
     page. So Ask it to fix that, or a change asked for to the page, sent to an engine or as a long
     task goes with "Send the whole page again, as one HTML file." (`wholePageLine`), kept with the
