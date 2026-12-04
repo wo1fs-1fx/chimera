@@ -963,11 +963,11 @@ type pageEditJob struct {
 	base   string // the page as the model was sent it
 	label  string // the line naming its file over it, if any
 	think  string // the thinking its request went with
-	whole  bool   // its edits didn't fit, so the whole page was asked for
+	whole  bool   // it answers a request for the whole page: its edits didn't fit, or it wrote one instead
 	edits  string // the reply as the model wrote it, when its edits went in
 	failed string // the edits that didn't fit, when the whole page was asked for
 	need   int    // the window a whole page would need, thinking aside
-	kept   bool   // its edits didn't fit and the window can't hold a whole page: it stays as written
+	kept   bool   // its edits didn't fit, and it stays as written: the window can't hold a whole page, or edits sent for one didn't fit either
 }
 
 // bigEnoughForEdits says whether a chat's model is a 12B or bigger: those are asked for
@@ -1012,51 +1012,19 @@ var modelSizeRe = regexp.MustCompile(`[:\-_](\d+(?:\.\d+)?)b\b`)
 // reply as its words with the whole page. When they don't all fit (or there are none, or the
 // reply was cut off), the page stays as it was and the same message is asked again for the
 // whole page, into this reply; final is then that one's end. A whole page written instead
-// of edits is taken as it is.
+// of edits is taken as it is, and so are edits sent again for the whole page, when they fit.
 func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req chatReq, sreq submitReq, final genEvent) genEvent {
 	job := gen.edit
 	content, thinking, _ := gen.Snapshot()
-	edits, bad := parsePageEdits(content)
-	var why string
-	switch {
-	case final.DoneReason == "length":
-		why = "it stopped before its edits were finished"
-	case bad != "":
-		why = bad
-	case len(edits) == 0:
+	if edits, bad := parsePageEdits(content); final.DoneReason != "length" && bad == "" && len(edits) == 0 {
 		if page, ok := pageInReply(content); ok && len(page) >= len(job.base)/2 {
 			job.whole = true // a whole page, as asked for next time (or it would answer edits with pages)
 			gen.addNote("It wrote the whole page out instead of edits.")
 			return final
 		}
-		why = "it gave no edits"
 	}
-	var r pageEdited
+	why := g.putEdits(gen, content, thinking, final, "")
 	if why == "" {
-		if r = editPage(job.base, edits); len(r.Misses) > 0 {
-			why = strings.Join(r.Misses, "; ")
-		} else if r.Applied == 0 {
-			why = "its edits change nothing"
-		}
-	}
-	if why == "" {
-		job.edits = content
-		gen.emit(genEvent{Type: "replay", Content: editedReply(content, r.Page, job.label), Thinking: thinking, Edits: content})
-		note := fmt.Sprintf("Chimera put its %s into the page, shown whole below: %s tokens instead of the whole page again (about %s).",
-			plural(r.Applied, "edit"), fmtNum(final.Tokens), fmtK(estimateTokens(job.base)))
-		if len(r.Removed) > 0 {
-			var q []string
-			for i, t := range r.Removed {
-				if i == 4 {
-					q = append(q, "…")
-					break
-				}
-				q = append(q, "“"+clipped(t)+"”")
-			}
-			note += " Its edits took these words off the page: " + strings.Join(q, ", ") + "."
-		}
-		gen.addNote(note)
-		log.Printf("chat %s: %d edits went into the page (%d found by a forgiving step, %d changed nothing)", gen.sessionID, r.Applied, r.Eased, r.Same)
 		return final
 	}
 	// They don't fit: the page stays as it was, and the whole page is asked for, if the model's
@@ -1085,7 +1053,67 @@ func (g *GenManager) applyPageEdits(ctx context.Context, gen *generation, req ch
 	next.Tokens += final.Tokens
 	next.PromptTokens += final.PromptTokens
 	next.Credits += final.Credits
+	// Asked for the whole page, it may send edits again: they go into the same page, all or none,
+	// and its message is kept asking for edits, so later turns don't show a request for the whole
+	// page answered with edits. Kept as written, they never went in, and the next change went into
+	// the page from before (the review, Dec 3).
+	retry, thinking, _ := gen.Snapshot()
+	if _, page := pageInReply(retry); next.Type != "done" || ctx.Err() != nil || page || !pageMarkAnyRe.MatchString(retry) {
+		return next
+	}
+	job.whole = false
+	if why := g.putEdits(gen, retry, thinking, next, "It sent edits again, and these fit: "); why != "" {
+		log.Printf("chat %s: the edits sent for the whole page didn't fit either (%s)", gen.sessionID, why)
+		job.kept = true
+		gen.addNote("It sent edits again, and they didn't fit either (" + strings.TrimSuffix(why, ".") + "), so the page stays as it was. Ask again.")
+	}
 	return next
+}
+
+// putEdits puts a reply's edits into the page its request was sent, all or none, and shows the
+// reply as its words with the whole page, the note on them after lead; or says why they don't
+// go in, and leaves the reply as it is.
+func (g *GenManager) putEdits(gen *generation, content, thinking string, final genEvent, lead string) string {
+	job := gen.edit
+	edits, bad := parsePageEdits(content)
+	var why string
+	switch {
+	case final.DoneReason == "length":
+		why = "it stopped before its edits were finished"
+	case bad != "":
+		why = bad
+	case len(edits) == 0:
+		why = "it gave no edits"
+	}
+	var r pageEdited
+	if why == "" {
+		if r = editPage(job.base, edits); len(r.Misses) > 0 {
+			why = strings.Join(r.Misses, "; ")
+		} else if r.Applied == 0 {
+			why = "its edits change nothing"
+		}
+	}
+	if why != "" {
+		return why
+	}
+	job.edits = content
+	gen.emit(genEvent{Type: "replay", Content: editedReply(content, r.Page, job.label), Thinking: thinking, Edits: content, EditsFailed: job.failed})
+	note := fmt.Sprintf("%sChimera put its %s into the page, shown whole below: %s tokens instead of the whole page again (about %s).",
+		lead, plural(r.Applied, "edit"), fmtNum(final.Tokens), fmtK(estimateTokens(job.base)))
+	if len(r.Removed) > 0 {
+		var q []string
+		for i, t := range r.Removed {
+			if i == 4 {
+				q = append(q, "…")
+				break
+			}
+			q = append(q, "“"+clipped(t)+"”")
+		}
+		note += " Its edits took these words off the page: " + strings.Join(q, ", ") + "."
+	}
+	gen.addNote(note)
+	log.Printf("chat %s: %d edits went into the page (%d found by a forgiving step, %d changed nothing)", gen.sessionID, r.Applied, r.Eased, r.Same)
+	return ""
 }
 
 // prompt sends a chat's request to its model, here or through the network.

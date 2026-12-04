@@ -45,13 +45,17 @@ auto-join off.
     the next change went into the page from before the edits.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
     page, in the same reply. A note says why.
+  - **Edits sent back for the whole page** go into the same page, all or nothing, like the first
+    ones. If they don't fit either, the page stays as it was and the note says so. Before, they
+    were kept as written: not put in, not played, and the next change went into the old page.
 - **Storage (S1b).**
   - `Edits` keeps the reply as the model wrote it, and `EditsFailed` keeps edits that didn't fit.
     `AsWritten` stays for hand edits.
   - Later turns send `Edits`, attach the page as it stands now to the newest message, and replace
     older copies with a one-line note.
   - A message answered with a whole page is re-sent asking for one, so the model never sees itself
-    answer an edit request with a page.
+    answer an edit request with a page. A message answered with edits, also when they came back
+    for the whole page, is re-sent asking for edits.
 - **The instruction.**
   - `EditLine`, stored like `SkillLine`, holds the lab's edit text word for word.
   - The fix text ends "Fix that.".

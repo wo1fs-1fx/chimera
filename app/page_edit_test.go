@@ -959,6 +959,57 @@ func TestAChangeToThePageIsAnsweredWithEdits(t *testing.T) {
 	}
 }
 
+// Asked for the whole page after its edits didn't fit, a model may send edits again: they go into
+// the same page, all or none, and the reply is kept as a request for edits answered with them.
+// They were kept as written: not put in, not played, the next change went into the page from
+// before, and later turns showed a request for the whole page answered with edits (the review,
+// Dec 3).
+func TestEditsSentForTheWholePageGoIn(t *testing.T) {
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n**game.html**\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
+	headline := "Changed the headline.\n\n<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch them all</h1>\n>>>>>>> END"
+	changed := strings.Replace(editTestPage, "Catch the stars", "Catch them all", 1)
+	c.o.answer(missed, headline)
+	before := c.o.count()
+	user, reply := c.ask(chatReq{Message: "Change the headline to Catch them all", Edits: true})
+	sent, _ := c.o.requests(1)
+	if c.o.count() != before+2 || !strings.HasSuffix(sent[0][len(sent[0])-1].Content, pageWholeAsk) {
+		t.Fatalf("%d requests; the second didn't ask for the whole page", c.o.count()-before)
+	}
+	if reply.Content != "Changed the headline.\n\n**game.html**\n\n```html\n"+changed+"\n```" || reply.Edits != headline || reply.EditsFailed != missed ||
+		user.EditLine != pageEditAsk || reply.PageCheck == nil || reply.Tokens != 200 ||
+		!strings.Contains(reply.Note, "asked for the whole page. It sent edits again, and these fit: Chimera put its 1 edit into the page") {
+		t.Fatalf("edits sent for the whole page: edits %v, failed %v, %q, played %v, %d tokens, %q\n%s",
+			reply.Edits == headline, reply.EditsFailed == missed, user.EditLine, reply.PageCheck != nil, reply.Tokens, reply.Note, reply.Content)
+	}
+	// Later turns: a request for edits, answered with them; the next change goes into that page.
+	c.o.answer("<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END")
+	_, reply = c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+	sent, _ = c.o.requests(1)
+	h := sent[0]
+	if h[len(h)-3].Content != "Change the headline to Catch them all\n\n"+pageEditAsk || h[len(h)-2].Content != headline ||
+		h[len(h)-1].Content != "Rename it Comet Catcher\n\n"+pageNowHead+"\n\n```html\n"+changed+"\n```\n\n"+pageEditAsk {
+		t.Fatalf("the next request:\n%s\n---\n%s\n---\n%s", h[len(h)-3].Content, h[len(h)-2].Content, h[len(h)-1].Content)
+	}
+	renamed := strings.Replace(changed, "Star Dodger", "Comet Catcher", 1)
+	if p, _ := pageInReply(reply.Content); p != renamed {
+		t.Fatalf("the next change: %s", reply.Content)
+	}
+	// Edits sent again that don't fit either: the page stays as it was, and the note says so.
+	c.o.answer(missed, missed)
+	user, reply = c.ask(chatReq{Message: "Add a subheading", Edits: true})
+	s, _ := c.a.sessions.Get(c.sid)
+	if reply.Content != missed || reply.Edits != "" || reply.EditsFailed != missed || user.EditLine != pageEditAsk || reply.PageCheck != nil ||
+		!strings.Contains(reply.Note, "It sent edits again, and they didn't fit either (`<h2>Nope</h2>` isn't on the page), so the page stays as it was.") {
+		t.Fatalf("edits that didn't fit either: %q %q %v\n%s", user.EditLine, reply.Note, reply.PageCheck != nil, reply.Content)
+	}
+	if now := newestPage(s.Messages); now.Page != renamed {
+		t.Fatalf("the page isn't as it was: message %d", now.At)
+	}
+}
+
 // Edits that don't fit, in a chat whose model can't hold a whole page: asking for one would
 // only be cut off too, so the page stays as it was and the note says why.
 func TestNoWholePageWhenTheWindowCantHoldOne(t *testing.T) {
