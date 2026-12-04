@@ -2785,7 +2785,8 @@ const holdsPage = (m) => replyPage(m).held, showsPage = (m) => replyPage(m).show
 // those the model is sent (not one a compaction sums up), when that's also the newest page the
 // chat shows. A newer page in a block Chimera doesn't take for one (~~~html), or one summed up,
 // leaves it out, as does one Chimera takes that the chat shows as words: the change would go into
-// another page than the newest you see. A long task's reply shows no tool but this one.
+// another page than the newest you see. A long task's reply shows no tool but this one. With an
+// engine picked there's none: a box left open hides, with what was typed, until another model is.
 function syncChange() {
   const all = $$(".msg.assistant", $("#messages"));
   const busy = !!chat.busy || all.some((el) => el._m && el._m.status === "pending");
@@ -2798,7 +2799,9 @@ function syncChange() {
   for (const el of all) {
     const b = $('[data-msg-act="change"]', el);
     if (b) b.hidden = !(on && el === newest);
-    if (el !== newest) { const f = $(".change-form", el); if (f) f.remove(); }
+    const f = $(".change-form", el);
+    if (f && el === newest) f.hidden = !on;
+    else if (f) f.remove();
     if (el._m && el._m.task) {
       const t = $(".msg-tools", el);
       if (t) { t.hidden = !(on && el === newest); for (const x of t.children) if (x !== b) x.hidden = true; }
@@ -2855,7 +2858,7 @@ function changePage(el) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = ta.value.trim();
-    if (!text || chat.busy || needsModel()) return;
+    if (!text || chat.busy || needsModel() || engineFor(pickedModel().model)) return; // an engine has no Change it: the box waits, hidden
     send({ text, edits: true, form }); // the box goes once the change is sent: one that can't go keeps what you typed
   });
 }
@@ -5006,6 +5009,7 @@ function refreshPickers() {
     // Hydra with no pick of its own is Best available, not Offline's choice carried over.
     selM.value = kept !== null && (has(kept) || (kept === "" && !offline())) ? kept : has(now) && (offline() || !switched) ? now : "";
   }
+  syncChange(); // the model, picked by you or here (Offline or Hydra, a list that changed): an engine has no Change it
   const eng = engineFor(selM.value);
   // "Only my devices" matters only in an open pool with someone else's computer in it: in a
   // closed one every computer is yours, whatever owner name each was set up with.
@@ -6450,7 +6454,7 @@ document.addEventListener("change", async (e) => {
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
   if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
   if (el.id === "sel-detail") { fitSelect(el); try { localStorage.setItem("chimera.detail", el.value); } catch { /* private mode */ } return; }
-  if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } syncChange(); } // an engine edits files itself
+  if (el.id === "sel-model") { try { localStorage.setItem(modelKey(), el.value); } catch { /* private mode */ } }
   if (el.id === "sel-model" || el.id === "chk-private") refreshPickers();
   if (el.id === "chk-task") setTaskMode(el.checked);
   if (el.id === "chk-loop") {

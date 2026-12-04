@@ -123,6 +123,11 @@ auto-join off.
     sent, and a change that can't go keeps it, with what was typed. Before, files in the message
     box that the model couldn't take stopped the change with a note about them, and the box was
     already gone with what was typed in it.
+  - **No Change it with an engine,** whether you pick it or Chimera does: Offline and Hydra each
+    keep their own pick, and a model list that changes can change it. A box left open hides, with
+    what was typed, until another model is picked. Before, only a pick made by hand showed or hid
+    Change it, so after a switch to Offline it stayed for Offline's engine, which isn't asked for
+    edits, and after switching back it stayed hidden.
 
 ## The lab's saved replies, through the new applier
 
