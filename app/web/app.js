@@ -1344,9 +1344,8 @@ const headPicture = (f) => /^image\/(png|jpeg|webp)$/.test(f.type) && f.size <= 
 const attachEngine = () => engineFor($("#sel-model").value);
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
 // Whether what's attached can go with the model picked now: anything with an
-// engine, else one picture (for a Head).
-function attachFits() {
-  const fs = chat.files;
+// engine, else one picture (for a Head). fs: the files a message goes with.
+function attachFits(fs = chat.files) {
   return !fs.length || !!attachEngine() || (fs.length === 1 && headPicture(fs[0].file) && !fs[0].path.includes("/"));
 }
 function attachHint() {
@@ -2856,8 +2855,7 @@ function changePage(el) {
     e.preventDefault();
     const text = ta.value.trim();
     if (!text || chat.busy || needsModel()) return;
-    form.remove();
-    send({ text, edits: true });
+    send({ text, edits: true, form }); // the box goes once the change is sent: one that can't go keeps what you typed
   });
 }
 
@@ -3993,7 +3991,8 @@ async function postReply(url, body, live, base) {
 }
 
 // opts.text is a message typed elsewhere than the message box (Change it), which stays as it
-// is; opts.edits asks for edits to the page (page_edit.go).
+// is, its files too; opts.form, the box it was typed in, goes once it's sent. opts.edits asks
+// for edits to the page (page_edit.go).
 async function send(opts = {}) {
   const ta = $("#prompt");
   const own = opts.text === undefined; // the message box's
@@ -4007,7 +4006,7 @@ async function send(opts = {}) {
   const asTask = own && !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
   const eng = !asTask && attachEngine();
   if (asTask && files.length) { toast("Pictures go to Heads, and files to this computer's own models: untick Long task to send this one.", true); return; }
-  if (!attachFits()) { toast(attachHint(), true); return; }
+  if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
   if (!(files.length && !eng) && needsModel()) return; // a picture alone goes to a Head
   const body = asTask
     ? { session_id: chat.current || "", goal: text, private: $("#chk-private").checked, loop: $("#chk-loop").checked }
@@ -4028,7 +4027,7 @@ async function send(opts = {}) {
     renderAttachments();
     autosize();
     composeCalls();
-  }
+  } else if (opts.form) opts.form.remove(); // what was typed shows as your message from here
   const box = $("#messages");
   const wasEmpty = !!box.querySelector(".chat-empty");
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
