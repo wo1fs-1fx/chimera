@@ -264,6 +264,32 @@ func TestDotsLeaveLinesOutOnAnyPage(t *testing.T) {
 	if r := editPage(loading, []pageEdit{{Find: "  <p>\n    ...\n  </p>", Replace: "  <p>\n    ...\n  </p>\n  <p>more</p>"}}); len(r.Misses) > 0 || !strings.Contains(r.Page, "    ...\n  </p>\n  <p>more</p>") {
 		t.Fatalf("a line of dots it finds: %v", r.Misses)
 	}
+	// Dots written another way, or with a word or a comment after them, on any page. A line that is
+	// dots and a name was taken for script spreading a value wherever it stood, in a page's markup
+	// or a function's body too, so "...rest" in place of the cards went in, and the cards were lost.
+	for _, dots := range []string{"...rest", "...others", "...existing", "...unchanged", "...same", "...etc", "...cards", "...rest,",
+		"... <!-- rest -->", "... (rest of the cards)", "{...}", ". . .", "...;", "...,", "… and the rest", "etc...", "...more cards"} {
+		r := editPage(editTestPage, []pageEdit{{Find: rail, Replace: "  <div class=\"rail\">\n    " + dots + newCard}})
+		if r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+dots+"`)") {
+			t.Errorf("cards as %s: should have been refused: %d applied, %q", dots, r.Applied, r.Misses)
+		}
+	}
+	for _, dots := range []string{"...unchanged", "... // rest of draw", "...rest"} {
+		r := editPage(editTestPage, []pageEdit{{Find: draw, Replace: "    function draw(ctx) {\n      if (!ctx) return;\n      " + dots + "\n    }"}})
+		if r.Applied != 0 || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+dots+"`)") {
+			t.Errorf("a script's body as %s: should have been refused: %d applied, %q", dots, r.Applied, r.Misses)
+		}
+	}
+	// Script spreading a value, where a spread stands: in a list, a call or an object.
+	for _, spread := range []string{
+		"      const all = [\n        ...rest.slice(1),\n        ...others\n      ];",
+		"      const top = Math.max(\n        ...scores\n      );",
+		"      return {\n        ...state,\n        score: 0\n      };",
+	} {
+		if r := editPage(editTestPage, []pageEdit{{Find: "      ctx.fillStyle = COLOURS.hazard;", Replace: spread}}); len(r.Misses) > 0 || !strings.Contains(r.Page, spread) {
+			t.Errorf("a spread: %q\n%s", r.Misses, spread)
+		}
+	}
 }
 
 // A comment where lines it finds were, saying they're still there without dots
@@ -297,18 +323,54 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 		"// original code here", "// original ...", "// same as above", "// remaining code", "// other code", "// other draw calls",
 		"// existing code", "// unchanged", "// (unchanged)", "// etc.", "/* ... */", "// …", "// [...]", "// ... draw the ship ...",
 		"// ... (drawing code)", "// ...the rest", "// ... keep as is ...", "# rest of the code",
+		// longer ones, and ones with code-like stops in them, which a whole-comment pattern of a few words let through
+		"// rest of the code remains unchanged", "/* rest of the code remains the same */", "// The rest of the function stays the same",
+		"// rest of the drawing code is unchanged", "// code omitted for brevity", "// (code omitted for brevity)", "// unchanged code below",
+		"// the draw function is unchanged", "// draw code is unchanged", "// existing code for drawing the ship",
+		"// existing code to draw the ship goes here", "// Existing event handlers stay as they are", "// existing code; unchanged",
+		"// existing code -> unchanged", "// draw the rest ...", "// draw stars, ship, etc. ...", "// rest of draw() unchanged",
+		"// lines 50-80 unchanged", "// nothing else changes", "// keep everything else the same", "// put your code here",
 	} {
 		refused("script "+l, drawWith(l, "ctx.strokeStyle = COLORS.hazard;"), l)
 	}
-	// What a comment says, not a word in it: these go in, beside the line they change.
+	for _, l := range []string{
+		"<!-- unchanged cards -->", "<!-- cards omitted for brevity -->", "<!-- the first two cards are unchanged -->",
+		"<!-- cards 1 and 2 unchanged -->", "<!-- more cards -->", "<!-- the other two cards -->", "<!-- the existing two cards stay here -->",
+		"<!-- existing cards: Free engraving and Two-year warranty -->", "<!-- Card 1 and 2 stay the same -->",
+	} {
+		refused("HTML "+l, railWith(l), l)
+	}
+	// What a comment says, not a word in it: these go in, beside the line they change, which gives a
+	// new line for the one it drops.
 	for _, l := range []string{
 		"// Reset everything else", "// Keep the previous score...", "// Pause: leave the speed unchanged",
 		"<!-- Same as before, but green -->", "// and so on for each level", "// Rest timer", "// Draw the ship here",
+		"// Remaining lives", "// Previous position", "// Original speed", "// Other enemies move faster", "// Existing high score",
+		"// The ship goes here", "// Score goes here", "// the rest", "// Untouched tiles stay grey", "// Original size was 20",
+		"// Speed stays the same", "// Colors unchanged", "// The rest of the HUD reads this", "// existing listeners are removed first",
 	} {
 		e := drawWith(l, "ctx.fillStyle = COLORS.hazard;")
 		if r := editPage(editTestPage, []pageEdit{e}); len(r.Misses) > 0 || !strings.Contains(r.Page, "      "+l+"\n      ctx.fillStyle = COLORS.hazard;") {
 			t.Errorf("%s: a comment of its own should go in: %q", l, r.Misses)
 		}
+	}
+	// An edit that leaves lines it finds out with nothing in their place: any comment there that speaks
+	// of lines still there or elsewhere stands for them, also one that would be a comment beside a
+	// changed line. Its play wouldn't see the lines gone: the script still runs.
+	update := "    function update(dt) {\n      player.x += player.vx * dt;\n      player.y += player.vy * dt;\n      if (hit(player, hazard)) lives -= 1;\n      if (lives <= 0) gameOver();\n    }"
+	game := strings.Replace(editTestPage, draw, update, 1)
+	for _, l := range []string{
+		"// rest of the function remains unchanged", "/* rest of the code remains the same */", "// code omitted for brevity",
+		"// remaining updates as before", "// TODO: keep the existing checks", "// Move the player here", "// Remaining lives", "// the rest",
+	} {
+		e := pageEdit{Find: update, Replace: "    function update(dt) {\n      player.x += player.vx * dt * 1.5;\n      " + l + "\n    }"}
+		if r := editPage(game, []pageEdit{e}); r.Applied != 0 || r.Page != game || len(r.Misses) != 1 || !strings.Contains(r.Misses[0], "leave some out (`"+l+"`)") {
+			t.Errorf("%s, in place of lines it left out: should have been refused: %d applied, %q", l, r.Applied, r.Misses)
+		}
+	}
+	// A comment there that speaks of nothing still there goes in: the lines went on purpose.
+	if r := editPage(game, []pageEdit{{Find: update, Replace: "    function update(dt) {\n      // The player can't move while paused\n    }"}}); len(r.Misses) > 0 || r.Applied != 1 {
+		t.Errorf("a comment where lines were taken out: %q", r.Misses)
 	}
 	// An edit that keeps every line it finds leaves none out, whatever its comment says.
 	card := "    <div class=\"card\">\n      <h3>Two-year warranty</h3>\n      <p>Repairs on us.</p>\n    </div>"

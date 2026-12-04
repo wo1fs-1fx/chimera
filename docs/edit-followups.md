@@ -19,12 +19,20 @@ auto-join off.
   - **All or nothing.** That includes an edit it can't read, such as one whose `<<<<<<< FIND`
     comes after other text on its line ("1. <<<<<<< FIND"), one in a quote, or `<<<<<<< SEARCH`:
     then none go in.
-  - **Guards.** It refuses a REPLACE that leaves lines out: a line of dots that isn't one of the
-    lines it finds (whatever else on the page has dots), or, in an edit that drops a line it
-    finds, a comment standing for it ("// ... rest unchanged", "// existing drawing code",
-    "<!-- other cards -->"). A comment that says something else, or one in an edit that keeps
-    every line it finds, goes in. It also refuses a cut-off reply, a missing `=======`, and an
-    added line of backticks. Deleted lines leave no blank line behind.
+  - **Guards.** It refuses a REPLACE that leaves lines out.
+    - **A line of dots** that isn't one of the lines it finds, whatever else on the page has dots:
+      also `...rest`, `. . .`, `{...}`, or dots with a comment after them. A line of script that
+      spreads a value (`...defaults,`) goes in where a spread stands, in a list, a call or an
+      object.
+    - **A comment standing for lines,** in an edit that drops a line it finds. When the edit
+      leaves lines out with nothing in their place, that's any comment speaking of lines still
+      there or elsewhere ("// Draw the ship here", "// remaining draw calls as before"). When it
+      gives a new line for each it drops, only one that can mean nothing else: "// ... rest
+      unchanged", "// rest of the code remains the same", "<!-- existing cards -->", "// code
+      unchanged". "// Remaining lives" or "// Speed stays the same" goes in beside the line it
+      changes, and so does any comment in an edit that keeps every line it finds.
+    - It also refuses a cut-off reply, a missing `=======`, and an added line of backticks.
+      Deleted lines leave no blank line behind.
   - **A dropped anchor** (the 27B putting a new card in place of the one it found) is named in
     the reply's note: "Its edits took these words off the page: …". It names text whose words
     mostly left the page's visible text (scripts, styles and comments aside), so a word added,
