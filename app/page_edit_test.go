@@ -316,10 +316,14 @@ func TestCommentsThatLeaveLinesOut(t *testing.T) {
 	// A line of dots is no comment: it would show on the page, or break its script.
 	refused("dots, dropping nothing", pageEdit{Find: card, Replace: card + "\n    ...\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>"}, "...")
 	refused("dotted words, dropping nothing", pageEdit{Find: card, Replace: card + "\n    ... rest of the cards ...\n    <div class=\"card\">\n      <h3>Trade in</h3>\n    </div>"}, "... rest of the cards ...")
-	// Code isn't read as a comment: a CSS rule whose name starts like one.
+	// Code isn't read as a comment: a CSS rule whose name starts like one, or a spread.
 	css := "    .card { padding: 12px; }"
 	if r := editPage(editTestPage, []pageEdit{{Find: css, Replace: "    #existing-cards { display: none; }"}}); len(r.Misses) > 0 || r.Applied != 1 {
 		t.Errorf("a CSS rule: %q", r.Misses)
+	}
+	spread := "      const opts = {\n        ...defaults,\n        ...rest,\n        ...others\n      };\n      ctx.fillStyle = COLORS.hazard;"
+	if r := editPage(editTestPage, []pageEdit{{Find: "      ctx.fillStyle = COLOURS.hazard;", Replace: spread}}); len(r.Misses) > 0 || !strings.Contains(r.Page, spread) {
+		t.Errorf("a spread: %q", r.Misses)
 	}
 }
 

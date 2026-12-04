@@ -510,6 +510,8 @@ var (
 	commentEndsRe = regexp.MustCompile(`^(?:<!--|\{?/\*+|//+|#+|\*+)\s*|\s*(?:-->|\*+/\}?)$`)
 	dotsOnlyRe    = regexp.MustCompile(`^(?:\.{3,}|…+|\[\s*(?:\.{3,}|…)\s*\]|\(\s*(?:\.{3,}|…)\s*\))$`)
 	dotsFirstRe   = regexp.MustCompile(`^(?:\.{3,}|…|\[\s*(?:\.{3,}|…))`)
+	// a line of script spreading a value (...rest,), which is code
+	spreadRe = regexp.MustCompile(`^\.{3}[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*,?$`)
 	// what a line standing for lines left out says, as a whole (see saying)
 	leftOutRe = regexp.MustCompile(`^(?:` +
 		// "existing drawing code", "keep the existing logic", "rest of your code", "keep the rest as is";
@@ -552,7 +554,7 @@ func elidedIn(repl, find []string, after bool) string {
 // cards -->"); a comment that says something else ("// Reset everything else") is a comment.
 // Elsewhere a comment is only a comment, whatever it says: nothing is lost by it.
 func leftOut(l string, drops bool) bool {
-	s, commented := l, false
+	s, commented := strings.TrimSpace(l), false
 	for {
 		t := strings.TrimSpace(commentEndsRe.ReplaceAllString(s, ""))
 		if t == s {
@@ -570,7 +572,7 @@ func leftOut(l string, drops bool) bool {
 	case commented:
 		return dotsFirstRe.MatchString(s) || leftOutRe.MatchString(saying(s))
 	}
-	return !strings.ContainsAny(s, "()") && (strings.Contains(s, "...") || strings.Contains(s, "…")) && leftOutRe.MatchString(saying(s))
+	return !strings.ContainsAny(s, "()") && !spreadRe.MatchString(s) && (strings.Contains(s, "...") || strings.Contains(s, "…")) && leftOutRe.MatchString(saying(s))
 }
 
 // saying is what a comment or a line of text says, to read it as a whole: lowercase, without
