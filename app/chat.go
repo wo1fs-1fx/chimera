@@ -927,7 +927,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// same: they were kept as written, and the next change went into the page without them (the
 	// review, Dec 3).
 	if final.Type == "done" && gen.edit == nil && gen.editAnyway != nil && ctx.Err() == nil {
-		if content, _, _ := gen.Snapshot(); editsInstead(content) {
+		if content, _, _ := gen.Snapshot(); editsInstead(content, gen.editAnyway.label) {
 			gen.editAnyway.need = need
 			gen.mu.Lock()
 			gen.edit = gen.editAnyway
@@ -943,8 +943,12 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// Stopped before its edits went into the page (Stop as the step that wrote them finished, which
 	// the hub had done): it's kept as stopped, and says so. It was kept as a finished reply of raw
 	// edits, with no note, and later turns showed it to the model as if they had gone in (Dec 4).
-	if final.Type == "done" && ctx.Err() != nil && (gen.edit != nil || gen.editAnyway != nil) {
-		if content, _, _ := gen.Snapshot(); editsInstead(content) {
+	job := gen.edit
+	if job == nil {
+		job = gen.editAnyway
+	}
+	if final.Type == "done" && ctx.Err() != nil && job != nil {
+		if content, _, _ := gen.Snapshot(); editsInstead(content, job.label) {
 			final.Type = "cancelled"
 			gen.addNote("Stopped before its edits went into the page, so the page stays as it was.")
 		}

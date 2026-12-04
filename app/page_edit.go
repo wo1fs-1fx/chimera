@@ -73,13 +73,18 @@ func beforeEditLine(content, line, edit string) string {
 // stays one, written again or changed.
 func changeLine(l string) bool { return l == pageEditAsk || l == pageWholeAsk }
 
-// editsInstead says whether a reply gives edits and no page: a line of an edit's marker in any
-// form (editLineRe). To a message that didn't ask for edits, they go into the page as it stands
-// now all the same (GenManager.run), as Change it's do, or the whole page is asked for when they
-// can't be read. Edits in <<<<<<< SEARCH form were kept as written, with no page and nothing said.
-func editsInstead(content string) bool {
+// editsInstead says whether a reply gives edits and no page, or none but one for another file
+// than the page they'd go into (under label): a line of an edit's marker in any form (editLineRe).
+// To a message that didn't ask for edits, they go into the page as it stands now all the same
+// (GenManager.run), as Change it's do, or the whole page is asked for when they can't be read.
+// Edits in <<<<<<< SEARCH form were kept as written, with no page and nothing said; and edits
+// beside a new about.html were left out, the next change going into that page.
+func editsInstead(content, label string) bool {
+	if !editLineRe.MatchString(content) {
+		return false
+	}
 	_, page := pageInReply(content)
-	return !page && editLineRe.MatchString(content)
+	return !page || otherFile(pageLabel(content), label)
 }
 
 // wholePageLine is the EditLine of a message asking for a change to the page that isn't answered
@@ -887,9 +892,16 @@ func editedReply(reply, page, label string) string {
 			last = i
 		}
 	}
-	var head, tail []string
+	var head, between, tail []string
 	for i, p := range parts {
-		if i >= first && i <= last || p.fence != "" && !p.plain {
+		other := p.page && p.plain && otherPage(parts, i, page, label)
+		switch {
+		case i >= first && i <= last:
+			if other { // with its label, after the page
+				between = append(between, parts[i-1].label+"\n\n"+p.text)
+			}
+			continue
+		case p.fence != "" && (!p.plain || p.page && !other):
 			continue
 		}
 		if p.fence != "" && !p.shut {
@@ -907,7 +919,7 @@ func editedReply(reply, page, label string) string {
 		block = label + "\n\n" + block
 	}
 	var out []string
-	for _, p := range []string{strings.TrimRight(strings.Join(head, "\n"), " \t\n"), block, strings.TrimLeft(strings.Join(tail, "\n"), " \t\n")} {
+	for _, p := range slices.Concat([]string{strings.TrimRight(strings.Join(head, "\n"), " \t\n"), block}, between, []string{strings.TrimLeft(strings.Join(tail, "\n"), " \t\n")}) {
 		if p != "" {
 			out = append(out, p)
 		}
@@ -922,7 +934,37 @@ type replyPart struct {
 	fence string // a code block's opening backticks or tildes
 	edits bool   // an edit, or a code block with edits in it
 	shut  bool   // a code block's closing fence is in it
-	plain bool   // a code block every reader of the chat reads as this one, and not as a page
+	plain bool   // a code block every reader of the chat reads as this one
+	page  bool   // a code block holding a whole page
+	body  string // a code block's lines between its fences
+	label string // words' last line, when it names an HTML file (pageLabelRe)
+}
+
+// otherPage says whether code block i of a reply is a whole page for another file than the page
+// its edits went into (under label), and smaller: a new about.html beside an edit linking to it.
+// It stays, and readers that take a reply's biggest page (pageBlock, holdsPage in app.js) still
+// find the edited one.
+func otherPage(parts []replyPart, i int, page, label string) bool {
+	if i == 0 || len(parts[i].body) >= len(strings.TrimRight(page, "\n")) {
+		return false
+	}
+	return otherFile(parts[i-1].label, label)
+}
+
+// otherFile says whether a page's label names another file than label, the label of the page edits
+// go into. A page with no label is the page index.html would be.
+func otherFile(l, label string) bool {
+	name, edited := labelFile(l), labelFile(label)
+	return name != "" && name != edited && (edited != "" || name != "index.html" && name != "index.htm")
+}
+
+// labelFile is the file a page's label names: lowercase, with its folder.
+func labelFile(label string) string {
+	name := strings.ToLower(strings.TrimPrefix(pageFileRe.FindString(label), "/"))
+	for strings.HasPrefix(name, "./") {
+		name = name[2:]
+	}
+	return name
 }
 
 // replyParts is a reply's words, edits (at locs, whole lines) and code blocks, as the chat's
@@ -955,6 +997,17 @@ func replyParts(reply string, locs [][]int) []replyPart {
 	}
 	var parts []replyPart
 	var words []string
+	flush := func() {
+		if len(words) > 0 {
+			w := replyPart{text: strings.Join(words, "\n")}
+			if t := strings.TrimRight(w.text, " \t\n"); t != "" {
+				if l := strings.TrimSpace(t[strings.LastIndexByte(t, '\n')+1:]); len(l) < 120 && pageLabelRe.MatchString(l) {
+					w.label = l
+				}
+			}
+			parts, words = append(parts, w), nil
+		}
+	}
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
 		fence, indent := fenceOf(l.text)
@@ -962,9 +1015,7 @@ func replyParts(reply string, locs [][]int) []replyPart {
 			words = append(words, l.text)
 			continue
 		}
-		if len(words) > 0 {
-			parts, words = append(parts, replyPart{text: strings.Join(words, "\n")}), nil
-		}
+		flush()
 		if l.edit {
 			parts = append(parts, replyPart{text: l.text, edits: true})
 			continue
@@ -990,12 +1041,11 @@ func replyParts(reply string, locs [][]int) []replyPart {
 		if b.shut {
 			body = body[:len(body)-1]
 		}
-		b.text, b.plain = strings.Join(block, "\n"), b.plain && !wholePage(strings.Join(body, "\n"))
+		b.text, b.body = strings.Join(block, "\n"), strings.Join(body, "\n")
+		b.page = wholePage(b.body)
 		parts = append(parts, b)
 	}
-	if len(words) > 0 {
-		parts = append(parts, replyPart{text: strings.Join(words, "\n")})
-	}
+	flush()
 	return parts
 }
 
@@ -1226,10 +1276,7 @@ func keyOf(content string) (pageKey, bool) {
 	if !ok {
 		return pageKey{}, false
 	}
-	k := pageKey{name: strings.ToLower(strings.TrimPrefix(pageFileRe.FindString(pageLabel(content)), "/"))}
-	for strings.HasPrefix(k.name, "./") {
-		k.name = k.name[2:]
-	}
+	k := pageKey{name: labelFile(pageLabel(content))}
 	head := page
 	if at := pageBodyRe.FindStringIndex(page); at != nil {
 		head = page[:at[0]]

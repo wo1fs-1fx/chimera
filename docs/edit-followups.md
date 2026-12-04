@@ -56,6 +56,12 @@ auto-join off.
     or close in another place, goes as well. So the reply holds that page and only that one, for
     the play, Change it and the next change. Before, a fence left open swallowed the page, and
     the next change went into the page from before the edits.
+  - **A page for another file** beside the edits (a new about.html under its own label, and an
+    edit linking to it) stays, after the page if it stood between the edits, when it's smaller
+    than the edited page, which readers that take a reply's biggest page still find. It went with
+    the blocks above, so the nav linked to a file the chat never offered to save. A message typed
+    as usual answered so has its edits put in too: they were left out, and the next change went
+    into the other page.
   - **On any miss,** the page stays as it was and the same message is asked again for the whole
     page, in the same reply. A note says why. Stop ends the play of that page, also on a model
     reached through the network, where Stop used to go to the finished step that wrote it.

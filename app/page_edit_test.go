@@ -691,6 +691,55 @@ func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 	}
 }
 
+// A whole page for another file, written beside the edits, stays in the reply as kept, with its
+// label, before the edits, after them or between them: Preview, Download and Save files offer it.
+// It went with the blocks that could be taken for the page, so a nav linked to a file the chat
+// never offered to save (Dec 4). The edited page is still the reply's page, for readers that take
+// a reply's biggest; a bigger page, or one for the same file, goes as before.
+func TestAnotherPageBesideTheEditsStays(t *testing.T) {
+	about := "<!doctype html>\n<html><head><title>About</title></head><body><h1>About us</h1><p>We make games.</p></body></html>"
+	nav := `  <nav class="bar"><a href="#">Home</a> <a href="#shop">Shop</a> <a href="#help">Help</a> <span class="ribbon">Free returns for 30 days</span></nav>`
+	withAbout := strings.Replace(nav, `<a href="#shop">`, `<a href="about.html">About</a> <a href="#shop">`, 1)
+	link := "<<<<<<< FIND\n" + nav + "\n=======\n" + withAbout + "\n>>>>>>> END"
+	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
+	block := "**about.html**\n\n```html\n" + about + "\n```"
+	for _, reply := range []string{
+		"Added an about page:\n\n" + block + "\n\nAnd linked it from the nav:\n\n" + link,
+		"Linked an about page from the nav:\n\n" + link + "\n\nThe new page:\n\n" + block,
+		"Linked it:\n\n" + link + "\n\n" + block + "\n\nAnd renamed it:\n\n" + title,
+	} {
+		edits, bad := parsePageEdits(reply)
+		r := editPage(editTestPage, edits)
+		if bad != "" || len(r.Misses) > 0 || r.Applied != len(edits) {
+			t.Fatalf("the edits: %q %v", bad, r.Misses)
+		}
+		got := editedReply(reply, r.Page, "**index.html**")
+		if p, _ := pageInReply(got); p != r.Page || !strings.Contains(got, block) || pageLabel(got) != "**index.html**" || pageMarkAnyRe.MatchString(got) {
+			t.Errorf("kept as:\n%s", got)
+		}
+		blocks, _ := mdRead(got)
+		for _, b := range blocks {
+			if !b.closed {
+				t.Errorf("app.js reads a block left open: %q", b.code)
+			}
+		}
+		if len(blocks) != 2 {
+			t.Errorf("%d code blocks:\n%s", len(blocks), got)
+		}
+	}
+	linked := strings.Replace(editTestPage, nav, withAbout, 1)
+	big := strings.Replace(about, "<p>We make games.</p>", "<p>"+strings.Repeat("We make games. ", 200)+"</p>", 1)
+	for what, reply := range map[string]string{
+		"bigger":        "**about.html**\n\n```html\n" + big + "\n```\n\n" + link,
+		"the same file": "**index.html**\n\n```html\n" + about + "\n```\n\n" + link,
+		"no label":      "```html\n" + about + "\n```\n\n" + link,
+	} {
+		if got := editedReply(reply, linked, "**index.html**"); strings.Contains(got, "About us") {
+			t.Errorf("%s: kept as:\n%s", what, got)
+		}
+	}
+}
+
 // checkEditedReply checks that a reply whose edits fit the page is kept holding the page they
 // made, and only that, as every reader of the chat reads it.
 func checkEditedReply(t *testing.T, reply, label string) {
@@ -1844,6 +1893,28 @@ func TestATypedMessageAfterEditsThatNeverWentIn(t *testing.T) {
 	}
 	if p, _ := pageInReply(reply.Content); p != strings.Replace(editTestPage, "Catch the stars", "Catch them all", 1) || reply.Edits != headline || reply.PageCheck == nil {
 		t.Fatalf("its edits: played %v, %q\n%s", reply.PageCheck != nil, reply.Note, reply.Content)
+	}
+}
+
+// A message typed as usual after edits, answered with a page for another file and edits to the
+// page as it stands now: the edits go in, and the other page stays beside it. The edits were left
+// out, as the reply held a page, and the next change went into the other page (Dec 4).
+func TestATypedMessageAnsweredWithAnotherPageAndEdits(t *testing.T) {
+	about := "<!doctype html>\n<html><head><title>About</title></head><body><h1>About us</h1><p>We make games.</p></body></html>"
+	c := newEditChat(t)
+	c.o.answer("Here it is.\n\n**index.html**\n\n```html\n" + editTestPage + "\n```")
+	c.ask(chatReq{Message: "make a little game"})
+	c.o.answer("<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END")
+	c.ask(chatReq{Message: "Rename it Comet Catcher", Edits: true})
+	link := "<<<<<<< FIND\n  <h1>Catch the stars</h1>\n=======\n  <h1>Catch the stars</h1>\n  <a href=\"about.html\">About</a>\n>>>>>>> END"
+	raw := "Added an about page:\n\n**about.html**\n\n```html\n" + about + "\n```\n\nAnd a link to it:\n\n" + link
+	c.o.answer(raw)
+	_, reply := c.ask(chatReq{Message: "add an about page and link it under the headline"})
+	want := strings.Replace(strings.Replace(editTestPage, "Star Dodger", "Comet Catcher", 1), "  <h1>Catch the stars</h1>", "  <h1>Catch the stars</h1>\n  <a href=\"about.html\">About</a>", 1)
+	s, _ := c.a.sessions.Get(c.sid)
+	if now := newestPage(s.Messages); now.Page != want || reply.Edits != raw || !strings.Contains(reply.Content, "**about.html**\n\n```html\n"+about+"\n```") ||
+		!strings.Contains(reply.Note, "Chimera put its 1 edit into the page") {
+		t.Fatalf("the newest page is the edited one: %v; %q\n%s", now.Page == want, reply.Note, reply.Content)
 	}
 }
 
