@@ -726,9 +726,9 @@ func wordsGone(was, now string) []string {
 // block they're in, whole, whatever its fence (```` or ~~~, "``` html", "```html:index.html")
 // or what else it holds (a line before the first FIND), and what stands between them. Its other
 // code blocks stay, a block never closed closed. One that a reader of the chat could take for a
-// page, or close elsewhere, goes too: pageInReply, newestPage and app.js's holdsPage find the
-// page Chimera put in, and only that one. Left open, the block of edits swallowed the page, and
-// the next change went into the page from before it (the review, Dec 3).
+// page, or close elsewhere, goes too: pageInReply, newestPage and app.js's showsPage and
+// holdsPage find the page Chimera put in, and only that one. Left open, the block of edits
+// swallowed the page, and the next change went into the page from before it (the review, Dec 3).
 func editedReply(reply, page, label string) string {
 	reply = strings.ReplaceAll(reply, "\r\n", "\n")
 	locs := pageEditRe.FindAllStringIndex(reply, -1)
@@ -784,10 +784,11 @@ type replyPart struct {
 }
 
 // replyParts is a reply's words, edits (at locs, whole lines) and code blocks, as the chat's
-// readers find the blocks: pageBlock, and md and holdsPage in app.js. A line beginning with
-// three or more backticks or tildes opens one, whatever follows them on the line, and only a
-// line of as many or more of them closes it. The readers part where a fence is indented as
-// code, or for ``` in a ~~~ block (pageBlock knows only backticks): such a block isn't plain.
+// readers find the blocks: pageBlock (and holdsPage in app.js, which reads as it does), and md
+// and showsPage in app.js. A line beginning with three or more backticks or tildes opens one,
+// whatever follows them on the line, and only a line of as many or more of them closes it. The
+// readers part where a fence is indented as code, or for ``` in a ~~~ block (pageBlock knows
+// only backticks): such a block isn't plain.
 func replyParts(reply string, locs [][]int) []replyPart {
 	type line struct {
 		text string

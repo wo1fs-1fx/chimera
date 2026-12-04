@@ -446,8 +446,8 @@ func TestEditedReplyShowsTheWholePage(t *testing.T) {
 // Whatever fences a reply puts round its edits or near them, the reply as kept holds the page its
 // edits made, and only that page, in a block every reader of the chat closes where it ends: a
 // fence left open swallowed the page, and the next change went into the page from before (the
-// review, Dec 3). The readers are pageInReply and newestPage, and md and holdsPage in app.js,
-// read here by mdRead.
+// review, Dec 3). The readers are pageInReply and newestPage (and holdsPage in app.js, which reads
+// as they do), and md and showsPage in app.js, read here by mdRead.
 func TestAnEditedReplyHoldsItsPageWhateverItsFences(t *testing.T) {
 	typo := "<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END"
 	title := "<<<<<<< FIND\n<title>Star Dodger</title>\n=======\n<title>Comet Catcher</title>\n>>>>>>> END"
@@ -554,7 +554,7 @@ func checkEditedReply(t *testing.T, reply, label string) {
 		if !b.closed {
 			fail("app.js reads a block left open: %q", b.code)
 		}
-		if mdPageLangRe.MatchString(b.lang) && mdPageRe.MatchString(b.code) && !editMarksRe.MatchString(b.code) { // as holdsPage takes one
+		if mdPageLangRe.MatchString(b.lang) && mdPageRe.MatchString(b.code) && !editMarksRe.MatchString(b.code) { // as showsPage takes one
 			pages = append(pages, b.code)
 		}
 		for _, l := range strings.Split(b.code, "\n") { // what pageBlock would read otherwise
@@ -565,7 +565,7 @@ func checkEditedReply(t *testing.T, reply, label string) {
 		}
 	}
 	if len(pages) != 1 || pages[0] != r.Page {
-		fail("holdsPage finds %d pages, the edited one first: %v", len(pages), len(pages) > 0 && pages[0] == r.Page)
+		fail("showsPage finds %d pages, the edited one first: %v", len(pages), len(pages) > 0 && pages[0] == r.Page)
 	}
 	for _, l := range words {
 		if s := strings.TrimSpace(l); strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
@@ -576,7 +576,7 @@ func checkEditedReply(t *testing.T, reply, label string) {
 
 var (
 	// a line opening a code block, as messageParts reads one: its indent, fence and language; and
-	// what holdsPage takes for a page in a closed block
+	// what showsPage takes for a page in a closed block
 	mdOpenRe     = regexp.MustCompile("^(\\s{0,3})(`{3,}|~{3,})\\s*([\\w+#.-]*)")
 	mdPageLangRe = regexp.MustCompile(`^html?$`)
 	mdPageRe     = regexp.MustCompile(`(?i)<html|<!doctype html|<body`)
