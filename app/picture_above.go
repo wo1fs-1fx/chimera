@@ -78,6 +78,29 @@ func drawsAnew(p PluginCandidate) bool {
 	return slices.Contains(p.Caps, "image-generation") && !slices.Contains(p.Caps, "image-edit")
 }
 
+// redrawHow is what the gate is told a Head that can only draw does with a change to the picture
+// above, which its own words don't say (pictureAbove has it draw a new picture with the change).
+// Straight to hydra:1.0 (not through the app, Dec 3, temperature 0, the question for a change):
+// with zimage-mac's own words it said yes to 26 of 28 changes but no to "add a goblin driving it"
+// and "give him a sword", and yes to 2 of 35 other messages ("make it my wallpaper", "make it 3d");
+// with this after them, yes to 28 of 28 and to 2 of 35 ("make it 3d", "add this to the shelf").
+const redrawHow = ": add, remove, replace, recolour or restyle something in it (it draws a new picture with the change)."
+
+// gateWords is a Head as the gate reads it when asked about one use of the picture above: a Head
+// that can only draw is said to change a picture by drawing a new one when it will (redraws: the
+// picture's words are known).
+func gateWords(p PluginCandidate, use string, redraws bool) PluginCandidate {
+	if use != "edit" || !redraws || !drawsAnew(p) {
+		return p
+	}
+	if p.WhenToUse == "" {
+		p.WhenToUse = "Someone asks to change a picture it made" + redrawHow
+	} else {
+		p.WhenToUse += " Or asks to change a picture it made" + redrawHow
+	}
+	return p
+}
+
 // pictureOpening is a "make me a picture of" before what a picture shows, as the picture Heads
 // drop it (zimage-mac's OPENING); a painting or a photo of something keeps its word.
 var pictureOpening = regexp.MustCompile(`(?i)^(?:please\s+)?(?:(?:can|could|would) you\s+(?:please\s+)?)?` +

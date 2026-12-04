@@ -442,8 +442,9 @@ func pictureCandidates(cands []PluginCandidate, use pictureUse) []PluginCandidat
 // yes wins. nil when the words are about something else, or no Head takes
 // pictures. The words say what to do with the picture ("add a goblin driving"),
 // not which tool does it, so every Head that takes the picture counts: those its
-// own words match come first, then the rest.
-func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
+// own words match come first, then the rest. A Head that can only draw is asked
+// about a change as one that draws it anew when it will (redraws, gateWords).
+func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginScope, redraws bool) *pluginChoice {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -469,7 +470,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 		}
 		best := group[0]
 		mine := local || a.headRunsHere(best.ID)
-		ok, asked := a.headGate(ctx, best, fmt.Sprintf(use.frame, text), !mine, scope.Offline)
+		ok, asked := a.headGate(ctx, gateWords(best, use.kind, redraws), fmt.Sprintf(use.frame, text), !mine, scope.Offline)
 		if !asked { // no model to ask: words after a picture stay a conversation
 			return nil
 		}

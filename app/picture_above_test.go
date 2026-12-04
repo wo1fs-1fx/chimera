@@ -158,7 +158,29 @@ func TestWhatAHeadGetsOfThePictureAbove(t *testing.T) {
 			t.Errorf("caps %q: draws anew %v, want %v", caps, got, want)
 		}
 	}
-	head := func(drawn string) SessionMessage { return SessionMessage{Role: "assistant", Plugin: "pic", Drawn: drawn} }
+	draws := PluginCandidate{Name: "Pictures", Summary: "A picture from words.", WhenToUse: "Someone asks for a picture.", Caps: []string{"image-generation"}}
+	if got := gateWords(draws, "edit", true).WhenToUse; got != "Someone asks for a picture. Or asks to change a picture it made"+redrawHow {
+		t.Errorf("a Head that can only draw, asked about a change: the gate reads %q", got)
+	}
+	bare := draws
+	bare.WhenToUse = ""
+	if got := gateWords(bare, "edit", true).WhenToUse; got != "Someone asks to change a picture it made"+redrawHow {
+		t.Errorf("one with no words on when to use it: the gate reads %q", got)
+	}
+	editor := draws
+	editor.Caps = []string{"image-generation", "image-edit"}
+	for _, c := range []struct {
+		p       PluginCandidate
+		use     string
+		redraws bool
+	}{{draws, "3d", true}, {draws, "video", true}, {draws, "edit", false}, {editor, "edit", true}} {
+		if got := gateWords(c.p, c.use, c.redraws).WhenToUse; got != c.p.WhenToUse {
+			t.Errorf("caps %v, %q, redraws %v: the gate reads %q", c.p.Caps, c.use, c.redraws, got)
+		}
+	}
+	head := func(drawn string) SessionMessage {
+		return SessionMessage{Role: "assistant", Plugin: "pic", Drawn: drawn}
+	}
 	for _, c := range []struct {
 		msgs []SessionMessage
 		want string
@@ -186,7 +208,8 @@ func TestWhatAHeadGetsOfThePictureAbove(t *testing.T) {
 }
 
 // pictureAboveOllama is a stand-in Ollama for the picture above: its gate says yes to a 3D model
-// for words with "3d" and to a change for "watercolour" or "goblin"; it reads no options; and its
+// for words with "3d", to a change for "watercolour", and for "goblin" when the Head's words say it
+// draws a change anew (as hydra:1.0 did, redrawHow); it reads no options; and its
 // small model (when small) writes a new picture's words as NEW(the picture's words | the change).
 type pictureAboveOllama struct {
 	mu      sync.Mutex
@@ -236,7 +259,8 @@ func newPictureAboveOllama(t *testing.T, small bool) *pictureAboveOllama {
 						use = strings.Contains(words, "3d")
 					case strings.Contains(last, "make a video, clip or animation"):
 					default:
-						use = strings.Contains(words, "watercolour") || strings.Contains(words, "goblin")
+						use = strings.Contains(words, "watercolour") ||
+							strings.Contains(words, "goblin") && strings.Contains(last, "it draws a new picture with the change")
 					}
 					answer = fmt.Sprintf(`{"use": %v}`, use)
 				default: // the options from a request, the gate for words alone
@@ -416,6 +440,29 @@ func TestThePictureAboveReachesItsHeadReadied(t *testing.T) {
 			t.Errorf("the small model was asked %d times: %q", len(o.redraws), o.redraws)
 		}
 		o.mu.Unlock()
+	})
+	t.Run("a Head that can only draw, the picture's words unknown", func(t *testing.T) {
+		a, o := setup(true, headSpec{id: "draws", caps: []string{"image-generation", "image-to-image"}})
+		s := a.sessions.New()
+		sf, err := a.sessions.SaveFile(s.ID, "truck.png", "image/png", truck)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Messages = []SessionMessage{{Role: "user", By: byChimera, Content: "Here's the truck"}, {Role: "assistant", Plugin: "draws", Files: []SessionFile{sf}}}
+		if err := a.sessions.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		gen, err := a.gens.Start(chatReq{SessionID: s.ID, Message: "add a goblin driving it"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ = a.sessions.Get(s.ID)
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if r := s.Messages[len(s.Messages)-1]; r.Plugin != "" || r.Drawn != "" || len(o.redraws) != 0 {
+			t.Errorf("a change it couldn't draw anew went to %q (drawn %q, %d words written)", r.Plugin, r.Drawn, len(o.redraws))
+		}
 	})
 	t.Run("an editor", func(t *testing.T) {
 		a, o := setup(true, headSpec{id: "draws", caps: []string{"image-generation", "image-edit"}})

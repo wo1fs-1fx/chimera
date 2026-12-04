@@ -1226,7 +1226,7 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 	gen.mu.Unlock()
 	if lastPic != nil {
 		if data, err := os.ReadFile(g.app.sessions.FilePath(gen.sessionID, lastPic.ID)); err == nil {
-			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope()); choice != nil {
+			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope(), lastWords != ""); choice != nil {
 				words, pic, picData := g.pictureAbove(ctx, gen, choice, text, lastPic, data, lastWords)
 				cancel()
 				g.runPlugin(gen, req, words, pic, picData, choice)
