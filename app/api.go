@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -664,24 +665,38 @@ func (a *App) fileRoutes(mux *http.ServeMux) {
 	// Files kept with a chat: pictures sent with a message, or made by a plugin.
 	mux.HandleFunc("GET /api/files/{session}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		p := a.sessions.FilePath(r.PathValue("session"), r.PathValue("file"))
-		data, err := os.ReadFile(p)
+		f, err := os.Open(p)
 		if p == "" || err != nil {
 			writeErr(w, 404, "no such file")
 			return
 		}
-		// These bytes may come from another computer's plugin: only raster images are shown
-		// inline, anything else downloads, and nothing can run as a page on this origin.
-		mime := http.DetectContentType(data)
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			writeErr(w, 404, "no such file")
+			return
+		}
+		// These bytes may come from another computer's plugin: only raster images and videos
+		// are shown inline, anything else downloads, and nothing can run as a page on this origin.
+		head := make([]byte, 512)
+		n, _ := io.ReadFull(f, head)
+		mime := http.DetectContentType(head[:n])
 		switch mime {
-		case "image/png", "image/jpeg", "image/webp", "image/gif":
+		case "image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/webm":
 		default:
 			mime = "application/octet-stream"
 			w.Header().Set("Content-Disposition", "attachment")
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			writeErr(w, 500, err.Error())
+			return
 		}
 		w.Header().Set("Content-Type", mime)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(data)
+		// ServeContent answers Range requests: a video player asks for parts of the file to
+		// start, to seek, and to reach an MP4's index when it's at the end.
+		http.ServeContent(w, r, "", st.ModTime(), f)
 	})
 }

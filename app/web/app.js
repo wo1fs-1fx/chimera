@@ -1249,12 +1249,13 @@ function fileURL(f, m) {
   return f.url || `/api/files/${encodeURIComponent((m && m._session) || chat.current || "")}/${encodeURIComponent(f.id)}`;
 }
 function isImage(f) { return !f.mime || /^image\//.test(f.mime); }
+const isVideo = (f) => /^video\/(mp4|webm)(;|$)/.test(f.mime || ""); // the videos /api/files streams to a player (api.go)
 const isModel = (f) => f.mime === "model/gltf-binary" || /\.glb$/i.test(f.name || "");
 const DOWNLOAD_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.75v7.5M4.75 7.25L8 10.5l3.25-3.25M2.75 11v1.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const fileDownload = (u, name) => `<a class="btn small quiet file-get" href="${esc(u)}" download="${esc(name)}">${DOWNLOAD_ICON}<span>Download</span></a>`;
-// The files with a message: a model a Head made (GLB) shows in 3D (model_viewer.go), then the
-// pictures, then the rest. Files download only from their own button, never from the space
-// around them.
+// The files with a message: a model a Head made (GLB) shows in 3D (model_viewer.go), an MP4 or
+// WebM video plays in a player, then the pictures, then the rest. Files download only from their
+// own button, never from the space around them.
 function filesHTML(m) {
   const fs = (m._previews || []).concat(m.files || []);
   if (!fs.length) return "";
@@ -1267,14 +1268,20 @@ function filesHTML(m) {
       <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
       <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span><span class="grow"></span><button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
   }).join("");
+  // Videos stream from /api/files (api.go answers the player's range requests, to start and seek).
+  const videos = rest.filter(isVideo).map((f) => {
+    const u = fileURL(f, m);
+    return `<figure class="video"><video controls preload="metadata" playsinline src="${esc(u)}"></video>
+      ${mine ? "" : `<figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
+  }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
     return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
-  const others = rest.filter((f) => !isImage(f)).map((f) =>
+  const others = rest.filter((f) => !isImage(f) && !isVideo(f)).map((f) =>
     `<div class="file-card"><span class="file-name">${esc(f.name)}${f.bytes ? `<span class="file-size"> · ${fmtBytes(f.bytes)}</span>` : ""}</span>${fileDownload(fileURL(f, m), f.name)}</div>`).join("");
-  return `<div class="files${mine ? " sent" : ""}">${views}${pictures}${others ? `<div class="file-cards">${others}</div>` : ""}</div>`;
+  return `<div class="files${mine ? " sent" : ""}">${views}${videos}${pictures}${others ? `<div class="file-cards">${others}</div>` : ""}</div>`;
 }
 
 // 3D previews mount when they're near the screen and unmount far from it, so a long chat holds
