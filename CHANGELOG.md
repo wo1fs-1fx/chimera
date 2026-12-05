@@ -16,6 +16,12 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
+### Not released yet
+
+- **Mixxer, built in.** On a Mac with Mixxer (a checkout with its `agent/toolkit` and a built Mixxer.app), Chimera installs a **Mixxer** Head when it starts, so any chat in the pool can ask that Mac for a music visualizer of a song named in the words, a still or album cover from it, its tempo, key, loudness and sections, its beat grid (CSV or a MIDI tempo map), envelopes for pages and games, or its stems. It runs the `mixxer` toolkit with Mixxer's home in the Head's cache.
+- **Heads reach less of your computer.** A Head with `"network": "localhost"` can no longer reach Chimera's own interface or hub. The new `"network": "local-ports"` gives a Head a port of its own for each run (`CHIMERA_PORT`) and only the ports it names besides (Mixxer's: Ollama), with no Unix sockets, so it can't drive another app's door.
+- **Lend Heads one by one.** **Settings → Heads → Lend** keeps a single Head to your own computers while you lend the rest. Mixxer's starts off.
+
 ### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
 
 This release is about **making things in the chat**: games, apps and websites that start from tested templates and get played before you see them, with their own 3D models when a game needs them.

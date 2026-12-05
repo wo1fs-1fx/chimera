@@ -1,0 +1,24 @@
+{
+  "chimera_plugin": 1,
+  "id": "mixxer",
+  "name": "Mixxer",
+  "version": "1.0.0",
+  "summary": "Mixxer, on this Mac, for a recording of yours named in the words: an audio-reactive visualizer video of it (MP4 with its sound), a still or album cover from it, its analysis measured from the audio (tempo, key, loudness, sections, drops), a MIDI tempo map or CSV of its bars, per-frame curves (kick, energy ...) as JSON at any fps for pages and games, or its stems (vocals isolated for an acapella, or a karaoke mix).",
+  "when_to_use": "Someone names a recording of theirs (an audio file, like Wraith) and wants a music visualizer, visualiser or visuals for it, a still or album cover from it, its stems, acapella or karaoke mix, bar grid, MIDI tempo map or envelopes, or asks how fast it is or what its tempo, BPM, key, loudness, sections or drops are: Mixxer measures them from the audio itself, so a question like 'what key is Wraith in?' is a job for it too.",
+  "when_not_to_use": "Making, writing or editing music or sounds; pictures or videos from words or a picture without one of the person's songs; questions about music theory, visualizers or Mixxer in general.",
+  "tags": ["mixxer", "visualizer", "visualiser", "visualizers", "visualization", "visualisation", "visuals", "vj", "stems", "acapella", "karaoke", "envelopes", "grid", "analyse", "analyze"],
+  "task_kinds": ["visualizer"],
+
+  "accepts": ["audio/wave", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/aiff", "audio/x-aiff", "audio/flac",
+              "audio/x-flac", "audio/mp4", "audio/x-m4a", "audio/ogg"],
+  "optional_input": true,
+  "produces": ["video/mp4", "image/png", "image/jpeg", "text/plain", "application/json", "audio/midi", "audio/mp4"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "local-ports",
+  "local_ports": [11434],
+  "lend": false,
+  "env": ["MIXXER_HOME", "MIXXER_APP", "MIXXER_DIRECTOR_EMBED", "OLLAMA_HOST"],
+  "timeout_s": 7200
+}

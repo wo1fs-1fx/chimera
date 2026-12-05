@@ -129,6 +129,9 @@ func (a *App) Start() {
 		a.notify()
 	}()
 	go a.ollama.loop()
+	// Chimera's own Heads that belong here (heads_builtin.go: Mixxer's, on a Mac with Mixxer)
+	// go into the heads folder before the first look for Heads.
+	installBuiltinHeads(a.dataDir)
 	go a.tools.loop()
 	go a.engines.idleLoop()
 	// Chimera's own skills into the skills folder, then each skill not tested as it is

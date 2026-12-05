@@ -53,6 +53,11 @@ type Config struct {
 	// ReplyMax caps a chat's reply on an Ollama model, thinking included (num_predict);
 	// 0 lets it go on until its window is full (chat_think.go).
 	ReplyMax int `json:"reply_max,omitempty"`
+
+	// HeadLending: the owner's choice for single Heads, by ID: lent with the rest (true) or
+	// kept to their own devices (false). A Head missing here follows its plugin.json ("lend":
+	// false keeps it back until it's switched on). LendPlugins off lends none of them.
+	HeadLending map[string]bool `json:"head_lending,omitempty"`
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }

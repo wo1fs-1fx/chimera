@@ -79,6 +79,8 @@ type SettingsView struct {
 	LendPlugins            bool     `json:"lend_plugins"`
 	UnsandboxedHeads       bool     `json:"unsandboxed_heads"`
 	ReplyMax               int      `json:"reply_max"` // a chat's longest reply on an Ollama model; 0: up to its window
+
+	HeadLending map[string]bool `json:"head_lending"` // each Head installed here: lent with the rest, or kept back
 }
 
 type UIState struct {
@@ -148,6 +150,7 @@ func (a *App) buildState() UIState {
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
 			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, ReplyMax: cfg.ReplyMax,
+			HeadLending: a.headLending(cfg),
 		},
 		DataDir:   a.dataDir,
 		Profile:   a.profile(),

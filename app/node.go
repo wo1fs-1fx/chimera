@@ -726,6 +726,15 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 	// The options come from the request here, with a model on this computer, so
 	// the asker's own GPU stays out of it.
 	own := sameOwner(a.Requester, n.app.config().Owner)
+	if !own && !n.app.headLent(a.Plugin) { // an older hub doesn't know which Heads are kept back
+		close(stop)
+		<-ticker
+		log.Printf("step %s: not running the %s plugin for %s: it isn't lent", a.StepID, a.Plugin, a.Requester)
+		fctx, fc := context.WithTimeout(context.Background(), 30*time.Second)
+		defer fc()
+		_ = c.Fail(fctx, a.StepID, failReq{Error: n.app.config().DeviceName + " doesn't lend its " + a.Plugin + " Head.", Retryable: true})
+		return
+	}
 	starting := status
 	input, note, took := n.app.withPluginOptions(ctx, a.Plugin, a.Input, own, func(msg string) {
 		smu.Lock()
