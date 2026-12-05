@@ -893,6 +893,9 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .file-card .file-name { overflow-wrap: anywhere; }
 .file-card .file-size { color: var(--lead); }
 .files figure.model3d { width: min(100%, 560px); }
+.files figure.video { width: min(100%, 560px); }
+.files.sent figure.video { width: min(100%, 220px); }
+.files video { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; max-height: 520px; border-radius: 10px; border: 1px solid var(--edge-soft); background: #000; } /* 16:9 until the video says its own size */
 .model3d-stage { position: relative; height: 480px; overflow: hidden; border: 1px solid var(--edge-soft); border-radius: 10px; background: #202327; }
 .model3d-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .model3d-wait { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--lead); font-size: 12.5px; text-align: center; pointer-events: none; }
