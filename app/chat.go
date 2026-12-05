@@ -450,7 +450,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think
-		reply.ThinkLevel = ollamaThink(req.Model, req.Thinking)
+		reply.ThinkLevel = g.app.chatThink(req)
 	}
 	var lastPic *SessionFile // a picture a Head just made, which these words may be asking to change
 	var lastWords string     // and the words it was drawn from
@@ -1074,7 +1074,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	need := historyTokens(history) + 2048 + room + picTokens
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: need + g.app.thinkingRoom(req, need), Think: ollamaThink(req.Model, req.Thinking), NoShift: true}
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true}
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}

@@ -43,6 +43,13 @@ type ModelInfo struct {
 	// (engines.json "by_name_only"). The hub leaves it out of the picks it makes
 	// itself: Best available, Largest, Fastest and long tasks' steps (autoPick).
 	ByNameOnly bool `json:"by_name_only,omitempty"`
+
+	// ThinkLevels is how the model's thinking can be set, in Ollama's order ("off", "on",
+	// or levels such as "low" to "max"), and ThinkDefault the one it uses when asked
+	// nothing: read from /api/show where Ollama says (0.40.21 and newer), else empty
+	// (chat_think.go's ollamaThink decides by name then).
+	ThinkLevels  []string `json:"think_levels,omitempty"`
+	ThinkDefault string   `json:"think_default,omitempty"`
 }
 
 func (m ModelInfo) HasCap(c string) bool {
@@ -91,16 +98,21 @@ type OllamaState struct {
 }
 
 type showInfo struct {
-	caps       []string
-	ctx        int
-	kv         int
-	activeFrac float64
+	caps         []string
+	ctx          int
+	kv           int
+	activeFrac   float64
+	thinkLevels  []string // how its thinking can be set (thinkLevelsOf), when Ollama says
+	thinkDefault string
 }
 
 // parseShow pulls capabilities, context length, KV-cache size per token and
 // the mixture-of-experts ratio out of /api/show.
 func parseShow(sh ollamaShow) showInfo {
 	info := showInfo{caps: sh.Capabilities, activeFrac: 1}
+	if sh.Thinking != nil {
+		info.thinkLevels, info.thinkDefault = thinkLevelsOf(sh.Thinking.Values, sh.Thinking.Default)
+	}
 	num := func(v any) float64 {
 		switch t := v.(type) {
 		case float64:
@@ -511,6 +523,7 @@ func (m *OllamaMonitor) check() {
 				mi.Context = info.ctx
 				mi.KV = info.kv
 				mi.ActiveFrac = info.activeFrac
+				mi.ThinkLevels, mi.ThinkDefault = info.thinkLevels, info.thinkDefault
 				models = append(models, mi)
 			}
 			sort.Slice(models, func(i, j int) bool { return models[i].ParamsB > models[j].ParamsB })

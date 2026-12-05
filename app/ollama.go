@@ -148,6 +148,13 @@ type ollamaTag struct {
 type ollamaShow struct {
 	Capabilities []string       `json:"capabilities"`
 	ModelInfo    map[string]any `json:"model_info"`
+	// Thinking is how the model's thinking can be set, as newer Ollamas (0.40.21) say:
+	// its values (false for off, true for on, or a level such as "low" or "max") and the
+	// one it uses when asked nothing.
+	Thinking *struct {
+		Values  []any `json:"values"`
+		Default any   `json:"default"`
+	} `json:"thinking"`
 }
 
 type ollamaPS struct {
@@ -376,12 +383,18 @@ type chatTurn struct {
 	NoShift bool
 }
 
-// thinkValue is what Ollama's think field gets for a Thinking choice, if anything.
+// thinkValue is what Ollama's think field gets for a Thinking choice, if anything: false
+// for "off", a level as it is ("low" to "max", or another a model's Ollama lists:
+// thinkWord), nothing for "on" or no choice. A model that won't take it is asked again
+// without it (ChatStreamTurn).
 func thinkValue(choice string) (any, bool) {
 	switch choice {
 	case "off":
 		return false, true
-	case "low", "medium", "high":
+	case "", "on":
+		return nil, false
+	}
+	if thinkWord(choice) {
 		return choice, true
 	}
 	return nil, false

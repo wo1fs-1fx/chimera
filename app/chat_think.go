@@ -48,6 +48,87 @@ func ollamaThink(model, choice string) string {
 	return ""
 }
 
+// thinkLevelsOf is how a model's thinking can be set, from what /api/show says (Ollama
+// 0.40.21 and newer): each value as a choice, false as "off", true as "on" and a level by
+// its name, in Ollama's order; and the one it uses when asked nothing. On the Studio on
+// Dec 4 2026: qwen4:35b-a3b gave [false, low, medium, high, xhigh, max] with high,
+// qwen3.8:27b [false, low, medium, xhigh] with medium, gemma4 [false, true], qwen3:4b
+// [true] alone (it can't stop thinking), and older models nothing.
+func thinkLevelsOf(values []any, def any) ([]string, string) {
+	word := func(v any) string {
+		switch t := v.(type) {
+		case bool:
+			if t {
+				return "on"
+			}
+			return "off"
+		case string:
+			if w := strings.ToLower(strings.TrimSpace(t)); thinkWord(w) {
+				return w
+			}
+		}
+		return ""
+	}
+	var levels []string
+	for _, v := range values {
+		if w := word(v); w != "" && !slices.Contains(levels, w) {
+			levels = append(levels, w)
+		}
+	}
+	return levels, word(def)
+}
+
+// thinkWord says whether a choice reads as a thinking level: a word of lower-case letters,
+// 16 at most ("low", "xhigh", "max"), never "on" or "off", which aren't levels.
+func thinkWord(s string) bool {
+	if s == "" || len(s) > 16 || s == "on" || s == "off" {
+		return false
+	}
+	for _, r := range s {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// ollamaThinkWith is ollamaThink for a model whose levels its Ollama gave (ThinkLevels):
+// "off" where it can stop, else its lowest level (as gpt-oss's off asks for low); a level
+// it has; or "" for the model as it is ("on", a level it doesn't have, or nothing). With
+// no levels it's ollamaThink, by the model's name.
+func ollamaThinkWith(levels []string, model, choice string) string {
+	if len(levels) == 0 {
+		return ollamaThink(model, choice)
+	}
+	switch {
+	case choice == "off":
+		if slices.Contains(levels, "off") {
+			return "off"
+		}
+		for _, l := range levels {
+			if l != "on" {
+				return l
+			}
+		}
+		return ""
+	case choice == "" || choice == "on":
+		return ""
+	case slices.Contains(levels, choice):
+		return choice
+	}
+	return ""
+}
+
+// chatThink is the Thinking choice a chat on an Ollama model sends: by the levels its model
+// has where it was picked (here, or on another computer, which says them with its models),
+// else by its name.
+func (a *App) chatThink(req chatReq) string {
+	if m, _, ok := a.chatModel(req); ok {
+		return ollamaThinkWith(m.ThinkLevels, req.Model, req.Thinking)
+	}
+	return ollamaThink(req.Model, req.Thinking)
+}
+
 // pageRoom is the room a later reply in a chat that had a skill needs to write its page
 // again (a fix, or a change asked for): the biggest whole page an earlier reply holds.
 // Without it only the message that went with the skill had room for its page, and now
@@ -135,7 +216,7 @@ func (a *App) thinkingRoom(req chatReq, need int) int {
 	if !ok || !m.HasCap("thinking") {
 		return 0
 	}
-	if ollamaThink(req.Model, req.Thinking) == "off" && (where == "" || slices.Contains(a.deviceCan(req.Target), "think")) {
+	if ollamaThinkWith(m.ThinkLevels, req.Model, req.Thinking) == "off" && (where == "" || slices.Contains(a.deviceCan(req.Target), "think")) {
 		return 0
 	}
 	room := thinkRoom

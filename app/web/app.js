@@ -5434,8 +5434,12 @@ function ollamaSees() {
   if (p) return (p.m.caps || []).includes("vision") && !p.noPictures;
   return !v;
 }
+// The levels its Ollama gives (think_levels, Ollama 0.40.21 and newer: Qwen4's off to max),
+// none when that's one alone (a model that can't stop thinking); else by its name.
 function ollamaThinkLevels(m) {
   if (!m || !(m.caps || []).includes("thinking")) return [];
+  const own = m.think_levels || [];
+  if (own.length) return own.length > 1 ? own : [];
   return /(^|\/)gpt-oss/i.test(m.name) ? ["low", "medium", "high"] : ["off", "on"];
 }
 // Session → Model: Hydra 1.0 uses your network; Offline keeps everything on this computer
@@ -5527,14 +5531,17 @@ function refreshPickers() {
   $("#task-wrap").hidden = !!eng || offline();
   $("#long-task").hidden = $("#task-wrap").hidden;
   if (eng && $("#chk-task").checked) { $("#chk-task").checked = false; setTaskMode(false); }
-  // Thinking: an engine's levels, or for an Ollama model that thinks off and on (gpt-oss,
-  // which can't stop, low to high; chat_think.go). Kept per engine or model name.
+  // Thinking: an engine's levels, or an Ollama model's: the levels its Ollama gives, else off
+  // and on (gpt-oss, which can't stop, low to high; chat_think.go). Kept per engine or model
+  // name; a model whose levels its Ollama gives starts on its own setting.
   const om = eng ? null : pickedOllama(selM.value);
   const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);
   const wrapT = $("#think-wrap");
   wrapT.hidden = !levels.length || (!eng && $("#chk-task").checked && !draftCalls().length); // a long task picks its own models
   if (levels.length) {
-    const key = eng ? eng.id : `m:${om.m.name}`, def = eng ? eng.default_thinking : levels.includes("on") ? "on" : "medium";
+    const own = !eng && (om.m.think_levels || []).length > 1;
+    const key = eng ? eng.id : `m:${om.m.name}`;
+    const def = eng ? eng.default_thinking : own && levels.includes(om.m.think_default) ? om.m.think_default : levels.includes("on") ? "on" : "medium";
     const htmlT = levels.map((l) => `<option value="${esc(l)}">Thinking: ${esc(l)}</option>`).join("");
     if (selT._html !== htmlT || selT._for !== key) {
       let want = selT.value;
@@ -5545,6 +5552,7 @@ function refreshPickers() {
     wrapT.title = eng ? "How much the model thinks before it answers: more takes longer"
       : om.old ? `${om.device} runs an older Chimera that can't pass this on: update Chimera there to set its thinking`
       : levels.includes("on") ? "Whether the model thinks before it answers: off answers sooner, on can do better at hard things"
+      : own ? `How much it thinks before it answers: more takes longer${om.m.think_default ? `. Its own setting is ${om.m.think_default}` : ""}`
       : "How much it thinks before it answers (gpt-oss can't stop thinking): more takes longer";
   }
   fitSelect(selM);

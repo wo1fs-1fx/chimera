@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -14,11 +15,14 @@ import (
 // thinkOllama is a stand-in Ollama that keeps every streamed chat request whole, with
 // two models that think (qwen3:14b, and gpt-oss:20b by level), one that doesn't and
 // refuses to be told about thinking (llama3.1:8b, as Ollama does), and one with an 8K
-// window (small:4b).
+// window (small:4b). With levels set before its models are read, it also has two that
+// say their thinking as Ollama 0.40.21 does: qwen4:35b with levels from off to max (high
+// its own), and always:4b, which only thinks.
 type thinkOllama struct {
-	srv *httptest.Server
-	mu  sync.Mutex
-	got []map[string]any
+	srv    *httptest.Server
+	mu     sync.Mutex
+	got    []map[string]any
+	levels bool
 	// the next reply
 	content, thinking, reason string
 	evals                     int
@@ -31,11 +35,20 @@ func newThinkOllama(t *testing.T) *thinkOllama {
 		case "/api/version":
 			w.Write([]byte(`{"version":"0.40.1"}`))
 		case "/api/tags":
+			o.mu.Lock()
+			levels := o.levels
+			o.mu.Unlock()
+			extra := ""
+			if levels {
+				extra = `,
+				{"name":"qwen4:35b","model":"qwen4:35b","size":35000000000,"digest":"e","details":{"parameter_size":"35B"}},
+				{"name":"always:4b","model":"always:4b","size":2500000000,"digest":"f","details":{"parameter_size":"4B"}}`
+			}
 			w.Write([]byte(`{"models":[
 				{"name":"qwen3:14b","model":"qwen3:14b","size":9000000000,"digest":"a","details":{"parameter_size":"14.8B"}},
 				{"name":"llama3.1:8b","model":"llama3.1:8b","size":5000000000,"digest":"b","details":{"parameter_size":"8B"}},
 				{"name":"gpt-oss:20b","model":"gpt-oss:20b","size":13000000000,"digest":"c","details":{"parameter_size":"20.9B"}},
-				{"name":"small:4b","model":"small:4b","size":2500000000,"digest":"d","details":{"parameter_size":"4B"}}]}`))
+				{"name":"small:4b","model":"small:4b","size":2500000000,"digest":"d","details":{"parameter_size":"4B"}}` + extra + `]}`))
 		case "/api/show":
 			var req struct {
 				Model string `json:"model"`
@@ -48,7 +61,14 @@ func newThinkOllama(t *testing.T) *thinkOllama {
 			case "small:4b":
 				ctx = 8192
 			}
-			fmt.Fprintf(w, `{"capabilities":%s,"model_info":{"general.architecture":"x","x.context_length":%d}}`, caps, ctx)
+			thinking := ""
+			switch req.Model {
+			case "qwen4:35b":
+				thinking = `,"thinking":{"values":[false,"low","medium","high","xhigh","max"],"default":"high"}`
+			case "always:4b":
+				thinking = `,"thinking":{"values":[true],"default":true}`
+			}
+			fmt.Fprintf(w, `{"capabilities":%s,"model_info":{"general.architecture":"x","x.context_length":%d}%s}`, caps, ctx, thinking)
 		case "/api/ps":
 			w.Write([]byte(`{"models":[]}`))
 		case "/api/chat":
@@ -257,6 +277,7 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 
 	// For real: an app lending a stand-in Ollama through a real hub, and a chat aimed at it.
 	o := newThinkOllama(t)
+	o.levels = true
 	hub := helperTestHub(t)
 	hubSrv := httptest.NewServer(hub.routes())
 	defer hubSrv.Close()
@@ -306,6 +327,30 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 	}
 	if last, _ := o.sent(); last["think"] != false || last["shift"] != false || optNum(last, "num_ctx") != 8192 || optNum(last, "num_predict") != capOf(last, 8192) {
 		t.Fatalf("the other computer's Ollama got %v", last)
+	}
+	// The other computer says its models' levels with them, so a level the asker picks
+	// for its qwen4 reaches its Ollama as it is.
+	go me.node.membershipLoop() // the asker's heartbeat, which brings it the network's view
+	t.Cleanup(func() { me.quitOnce.Do(func() { close(me.quit) }) })
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		seen := false
+		for _, d := range me.node.devices() {
+			for _, m := range d.Models {
+				seen = seen || d.ID == "w" && m.Name == "qwen4:35b" && strings.Join(m.ThinkLevels, " ") == "off low medium high xhigh max"
+			}
+		}
+		if seen {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the asker never saw the other computer's qwen4 levels: %+v", me.node.devices())
+		}
+	}
+	if m := ask("qwen4:35b", "xhigh"); m.Status != "" || m.ThinkLevel != "xhigh" {
+		t.Fatalf("a level for the other computer's qwen4: %+v", m)
+	}
+	if last, _ := o.sent(); last["think"] != "xhigh" || last["model"] != "qwen4:35b" {
+		t.Fatalf("the other computer's Ollama got %v for %v", last["think"], last["model"])
 	}
 	if m := ask("llama3.1:8b", "off"); m.Status != "" || m.Content != "ok" {
 		t.Fatalf("a model that won't be told: %+v", m)
@@ -364,4 +409,132 @@ func TestAWorkerCapsAChatsReplyAtItsWindow(t *testing.T) {
 	if got := replyCap(32768, []ChatMessage{{Content: strings.Repeat("w", 8000)}, {Content: "hi"}}); got != 32768-2000 {
 		t.Fatalf("the cap: %d", got)
 	}
+}
+
+// What Ollama 0.40.21 says of a model's thinking (/api/show's thinking: values and a
+// default), as the Studio's models gave it on Dec 4 2026, is read into choices; a choice
+// is sent by the levels the model has, else by its name as before; and a level reaches
+// Ollama as it is.
+func TestThinkingLevelsAsOllamaGivesThem(t *testing.T) {
+	for _, c := range []struct {
+		show, levels, def string
+	}{
+		{`{"values":[false,"low","medium","high","xhigh","max"],"default":"high"}`, "off low medium high xhigh max", "high"}, // qwen4:35b-a3b
+		{`{"values":[false,"low","medium","xhigh"],"default":"medium"}`, "off low medium xhigh", "medium"},                   // qwen3.8:27b
+		{`{"values":[false,true],"default":true}`, "off on", "on"},                                                           // gemma4
+		{`{"values":[true],"default":true}`, "on", "on"},                                                                     // qwen3:4b
+		{`{"values":["low","medium","high"],"default":"medium"}`, "low medium high", "medium"},                               // gpt-oss
+		{`{"values":["Low","low","max level","x1",null,7],"default":false}`, "low", "off"},                                   // what isn't a level is left out
+	} {
+		var sh ollamaShow
+		if err := json.Unmarshal([]byte(`{"capabilities":["thinking"],"thinking":`+c.show+`}`), &sh); err != nil {
+			t.Fatal(err)
+		}
+		info := parseShow(sh)
+		if got := strings.Join(info.thinkLevels, " "); got != c.levels || info.thinkDefault != c.def {
+			t.Errorf("%s: %q, %q", c.show, got, info.thinkDefault)
+		}
+	}
+	if info := parseShow(ollamaShow{Capabilities: []string{"thinking"}}); info.thinkLevels != nil || info.thinkDefault != "" {
+		t.Errorf("an Ollama that says nothing: %v %q", info.thinkLevels, info.thinkDefault)
+	}
+
+	qwen4 := []string{"off", "low", "medium", "high", "xhigh", "max"}
+	for _, c := range []struct {
+		levels        []string
+		model, choice string
+		want          string
+	}{
+		{qwen4, "qwen4:35b-a3b", "max", "max"}, {qwen4, "qwen4:35b-a3b", "xhigh", "xhigh"}, {qwen4, "qwen4:35b-a3b", "low", "low"},
+		{qwen4, "qwen4:35b-a3b", "off", "off"}, {qwen4, "qwen4:35b-a3b", "on", ""}, {qwen4, "qwen4:35b-a3b", "", ""},
+		{qwen4, "qwen4:35b-a3b", "turbo", ""},
+		{[]string{"off", "low", "medium", "xhigh"}, "qwen3.8:27b", "high", ""},                               // a level it doesn't have: as it is
+		{[]string{"low", "medium", "high"}, "gpt-oss:20b", "off", "low"},                                     // it can't stop: its lowest
+		{[]string{"on"}, "qwen3:4b", "off", ""},                                                              // it only thinks
+		{nil, "qwen3:14b", "off", "off"}, {nil, "qwen3:14b", "high", ""}, {nil, "gpt-oss:20b", "off", "low"}, // nothing said: by name
+	} {
+		if got := ollamaThinkWith(c.levels, c.model, c.choice); got != c.want {
+			t.Errorf("%s on %q with %v: %q, want %q", c.model, c.choice, c.levels, got, c.want)
+		}
+	}
+	for choice, want := range map[string]any{"off": false, "low": "low", "high": "high", "xhigh": "xhigh", "max": "max"} {
+		if v, ok := thinkValue(choice); !ok || v != want {
+			t.Errorf("think for %q: %v %v", choice, v, ok)
+		}
+	}
+	for _, choice := range []string{"", "on", "High", "max level", "a-b", strings.Repeat("x", 17)} {
+		if v, ok := thinkValue(choice); ok {
+			t.Errorf("think for %q: %v", choice, v)
+		}
+	}
+
+	// A chat here: Ollama gets the level picked, and the model's facts carry its levels.
+	o := newThinkOllama(t)
+	o.levels = true
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	var q4 ModelInfo
+	for _, m := range a.ollama.State().Models {
+		if m.Name == "qwen4:35b" {
+			q4 = m
+		}
+	}
+	if strings.Join(q4.ThinkLevels, " ") != "off low medium high xhigh max" || q4.ThinkDefault != "high" {
+		t.Fatalf("qwen4's facts: %v %q", q4.ThinkLevels, q4.ThinkDefault)
+	}
+	if b := mustJSON(q4); !strings.Contains(b, `"think_levels":["off","low","medium","high","xhigh","max"],"think_default":"high"`) {
+		t.Fatalf("what the page and the network read: %s", b)
+	}
+	ask := func(model, think string) (SessionMessage, map[string]any) {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{Message: "hello there, how are you", Model: model, Here: true, Thinking: think})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		last, _ := o.sent()
+		return s.Messages[len(s.Messages)-1], last
+	}
+	for think, want := range map[string]any{"max": "max", "xhigh": "xhigh", "low": "low", "off": false} {
+		if m, req := ask("qwen4:35b", think); req["think"] != want || m.ThinkLevel != think {
+			t.Fatalf("qwen4 on %q: sent %v, the reply says %q", think, req["think"], m.ThinkLevel)
+		}
+	}
+	for _, think := range []string{"on", "", "turbo"} { // its own setting
+		if m, req := ask("qwen4:35b", think); req["think"] != nil || m.ThinkLevel != "" {
+			t.Fatalf("qwen4 on %q: sent %v, the reply says %q", think, req["think"], m.ThinkLevel)
+		}
+	}
+	if _, req := ask("qwen4:35b", "off"); optNum(req, "num_ctx") != 8192 {
+		t.Fatalf("thinking off still got room for thinking: %v", req["options"])
+	}
+	if _, req := ask("qwen4:35b", "max"); optNum(req, "num_ctx") != 32768 {
+		t.Fatalf("thinking at max got no room for it: %v", req["options"])
+	}
+	// It can't stop, so it isn't told to, and its window keeps room for its thinking.
+	if m, req := ask("always:4b", "off"); req["think"] != nil || m.ThinkLevel != "" || optNum(req, "num_ctx") != 32768 {
+		t.Fatalf("a model that only thinks, asked to stop: sent %v, window %v", req["think"], optNum(req, "num_ctx"))
+	}
+	if _, req := ask("qwen3:14b", "high"); req["think"] != nil { // an Ollama that says nothing: by name, as before
+		t.Fatalf("a model with no levels got one: %v", req["think"])
+	}
+}
+
+// The page's Thinking picker offers the levels a model's Ollama gives (testdata/web_think_test.js,
+// with Node).
+func TestThePageOffersAModelsOwnThinkingLevels(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_think_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

@@ -274,7 +274,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 	}
 	return &followUp{gen: ngen, req: nextReq,
 		user:  SessionMessage{Role: "user", By: byChimera, Content: sheet, At: now},
-		reply: SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: ngen.id, Model: req.Model, ThinkLevel: ollamaThink(req.Model, req.Thinking)},
+		reply: SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: ngen.id, Model: req.Model, ThinkLevel: g.app.chatThink(nextReq)},
 	}, true
 }
 

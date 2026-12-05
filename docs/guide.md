@@ -164,7 +164,7 @@ Six tabs run along the top.
 | The picture | Attach pictures, up to six, for any model (see **Pictures** below). You can also paste or drop them. |
 | **Send** | Sends your message, and turns into a stop button while the reply is on its way. |
 | **Model** | **Best available** lets Chimera choose, preferring bigger models that fit comfortably and are already loaded. Or pick one: they're listed by computer, this one first (its engines and its Ollama models, which run right here), then each of your other computers that's lending. |
-| **Thinking** | Appears for a model that can think before it answers: off or on, or how much (more takes longer). |
+| **Thinking** | Appears for a model that can think before it answers: off or on, or how much (more takes longer). For a model on Ollama 0.40.21 or newer it offers the levels Ollama lists for that model (Qwen4: off, low, medium, high, xhigh and max) and starts on the model's own setting; a model that can only think shows none. |
 | **Detail** | Appears when this computer can make 3D models for games: how many Chimera makes for one (see [Games with their own 3D models](#games-with-their-own-3d-models)). |
 | The ring | With an engine: how full its context window is. Click it for the details. |
 
