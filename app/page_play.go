@@ -207,40 +207,11 @@ func chatSkills(sess *Session) []string {
 // <html, <!doctype html or <body in it. A block cut off before its fence closes isn't one.
 // A reply with no code fence at all may hold a page written out bare (qwen3.5:9b did, 2
 // of 35 times, Nov 28): the chat shows that as a page (md() in app.js), so it's played as
-// one, from <!doctype html to the first </html> as the chat takes it.
+// one, from <!doctype html to the first </html> as the chat takes it. A block of edits isn't a
+// page, in any form, even when what it finds has <body> in it (page_edit.go).
 func pageInReply(content string) (string, bool) {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	if !pageFenceRe.MatchString(content) {
-		if m := barePageRe.FindString(content); m != "" {
-			return m, true
-		}
-		return "", false
-	}
-	lines := strings.Split(content, "\n")
-	best := ""
-	for i := 0; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(l, "```") {
-			continue
-		}
-		fence := l[:len(l)-len(strings.TrimLeft(l, "`"))]
-		lang := strings.ToLower(strings.TrimSpace(strings.TrimLeft(l, "`")))
-		j := i + 1
-		for ; j < len(lines); j++ {
-			if t := strings.TrimSpace(lines[j]); strings.HasPrefix(t, fence) && strings.Trim(t, "`") == "" {
-				break
-			}
-		}
-		if j >= len(lines) {
-			break // never closed: the reply was cut off in it
-		}
-		body := strings.Join(lines[i+1:j], "\n")
-		if (lang == "html" || lang == "htm" || strings.HasPrefix(lang, "html ")) && wholePage(body) && len(body) > len(best) {
-			best = body
-		}
-		i = j
-	}
-	return best, best != ""
+	page, _, _, ok := pageBlock(content)
+	return page, ok
 }
 
 var (

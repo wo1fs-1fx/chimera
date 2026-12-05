@@ -181,7 +181,7 @@ func (g *GenManager) applyDocs(ctx context.Context, gen *generation, history []C
 	if err != nil {
 		return history, 0
 	}
-	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
+	history[len(history)-1].Content = beforeEditLine(history[len(history)-1].Content, line, sess.Messages[ui].EditLine)
 	gen.emit(genEvent{Type: "attached"})
 	return history, len(hits)
 }

@@ -1593,3 +1593,8 @@ label.sf-main, .sf-run { cursor: pointer; }
   .sk-files { flex-direction: row; flex-wrap: wrap; max-height: 96px; }
   .sk-group { display: none; }
 }
+/* Edits to the page (page_edit.go): Change it under the newest page, and what a reply's edits were. */
+.change-form { margin: 10px 0 4px; max-width: 78ch; }
+.change-form textarea { min-height: 52px; }
+.edits-told { margin: 8px 0 0; font-size: 12.5px; max-width: 78ch; }
+.edit-told { font-size: 12.5px; margin-top: 6px; }
