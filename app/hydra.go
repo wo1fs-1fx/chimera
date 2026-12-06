@@ -177,12 +177,18 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 		sess.Title = titleFrom(goal)
 	}
 	req.history = buildHistory(sess.Messages)
+	now := time.Now()
+	// Ask it to fix that's words leave the whole page to Chimera to ask for: a task's result isn't
+	// edits put into the page, so the task is asked for it, and the message keeps the line, as a
+	// chat's does (page_edit.go).
+	user := SessionMessage{Role: "user", Content: goal, At: now, EditLine: wholePageLine(goal, false)}
+	goal = withNotesLine(goal, user.EditLine)
+	req.Goal = goal
 	run := &taskRun{id: randomID(6), sessionID: sess.ID, subs: map[chan taskEvent]struct{}{}}
 	run.rec = TaskRecord{Goal: goal, Phase: "planning", Started: time.Now()}
-	now := time.Now()
 	rec := run.rec
 	sess.Messages = append(sess.Messages,
-		SessionMessage{Role: "user", Content: goal, At: now},
+		user,
 		SessionMessage{Role: "assistant", At: now, Status: "pending", TaskID: run.id, Task: &rec},
 	)
 	if err := store.Save(sess); err != nil {

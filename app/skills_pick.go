@@ -222,6 +222,59 @@ func asksForFix(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), pageFixAsk)
 }
 
+// fixWholeAsk is how Ask it to fix that's message ended before edits, asking for the whole page in
+// its own words; it still does under a page a change doesn't go into (app.js).
+const fixWholeAsk = "Fix that and send the whole page again, as one HTML file."
+
+// fixAsksWholePage says whether Ask it to fix that's message asks for the whole page in its own
+// words: as the version before edits wrote it (fixWholeAsk, from a chat saved then, or a tab not
+// reloaded since), as it's written under a page a change doesn't go into, or in words added to it
+// ("Then rewrite the whole page"). It goes as it is, with the thinking picked: not as a change
+// answered with edits, nor with a line asking for the whole page again (page_edit.go). The problems
+// it lists, one per "- " line, don't count.
+func fixAsksWholePage(text string) bool {
+	if !asksForFix(text) {
+		return false
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "- ") {
+			continue
+		}
+		for _, m := range wholePageAskRe.FindAllStringSubmatchIndex(l, -1) {
+			clause := l[:m[2]] // the words of its sentence before its verb
+			if i := strings.LastIndexAny(clause, ".!?;:"); i >= 0 {
+				clause = clause[i+1:]
+			}
+			if !sayNotToRe.MatchString(clause) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var (
+	// wholePageAskRe is a sentence asking for the whole page to be sent: "send the whole page again, as
+	// one HTML file", "then rewrite the whole page", "can you send the full page again?", "I need the
+	// whole page back", "send the whole page again with the fix, please". Its verb begins the sentence
+	// or follows "and", "then", "please", "can you" or "I need", and the page ends it, but for words
+	// asking for it again or with the fix ("from scratch", "please"): so not "give the whole page a
+	// dark background", "make the menu show on the whole page" or "don't send the whole page". Any line
+	// with send, give or show before "whole page" counted; then only a verb that began a sentence did,
+	// with only "again" or "as one HTML file" after the page.
+	wholePageAskRe = regexp.MustCompile(`(?i)(?:^\s*|[.!?;:,]\s+|\b(?:and|then|please|also|just|so|now)\s+)(` +
+		`(?:(?:can|could|would|will)\s+(?:you|u)\s+)?(?:please\s+)?` +
+		`(?:send|write|rewrite|re-write|redo|regenerate|give|return|show|output|paste)(?:\s+(?:me|us|back))?(?:\s+out)?\s+` +
+		`|i(?:'d|\s+would)?\s+(?:need|want|like)\s+(?:you\s+to\s+(?:send|write|rewrite|give|return|show|output|paste)(?:\s+(?:me|us|back))?\s+)?)` +
+		`(?:the\s+|a\s+)?(?:whole|full|entire|complete)\s+(?:[a-z-]+\s+)?(?:page|file|html|thing|document|code)\b` +
+		`(?:\s+(?:again|back|out|in full|from scratch|once more))*` +
+		`(?:,?\s+(?:with|including)\s+(?:the\s+|these\s+|those\s+|that\s+|your\s+|my\s+|all\s+the\s+)?(?:fix|fixes|changes?|edits?|corrections?))?` +
+		`(?:,?\s+as\s+(?:one|a|a single)\s+html\s+file)?(?:,?\s+(?:not|instead of)\s+(?:just\s+)?(?:the\s+)?(?:edits|changes))?` +
+		`(?:,?\s+please)?\s*(?:[.!?]|$)`)
+	// sayNotToRe is the words before such a verb that say not to: "do not, under any circumstances,"
+	sayNotToRe = regexp.MustCompile(`(?i)(?:\bnot|\bnever|\bdont|n['’]t)\s*(?:,[^,]*,\s*)?$`)
+)
+
 // givenSkills are the skills a chat's messages went with, of those it still sends.
 func givenSkills(sess *Session) map[string]bool {
 	given := map[string]bool{}
@@ -612,10 +665,12 @@ func (g *GenManager) giveSkills(gen *generation, history []ChatMessage, line str
 	if words := g.putSkillsBeside(gen, names); words != "" { // duo.js beside the page (skills_beside.go)
 		line += "\n\n" + words
 	}
+	edit := "" // the line on the page it went with, which stays last (page_edit.go)
 	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if s.Messages[i].GenID == gen.id && i > 0 && s.Messages[i-1].Role == "user" {
 				s.Messages[i-1].SkillLine, s.Messages[i-1].Skills, s.Messages[i-1].Style = line, names, style
+				edit = s.Messages[i-1].EditLine
 			}
 		}
 	})
@@ -628,7 +683,7 @@ func (g *GenManager) giveSkills(gen *generation, history []ChatMessage, line str
 			gen.skillNames = append(gen.skillNames, n)
 		}
 	}
-	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
+	history[len(history)-1].Content = beforeEditLine(history[len(history)-1].Content, line, edit)
 	gen.emit(genEvent{Type: "attached"})
 	return true
 }

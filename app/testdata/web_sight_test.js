@@ -44,7 +44,7 @@ const code = ['"use strict";', "let S = null;",
   part("function roundHTML(", "function toolCalls("),
   part("// What the chat sends, part by part", "function renderContext("),
   part("// Which messages a compaction keeping", "function openCompact("),
-  fn("function railModel("), fn("function railConnectors("),
+  fn("function replySent("), fn("function editLineSent("), fn("function railModel("), fn("function railConnectors("),
   part("function typingStartFor(", "function startEngineAsTyping("), fn("function railFiles("),
   "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactSpan, railModel, railConnectors, addFiles, railFiles };",
 ].join("\n");

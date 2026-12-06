@@ -42,7 +42,8 @@ type attachPrep struct {
 	// typing would hold: the vision model for a picture not looked at before, or Blender for a
 	// turntable not made before (nil: nothing to free). Pictures shown to an engine that sees
 	// never need it.
-	free func()
+	free     func()
+	editLine string // and the line asking for the whole page, for a change to it (page_edit.go)
 }
 
 // wantsPrep says whether a message's files need any of it.

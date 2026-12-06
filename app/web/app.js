@@ -1378,8 +1378,7 @@ const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].
 // that doesn't, a line on what each shows), or, with Best available, maybe to a Head (Dec 2).
 const MODEL_PIC_EXT = /\.(png|jpe?g|webp|gif|heic|heif|avif|tiff?|bmp)$/i, PICTURES_MAX = 6;
 const modelPictures = (fs) => fs.length <= PICTURES_MAX && fs.every((x) => MODEL_PIC_EXT.test(x.path));
-function attachFits() {
-  const fs = chat.files;
+function attachFits(fs = chat.files) { // fs: the files a message goes with
   return !fs.length || !!attachEngine() || modelPictures(fs);
 }
 function attachHint() {
@@ -2732,6 +2731,12 @@ function messageEl(m, idx) {
         : `Sent with Chimera's tested skill${many} ${others.map(link).join(" and ")}, to start from`;
       ($(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<div class="skill-told">${SKILL_ICON}<span>${said}</span></div>`);
     }
+    if (m.edit_line || m.edit_ask) { // a change to the page, or a message typed after edits (page_edit.go)
+      const said = editTold(m);
+      ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", `<details class="att-told edit-told"><summary>${esc(said)}</summary><pre></pre></details>`);
+      $(".edit-told pre", el).textContent = m.edit_line || "";
+      if (!m.edit_line) $(".edit-told pre", el).hidden = true;
+    }
     if ((m.doc_hits || []).length) { // passages from your docs (docs_chat.go) and results from the web (web_chat.go) it went with
       const all = m.doc_hits, item = (h) => `<li><button type="button" class="linkish" data-doc-hit="${all.indexOf(h)}">[${h.n}] ${esc(docWhere(h))}</button></li>`;
       const mine = all.filter((h) => h.collection !== "web"), web = all.filter((h) => h.collection === "web"), qs = m.web_queries || [];
@@ -2748,8 +2753,8 @@ function messageEl(m, idx) {
   }
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
-<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
+<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
@@ -2849,6 +2854,7 @@ function fillAssistant(el, m) {
   fillRounds(el, m);
   fillThinking(el, m);
   fillPageCheck(el, m);
+  fillEdits(el, m);
   const live = m.status === "pending";
   syncLive3d(el, live && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   const regen = $('[data-msg-act="regen"]', tools);
@@ -2858,6 +2864,7 @@ function fillAssistant(el, m) {
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
     regen.hidden = !(lastAssistant(el) && !m.plugin && chat.current);
+    syncChange(); // a reply that broke holds no page: Change it stays under the one before
     setSaveFiles(tools, m.content);
     fillRate(el, m);
     return;
@@ -2887,6 +2894,7 @@ function fillAssistant(el, m) {
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
+  syncChange();
   setSaveFiles(tools, live ? "" : m.content);
   if (!live) { watchPreviews(body); watchModels(body); }
   fillRate(el, m);
@@ -3100,6 +3108,171 @@ function syncRegen() {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
     if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && chat.current);
   });
+  syncChange();
+}
+
+// Edits to the page (page_edit.go). A change goes into the newest page of what the chat sends
+// (newestPage of compactedMessages), as pageBlock reads a reply's page, so pageIn reads it the
+// same way, with Go's line ends: a closed ``` block tagged html, htm or "html" and more, its
+// fences indented three spaces or fewer, as md() counts spaces (not U+0085, and U+FEFF: pageBlock
+// counts them so too), with a whole page in it and no edits; or, in a reply with no fence at all,
+// a page written bare. Not a ~~~ block, nor ```html:index.html.
+function mdLead(s) { // the spaces a line begins with (leadSpace); a scan, not a pattern, which slows on a long run of them
+  let a = 0;
+  while (a < s.length && /\s/.test(s[a])) a++;
+  return a;
+}
+const EDIT_MARKS = /(?:^|\n)[ \t]*(?:<{5,}[ \t]*(?:FIND|AFTER)\b|>{5,}[ \t]*END\b)/i;
+const WHOLE_PAGE = /<html|<!doctype html|<body/i;
+// A whole page apart from edits in another form, what their markers enclose aside (pageApart): a
+// ```html block of a <<<<<<< SEARCH edit to <body> isn't one.
+const EDIT_OPEN = /^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*<{4,}[ \t]*[A-Za-z0-9]/, EDIT_CLOSE = /^[ \t]*(?:(?:\d+[.)]|[-*+>])[ \t]*)*>{4,}[ \t]*[A-Za-z0-9]/;
+function pageApart(body) {
+  const kept = [];
+  let inEdit = false;
+  for (const l of body.split("\n")) {
+    if (!inEdit && EDIT_OPEN.test(l)) inEdit = true;
+    else if (inEdit) inEdit = !EDIT_CLOSE.test(l);
+    else kept.push(l);
+  }
+  return WHOLE_PAGE.test(kept.join("\n"));
+}
+function pageIn(content) {
+  const text = content.replaceAll("\r\n", "\n");
+  if (!/(?:^|\n)[\t\n\f\r ]{0,3}(?:```|~~~)/.test(text)) return /<!doctype html[\s\S]*?<\/html>/i.test(text) && !EDIT_MARKS.test(text);
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (!l.startsWith("```") || mdLead(lines[i]) > 3) continue;
+    const fence = /^`+/.exec(l)[0], lang = l.slice(fence.length).trim().toLowerCase();
+    let j = i + 1;
+    for (; j < lines.length; j++) { const t = lines[j].trim(); if (t.startsWith(fence) && /^`+$/.test(t) && mdLead(lines[j]) <= 3) break; }
+    if (j >= lines.length) return false; // never closed: cut off in it
+    const body = lines.slice(i + 1, j).join("\n");
+    if ((lang === "html" || lang === "htm" || lang.startsWith("html ")) && WHOLE_PAGE.test(body) && !EDIT_MARKS.test(body) && pageApart(body)) return true;
+    i = j;
+  }
+  return false;
+}
+// A reply's page, read once for each version of it: held, as the server reads it (a long task's
+// and a Head's replies too); and shown, as the chat shows one (md(): a closed html or htm block,
+// or a page written bare). A reply still being written, or that broke off, holds none.
+function replyPage(m) {
+  if (!m || !m.content || m.status === "pending" || m.status === "error") return { held: false, shown: false };
+  if (m._pageFor !== m.content) {
+    m._pageFor = m.content;
+    m._page = { held: pageIn(m.content), shown: messageParts(m.content).some((p) => isCodePart(p) && p.closed && (p.bare || /^html?$/.test(p.lang)) && WHOLE_PAGE.test(p.code) && !EDIT_MARKS.test(p.code) && pageApart(p.code)) };
+  }
+  return m._page;
+}
+const holdsPage = (m) => replyPage(m).held, showsPage = (m) => replyPage(m).shown;
+// Change it shows under the reply whose page a change goes into: the newest that holds one, of
+// those the model is sent (not one a compaction sums up), when that's also the newest page the
+// chat shows. A newer page in a block Chimera doesn't take for one (~~~html), or one summed up,
+// leaves it out, as does one Chimera takes that the chat shows as words, or one an engine wrote
+// into the chat's folder, which no reply holds: the change would go into another page than the
+// newest you see. A long task's reply shows no tool but this one. With an engine picked there's
+// none: a box left open hides, with what was typed, until another model is.
+function syncChange() {
+  const all = $$(".msg.assistant", $("#messages"));
+  const busy = !!chat.busy || all.some((el) => el._m && el._m.status === "pending");
+  let newest = null;
+  for (let i = all.length - 1; i >= 0 && !busy; i--) {
+    const el = all[i], held = !el.classList.contains("compacted") && holdsPage(el._m), shown = showsPage(el._m);
+    if (el._m && pagesWritten(el._m).length) break; // newestPage stops there too
+    if (held || shown) { if (held && shown) newest = el; break; }
+  }
+  const on = !!newest && !!chat.current && !engineFor(pickedModel().model); // an engine edits files itself
+  for (const el of all) {
+    const b = $('[data-msg-act="change"]', el);
+    if (b) b.hidden = !(on && el === newest);
+    const f = $(".change-form", el);
+    if (f && (el === newest || busy)) f.hidden = !on || el !== newest; // it waits, hidden, while a reply is on its way
+    else if (f) f.remove();
+    if (el._m && el._m.task) {
+      const t = $(".msg-tools", el);
+      if (t) { t.hidden = !(on && el === newest); for (const x of t.children) if (x !== b) x.hidden = true; }
+    }
+  }
+}
+
+// The reply whose page a change goes into, as the server reads it: the newest that holds one, of
+// those the model is sent (newestPage), whether or not the chat shows it as a page.
+function changeBase() {
+  const all = $$(".msg.assistant", $("#messages"));
+  for (let i = all.length - 1; i >= 0; i--) {
+    const m = all[i]._m;
+    if (m && m.status !== "pending" && pagesWritten(m).length) return null; // an engine's page, which no reply holds
+    if (!all[i].classList.contains("compacted") && holdsPage(m)) return all[i];
+  }
+  return null;
+}
+// How Ask it to fix that's message ends under a reply. Under the page a change goes into, Chimera asks
+// for edits to it ("Fix that."). Under another, the words ask for the whole page, as they did before
+// edits (fixWholeAsk, skills_pick.go): the edits went into the newest page, and the page that broke
+// stayed as it was.
+function fixAsk(el) {
+  return el === changeBase() ? "Fix that." : "Fix that and send the whole page again, as one HTML file.";
+}
+
+// What a message's line on the page asked for (page_edit.go): edits, for a change to the page; the
+// whole page, when edits weren't used; or, typed after edits, the whole page if the reply changes it.
+function editTold(m) {
+  if (!m.edit_line || /^Don't write the page out again/.test(m.edit_line)) return "Sent as a change to the page: it answers with edits, which Chimera puts in";
+  if (/^If you change the page/.test(m.edit_line)) return "Sent asking for the whole page if it changes the page";
+  return "Sent asking for the whole page again";
+}
+
+// What's sent of a reply (asked: the line on the page its message went with): to a chat model, an
+// edited reply goes as the model wrote it when its message asked for edits; to an engine, with tools
+// or not, and otherwise, as the chat shows it (page_edit.go, engineHistory in chat.go).
+function replySent(m, asked, engine) {
+  return !engine && m.edits && /^Don't write the page out again/.test(asked || "") ? m.edits : m.content;
+}
+// The line on the page a message is sent with: an engine is sent any but the one asking for edits.
+function editLineSent(m, engine) {
+  return engine && /^Don't write the page out again/.test(m.edit_line || "") ? "" : m.edit_line || "";
+}
+
+// What a reply's edits were, under it: Chimera showed the whole page they made, and later
+// turns send the model these as it wrote them. Or the edits that didn't fit the page.
+function fillEdits(el, m) {
+  const det = $(".edits-told", el);
+  if (!det) return;
+  const raw = m.edits || m.edits_failed || "";
+  det.hidden = !raw || m.status === "pending";
+  if (det.hidden || det._raw === raw) return;
+  det._raw = raw;
+  // every edit it wrote, also one Chimera couldn't read ("1. <<<<<<< FIND", SEARCH, "<<<<<<< HEAD"), which kept them all out
+  // (page_edit.go); not words naming the form in a sentence
+  const n = raw.split("\n").filter((l) => /^[ \t]*<{4,}[ \t]*\w/.test(l) || /<{5,}[ \t]*(?:FIND|AFTER|SEARCH)\b[^A-Za-z]*$/i.test(l)).length;
+  $("summary", det).textContent = m.edits ? `What it wrote: ${plural(n, "edit")} to the page, which Chimera put in` : `Its ${plural(n, "edit")} that didn't fit the page`;
+  $("pre", det).textContent = raw;
+}
+
+// Change it: one or two changes to the newest page, typed under it. The model is asked for
+// edits to the page, not the whole page again (page_edit.go); edits that don't fit it end
+// in the whole page. Words in the message box are never taken for this: it's this box only.
+function changePage(el) {
+  if (chat.busy || !chat.current || $(".change-form", el)) return;
+  const form = document.createElement("form");
+  form.className = "edit-form change-form";
+  form.innerHTML = `<textarea class="field" rows="2" placeholder="What should it change? One or two things, like “make the stars green”."></textarea><div class="btn-row"><button class="btn small primary" type="submit">Change it</button><button class="btn small quiet" type="button" data-change-cancel>Cancel</button><span class="fine">It answers with edits to this page, not the whole page again. For a rename everywhere or a bigger change, write below as usual.</span></div>`;
+  $(".reply-actions", el).before(form);
+  const ta = $("textarea", form);
+  ta.focus();
+  const cancel = () => form.remove();
+  $("[data-change-cancel]", form).addEventListener("click", cancel);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") cancel();
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = ta.value.trim();
+    if (!text || chat.busy || needsModel() || engineFor(pickedModel().model)) return; // an engine has no Change it: the box waits, hidden
+    send({ text, edits: true, form }); // the box goes once the change is sent: one that can't go keeps what you typed
+  });
 }
 
 const EMPTY_CHAT = `<div class="chat-empty"><div class="empty3d" aria-hidden="true"></div><h2 class="section-title">Start a chat</h2><p>Pick a model below and send a message: one of your computers' models, or this computer's own, like an engine that reads the files you attach. Session, on the right, shows what the chat holds: its context, folder, the files it's seen, your notes and what it can reach.</p></div>`;
@@ -3297,7 +3470,7 @@ function liveMessage(el) {
           m.content += ev.content || ""; m.thinking += ev.thinking || "";
           if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : m._runner;
           break;
-        case "replay": m.content = ev.content || ""; m.thinking = ev.thinking || ""; break;
+        case "replay": m.content = ev.content || ""; m.thinking = ev.thinking || ""; m.edits = ev.edits || ""; m.edits_failed = ev.edits_failed || ""; break;
         case "round": { // an engine's tool calls ran: what it wrote before them goes with them
           if (ev.round) m.rounds = (m.rounds || []).concat([ev.round]);
           m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0;
@@ -4296,9 +4469,12 @@ function sendFace(busy) {
   b.title = label;
   b.classList.toggle("primary", !busy);
 }
+// Change it hides while a reply is on its way, so it's put back as the chat stands once none is:
+// after a reply, also when a frame was drawn before its stream ended, and after a send that
+// failed (a 409, a lost connection), which used to leave it hidden until the chat was opened again.
 function setBusy(on) {
   sendFace(on);
-  if (!on) chat.busy = null;
+  if (!on) { chat.busy = null; syncChange(); }
 }
 
 // The reply this window is following. Leaving its chat only stops following it:
@@ -4391,41 +4567,47 @@ async function postReply(url, body, live, base) {
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
 }
 
-async function send() {
+// opts.text is a message typed elsewhere than the message box (Change it), which stays as it
+// is, its files too; opts.form, the box it was typed in, goes once it's sent. opts.edits asks
+// for edits to the page (page_edit.go).
+async function send(opts = {}) {
   const ta = $("#prompt");
-  const text = ta.value.trim();
-  const files = chat.files.slice();
-  if (!files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
+  const own = opts.text === undefined; // the message box's
+  const text = own ? ta.value.trim() : opts.text;
+  const files = own ? chat.files.slice() : [];
+  if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
     if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
-  const asTask = !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
+  const asTask = own && !offline() && $("#chk-task").checked && !$("#task-wrap").hidden && !callsIn(text).length; // a long task takes no /names
   const eng = !asTask && attachEngine();
   const up = !asTask && files.length > 0; // an engine's files, or pictures for any model: copied in first
   if (asTask && files.length) { toast("Pictures and files don't go with a long task: untick Long task to send this one.", true); return; }
-  if (!attachFits()) { toast(attachHint(), true); return; }
+  if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
   if (!(files.length && !eng) && needsModel()) return; // pictures with Best available may go to a Head
   const body = asTask
     ? { session_id: chat.current || "", goal: text, private: $("#chk-private").checked, loop: $("#chk-loop").checked }
-    : chatBody({ message: text });
+    : chatBody(opts.edits ? { message: text, edits: true } : { message: text });
   const switches = { turnOff: chat.turnOff, describeOff: chat.describeOff, glbOff: chat.glbOff };
   if (eng && files.length) {
     if (switches.turnOff) body.turntables = false;
     if (switches.describeOff) body.describe = false;
     if (switches.glbOff) body.web_glb = false;
   }
-  ta.value = "";
-  chat.files = [];
-  chat.turnOff = chat.describeOff = chat.glbOff = false; // on again for the next message
-  renderAttachments();
-  autosize();
-  composeCalls();
+  if (own) {
+    ta.value = "";
+    chat.files = [];
+    chat.turnOff = chat.describeOff = chat.glbOff = false; // on again for the next message
+    renderAttachments();
+    autosize();
+    composeCalls();
+  } else if (opts.form) opts.form.remove(); // what was typed shows as your message from here
   const box = $("#messages");
   const wasEmpty = !!box.querySelector(".chat-empty");
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
-  const mine = { role: "user", content: text };
+  const mine = { role: "user", content: text, edit_ask: !!opts.edits };
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
@@ -4506,7 +4688,14 @@ function editMessage(el) {
     const reply = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking }, idx + 1);
     $("#messages").appendChild(reply);
     chat.count = idx + 2;
-    await postReply("/api/chat", body, liveMessage(reply));
+    // A message a compaction summed up: once it's taken, the chat goes to the model whole again
+    // (Start), so nothing shows dimmed, and Change it looks at all of it.
+    const live = liveMessage(reply), c = chat.sess && chat.sess.compact;
+    if (c && idx < c.upto) {
+      const on = live.on;
+      live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };
+    }
+    await postReply("/api/chat", body, live);
   });
 }
 
@@ -4673,10 +4862,11 @@ async function msgAction(t) {
     case "regen": regenerate(el); break;
     case "edit": editMessage(el); break;
     case "save-files": openSaveFiles(el); break;
+    case "change": changePage(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt");
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
-      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\nFix that and send the whole page again, as one HTML file.`;
+      p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;
@@ -4773,14 +4963,15 @@ function ctxSteps(e) {
   return steps.sort((a, b) => a - b);
 }
 // What the chat sends, part by part, counted the way Chimera counts it (3 characters a token,
-// 64 more a message): your messages (with their notes and room lines), notes on your files,
-// its replies, and only with tools its thinking and tool rounds (earlier thinking not with
-// thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
+// 64 more a message): your messages (with their notes, room lines and lines on the page), notes on
+// your files, its replies, and only with tools its thinking and tool rounds (earlier thinking not
+// with thinking off); a compaction's summary in place of what it sums up; the 40-message cut;
 // and what you're typing. sees is how the pictures an engine was shown go (engine_pictures.go):
 // true as pictures, at the tokens Chimera recorded for each; false as the line that takes their
-// place; undefined for a model that isn't an engine, which never gets them.
+// place; undefined for a model that isn't an engine, which never gets them. An engine (engine),
+// with tools or not, is sent edited replies as the chat shows them, and no line asking for edits.
 const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message's pictures and a call's, as Chimera counts them
-function chatParts(tools, sees) {
+function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
@@ -4794,11 +4985,13 @@ function chatParts(tools, sees) {
   let last = list.slice(-40);
   if (list.length > 40) while (last.length && last[0].m.role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
   const thinkOff = $("#sel-think").value === "off"; // the template leaves earlier thinking out then
+  let asked = ""; // the line on the page the message before a reply went with
   for (const { m } of last) {
-    if (m._summary) { p.summary += comp.after || 0; continue; }
+    if (m._summary) { p.summary += comp.after || 0; asked = ""; continue; }
     if (m.role === "user") {
+      asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       if (tools && m.room_line) p.mine += 64;
@@ -4807,7 +5000,7 @@ function chatParts(tools, sees) {
       else if (shown.length) p.mine += PICS_LINE_TOKENS;
       continue;
     }
-    p.replies += est(m.content);
+    p.replies += est(replySent(m, asked, engine));
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
@@ -4862,7 +5055,7 @@ function renderContext(e, preview) {
     composerWarn("ctx", "");
     // An Ollama chat, or one on another computer's model: Chimera's own note and your notes as a
     // system message (none for a chat from before notes), then the chat. Its window is the model's.
-    const p = chatParts(false, ollamaSees()), legacy = cs && cs.legacy;
+    const p = chatParts(false, ollamaSees(), false), legacy = cs && cs.legacy;
     const vals = { ...p, system: legacy ? 0 : S.chat_note_tokens || 0, notes: legacy || notesOff ? 0 : cs ? cs.notes_tokens || 0 : S.notes_tokens || 0 };
     const total = CTX_PARTS.reduce((n, [k]) => n + (vals[k] || 0), 0);
     setHTML($("#rail-ctx-break"), `<p class="rail-note">This chat sends about ${ctxNum(total)} tokens. How much of it a model holds depends on the model and the computer that answers.</p>${ctxBreakHTML(vals, 0)}`);
@@ -4887,7 +5080,7 @@ function renderContext(e, preview) {
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
   // Pictures (engine_pictures.go): what this chat's engine was shown, as Chimera recorded them,
   // and those you're attaching, at the most they'll take.
-  const sees = chatSees(e, cs), parts = chatParts(tools, sees);
+  const sees = chatSees(e, cs), parts = chatParts(tools, sees, true);
   const drafted = sees && chat.files.length && !chat.describeOff ? Math.min(showCount(chat.files, turning()), e.see_max || 6) : 0;
   parts.pictures += drafted * (e.picture_tokens || 0);
   const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT, left = ctx - used - 512;
@@ -5526,6 +5719,7 @@ function refreshPickers() {
     selM.value = pickerValue(has, offline(), chatModel(), kept, now, moved, switched);
     if (selM.value !== now) releaseTypedStarts();
   }
+  syncChange(); // the model, picked by you or here (Offline or Hydra, a list that changed): an engine has no Change it
   const eng = engineFor(selM.value);
   // "Only my devices" matters only in an open pool with someone else's computer in it: in a
   // closed one every computer is yours, whatever owner name each was set up with.
