@@ -366,6 +366,48 @@ func TestFilesAreServedSafely(t *testing.T) {
 	}
 }
 
+func TestVideosAreServedForPlaying(t *testing.T) {
+	a := &App{sessions: NewSessionStore(t.TempDir())}
+	mp4 := append([]byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41"), make([]byte, 1000)...)
+	webm := append([]byte("\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01"), make([]byte, 100)...)
+	page := []byte(`<html><script>fetch("/api/quit",{method:"POST",headers:{"X-Chimera":"1"}})</script></html>`)
+	fm, _ := a.sessions.SaveFile("abc123", "clip.mp4", "video/mp4", mp4)
+	fw, _ := a.sessions.SaveFile("abc123", "clip.webm", "video/webm", webm)
+	fp, _ := a.sessions.SaveFile("abc123", "page.mp4", "video/mp4", page)
+	mux := http.NewServeMux()
+	a.fileRoutes(mux)
+	get := func(id, rng string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/files/abc123/"+id, nil)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		mux.ServeHTTP(rr, req)
+		return rr
+	}
+	for _, c := range []struct {
+		id, mime string
+		size     int
+	}{{fm.ID, "video/mp4", len(mp4)}, {fw.ID, "video/webm", len(webm)}} {
+		rr := get(c.id, "")
+		h := rr.Header()
+		if rr.Code != 200 || h.Get("Content-Type") != c.mime || h.Get("Content-Disposition") != "" || h.Get("Accept-Ranges") != "bytes" ||
+			!strings.Contains(h.Get("Content-Security-Policy"), "sandbox") || h.Get("X-Content-Type-Options") != "nosniff" || rr.Body.Len() != c.size {
+			t.Fatalf("a video plays inline: %d %v (%d bytes)", rr.Code, h, rr.Body.Len())
+		}
+	}
+	// a player asks for parts of the file to start, and to seek
+	rr := get(fm.ID, "bytes=100-199")
+	if rr.Code != 206 || rr.Header().Get("Content-Range") != fmt.Sprintf("bytes 100-199/%d", len(mp4)) || rr.Body.Len() != 100 ||
+		rr.Header().Get("Content-Type") != "video/mp4" || !strings.Contains(rr.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("a range of a video: %d %v (%d bytes)", rr.Code, rr.Header(), rr.Body.Len())
+	}
+	// what a file is goes by its bytes, not by its name or what its Head said
+	if rr := get(fp.ID, ""); rr.Header().Get("Content-Type") != "application/octet-stream" || rr.Header().Get("Content-Disposition") != "attachment" {
+		t.Fatalf("a page called .mp4 must download, never render: %v", rr.Header())
+	}
+}
+
 func TestCollectPluginFilesRefusesSymlinkedFolders(t *testing.T) {
 	root := t.TempDir()
 	out, secret := filepath.Join(root, "out"), filepath.Join(root, "private")

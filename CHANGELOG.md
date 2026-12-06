@@ -16,6 +16,10 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
+### Not released yet
+
+- **Videos play in the chat.** An MP4 or WebM video that a Head returns now plays under the reply, with sound and seeking, instead of showing as a Download card. Videos in older chats play too. Chimera hands the player the video in parts as it asks for them, with the same protections as pictures.
+
 ### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
 
 This release is about **making things in the chat**: games, apps and websites that start from tested templates and get played before you see them, with their own 3D models when a game needs them.
