@@ -1,0 +1,30 @@
+{
+  "chimera_plugin": 1,
+  "id": "room-3d",
+  "name": "3D scene from a photo",
+  "version": "0.2.5",
+  "summary": "Rebuilds the scene in a photo or render as a 3D scene: everything in it becomes its own textured, game-ready piece, placed where the picture shows it; a room gets its floor and walls, any other scene the ground, the far background and the sky from the picture itself. Rendered in Blender (EEVEE) and saved as one GLB.",
+  "when_to_use": "Someone attaches a photo, render or painting of a scene (a room, an office, a shop, a city, a garden, a landscape, a castle, a table top) and asks to turn it into a 3D scene, environment or game level, to rebuild or recreate it in 3D or in Blender, or to turn each object in it into its own 3D mesh and put them back together as a 3D scene.",
+  "when_not_to_use": "A single object or a character on its own (a 3D model Head does those), new pictures or changes to a picture, rigging, anything that wants words back.",
+  "tags": ["scene", "3d scene", "3d room", "room", "interior", "environment", "level", "game level", "layout", "furniture", "office", "bedroom", "kitchen", "living room", "space", "rebuild", "reconstruct", "recreate", "reassemble", "diorama"],
+  "task_kinds": ["scene-reconstruction"],
+
+  "accepts": ["image/png", "image/jpeg", "image/webp"],
+  "produces": ["model/gltf-binary", "image/jpeg"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "localhost",
+  "gpu": true,
+  "env": ["COMFYUI_URL", "OLLAMA_HOST", "ROOM3D_VISION", "ROOM3D_BLENDER", "ROOM3D_PYTHON"],
+  "timeout_s": 7200,
+
+  "options": {
+    "type": "object",
+    "properties": {
+      "detail": {"type": "string", "enum": ["low", "mid", "high"], "description": "how many triangles each object keeps, for games: low, mid (default) or high"},
+      "max_objects": {"type": "integer", "minimum": 1, "maximum": 24, "description": "the most objects to make, only when a number of objects is asked for (default 12)"},
+      "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "a fixed seed to repeat a result"}
+    }
+  }
+}
