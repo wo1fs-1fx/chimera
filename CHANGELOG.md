@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux PCs and new Heads |
+| **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux and new Heads |
 | **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
 | **0.9.0** | Nov 9, 2026 | Engines (models outside Ollama), a new chat page, files and 3D turntables |
 | **0.8.0** | Nov 1, 2026 | Long tasks spread across computers, scripts repaired, scene and render checked |
@@ -17,9 +17,9 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### 1.1.0: one version for all your computers (Dec 5, 2026)
+### 1.1.0: web search, pictures, phones and faster fixes (Dec 5, 2026)
 
-This release gathers a week of work from every computer in the network: the Studio, the Linux PC and the MacBook. Put it on all of them.
+Chats can now look things up on the web and show pictures, Chimera works from a phone and on Linux, and a broken page is fixed with small edits instead of being written out again.
 
 - **Web search, built in.** Chats look things up on the web when a message needs it (a small model decides, so most messages go as they are), read the best pages, and cite them as [1], [2]. No account or key: Chimera reads DuckDuckGo's plain page itself. Every message also tells the model today's date and time. Words on a page meant to steer an AI are left out, and a page a model makes after reading the web shows only when you click it. **Settings → Web search** turns it off; **Session → Web** does for one chat.
 - **Pictures, both ways.** Attach a picture with any model that can see (`qwen3.8:27b`, `gemma4`), on this computer or another, and it's shown the picture itself, so a website can use your photo as its header. Replies can show pictures too: a film's poster, an animal, a place, found on Wikipedia and the web and kept with the chat. Qwen3.8 Flash Next, as an engine, sees pictures itself (with a local InferSSD build).
@@ -35,7 +35,7 @@ This release gathers a week of work from every computer in the network: the Stud
 - **Lend Heads one by one.** **Settings → Heads → Lend** keeps a single Head to your own computers while you lend the rest. A Head can be given only the local ports it needs.
 - **Engines start sooner.** An engine starts as you type to it, and gives way if the message goes elsewhere.
 
-**Updating:** put 1.1.0 on every computer, the host first. Computers on 0.10.0 still join, but can't pass on Thinking levels, pictures, web search or edits.
+**Updating:** update the computer that hosts the network first. Computers on 0.10.0 can still join, but they can't pass on Thinking levels, pictures, web search or edits.
 
 ### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
 
