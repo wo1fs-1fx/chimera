@@ -743,10 +743,10 @@ func (a *App) modelInUse(m ModelInfo) bool {
 	return false
 }
 
-// readPluginOptions asks the fastest model on this computer to turn the request
-// into the plugin's options. Anything it can't do (no schema, no model, a bad
-// answer) means the defaults. A model loaded just for this is unloaded straight
-// after, so its memory is free for the plugin.
+// readPluginOptions asks the fastest model on this computer, with thinking off,
+// to turn the request into the plugin's options. Anything it can't do (no schema,
+// no model, a bad answer) means the defaults. A model loaded just for this is
+// unloaded straight after, so its memory is free for the plugin.
 func (a *App) readPluginOptions(ctx context.Context, m PluginManifest, text string, own bool, status func(string)) (map[string]any, string) {
 	out := map[string]any{}
 	var schema optionSchema
@@ -776,9 +776,17 @@ func (a *App) readPluginOptions(ctx context.Context, m PluginManifest, text stri
 	octx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var reply strings.Builder
-	stats, err := a.ollama.Client().ChatStreamKeep(octx, model.Name, msgs,
-		map[string]any{"temperature": 0, "num_ctx": ctxBucket(historyTokens(msgs)+1024, model.CtxMax)}, m.Options, keep,
-		func(c, _ string) { reply.WriteString(c) })
+	// Thinking off, by the levels the model's Ollama gives where it gives them: one that
+	// can't stop thinks at its lowest level (gpt-oss "low"), and one that only thinks is
+	// left as it is. Left as it was, qwen3.5:9b thought for 800 to 5,300 tokens before a
+	// ten-token answer, 5 to 90 s, and a third of the reads ran out of the time above
+	// (FX4, 4 Dec). Off, it took 2 to 3 s.
+	stats, err := a.ollama.Client().ChatStreamTurn(octx, model.Name, msgs, chatTurn{
+		Options:   map[string]any{"temperature": 0, "num_ctx": ctxBucket(historyTokens(msgs)+1024, model.CtxMax)},
+		Format:    m.Options,
+		KeepAlive: keep,
+		Think:     ollamaThinkWith(model.ThinkLevels, model.Name, "off"),
+	}, func(c, _ string) { reply.WriteString(c) })
 	if err != nil {
 		return out, optionsFailed
 	}

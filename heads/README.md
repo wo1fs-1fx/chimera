@@ -129,7 +129,7 @@ logic between calls. Copy `TEMPLATE/`, rename the folder to your id, edit `plugi
 | `entry`, `interpreter` | the script inside the folder; `python3` (default) or `sh` |
 | `network` | leave out, or `"localhost"` to reach servers on the same computer |
 | `gpu` | `true` when the Head needs most of the GPU while it runs (pictures, video, 3D). On a computer with a graphics card of its own it then takes turns with an engine: while an engine runs there the Head isn't offered or run there, and an engine that starts waits for it to finish. On a Mac, whose memory is shared, it runs beside an engine. A Head that calls a server should have the server free the GPU after each job |
-| `options` | a JSON-schema object: the fastest shared model on the Head's computer fills it from the request's words, Chimera checks the values |
+| `options` | a JSON-schema object: the fastest shared model on the Head's computer fills it from the request's words, with thinking off, and Chimera checks the values |
 | `env` | environment variable names passed through (never `CHIMERA_*`) |
 | `timeout_s` | 30–7200, default 1800 |
 
