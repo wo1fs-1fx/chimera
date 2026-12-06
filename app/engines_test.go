@@ -91,8 +91,12 @@ func TestFakeEngineServer(t *testing.T) {
 		last, lastPics := "", 0
 		var since []string // what tools gave back since the newest message of yours
 		var sincePics []int
+		sent := 0 // the request's characters, for a prompt as big as a real server would count it
 		for _, m := range req["messages"].([]any) {
 			mm := m.(map[string]any)
+			if c, ok := mm["content"].(string); ok {
+				sent += len(c)
+			}
 			text, pics, bad := words(mm["content"])
 			switch {
 			case bad != "":
@@ -114,6 +118,34 @@ func TestFakeEngineServer(t *testing.T) {
 		send := func(v any) { b, _ := json.Marshal(v); fmt.Fprintf(w, "data: %s\n\n", b); fl.Flush() }
 		delta := func(k, v string) {
 			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{k: v}}}})
+		}
+		// "thinklong": a reply that fills its room while still thinking; asked to sum that up, it
+		// does; given its summary, it answers (pickup.go).
+		stop := func(reason string, completion int) {
+			send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": reason}}})
+			send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": sent / 3, "completion_tokens": completion},
+				"timings": map[string]float64{"predicted_n": float64(completion), "predicted_per_second": 4}})
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			fl.Flush()
+		}
+		switch {
+		case strings.HasPrefix(last, pickUpAskMark):
+			kw, _ := req["chat_template_kwargs"].(map[string]any)
+			if kw == nil || kw["enable_thinking"] != false {
+				delta("content", "(asked to sum up with its thinking on)")
+			} else {
+				delta("content", "SUMMARY: three rooms, the boss in the last one.")
+			}
+			stop("stop", 12)
+			return
+		case strings.HasPrefix(last, pickUpLineMark):
+			delta("content", "Here is the answer, from my summary.")
+			stop("stop", 8)
+			return
+		case strings.HasPrefix(asTyped(last), "thinklong"):
+			delta("reasoning_content", strings.Repeat("Let me lay out the rooms, one by one. ", 300))
+			stop("length", 4000)
+			return
 		}
 		if kw, _ := req["chat_template_kwargs"].(map[string]any); kw != nil && kw["enable_thinking"] == true {
 			delta("reasoning_content", "think ")
@@ -149,6 +181,12 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("read_file", map[string]any{"path": arg}))
 				case f[1] == "read_all" && len(since) == 0:
 					calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000}))
+				case f[1] == "bigthen" && len(since) < 2: // "use bigthen <path>": all of it, then a listing
+					if len(since) == 0 {
+						calls = append(calls, one("read_file", map[string]any{"path": arg, "max_lines": 2000}))
+					} else {
+						calls = append(calls, one("list_files", map[string]any{}))
+					}
 				case f[1] == "search_files" && len(since) == 0:
 					calls = append(calls, one("search_files", map[string]any{"text": arg}))
 				case f[1] == "look_at" && len(since) == 0:
@@ -195,7 +233,11 @@ func TestFakeEngineServer(t *testing.T) {
 					call(map[string]any{"arguments": string(args[half:])}, false)
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
-				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": 100, "completion_tokens": 7},
+				prompt := 100
+				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && f[1] == "bigthen" {
+					prompt = sent / 3 // as a real server counts the whole chat it read
+				}
+				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": prompt, "completion_tokens": 7},
 					"timings": map[string]float64{"predicted_n": 7, "predicted_per_second": 4}})
 				fmt.Fprint(w, "data: [DONE]\n\n")
 				fl.Flush()

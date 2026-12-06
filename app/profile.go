@@ -293,6 +293,7 @@ func (a *App) annotate(models []ModelInfo) []ModelInfo {
 	out := make([]ModelInfo, len(models))
 	for i, m := range models {
 		m.CtxMax, m.Fits = fitModel(m, usable)
+		m.CtxRoomy = roomyCtx(m, usable, m.CtxMax)
 		m.NeedGB = round1(needGB(m))
 		m.TokS = a.perf.Get(m.Name).TokS
 		m.EstTokS = estTokS(m.SizeGB(), m.ActiveFrac, bw)

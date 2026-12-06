@@ -726,6 +726,81 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 	}
 }
 
+// A reply whose rounds fill its window has room made instead of stopping (engine_compact.go):
+// the next request sends its earlier rounds smaller (a long result as a line saying what it
+// was), the newest whole, and it answers; the chat keeps every round as it was. Why: in the
+// Souls game test (Dec 4 2026) full-precision Qwen4 filled its 32K window with its own rounds
+// and stopped before it answered.
+func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 20480 })
+	gen, err := a.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	reqs := requests(t, logPath)
+	if len(reqs) != 3 {
+		t.Fatalf("%d requests", len(reqs))
+	}
+	var tools []string
+	for _, m := range reqs[2]["messages"].([]any) {
+		if mm := m.(map[string]any); mm["role"] == "tool" {
+			c, _ := mm["content"].(string)
+			tools = append(tools, c)
+		}
+	}
+	if len(tools) != 2 || !strings.HasPrefix(tools[0], "[Chimera: taken out of the chat to make room: read_file (src/big.js) gave back about") ||
+		!strings.HasPrefix(tools[1], "This chat's folder") {
+		t.Fatalf("the third request's tool results: %q", tools)
+	}
+	if mt, _ := reqs[2]["max_tokens"].(float64); mt < 6000 { // the room made is the reply's to use
+		t.Fatalf("the third request's max_tokens: %v", reqs[2]["max_tokens"])
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	r := sess.Messages[1]
+	if r.Cut || r.Status != "" || len(r.Rounds) != 2 || !strings.HasPrefix(r.Content, "Tool said: [[Chimera: taken out of the chat to make room") ||
+		!strings.Contains(r.Note, "To make room in Fake Flash's window, Chimera took earlier tool results") {
+		t.Fatalf("the reply: cut %v, %d rounds, %q, note %q", r.Cut, len(r.Rounds), r.Content, r.Note)
+	}
+	if len(r.Rounds[0].Calls[0].Result) < 40000 { // the chat keeps the round whole
+		t.Fatalf("the chat's first round: %.120q", r.Rounds[0].Calls[0].Result)
+	}
+	// The same in a window with room to spare is sent whole, and gets no note.
+	b, logB, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	gen2, _ := b.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
+	waitSaved(t, b, gen2)
+	reqs = requests(t, logB)
+	if last := reqs[len(reqs)-1]; strings.Contains(fmt.Sprint(last["messages"]), "taken out of the chat to make room") {
+		t.Fatal("room was made in a window that had it")
+	}
+	if s2, _ := b.sessions.Get(gen2.sessionID); strings.Contains(s2.Messages[1].Note, "To make room") {
+		t.Fatalf("a note with room to spare: %q", s2.Messages[1].Note)
+	}
+	// That chat's next message in a smaller window: the earlier reply's rounds go made smaller
+	// from its first request, and the chat keeps them whole.
+	if _, err := b.engines.SetContext("fake", 20480); err != nil {
+		t.Fatal(err)
+	}
+	gen3, err := b.gens.Start(chatReq{SessionID: gen2.sessionID, Message: "hello again", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, b, gen3)
+	reqs = requests(t, logB)
+	last := fmt.Sprint(reqs[len(reqs)-1]["messages"])
+	if !strings.Contains(last, "[Chimera: taken out of the chat to make room: read_file (src/big.js) gave back about") || !strings.Contains(last, "hello again") {
+		t.Fatalf("the follow-up's request: %.600s", last)
+	}
+	s3, _ := b.sessions.Get(gen2.sessionID)
+	if r := s3.Messages[3]; r.Status != "" || !strings.Contains(r.Note, "To make room in Fake Flash's window") {
+		t.Fatalf("the follow-up's reply: %q, note %q", r.Status, r.Note)
+	}
+	if len(s3.Messages[1].Rounds[0].Calls[0].Result) < 40000 {
+		t.Fatal("the chat's earlier round was changed")
+	}
+}
+
 // Stop while a tool runs: the reply ends there, nothing more is asked, and what it had
 // done is kept.
 func TestStoppingAReplyWhileItsToolRuns(t *testing.T) {

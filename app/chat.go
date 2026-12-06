@@ -407,6 +407,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			if st := calledStyle(j); st != nil && user.SkillLine != "" {
 				user.Style = st.Name
 			}
+			// A skill that asks for models says to write a block and stop, which only a model
+			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
+			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
+				user.SkillLine += "\n\n" + engineAssetsWords(g.app, run.Assets, sess.Folder)
+			}
 			for _, n := range j.notes {
 				gen.addNote(n)
 			}
@@ -1084,16 +1089,20 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	// Pictures it asks for in its words are looked for as it writes them (web_pictures.go).
 	finder := g.newPicFinder(ctx, gen, req)
 	emit := finder.watch(gen.emit)
-	var final genEvent
-	if req.Offline || req.Here && req.Model != "" || route.local && stepImages(history) {
-		final = g.app.runLocalPrompt(ctx, sreq, "", emit)
-	} else {
-		final = g.app.runPrompt(ctx, sreq, emit, func(id string) {
+	// A request goes here or through the network; a pick-up's go to the model that answered,
+	// where it answered (pickup.go).
+	ask := func(r submitReq, local bool, emit func(genEvent)) genEvent {
+		if local {
+			return g.app.runLocalPrompt(ctx, r, "", emit)
+		}
+		return g.app.runPrompt(ctx, r, emit, func(id string) {
 			gen.mu.Lock()
 			gen.stepID = id
 			gen.mu.Unlock()
 		})
 	}
+	final := ask(sreq, req.Offline || req.Here && req.Model != "" || route.local && stepImages(history), emit)
+	final = g.pickUp(ctx, gen, sreq, final, emit, ask) // a reply that filled its window while still thinking goes on
 	gen.mu.Lock()
 	gen.stepOver = true
 	gen.mu.Unlock()

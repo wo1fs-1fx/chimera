@@ -184,6 +184,12 @@ const plainRound = { thinking: "hmm", think_s: 3, text: "Let me look.", calls: [
 h = page.roundHTML(plainRound, "c1");
 check(sha(h) === "231ffb39ddc3b8da8472b8577d6d0ca2390ac1dd46bd03d5da4351f5f0994bdd", `a round with no picture changed: ${h}`);
 
+// ---------- a pick-up: it filled its window while still thinking and went on (pickup.go) ----------
+const pickUpRound = { thinking: "Row 1\nRow 2 <i>", think_s: 40, pick_up: "[Chimera: your reply to this ran out of room…]\n\n```\nSUMMARY <b>\n```", calls: [] };
+h = page.roundHTML(pickUpRound, "c1");
+has(h, ['class="tool-call pick-up"', "Its window filled while it was still thinking", '<pre class="tool-result">[Chimera: your reply to this ran out of room…]\n\n```\nSUMMARY &lt;b&gt;\n```</pre>', "Thought for", "Row 2 &lt;i&gt;"], "a pick-up's step");
+check(h.indexOf('class="think"') < h.indexOf("pick-up"), "its cut thinking, then the line it went on from");
+
 // ---------- the window's parts ----------
 const user = (content, more = {}) => ({ role: "user", content, ...more });
 const reply = (content, more = {}) => ({ role: "assistant", content, status: "", ...more });
@@ -208,6 +214,8 @@ put(longer, { id: "c1", loaded: true, compact: { upto: 2, after: 200 } });
 check(page.chatParts(true, true).pictures === 1026 + 770 + 302, "the ones after the part it sums up still go");
 put(msgs.concat(Array.from({ length: 40 }, (_, i) => (i % 2 ? reply(`a${i}`) : user(`q${i}`)))));
 check(page.chatParts(true, true).pictures === 0, "past the newest 40 messages, they don't go");
+put([user("go"), reply("Done.", { rounds: [pickUpRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(pickUpRound.pick_up.length / 3) + 64, "a pick-up's line counts, not its cut thinking");
 put([]);
 check(Object.values(page.chatParts(true, true)).every((v) => typeof v === "number"), "only token counts in the parts");
 // The grid: a row for the pictures only when there are some.

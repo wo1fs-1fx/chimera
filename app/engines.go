@@ -3030,6 +3030,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		prompt += toolDefTokensOf(set, chatSees)
 	}
 	room := spec.context() - prompt - 512
+	// A chat whose earlier replies' rounds leave too little room goes with those made smaller
+	// (engine_compact.go), as a reply's own rounds do below.
+	madeRoom, roomSaved := 0, 0
+	if tools && room < workRoom(spec.context()) {
+		if small, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics); saved > 256 {
+			msgs, prompt, room = small, prompt-saved, room+saved
+			madeRoom, roomSaved = 1, saved
+		}
+	}
 	if room < 1024 {
 		if run.Lent {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window.", spec.Name, fmtK(spec.context()))}
@@ -3043,9 +3052,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if budget > room {
 		budget = room
 	}
+	budget0 := budget // what a reply has: a pick-up's new request has it again (pickup.go)
 	send := msgs
+	line := ""
 	if note != "" {
-		line := roomLine(prompt, spec.context(), budget)
+		line = roomLine(prompt, spec.context(), budget)
 		send = withModelNote(msgs, note, line)
 		if tools {
 			emit(genEvent{Type: "room", Reason: line})
@@ -3079,12 +3090,20 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	var (
 		final    = genEvent{Type: "done", Free: true, Local: true}
 		extra    []map[string]any // the rounds so far, as messages after the chat
+		rounds   []ToolRound      // and as they were, to send again smaller (engine_compact.go)
 		written  int              // tokens written in this reply so far
 		sentEst  = prompt         // what's been sent, as Chimera counts it
 		predN    int
 		predSecs float64
+		pickUps  int // times it filled its room while still thinking and went on (pickup.go)
 	)
 	finish := func(part enginePart) genEvent {
+		if madeRoom > 0 {
+			addNote(roomMadeNote(spec.Name, madeRoom, roomSaved))
+		}
+		if pickUps > 0 {
+			addNote(pickUpNote(pickUps))
+		}
 		final.Tokens = written
 		if predSecs > 0 {
 			final.TokPerSec = round2(float64(predN) / predSecs)
@@ -3135,7 +3154,45 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			final.WaitSecs = part.waitSecs
 		}
 		if len(part.calls) == 0 || !tools || rctx.Err() != nil {
-			return finish(part)
+			// It filled the room it had while still thinking: it sums up what it had worked
+			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
+			if pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" {
+				return finish(part)
+			}
+			now := part.prompt // what was sent, as its server counts it
+			if now <= 0 {
+				now = sentEst
+			}
+			read := min(pickUpRead, spec.context()-now-512-pickUpSum)
+			if read < pickUpLeast || estimateTokens(part.thinking) < pickUpLeast {
+				return finish(part)
+			}
+			status("It filled the room it had while still thinking: having it sum up what it had worked out, to go on from there…")
+			sent := append(append([]map[string]any(nil), base...), extra...)
+			summary, failed := m.pickUpSummary(rctx, e, spec, sent, tools, set, chatSees, run.Sampling, adopted, part.thinking, read)
+			if rctx.Err() != nil {
+				return finish(enginePart{})
+			}
+			if failed != "" || summary == "" {
+				if failed == "" {
+					failed = "its summary came back empty"
+				}
+				addNote(fmt.Sprintf("It filled the room it had while still thinking, and Chimera couldn't have it sum up what it had worked out to go on from there: %s.", strings.TrimSuffix(failed, ".")))
+				return finish(part)
+			}
+			rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: pickUpLine(summary)}
+			pickUps++
+			emit(genEvent{Type: "round", Round: &rec})
+			extra = append(extra, roundMessagesWith(rec, pics)...)
+			rounds = append(rounds, rec)
+			sentEst = now + roundTokensWith(rec, pics) // its cut thinking isn't sent again
+			budget = written + budget0                 // a new request: the room a reply has, again
+			maxTok = min(budget-written, spec.context()-sentEst-512)
+			if maxTok < 1024 {
+				return finish(part)
+			}
+			status("Going on from its summary of what it had worked out…")
+			continue
 		}
 		// A round of tool calls: run them, then ask again with what they gave back.
 		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs}
@@ -3163,6 +3220,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			return finish(enginePart{})
 		}
 		extra = append(extra, roundMessagesWith(rec, pics)...)
+		rounds = append(rounds, rec)
 		// What the window holds now: what the server read and wrote, and what the
 		// calls gave back (a picture one showed too, as it went).
 		sentEst += roundTokensWith(rec, pics)
@@ -3174,6 +3232,27 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 		}
 		maxTok = min(budget-written, spec.context()-used-512)
+		// Short of working room in the window (not in the reply's own length): what's sent
+		// is made smaller, earlier replies and this reply's rounds but the newest, and it goes
+		// on (engine_compact.go).
+		if left := spec.context() - used - 512; left < workRoom(spec.context()) && budget-written > left {
+			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
+			smallExtra, savedRounds := compactRounds(rounds, pics)
+			if saved := savedChat + savedRounds; saved > 256 {
+				msgs, extra = small, smallExtra
+				send := msgs
+				if note != "" {
+					send = withModelNote(msgs, note, line)
+				}
+				base = engineMessages(send, tools, pics)
+				used -= saved
+				sentEst -= saved
+				madeRoom++
+				roomSaved += saved
+				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
+				maxTok = min(budget-written, spec.context()-used-512)
+			}
+		}
 		if maxTok < 1024 {
 			// After the reply's other notes (its pictures', say), not in their place.
 			addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name))
@@ -3181,6 +3260,33 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		status("Reading what the tools gave back…")
 	}
+}
+
+// pickUpSummary asks an engine's model, with its thinking off, to sum up its thinking that filled
+// the room it had (pickup.go), after the chat and the rounds so far as they went, so its server
+// reads only what's new. It gives the summary, or why there's none.
+func (m *EngineManager) pickUpSummary(ctx context.Context, e *engine, spec EngineSpec, sent []map[string]any, tools bool, set int, sees bool,
+	sampling map[string]any, adopted bool, thinking string, read int) (string, string) {
+	body := map[string]any{"messages": append(sent, map[string]any{"role": "user", "content": pickUpAsk(thinkingExcerpt(thinking, read))}),
+		"stream": true, "max_tokens": pickUpSum, "stream_options": map[string]any{"include_usage": true}}
+	if spec.ModelName != "" {
+		body["model"] = spec.ModelName
+	}
+	if tools {
+		body["tools"] = toolDefsOf(set, sees)
+	}
+	for k, v := range sampling {
+		body[k] = v
+	}
+	spec.thinkingFields("off", body)
+	part, failed := m.ask(ctx, e, spec, body, tools, adopted, func(string) {}, func(genEvent) {})
+	if failed != nil {
+		if failed.Error != "" {
+			return "", failed.Error
+		}
+		return "", failed.Type
+	}
+	return strings.TrimSpace(part.content), ""
 }
 
 // enginePart is what one request to an engine's server gave back.
@@ -3470,6 +3576,9 @@ func roundMessages(r ToolRound) []map[string]any { return roundMessagesWith(r, n
 // roundMessagesWith is roundMessages for a request that may see: a call that showed a
 // picture goes with it when pics gives it (toolContent).
 func roundMessagesWith(r ToolRound, pics *picLoader) []map[string]any {
+	if r.PickUp != "" { // a pick-up (pickup.go): the line it went on from, not its cut thinking
+		return []map[string]any{{"role": "user", "content": r.PickUp}}
+	}
 	calls := make([]map[string]any, 0, len(r.Calls))
 	for _, c := range r.Calls {
 		args := "{}"
@@ -3522,6 +3631,9 @@ func roundTokens(r ToolRound) int { return roundTokensWith(r, nil) }
 // roundTokensWith is roundTokens with the pictures its calls showed, as roundMessagesWith sends
 // them with pics (callPictureTokensWith).
 func roundTokensWith(r ToolRound, pics *picLoader) int {
+	if r.PickUp != "" {
+		return estimateTokens(r.PickUp)
+	}
 	n := estimateTokens(r.Thinking + r.Text)
 	for _, c := range r.Calls {
 		n += estimateTokens(c.Name+string(c.Args)) + estimateTokens(c.Result) + callPictureTokensWith(c, pics)

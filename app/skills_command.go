@@ -379,7 +379,7 @@ func (g *GenManager) applyCalled(ctx context.Context, gen *generation, j *skillJ
 	if style != nil {
 		name = style.Name
 	}
-	if slices.ContainsFunc(append(append([]Skill(nil), j.called...), picked...), func(sk Skill) bool { return sk.Assets && contains(names, sk.Name) }) {
+	if slices.ContainsFunc(append(append([]Skill(nil), j.called...), picked...), func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) { // as applySkills
 		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
 	}
 	if !g.giveSkills(gen, history, line, names, name) {

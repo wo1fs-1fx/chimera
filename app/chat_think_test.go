@@ -173,13 +173,15 @@ func TestOllamaChatsThinkAsAskedAndStopAtTheirWindow(t *testing.T) {
 	}
 
 	m, req := ask(chatReq{Model: "qwen3:14b", Thinking: "off"})
-	if req["think"] != false || req["shift"] != false || optNum(req, "num_ctx") != 8192 || m.ThinkLevel != "off" {
+	// Every chat gets its model's room to spare (roomyCtx: here 32K, the most a 40K model holds),
+	// not the 8K its words alone would fit.
+	if req["think"] != false || req["shift"] != false || optNum(req, "num_ctx") != 32768 || m.ThinkLevel != "off" {
 		t.Fatalf("thinking off: %v, the reply %+v", req, m)
 	}
 	// With no Longest reply set, the reply is still held to what its window leaves
 	// (replyCap): an MLX model's Ollama runner ignores the window and shift false.
-	if got := optNum(req, "num_predict"); got != capOf(req, 8192) || got < 7000 || got >= 8192 {
-		t.Fatalf("no cap at the window: %v of 8192", got)
+	if got := optNum(req, "num_predict"); got != capOf(req, 32768) || got < 30000 || got >= 32768 {
+		t.Fatalf("no cap at the window: %v of 32768", got)
 	}
 	for _, choice := range []string{"", "on", "low"} { // the model as it is
 		// thinking needs room of its own (thinkRoom): 32K, not the 8K the words alone ask for
@@ -187,7 +189,8 @@ func TestOllamaChatsThinkAsAskedAndStopAtTheirWindow(t *testing.T) {
 			t.Fatalf("thinking %q: %v (%q)", choice, req, m.ThinkLevel)
 		}
 	}
-	if _, req := ask(chatReq{Model: "llama3.1:8b"}); req["think"] != nil || req["shift"] != false || optNum(req, "num_ctx") != 8192 {
+	if _, req := ask(chatReq{Model: "llama3.1:8b"}); req["think"] != nil || req["shift"] != false || optNum(req, "num_ctx") != 32768 ||
+		a.thinkingRoom(chatReq{Model: "llama3.1:8b", Here: true}, 3000) != 0 {
 		t.Fatalf("a model that doesn't think got room for thinking: %v", req)
 	}
 	if _, req := ask(chatReq{Model: "llama3.1:8b", Thinking: "off"}); req["think"] != nil || req["shift"] != false {
@@ -325,7 +328,7 @@ func TestTheHubPassesAChatsThinkingOn(t *testing.T) {
 	if m := ask("qwen3:14b", "off"); m.Status != "" || m.Content != "ok" || m.Note != "" || m.ThinkLevel != "off" {
 		t.Fatalf("the reply from the other computer: %+v", m)
 	}
-	if last, _ := o.sent(); last["think"] != false || last["shift"] != false || optNum(last, "num_ctx") != 8192 || optNum(last, "num_predict") != capOf(last, 8192) {
+	if last, _ := o.sent(); last["think"] != false || last["shift"] != false || optNum(last, "num_ctx") != 32768 || optNum(last, "num_predict") != capOf(last, 32768) {
 		t.Fatalf("the other computer's Ollama got %v", last)
 	}
 	// The other computer says its models' levels with them, so a level the asker picks
@@ -510,15 +513,18 @@ func TestThinkingLevelsAsOllamaGivesThem(t *testing.T) {
 			t.Fatalf("qwen4 on %q: sent %v, the reply says %q", think, req["think"], m.ThinkLevel)
 		}
 	}
-	if _, req := ask("qwen4:35b", "off"); optNum(req, "num_ctx") != 8192 {
-		t.Fatalf("thinking off still got room for thinking: %v", req["options"])
+	// Room for thinking (thinkingRoom) follows the levels: none with it off, some at max; a
+	// model that can't stop keeps it. (Every chat's window has room to spare now, so this is
+	// the rule itself, not the window a chat gets.)
+	if got := a.thinkingRoom(chatReq{Model: "qwen4:35b", Here: true, Thinking: "off"}, 3000); got != 0 {
+		t.Fatalf("thinking off still got room for thinking: %d", got)
 	}
-	if _, req := ask("qwen4:35b", "max"); optNum(req, "num_ctx") != 32768 {
-		t.Fatalf("thinking at max got no room for it: %v", req["options"])
+	if got := a.thinkingRoom(chatReq{Model: "qwen4:35b", Here: true, Thinking: "max"}, 3000); got != thinkRoom {
+		t.Fatalf("thinking at max got no room for it: %d", got)
 	}
-	// It can't stop, so it isn't told to, and its window keeps room for its thinking.
-	if m, req := ask("always:4b", "off"); req["think"] != nil || m.ThinkLevel != "" || optNum(req, "num_ctx") != 32768 {
-		t.Fatalf("a model that only thinks, asked to stop: sent %v, window %v", req["think"], optNum(req, "num_ctx"))
+	// It can't stop, so it isn't told to, and keeps room for its thinking.
+	if m, req := ask("always:4b", "off"); req["think"] != nil || m.ThinkLevel != "" || a.thinkingRoom(chatReq{Model: "always:4b", Here: true, Thinking: "off"}, 3000) != thinkRoom {
+		t.Fatalf("a model that only thinks, asked to stop: sent %v", req["think"])
 	}
 	if _, req := ask("qwen3:14b", "high"); req["think"] != nil { // an Ollama that says nothing: by name, as before
 		t.Fatalf("a model with no levels got one: %v", req["think"])

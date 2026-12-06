@@ -193,6 +193,11 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	if len(sess.Messages) != 4 || next == "" {
 		t.Fatalf("%d messages, next %q: %+v", len(sess.Messages), next, sess.Messages)
 	}
+	// A skill that asks only for characters is told what else Chimera can make too (its
+	// sky, ground and props), as an engine reading it is.
+	if line := sess.Messages[0].SkillLine; !strings.Contains(line, "[Chimera: this chat's Detail is") {
+		t.Fatalf("a characters skill's chat wasn't told what Chimera can make: %q", line[max(0, len(line)-300):])
+	}
 	first, by, last := sess.Messages[1], sess.Messages[2], sess.Messages[3]
 	var names []string
 	for _, f := range first.Files {
@@ -251,5 +256,15 @@ func TestAModelAsksForCharactersAndBuildsWithThem(t *testing.T) {
 	waitSaved(t, a, g3)
 	if s, _ := a.sessions.Get(g3.sessionID); len(s.Messages) != 2 || len(s.Messages[1].Files) != 0 || s.Folder != "" {
 		t.Fatalf("a chat with no skill made characters: %+v", s.Messages)
+	}
+
+	// The skill called by its name (skills_command.go) is told the same.
+	g5, err := a.gens.Start(chatReq{Message: "/duel two knights", Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g5)
+	if s, _ := a.sessions.Get(g5.sessionID); !slices.Contains(s.Messages[0].Skills, "duel") || !strings.Contains(s.Messages[0].SkillLine, "[Chimera: this chat's Detail is") {
+		t.Fatalf("/duel's line: %v %q", s.Messages[0].Skills, s.Messages[0].SkillLine[max(0, len(s.Messages[0].SkillLine)-300):])
 	}
 }

@@ -85,7 +85,9 @@ func TestWhoTakesWhichAssetStep(t *testing.T) {
 		return &assetJob{idx: i, made: assetMade{assetAsk: assetAsk{Name: name, Kind: kind}}}
 	}
 	c1, c2, crate, rifle := job(0, "c1", kindCharacter), job(1, "c2", kindCharacter), job(2, "crate", kindObject), job(3, "rifle", kindWeapon)
-	step := func(j *assetJob, kind string) *assetStep { return &assetStep{job: j, kind: kind, avoid: map[string]bool{}} }
+	step := func(j *assetJob, kind string) *assetStep {
+		return &assetStep{job: j, kind: kind, avoid: map[string]bool{}}
+	}
 	pick := func(r *assetRun, m assetMaker, ready ...*assetStep) string {
 		r.setup()
 		r.ready = ready
@@ -292,7 +294,9 @@ func TestAnAssetFailingAsItsQueuedDoesntEndTheRun(t *testing.T) {
 			}
 			return []StepFile{{Name: "p.png", Data: pic}}, "", nil
 		},
-		look:     func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) { return assetSeen{Facing: "right"}, true },
+		look: func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+			return assetSeen{Facing: "right"}, true
+		},
 		lookRoom: func() bool { return false },
 		finish: func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
 			return mesh, finishFacts{Size: [3]float64{0.1, 0.2, 0.9}, Triangles: 10, Outline: 1}, nil
@@ -367,7 +371,8 @@ func TestMakeAssetsSaysWhatItCantDo(t *testing.T) {
 	}
 	res, _, _ = toolCall(t, ts, "read_skill", `{"name": "shooter"}`)
 	for _, want := range []string{"You don't: call make_assets with that list", "This chat's Detail is medium, so it may make up to 2 characters, 3 3D props and 3 of plants, ground and sky",
-		"No 3D tool is online", "This chat has no models yet, so ask for every one the game will use, in one call.", "call asset_status with wait_seconds before you check the page"} {
+		"No 3D tool is online", "This chat has no models yet, so ask for every one the game will use, in one call.", "call asset_status with wait_seconds before you check the page",
+		"Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them."} {
 		if !strings.Contains(res, want) {
 			t.Errorf("read_skill lacks %q:\n%s", want, res)
 		}

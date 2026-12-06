@@ -51,6 +51,10 @@ type ToolRound struct {
 	Text      string     `json:"text,omitempty"`
 	ThinkSecs float64    `json:"think_s,omitempty"`
 	Calls     []ToolCall `json:"calls"`
+	// PickUp: a step that filled its window while still thinking (pickup.go). Thinking is
+	// what it had thought, cut there; PickUp the line it went on from, with its summary of
+	// that thinking. Only the line goes to the model again, as a message of yours.
+	PickUp string `json:"pick_up,omitempty"`
 }
 
 // ToolCall is one call: as the model asked for it, and what it got back.

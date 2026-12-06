@@ -27,6 +27,14 @@ const askSystem = "You're helping another AI model, which handed you this job th
 
 var askPicture = regexp.MustCompile(`(?i)\.(png|jpe?g|webp|gif|heic|heif|tiff?|bmp)\b`)
 
+// askMakes is a job that asks another computer's chat model to make models or pictures,
+// which it can't: in the Souls game test (Dec 4 2026) both engines first asked FX4's and
+// FX2's chat models for rigged GLB characters, and got an apology and a Blender script.
+var askMakes = regexp.MustCompile(`(?is)\b(make|makes|making|create|generate|build|produce|render|draw|give me)\b.{0,120}?(\.glb\b|\bglb\b|\bgltf\b|\brigged\b|\b3d models?\b|\bmeshe?s?\b|\btextures?\b|\bsky ?domes?\b|\bsprites?\b|\bpictures?\b|\bimages?\b)`)
+
+// askMakesNote is what follows such a job's answer, in a chat that can call make_assets.
+const askMakesNote = "\n\n[Chimera: ask_computer gets words back from another computer's chat model, which can't make files, models or pictures. For the game's characters, props, sky and textures, call make_assets.]"
+
 // askRunPrompt sends the step: App.runPrompt (a variable, for tests).
 var askRunPrompt = func(a *App, ctx context.Context, req submitReq, emit func(genEvent)) genEvent {
 	return a.runPrompt(ctx, req, emit, nil)
@@ -176,7 +184,11 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 	if final.DoneReason == "length" {
 		stats += ", cut off at its length limit"
 	}
-	return capResult(fmt.Sprintf("%sThe answer from %s%s:\n%s", note, whoOr(who, where), stats, text)),
+	tail := ""
+	if ts.assets != nil && askMakes.MatchString(task) {
+		tail = askMakesNote
+	}
+	return capResult(fmt.Sprintf("%sThe answer from %s%s:\n%s", note, whoOr(who, where), stats, text)) + tail,
 		fmt.Sprintf("Asked %s: %s", whoOr(deviceShort(device, ran), where), short), false
 }
 

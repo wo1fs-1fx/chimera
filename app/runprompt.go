@@ -209,6 +209,9 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	}
 	emit(genEvent{Type: "assigned", Device: cfg.DeviceID, DeviceName: cfg.DeviceName, Owner: cfg.Owner, Model: m.Name, Local: true})
 	numCtx := ctxBucket(req.NeedCtx, m.CtxMax)
+	if req.NoShift && m.CtxRoomy > numCtx { // a chat gets room to spare (roomyCtx), as the hub gives one
+		numCtx = m.CtxRoomy
+	}
 	opts := map[string]any{"num_ctx": numCtx}
 	for k, v := range req.Options {
 		opts[k] = v

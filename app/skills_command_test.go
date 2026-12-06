@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -221,5 +223,44 @@ func TestEnginesGetWhatsCalled(t *testing.T) {
 	msgs = lastRequest(t, logPath)["messages"].([]any)
 	if _, earlier := msgText(msgs[1]); asTyped(earlier) != last {
 		t.Fatalf("the first message changed: %q", earlier)
+	}
+}
+
+// A skill that asks for models, called by /name in an engine's chat, comes with what an
+// engine is told when it reads that skill (engineAssetsWords): its own notes say to write a
+// block and stop, which only a model with no tools does. In the Souls game test (Dec 4
+// 2026) Qwen3.8 Flash Next did that, Chimera made no characters and no game was written.
+func TestAnEngineCallingAModelSkillIsToldToCallMakeAssets(t *testing.T) {
+	a, logPath := engineApp(t, nil)
+	a.skills.installBuiltins()
+	dir := writeTestSkill(t, a.skills.dir, "yard", "A yard game whose models Chimera makes.", "", testSkillPage, "")
+	md := "---\nname: yard\ndescription: A yard game whose models Chimera makes.\nmetadata:\n  game: \"true\"\n  assets: \"true\"\n---\n\n# yard\n\n" +
+		"## Models: ask Chimera for them first\nReply with one sentence and a ```chimera-assets block, then STOP.\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(md), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trustSkill(t, a.skills, "yard")
+	gen, err := a.gens.Start(chatReq{Message: "/yard a knight against skeletons", Model: "engine:fake", Thinking: "off", Detail: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	msgs := lastRequest(t, logPath)["messages"].([]any)
+	_, last := msgText(msgs[len(msgs)-1])
+	s, _ := a.sessions.Get(gen.sessionID)
+	for _, want := range []string{"```chimera-assets block, then STOP", "You don't: call make_assets with that list", "This chat's Detail is high",
+		"Only make_assets makes models, pictures and textures"} {
+		if !strings.Contains(last, want) || !strings.Contains(s.Messages[0].SkillLine, want) {
+			t.Errorf("the engine wasn't told %q", want)
+		}
+	}
+	// A skill that makes nothing comes without them.
+	g2, err := a.gens.Start(chatReq{Message: "/platformer a fox game", Model: "engine:fake", Thinking: "off", Detail: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g2)
+	if s2, _ := a.sessions.Get(g2.sessionID); s2.Messages[0].SkillLine == "" || strings.Contains(s2.Messages[0].SkillLine, "make_assets") {
+		t.Fatalf("a skill that makes nothing: %q", s2.Messages[0].SkillLine)
 	}
 }

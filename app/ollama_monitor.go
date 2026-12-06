@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"sort"
@@ -29,6 +30,7 @@ type ModelInfo struct {
 	KV         int     `json:"kv,omitempty"`          // KV-cache bytes per token of context
 	ActiveFrac float64 `json:"active_frac,omitempty"` // share of weights used per token (MoE < 1)
 	CtxMax     int     `json:"ctx_max"`               // largest context that fits on its device
+	CtxRoomy   int     `json:"ctx_roomy,omitempty"`   // the window a chat gets on it (roomyCtx, profile_kv.go)
 	Fits       string  `json:"fits,omitempty"`        // comfortable, tight, too_big
 	NeedGB     float64 `json:"need_gb,omitempty"`     // memory with an 8K context
 	TokS       float64 `json:"tok_s,omitempty"`       // measured generation speed here
@@ -104,6 +106,7 @@ type showInfo struct {
 	activeFrac   float64
 	thinkLevels  []string // how its thinking can be set (thinkLevelsOf), when Ollama says
 	thinkDefault string
+	paramsB      float64 // general.parameter_count in billions, when Ollama says
 }
 
 // parseShow pulls capabilities, context length, KV-cache size per token and
@@ -127,6 +130,9 @@ func parseShow(sh ollamaShow) showInfo {
 			return best
 		}
 		return 0
+	}
+	if n := num(sh.ModelInfo["general.parameter_count"]); n > 0 {
+		info.paramsB = n / 1e9
 	}
 	arch, _ := sh.ModelInfo["general.architecture"].(string)
 	g := func(name string) float64 { return num(sh.ModelInfo[arch+"."+name]) }
@@ -514,6 +520,9 @@ func (m *OllamaMonitor) check() {
 					scancel()
 					if serr == nil {
 						info = parseShow(sh)
+						if info.kv == 0 { // an MLX model: its own config.json in Ollama's store (profile_kv.go)
+							info.kv = modelConfigKV(t.Name)
+						}
 						m.mu.Lock()
 						m.cache[t.Digest] = info
 						m.mu.Unlock()
@@ -524,6 +533,14 @@ func (m *OllamaMonitor) check() {
 				mi.KV = info.kv
 				mi.ActiveFrac = info.activeFrac
 				mi.ThinkLevels, mi.ThinkDefault = info.thinkLevels, info.thinkDefault
+				// Ollama's list gives no parameter size for an MLX model (safetensors), so its size
+				// was guessed from the file's (0.6 GB a billion, for 4-bit): Qwen4's 61 GB 8-bit
+				// read as 102B, a window of 16K where it ran 64K in 63 GB (Dec 4 2026). What
+				// /api/show counts is used then.
+				if t.Details.ParameterSize == "" && info.paramsB > 0 {
+					mi.ParamsB = round1(info.paramsB)
+					mi.ParamSize = fmt.Sprintf("%.1fB", info.paramsB)
+				}
 				models = append(models, mi)
 			}
 			sort.Slice(models, func(i, j int) bool { return models[i].ParamsB > models[j].ParamsB })

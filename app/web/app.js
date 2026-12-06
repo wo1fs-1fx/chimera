@@ -2815,6 +2815,10 @@ function roundHTML(r, sid) {
       + `<span class="think-time">about ${fmtNum(Math.round(r.thinking.length / 4))} tokens</span></summary><div class="think-body">${esc(r.thinking)}</div></details>`;
   }
   if ((r.text || "").trim()) h += `<div class="round-text">${md(r.text)}</div>`;
+  if (r.pick_up) { // it filled its window while still thinking, summed up what it had worked out and went on (pickup.go)
+    h += `<details class="tool-call pick-up"><summary><span class="tool-line">Its window filled while it was still thinking, so it summed up what it had worked out and went on from there</span></summary>`
+      + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
+  }
   if ((r.calls || []).length) {
     h += '<div class="tool-calls">';
     for (const c of r.calls) {
@@ -4807,6 +4811,7 @@ function chatParts(tools, sees) {
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
+      if (r.pick_up) { p.thinking += est(r.pick_up); continue; } // only the line it went on from goes again (pickup.go)
       p.thinking += est((r.thinking || "") + (r.text || ""));
       for (const c of r.calls || []) {
         p.calls += est(c.name + JSON.stringify(c.args || {})) + est(c.result);

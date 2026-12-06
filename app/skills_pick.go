@@ -579,7 +579,10 @@ func (g *GenManager) applySkills(ctx context.Context, gen *generation, j *skillJ
 	if line == "" {
 		return history, 0
 	}
-	if slices.ContainsFunc(picked, func(sk Skill) bool { return sk.Assets && contains(names, sk.Name) }) {
+	// What Chimera can make goes with a skill that asks for models: assets, or characters
+	// alone (third-person-duel), whose chat may ask for its sky and ground too, as an
+	// engine reading that skill is told (read_skill).
+	if slices.ContainsFunc(picked, func(sk Skill) bool { return (sk.Assets || sk.Characters) && contains(names, sk.Name) }) {
 		line += "\n\n" + g.app.assetsWords(req.Detail, req.pluginScope(), g.chatFolder(gen))
 	}
 	// The answer rewrites one template of each skill, so its room is the biggest one sent.

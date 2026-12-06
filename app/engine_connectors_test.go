@@ -663,6 +663,18 @@ func TestAskComputerHandsAJobToAnotherComputer(t *testing.T) {
 	if res, _, _ := toolCall(t, ts, "ask_computer", `{"task": "What does logo.png show?"}`); !strings.HasPrefix(res, "It can't see pictures") {
 		t.Fatalf("a picture named: %q", res)
 	}
+	// A job asking for models or pictures, in a chat that can call make_assets, is pointed
+	// to it after the answer; one in a chat that can't, or any other job, isn't.
+	withAssets := &toolSet{app: asker, engine: "Fake Flash", set: toolSetAssets, assets: &engineAssets{}}
+	if res, _, _ := toolCall(t, withAssets, "ask_computer", `{"task": "Make me these character models as rigged GLB files: a knight and a skeleton."}`); !strings.HasSuffix(res, askMakesNote) {
+		t.Fatalf("models asked of a chat model: %q", res)
+	}
+	if res, _, _ := toolCall(t, ts, "ask_computer", `{"task": "Make me these character models as rigged GLB files: a knight and a skeleton."}`); strings.Contains(res, "call make_assets") {
+		t.Fatalf("pointed to make_assets in a chat without it: %q", res)
+	}
+	if res, _, _ := toolCall(t, withAssets, "ask_computer", `{"task": "What is the capital of France? One sentence."}`); strings.Contains(res, "call make_assets") {
+		t.Fatalf("an ordinary job pointed to make_assets: %q", res)
+	}
 	if res, _, bad := toolCall(t, ts, "ask_computer", `{"task": "x", "model": "hydra:1.0"}`); !bad || !strings.Contains(res, "can't take jobs") {
 		t.Fatalf("the helper asked for: %q", res)
 	}
@@ -687,5 +699,31 @@ func TestNewToolsReadTheirArgumentsLoosely(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"args": {"x": 1}}`), &a); err == nil {
 		t.Fatal("an object read as arguments")
+	}
+}
+
+// The jobs both engines handed over in the Souls game test (Dec 4 2026) read as asking for
+// models or pictures; questions about them don't.
+func TestWhatReadsAsAskingForModels(t *testing.T) {
+	for _, task := range []string{
+		"Make me these character models as rigged GLB files for a third-person duel game:\n\n1. A knight in dark fantasy armor",
+		"Make 4 rigged game characters for a Dark Souls style game, each standing in a T-pose, facing +Z",
+		"Generate an 8-bit dungeon floor texture and a skydome for my game",
+		"Please create a 3D model of a wooden crate",
+		"Draw me a picture of a castle",
+	} {
+		if !askMakes.MatchString(task) {
+			t.Errorf("not read as asking for models: %q", task)
+		}
+	}
+	for _, task := range []string{
+		"What is the capital of France? One sentence.",
+		"How do GLB files store animations?",
+		"Review this function and say what's wrong with it",
+		"Summarise the rules of chess in five lines",
+	} {
+		if askMakes.MatchString(task) {
+			t.Errorf("read as asking for models: %q", task)
+		}
 	}
 }

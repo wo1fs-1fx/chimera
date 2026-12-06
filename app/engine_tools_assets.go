@@ -98,14 +98,20 @@ func (ea *engineAssets) progress(msg string, f float64) {
 // is make_assets here, what the chat's Detail allows, who makes them, what the folder
 // has and what's on the shelf (assetsWords' facts for an Ollama chat).
 func (ts *toolSet) assetsWords() string {
-	ea := ts.assets
-	if ea == nil || ts.app == nil {
+	return engineAssetsWords(ts.app, ts.assets, ts.folder)
+}
+
+// engineAssetsWords is assetsWords for an engine's chat: with read_skill, and with a skill
+// called by /name, whose own notes say to write a block and stop (Dec 4 2026: Qwen3.8
+// Flash Next did, in the Souls game test, and as Chimera reads that block only from a
+// model with no tools, nothing was made and no game was written).
+func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
+	if ea == nil || a == nil {
 		return "[Chimera: this chat's tools can't ask Chimera for models (it started before make_assets), so build the models in code; the person can update the chat from its menu to have them made.]"
 	}
 	if ea.detail == "off" {
 		return "[Chimera: this chat's Detail is off, so make_assets makes nothing: build the models in code, and tell the person they can set Detail (beside Thinking, under the message box) and ask again.]"
 	}
-	a := ts.app
 	picture, mesh, character, names := assetAbilities(a.assetMakers(ea.scope))
 	if _, why := a.turntableBlender(); why != "" {
 		mesh = false
@@ -117,7 +123,8 @@ func (ts *toolSet) assetsWords() string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "[Chimera: this skill was written for models that ask with a ```%s or ```%s block and stop. You don't: call make_assets with that list (the same names, kinds, looks and sizes), "+
 		"and it answers at once with each file's path while they're made. This chat's Detail is %s, so it may make up to %s. "+
-		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground and sky make a real place); never more than that.",
+		"Use them as fully as the game can show (vehicles and objects as cover, plants, the ground and sky make a real place); never more than that. "+
+		"Only make_assets makes models, pictures and textures: ask_computer gets words back from another computer's chat model, which can't make them.",
 		assetsFence, charactersFence, ea.detail, budgetWords(b))
 	if used != (assetBudget{}) {
 		fmt.Fprintf(&s, " This reply has asked for %s already.", budgetWords(used))
@@ -134,7 +141,7 @@ func (ts *toolSet) assetsWords() string {
 	if len(names) > 0 {
 		fmt.Fprintf(&s, " Chimera makes them on %s.", andList(names))
 	}
-	if have := assetsInFolder(ts.folder); len(have) > 0 {
+	if have := assetsInFolder(folder); len(have) > 0 {
 		fmt.Fprintf(&s, " This chat's folder already has %s: use those by their paths, and ask only for new ones.", andList(have))
 	} else {
 		s.WriteString(" This chat has no models yet, so ask for every one the game will use, in one call.")

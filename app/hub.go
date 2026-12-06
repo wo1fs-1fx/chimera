@@ -1316,13 +1316,18 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 		a.Requester, a.RequesterDevice = "the network", "library"
 	}
 	if st.Kind == "" || st.Kind == "chat" {
-		max, engine := 0, false
+		max, engine, roomy := 0, false, 0
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.RunModel) {
-				max, engine = m.CtxMax, m.Engine
+				max, engine, roomy = m.CtxMax, m.Engine, m.CtxRoomy
 			}
 		}
 		a.NumCtx = ctxBucket(st.NeedCtx, max)
+		// A chat gets the room to spare its computer works out for the model (roomyCtx); an older
+		// computer says none, and a chat there gets the window its estimate fits, as before.
+		if st.NoShift && roomy > a.NumCtx {
+			a.NumCtx = roomy
+		}
 		a.Think = st.Think
 		// Only where the window holds what the step needs: a chat longer than this
 		// computer's window is still answered, its start dropped as before.
