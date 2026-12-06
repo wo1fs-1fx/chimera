@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux PCs and new Heads |
 | **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
 | **0.9.0** | Nov 9, 2026 | Engines (models outside Ollama), a new chat page, files and 3D turntables |
 | **0.8.0** | Nov 1, 2026 | Long tasks spread across computers, scripts repaired, scene and render checked |
@@ -16,12 +17,25 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### Not released yet
+### 1.1.0: one version for all your computers (Dec 5, 2026)
 
-- **Videos play in the chat.** An MP4 or WebM video that a Head returns now plays under the reply, with sound and seeking, instead of showing as a Download card. Videos in older chats play too. Chimera hands the player the video in parts as it asks for them, with the same protections as pictures.
-- **Mixxer, built in.** On a Mac with Mixxer (a checkout with its `agent/toolkit` and a built Mixxer.app), Chimera installs a **Mixxer** Head when it starts, so any chat in the pool can ask that Mac for a music visualizer of a song named in the words, a still or album cover from it, its tempo, key, loudness and sections, its beat grid (CSV or a MIDI tempo map), envelopes for pages and games, or its stems. It runs the `mixxer` toolkit with Mixxer's home in the Head's cache.
-- **Heads reach less of your computer.** A Head with `"network": "localhost"` can no longer reach Chimera's own interface or hub. The new `"network": "local-ports"` gives a Head a port of its own for each run (`CHIMERA_PORT`) and only the ports it names besides (Mixxer's: Ollama), with no Unix sockets, so it can't drive another app's door.
-- **Lend Heads one by one.** **Settings → Heads → Lend** keeps a single Head to your own computers while you lend the rest. Mixxer's starts off.
+This release gathers a week of work from every computer in the network: the Studio, the Linux PC and the MacBook. Put it on all of them.
+
+- **Web search, built in.** Chats look things up on the web when a message needs it (a small model decides, so most messages go as they are), read the best pages, and cite them as [1], [2]. No account or key: Chimera reads DuckDuckGo's plain page itself. Every message also tells the model today's date and time. Words on a page meant to steer an AI are left out, and a page a model makes after reading the web shows only when you click it. **Settings → Web search** turns it off; **Session → Web** does for one chat.
+- **Pictures, both ways.** Attach a picture with any model that can see (`qwen3.8:27b`, `gemma4`), on this computer or another, and it's shown the picture itself, so a website can use your photo as its header. Replies can show pictures too: a film's poster, an animal, a place, found on Wikipedia and the web and kept with the chat. Qwen3.8 Flash Next, as an engine, sees pictures itself (with a local InferSSD build).
+- **Your phone.** **Settings → Your phone** lets a phone on the same Wi-Fi use Chimera, paired once with a code or a QR code. Two skills, `duo-game` and `duo-3d`, fit games to the iPhone Duo's screens and fold, with thumb sticks. Each chat now keeps the model it was answered with, on every device.
+- **Fixes as edits.** **Ask it to fix that**, and the new **Change it** under a page, have the model send only the lines to change; Chimera puts them into the page and plays it again, so a fix takes seconds instead of the whole page written out again.
+- **Room for long replies.** Ollama chats get bigger windows where the model has room for them. An engine's own tool rounds are made smaller between steps when its window fills. A reply that runs out of room while still thinking sums up what it worked out and goes on from there instead of stopping with nothing.
+- **Thinking levels.** The Thinking menu offers each model's own levels as Ollama lists them (Qwen4's six, for one), and a reply stops at its window even where Ollama wouldn't.
+- **Skills only when you call them.** A skill goes with a message only when you type its `/name`; a chip under the message box suggests one that fits. **Settings → Chats → Pick skills by themselves** brings the old way back.
+- **Install the picture, 3D and rig tools in one click.** **Models → Browse → Picture and 3D tools** installs Z-Image Turbo, Hunyuan3D, the background remover, **Rigged characters** (the rig Head with its open template) and **Blender**, on a Mac and on a Windows or Linux PC with an NVIDIA card.
+- **Linux PCs and lending an engine.** Chimera runs on Linux, with its Heads in bubblewrap using the NVIDIA card. A computer can lend its engine (say, Qwen3.8 Flash Next) to the network, or lend it only when a chat names it. On a PC with its own graphics card, Ollama's models and the GPU Heads take turns with a running engine.
+- **New Heads.** **Mixxer** (built in on a Mac with Mixxer): music visualizers, covers, tempo, key, beat grids and stems of a song named in the words. **room-3d** (in `heads/`, needs ComfyUI): a photo of a room, or any scene, becomes one 3D scene with each object its own piece. Videos and songs a Head returns play in the chat.
+- **Heads, better picked.** The Head that fits a request best is asked first, stars deciding only between close ones, and when one says no the next is asked. Words after a Head's picture or song (*"turn it into a 3D model"*, *"make it slower"*) go back to a Head with it. A chat model is told that a Head's work isn't its own. Heads that need Ollama are checked again as soon as it answers.
+- **Lend Heads one by one.** **Settings → Heads → Lend** keeps a single Head to your own computers while you lend the rest. A Head can be given only the local ports it needs.
+- **Engines start sooner.** An engine starts as you type to it, and gives way if the message goes elsewhere.
+
+**Updating:** put 1.1.0 on every computer, the host first. Computers on 0.10.0 still join, but can't pass on Thinking levels, pictures, web search or edits.
 
 ### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
 

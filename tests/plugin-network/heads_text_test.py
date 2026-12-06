@@ -12,7 +12,7 @@ import run_it as it  # reuse its helpers (api, chat, wait_for, start, check)
 
 BIN, WORK = it.BIN, it.WORK
 HERE = it.HERE
-A_UI, B_UI, HUB, OLLAMA, LOCAL, OLLAMA_A = 7591, 7592, 7595, 11575, 7596, 11576
+A_UI, B_UI, HUB, OLLAMA, LOCAL, OLLAMA_A = 7591, 7592, 7595, 11575, 7599, 11576  # LOCAL past B's UI ports (7592-7596), which Heads never reach
 
 class Hello(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

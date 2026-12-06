@@ -311,6 +311,8 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 - **`zimage-mac/`** makes pictures from words, or a new version of an attached picture that keeps its layout, with Z-Image Turbo on a Mac's GPU (through mflux, no server). It needs mflux and the model, about 33 GB.
 - **`zimage-win/`** and **`hunyuan3d-win/`** are those two for a Windows or Linux PC with an NVIDIA card: each runs a Python of its own per job, with no server.
 - **`rig-transfer/`** turns a front picture of a character, standing like its template's mannequin, into a rigged, animated, painted GLB for three.js games, in about 2 minutes. It comes with its template, built from Quaternius's public-domain (CC0) packs, and needs Blender 5.0 or newer and this computer's Hunyuan3D (see its README).
+- **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. Its `install.sh` sets it up; on a Mac it also adds a ComfyUI fix it needs there (see its README).
+- **Mixxer** isn't in `heads/`: Chimera installs it by itself on a Mac with a Mixxer checkout and a built Mixxer.app (Settings → Heads).
 - **`TEMPLATE/`** is a skeleton to copy for a Head written by hand.
 
 `hunyuan3d-mac`, `zimage-mac` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win` and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
@@ -679,7 +681,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 ## Updating
 
-**Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
+**Put the same version on all your computers** (1.1.0 now), the host first. **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
 
 Opening a newer Chimera replaces the older one that's still running. To check it worked, look beside the logo at the top left: it shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 
