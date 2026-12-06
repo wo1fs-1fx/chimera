@@ -19,6 +19,9 @@ Newest first. Dates are given where the project's history records them. Every re
 ### Not released yet
 
 - **Videos play in the chat.** An MP4 or WebM video that a Head returns now plays under the reply, with sound and seeking, instead of showing as a Download card. Videos in older chats play too. Chimera hands the player the video in parts as it asks for them, with the same protections as pictures.
+- **Mixxer, built in.** On a Mac with Mixxer (a checkout with its `agent/toolkit` and a built Mixxer.app), Chimera installs a **Mixxer** Head when it starts, so any chat in the pool can ask that Mac for a music visualizer of a song named in the words, a still or album cover from it, its tempo, key, loudness and sections, its beat grid (CSV or a MIDI tempo map), envelopes for pages and games, or its stems. It runs the `mixxer` toolkit with Mixxer's home in the Head's cache.
+- **Heads reach less of your computer.** A Head with `"network": "localhost"` can no longer reach Chimera's own interface or hub. The new `"network": "local-ports"` gives a Head a port of its own for each run (`CHIMERA_PORT`) and only the ports it names besides (Mixxer's: Ollama), with no Unix sockets, so it can't drive another app's door.
+- **Lend Heads one by one.** **Settings → Heads → Lend** keeps a single Head to your own computers while you lend the rest. Mixxer's starts off.
 
 ### 0.10.0: games, apps and websites that start from something that works (Nov 30, 2026)
 

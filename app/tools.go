@@ -297,7 +297,7 @@ func (t *ToolScanner) List() []ToolInfo {
 	}
 	lend := t.app.config().LendPlugins
 	for _, p := range t.PluginInfos() {
-		ti := ToolInfo{ID: "plugin:" + p.ID, Name: p.Name, Label: "Head", Have: p.Have, Lendable: lend, Note: p.Summary}
+		ti := ToolInfo{ID: "plugin:" + p.ID, Name: p.Name, Label: "Head", Have: p.Have, Lendable: lend && !p.NotLent, Note: p.Summary}
 		if p.Version != "" {
 			ti.Via = "Head " + p.Version
 		}

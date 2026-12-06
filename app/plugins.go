@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -39,7 +40,9 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,6 +52,7 @@ const (
 	pluginInputMax   = 48 << 20 // the step input (pictures travel as base64)
 	pluginProbeEvery = 10 * time.Minute
 	pluginOutMax     = 96 << 20 // a plugin's stdout (some put their files inline too)
+	maxLocalPorts    = 8        // ports a "local-ports" Head may name in plugin.json
 )
 
 var pluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,47}$`)
@@ -81,14 +85,22 @@ type PluginManifest struct {
 	// image generator that does text-to-image but also takes a picture for image-to-image.
 	// A Head with no "accepts" at all is text-only and never needs a file.
 	OptionalInput bool `json:"optional_input,omitempty"`
-	// Network: "" (none, the default) or "localhost" — the Head may talk to servers on this
-	// computer only (ComfyUI, a Hunyuan3D server, …). Still no internet.
+	// Network: "" (none, the default), "localhost" — the Head may talk to servers on this
+	// computer only (ComfyUI, a Hunyuan3D server, …), never Chimera's own — or "local-ports":
+	// only its run's own port (CHIMERA_PORT, for a server it starts itself) and the ports in
+	// LocalPorts, no Unix sockets. Still no internet either way.
 	Network string `json:"network,omitempty"`
 	// GPU: the Head needs most of this computer's graphics card while it runs (it makes
 	// pictures, video or 3D models). It takes turns with an engine (engines.go): it isn't
 	// offered or run while an engine has the GPU, and an engine that's starting waits
 	// for it to finish (gpu_heads.go).
 	GPU bool `json:"gpu,omitempty"`
+	// LocalPorts: with "local-ports", the ports of servers on this computer the Head talks to
+	// (Ollama's 11434, say).
+	LocalPorts []int `json:"local_ports,omitempty"`
+	// Lend: false keeps the Head to its owner's own devices until they lend it in Settings →
+	// Heads (it lends their GPU time or their files); left out, it's lent with the rest.
+	Lend *bool `json:"lend,omitempty"`
 	// Maker: what the Head maker asked when it made this Head (see headmaker.go);
 	// absent for a Head written by hand.
 	Maker json.RawMessage `json:"maker,omitempty"`
@@ -140,6 +152,9 @@ type PluginInfo struct {
 	Note          string          `json:"note,omitempty"` // what's missing, when it can't run
 	OptionalInput bool            `json:"optional_input,omitempty"`
 	GPU           bool            `json:"gpu,omitempty"` // needs most of the GPU (PluginManifest.GPU)
+	// NotLent: its owner keeps this Head to their own devices (Settings → Heads), even while
+	// they lend their other Heads.
+	NotLent bool `json:"not_lent,omitempty"`
 }
 
 // StepFile is a file a step produced, carried back to whoever asked.
@@ -229,8 +244,22 @@ func readManifest(dir string) (PluginManifest, time.Time, error) {
 	}
 	m.TimeoutS = clampInt(m.TimeoutS, 30, 7200)
 	m.Network = strings.ToLower(strings.TrimSpace(m.Network))
-	if m.Network != "" && m.Network != "localhost" {
-		return m, time.Time{}, fmt.Errorf("plugin.json: network must be \"localhost\" or left out, not %q", m.Network)
+	switch m.Network {
+	case "", "localhost":
+		if len(m.LocalPorts) > 0 {
+			return m, time.Time{}, errors.New("plugin.json: local_ports go with \"network\": \"local-ports\"")
+		}
+	case "local-ports":
+		if len(m.LocalPorts) > maxLocalPorts {
+			return m, time.Time{}, fmt.Errorf("plugin.json: at most %d local_ports", maxLocalPorts)
+		}
+		for _, p := range m.LocalPorts {
+			if p < 1 || p > 65535 {
+				return m, time.Time{}, fmt.Errorf("plugin.json: %d isn't a port", p)
+			}
+		}
+	default:
+		return m, time.Time{}, fmt.Errorf("plugin.json: network must be \"localhost\", \"local-ports\" or left out, not %q", m.Network)
 	}
 	return m, fi.ModTime(), nil
 }
@@ -363,6 +392,7 @@ func (t *ToolScanner) Plugin(id string) *installedPlugin {
 
 // PluginInfos describes the plugins installed here, for the network.
 func (t *ToolScanner) PluginInfos() []PluginInfo {
+	cfg := t.app.config()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []PluginInfo
@@ -371,7 +401,7 @@ func (t *ToolScanner) PluginInfos() []PluginInfo {
 		pi := PluginInfo{ID: m.ID, Name: m.Name, Version: m.Version, Summary: m.Summary, WhenToUse: m.WhenToUse,
 			WhenNotToUse: m.WhenNotToUse, TaskKinds: m.TaskKinds, Tags: m.Tags, Accepts: m.Accepts,
 			Produces: m.Produces, Caps: p.Probe.Caps, Options: m.Options, Have: p.Probe.Have && p.Err == "",
-			OptionalInput: m.OptionalInput, GPU: m.GPU}
+			OptionalInput: m.OptionalInput, GPU: m.GPU, NotLent: !headLendChoice(cfg, m)}
 		switch {
 		case p.Err != "":
 			pi.Note = p.Err
@@ -390,6 +420,31 @@ func sortPluginInfos(ps []PluginInfo) {
 			ps[j], ps[j-1] = ps[j-1], ps[j]
 		}
 	}
+}
+
+// headLendChoice says whether the owner lends Head m to other people's requests when they
+// lend their Heads at all (Settings → Heads): their own choice for it, else its plugin.json's.
+func headLendChoice(cfg Config, m PluginManifest) bool {
+	if v, ok := cfg.HeadLending[m.ID]; ok {
+		return v
+	}
+	return m.Lend == nil || *m.Lend
+}
+
+// headLending is the owner's choice for each Head installed here (Settings → Heads).
+func (a *App) headLending(cfg Config) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range a.tools.installed() {
+		out[p.Manifest.ID] = headLendChoice(cfg, p.Manifest)
+	}
+	return out
+}
+
+// headLent says whether this computer runs Head id for someone else.
+func (a *App) headLent(id string) bool {
+	cfg := a.config()
+	p := a.tools.Plugin(id)
+	return cfg.LendPlugins && p != nil && headLendChoice(cfg, p.Manifest)
 }
 
 // pluginEnv is a bare environment, like a test run's, but with the real home
@@ -495,9 +550,24 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			defer os.RemoveAll(stage)
 		}
 	}
+	// A Head that may talk to this computer's servers gets a port of its own for this run
+	// (CHIMERA_PORT), and never reaches Chimera's own interface or hub; a "local-ports" Head
+	// reaches nothing else but the ports it names.
+	var nw pluginNet
+	port := 0
+	if p.Manifest.Network != "" {
+		nw.Local, nw.Deny = true, a.ownPorts()
+		if port, err = takeHeadPort(nw.Deny); err != nil {
+			return pluginRunResult{Error: "Couldn't find a free port for the " + id + " plugin: " + err.Error(), Retryable: true}
+		}
+		defer releaseHeadPort(port)
+		if p.Manifest.Network == "local-ports" {
+			nw.Only = append([]int{port}, p.Manifest.LocalPorts...)
+		}
+	}
 	// Chimera's own data folder (its network token, chats, the hub's ledger) is hidden from the
 	// plugin wherever it lives, apart from the step's run folder and the plugin's cache inside it.
-	argv, how, ok := pluginSandboxed(interp, args, reads, []string{runDir, cache}, []string{a.dataDir}, stage, p.Manifest.Network == "localhost", p.Manifest.GPU)
+	argv, how, ok := pluginSandboxed(interp, args, reads, []string{runDir, cache}, []string{a.dataDir}, stage, nw, p.Manifest.GPU)
 	if !ok && a.config().UnsandboxedHeads {
 		// Windows (no sandbox Chimera trusts): the owner chose to run Heads anyway. Head code is
 		// theirs — installed by hand, never received over the network — so what the sandbox would
@@ -513,6 +583,9 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 	cmd.Dir = runDir
 	cmd.Env = pluginEnv(p.Manifest, out, cache, a.tools.Path("blender"), stepID)
+	if port > 0 {
+		cmd.Env = append(cmd.Env, "CHIMERA_PORT="+strconv.Itoa(port))
+	}
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout limitedBuffer
 	stdout.max = pluginOutMax
@@ -756,17 +829,17 @@ var _ io.Writer = (*limitedBuffer)(nil)
 // pluginSandboxed is sandboxed() for a plugin: the same protection, plus the
 // folders the plugin reads (its own folder and the runtime its probe named)
 // and the folders it may write.
-// localNet lets the plugin reach servers on this computer only (a Head wrapping
+// nw.Local lets the plugin reach servers on this computer only (a Head wrapping
 // ComfyUI or a 3D model server); the internet stays blocked on macOS, and on
 // Linux the network namespace is shared, so the log says so. gpu (a Head whose
 // plugin.json says "gpu": true) lets it use an NVIDIA card on Linux, where
 // bubblewrap's own /dev has none (a Mac's GPU needs nothing more).
-func pluginSandboxed(name string, args, reads, writes, hide []string, stage string, localNet, gpu bool) (argv []string, how string, ok bool) {
+func pluginSandboxed(name string, args, reads, writes, hide []string, stage string, nw pluginNet, gpu bool) (argv []string, how string, ok bool) {
 	switch runtime.GOOS {
 	case "darwin":
-		return macPluginSandbox(name, args, reads, writes, hide, localNet)
+		return macPluginSandbox(name, args, reads, writes, hide, nw)
 	case "linux":
-		return linuxPluginSandbox(name, args, reads, writes, hide, stage, localNet, gpu)
+		return linuxPluginSandbox(name, args, reads, writes, hide, stage, nw.Local, gpu)
 	default:
 		return nil, "", false
 	}
@@ -873,7 +946,49 @@ func ancestors(paths []string) []string {
 	return out
 }
 
-func macPluginSandboxProfile(name string, reads, writes, hide []string, localNet bool) string {
+// pluginNet is the network a Head's sandbox lets it use.
+type pluginNet struct {
+	Local bool  // servers on this computer (never the internet)
+	Only  []int // with Local: just these ports on it ("local-ports": the run's own first), no Unix sockets
+	Deny  []int // never these ports, whatever else is allowed: Chimera's own interface and hub
+}
+
+// netRules is the network part of a Head's macOS sandbox profile. Later rules win, so the
+// ports that are never allowed come after the ones that are.
+func (nw pluginNet) netRules() string {
+	if !nw.Local {
+		return "\n(deny network*)"
+	}
+	var b strings.Builder
+	b.WriteString("\n(deny network*)")
+	if len(nw.Only) == 0 { // servers on this computer only; the internet stays off
+		b.WriteString("\n(allow network* (remote ip \"localhost:*\"))\n(allow network* (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))")
+	} else {
+		// The run's own port: its servers listen there and it talks to them. The others:
+		// servers it talks to, never listens on.
+		fmt.Fprintf(&b, "\n(allow network* (local ip \"localhost:%d\") (remote ip \"localhost:%d\"))", nw.Only[0], nw.Only[0])
+		seen := map[int]bool{nw.Only[0]: true}
+		for _, p := range nw.Only[1:] {
+			if !seen[p] {
+				seen[p] = true
+				fmt.Fprintf(&b, "\n(allow network* (remote ip \"localhost:%d\"))", p)
+			}
+		}
+	}
+	if len(nw.Deny) > 0 {
+		b.WriteString("\n(deny network*")
+		for _, p := range nw.Deny {
+			fmt.Fprintf(&b, " (remote ip \"localhost:%d\") (local ip \"localhost:%d\")", p, p)
+		}
+		b.WriteString(")")
+	}
+	if len(nw.Only) > 0 {
+		b.WriteString("\n(deny network* (remote unix-socket))")
+	}
+	return b.String()
+}
+
+func macPluginSandboxProfile(name string, reads, writes, hide []string, nw pluginNet) string {
 	w := existingPaths(writes)
 	hd := existingPaths(hide)
 	r := existingPaths(append(append(append([]string{}, reads...), toolHome(name)), writes...))
@@ -893,12 +1008,8 @@ func macPluginSandboxProfile(name string, reads, writes, hide []string, localNet
 	// plugin's own folder, the step's run folder and the cache inside it are allowed back.
 	// The folders above the allowed ones may be stat-ed but not listed or read: resolving a path
 	// (realpath) needs that, and Metal crashes when it can't resolve where it caches GPU kernels.
-	net := "\n(deny network*)"
-	if localNet { // servers on this computer only; the internet stays off
-		net += "\n(allow network* (remote ip \"localhost:*\"))\n(allow network* (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))"
-	}
 	profile := `(version 1)
-(allow default)` + net + `
+(allow default)` + nw.netRules() + `
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root"))` +
 		rule("allow file-read*", "subpath", r, "") +
 		rule("deny file-read*", "subpath", hd, "") +
@@ -914,7 +1025,18 @@ func macPluginSandboxProfile(name string, reads, writes, hide []string, localNet
 
 // sandboxHow is the one-line description of the sandbox that goes in the log.
 func sandboxHow(localNet bool) string {
-	if localNet {
+	return sandboxHowNet(pluginNet{Local: localNet})
+}
+
+func sandboxHowNet(nw pluginNet) string {
+	if nw.Local && len(nw.Only) > 0 && runtime.GOOS != "linux" {
+		ports := make([]string, len(nw.Only))
+		for i, p := range nw.Only {
+			ports[i] = strconv.Itoa(p)
+		}
+		return "sandboxed: this computer's ports " + strings.Join(ports, " and ") + " only (the first its own), no internet, home folder hidden except the plugin's own folders"
+	}
+	if nw.Local {
 		if runtime.GOOS == "linux" {
 			return "sandboxed: network shared (Head talks to a local server; on Linux that means any network), home folder hidden except the plugin's own folders"
 		}
@@ -952,13 +1074,70 @@ func outside(paths, dirs []string) []string {
 	return out
 }
 
-func macPluginSandbox(name string, args, reads, writes, hide []string, localNet bool) ([]string, string, bool) {
+func macPluginSandbox(name string, args, reads, writes, hide []string, nw pluginNet) ([]string, string, bool) {
 	p, err := exec.LookPath("sandbox-exec")
 	if err != nil {
 		return nil, "", false
 	}
-	profile := macPluginSandboxProfile(name, reads, writes, hide, localNet)
-	return append([]string{p, "-p", profile, name}, args...), sandboxHow(localNet), true
+	profile := macPluginSandboxProfile(name, reads, writes, hide, nw)
+	return append([]string{p, "-p", profile, name}, args...), sandboxHowNet(nw), true
+}
+
+// ---------- a Head's own port ----------
+
+// headPorts are the ports handed to running Heads (CHIMERA_PORT), so two at once never share one.
+var headPorts = struct {
+	sync.Mutex
+	used map[int]bool
+}{used: map[int]bool{}}
+
+// takeHeadPort finds a free port on this computer for one run of a Head: one nothing listens
+// on now, no other running Head has, and not one of deny. releaseHeadPort gives it back.
+func takeHeadPort(deny []int) (int, error) {
+	for range 50 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		headPorts.Lock()
+		if !headPorts.used[port] && !slices.Contains(deny, port) {
+			headPorts.used[port] = true
+			headPorts.Unlock()
+			return port, nil
+		}
+		headPorts.Unlock()
+	}
+	return 0, errors.New("every port tried was taken")
+}
+
+func releaseHeadPort(port int) {
+	headPorts.Lock()
+	delete(headPorts.used, port)
+	headPorts.Unlock()
+}
+
+// ownPorts are Chimera's own ports, which no Head may reach: the interface (the first free
+// port from 7470 up, or from --ui-port up) and the hub (7480, or the one set in Settings).
+func (a *App) ownPorts() []int {
+	var out []int
+	add := func(p int) {
+		if p > 0 && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, base := range []int{defaultUIPort, a.uiPort} {
+		if base > 0 {
+			for p := base; p <= base+4; p++ {
+				add(p)
+			}
+		}
+	}
+	add(defaultHubPort)
+	add(a.hubPortFlag)
+	add(a.config().HostPort)
+	return out
 }
 
 // bwrapArgs runs name under bubblewrap: no network, the home folders and /tmp empty, the

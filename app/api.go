@@ -375,6 +375,8 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ReplyMax               *int      `json:"reply_max"`
 		SkillsAuto             *bool     `json:"skills_auto"`
 		WebOff                 *bool     `json:"web_off"` // web search switched off (websearch.go)
+
+		HeadLending map[string]bool `json:"head_lending"` // single Heads lent or kept back, by ID
 	}
 	if err := readJSON(r, &req, 1<<16); err != nil {
 		writeErr(w, 400, "bad request")
@@ -462,6 +464,14 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.LendPlugins != nil {
 			c.LendPlugins = *req.LendPlugins
+		}
+		for id, lend := range req.HeadLending {
+			if pluginIDRe.MatchString(id) {
+				if c.HeadLending == nil {
+					c.HeadLending = map[string]bool{}
+				}
+				c.HeadLending[id] = lend
+			}
 		}
 	})
 	if req.AutoJoin != nil {

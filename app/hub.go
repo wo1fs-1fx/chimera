@@ -1017,13 +1017,13 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	switch st.Kind {
 	case "run_plugin":
 		// Only devices with the plugin installed, and whose owner lends their
-		// plugins (or that belong to the person asking).
+		// plugins and this one (or that belong to the person asking).
 		pi, ok := d.plugin(st.Plugin)
 		if !ok || !d.hasTool("plugin:"+st.Plugin) {
 			return "", 0, false
 		}
 		own := sameOwner(d.Owner, st.RequesterOwner)
-		if !d.lendPlugins && !own {
+		if (!d.lendPlugins || pi.NotLent) && !own {
 			return "", 0, false
 		}
 		for _, c := range st.NeedCaps {

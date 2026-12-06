@@ -1,0 +1,10 @@
+# Where the Mixxer Head looks for a song named in the words. A chat attaches only pictures to a Head, so there you
+# name the song instead: "a music visualizer for Wraith with dark storm clouds", "the tempo and key of Wraith".
+#
+# One folder per line (~ is your home folder); subfolders are searched five levels deep. Mixxer's own Demo folder is
+# always included. Only these folders are opened to the Head's sandbox. If you lend this Head to the pool (Settings ->
+# Heads), anyone it is lent to can ask for a song from these folders by name and gets videos, stems and the like of
+# it, so list only folders you are happy to share from. Delete the lines to turn naming off. Chimera keeps your
+# changes to this file when it updates the Head.
+~/Music
+~/Downloads

@@ -139,6 +139,9 @@ func (a *App) Start() {
 		a.notify()
 	}()
 	go a.ollama.loop()
+	// Chimera's own Heads that belong here (heads_builtin.go: Mixxer's, on a Mac with Mixxer)
+	// go into the heads folder before the first look for Heads.
+	installBuiltinHeads(a.dataDir)
 	go a.tools.loop()
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	go a.engines.idleLoop()

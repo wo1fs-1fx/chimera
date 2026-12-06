@@ -69,6 +69,11 @@ type Config struct {
 	// (0: phonePortDefault, 7477). Off by default: it's a listener on every address.
 	PhoneOn   bool `json:"phone_on,omitempty"`
 	PhonePort int  `json:"phone_port,omitempty"`
+
+	// HeadLending: the owner's choice for single Heads, by ID: lent with the rest (true) or
+	// kept to their own devices (false). A Head missing here follows its plugin.json ("lend":
+	// false keeps it back until it's switched on). LendPlugins off lends none of them.
+	HeadLending map[string]bool `json:"head_lending,omitempty"`
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }

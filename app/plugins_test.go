@@ -257,7 +257,7 @@ func TestMacPluginSandboxProfile(t *testing.T) {
 		os.MkdirAll(d, 0o755)
 	}
 	// the probe names a folder that contains the data folder, plus a missing and a relative path
-	p := macPluginSandboxProfile("/usr/bin/python3", []string{plug, dir, "/does/not/exist", "relative/path"}, []string{run, cache}, []string{data}, false)
+	p := macPluginSandboxProfile("/usr/bin/python3", []string{plug, dir, "/does/not/exist", "relative/path"}, []string{run, cache}, []string{data}, pluginNet{})
 	lines := strings.Split(p, "\n")
 	at := func(line string) int {
 		for i, l := range lines {
@@ -308,7 +308,7 @@ func TestMacPluginSandboxProfile(t *testing.T) {
 		}
 	}
 	// nothing to allow: no unfiltered allow rule appears
-	none := macPluginSandboxProfile("/no/such/python", nil, nil, nil, false)
+	none := macPluginSandboxProfile("/no/such/python", nil, nil, nil, pluginNet{})
 	for _, l := range strings.Split(none, "\n") {
 		if l == "(allow file-read*)" || l == "(allow file-read-metadata)" || l == "(allow file-write*)" {
 			t.Fatalf("an empty list must leave the rule out, not allow everything:\n%s", none)
@@ -530,11 +530,11 @@ func TestBwrapHidesTheDataFolderAfterTheReads(t *testing.T) {
 // A Head that talks to a server on this computer gets loopback only on macOS,
 // and keeps the network namespace under bubblewrap; everything else stays shut.
 func TestLocalhostNetworkSandbox(t *testing.T) {
-	p := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, true)
+	p := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, pluginNet{Local: true})
 	if !strings.Contains(p, "(deny network*)") || !strings.Contains(p, `(allow network* (remote ip "localhost:*"))`) {
 		t.Fatalf("macOS profile should deny the network then allow localhost only:\n%s", p)
 	}
-	off := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, false)
+	off := macPluginSandboxProfile("/usr/bin/python3", nil, []string{t.TempDir()}, nil, pluginNet{})
 	if strings.Contains(off, "localhost") {
 		t.Fatalf("a Head without network: localhost must get no loopback rule:\n%s", off)
 	}

@@ -409,7 +409,7 @@ func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, a
 			continue
 		}
 		for _, p := range d.profile.Plugins {
-			if !p.Have || !d.hasTool("plugin:"+p.ID) {
+			if !p.Have || !d.hasTool("plugin:"+p.ID) || (p.NotLent && !mine) {
 				continue
 			}
 			a := found[p.ID]
