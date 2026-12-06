@@ -81,6 +81,8 @@ def run(out):
         c.until("document.querySelectorAll('#picks > *').length >= 5", 30, "the picks")
         c.eval("""(() => { const h = [...document.querySelectorAll('#view-models h2')].find(h => h.textContent.trim() === 'Tools');
           let el = h && h.parentElement; while (el) { const next = el.nextElementSibling; el.style.display = 'none'; el = next; } })()""")
+        # The picture and 3D tools too: they say what this real Mac has (its Blender, its free space)
+        c.eval("(() => { const w = document.getElementById('asset-tools-wrap'); if (w) w.style.display = 'none'; })()")
         time.sleep(1)
         bottom = c.eval("(() => { const rows = document.querySelectorAll('#picks > *'); const r = rows[Math.min(8, rows.length - 1)].getBoundingClientRect(); return r.bottom + scrollY; })()")
         c.shot(os.path.join(OUT, "models.png"), clip=(0, 0, 1340, bottom + 5))  # ends cleanly under a row of the list
