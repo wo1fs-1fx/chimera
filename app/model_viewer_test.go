@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -24,4 +25,20 @@ func TestTheModelViewerIsSandboxed(t *testing.T) {
 	if _, err := webFS.Open("web/viewer3d.html"); err == nil {
 		t.Error("the viewer is also served as a plain page from web/")
 	}
+}
+
+// The 3D preview draws a frame only when something changes (the model arrives, the camera
+// turns, the frame is resized) and keeps drawing only while a clip plays or the camera eases
+// after a drag; a second model message is ignored (testdata/web_viewer3d_test.js, with Node).
+// Drawn at every refresh, a still room kept FX4's GPU about 45% busy on its 360 Hz screen.
+func TestTheModelViewerDrawsOnlyWhenSomethingChanges(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the viewer's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_viewer3d_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

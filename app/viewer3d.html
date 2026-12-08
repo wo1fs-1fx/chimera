@@ -27,6 +27,29 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const say = (m) => parent.postMessage(m, "*");
 let renderer, scene, camera, controls, mixer, current, clock;
 
+// A frame is drawn only when something changes: the model arrives, the camera turns, pans or
+// zooms, the page changes size, or a clip plays. Drawn at every refresh of the screen, a room
+// that never moved kept FX4's GPU about 45% busy at 360 Hz, time its pool models needed (Dec 8).
+let asked = false; // a frame is on its way
+let moving = false; // a clip moved in the last frame, so the next one goes on from there
+const played = new Set(); // the clips' actions
+
+function redraw() {
+  if (asked) return;
+  asked = true;
+  requestAnimationFrame(draw);
+}
+
+function draw() {
+  asked = false;
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(moving ? dt : 0); // no time passes for the clips while nothing moves, so one started after a pause starts at its start
+  controls.update(); // with damping on, the camera eases on after a drag, and its "change" asks for the next frame
+  renderer.render(scene, camera);
+  moving = [...played].some((a) => a.isRunning());
+  if (moving) redraw();
+}
+
 function start() {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -37,13 +60,14 @@ function start() {
   camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableZoom = false; // the chat scrolls past until the model is clicked
+  controls.addEventListener("change", redraw); // turning, panning and zooming
   renderer.domElement.addEventListener("pointerdown", () => { controls.enableZoom = true; });
   renderer.domElement.addEventListener("pointerleave", () => { controls.enableZoom = false; });
-  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix(); };
+  renderer.domElement.addEventListener("webglcontextrestored", redraw);
+  clock = new THREE.Clock();
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix(); redraw(); };
   addEventListener("resize", resize);
   resize();
-  clock = new THREE.Clock();
-  renderer.setAnimationLoop(() => { if (mixer) mixer.update(clock.getDelta()); controls.update(); renderer.render(scene, camera); });
 }
 
 const spaced = (name) => name.replace(/([a-z])([A-Z])/g, "$1 $2");
@@ -78,6 +102,8 @@ function show(data) {
     gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     scene.add(gltf.scene);
     frame(gltf.scene, gltf.animations.length > 0);
+    controls.update(); // turns the camera to the model before its first frame
+    redraw();
     mixer = new THREE.AnimationMixer(gltf.scene);
     const bar = document.getElementById("clips");
     const play = (clip, button) => {
@@ -87,6 +113,8 @@ function show(data) {
       if (current && current !== next) current.fadeOut(0.25);
       next.fadeIn(0.25).play();
       current = next;
+      played.add(next);
+      redraw(); // and the next frame, and the next, while a clip moves
       for (const b of bar.children) b.setAttribute("aria-pressed", b === button);
     };
     for (const clip of gltf.animations) {
@@ -104,10 +132,12 @@ function show(data) {
   }, (e) => say({ type: "chimera-3d-error", message: String((e && e.message) || e) }));
 }
 
+let started = false;
 addEventListener("message", (e) => {
-  if (e.source !== parent || !e.data || e.data.type !== "model") return;
+  if (e.source !== parent || !e.data || e.data.type !== "model" || started) return;
+  started = true; // one model a page: a second one would stack a second renderer
   try { start(); show(e.data.data); } catch (err) { say({ type: "chimera-3d-error", message: String(err.message || err) }); }
-}, { once: false });
+});
 say({ type: "chimera-3d-ready" });
 </script>
 </body>
