@@ -1,3 +1,5 @@
+_Development notes from the first long task across three test computers and the fixes to the long-task loop that followed (October 31 to November 1, 2026), kept for reference. FX3, also called the Studio, is a Mac Studio with an M3 Ultra; FX2 is an M4 Max laptop; FX4 is a Windows PC with an RTX 3080 Ti. They aren't user documentation: start with the [user guide](guide.md)._
+
 # The first long task across three computers (Oct 31, 2026)
 
 One real looping long task, started from the Studio with "Keep going until done": a Blender tabletop scene with a table,
@@ -50,8 +52,8 @@ and 4.
    is over the limit, longest first.
 6. **A worker cut off at its window counts as done and is paid.** Round 4 s3 (FX4) spent all 8,192 tokens thinking, returned
    nothing, and was charged 8.90 credits. Treat a `length` stop with empty text or an open code block as a failed attempt.
-7. **Thinking eats the 8K window.** FX4's `qwen3.5:9b` spent about 92% of 26,231 tokens on hidden thinking. This confirms
-   Next item 7 in CLAUDE.md.
+7. **Thinking eats the 8K window.** FX4's `qwen3.5:9b` spent about 92% of 26,231 tokens on hidden thinking. This confirms that
+   worker steps need room for their thinking, or thinking turned off.
 8. **An unsure crash reaches nobody.** IndexError isn't in the check's failing list, and an unsure run's error isn't passed
    on, so round 1's one-character fix was lost. Add it to the list and pass unsure errors into the next critique, which is
    data, not a prompt change.
@@ -415,7 +417,7 @@ Most of the good ones it flagged really were poor: a nearly black guitar, a brid
 | 40 from gemma4:12b, held out | 0 of 13 | 15 of 27 | 4 |
 
 The held-out row is the honest one, though its 13 good scenes only bound the false-alarm rate at about 21%, and the prompt below was written
-after seeing those pictures. The labels are one reviewer's eye, or mine. No Claude output is training data here: nothing is trained.
+after seeing those pictures. The labels are one reviewer's eye. No Claude output is training data here: nothing is trained.
 
 **What the review changed.** The first prompt said "the main things the request names", so "a key light and a camera" counted as things
 missing from a perfect picture: on goals nobody tuned on, 6 of 9 good pictures were flagged. It now asks only for physical objects in the

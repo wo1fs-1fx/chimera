@@ -1,3 +1,5 @@
+_Development notes from testing the page edits behind Ask it to fix that and Change it (December 2026), kept for reference. They aren't user documentation: start with the [user guide](guide.md)._
+
 # Edits instead of the whole page: the live check (Dec 3, 2026)
 
 **Ask it to fix that** and **Change it** now get FIND/REPLACE edits from the model, not the whole

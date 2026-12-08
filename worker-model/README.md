@@ -1,11 +1,13 @@
+_Development notes for Hydra Worker 1.0, a planned model for long tasks' worker steps that isn't trained yet (October and November 2026), kept for reference. "The Studio" in them is the Mac Studio (M3 Ultra, 96 GB) the work ran on. "The owner" is the project's owner, who made its decisions. They aren't user documentation: start with the [user guide](../docs/guide.md)._
+
 # Hydra Worker 1.0 (the sub-agent model)
 
 **Status, Oct 30, 2026: nothing trained; tonight's baseline A/B is ready to start (`run_baselines.sh`, below), not run.** The plan is `../docs/hydra-worker-plan.md`
-(the base model, the sub-agent contract, training data, eval, training, Chimera 0.8.0). On Oct 29 the user
+(the base model, the sub-agent contract, training data, eval, training, Chimera 0.8.0). On Oct 29 the owner
 approved its base-model rule and the A/B-first contract (the baseline A/B runs before the contract is
 final). The two baselines, gemma4:12b-it-q4_K_M and qwen3:14b, are now in Ollama, and helper-train v1 and
-v2 went to the Trash (the user empties it), with their logs, settings, Modelfiles and final adapters kept
-in `~/chimera-tools/helper-train/archive/`; the main session did both with the user's approval, as nothing
+v2 went to the Trash (the owner empties it), with their logs, settings, Modelfiles and final adapters kept
+in `~/chimera-tools/helper-train/archive/`; both were done with the owner's approval, as nothing
 in this folder pulls or deletes. This folder is being built from the plan's "Work that needs no decision"
 list, next to `../helper-model/`, whose layout and style it follows (stdlib-only Python 3.9+, unittest,
 gitignored `data/`).
@@ -35,7 +37,7 @@ training text and don't ship with Chimera.
 
 ## Common commands
 
-From `~/Desktop/chimera/worker-model`. Build the Chimera binary the check tools need first (remove the
+From `worker-model/`. Build the Chimera binary the check tools need first (remove the
 old file before building: macOS kills a signed binary overwritten in place):
 
     export WM_SCRATCH=$PWD/data/scratch    # any scratch folder; this is the default (gitignored), never the system temp
@@ -210,12 +212,12 @@ two runner formats (ggml and llamacpp) with two different 42.5 GB blobs, 85.0 GB
 ## Sub-agent contract prototype (`contract/`)
 
 The draft contract (plan, "The sub-agent contract" and "JOINING") in Python, **for measuring only**: the
-baseline A/B, the task-level runner and the data-generation smoke run use it until the user approves the
+baseline A/B, the task-level runner and the data-generation smoke run use it until the owner approves the
 contract. Then it moves into Go (`prompts.go`, `hydra_assemble.go`, `--hydra-worker-request` and
 `--hydra-assemble`) and data generation switches to the binary; `contract/texts.py` is what to diff the Go
 texts against. Nothing in it calls a model.
 
-The user approved the contract on Nov 1, with the names sheet in worker prompts. The worker request is now in
+The owner approved the contract on Nov 1, with the names sheet in worker prompts. The worker request is now in
 Go: `app/hydra_contract.go` (texts, modes, system prompt, user message, round 2, repairs) and
 `chimera --hydra-worker-request`, which takes one JSON object on stdin (see `app/workerrequest_cli.go`). Real tasks
 don't use it yet. `tools/check_contract_parity.py` holds the two byte-identical; `prompt.py` got `names` for that.
@@ -414,7 +416,7 @@ imports, piece line 2, `repair: s1`. `source_matches` guards against a map from 
 python block, which is what the repair message says. Limit: the check names the innermost line, so a crash
 inside s1's helper that s3 called with bad arguments is placed in s1.
 
-### Gaps the prototype filled (for the user to approve with the contract)
+### Gaps the prototype filled (for the owner to approve with the contract)
 
 The plan gives most of the texts word for word (`tests/test_contract_texts.py` checks them against the plan).
 These it left open; each is marked FILLED in `texts.py` or in the code:
@@ -467,7 +469,7 @@ These it left open; each is marked FILLED in `texts.py` or in the code:
   and `alone_script`. `tools/scene_probe.py` on a joined script (no render) sees `ctx["objects"]` floor,
   lamp, table and the `chimera_reading_corner` collection.
 - Smoke run, qwen3.8:27b (already loaded) under the draft contract on the same 3-step plan, one sample
-  (replies kept in the scratchpad, not here): all three pieces kept the contract's shape; s2 wrote "uses:
+  (replies kept in a scratch folder, not here): all three pieces kept the contract's shape; s2 wrote "uses:
   nothing from s1 (s2 is independent of the floor)", which the first validator wrongly failed (fixed, with a
   test) and a 324-character assumed line (`handoff_long`). Joined with no seams; passes in 5.2.2 and
   5.0.1 with no stand-in. Its output settings used `render_width`/`render_height`, now read too. 40-80 s and
@@ -495,7 +497,7 @@ These it left open; each is marked FILLED in `texts.py` or in the code:
   whose group has a failed step ("b (not SETTINGS_s1) from s2" with s2 failed), where round 7's reader judged nothing;
   the name is a seam only when sN has no SETTINGS_sN dict of its own (in Blender mode a contract breach), and a key of
   such a subscript ("a from s1, not SETTINGS_s2['width']") whenever sN's piece lacks that key, which needs no breach.
-  The main session accepted both as they are (Nov 5): they follow the approved "wherever it is in the line", no stored
+  Both were accepted as they are (Nov 5): they follow the approved "wherever it is in the line", no stored
   line has either, the narrowings tried for the key read more hand-made lines worse than they fixed, 13 lines of the
   earlier hand-made sets read worse than round 7's reader through the name, and 13 of the 211 written after the keys fix
   through a negated name or key (12 of them a key). Also a plain use inside a quote span of its own item ("s2's seat_h
@@ -517,8 +519,8 @@ These it left open; each is marked FILLED in `texts.py` or in the code:
 
 ## Tooling: checked on the Studio (Oct 29, darwin build of Chimera 0.7.0, Blender 5.2.2 and 5.0.1)
 
-Chimera built with `go build` from app/ into the session's scratch folder; every run under
-`/private/tmp/claude-501/.../scratchpad/wm/`.
+Chimera built with `go build` from app/ into a scratch folder; every run under
+a scratch folder outside the repository.
 
 | Tool | Run | Result | Time |
 |---|---|---|---|
@@ -936,7 +938,7 @@ at their bottle), and with that cleared too the joined script crashes at line 5 
   should do (send `num_predict` 6144 for a step, or stop reading there, and mark the step cut), a Go decision; its
   number is the worker Modelfile's; since Oct 30 it holds content only and thinking runs to the guard. Since these changes, one smoke run
   (Oct 29, qwen3:4b-instruct-2507-q4_K_M on w2-01, w2-04 and w2-08, both prompts, one sample, 55 s with every
-  Blender run, results in the session scratchpad): the probes out of band and the version check worked on real
+  Blender run, results in a scratch folder): the probes out of band and the version check worked on real
   replies (all six crashed or were unsure in both versions, as before), but no reply reached the cap, so only the
   mock has exercised it. The earlier smoke runs had the 16,384 guard on every reply.
 - `skip_run_enders` matches calls by name (and names imported from bpy.ops): a render reached another way
@@ -1014,10 +1016,10 @@ and what is frozen.
 ### Checked (Oct 30, the Studio)
 
 - `DRY_RUN=1 bash run_baselines.sh`: every stage's commands, with the runners' own dry runs (no model calls, no
-  unloading); stages c and d skip while nothing is frozen, and with a hand-made frozen folder (test fixtures, in the
-  scratchpad) they resolve 6 W1 steps and a 3-task T1 chunk through all four arms.
+  unloading); stages c and d skip while nothing is frozen, and with a hand-made frozen folder (test fixtures, in a
+  scratch folder) they resolve 6 W1 steps and a 3-task T1 chunk through all four arms.
 - One tiny real stage: `MODELS=qwen3:4b-instruct-2507-q4_K_M CASES=w2-01 STAGES=a TAG=tiny` (both prompts, 3 samples,
-  real Ollama 0.40.1 and both Blenders, into the session scratchpad): the unit tests, then 25 s and 28 s for the two
+  real Ollama 0.40.1 and both Blenders, into a scratch folder): the unit tests, then 25 s and 28 s for the two
   runs against estimates of 27 s each, the model unloaded at the end, the report written; run again, both runs were
   skipped. Results (no rates from one case): today's 3 samples broke the contract and crashed in both versions;
   under the contract 2 of 3 kept it, both through a near-miss handoff (form ok 0 of 3), and all 3 crashed.
@@ -1052,21 +1054,21 @@ found after them, "After the second smoke" the checks the second run's audit led
 short version. The 20-seed smoke run ran on Nov 3, and a 12-seed second run after the fixes on Nov 4 (both in
 `results/DATAGEN-SMOKE.md`): on the same seeds 47 examples instead of 33, 195 s of model time each instead of 313, and
 34% bad instead of 55% in a blind audit. The checks its audit measured offline for what still got through ("Why the bad
-ones got through", the critic's steps 0-5) are now in the code. After the third smoke run (Nov 4, 8 seeds) the user
+ones got through", the critic's steps 0-5) are now in the code. After the third smoke run (Nov 4, 8 seeds) the owner
 decided contract question 1 (a values-only Blender step hands its values on in `ctx["values"]`) and approved the next
 round, now in the code too (DESIGN.md, "After the third smoke"): ctx["values"] in the contract, a values-step note and
 `ctx_channel` as a gate with a tell, step 6's Blender batch (hidden errors and geometry), the names sheet and crash
 names without unavailable sockets, and the repair share counted on code lines. After the fourth smoke run (Nov 5, 8
-seeds) the user approved a fix round for Blender, in the code too (DESIGN.md, "After the fourth smoke"): Blender 5's API
+seeds) the owner approved a fix round for Blender, in the code too (DESIGN.md, "After the fourth smoke"): Blender 5's API
 facts and the camera and output notes for the teacher, what the build drops told and failed at the gate with the
 stand-in marker's two faults, the scene judge kept to its own rubric (no goal, where the geometry is, an overrule) and a
 doubled extrude depth, and the second sampler's budget (a third told batch, retired after the fifth smoke, no qwen3.8 on
 API-only steps, more room for its thinking), with the handoff fence made plain. The teacher notes of step 7 are not
-done. After the fifth smoke run (Nov 6, 8 seeds) the user approved a small round, data generation only, in the code too
+done. After the fifth smoke run (Nov 6, 8 seeds) the owner approved a small round, data generation only, in the code too
 (DESIGN.md, "After the fifth smoke"): the keyframe slot named in the Blender 5 fact and its fix, the handoff lines' form
 told to every Blender step that isn't a values step before any sampler, a plain print for a missing input file, the
 third told batch retired, a section's python blocks compiled, and a module-level read of a global ctx failed at the
-gate. After the sixth smoke run (Nov 6, 8 seeds; 7 of its 13 Blender examples bad in a blind audit) the user approved a
+gate. After the sixth smoke run (Nov 6, 8 seeds; 7 of its 13 Blender examples bad in a blind audit) the owner approved a
 quality round, data generation only, in the code too (DESIGN.md, "After the sixth smoke"): checks for what the bad
 examples got wrong (a light or camera whose step or own comment says it points down, along an axis or at something it
 doesn't, `aim_claim` and a wider `aim_mismatch`; a texture node with no image feeding the world or a material, which
@@ -1101,11 +1103,11 @@ Rules that hold everywhere:
   Subsurface Scattering node's unreachable Weight), with the replacement at the end of a failure line on such a name
   (since Nov 6 also where the slot was None or the action), for a Blender step that isn't a values step, in a plan of
   more than one step, that provides and uses are exact names only (a ctx key bare) and each handoff line within
-  Chimera's 300 characters (`HANDOFF_NOTE`; a values step's provides line is the user's open question and gets no word
+  Chimera's 300 characters (`HANDOFF_NOTE`; a values step's provides line is the owner's open question and gets no word
   of it), since Nov 10 for a Blender step whose words ask to clear the scene, name helpers or a global dict, or ask for
   its code as a string or one script of the other steps' code, what Chimera's rule and its validator make of that
   (`CLEAR_NOTE`: only the start-up Cube, Light and Camera, each by name, as the validator lets through, though the rule
-  says not to delete what the step didn't make: the user's to confirm; `HELPERS_NOTE`: inside `build_sN` or named
+  says not to delete what the step didn't make: the owner's to confirm; `HELPERS_NOTE`: inside `build_sN` or named
   `_sN_`; `STRING_NOTE`: its own work as plain code, Chimera joins the pieces; `hints.plan_notes`), and what earlier
   tries failed on), and those
   notes never reach the stored request. A reply that repeats one (an 8-word run of a note, or of a failure line only the
@@ -1307,7 +1309,7 @@ the plan's 1,700.
 
 ### Running it
 
-From `~/Desktop/chimera/worker-model`, on the Studio, with lending switched off in Chimera (so pool work doesn't land
+From `worker-model/`, on the Studio, with lending switched off in Chimera (so pool work doesn't land
 on it while the 65 GB teacher is loaded) and gpt-oss:120b, hydra:1.0, qwen3.8:27b and qwen3:8b in Ollama:
 
     USE_CHIMERA=data/gen/bin/chimera-458dcbfc SKIP_TESTS=1 bash run_datagen.sh --data-dir data/gen/smoke7 --stages tasks,build,report
@@ -1418,7 +1420,7 @@ new tests, each failing on the tree before): 946 datagen tests and 1,300 for the
 (133 in 5.7 minutes, 813 in 3.4, 354 in 2.2), the same one failing. With the fixes from the second checks (DESIGN.md,
 its "Second checks (Nov 11)"; 13 new tests, each failing on the tree before): 959 datagen tests and 1,313 for the
 whole folder in the same three parts (134 in 5.5 minutes, 825 in 3.1, 354 in 2.2), the same one failing. With the
-main session's narrowing of a pitfall or a lesson after them and `run_datagen.sh`'s `USE_CHIMERA` (a new test each):
+later narrowing of a pitfall or a lesson after them and `run_datagen.sh`'s `USE_CHIMERA` (a new test each):
 961 datagen tests and 1,315 for the whole folder in the same three parts (135 in 5.9 minutes, 826 in 2.9,
 354 in 2.2), the same one failing.
 
@@ -1490,8 +1492,8 @@ new example is a section whose packaging script doesn't parse, since nothing par
 SVG, extrude and camera facts worked; the keyframe fact didn't (it doesn't name the slot), nor did the compositor's,
 whose plan words ask for a Composite node. The third batch gave nothing (0 of 6 calls passed). The next fixes are data
 generation only (the keyframe slot, names-only handoff lines before qwen3.8, a plain print for a missing input file);
-the values steps' provides limit and what `SETTINGS_sN["output"]` holds for a .blend and a render stay the user's
-contract questions. The round the user approved after it (Nov 6, "Yes, next round"; DESIGN.md "After the fifth
+the values steps' provides limit and what `SETTINGS_sN["output"]` holds for a .blend and a render stay the owner's
+contract questions. The round the owner approved after it (Nov 6, "Yes, next round"; DESIGN.md "After the fifth
 smoke") is in the code, data generation only: the keyframes fact and its fix name the slot (checked in both Blenders;
 of the 48 stored keyframe-fault tries of smoke2-5 patched to the named form, 21 pass the gate and 17 dep_honesty too),
 every Blender step that isn't a values step hears the handoff lines' form before any sampler, qwen3.8 and the repairs
@@ -1537,5 +1539,5 @@ drop U27. `DATAGEN_FORMAT` is 7 and `RUN_FORMAT` 6, so the seventh smoke (`data/
 cache seeded with the sixth run's calls) is next, then a blind audit before any night; it pays Blender time for every
 run, since its run cache starts empty, and model time for the calls whose request or notes changed (the calls of steps
 unchanged since smoke6 replay from the cache). It runs the round's binary, the sixth smoke's `458dcbfc…`, with which
-every figure here was measured (`USE_CHIMERA`; DESIGN.md, "Second checks (Nov 11)"), once the user has said whether
+every figure here was measured (`USE_CHIMERA`; DESIGN.md, "Second checks (Nov 11)"), once the owner has said whether
 the clear note stays.

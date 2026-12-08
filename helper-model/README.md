@@ -4,7 +4,8 @@
 `chimera-helper:v3-q5_k_m` (v3's LoRA on Qwen3-4B-Instruct-2507, quantized to Q5_K_M, 2.9 GB, replies capped at
 4,096 tokens). Files: `~/chimera-tools/helper-train/v3/helper-q5_k_m.gguf` and `Modelfile.q5_k_m`. On eval v1.1:
 41/44 plans strictly valid (Chimera accepts all 44), 22/24 reviews, 43/43 gate pairs; about 4 s a plan, 1 s a
-review, 0.1 s a gate call on the Studio. Known weak spot: it doesn't redo arithmetic when it reviews.
+review, 0.1 s a gate call on the Studio (a Mac Studio with an M3 Ultra and 96 GB, where it was trained
+and measured). Known weak spot: it doesn't redo arithmetic when it reviews.
 
 **In Chimera from 0.7.0** (Oct 29): Hydra's planner, the looping reviewer and the Head gate prefer `hydra:1.0`
 on any computer the step may use, and fall back to the biggest (or fastest) model when none has it or the request
@@ -72,7 +73,7 @@ replies at 4,096 tokens.
 
 ## Common commands
 
-From `~/Desktop/chimera/helper-model`. Each line is one command to run as it is (no comments to paste):
+From `helper-model/`. Each line is one command to run as it is (no comments to paste):
 
 - `python3 -m unittest discover -s tests -t .`: the tests, 80-odd, a few seconds.
 - `python3 tools/check_prompts_sync.py`: after any change to app/.
