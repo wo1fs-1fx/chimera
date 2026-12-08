@@ -57,15 +57,15 @@ It runs Hydra's plan, split, work and combine steps inside one Head, all on this
 
 It talks to ComfyUI and Ollama directly (a Head can't run other Heads). It's `"gpu": true`, so it takes
 its turn with engines like any GPU Head. When the sandbox shows Blender the NVIDIA GPU (Chimera builds
-that give GPU Heads its device nodes, like the Studio's `chimera-0.7.0` build on FX4), EEVEE renders on it
+that give GPU Heads its device nodes, from 1.1.0 on), EEVEE renders on it
 through Vulkan: 6 s for the photo's view. Without them it renders in software (llvmpipe), about 50 s a
 picture.
 
-Measured on FX4 (RTX 3080 Ti Laptop, GPU capped at 1500 MHz), the office photo, 11 objects: 12 minutes
+Measured on a laptop with an RTX 3080 Ti Laptop GPU (capped at 1500 MHz), the office photo, 11 objects: 12 minutes
 through a chat with 4 objects already made (about 90 s per new object), 1 m 49 s with everything cached;
 1,649,700 triangles thinned to 29,594; `room.glb` 3.3 MB.
 
-Measured on the Mac Studio (M3 Ultra, 96 GB; ComfyUI 0.47.2, torch 2.15.0 on MPS), a moonlit winter landscape with a
+Measured on a Mac Studio (M3 Ultra, 96 GB; ComfyUI 0.47.2, torch 2.15.0 on MPS), a moonlit winter landscape with a
 castle, 8 objects: MoGe-2 4 s; FLUX.2 klein 17-25 s an object; Pixal3D + TRELLIS.2 3.5 minutes (a bare tree) to 13
 (the castle) an object alone, most of it TRELLIS.2's shape decoding at 1024 (its least), up to 25 minutes while
 other programs shared the GPU; Blender about 30 s (EEVEE on Metal, 1-3 s a view). 81 minutes through a chat with one object
@@ -132,7 +132,7 @@ python3 -c "import base64,json;print(json.dumps({'request':'','image':{'name':'r
 - Outdoors the objects' colours are the picture's, its light and mist included: a castle in moonlit mist stays a
   misty grey-blue, and a scene looks lit as the picture was from any side.
 - Ground too uneven for a plane (a forest path between roots) leaves the camera level at the ground just in front,
-  which can put it higher than the photographer stood (3.5 m in a forest picture on FX4); everything moves with it,
+  which can put it higher than the photographer stood (3.5 m in a forest picture on the RTX 3080 Ti laptop); everything moves with it,
   so it shows only in where the GLB's floor height is and in the second view.
 - A photo with words that don't ask for 3D ("add a lamp to this room") can still be routed here, since "room"
   is the only match. The Head then stops at once with a note instead of starting; from the Heads window's Try,

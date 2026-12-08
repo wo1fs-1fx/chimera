@@ -1,8 +1,8 @@
 # Heads: tools the whole pool can call
 
 A **Head** is a tool installed on one computer that anyone in the Chimera pool can use. Chimera has
-many heads — that's the point. Perspective's studio shadows on the laptop, an image generator in
-ComfyUI on the Nvidia PC, Hunyuan3D meshes on the Studio: each one lives where its models and programs
+many heads — that's the point. Perspective's studio shadows on a laptop, an image generator in
+ComfyUI on an Nvidia PC, Hunyuan3D meshes on a Mac Studio: each one lives where its models and programs
 are, and the pool routes requests to it. The person asking needs nothing installed.
 
 When someone asks for what a Head makes, Chimera prefers the Head over an AI model — a deterministic
@@ -60,12 +60,12 @@ ComfyUI for the pool.
 | `hunyuan3d-mesh/` | A 3D mesh (GLB/OBJ) from one picture via Hunyuan3D 2's API server, optionally textured. For Nvidia PCs | `python api_server.py --port 8080` from the Hunyuan3D-2 repo (`--enable_tex` for textures) | picture |
 | `zimage-win/` | Pictures from words, or a new version of an attached picture, with **Z-Image Turbo** run by diffusers on a Windows or Linux PC's NVIDIA card. No server: each job starts the tool's own Python and exits | In Chimera on that PC: Models → Browse → Picture and 3D tools → Install (a Python with PyTorch for CUDA, the 33 GB model, the Head), then on Windows Settings → Advanced → Heads → Run Heads without a sandbox (on Linux, `sudo apt install bubblewrap` sandboxes it instead, with the card passed in) | words or picture |
 | `hunyuan3d-win/` | An untextured 3D model (GLB) from one picture with Hunyuan3D 2.1's shape model on a Windows or Linux PC's NVIDIA card. No server: each job starts the tool's own Python and exits | In Chimera on that PC: Models → Browse → Picture and 3D tools → Install (Tencent's code, a Python with PyTorch for CUDA, the 8 GB shape model, rembg's model, the Head), then Run Heads without a sandbox on Windows, or bubblewrap on Linux | picture |
-| *(on the laptop)* `perspective-shadow/` | Studio shadows for pictures of machines (Perspective in Blender) — see the laptop's handoff | Blender 5 + Perspective | picture |
+| *(not in this folder)* `perspective-shadow/` | Studio shadows for pictures of machines (Perspective in Blender) — its source isn't in this repository | Blender 5 + Perspective | picture |
 
-`hunyuan3d-mac` ran for real on the Studio through Chimera's sandboxed runner. The other two reference
+`hunyuan3d-mac` ran for real on a Mac Studio through Chimera's sandboxed runner. The other two reference
 Heads were tested through that runner against servers that speak the same API; they have **not** been
 run against real ComfyUI / Hunyuan3D yet. If one trips on your
-setup, run it alone (below) and send the output.
+setup, run it alone (below) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues) with the output.
 
 ### ComfyUI notes
 
@@ -99,7 +99,7 @@ setup, run it alone (below) and send the output.
 - Texturing runs the port's **Safe** preset (6 views at 256 px, 2048 px texture) on every Mac, however
   much memory it has: the finer presets need flash attention, which Apple's GPUs don't have. A CUDA
   PC with `hunyuan3d-mesh` can paint finer textures.
-- On the Studio (M3 Ultra, 96 GB), sandboxed, nothing else loaded: about 3 minutes with texture
+- On a Mac Studio (M3 Ultra, 96 GB), sandboxed, nothing else loaded: about 3 minutes with texture
   (shape 1m40s at octree 256 / 30 steps including ~15 s of model loading, texture about 1 minute)
   and about 1 minute without (octree 192 / 20 steps). It peaks at about 24 GB; with a big Ollama model
   loaded at the same time (gpt-oss:120b is ~65 GB) macOS pages and the job slows down a lot.
@@ -178,8 +178,8 @@ when the Head is installed on it: then it's the person's own Head.
 - **Image → image** in ComfyUI (upscale, inpaint, style transfer): add `"accepts": ["image/*"]` and
   `"optional_input": true`, upload the picture with `POST /upload/image`, and use a LoadImage node.
 - **TRELLIS / other image-to-3D** servers: same shape as `hunyuan3d-mesh`.
-- **Video**: Wan / CogVideo in ComfyUI, `produces: ["video/mp4"]` (files download; no inline player yet).
+- **Video**: Wan / CogVideo in ComfyUI, `produces: ["video/mp4"]` (videos play in the chat).
 - **Audio**: music or speech generation (ACE-Step, a TTS server) — `produces: ["audio/*"]` (a WAV sniffs as `audio/wave`).
 - **Blender**: anything a headless `blender -b --python` can do; `CHIMERA_BLENDER` has the path.
 - **Deterministic utilities**: ffmpeg conversions, OCR, mesh repair, photogrammetry. These are exactly
-  the "regular pre-deterministic techniques" worth more than a model's guess.
+  the deterministic techniques worth more than a model's guess.

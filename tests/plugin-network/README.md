@@ -71,6 +71,6 @@ Its `DEMO_READ` variable is only for this test.
 Ollama): `CHIMERA_BIN=<chimera binary> PLUGINS_DIR=<folder holding the plugin> python3 real_plugin_test.py
 <picture> "<request>" <outdir>`. It checks that the step ran on the worker, a PNG came back, the asker's
 app serves it, a 5-star rating lands on the plugin and the worker ran it sandboxed (exit code 0 when all
-pass). With Perspective on mac-lan it passed 10 of 10, the picture back in about 18 s.
+pass). With Perspective on an M4 Max laptop it passed 10 of 10, the picture back in about 18 s.
 
 Both tests stop their processes before they exit, so they can run one after the other.

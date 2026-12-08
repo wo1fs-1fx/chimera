@@ -1,6 +1,6 @@
 # Helper model v1: training and eval
 
-LoRA on Qwen3-4B-Instruct-2507 with MLX-LM, imported into Ollama as `chimera-helper:v1` and scored on eval v1.1 with Chimera's exact requests (`runner/run_eval.py`). Files: `/Users/fx/chimera-tools/helper-train/v1`.
+LoRA on Qwen3-4B-Instruct-2507 with MLX-LM, imported into Ollama as `chimera-helper:v1` and scored on eval v1.1 with Chimera's exact requests (`runner/run_eval.py`). Files: `~/chimera-tools/helper-train/v1`.
 
 ## Training
 
@@ -29,7 +29,7 @@ steps_per_report: 10
 steps_per_eval: 100
 grad_accumulation_steps: 1
 resume_adapter_file: null
-adapter_path: "/Users/fx/chimera-tools/helper-train/v1/adapters"
+adapter_path: "~/chimera-tools/helper-train/v1/adapters"
 save_every: 100
 test: false
 max_seq_length: 8192
