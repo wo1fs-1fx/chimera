@@ -44,6 +44,10 @@ func main() {
 			args = append(args, a)
 		}
 	}
+	// chimera pool ...: the ChimeraGPU test ground's tools (pool.go)
+	if len(args) > 0 && args[0] == "pool" {
+		os.Exit(runPoolCLI(args[1:]))
+	}
 	flags := flag.NewFlagSet("chimera", flag.ExitOnError)
 	uiPort := flags.Int("ui-port", defaultUIPort, "port for the local interface (127.0.0.1 only)")
 	dataDir := flags.String("data-dir", "", "folder for settings, chats and logs")
