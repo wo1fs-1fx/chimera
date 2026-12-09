@@ -127,11 +127,17 @@ type pageRig struct {
 	// for a page from a chat that has read the web; unhold ends what keeps them there.
 	held   bool
 	unhold func()
+	// play: it runs the play of a page (asPlay, page_play.go), which keeps the page where it
+	// is (keep: its dialogs answered, a page its frame goes to called off), plays it as a
+	// person's keys and clicks would, and stands in for what a hidden Chrome can't give.
+	// Skills' tests run without it.
+	play atomic.Bool
 }
 
 // startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
-// off the internet but for their own folder and code libraries (web_guard.go).
-func startPageRig(ctx context.Context, held bool) (r *pageRig, why string) {
+// off the internet but for their own folder and code libraries (web_guard.go); switches are
+// more of Chrome's (the play's, playSwitches).
+func startPageRig(ctx context.Context, held bool, switches ...string) (r *pageRig, why string) {
 	chrome := chromePath()
 	if chrome == "" {
 		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in"
@@ -156,7 +162,7 @@ func startPageRig(ctx context.Context, held bool) (r *pageRig, why string) {
 			return fail("Chimera couldn't keep the page off the internet (" + err.Error() + ")")
 		}
 	}
-	if r.h, err = startHeadless(ctx, chrome, pageW, pageH, extra...); err != nil {
+	if r.h, err = startHeadless(ctx, chrome, pageW, pageH, append(extra, switches...)...); err != nil {
 		return fail("Chrome couldn't start here (" + err.Error() + ")")
 	}
 	ws, err := r.h.pageSocket(ctx)
@@ -168,6 +174,9 @@ func startPageRig(ctx context.Context, held bool) (r *pageRig, why string) {
 	}
 	go func() {
 		for m := range r.cc.events {
+			if r.play.Load() && r.keep(m) {
+				continue
+			}
 			if l := r.cur.Load(); l != nil {
 				l.take(m)
 			}
@@ -184,6 +193,12 @@ func startPageRig(ctx context.Context, held bool) (r *pageRig, why string) {
 		if _, err := r.cc.call(ctx, x.method, x.params); err != nil {
 			return fail("Chrome didn't do what was asked (" + err.Error() + ")")
 		}
+	}
+	// No downloads: a page's download link, which a test or the play's tap may click, put its
+	// file in the person's Downloads folder (Dec 9). Older Chromes know only Page's.
+	deny := map[string]any{"behavior": "deny"}
+	if _, err := r.cc.call(ctx, "Browser.setDownloadBehavior", deny); err != nil {
+		_, _ = r.cc.call(ctx, "Page.setDownloadBehavior", deny)
 	}
 	return r, ""
 }
@@ -210,6 +225,11 @@ type pageRun struct {
 	Problems []string // with "not in the chat's folder" for a file that isn't there
 	Offline  bool     // something it loads from the internet couldn't be reached
 	Kept     []string // held: the sites it was kept from (web_guard.go)
+	// play: what its dialogs said, where it tried to go (keep, page_play.go), and what it
+	// was given that a hidden Chrome can't give (playStandIns)
+	Dialogs []string
+	Left    []string
+	Gave    []string
 }
 
 // run opens html with folder behind it (logFolder is where a missing file was looked
@@ -226,6 +246,12 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 		_, _ = r.cc.call(ctx, "Page.navigate", map[string]any{"url": "about:blank"})
 	}()
 	var problems []string
+	if r.play.Load() { // the page's documents are asked about from here on (keep)
+		pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+		if _, err := r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}}); err == nil {
+			defer func() { _, _ = r.cc.call(ctx, "Fetch.disable", nil) }()
+		}
+	}
 	navRes, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base})
 	if err != nil {
 		out.Problems = []string{"Chrome couldn't open it (" + err.Error() + ")"}
@@ -249,7 +275,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	}
 	time.Sleep(skillSettle)
 	if script != "" {
-		said, why := runSkillTest(ctx, r.cc, script, scriptName)
+		said, why := runSkillTest(ctx, r.cc, script, scriptName, r.play.Load())
 		out.Said = said
 		if why != "" {
 			problems = append(problems, why)
@@ -285,12 +311,25 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			}
 		}
 	}
+	if r.play.Load() { // what the play gave it that a hidden Chrome can't (playStandIns)
+		if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "JSON.stringify(window.__chimeraGave || [])", "returnByValue": true}); err == nil {
+			var v struct {
+				Result struct {
+					Value string `json:"value"`
+				} `json:"result"`
+			}
+			if json.Unmarshal(res, &v) == nil {
+				_ = json.Unmarshal([]byte(v.Result.Value), &out.Gave)
+			}
+		}
+	}
 	facts.Broken = log.heldBack(facts.Broken)
 	if len(facts.Broken) > 0 {
 		problems = append(problems, "pictures that didn't show: "+strings.Join(facts.Broken, ", "))
 	}
 	log.mu.Lock()
 	out.Kept = log.keptHosts()
+	out.Dialogs, out.Left = log.dialogs, log.left
 	for _, s := range log.exceptions {
 		problems = append(problems, "script error: "+s)
 	}
@@ -398,13 +437,14 @@ var offlineRe = regexp.MustCompile(`net::ERR_(INTERNET_DISCONNECTED|NAME_NOT_RES
 var stackLineRe = regexp.MustCompile(`<anonymous>:(\d+):\d+`)
 
 // runSkillTest runs a page's test in it: what it gave back, and why it failed ("" when
-// it didn't).
-func runSkillTest(ctx context.Context, cc *cdpConn, code, name string) (said, why string) {
+// it didn't). gesture runs it as a person's doing (the play's): what a page may do only after
+// a person's key or click, it may do while it runs.
+func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture bool) (said, why string) {
 	tctx, cancel := context.WithTimeout(ctx, skillTestTime)
 	defer cancel()
 	prefix := "(async () => {\n" + skillTestKit
 	expr := prefix + code + "\n})()"
-	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true})
+	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true, "userGesture": gesture})
 	if err != nil {
 		if tctx.Err() != nil {
 			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(skillTestTime))

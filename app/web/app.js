@@ -3391,8 +3391,8 @@ function holdCode(body, held) {
   }
 }
 
-// How the play of a page written from a skill went (page_play.go): under the reply, with
-// Ask it to fix that when it broke.
+// How the play of the page in a reply went (page_play.go): under the reply, with Ask it to
+// fix that when it broke.
 function fillPageCheck(el, m) {
   const box = $(".page-told", el), pc = m.page_check;
   if (!box) return;

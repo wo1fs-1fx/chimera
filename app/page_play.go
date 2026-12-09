@@ -1,19 +1,20 @@
 package main
 
-// Playing the page a model wrote from a skill (the user's yes, Nov 28). Chimera tests its
-// own templates before a model is given one (skills_check.go), but not what the model
-// writes from them: on Nov 28 a game qwen3.5:9b wrote on FX4 from the snake template
-// loaded fine and crashed as soon as the train moved (dx is not defined). So when a reply
-// whose message went with a skill (skills_pick.go) holds a whole page, Chimera opens it in
-// a hidden Chrome the way the chat shows pages (pageRig: sandboxed, the chat's folder
-// behind it), plays it for about four seconds (Space, Enter, a tap, the arrow keys, WASD)
-// and says under the reply whether it ran or what broke, before the reply is done. A later
-// reply in that chat that writes the page again is played too (chatSkills): without it,
-// the reply to Ask it to fix that, or to "make it faster", was never checked (Nov 28).
-// Other replies' pages aren't played.
+// Playing the page a model wrote (the user's yes, Nov 28). Chimera tests its own templates
+// before a model is given one (skills_check.go), but not what the model writes from them: on
+// Nov 28 a game qwen3.5:9b wrote on FX4 from the snake template loaded fine and crashed as
+// soon as the train moved (dx is not defined). So when a reply holds a whole page, Chimera
+// opens it in a hidden Chrome the way the chat shows pages (pageRig: sandboxed, the chat's
+// folder behind it), plays it for about four seconds (Space, Enter, a tap, the arrow keys,
+// WASD) and says under the reply whether it ran or what broke, before the reply is done.
+// Until Dec 9 only a chat that had a skill was played: on Dec 8 qwen3.8:27b wrote a game
+// from scratch that died as it started (THREE.FullScreenQuad is not a constructor), and
+// nothing said so. Now any Ollama chat's page is, if it runs code (runsCode). Engines check
+// their own pages (check_page), so their replies aren't played.
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ type PageCheck struct {
 	Why      string   `json:"why,omitempty"`    // why it couldn't be played
 	Secs     float64  `json:"secs"`
 	Chars    int      `json:"chars"`
-	Skills   []string `json:"skills,omitempty"` // the skills its message went with
+	Skills   []string `json:"skills,omitempty"` // the skills its message, or its chat, went with
 	// Held: played kept to its own folder and code libraries, since the chat had read the web
 	// (web_guard.go); Kept are the sites it tried to reach besides.
 	Held bool     `json:"held,omitempty"`
@@ -42,17 +43,40 @@ type PageCheck struct {
 const pagePlayTime = 60 * time.Second
 
 // pagePlayScript is what the play does once the page has loaded (with skillTestKit's T):
-// what starts most games and moves most players, harmless to a page that isn't one.
+// what starts most games and moves most players. A page that isn't a game comes to no harm:
+// the keys are synthetic, so they don't scroll, type or send a form, and the tap clicks
+// whatever is at the middle of the page (its canvas's, when it has one). A link that click
+// follows, a form it sends or a reload the page asks for is called off, and a dialog the
+// page opens is answered (pageRig.keep), so what the play finds is the page's own. The keys
+// and the tap count as a person's, so after them a page may play sound, vibrate, copy or
+// share, and it's given full screen and pointer lock when it asks (asPlay). It says what it
+// tapped, for the line under the reply and for Ask it to fix that.
 const pagePlayScript = `const press = async (code, ms) => { T.down(code); await T.wait(ms); T.up(code); await T.frames(2); };
 await press("Space", 80);
 await press("Enter", 80);
-let at;
-try { at = T.at(0.5, 0.5); } catch (e) { at = [innerWidth / 2, innerHeight / 2]; }
+let at, tapped = "the middle of its canvas";
+try { at = T.at(0.5, 0.5); } catch (e) { at = [innerWidth / 2, innerHeight / 2]; tapped = "the middle of the page"; }
 await T.tap(at[0], at[1], 80);
 await T.wait(500);
 for (const k of ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown", "KeyD", "KeyW", "KeyA", "KeyS", "Space"]) await press(k, 220);
 await T.wait(1200);
-return "pressed Space and Enter, tapped it, then held the arrow keys, WASD and Space in turn, for about 4 seconds";`
+return "pressed Space and Enter, tapped " + tapped + ", then held the arrow keys, WASD and Space in turn, for about 4 seconds";`
+
+// pageCodeRe finds what makes a page run code: a script (inline, from a file or a library,
+// in an SVG), a canvas (which draws nothing without one) or an event handler written in a
+// tag (onclick="…", onload="…").
+var pageCodeRe = regexp.MustCompile(`(?i)<script[\s>/]|<canvas[\s>/]|<[a-z][^<>]*\son[a-z]+\s*=`)
+
+// runsCode says whether a page is worth its play (about 6 s of the person's wait and a hidden
+// Chrome): only one that runs code. The play is for what breaks as a page runs (script and
+// console errors, a crash on a key or a tap), and a page with no script, canvas or handler
+// has nothing that runs or answers a key. What the play could still find on one, a picture
+// or a stylesheet that isn't in the chat's folder or a blank page, the chat's own preview
+// shows as soon as the page appears, and "breaks when it runs" would be the wrong words for
+// a résumé's placeholder photo. HTML emails, letters, résumés and invoices are pages like that.
+func runsCode(page string) bool {
+	return pageCodeRe.MatchString(page)
+}
 
 // pageFixAsk begins what Ask it to fix that puts in the message box (fixpage in
 // web/app.js; a test keeps the two the same). No skill is picked for such a message
@@ -190,8 +214,9 @@ func constBehind(lines []string, at, col int) (string, int) {
 }
 
 // chatSkills is the skills a chat's messages went with, of those it still sends (a
-// compacted chat's summed-up part has lost its lines): a reply in it that holds a whole
-// page is played as the first one was.
+// compacted chat's summed-up part has lost its lines): a later reply in it gets the room to
+// write the page again and the characters a skill asks for (characters.go), and the play of
+// its page names them.
 func chatSkills(sess *Session) []string {
 	var names []string
 	for _, m := range compactedMessages(sess) {
@@ -294,24 +319,218 @@ func playPage(ctx context.Context, html, folder string, held bool) (pc PageCheck
 	defer func() { pc.Secs = time.Since(t0).Seconds() }()
 	cctx, cancel := context.WithTimeout(ctx, pagePlayTime)
 	defer cancel()
-	rig, why := startPageRig(cctx, held)
+	rig, why := startPageRig(cctx, held, playSwitches...)
 	if rig == nil {
 		pc.Why = why
 		return pc
 	}
 	defer rig.stop()
+	rig.asPlay(cctx)
 	run := rig.run(cctx, html, folder, folder, pagePlayScript, "the play")
 	if ctx.Err() != nil {
 		return PageCheck{Why: "stopped", Chars: len(html)}
 	}
 	pc.Played, pc.Kept = run.Said, run.Kept
+	if kept := keptWords(run.Dialogs, run.Left, run.Gave); kept != "" {
+		pc.Played = strings.TrimPrefix(pc.Played+"; "+kept, "; ")
+	}
 	if run.Offline {
 		pc.Why = "something it loads from the internet couldn't be reached, so it couldn't be played now"
 		return pc
 	}
 	for _, p := range quoteLines(run.Problems, html) {
-		pc.Problems = append(pc.Problems, strings.Replace(p, "its test failed: ", "the play stopped: ", 1))
+		pc.Problems = append(pc.Problems, playWords(p))
 	}
 	pc.OK = len(pc.Problems) == 0
 	return pc
+}
+
+// playWords is a problem in the play's words, not a skill's test's (runSkillTest): "its test
+// couldn't run (…)" was what the play said of a page that only reloaded itself (Dec 9).
+func playWords(p string) string {
+	for _, w := range [][2]string{
+		{"its test failed: ", "the play stopped: "},
+		{"its test (the play) didn't finish", "the play didn't finish"},
+		{"its test couldn't run", "the play couldn't run"},
+		{"its test's result couldn't be read", "the play's result couldn't be read"},
+	} {
+		if rest, ok := strings.CutPrefix(p, w[0]); ok {
+			return w[1] + rest
+		}
+	}
+	return p
+}
+
+// keptWords says what the play kept from happening (pageRig.keep), after what it did: the
+// dialogs it answered (one may be how the page shows an error it caught), where the page tried
+// to go, and what it was given that a hidden Chrome can't give (playStandIns).
+func keptWords(dialogs, left, gave []string) string {
+	var parts []string
+	switch len(dialogs) {
+	case 0:
+	case 1:
+		parts = append(parts, "answered OK to the page's dialog "+quoteList(dialogs))
+	default:
+		parts = append(parts, "answered OK to the page's dialogs "+quoteList(dialogs))
+	}
+	if len(left) > 0 {
+		parts = append(parts, "kept the page from "+andList(left))
+	}
+	if len(gave) > 0 {
+		parts = append(parts, "gave it "+andList(gave)+" when it asked, as the chat's preview does; a hidden Chrome can't")
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Keeping a played page where it is (pageRig.play). Without it the play's tap followed a
+// landing page's link and sent a contact form, a game that restarts with location.reload()
+// reloaded, and the play said each broke ("Inspected target navigated or closed"); an
+// alert() held it for its whole minute and it said the play never finished (Dec 9). Chrome's
+// own way for a page to call off where it goes (the Navigation API) is off on the opaque
+// origin a sandboxed preview has, so Chimera does it: once the page's own document is asked
+// for, another for the same frame is called off (Fetch), and a dialog is answered.
+
+// playKeepDialogs and playKeepLeft are how many of each the play says it kept.
+const playKeepDialogs, playKeepLeft = 3, 3
+
+// playSwitches are the play's Chrome's own: sound plays without a person's key or click
+// first, as it does in the chat's preview once they've pressed one.
+var playSwitches = []string{"--autoplay-policy=no-user-gesture-required"}
+
+// asPlay makes a rig the play's (pageRig.play): it keeps the page where it is (keep), its
+// script runs as a person's doing (runSkillTest's gesture), the page is as focused as one a
+// person is playing, and what a hidden Chrome can't give is stood in for (playStandIns).
+// Without them the play said a page broke when, after its key or tap, it played a sound,
+// vibrated, copied, shared, or asked for full screen or pointer lock (Dec 9: "play() failed
+// because the user didn't interact with the document first", "Document is not focused",
+// "Must be handling a user gesture", "not granted", "WrongDocumentError: … not valid for
+// pointer lock"). In the chat's preview a person's key or click allows each of them.
+func (r *pageRig) asPlay(ctx context.Context) {
+	r.play.Store(true)
+	_, _ = r.cc.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns})
+}
+
+// playStandIns runs before a played page's own scripts. A hidden Chrome has no screen to fill
+// and no mouse to lock, even after a person's gesture, so full screen and pointer lock are
+// given the way the chat's preview gives them after a click: the element is the document's
+// fullscreenElement or pointerLockElement, its change event fires, the promise resolves, and
+// leaving them works. A game that waits for the lock to start (three.js's PointerLockControls)
+// then starts, and its keys are played. What was given is noted for what was played.
+const playStandIns = `(() => { try {
+  const gave = [];
+  Object.defineProperty(window, "__chimeraGave", { value: gave });
+  const gives = (what) => { if (!gave.includes(what)) gave.push(what); };
+  const soon = (fn) => new Promise((done) => setTimeout(() => { fn(); done(); }, 0));
+  const D = Document.prototype, E = Element.prototype;
+  const shadow = (name, now) => {
+    const was = Object.getOwnPropertyDescriptor(D, name);
+    if (was && was.get) Object.defineProperty(D, name, { configurable: true, enumerable: was.enumerable, get() { return now(was.get.call(this)); } });
+  };
+  let full = null, locked = null;
+  const changed = (el) => el.dispatchEvent(new Event("fullscreenchange", { bubbles: true, composed: true }));
+  const toFull = function () { gives("full screen"); const el = this; return soon(() => { full = el; changed(el); }); };
+  for (const name of ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"]) if (name in E) E[name] = toFull;
+  for (const name of ["fullscreenElement", "webkitFullscreenElement", "webkitCurrentFullScreenElement"]) shadow(name, (real) => full || real);
+  for (const name of ["fullscreen", "webkitIsFullScreen"]) shadow(name, (real) => !!full || real);
+  for (const name of ["exitFullscreen", "webkitExitFullscreen", "webkitCancelFullScreen"]) {
+    const real = D[name];
+    if (typeof real === "function") D[name] = function () { if (!full) return real.call(this); const el = full; return soon(() => { full = null; changed(el); }); };
+  }
+  E.requestPointerLock = function () { gives("pointer lock"); const el = this; return soon(() => { locked = el; document.dispatchEvent(new Event("pointerlockchange")); }); };
+  shadow("pointerLockElement", (real) => locked || real);
+  const unlock = D.exitPointerLock;
+  D.exitPointerLock = function () { if (!locked) return unlock.call(this); locked = null; setTimeout(() => document.dispatchEvent(new Event("pointerlockchange")), 0); };
+} catch (e) {} })();`
+
+// keep answers an event that would take a played page away, and says whether it was one.
+func (r *pageRig) keep(m cdpMsg) bool {
+	l := r.cur.Load()
+	switch m.Method {
+	case "Page.javascriptDialogOpening":
+		var p struct {
+			Message       string `json:"message"`
+			Type          string `json:"type"`
+			DefaultPrompt string `json:"defaultPrompt"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		answer := map[string]any{"accept": p.Type != "beforeunload"} // asked whether to leave: it stays
+		if p.Type == "prompt" {
+			answer["promptText"] = p.DefaultPrompt
+		}
+		if l != nil && p.Type != "beforeunload" {
+			l.mu.Lock()
+			if len(l.dialogs) < playKeepDialogs {
+				l.add(&l.dialogs, capRunes(strings.Join(strings.Fields(p.Message), " "), 120))
+			}
+			l.mu.Unlock()
+		}
+		go r.answer("Page.handleJavaScriptDialog", answer)
+		return true
+	case "Fetch.requestPaused":
+		var p struct {
+			RequestID string `json:"requestId"`
+			FrameID   string `json:"frameId"`
+			NetworkID string `json:"networkId"`
+			Request   struct {
+				URL    string `json:"url"`
+				Method string `json:"method"`
+			} `json:"request"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.RequestID == "" {
+			return true
+		}
+		if l != nil && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) {
+			go r.answer("Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
+		} else {
+			go r.answer("Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
+		}
+		return true
+	}
+	return false
+}
+
+// answer sends Chrome what keep decided, off the loop that reads its events.
+func (r *pageRig) answer(method string, params any) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = r.cc.call(ctx, method, params)
+}
+
+// leaving says whether a document asked for is the page going elsewhere: the first one asked
+// for is the page itself (its frame is noted), and another for that frame is it leaving
+// (said in keptWords' words, and its failure isn't the page's). A frame inside the page loads
+// as it would.
+func (l *pageLog) leaving(frame, netID, u, method string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.frame == "" {
+		l.frame = frame
+		return false
+	}
+	if frame != l.frame {
+		return false
+	}
+	if netID != "" {
+		if l.calledOff == nil {
+			l.calledOff = map[string]bool{}
+		}
+		l.calledOff[netID] = true
+	}
+	if len(l.left) < playKeepLeft {
+		where, _, _ := strings.Cut(u, "#")
+		where, _, _ = strings.Cut(where, "?") // a form sent by GET: the page it went to
+		to := l.short(where)
+		switch {
+		case method == "POST" && to == "the page":
+			l.add(&l.left, "sending a form")
+		case method == "POST":
+			l.add(&l.left, "sending a form to "+to)
+		case to == "the page":
+			l.add(&l.left, "reloading")
+		default:
+			l.add(&l.left, "going to "+to)
+		}
+	}
+	return true
 }

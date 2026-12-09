@@ -65,7 +65,7 @@ func main() {
 	drivesList := flags.Bool("drives", false, "print the drives and stripes the Models page shows, as JSON, and quit (it changes nothing)")
 	turntable := flags.String("turntable", "", "render a turntable of a 3D model (glTF, OBJ, FBX, STL or PLY) beside it, as a chat does for an engine, print what was made as JSON, and exit")
 	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
-	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays a page written from a skill, print what broke, and exit")
+	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays the page in a chat's reply, print what broke, and exit")
 	_ = flags.Parse(args)
 
 	if *showVersion {

@@ -146,6 +146,10 @@ func TestFakeEngineServer(t *testing.T) {
 			delta("reasoning_content", strings.Repeat("Let me lay out the rooms, one by one. ", 300))
 			stop("length", 4000)
 			return
+		case strings.HasPrefix(asTyped(last), "echo "): // "echo <words>": it answers with the words
+			delta("content", strings.TrimPrefix(asTyped(last), "echo "))
+			stop("stop", 10)
+			return
 		}
 		if kw, _ := req["chat_template_kwargs"].(map[string]any); kw != nil && kw["enable_thinking"] == true {
 			delta("reasoning_content", "think ")

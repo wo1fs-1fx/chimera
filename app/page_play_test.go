@@ -2,12 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // The whole page in a reply: the biggest closed html block with a page in it.
@@ -34,9 +42,19 @@ func TestThePageInAReply(t *testing.T) {
 	}
 }
 
-// A page a model wrote from a skill is played in a real hidden Chrome before the reply is
-// done, and how it went is kept with the reply; other replies' pages aren't played.
-func TestAPageWrittenFromASkillIsPlayed(t *testing.T) {
+// brokenTestPage is testSkillPage with a right arrow that calls what isn't there (train is
+// not defined), as a game a model wrote crashed as soon as it moved (Nov 28).
+func brokenTestPage() string {
+	return strings.Replace(testSkillPage, `window.addEventListener("keydown", (e) => { if (e.code === "Space") window.started = true; });`,
+		`window.addEventListener("keydown", (e) => { if (e.code === "ArrowRight") train.move(dx); });`, 1)
+}
+
+// The whole page in an Ollama chat's reply is played in a real hidden Chrome before the reply
+// is done, and how it went is kept with the reply: one written from a skill, the pages written
+// again later in its chat, and since Dec 9 one in a chat that never had a skill (on Dec 8 a
+// game written from scratch died as it started, and nothing said so). Not a page that runs no
+// code, one cut off, a reply with no page, or a page an engine wrote (engines have check_page).
+func TestAPageInAReplyIsPlayed(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
 	}
@@ -68,14 +86,14 @@ func TestAPageWrittenFromASkillIsPlayed(t *testing.T) {
 		return &s.Messages[len(s.Messages)-1]
 	}
 	ask := func(msg string) *SessionMessage { t.Helper(); return askIn("", msg) }
+	problems := func(pc *PageCheck) string { return strings.Join(pc.Problems, "\n") }
 
-	broken := strings.Replace(testSkillPage, `window.addEventListener("keydown", (e) => { if (e.code === "Space") window.started = true; });`,
-		`window.addEventListener("keydown", (e) => { if (e.code === "ArrowRight") train.move(dx); });`, 1)
+	broken := brokenTestPage()
 	reply("I started from the alpha skill.\n\n```html\n" + broken + "\n```")
 	m := ask("make a racing game")
 	pc := m.PageCheck
-	if pc == nil || pc.OK || pc.Why != "" || !strings.Contains(strings.Join(pc.Problems, "\n"), "train is not defined") ||
-		!reflect.DeepEqual(pc.Skills, []string{"alpha"}) || pc.Played == "" || pc.Chars != len(broken) {
+	if pc == nil || pc.OK || pc.Why != "" || !strings.Contains(problems(pc), "train is not defined") ||
+		!reflect.DeepEqual(pc.Skills, []string{"alpha"}) || !strings.Contains(pc.Played, "tapped the middle of its canvas") || pc.Chars != len(broken) {
 		t.Fatalf("a page that breaks when it's played: %+v", pc)
 	}
 	// Asked to fix it, in the same chat: no skill is picked again, and the page it writes
@@ -94,29 +112,344 @@ func TestAPageWrittenFromASkillIsPlayed(t *testing.T) {
 		t.Fatalf("a later change that breaks it: %+v", pc)
 	}
 	reply("```html\n" + testSkillPage + "\n```")
-	if pc := ask("hello there, how are you").PageCheck; pc != nil {
-		t.Fatalf("a reply to a message with no skill was played: %+v", pc)
-	}
-	if pc := askIn(sid, "now write me a page").PageCheck; pc != nil {
-		t.Fatalf("a page in a chat that never had a skill was played: %+v", pc)
-	}
-
-	reply("```html\n" + testSkillPage + "\n```")
 	if pc := ask("make a racing game").PageCheck; pc == nil || !pc.OK || len(pc.Problems) > 0 || pc.Secs <= 0 {
 		t.Fatalf("a page that works: %+v", pc)
-	}
-	if pc := ask("hello there, how are you").PageCheck; pc != nil {
-		t.Fatalf("a reply to a message with no skill was played: %+v", pc)
 	}
 	reply("```html\n" + testSkillPage)
 	if pc := ask("make a racing game").PageCheck; pc != nil {
 		t.Fatalf("a page cut off was played: %+v", pc)
 	}
-	// A line of three backticks inside the page ends its block early: said first.
+	// A line of three backticks inside the page ends its block early: said first, also when
+	// what's left of the page runs no code.
 	fenced := strings.Replace(testSkillPage, "</body>", "<pre>\n```\nnpm start\n```\n</pre>\n</body>", 1)
-	reply("Here:\n\n```html\n" + fenced + "\n```")
-	if pc := ask("make a racing game").PageCheck; pc == nil || pc.OK || len(pc.Problems) == 0 || !strings.HasPrefix(pc.Problems[0], "the page stops after its line ") {
-		t.Fatalf("a page cut short by a line of backticks in it: %+v", pc)
+	early := strings.Replace(testSkillPage, "<canvas", "<pre>\n```\nnpm start\n```\n</pre>\n<canvas", 1)
+	for _, page := range []string{fenced, early} {
+		reply("Here:\n\n```html\n" + page + "\n```")
+		if pc := ask("make a racing game").PageCheck; pc == nil || pc.OK || len(pc.Problems) == 0 || !strings.HasPrefix(pc.Problems[0], "the page stops after its line ") {
+			t.Fatalf("a page cut short by a line of backticks in it: %+v", pc)
+		}
+	}
+
+	// A chat that never had a skill: its page is played all the same, and names no skill. As
+	// people chat since Dec 2 (skills only by /name), a game asked for in words is written from
+	// scratch.
+	reply("```html\n" + testSkillPage + "\n```")
+	if pc := ask("hello there, how are you").PageCheck; pc == nil || !pc.OK || len(pc.Skills) > 0 {
+		t.Fatalf("a page in a reply to a message with no skill: %+v", pc)
+	}
+	if pc := askIn(sid, "now write me a page").PageCheck; pc == nil || !pc.OK || len(pc.Skills) > 0 {
+		t.Fatalf("a page in a chat that never had a skill: %+v", pc)
+	}
+	a.updateConfig(func(c *Config) { c.SkillsAuto = false })
+	reply("Here's your racing game, written from scratch.\n\n```html\n" + broken + "\n```")
+	pc = ask("make a racing game").PageCheck
+	if pc == nil || pc.OK || pc.Why != "" || !strings.Contains(problems(pc), "train is not defined") || len(pc.Skills) > 0 ||
+		!strings.Contains(pc.Played, "tapped the middle of its canvas") || pc.Chars != len(broken) || pc.Held {
+		t.Fatalf("a broken page in a chat with no skill: %+v", pc)
+	}
+	scratch := sid
+	if s, _ := a.sessions.Get(scratch); len(s.Messages[0].Skills) > 0 || s.Messages[0].SkillLine != "" {
+		t.Fatalf("the chat had a skill: %+v", s.Messages[0].Skills)
+	}
+	reply("Fixed.\n\n```html\n" + testSkillPage + "\n```")
+	if pc := askIn(scratch, pageFixAsk+" Fix that and send the whole page again, as one HTML file.").PageCheck; pc == nil || !pc.OK || len(pc.Problems) > 0 || len(pc.Skills) > 0 {
+		t.Fatalf("its fix: %+v", pc)
+	}
+	// Once the chat has read the web, its page is played kept to its folder and code libraries.
+	if _, err := a.sessions.Update(scratch, func(s *Session) {
+		s.Messages[0].DocHits = []DocHit{{N: 1, Collection: "web", Path: "https://example.org/", Text: "Racing rules."}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pc := askIn(scratch, "make the cars faster").PageCheck; pc == nil || !pc.OK || !pc.Held {
+		t.Fatalf("a page after the chat read the web: %+v", pc)
+	}
+	// A page whose only code is in its tags' handlers is played: this one calls a function it
+	// never defined, and has no canvas to tap.
+	reply("```html\n<!doctype html><html><body onload=\"startRace()\"><h1>Race</h1></body></html>\n```")
+	if pc := ask("a page that starts a race").PageCheck; pc == nil || pc.OK || !strings.Contains(problems(pc), "startRace is not defined") ||
+		!strings.Contains(pc.Played, "tapped the middle of the page") {
+		t.Fatalf("a page with code only in a handler: %+v", pc)
+	}
+	// One that runs no code isn't: its missing photo shows in the chat's own preview.
+	reply("Your résumé:\n\n```html\n<!doctype html><html><body><h1>Sam Example</h1><img src=\"photo.jpg\" alt=\"\"><p>Gardener.</p></body></html>\n```")
+	if pc := ask("write my résumé as a page").PageCheck; pc != nil {
+		t.Fatalf("a page that runs no code was played: %+v", pc)
+	}
+	reply("I'm well, thanks.")
+	if pc := ask("hello there, how are you").PageCheck; pc != nil {
+		t.Fatalf("a reply with no page was played: %+v", pc)
+	}
+	// An engine's page isn't played: it has check_page.
+	g, err := a.gens.Start(chatReq{Message: "echo Here it is.\n\n```html\n" + broken + "\n```", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g)
+	if s, _ := a.sessions.Get(g.sessionID); !strings.Contains(s.Messages[len(s.Messages)-1].Content, "train.move(dx)") || s.Messages[len(s.Messages)-1].PageCheck != nil {
+		last := s.Messages[len(s.Messages)-1]
+		t.Fatalf("an engine's page: %q, %+v", last.Content, last.PageCheck)
+	}
+}
+
+// The chat page, in a real hidden Chrome, draws how the play went under a reply in a chat that
+// never had a skill: what broke, with Ask it to fix that, which puts it in the message box; and
+// for a page that works, that it ran with no errors.
+func TestThePlaysLineUnderAReplyInTheChat(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	o := newSkillOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	chatWith := func(reply string) string {
+		t.Helper()
+		o.mu.Lock()
+		o.reply = reply
+		o.mu.Unlock()
+		gen, err := a.gens.Start(chatReq{Message: "make a racing game", Model: "qwen3:14b", Here: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		if m := s.Messages; len(m) != 2 || len(m[0].Skills) > 0 || m[1].PageCheck == nil {
+			t.Fatalf("the chat had a skill, or its page wasn't played: %+v", m)
+		}
+		return s.ID
+	}
+	bad := chatWith("Here's your racing game.\n\n```html\n" + brokenTestPage() + "\n```")
+	good := chatWith("```html\n" + testSkillPage + "\n```")
+
+	srv := httptest.NewServer(a.routes())
+	defer func() { srv.CloseClientConnections(); srv.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	h, err := startHeadless(ctx, chromePath(), 1280, 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.stop()
+	ws, err := h.pageSocket(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := cdpDial(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.close()
+	var mu sync.Mutex
+	var thrown []string // the chat page's own errors, said if it fails
+	go func() {
+		for m := range cc.events {
+			if m.Method == "Runtime.exceptionThrown" {
+				mu.Lock()
+				thrown = append(thrown, string(m.Params))
+				mu.Unlock()
+			}
+		}
+	}()
+	errs := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(thrown, "\n") }
+	eval := func(expr string) string {
+		t.Helper()
+		res, err := cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": true})
+		if err != nil {
+			t.Fatalf("%v\nthe page's errors: %s", err, errs())
+		}
+		var v struct {
+			Result struct {
+				Value any `json:"value"`
+			} `json:"result"`
+		}
+		_ = json.Unmarshal(res, &v)
+		s, _ := v.Result.Value.(string)
+		return s
+	}
+	until := func(expr, what string) string {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if s := eval(expr); s != "" {
+				return s
+			}
+		}
+		t.Fatalf("%s never showed\nthe page's errors: %s", what, errs())
+		return ""
+	}
+	if _, err := cc.call(ctx, "Runtime.enable", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cc.call(ctx, "Page.navigate", map[string]any{"url": srv.URL + "/"}); err != nil {
+		t.Fatal(err)
+	}
+	until(`typeof openSession === "function" && document.readyState === "complete" ? "ready" : ""`, "the chat page")
+	// told opens a chat and gives the line under its reply, of a kind: its words and its button.
+	told := func(id, kind string) (text, button string) {
+		t.Helper()
+		eval(`openSession(` + strconv.Quote(id) + `).then(() => "")`)
+		var v struct{ Text, Button string }
+		_ = json.Unmarshal([]byte(until(`(() => { const b = document.querySelector("#messages .page-told.`+kind+`:not([hidden])"); if (!b) return "";
+  const f = b.querySelector('[data-msg-act="fixpage"]'); return JSON.stringify({ text: b.textContent, button: f ? f.textContent : "" }); })()`,
+			"the line under the reply ("+kind+")")), &v)
+		return v.Text, v.Button
+	}
+	broke, button := told(bad, "bad")
+	if !strings.HasPrefix(broke, "Chimera played the page it wrote in a hidden Chrome") ||
+		!strings.Contains(broke, "and it broke: script error: Uncaught ReferenceError: train is not defined") ||
+		!strings.Contains(broke, "tapped the middle of its canvas") || button != "Ask it to fix that" {
+		t.Fatalf("the line under a broken page: %q, its button %q", broke, button)
+	}
+	asked := eval(`(() => { document.querySelector('#messages .page-told.bad [data-msg-act="fixpage"]').click(); return document.querySelector("#prompt").value; })()`)
+	if !strings.HasPrefix(asked, pageFixAsk+" Chimera played it in a hidden Chrome (pressed Space and Enter, tapped the middle of its canvas") ||
+		!strings.Contains(asked, "\n- script error: Uncaught ReferenceError: train is not defined") || !strings.Contains(asked, "Fix that") {
+		t.Fatalf("what Ask it to fix that put in the message box: %q", asked)
+	}
+	ran, button := told(good, "ok")
+	if !strings.HasPrefix(ran, "Chimera played the page it wrote in a hidden Chrome") || !strings.Contains(ran, ": it ran with no errors.") || button != "" {
+		t.Fatalf("the line under a page that works: %q, its button %q", ran, button)
+	}
+	t.Logf("broken: %s\nasked: %s\nworks: %s", broke, asked, ran)
+}
+
+// The play keeps a page where it is: a dialog it opens is answered, and a link its tap
+// follows, a form it sends or a reload it asks for is called off, so none of them reads as the
+// page breaking (each did, Dec 9: "Inspected target navigated or closed", and an alert held
+// the play for its minute). A frame inside the page still loads, an error after a dialog still
+// counts, and what was kept is said after what was played.
+func TestThePlayKeepsThePageWhereItIs(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	folder := t.TempDir()
+	if err := os.WriteFile(folder+"/inner.html", []byte(`<!doctype html><script>parent.postMessage("inner here", "*");</script>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A link over the whole page, a frame that must say it loaded, and a game over on Enter
+	// that a later Space restarts with a reload.
+	shop := `<!doctype html><html><head><meta charset="utf-8"><title>Shop</title>
+<style>body { margin: 0 } a.cta { position: fixed; inset: 0; display: block; background: #234 }</style></head>
+<body><a class="cta" href="signup.html">Order now</a>
+<iframe src="inner.html" style="position: fixed; left: 0; top: 0; width: 8px; height: 8px; border: 0"></iframe>
+<script>
+let over = false, framed = false;
+addEventListener("message", (e) => { if (e.data === "inner here") framed = true; });
+setTimeout(() => { if (!framed) throw new Error("the frame inside it never loaded"); }, 2500);
+addEventListener("keydown", (e) => {
+  if (e.code === "Enter") { alert("Game over"); over = true; }
+  if (e.code === "Space" && over) location.reload();
+});
+</script></body></html>`
+	// A form over the whole page, and a dialog whose OK runs a function that isn't there.
+	contact := `<!doctype html><html><head><meta charset="utf-8"><title>Contact</title>
+<style>body { margin: 0 } button { position: fixed; inset: 0; width: 100%; height: 100% }</style></head>
+<body><form method="post" action="thanks.html"><button>Send</button></form>
+<script>addEventListener("keydown", (e) => { if (e.code === "Enter" && confirm("Start over?")) startOver(); });</script>
+</body></html>`
+	for _, held := range []bool{false, true} {
+		pc := playPage(context.Background(), shop, folder, held)
+		if !pc.OK || pc.Why != "" || pc.Secs > 20 || !strings.Contains(pc.Played, "tapped the middle of the page") ||
+			!strings.Contains(pc.Played, `; answered OK to the page's dialog "Game over"; kept the page from going to `+"`signup.html`"+` and reloading`) {
+			t.Fatalf("held %v: a page that would have left: %+v", held, pc)
+		}
+	}
+	pc := playPage(context.Background(), contact, folder, false)
+	if pc.OK || len(pc.Problems) != 1 || !strings.Contains(pc.Problems[0], "startOver is not defined") ||
+		!strings.Contains(pc.Played, `; answered OK to the page's dialog "Start over?"; kept the page from sending a form to `+"`thanks.html`") {
+		t.Fatalf("a form and a dialog: %+v", pc)
+	}
+}
+
+// The play's keys and tap count as a person's, and what a hidden Chrome can't give is given as
+// the chat's preview gives it after a click: a game's music, sounds, vibration, a copy, full
+// screen and pointer lock don't read as the page breaking (each did, Dec 9), and a game that
+// starts only once it has the mouse starts, so a fault in its loop is found. A download link
+// the tap clicks doesn't put a file in the person's Downloads folder (it did).
+func TestThePlayGivesAPageWhatAClickWould(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	// 0.1 s of a quiet tone, as a game's music would loop it.
+	wav := []byte("RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data")
+	samples := make([]byte, 800)
+	for i := range samples {
+		samples[i] = byte(128 + i%8)
+	}
+	wav = binary.LittleEndian.AppendUint32(wav, uint32(len(samples)))
+	wav = append(wav, samples...)
+	binary.LittleEndian.PutUint32(wav[4:], uint32(len(wav)-8))
+	tone := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(wav)
+	game := func(loop string) string {
+		return `<!doctype html><html><head><meta charset="utf-8"><title>Run</title>
+<style>body { margin: 0 } canvas { display: block; width: 100vw; height: 100vh } #go { position: fixed; inset: 0; background: #0008; color: #fff }</style></head>
+<body><canvas id="c"></canvas><div id="go">Click to play</div>
+<script>
+const c = document.getElementById("c"), x = c.getContext("2d"), keys = {};
+const music = new Audio("` + tone + `"); music.loop = true; music.play();
+const beep = new Audio("` + tone + `");
+document.getElementById("go").addEventListener("click", () => { c.requestPointerLock(); document.documentElement.requestFullscreen(); });
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement === c && document.fullscreenElement !== undefined) { document.getElementById("go").remove(); requestAnimationFrame(loop); }
+});
+addEventListener("keydown", (e) => {
+  keys[e.code] = true; beep.currentTime = 0; beep.play(); navigator.vibrate(20);
+  if (e.code === "Enter") navigator.clipboard.writeText("score 10");
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+function loop() { ` + loop + ` x.fillRect(0, 0, 10, 10); requestAnimationFrame(loop); }
+</script></body></html>`
+	}
+	given := "; gave it pointer lock and full screen when it asked, as the chat's preview does; a hidden Chrome can't"
+	pc := playPage(context.Background(), game("let z = 0; if (keys.KeyW) z += 1;"), "", false)
+	if !pc.OK || pc.Why != "" || !strings.HasSuffix(pc.Played, given) {
+		t.Fatalf("a game with sound that wants the mouse and the screen: %+v", pc)
+	}
+	pc = playPage(context.Background(), game("if (keys.KeyW) player.z += 1;"), "", false)
+	if pc.OK || len(pc.Problems) != 1 || !strings.Contains(pc.Problems[0], "player is not defined") || !strings.HasSuffix(pc.Played, given) {
+		t.Fatalf("a fault in the loop the mouse starts: %+v", pc)
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home folder to look for a download in")
+	}
+	name := fmt.Sprintf("chimera-play-test-%d.txt", time.Now().UnixNano())
+	got := filepath.Join(home, "Downloads", name)
+	link := `<!doctype html><html><head><meta charset="utf-8"><title>Get it</title>
+<style>body { margin: 0 } a { position: fixed; inset: 0; display: block }</style></head>
+<body><a download="` + name + `" href="data:text/plain,hello">Download</a><script>console.log("ready")</script></body></html>`
+	pc = playPage(context.Background(), link, "", false)
+	time.Sleep(time.Second)
+	if _, err := os.Stat(got); err == nil {
+		os.Remove(got)
+		t.Fatalf("the play's tap downloaded %s into the Downloads folder", name)
+	}
+	if !pc.OK {
+		t.Fatalf("a download link: %+v", pc)
+	}
+}
+
+// Which pages run code, and so are played: a script, a canvas or a handler in a tag.
+func TestWhichPagesRunCode(t *testing.T) {
+	for page, want := range map[string]bool{
+		"<!doctype html><body><script>go()</script>":                               true,
+		"<html><body><SCRIPT src=\"game.js\"></SCRIPT>":                            true,
+		"<body><script type=\"module\">import * as THREE from \"three\";</script>": true,
+		"<body><svg><script>1</script></svg>":                                      true,
+		"<body><canvas id=\"c\"></canvas>":                                         true,
+		"<body\nonload=\"init()\"><h1>Hi</h1>":                                     true,
+		"<body><button class=\"b\" onclick=\"go()\">Go</button>":                   true,
+		"<!doctype html><body><h1>Sam Example</h1><img src=\"photo.jpg\">":         false,
+		"<body><noscript>Turn on JavaScript</noscript><p>Turn on=off</p>":          false,
+		"<body><a href=\"x\" data-onclick=\"y\">x</a><p>&lt;script&gt;</p>":        false,
+		"<body><style>.scripts { color: red }</style><div class=\"canvas-wrap\">":  false,
+	} {
+		if runsCode(page) != want {
+			t.Errorf("%q runs code: %v", page, !want)
+		}
 	}
 }
 

@@ -104,6 +104,12 @@ type pageLog struct {
 	// web_guard.go); kept is what it tried to reach besides, which isn't a fault of its own.
 	held bool
 	kept []string
+	// A page kept where it is (pageRig.play and keep, page_play.go): its frame, what its
+	// dialogs said, where it tried to go, and the requests for that, called off.
+	frame     string
+	dialogs   []string
+	left      []string
+	calledOff map[string]bool
 }
 
 // heldBack takes the pictures a held page was kept from out of broken (they're kept, not
@@ -340,7 +346,7 @@ func (l *pageLog) take(m cdpMsg) {
 			Canceled      bool   `json:"canceled"`
 			BlockedReason string `json:"blockedReason"`
 		}
-		if json.Unmarshal(m.Params, &p) != nil || p.Canceled || l.seenFail[p.RequestID] {
+		if json.Unmarshal(m.Params, &p) != nil || p.Canceled || l.seenFail[p.RequestID] || l.calledOff[p.RequestID] {
 			return
 		}
 		u := l.requests[p.RequestID]

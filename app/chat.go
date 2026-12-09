@@ -87,8 +87,8 @@ type generation struct {
 	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
 	roomLine   string         // the line on the room left its message went with (engines with tools)
 	skills     *skillJob      // skills its message's words point at, to pick from first (skills_pick.go)
-	skillNames []string       // the skills its message went with: its page is played (page_play.go)
-	pageCheck  *PageCheck     // how that went
+	skillNames []string       // the skills its message went with, else its chat's (chatSkills, page_play.go)
+	pageCheck  *PageCheck     // how the play of its page went (page_play.go)
 	pictures   []ReplyPicture // the pictures it asked for, as found so far (web_pictures.go)
 	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
@@ -531,7 +531,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	gen.skills, gen.skillNames = skills, user.Skills
 	if len(gen.skillNames) == 0 && !toEngine {
-		gen.skillNames = chatSkills(sess) // a page written again later in the chat is played too
+		gen.skillNames = chatSkills(sess) // a page written again later in the chat: its room, its characters
 	}
 	if user.By == byChimera {
 		gen.minRoom = skillRoom(sess.Messages) // writing again after Chimera's message
@@ -1195,11 +1195,14 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			gen.addNote("Stopped before its edits went into the page, so the page stays as it was.")
 		}
 	}
-	// A whole page written from a skill, or for a change to the page, is played before the
-	// reply is done (page_play.go); not one that asked for things to be made, which it needs.
-	if final.Type == "done" && !asked && (len(gen.skillNames) > 0 || gen.edit != nil) && ctx.Err() == nil {
+	// A whole page in the reply is played before the reply is done (page_play.go): from a skill
+	// or not (on Dec 8 a game written from scratch died as it started, and nothing said so), if
+	// it runs code (runsCode) or a line of backticks in it cut it short; not one in a reply that
+	// asked for things to be made, which it needs. Engines check their own (check_page): their
+	// replies don't come here.
+	if final.Type == "done" && !asked && ctx.Err() == nil {
 		content, _, _ := gen.Snapshot()
-		if page, ok := pageInReply(content); ok {
+		if page, ok := pageInReply(content); ok && (runsCode(page) || fenceInPage(content, page)) {
 			folder, held := "", false
 			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
 				folder, held = s.Folder, readTheWeb(s.Messages) // a chat that read the web: played off the internet (web_guard.go)

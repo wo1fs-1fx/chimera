@@ -1936,7 +1936,6 @@ func TestStopEndsThePlayAfterAWholePageOverTheNetwork(t *testing.T) {
 	if err := os.WriteFile(chrome, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CHIMERA_CHROME", chrome) // a Chrome that never comes up: the play waits for it, up to pagePlayTime
 	h := newStepHub(t)
 	a, _ := engineApp(t, nil)
 	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = h.srv.URL, "tok" })
@@ -1967,7 +1966,11 @@ func TestStopEndsThePlayAfterAWholePageOverTheNetwork(t *testing.T) {
 			}
 		}
 	}
+	// The first page is played too (every page is, since Dec 9): here with no Chrome, so its play
+	// says so at once.
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
 	waitSaved(t, a, start("make a little game", "Here it is.\n\n```html\n"+editTestPage+"\n```"))
+	t.Setenv("CHIMERA_CHROME", chrome) // a Chrome that never comes up: the play waits for it, up to pagePlayTime
 
 	missed := "<<<<<<< FIND\n  <h2>Nope</h2>\n=======\n  <h2>Yes</h2>\n>>>>>>> END"
 	gen := start("Change the heading", missed, "Here.\n\n```html\n"+editTestPage+"\n```")
