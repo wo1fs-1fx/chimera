@@ -23,6 +23,10 @@ package main
 // look_at shows the model the picture itself and check_page its screenshot, each a copy
 // kept with the chat by its sum, so later turns send the same bytes; no vision model in
 // between.
+//
+// Set 7 (Dec 9) has set 6's tools with a check_page that scrolls: to a selector, a #id on
+// the page's path or a number of pixels, or as much of the page as fits in one picture, and
+// it says how tall the page is. The other sets' check_page goes on as it was.
 
 import (
 	"bufio"
@@ -133,6 +137,18 @@ var engineToolDefsWeb = json.RawMessage(strings.TrimSuffix(string(engineToolDefs
 // with look_at's and check_page's in words for a model that sees, as set 5's twin has them.
 var engineToolDefsSeesWeb = seeingDefs(engineToolDefsWeb)
 
+// engineToolDefsScroll is tool set 7 (Dec 9: in a test chat on Dec 8 Qwen3.8 Flash Next spent
+// about 25 minutes writing a script that made copies of its long page shifted up, so check_page,
+// which saw only the top 1280 × 800, could see the rest): set 6's fourteen, the same bytes but
+// for check_page's, which scrolls (scroll_to, a #id on its path), takes as much of a page as
+// fits in one picture (full_page) and says how tall the page is (engine_tools_page_scroll.go). Fixed
+// from its first release, like the others.
+var engineToolDefsScroll = swapDefs(engineToolDefsWeb, map[string]string{"check_page": checkPageScrollDef})
+
+// engineToolDefsSeesScroll is set 7 for a chat whose engine sees pictures: set 7's definitions
+// with look_at's and check_page's in words for a model that sees, as the older twins have them.
+var engineToolDefsSeesScroll = swapDefs(engineToolDefsScroll, map[string]string{"look_at": lookAtSeeingDef, "check_page": checkPageScrollSeeingDef})
+
 // engineToolDefsSees is tool set 5 for a chat whose engine sees pictures (Dec 1): set 5's
 // definitions with look_at's and check_page's put in words for a model that sees what they
 // show it (no vision model in between, so no question), the rest the same bytes. It's set
@@ -143,11 +159,20 @@ var engineToolDefsSees = seeingDefs(engineToolDefsAssets)
 const (
 	lookAtSeeingDef    = `{"type":"function","function":{"name":"look_at","description":"Look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like): it's shown to you with what this gives back, as a copy at most 1,024 pixels across, so very small details and writing may be lost. An SVG is code: read it with read_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's path in the chat's folder."}},"required":["path"]}}}`
 	checkPageSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load and whether it drew anything (text, a canvas, WebGL), with a screenshot of it shown to you. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."}},"required":["path"]}}}`
+	// Set 7's check_page (Dec 9), and its twin for a model that sees.
+	checkPageScrollDef       = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL), how tall it is and, when there's room for the vision model, what a screenshot of it shows. The screenshot is of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."},"question":{"type":"string","description":"What to ask about the screenshot, like \"Is the start button showing?\". Default: what the page shows and whether anything looks broken."}},"required":["path"]}}}`
+	checkPageScrollSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL) and how tall it is, with a screenshot of it shown to you: of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."}},"required":["path"]}}}`
 )
 
 // seeingDefs is a set's definitions with look_at's and check_page's lines swapped for the
 // seeing ones. Each must be there once: a set that differs can't have a twin made this way.
 func seeingDefs(defs json.RawMessage) json.RawMessage {
+	return swapDefs(defs, map[string]string{"look_at": lookAtSeeingDef, "check_page": checkPageSeeingDef})
+}
+
+// swapDefs is a set's definitions with the lines of some of its tools, by name, swapped for
+// others. Each must be there once: a set that differs can't be made this way.
+func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	lines := strings.Split(string(defs), "\n")
 	swapped := 0
 	for i, l := range lines {
@@ -155,22 +180,23 @@ func seeingDefs(defs json.RawMessage) json.RawMessage {
 		if strings.HasSuffix(l, ",") {
 			end = ","
 		}
-		switch {
-		case strings.HasPrefix(l, `{"type":"function","function":{"name":"look_at",`):
-			lines[i], swapped = lookAtSeeingDef+end, swapped+1
-		case strings.HasPrefix(l, `{"type":"function","function":{"name":"check_page",`):
-			lines[i], swapped = checkPageSeeingDef+end, swapped+1
+		for name, def := range with {
+			if strings.HasPrefix(l, `{"type":"function","function":{"name":"`+name+`",`) {
+				lines[i], swapped = def+end, swapped+1
+			}
 		}
 	}
-	if swapped != 2 {
-		panic("seeingDefs: look_at and check_page aren't each one line of the set")
+	if swapped != len(with) {
+		panic("swapDefs: the tools to swap aren't each one line of the set")
 	}
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 and 6 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 7 have their
 // seeing twins (definitions and note).
-func seeingSet(set int) bool { return set == toolSetAssets || set == toolSetWeb }
+func seeingSet(set int) bool {
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll
+}
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
 // new chats get toolSetVersion, the newest (chat_notes.go).
@@ -181,6 +207,7 @@ const (
 	toolSetEdit   = 4 // and edit_file (Nov 29)
 	toolSetAssets = 5 // and make_assets, asset_status (Nov 30)
 	toolSetWeb    = 6 // and web_search, read_url (Dec 2)
+	toolSetScroll = 7 // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
 )
 
 var toolSetNames = map[int][]string{
@@ -190,11 +217,14 @@ var toolSetNames = map[int][]string{
 	toolSetEdit:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file"},
 	toolSetAssets: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status"},
 	toolSetWeb:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetScroll: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetScroll:
+		return engineToolDefsScroll
 	case toolSetWeb:
 		return engineToolDefsWeb
 	case toolSetAssets:
@@ -222,7 +252,10 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 // engine sees (ChatStart.Sees). toolDefTokensOf is what they add.
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
-		if set == toolSetWeb {
+		switch set {
+		case toolSetScroll:
+			return engineToolDefsSeesScroll
+		case toolSetWeb:
 			return engineToolDefsSeesWeb
 		}
 		return engineToolDefsSees
@@ -368,6 +401,10 @@ type toolArgs struct {
 	Args flexStrings `json:"args"`
 	// check_page
 	WaitSeconds flexFloat `json:"wait_seconds"`
+	// check_page in set 7, read only there (scrollArgs), so the older sets read what they're
+	// given as they always did: these take anything.
+	ScrollTo json.RawMessage `json:"scroll_to"`
+	FullPage json.RawMessage `json:"full_page"`
 	// ask_computer
 	Task     string `json:"task"`
 	Model    string `json:"model"`

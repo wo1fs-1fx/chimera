@@ -4374,14 +4374,18 @@ function railConnectors(eng, task) {
     const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
+    // Tool set 7 (Dec 9) has set 6's names with a check_page that scrolls (engine_tools_page_scroll.go):
+    // a chat on an older set is told by the set's number.
+    const scrolls = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("check_page") && (s.tool_set || 0) < 7 && (eng.tool_set || 0) >= 7);
     let upd = "";
     if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
-    else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (scrolls) upd = `Its check_page sees only the top of a page: updating it lets check_page scroll down one${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length) || sight) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)

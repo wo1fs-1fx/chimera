@@ -89,7 +89,8 @@ func TestToolSetOneStaysAsItWent(t *testing.T) {
 	if !strings.HasPrefix(string(engineToolDefsEdit), strings.TrimSuffix(string(engineToolDefsSkills), "\n]")) {
 		t.Fatal("set 4 doesn't start with set 3's nine, as they were")
 	}
-	if toolSetVersion != toolSetWeb || toolDefTokens != toolDefTokensFor(toolSetWeb) || toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
+	if toolSetVersion != toolSetScroll || toolDefTokens != toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
+		toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
 		toolDefTokensFor(toolSetSkills) <= toolDefTokensFor(toolSetMake) || toolDefTokensFor(toolSetMake) <= toolDefTokensFor(toolSetRead) {
 		t.Fatalf("new chats: set %d, %d tokens", toolSetVersion, toolDefTokens)
 	}
@@ -475,9 +476,11 @@ print("rendered")
 	}
 }
 
-// chromeProcesses counts the headless Chromes check_page started (their profile's name).
+// chromeProcesses counts the headless Chromes check_page started in this test run (by their
+// profile's name, started by this process): another run of the tests on this computer, at the
+// same time, starts its own.
 func chromeProcesses() int {
-	out, _ := exec.Command("pgrep", "-f", "chimera-chrome-").Output()
+	out, _ := exec.Command("pgrep", "-P", fmt.Sprint(os.Getpid()), "-f", "chimera-chrome-").Output()
 	return len(strings.Fields(string(out)))
 }
 

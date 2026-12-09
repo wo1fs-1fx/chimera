@@ -27,13 +27,14 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 6 since Dec 2 (set 5 and web_search, read_url); set 5 was set 4 and make_assets,
+// set 7 since Dec 9 (set 6's tools, with a check_page that scrolls and says how tall a
+// page is); set 6 was set 5 and web_search, read_url (Dec 2); set 5 was set 4 and make_assets,
 // asset_status (Nov 30, with the skills that ask for assets listed too); set 4 was set 3 and edit_file; set 3 was set 2 and
 // read_skill, with the skills listed in the note; set 2 the four that read, and
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetWeb
+const toolSetVersion = toolSetScroll
 
 // ChatStart is what a chat began with.
 type ChatStart struct {
@@ -439,7 +440,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 		st.Tools = toolSetVersion
 		st.Sees = sees && seeingSet(st.Tools)
 	}
-	if st.Tools >= toolSetSkills { // sets 3 to 5 list the skills
+	if st.Tools >= toolSetSkills { // sets 3 and on list the skills
 		st.Skills = g.app.skillIndexFor(st.Tools)
 	}
 	// Skills by /name only (Settings, the default since Dec 2): the note says to use one only when asked.

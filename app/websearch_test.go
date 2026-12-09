@@ -888,7 +888,7 @@ func TestEnginesSearchTheWebThemselves(t *testing.T) {
 	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetWeb]) {
 		t.Fatalf("offered %v", names)
 	}
-	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentenceWeb+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
+	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentenceScroll+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	_, c = ask(s.ID, "use read_url "+w.site.URL+"/article/mars-moons?a=1")
@@ -955,8 +955,8 @@ func TestToolSetSix(t *testing.T) {
 		!strings.HasPrefix(string(toolDefsOf(toolSetWeb, true)), strings.TrimSuffix(string(engineToolDefsSees), "\n]")) {
 		t.Fatal("the seeing twins")
 	}
-	if sha(engineToolDefsAssets) == sha(engineToolDefsWeb) || toolSetVersion != toolSetWeb || strings.Contains(string(engineToolDefsWeb), "Ollama") {
-		t.Fatal("set 6 isn't the newest, or names Ollama")
+	if sha(engineToolDefsAssets) == sha(engineToolDefsWeb) || strings.Contains(string(engineToolDefsWeb), "Ollama") {
+		t.Fatal("set 6 is set 5, or names Ollama")
 	}
 	s := EngineSpec{Name: "Fake Flash"}
 	note := s.modelNoteWith(toolSetWeb, []string{"- alpha: Alpha."}, "")

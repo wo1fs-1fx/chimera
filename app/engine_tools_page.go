@@ -19,7 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	_ "image/png"
+	"image/png"
 	"net"
 	"net/http"
 	"net/url"
@@ -367,7 +367,21 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which page: check_page needs its path in the chat's folder.", "Asked to check a page without saying which", true
 	}
-	full, rel, err := ts.where(a.Path)
+	// Set 7 scrolls (engine_tools_page_scroll.go): scroll_to, full_page and a #id on the path say
+	// where to look. The older sets take the path as it is and look at the top, as they did.
+	scrolls := ts.set >= toolSetScroll
+	var sa scrollAsk
+	pagePath := a.Path
+	if scrolls {
+		var bad string
+		if sa, pagePath, bad = ts.scrollArgs(a); bad != "" {
+			return bad, "Couldn't read what it asked check_page for", true
+		}
+		if strings.TrimSpace(pagePath) == "" {
+			return "Say which page: check_page needs its path in the chat's folder, with the #id after it.", "Asked to check a page without saying which", true
+		}
+	}
+	full, rel, err := ts.where(pagePath)
 	if err != nil {
 		return err.Error(), "Couldn't check " + shownPath(rel, false), true
 	}
@@ -413,6 +427,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	defer srv.Close()
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", ln.Addr().(*net.TCPAddr).Port, tok)
 	pageURL := base + escapePath(rel)
+	if sa.id != "" { // opened with it, as a link to it would: the page's own scripts see it too
+		pageURL += "#" + (&url.URL{Fragment: sa.id}).EscapedFragment()
+	}
 
 	// After the chat read the web, the page reaches only its own folder and code libraries:
 	// what a page told the model can't have it send anything elsewhere (web_guard.go).
@@ -512,14 +529,36 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			_ = json.Unmarshal([]byte(r.Result.Value), &facts)
 		}
 	}
+	// Set 7: how tall it is, scrolled where it was asked to be, and full_page's windows put together.
+	var pl *pagePlace
 	var shot []byte
-	if res, err := cc.call(cctx, "Page.captureScreenshot", map[string]any{"format": "png"}); err == nil {
-		var r struct {
-			Data string `json:"data"`
+	var whole image.Image // full_page's, of more than one window
+	if scrolls {
+		pl = ts.placePage(cctx, cc, sa, rel)
+		if pl.wantsWhole(sa) {
+			if img := ts.wholePage(cctx, cc, pl, rel); img != nil {
+				var buf bytes.Buffer
+				if png.Encode(&buf, img) == nil {
+					shot = buf.Bytes()
+					if pl.windows > 1 {
+						whole = img
+					}
+				}
+			}
 		}
-		if json.Unmarshal(res, &r) == nil {
-			shot, _ = base64.StdEncoding.DecodeString(r.Data)
+	}
+	if shot == nil {
+		if res, err := cc.call(cctx, "Page.captureScreenshot", map[string]any{"format": "png"}); err == nil {
+			var r struct {
+				Data string `json:"data"`
+			}
+			if json.Unmarshal(res, &r) == nil {
+				shot, _ = base64.StdEncoding.DecodeString(r.Data)
+			}
 		}
+	}
+	if pl != nil && pl.ok && pl.from > 0 { // of the top, the text on it (below) says as much
+		pl.text = viewText(cctx, cc, pl)
 	}
 	shotPath := ""
 	if len(shot) > 0 {
@@ -574,6 +613,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if len(facts.Broken) > 0 {
 		fmt.Fprintf(&b, "Pictures that didn't show: %s.\n", "`"+strings.Join(facts.Broken, "`, `")+"`")
 	}
+	if pl != nil {
+		b.WriteString(pl.words(sa, shotPath != ""))
+	}
 	blank := ""
 	if len(shot) > 0 {
 		drawn := 0
@@ -615,15 +657,32 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	// What it looks like: shown to an engine that sees, else when a vision model has room.
 	if len(shot) > 0 && shotPath != "" {
+		var c *shotCopy // full_page's copy, as big as fits in one picture
+		if whole != nil {
+			budget := pageFullTokens
+			if ts.limit > 0 {
+				budget = min(budget, ts.limit)
+			}
+			c = wholeCopy(whole, pl, budget)
+		}
 		if ts.showsPictures() {
-			b.WriteString(ts.showShot(ctx, rel, shotPath) + "\n")
+			if pl != nil {
+				b.WriteString(ts.showShotAs(ctx, "`"+rel+"`"+sa.at(), shotPath, c) + "\n")
+			} else {
+				b.WriteString(ts.showShot(ctx, rel, shotPath) + "\n")
+			}
 		} else {
 			q := strings.TrimSpace(a.Question)
 			if q == "" {
 				q = "What does this page show? Does anything look broken, missing, unstyled, cut off or blank?"
 			}
 			ts.say("Looking at a screenshot of " + rel + "…")
-			ans, who, why := ts.askAboutShot(ctx, shotPath, q)
+			var ans, who, why string
+			if pl != nil {
+				ans, who, why = ts.askAboutShotAs(ctx, shotPath, c, pl.lookWords(c), q)
+			} else {
+				ans, who, why = ts.askAboutShot(ctx, shotPath, q)
+			}
 			switch {
 			case ans != "":
 				fmt.Fprintf(&b, "%s, a vision model on this computer, looked at a screenshot of it and answered:\n%s\n", who, ans)
@@ -660,6 +719,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		short = strings.Join(bits, ", ")
 	case strings.HasPrefix(blank, "looks blank"):
 		short = "no errors, but it looks blank"
+	}
+	if pl != nil {
+		shown += sa.at()
 	}
 	return capResult(strings.TrimRight(b.String(), "\n")), "Checked " + shown + ": " + short, false
 }
@@ -755,17 +817,28 @@ func blankWords(png []byte, hasContent bool) string {
 // newest screenshots, and a later turn sends this one again). It says what was shown, or why
 // nothing was; a screenshot this reply showed already isn't sent again.
 func (ts *toolSet) showShot(ctx context.Context, rel, file string) string {
+	return ts.showShotAs(ctx, "`"+rel+"`", file, nil)
+}
+
+// showShotAs is showShot for a screenshot of what (its path, and in set 7 where it was looked at),
+// with a copy made already (full_page's: c) or made here from the file (nil).
+func (ts *toolSet) showShotAs(ctx context.Context, what, file string, c *shotCopy) string {
 	if !ts.sees {
 		return "The screenshot can't be shown to you in this reply: " + strings.TrimSuffix(ts.blind, ".") + "."
 	}
-	st, err := os.Stat(file)
-	if err != nil {
-		return "The screenshot couldn't be shown to you (" + err.Error() + ")."
-	}
-	x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
-	data, w, h, _, err := engineCopy(ctx, file, x)
-	if err != nil {
-		return "The screenshot couldn't be shown to you (" + strings.TrimSuffix(err.Error(), ".") + ")."
+	var data []byte
+	var w, h int
+	if c != nil {
+		data, w, h = c.data, c.w, c.h
+	} else {
+		st, err := os.Stat(file)
+		if err != nil {
+			return "The screenshot couldn't be shown to you (" + err.Error() + ")."
+		}
+		x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
+		if data, w, h, _, err = engineCopy(ctx, file, x); err != nil {
+			return "The screenshot couldn't be shown to you (" + strings.TrimSuffix(err.Error(), ".") + ")."
+		}
 	}
 	p, err := ts.pictures.keep(data, w, h, "", ts.limit)
 	if err != nil {
@@ -777,8 +850,11 @@ func (ts *toolSet) showShot(ctx context.Context, rel, file string) string {
 	if was, ok := ts.shown[p.Sum]; ok {
 		return "The screenshot looks just like " + was + ", which was shown to you earlier in this reply, above."
 	}
-	ts.shown[p.Sum] = "the screenshot of `" + rel + "`"
+	ts.shown[p.Sum] = "the screenshot of " + what
 	ts.lastPic = &p
+	if c != nil {
+		return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels%s.", w, h, c.says)
+	}
 	return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels (the page ran at %d × %d).", w, h, pageW, pageH)
 }
 
@@ -786,6 +862,12 @@ func (ts *toolSet) showShot(ctx context.Context, rel, file string) string {
 // look_at rule: only if Ollama has it loaded now (visionLoaded) or there's room
 // beside the engine. It gives the answer and the model, or why nothing looked.
 func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, model, why string) {
+	return ts.askAboutShotAs(ctx, file, nil, fmt.Sprintf("This is a screenshot of a web page, %d × %d, a few seconds after it loaded.", pageW, pageH), q)
+}
+
+// askAboutShotAs is askAboutShot with what the model is told the screenshot is of, and a copy
+// made already (full_page's: c) or made here from the file (nil).
+func (ts *toolSet) askAboutShotAs(ctx context.Context, file string, c *shotCopy, what, q string) (answer, model, why string) {
 	if ts.app == nil {
 		return "", "", "there's no vision model here"
 	}
@@ -805,16 +887,20 @@ func (ts *toolSet) askAboutShot(ctx context.Context, file, q string) (answer, mo
 				m.Name, ts.engine, w)
 		}
 	}
-	st, err := os.Stat(file)
-	if err != nil {
-		return "", "", err.Error()
+	var data []byte
+	if c != nil {
+		data = c.data
+	} else {
+		st, err := os.Stat(file)
+		if err != nil {
+			return "", "", err.Error()
+		}
+		x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
+		if data, _, _, err = visionCopy(ctx, file, x); err != nil {
+			return "", "", "the screenshot couldn't be read (" + err.Error() + ")"
+		}
 	}
-	x := readFacts(file, filepath.Base(file), st.Size(), func(string) bool { return false })
-	data, _, _, err := visionCopy(ctx, file, x)
-	if err != nil {
-		return "", "", "the screenshot couldn't be read (" + err.Error() + ")"
-	}
-	prompt := fmt.Sprintf("This is a screenshot of a web page, %d × %d, a few seconds after it loaded. %s\nAnswer in plain words, in at most 150 words.", pageW, pageH, q)
+	prompt := what + " " + q + "\nAnswer in plain words, in at most 150 words."
 	lctx, cancel := context.WithTimeout(ctx, lookTime)
 	defer cancel()
 	ans, err := client.ChatImageN(lctx, m.Name, lookAtSystem, prompt, data, nil, 600)

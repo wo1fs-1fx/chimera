@@ -261,6 +261,19 @@ check(doms["#rail-model"]._html.includes("This chat's pictures go to it as a lin
 chat.sess = begun({ note_for: "ds" });
 page.railModel(blindQw, false);
 check(!doms["#rail-model"]._html.includes("go to it as a line"), "Model: not for a chat begun elsewhere");
+// Tool set 7 (Dec 9) has set 6's names, with a check_page that scrolls: a chat on an older set is
+// offered the update by the set's number, as one missing tools is by their names.
+const fourteen = ["list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"];
+const seven = { id: "qw", name: "Fake Next", model: "engine:qw", tools: true, tool_names: fourteen, tool_set: 7 };
+const onSet = (set, names = fourteen, more = {}) => ({ id: "c1", loaded: true, note_for: "qw", tools: true, tool_names: names, tool_set: set, ...more });
+h = connectors(seven, onSet(6));
+has(h, ["Its check_page sees only the top of a page: updating it lets check_page scroll down one. Fake Next then reads the whole chat again once.", 'data-rail-act="update"'], "a set 6 chat, its names the same");
+h = connectors(seven, onSet(7));
+check(!h.includes('data-rail-act="update"') && !h.includes("scroll down"), `a set 7 chat: nothing to update: ${h}`);
+has(connectors(seven, onSet(5, fourteen.slice(0, 12))), ["It started with 12 tools: updating it adds web_search and read_url, lets check_page scroll down its pages. "], "a set 5 chat");
+check(!connectors(seven, onSet(6, fourteen, { note_for: "ds" })).includes("scroll down"), "a chat begun on another engine (its next reply starts it anew)");
+check(!connectors({ ...seven, tool_set: 6 }, onSet(6)).includes('data-rail-act="update"'), "an engine whose newest set is 6");
+check(!connectors(seven, onSet(6, fourteen, { tools: false })).includes("scroll down"), "a chat without its tools");
 
 // ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
 const span = (eng, sess, pictures = true) => {
