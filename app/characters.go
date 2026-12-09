@@ -342,8 +342,8 @@ func characterSheet(made []madeCharacter, failed []string) string {
 		if len(bones) > 0 {
 			fmt.Fprintf(&b, " Bones include %s.", strings.Join(bones, ", "))
 		}
-		if c.Warning != "" {
-			fmt.Fprintf(&b, " The rigging tool warned: %s", c.Warning)
+		if c.Warning != "" { // the rigging tool's warning, and what the check of its drawing said
+			fmt.Fprintf(&b, " Note: %s", c.Warning)
 		}
 	}
 	for _, f := range failed {

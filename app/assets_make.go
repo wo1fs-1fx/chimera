@@ -56,7 +56,7 @@ func (m assetMaker) has(kind string) bool {
 		return m.Image != ""
 	case "mesh":
 		return m.Mesh != ""
-	case "look":
+	case "look", "check": // a check may ask another computer itself (assets_check.go)
 		return m.Device == ""
 	}
 	return false
@@ -241,25 +241,31 @@ type assetJob struct {
 	mesh    []byte
 	facing  string
 	grip    *[2]float64
-	redrawn bool // a vehicle drawn at an angle is drawn once more
-	unseen  bool // a weapon or vehicle the vision model didn't look at (no room beside a running engine, or no answer)
-	sizing  bool // finishing started
+	redrawn bool   // a vehicle drawn at an angle is drawn once more
+	drawn   int    // how many times a character was drawn (again when one had extra arms)
+	drewOn  string // the computer that drew it last
+	armsSay string // what the check of its drawing leaves to say
+	unseen  bool   // a weapon or vehicle the vision model didn't look at (no room beside a running engine, or no answer)
+	sizing  bool   // finishing started
 	part    float64
 	where   []string
 }
 
 type assetStep struct {
 	job   *assetJob
-	kind  string // draw, rig, picture, mesh, look
+	kind  string // draw, check, rig, picture, mesh, look
 	avoid map[string]bool
 }
 
 type assetRun struct {
-	run      assetHeadRunner
-	makers   []assetMaker
-	blender  string
-	pose     []byte // the rig's pose picture
-	look     func(ctx context.Context, kind string, cut []byte) (assetSeen, bool)
+	run     assetHeadRunner
+	makers  []assetMaker
+	blender string
+	pose    []byte // the rig's pose picture
+	look    func(ctx context.Context, kind string, cut []byte) (assetSeen, bool)
+	// check counts the arms and hands on a character's drawing (nil: drawings aren't
+	// checked); one with extra arms is drawn again (assets_check.go).
+	check    func(ctx context.Context, drawing []byte) (characterCount, bool)
 	finish   func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
 	progress func(string, float64)
 	// lookRoom says whether the vision model has room now beside what runs here (nil:
@@ -287,18 +293,18 @@ type assetRun struct {
 	last     time.Time
 }
 
-var stepWords = map[string]string{"draw": "drawing", "rig": "rigging", "picture": "picture of", "mesh": "3D of", "look": "looking at"}
+var stepWords = map[string]string{"draw": "drawing", "check": "checking the drawing of", "rig": "rigging", "picture": "picture of", "mesh": "3D of", "look": "looking at"}
 
 // lookRoomPoll is how often the look lane asks again whether the vision model has room.
 const lookRoomPoll = 2 * time.Second
 
 func (s *assetStep) canRun(m assetMaker, r *assetRun) bool {
-	if s.avoid[m.Device] || m.Looker && s.kind != "look" || !m.has(s.kind) {
+	if s.avoid[m.Device] || m.Looker && s.kind != "look" && s.kind != "check" || !m.has(s.kind) {
 		return false
 	}
 	// While an engine writes here, this computer leaves the pictures and 3D shapes to
 	// the others that can make them, and rigs only (the rig Head is its own).
-	if m.Device == "" && s.kind != "look" && s.kind != "rig" && r != nil && r.spare != nil && r.spare() {
+	if m.Device == "" && s.kind != "look" && s.kind != "check" && s.kind != "rig" && r != nil && r.spare != nil && r.spare() {
 		for _, o := range r.makers {
 			if o.Device != "" && !s.avoid[o.Device] && o.has(s.kind) {
 				return false
@@ -342,7 +348,7 @@ func (r *assetRun) Make(ctx context.Context, asks []assetAsk) []*assetJob {
 	r.setup()
 	r.mu.Lock()
 	r.ctx = ctx
-	if r.look != nil { // this computer's looks go in a lane of their own
+	if r.look != nil || r.check != nil { // this computer's looks and checks go in a lane of their own
 		r.makers = append(r.makers, assetMaker{Name: "this computer", Looker: true})
 	}
 	r.mu.Unlock()
@@ -399,6 +405,10 @@ func (r *assetRun) pushLocked(s *assetStep) {
 		r.lookedLocked(s.job, assetSeen{}, false)
 		return
 	}
+	if s.kind == "check" {
+		r.checkedLocked(s.job, characterCount{}, false)
+		return
+	}
 	what := map[string]string{"draw": "drawing tool", "rig": "rigging tool", "picture": "picture tool", "mesh": "3D tool"}[s.kind]
 	r.failLocked(s.job, fmt.Errorf("no %s online can make it", what))
 }
@@ -409,7 +419,7 @@ func (r *assetRun) pushLocked(s *assetStep) {
 // character before a 3D shape another computer could make), then one finishing an asset
 // before one starting another, then in the order asked.
 func (r *assetRun) nextLocked(m assetMaker) *assetStep {
-	rank := map[string]int{"look": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2}
+	rank := map[string]int{"look": 0, "check": 0, "rig": 1, "mesh": 1, "draw": 2, "picture": 2}
 	only := func(s *assetStep) bool {
 		return !slices.ContainsFunc(r.makers, func(o assetMaker) bool { return o.lane() != m.lane() && s.canRun(o, r) })
 	}
@@ -422,7 +432,9 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 			hungry[o.Device] = true
 		}
 	}
-	feeds := func(s *assetStep) bool { return len(hungry) > 0 && s.kind == "picture" && budgetClass(s.job.made.Kind) == 1 }
+	feeds := func(s *assetStep) bool {
+		return len(hungry) > 0 && s.kind == "picture" && budgetClass(s.job.made.Kind) == 1
+	}
 	type key struct {
 		look, feeds, only bool
 		rank, idx         int
@@ -446,7 +458,7 @@ func (r *assetRun) nextLocked(m assetMaker) *assetStep {
 		if !s.canRun(m, r) {
 			continue
 		}
-		k := key{s.kind == "look", feeds(s), only(s), rank[s.kind], s.job.idx}
+		k := key{s.kind == "look" || s.kind == "check", feeds(s), only(s), rank[s.kind], s.job.idx}
 		if best < 0 || before(k, bk) {
 			best, bk = i, k
 		}
@@ -526,6 +538,8 @@ func (r *assetRun) work(m assetMaker) {
 		case r.ctx.Err() != nil:
 		case s.kind == "look":
 			r.lookedLocked(s.job, seen, looked)
+		case s.kind == "check":
+			r.checkedLocked(s.job, seen.Count, looked)
 		case err != nil:
 			log.Printf("assets: %s failed on %s: %v", doing, where, err)
 			s.avoid[m.Device] = true
@@ -537,6 +551,9 @@ func (r *assetRun) work(m assetMaker) {
 		default:
 			if !slices.Contains(s.job.where, where) {
 				s.job.where = append(s.job.where, where)
+			}
+			if s.kind == "draw" {
+				s.job.drewOn = m.Device
 			}
 			r.advanceLocked(s, files, summary)
 		}
@@ -551,6 +568,8 @@ func stepPart(kind string, f float64) float64 {
 	switch kind {
 	case "draw":
 		return 0.2 * f
+	case "check":
+		return 0.2
 	case "rig":
 		return 0.2 + 0.8*f
 	case "picture":
@@ -575,6 +594,8 @@ func (r *assetRun) runStep(m assetMaker, s *assetStep, progress func(string, flo
 		files, summary, err = r.run(r.ctx, m, m.Mesh, assetInput("make a 3D mesh", map[string]any{"texture": false}, j.made.Name+".png", j.made.Picture), progress)
 	case "look":
 		seen, looked = r.look(r.ctx, j.made.Kind, j.cut)
+	case "check":
+		seen.Count, looked = r.check(r.ctx, j.made.Picture)
 	}
 	return
 }
@@ -599,6 +620,11 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 			r.failLocked(j, errors.New("the picture tool made no picture"))
 			return
 		}
+		j.drawn++
+		if r.check != nil && armsAsked(j.made.Look) <= 2 {
+			r.pushLocked(&assetStep{job: j, kind: "check", avoid: map[string]bool{}})
+			return
+		}
 		r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
 	case "rig":
 		glb := firstFile(files, isGLB)
@@ -616,6 +642,9 @@ func (r *assetRun) advanceLocked(s *assetStep, files []StepFile, summary string)
 		j.made.Poses = firstFile(files, func(f StepFile) bool { return strings.HasSuffix(strings.ToLower(f.Name), "_poses.png") })
 		if i := strings.Index(summary, "Warning: "); i >= 0 {
 			j.made.Warning = strings.TrimSpace(summary[i+len("Warning: "):])
+		}
+		if j.armsSay != "" {
+			j.made.Warning = strings.TrimSpace(j.made.Warning + " " + j.armsSay)
 		}
 		r.doneLocked(j)
 	case "picture":
@@ -658,6 +687,35 @@ func (r *assetRun) lookedLocked(j *assetJob, seen assetSeen, ok bool) {
 		j.unseen = true
 	}
 	r.pushLocked(&assetStep{job: j, kind: "mesh", avoid: map[string]bool{}})
+}
+
+// checkedLocked takes what the vision model counted on a character's drawing: one with
+// extra arms is drawn again, by another computer when one can (the one that drew it may
+// draw it the same way), up to characterRedraws times; then it's rigged.
+func (r *assetRun) checkedLocked(j *assetJob, c characterCount, ok bool) {
+	switch {
+	case !ok:
+		log.Printf("assets: %s's drawing wasn't checked for extra arms: no vision model could look at it", j.made.Name)
+		j.armsSay = "Its drawing wasn't checked for extra arms (no vision model could look at it then)."
+	case c.extra() && j.drawn <= characterRedraws:
+		log.Printf("assets: %s was drawn with %d arms and %d hands (counted by %s), so it's drawn again", j.made.Name, c.Arms, c.Hands, c.By)
+		// Not onto this computer while an engine writes here (spare): it leaves drawing to others.
+		avoid, spare := map[string]bool{}, r.spare != nil && r.spare()
+		if slices.ContainsFunc(r.makers, func(o assetMaker) bool {
+			return !o.Looker && o.Device != j.drewOn && o.has("draw") && !(o.Device == "" && spare)
+		}) {
+			avoid[j.drewOn] = true
+		}
+		j.part = 0
+		r.pushLocked(&assetStep{job: j, kind: "draw", avoid: avoid})
+		return
+	case c.extra():
+		log.Printf("assets: %s still has %d arms and %d hands after %d drawings (counted by %s); rigging the last", j.made.Name, c.Arms, c.Hands, j.drawn, c.By)
+		j.armsSay = fmt.Sprintf("It was drawn %d times and each drawing had extra arms or hands (the last, %d arms and %d hands), so the model may have them too.", j.drawn, c.Arms, c.Hands)
+	default:
+		j.armsSay = ""
+	}
+	r.pushLocked(&assetStep{job: j, kind: "rig", avoid: map[string]bool{}})
 }
 
 // prepare cuts a prop's picture out and queues a look at it, or its mesh.
@@ -854,6 +912,8 @@ type assetSeen struct {
 	Facing string // left, right or up: where its front or tip points
 	Grip   *[2]float64
 	SideOn bool // drawn exactly from the side
+	// Count is what a check counted on a character's drawing (a "check" step).
+	Count characterCount
 }
 
 // lookRoom says whether the vision model could look now beside what runs here: it's

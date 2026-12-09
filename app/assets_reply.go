@@ -161,6 +161,11 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		if _, ok := g.app.describeModel(); ok {
 			run.look, run.lookRoom = g.app.lookAtAsset, g.app.lookRoom
 		}
+		if g.app.canCheckCharacters(scope) {
+			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
+				return g.app.checkCharacter(ctx, scope, drawing)
+			}
+		}
 		jobs = run.Make(ctx, toMake)
 	}
 	byName := map[string]*assetJob{}

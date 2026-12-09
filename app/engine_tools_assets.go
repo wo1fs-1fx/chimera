@@ -341,6 +341,11 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		if _, ok := app.describeModel(); ok {
 			run.look, run.lookRoom = app.lookAtAsset, app.lookRoom
 		}
+		if scope := ea.scope; app.canCheckCharacters(scope) {
+			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
+				return app.checkCharacter(ctx, scope, drawing)
+			}
+		}
 		run.setup()
 		job.run = run
 		go ea.make(ctx, job, toMake)
@@ -663,7 +668,7 @@ func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 	return rel
 }
 
-var stepWordsNow = map[string]string{"draw": "drawing it", "rig": "rigging it", "picture": "its picture", "mesh": "its 3D shape",
+var stepWordsNow = map[string]string{"draw": "drawing it", "check": "checking its drawing for extra arms", "rig": "rigging it", "picture": "its picture", "mesh": "its 3D shape",
 	"look": "a look at its picture", "finish": "finishing it in Blender"}
 
 func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string, bool) {

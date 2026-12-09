@@ -101,7 +101,7 @@ func TestTheRigHeadComesWithItsTemplate(t *testing.T) {
 		Pose    string `json:"pose_picture"`
 		GPU     bool   `json:"gpu"`
 	}
-	if json.Unmarshal(files["plugin.json"], &m) != nil || m.Version != "0.2.1" || !m.GPU || len(files[m.Pose]) == 0 {
+	if json.Unmarshal(files["plugin.json"], &m) != nil || m.Version != "0.2.2" || !m.GPU || len(files[m.Pose]) == 0 {
 		t.Errorf("plugin.json: %+v", m)
 	}
 	mac, _ := builtinHeads.ReadFile("builtin-heads/hunyuan3d-mac/run.py")

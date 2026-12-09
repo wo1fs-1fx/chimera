@@ -2,7 +2,7 @@
   "chimera_plugin": 1,
   "id": "rig-transfer",
   "name": "Rigging and animations",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "summary": "Rigs a figure from its front picture: a skeleton, skinning and animations, copied from a base rig.",
   "when_to_use": "Someone attaches a front picture of a character and asks to rig it, give it a skeleton and animations, or make it a rigged, animated or playable character.",
   "when_not_to_use": "Objects or vehicles (a 3D model Head does those), new pictures, questions about a picture, anything that wants words back.",

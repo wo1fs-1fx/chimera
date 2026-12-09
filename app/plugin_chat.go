@@ -743,6 +743,25 @@ func (a *App) modelInUse(m ModelInfo) bool {
 	return false
 }
 
+// ollamaHas says whether Ollama here has the model loaded now (not sure: yes).
+func (a *App) ollamaHas(model string) bool {
+	if a.ollama == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loaded, err := a.ollama.Client().PS(ctx)
+	if err != nil {
+		return true
+	}
+	for _, l := range loaded {
+		if normModel(l.Name) == normModel(model) || normModel(l.Model) == normModel(model) {
+			return true
+		}
+	}
+	return false
+}
+
 // readPluginOptions asks the fastest model on this computer, with thinking off,
 // to turn the request into the plugin's options. Anything it can't do (no schema,
 // no model, a bad answer) means the defaults. A model loaded just for this is

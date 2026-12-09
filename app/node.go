@@ -760,7 +760,11 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
 		opts := stepOptions(a)
-		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: "15m", Think: a.Think, NoShift: a.NoShift}
+		keep := "15m"
+		if a.KeepAlive != "" && !n.app.ollamaHas(a.Model) { // loaded just for this step: let it go as asked
+			keep = a.KeepAlive
+		}
+		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: keep, Think: a.Think, NoShift: a.NoShift}
 		stats, err := n.app.ollama.Client().ChatStreamTurn(ctx, a.Model, a.Messages, turn, func(cs, ts string) {
 			out.add(cs, ts)
 			n.mu.Lock()

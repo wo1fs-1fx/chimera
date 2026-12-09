@@ -205,6 +205,7 @@ type hubStep struct {
 	NeedCaps       []string // e.g. vision
 	NeedCtx        int      // tokens of context the step needs
 	Format         json.RawMessage
+	KeepAlive      string // how long the worker's Ollama keeps the model after it ("" is its usual 15 minutes)
 	Kind           string // chat (default), run_python, run_blender, run_plugin
 	Script         string
 	Plugin         string          // run_plugin: which plugin
@@ -1280,8 +1281,9 @@ type Assignment struct {
 	Options         map[string]any  `json:"options,omitempty"`
 	Format          json.RawMessage `json:"format,omitempty"`
 	NumCtx          int             `json:"num_ctx,omitempty"`
-	Think           string          `json:"think,omitempty"`    // a chat's Thinking choice (chatTurn)
-	NoShift         bool            `json:"no_shift,omitempty"` // stop when the window is full (chatTurn)
+	Think           string          `json:"think,omitempty"`      // a chat's Thinking choice (chatTurn)
+	NoShift         bool            `json:"no_shift,omitempty"`   // stop when the window is full (chatTurn)
+	KeepAlive       string          `json:"keep_alive,omitempty"` // hubStep.KeepAlive
 	Script          string          `json:"script,omitempty"`
 	Plugin          string          `json:"plugin,omitempty"`
 	Input           json.RawMessage `json:"input,omitempty"`
@@ -1310,7 +1312,7 @@ func ctxBucket(need, max int) int {
 
 func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 	a := Assignment{StepID: st.ID, Kind: st.Kind, Model: st.RunModel, Messages: st.Messages, Options: st.Options,
-		Format: st.Format, Script: st.Script, Plugin: st.Plugin, Input: st.Input, Purpose: st.Purpose,
+		Format: st.Format, KeepAlive: st.KeepAlive, Script: st.Script, Plugin: st.Plugin, Input: st.Input, Purpose: st.Purpose,
 		Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
 	if st.Internal {
 		a.Requester, a.RequesterDevice = "the network", "library"
@@ -1562,6 +1564,12 @@ type submitReq struct {
 	// worker from before them runs the model as it always did, and the hub says so.
 	Think   string `json:"think,omitempty"`
 	NoShift bool   `json:"no_shift,omitempty"`
+
+	// KeepAlive asks the worker to let its model go sooner than its usual 15 minutes after a
+	// chat step ("0s": straight after), when the model wasn't loaded before the step: a
+	// character's drawing checked on another computer mustn't leave a vision model in its
+	// memory beside its next 3D job (assets_check.go). Older workers keep their 15 minutes.
+	KeepAlive string `json:"keep_alive,omitempty"`
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
@@ -1569,6 +1577,15 @@ type submitReq struct {
 // passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
 // computer is given a step that has them.
 var chimeraCan = []string{"think", "no_shift", "images"}
+
+// keepAliveOK is a step's keep_alive if it's a duration of an hour or less, else "".
+func keepAliveOK(s string) string {
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil || d < 0 || d > time.Hour {
+		return ""
+	}
+	return d.String()
+}
 
 // stepImages says whether a step's messages carry pictures.
 func stepImages(msgs []ChatMessage) bool {
@@ -1637,7 +1654,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		Model: model, Target: req.Target, Private: req.Private,
 		Messages: req.Messages, Options: req.Options, Prefer: req.Prefer, PreferModel: strings.TrimSpace(req.PreferModel), NeedCaps: req.NeedCaps,
 		NeedCtx: req.NeedCtx, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID,
-		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift,
+		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift, KeepAlive: keepAliveOK(req.KeepAlive),
 		Status: "queued", Created: time.Now(), Exclude: map[string]bool{},
 		subs: map[chan hubEvent]struct{}{},
 	}

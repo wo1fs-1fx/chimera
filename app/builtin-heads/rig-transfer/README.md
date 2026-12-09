@@ -71,6 +71,9 @@ Hunyuan3D builds the bare shape from the cut-out picture, untextured: the paint 
 here. Blender thins it to 40,000 triangles, unwraps it, turns it to face front and places it where
 the template stands (pixel for pixel when the picture was drawn over the template's),
 copies each vertex's bone weights from the nearest point of the template's body, cuts faces that fuse
-a forearm to the hips or legs, and keeps four weights per vertex. The front is painted from the
+a forearm to the hips or legs, gives most of each finger bone's weight to its hand, and keeps four
+weights per vertex. A generated hand's fingers are seldom where the template's are, so its fingers
+curl a third as far as the template's: a fist no longer crumples a mitten hand into a lump, or
+wraps a long claw round on itself. The front is painted from the
 picture, the sides and back from colours spread over the surface, into one matte texture. The
 template's animations come along in the GLB.

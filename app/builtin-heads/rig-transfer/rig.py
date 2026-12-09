@@ -12,8 +12,9 @@ result.json beside job.json.
    template's own (same frame) is placed pixel for pixel, so a helmet or a plume doesn't shrink
    the body.
 2. Copies each vertex's bone weights from the nearest point of the template's body facing the
-   same way, cuts faces that fuse a forearm or hand to the hips or legs, evens the weights out and
-   keeps the four strongest (all three.js uses).
+   same way, cuts faces that fuse a forearm or hand to the hips or legs, evens the weights out,
+   gives most of each finger bone's weight to its hand (FINGER_KEEP) and keeps the four strongest
+   (all three.js uses).
 3. Paints the front from the picture; the sides and back take the colours spread from the front
    over the surface. Baked into one matte texture.
 4. Exports a GLB with the template's animations, and a sheet of poses."""
@@ -30,6 +31,15 @@ ARM = ("lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky", "ForeArm
 LOW = ("pelvis", "spine_01", "thigh", "calf", "Hips", "UpLeg", "Leg")
 TEXTURE = 2048
 MOST = 40000  # triangles kept of the 3D Head's shape
+# FINGER_KEEP is the share of a finger bone's weight a vertex keeps; the rest goes to its hand.
+# A generated hand's fingers are seldom where the template's are, and some hands are much longer:
+# with all of it, a fist crumpled a mitten hand into a lump, and a zombie's long claw wrapped
+# round on itself in a sword swing. With 35% the fingers curl a third as far: on six characters
+# the hands' worst stretch in their clips fell or held (the ranger's from 80 to 33 mm, the
+# knight's from 63 to 48), with no U-shaped claw left; half did worse on a skeleton, and moving
+# all of it to the hand left shards at the wrist (Dec 8).
+FINGER_KEEP = 0.35
+FINGER_WORDS = ("thumb", "index", "middle", "ring", "pinky")
 
 
 def progress(fraction, message):
@@ -110,6 +120,23 @@ def smooth(ob):
     me.update()
 
 
+def hands_of(rig):
+    """Each finger bone's hand: the nearest bone above it named for a hand and not a finger
+    (index_02_l's is hand_l; Mixamo's LeftHandIndex2's is LeftHand)."""
+    def finger(name):
+        return any(w in name.lower() for w in FINGER_WORDS)
+    out = {}
+    for b in rig.data.bones:
+        if not finger(b.name):
+            continue
+        p = b.parent
+        while p is not None and (finger(p.name) or "hand" not in p.name.lower()):
+            p = p.parent
+        if p is not None:
+            out[b.name] = p.name
+    return out
+
+
 class Source:
     """The template body's surface with its bone weights, for nearest-point lookups."""
 
@@ -129,6 +156,8 @@ class Source:
             tris += [tuple(base + i for i in t.vertices) for t in ob.data.loop_triangles]
         self.tris = [t for t in tris if all(self.weights[i] for i in t)]
         self.bvh = BVHTree.FromPolygons(self.points, self.tris)
+        self.hand_of = hands_of(rig)
+
 
     def nearest(self, p, normal=None):
         loc, nrm, idx, dist = self.bvh.find_nearest(p)
@@ -279,6 +308,12 @@ def skin(ob, source):
                     mix[k] = mix.get(k, 0.0) + v * share
             new.append(mix)
         weights = new
+    for w in weights:
+        for name in [k for k in w if k in source.hand_of]:
+            moved = w[name] * (1 - FINGER_KEEP)
+            w[name] -= moved
+            hand = source.hand_of[name]
+            w[hand] = w.get(hand, 0.0) + moved
     groups = {}
     for v in me.vertices:
         top = sorted(weights[of[v.index]].items(), key=lambda kv: -kv[1])[:4]
@@ -298,7 +333,7 @@ def skin(ob, source):
         bm.free()
         me.update()
     dists.sort()
-    return {"fit_mm": round(1000 * sum(dists) / len(dists), 1), "bones": len(groups), "cut_faces": len(fused)}
+    return {"fit_mm": round(1000 * sum(dists) / len(dists), 1), "bones": len(groups), "cut_faces": len(fused), "finger_keep": FINGER_KEEP}
 
 
 def front_weights(me):
