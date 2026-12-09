@@ -189,7 +189,9 @@ func (g *GenManager) applyDocs(ctx context.Context, gen *generation, history []C
 var docCiteRe = regexp.MustCompile(`\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]`)
 
 // docCites is the passage numbers a reply cites ([2], [1, 3], [2-4]; not a link's [1](…)),
-// and those among them it wasn't given (n passages).
+// and those among them it wasn't given (n passages). Only its words count (replyProse): its
+// code blocks, a page written out without a fence and inline code are left out, so a script's
+// a[1] or a dither matrix's [0, 8, 2, 10] cites nothing (app.js citesIn reads them the same).
 func docCites(content string, n int) (cited, unknown []int) {
 	seen := map[int]bool{}
 	add := func(k int) {
@@ -203,22 +205,24 @@ func docCites(content string, n int) (cited, unknown []int) {
 			unknown = append(unknown, k)
 		}
 	}
-	for _, m := range docCiteRe.FindAllStringSubmatchIndex(content, -1) {
-		if m[1] < len(content) && content[m[1]] == '(' { // a Markdown link
-			continue
-		}
-		for _, part := range strings.Split(content[m[2]:m[3]], ",") {
-			part = strings.TrimSpace(part)
-			if a, b, ok := strings.Cut(strings.ReplaceAll(part, "–", "-"), "-"); ok {
-				x, _ := strconv.Atoi(strings.TrimSpace(a))
-				y, _ := strconv.Atoi(strings.TrimSpace(b))
-				for k := x; k <= y && k-x < 20; k++ {
-					add(k)
-				}
+	for _, prose := range replyProse(content) {
+		for _, m := range docCiteRe.FindAllStringSubmatchIndex(prose, -1) {
+			if m[1] < len(prose) && prose[m[1]] == '(' { // a Markdown link
 				continue
 			}
-			k, _ := strconv.Atoi(part)
-			add(k)
+			for _, part := range strings.Split(prose[m[2]:m[3]], ",") {
+				part = strings.TrimSpace(part)
+				if a, b, ok := strings.Cut(strings.ReplaceAll(part, "–", "-"), "-"); ok {
+					x, _ := strconv.Atoi(strings.TrimSpace(a))
+					y, _ := strconv.Atoi(strings.TrimSpace(b))
+					for k := x; k <= y && k-x < 20; k++ {
+						add(k)
+					}
+					continue
+				}
+				k, _ := strconv.Atoi(part)
+				add(k)
+			}
 		}
 	}
 	return cited, unknown

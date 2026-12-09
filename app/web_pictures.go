@@ -108,7 +108,8 @@ var (
 
 // replyProse is a reply's words outside its code, as the page reads them (app.js messageParts
 // and mdInline): fenced blocks (one left open runs to the end), a page written out without a
-// fence, and inline code are left out.
+// fence, and inline code are left out. The pictures a reply asks for and the passages it cites
+// (docCites) are read from these.
 func replyProse(content string) []string {
 	text := strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n")
 	if !picFenceLineRe.MatchString(text) {

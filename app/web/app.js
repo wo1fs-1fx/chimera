@@ -2888,7 +2888,7 @@ function fillAssistant(el, m) {
   const kept = heldCode(body); // and when it's done, as you left it
   body.innerHTML = html + filesHTML(m) + pagesHTML(m, held);
   holdCode(body, kept);
-  citeChips(el, body);
+  citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
   if (live && m._assets) meta.innerHTML = `${esc(m._runner || "Sending…")}<span class="assets-line">${esc(m._assets)}</span>`;
   else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
@@ -6295,19 +6295,32 @@ function expandCite(s) {
   }
   return out;
 }
-function citeChips(el, body) {
+// Only the numbers its words cite outside its code (citesIn) become chips, and none inside code
+// as it's drawn. A page written out without a fence that never got to its end is drawn as words
+// once the reply is done, but it's code all the same: nothing from where it starts gets one.
+function citeChips(el, body, text) {
   const hits = prevHits(el);
   if (!hits.length) return;
-  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest("pre, code, a, .cite") ? NodeFilter.FILTER_REJECT : /\[\d/.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+  const cited = citesIn(text, hits.length);
+  if (!cited.length) return;
+  const open = messageParts(text, true).some((p) => p.bare && !p.closed);
+  const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   const nodes = [];
-  while (walk.nextNode()) nodes.push(walk.currentNode);
+  while (walk.nextNode()) {
+    const t = walk.currentNode, at = open ? t.data.search(/<!doctype html/i) : -1;
+    if (!t.parentElement.closest("pre, code, a, .cite") && /\[\d/.test(at < 0 ? t.data : t.data.slice(0, at))) {
+      if (at > 0) t.splitText(at); // the words before the page stay in t
+      nodes.push(t);
+    }
+    if (at >= 0) break;
+  }
   for (const t of nodes) {
     const parts = t.data.split(/(\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\])/);
     if (parts.length < 2) continue;
     const frag = document.createDocumentFragment();
     for (const part of parts) {
       const mm = /^\[(.+)\]$/.exec(part), nums = mm ? expandCite(mm[1]) : [];
-      if (!nums.length || nums.some((n) => n < 1 || n > hits.length)) { frag.append(part); continue; } // a number it wasn't given stays as written (the note says so)
+      if (!nums.length || nums.some((n) => !cited.includes(n))) { frag.append(part); continue; } // one it wasn't given stays as written (the note says so), as does one its words don't cite
       for (const n of nums) {
         const b = document.createElement("button");
         b.type = "button"; b.className = "cite"; b.dataset.cite = String(n); b.textContent = String(n); b.title = docWhere(hits[n - 1]);
@@ -6318,10 +6331,17 @@ function citeChips(el, body) {
   }
 }
 // The numbers a reply cites ([2], [1, 3], [2-4]; not a link's [1](…)), as the server reads them
-// (docCites) when it saves the reply: until then, read here.
+// (docCites) when it saves the reply: until then, read here. Only its words count, as
+// replyProse splits them: its code blocks (one left open runs to the end), a page written out
+// without a fence, finished or not (messageParts as it's written), and inline code (mdInline's)
+// are left out, so a script's a[1] cites nothing.
 function citesIn(text, n) {
   const out = [];
-  for (const mm of text.matchAll(/\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?!\()/g)) for (const k of expandCite(mm[1])) if (k >= 1 && k <= n && !out.includes(k)) out.push(k);
+  for (const p of messageParts(text, true)) {
+    if (isCodePart(p)) continue;
+    const words = p.text.replace(/`[^`\n]+`/g, " ");
+    for (const mm of words.matchAll(/\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?!\()/g)) for (const k of expandCite(mm[1])) if (k >= 1 && k <= n && !out.includes(k)) out.push(k);
+  }
   return out;
 }
 function fillDocsCited(el, m) {

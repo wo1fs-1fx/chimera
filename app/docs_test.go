@@ -359,6 +359,24 @@ func TestDocsIndexAndSearch(t *testing.T) {
 // A chat with Docs on sends the passages found for each message, numbered, kept with it;
 // Write again sends the same without searching; a reply's citations are kept, and one of a
 // passage it wasn't given is pointed out.
+// The passages replies cite, given 4: from their words only, never their code (a script's a[1];
+// Dec 8, a game's dither matrix), in a fence (one left open runs to the end), inline code or a
+// page written out without a fence, finished or not. The page reads them the same
+// (TestThePageReadsCitationsFromWords).
+var docCiteCases = []struct{ text, cited, unknown string }{
+	{"See [2] and [1, 3].", "[2 1 3]", "[]"},
+	{"Steps [2-4].", "[2 3 4]", "[]"},
+	{"A [link](x) and [1](http://a).", "[]", "[]"},
+	{"Per [12].", "[]", "[12]"},
+	{"Fixed, per [1].\n\n```js\nconst BAYER = [\n  [0, 8, 2, 10, 1, 9, 3, 11],\n];\nlet v = row[2] + col[3];\n```\nAnd [2].", "[1 2]", "[]"},
+	{"Per [3]:\n\n~~~\nx = a[1]; y = b[9];\n~~~\n", "[3]", "[]"},
+	{"Per [2]:\n\n````md\n```\nnot its end [4]\n```\n````\n", "[2]", "[]"},
+	{"Cut off, per [4]:\n```js\nconst a = b[1];\nlet c = d[0];", "[4]", "[]"},
+	{"Set `uBayer[16]` and `arr[1]` as [2] says.", "[2]", "[]"},
+	{"As [1] says:\n<!DOCTYPE html>\n<html><script>p[2] = q[0];</script></html>\nThen [3].", "[1 3]", "[]"},
+	{"As [1] says:\n<!doctype html>\n<html><script>p[2] = q[0];", "[1]", "[]"},
+}
+
 func TestDocsInAChat(t *testing.T) {
 	o := newDocsOllama(t)
 	a := docsApp(t, o)
@@ -410,6 +428,18 @@ func TestDocsInAChat(t *testing.T) {
 	if r := s.Messages[1]; fmt.Sprint(r.Cites) != "[1]" || r.Note != "" {
 		t.Fatalf("written again: %v %q", r.Cites, r.Note)
 	}
+	// Citations are read from its words, never its code (Dec 8: a game's dither matrix got "It
+	// cited [0], [8], [10] …, which aren't among the 6 passages", and its numbers kept as cited).
+	o.reply = "The bucket is 450 mm wide, per [1]; `widths[2]` holds it.\n\n```js\nconst BAYER = [\n  [0, 8, 2, 10, 1, 9, 3, 11],\n  [12, 4, 14, 6, 13, 5, 15, 7],\n];\nlet w = widths[2] + pins[0];\n```\n"
+	gen, err = a.gens.Start(chatReq{SessionID: s.ID, Regenerate: true, Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ = a.sessions.Get(s.ID)
+	if r := s.Messages[1]; fmt.Sprint(r.Cites) != "[1]" || r.Note != "" {
+		t.Errorf("a reply with code: cited %v, note %q", r.Cites, r.Note)
+	}
 	// A follow-up: the earlier passages go along as they went, and it's searched for anew,
 	// with the message before it (a short one).
 	o.reply = "It's a 24.8 hp diesel [1]."
@@ -433,12 +463,9 @@ func TestDocsInAChat(t *testing.T) {
 		t.Fatal("a chat with Docs off was sent passages")
 	}
 	// Citations read from replies.
-	for _, cse := range []struct {
-		text          string
-		cited, unknwn string
-	}{{"See [2] and [1, 3].", "[2 1 3]", "[]"}, {"Steps [2-4].", "[2 3 4]", "[]"}, {"A [link](x) and [1](http://a).", "[]", "[]"}, {"Per [12].", "[]", "[12]"}} {
+	for _, cse := range docCiteCases {
 		c, u := docCites(cse.text, 4)
-		if fmt.Sprint(c) != cse.cited || fmt.Sprint(u) != cse.unknwn {
+		if fmt.Sprint(c) != cse.cited || fmt.Sprint(u) != cse.unknown {
 			t.Errorf("%q: cited %v, unknown %v", cse.text, c, u)
 		}
 	}
@@ -453,6 +480,36 @@ func TestDocsInAChat(t *testing.T) {
 	if got := fitHits(big, 1000); len(got) != 1 || len([]rune(got[0].Text)) != 1001 || got[0].N != 1 {
 		t.Fatalf("fitted: %d", len(got))
 	}
+}
+
+// The page reads a reply's citations from its words only, as docCites does, for "From your
+// docs:" and the [1] chips (testdata/web_cites_test.js, with Node): its own cases, and the server's
+// readings of docCiteCases, which it must read the same.
+func TestThePageReadsCitationsFromWords(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	type reading struct {
+		Text  string `json:"text"`
+		N     int    `json:"n"`
+		Cited []int  `json:"cited"`
+	}
+	var server []reading
+	for _, c := range docCiteCases {
+		cited, _ := docCites(c.text, 4)
+		server = append(server, reading{c.text, 4, cited})
+	}
+	b, _ := json.Marshal(server)
+	file := filepath.Join(t.TempDir(), "cites.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, "testdata/web_cites_test.js", file).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
 
 // The routes: a collection made, listed, searched, a passage read, a file opened only when
