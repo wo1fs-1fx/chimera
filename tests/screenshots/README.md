@@ -17,7 +17,7 @@ It takes under a minute. It needs Python 3 (standard library only), Chrome (set 
 
 Everything on screen is invented: names, hardware, models, replies and the bakery plan. Three things the real app would show are replaced first, and the pictures should still be looked at before they're committed:
 
-- The Network tab shows this computer's LAN address and an invite code. They're swapped for the examples the app's own join form uses, and the run stops if the real address is still on screen.
+- The Network tab shows this computer's LAN address (and its Tailscale address, if it has Tailscale) and an invite code. They're swapped for the examples the app's own join form uses (a made-up `100.101.102.103` for Tailscale), and the run stops if a real address is still on screen.
 - The first-run card prefills this computer's real name. It's replaced with a made-up one.
 - The Models page ends before its Tools block, which lists what is installed on this computer.
 

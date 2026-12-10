@@ -1,8 +1,8 @@
 """Takes the README screenshots from the made-up pool that stack.py is running (screenshots.py does both).
 Usage: python3 shoot.py <outdir>
 All names, hardware and text on screen are made up. Two things the real app would show are replaced before each
-capture: this computer's LAN address and the invite code (with the examples the app's own join form uses), and
-the real computer name that the first-run card prefills."""
+capture: this computer's LAN and Tailscale addresses and the invite code (with the examples the app's own join form
+uses, and a made-up Tailscale address), and the real computer name that the first-run card prefills."""
 import http.client, json, os, re, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Chrome
@@ -18,7 +18,8 @@ QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please
 SCRUB = r"""(() => {
   const box = document.querySelector('#invite'); if (!box) return false;
   const fix = () => { const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); const nodes = []; while (w.nextNode()) nodes.push(w.currentNode);
-    for (const n of nodes) { const t = n.nodeValue; const u = t.replace(/\d{1,3}(\.\d{1,3}){3}:\d+/g, '192.168.1.20:7480').replace(/\b[A-Z0-9]{4}[-\u2010-\u2015][A-Z0-9]{4}\b/g, 'K7QM-4TXP'); if (u !== t) n.nodeValue = u; } };
+    const ex = (m, ip) => { const p = ip.split('.').map(Number); return p[0] === 100 && p[1] >= 64 && p[1] < 128 ? '100.101.102.103:7480' : '192.168.1.20:7480'; };  // Tailscale's 100.64.0.0/10, else the LAN's
+    for (const n of nodes) { const t = n.nodeValue; const u = t.replace(/(\d{1,3}(?:\.\d{1,3}){3}):\d+/g, ex).replace(/\b[A-Z0-9]{4}[-\u2010-\u2015][A-Z0-9]{4}\b/g, 'K7QM-4TXP'); if (u !== t) n.nodeValue = u; } };
   const watch = new MutationObserver(() => { watch.disconnect(); fix(); watch.observe(box, {childList: true, subtree: true, characterData: true}); });
   fix(); watch.observe(box, {childList: true, subtree: true, characterData: true}); return true; })()"""
 
@@ -70,7 +71,8 @@ def run(out):
         time.sleep(1.2)
         shown = c.eval("document.querySelector('#invite').innerText")
         addresses = re.findall(r"\d{1,3}(?:\.\d{1,3}){3}:\d+", shown)
-        assert addresses == ["192.168.1.20:7480"], "the real address may still be on screen: " + shown
+        # The LAN example, and the Tailscale one when this computer has Tailscale: anything else may be a real address.
+        assert addresses in (["192.168.1.20:7480"], ["192.168.1.20:7480", "100.101.102.103:7480"]), "the real address may still be on screen: " + shown
         c.shot(os.path.join(OUT, "network.png"))
         print("network ok")
 
