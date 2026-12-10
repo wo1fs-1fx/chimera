@@ -89,7 +89,7 @@ func (a *App) headForSong(ctx context.Context, text, mime string, scope pluginSc
 	}
 	var cands []PluginCandidate
 	local := false
-	if a.config().Joined() && !scope.Offline {
+	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
 			cands, _ = c.Plugins(sctx, text, mime, scope)

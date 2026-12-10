@@ -97,7 +97,11 @@ func pickLocalModel(models []ModelInfo, want string, caps []string, prefer, pref
 func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent), stepID func(string)) genEvent {
 	note := ""
 	var serr error
-	if a.config().Joined() {
+	if a.hubAway() && req.Target == "" && !req.NotHere {
+		// The network's hub hasn't answered for a while (a laptop away from home with no
+		// connection): run here at once rather than wait on it (hub_reach.go).
+		note = "Can't reach your network right now, so this ran on your computer."
+	} else if a.config().Joined() {
 		c, err := a.node.client()
 		if err == nil {
 			sctx, cancel := context.WithTimeout(ctx, 15*time.Second)

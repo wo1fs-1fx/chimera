@@ -211,7 +211,7 @@ func (a *App) runPluginHere(ctx context.Context, gen *generation, p PluginCandid
 // ranked by rankPluginCandidates), otherwise the best of those installed here,
 // ranked the same way.
 func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginScope) (pluginChoice, string, error) {
-	if a.config().Joined() && !scope.Offline {
+	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 10*time.Second)
 			cands, err := c.Plugins(sctx, text, mime, scope)
@@ -267,7 +267,7 @@ func (a *App) headForPicture(ctx context.Context, text, mime string, scope plugi
 func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
 	var cands []PluginCandidate
 	local := false
-	if a.config().Joined() && !scope.Offline {
+	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
 			cands, _ = c.Plugins(sctx, text, mime, scope)
@@ -469,7 +469,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 	}
 	var cands []PluginCandidate
 	local := false
-	if a.config().Joined() && !scope.Offline {
+	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
 			cands, _ = c.Plugins(sctx, text, mime, scope)

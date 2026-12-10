@@ -18,6 +18,7 @@ type HostingView struct {
 type NetworkView struct {
 	Joined   bool               `json:"joined"`
 	Address  string             `json:"address"`
+	Via      string             `json:"via,omitempty"` // how it's reached: "tailscale" or "lan" (hub_reach.go)
 	OK       bool               `json:"ok"`
 	Error    string             `json:"error,omitempty"`
 	Name     string             `json:"name"`
@@ -195,7 +196,7 @@ func (a *App) buildState() UIState {
 	if s.Ollama.Models == nil {
 		s.Ollama.Models = []ModelInfo{}
 	}
-	s.Network = NetworkView{Joined: cfg.Joined(), Address: cfg.HubAddress, OK: hubOK, Error: hubErr, Name: cfg.NetworkName,
+	s.Network = NetworkView{Joined: cfg.Joined(), Address: cfg.HubAddress, Via: hubVia(cfg), OK: hubOK, Error: hubErr, Name: cfg.NetworkName,
 		Devices: []DeviceView{}, Recent: []StepSummary{}, Balances: map[string]float64{}, Demand: []DemandView{}}
 	if snap != nil && cfg.Joined() {
 		s.Network.Devices = snap.Devices

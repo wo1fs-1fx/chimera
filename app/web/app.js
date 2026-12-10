@@ -898,8 +898,12 @@ function renderNetworkSettings() {
       <dt>Addresses</dt><dd>${(h.addresses || []).map((a) => `${esc(a.ip)}:${h.port} (${esc(a.label)})`).join("<br>") || "None found"}</dd></dl>
       <div class="btn-row"><button class="btn" data-act="new-invite">New invite code</button><button class="btn danger" data-act="stop-hosting">Stop hosting</button></div>`;
   } else if (n.joined) {
-    html += `<dl class="kv"><dt>Network</dt><dd>${esc(n.name || "Unnamed")}</dd><dt>Hub</dt><dd class="mono">${esc(n.address)}</dd>
+    // How it's reached (hub_reach.go): over Tailscale it works away from home too, and a
+    // computer that can't reach its hub stays in the network and keeps looking for it.
+    const via = n.via === "tailscale" ? " (Tailscale)" : n.via === "lan" ? " (home network)" : "";
+    html += `<dl class="kv"><dt>Network</dt><dd>${esc(n.name || "Unnamed")}</dd><dt>Hub</dt><dd><span class="mono">${esc(n.address)}</span>${via}</dd>
       <dt>Status</dt><dd>${n.ok ? "Connected" : `<span style="color:var(--brick)">${esc(n.error || "Can't reach the hub")}</span>`}</dd></dl>
+      <p class="fine">${n.via === "tailscale" ? "Reached over Tailscale, so it works away from home too. " : n.via === "lan" ? "Reached on your home network. With Tailscale on this computer and the host, it moves to the host's Tailscale address by itself. " : ""}${n.ok ? "" : "This computer stays in the network and keeps looking for the host; chats run on its own models meanwhile."}</p>
       <div class="btn-row"><button class="btn" data-act="join">Join a different network</button><button class="btn danger" data-act="leave">Leave network</button></div>`;
   } else {
     html += `<p class="fine">Not in a network.</p><div class="btn-row"><button class="btn primary" data-act="host">Host a network</button><button class="btn" data-act="join">Join a network</button></div>`;

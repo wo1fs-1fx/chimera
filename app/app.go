@@ -327,22 +327,25 @@ func pickMergeTarget(me hostStanding, nets []DiscoveredNet) *DiscoveredNet {
 	return best
 }
 
-// staleHubWatch makes sure "not in the pool" is never where a device rests.
-// It notices when this computer is in a network whose hub it can't reach any
-// more (the host moved, got a new address, or went away) and, after a minute,
-// finds the pool again: the pool address, an open host on the Wi-Fi, or failing
-// both, hosting a new pool so the remaining devices aren't stranded. And if the
-// device is neither joined nor hosting at all — its launch-time attempt failed,
-// or it just left a dead network — it keeps retrying autoPool every half-minute.
+// staleHubWatch keeps this computer in its network and makes sure "not in the pool" is
+// never where a device rests. In a network it doesn't host, it moves to the hub's Tailscale
+// address when both computers have Tailscale (preferTailscale), and when the hub hasn't
+// answered for a while it looks for it at its other addresses, the pool address and on
+// this Wi-Fi, again every half-minute (findHubAgain, hub_reach.go): it never leaves the
+// network or hosts one of its own for that. A device that's neither in a network nor
+// hosting (its launch-time attempt failed, or the person left one) retries autoPool every
+// half-minute.
 func (a *App) staleHubWatch() {
-	const tick = 15 * time.Second
-	streak := 0
-	var lastFix time.Time
+	var lastFix, lastLook, lastTailscale time.Time
+	said := false // "can't reach it, staying in it" logged since it was last reached
 	for {
-		time.Sleep(tick)
+		select {
+		case <-a.quit:
+			return
+		case <-time.After(watchTick):
+		}
 		cfg := a.config()
 		if !cfg.Joined() && !cfg.Hosting {
-			streak = 0
 			if time.Since(lastFix) >= 30*time.Second {
 				lastFix = time.Now()
 				go a.autoPool() // bounded, and a no-op if one is already running
@@ -350,63 +353,26 @@ func (a *App) staleHubWatch() {
 			continue
 		}
 		if cfg.Hosting {
-			streak = 0
 			continue
 		}
-		_, hubOK, _, _ := a.node.view(a.ollama.Running())
-		if hubOK {
-			streak = 0
+		down := a.node.hubDownFor()
+		if down == 0 {
+			said = false
+			if time.Since(lastTailscale) >= tailscaleEvery && a.node.hubReached() {
+				lastTailscale = time.Now()
+				a.preferTailscale(cfg)
+			}
 			continue
 		}
-		streak++
-		if streak < 4 || time.Since(lastFix) < 90*time.Second { // ~1 min unreachable
+		if down < hubLookAfter || time.Since(lastLook) < hubLookEvery {
 			continue
 		}
-		lastFix = time.Now()
-		streak = 0
-		log.Printf("Haven't reached the hub at %s for a minute; looking for the pool again", cfg.HubAddress)
-		a.rejoinSomewhere(cfg)
-	}
-}
-
-// rejoinSomewhere moves a device whose hub has gone quiet to wherever the pool
-// is now. It never joins a closed host, and never the address it already has.
-func (a *App) rejoinSomewhere(cfg Config) {
-	try := func(addr, invite string) bool {
-		if addr == "" || addr == cfg.HubAddress {
-			return false
+		lastLook = time.Now()
+		if !said {
+			log.Printf("Haven't reached the hub at %s for %s; looking for it at its other addresses", cfg.HubAddress, down.Round(time.Second))
 		}
-		if err := a.joinNetwork(addr, invite, cfg.Owner, cfg.DeviceName); err != nil {
-			return false
-		}
-		log.Printf("Rejoined the pool at %s", addr)
-		a.lendIfWanted()
-		return true
+		a.findHubAgain(cfg, &said)
 	}
-	if try(cfg.pool(), cfg.Invite) {
-		return
-	}
-	var best *DiscoveredNet
-	for _, n := range discoverNetworks(1200*time.Millisecond, "") {
-		if !n.AutoJoin || n.Invite == "" || n.Address == cfg.HubAddress {
-			continue
-		}
-		n := n
-		if best == nil || outranks(hostStanding{ID: n.HubID, Chosen: n.Chosen, Members: n.Members, Since: n.Since},
-			hostStanding{ID: best.HubID, Chosen: best.Chosen, Members: best.Members, Since: best.Since}) {
-			best = &n
-		}
-	}
-	if best != nil && try(best.Address, best.Invite) {
-		return
-	}
-	// Nothing to join: the pool is gone. Leave the dead network and let
-	// autoPool stand a new one up (another device may do the same — mergeLoop
-	// then folds them together).
-	log.Printf("No pool reachable; leaving %s and starting over", cfg.HubAddress)
-	a.node.Disconnect("now")
-	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.Invite, c.NetworkName = "", "", "", "" })
-	go a.autoPool()
 }
 
 func (a *App) Shutdown() {
@@ -514,10 +480,14 @@ func (a *App) joinNetwork(address, invite, owner, deviceName string) error {
 		a.node.Disconnect("now")
 	}
 	a.updateConfig(func(c *Config) {
+		if resp.HubID == "" || resp.HubID != c.HubID {
+			c.HubAddrs = nil // another network's addresses (the heartbeat brings this one's)
+		}
 		c.HubAddress = strings.TrimSpace(address)
 		c.Invite = invite
 		c.Token = resp.Token
 		c.NetworkName = resp.NetworkName
+		c.HubID = resp.HubID
 		c.Owner = owner
 		c.DeviceName = deviceName
 		c.SetupDone = true
@@ -537,9 +507,7 @@ func (a *App) leaveNetwork() {
 			cancel()
 		}
 	}
-	a.updateConfig(func(c *Config) {
-		c.HubAddress, c.Token, c.Invite, c.NetworkName = "", "", "", ""
-	})
+	a.updateConfig(func(c *Config) { c.leaveNet() })
 	a.stopHosting()
 	signal1(a.node.beatNow)
 }
@@ -604,7 +572,7 @@ func (a *App) stopHosting() {
 	cfg := a.config()
 	if cfg.HubAddress == fmt.Sprintf("127.0.0.1:%d", h.Port()) {
 		a.node.Disconnect("now")
-		a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.Invite, c.NetworkName = "", "", "", "" })
+		a.updateConfig(func(c *Config) { c.leaveNet() })
 	}
 	h.Stop()
 	a.updateConfig(func(c *Config) { c.Hosting = false })

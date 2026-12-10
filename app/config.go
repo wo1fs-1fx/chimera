@@ -21,9 +21,17 @@ type Config struct {
 	Token       string `json:"token"`
 	NetworkName string `json:"network_name"`
 
+	// The network's hub: its id (from joining, then each heartbeat) and every way to reach
+	// it, as it says (its Tailscale and home-network addresses). A computer uses these to
+	// find its network again when the address it uses stops answering, and to move to the
+	// Tailscale one (hub_reach.go). Cleared with the membership.
+	HubID    string    `json:"hub_id,omitempty"`
+	HubAddrs []HubAddr `json:"hub_addrs,omitempty"`
+
 	// A hub everyone joins automatically from any network (e.g. the Studio over
 	// Tailscale). When set, the app auto-joins it on launch. Overrides nothing
-	// once you've joined a network manually.
+	// once you've joined a network manually; a computer in a network also looks
+	// for its hub here when the address it uses stops answering (hub_reach.go).
 	PoolAddr string `json:"pool_addr"`
 
 	// Hosting a hub on this computer.
@@ -77,6 +85,13 @@ type Config struct {
 }
 
 func (c Config) Joined() bool { return c.HubAddress != "" && c.Token != "" }
+
+// leaveNet forgets the network this computer was in: its address, token, invite, name,
+// and the hub's id and addresses.
+func (c *Config) leaveNet() {
+	c.HubAddress, c.Token, c.Invite, c.NetworkName = "", "", "", ""
+	c.HubID, c.HubAddrs = "", nil
+}
 
 func (c Config) IsUnshared(model string) bool {
 	for _, m := range c.Unshared {

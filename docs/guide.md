@@ -579,10 +579,18 @@ Give any reply a thumbs up or down. For a thumbs up Chimera asks what worked, an
 
 Computers on the same Wi-Fi find each other on their own. Computers on different networks can't: they need one address they can both reach. Pick an always-on computer as the host, then use one of these:
 
-- **Tailscale (private, recommended).** [Tailscale](https://tailscale.com) has a free plan for personal use. Install it on the host and on each friend's computer and share the host with them. On every computer, put the host's Tailscale address (`100.x.x.x:7480`) in **Settings → Network → Pool address**. From then on Chimera joins the pool on every launch, from anywhere.
+- **Tailscale (private, recommended).** [Tailscale](https://tailscale.com) has a free plan for personal use. Install it on the host and on each friend's computer and share the host with them. A computer that's already in the network finds the host's Tailscale address by itself: the host tells its computers every way to reach it, and one with Tailscale moves to it (**Settings → Network** then says the hub is reached over Tailscale). For a computer that isn't in the network yet, put the host's Tailscale address (`100.x.x.x:7480`) in **Settings → Network → Pool address**. From then on Chimera joins the pool on every launch, from anywhere.
 - **Tailscale Funnel (public; friends install nothing).** On the host, run `tailscale funnel 7480`. It gives the hub a public `https://<host>.<your-tailnet>.ts.net` address, and friends put that in **Pool address**. Anyone on the internet who has the address can join and use the pool. Credits are the only limit, and while everyone starts with 1,000,000 they don't limit much.
 
 Never port-forward `7480` from your router: that exposes the hub with no encryption at all.
+
+### Taking a laptop away from home
+
+With Tailscale on the host and the laptop, a laptop in your network stays in it wherever it goes: it reaches the host over Tailscale, so a hotel's Wi-Fi changes nothing. If it can't reach the host at all (no internet, or Tailscale off), it stays in your network and looks for the host again every half-minute, at its other addresses and on the Wi-Fi it's on, and meanwhile chats run on the laptop's own models without waiting. It never leaves your network or starts one of its own, and it never joins a network it finds on another Wi-Fi: it only goes back to the same host. To leave, use **Leave network** or **Join a different network**.
+
+While it's away, the laptop still lends to your network if it's connected. Set it to **Disconnected** if you want the laptop to yourself.
+
+To use everything the host has (its engines, its Heads and the other computers' models) from a phone or from the laptop's browser, turn on **Settings → Your phone** on the host and pair at its Tailscale address (`http://100.x.x.x:7477`), which works at home and away while Tailscale is on. Pair before you leave: pairing codes are made only on the host. On an iPhone, keep Tailscale connected, and add the page from that address to the Home Screen.
 
 ## Troubleshooting
 

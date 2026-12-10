@@ -279,6 +279,13 @@ type Hub struct {
 
 	helperSource  func() *HelperOffer // the helper model this host hands out (helper_share.go)
 	helperSending int                 // computers it's being sent to now
+
+	// The ways its computers can reach this hub, which it tells them with every heartbeat
+	// (NetInfo.Addrs, hub_reach.go): this computer's Tailscale and home-network addresses,
+	// looked at again every half-minute. addrsHere is hubAddrsHere for real hubs.
+	addrsHere func() []HubAddr
+	addrs     []HubAddr
+	addrsAt   time.Time
 }
 
 func NewHub(path string, port int) *Hub {
@@ -289,6 +296,7 @@ func NewHub(path string, port int) *Hub {
 		steps:   map[string]*hubStep{},
 		waiters: map[string]*waiter{},
 	}
+	h.addrsHere = func() []HubAddr { return hubAddrsHere(h.port) }
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &h.st)
 	}
@@ -562,9 +570,11 @@ func (h *Hub) handleAdminSettings(w http.ResponseWriter, r *http.Request, d *hub
 
 func (h *Hub) handlePing(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	name := h.st.Name
+	name, id := h.st.Name, h.st.HubID
 	h.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"app": "chimera-hub", "proto": hubProto, "version": Version, "name": name})
+	// hub_id lets a computer that's looking for its network at another address tell it's the
+	// same one before it sends its token there (hub_reach.go). Discovery's answers carry it too.
+	writeJSON(w, 200, map[string]any{"app": "chimera-hub", "proto": hubProto, "version": Version, "name": name, "hub_id": id})
 }
 
 type joinReq struct {
@@ -732,6 +742,11 @@ type NetInfo struct {
 	// Can is what the hub's own build carries that older ones don't (chimeraCan): an asker
 	// sends pictures through it only when it says "images" (an older hub drops them).
 	Can []string `json:"can,omitempty"`
+
+	// Addrs is every way to reach the hub (its Tailscale and home-network addresses), so a
+	// computer in the network can use the Tailscale one and find the hub again when the
+	// address it uses stops answering (hub_reach.go). An older hub sends none.
+	Addrs []HubAddr `json:"addrs,omitempty"`
 }
 
 type DeviceView struct {
@@ -807,7 +822,8 @@ func (h *Hub) ownerTaskActiveLocked(owner string) bool {
 func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	now := time.Now()
 	snap := NetSnapshot{
-		Network:  NetInfo{HubID: h.st.HubID, Name: h.st.Name, Owner: h.st.Owner, Version: Version, VerifyIdleMin: h.st.VerifyIdleMin, Can: chimeraCan},
+		Network: NetInfo{HubID: h.st.HubID, Name: h.st.Name, Owner: h.st.Owner, Version: Version, VerifyIdleMin: h.st.VerifyIdleMin, Can: chimeraCan,
+			Addrs: h.addrsLocked()},
 		Balances: map[string]float64{},
 		Admin:    h.isAdminLocked(viewer),
 	}

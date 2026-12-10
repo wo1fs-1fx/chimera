@@ -40,6 +40,8 @@ type Node struct {
 	hubErr   string
 	snap     *NetSnapshot
 	lastBeat time.Time
+	downAt   time.Time // the first heartbeat of the run that hasn't reached the hub; zero when it answers
+	refused  bool      // the hub answered that it doesn't know this computer's token (401)
 
 	lending      bool
 	draining     bool
@@ -84,7 +86,7 @@ func (n *Node) client() (*HubClient, error) {
 // ---------- membership ----------
 
 func (n *Node) membershipLoop() {
-	t := time.NewTicker(3 * time.Second)
+	t := time.NewTicker(beatEvery)
 	defer t.Stop()
 	for {
 		n.heartbeat()
@@ -278,6 +280,7 @@ func (n *Node) heartbeat() {
 		n.mu.Lock()
 		changed := n.hubOK || n.snap != nil || n.hubErr != ""
 		n.hubOK, n.snap, n.hubErr = false, nil, ""
+		n.downAt, n.refused = time.Time{}, false
 		n.mu.Unlock()
 		if changed {
 			n.app.notify()
@@ -316,18 +319,39 @@ func (n *Node) heartbeat() {
 	n.mu.Lock()
 	if err != nil {
 		var ae *apiError
-		if errors.As(err, &ae) && ae.Status == 401 {
+		n.refused = errors.As(err, &ae) && ae.Status == 401
+		if n.refused {
 			n.hubErr = ae.Msg
 		} else {
 			n.hubErr = friendlyNetErr(err, "the hub ("+cfg.HubAddress+")")
 		}
 		n.hubOK = false
+		if n.downAt.IsZero() {
+			n.downAt = time.Now()
+		}
 	} else {
 		n.hubOK, n.hubErr = true, ""
+		n.downAt, n.refused = time.Time{}, false
 		n.snap = &snap
 		n.lastBeat = time.Now()
-		if snap.Network.Name != "" && snap.Network.Name != cfg.NetworkName {
-			go n.app.updateConfig(func(c *Config) { c.NetworkName = snap.Network.Name })
+		if netChanged(cfg, snap.Network) {
+			// The network's name, and its hub's id and addresses (hub_reach.go), kept with the
+			// membership, if it's still the one this heartbeat went to.
+			nw := snap.Network
+			go n.app.updateConfig(func(c *Config) {
+				if c.HubAddress != cfg.HubAddress || c.Token != cfg.Token {
+					return
+				}
+				if nw.Name != "" {
+					c.NetworkName = nw.Name
+				}
+				if nw.HubID != "" {
+					c.HubID = nw.HubID
+				}
+				if len(nw.Addrs) > 0 {
+					c.HubAddrs = nw.Addrs
+				}
+			})
 		}
 	}
 	n.mu.Unlock()
@@ -335,6 +359,51 @@ func (n *Node) heartbeat() {
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
 	n.app.notify()
+}
+
+// netChanged says a heartbeat's view of the network differs from what this computer keeps:
+// its name, its hub's id or its addresses (an older hub sends no addresses: those stay).
+func netChanged(cfg Config, nw NetInfo) bool {
+	if nw.Name != "" && nw.Name != cfg.NetworkName || nw.HubID != "" && nw.HubID != cfg.HubID {
+		return true
+	}
+	if len(nw.Addrs) == 0 {
+		return false
+	}
+	if len(nw.Addrs) != len(cfg.HubAddrs) {
+		return true
+	}
+	for i := range nw.Addrs {
+		if nw.Addrs[i] != cfg.HubAddrs[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// hubDownFor is how long the network's hub hasn't answered this computer's heartbeats: 0
+// once one does (or before the first fails).
+func (n *Node) hubDownFor() time.Duration {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.downAt.IsZero() {
+		return 0
+	}
+	return time.Since(n.downAt)
+}
+
+// hubReached says the last heartbeat reached the hub.
+func (n *Node) hubReached() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.hubOK
+}
+
+// hubRefused says the hub answered the last heartbeat that it doesn't know this computer.
+func (n *Node) hubRefused() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.refused
 }
 
 // autoHelp connects this device to pitch in while its owner has a long task
