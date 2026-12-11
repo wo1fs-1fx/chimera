@@ -6,17 +6,21 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -238,5 +242,458 @@ Pages purgeable:                          10000.
 		if n, ok := freeMemory(); !ok || n <= 0 {
 			t.Errorf("this Mac's free memory: %d %v", n, ok)
 		}
+	}
+}
+
+// The words that ask for something made like what a picture shows, and those that don't (Dec 11:
+// the first is the message whose photo of a track loader went to qwen4-uncensored:q8, which can't
+// see, as a 20-word line).
+func TestTheseWordsAskForALikeness(t *testing.T) {
+	for _, s := range []string{
+		"hey this preview is awesome! i am wondering though are you able to make the skid steer model designed more like this attached photo?",
+		"can u design a skidsteer in threejs that looks real",
+		"Recreate this in three.js",
+		"make a 3D model of this machine",
+		"model this excavator in Blender",
+		"build one like the photo",
+		"Make it look EXACTLY like this – the cab’s mesh too",
+		"this is what it should look like",
+		"Can you make it more like the original?",
+		"Match the colours of this logo",
+		"copy this design",
+		"can you replicate this UI?",
+		"draw something similar",
+		"make the truck the same as in the photo",
+		"use this photo as a reference for the loader",
+		"turn this photo into a 3D model",
+		"make the page look like this screenshot",
+		"build the car in this picture",
+		"I want a model of this house",
+		"sculpt this character",
+		"make a low poly version",
+		"create a website from this screenshot",
+		"make this logo in SVG",
+		"make me one of these",
+		"view this screenshot; then describe it in detail",
+		"describe this image in detail as a prompt for an HTML pixel art game",
+	} {
+		if !asksForLikeness(s) {
+			t.Errorf("%q asks for a likeness", s)
+		}
+	}
+	for _, s := range []string{
+		"",
+		"Build a page for the picker",
+		"build a website with this as its hero picture",
+		"what's in this photo?",
+		"make a landing page with this photo as the hero",
+		"Make a gallery page of these photos",
+		"build a portfolio site from these pictures",
+		"I'd like this page to be dark",
+		"I really like this one, use it on the home page",
+		"do you like this?",
+		"it should feel like a premium brand",
+		"make the header look better",
+		"put these pictures in a gallery",
+		"can you resize this image?",
+		"add this logo to the top left of the page",
+		"write a blog post about this event",
+		"a website for my 3D printing business",
+		"which of these photos should be the hero?",
+		"copy these files into the site folder",
+		"write a detailed caption for this",
+		"Build a one-page website for a drone survey service, with this picture as the full-width hero image at the top",
+		"hey using the player boy and the death spells can u create a basic turn based card game that uses these different assets",
+	} {
+		if asksForLikeness(s) {
+			t.Errorf("%q doesn't ask for a likeness", s)
+		}
+	}
+}
+
+// A page's picture gets its line asked for exactly as before the descriptions in detail came:
+// the same bytes, with and without a grey filled in (testdata/describe_line_requests.txt is what
+// askDescribe sent in chimera-0.7.0 at 1c04a8f, the code before them).
+func TestTheLineIsAskedForAsBefore(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("testdata", "describe_line_requests.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, string(b))
+		w.Write([]byte(`{"message":{"role":"assistant","content":"{\"shows\":\"x\",\"kind\":\"logo\",\"words\":\"\",\"tone\":\"dark\",\"text_space\":\"nowhere\"}"}}`))
+	}))
+	defer srv.Close()
+	for _, filled := range []string{"", "dark"} {
+		if _, err := askDescribe(context.Background(), NewOllamaClient(srv.URL), "qwen3.8:27b", []byte("\xff\xd8\xff\xe0"), filled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(got, "\n")+"\n" != string(want) {
+		t.Fatalf("the line's request changed:\n%s\nwas:\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+// For a likeness the vision model is asked for a description in detail, which reads as one part
+// to a line, each part and colour once, kept to describeDetailChars; one cut off isn't taken.
+func TestALikenessIsAskedForInDetail(t *testing.T) {
+	var got map[string]any
+	reply := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		b, _ := json.Marshal(map[string]any{"message": map[string]any{"role": "assistant", "content": reply}})
+		w.Write(b)
+	}))
+	defer srv.Close()
+	client := NewOllamaClient(srv.URL)
+	b, _ := json.Marshal(eyesDetail)
+	reply = string(b)
+	ans, err := askDescribeDetail(context.Background(), client, "qwen3.8:27b", []byte("\xff\xd8\xff"), "light")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := got["messages"].([]any)
+	system, user := msgs[0].(map[string]any), msgs[1].(map[string]any)
+	format, _ := json.Marshal(got["format"])
+	opts := got["options"].(map[string]any)
+	if got["model"] != "qwen3.8:27b" || got["think"] != false || got["stream"] != false || opts["temperature"] != float64(0) || opts["num_predict"] != float64(describeDetailTokens) ||
+		system["content"] != describeDetailSystem || user["content"] != describeDetailPrompt+"\nIts see-through parts are filled with plain light grey here: that grey isn't part of the picture, so leave it out." {
+		t.Fatalf("request: %v", got)
+	}
+	var f1, f2 any
+	json.Unmarshal(format, &f1)
+	json.Unmarshal(describeDetailFormat, &f2)
+	if !reflect.DeepEqual(f1, f2) {
+		t.Fatalf("format: %s", format)
+	}
+	if b, _ := base64.StdEncoding.DecodeString(user["images"].([]any)[0].(string)); !bytes.Equal(b, []byte("\xff\xd8\xff")) {
+		t.Fatal("the picture didn't go as it was made")
+	}
+	// The cab said twice is listed once, and no writing means no line for it.
+	want := `View: Three-quarter view of its front and left side, from about the cab's floor; it faces right and a little towards the camera.
+Parts:
+- bucket: wide, black steel, at the front on the right, on the ground
+- cab: a boxy black frame with mesh windows, on top in the middle
+- tracks: black rubber, under the body
+Proportions: The tracks are about as long as the machine is tall; the bucket is a little wider than the tracks.
+Colours (the hex codes are estimates):
+- white #F2F2F0: the body and the arms
+- black #1C1C1C: the cab, the tracks and the bucket
+Materials and finish: Glossy painted steel, matte rubber tracks, a little wear on the bucket's edge.
+Not seen from here: The right side and the back, most likely like the left.
+Background and light: A plain white background, soft light from the top left, a faint shadow under the tracks.`
+	if text := detailText(ans); text != want {
+		t.Fatalf("in detail:\n%s", text)
+	}
+	// Its line sums it up, with the measured tone and no room for a heading.
+	if line := detailLine(ans, "light"); line != "cut-out, light: A white compact track loader with a black cab and a wide black bucket" {
+		t.Fatalf("its line: %s", line)
+	}
+	withWords := ans
+	withWords.Words = `"T590" on the side of the arm`
+	if text := detailText(withWords); !strings.Contains(text, "\nWriting on it: \"T590\" on the side of the arm\nNot seen from here:") {
+		t.Fatalf("writing: %s", text)
+	}
+	if text := detailText(describeDetailAnswer{Subject: "x", View: strings.Repeat("from the left ", 80), Words: `""`}); !strings.HasPrefix(text, "View: From the left") || !strings.HasSuffix(text, "left…") || strings.Contains(text, "Writing") {
+		t.Fatalf("a long view, no writing: %s", text)
+	}
+	// A long answer is kept to describeDetailChars, ending at a line, with at most 30 parts.
+	long := ans
+	long.Parts = nil
+	for i := range 60 {
+		long.Parts = append(long.Parts, fmt.Sprintf("part %d: %s", i, strings.Repeat("a plate bolted on ", 8)))
+	}
+	if text := detailText(long); len(text) > describeDetailChars+len("\n…") || !strings.HasSuffix(text, "\n…") || strings.Contains(text, "part 30:") || !strings.Contains(text, "\n- part 0: a plate") {
+		t.Fatalf("long: %d characters:\n%s", len(text), text)
+	}
+	// An answer cut off at its token limit isn't read as one, nor one that says nothing.
+	for _, r := range []string{`{"subject":"A loader","parts":["bucket`, `{"subject":"","parts":[]}`} {
+		reply = r
+		if _, err := askDescribeDetail(context.Background(), client, "qwen3.8:27b", []byte("\xff\xd8\xff"), ""); err == nil {
+			t.Fatalf("%s was taken", r)
+		}
+	}
+}
+
+// A message that asks for something made like its picture gets the picture described in detail:
+// its words reach the describer, the description goes in the note the engine gets (after the
+// list, before the text files' words), and the note's last sentence still names the describer
+// and says it can be wrong. A page's picture in the same chat gets its line, asked for as before.
+func TestAMessageAskingForALikenessGetsItsPictureInDetail(t *testing.T) {
+	a, logPath, e, up := prepApp(t)
+	// The engine is running for the second message: room beside it, whatever this computer has.
+	defer func(f func() (int64, bool)) { freeBesideEngineNow = f }(freeBesideEngineNow)
+	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true }
+	gen, err := a.gens.Start(chatReq{Message: "are you able to make the skid steer model designed more like this attached photo?", Model: "engine:fake", Thinking: "off",
+		Attachments: []chatAttachment{up("skid.png", pngOf(t, flat(120, 120, color.NRGBA{240, 240, 238, 255}))), up("notes.txt", []byte("Make the bucket a bit wider.\n"))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, ch := gen.Subscribe()
+	var statuses []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, ev := range past {
+			statuses = append(statuses, ev.Reason)
+		}
+		for ev := range ch {
+			if ev.Type == "status" {
+				statuses = append(statuses, ev.Reason)
+			}
+		}
+	}()
+	waitSaved(t, a, gen)
+	<-done
+	sess, _ := a.sessions.Get(gen.sessionID)
+	m := sess.Messages[0]
+	var f AttachedFile
+	for _, x := range m.Attached {
+		if x.Path == "skid.png" {
+			f = x
+		}
+	}
+	if f.ShowsDetail != detailText(eyesDetail) || f.Shows != detailLine(eyesDetail, "light") {
+		t.Fatalf("the picture: %+v", f)
+	}
+	if reqs := e.requests(); len(reqs) != 1 || !strings.Contains(reqs[0], `"subject"`) || !strings.Contains(reqs[0], `"num_predict":1600`) {
+		t.Fatalf("asked %d times: %v", len(reqs), reqs)
+	}
+	if !strings.Contains(strings.Join(statuses, "\n"), "Describing your pictures in detail with qwen3.8:27b: 1 of 1…") {
+		t.Fatalf("statuses:\n%s", strings.Join(statuses, "\n"))
+	}
+	for _, want := range []string{
+		"- `skid.png`: picture, PNG, 120 × 120, ",
+		". What it shows: cut-out, light: A white compact track loader with a black cab and a wide black bucket\n",
+		"\nIn detail, for making what it shows:\n\n`skid.png`:\n" + detailText(eyesDetail) + "\n\nThe text files' words:\n\n`notes.txt`:\n",
+		"\nThe \"what it shows\" parts and the descriptions in detail were written by qwen3.8:27b, a vision model on this computer, from a copy at most 1,024 px across: it can be wrong about details, so treat words it read with care, and its sizes, proportions and colour codes as estimates.",
+	} {
+		if !strings.Contains(m.FilesNote, want) {
+			t.Errorf("missing %q in:\n%s", want, m.FilesNote)
+		}
+	}
+	msgs := lastRequest(t, logPath)["messages"].([]any)
+	if got := asTyped(msgs[len(msgs)-1].(map[string]any)["content"].(string)); got != "are you able to make the skid steer model designed more like this attached photo?\n\n"+m.FilesNote {
+		t.Fatalf("the engine got %q", got)
+	}
+
+	// A picture for a page, in the same chat: its line, with the request today's code sent.
+	golden, err := os.ReadFile(filepath.Join("testdata", "describe_line_requests.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2, err := a.gens.Start(chatReq{SessionID: sess.ID, Message: "build a website with this as its hero picture", Model: "engine:fake", Thinking: "off",
+		Attachments: []chatAttachment{up("hero.png", pngOf(t, flat(90, 60, color.NRGBA{30, 30, 32, 255})))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g2)
+	sess, _ = a.sessions.Get(sess.ID)
+	m2 := sess.Messages[2]
+	reqs := e.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("asked %d times", len(reqs))
+	}
+	asSent := regexp.MustCompile(`"images":\["[^"]*"\]`).ReplaceAllString(reqs[1], `"images":["/9j/4A=="]`)
+	if line := strings.SplitN(string(golden), "\n", 2)[0]; asSent != line {
+		t.Fatalf("the line's request:\n%s\nwas:\n%s", asSent, line)
+	}
+	if f := m2.Attached[0]; f.ShowsDetail != "" || f.Shows != "render, dark: an orange stock picker; room for a heading: the empty right side" {
+		t.Fatalf("the hero: %+v", f)
+	}
+	if strings.Contains(m2.FilesNote, "In detail") || !strings.HasSuffix(m2.FilesNote, "\nThe \"what it shows\" parts were written by qwen3.8:27b, a vision model on this computer, from a copy at most 1,024 px across: it can be wrong about details, so treat words it read with care.") {
+		t.Fatalf("the hero's note:\n%s", m2.FilesNote)
+	}
+}
+
+// What a picture shows is kept by its bytes, the model and how it was described: its line and
+// its description in detail are kept apart, so a picture a page used is described again in detail
+// when a message asks for one like it, and each way only once. Version 1's lines, asked for as a
+// line still is, are kept as lines; anything else older is dropped.
+func TestTheCacheKeepsLinesAndDetailApart(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "describe-cache.json"), []byte(`{"1 qwen3.8:27b old":{"line":"photo, dark: a branch","at":"2026-12-01T00:00:00Z"},"0 qwen3.8:27b older":{"line":"x","at":"2026-11-01T00:00:00Z"}}`), 0o600)
+	c := seenCacheFor(dir)
+	if it, ok := c.get("qwen3.8:27b", "old", false); !ok || it.Line != "photo, dark: a branch" || len(c.items) != 1 {
+		t.Fatalf("version 1's line: %+v %v %v", it, ok, c.items)
+	}
+	if _, ok := c.get("qwen3.8:27b", "old", true); ok {
+		t.Fatal("version 1's line was taken for a description in detail")
+	}
+	c.put("qwen3.8:27b", "abc", false, seenItem{Line: "photo, light: a loader; room for a heading: the sky"})
+	if _, ok := c.get("qwen3.8:27b", "abc", true); ok {
+		t.Fatal("a line was taken for a description in detail")
+	}
+	c.put("qwen3.8:27b", "abc", true, seenItem{Line: "photo, light: a loader", Detail: "View: Its left side."})
+	c.save()
+	seenCaches.Lock()
+	delete(seenCaches.m, dir) // read again from the file
+	seenCaches.Unlock()
+	c = seenCacheFor(dir)
+	line, ok1 := c.get("qwen3.8:27b", "abc", false)
+	det, ok2 := c.get("qwen3.8:27b", "abc", true)
+	if !ok1 || !ok2 || line.Line != "photo, light: a loader; room for a heading: the sky" || line.Detail != "" || det.Line != "photo, light: a loader" || det.Detail != "View: Its left side." {
+		t.Fatalf("kept: %+v %v, %+v %v", line, ok1, det, ok2)
+	}
+	if _, ok := c.items["2 detail qwen3.8:27b abc"]; !ok {
+		t.Fatalf("keys: %v", c.items)
+	}
+
+	// Through the describer, one picture: for a page, then for a likeness, then each again.
+	a, _, e, _ := prepApp(t)
+	folder := t.TempDir()
+	data := pngOf(t, flat(64, 48, color.NRGBA{200, 90, 20, 255}))
+	os.WriteFile(filepath.Join(folder, "loader.png"), data, 0o644)
+	describe := func(words string) AttachedFile {
+		files := []AttachedFile{{Path: "loader.png", Bytes: int64(len(data)), Kind: "picture"}}
+		var ex noteExtras
+		if notes := a.describePictures(context.Background(), "fake", folder, words, files, &ex, nil, func(string, float64) {}); len(notes) > 0 || ex.DescribedBy != "qwen3.8:27b" {
+			t.Fatalf("%q: %v %+v", words, notes, ex)
+		}
+		return files[0]
+	}
+	asked := func(want int) {
+		t.Helper()
+		if n, _ := e.counts(); n != want {
+			t.Fatalf("asked %d times, not %d", n, want)
+		}
+	}
+	page := describe("put this on the home page")
+	asked(1)
+	like := describe("make one like this")
+	asked(2)
+	if page.ShowsDetail != "" || !strings.Contains(page.Shows, "room for a heading") || like.ShowsDetail != detailText(eyesDetail) || like.Shows != detailLine(eyesDetail, "mid-toned") {
+		t.Fatalf("page %+v, like %+v", page, like)
+	}
+	if again := describe("put it on the about page too"); again != page {
+		t.Fatalf("the page's again: %+v", again)
+	}
+	if again := describe("recreate this in three.js"); again != like {
+		t.Fatalf("the likeness again: %+v", again)
+	}
+	asked(2)
+}
+
+// Descriptions in detail come out of the engine's text budget, as the text files' words do: an
+// engine with a small window has fewer pictures described in detail, the note leaves out one that
+// doesn't fit and says so, and the pictures with only their line say why.
+func TestDetailTakesItsShareOfTheWindow(t *testing.T) {
+	for budget, want := range map[int]int{100000: 4, 24576: 4, 12288: 4, 6144: 2, 3072: 1, 0: 1} {
+		if n := detailCount(budget); n != want {
+			t.Errorf("a budget of %d: %d in detail, not %d", budget, n, want)
+		}
+	}
+	folder := t.TempDir()
+	var files []AttachedFile
+	for _, n := range []string{"a.png", "b.png"} {
+		data := pngOf(t, flat(40, 40, color.NRGBA{250, 250, 250, 255}))
+		os.WriteFile(filepath.Join(folder, n), data, 0o644)
+		files = append(files, AttachedFile{Path: n, Bytes: int64(len(data)), Shows: "photo, light: " + n, ShowsDetail: "View: " + strings.Repeat(n+" ", 700)})
+	}
+	_, note := describeAttachmentsWith(folder, files, 4000, noteExtras{DescribedBy: "qwen3.8:27b"})
+	if !strings.Contains(note, "\nIn detail, for making what it shows:\n\n`a.png`:\nView: a.png ") ||
+		!strings.Contains(note, "\n`b.png`: its description in detail isn't included, since this message has a lot of text already (its line above says what it shows).\n") ||
+		strings.Contains(note, "View: b.png") || !strings.Contains(note, "parts and the descriptions in detail were written by qwen3.8:27b") {
+		t.Fatalf("the note:\n%s", note)
+	}
+
+	// A 4K window has room for one: the list's first picture (back.png, as the list goes by name)
+	// is described in detail, the others get their line, and the status line says which is which.
+	a, _, _, _ := prepAppWith(t, func(s *EngineSpec) { s.Context = 4096 })
+	files = nil
+	for i, n := range []string{"front.png", "side.png", "back.png"} {
+		data := pngOf(t, flat(50+i, 40, color.NRGBA{20, 20, 20, 255}))
+		os.WriteFile(filepath.Join(folder, n), data, 0o644)
+		files = append(files, AttachedFile{Path: n, Bytes: int64(len(data))})
+	}
+	var ex noteExtras
+	var statuses []string
+	a.describePictures(context.Background(), "fake", folder, "make the loader look like these photos", files, &ex, nil, func(s string, f float64) {
+		statuses = append(statuses, fmt.Sprintf("%s %.1f", s, f))
+	})
+	byPath := map[string]AttachedFile{}
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+	if byPath["back.png"].ShowsDetail == "" || byPath["front.png"].ShowsDetail != "" || byPath["side.png"].ShowsDetail != "" || byPath["front.png"].Shows == "" || byPath["side.png"].Shows == "" ||
+		ex.NotInDetail != "Fake Flash's window has room for 1 described in detail" {
+		t.Fatalf("%+v %q", files, ex.NotInDetail)
+	}
+	if strings.Join(statuses, "\n") != "Describing your pictures in detail with qwen3.8:27b: 1 of 3… 0.0\nLooking at your pictures with qwen3.8:27b: 2 of 3… 0.6\nLooking at your pictures with qwen3.8:27b: 3 of 3… 0.8" {
+		t.Fatalf("statuses:\n%s", strings.Join(statuses, "\n"))
+	}
+	_, note = describeAttachmentsWith(folder, files, a.engines.TextBudget("fake"), ex)
+	if !strings.Contains(note, "\n`back.png`:\nView: ") || !strings.HasSuffix(note, "colour codes as estimates. The pictures not described in detail come with only their line (Fake Flash's window has room for 1 described in detail).") {
+		t.Fatalf("the note:\n%s", note)
+	}
+}
+
+// A description in detail that can't be read (cut off at its token limit, say) gives way to the
+// picture's line: the reply says so, the note says why, and only the line is kept.
+func TestADetailThatFailsLeavesItsLine(t *testing.T) {
+	a, _, e, _ := prepApp(t)
+	e.detail = `{"subject":"A loader","parts":["bucket`
+	folder := t.TempDir()
+	data := pngOf(t, flat(64, 64, color.NRGBA{255, 255, 255, 255}))
+	os.WriteFile(filepath.Join(folder, "x.png"), data, 0o644)
+	files := []AttachedFile{{Path: "x.png", Bytes: int64(len(data))}}
+	var ex noteExtras
+	notes := a.describePictures(context.Background(), "fake", folder, "recreate this", files, &ex, nil, func(string, float64) {})
+	if n, _ := e.counts(); n != 2 || files[0].ShowsDetail != "" || !strings.HasSuffix(files[0].Shows, "an orange stock picker; room for a heading: the empty right side") {
+		t.Fatalf("asked %d times: %+v", n, files[0])
+	}
+	if len(notes) != 1 || notes[0] != "qwen3.8:27b couldn't describe 1 picture in detail, so the model got only a line on what it shows." || ex.NotInDetail != "1 qwen3.8:27b couldn't describe in detail" {
+		t.Fatalf("notes %q, why %q", notes, ex.NotInDetail)
+	}
+	sum := fileSum(filepath.Join(folder, "x.png"))
+	if _, ok := seenCacheFor(a.dataDir).get("qwen3.8:27b", sum, true); ok {
+		t.Fatal("a description in detail was kept")
+	}
+	if _, ok := seenCacheFor(a.dataDir).get("qwen3.8:27b", sum, false); !ok {
+		t.Fatal("its line wasn't kept")
+	}
+	_, note := describeAttachmentsWith(folder, files, 24000, ex)
+	if strings.Contains(note, "In detail") || !strings.HasSuffix(note, "treat words it read with care. The pictures not described in detail come with only their line (1 qwen3.8:27b couldn't describe in detail).") {
+		t.Fatalf("the note:\n%s", note)
+	}
+	// An Ollama chat's reply says what the model got in their place.
+	if got := picturesAsWords("the model doesn't see", []AttachedFile{{Shows: "a", ShowsDetail: "View: …"}}); got != "The pictures went as words: the model doesn't see, so it was told what each shows in detail, as a vision model on this computer saw it, since your message asks for something made like them." {
+		t.Fatal(got)
+	}
+	if got := picturesAsWords("the model doesn't see", []AttachedFile{{Shows: "a", ShowsDetail: "View: …"}, {Shows: "b"}}); got != "The pictures went as words: the model doesn't see, so it was told what each shows, as a vision model on this computer saw it (1 of them in detail, since your message asks for something made like them)." {
+		t.Fatal(got)
+	}
+	// look_at with no room beside the engine gives the description in detail Chimera has, if any.
+	seenCacheFor(a.dataDir).put("qwen3.8:27b", sum, true, seenItem{Line: "cut-out, light: a loader", Detail: "View: Its left side."})
+	res := (&toolSet{app: a, engine: "Fake Flash", folder: folder}).noRoomToLook("x.png", filepath.Join(folder, "x.png"), "qwen3.8:27b", "it needs about 27 GB and 3 GB is free")
+	if !strings.Contains(res, " Chimera had qwen3.8:27b describe it in detail before, when it was attached here or in another chat to a message asking for something made like it: \"What it shows: cut-out, light: a loader.\" In detail:\nView: Its left side.\nThat description is all there is of it now") {
+		t.Fatalf("no room: %s", res)
+	}
+}
+
+// The Ollama route (the user's own on Dec 11: a photo to qwen4-uncensored:q8, which can't see): a
+// message to a model that doesn't see, asking for something made like its picture, gets the
+// picture described in detail, in the words the model is sent, and the reply's note says so.
+func TestAnOllamaModelThatDoesntSeeGetsTheDetailToo(t *testing.T) {
+	o := newPicOllama(t)
+	a, up := pictureApp(t, o.srv.URL)
+	gen, err := a.gens.Start(chatReq{Message: "can you make the skid steer look more like this photo?", Model: "qwen3:14b", Here: true,
+		Attachments: []chatAttachment{up("skid.png", circlePNG(t, 320, 320))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	reply := s.Messages[1]
+	req, _, looks := o.last()
+	contents, images := sentImages(t, req)
+	if looks != 1 || len(images[len(images)-1]) != 0 || !strings.Contains(contents[len(contents)-1], "\nIn detail, for making what it shows:\n\n`skid.png`:\n"+detailText(eyesDetail)+"\n") ||
+		reply.Note != "The pictures went as words: qwen3:14b doesn't see pictures, so it was told what each shows in detail, as a vision model on this computer saw it, since your message asks for something made like them." {
+		t.Fatalf("%d looks; the message went as %q; the note: %q", looks, contents[len(contents)-1], reply.Note)
+	}
+	if look := o.looks[0]; fmt.Sprint(look["options"]) != "map[num_predict:1600 temperature:0]" {
+		t.Fatalf("the look: %v", look["options"])
 	}
 }

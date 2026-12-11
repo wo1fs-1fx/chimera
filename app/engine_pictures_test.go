@@ -142,7 +142,7 @@ func TestAStopWhilePicturesAreReadiedIsntTheTimeRunningOut(t *testing.T) {
 	files = three(202)
 	ctx, cancel = context.WithCancel(context.Background())
 	ex = noteExtras{}
-	a.describePictures(ctx, "fake", folder, files, &ex, nil, stopAt(cancel))
+	a.describePictures(ctx, "fake", folder, "", files, &ex, nil, stopAt(cancel))
 	_, note = describeAttachmentsWith(folder, files, 24000, ex)
 	if asked, _ := e.counts(); asked != 1 || strings.Contains(ex.NotDescribed, "ran out") ||
 		!strings.Contains(note, "The pictures without one come with only their facts (they weren't looked at).") {

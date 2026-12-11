@@ -98,7 +98,7 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 			notes = append(notes, a.showPictures(ctx, gen.sessionID, engine, folder, files, &ex, status)...)
 		}
 	case p.describe && ctx.Err() == nil:
-		notes = append(notes, a.describePictures(ctx, engine, folder, files, &ex, p.free, status)...)
+		notes = append(notes, a.describePictures(ctx, engine, folder, p.text, files, &ex, p.free, status)...)
 	}
 	files, note := describeAttachmentsWith(folder, files, a.engines.TextBudget(engine), ex)
 	if note == user.FilesNote && len(files) == len(user.Attached) {
@@ -433,12 +433,35 @@ func (a *App) showPicturesTo(ctx context.Context, chat, to string, limit int, fo
 }
 
 // describePictures has the vision model write what each picture shows (one per line
-// of the list: a numbered run's first frame), into files[i].Shows.
-func (a *App) describePictures(ctx context.Context, engine, folder string, files []AttachedFile, ex *noteExtras, free func(), status func(string, float64)) []string {
+// of the list: a numbered run's first frame), into files[i].Shows. When words (the
+// message's) ask for something made like what they show (asksForLikeness), the first
+// pictures it can look at, as many as detailCount gives for the engine's window, are
+// described in detail instead, into files[i].ShowsDetail too (Shows then sums it up),
+// and the rest get their line as before.
+func (a *App) describePictures(ctx context.Context, engine, folder, words string, files []AttachedFile, ex *noteExtras, free func(), status func(string, float64)) []string {
 	all, facts := pictureLines(folder, files)
+	detail := map[int]bool{} // the pictures to describe in detail
+	if asksForLikeness(words) {
+		n, rest := detailCount(a.engines.TextBudget(engine)), 0
+		for _, i := range all {
+			switch {
+			case facts[i].Format == "SVG": // its code goes as text: nothing to look at
+			case len(detail) < n:
+				detail[i] = true
+			default:
+				rest++
+			}
+		}
+		switch {
+		case rest > 0 && n < describeDetailMax:
+			ex.NotInDetail = fmt.Sprintf("%s's window has room for %d described in detail", a.engines.Name(engine), n)
+		case rest > 0:
+			ex.NotInDetail = fmt.Sprintf("a message gets up to %d described in detail", n)
+		}
+	}
 	var pics []int
 	for _, i := range all {
-		if files[i].Shows == "" {
+		if files[i].Shows == "" || (detail[i] && files[i].ShowsDetail == "") {
 			pics = append(pics, i)
 		}
 	}
@@ -450,7 +473,8 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		return nil // no vision model here: the note says only facts come
 	}
 	ex.DescribedBy = m.Name
-	// Pictures this model has looked at before (by their bytes) aren't looked at again.
+	// Pictures this model has looked at before (by their bytes), the same way (a line, or in
+	// detail), aren't looked at again.
 	cache := seenCacheFor(a.dataDir)
 	sums := map[int]string{}
 	var fresh []int
@@ -458,8 +482,8 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		if full, err := insideFolder(folder, files[i].Path); err == nil {
 			sums[i] = fileSum(full)
 		}
-		if line, ok := cache.get(m.Name, sums[i]); ok && sums[i] != "" {
-			files[i].Shows = line
+		if it, ok := cache.get(m.Name, sums[i], detail[i]); ok && sums[i] != "" {
+			files[i].Shows, files[i].ShowsDetail = it.Line, it.Detail
 			continue
 		}
 		fresh = append(fresh, i)
@@ -492,16 +516,33 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 			return []string{fmt.Sprintf("Pictures not described: %s was running and there wasn't room for %s beside it (%s).", name, m.Name, why)}
 		}
 	}
+	// The time cap is for them all, those described in detail too (they come first, in the list's
+	// order), and the status line's fraction counts one in detail as about three lines' time.
 	dctx, cancel := context.WithTimeout(ctx, describeTime)
 	defer cancel()
 	todo := min(len(pics), describeMax)
-	var unread, wrong, late int
+	weight := func(i int) float64 {
+		if detail[i] {
+			return 3
+		}
+		return 1
+	}
+	var total, done float64
+	for _, i := range pics[:todo] {
+		total += weight(i)
+	}
+	var unread, wrong, late, plain int
 	for n, i := range pics[:todo] {
 		if dctx.Err() != nil {
 			late = todo - n
 			break
 		}
-		status(fmt.Sprintf("Looking at your pictures with %s: %d of %d…", m.Name, n+1, todo), float64(n)/float64(todo))
+		how := "Looking at your pictures"
+		if detail[i] {
+			how = "Describing your pictures in detail"
+		}
+		status(fmt.Sprintf("%s with %s: %d of %d…", how, m.Name, n+1, todo), done/total)
+		done += weight(i)
 		full, err := insideFolder(folder, files[i].Path)
 		if err != nil {
 			unread++
@@ -511,6 +552,28 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		if err != nil {
 			unread++
 			continue
+		}
+		if detail[i] {
+			actx, acancel := context.WithTimeout(dctx, describeDetailEach)
+			ans, err := askDescribeDetail(actx, client, m.Name, data, filled)
+			acancel()
+			if err == nil {
+				files[i].Shows, files[i].ShowsDetail = detailLine(ans, tone), detailText(ans)
+				if sums[i] != "" {
+					cache.put(m.Name, sums[i], true, seenItem{Line: files[i].Shows, Detail: files[i].ShowsDetail})
+				}
+				continue
+			}
+			if dctx.Err() != nil {
+				late = todo - n
+				break
+			}
+			// Not in detail (its answer was cut off, say): its line instead, as any other picture gets.
+			if it, ok := cache.get(m.Name, sums[i], false); ok && sums[i] != "" {
+				files[i].Shows = it.Line
+				plain++
+				continue
+			}
 		}
 		actx, acancel := context.WithTimeout(dctx, describeEach)
 		ans, err := askDescribe(actx, client, m.Name, data, filled)
@@ -525,7 +588,10 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		}
 		files[i].Shows = showsLine(ans, tone)
 		if sums[i] != "" {
-			cache.put(m.Name, sums[i], files[i].Shows)
+			cache.put(m.Name, sums[i], false, seenItem{Line: files[i].Shows})
+		}
+		if detail[i] {
+			plain++
 		}
 	}
 	// It goes again unless it was loaded before or something else is using it now.
@@ -548,8 +614,28 @@ func (a *App) describePictures(ctx context.Context, engine, folder string, files
 		why = append(why, fmt.Sprintf("%s %s couldn't answer about", fmtNum(wrong), m.Name))
 	}
 	ex.NotDescribed = strings.Join(why, "; ")
+	var notes []string
 	if ctx.Err() == nil && (late > 0 || wrong > 0) {
-		return []string{fmt.Sprintf("Some pictures weren't described: %s.", ex.NotDescribed)}
+		notes = append(notes, fmt.Sprintf("Some pictures weren't described: %s.", ex.NotDescribed))
 	}
-	return nil
+	if plain > 0 {
+		couldnt := fmt.Sprintf("%s %s couldn't describe in detail", fmtNum(plain), m.Name)
+		if ex.NotInDetail != "" {
+			couldnt = ex.NotInDetail + "; " + couldnt
+		}
+		ex.NotInDetail = couldnt
+		what := "they show"
+		if plain == 1 {
+			what = "it shows"
+		}
+		notes = append(notes, fmt.Sprintf("%s couldn't describe %s in detail, so the model got only a line on what %s.", m.Name, countOf(plain, "picture", "pictures"), what))
+	}
+	return notes
+}
+
+// detailCount is how many of a message's pictures are described in detail for an engine whose
+// attached text may take budget characters (TextBudget): describeDetailRoom each, at most
+// describeDetailMax, and always one.
+func detailCount(budget int) int {
+	return max(1, min(describeDetailMax, budget/describeDetailRoom))
 }

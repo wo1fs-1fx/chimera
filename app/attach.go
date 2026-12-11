@@ -61,8 +61,10 @@ type AttachedFile struct {
 	// A 3D model's copy for web pages (webglb.go), or why none could be made.
 	GLB   string `json:"glb,omitempty"`
 	NoGLB string `json:"no_glb,omitempty"`
-	// What a vision model saw in a picture (describe.go).
-	Shows string `json:"shows,omitempty"`
+	// What a vision model saw in a picture (describe.go): a line, and for a message that asks
+	// for something made like it, a description in detail (Shows then sums it up).
+	Shows       string `json:"shows,omitempty"`
+	ShowsDetail string `json:"shows_detail,omitempty"`
 	// The copy of it shown with the message to an engine that sees (engine_pictures.go),
 	// kept with the chat: later turns send it again, in the order its number gives.
 	Seen SentPicture `json:"seen,omitzero"`
@@ -72,6 +74,7 @@ type AttachedFile struct {
 type noteExtras struct {
 	DescribedBy  string // the vision model that wrote the "What it shows" lines
 	NotDescribed string // why some pictures have none (the rest weren't looked at)
+	NotInDetail  string // for a message that asked for them in detail: why some have only their line
 	ShownTo      string // the engine that sees, which was shown the pictures marked Seen
 	NotShown     string // why some pictures weren't shown to it (they went by their facts)
 }
@@ -506,9 +509,36 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		b.WriteString(moreLine(files, facts, lines[shown:]) + "\n")
 	}
 
+	// The pictures described in detail (for a message that asks for something made like them),
+	// in the order they're listed, out of the same budget as the text files' words and before
+	// them: a likeness is what such a message is about.
+	left := textBudget
+	var details strings.Builder
+	inDetail := 0
+	for _, l := range lines[:shown] {
+		f := files[l.idx]
+		if f.ShowsDetail == "" {
+			continue
+		}
+		if left < 2000 {
+			fmt.Fprintf(&details, "\n`%s`: its description in detail isn't included, since this message has a lot of text already (its line above says what it shows).\n", f.Path)
+			continue
+		}
+		fmt.Fprintf(&details, "\n`%s`:\n%s\n", f.Path, f.ShowsDetail)
+		left -= len(f.ShowsDetail)
+		inDetail++
+	}
+	if details.Len() > 0 {
+		if inDetail == 1 {
+			b.WriteString("\nIn detail, for making what it shows:\n")
+		} else {
+			b.WriteString("\nIn detail, for making what they show:\n")
+		}
+		b.WriteString(details.String())
+	}
+
 	// The words of the text files, in the order they're listed, while the budget lasts.
 	var texts strings.Builder
-	left := textBudget
 	for _, l := range lines[:shown] {
 		x := facts[l.idx]
 		if l.seq || (!x.Text && x.Words == "") {
@@ -546,7 +576,7 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 	}
 	// Pictures by line: a numbered run is one, described (or shown) by its first frame, and
 	// a turntable's poster is its frame 0 again.
-	pics, seen, shown, showable := 0, 0, 0, 0
+	pics, seen, shown, showable, lineOnly := 0, 0, 0, 0, 0
 	for _, l := range lines {
 		f := files[l.idx]
 		if facts[l.idx].Kind != "picture" || (f.Made == "turntable" && !l.seq) {
@@ -555,6 +585,9 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		pics++
 		if f.Shows != "" {
 			seen++
+			if f.ShowsDetail == "" {
+				lineOnly++
+			}
 		}
 		if f.Seen.Sum != "" {
 			shown++
@@ -588,13 +621,20 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		}
 		b.WriteString("\n")
 	case seen > 0:
-		fmt.Fprintf(&b, "\nThe \"what it shows\" parts were written by %s, a vision model on this computer, from a copy at most %s px across: it can be wrong about details, so treat words it read with care.", ex.DescribedBy, fmtNum(describePx))
+		if inDetail > 0 {
+			fmt.Fprintf(&b, "\nThe \"what it shows\" parts and the descriptions in detail were written by %s, a vision model on this computer, from a copy at most %s px across: it can be wrong about details, so treat words it read with care, and its sizes, proportions and colour codes as estimates.", ex.DescribedBy, fmtNum(describePx))
+		} else {
+			fmt.Fprintf(&b, "\nThe \"what it shows\" parts were written by %s, a vision model on this computer, from a copy at most %s px across: it can be wrong about details, so treat words it read with care.", ex.DescribedBy, fmtNum(describePx))
+		}
 		if seen < pics {
 			why := ex.NotDescribed
 			if why == "" {
 				why = "they weren't looked at"
 			}
 			b.WriteString(" The pictures without one come with only their facts (" + why + ").")
+		}
+		if lineOnly > 0 && ex.NotInDetail != "" {
+			b.WriteString(" The pictures not described in detail come with only their line (" + ex.NotInDetail + ").")
 		}
 		b.WriteString("\n")
 	case pics == 1 && len(files) == 1:
