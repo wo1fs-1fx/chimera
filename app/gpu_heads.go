@@ -83,6 +83,23 @@ func pauseGPUHeads(p *DeviceProfile, engine string) {
 	}
 }
 
+// pauseAllHeads marks every Head here unable to run for the network, while a cable pair has
+// this computer's memory (pauseLentHeads).
+func pauseAllHeads(p *DeviceProfile, while string) {
+	paused := map[string]bool{}
+	for i := range p.Plugins {
+		if pi := &p.Plugins[i]; pi.Have {
+			pi.Have, pi.Note = false, "paused while "+while
+			paused["plugin:"+pi.ID] = true
+		}
+	}
+	for i := range p.Tools {
+		if t := &p.Tools[i]; paused[t.ID] {
+			t.Have, t.Note = false, "Paused while "+while
+		}
+	}
+}
+
 // hasGPUHeads says whether a Head that needs the GPU is installed here and can run.
 func (t *ToolScanner) hasGPUHeads() bool {
 	t.mu.Lock()

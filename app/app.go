@@ -54,6 +54,7 @@ type App struct {
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
+	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -97,6 +98,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.tasks = NewTaskManager(a)
 	a.perf = NewPerfStore(dataDir)
 	a.tools = NewToolScanner(a)
+	a.cable = NewCableManager(a, dataDir)
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
@@ -144,6 +146,7 @@ func (a *App) Start() {
 	installBuiltinHeads(a.dataDir)
 	go a.tools.loop()
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
+	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
@@ -378,6 +381,7 @@ func (a *App) staleHubWatch() {
 func (a *App) Shutdown() {
 	a.phones.stop()
 	a.engines.StopAll()    // they hold a lot of memory: never leave one running
+	a.cable.Stop()         // a layer server held for a computer at the other end of a cable, and the listeners
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	a.tasks.CancelAll()

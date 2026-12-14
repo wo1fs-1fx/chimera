@@ -282,6 +282,12 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		if req.For == "docs" {
 			prompt = "A folder of your documents for Docs: manuals, spec sheets, notes"
 		}
+		if req.For == "models" {
+			prompt = "A folder of GGUF models to run across two computers joined by a cable"
+		}
+		if req.For == "llama" {
+			prompt = "The folder with llama.cpp's llama-server or ggml-rpc-server in it"
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "osascript", "-e",

@@ -391,3 +391,63 @@ print(json.dumps({"ok": True, "summary": "made", "files": [{"path": "p.txt"}]}))
 		t.Fatalf("after the Head: %+v", v)
 	}
 }
+
+// While a cable pair has a computer's memory it lends none of its Heads, whether a Head says it
+// needs the GPU or not: the helper holding the pair's layers and the host running the pair (Dec
+// 14 2026). An engine that isn't a pair pauses only the Heads that need the GPU, and with
+// nothing running none is paused.
+func TestAPairsComputersLendNoHeadsWhileItRuns(t *testing.T) {
+	base := DeviceProfile{
+		Plugins: []PluginInfo{{ID: "zimage", Have: true, GPU: true}, {ID: "own3d", Have: true}, {ID: "broken", Note: "its model isn't downloaded"}},
+		Tools:   []ToolInfo{{ID: "plugin:zimage", Have: true}, {ID: "plugin:own3d", Have: true}, {ID: "plugin:broken"}},
+	}
+	with := func(holding string, held []EngineSpec) DeviceProfile {
+		p := base
+		p.Plugins, p.Tools = append([]PluginInfo(nil), base.Plugins...), append([]ToolInfo(nil), base.Tools...)
+		pauseLentHeads(&p, holding, held)
+		return p
+	}
+	check := func(p DeviceProfile, id string, have bool, note string) {
+		t.Helper()
+		pi, ti := headIn(p, id)
+		if pi.Have != have || ti.Have != have || pi.Note != note {
+			t.Fatalf("%s: %+v %+v, want have %v and %q", id, pi, ti, have, note)
+		}
+	}
+	p := with("FX2", nil)
+	check(p, "zimage", false, "paused while it holds FX2's layers")
+	check(p, "own3d", false, "paused while it holds FX2's layers")
+	check(p, "broken", false, "its model isn't downloaded")
+	if _, ti := headIn(p, "own3d"); ti.Note != "Paused while it holds FX2's layers" {
+		t.Fatalf("the tool's note: %q", ti.Note)
+	}
+	p = with("", []EngineSpec{{Name: "Fake Flash"}, {Name: "Qwen4 (FX2 + FX1)", Pair: &PairLink{Peer: "fx1"}}})
+	check(p, "zimage", false, "paused while Qwen4 (FX2 + FX1) runs")
+	check(p, "own3d", false, "paused while Qwen4 (FX2 + FX1) runs")
+	p = with("", []EngineSpec{{Name: "Fake Flash"}})
+	check(p, "zimage", false, "paused while Fake Flash has the GPU")
+	check(p, "own3d", true, "")
+	p = with("", nil)
+	check(p, "zimage", true, "")
+	check(p, "own3d", true, "")
+}
+
+// And what the network hears from a computer holding a pair's layers: its heartbeat's profile.
+func TestAComputerHoldingAPairsLayersLendsNoHeads(t *testing.T) {
+	a, _, _ := lendingApp(t, func(s *EngineSpec) { s.Lend = true })
+	installHead(t, a, "own3d", "Own 3D", false)
+	if pi, _ := headIn(a.node.lentProfile(), "own3d"); !pi.Have {
+		t.Fatalf("before: %+v", pi)
+	}
+	exited := make(chan struct{})
+	a.cable.mu.Lock()
+	a.cable.layers = &layerServer{host: "fx2", hostName: "FX2", exited: exited}
+	a.cable.mu.Unlock()
+	if pi, _ := headIn(a.node.lentProfile(), "own3d"); pi.Have || pi.Note != "paused while it holds FX2's layers" {
+		t.Fatalf("holding FX2's layers, the network hears %+v", pi)
+	}
+	close(exited) // the layer server ended: the Head is offered again
+	if pi, _ := headIn(a.node.lentProfile(), "own3d"); !pi.Have {
+		t.Fatalf("after: %+v", pi)
+	}
+}

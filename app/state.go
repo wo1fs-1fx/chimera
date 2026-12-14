@@ -108,6 +108,8 @@ type UIState struct {
 	AttachTools AttachToolsView `json:"attach_tools"`
 	// What the drives are doing: making a stripe, copying a model (drives.go).
 	DriveJob *DriveJob `json:"drive_job,omitempty"`
+	// What a cable pair's setup is copying over the cable: a model, llama.cpp's programs (cable_pair.go).
+	CableJob *CableJob `json:"cable_job,omitempty"`
 	// The picture and 3D tools game assets are made with, and their installs (asset_tools.go).
 	AssetTools []AssetToolView `json:"asset_tools"`
 	// Your memory: how many entries a new chat starts with, and what they add to it
@@ -171,6 +173,7 @@ func (a *App) buildState() UIState {
 		MadeHeads:  a.tools.MadeHeads(),
 		Engines:    a.engines.Views(),
 		DriveJob:   a.drives.Job(),
+		CableJob:   a.cable.Job(),
 		AssetTools: a.assetTools.Views(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {

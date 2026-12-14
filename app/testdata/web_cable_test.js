@@ -1,0 +1,82 @@
+// Run by cable_test.go with Node. Two computers joined by a Thunderbolt cable, running one model
+// as one (web/cable.js): the Network page draws them together, in the place of the first of them,
+// the share each holds is suggested from the memory each has for models, and a computer's cable
+// shows beside its name when it isn't in a pair.
+"use strict";
+const fs = require("fs"), path = require("path");
+const src = fs.readFileSync(path.join(__dirname, "..", "web", "cable.js"), "utf8");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const unitHTML = (d) => `<div class="unit" data-name="${esc(d.name)}"></div>`;
+const document = { addEventListener() {}, getElementById() { return null; } };
+const lib = new Function("esc", "unitHTML", "document", "S", src +
+  "\nreturn { pairFit, suggestShare, pairGroups, rackWithPairs, pairStateWords, cableTag, splitBarHTML, pairGroupHTML };")(esc, unitHTML, document, undefined);
+
+let checks = 0;
+const ok = (cond, what) => { checks++; if (!cond) throw new Error(what); };
+
+// The share: in proportion to what each has for models, moved so both fit when they can.
+// Qwen4 35B at 8 bits (35,063 MiB on the GPUs) on FX2 (25.9 GB for models) with FX1 (17.3 GB):
+// FX1 holds 40%, as it did in the run that wrote 30 tokens a second.
+const q8 = { gpu_bytes: 35063 * 2 ** 20, bytes: 60e9 };
+ok(lib.suggestShare(q8, 25.9, 17.3) === 40, `FX2 with FX1: ${lib.suggestShare(q8, 25.9, 17.3)}`);
+let f = lib.pairFit(q8, 40, 25.9, 17.3);
+ok(f.fits && f.peerOK && f.meOK && Math.abs(f.peerNeed - 15.3) < 0.1 && Math.abs(f.meNeed - 23.56) < 0.1, `the fit at 40%: ${JSON.stringify(f)}`);
+f = lib.pairFit(q8, 70, 25.9, 17.3);
+ok(!f.peerOK && f.meOK, "70% is more than FX1 has");
+// The Studio (72 GB for models) with FX1: FX1 holds a fifth.
+ok(lib.suggestShare(q8, 72, 17.3) === 19, `the Studio with FX1: ${lib.suggestShare(q8, 72, 17.3)}`);
+// A small helper: the proportion would put too much on it, so the share moves toward the host.
+const mid = { gpu_bytes: 30e9 };
+const s = lib.suggestShare(mid, 30, 12);
+f = lib.pairFit(mid, s, 30, 12);
+ok(f.peerOK && f.meOK, `30 GB on 30 + 12 GB: ${s} → ${JSON.stringify(f)}`);
+// Too big for the two: it says so, and the suggestion still stays between 5 and 95.
+const huge = { gpu_bytes: 80e9 };
+f = lib.pairFit(huge, lib.suggestShare(huge, 25.9, 17.3), 25.9, 17.3);
+ok(!f.fits, "80 GB fits in 43");
+const hs = lib.suggestShare(huge, 25.9, 17.3);
+ok(hs >= 5 && hs <= 95, `the share for a model too big: ${hs}`);
+
+// The Network page: a pair's two computers, together, in the place of the first of them.
+const dev = (id, name, extra) => ({ id, name, online: true, ...extra });
+const fx2 = dev("a", "FX2", { pairs: [{ role: "host", peer: "b", peer_name: "FX1", engine: "q-pair", model: "Qwen4 35B Q8_0", state: "ready", share: 40, tok_s: 30.15, lent: true }] });
+const fx1 = dev("b", "FX1", { pairs: [{ role: "helper", peer: "a", peer_name: "FX2", model: "Qwen4 35B Q8_0", state: "holding" }], cable: [{ ip: "169.254.37.164", peers: [{ id: "a", name: "FX2" }] }] });
+const fx3 = dev("c", "FX3"), fx4 = dev("d", "FX4");
+let html = lib.rackWithPairs([fx3, fx1, fx2, fx4]);
+const order = [...html.matchAll(/data-name="([^"]+)"/g)].map((m) => m[1]);
+ok(JSON.stringify(order) === JSON.stringify(["FX3", "FX2", "FX1", "FX4"]), `the rack's order: ${order}`);
+ok((html.match(/class="pairing/g) || []).length === 1, "one pairing");
+const pairing = html.slice(html.indexOf('<div class="pairing'), html.indexOf('data-name="FX4"'));
+ok(pairing.includes("Working as one") && pairing.includes("Qwen4 35B Q8_0") && pairing.includes("s-ready"), "the band says they work as one");
+ok(pairing.includes("FX2 60%") && pairing.includes("FX1 40%"), "the split: " + pairing);
+ok(pairing.includes("Running · 30.1 tokens a second") || pairing.includes("Running · 30.2 tokens a second"), "its speed");
+ok(pairing.includes("chimera-micro-borrow-onDark.svg") && pairing.includes('class="pair-cable"') && pairing.includes("Shared with the network"), "its animation, its cable and that it's lent");
+ok(pairing.indexOf('data-name="FX2"') < pairing.indexOf('data-name="FX1"'), "the computer running it first");
+
+// Resting, starting, a reason it can't run, stopped with an error.
+let w = lib.pairStateWords({ state: "stopped", lent: true }, "FX2", "FX1");
+ok(w.led === "idle" && w.micro === "standby" && w.text.startsWith("Resting"), "resting: " + JSON.stringify(w));
+w = lib.pairStateWords({ state: "stopped", why: "FX1 hasn't turned on \"Lend this computer's memory over the cable\"" }, "FX2", "FX1");
+ok(w.cls === "amber" && w.text.includes("hasn't turned on"), "a reason: " + JSON.stringify(w));
+w = lib.pairStateWords({ state: "starting" }, "FX2", "FX1");
+ok(w.micro === "orbit" && w.text.includes("across FX2 and FX1"), "starting: " + JSON.stringify(w));
+w = lib.pairStateWords({ state: "error", why: "the layer server stopped" }, "FX2", "FX1");
+ok(w.cls === "brick" && w.micro === "error", "an error: " + JSON.stringify(w));
+html = lib.rackWithPairs([fx3, { ...fx2, pairs: [{ ...fx2.pairs[0], state: "stopped" }] }, fx1]);
+ok(html.includes("Joined by a cable") && !html.includes("Working as one") && html.includes("s-stopped"), "a pair at rest says it's joined, not working");
+
+// The helper offline: the two are drawn apart.
+html = lib.rackWithPairs([fx2, { ...fx1, online: false }]);
+ok(!html.includes('class="pairing') && (html.match(/class="unit"/g) || []).length === 2, "an offline helper");
+// A host with two models set up with one helper: the one at work, and how many more.
+html = lib.rackWithPairs([{ ...fx2, pairs: [{ ...fx2.pairs[0], model: "Small", state: "stopped" }, fx2.pairs[0]] }, fx1]);
+ok(html.includes("Qwen4 35B Q8_0") && html.includes("+1 more") && html.includes("Working as one"), "the one at work of two");
+
+// A computer's cable beside its name, when it isn't in a pair.
+ok(lib.cableTag(fx3) === "", "no cable, no tag");
+ok(lib.cableTag({ ...fx3, cable: [{ ip: "169.254.1.2", peers: [{ id: "x", name: "FX1" }] }] }).includes("Cabled to FX1"), "a cable to FX1");
+ok(lib.cableTag(fx1) === "", "one in a pair says so on the pair's band");
+// Names are escaped.
+ok(!lib.splitBarHTML("<b>x</b>", "y", 50, 50, 0).includes("<b>"), "a name with markup");
+
+console.log(`${checks} checks passed`);

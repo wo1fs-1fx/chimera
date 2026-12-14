@@ -86,6 +86,15 @@ type EngineSpec struct {
 	// Copies of the model that Chimera made on other drives (drives.go), newest
 	// first: tried before ModelPaths.
 	Copies []string `json:"-"`
+
+	// Pair: a cable pair's engine (cable_pair.go), made by Chimera from pairs.json, never from
+	// engines.json: the computer at the other end of a Thunderbolt cable holds part of its layers,
+	// asked to as its server starts ({rpc} in its command is where they are).
+	Pair *PairLink `json:"-"`
+	// Env is more of its server's environment, and pairEnd lets the pair's helper go: both set
+	// as a pair's server starts (launch), for that start alone.
+	Env     []string `json:"-"`
+	pairEnd func()
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -323,7 +332,9 @@ func (s EngineSpec) thinkingFields(level string, body map[string]any) {
 		return
 	}
 	body["chat_template_kwargs"] = map[string]any{"enable_thinking": true}
-	body["reasoning_effort"] = level
+	if level != "on" { // "on" is no effort a server weighs: thinking, as its model does it
+		body["reasoning_effort"] = level
+	}
 }
 
 type engine struct {
@@ -385,17 +396,20 @@ type EngineManager struct {
 	logs string
 	sets string // engine-settings.json: what the chat's Context slider set
 
-	mu       sync.Mutex
-	specs    []EngineSpec
-	loadErr  string
-	modTime  time.Time
-	setsTime time.Time
-	settings map[string]engineSetting
-	modelMax map[string]int       // a model file's own longest window, by path and size
-	reading  map[string]time.Time // model files being read for it, since when
-	engines  map[string]*engine
-	client   *http.Client
-	prepping int // messages whose files are being readied before their engine starts: typing starts none meanwhile
+	mu        sync.Mutex
+	specs     []EngineSpec
+	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
+	loaded    bool
+	pairsVer  int // the cable pairs' version the list was made with
+	loadErr   string
+	modTime   time.Time
+	setsTime  time.Time
+	settings  map[string]engineSetting
+	modelMax  map[string]int       // a model file's own longest window, by path and size
+	reading   map[string]time.Time // model files being read for it, since when
+	engines   map[string]*engine
+	client    *http.Client
+	prepping  int // messages whose files are being readied before their engine starts: typing starts none meanwhile
 	// blind remembers starts whose projector didn't work (its header said it isn't one, its
 	// server said it can't see, stopped as it loaded it, or stopped saving its prompt cache with
 	// it), by projector and server program (visionKey), with why: a start leaves that projector
@@ -422,48 +436,57 @@ func NewEngineManager(app *App, dataDir string) *EngineManager {
 		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, modelMax: map[string]int{}, reading: map[string]time.Time{},
 		engines: map[string]*engine{},
 		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{},
-		client:  &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
+		client: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
 	m.reloadLocked()
 	return m
 }
 
 // reloadLocked rereads engines.json and engine-settings.json when either changed,
-// so edits apply without a restart.
+// so edits apply without a restart, and makes the list again when the cable pairs set
+// up here changed (cable_pair.go: each pair is an engine too).
 func (m *EngineManager) reloadLocked() {
-	st, err := os.Stat(m.path)
-	if err != nil {
-		m.specs, m.loadErr, m.modTime = nil, "", time.Time{}
-		return
+	pv := 0
+	if m.app != nil && m.app.cable != nil {
+		pv = m.app.cable.version()
 	}
-	var setsTime time.Time
+	var modTime, setsTime time.Time
+	st, statErr := os.Stat(m.path)
+	if statErr == nil {
+		modTime = st.ModTime()
+	}
 	if ss, err := os.Stat(m.sets); err == nil {
 		setsTime = ss.ModTime()
 	}
-	if st.ModTime().Equal(m.modTime) && setsTime.Equal(m.setsTime) {
+	if m.loaded && modTime.Equal(m.modTime) && setsTime.Equal(m.setsTime) && pv == m.pairsVer {
 		return
 	}
-	if !st.ModTime().Equal(m.modTime) {
+	if !modTime.Equal(m.modTime) || !m.loaded {
 		// engines.json changed: a projector that didn't work is tried again. engine-settings.json
 		// changing (the Context slider, a copy on a drive) changes nothing about the projector.
 		m.blind = map[string]blindStart{}
+		if statErr != nil {
+			m.fileSpecs, m.loadErr = nil, ""
+		} else if b, err := os.ReadFile(m.path); err != nil {
+			m.loadErr = err.Error() // the engines before stay
+		} else {
+			var specs []EngineSpec
+			if err := json.Unmarshal(b, &specs); err != nil {
+				m.loadErr = "engines.json: " + err.Error()
+				log.Printf("engines: %s", m.loadErr)
+			} else {
+				m.fileSpecs, m.loadErr = specs, ""
+			}
+		}
 	}
-	m.modTime, m.setsTime = st.ModTime(), setsTime
+	m.loaded, m.modTime, m.setsTime, m.pairsVer = true, modTime, setsTime, pv
 	m.settings = map[string]engineSetting{}
 	if b, err := os.ReadFile(m.sets); err == nil {
 		_ = json.Unmarshal(b, &m.settings)
 	}
-	b, err := os.ReadFile(m.path)
-	if err != nil {
-		m.loadErr = err.Error()
-		return
+	specs := append([]EngineSpec(nil), m.fileSpecs...)
+	if m.app != nil && m.app.cable != nil {
+		specs = append(specs, m.app.cable.engineSpecs()...)
 	}
-	var specs []EngineSpec
-	if err := json.Unmarshal(b, &specs); err != nil {
-		m.loadErr = "engines.json: " + err.Error()
-		log.Printf("engines: %s", m.loadErr)
-		return
-	}
-	m.loadErr = ""
 	m.specs = nil
 	seen := map[string]bool{}
 	for _, s := range specs {
@@ -485,6 +508,31 @@ func (m *EngineManager) reloadLocked() {
 			e.spec = s // a running server keeps going; new settings apply from its next start
 		}
 	}
+}
+
+// StatusOf is an engine's status and, when it's in error, why.
+func (m *EngineManager) StatusOf(id string) (string, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.engines[id]; ok && e.status != "" {
+		if e.status == "error" {
+			return e.status, e.err
+		}
+		return e.status, ""
+	}
+	return "stopped", ""
+}
+
+// Ports are the ports the engines' servers listen on.
+func (m *EngineManager) Ports() map[int]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	out := map[int]bool{}
+	for _, s := range m.specs {
+		out[s.Port] = true
+	}
+	return out
 }
 
 func (m *EngineManager) getLocked(id string) (*engine, bool) {
@@ -697,6 +745,9 @@ func (m *EngineManager) Models() []EngineModel {
 	m.reloadLocked()
 	var out []EngineModel
 	for _, s := range m.specs {
+		if s.Pair != nil {
+			continue // a cable pair's model is read from Ollama's store or a folder of the person's, not a drive of its own
+		}
 		e, _ := m.getLocked(s.ID)
 		em := EngineModel{ID: s.ID, Name: s.Name, Paths: s.paths(), Copies: map[string]bool{}}
 		for _, p := range s.Copies {
@@ -972,6 +1023,11 @@ func (m *EngineManager) Lent() []ModelInfo {
 		}
 		if p, want := s.modelPath(); p == "" && want != "" {
 			continue
+		}
+		if s.Pair != nil && m.app != nil && m.app.cable != nil {
+			if ok, _ := m.app.cable.helperReady(s.Pair.Peer); !ok {
+				continue // its helper isn't at the other end of the cable, or doesn't lend its memory now
+			}
 		}
 		e, _ := m.getLocked(s.ID)
 		mi := ModelInfo{Name: s.ID, Caps: []string{"completion"}, Context: s.context(), CtxMax: s.context(),
@@ -1979,6 +2035,21 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	if ctx.Err() != nil { // called off before its server started
 		return ctx.Err()
 	}
+	// A cable pair: the computer at the other end of the cable holds part of its layers, asked to
+	// now; they're let go when the server ends, however it ends (serve), or here if it can't start.
+	if spec.Pair != nil {
+		if m.app.cable == nil {
+			return errors.New("this computer has no cable pairs")
+		}
+		rpc, env, end, err := m.app.cable.startHelper(ctx, spec, say)
+		if err != nil {
+			return err
+		}
+		for i := range argv {
+			argv[i] = strings.ReplaceAll(argv[i], "{rpc}", rpc)
+		}
+		spec.Env, spec.pairEnd = env, end
+	}
 	where := "this computer"
 	if model != "" {
 		where = filepath.Dir(model)
@@ -2210,13 +2281,16 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = spec.Dir
-	cmd.Env = engineEnv(spec.visionEnv(proj)...)
+	cmd.Env = engineEnv(append(spec.visionEnv(proj), spec.Env...)...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	newProcessGroup(cmd)
 	hideWindow(cmd)
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		logf.Close()
+		if spec.pairEnd != nil {
+			go spec.pairEnd()
+		}
 		return false, fmt.Errorf("couldn't start %s: %v", spec.Name, err)
 	}
 	exited, settled := make(chan struct{}), make(chan struct{})
@@ -2232,6 +2306,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		_ = cmd.Wait()
 		logf.Close()
 		close(exited)
+		if spec.pairEnd != nil {
+			go spec.pairEnd() // its helper lets its layers go
+		}
 		// With a projector, its log, read before the lock: a server that stopped saving its prompt
 		// cache with the projector loaded (the InferSSD builds without the fix, as it's ready or as
 		// it stops) has its projector left out from its next start, so it isn't stopped that way
@@ -2328,7 +2405,20 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
+		// A cable pair's server that couldn't reach the layers at the other end of the cable goes
+		// on loading all of the model here (llama.cpp does that without stopping): it's stopped
+		// first, and one ready without them doesn't count (cable_pair.go).
+		if spec.Pair != nil {
+			if bad := pairStartTrouble(logPath); bad != "" {
+				stopOwn()
+				return false, fmt.Errorf("%s couldn't reach %s's layers over the cable (%s), so it was stopped before loading all of the model here", spec.Name, spec.Pair.PeerName, bad)
+			}
+		}
 		if m.health(ctx, spec.Port) {
+			if spec.Pair != nil && !pairUsesLayers(logPath) {
+				stopOwn()
+				return false, fmt.Errorf("%s started without putting any of its layers on %s, so it was stopped: its log doesn't show the layer server's share", spec.Name, spec.Pair.PeerName)
+			}
 			// With a projector, the server says whether it sees: one that says no is remembered,
 			// so its starts leave it out and new chats aren't promised sight until engines.json or
 			// the files change.

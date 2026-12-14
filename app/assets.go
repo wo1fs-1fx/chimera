@@ -101,11 +101,11 @@ func assetKindOf(s string) string {
 	return kindObject
 }
 
-// fencedBlock is the last fenced block in content whose language is lang, not one quoted
-// inside another block.
-func fencedBlock(content, lang string) (string, bool) {
+// fencedBlocks is every fenced block in content whose language is lang, in order, not one
+// quoted inside another block.
+func fencedBlocks(content, lang string) []string {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	block, found := "", false
+	var blocks []string
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
 		if !strings.HasPrefix(l, "```") && !strings.HasPrefix(l, "~~~") {
@@ -121,11 +121,11 @@ func fencedBlock(content, lang string) (string, bool) {
 			}
 		}
 		if word == lang {
-			block, found = strings.Join(lines[i+1:min(j, len(lines))], "\n"), true
+			blocks = append(blocks, strings.Join(lines[i+1:min(j, len(lines))], "\n"))
 		}
 		i = j
 	}
-	return block, found
+	return blocks
 }
 
 const assetsUnreadable = "The request for assets couldn't be read: it has to be a list like [{\"name\": \"rifle\", \"kind\": \"weapon\", \"look\": \"…\", \"size\": 0.9}]."
@@ -134,23 +134,70 @@ const assetsUnreadable = "The request for assets couldn't be read: it has to be 
 // ```chimera-characters one. asked is false when it has neither; note says what couldn't
 // be used; legacy says it was a characters block.
 func assetsAsked(content string) (asks []assetAsk, note string, asked, legacy bool) {
-	block, ok := fencedBlock(content, assetsFence)
-	if !ok {
+	blocks := fencedBlocks(content, assetsFence)
+	if len(blocks) == 0 {
 		chars, note, asked := charactersAsked(content)
 		for _, c := range chars {
 			asks = append(asks, assetAsk{Name: c.Name, Kind: kindCharacter, Look: c.Look})
 		}
 		return asks, note, asked, asked
 	}
-	raw, ok := assetEntries([]byte(block))
-	if !ok {
-		return nil, assetsUnreadable, true, false
+	// A reply may ask in more than one block: on Dec 14 2026 the FX2 + FX1 pair wrote its
+	// list of eleven, then "Plus the shelf skeleton:" in a second block, and only the second
+	// was read. Each block adds to the ones before it, and an entry named like one of an
+	// earlier block takes its place, so a corrected list still works.
+	var raw []map[string]any
+	unread := 0
+	for _, b := range blocks {
+		entries, ok := assetEntries([]byte(b))
+		if !ok {
+			unread++
+			continue
+		}
+		raw = mergeAskedEntries(raw, entries)
 	}
 	asks = assetsFrom(raw)
 	if len(asks) == 0 {
 		return nil, assetsUnreadable, true, false
 	}
-	return asks, "", true, false
+	if unread > 0 {
+		note = fmt.Sprintf("%d of its %d lists of assets couldn't be read, so only the others were made: a list looks like [{\"name\": \"rifle\", \"kind\": \"weapon\", \"look\": \"…\", \"size\": 0.9}].", unread, len(blocks))
+	}
+	return asks, note, true, false
+}
+
+// mergeAskedEntries adds a later block's entries to the earlier blocks': one named like an
+// earlier block's entry takes its place (once), and two of one name in the same block stay
+// two, as they do in one block (assetsFrom names the second "oak-2").
+func mergeAskedEntries(have, more []map[string]any) []map[string]any {
+	at := map[string]int{}
+	for i, m := range have {
+		at[askedName(m)] = i
+	}
+	replaced := map[int]bool{}
+	for _, m := range more {
+		if i, ok := at[askedName(m)]; ok && !replaced[i] {
+			have[i], replaced[i] = m, true
+			continue
+		}
+		have = append(have, m)
+	}
+	return have
+}
+
+// askedName is the name assetsFrom gives an entry before making it its own: its name, else
+// its kind.
+func askedName(m map[string]any) string {
+	s := func(k string) string { v, _ := m[k].(string); return strings.TrimSpace(v) }
+	given := s("name")
+	if given == "" {
+		kind := s("kind")
+		if kind == "" {
+			kind = s("type")
+		}
+		given = assetKindOf(kind)
+	}
+	return characterName(given)
 }
 
 // assetEntries reads a list of things asked for: a list, or an object of them

@@ -139,6 +139,9 @@ func (n *Node) runningModel(model string) bool {
 // start, has the card: then that engine alone is offered, if it's lent, and none
 // of Ollama's models.
 func (n *Node) lentModels() []ModelInfo {
+	if n.app.cable.Holding() != "" {
+		return nil // its memory holds a cable pair's layers (cable.go): nothing else fits beside them
+	}
 	if n.app.engines == nil {
 		return n.sharedModels()
 	}
@@ -164,10 +167,30 @@ func (n *Node) lentModels() []ModelInfo {
 // has the GPU, the Heads that need it can't run here (gpu_heads.go).
 func (n *Node) lentProfile() DeviceProfile {
 	p := n.app.profile()
-	if held := n.gpuHolders(); len(held) > 0 {
-		pauseGPUHeads(&p, held[0].Name)
-	}
+	pauseLentHeads(&p, n.app.cable.Holding(), n.gpuHolders())
 	return p
+}
+
+// pauseLentHeads pauses the Heads the network can't have now. While a cable pair has this
+// computer's memory (it holds the pair's layers, or runs the pair) every one is, as lentModels
+// lends none of Ollama's models then, whether a Head says it needs the GPU or not: a Head made
+// by hand rarely does (Dec 14 2026: FX1, holding the pair's layers, still offered Z-Image and
+// Hunyuan3D, and FX2 its own Hunyuan3D Heads beside the pair). Else, while an engine has the
+// GPU, those that need it are.
+func pauseLentHeads(p *DeviceProfile, holding string, held []EngineSpec) {
+	if holding != "" {
+		pauseAllHeads(p, "it holds "+holding+"'s layers")
+		return
+	}
+	for _, s := range held {
+		if s.Pair != nil {
+			pauseAllHeads(p, s.Name+" runs")
+			return
+		}
+	}
+	if len(held) > 0 {
+		pauseGPUHeads(p, held[0].Name)
+	}
 }
 
 func hasModel(models []ModelInfo, name string) bool {
@@ -193,10 +216,22 @@ func holds(held []EngineSpec, id string) bool {
 // card with memory of its own is had that way (separateGPU): a Mac's is shared,
 // so there none are, and Ollama's models go on being lent beside its engines.
 func (n *Node) gpuHolders() []EngineSpec {
-	if n.app.engines == nil || !n.app.separateGPU() {
+	if n.app.engines == nil {
 		return nil
 	}
 	held := n.app.engines.Holding()
+	if !n.app.separateGPU() {
+		// A Mac's memory is shared, so its engines leave room for Ollama's models, but a cable
+		// pair's takes most of it (cable_pair.go): while one runs, it has the memory as an engine
+		// on a graphics card has the card.
+		var pairs []EngineSpec
+		for _, s := range held {
+			if s.Pair != nil {
+				pairs = append(pairs, s)
+			}
+		}
+		return pairs
+	}
 	n.mu.Lock()
 	var steps []string
 	for _, rs := range n.running {
@@ -215,6 +250,9 @@ func (n *Node) gpuHolders() []EngineSpec {
 
 // nothingToLend is why this computer lends nothing now.
 func (n *Node) nothingToLend() string {
+	if h := n.app.cable.Holding(); h != "" {
+		return "This computer's memory is holding " + h + "'s layers over the Thunderbolt cable, so your models are paused. Lending resumes when " + h + " lets them go."
+	}
 	if held := n.gpuHolders(); len(held) > 0 {
 		return held[0].Name + " is running on this computer and has its GPU, so your Ollama models are paused. Lending resumes when it stops."
 	}
@@ -309,6 +347,7 @@ func (n *Node) heartbeat() {
 	n.mu.Unlock()
 	hb.Models = n.lentModels()
 	hb.Profile = n.lentProfile()
+	hb.Cable, hb.Pairs = n.app.cable.Report()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -1046,6 +1085,14 @@ func (n *Node) engineRunFor(id string, a *Assignment) (run engineRun, why string
 	run = engineRun{Lent: true, Note: &none, NoTools: true}
 	if slices.Contains(spec.Thinking, a.Think) { // "off" or a level it has; else its own default
 		run.Thinking = a.Think
+	} else if a.TaskWork && a.Think == "" && len(spec.Thinking) > 0 {
+		// A long task's step that names no Thinking goes with the engine's least: the step's
+		// room is sized for its answer (Dec 14 2026: the FX2 + FX1 pair, thinking by default,
+		// spent about 12,000 of a combine's 16,500 tokens thinking, and the game was cut off).
+		run.Thinking = spec.Thinking[0]
+		if slices.Contains(spec.Thinking, "off") {
+			run.Thinking = "off"
+		}
 	}
 	if v, ok := optNumber(a.Options["num_predict"]); ok && v > 0 {
 		run.MaxTokens = int(v)

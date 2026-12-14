@@ -217,6 +217,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.moreRoutes(mux)
 	a.chatRoutes(mux)
 	a.driveRoutes(mux)
+	a.cableRoutes(mux)
 	a.memoryRoutes(mux)
 	a.skillRoutes(mux)
 	a.styleRoutes(mux)

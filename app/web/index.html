@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="asset-tools.css">
 <link rel="stylesheet" href="phone.css">
+<link rel="stylesheet" href="cable.css">
 </head>
 <body>
 
@@ -171,6 +172,12 @@
             <div class="section-head"><h2 class="section-title">Drives</h2><span class="section-note">Where engines read their models from: faster drives, faster replies</span><button class="btn small quiet" data-drv="refresh">Check again</button></div>
             <div id="drives-job"></div>
             <div class="drives" id="drives"></div>
+            <div class="spaced"></div>
+          </div>
+          <div id="cable-wrap" hidden>
+            <div class="section-head"><h2 class="section-title">Cable pairs</h2><span class="section-note">Two computers joined by a Thunderbolt cable, running one model as one</span><button class="btn small quiet" data-cab="refresh">Check again</button></div>
+            <div id="cable-job"></div>
+            <div class="cable" id="cable"></div>
             <div class="spaced"></div>
           </div>
         </section>
@@ -639,6 +646,7 @@
 <script src="highlight.js"></script>
 <script src="app.js"></script>
 <script src="asset-tools.js"></script>
+<script src="cable.js"></script>
 <script src="phone.js"></script>
 </body>
 </html>

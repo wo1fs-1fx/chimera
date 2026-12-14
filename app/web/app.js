@@ -119,6 +119,7 @@ function setView(v) {
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "models" && S) renderModels();
   drivePoll(v === "models" && modelsTab === "advanced");
+  if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   switch3dAwake(v === "network");
 }
 
@@ -173,6 +174,7 @@ function render() {
   libraryStatsChanged();
   paintDownloads();
   if (drv.view) renderDrives();
+  if (typeof renderCableJob === "function" && typeof cab !== "undefined" && cab.view) renderCableJob(); // a copy over a cable (cable.js)
 }
 
 // When this build was made (build_stamp.go), as the logo's small text and Settings say it.
@@ -330,11 +332,22 @@ function openDisconnectDialog() {
 function deviceStatus(d) {
   // A computer that's off is no fault (in a network of your own, the others are often off): grey, not red.
   if (!d.online) return { led: "off", text: d.last_seen_sec < 0 ? "Offline" : `Offline, ${agoSec(d.last_seen_sec)}`, cls: "", off: true };
+  // Holding a cable pair's layers for the computer at the other end (cable.go): its memory is that one's now.
+  const held = (d.pairs || []).find((p) => p.role === "helper" && p.state === "holding" && pairHostWants(d, p));
+  if (held) return { led: "ice pulse", text: `Holding ${held.peer_name}'s layers`, cls: "ice" };
   if (!d.ollama_ok && !lendsEngine(d)) return { led: "amber", text: "Ollama not ready", cls: "amber" }; // off, or can't run models
   if (d.draining) return { led: "amber pulse", text: "Finishing up", cls: "amber" };
   if (d.lending && d.busy > 0) return { led: "ice pulse", text: d.slots > 1 ? `Busy, ${d.busy} of ${d.slots}` : "Running a step", cls: "ice" };
   if (d.lending) return { led: "ice", text: "Lending", cls: "ice" };
   return { led: "off", text: "Not lending", cls: "" };
+}
+
+// Whether the computer a helper holds layers for still runs that pair, as the network last heard:
+// each says so in its own heartbeat, so for a moment after the pair stops one may say it still holds them.
+function pairHostWants(helper, p) {
+  const host = ((S.network && S.network.devices) || []).find((x) => x.id === p.peer);
+  const hosted = host && (host.pairs || []).filter((q) => q.role === "host" && q.peer === helper.id);
+  return !hosted || !hosted.length || hosted.some((q) => q.state === "ready" || q.state === "starting" || q.state === "stopping");
 }
 
 // A computer that lends an engine (engines.go) runs it without Ollama.
@@ -354,7 +367,7 @@ function unitHTML(d) {
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;
   return `<div class="unit${s.off ? " offline" : ""}">
     <span class="led ${s.led}"></span>
-    <div class="who"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div></div>
+    <div class="who"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div>${typeof cableTag === "function" ? cableTag(d) : ""}</div>
     <div class="hw">${hw ? `<b title="${esc(hw.main)}">${esc(hw.main)}</b>${esc(hw.sub)}` : ""}${bestForLine(d)}</div>
     <div class="slots">${slots}</div>
     <div class="status ${s.cls}">${esc(s.text)}${d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : ""}</div>
@@ -387,7 +400,8 @@ function renderRack() {
   const lending = n.devices.filter((d) => d.lending).length;
   $("#rack-note").textContent = `${online} online, ${lending} lending${n.queue ? `, ${n.queue} waiting` : ""}${n.ok ? "" : ", hub unreachable"}`;
   const ordered = [...n.devices].sort((a, b) => (b.id === S.device.id) - (a.id === S.device.id));
-  let html = ordered.map(unitHTML).join("");
+  // A cable pair's two computers are drawn together, working as one (cable.js).
+  let html = typeof rackWithPairs === "function" ? rackWithPairs(ordered) : ordered.map(unitHTML).join("");
   if (n.devices.length <= 1) {
     html += `<p class="fine">${S.hosting.enabled ? "Only you so far. Send a friend the address and invite code above." : "Only you so far."}</p>`;
   }
@@ -564,6 +578,7 @@ function setModelsTab(t) {
   $$("#view-models .mtab").forEach((p) => (p.hidden = p.id !== `mtab-${t}`));
   try { localStorage.setItem("chimera.models.tab", t); } catch { /* private mode */ }
   drivePoll(view === "models" && t === "advanced"); // the drives are only listed in Advanced
+  if (typeof cablePoll === "function") cablePoll(view === "models" && t === "advanced"); // and the cable pairs (cable.js)
 }
 // Everything this computer has: its engines, then its Ollama models biggest first, each
 // with what it's for, its size, whether it's in memory, and Remove.
@@ -7188,6 +7203,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.adv) { setAdvanced(t.dataset.adv, !$(`#view-${t.dataset.adv}`).classList.contains("show-adv")); return; }
   if (t.dataset.mtab) { setModelsTab(t.dataset.mtab === "advanced" && modelsTab === "advanced" ? "mine" : t.dataset.mtab); return; }
   if (t.dataset.drv) { driveAction(t); return; }
+  if (t.dataset.cab && typeof cableAction === "function") { cableAction(t); return; }
   if (t.dataset.engineStart) { api("POST", `/api/engines/${t.dataset.engineStart}/start`).catch((err) => toast(err.message, true)); return; }
   if (t.dataset.engineStop) {
     const en = (S.engines || []).find((x) => x.id === t.dataset.engineStop);

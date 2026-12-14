@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="chi-micro-standby-d" viewBox="0 -1 16 16" width="64" height="64" role="img" aria-label="Loading" shape-rendering="crispEdges">
+<style>
+.chi-micro-standby-d .t{fill:#DADDE0}
+.chi-micro-standby-d .a{fill:#93D4EE}
+.chi-micro-standby-d .er{fill:#F49A9A}
+.chi-micro-standby-d .wn{fill:#F4C77B}
+.chi-micro-standby-d .dm{opacity:.3}
+.chi-micro-standby-d .sb{opacity:.7;animation:chi-micro-standby-d-sb 3.2s ease-in-out infinite}
+@keyframes chi-micro-standby-d-sb{0%,100%{opacity:.1}50%{opacity:.9}}
+@media (prefers-reduced-motion:reduce){.chi-micro-standby-d *{animation:none!important}
+.chi-micro-standby-d .rm0{opacity:0!important}
+.chi-micro-standby-d .rm1{opacity:1!important}}
+</style>
+<rect class="t dm" x="5" y="0" width="1" height="1"/>
+<rect class="t dm" x="6" y="0" width="1" height="1"/>
+<rect class="t dm" x="7" y="0" width="1" height="1"/>
+<rect class="t dm" x="8" y="0" width="1" height="1"/>
+<rect class="t dm" x="9" y="0" width="1" height="1"/>
+<rect class="t dm" x="10" y="0" width="1" height="1"/>
+<rect class="t dm" x="4" y="1" width="1" height="1"/>
+<rect class="t dm" x="5" y="1" width="1" height="1"/>
+<rect class="t dm" x="6" y="1" width="1" height="1"/>
+<rect class="t dm" x="7" y="1" width="1" height="1"/>
+<rect class="t dm" x="8" y="1" width="1" height="1"/>
+<rect class="t dm" x="9" y="1" width="1" height="1"/>
+<rect class="t dm" x="10" y="1" width="1" height="1"/>
+<rect class="t dm" x="11" y="1" width="1" height="1"/>
+<rect class="t dm" x="4" y="2" width="1" height="1"/>
+<rect class="t dm" x="5" y="2" width="1" height="1"/>
+<rect class="t dm" x="6" y="2" width="1" height="1"/>
+<rect class="t dm" x="7" y="2" width="1" height="1"/>
+<rect class="t dm" x="8" y="2" width="1" height="1"/>
+<rect class="t dm" x="9" y="2" width="1" height="1"/>
+<rect class="t dm" x="10" y="2" width="1" height="1"/>
+<rect class="t dm" x="11" y="2" width="1" height="1"/>
+<rect class="t dm" x="5" y="3" width="1" height="1"/>
+<rect class="t dm" x="6" y="3" width="1" height="1"/>
+<rect class="t dm" x="7" y="3" width="1" height="1"/>
+<rect class="t dm" x="8" y="3" width="1" height="1"/>
+<rect class="t dm" x="9" y="3" width="1" height="1"/>
+<rect class="t dm" x="10" y="3" width="1" height="1"/>
+<rect class="t dm" x="5" y="4" width="1" height="1"/>
+<rect class="t dm" x="6" y="4" width="1" height="1"/>
+<rect class="t dm" x="7" y="4" width="1" height="1"/>
+<rect class="t dm" x="8" y="4" width="1" height="1"/>
+<rect class="t dm" x="9" y="4" width="1" height="1"/>
+<rect class="t dm" x="10" y="4" width="1" height="1"/>
+<rect class="t dm" x="6" y="5" width="1" height="1"/>
+<rect class="t dm" x="7" y="5" width="1" height="1"/>
+<rect class="t dm" x="8" y="5" width="1" height="1"/>
+<rect class="t dm" x="9" y="5" width="1" height="1"/>
+<rect class="t dm" x="7" y="6" width="1" height="1"/>
+<rect class="t dm" x="8" y="6" width="1" height="1"/>
+<rect class="t dm" x="0" y="6" width="1" height="1"/>
+<rect class="t dm" x="15" y="6" width="1" height="1"/>
+<rect class="t dm" x="0" y="7" width="1" height="1"/>
+<rect class="t dm" x="15" y="7" width="1" height="1"/>
+<rect class="t dm" x="0" y="8" width="1" height="1"/>
+<rect class="t dm" x="15" y="8" width="1" height="1"/>
+<rect class="t dm" x="0" y="9" width="1" height="1"/>
+<rect class="t dm" x="15" y="9" width="1" height="1"/>
+<rect class="t dm" x="0" y="10" width="1" height="1"/>
+<rect class="t dm" x="15" y="10" width="1" height="1"/>
+<rect class="t dm" x="0" y="11" width="1" height="1"/>
+<rect class="t dm" x="15" y="11" width="1" height="1"/>
+<rect class="t dm" x="1" y="5" width="1" height="1"/>
+<rect class="t dm" x="14" y="5" width="1" height="1"/>
+<rect class="t dm" x="1" y="6" width="1" height="1"/>
+<rect class="t dm" x="14" y="6" width="1" height="1"/>
+<rect class="t dm" x="1" y="7" width="1" height="1"/>
+<rect class="t dm" x="14" y="7" width="1" height="1"/>
+<rect class="t dm" x="1" y="8" width="1" height="1"/>
+<rect class="t dm" x="14" y="8" width="1" height="1"/>
+<rect class="t dm" x="1" y="9" width="1" height="1"/>
+<rect class="t dm" x="14" y="9" width="1" height="1"/>
+<rect class="t dm" x="1" y="10" width="1" height="1"/>
+<rect class="t dm" x="14" y="10" width="1" height="1"/>
+<rect class="t dm" x="1" y="11" width="1" height="1"/>
+<rect class="t dm" x="14" y="11" width="1" height="1"/>
+<rect class="t dm" x="1" y="12" width="1" height="1"/>
+<rect class="t dm" x="14" y="12" width="1" height="1"/>
+<rect class="t dm" x="2" y="5" width="1" height="1"/>
+<rect class="t dm" x="13" y="5" width="1" height="1"/>
+<rect class="t dm" x="2" y="6" width="1" height="1"/>
+<rect class="t dm" x="13" y="6" width="1" height="1"/>
+<rect class="t dm" x="2" y="7" width="1" height="1"/>
+<rect class="t dm" x="13" y="7" width="1" height="1"/>
+<rect class="t dm" x="2" y="8" width="1" height="1"/>
+<rect class="t dm" x="13" y="8" width="1" height="1"/>
+<rect class="t dm" x="2" y="9" width="1" height="1"/>
+<rect class="t dm" x="13" y="9" width="1" height="1"/>
+<rect class="t dm" x="2" y="10" width="1" height="1"/>
+<rect class="t dm" x="13" y="10" width="1" height="1"/>
+<rect class="t dm" x="2" y="11" width="1" height="1"/>
+<rect class="t dm" x="13" y="11" width="1" height="1"/>
+<rect class="t dm" x="2" y="12" width="1" height="1"/>
+<rect class="t dm" x="13" y="12" width="1" height="1"/>
+<rect class="t dm" x="3" y="6" width="1" height="1"/>
+<rect class="t dm" x="12" y="6" width="1" height="1"/>
+<rect class="t dm" x="3" y="7" width="1" height="1"/>
+<rect class="t dm" x="12" y="7" width="1" height="1"/>
+<rect class="t dm" x="3" y="8" width="1" height="1"/>
+<rect class="t dm" x="12" y="8" width="1" height="1"/>
+<rect class="t dm" x="3" y="9" width="1" height="1"/>
+<rect class="t dm" x="12" y="9" width="1" height="1"/>
+<rect class="t dm" x="3" y="10" width="1" height="1"/>
+<rect class="t dm" x="12" y="10" width="1" height="1"/>
+<rect class="t dm" x="3" y="11" width="1" height="1"/>
+<rect class="t dm" x="12" y="11" width="1" height="1"/>
+<rect class="t dm" x="4" y="6" width="1" height="1"/>
+<rect class="t dm" x="11" y="6" width="1" height="1"/>
+<rect class="t dm" x="4" y="7" width="1" height="1"/>
+<rect class="t dm" x="11" y="7" width="1" height="1"/>
+<rect class="t dm" x="4" y="8" width="1" height="1"/>
+<rect class="t dm" x="11" y="8" width="1" height="1"/>
+<rect class="t dm" x="4" y="9" width="1" height="1"/>
+<rect class="t dm" x="11" y="9" width="1" height="1"/>
+<rect class="t dm" x="4" y="10" width="1" height="1"/>
+<rect class="t dm" x="11" y="10" width="1" height="1"/>
+<rect class="t dm" x="4" y="11" width="1" height="1"/>
+<rect class="t dm" x="11" y="11" width="1" height="1"/>
+<rect class="t dm" x="5" y="7" width="1" height="1"/>
+<rect class="t dm" x="10" y="7" width="1" height="1"/>
+<rect class="t dm" x="5" y="8" width="1" height="1"/>
+<rect class="t dm" x="10" y="8" width="1" height="1"/>
+<rect class="t dm" x="5" y="9" width="1" height="1"/>
+<rect class="t dm" x="10" y="9" width="1" height="1"/>
+<rect class="t dm" x="5" y="10" width="1" height="1"/>
+<rect class="t dm" x="10" y="10" width="1" height="1"/>
+<rect class="t dm" x="6" y="8" width="1" height="1"/>
+<rect class="t dm" x="9" y="8" width="1" height="1"/>
+<rect class="t dm" x="6" y="9" width="1" height="1"/>
+<rect class="t dm" x="9" y="9" width="1" height="1"/>
+<g class="sb"><rect class="t" x="6" y="7" width="1" height="1"/><rect class="t" x="7" y="7" width="1" height="1"/><rect class="t" x="8" y="7" width="1" height="1"/><rect class="t" x="9" y="7" width="1" height="1"/><rect class="t" x="7" y="8" width="1" height="1"/><rect class="t" x="8" y="8" width="1" height="1"/><rect class="t" x="7" y="9" width="1" height="1"/><rect class="t" x="8" y="9" width="1" height="1"/></g>
+</svg>

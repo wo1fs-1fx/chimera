@@ -65,6 +65,32 @@ func TestAssetsAreAskedForByTheirBlock(t *testing.T) {
 	if _, _, asked, _ = assetsAsked("````markdown\n```chimera-assets\n[]\n```\n````"); asked {
 		t.Fatal("a quoted block counted")
 	}
+	// Asked in more than one block (Dec 14 2026: the list, then "Plus the shelf skeleton:"): each
+	// adds to the ones before, one named again takes the earlier one's place, and two of one
+	// name in one block stay two.
+	asks, note, asked, _ = assetsAsked("```chimera-assets\n" +
+		`[{"name": "ranger", "kind": "character", "look": "a ranger"}, {"name": "rifle", "kind": "weapon", "look": "a rifle"},
+		  {"name": "oak", "kind": "plant", "look": "an oak"}, {"name": "oak", "kind": "plant", "look": "another oak"}]` +
+		"\n```\nPlus the shelf skeleton:\n```chimera-assets\n" +
+		`[{"name": "skeleton", "kind": "character", "shelf": "skeleton-f2efe5"}]` +
+		"\n```\nAnd a better rifle:\n```chimera-assets\n" +
+		`[{"name": "Rifle", "kind": "weapon", "look": "a coach gun"}]` + "\n```")
+	want = []assetAsk{
+		{"ranger", "character", "a ranger", 1.8, ""},
+		{"rifle", "weapon", "a coach gun", 0.9, ""},
+		{"oak", "plant", "an oak", 4, ""},
+		{"oak-2", "plant", "another oak", 4, ""},
+		{"skeleton", "character", "", 1.8, "skeleton-f2efe5"},
+	}
+	if !asked || note != "" || !slices.Equal(asks, want) {
+		t.Fatalf("three blocks gave %+v (note %q)", asks, note)
+	}
+	// A list that can't be read beside one that can: the one that can is made, and a note says so.
+	asks, note, asked, _ = assetsAsked("```chimera-assets\nrifle and car\n```\n```chimera-assets\n" +
+		`[{"name": "car", "kind": "vehicle", "look": "a wreck", "size": 4.4}]` + "\n```")
+	if !asked || len(asks) != 1 || asks[0].Name != "car" || !strings.Contains(note, "1 of its 2 lists") {
+		t.Fatalf("one unreadable list of two gave %+v (note %q)", asks, note)
+	}
 }
 
 func TestDetailDecidesHowMuchIsMade(t *testing.T) {

@@ -412,6 +412,22 @@ While this computer is connected (lending):
 
 The host has to run this version of Chimera too: an older one sends the engine steps like any model's, but only while this computer's Ollama is ready, and it may send ones needing a JSON answer, which this computer hands back.
 
+### Two computers joined by a cable
+
+Two Macs joined by a Thunderbolt cable can run one model too big for either of them alone: one runs it, the other holds part of its layers in its memory and works them, over the cable. A cable answers in under a millisecond where Wi-Fi takes 8 to 15 and stalls, so the two run it about as fast as one computer that could hold it all. Qwen4 35B at 8 bits (60 GB) on a 36 GB MacBook and a 24 GB one wrote 30 tokens a second that way.
+
+**What you need:** two Macs with Apple silicon in the same Chimera network, a Thunderbolt 4 or 5 cable between them (each Mac makes a Thunderbolt Bridge by itself), and llama.cpp built with RPC: `llama-server` on the Mac that runs the model, its layer server (`ggml-rpc-server`) on the other, from one build of llama.cpp, since the two have to speak the same version. Chimera looks for them in its own `llama.cpp` folder (in its data folder), in `~/chimera-tools/llama.cpp*/build*/bin` and on your command path; **Use a folder…** points it at another. A Mac that has one the other lacks can send it over the cable, when it runs on its own: **Get it from…** on the Mac that lacks it.
+
+**Set it up** in **Models → Advanced → Cable pairs**, which shows the Mac at the other end of the cable a few seconds after you plug it in:
+
+1. On the Mac that will hold layers, turn on **Lend this computer's memory over the cable**. Only a computer of your network at the other end of the cable can ask for it.
+2. On the Mac that will run the model, click **Share a model with …**, pick the model (the ones too big for this Mac alone come first: GGUF models in your Ollama, in a folder you add, or copied from the other Mac over the cable, every byte checked), and how much of it the other Mac holds. Chimera suggests a share from the memory each has for models and says what each will hold.
+3. Choose whether your network may use it, and whether only when someone picks it by name (on by default: it ties up two computers, so Best available and long tasks leave it alone).
+
+The pair is then one of this Mac's [engines](#your-own-big-model-and-files): it's in the model picker, starts when it's asked for (the other Mac is asked to hold its layers first), stops after 20 minutes unused, and the other Mac lets the layers go then. While it holds them, that Mac lends none of its own models or Heads, since they'd need the same memory, and a Mac running a pair lends none of its Ollama models or Heads either. A long task's step that goes to the pair runs with its Thinking off, so the step's room goes to its answer. **Network** draws the two together, *Working as one*, with the share each holds and how fast it's writing. Leave the Mac running the pair fairly idle while it writes: with the pair in most of its memory, heavy work beside it slows both, and can freeze it.
+
+Limits: Macs only for now. llama.cpp sends 169.254 traffic out the Wi-Fi on a Mac unless its connection leaves from the cable's own address: a build with Chimera's small change (`GGML_RPC_BIND`) does that itself, and for any other Chimera passes its connections on. If macOS asks whether `ggml-rpc-server` may accept incoming connections, click Allow. Each Mac must be able to hold its share: the share line says when it can't.
+
 ## Credits
 
 Credits keep an open pool fair. When your GPU runs a step for someone, credits move from them to you. One credit is about 1,000 output tokens (roughly 750 words) from an 8B model; bigger models cost more, and Head steps are charged by the minute of work. Using your own computers is free.

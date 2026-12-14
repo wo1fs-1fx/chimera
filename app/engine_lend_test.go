@@ -456,6 +456,26 @@ func TestALentEngineAnswersAsTheAskerChose(t *testing.T) {
 	if _, why := a.node.engineRunFor("fake", &Assignment{Format: json.RawMessage(`"json"`)}); !strings.Contains(why, "format") {
 		t.Fatalf("a JSON answer: %q", why)
 	}
+	// A long task's step that names no Thinking goes with the engine's least; one that names a
+	// level keeps it, and a chat naming none (Thinking "on" is sent as none) keeps its default.
+	if run, _ := a.node.engineRunFor("fake", &Assignment{TaskWork: true}); run.Thinking != "off" {
+		t.Fatalf("a long task's step: %q, want off", run.Thinking)
+	}
+	if run, _ := a.node.engineRunFor("fake", &Assignment{TaskWork: true, Think: "low"}); run.Thinking != "low" {
+		t.Fatalf("a long task's step naming low: %q", run.Thinking)
+	}
+	if run, _ := a.node.engineRunFor("fake", &Assignment{}); run.Thinking != "" {
+		t.Fatalf("a chat naming none: %q, want its default", run.Thinking)
+	}
+	// And the hub tells a worker which steps are a long task's.
+	h := helperTestHub(t)
+	d := &hubDevice{ID: "d1", Name: "FX2"}
+	if as := h.assignmentFor(&hubStep{ID: "s1", Kind: "chat", RunModel: "m", TaskWork: true}, d); !as.TaskWork {
+		t.Fatal("a long task's step reached its worker without task_work")
+	}
+	if as := h.assignmentFor(&hubStep{ID: "s2", Kind: "chat", RunModel: "m"}, d); as.TaskWork {
+		t.Fatal("a chat reached its worker as a long task's step")
+	}
 }
 
 // For real: one computer's chat, through a real hub, answered by another's lent

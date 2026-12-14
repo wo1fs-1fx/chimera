@@ -69,6 +69,8 @@ type hubDevice struct {
 	runTests    bool
 	lendPlugins bool     // its owner lets the network run its plugins
 	can         []string // what its build does that older ones don't (chimeraCan)
+	cable       []CableLink
+	pairs       []PairView
 	lastWork    time.Time
 }
 
@@ -672,6 +674,10 @@ type heartbeatReq struct {
 	LendPlugins   bool          `json:"lend_plugins"`
 	AppVersion    string        `json:"app_version"`
 	Can           []string      `json:"can,omitempty"` // chimeraCan: what its build does that older ones don't
+	// Its Thunderbolt cables and the pairs it's part of (cable.go): the Network page draws two
+	// computers joined by a cable, running one model as one, together.
+	Cable []CableLink `json:"cable,omitempty"`
+	Pairs []PairView  `json:"pairs,omitempty"`
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -703,6 +709,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.runTests = hb.RunTests
 	d.lendPlugins = hb.LendPlugins
 	d.can = hb.Can
+	d.cable, d.pairs = trimCable(hb.Cable, hb.Pairs)
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -766,7 +773,9 @@ type DeviceView struct {
 	RunTests      bool          `json:"run_tests"`
 	LastSeenSec   int           `json:"last_seen_sec"`
 	AppVersion    string        `json:"app_version"`
-	Can           []string      `json:"can,omitempty"` // what its build does that older ones don't (chimeraCan)
+	Can           []string      `json:"can,omitempty"`   // what its build does that older ones don't (chimeraCan)
+	Cable         []CableLink   `json:"cable,omitempty"` // its Thunderbolt cables (cable.go)
+	Pairs         []PairView    `json:"pairs,omitempty"` // the cable pairs it's part of
 }
 
 // runsModels says whether the computer can take chats now: its Ollama is ready,
@@ -843,6 +852,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 			v.Models = d.models
 			v.Profile = d.profile
 			v.Can = d.can
+			v.Cable, v.Pairs = d.cable, d.pairs
 		}
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
@@ -1290,22 +1300,26 @@ func (h *Hub) dispatchLocked() {
 // ---------- worker endpoints ----------
 
 type Assignment struct {
-	StepID          string          `json:"step_id"`
-	Kind            string          `json:"kind,omitempty"`
-	Model           string          `json:"model"`
-	Messages        []ChatMessage   `json:"messages"`
-	Options         map[string]any  `json:"options,omitempty"`
-	Format          json.RawMessage `json:"format,omitempty"`
-	NumCtx          int             `json:"num_ctx,omitempty"`
-	Think           string          `json:"think,omitempty"`      // a chat's Thinking choice (chatTurn)
-	NoShift         bool            `json:"no_shift,omitempty"`   // stop when the window is full (chatTurn)
-	KeepAlive       string          `json:"keep_alive,omitempty"` // hubStep.KeepAlive
-	Script          string          `json:"script,omitempty"`
-	Plugin          string          `json:"plugin,omitempty"`
-	Input           json.RawMessage `json:"input,omitempty"`
-	Purpose         string          `json:"purpose,omitempty"`
-	Requester       string          `json:"requester"`
-	RequesterDevice string          `json:"requester_device"`
+	StepID    string          `json:"step_id"`
+	Kind      string          `json:"kind,omitempty"`
+	Model     string          `json:"model"`
+	Messages  []ChatMessage   `json:"messages"`
+	Options   map[string]any  `json:"options,omitempty"`
+	Format    json.RawMessage `json:"format,omitempty"`
+	NumCtx    int             `json:"num_ctx,omitempty"`
+	Think     string          `json:"think,omitempty"`      // a chat's Thinking choice (chatTurn)
+	NoShift   bool            `json:"no_shift,omitempty"`   // stop when the window is full (chatTurn)
+	KeepAlive string          `json:"keep_alive,omitempty"` // hubStep.KeepAlive
+	Script    string          `json:"script,omitempty"`
+	Plugin    string          `json:"plugin,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	Purpose   string          `json:"purpose,omitempty"`
+	// TaskWork: part of a Hydra long task, not a chat. A lent engine runs such a step with
+	// its least Thinking when the step names none (engineRunFor), since the step's room is
+	// sized for its answer; a chat on Thinking "on" names none either.
+	TaskWork        bool   `json:"task_work,omitempty"`
+	Requester       string `json:"requester"`
+	RequesterDevice string `json:"requester_device"`
 }
 
 // ctxBucket rounds a context need up to a few fixed sizes, so Ollama doesn't
@@ -1329,7 +1343,7 @@ func ctxBucket(need, max int) int {
 func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 	a := Assignment{StepID: st.ID, Kind: st.Kind, Model: st.RunModel, Messages: st.Messages, Options: st.Options,
 		Format: st.Format, KeepAlive: st.KeepAlive, Script: st.Script, Plugin: st.Plugin, Input: st.Input, Purpose: st.Purpose,
-		Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
+		TaskWork: st.TaskWork, Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
 	if st.Internal {
 		a.Requester, a.RequesterDevice = "the network", "library"
 	}
