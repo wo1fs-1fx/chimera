@@ -311,6 +311,10 @@ func TestEditingAModelPutsItWhereItsUsed(t *testing.T) {
 		t.Fatalf("targets: %q", labels)
 	}
 	work := r.work(open.ID)
+	shelf0, _ := r.a.shelf.Get(r.shelfID) // its record before any edit, which Put back gives back
+	if v := r.a.edit3d.View(); v.Open != 1 {
+		t.Fatalf("edits open: %d", v.Open)
+	}
 	got := readStandInLog(t, r.log)
 	if len(got) != 1 || got[0].Start[0] != work || got[0].Data != r.a.dataDir || !strings.Contains(strings.Join(got[0].Start, " "), "--allow-origin http://127.0.0.1:7470 --allow-origin http://localhost:7470") || !strings.Contains(strings.Join(got[0].Start, " "), "--parent-pipe") {
 		t.Fatalf("started with %+v (work %s)", got, work)
@@ -388,6 +392,9 @@ func TestEditingAModelPutsItWhereItsUsed(t *testing.T) {
 	if !bytes.Equal(r.folderBytes(), r.orig) || !bytes.Equal(r.shelfBytes(), r.orig) {
 		t.Fatal("the originals didn't go back")
 	}
+	if it, _ := r.a.shelf.Get(r.shelfID); it.Size != shelf0.Size || !reflect.DeepEqual(it.Facts, shelf0.Facts) || it.Bytes != shelf0.Bytes {
+		t.Fatalf("the shelf's record after Put back: %+v, was %+v", it, shelf0)
+	}
 	// The reply shows its first file again (not marked edited), and the versions this edit made are gone.
 	f3 := r.replyFile()
 	if b, _ := os.ReadFile(r.a.sessions.FilePath(r.sess.ID, f3.ID)); !bytes.Equal(b, r.orig) || f3.ID != r.fileID || f3.Was != "" || f3.Path != "assets/crate.glb" {
@@ -406,6 +413,9 @@ func TestEditingAModelPutsItWhereItsUsed(t *testing.T) {
 
 	// Opened again later: Put back is offered while a place differs from its original.
 	r.a.edit3d.Close(open.ID)
+	if v := r.a.edit3d.View(); v.Open != 0 {
+		t.Fatalf("edits open after Done: %d", v.Open)
+	}
 	must(t, os.WriteFile(filepath.Join(r.folder, "assets", "crate.glb"), edited, 0o644))
 	var again edit3dReply
 	if code := r.post("/api/edit3d/open", map[string]string{"chat": r.sess.ID, "path": "assets/crate.glb"}, &again); code != 200 || !again.Original || len(again.Targets) != 1 || again.Targets[0].Kind != "folder" {

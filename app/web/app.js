@@ -1502,7 +1502,8 @@ function edit3dRefresh(r) {
       const a = $(".file-get", fig);
       if (a) a.href = u;
       const cap = $("figcaption > span", fig);
-      if (cap) cap.innerHTML = `${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""} · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>`;
+      // (Put back gives the first file again, with no was: then it's as it was made, unmarked)
+      if (cap) cap.innerHTML = `${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}`;
       if (fig._frame) { unmountModel(fig); mountModel(fig); }
     }
   }
@@ -1552,6 +1553,11 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(); }
 });
 window.addEventListener("beforeunload", (e) => { if (edit3d && edit3d.dirty) { e.preventDefault(); e.returnValue = ""; } });
+// The window going (closed, reloaded) closes its edit, so the Studio stops once no edit is open.
+window.addEventListener("pagehide", () => {
+  if (!edit3d || !edit3d.id) return;
+  try { fetch(`/api/edit3d/${encodeURIComponent(edit3d.id)}/close`, { method: "POST", keepalive: true, headers: { "X-Chimera": "1" } }); } catch { /* the window is going anyway */ }
+});
 
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);

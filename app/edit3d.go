@@ -56,6 +56,7 @@ type Edit3DView struct {
 	OK    bool   `json:"ok"`
 	Why   string `json:"why,omitempty"`
 	Where string `json:"where,omitempty"` // the Chimera3D folder it uses
+	Open  int    `json:"open,omitempty"`  // edits open now (a window closing closes its own)
 }
 
 type edit3dTarget struct {
@@ -83,6 +84,14 @@ type edit3dOriginal struct {
 	Sum  string    `json:"sum"`
 	Name string    `json:"name"`
 	At   time.Time `json:"at"`
+	// Shelf: a shelf item's record as it was (its size and facts, as the asset pipeline measured them), so Put
+	// back gives the shelf its item exactly as it was, not measured again.
+	Shelf *shelfRecord `json:"shelf,omitempty"`
+}
+
+type shelfRecord struct {
+	Size  float64    `json:"size,omitempty"`
+	Facts assetFacts `json:"facts"`
 }
 
 // Edit3D runs the Studio for the window, and the edits open in it.
@@ -186,7 +195,10 @@ func tildePath(p string) string {
 // View is the window's line on editing models here.
 func (e *Edit3D) View() Edit3DView {
 	home, _, why := e.find()
-	return Edit3DView{OK: why == "", Why: why, Where: tildePath(home)}
+	e.mu.Lock()
+	open := len(e.edits)
+	e.mu.Unlock()
+	return Edit3DView{OK: why == "", Why: why, Where: tildePath(home), Open: open}
 }
 
 // ---------- the Studio's server ----------
@@ -749,7 +761,7 @@ func (e *Edit3D) originals() map[string]edit3dOriginal {
 }
 
 // keepOriginal keeps what a target holds before the first time an edit writes over it.
-func (e *Edit3D) keepOriginal(key, name string, b []byte) error {
+func (e *Edit3D) keepOriginal(key, name string, b []byte, rec *shelfRecord) error {
 	idx := e.originals()
 	if _, ok := idx[key]; ok {
 		return nil
@@ -765,7 +777,7 @@ func (e *Edit3D) keepOriginal(key, name string, b []byte) error {
 			return err
 		}
 	}
-	idx[key] = edit3dOriginal{Sum: sum, Name: name, At: time.Now()}
+	idx[key] = edit3dOriginal{Sum: sum, Name: name, At: time.Now(), Shelf: rec}
 	for len(idx) > edit3dOrigMax { // the oldest go, and their files once nothing else keeps them
 		var old string
 		for k, v := range idx {
@@ -1069,7 +1081,13 @@ func (e *Edit3D) write(ed *edit3dEdit, dataFor func(t *edit3dTarget) []byte, for
 	for _, p := range places {
 		t, data := p.t, p.data
 		if !putBack && p.now != nil {
-			if err := e.keepOriginal(t.Key, ed.Name, p.now); err != nil {
+			var rec *shelfRecord
+			if t.Kind == "shelf" {
+				if it, ok := a.shelf.Get(t.Shelf); ok {
+					rec = &shelfRecord{Size: it.Size, Facts: it.Facts}
+				}
+			}
+			if err := e.keepOriginal(t.Key, ed.Name, p.now, rec); err != nil {
 				out.Conflicts = append(out.Conflicts, edit3dConflict{t.Label, "couldn't keep its original first: " + err.Error()})
 				continue
 			}
@@ -1135,6 +1153,13 @@ func (e *Edit3D) write(ed *edit3dEdit, dataFor func(t *edit3dTarget) []byte, for
 			out.Files[t.FileID] = nf
 			t.FileID = nf.ID
 		case "shelf":
+			if o, ok := e.originals()[t.Key]; putBack && ok && o.Shelf != nil && o.Sum == sumOf(data) {
+				if err := a.shelf.Restore(t.Shelf, data, o.Shelf.Size, o.Shelf.Facts); err != nil {
+					out.Conflicts = append(out.Conflicts, edit3dConflict{t.Label, err.Error()})
+					continue
+				}
+				break
+			}
 			size, tris, _ := glbMeasure(data)
 			if err := a.shelf.Replace(t.Shelf, data, size, tris); err != nil {
 				out.Conflicts = append(out.Conflicts, edit3dConflict{t.Label, err.Error()})

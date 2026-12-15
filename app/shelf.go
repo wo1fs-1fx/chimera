@@ -250,6 +250,21 @@ func (s *Shelf) Replace(id string, data []byte, size [3]float64, tris int) error
 	return s.saveLocked()
 }
 
+// Restore puts an item's file back with the record it had (Put back after an edit by hand, edit3d.go).
+func (s *Shelf) Restore(id string, data []byte, size float64, facts assetFacts) error {
+	if err := s.Replace(id, data, [3]float64{}, 0); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.items, func(o shelfItem) bool { return o.ID == id })
+	if i < 0 {
+		return fs.ErrNotExist
+	}
+	s.items[i].Size, s.items[i].Facts = size, facts
+	return s.saveLocked()
+}
+
 // Path is a shelf item's file or thumbnail, for the window to show.
 func (s *Shelf) Path(id string, thumb bool) (string, bool) {
 	it, ok := s.Get(id)
