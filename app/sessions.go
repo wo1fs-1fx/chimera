@@ -93,7 +93,7 @@ type SessionMessage struct {
 	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
-	Cites    []int    `json:"cites,omitempty"`
+	Cites    []int  `json:"cites,omitempty"`
 
 	// On a reply to a message that went with a skill: how the play of the page it wrote
 	// went (page_play.go).
@@ -126,6 +126,10 @@ type SessionFile struct {
 	Bytes  int    `json:"bytes"`
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
+	// Path: where a model made for the chat's game was saved in its folder (assets.go), which an edit by
+	// hand writes too (edit3d.go). Was: the file it was before you edited it by hand, its first version.
+	Path string `json:"path,omitempty"`
+	Was  string `json:"was,omitempty"`
 }
 
 type Session struct {

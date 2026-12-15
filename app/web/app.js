@@ -1303,10 +1303,12 @@ function filesHTML(m) {
   const videos = fs.filter((f) => !models.includes(f) && isVideo(f));
   const rest = fs.filter((f) => !models.includes(f) && !sounds.includes(f) && !videos.includes(f));
   const views = models.map((f) => {
-    const u = fileURL(f, m);
-    return `<figure class="model3d" data-src="${esc(u)}">
+    const u = fileURL(f, m), sid = m._session || chat.current || "";
+    // Edit: Chimera3D Studio over the chat (edit3d.go), which writes it where it's used.
+    const edit = sid && edit3dOK() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
+    return `<figure class="model3d" data-src="${esc(u)}" data-file="${esc(f.id)}">
       <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
-      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}</span><span class="grow"></span><button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
+      <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}</span><span class="grow"></span>${edit}<button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
@@ -1389,6 +1391,168 @@ window.addEventListener("message", async (e) => {
     box.classList.add("shown");
   } else modelFailed(box, `This model can't be shown in 3D: ${msg.message || ""}`);
 });
+// ---------- editing a 3D model by hand (edit3d.go) ----------
+// Chimera3D Studio, the user's 3D tool, in a frame over the chat. It edits a copy; each Save there is
+// written where the model is used: the file the chat's game loads, the reply's 3D preview, and the shelf's
+// copy when that's ticked. Only on the Mac itself: the Studio listens on 127.0.0.1.
+const EDIT3D_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.75 13.5 4.9v6.2L8 14.25 2.5 11.1V4.9L8 1.75Zm0 0v6.3m0 0 5.5-3.15M8 8.05 2.5 4.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+let edit3d = null; // the model open in the editor: { id, box, studio, name, chat, dirty, busy }
+const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
+async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
+  if (edit3d && !closeEdit3D()) return;
+  const box = document.createElement("div");
+  box.className = "overlay edit3d-view";
+  box.innerHTML = `<div class="dialog edit3d-dlg" role="dialog" aria-modal="true" aria-label="Edit a 3D model">
+    <div class="e3-head"><div class="e3-titles"><h2 class="dialog-title">Opening it in Chimera3D Studio…</h2><p class="e3-where"></p></div>
+      <div class="e3-acts"><label class="e3-shelf" hidden><input type="checkbox" checked> <span></span></label>
+        <button type="button" class="btn quiet small" data-e3="putback" hidden>Put back the original</button>
+        <button type="button" class="btn small" data-e3="close">Done</button></div></div>
+    <p class="e3-note" hidden></p>
+    <div class="e3-frame"><p class="blank">Starting Chimera3D Studio…</p></div>
+    <div class="e3-foot"><span class="e3-status fine"></span><span class="grow"></span><span class="fine">Save in the editor (⌘S) to use your version.</span></div></div>`;
+  document.body.appendChild(box);
+  edit3d = { id: "", box, studio: "", name: "", chat: what.chat || "", dirty: false, busy: false, what };
+  const me = edit3d;
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-e3]");
+    if (b && b.dataset.e3 === "close") closeEdit3D();
+    else if (b && b.dataset.e3 === "putback") putBackEdit3D();
+    else if (b && b.dataset.e3 === "force") edit3dSaved(b.dataset.path || "", true);
+  });
+  let r;
+  try { r = await api("POST", "/api/edit3d/open", what); }
+  catch (e) {
+    if (edit3d !== me) return;
+    $(".dialog-title", box).textContent = "Couldn't open it";
+    $(".e3-frame", box).innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    return;
+  }
+  if (edit3d !== me) { api("POST", `/api/edit3d/${encodeURIComponent(r.id)}/close`).catch(() => {}); return; }
+  fillEdit3D(r);
+  $(".e3-frame", box).innerHTML = `<iframe src="${esc(r.url)}" title="Chimera3D Studio: ${esc(r.name)}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
+}
+// The head: what's being edited, where a Save goes, a rigged model's warning, and Put back.
+function fillEdit3D(r) {
+  const box = edit3d.box, ts = r.targets || [];
+  Object.assign(edit3d, { id: r.id, studio: r.studio, name: r.name });
+  $(".dialog-title", box).textContent = `Editing ${r.name}`;
+  const fixed = ts.filter((t) => !t.optional).map((t) => t.label), opt = ts.find((t) => t.optional);
+  $(".e3-where", box).textContent = fixed.length ? `Saving puts it in ${listWords(fixed)}.` : "";
+  const sh = $(".e3-shelf", box);
+  sh.hidden = !opt;
+  if (opt) $("span", sh).textContent = `Also ${opt.label}`;
+  $('[data-e3="putback"]', box).hidden = !r.original;
+  const note = $(".e3-note", box);
+  note.hidden = !r.bones;
+  if (r.bones) note.textContent = `${r.name} is a rigged character (${plural(r.bones, "bone")}${r.animations ? `, ${plural(r.animations, "animation")}` : ""}). Chimera3D edits its mesh only: saved, it's a plain mesh with no skeleton, so a game can't animate it. Put back the original brings the rigged one back.`;
+}
+function edit3dStatus(text, bad = false) {
+  if (!edit3d) return;
+  const el = $(".e3-status", edit3d.box);
+  el.textContent = text;
+  el.classList.toggle("err", bad);
+}
+// The editor saved its copy: Chimera writes it everywhere the model is used.
+async function edit3dSaved(path, force = false) {
+  const me = edit3d;
+  if (!me || !me.id) return;
+  const shelfBox = $(".e3-shelf input", me.box);
+  edit3dStatus("Putting your version where it's used…");
+  let r;
+  try { r = await api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/saved`, { path, shelf: !!(shelfBox && !shelfBox.closest("[hidden]") && shelfBox.checked), force }); }
+  catch (e) { edit3dStatus(e.message, true); return; }
+  if (edit3d !== me) return;
+  const note = $(".e3-note", me.box);
+  if (!r.ok && (r.conflicts || []).length && !force) {
+    note.hidden = false;
+    note.innerHTML = `Not saved there yet: ${esc(listWords(r.conflicts.map((c) => `${c.label} (${c.why})`)))}. <button type="button" class="link small" data-e3="force" data-path="${esc(path)}">Write over it anyway</button>`;
+    edit3dStatus("Saved in the editor only.", true);
+    return;
+  }
+  const bits = [];
+  if ((r.wrote || []).length) bits.push(`Saved to ${listWords(r.wrote)}`);
+  if ((r.conflicts || []).length) bits.push(`couldn't write ${listWords(r.conflicts.map((c) => `${c.label} (${c.why})`))}`);
+  if ((r.skipped || []).length) bits.push(listWords(r.skipped));
+  if (r.size && r.size.some((v) => v > 0)) { // glTF's axes: x across, y up, z deep
+    const [w, h, d] = r.size.map((v) => +v.toFixed(2));
+    bits.push(`now ${w} m wide, ${h} m tall and ${d} m deep${r.triangles ? `, ${fmtNum(r.triangles)} triangles` : ""}`);
+  }
+  edit3dStatus(`${bits.join("; ")} · ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, !r.ok);
+  if (r.rig_lost) { note.hidden = false; note.textContent = `${me.name} is a plain mesh now: its skeleton and animations are gone where it was saved, so a game can't animate it. Put back the original brings the rigged one back.`; }
+  else if (note.querySelector("[data-e3='force']")) note.hidden = true;
+  $('[data-e3="putback"]', me.box).hidden = false;
+  edit3dRefresh(r);
+}
+// What shows the model now shows your version: the reply's 3D preview (a new file), the chat's pages
+// (shown again: the game loads its models afresh), and the shelf.
+function edit3dRefresh(r) {
+  const swapped = r.files || {};
+  for (const el of $$(".msg")) {
+    const m = el._m;
+    if (!m || !m.files) continue;
+    m.files = m.files.map((f) => swapped[f.id] || f);
+  }
+  for (const [old, f] of Object.entries(swapped)) {
+    for (const fig of $$(`.model3d[data-file="${CSS.escape(old)}"]`)) {
+      const msg = fig.closest(".msg"), u = fileURL(f, msg && msg._m);
+      fig.dataset.file = f.id;
+      fig.dataset.src = u;
+      const b = $('[data-model-act="edit"]', fig);
+      if (b) b.dataset.editFile = f.id;
+      const a = $(".file-get", fig);
+      if (a) a.href = u;
+      const cap = $("figcaption > span", fig);
+      if (cap) cap.innerHTML = `${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""} · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>`;
+      if (fig._frame) { unmountModel(fig); mountModel(fig); }
+    }
+  }
+  if (edit3d && edit3d.chat && edit3d.chat === chat.current) {
+    for (const f of $$("#messages .preview iframe")) f.src = f.src; // the game, with the model as it is now
+  }
+  if (view === "library") loadShelf();
+}
+async function putBackEdit3D() {
+  const me = edit3d;
+  if (!me || !me.id || me.busy) return;
+  if (!confirm(`Put ${me.name} back as it was before it was first edited? Everywhere it's used gets the original again.`)) return;
+  me.busy = true;
+  edit3dStatus("Putting the original back…");
+  try {
+    const r = await api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/putback`, {});
+    if (edit3d !== me) return;
+    fillEdit3D(r.edit);
+    $('[data-e3="putback"]', me.box).hidden = true;
+    const w = (r.saved && r.saved.wrote) || [];
+    edit3dStatus(w.length ? `Put back the original in ${listWords(w)}` : "It was as it was made.");
+    edit3dRefresh(r.saved || {});
+  } catch (e) { edit3dStatus(e.message, true); }
+  finally { me.busy = false; }
+}
+// Closing asks first when the editor holds changes not saved there.
+function closeEdit3D() {
+  const me = edit3d;
+  if (!me) return true;
+  if (me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
+  if (me.id) api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/close`).catch(() => {});
+  me.box.remove();
+  edit3d = null;
+  return true;
+}
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (!edit3d || !d || d.source !== "chimera3d-studio" || e.origin !== edit3d.studio) return;
+  const f = $(".e3-frame iframe", edit3d.box);
+  if (!f || e.source !== f.contentWindow) return;
+  if (d.type === "ready" || d.type === "changed") {
+    edit3d.dirty = !!(d.doc && d.doc.dirty);
+    if (d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+  } else if (d.type === "saved") edit3dSaved(typeof d.path === "string" ? d.path : "");
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(); }
+});
+window.addEventListener("beforeunload", (e) => { if (edit3d && edit3d.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
 const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
 const attachEngine = () => engineFor($("#sel-model").value);
@@ -4235,7 +4399,10 @@ function railFiles() {
       // How many of a row it was shown: "first" only when that's all (a numbered run, by its first frame).
       const many = !seenN ? "" : seenN === n ? ", all shown" : seenN === 1 && shown === f ? ", first shown" : `, ${fmtNum(seenN)} shown`;
       const how = n > 1 ? `${fmtNum(n)} files${many}` : head ? "to a Head" : `${f.bytes ? fmtBytes(f.bytes) : ""}${shown ? `${f.bytes ? ", " : ""}shown` : ""}`;
-      const row = `${badge(f.path, pic)}${name(label)}<span class="how">${how}</span>`;
+      // A model in the chat's folder can be edited by hand there (edit3d.go).
+      const edit = !pic && !head && n === 1 && /\.(glb|ply|stl)$/i.test(f.path) && edit3dOK() && s && s.folder
+        ? `<button type="button" class="linkish" data-edit-path="${esc(f.path)}" title="Edit it by hand in Chimera3D Studio">Edit</button>` : "";
+      const row = `${badge(f.path, pic)}${name(label)}<span class="how">${how}${edit ? ` · ${edit}` : ""}</span>`;
       return pic ? `<li><a href="${esc(pic)}" target="_blank" rel="noopener" class="row">${row}</a></li>` : `<li>${row}</li>`;
     });
     h += `<div class="rail-group"><div class="rail-sub">You attached</div>${list(rows)}</div>`;
@@ -5842,7 +6009,7 @@ function renderShelf() {
     return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
-      <button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></figcaption></figure>`;
+      <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dOK() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
   }).join(""));
 }
 async function removeFromShelf(id, name) {
@@ -7191,6 +7358,9 @@ document.addEventListener("click", async (e) => {
   if (t.classList.contains("mode")) { setView(t.dataset.view); return; }
   if (t.dataset.codeAct) { codeAction(t); return; }
   if (t.dataset.modelAct === "full") { toggleFullscreen(t.closest(".model3d")); return; }
+  if (t.dataset.modelAct === "edit") { openEdit3D({ chat: t.dataset.editChat, file: t.dataset.editFile }); return; }
+  if (t.dataset.shelfEdit) { openEdit3D({ shelf: t.dataset.shelfEdit }); return; }
+  if (t.dataset.editPath && chat.current) { openEdit3D({ chat: chat.current, path: t.dataset.editPath }); return; }
   if (t.dataset.msgAct) { msgAction(t); return; }
   if (t.dataset.chatMenu) { chatMenu(t, t.dataset.chatMenu); return; }
   if (t.dataset.groupMenu) { groupMenu(t, t.dataset.groupMenu); return; }

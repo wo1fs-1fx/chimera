@@ -122,6 +122,8 @@ type UIState struct {
 	ChatNoteTokens int `json:"chat_note_tokens"`
 	// Assets: what can be made for games now, and how much is on the shelf (assets.go).
 	Assets AssetsView `json:"assets"`
+	// Edit3D: whether a chat's 3D models can be edited by hand here, in Chimera3D Studio (edit3d.go).
+	Edit3D Edit3DView `json:"edit3d"`
 }
 
 // AssetsView is what Chimera can make for a game, and which computers would make it.
@@ -175,6 +177,7 @@ func (a *App) buildState() UIState {
 		DriveJob:   a.drives.Job(),
 		CableJob:   a.cable.Job(),
 		AssetTools: a.assetTools.Views(),
+		Edit3D:     a.edit3d.View(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {
 		s.MemoryUpdated = f.Updated.Format(time.RFC3339Nano)

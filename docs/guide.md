@@ -552,6 +552,15 @@ Ask for a third-person shooter (`third-person-shooter`), a sword duel (`third-pe
 - **Installing them.** **Models → Browse → Picture and 3D tools** installs each with one click: **Z-Image Turbo pictures** (about 34 GB), **Hunyuan3D 3D shapes** (about 11 GB), **Rigged characters** and **Blender**. Rigged characters' Head and its template come with Chimera, and it installs Blender and Hunyuan3D first when they aren't here. Blender is 5.2.5 from blender.org (about 1.3 GB); a Blender 5.0 or newer you have already is used instead: the one on your PATH when it's 5.0 or newer, else the newest you have. On a Mac with Apple silicon they run on its GPU; on a Windows or Linux PC the picture and 3D tools need an NVIDIA card (Blender doesn't). **Stop** keeps what was downloaded, and **Install** goes on from there. A rig Head of your own, one you built or changed, is left as it is.
 - **On a PC.** On Windows, and on Linux without `bubblewrap`, Chimera can't sandbox Heads, so they run only once you allow it: **Settings → Advanced → Heads → Run Heads without a sandbox**. On Linux, install `bubblewrap` instead (`sudo apt install bubblewrap`): Heads then run sandboxed, with the NVIDIA card passed in. If Blender can't start on Linux for a missing library, the install names it and its Ubuntu package; install that, then **Try again** checks it without downloading again.
 
+### Editing a model by hand
+
+A 3D model in a chat has **Edit** beside **Full screen**: it opens in Chimera3D Studio over the chat, where you can turn it, resize it, cut away a stray floor, recolour it, thin it out and so on. Each time you **Save** there (⌘S), Chimera puts your version everywhere the model is used: the file in the chat's folder that its game loads (the game in the chat shows it at once), the 3D preview on the reply, and, when you tick it, the shelf's copy that later games get. **Put back the original** brings back the model as it was made, everywhere. The same **Edit** is on the shelf's models (Library → Shelf) and on models attached to a chat with a folder (Session → Files it's seen).
+
+- **Needs** Chimera3D on this computer, with the Python of its own its `install.sh` makes. Chimera looks in `~/chimera-tools/Chimera3D` and the usual places, or where `CHIMERA3D_HOME` says.
+- **GLB, PLY and STL** models in one file can be edited.
+- **A rigged character** opens as its plain mesh: Chimera3D keeps meshes only, so once saved it has no skeleton and a game can't animate it. The editor says so first, and the shelf keeps its rigged copy.
+- **Only on the Mac itself.** Chimera3D Studio runs on this computer for its own window; a phone doesn't get Edit.
+
 ## Your documents
 
 **Docs** lets a chat's model answer from your own documents and say where each answer came from.

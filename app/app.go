@@ -55,6 +55,7 @@ type App struct {
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
+	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -107,6 +108,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
 	a.phones = newPhoneManager(a)
+	a.edit3d = NewEdit3D(a, dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -384,6 +386,7 @@ func (a *App) Shutdown() {
 	a.cable.Stop()         // a layer server held for a computer at the other end of a cable, and the listeners
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
+	a.edit3d.Stop()        // Chimera3D Studio's server, if a model was edited
 	a.tasks.CancelAll()
 	a.node.Disconnect("now")
 	time.Sleep(300 * time.Millisecond)

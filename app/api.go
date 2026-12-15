@@ -224,6 +224,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.docRoutes(mux)
 	a.shelfRoutes(mux)
 	a.assetToolRoutes(mux)
+	a.edit3dRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

@@ -460,6 +460,9 @@ func (ea *engineAssets) keepFiles(m assetMade) {
 			ea.gen.addNote("Couldn't keep " + f.name + " with the chat: " + err.Error())
 			continue
 		}
+		if f.name == m.Name+ext {
+			sf.Path = m.Path // the game's copy, which an edit by hand writes too (edit3d.go)
+		}
 		ea.gen.emit(genEvent{Type: "file", File: &sf})
 	}
 }

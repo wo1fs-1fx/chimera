@@ -918,6 +918,23 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .files.sent img { max-width: 220px; max-height: 220px; }
 .files figcaption { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; color: var(--lead); font-size: 12px; }
 .files figcaption .grow { flex: 1; }
+.files figcaption .edited { color: var(--ice); }
+.files figcaption [data-model-act="edit"] { display: inline-flex; align-items: center; gap: 5px; }
+/* Editing a model by hand: Chimera3D Studio in a frame over the chat (edit3d.go) */
+.dialog.edit3d-dlg { width: min(1560px, 100%); height: calc(100vh - 48px); max-height: none; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; overflow: hidden; }
+.e3-head { flex: none; display: flex; align-items: flex-start; gap: 16px; }
+.e3-titles { flex: 1; min-width: 0; }
+.e3-titles .dialog-title { font-size: 18px; }
+.edit3d-dlg .e3-where { margin: 4px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.e3-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.e3-shelf { display: inline-flex; align-items: center; gap: 6px; color: var(--pewter); font-size: 12.5px; cursor: pointer; max-width: 360px; }
+.edit3d-dlg .e3-note { flex: none; margin: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(232, 178, 92, .35); background: rgba(232, 178, 92, .08); color: var(--silver); font-size: 12.5px; }
+.e3-frame { flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 12px; border: 1px solid var(--edge); background: #16181b; display: grid; }
+.e3-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.e3-frame > p { place-self: center; padding: 20px; max-width: 640px; text-align: center; }
+.e3-foot { flex: none; display: flex; align-items: center; gap: 10px; min-height: 18px; }
+.e3-foot .grow { flex: 1; }
+.e3-status.err { color: var(--brick); }
 .file-get { gap: 5px; text-decoration: none; flex: none; }
 .file-get-ico { width: 14px; height: 14px; flex: none; }
 .file-cards { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; } /* other files on their own line, under the pictures */
@@ -1542,6 +1559,7 @@ label.sf-main, .sf-run { cursor: pointer; }
 .shelf-card figcaption b { color: var(--silver); font-size: 13.5px; }
 .shelf-card .sc-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .shelf-card .btn { align-self: flex-start; margin-top: 4px; }
+.shelf-card .sc-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .skill-grid .empty, .skill-grid .sk-wide { grid-column: 1 / -1; }
 .skill-card {

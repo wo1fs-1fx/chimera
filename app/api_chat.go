@@ -625,6 +625,10 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	case ".html", ".htm", ".js", ".mjs", ".css", ".json":
 		// What a page runs is read afresh, so Reload shows the newest (after a model's edit_file, say).
 		w.Header().Set("Cache-Control", "no-store")
+	case ".glb", ".gltf", ".bin", ".obj", ".mtl", ".stl", ".ply", ".fbx":
+		// A model is asked about again each time (a 304 while it's the same), so a game shows the model
+		// as it is now after an edit by hand (edit3d.go).
+		w.Header().Set("Cache-Control", "no-cache")
 	default:
 		w.Header().Set("Cache-Control", "private, max-age=300")
 	}

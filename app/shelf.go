@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -208,6 +209,44 @@ func (s *Shelf) Remove(id string) error {
 	}
 	s.removeFiles(s.items[i])
 	s.items = slices.Delete(s.items, i, i+1)
+	return s.saveLocked()
+}
+
+// Replace puts a model edited by hand in an item's place (edit3d.go), so later games get it, with its size
+// and triangles measured again.
+func (s *Shelf) Replace(id string, data []byte, size [3]float64, tris int) error {
+	if len(data) == 0 || len(data) > shelfFileMax {
+		return errors.New("it's too large for the shelf")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	i := slices.IndexFunc(s.items, func(o shelfItem) bool { return o.ID == id })
+	if i < 0 {
+		return fs.ErrNotExist
+	}
+	it := &s.items[i]
+	tmp := filepath.Join(s.dir, "."+it.File+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(s.dir, it.File)); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	it.Bytes = len(data)
+	if tris > 0 {
+		it.Facts.Triangles = tris
+	}
+	if size != ([3]float64{}) && it.Kind != kindCharacter {
+		it.Facts.Size = size
+		switch { // as it was asked for: a plant's height, else the longest side
+		case it.Size > 0 && it.Kind == kindPlant:
+			it.Size = math.Round(size[1]*100) / 100
+		case it.Size > 0:
+			it.Size = math.Round(max(size[0], size[1], size[2])*100) / 100
+		}
+	}
 	return s.saveLocked()
 }
 
