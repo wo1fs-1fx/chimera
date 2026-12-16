@@ -22,7 +22,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // SentPicture is a picture an engine that sees was shown: the copy kept with the chat
@@ -34,15 +36,22 @@ type SentPicture struct {
 	H      int    `json:"h"`
 	Tokens int    `json:"tokens"`           // what it takes of the engine's window (pictureTokens)
 	Filled string `json:"filled,omitempty"` // its see-through parts were put on this grey: "light" or "dark"
+	// Brief marks, on the way to a request (sentPictures), one of the visual memory's brief's pictures
+	// (vmc_chat_brief.go, kept on the message as VMCPictures): it goes after the message's own, and
+	// where it can't go nothing goes for a model that doesn't see, since the brief's words carry it.
+	Brief bool `json:"-"`
 }
 
 // The lines that go in place of pictures that can't reach the engine: its server doesn't
 // see now (it runs without its projector, or was started outside Chimera without one),
 // or the copy kept with the chat is gone. Fixed from their first release: a chat's later
-// turns send them the same way, so its server keeps what it read.
+// turns send them the same way, so its server keeps what it read. A brief's pictures that
+// can't go to a request that sees (a copy gone, or no room among Ollama's 8) get their own
+// line; to one that doesn't see they go as nothing.
 const (
-	picturesGoneLine = "[Chimera: the pictures shown with this message can't reach you now.]"
-	pictureGoneLine  = "[Chimera: the picture this showed can't reach you now.]"
+	picturesGoneLine      = "[Chimera: the pictures shown with this message can't reach you now.]"
+	pictureGoneLine       = "[Chimera: the picture this showed can't reach you now.]"
+	briefPicturesGoneLine = "[Chimera: the visual memory's pictures shown with this message can't reach you now.]"
 )
 
 // keptCopyMax is the largest copy kept (a 1,024 px JPEG is well under it).
@@ -169,8 +178,43 @@ func imagePart(url string) map[string]any {
 // files note and lines, the room line last), or, with pictures shown with it in a request that
 // sees, those pictures in their order and then text as one part. Pictures that can't go (a
 // request that doesn't see, or a copy that's gone) make the whole message the fixed line and
-// its text, so the same thing goes every time.
+// its text, so the same thing goes every time. A visual memory's brief's pictures (Brief) go
+// after the message's own, all or none: to a request that doesn't see, none and nothing in
+// their place (the brief's words carry it); to one that sees but can't have them (a copy
+// gone), their own fixed line.
 func userContent(text string, pics []SentPicture, load *picLoader) any {
+	own, brief := splitBrief(pics)
+	if len(brief) == 0 {
+		return ownContent(text, own, load)
+	}
+	var parts []map[string]any
+	var lead []string // the fixed lines that go before the words, in place of pictures
+	if len(own) > 0 {
+		if got, ok := pictureParts(own, load); ok {
+			parts = got
+		} else {
+			lead = append(lead, picturesGoneLine)
+		}
+	}
+	if load != nil {
+		if got, ok := pictureParts(brief, load); ok {
+			parts = append(parts, got...)
+		} else {
+			lead = append(lead, briefPicturesGoneLine)
+		}
+	}
+	if len(lead) > 0 {
+		text = strings.Join(lead, "\n\n") + "\n\n" + text
+	}
+	if len(parts) == 0 {
+		return text
+	}
+	return append(parts, map[string]any{"type": "text", "text": text})
+}
+
+// ownContent is userContent for a message's own pictures alone, as every message went before the
+// visual memory.
+func ownContent(text string, pics []SentPicture, load *picLoader) any {
 	if len(pics) == 0 {
 		return text
 	}
@@ -186,6 +230,60 @@ func userContent(text string, pics []SentPicture, load *picLoader) any {
 		parts = append(parts, imagePart(u))
 	}
 	return append(parts, map[string]any{"type": "text", "text": text})
+}
+
+// pictureParts is pictures as image parts when every one's copy goes with load (a request that
+// sees); else none.
+func pictureParts(pics []SentPicture, load *picLoader) ([]map[string]any, bool) {
+	if load == nil {
+		return nil, false
+	}
+	parts := make([]map[string]any, 0, len(pics))
+	for _, p := range pics {
+		u, ok := load.url(p)
+		if !ok {
+			return nil, false
+		}
+		parts = append(parts, imagePart(u))
+	}
+	return parts, true
+}
+
+// splitBrief is a message's pictures as its own (shown with it) and its brief's (Brief), each in
+// their order.
+func splitBrief(pics []SentPicture) (own, brief []SentPicture) {
+	if !slices.ContainsFunc(pics, func(p SentPicture) bool { return p.Brief }) {
+		return pics, nil // every message before the visual memory: as it was
+	}
+	for _, p := range pics {
+		if p.Brief {
+			brief = append(brief, p)
+		} else {
+			own = append(own, p)
+		}
+	}
+	return own, brief
+}
+
+// sentPictures are the pictures that go with a message: those shown with it (shownPictures), then
+// its visual memory's brief's (VMCPictures, vmc_chat_brief.go), marked so they're sent and counted
+// as the brief's.
+func sentPictures(m SessionMessage) []SentPicture {
+	out := shownPictures(m.Attached)
+	for _, p := range m.VMCPictures {
+		if p.Sum != "" {
+			p.Brief = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// shownWith is what goes with a message besides its words once its own pictures are readied (pics,
+// shown with it): those, then the brief's it already had.
+func shownWith(m ChatMessage, pics []SentPicture) *engineExtra {
+	_, brief := splitBrief(m.pictures())
+	return &engineExtra{pictures: append(append([]SentPicture(nil), pics...), brief...)}
 }
 
 // toolContent is what a call gave back as its engine gets it: the result, or, for a call
@@ -215,7 +313,20 @@ func shownPictures(files []AttachedFile) []SentPicture {
 // picturesTokens is what a message's pictures add to a request: their tokens when it sees,
 // else the line in their place. It can't tell that a copy is gone, so Compact's figure (as the
 // page's) counts such a copy at its tokens; a reply counts with its loader (picturesTokensWith).
+// A brief's pictures add their tokens when it sees, else nothing (nothing goes in their place).
 func picturesTokens(pics []SentPicture, sees bool) int {
+	own, brief := splitBrief(pics)
+	n := ownTokens(own, sees)
+	if sees {
+		for _, p := range brief {
+			n += p.Tokens
+		}
+	}
+	return n
+}
+
+// ownTokens is picturesTokens for a message's own pictures, as it was before the visual memory.
+func ownTokens(pics []SentPicture, sees bool) int {
 	if len(pics) == 0 {
 		return 0
 	}
@@ -243,8 +354,26 @@ func callPictureTokens(c ToolCall, sees bool) int {
 
 // picturesTokensWith is what a message's pictures add to a request as userContent sends them
 // with load: their tokens when every one's copy goes, else the line in their place (a request
-// that doesn't see, a nil load, or a copy gone or changed).
+// that doesn't see, a nil load, or a copy gone or changed). A brief's pictures likewise, except
+// that to a request that doesn't see they add nothing.
 func picturesTokensWith(pics []SentPicture, load *picLoader) int {
+	own, brief := splitBrief(pics)
+	n := ownTokensWith(own, load)
+	if len(brief) == 0 || load == nil {
+		return n
+	}
+	b := 0
+	for _, p := range brief {
+		if _, ok := load.url(p); !ok {
+			return n + len(briefPicturesGoneLine)/3 + 1
+		}
+		b += p.Tokens
+	}
+	return n + b
+}
+
+// ownTokensWith is picturesTokensWith for a message's own pictures, as it was before the visual memory.
+func ownTokensWith(pics []SentPicture, load *picLoader) int {
 	n := 0
 	for _, p := range pics {
 		if _, ok := load.url(p); !ok {
@@ -267,10 +396,12 @@ func callPictureTokensWith(c ToolCall, load *picLoader) int {
 	return len(pictureGoneLine)/3 + 1
 }
 
-// hasPictures says whether a chat as sent holds any picture an engine was shown.
+// hasPictures says whether a chat as sent holds any picture an engine was shown: a message's own
+// or a call's. A brief's pictures don't count: where they can't go, nothing goes in their place,
+// so a reply's note saying a line went there would be wrong.
 func hasPictures(msgs []ChatMessage) bool {
 	for _, m := range msgs {
-		if len(m.pictures()) > 0 {
+		if own, _ := splitBrief(m.pictures()); len(own) > 0 {
 			return true
 		}
 		for _, r := range m.toolRounds() {

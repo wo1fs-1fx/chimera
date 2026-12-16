@@ -231,6 +231,18 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			sess = s
 		}
 	}
+	// A chat with its visual memory on starts one message at a time, which waits for the snap of its last
+	// reply first, so this message's brief has that round, and is read again after it, as the snap saved its
+	// round; Stop ends it meanwhile (vmc_chat_brief.go).
+	sess, start, err := g.briefStart(sess, req)
+	if err != nil {
+		return nil, err
+	}
+	defer start.done()
+	folderRead := ""
+	if sess != nil {
+		folderRead = sess.Folder
+	}
 	if sess == nil {
 		if req.Regenerate || req.EditAt != nil {
 			return nil, errors.New("can't find that chat")
@@ -491,12 +503,23 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			skills = g.app.skillJobFor(sess, text, req)
 		}
 	}
+	// The visual memory's brief, in a chat that has it on (vmc_chat_brief.go): its words go after the
+	// time line (sentNotes), its pictures after the message's own, both kept with the message so later
+	// turns send them as they went; written again, the message keeps the brief it went with.
+	briefTo := ""
+	if toEngine {
+		briefTo = engine
+	}
+	g.giveBrief(gen, sess, req, &user, kept, start, briefTo, run.Sees && predicted)
 	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(
 		withFilesNote(text, user.FilesNote), sentNotes(user)), user.SkillLine), user.DocsLine), sent.line()), user.EditLine)}
-	if pics := shownPictures(user.Attached); len(pics) > 0 {
+	if pics := sentPictures(user); len(pics) > 0 {
 		last.extra = &engineExtra{pictures: pics} // written again, or changed: it keeps the pictures it went with
 	}
 	history = append(history, last)
+	if toEngine {
+		history = briefPicturesNewest(history) // only the newest brief's pictures go (an Ollama model's: run)
+	}
 	var img *SessionFile
 	if imgData != nil {
 		f, err := store.SaveFile(sess.ID, req.Images[0].Name, imgMIME, imgData)
@@ -525,8 +548,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		lastSong = headSong(sess.Messages)
 	}
+	if start.stopped() { // stopped while it waited for the visual memory: never sent
+		return nil, errBriefStopped
+	}
+	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
-	if err := store.Save(sess); err != nil {
+	if err := g.briefSave(sess, keptN, folderRead); err != nil {
 		return nil, err
 	}
 	gen.skills, gen.skillNames = skills, user.Skills
@@ -624,7 +651,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 			history[len(history)-1].Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine), prep.editLine)
 		}
 		if pics := shownPictures(files); len(pics) > 0 && len(history) > 0 {
-			history[len(history)-1].extra = &engineExtra{pictures: pics} // as engineHistory gives it on later turns
+			history[len(history)-1].extra = shownWith(history[len(history)-1], pics) // as engineHistory gives it on later turns
 		}
 		if ctx.Err() != nil {
 			gen.emit(genEvent{Type: "cancelled", Local: true})
@@ -817,9 +844,9 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 				edit = ""
 			}
 			c.Content = withNotesLine(withNotesLine(withNotesLine(withNotesLine(withFilesNote(m.Content, m.FilesNote), sentNotes(m)), m.SkillLine), m.DocsLine), edit)
-			// The pictures it was shown with, to an engine that sees: the request sends them, or
-			// lines in their place (engineMessages).
-			if pics := shownPictures(m.Attached); m.RoomLine != "" || len(pics) > 0 {
+			// The pictures it was shown with (its visual memory's brief's after them), to an engine
+			// that sees: the request sends them, or lines in their place (engineMessages).
+			if pics := sentPictures(m); m.RoomLine != "" || len(pics) > 0 {
 				c.extra = &engineExtra{room: m.RoomLine, pictures: pics}
 			}
 		} else if keepsReplyWork(m, engineName, since) {
@@ -1071,7 +1098,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	gen.mu.Unlock()
 	// Pictures (ollama_pictures.go): those attached to this message are readied once, as copies
 	// for a model that sees or a vision model's lines for one that doesn't; then the chat's go
-	// with it as Ollama takes them, or a line in their place.
+	// with it as Ollama takes them, or a line in their place. The visual memory's pictures go only
+	// to a model its brief makes pictures for (vmc_chat_brief.go).
+	history = g.app.briefPicturesFor(history, req)
 	var route pictureRoute
 	gen.mu.Lock()
 	pics := gen.pics
@@ -1087,7 +1116,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
 		}
 		if p := shownPictures(files); len(p) > 0 && len(history) > 0 {
-			history[len(history)-1].extra = &engineExtra{pictures: p}
+			history[len(history)-1].extra = shownWith(history[len(history)-1], p)
 		}
 		if route.why != "" && ctx.Err() == nil {
 			gen.addNote(picturesAsWords(route.why, files))
@@ -1332,6 +1361,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			default:
 				m.Status, m.Error = "error", final.Error
 			}
+			g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
 			m.GenID = ""
 		}
 		s.Messages = append(s.Messages, then...)

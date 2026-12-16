@@ -1640,7 +1640,7 @@ func chatHistoryPage(msgs []SessionMessage, st *ChatStart, editing bool) ([]Chat
 			}
 		}
 		c := ChatMessage{Role: m.Role, Content: content}
-		if pics := shownPictures(m.Attached); m.Role == "user" && len(pics) > 0 {
+		if pics := sentPictures(m); m.Role == "user" && len(pics) > 0 { // its own, then its visual memory's brief's
 			c.extra = &engineExtra{pictures: pics} // run sends them, or a line in their place (ollamaPictures)
 		}
 		out = append(out, c)

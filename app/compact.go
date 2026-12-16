@@ -50,7 +50,8 @@ func (c *Compaction) text() string {
 
 // compactedMessages is what's sent of a chat: with a compaction, its first message, then the
 // summary in place of messages[1:Upto] (as the model's turn, so the turns still alternate),
-// then messages[Upto:] as they are.
+// then messages[Upto:] as they are. The visual memory's briefs of the messages from before the
+// compaction go no more (briefAfter): the next message's brief covers them.
 func compactedMessages(sess *Session) []SessionMessage {
 	c := sess.Compact
 	if c == nil || c.Upto < 2 || c.Upto > len(sess.Messages) {
@@ -58,7 +59,11 @@ func compactedMessages(sess *Session) []SessionMessage {
 	}
 	out := make([]SessionMessage, 0, len(sess.Messages)-c.Upto+2)
 	out = append(out, sess.Messages[0], SessionMessage{Role: "assistant", Content: c.text(), At: c.At})
-	return append(out, sess.Messages[c.Upto:]...)
+	out = append(out, sess.Messages[c.Upto:]...)
+	for i := range out {
+		out[i] = briefAfter(c, out[i])
+	}
+	return out
 }
 
 const compactPrompt = `You summarize the middle of a chat between a person and an AI model, so the chat can go on with less text. The chat's first message and its newest messages are kept as they are; you get what lies between.
@@ -255,6 +260,9 @@ type noRoomError struct{ error }
 // send its rounds; a chat whose start isn't an engine's sends neither. The page's Compact dialog
 // (compactSpan in app.js) counts the pictures the same way. Neither can tell a copy kept with the
 // chat is gone (RunWith then sends the line in its place), so such a copy counts at its tokens.
+// A message's visual memory's brief counts as it's sent (briefAfter): its words, and its pictures,
+// which were made only for a model that takes them (in an engine's chat, while it sees), and which
+// go only with the newest message that has any (briefPicturesNewest).
 func (a *App) compactBefore(sess *Session, upto int) int {
 	engine, tools, sees := "", false, false
 	if st := sess.Start; st != nil && st.Engine != "" {
@@ -263,13 +271,31 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 			sees, _ = a.engines.Sees(engine)
 		}
 	}
+	compacted := func(msg SessionMessage) SessionMessage {
+		if c := sess.Compact; c != nil && c.Upto >= 2 && c.Upto <= len(sess.Messages) {
+			return briefAfter(c, msg) // as compactedMessages sends it
+		}
+		return msg
+	}
+	newest := -1 // the one message whose brief's pictures go
+	for i := len(sess.Messages) - 1; i >= 0; i-- {
+		if len(compacted(sess.Messages[i]).VMCPictures) > 0 {
+			newest = i
+			break
+		}
+	}
 	before := 0
-	for _, msg := range sess.Messages[1:upto] {
-		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.TimeLine+msg.SkillLine+msg.DocsLine) + 64
+	for i, msg := range sess.Messages[1:upto] {
+		msg = compacted(msg)
+		if i+1 != newest {
+			msg.VMCPictures = nil // its brief's words still go; its pictures don't
+		}
+		before += estimateTokens(msg.Content+msg.FilesNote+msg.NotesLine+msg.TimeLine+msg.SkillLine+msg.DocsLine+msg.VMCLine) + 64
 		if engine == "" {
+			before += picturesTokens(briefPictures(msg), true)
 			continue
 		}
-		before += picturesTokens(shownPictures(msg.Attached), sees)
+		before += picturesTokens(sentPictures(msg), sees)
 		if !tools {
 			continue
 		}

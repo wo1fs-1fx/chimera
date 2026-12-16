@@ -1149,6 +1149,7 @@ func interruptChecks(rec *TaskRecord) {
 			rec.Checks[i].Outcome, rec.Checks[i].Summary = "skipped", "The check didn't finish (Chimera was closed)."
 		}
 	}
+	interruptTaskVMC(rec) // and a round its visual memory was picturing (hydra_vmc.go)
 }
 
 // lastCheck is the task's latest check (zero if none).

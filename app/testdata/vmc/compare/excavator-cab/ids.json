@@ -1,0 +1,19 @@
+{
+ "ids": {
+  "Tracks": "#282828",
+  "Swing_Ring": "#a8e868",
+  "Deck": "#68a8a8",
+  "Engine_House": "#2868e8",
+  "Counterweight": "#e86828",
+  "Cab": "#a82868",
+  "Boom": "#28e8a8",
+  "Stick": "#e8a8e8",
+  "Boom_Ram": "#a8a828",
+  "Stick_Ram": "#686868",
+  "Bucket": "#2828a8",
+  "Bucket_Ram": "#a8e8e8",
+  "Exhaust": "#68e828",
+  "Beacon": "#28a868"
+ },
+ "made": "Blender 5.2.2 Workbench, the perception study's excavator, side view, cropped: the cab moved 0.30 m back"
+}

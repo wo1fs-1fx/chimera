@@ -139,37 +139,61 @@ func (n *Node) hubCan(word string) bool {
 // that sees: each message's copies, kept with the chat, newest messages first, up to
 // ollamaRequestPictures in all; a message whose pictures don't all fit, or whose copy is gone,
 // gets the fixed line in their place. To one that doesn't: the fixed line, as an engine that
-// doesn't see gets it. It gives the history and what the pictures sent take of the window.
+// doesn't see gets it. A message's visual memory's brief's pictures (Brief) come after its own
+// and count among the same 8: to a model that sees, all of them or their own fixed line; to one
+// that doesn't, nothing (the brief's words carry it). It gives the history and what the
+// pictures sent take of the window.
 func ollamaPictures(history []ChatMessage, load *picLoader, sees bool) ([]ChatMessage, int) {
 	out := append([]ChatMessage(nil), history...)
 	left, tokens := ollamaRequestPictures, 0
 	for i := len(out) - 1; i >= 0; i-- {
-		pics := out[i].pictures()
-		if out[i].Role != "user" || len(pics) == 0 {
+		own, brief := splitBrief(out[i].pictures())
+		if out[i].Role != "user" || len(own) == 0 && len(brief) == 0 {
 			continue
 		}
 		var data pictureData
-		n := 0
-		if sees && len(pics) <= left {
-			for _, p := range pics {
-				b, ok := load.base64(p)
-				if !ok {
-					data = nil
-					break
-				}
-				data = append(data, b)
-				n += p.Tokens
+		var lead []string // the fixed lines that go before the words, in place of pictures
+		if len(own) > 0 {
+			if got, n := ollamaTake(own, load, sees, left); len(got) > 0 {
+				data, left, tokens = append(data, got...), left-len(got), tokens+n
+			} else {
+				lead = append(lead, picturesGoneLine)
 			}
 		}
-		if len(data) == 0 {
-			out[i].Content = picturesGoneLine + "\n\n" + out[i].Content
-			continue
+		if len(brief) > 0 && sees {
+			if got, n := ollamaTake(brief, load, sees, left); len(got) > 0 {
+				data, left, tokens = append(data, got...), left-len(got), tokens+n
+			} else {
+				lead = append(lead, briefPicturesGoneLine)
+			}
 		}
-		out[i].Images = &data
-		left -= len(data)
-		tokens += n
+		if len(lead) > 0 {
+			out[i].Content = strings.Join(lead, "\n\n") + "\n\n" + out[i].Content
+		}
+		if len(data) > 0 {
+			out[i].Images = &data
+		}
 	}
 	return out, tokens
+}
+
+// ollamaTake is pictures as Ollama takes them, and their tokens, when they all go: to a model that
+// sees, with room for them among the left a request takes, every copy read; else none.
+func ollamaTake(pics []SentPicture, load *picLoader, sees bool, left int) (pictureData, int) {
+	if !sees || len(pics) > left {
+		return nil, 0
+	}
+	var data pictureData
+	n := 0
+	for _, p := range pics {
+		b, ok := load.base64(p)
+		if !ok {
+			return nil, 0
+		}
+		data = append(data, b)
+		n += p.Tokens
+	}
+	return data, n
 }
 
 // hasChatPictures says whether a chat as sent has pictures shown with any message.

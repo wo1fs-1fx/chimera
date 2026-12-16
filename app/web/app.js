@@ -1211,9 +1211,11 @@ async function updateChatStart(id) {
   // the pictures it was shown before go again as pictures.
   const eng = engineFor($("#sel-model").value), sight = !!(eng && eng.sees);
   let chars = 0, pics = 0;
+  const newestPics = sight ? vmcNewestBriefPics(sess.messages || []) : null; // only the newest brief's pictures go
   for (const m of sess.messages || []) {
-    chars += (m.content || "").length + (m.files_note || "").length;
+    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length; // a visual memory's brief goes with its message
     if (sight) for (const f of m.attached || []) if (f.seen && f.seen.sum) pics += f.seen.tokens || 0;
+    if (sight && m === newestPics) for (const p of m.vmc_pictures || []) pics += (p && p.tokens) || 0;
   }
   const tokens = Math.round(chars / 3) + pics, mins = Math.max(1, Math.round(tokens / 28 / 60));
   const what = sess.legacy
@@ -1371,6 +1373,7 @@ const chat = {
   q: "", found: null, selecting: false, selected: new Set(),
   folder: "", group: "", // for a chat that doesn't exist yet: its folder and group, set on the first send
   stream: null, // the fetch of the reply this window follows (detachStream stops following it)
+  vmcWanted: false, vmcPendingFor: "", // Keep a visual memory, ticked for a chat not made yet; the chat it goes on for once its first reply ends
 };
 
 // ---------- attached files ----------
@@ -3034,6 +3037,7 @@ function messageEl(m, idx) {
       if (web.length) told += `<details class="att-told docs-told web-told"><summary>Sent with ${plural(web.length, "result")} from the web${qs.length ? `, searched for ${qs.map((q) => `“${esc(q)}”`).join(", ")}` : ""}</summary><ol>${web.map((h) => `<li><button type="button" class="linkish" data-doc-hit="${all.indexOf(h)}">[${h.n}] ${esc(h.name)}</button> <a class="web-link" href="${esc(h.path)}" target="_blank" rel="noopener noreferrer">${esc(h.heading || h.path)}</a>${h.read ? ` <span class="fine">(its page read)</span>` : ""}${h.left ? ` <span class="fine" title="Words on it that told AI models what to do: Chimera leaves those out and says where">(left out ${plural(h.left, "part")} that spoke to AI models)</span>` : ""}</li>`).join("")}</ol></details>`;
       ($(".skill-told", el) || $(".notes-told", el) || $(".attached", el) || b).insertAdjacentHTML("afterend", told);
     }
+    if (m.vmc_line) $(".msg-tools", el).insertAdjacentHTML("beforebegin", vmcSentHTML(m, m._session || chat.current)); // the visual memory's brief it went with (vmc_chat.go)
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
@@ -3043,7 +3047,7 @@ function messageEl(m, idx) {
   }
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3144,6 +3148,7 @@ function fillAssistant(el, m) {
   fillRounds(el, m);
   fillThinking(el, m);
   fillPageCheck(el, m);
+  fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
   const live = m.status === "pending";
   syncLive3d(el, live && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
@@ -3300,6 +3305,7 @@ function fillTask(el, m) {
   const pending = m.status === "pending";
   syncLive3d(el, pending);
   setNote(el, m.note);
+  fillVMC(el, m); // the round of the visual memory it became
   const steps = t.steps || [];
   const led = { waiting: "off", running: "ice pulse", done: "ice", library: "ice", failed: "brick" };
   const key = (s) => `${m.task_id || t.started}:${s.id}`;
@@ -3322,6 +3328,7 @@ function fillTask(el, m) {
     ${t.summary ? `<p class="plan-summary">${esc(t.summary)}</p>` : ""}
     ${steps.length ? `<ol class="steps">${stepsHTML}</ol>` : ""}
     ${checkLines(t)}
+    ${vmcTaskLines(t)}
     ${t.note && !(m.note || "").includes(t.note) ? `<p class="plan-foot">${esc(t.note)}</p>` : ""}
     ${foot.length ? `<p class="plan-foot">${esc(foot.join(", ").replace(/^./, (c) => c.toUpperCase()))}.</p>` : ""}`);
   let html = md(m.content, pending ? {} : editable(el, m));
@@ -3723,7 +3730,10 @@ function liveMessage(el) {
       switch (ev.type) {
         case "started":
           chat.busy = { kind: "gen", id: ev.gen_id };
-          if (!chat.current) { chat.current = ev.session_id; chat.folder = ""; chat.group = ""; }
+          if (!chat.current) {
+            chat.current = ev.session_id; chat.folder = ""; chat.group = "";
+            if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
+          }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
           break;
         case "note": m.note = ev.reason; break;
@@ -3770,6 +3780,7 @@ function liveMessage(el) {
         case "rounds": m.rounds = ev.rounds || []; break;
         case "page_check": m.page_check = ev.page_check || null; break;
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
+        case "vmc": vmcEvent(el, m, ev); break; // the round of the visual memory its work became (vmc_chat.go)
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : "";
@@ -3783,7 +3794,7 @@ function liveMessage(el) {
         case "error": m.status = "error"; m.error = ev.error; break;
       }
       schedule();
-      if (ev.type === "done" || ev.type === "cancelled" || ev.type === "error") requestAnimationFrame(syncRegen);
+      if (ev.type === "done" || ev.type === "cancelled" || ev.type === "error") { requestAnimationFrame(syncRegen); vmcReplyEnded(el, m, ev.type); }
       if (/^(started|assigned|round|rounds|attached|done|cancelled|error)$/.test(ev.type)) railSoon(); // what it read, and who wrote it
     },
     fail(msg) { m.status = "error"; m.error = msg; schedule(); },
@@ -4351,6 +4362,7 @@ function renderRail() {
   if (!rail.open) return;
   railModel(eng, task);
   railFolder();
+  railVMC();
   railFiles();
   railNotes();
   railDocs();
@@ -4706,7 +4718,9 @@ function sessFields(sess) {
     start: sess.start || null, legacy: !!sess.legacy, note_for: sess.note_for || "", note_tokens: sess.note_tokens || 0,
     tools: !!sess.tools, tool_names: sess.tool_names || [], tool_set: sess.tool_set || 0, tool_tokens: sess.tool_tokens || 0,
     sees: !!sess.sees, // its pictures go to its engine as pictures (engine_pictures.go)
-    notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null, loaded: true };
+    notes_tokens: sess.notes_tokens || 0, no_notes: !!sess.no_notes, compact: sess.compact || null,
+    vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
+    loaded: true };
 }
 // A chat made by its first message: Session gets its start, folder and tools once it has them.
 const sessAsks = new Set();
@@ -4734,6 +4748,7 @@ async function openSession(id) {
   renderMessages(sess);
   followChat(sess); // the model it answers with
   if (S) refreshPickers();
+  vmcChatOpened(sess); // its visual memory: the rounds under its replies, Session's part
   const pending = sess.messages.find((m) => m.status === "pending" && (m.gen_id || m.task_id));
   if (pending) {
     const els = $$(".msg.assistant", $("#messages"));
@@ -4746,7 +4761,7 @@ async function openSession(id) {
 function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
-  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false;
+  chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false;
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
@@ -4941,6 +4956,19 @@ async function send(opts = {}) {
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
+  if (!asTask && vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  if (!asTask && body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
+    chat.vmcStopped = "";
+    const fail = live.fail;
+    live.fail = (msg) => {
+      if (chat.vmcStopped !== body.session_id) { fail(msg); return; }
+      chat.vmcStopped = "";
+      userEl.remove(); el.remove(); chat.count = base;
+      if (wasEmpty) renderMessages(null);
+      if (own) { ta.value = text; chat.files = files; Object.assign(chat, switches); renderAttachments(); autosize(); composeCalls(); }
+      toast("Stopped: that message wasn't sent.");
+    };
+  }
   await postReply(asTask ? "/api/task" : "/api/chat", body, live, base);
 }
 
@@ -4995,6 +5023,1060 @@ function editMessage(el) {
     await postReply("/api/chat", body, live);
   });
 }
+
+// ---------- the visual memory (vmc_chat.go): Session's part, the strip under a reply, a round opened ----------
+// A chat's visual memory (docs/vmc-plan.md, sections 4 and 7): after each reply Chimera pictures what the
+// chat is working on the same way, notes what changed, and keeps what the person accepted from being
+// changed, in a ledger in the chat's folder (.vmc, which only Chimera writes). The page shows it without
+// being asked: under each reply the round it became, what changed and what broke (with Ask it to put it
+// back); in Session the switch, the subject, every round as a filmstrip, what's settled and the targets;
+// a round opened large, alone or beside another; and under a message of yours the brief it went with.
+// A chat with the switch off shows only the switch. Part names, requests and change words are the
+// model's and the person's: everything from the ledger is escaped. The parts that only turn the ledger's
+// JSON into words and HTML come first (testdata/web_vmc_test.js runs them in Node); the page's glue after.
+const vmcInt = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+const vmcTrim = (s) => String(s || "").trim().replace(/[\s.,;:]+$/, "");
+// A request or a note made short: whole words, at most max characters, … where it was cut.
+function vmcShort(s, max = 60) {
+  s = String(s || "").replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1), at = cut.lastIndexOf(" ");
+  return (at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[\s.,;:]+$/, "") + "…";
+}
+
+// A round's pictures come from the chat's ledger through Chimera (vmc_chat.go's file route, pictures
+// only): views/<view>.<pass>.png and changes/<view>.png under the round's number, a target under
+// "targets". A URL Chimera gave for a round's view is used as it is when it's one of its own.
+function vmcFileURL(sid, round, rel) {
+  return `/api/sessions/${encodeURIComponent(sid || "")}/vmc/file/${encodeURIComponent(String(round))}/${String(rel || "").split("/").map(encodeURIComponent).join("/")}`;
+}
+const vmcOwnURL = (u) => typeof u === "string" && /^\/api\/sessions\/[^/?#]+\/vmc\/file\//.test(u);
+function vmcViewURL(sid, r, view, pass = "clay") {
+  const given = pass === "clay" && r && r.views && typeof r.views === "object" ? r.views[view] : "";
+  return vmcOwnURL(given) ? given : vmcFileURL(sid, vmcInt(r && r.round), `views/${view}.${pass}.png`);
+}
+function vmcTargetURL(sid, t) {
+  for (const u of [t && t.url, t && t.image]) if (vmcOwnURL(u)) return u;
+  const name = String((t && t.image) || "").replace(/^targets\//, "");
+  return name && !/^[a-z]+:|^\//i.test(name) ? vmcFileURL(sid, "targets", name) : "";
+}
+// The targets: as GET gives them (with their pictures' URLs), else the rig's.
+const vmcTargets = (st) => ((st && Array.isArray(st.targets) && st.targets.length ? st.targets : (st && st.rig && st.rig.targets) || []).filter((t) => t && t.view));
+
+// What GET /api/sessions/{id}/vmc gives, read: its rounds in order, a round by its number, the rig's
+// views (the lead one first in the brief, `main`), the passes a person can look at (ids is Chimera's own),
+// and the units a value set by hand is in.
+const vmcRounds = (st) => ((st && st.rounds) || []).filter((r) => r && Number.isFinite(Number(r.round))).slice().sort((a, b) => Number(a.round) - Number(b.round));
+const vmcRoundIn = (st, n) => vmcRounds(st).find((r) => Number(r.round) === n) || null;
+const vmcNewest = (st) => { const rs = vmcRounds(st); return rs.length ? vmcInt(rs[rs.length - 1].round) : -1; };
+function vmcViewNames(st) {
+  const list = st && Array.isArray(st.views) && st.views.length ? st.views : (st && st.rig && st.rig.views) || [];
+  return list.map((v) => String((v && typeof v === "object" ? v.name : v) || "")).filter(Boolean);
+}
+function vmcMain(st) {
+  const vs = vmcViewNames(st);
+  return String((st && (st.main || (st.rig && st.rig.main))) || vs[0] || "");
+}
+const VMC_PASSES = { clay: "Clay", parts: "Parts", look: "Look" };
+function vmcPasses(st) {
+  const p = ((st && Array.isArray(st.passes) && st.passes.length ? st.passes : st && st.rig && st.rig.passes) || []).filter((x) => VMC_PASSES[x]);
+  return p.length ? p : ["clay"];
+}
+const vmcUnits = (st) => (/^(page|picture)$/.test(String((st && (st.kind || (st.rig && st.rig.kind))) || "")) ? "px" : "m");
+// Whether a target picture alone gets each round a score (vmc_diff.go's vmcScoreNotes): a page's or a picture's
+// does; a Blender subject's is scored only against an outline (chimera vmc target --outline), so in a chat its
+// target is a picture the brief shows beside each round.
+const vmcScoresTargets = (st) => /^(page|picture)$/.test(String((st && (st.kind || (st.rig && st.rig.kind))) || ""));
+// The round a round was compared with: the newest kept before it (Chimera says, as base), else the one before.
+function vmcBase(r, rounds) {
+  if (r && r.base !== undefined && r.base !== null && Number.isFinite(Number(r.base))) return Number(r.base) >= 0 ? Math.floor(Number(r.base)) : -1;
+  const n = vmcInt(r && r.round), before = (rounds || []).filter((x) => Number(x.round) < n && !x.rejected);
+  return before.length ? vmcInt(before[before.length - 1].round) : n - 1;
+}
+function vmcScoreOf(r, view) {
+  const v = r && r.score && typeof r.score === "object" ? Number(r.score[view]) : NaN;
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
+}
+// Whether a reply's round is one of this ledger's. Chimera says which reply each of its rounds pictures
+// (rounds[].message), which settles it for the reply at idx: a reply saved while round 0 was being made
+// whose own snap came after it is this ledger's, though it's older than round 0. Otherwise by time: picking
+// another subject starts a new ledger (the old one is kept beside it), so a reply written before this
+// ledger's round 0 went with an older one, and its round number isn't this ledger's round of that number.
+// A reply with no time (one just written here) is this ledger's.
+function vmcOfLedger(st, m, idx) {
+  const n = vmcInt(m && (m.vmc_round || (m._vmc && m._vmc.round)));
+  if (n && Number.isInteger(idx) && idx >= 0 && vmcRounds(st).some((r) => vmcInt(r.round) === n && Number(r.message) === idx)) return true;
+  const r0 = vmcRoundIn(st, 0), began = r0 ? Date.parse(r0.at) : NaN, at = m ? Date.parse(m.at) : NaN;
+  return !(began > 0 && at > 0 && at < began); // Go's zero time ("0001-01-01…") is no time
+}
+// A reply's round as the page has it: from the ledger (GET …/vmc), with what the reply's vmc event said
+// where the ledger hasn't been read yet.
+function vmcRoundFor(st, n, ev) {
+  const r = vmcRoundIn(st, n), e = ev && vmcInt(ev.round) === n ? ev : null;
+  if (r && e) return { ...e, ...r, views: { ...(e.views || {}), ...(r.views || {}) } };
+  return r || e || { round: n };
+}
+
+// ---- words ----
+// A change as one line: the part's name as it is, what was measured, and whether it was asked for. Only a
+// request that named parts (by their names, or marked up) marks the rest as not asked: in a round asked for
+// nothing in particular ("build an excavator", "go on", a model's own round) nothing is marked.
+const vmcHadAsk = (r) => !!(r && ((r.asked && ((r.asked.parts || []).length || (r.asked.markup || []).length)) || (r.changes || []).some((c) => c && c.asked)));
+function vmcChangeText(c, hadAsk) {
+  const words = vmcShort(c.words || c.kind || "changed", 140);
+  return `${c.part || "?"} ${words}${c.asked ? " (asked)" : c.followed ? ` (with ${c.followed})` : hadAsk ? " (not asked)" : ""}`;
+}
+function vmcChangeHTML(c, hadAsk) {
+  const words = vmcShort(c.words || c.kind || "changed", 140);
+  const tag = c.asked ? ` <span class="vmc-asked">(asked)</span>` : c.followed ? ` <span class="vmc-with">(with <bdi>${esc(c.followed)}</bdi>)</span>` : hadAsk ? ` <span class="vmc-na">(not asked)</span>` : "";
+  return `<span class="vmc-ch"><bdi class="vmc-part">${esc(c.part || "?")}</bdi> ${esc(words)}${tag}</span>`;
+}
+// What changed, in a line or two: what the person asked for first, then the rest, then what moved with
+// another part, as many as fit in about 150 characters (one at least), and how many more. A part changed
+// in more ways than one is one item: "Boom moved 0.10 m along +X, X size 2.40 to 1.80 m".
+const VMC_LINE_MAX = 150;
+function vmcByPart(order) {
+  const out = [], at = new Map();
+  for (const c of order) {
+    const key = `${c.part}\u0000${c.asked ? "a" : c.followed ? `f${c.followed}` : "n"}`;
+    if (!at.has(key)) { at.set(key, out.length); out.push({ ...c, words: [] }); }
+    const w = vmcShort(c.words || c.kind || "changed", 140);
+    if (!out[at.get(key)].words.includes(w)) out[at.get(key)].words.push(w);
+  }
+  return out.map((c) => ({ ...c, words: c.words.join(", ") }));
+}
+function vmcChangesLine(changes, hadAsk, room = VMC_LINE_MAX) {
+  const list = (changes || []).filter((c) => c && typeof c === "object");
+  const order = vmcByPart(list.filter((c) => c.asked).concat(list.filter((c) => !c.asked && !c.followed), list.filter((c) => !c.asked && c.followed)));
+  const shown = [];
+  let len = "Changed: ".length;
+  for (const c of order) {
+    const n = vmcChangeText(c, hadAsk).length + (shown.length ? 3 : 0);
+    if (shown.length && len + n > room) break;
+    shown.push(c);
+    len += n;
+  }
+  const more = order.length - shown.length;
+  return {
+    shown: shown.length, more,
+    text: shown.length ? `Changed: ${shown.map((c) => vmcChangeText(c, hadAsk)).join(" · ")}${more ? ` · ${more} more` : ""}` : "",
+    html: shown.map((c) => vmcChangeHTML(c, hadAsk)).join(`<span class="vmc-dot"> · </span>`) + (more ? `<span class="vmc-more"> · ${more} more</span>` : ""),
+  };
+}
+// The words Ask it to put it back puts in the message box (it doesn't send them): the part, the round it
+// was settled in with what was asked then, and what round n did to it, in the person's own voice.
+const VMC_DID = { moved: "moved it", turned: "turned it", rotated: "rotated it", resized: "resized it", scaled: "scaled it", reshaped: "reshaped it",
+  repainted: "repainted it", recolored: "recolored it", recoloured: "recoloured it", restyled: "restyled it", retexted: "changed its text",
+  renamed: "renamed it", removed: "removed it", deleted: "deleted it", added: "added it", mirrored: "mirrored it", flipped: "flipped it", hidden: "hid it", shown: "showed it" };
+// What a round did to a part, in the person's voice: "turned 180° about Z" is "turned it 180° about Z", and each
+// change after the first as well ("moved it 0.10 m along +X and resized it (X size 2.40 to 1.80 m)"): a change
+// said with a colon ("resized: X size …") has its amounts in brackets.
+const VMC_DID_RE = new RegExp(`(^|, | and )(${Object.keys(VMC_DID).join("|")})\\b(:?)`, "gi");
+function vmcDidIt(change) {
+  const w = vmcTrim(change), first = /^([A-Za-z]+)/.exec(w);
+  if (!w) return "changed it";
+  if (!first || !VMC_DID[first[1].toLowerCase()]) return `changed it (${w})`;
+  const at = [...w.matchAll(VMC_DID_RE)];
+  let out = "";
+  at.forEach((m, i) => {
+    const rest = w.slice(m.index + m[0].length, i + 1 < at.length ? at[i + 1].index : w.length);
+    const did = VMC_DID[m[2].toLowerCase()];
+    out += m[1] + (m[3] ? `${did} (${rest.trim()})` : did + rest);
+  });
+  return out;
+}
+function vmcPutBackWords(b, n) {
+  const asked = String((b && b.request) || "").trim() ? ` ("${vmcShort(b.request, 200)}")` : "";
+  if (b && b.empty) { // a space kept empty (vmc_grid.go): what fills it comes out
+    const why = String(b.request || "").trim() && b.request !== "kept empty by hand" ? ` ("${vmcShort(b.request, 200)}")` : "";
+    return `Clear the space "${b.empty}" again: I kept it empty in round ${vmcInt(b.since)}${why}, and in round ${vmcInt(n)} ${vmcTrim(b.change) || "something"} filled it.`;
+  }
+  return `Put ${b.part} back the way it was in round ${vmcInt(b.since)}${asked}: it was settled then, and round ${vmcInt(n)} ${vmcDidIt(b.change)}.${b.back ? " That takes it back toward how it was before I asked." : ""}`;
+}
+const vmcBrokenOf = (r) => ((r && r.broken) || []).filter((b) => b && typeof b === "object" && b.part);
+// undone: the round wasn't kept and Chimera put the files back, so there's nothing to ask for.
+function vmcBrokenHTML(b, i, undone) {
+  const asked = String(b.request || "").trim() ? ` (“${esc(vmcShort(b.request, 80))}”)` : "";
+  if (b.empty) { // a space kept empty that something now fills
+    const why = String(b.request || "").trim() && b.request !== "kept empty by hand" ? ` (“${esc(vmcShort(b.request, 80))}”)` : "";
+    return `<div class="vmc-broke"><span class="led brick"></span><span class="vmc-broke-words">Filled a space kept empty, <bdi class="vmc-part">“${esc(b.empty)}”</bdi>: ${esc(vmcTrim(b.change) || "something")}. It was kept empty in round ${vmcInt(b.since)}${why}.${undone ? " Chimera put it back." : ""}</span>`
+      + (undone ? "" : `<button type="button" class="btn small" data-vmc-act="putback" data-vmc-i="${i}" title="Put the words in the message box, to send as they are or change">Ask it to clear it</button>`) + `</div>`;
+  }
+  return `<div class="vmc-broke"><span class="led brick"></span><span class="vmc-broke-words">Broke a settled part: <bdi class="vmc-part">${esc(b.part || "?")}</bdi> ${esc(vmcTrim(b.change) || "changed")}. It was settled in round ${vmcInt(b.since)}${asked}${b.back ? ", and this takes it back toward how it was before" : ""}.${undone ? " Chimera put it back." : ""}</span>`
+    + (undone ? "" : `<button type="button" class="btn small" data-vmc-act="putback" data-vmc-i="${i}" title="Put the words in the message box, to send as they are or change">Ask it to put it back</button>`) + `</div>`;
+}
+
+// ---- back and forth (the cube grid, vmc_grid.go) ----
+// A place the round put back as an earlier round had it, after it was otherwise in between: amber, with how
+// many times, since when and the round it's as again in its tooltip. The ones the request asked for say so.
+const vmcOrdinal = (n) => { const k = vmcInt(n), t = k % 100, e = k % 10; return `${k}${t >= 11 && t <= 13 ? "th" : e === 1 ? "st" : e === 2 ? "nd" : e === 3 ? "rd" : "th"}`; };
+const vmcBacksOf = (r) => ((r && r.back_and_forth) || []).filter((x) => x && typeof x === "object").slice().sort((a, b) => (a.asked ? 1 : 0) - (b.asked ? 1 : 0));
+function vmcBackWords(bf) {
+  const parts = (bf.parts || []).filter(Boolean).slice(0, 3);
+  const around = parts.length ? `around ${listWords(parts.map((p) => `<bdi class="vmc-part">${esc(p)}</bdi>`))}` : "in the cube grid";
+  return `Back and forth ${around}, the ${vmcOrdinal(Math.max(1, vmcInt(bf.times)))} time${bf.asked ? ", as asked" : ""}`;
+}
+function vmcBackTip(bf) {
+  const since = Number.isInteger(bf.since) && bf.since >= 0 ? ` since round ${bf.since}` : "";
+  return `As in round ${vmcInt(bf.back)} again: it has gone back and forth ${vmcInt(bf.times) === 1 ? "once" : `${vmcInt(bf.times)} times`}${since}.${bf.asked ? " The request asked about it." : " The next message's brief asks the model which version you want."}`;
+}
+function vmcBackHTML(r) {
+  const backs = vmcBacksOf(r);
+  if (!backs.length) return "";
+  const shown = backs.slice(0, 2), more = backs.length - shown.length;
+  return shown.map((bf) => `<div class="vmc-back${bf.asked ? " asked" : ""}" title="${esc(vmcBackTip(bf))}"><span class="led ${bf.asked ? "off" : "amber"}"></span><span class="vmc-back-words">${vmcBackWords(bf)}${more && bf === shown[shown.length - 1] ? `<span class="vmc-more"> · ${more} more</span>` : ""}</span></div>`).join("");
+}
+
+// ---- the strip under a reply ----
+// The main view of the round the reply became, its number, what changed in a line or two, each settled
+// part it broke in red with Ask it to put it back, Not kept when the ratchet undid it, and the score when
+// the view has a target. o: { sid, main, base (the round it was compared with), page (the subject is a reply's
+// page, which isn't written back: a round not kept still asks for what it broke) }.
+const VMC_NOT_KEPT_PAGE = "It broke a settled part or looked less like the target, so it isn't kept: the next round is compared with the last round kept.";
+// What the ratchet's undo of a round did (its put_back, vmc_chat.go): Chimera puts back only what the reply
+// wrote itself, so a round not kept may have had nothing put back, or only some of its files.
+function vmcUndoneWords(r) {
+  const pb = r && r.put_back, files = ((pb && pb.files) || []).map((f) => f && f.path).filter(Boolean), left = ((pb && pb.left) || []).filter((f) => f && f.path);
+  const head = "It broke a settled part or looked less like the target, so Chimera didn't keep it";
+  if (files.length && !left.length) return `${head}: ${listWords(files)} ${files.length === 1 ? "is" : "are"} back as round ${vmcInt(pb.back)} had ${files.length === 1 ? "it" : "them"}.`;
+  if (files.length) return `${head}: ${listWords(files)} went back; ${listWords(left.map((f) => f.path))} stayed as ${left.length === 1 ? "it was" : "they were"}.`;
+  return `${head}, and put nothing back${pb && pb.why ? ` (${vmcTrim(pb.why)})` : left.length ? ": the reply didn't write it itself" : ""}.`;
+}
+// Whether a round's undo put back everything it changed: then what it broke is back, and there's nothing to ask for.
+const vmcAllBack = (r) => !!(r && r.put_back && (r.put_back.files || []).length && !(r.put_back.left || []).length);
+const VMC_SCORE = "How closely the main view matches its target: 1 is the same outline.";
+function vmcStripHTML(r, o = {}) {
+  if (!r) return "";
+  const n = vmcInt(r.round), main = o.main || Object.keys(r.views || {})[0] || "", broken = vmcBrokenOf(r);
+  const score = main ? vmcScoreOf(r, main) : null, base = Number.isFinite(o.base) ? o.base : n - 1;
+  const head = [`<b>Round ${n}</b>`];
+  if (r.rejected) head.push(`<span class="vmc-tag no" title="${esc(o.page ? VMC_NOT_KEPT_PAGE : vmcUndoneWords(r))}">Not kept</span>`);
+  else if (r.best) head.push(`<span class="vmc-tag best" title="The best score against the target so far">Best so far</span>`);
+  if (score !== null) head.push(`<span class="vmc-score" title="${esc(VMC_SCORE)}">Score ${score.toFixed(2)}</span>`);
+  const ch = vmcChangesLine(r.changes, vmcHadAsk(r));
+  const what = ch.shown ? `<div class="vmc-line">Changed: ${ch.html}</div>`
+    : `<div class="vmc-line quiet">${n === 0 ? "The starting point." : `Nothing changed${base >= 0 ? ` since round ${base}` : ""}.`}</div>`;
+  const pic = main ? `<button type="button" class="vmc-thumb" data-vmc-act="open" data-vmc-round="${n}" title="Open round ${n}"><img class="vmc-img" src="${esc(vmcViewURL(o.sid, r, main))}" alt="${esc(`Round ${n}, the ${main} view`)}" loading="lazy" draggable="false"></button>` : "";
+  const undone = !!r.rejected && !o.page && vmcAllBack(r);
+  const back = r.rejected ? "" : vmcBackHTML(r), seesaw = vmcBacksOf(r).some((x) => !x.asked) && !r.rejected;
+  return `<div class="vmc-strip${broken.length ? " bad" : seesaw ? " seesaw" : ""}${r.rejected ? " rejected" : ""}${pic ? "" : " no-pic"}">${pic}<div class="vmc-main"><div class="vmc-head">${head.join("")}</div>${what}${back}${broken.map((b, i) => vmcBrokenHTML(b, i, undone)).join("")}</div></div>`;
+}
+// A reply whose snap found nothing new: the round an earlier reply became, given back.
+const vmcSameHTML = (n) => `<div class="vmc-strip same"><span class="vmc-line quiet">Nothing changed since round ${vmcInt(n)}.</span></div>`;
+// Which reply is being pictured now: the one Chimera says (snapping_message: -1 for round 0 or a snap by
+// hand), else, for a Chimera that doesn't say, the newest reply with no round yet. replies: [{ idx, round,
+// pending }] in order; forced: a Picture it now from this window is running.
+function vmcPicturing(st, replies, forced) {
+  if (!st || !st.snapping) return -1;
+  if (Number.isInteger(st.snapping_message)) return st.snapping_message;
+  const last = (replies || [])[(replies || []).length - 1];
+  return !forced && vmcNewest(st) >= 0 && last && !last.pending && !last.round ? last.idx : -1;
+}
+// While a reply's work is being pictured.
+function vmcPendingHTML(subject) {
+  const s = String(subject || ""), name = s === "reply-page" ? "the page" : s.split("/").pop();
+  return `<div class="vmc-strip pending"><span class="chi-led" data-state="loading" aria-hidden="true"></span><span>Picturing${name ? ` ${esc(name)}` : ""}…</span></div>`;
+}
+
+// ---- Session → Visual memory ----
+// Every round of the main view, oldest first, small, with its number: a round that broke a settled part
+// marked red, one where a part settled marked ice, one the ratchet didn't keep crossed and dimmed, the best
+// ringed. A click opens it. o: { sid, main, current }.
+function vmcNames(list, most = 3) {
+  const names = [...new Set((list || []).filter(Boolean).map(String))];
+  return listWords(names.slice(0, most).concat(names.length > most ? [`${names.length - most} more`] : []));
+}
+function vmcFilmHTML(rounds, o = {}) {
+  if (!(rounds || []).length) return "";
+  const tiles = rounds.map((r) => {
+    const n = vmcInt(r.round), broken = (r.broken || []).map((b) => b && b.part), settled = r.settled || [];
+    const cls = ["vmc-tile"], said = [`Round ${n}`];
+    if (broken.length) { cls.push("broken"); said.push(`broke ${vmcNames(broken)}`); }
+    else if (settled.length) cls.push("settled");
+    if (settled.length) said.push(`settled ${vmcNames(settled)}`);
+    if (r.rejected) { cls.push("rejected"); said.push("not kept"); }
+    else if (r.best) { cls.push("best"); said.push("the best so far"); }
+    if (n === o.current) cls.push("current");
+    return `<button type="button" class="${cls.join(" ")}" data-vmc-act="open" data-vmc-round="${n}" title="${esc(said.join(", "))}" aria-label="${esc(said.join(", "))}"><img class="vmc-img" src="${esc(vmcViewURL(o.sid, r, o.main))}" alt="" loading="lazy" draggable="false"><span class="vmc-n">${n}</span>${r.rejected ? `<span class="vmc-x" aria-hidden="true">×</span>` : ""}</button>`;
+  });
+  return `<div class="vmc-film" role="group" aria-label="${esc(`Every round of the ${o.main} view`)}">${tiles.join("")}</div>`;
+}
+// What's settled: each part (or a value set by hand), since when, the request it answered, whether it
+// holds; × unsettles it. units: "m" or "px".
+function vmcValueWords(s, units) {
+  const unit = /^angle/.test(String(s.key)) ? "°" : ` ${units}`, fmt = (v) => String(+Number(v || 0).toFixed(3));
+  return `${s.key} ${fmt(s.want)}${unit}${Number(s.tol) ? ` ± ${fmt(s.tol)}${unit}` : ""}`;
+}
+function vmcSettledHTML(list, units = "m") {
+  list = (list || []).filter((s) => s && s.part);
+  if (!list.length) return `<p class="rail-note">Nothing settled yet. A part settles once it's fixed on your request and your next message doesn't ask about it again, or when you settle it yourself.</p>`;
+  return `<ul class="vmc-settled">${list.map((s) => {
+    const broken = s.state === "broken", space = s.empty && typeof s.empty === "object" ? String(s.empty.name || "") : "";
+    if (space) { // a space kept empty (vmc_grid.go): unsettled as empty:NAME
+      const why = String(s.request || "").trim() && s.request !== "kept empty by hand" ? `“${esc(vmcShort(s.request, 48))}”` : "";
+      const between = (s.empty.between || []).length === 2 ? `between ${listWords(s.empty.between.map((p) => `<bdi>${esc(p)}</bdi>`))}` : "";
+      const state = broken ? `<span class="err">something fills it${s.broken_in ? ` since round ${vmcInt(s.broken_in)}` : ""}</span>` : "empty";
+      const more = [between, why, state].filter(Boolean).join(" · ");
+      return `<li class="vmc-space${broken ? " broken" : ""}"><span class="led ${broken ? "brick" : "ice"}"></span><span class="nm" title="${esc(`The space ${space}, kept empty`)}">Space <bdi>“${esc(space)}”</bdi></span><span class="how">kept empty since round ${vmcInt(s.since)}</span>`
+        + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" data-vmc-space="${esc(space)}" aria-label="${esc(`Stop keeping ${space} empty`)}" title="Stop keeping it empty: anything may go there again">×</button><span class="vmc-req">${more}</span></li>`;
+    }
+    const req = String(s.request || "").trim() ? `“${esc(vmcShort(s.request, 48))}”` : s.by === "hand" ? "settled by hand" : "";
+    const state = broken ? `<span class="err">broken${s.broken_in ? ` in round ${vmcInt(s.broken_in)}` : ""}</span>` : "holds";
+    const more = [s.key ? esc(vmcValueWords(s, units)) : "", req, state].filter(Boolean).join(" · ");
+    return `<li${broken ? ' class="broken"' : ""}><span class="led ${broken ? "brick" : "ice"}"></span><span class="nm" title="${esc(s.part)}"><bdi>${esc(s.part)}</bdi></span><span class="how">since round ${vmcInt(s.since)}</span>`
+      + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" aria-label="${esc(`Unsettle ${s.part}`)}" title="Unsettle it: it's free to change again">×</button><span class="vmc-req">${more}</span></li>`;
+  }).join("")}</ul>`;
+}
+// Parts fixed on the person's request that settle unless the next message asks about them again.
+function vmcCandidatesHTML(list) {
+  const names = [...new Set((list || []).map((c) => c && c.part).filter(Boolean).map(String))];
+  if (!names.length) return "";
+  const shown = names.slice(0, 6).map((n) => `<bdi>${esc(n)}</bdi>`), more = names.length - shown.length, one = names.length === 1;
+  return `<p class="rail-note vmc-cands">Fixed on your request: ${listWords(shown.concat(more ? [`${more} more`] : []))}. ${one ? "It settles" : "They settle"} unless your next message asks about ${one ? "it" : "them"} again.</p>`;
+}
+// The status line: the round and its counts, or the round being pictured.
+function vmcStatusWords(st) {
+  const last = vmcNewest(st), settled = ((st && st.settled) || []).filter((s) => s && s.part && !s.empty), broken = ((st && st.settled) || []).filter((s) => s && s.part && s.state === "broken").length;
+  if (st && st.snapping) return last < 0 ? "Picturing round 0, the starting point…" : `Picturing round ${last + 1}…`;
+  if (last < 0) return "No rounds yet.";
+  return `Round ${last} · ${settled.length ? `${settled.length} settled` : "nothing settled"}${broken ? ` · ${broken} broken` : ""}`;
+}
+const vmcSubjectOf = (x) => (x && typeof x === "object" ? { path: String(x.path || x.subject || x.name || ""), kind: String(x.kind || "") } : { path: String(x || ""), kind: "" });
+const vmcSubjectName = (p) => (p === "reply-page" ? "The page in its replies" : p);
+// Session's part. st: the chat's visual memory as GET …/vmc gives it (null until it's read). o: { sid,
+// on, legacy (a chat from before notes), fresh (a chat not made yet), starting (its first reply isn't done),
+// err, busy, ratchet }.
+function vmcRailHTML(st, o = {}) {
+  if (o.legacy || (st && st.old)) {
+    return `<p class="rail-note">Update this chat first: a chat from before notes can't keep a visual memory. Updating it starts it again with Chimera's note, the tools and your notes as they are now.</p>
+      <div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>`;
+  }
+  const sw = `<label class="check"><input type="checkbox" id="rail-vmc-on"${o.on ? " checked" : ""}${o.busy ? " disabled" : ""}><span>Keep a visual memory</span></label>
+    <p class="rail-note">After each reply, Chimera pictures what it's working on the same way, notes what changed, and keeps what you accepted from being changed.</p>`;
+  if (!o.on) return sw;
+  if (o.fresh || o.starting) return sw + `<p class="rail-note">It starts once this chat's first reply is done.</p>`;
+  if (o.err) return sw + `<p class="rail-note err">Couldn't read it: ${esc(o.err)}</p><div class="rail-btns"><button type="button" class="btn small quiet" data-vmc-act="reload">Try again</button></div>`;
+  if (!st) return sw + `<p class="rail-note">Loading…</p>`;
+  const subjects = (st.subjects || []).map(vmcSubjectOf).filter((x) => x.path), cur = String(st.subject || "");
+  let h = sw;
+  if ((!cur || st.waiting) && !subjects.length) {
+    h += `<p class="vmc-wait">Waiting for something to picture</p><p class="rail-note">A .blend file, a Blender script, a page, a 3D model or a picture in the chat's folder, or a page in a reply: the first that appears after a reply.</p>`;
+  } else {
+    const opts = (cur && !subjects.some((x) => x.path === cur) ? [{ path: cur }] : []).concat(subjects);
+    h += `<label class="vmc-subject"><span>Subject</span><select class="field" data-vmc="subject"${o.busy || st.snapping ? " disabled" : ""}>`
+      + `${cur ? "" : `<option value="" selected>Pick one…</option>`}${opts.map((x) => `<option value="${esc(x.path)}"${x.path === cur ? " selected" : ""}>${esc(vmcSubjectName(x.path))}</option>`).join("")}</select></label>`;
+  }
+  const rounds = vmcRounds(st), main = vmcMain(st);
+  if (cur || rounds.length || st.snapping) {
+    h += `<div class="vmc-status"><span>${st.snapping ? `<span class="chi-led" data-state="loading" aria-hidden="true"></span>` : ""}${esc(vmcStatusWords(st))}</span>`
+      + `${cur && !st.snapping ? `<button type="button" class="btn small quiet" data-vmc-act="snap"${o.busy ? " disabled" : ""} title="Picture it now, without waiting for a reply: for changes you made yourself">Picture it now</button>` : ""}</div>`;
+  }
+  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}</p>`;
+  if (rounds.length && main) h += `<div class="rail-group"><div class="rail-sub">Rounds, ${esc(main)} view</div>${vmcFilmHTML(rounds, { sid: o.sid, main })}</div>`;
+  if (!rounds.length) return h;
+  const parts = (st.parts || []).filter(Boolean);
+  const grid = !!(st.rig && st.rig.grid); // a Blender subject's cube grid (vmc_grid.go): spaces are kept empty in it
+  h += `<div class="rail-group"><div class="rail-sub">Settled</div>${vmcSettledHTML(st.settled, vmcUnits(st))}${vmcCandidatesHTML(st.candidates)}`
+    + `<div class="rail-btns"><button type="button" class="btn small quiet" data-vmc-act="settle"${parts.length && !o.busy ? "" : " disabled"}>Settle a part…</button>`
+    + `${grid ? `<button type="button" class="btn small quiet" data-vmc-act="keep-empty"${parts.length && !o.busy ? "" : " disabled"} title="A space that should stay empty, such as between two parts: a later round that fills it is caught">Keep a space empty…</button>` : ""}</div></div>`;
+  const targets = vmcTargets(st);
+  const rows = vmcViewNames(st).map((v) => {
+    const t = targets.find((x) => x.view === v), u = t ? vmcTargetURL(o.sid, t) : "";
+    return `<li class="vmc-target" data-vmc-view="${esc(v)}"><span class="vmc-tpic">${u ? `<img class="vmc-img" src="${esc(u)}" alt="${esc(`The target for ${v}`)}" loading="lazy" draggable="false">` : `<img class="vmc-none" src="icons/chimera-hd-image-onDark.svg" width="16" height="16" alt="">`}</span>`
+      + `<span class="nm"><bdi>${esc(v)}</bdi>${t && t.note ? `<small>${esc(vmcShort(t.note, 80))}</small>` : ""}</span>`
+      + `<button type="button" class="btn small quiet" data-vmc-act="target" data-vmc-view="${esc(v)}"${o.busy ? " disabled" : ""}>${t ? "Change…" : "Add a target…"}</button></li>`;
+  });
+  if (rows.length) h += `<div class="rail-group"><div class="rail-sub">Targets</div><ul class="vmc-targets">${rows.join("")}</ul><p class="rail-note">A photo or drawing of how a view should look: ${vmcScoresTargets(st) ? "each round is scored against it" : "the brief shows it beside each round"}. Add one from a file, or drop it on its view.</p></div>`;
+  h += `<label class="check"><input type="checkbox" id="rail-vmc-ratchet"${o.ratchet ? " checked" : ""}${o.busy ? " disabled" : ""}><span>Keep only rounds that don't go backwards</span></label>
+    <p class="rail-note">A round that breaks a settled part or looks less like the target is undone.</p>`;
+  return h;
+}
+
+// ---- under a message of yours ----
+// The brief a message went with, folded: its words and the pictures that went (vmc_line, vmc_pictures).
+function vmcSentHTML(m, sid) {
+  if (!m || !m.vmc_line) return "";
+  const first = String(m.vmc_line).split("\n")[0], round = /\bround (\d+)\b/i.exec(first);
+  const pics = (m.vmc_pictures || []).filter((p) => p && p.sum), tokens = pics.reduce((n, p) => n + (Number(p.tokens) || 0), 0);
+  const pictures = pics.length && sid ? `<div class="vmc-sent-pics">${pics.map((p, i) => {
+    const u = `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}`;
+    return `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(`Picture ${p.n || i + 1} of the brief`)}" loading="lazy"></a>`;
+  }).join("")}</div><p class="fine">${pics.length === 1 ? "The picture" : `The ${pics.length} pictures`} went with it as pictures${tokens ? `, about ${fmtNum(tokens)} tokens of the model's window` : ""}.</p>` : "";
+  return `<details class="att-told vmc-sent"><summary>Sent with the visual memory${round ? ` (round ${round[1]})` : ""}</summary><pre>${esc(m.vmc_line)}</pre>${pictures}</details>`;
+}
+
+// ---- a long task's rounds, on its card (hydra_vmc.go) ----
+// In a chat with the visual memory on, a long task in looping mode keeps one of its own: a line a round
+// (TaskRecord.vmc, ready-made words such as "Round 3 · 2 settled · 1 broken"), lit as the check lines are:
+// pulsing while it's pictured, red when it broke a settled part or wasn't kept, off when it couldn't be
+// pictured; what went wrong folded under it. Nothing for a task without one.
+function vmcTaskLines(t) {
+  const rows = ((t && t.vmc) || []).filter((c) => c && typeof c === "object" && c.line);
+  if (!rows.length) return "";
+  const items = rows.map((c) => {
+    const broken = (c.broken || []).filter(Boolean);
+    const led = c.snapping ? "ice pulse" : broken.length || c.refused ? "brick" : Number(c.ledger) < 0 ? "off" : "ice";
+    const names = broken.length ? ` (${listWords(broken.slice(0, 4).map((p) => `<bdi>${esc(p)}</bdi>`).concat(broken.length > 4 ? [`${broken.length - 4} more`] : []))})` : "";
+    const why = c.error ? `<details class="check-out"><summary>Why</summary><pre>${esc(c.error)}</pre></details>` : "";
+    return `<li><span class="led ${led}"></span><div>Visual memory: ${esc(c.line)}${names}${why}</div></li>`;
+  }).join("");
+  return `<ul class="plan-checks vmc-task">${items}</ul>`;
+}
+
+// ---- what the brief takes of the window (vmc_chat_brief.go) ----
+// Whether a message's brief still goes as Chimera sends the chat now: a compaction drops the brief of every
+// message from before it, since the next message's brief covers them (briefAfter: kept only when the
+// message is newer than the compaction).
+function vmcBriefSent(m, comp) {
+  if (!m || !(m.vmc_line || (m.vmc_pictures || []).length)) return false;
+  const c = comp && comp.at ? Date.parse(comp.at) : NaN;
+  return !(c > 0) || Date.parse(m.at) > c;
+}
+// The newest of these messages whose brief has pictures: only its pictures go with the chat (an older brief's
+// words go as they went, its pictures don't: vmc_chat_brief.go's briefPicturesNewest). null for none.
+function vmcNewestBriefPics(msgs) {
+  for (let i = (msgs || []).length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m && m.role === "user" && (m.vmc_pictures || []).some((p) => p && p.sum)) return m;
+  }
+  return null;
+}
+// A model's size in billions of parameters, as Chimera reads it (briefModelParams): params_b or its
+// param_size ("27.8B", "600M"), else the size in its name ("qwen3.8:27b").
+function vmcParamsB(m) {
+  const scale = { B: 1, M: 0.001, K: 0.000001, T: 1000 };
+  const size = /^\s*([0-9]+(?:\.[0-9]+)?)\s*([BMKT])?\s*$/i.exec(String((m && m.param_size) || ""));
+  const b = Math.max(Number(m && m.params_b) || 0, size ? Number(size[1]) * scale[(size[2] || "B").toUpperCase()] : 0);
+  if (b > 0) return b;
+  const named = /[:\-_](\d+(?:\.\d+)?)b\b/.exec(String((m && m.name) || "").toLowerCase());
+  return named ? Number(named[1]) : 0;
+}
+// Whether the model a message goes to gets the brief's pictures (briefBudget): an engine whose chat sees,
+// or an Ollama model picked by name that sees, of 20B parameters or more, on a computer whose Chimera takes
+// pictures. Best available never does: its model isn't known until the network picks it. The others get the
+// brief's words alone, with nothing in the pictures' place. picked: pickedOllama's answer.
+const VMC_BRIEF_PARAMS = 20;
+function vmcBriefGetsPictures(sees, engine, picked) {
+  if (engine) return sees === true;
+  if (!picked || !picked.m || picked.noPictures) return false;
+  return (picked.m.caps || []).includes("vision") && vmcParamsB(picked.m) >= VMC_BRIEF_PARAMS;
+}
+
+// ---- a round, opened ----
+// Stepping through rounds: the round before (dir -1) or after (+1) n among those there are; n itself at
+// either end. A round that isn't there steps to the nearest one that way.
+function vmcStep(rounds, n, dir) {
+  const ns = [...new Set((rounds || []).map((r) => vmcInt(r && r.round)))].sort((a, b) => a - b);
+  if (!ns.length) return n;
+  const i = ns.indexOf(n);
+  if (i >= 0) return ns[Math.max(0, Math.min(ns.length - 1, i + (dir > 0 ? 1 : -1)))];
+  const to = dir > 0 ? ns.find((x) => x > n) : [...ns].reverse().find((x) => x < n);
+  return to === undefined ? n : to;
+}
+// A view's shape as the rig makes it ("1024 / 640"), so its picture's box has it; "" when it isn't known.
+function vmcAspect(st, view) {
+  const v = ((st && st.rig && st.rig.views) || []).find((x) => x && x.name === view), w = vmcInt(v && v.width), h = vmcInt(v && v.height);
+  return w && h ? `${w} / ${h}` : "";
+}
+// One side of a round opened: the view in the pass picked, or the picture of what changed (changes/).
+function vmcFigureHTML(st, sid, n, view, pass, changes) {
+  const r = vmcRoundIn(st, n) || { round: n }, ar = vmcAspect(st, view);
+  const given = changes && r.outlined && typeof r.outlined === "object" ? r.outlined[view] : "";
+  const src = changes ? (vmcOwnURL(given) ? given : vmcFileURL(sid, n, `changes/${view}.png`)) : vmcViewURL(sid, r, view, pass);
+  const what = changes ? "what changed" : (VMC_PASSES[pass] || pass).toLowerCase();
+  const tags = [r.rejected ? "not kept" : r.best ? "the best so far" : "", (r.broken || []).length ? "broke a settled part" : ""].filter(Boolean);
+  return `<figure class="vd-fig"><div class="vd-pic"${ar ? ` style="--ar: ${ar}"` : ""}><img class="vmc-img" src="${esc(src)}" alt="${esc(`Round ${n}, ${view}, ${what}`)}" draggable="false"></div>`
+    + `<figcaption>Round ${n} · ${esc(view)} · ${esc(what)}${tags.length ? ` · ${esc(tags.join(", "))}` : ""}</figcaption></figure>`;
+}
+// What a round was asked and what it did, in words under its pictures.
+function vmcRoundWordsHTML(st, r) {
+  const out = [], a = r.asked || {}, n = vmcInt(r.round), changes = (r.changes || []).filter((c) => c && typeof c === "object"), hadAsk = vmcHadAsk(r);
+  const by = a.by === "markup" || (a.markup || []).length ? " (with your markup)" : "";
+  if (String(a.words || "").trim()) out.push(`<p class="vd-asked">Asked: “${esc(vmcShort(a.words, 400))}”${by}</p>`);
+  else if ((a.parts || []).length) out.push(`<p class="vd-asked">Asked about ${listWords(a.parts.map((p) => `<bdi>${esc(p)}</bdi>`))}${by}</p>`);
+  if (r.rejected) out.push(`<p class="vd-no">Not kept. ${esc(st && st.subject === "reply-page" ? VMC_NOT_KEPT_PAGE : vmcUndoneWords(r))}</p>`);
+  for (const b of vmcBrokenOf(r)) {
+    if (b.empty) { out.push(`<p class="vd-broke"><span class="led brick"></span><span>Filled the space kept empty <bdi class="vmc-part">“${esc(b.empty)}”</bdi>: ${esc(vmcTrim(b.change) || "something")}. It was kept empty in round ${vmcInt(b.since)}.</span></p>`); continue; }
+    out.push(`<p class="vd-broke"><span class="led brick"></span><span>Broke <bdi class="vmc-part">${esc(b.part || "?")}</bdi>: ${esc(vmcTrim(b.change) || "changed")}. It was settled in round ${vmcInt(b.since)}${String(b.request || "").trim() ? ` (“${esc(vmcShort(b.request, 120))}”)` : ""}.</span></p>`);
+  }
+  if (!r.rejected) for (const bf of vmcBacksOf(r)) out.push(`<p class="vd-back"><span class="led ${bf.asked ? "off" : "amber"}"></span><span>${vmcBackWords(bf)}: ${esc(vmcBackTip(bf))}</span></p>`);
+  if (changes.length) {
+    const shown = changes.slice(0, 40);
+    out.push(`<ul class="vd-changes">${shown.map((c) => `<li>${vmcChangeHTML(c, hadAsk)}</li>`).join("")}${changes.length > shown.length ? `<li class="fine">and ${changes.length - shown.length} more</li>` : ""}</ul>`);
+  } else {
+    const base = vmcBase(r, vmcRounds(st));
+    out.push(`<p class="vd-quiet">${n === 0 ? "The starting point: nothing to compare with yet." : `Nothing changed${base >= 0 ? ` since round ${base}` : ""}.`}</p>`);
+  }
+  if ((r.settled || []).length) out.push(`<p>Settled in this round: ${listWords(r.settled.map((p) => `<bdi>${esc(p)}</bdi>`))}.</p>`);
+  if ((r.unsettled || []).length) out.push(`<p>Your request freed ${listWords(r.unsettled.map((p) => `<bdi>${esc(p)}</bdi>`))} to change again.</p>`);
+  const notDone = (r.claims || []).filter((c) => c && !c.done && c.said);
+  if (notDone.length) out.push(`<p class="vd-said">Said but not done: ${notDone.map((c) => `“${esc(vmcShort(c.said, 100))}”${c.part ? ` (<bdi>${esc(c.part)}</bdi> didn't change)` : ""}`).join("; ")}.</p>`);
+  const scores = Object.entries((r.score && typeof r.score === "object" && r.score) || {}).filter(([, v]) => Number.isFinite(Number(v)));
+  if (scores.length) out.push(`<p class="vd-score" title="${esc(VMC_SCORE)}">Score: ${scores.map(([v, s]) => `${esc(v)} ${Number(s).toFixed(2)}`).join(", ")}${r.best ? ", the best so far" : ""}.</p>`);
+  for (const x of (r.notes || []).filter(Boolean).slice(0, 4)) out.push(`<p class="fine">${esc(vmcShort(x, 240))}</p>`);
+  return `<div class="vd-words">${out.join("")}</div>`;
+}
+// The dialog's inside. d: { sid, n, cmp (the round beside it, -1 for none), view, pass, changes }.
+function vmcDialogHTML(st, d) {
+  const rounds = vmcRounds(st), ns = rounds.map((r) => vmcInt(r.round)), n = d.n, cmp = Number.isFinite(d.cmp) && d.cmp >= 0 && d.cmp !== n ? d.cmp : -1;
+  const r = vmcRoundIn(st, n) || { round: n }, views = vmcViewNames(st), view = views.includes(d.view) ? d.view : vmcMain(st) || views[0] || "";
+  const passes = vmcPasses(st), pass = passes.includes(d.pass) ? d.pass : passes[0], i = ns.indexOf(n);
+  const at = r.at ? ` · ${esc(typeof ago === "function" ? ago(r.at) : String(r.at))}` : "";
+  const step = (dir, label, icon) => `<button type="button" class="btn quiet small vd-step" data-vd="${dir}"${vmcStep(rounds, n, dir === "next" ? 1 : -1) === n ? " disabled" : ""} aria-label="${label}" title="${label}"><img src="icons/chimera-hd-chevron-${icon}-onDark.svg" width="16" height="16" alt=""></button>`;
+  const head = `<div class="vd-head"><div class="vd-titles"><h2 class="dialog-title">${cmp >= 0 ? `Round ${cmp} beside round ${n}` : `Round ${n}`}</h2>`
+    + `<p class="vd-sub">${i >= 0 ? `${i + 1} of ${ns.length}` : `Round ${n}`}${cmp >= 0 ? "" : at}${cmp >= 0 ? " · ← and → step the round on the right" : ""}</p></div>`
+    + `<div class="vd-nav">${step("prev", "The round before (←)", "left")}${step("next", "The round after (→)", "right")}`
+    + `<button type="button" class="btn quiet small vd-close" data-vd="close" aria-label="Close (Esc)" title="Close (Esc)"><img src="icons/chimera-hd-close-onDark.svg" width="16" height="16" alt=""></button></div></div>`;
+  const tabs = views.length > 1 ? `<div class="seg vd-views" role="group" aria-label="Views">${views.map((v) => `<button type="button" data-vd="view" data-vd-view="${esc(v)}" aria-pressed="${v === view}">${esc(v)}</button>`).join("")}</div>` : "";
+  const noChanges = cmp < 0 && n === 0;
+  const seg = `<div class="seg vd-passes" role="group" aria-label="What to show">${passes.map((p) => `<button type="button" data-vd="pass" data-vd-pass="${p}" aria-pressed="${!d.changes && p === pass}">${VMC_PASSES[p]}</button>`).join("")}`
+    + `<button type="button" data-vd="changes" aria-pressed="${!!d.changes && !noChanges}"${noChanges ? " disabled" : ""} title="What changed since the round it was compared with, outlined">Changes</button></div>`;
+  const others = ns.filter((x) => x !== n);
+  const sel = others.length ? `<label class="vd-cmp"><span class="vh">Compare with another round</span><select class="field" data-vd="compare"><option value="">${cmp >= 0 ? "Just this round" : "Compare with…"}</option>${others.map((x) => `<option value="${x}"${x === cmp ? " selected" : ""}>Round ${x}</option>`).join("")}</select></label>` : "";
+  const stage = cmp >= 0 ? `<div class="vd-stage two">${vmcFigureHTML(st, d.sid, cmp, view, pass, d.changes)}${vmcFigureHTML(st, d.sid, n, view, pass, d.changes)}</div>`
+    : `<div class="vd-stage">${vmcFigureHTML(st, d.sid, n, view, pass, d.changes && !noChanges)}</div>`;
+  return head + `<div class="vd-bar">${tabs}${seg}${sel}</div>` + stage + (cmp >= 0 ? "" : vmcRoundWordsHTML(st, r));
+}
+
+// ---------- the visual memory on the page (glue) ----------
+// The open chat's visual memory as Chimera last gave it (GET …/vmc): read when a chat with it on opens,
+// while Session shows it, after each reply and after every change made from Session, and every 1.5 s
+// while a round is being pictured. follow holds the replies whose round is being pictured ("Picturing…").
+const vmc = { sid: "", st: null, err: "", at: 0, loading: null, busy: false, poll: "", follow: new Map(), forced: "", stream: null }; // forced: a chat whose Picture it now is running
+const vmcSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const vmcCfg = (sid) => (sid && chat.sess && chat.sess.id === sid && chat.sess.vmc) || null;
+const vmcIsOn = (sid) => !!(vmcCfg(sid) || {}).on;
+const vmcState = (sid) => (sid && vmc.sid === sid ? vmc.st : null);
+async function loadVMC(sid, force) {
+  if (!sid) return null;
+  if (vmc.sid !== sid) { vmc.sid = sid; vmc.st = null; vmc.err = ""; vmc.at = 0; vmc.loading = null; }
+  if (vmc.loading) return vmc.loading;
+  if (!force && vmc.st && Date.now() - vmc.at < 5000) return vmc.st;
+  vmc.loading = (async () => {
+    try {
+      const st = await api("GET", `/api/sessions/${encodeURIComponent(sid)}/vmc`);
+      if (vmc.sid === sid) { vmc.st = st; vmc.err = ""; vmc.at = Date.now(); }
+      return st;
+    } catch (e) {
+      if (vmc.sid === sid) vmc.err = e.message;
+      return null;
+    } finally { if (vmc.sid === sid) vmc.loading = null; }
+  })();
+  const st = await vmc.loading;
+  vmcShow(sid);
+  return st;
+}
+// What Chimera gave goes on the page: the chat's switch as it stands, the strips, Session.
+function vmcTake(sid, st) {
+  if (!sid || !st) return;
+  if (vmc.sid !== sid) { vmc.sid = sid; vmc.loading = null; }
+  vmc.st = st; vmc.err = ""; vmc.at = Date.now();
+  vmcShow(sid);
+}
+function vmcShow(sid) {
+  if (chat.current !== sid) return;
+  const st = vmcState(sid);
+  if (st && chat.sess && chat.sess.id === sid) {
+    const was = chat.sess.vmc || {};
+    chat.sess.vmc = { ...was, on: st.on === undefined ? !!was.on : !!st.on, subject: st.subject || "", kind: st.kind || "", ratchet: st.ratchet === undefined ? !!was.ratchet : !!st.ratchet, round: Math.max(0, vmcNewest(st)) };
+  }
+  if (st && st.snapping) { // a reply's work being pictured: Picturing… under it until its round is saved on it
+    const els = $$("#messages .msg.assistant").filter((e) => e._m && e.dataset.index !== undefined);
+    const idx = vmcPicturing(st, els.map((e) => ({ idx: Number(e.dataset.index), round: vmcInt(e._m.vmc_round), pending: e._m.status === "pending" })), vmc.forced === sid);
+    const el = els.find((e) => Number(e.dataset.index) === idx);
+    if (el && el._m.status !== "pending" && !vmcInt(el._m.vmc_round) && !vmc.follow.has(el)) vmc.follow.set(el, { sid, idx, at: Date.now(), saw: true, before: vmcNewest(st) });
+  }
+  vmcRefill();
+  railSoon();
+  if (st && (st.snapping || [...vmc.follow.values()].some((f) => f.sid === sid))) vmcPoll(sid);
+}
+function vmcRefill() {
+  for (const el of $$("#messages .msg.assistant")) if (el._m) fillVMC(el, el._m);
+}
+// Under a reply: the round it became, or "Picturing…" while it's pictured. Nothing in a chat with it off.
+function fillVMC(el, m) {
+  const box = $(":scope > .vmc-box", el);
+  if (!box) return;
+  const sid = m._session || chat.current || "";
+  let html = "";
+  if (vmcIsOn(sid) && m.status !== "pending") {
+    const st = vmcState(sid), n = vmcInt(m.vmc_round || (m._vmc && m._vmc.round));
+    if (n && !st && !vmc.loading && !(vmc.sid === sid && vmc.err)) loadVMC(sid); // drawn once it's read: never another ledger's picture meanwhile
+    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) : m._vmc)) {
+      if (vmcShownBefore(el, n, st)) html = vmcSameHTML(n);
+      else {
+        const r = vmcRoundFor(st, n, m._vmc);
+        html = vmcStripHTML(r, { sid, main: vmcMain(st) || Object.keys((m._vmc && m._vmc.views) || {})[0] || "", base: vmcBase(r, vmcRounds(st)), page: (st ? st.subject : (vmcCfg(sid) || {}).subject) === "reply-page" });
+      }
+    } else if (!n && vmc.follow.has(el)) html = vmcPendingHTML(st ? st.subject : (vmcCfg(sid) || {}).subject);
+  }
+  box.hidden = !html;
+  setHTML(box, html);
+}
+// Whether a reply before this one in the chat became round n of this ledger already.
+function vmcShownBefore(el, n, st) {
+  for (let p = el.previousElementSibling; p; p = p.previousElementSibling) {
+    const m = p._m;
+    if (m && m.role === "assistant" && vmcInt(m.vmc_round || (m._vmc && m._vmc.round)) === n && (!st || vmcOfLedger(st, m))) return true;
+  }
+  return false;
+}
+// A reply ended, done, stopped or failed. In a chat with the visual memory on, its work is pictured now
+// (vmc_chat.go snaps after any reply that was saved, without holding it up: a stopped one may have written
+// files already): "Picturing…" until its round is saved on it. A chat started with the switch ticked is
+// turned on once its first reply ends, so its first round pictures what that reply made.
+const vmcEnds = (type) => type === "done" || type === "cancelled" || type === "error";
+function vmcReplyEnded(el, m, type) {
+  const sid = m._session || chat.current || "";
+  if (sid && chat.vmcPendingFor === sid) { chat.vmcPendingFor = ""; vmcSwitch(sid, true); return; }
+  if (!vmcEnds(type) || !sid || !vmcIsOn(sid) || vmcInt(m.vmc_round)) return;
+  const st = vmcState(sid);
+  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
+  fillVMC(el, m);
+  vmcPoll(sid);
+}
+// A vmc event on a reply (vmc_chat.go): its round, what changed and broke, its views.
+function vmcEvent(el, m, ev) {
+  m.vmc_round = vmcInt(ev.round) || m.vmc_round;
+  m._vmc = ev;
+  vmc.follow.delete(el);
+  const sid = m._session || chat.current;
+  if (sid && chat.current === sid) loadVMC(sid, true);
+}
+// The chat's visual memory as it happens (GET …/vmc/events, vmc_chat.go): each snap beginning and ending
+// wakes the page's look at it, rather than its asking every second and a half. Open while a round is being
+// pictured; a stream that can't be opened, or breaks, leaves the page asking every few seconds instead.
+function vmcStream(sid) {
+  if (vmc.stream && vmc.stream.sid === sid) return vmc.stream;
+  vmcStreamStop();
+  const s = { sid, ctl: new AbortController(), ok: true, wake: null };
+  vmc.stream = s;
+  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); };
+  (async () => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/vmc/events`, { signal: s.ctl.signal });
+      if (!res.ok) throw new Error(String(res.status));
+      await readSSE(res, (ev) => { if (ev && (ev.type === "vmc" || ev.type === "snapping")) wake(); });
+    } catch { /* stopped, or Chimera can't be reached: asked every few seconds instead */ }
+    s.ok = false;
+    wake();
+    if (vmc.stream === s) vmc.stream = null;
+  })();
+  return s;
+}
+function vmcStreamStop() {
+  const s = vmc.stream;
+  vmc.stream = null;
+  if (s) { s.ok = false; s.ctl.abort(); }
+}
+// vmcNext waits for the chat's next visual-memory event, ms at most (as long as ms when there's no stream).
+function vmcNext(sid, ms) {
+  const s = vmc.stream && vmc.stream.sid === sid && vmc.stream.ok ? vmc.stream : null;
+  if (!s) return vmcSleep(ms);
+  return new Promise((resolve) => {
+    let t = 0;
+    const done = () => { clearTimeout(t); if (s.wake === done) s.wake = null; resolve(); };
+    t = setTimeout(done, ms);
+    s.wake = done;
+  });
+}
+// Read again while a round is being pictured (on each of the chat's events, and every 15 s in case one was
+// missed); a reply waiting for its round gets it once the snap is over (from the saved chat, the one truth
+// of which round a reply became).
+function vmcPoll(sid) {
+  if (!sid || vmc.poll === sid) return;
+  vmc.poll = sid;
+  vmcStream(sid);
+  (async () => {
+    const t0 = Date.now();
+    let fails = 0;
+    while (vmc.poll === sid && chat.current === sid && Date.now() - t0 < 10 * 60000 && fails < 5) {
+      const live = vmc.stream && vmc.stream.sid === sid && vmc.stream.ok;
+      await vmcNext(sid, live ? 15000 : document.hidden ? 4000 : 1500);
+      if (vmc.poll !== sid || chat.current !== sid) break;
+      const st = await loadVMC(sid, true);
+      if (!st) { fails++; continue; }
+      fails = 0;
+      const newest = vmcNewest(st);
+      for (const [el, f] of [...vmc.follow]) {
+        if (f.sid !== sid) continue;
+        if (st.snapping) { f.saw = true; continue; }
+        if (f.saw || newest > f.before || Date.now() - f.at > 10000) vmcResolve(sid, el, f);
+      }
+      if (!st.snapping && ![...vmc.follow.values()].some((f) => f.sid === sid)) break;
+    }
+    if (vmc.poll === sid) vmc.poll = "";
+    if (vmc.stream && vmc.stream.sid === sid && vmc.poll !== sid) vmcStreamStop();
+    for (const [el, f] of [...vmc.follow]) if (f.sid === sid) { vmc.follow.delete(el); if (el.isConnected && el._m) fillVMC(el, el._m); }
+  })();
+}
+async function vmcResolve(sid, el, f) {
+  vmc.follow.delete(el);
+  let saved = null;
+  for (let i = 0; i < 3 && !(saved && saved.vmc_round); i++) {
+    if (i) await vmcSleep(1000);
+    try { const sess = await api("GET", `/api/sessions/${encodeURIComponent(sid)}`); saved = (sess.messages || [])[f.idx] || null; } catch { saved = null; }
+  }
+  const cur = el.isConnected ? el : chat.current === sid ? $(`#messages .msg.assistant[data-index="${f.idx}"]`) : null;
+  if (!cur || !cur._m) return;
+  const m = cur._m;
+  if (saved && saved.role === "assistant") {
+    if (saved.vmc_round) m.vmc_round = saved.vmc_round;
+    if ((saved.note || "") !== (m.note || "")) { m.note = saved.note || ""; setNote(cur, m.note); } // a snap that failed says why there
+  }
+  fillVMC(cur, m);
+}
+// The chat as Chimera has it now: a folder given when the switch went on shows in its head and Session.
+async function vmcRefreshSess(sid) {
+  try {
+    const sess = await api("GET", `/api/sessions/${encodeURIComponent(sid)}`);
+    if (chat.current === sid) { chat.sess = sessFields(sess); renderChatHead(); vmcShow(sid); } // the ledger's answer stands for the switch
+  } catch { /* the next look at the chat will do */ }
+  loadSessions();
+}
+// A chat opened: its visual memory read when it's on (the rounds under its replies, Session's part, and
+// Picturing… while a round is pictured). A chat started with the switch ticked whose first reply ended
+// while this window wasn't following it goes on now.
+function vmcChatOpened(sess) {
+  const id = sess && sess.id;
+  if (!id) return;
+  if (chat.vmcPendingFor === id && !(sess.messages || []).some((m) => m.status === "pending")) { chat.vmcPendingFor = ""; vmcSwitch(id, true); return; }
+  if (sess.vmc && sess.vmc.on) loadVMC(id, true);
+}
+// The switch, the subject and the ratchet (POST …/vmc): the answer is the chat's visual memory as it stands.
+async function vmcSet(sid, body, said) {
+  if (!sid) return;
+  vmc.busy = true; railSoon();
+  try {
+    vmcTake(sid, await api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc`, body));
+    if (said) toast(said);
+    if (body.on) vmcRefreshSess(sid);
+  } catch (e) { toast(e.message, true); }
+  vmc.busy = false; railSoon();
+}
+function vmcSwitch(sid, on) {
+  return vmcSet(sid, { on }, on ? "The visual memory is on: Chimera pictures this chat's work after each reply" : "The visual memory is off. What it kept stays in the chat's folder.");
+}
+// Settle, unsettle and snap (POST …/vmc/settle, unsettle, snap).
+async function vmcPost(sid, what, body, said) {
+  vmc.busy = true; railSoon();
+  try {
+    const res = await api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc/${what}`, body);
+    if (res && Array.isArray(res.rounds)) vmcTake(sid, res); else await loadVMC(sid, true);
+    if (said) toast(said);
+  } catch (e) { toast(e.message, true); }
+  vmc.busy = false; railSoon();
+}
+async function vmcSnapNow(sid) {
+  const st = vmcState(sid);
+  if (st) { st.snapping = true; railSoon(); } // a forced snap: picturing now, until Chimera says it's done
+  vmc.forced = sid; // its round is no reply's: nothing under the newest reply says Picturing…
+  vmcPoll(sid);
+  try { await vmcPost(sid, "snap", { force: true }); } finally { if (vmc.forced === sid) vmc.forced = ""; }
+}
+// A target for a view: a picture from a file, or dropped on its row (POST …/vmc/target, the picture as it is).
+async function vmcUploadTarget(sid, view, file) {
+  if (!sid || !view || !file) return;
+  if (!/^image\//.test(file.type || "") && !/\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i.test(file.name || "")) { toast("A target is a picture: PNG, JPEG or WebP.", true); return; }
+  if (file.size > 40 * 1024 * 1024) { toast(`That picture is ${fmtBytes(file.size)}: a target can be up to 40 MB.`, true); return; }
+  vmc.busy = true; railSoon();
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(sid)}/vmc/target?view=${encodeURIComponent(view)}`, { method: "POST", headers: { "X-Chimera": "1", "Content-Type": file.type || "application/octet-stream" }, body: file });
+    if (r.status === 401) { location.replace("/pair"); return; }
+    let j = null;
+    try { j = await r.json(); } catch { /* no body */ }
+    if (!r.ok) throw new Error((j && j.error) || `Something went wrong (${r.status}).`);
+    if (j && Array.isArray(j.rounds)) vmcTake(sid, j); else await loadVMC(sid, true);
+    toast(`The ${view} view has a target now: ${vmcScoresTargets(vmcState(sid)) ? "the next round is scored against it" : "the brief shows it beside each round"}`);
+  } catch (e) { toast(e.message, true); }
+  vmc.busy = false; railSoon();
+}
+function vmcPickTarget(sid, view) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/png,image/jpeg,image/webp,image/gif,image/heic,image/tiff,image/bmp";
+  input.hidden = true;
+  input.addEventListener("change", () => { const f = input.files && input.files[0]; input.remove(); if (f) vmcUploadTarget(sid, view, f); });
+  document.body.appendChild(input);
+  input.click();
+}
+// Settle a part by hand: a picker of the newest round's parts.
+function openVMCSettle(sid) {
+  const st = vmcState(sid);
+  if (!st) return;
+  const settled = new Set((st.settled || []).map((s) => s && s.part)), parts = [...new Set((st.parts || []).filter(Boolean).map(String))].filter((p) => !settled.has(p)).sort((a, b) => a.localeCompare(b));
+  if (!parts.length) { toast("Every part is settled already.", true); return; }
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = `<div class="dialog vmc-settle-dlg" role="dialog" aria-modal="true" aria-labelledby="vs-title">
+    <h2 class="dialog-title" id="vs-title">Settle a part</h2>
+    <p>A settled part stays as it is now: a later round that changes it without being asked is caught, and the model is asked to put it back. Unsettle it to free it again.</p>
+    <input class="field vs-find" type="search" placeholder="Find a part" aria-label="Find a part" autocomplete="off" spellcheck="false">
+    <select class="field vs-list" size="8" aria-label="Parts">${parts.map((p, i) => `<option value="${esc(p)}"${i ? "" : " selected"}>${esc(p)}</option>`).join("")}</select>
+    <input class="field vs-why" maxlength="300" placeholder="Why (optional)" aria-label="Why">
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-vs="cancel">Cancel</button><button type="button" class="btn primary" data-vs="go">Settle it</button></div></div>`;
+  document.body.appendChild(box);
+  const list = $(".vs-list", box), find = $(".vs-find", box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  find.addEventListener("input", () => {
+    const q = find.value.trim().toLowerCase();
+    let first = null;
+    for (const o of list.options) { o.hidden = !!q && !o.value.toLowerCase().includes(q); if (!o.hidden && !first) first = o; }
+    if (list.selectedOptions[0] && list.selectedOptions[0].hidden && first) first.selected = true;
+  });
+  const go = () => {
+    const part = list.value;
+    if (!part) return;
+    close();
+    vmcPost(sid, "settle", { part, key: "", want: 0, tol: 0, why: $(".vs-why", box).value.trim() }, `${part} is settled`);
+  };
+  list.addEventListener("dblclick", go);
+  box.addEventListener("click", (e) => { if (e.target === box && e.detail < 2) close(); });
+  $('[data-vs="cancel"]', box).addEventListener("click", close);
+  $('[data-vs="go"]', box).addEventListener("click", go);
+  find.focus();
+}
+// Keep a space empty (vmc_grid.go): a name, and the space between two parts (the empty cubes of the cube grid
+// in the box round both) or a box of six numbers in metres. Chimera refuses one that isn't empty now, and says
+// how full it is.
+function vmcKeepEmptyHTML(parts) {
+  const opts = (sel) => parts.map((p, i) => `<option value="${esc(p)}"${i === sel ? " selected" : ""}>${esc(p)}</option>`).join("");
+  const num = (k, label) => `<label class="ke-num"><span>${label}</span><input class="field" type="number" step="any" data-ke="${k}" aria-label="${label}"></label>`;
+  return `<div class="dialog vmc-settle-dlg vmc-keep-empty" role="dialog" aria-modal="true" aria-labelledby="ke-title">
+    <h2 class="dialog-title" id="ke-title">Keep a space empty</h2>
+    <p>A space that should stay empty, such as between two parts. Chimera measures it in the cube grid every round, and a round that fills it is caught as a broken settlement.</p>
+    <input class="field ke-name" maxlength="80" placeholder="Its name, such as between the forks" aria-label="Its name">
+    <div class="seg ke-how" role="group" aria-label="How to give the space"><button type="button" data-ke-how="between" aria-pressed="true">Between two parts</button><button type="button" data-ke-how="box" aria-pressed="false">A box</button></div>
+    <div class="ke-between"><select class="field ke-a" aria-label="The first part">${opts(0)}</select><span>and</span><select class="field ke-b" aria-label="The second part">${opts(Math.min(1, parts.length - 1))}</select></div>
+    <div class="ke-box" hidden><div class="ke-row">${num("x0", "x from")}${num("y0", "y from")}${num("z0", "height from")}</div><div class="ke-row">${num("x1", "x to")}${num("y1", "y to")}${num("z1", "height to")}</div><p class="fine">In metres, as Blender has them.</p></div>
+    <input class="field ke-why" maxlength="300" placeholder="Why (optional)" aria-label="Why">
+    <div class="sf-buttons"><button type="button" class="btn quiet" data-ke="cancel">Cancel</button><button type="button" class="btn primary" data-ke="go">Keep it empty</button></div></div>`;
+}
+// What the dialog asks Chimera for: { body: { name, between } } or { body: { name, box } }, with why; { error }
+// saying what's missing when it's not ready.
+function vmcKeepEmptyBody(f) {
+  const name = String(f.name || "").trim();
+  if (!name) return { error: "Give the space a name." };
+  const why = String(f.why || "").trim();
+  if (f.how === "box") {
+    const box = ["x0", "y0", "z0", "x1", "y1", "z1"].map((k) => Number(String(f[k] === undefined ? "" : f[k]).trim() === "" ? NaN : f[k]));
+    if (box.some((x) => !Number.isFinite(x))) return { error: "A box is six numbers in metres." };
+    return { body: { name, box, why } };
+  }
+  if (!f.a || !f.b || f.a === f.b) return { error: "Pick two different parts." };
+  return { body: { name, between: [f.a, f.b], why } };
+}
+function openVMCKeepEmpty(sid) {
+  const st = vmcState(sid);
+  if (!st) return;
+  const parts = [...new Set((st.parts || []).filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b));
+  if (!parts.length) { toast("There are no parts to keep a space between yet.", true); return; }
+  const box = document.createElement("div");
+  box.className = "overlay";
+  box.innerHTML = vmcKeepEmptyHTML(parts);
+  document.body.appendChild(box);
+  let how = "between";
+  const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", (e) => {
+    if (e.target === box && e.detail < 2) { close(); return; }
+    const h = e.target.closest("[data-ke-how]");
+    if (h) {
+      how = h.dataset.keHow;
+      for (const b of box.querySelectorAll("[data-ke-how]")) b.setAttribute("aria-pressed", String(b === h));
+      $(".ke-between", box).hidden = how !== "between";
+      $(".ke-box", box).hidden = how !== "box";
+      return;
+    }
+    const act = e.target.closest("[data-ke]");
+    if (!act || !act.dataset.ke) return;
+    if (act.dataset.ke === "cancel") { close(); return; }
+    if (act.dataset.ke !== "go") return;
+    const f = { how, name: $(".ke-name", box).value, why: $(".ke-why", box).value, a: $(".ke-a", box).value, b: $(".ke-b", box).value };
+    for (const k of ["x0", "y0", "z0", "x1", "y1", "z1"]) f[k] = $(`[data-ke="${k}"]`, box).value;
+    const got = vmcKeepEmptyBody(f);
+    if (got.error) { toast(got.error, true); return; }
+    close();
+    vmcPost(sid, "keep-empty", got.body, `The space “${got.body.name}” is kept empty`);
+  });
+  $(".ke-name", box).focus();
+}
+// A message in a chat whose last reply is still being pictured waits for that picture first (Chimera holds
+// it up to a minute, vmc_chat_brief.go), so its brief has that round: the reply says so until Chimera starts it.
+const VMC_WAITING = "Waiting for the visual memory to finish picturing the last reply…";
+const vmcAwaited = (sid) => !!sid && vmcIsOn(sid) && !!((vmcState(sid) || {}).snapping || [...vmc.follow.values()].some((f) => f.sid === sid));
+function vmcWaitLine(live, el) {
+  live.on({ type: "status", reason: VMC_WAITING });
+  const on = live.on;
+  live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === VMC_WAITING) el._m._runner = ""; on(ev); };
+}
+// Stop while a message is still being readied in a chat with the visual memory on (it waits for the last
+// reply's picture, or its brief is being made): Chimera doesn't send it (POST …/vmc/stop-waiting), its POST
+// answers why, and the page puts the message back in the box (vmcStopped says it was this). false: nothing to stop.
+function vmcStopWaiting(sid) {
+  if (!sid || !vmcIsOn(sid)) return false;
+  chat.vmcStopped = sid;
+  api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc/stop-waiting`).then((r) => { if (!(r && r.stopped) && chat.vmcStopped === sid) chat.vmcStopped = ""; }).catch(() => {});
+  return true;
+}
+// Ask it to put it back: the words go in the message box (after what's there), to send as they are or change.
+function vmcPutBack(btn) {
+  const el = btn.closest(".msg"), m = el && el._m;
+  if (!m) return;
+  const sid = m._session || chat.current, n = vmcInt(m.vmc_round || (m._vmc && m._vmc.round));
+  const b = vmcBrokenOf(vmcRoundFor(vmcState(sid), n, m._vmc))[Number(btn.dataset.vmcI)];
+  if (!b) return;
+  const words = vmcPutBackWords(b, n), p = $("#prompt");
+  p.value = !p.value.trim() ? words : p.value.includes(words) ? p.value : `${p.value.replace(/\s+$/, "")}\n\n${words}`;
+  p.dispatchEvent(new Event("input", { bubbles: true }));
+  p.focus();
+}
+
+// Session → Visual memory. Not redrawn while you're choosing in it.
+function railVMC() {
+  const el = $("#rail-vmc");
+  if (!el || !S) return;
+  const a = document.activeElement;
+  if (a && el.contains(a) && /^(SELECT|INPUT)$/.test(a.tagName) && a.type !== "checkbox") { clearTimeout(railVMC._later); railVMC._later = setTimeout(railSoon, 1500); return; }
+  const s = railSess(), sid = s ? s.id : "", fresh = !chat.current;
+  const on = fresh ? !!chat.vmcWanted : !!(s && ((s.vmc && s.vmc.on) || chat.vmcPendingFor === sid));
+  const st = vmcState(sid), starting = !!sid && chat.vmcPendingFor === sid;
+  if (on && sid && !starting && !st && !vmc.loading && !(vmc.sid === sid && vmc.err)) loadVMC(sid);
+  const film = $(".vmc-film", el), was = film ? { left: film.scrollLeft, end: film.scrollLeft + film.clientWidth >= film.scrollWidth - 4 } : null;
+  setHTML(el, !fresh && !s ? `<p class="rail-note">Loading…</p>` : vmcRailHTML(st, {
+    sid, on, fresh, starting, legacy: !!(s && s.legacy), busy: vmc.busy, err: vmc.sid === sid && !st ? vmc.err : "", // a read that failed while one is shown: that one stays
+    ratchet: st && st.ratchet !== undefined ? !!st.ratchet : !!(s && s.vmc && s.vmc.ratchet),
+  }));
+  const now = $(".vmc-film", el);
+  if (now && now !== film) now.scrollLeft = !was || was.end ? now.scrollWidth : was.left; // the newest end, or where you left it
+  const n = st ? vmcNewest(st) : -1;
+  $("#rail-vmc-count").textContent = on && !fresh && n >= 0 ? ` · round ${n}` : on ? " · on" : "";
+}
+
+// A round opened large: its views, passes and what changed, ← and → through the rounds, Esc to close,
+// and Compare with… for another round beside it.
+let vmcDlg = null; // { box, sid, n, cmp, view, pass, changes }
+function openVMCRound(sid, n, opts = {}) {
+  const st = vmcState(sid);
+  if (!st) { loadVMC(sid).then((got) => { if (got) openVMCRound(sid, n, opts); }); return; }
+  closeVMCRound();
+  const box = document.createElement("div");
+  box.className = "overlay vmc-view";
+  box.innerHTML = `<div class="dialog vmc-dlg" role="dialog" aria-modal="true" tabindex="-1"></div>`;
+  document.body.appendChild(box);
+  vmcDlg = { box, sid, n: vmcInt(n), cmp: Number.isFinite(opts.cmp) ? opts.cmp : -1, view: opts.view || vmcMain(st), pass: "clay", changes: false };
+  box.addEventListener("click", (e) => {
+    if (e.target === box && e.detail < 2) { closeVMCRound(); return; }
+    const b = e.target.closest("[data-vd]");
+    if (!b || b.tagName === "SELECT") return;
+    const d = vmcDlg, act = b.dataset.vd;
+    if (act === "close") { closeVMCRound(); return; }
+    if (act === "prev" || act === "next") d.n = vmcStep(vmcRounds(vmcState(d.sid)), d.n, act === "next" ? 1 : -1);
+    else if (act === "view") d.view = b.dataset.vdView;
+    else if (act === "pass") { d.pass = b.dataset.vdPass; d.changes = false; }
+    else if (act === "changes") d.changes = !d.changes;
+    drawVMCRound();
+  });
+  box.addEventListener("change", (e) => {
+    const s = e.target.closest('[data-vd="compare"]');
+    if (!s || !vmcDlg) return;
+    vmcDlg.cmp = s.value === "" ? -1 : Number(s.value);
+    drawVMCRound();
+  });
+  document.addEventListener("keydown", vmcDlgKey, true);
+  drawVMCRound();
+  $(".vmc-dlg", box).focus();
+}
+function drawVMCRound() {
+  const d = vmcDlg, st = d && vmcState(d.sid);
+  if (!st) return;
+  if (d.cmp === d.n) d.cmp = -1;
+  const dlg = $(".vmc-dlg", d.box), had = dlg.contains(document.activeElement) ? document.activeElement.dataset.vd : "";
+  dlg.innerHTML = vmcDialogHTML(st, d);
+  dlg.setAttribute("aria-label", d.cmp >= 0 ? `Round ${d.cmp} beside round ${d.n}` : `Round ${d.n}`);
+  const back = had && $(`[data-vd="${had}"]:not([disabled])`, dlg);
+  (back || dlg).focus();
+}
+function vmcDlgKey(e) {
+  if (!vmcDlg) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeVMCRound(); return; }
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !(e.target instanceof Element && e.target.closest("select, input, textarea"))) {
+    e.preventDefault(); e.stopPropagation();
+    const d = vmcDlg, to = vmcStep(vmcRounds(vmcState(d.sid)), d.n, e.key === "ArrowRight" ? 1 : -1);
+    if (to !== d.n) { d.n = to; drawVMCRound(); }
+  }
+}
+function closeVMCRound() {
+  if (!vmcDlg) return;
+  vmcDlg.box.remove();
+  vmcDlg = null;
+  document.removeEventListener("keydown", vmcDlgKey, true);
+}
+
+// A picture Chimera doesn't have (a view a round lacks, changes for round 0, a target the route doesn't
+// serve) shows as missing rather than a broken image.
+document.addEventListener("error", (e) => {
+  const t = e.target;
+  if (t && t.classList && t.classList.contains("vmc-img") && t.parentElement) t.parentElement.classList.add("vmc-missing");
+}, true);
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("[data-vmc-act]");
+  if (!t) return;
+  const msg = t.closest(".msg"), sid = (msg && msg._m && msg._m._session) || chat.current || "";
+  switch (t.dataset.vmcAct) {
+    case "open": openVMCRound(sid, Number(t.dataset.vmcRound)); break;
+    case "putback": vmcPutBack(t); break;
+    case "reload": loadVMC(sid, true); break;
+    case "snap": vmcSnapNow(sid); break;
+    case "settle": openVMCSettle(sid); break;
+    case "keep-empty": openVMCKeepEmpty(sid); break;
+    case "target": vmcPickTarget(sid, t.dataset.vmcView); break;
+    case "unsettle": {
+      const part = t.dataset.vmcPart, space = t.dataset.vmcSpace;
+      if (part && space) { if (confirm(`Stop keeping the space “${space}” empty? A later round that fills it isn't caught.`)) vmcPost(sid, "unsettle", { part }, `The space “${space}” isn't kept empty any more`); break; }
+      if (part && confirm(`Unsettle ${part}? It's free to change again, and a later round that changes it isn't caught. It settles again once it's fixed on your request and accepted.`)) vmcPost(sid, "unsettle", { part }, `${part} is free to change again`);
+      break;
+    }
+  }
+});
+document.addEventListener("change", (e) => {
+  const t = e.target, sid = chat.current || "";
+  if (t.id === "rail-vmc-on") {
+    if (!sid) { chat.vmcWanted = t.checked; railSoon(); return; } // a chat not made yet: on once its first reply is done
+    if (chat.vmcPendingFor === sid && !t.checked) { chat.vmcPendingFor = ""; railSoon(); return; }
+    vmcSwitch(sid, t.checked);
+  } else if (t.id === "rail-vmc-ratchet") {
+    const st = vmcState(sid);
+    vmcSet(sid, { ratchet: t.checked }, t.checked ? "Only rounds that don't go backwards are kept" : "Every round is kept"); // the ratchet alone: "on" would start it again
+  } else if (t.dataset && t.dataset.vmc === "subject" && t.value) {
+    const st = vmcState(sid), was = st && st.subject;
+    if (was && !confirm(`Picture ${vmcSubjectName(t.value)} from now on? It starts a new visual memory; the one of ${vmcSubjectName(was)} is kept beside it, renamed with its date.`)) { t.value = was; return; }
+    t.blur();
+    vmcSet(sid, { on: true, subject: t.value }, `Picturing ${vmcSubjectName(t.value)}`);
+  }
+});
+// A picture dropped on a view's row in Session is its target.
+document.addEventListener("dragover", (e) => {
+  const row = e.target.closest && e.target.closest(".vmc-target");
+  if (!row || !e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
+  e.preventDefault();
+  row.classList.add("drop");
+});
+document.addEventListener("dragleave", (e) => {
+  const row = e.target.closest && e.target.closest(".vmc-target");
+  if (row && !row.contains(e.relatedTarget)) row.classList.remove("drop");
+});
+document.addEventListener("drop", (e) => {
+  const row = e.target.closest && e.target.closest(".vmc-target");
+  if (!row) return;
+  e.preventDefault();
+  row.classList.remove("drop");
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && chat.current) vmcUploadTarget(chat.current, row.dataset.vmcView, f);
+});
 
 // ---------- a message's files (Save files) ----------
 // Code blocks that are files: a block with its path alone on the line just above it
@@ -5179,6 +6261,7 @@ async function msgAction(t) {
 async function stopGen() {
   if (chat.uploadCtl) { chat.uploadCtl.abort(); return; }
   const b = chat.busy;
+  if (b && b.id === "starting" && b.kind === "gen") { vmcStopWaiting(chat.current); return; } // still being readied (vmc_chat_brief.go)
   if (!b || b.id === "starting") return;
   const path = b.kind === "task" ? `/api/task/${b.id}/cancel` : `/api/chat/${b.id}/cancel`;
   try { await api("POST", path); } catch (e) { toast(e.message, true); }
@@ -5270,7 +6353,7 @@ function ctxSteps(e) {
 const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message's pictures and a call's, as Chimera counts them
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
-  const p = { mine: 0, files: 0, pictures: 0, skills: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
+  const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }))
@@ -5283,6 +6366,8 @@ function chatParts(tools, sees, engine) {
   if (list.length > 40) while (last.length && last[0].m.role !== "user") last = last.slice(1); // as Chimera sends it (lastForty)
   const thinkOff = $("#sel-think").value === "off"; // the template leaves earlier thinking out then
   let asked = ""; // the line on the page the message before a reply went with
+  let briefPics; // whether the model picked now gets the visual memory's pictures, worked out once it matters
+  let newestPics; // and the newest message whose brief's pictures go (only its do), worked out once it matters
   for (const { m } of last) {
     if (m._summary) { p.summary += comp.after || 0; asked = ""; continue; }
     if (m.role === "user") {
@@ -5291,6 +6376,17 @@ function chatParts(tools, sees, engine) {
       else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
+      // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
+      // words after the time line, and its pictures, at the tokens Chimera recorded for each, for a model
+      // that gets them (an engine whose chat sees, a big Ollama model that sees, picked by name).
+      if ((m.vmc_line || (m.vmc_pictures || []).length) && vmcBriefSent(m, comp)) { // only a message with a brief reaches its helpers
+        if (m.vmc_line) p.vmc += Math.floor(`\n\n${m.vmc_line}`.length / 3);
+        if ((m.vmc_pictures || []).length) {
+          if (newestPics === undefined) newestPics = vmcNewestBriefPics(last.map((x) => x.m).filter((x) => vmcBriefSent(x, comp)));
+          if (briefPics === undefined && m === newestPics) briefPics = vmcBriefGetsPictures(sees, engine, engine ? null : pickedOllama($("#sel-model").value));
+          if (briefPics && m === newestPics) p.vmc += m.vmc_pictures.reduce((n, x) => n + ((x && x.tokens) || 0), 0);
+        }
+      }
       if (tools && m.room_line) p.mine += 64;
       const shown = sees === undefined ? [] : (m.attached || []).filter((f) => f.seen && f.seen.sum);
       if (shown.length && sees) p.pictures += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
@@ -5321,7 +6417,7 @@ function chatParts(tools, sees, engine) {
 const CTX_PARTS = [
   ["system", "Chimera's note", "#7d848b"], ["tools", "Tool definitions", "#5a6168"], ["notes", "Your notes", "#e2b062"],
   ["summary", "Summary of earlier messages", "#b39ddb"], ["mine", "Your messages", "#93d4ee"], ["files", "Notes on your files", "#9fcf9f"],
-  ["pictures", "Pictures it's shown", "#c8d65f"], ["skills", "Skills it was given", "#f2a1c0"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
+  ["pictures", "Pictures it's shown", "#c8d65f"], ["skills", "Skills it was given", "#f2a1c0"], ["vmc", "Visual memory", "#5fc4b4"], ["replies", "Its replies", "#dadde0"], ["thinking", "Its thinking", "#5d9db5"], ["calls", "Tool calls and results", "#e39c7a"],
   ["draft", "What you're typing", "#f2f4f5"],
 ];
 function ctxBreakHTML(vals, window) {
@@ -5431,14 +6527,22 @@ function compactSpan(keep) {
   // lines in their place; a call's only with the chat's tools. None for a chat whose note isn't an engine's.
   const cs = railSess(), eng = cs && cs.note_for ? ((S && S.engines) || []).find((x) => x.id === cs.note_for) : null;
   const sees = cs && cs.note_for ? chatSees(eng, cs) : undefined;
+  const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let tokens = 0;
+  let newestPics; // the newest message whose brief's pictures go (only its do), worked out once it matters
   for (const el of els) {
     const i = Number(el.dataset.index), m = el._m;
     if (i < 1 || i >= upto) continue;
-    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "")).length / 3) + 64;
-    if (sees === undefined) continue;
+    // The visual memory's brief as it's sent now (vmc_chat_brief.go: an earlier compaction dropped those before
+    // it): its words, and its pictures at their tokens in an Ollama chat (they went only to a model that takes
+    // them) or while the chat's engine sees, as compact.go's compactBefore counts them.
+    const brief = !!(m.vmc_line || (m.vmc_pictures || []).length) && vmcBriefSent(m, comp); // only a message with a brief reaches its helpers
+    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "") + (brief ? m.vmc_line || "" : "")).length / 3) + 64;
+    if (brief && (m.vmc_pictures || []).length && newestPics === undefined) newestPics = vmcNewestBriefPics(els.map((x) => x._m).filter((x) => x && vmcBriefSent(x, comp)));
+    const briefTokens = brief && m === newestPics ? (m.vmc_pictures || []).reduce((n, x) => n + ((x && x.tokens) || 0), 0) : 0;
+    if (sees === undefined) { tokens += briefTokens; continue; }
     const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
-    if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
+    if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0) + briefTokens;
     else if (shown.length) tokens += PICS_LINE_TOKENS;
     if (!cs.tools) continue;
     for (const r of m.rounds || []) for (const c of r.calls || []) if (c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;

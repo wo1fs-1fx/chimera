@@ -48,6 +48,10 @@ func main() {
 	if len(args) > 0 && args[0] == "pool" {
 		os.Exit(runPoolCLI(args[1:]))
 	}
+	// chimera vmc ...: the visual memory for long visual work (vmc_cli.go)
+	if len(args) > 0 && args[0] == "vmc" {
+		os.Exit(runVMCCLI(args[1:], os.Stdout, os.Stderr))
+	}
 	flags := flag.NewFlagSet("chimera", flag.ExitOnError)
 	uiPort := flags.Int("ui-port", defaultUIPort, "port for the local interface (127.0.0.1 only)")
 	dataDir := flags.String("data-dir", "", "folder for settings, chats and logs")

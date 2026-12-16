@@ -89,6 +89,11 @@ type TaskRecord struct {
 	MendDevice string `json:"mend_device,omitempty"`
 	MendOwner  string `json:"mend_owner,omitempty"`
 	MendModel  string `json:"mend_model,omitempty"`
+
+	// The rounds its visual memory pictured, and where that is (hydra_vmc.go): only for a task started
+	// from a chat whose visual memory is on.
+	VMC    []TaskVMC `json:"vmc,omitempty"`
+	VMCDir string    `json:"vmc_dir,omitempty"`
 }
 
 // roundResult is one round's finished result: what the next round works from,
@@ -100,7 +105,8 @@ type roundResult struct {
 	Critique string // what still needs work in it
 	missed   bool   // a later round's edits to it changed nothing
 
-	rec TaskRecord // the task as it stood, for the plan and the models behind this result
+	rec TaskRecord     // the task as it stood, for the plan and the models behind this result
+	vmc *hydraVMCRound // what its visual memory found (hydra_vmc.go); nil without one
 }
 
 type taskEvent struct {
@@ -123,6 +129,7 @@ type taskRun struct {
 	finished      bool
 	cancel        context.CancelFunc
 	lastPush      time.Time
+	vmc           *hydraVMC // the rounds kept in a visual memory (hydra_vmc.go); nil, as for every task before it, is none
 }
 
 type TaskManager struct {
@@ -185,6 +192,7 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 	goal = withNotesLine(goal, user.EditLine)
 	req.Goal = goal
 	run := &taskRun{id: randomID(6), sessionID: sess.ID, subs: map[chan taskEvent]struct{}{}}
+	run.vmc = newHydraVMC(t.app, sess, run.id, req)
 	run.rec = TaskRecord{Goal: goal, Phase: "planning", Started: time.Now()}
 	rec := run.rec
 	sess.Messages = append(sess.Messages,
@@ -215,6 +223,7 @@ func (r *taskRun) snapshot() TaskRecord {
 	rec.Steps = append([]hydraStep(nil), r.rec.Steps...)
 	rec.Checks = append([]resultCheck(nil), r.rec.Checks...)
 	rec.CutSteps = append([]string(nil), r.rec.CutSteps...)
+	rec.VMC = append([]TaskVMC(nil), r.rec.VMC...)
 	return rec
 }
 
@@ -418,7 +427,8 @@ loop:
 		}
 		last = round
 		this := t.roundOf(run, round, pass.Text, chk)
-		if best.Round == 0 || (!pass.Unchanged && this.grade() >= best.grade()) { // a tie goes to the later round, which saw the critique
+		this.vmc = run.vmc.snap(ctx, t, run, req, round, best, pass, chk)
+		if best.Round == 0 || (!pass.Unchanged && this.keptOver(best)) { // a tie goes to the later round, which saw the critique
 			best, worse = this, 0
 		} else {
 			worse++
@@ -472,6 +482,7 @@ loop:
 	if best.Round > 0 && best.Round != last {
 		t.keepBest(run, best)
 	}
+	run.vmc.done(run, best)
 	run.mu.Lock()
 	run.rec.Phase = "done"
 	run.mu.Unlock()
@@ -550,6 +561,7 @@ func (t *TaskManager) keepRound(run *taskRun, round int, best roundResult, errMs
 // reply room the combine gets.
 func (t *TaskManager) onePass(ctx context.Context, run *taskRun, req taskReq, round int, base roundResult, room int) (passResult, genEvent) {
 	a := t.app
+	base = run.vmc.withBrief(base) // its visual memory's record after the critique, when it keeps one
 	prior, critique := planPrior(base.Text, base.Critique), base.Critique
 	setPhase := func(p string) {
 		run.mu.Lock()

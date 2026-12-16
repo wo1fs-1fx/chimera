@@ -260,8 +260,11 @@ func timeLine(t time.Time) string {
 }
 
 // sentNotes is what goes after a message's words and files note: the line on your notes it went
-// with, if any, and the date and time it was sent (timeLine).
-func sentNotes(m SessionMessage) string { return withNotesLine(m.NotesLine, m.TimeLine) }
+// with, if any, the date and time it was sent (timeLine), and the visual memory's brief it went with
+// (VMCLine, only in a chat with the visual memory on; empty for every other message).
+func sentNotes(m SessionMessage) string {
+	return withNotesLine(withNotesLine(m.NotesLine, m.TimeLine), m.VMCLine)
+}
 
 func withNotesLine(text, line string) string {
 	if line == "" {

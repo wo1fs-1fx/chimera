@@ -1670,3 +1670,150 @@ label.sf-main, .sf-run { cursor: pointer; }
 .change-form textarea { min-height: 52px; }
 .edits-told { margin: 8px 0 0; font-size: 12.5px; max-width: 78ch; }
 .edit-told { font-size: 12.5px; margin-top: 6px; }
+
+/* ---------- the visual memory (vmc_chat.go): the strip under a reply, Session's part, a round opened ---------- */
+.vmc-box { margin: 10px 0 2px; max-width: 78ch; }
+.vmc-strip { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: 8px 12px 8px 8px; border-radius: 10px; background: var(--well); border: 1px solid var(--edge-soft); font-size: 12.5px; color: var(--pewter); }
+.vmc-strip.no-pic, .vmc-strip.same { grid-template-columns: minmax(0, 1fr); padding: 8px 12px; }
+.vmc-strip.pending { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 8px 12px; color: var(--pewter); }
+.vmc-strip.bad { border-color: rgba(220, 116, 98, .45); }
+.vmc-strip.rejected .vmc-thumb img { opacity: .5; }
+.vmc-thumb { position: relative; display: block; width: 112px; height: 80px; padding: 0; border: 1px solid var(--edge-soft); border-radius: 7px; overflow: hidden; background: #2a2e33; cursor: zoom-in; }
+.vmc-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.vmc-thumb:hover { border-color: #4a5158; }
+.vmc-main { display: grid; gap: 4px; min-width: 0; }
+.vmc-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; color: var(--silver); }
+.vmc-head b { font-weight: 600; }
+.vmc-tag { padding: 0 7px; border-radius: 6px; font-size: 11.5px; line-height: 18px; }
+.vmc-tag.no { color: var(--amber); background: rgba(226, 176, 98, .12); }
+.vmc-tag.best { color: var(--ice); background: var(--ice-dim); }
+.vmc-score { color: var(--pewter); font-size: 12px; }
+.vmc-line { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.vmc-line.quiet { color: var(--lead); }
+.vmc-part { color: var(--silver); font-weight: 520; }
+.vmc-asked { color: var(--ice); }
+.vmc-na { color: var(--amber); }
+.vmc-with, .vmc-more, .vmc-dot { color: var(--lead); }
+.vmc-broke { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 5px 9px; align-items: start; margin-top: 4px; }
+.vmc-broke .led { margin-top: 5px; }
+.vmc-broke-words { color: #f0aa9c; overflow-wrap: anywhere; }
+.vmc-broke-words .vmc-part { color: #f6c6bc; }
+.vmc-broke .btn { grid-column: 2; justify-self: start; }
+/* back and forth in the cube grid (vmc_grid.go): amber, a seesaw the next brief asks about */
+.vmc-strip.seesaw { border-color: rgba(226, 176, 98, .4); }
+.vmc-back { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 5px 9px; align-items: start; margin-top: 2px; }
+.vmc-back .led { width: 7px; height: 7px; margin-top: 5px; justify-self: center; }
+.vmc-back-words { color: var(--amber); overflow-wrap: anywhere; }
+.vmc-back-words .vmc-part { color: #f1cf98; }
+.vmc-back.asked .vmc-back-words { color: var(--pewter); }
+.vmc-back.asked .vmc-back-words .vmc-part { color: var(--silver); }
+/* a picture Chimera doesn't have */
+.vmc-missing { position: relative; }
+.vmc-missing > img.vmc-img { visibility: hidden; }
+.vmc-missing::after { content: "No picture"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--lead); font-size: 11px; }
+/* a message of yours: the brief it went with */
+.vmc-sent pre { max-height: 260px; }
+.vmc-sent-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.vmc-sent-pics img { display: block; max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid var(--edge-soft); background: #2a2e33; }
+.vmc-sent .fine { margin-top: 4px; }
+
+/* Session → Visual memory */
+.vmc-wait { margin: 10px 0 0; color: var(--silver); font-size: 13px; }
+.vmc-subject { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--pewter); font-size: 12.5px; }
+.vmc-subject select { flex: 1; min-width: 0; padding: 5px 28px 5px 9px; font-size: 12.5px; }
+.vmc-status { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin: 10px 0 2px; color: var(--silver); font-size: 12.5px; }
+.vmc-status > span { display: inline-flex; align-items: center; gap: 7px; flex: 1 1 140px; min-width: 0; }
+.vmc-status .btn.small { min-height: 26px; padding: 3px 9px; font-size: 12px; }
+.vmc-film { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 2px 2px 8px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.vmc-tile { position: relative; flex: none; width: 76px; height: 58px; padding: 0; border-radius: 7px; border: 1px solid var(--edge); background: #2a2e33; overflow: hidden; cursor: pointer; scroll-snap-align: end; }
+.vmc-tile:hover { border-color: #4f575f; }
+.vmc-tile img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.vmc-tile .vmc-n { position: absolute; left: 3px; top: 3px; min-width: 16px; padding: 0 4px; border-radius: 5px; background: rgba(0, 0, 0, .62); color: var(--silver); font-size: 10.5px; line-height: 16px; text-align: center; }
+.vmc-tile::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+.vmc-tile.settled::after { background: var(--ice); }
+.vmc-tile.broken::after { background: var(--brick); }
+.vmc-tile.best { border-color: rgba(147, 212, 238, .75); box-shadow: inset 0 0 0 1px rgba(147, 212, 238, .5); }
+.vmc-tile.rejected img { opacity: .38; }
+.vmc-tile .vmc-x { position: absolute; right: 4px; top: 1px; color: var(--amber); font-size: 15px; line-height: 16px; }
+.vmc-tile.current { outline: 2px solid var(--silver); outline-offset: 1px; }
+.vmc-settled { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.vmc-settled li { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto auto; gap: 1px 8px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--edge-soft); font-size: 12.5px; color: var(--silver); }
+.vmc-settled li:last-child { border-bottom: 0; }
+.vmc-settled .led { width: 7px; height: 7px; justify-self: center; }
+.vmc-settled .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vmc-settled .how { color: var(--lead); font-size: 11.5px; white-space: nowrap; }
+.vmc-settled .vmc-req { grid-column: 2 / -1; color: var(--lead); font-size: 11.5px; overflow-wrap: anywhere; }
+.vmc-x-btn { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--lead); font-size: 16px; line-height: 1; cursor: pointer; }
+.vmc-x-btn:hover { color: var(--silver); background: rgba(255, 255, 255, .05); }
+.vmc-settled .vmc-space .nm bdi { color: var(--silver); }
+/* Keep a space empty… */
+.vmc-keep-empty .ke-how, .vmc-keep-empty .ke-between, .vmc-keep-empty .ke-box { margin-top: 12px; }
+.vmc-keep-empty .ke-between .field, .vmc-keep-empty .ke-num .field { margin-top: 0; }
+.vmc-keep-empty .ke-between { display: flex; align-items: center; gap: 8px; color: var(--pewter); font-size: 12.5px; }
+.vmc-keep-empty .ke-between select { flex: 1; min-width: 0; }
+.vmc-keep-empty .ke-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
+.vmc-keep-empty .ke-num { display: grid; gap: 3px; color: var(--lead); font-size: 11.5px; }
+.vmc-keep-empty .ke-num input { min-width: 0; }
+.vmc-cands { margin-top: 6px; }
+.vmc-cands bdi, .vd-words bdi { color: var(--silver); }
+.vmc-targets { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.vmc-target { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 4px 3px 0; border-radius: 8px; font-size: 12.5px; color: var(--silver); }
+.vmc-target.drop { background: var(--ice-dim); box-shadow: inset 0 0 0 1px rgba(147, 212, 238, .55); }
+.vmc-target .nm { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.vmc-target .nm small { color: var(--lead); font-size: 11.5px; }
+.vmc-tpic { position: relative; width: 40px; height: 30px; display: grid; place-items: center; border-radius: 5px; background: var(--well); border: 1px solid var(--edge-soft); overflow: hidden; }
+.vmc-tpic img.vmc-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vmc-tpic .vmc-none { opacity: .35; }
+
+/* a round, opened */
+.vmc-view { z-index: 70; }
+.dialog.vmc-dlg { width: min(1360px, 100%); padding: 16px 18px 18px; display: grid; gap: 12px; outline: none; }
+.vd-head { display: flex; align-items: flex-start; gap: 14px; }
+.vd-titles { flex: 1; min-width: 0; }
+.vd-titles .dialog-title { font-size: 19px; }
+.vmc-dlg .vd-sub { margin: 3px 0 0; color: var(--lead); font-size: 12.5px; }
+.vd-nav { display: flex; align-items: center; gap: 4px; flex: none; }
+.vd-nav .btn.small { min-width: 32px; padding: 4px 8px; }
+.vd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.vd-bar .seg { flex-wrap: wrap; }
+.vd-bar .seg button:disabled { opacity: .4; cursor: default; }
+.vd-cmp { margin-left: auto; }
+.vd-cmp select { padding: 6px 28px 6px 10px; font-size: 12.5px; min-width: 160px; }
+.vd-stage { display: grid; gap: 12px; }
+.vd-stage.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.vd-fig { margin: 0; min-width: 0; display: grid; gap: 6px; }
+.vd-pic { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: var(--ar, 16 / 10); max-height: min(60vh, 760px); overflow: hidden; border-radius: 12px; border: 1px solid var(--edge-soft); background: repeating-conic-gradient(#2a2e33 0% 25%, #24282c 0% 50%) 50% / 16px 16px; }
+/* The picture fills its box, shaped to the view and held under 60vh, and fits inside it whole: a percentage
+   max-height in a grid cell sized by its content resolves to none, which showed a tall view at its own size, cut. */
+.vd-pic img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.vd-fig figcaption { color: var(--lead); font-size: 12px; }
+.vmc-dlg .vd-words { display: grid; gap: 5px; max-height: 24vh; overflow-y: auto; font-size: 13px; color: var(--pewter); }
+.vmc-dlg .vd-words p { margin: 0; }
+.vmc-dlg .vd-asked { color: var(--silver); overflow-wrap: anywhere; }
+.vmc-dlg .vd-no { color: var(--amber); }
+.vmc-dlg .vd-broke { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 9px; align-items: start; color: #f0aa9c; }
+.vmc-dlg .vd-broke .led { margin-top: 6px; }
+.vmc-dlg .vd-back { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 9px; align-items: start; color: var(--amber); }
+.vmc-dlg .vd-back .led { width: 7px; height: 7px; margin-top: 6px; }
+.vd-changes { margin: 0; padding-left: 1.1em; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.vmc-settle-dlg { width: min(480px, 100%); }
+.vmc-settle-dlg .field { margin-top: 12px; }
+.vmc-settle-dlg .vs-list { padding: 4px; background-image: none; } /* a list, not a dropdown: no chevron */
+.vmc-settle-dlg .vs-list option { padding: 4px 8px; border-radius: 5px; }
+
+/* touch: the same parts, every control at least 40 px */
+html.touch .vmc-box .btn, html.touch #rail-vmc .btn, html.touch .vmc-dlg .btn, html.touch .vmc-dlg .seg button, html.touch .vmc-settle-dlg .btn { min-height: 40px; }
+html.touch .vmc-tile { width: 84px; height: 64px; }
+html.touch .vmc-x-btn { width: 40px; height: 40px; }
+html.touch .vmc-thumb { width: 120px; height: 88px; }
+html.touch .vmc-subject select, html.touch .vd-cmp select { min-height: 40px; font-size: 16px; }
+html.touch .vd-nav .btn.small { min-width: 40px; }
+html.touch #rail-vmc label.check { min-height: 40px; } /* the switch and the ratchet: the whole row is the target */
+@media (max-width: 760px) {
+  .dialog.vmc-dlg { padding: 12px; gap: 10px; }
+  .vd-stage.two { grid-template-columns: 1fr; }
+  .vd-pic { max-height: 46vh; }
+  .vd-cmp { margin-left: 0; }
+  .vmc-strip { grid-template-columns: minmax(0, 1fr); }
+  .vmc-thumb { width: 100%; height: auto; aspect-ratio: 4 / 3; max-height: 200px; }
+}

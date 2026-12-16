@@ -94,6 +94,12 @@ type SessionMessage struct {
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
 	Cites    []int  `json:"cites,omitempty"`
+	// The visual memory (vmc_chat.go), only in a chat that has it on: VMCLine is its brief, sent after
+	// the time line on every later turn as it first went; VMCPictures are the brief's pictures, kept
+	// with the chat like a message's own; VMCRound is the round a reply's work became.
+	VMCLine     string        `json:"vmc_line,omitempty"`
+	VMCPictures []SentPicture `json:"vmc_pictures,omitempty"`
+	VMCRound    int           `json:"vmc_round,omitempty"`
 
 	// On a reply to a message that went with a skill: how the play of the page it wrote
 	// went (page_play.go).
@@ -148,6 +154,8 @@ type Session struct {
 	NoNotes bool `json:"no_notes,omitempty"`
 	// Compact: its middle goes to the model as a summary (compact.go); nil sends it all.
 	Compact *Compaction `json:"compact,omitempty"`
+	// VMC: the chat's visual memory (vmc_chat_types.go); nil, as for every chat before it, is off.
+	VMC *ChatVMC `json:"vmc,omitempty"`
 	// Docs: the collections of your documents it answers from (docs_chat.go); none, off.
 	Docs []string `json:"docs,omitempty"`
 	// NoWeb: this chat's messages go without the web. Otherwise a small model picks those that
