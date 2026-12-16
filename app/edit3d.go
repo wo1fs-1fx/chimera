@@ -76,6 +76,7 @@ type edit3dEdit struct {
 	seq            int
 	Targets        []*edit3dTarget
 	Bones, Anims   int             // the model's rig when opened
+	KeepsRig       bool            // the Studio kept that skeleton (a Chimera3D with the Rig tools)
 	made           map[string]bool // reply files this edit made, removed when replaced again
 	Studio         string          // the Studio's address it was opened in
 }
@@ -479,6 +480,26 @@ func (e *Edit3D) call(ctx context.Context, method, route string, body any) (map[
 		return out, fmt.Errorf("Chimera3D Studio: %s", strings.TrimSpace(msg+" ("+res.Status+")"))
 	}
 	return out, nil
+}
+
+// keptRig says whether the Studio kept the skeleton of the model it just opened: a Chimera3D that keeps rigs lists
+// a rig on the mesh (scene.objects[].rig, its bones and animations); an older one opens the mesh alone.
+func (e *Edit3D) keptRig(ctx context.Context) bool {
+	out, err := e.call(ctx, "GET", "/api/state", nil)
+	if err != nil {
+		return false
+	}
+	sc, _ := out["scene"].(map[string]any)
+	objs, _ := sc["objects"].([]any)
+	for _, o := range objs {
+		m, _ := o.(map[string]any)
+		if rig, ok := m["rig"].(map[string]any); ok {
+			if bones, _ := rig["bones"].([]any); len(bones) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // openIn has the Studio open the working copy (it's started with it the first time).
@@ -928,9 +949,10 @@ type edit3dReply struct {
 	Studio   string          `json:"studio"` // its origin: messages from the frame come from there
 	Name     string          `json:"name"`
 	Targets  []*edit3dTarget `json:"targets"`
-	Bones    int             `json:"bones,omitempty"` // a rigged model: the Studio keeps its mesh only
+	Bones    int             `json:"bones,omitempty"` // a rigged model
 	Anims    int             `json:"animations,omitempty"`
-	Original bool            `json:"original,omitempty"` // a version from before an earlier edit is kept: Put back
+	KeepsRig bool            `json:"keeps_rig,omitempty"` // and the Studio kept its skeleton (its Rig tools edit it)
+	Original bool            `json:"original,omitempty"`  // a version from before an earlier edit is kept: Put back
 }
 
 func (e *Edit3D) reply(ed *edit3dEdit) edit3dReply {
@@ -943,7 +965,7 @@ func (e *Edit3D) reply(ed *edit3dEdit) edit3dReply {
 		studio = u.Scheme + "://" + u.Host
 	}
 	r := edit3dReply{ID: ed.ID, URL: strings.TrimRight(base, "/") + "/?embed=1#token=" + url.QueryEscape(token), Studio: studio,
-		Name: ed.Name, Targets: ed.Targets, Bones: ed.Bones, Anims: ed.Anims}
+		Name: ed.Name, Targets: ed.Targets, Bones: ed.Bones, Anims: ed.Anims, KeepsRig: ed.KeepsRig}
 	idx := e.originals()
 	for _, t := range ed.Targets {
 		if o, ok := idx[t.Key]; ok && o.Sum != t.Sum {
@@ -979,6 +1001,9 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	if err := e.openIn(ctx, origins, ed.Work); err != nil {
 		_ = os.RemoveAll(filepath.Join(e.dir, "work", ed.ID))
 		return edit3dReply{}, err
+	}
+	if ed.Bones > 0 {
+		ed.KeepsRig = e.keptRig(ctx)
 	}
 	e.mu.Lock()
 	ed.Studio = e.url

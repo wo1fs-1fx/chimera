@@ -558,7 +558,14 @@ A 3D model in a chat has **Edit** beside **Full screen**: it opens in Chimera3D 
 
 - **Needs** Chimera3D on this computer, with the Python of its own its `install.sh` makes. Chimera looks in `~/chimera-tools/Chimera3D` and the usual places, or where `CHIMERA3D_HOME` says.
 - **GLB, PLY and STL** models in one file can be edited.
-- **A rigged character** opens as its plain mesh: Chimera3D keeps meshes only, so once saved it has no skeleton and a game can't animate it. The editor says so first, and the shelf keeps its rigged copy.
+- **A rigged character** keeps its skeleton, its weights and its animations, when your Chimera3D has the Rig tools (from December 2026). Select the mesh and open **Rig: bones and weights**:
+  - **Pose** plays its animations (or shows the rest pose, the T-pose they start from), so you can see what's off.
+  - **Bones** fits the skeleton into the mesh. Drag a joint: **Turn** swings the bone above it about its own joint (the bones after it follow), **Move joint** moves the pivot itself (the mesh stays and turns about the new place). With a bone picked, R and G do the same from the keyboard, and X, Y or Z keeps to an axis. **Both sides** does the other side's bone too.
+  - **Weights** shows the picked bone's weights as heat (red moves fully with the bone, blue not at all) and paints them with a brush (Add, Subtract, Smooth, Set). **From bones** works the weights out again from where the bones are now, round a bone or everywhere; **Take its children's** makes a mitten hand stop bending with its finger bones.
+  - **Straighten into the rest pose** bends the mesh into the T-pose and binds it there.
+  - A character drawn in an **A-pose** (arms down) and rigged by a rig Head older than 0.2.3, which fits such arms itself, has its arms weighted wrongly: in Bones, front view, drag each elbow down onto the mesh's arm; then **From bones** on the upper arm; then **Straighten**. Hands that bend oddly usually have their wrist joint outside the hand (seen from above): drag the hand's joint onto the hand, then **From bones** on the hand, and for a mitten hand **Take its children's**.
+  - Saved, the rigged character goes to the game's file, the reply and (ticked) the shelf, so the game animates your version.
+  With an older Chimera3D a rigged character opens as its plain mesh (no skeleton once saved); the editor says so, and the shelf keeps its rigged copy.
 - **Only on the Mac itself.** Chimera3D Studio runs on this computer for its own window; a phone doesn't get Edit.
 
 ## Your documents

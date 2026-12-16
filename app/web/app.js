@@ -1444,7 +1444,10 @@ function fillEdit3D(r) {
   $('[data-e3="putback"]', box).hidden = !r.original;
   const note = $(".e3-note", box);
   note.hidden = !r.bones;
-  if (r.bones) note.textContent = `${r.name} is a rigged character (${plural(r.bones, "bone")}${r.animations ? `, ${plural(r.animations, "animation")}` : ""}). Chimera3D edits its mesh only: saved, it's a plain mesh with no skeleton, so a game can't animate it. Put back the original brings the rigged one back.`;
+  note.classList.toggle("info", !!(r.bones && r.keeps_rig));
+  const rig = r.bones ? `${r.name} is a rigged character (${plural(r.bones, "bone")}${r.animations ? `, ${plural(r.animations, "animation")}` : ""})` : "";
+  if (r.bones && r.keeps_rig) note.textContent = `${rig}. Its skeleton is kept: the Rig section (select it) plays its animations, fits bones into the mesh and paints weights, and Save writes it back rigged, so the game animates your version.`;
+  else if (r.bones) note.textContent = `${rig}. Chimera3D edits its mesh only: saved, it's a plain mesh with no skeleton, so a game can't animate it. Put back the original brings the rigged one back.`;
 }
 function edit3dStatus(text, bad = false) {
   if (!edit3d) return;

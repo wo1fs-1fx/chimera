@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,8 @@ func riggedGLB(bones, anims int) []byte {
 }
 
 // standInStudio is a stand-in for Chimera3D Studio's server: the ready line, /api/open with the token,
-// stopping when its standard input closes. What it's asked goes to log, a line of JSON each.
+// stopping when its standard input closes. What it's asked goes to log, a line of JSON each. With
+// STANDIN_RIG set it's a Studio that keeps skeletons: GET /api/state lists a rig on its mesh.
 const standInStudio = `
 import json, os, sys, threading, http.server
 token = os.environ["C3D_STUDIO_TOKEN"]
@@ -71,6 +73,16 @@ def say(x):
     log.write(json.dumps(x) + "\n"); log.flush()
 say({"start": sys.argv[1:], "data": os.environ.get("CHIMERA_DATA"), "path": os.environ.get("PYTHONPATH")})
 class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("X-C3D-Token") != token or self.path != "/api/state" or not os.environ.get("STANDIN_RIG"):
+            self.send_response(404); self.end_headers(); return
+        obj = {"name": "character", "kind": "mesh", "rig": {"bones": ["root", "pelvis"], "parents": [-1, 0], "clips": []}}
+        b = json.dumps({"scene": {"objects": [obj]}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
@@ -446,7 +458,7 @@ func TestARiggedCharacterKeepsItsRigOnTheShelf(t *testing.T) {
 	it, err := r.a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "knight", Kind: kindCharacter, Look: "a knight"}, Data: rig, MIME: "model/gltf-binary"})
 	must(t, err)
 	var open edit3dReply
-	if code := r.post("/api/edit3d/open", map[string]string{"shelf": it.ID}, &open); code != 200 || open.Bones != 65 || open.Anims != 20 || len(open.Targets) != 1 || open.Targets[0].Kind != "shelf" {
+	if code := r.post("/api/edit3d/open", map[string]string{"shelf": it.ID}, &open); code != 200 || open.Bones != 65 || open.Anims != 20 || len(open.Targets) != 1 || open.Targets[0].Kind != "shelf" || open.KeepsRig {
 		t.Fatalf("open: %d %+v", code, open)
 	}
 	must(t, os.WriteFile(r.work(open.ID), testCard(t, "knight", 1.8), 0o600))
@@ -457,6 +469,30 @@ func TestARiggedCharacterKeepsItsRigOnTheShelf(t *testing.T) {
 	p, _ := r.a.shelf.Path(it.ID, false)
 	if b, _ := os.ReadFile(p); !bytes.Equal(b, rig) {
 		t.Fatal("the shelf's rigged knight was written over")
+	}
+}
+
+// A Studio that keeps skeletons (Chimera3D's Rig tools): the window is told so, and the rigged character it
+// saves goes on the shelf too, rig and all.
+func TestARiggedCharacterEditedWithItsRig(t *testing.T) {
+	t.Setenv("STANDIN_RIG", "1")
+	r := newEditRig(t)
+	rig := riggedGLB(65, 20)
+	it, err := r.a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "knight", Kind: kindCharacter, Look: "a knight"}, Data: rig, MIME: "model/gltf-binary"})
+	must(t, err)
+	var open edit3dReply
+	if code := r.post("/api/edit3d/open", map[string]string{"shelf": it.ID}, &open); code != 200 || open.Bones != 65 || open.Anims != 20 || !open.KeepsRig {
+		t.Fatalf("open: %d %+v", code, open)
+	}
+	fitted := riggedGLB(65, 21) // (the Studio's save: the same skeleton, changed)
+	must(t, os.WriteFile(r.work(open.ID), fitted, 0o600))
+	var saved edit3dSaved
+	if code := r.post("/api/edit3d/"+open.ID+"/saved", map[string]any{"path": r.work(open.ID)}, &saved); code != 200 || saved.RigLost || len(saved.Wrote) != 1 || len(saved.Skipped) != 0 {
+		t.Fatalf("saved: %d %+v", code, saved)
+	}
+	p, _ := r.a.shelf.Path(it.ID, false)
+	if b, _ := os.ReadFile(p); !bytes.Equal(b, fitted) {
+		t.Fatal("the shelf's knight isn't the version saved with its rig")
 	}
 }
 
@@ -550,6 +586,122 @@ func TestEditingAModelInTheRealStudio(t *testing.T) {
 	size, _, ok := glbMeasure(b)
 	if !ok || size[1] < 1.95 || size[1] > 2.05 {
 		t.Fatalf("the crate after scale 2 is %v tall (it was 1)", size)
+	}
+}
+
+// skinnedGLB is a small rigged character the real Studio can read: a triangle on three joints (hips, spine, head),
+// bound in its rest pose, with one animation turning the spine.
+func skinnedGLB() []byte {
+	var bin bytes.Buffer
+	var views, accs []any
+	add := func(data any, comp int, typ string, count int, minmax ...[]float64) int {
+		for bin.Len()%4 != 0 {
+			bin.WriteByte(0)
+		}
+		off := bin.Len()
+		_ = binary.Write(&bin, binary.LittleEndian, data)
+		views = append(views, map[string]any{"buffer": 0, "byteOffset": off, "byteLength": bin.Len() - off})
+		a := map[string]any{"bufferView": len(views) - 1, "componentType": comp, "type": typ, "count": count}
+		if len(minmax) == 2 {
+			a["min"], a["max"] = minmax[0], minmax[1]
+		}
+		accs = append(accs, a)
+		return len(accs) - 1
+	}
+	pos := add([]float32{-0.2, 0, 0, 0.2, 0, 0, 0, 1.8, 0}, 5126, "VEC3", 3, []float64{-0.2, 0, 0}, []float64{0.2, 1.8, 0})
+	joints := add([]uint8{0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0}, 5121, "VEC4", 3)
+	weights := add([]float32{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, 5126, "VEC4", 3)
+	ident := func(y float32) []float32 { return []float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -y, 0, 1} }
+	ibm := add(append(append(ident(0), ident(1)...), ident(2)...), 5126, "MAT4", 3)
+	idx := add([]uint16{0, 1, 2}, 5123, "SCALAR", 3)
+	times := add([]float32{0, 1}, 5126, "SCALAR", 2, []float64{0}, []float64{1})
+	rots := add([]float32{0, 0, 0, 1, 0, 0, 0.3826834, 0.9238795}, 5126, "VEC4", 2)
+	for bin.Len()%4 != 0 {
+		bin.WriteByte(0)
+	}
+	doc := map[string]any{
+		"asset": map[string]string{"version": "2.0"}, "scene": 0, "scenes": []any{map[string]any{"nodes": []int{0, 3}}},
+		"nodes": []any{map[string]any{"name": "hips", "children": []int{1}}, map[string]any{"name": "spine", "translation": []float64{0, 1, 0}, "children": []int{2}},
+			map[string]any{"name": "head", "translation": []float64{0, 1, 0}}, map[string]any{"name": "body", "mesh": 0, "skin": 0}},
+		"meshes": []any{map[string]any{"name": "body", "primitives": []any{map[string]any{"attributes": map[string]int{"POSITION": pos, "JOINTS_0": joints, "WEIGHTS_0": weights}, "indices": idx}}}},
+		"skins":  []any{map[string]any{"joints": []int{0, 1, 2}, "inverseBindMatrices": ibm}},
+		"animations": []any{map[string]any{"name": "Idle", "samplers": []any{map[string]any{"input": times, "output": rots}},
+			"channels": []any{map[string]any{"sampler": 0, "target": map[string]any{"node": 1, "path": "rotation"}}}}},
+		"buffers": []any{map[string]any{"byteLength": bin.Len()}}, "bufferViews": views, "accessors": accs,
+	}
+	js, _ := json.Marshal(doc)
+	for len(js)%4 != 0 {
+		js = append(js, ' ')
+	}
+	var b bytes.Buffer
+	b.WriteString("glTF")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(2))
+	_ = binary.Write(&b, binary.LittleEndian, uint32(12+8+len(js)+8+bin.Len()))
+	_ = binary.Write(&b, binary.LittleEndian, uint32(len(js)))
+	b.WriteString("JSON")
+	b.Write(js)
+	_ = binary.Write(&b, binary.LittleEndian, uint32(bin.Len()))
+	b.WriteString("BIN\x00")
+	b.Write(bin.Bytes())
+	return b.Bytes()
+}
+
+// A rigged character in the real Studio, when Chimera3D has the Rig tools: it keeps its skeleton, a bone command
+// runs, and the save that reaches the game's file and the shelf is still rigged, with its names and animation.
+func TestEditingARiggedCharacterInTheRealStudio(t *testing.T) {
+	e := NewEdit3D(nil, t.TempDir())
+	if _, _, why := e.find(); why != "" {
+		t.Skip(why)
+	}
+	t.Setenv("CHIMERA3D_DATA", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(a.edit3d.Stop)
+	folder := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(folder, "characters"), 0o755))
+	orig := skinnedGLB()
+	if b, n := glbRig(orig); b != 3 || n != 1 {
+		t.Fatalf("the test character: %d bones, %d animations", b, n)
+	}
+	must(t, os.WriteFile(filepath.Join(folder, "characters", "body.glb"), orig, 0o644))
+	sess := a.sessions.New()
+	sess.Folder = folder
+	must(t, a.sessions.Save(sess))
+	it, err := a.shelf.Add(assetMade{assetAsk: assetAsk{Name: "body", Kind: kindCharacter, Look: "a stick figure"}, Data: orig, MIME: "model/gltf-binary"})
+	must(t, err)
+	open, err := a.edit3d.Open(t.Context(), edit3dOpenReq{Shelf: it.ID}, windowOrigins("127.0.0.1:7470"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !open.KeepsRig {
+		t.Skip("this Chimera3D keeps meshes only (no Rig tools)")
+	}
+	run, err := a.edit3d.call(t.Context(), "POST", "/api/run", map[string]any{"lines": []string{"bone body spine move 0,0,0.1"}})
+	if err != nil || run["ok"] != true {
+		t.Fatalf("run: %v %v", run, err)
+	}
+	if sv, err := a.edit3d.call(t.Context(), "POST", "/api/save", map[string]any{}); err != nil || sv["ok"] != true {
+		t.Fatalf("save: %v %v", sv, err)
+	}
+	saved, err := a.edit3d.Saved(open.ID, "", false, false)
+	if err != nil || !saved.OK || saved.RigLost || len(saved.Wrote) != 1 {
+		t.Fatalf("saved: %+v %v", saved, err)
+	}
+	p, _ := a.shelf.Path(it.ID, false)
+	b, err := os.ReadFile(p)
+	must(t, err)
+	if bones, anims := glbRig(b); bones != 3 || anims != 1 || bytes.Equal(b, orig) {
+		t.Fatalf("the shelf's character after the bone edit: %d bones, %d animations, changed %v", bones, anims, !bytes.Equal(b, orig))
+	}
+	d, ok := glbDoc(b)
+	if !ok {
+		t.Fatal("the saved character isn't a GLB")
+	}
+	var names []string
+	for _, n := range d.Nodes {
+		names = append(names, n.Name)
+	}
+	if !slices.Contains(names, "hips") || !slices.Contains(names, "spine") || !slices.Contains(names, "body") {
+		t.Fatalf("its node names (games find bones by name): %v", names)
 	}
 }
 

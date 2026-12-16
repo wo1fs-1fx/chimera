@@ -929,6 +929,7 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .e3-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .e3-shelf { display: inline-flex; align-items: center; gap: 6px; color: var(--pewter); font-size: 12.5px; cursor: pointer; max-width: 360px; }
 .edit3d-dlg .e3-note { flex: none; margin: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(232, 178, 92, .35); background: rgba(232, 178, 92, .08); color: var(--silver); font-size: 12.5px; }
+.edit3d-dlg .e3-note.info { border-color: rgba(110, 190, 230, .35); background: rgba(110, 190, 230, .08); }
 .e3-frame { flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 12px; border: 1px solid var(--edge); background: #16181b; display: grid; }
 .e3-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
 .e3-frame > p { place-self: center; padding: 20px; max-width: 640px; text-align: center; }
