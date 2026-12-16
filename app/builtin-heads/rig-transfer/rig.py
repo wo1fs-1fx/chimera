@@ -11,13 +11,18 @@ result.json beside job.json.
 1. Turns, scales and moves the mesh to where the template stands. A picture drawn over the
    template's own (same frame) is placed pixel for pixel, so a helmet or a plume doesn't shrink
    the body.
-2. Copies each vertex's bone weights from the nearest point of the template's body facing the
-   same way, cuts faces that fuse a forearm or hand to the hips or legs, evens the weights out,
-   gives most of each finger bone's weight to its hand (FINGER_KEEP) and keeps the four strongest
-   (all three.js uses).
-3. Paints the front from the picture; the sides and back take the colours spread from the front
+2. Measures each arm and turns the template's to lie inside it: the upper arm down when the
+   character holds its arms lower than the template's T-pose (an A-pose), the forearm when the
+   hand lies off the template's hand (fit_arms).
+3. Copies each vertex's bone weights from the nearest point of the template's body (turned so)
+   facing the same way, cuts faces that fuse a forearm or hand to the hips or legs, evens the
+   weights out, gives most of each finger bone's weight to its hand (FINGER_KEEP) and keeps the
+   four strongest (all three.js uses).
+4. Paints the front from the picture; the sides and back take the colours spread from the front
    over the surface. Baked into one matte texture.
-4. Exports a GLB with the template's animations, and a sheet of poses."""
+5. Bakes the arms' turn into the mesh, so it stands in the template's own rest pose, which the
+   animations start from (straighten).
+6. Exports a GLB with the template's animations, and a sheet of poses."""
 import json, math, os, sys
 
 import bmesh
@@ -40,6 +45,25 @@ MOST = 40000  # triangles kept of the 3D Head's shape
 # all of it to the hand left shards at the wrist (Dec 8).
 FINGER_KEEP = 0.35
 FINGER_WORDS = ("thumb", "index", "middle", "ring", "pinky")
+# A drawing seldom keeps the template's T-pose. Of the 23 characters on Chimera's shelf (Dec 15),
+# 4 held their arms down (an A-pose: fitted, their upper arms turned 36 to 72 degrees), so the
+# T-pose arm bones stuck out past the arms and the hands took the thighs' weights; 9 more held them
+# out but turned their forearms 18 to 44 degrees off the template's (forward on 8), leaving the hand
+# joints up to 25 cm behind the hands. So each arm is measured before the weights are copied
+# (fit_arms). GATE: an arm whose template forearm and hand already lie over the mesh's arm, seen
+# from the front, keeps the template's angle (the share was 0 to 0.11 for the 4 held down, 0.79 or
+# more for the rest; without it a knight's tabard and the tidecaller's second pair of arms pulled
+# their arms 50 to 72 degrees down). DROP_GAIN: the mesh's points beside the shoulder must then lie
+# that much nearer the template with its arm turned than as it is (28 to 76% for the 4). HAND_OFF:
+# metres, on average, the forearm's end and the hand stand outside the mesh before the forearm is
+# turned (at most 0.3 mm on the 20 arms whose hands lie on their joints, 6.8 to 113 mm on the other
+# 26). DEEP: deeper inside than this earns a forearm nothing more, so a hand isn't drawn into a
+# thigh it touches.
+GATE = 0.7
+DROP_GAIN = 0.1
+HAND_OFF = 0.005
+DEEP = 0.04
+FRONT, BELOW = Vector((0, -1, 0)), Vector((0, 0, -1))
 
 
 def progress(fraction, message):
@@ -137,6 +161,88 @@ def hands_of(rig):
     return out
 
 
+def turning(axis, degrees, pivot):
+    """A 4x4 that turns about axis through pivot."""
+    m = np.array(Matrix.Rotation(math.radians(degrees), 4, Vector(axis).normalized()))
+    m[:3, 3] = np.asarray(pivot) - m[:3, :3] @ np.asarray(pivot)
+    return m
+
+
+def moved(m, points):
+    return points @ m[:3, :3].T + m[:3, 3]
+
+
+class Arm:
+    """One of the template's arms: its hand (a bone named for a hand, not a finger, whose parent
+    isn't a hand: hand_l, LeftHand), the forearm and upper arm above it (passing twist bones), and
+    their joints at rest."""
+
+    def __init__(self, rig, hand):
+        def above(b):
+            b = b.parent
+            while b is not None and any(w in b.name.lower() for w in ("twist", "roll")):
+                b = b.parent
+            return b
+
+        self.fore = above(hand)
+        self.upper = above(self.fore) if self.fore else None
+        if self.upper is None or (self.upper.tail_local - self.fore.head_local).length > 0.25 * self.upper.length:
+            raise ValueError("no arm above " + hand.name)  # an IK helper's chain, say
+        mw = rig.matrix_world
+
+        def at(v):
+            return np.array(mw @ v)
+
+        self.shoulder, self.elbow, self.wrist = at(self.upper.head_local), at(self.fore.head_local), at(hand.head_local)
+        knuckles = [c.head_local for c in hand.children
+                    if any(w in c.name.lower() for w in FINGER_WORDS) and "thumb" not in c.name.lower()]
+        self.end = at(sum(knuckles, Vector()) / len(knuckles)) if knuckles else at(hand.tail_local)
+        self.side = 1.0 if self.wrist[0] > 0 else -1.0
+
+        def below(b):
+            out, todo = set(), [b]
+            while todo:
+                x = todo.pop()
+                out.add(x.name)
+                todo += list(x.children)
+            return out
+
+        self.upper_bones, self.fore_bones = below(self.upper), below(self.fore)
+
+    def turns(self, down=0.0, forward=0.0, bend=0.0):
+        """The upper arm's and the forearm's 4x4s: the whole arm turned down about the front axis
+        at the shoulder, after the forearm is turned forward (towards the front) and down at the
+        elbow. Negative degrees turn the other way."""
+        up, fore = Vector(self.elbow - self.shoulder), Vector(self.wrist - self.elbow)
+        mu = turning(up.cross(BELOW), down, self.shoulder)
+        mf = turning(fore.cross(FRONT), forward, self.elbow) @ turning(fore.cross(BELOW), bend, self.elbow)
+        return mu, mu @ mf
+
+    def chain(self, mu, mf, step=0.02):
+        """Points every 2 cm along the turned bones: (upper arm, forearm, hand to its knuckles)."""
+        parts = []
+        for a, b, m in ((self.shoulder, self.elbow, mu), (self.elbow, self.wrist, mf), (self.wrist, self.end, mf)):
+            n = max(2, int(np.linalg.norm(b - a) / step) + 1)
+            parts.append(moved(m, a + (b - a) * np.linspace(0, 1, n)[:, None]))
+        return parts
+
+
+def arms_of(rig):
+    """{1: the left arm, -1: the right} (left is +x, as the template faces -y), or {} for a
+    skeleton with no two arms to fit."""
+    arms = {}
+    for b in rig.data.bones:
+        name = b.name.lower()
+        if "hand" not in name or any(w in name for w in FINGER_WORDS) or (b.parent and "hand" in b.parent.name.lower()):
+            continue
+        try:
+            arm = Arm(rig, b)
+        except ValueError:
+            continue
+        arms[arm.side] = arm
+    return arms if len(arms) == 2 else {}
+
+
 class Source:
     """The template body's surface with its bone weights, for nearest-point lookups."""
 
@@ -157,6 +263,28 @@ class Source:
         self.tris = [t for t in tris if all(self.weights[i] for i in t)]
         self.bvh = BVHTree.FromPolygons(self.points, self.tris)
         self.hand_of = hands_of(rig)
+        self.rest = np.array(self.points, dtype=np.float64)
+        self.arms = arms_of(rig)
+        self.share = {}  # side: (how much each point follows the upper arm, and the forearm)
+        total = np.array([sum(w.values()) for w in self.weights]) + 1e-12
+        for side, arm in self.arms.items():
+            up = np.array([sum(v for k, v in w.items() if k in arm.upper_bones) for w in self.weights])
+            fore = np.array([sum(v for k, v in w.items() if k in arm.fore_bones) for w in self.weights])
+            self.share[side] = (up / total, fore / total)
+
+    def turned(self, turns):
+        """The body's points with the arms turned ({side: (upper arm's 4x4, forearm's)}), each
+        point carried by its own weights, as Blender's armature carries it (linear blending)."""
+        out = self.rest.copy()
+        for side, (mu, mf) in turns.items():
+            up, fore = (s[:, None] for s in self.share[side])
+            out += (up - fore) * (moved(mu, self.rest) - self.rest) + fore * (moved(mf, self.rest) - self.rest)
+        return out
+
+    def turn(self, turns):
+        """Looks up weights on the body with the arms turned from now on."""
+        self.points = [Vector(p) for p in self.turned(turns)]
+        self.bvh = BVHTree.FromPolygons(self.points, self.tris)
 
 
     def nearest(self, p, normal=None):
@@ -245,6 +373,136 @@ def place(ob, source, meta, box, size):
         bpy.ops.mesh.customdata_custom_splitnormals_clear()
     me.update()
     return {"yaw": yaw, "scale": round(float(s), 4), "framed": bool(framed)}
+
+
+def mesh_bvh(me):
+    co = coords(me)
+    me.calc_loop_triangles()
+    return BVHTree.FromPolygons([tuple(p) for p in co], [tuple(t.vertices) for t in me.loop_triangles])
+
+
+def over(bvh, points, tol=0.02):
+    """The share of points that the mesh covers seen from the front (within tol)."""
+    hits = 0
+    for x, _, z in points:
+        hits += any(bvh.ray_cast(Vector((x + dx, -10.0, z + dz)), Vector((0, 1, 0)), 20.0)[0] is not None
+                    for dx, dz in ((0, 0), (tol, 0), (-tol, 0), (0, tol), (0, -tol)))
+    return hits / max(1, len(points))
+
+
+def depths(bvh, points):
+    """Each point's distance outside the mesh (negative inside), by the nearest face's side."""
+    out = []
+    for q in points:
+        q = Vector(q)
+        loc, normal, _, dist = bvh.find_nearest(q)
+        out.append(dist if (q - loc).dot(normal) > 0 else -dist)
+    return np.array(out)
+
+
+def fit_arms(ob, source):
+    """Measures each arm of the placed mesh and turns the template's to lie inside it. Returns
+    {side: (down, forward, bend)} in degrees for the arms it turns, and what it measured.
+
+    The drop is judged from the front, as the template's upper arm turns about the front axis: an
+    arm whose template forearm and hand already lie over the mesh's (GATE) keeps the template's
+    angle. Otherwise the template's arm is turned down to where the mesh's points beside that
+    shoulder lie nearest the template's body, its forearm fitted there (below), and the drop
+    found again with that forearm; it's kept only if those points lie DROP_GAIN nearer than to the
+    untouched body and the forearm and hand then lie over the mesh's arm, else the arm is left as
+    the template has it. The forearm is turned only when its end and the hand stand outside the
+    mesh (HAND_OFF), and only on an upper arm that fits: forward and down to where they lie
+    deepest inside it (up to DEEP), the smallest turn winning a tie."""
+    if not source.arms:
+        return {}, {}
+    co = coords(ob.data).astype(np.float64)
+    mesh = mesh_bvh(ob.data)
+
+    def body(turns):
+        return BVHTree.FromPolygons([tuple(p) for p in source.turned(turns)], source.tris)
+
+    def distance(bvh, points):
+        """The mean distance of points from a body, each counted up to 20 cm."""
+        return float(np.mean([min(0.2, bvh.find_nearest(Vector(p))[3]) for p in points]))
+
+    def forearm(arm, down):
+        """(forward, bend) that puts the forearm's end and the hand inside the mesh, (0, 0) when
+        they lie there already, and how far outside they stand unturned (m)."""
+        def cost(forward, bend):
+            _, fore, hand = arm.chain(*arm.turns(down, forward, bend))
+            d = depths(mesh, np.concatenate([fore[len(fore) // 2:], hand]))
+            return float(np.mean(np.maximum(d, -DEEP))) + 0.01 * (abs(forward) + abs(bend)) / 45, float(np.mean(np.maximum(d - 0.02, 0)))
+
+        off = cost(0, 0)[1]
+        if off <= HAND_OFF:
+            return (0, 0), off
+        tried = {(f, b): cost(f, b)[0] for f in range(-30, 61, 5) for b in range(-40, 41, 5)}
+        f0, b0 = min(tried, key=tried.get)
+        tried.update({(f, b): cost(f, b)[0] for f in range(f0 - 4, f0 + 5) for b in range(b0 - 4, b0 + 5) if (f, b) not in tried})
+        best = min(tried, key=tried.get)
+        return (best if cost(*best)[1] < off / 2 else (0, 0)), off
+
+    facts, beside = {}, {}  # beside: the mesh's points beside each shoulder whose arm doesn't lie as the template's
+    for side, arm in source.arms.items():
+        _, fore, hand = arm.chain(*arm.turns())
+        facts[side] = {"over": round(over(mesh, np.concatenate([fore, hand])), 2)}
+        if facts[side]["over"] < GATE:
+            reach = np.linalg.norm(arm.end - arm.shoulder)
+            near = co[(co[:, 0] * side > 0.6 * abs(arm.shoulder[0])) & (co[:, 2] > arm.shoulder[2] - 1.4 * reach)]
+            beside[side] = near[::max(1, len(near) // 2500)]
+
+    fits = {}
+    if any(len(near) for near in beside.values()):  # arms held lower (or higher): the drop, both turned alike first
+        coarse = {d: body({s: source.arms[s].turns(d) for s in beside}) for d in range(-40, 86, 5)}
+    for side, near in beside.items():
+        if not len(near):
+            continue  # nothing of it beside the shoulder to measure
+        arm = source.arms[side]
+        tried = {d: distance(bvh, near) for d, bvh in coarse.items()}
+        down = min(tried, key=tried.get)
+        fitted = {}  # a forearm off the straight line pulls that drop off: each degree near it, with its forearm fitted
+        for d in range(down - 8, down + 9):
+            turn, _ = forearm(arm, d)
+            fitted[d] = (distance(body({side: arm.turns(d, *turn)}), near), turn)
+        down = min(fitted, key=lambda d: fitted[d][0])
+        turn = fitted[down][1]
+        gain = (tried[0] - fitted[down][0]) / max(tried[0], 1e-9)
+        _, fore, hand = arm.chain(*arm.turns(down, *turn))
+        facts[side].update({"drop": down, "nearer": round(gain, 2), "over_turned": round(over(mesh, np.concatenate([fore, hand])), 2)})
+        if gain >= DROP_GAIN and facts[side]["over_turned"] >= GATE:
+            fits[side] = (down,) + turn
+
+    for side, arm in source.arms.items():
+        if side in beside and side not in fits:
+            continue  # its upper arm fits the template's neither as it is nor turned: left as it was
+        down = fits.get(side, (0,))[0]
+        turn, off = forearm(arm, down)
+        facts[side]["hand_off_mm"] = round(1000 * off, 1)
+        if down or turn != (0, 0):
+            fits[side] = (down,) + turn
+    return fits, {("left" if s > 0 else "right"): dict(f, turned=list(fits.get(s, (0, 0, 0)))) for s, f in facts.items()}
+
+
+def straighten(ob, source, fits):
+    """Bakes the arms' turn into the mesh: each vertex follows its arm bones back to the template's
+    rest pose by its own new weights, as the armature would carry it the other way. The GLB is then
+    bound in the pose the template's animations start from, with no turned bones in it."""
+    me = ob.data
+    co = coords(me).astype(np.float64)
+    names = [g.name for g in ob.vertex_groups]
+    share = {side: (np.zeros(len(co)), np.zeros(len(co))) for side in fits}  # skin() left four weights adding up to 1
+    for v in me.vertices:
+        for g in v.groups:
+            for side, (up, fore) in share.items():
+                up[v.index] += g.weight * (names[g.group] in source.arms[side].upper_bones)
+                fore[v.index] += g.weight * (names[g.group] in source.arms[side].fore_bones)
+    out = co.copy()
+    for side, fit in fits.items():
+        mu, mf = source.arms[side].turns(*fit)
+        up, fore = (s[:, None] for s in share[side])
+        out += (up - fore) * (moved(np.linalg.inv(mu), co) - co) + fore * (moved(np.linalg.inv(mf), co) - co)
+    me.vertices.foreach_set("co", out.astype(np.float32).ravel())
+    me.update()
 
 
 def merged_nodes(me):
@@ -607,10 +865,16 @@ def main():
     image, px, box = cutout_box(job["picture"])
     result = {"verts": len(ob.data.vertices), "faces": len(ob.data.polygons), "made": made}
     result.update(place(ob, source, meta, box, image.size))
+    progress(0.2, "Fitting the arms")
+    fits, result["arms"] = fit_arms(ob, source)
+    if fits:
+        source.turn({side: source.arms[side].turns(*fit) for side, fit in fits.items()})
     progress(0.25, "Copying the skin weights")
     result.update(skin(ob, source))
     progress(0.45, "Painting it from the picture")
-    result.update(paint(ob, image, px, box))
+    result.update(paint(ob, image, px, box))  # while it still stands as in the picture
+    if fits:
+        straighten(ob, source, fits)
     for o in [c for c in rig.children if c.type == "MESH"]:
         bpy.data.objects.remove(o)
     ob.parent = rig

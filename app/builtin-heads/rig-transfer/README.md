@@ -69,11 +69,24 @@ Korea, including to the models it makes.
 
 Hunyuan3D builds the bare shape from the cut-out picture, untextured: the paint comes from the picture
 here. Blender thins it to 40,000 triangles, unwraps it, turns it to face front and places it where
-the template stands (pixel for pixel when the picture was drawn over the template's),
-copies each vertex's bone weights from the nearest point of the template's body, cuts faces that fuse
-a forearm to the hips or legs, gives most of each finger bone's weight to its hand, and keeps four
-weights per vertex. A generated hand's fingers are seldom where the template's are, so its fingers
-curl a third as far as the template's: a fist no longer crumples a mitten hand into a lump, or
-wraps a long claw round on itself. The front is painted from the
-picture, the sides and back from colours spread over the surface, into one matte texture. The
-template's animations come along in the GLB.
+the template stands (pixel for pixel when the picture was drawn over the template's).
+
+A drawing seldom keeps the template's T-pose: the picture Head often draws the arms hanging down
+(an A-pose), or the forearms reaching forward. So each arm is measured first. When the template's
+forearm and hand don't lie over the character's arm, seen from the front, the template's upper arm
+is turned down until its body sits nearest the character's arm; when the forearm's end and the hand
+then stand outside the character's hand, the forearm is turned forward or down until they lie inside
+it. An arm that already fits is left as it is.
+
+Then each vertex's bone weights are copied from the nearest point of the template's body, with its
+arms turned so, faces that fuse a forearm to the hips or legs are cut, most of each finger bone's
+weight goes to its hand, and four weights per vertex are kept. A generated hand's fingers are seldom
+where the template's are, so its fingers curl a third as far as the template's: a fist no longer
+crumples a mitten hand into a lump, or wraps a long claw round on itself. The front is painted from
+the picture, the sides and back from colours spread over the surface, into one matte texture. Last,
+an arm that was turned is turned back with the character's own new weights, so the character stands
+in the template's pose (arms straight out), which the animations start from: its hands swing with
+the hand bones instead of following the thighs. The template's animations come along in the GLB.
+
+A character drawn with four arms (Chimera's arm check redraws those before rigging) is fitted by
+the pair that lies along the template's arms; the other pair can't follow a two-armed skeleton.

@@ -9,8 +9,9 @@ silicon, or a PC (Windows or Linux) with an NVIDIA card.
    Untextured: rig.py paints the character from its picture anyway, so Hunyuan3D's own texturing
    (15 GB more, and a compiled extension) isn't needed.
 2. cutout.py, on the 3D Head's Python, cuts the character out and checks its pose.
-3. rig.py, in Blender, thins the shape to 40,000 triangles, puts the template's skeleton, skinning
-   and animations on it and paints it.
+3. rig.py, in Blender, thins the shape to 40,000 triangles, turns the template's arms to fit the
+   character's (arms held down, forearms off the template's), puts the template's skeleton,
+   skinning and animations on it, paints it and straightens it into the template's pose.
 
 Templates live in templates/<name>/ (built with template.py from a rigged character pack). Chimera
 carries open-male, built from Quaternius's public-domain (CC0) packs; a template built from a paid
@@ -134,6 +135,22 @@ def clock(s):
     return "%dm%02ds" % (s // 60, s % 60) if s >= 60 else "%ds" % s
 
 
+def arms_words(arms):
+    """What the reply says of rig.py's arm fit (result.json's "arms": each arm's turned (down,
+    forward, bend) degrees), and whether the arms were held down: an arm turned 10 degrees or more
+    from the template's, which explains a drawing that doesn't stand like the template."""
+    turned = [a.get("turned") or [0, 0, 0] for a in (arms or {}).values()]
+    dropped = [t[0] for t in turned if abs(t[0]) >= 10]
+    if dropped:
+        mean = sum(dropped) / len(dropped)
+        return (" It held its arms %d degrees %s than the template's, so the rig turned the template's arms to fit them,"
+                " then straightened it into the template's pose, which the animations start from."
+                % (round(abs(mean)), "lower" if mean > 0 else "higher")), True
+    if any(any(t) for t in turned):
+        return " The rig turned the template's %s to meet its hands." % ("arms" if any(t[0] for t in turned) else "forearms"), False
+    return "", False
+
+
 def run_shape(path, req, out_dir, span):
     """Runs the 3D Head's run.py and passes its progress on, squeezed into span."""
     proc = subprocess.Popen([sys.executable, path, out_dir], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -255,7 +272,9 @@ def run(req, out_dir):
                "Save %s_viewer.html and double-click it to watch them; %s_rigged.glb (%.1f MB) is the three.js file."
                % (base.replace("_", " "), name, clock(time.time() - t0), seed, "{:,}".format(result["faces"]), result["bones"],
                   ", ".join(result["clips"]), base, base, size / 1e6))
-    if check.get("coverage", 1) < 0.85:
+    words, dropped = arms_words(result.get("arms"))
+    summary += words
+    if check.get("coverage", 1) < 0.85 and not dropped:  # held-down arms, the usual reason, are fitted now
         summary += (" Warning: it doesn't stand like the template (%d%% of the template's outline is covered), so limbs may bend"
                     " wrongly; draw characters from the template's own picture." % round(100 * check["coverage"]))
     elif not result.get("framed"):
