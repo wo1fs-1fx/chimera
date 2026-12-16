@@ -818,9 +818,17 @@ func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAtta
 	if err != nil {
 		return err
 	}
-	user.Attached, user.FilesNote = describeAttachments(sess.Folder, files, g.app.engines.TextBudget(engine))
+	user.Attached, user.FilesNote = describeAttachmentsWith(sess.Folder, files, g.app.engines.TextBudget(engine), noteExtras{Tools: g.readsFiles(sess, engine)})
 	user.AttachedIn = sess.Folder
 	return nil
+}
+
+// readsFiles says whether the engine's tools read the chat's files: its engines.json entry has
+// them on, and the chat isn't one from before tools (which gets none until it's updated). A
+// chat's first message starts it, with tools.
+func (g *GenManager) readsFiles(sess *Session, engine string) bool {
+	spec, ok := g.app.engines.Spec(engine)
+	return ok && spec.toolsOn() && (sess.Start != nil || len(sess.Messages) == 0)
 }
 
 // engineHistory is the chat as an engine gets it: as chatHistory has it, with each

@@ -149,6 +149,17 @@ var engineToolDefsScroll = swapDefs(engineToolDefsWeb, map[string]string{"check_
 // with look_at's and check_page's in words for a model that sees, as the older twins have them.
 var engineToolDefsSeesScroll = swapDefs(engineToolDefsScroll, map[string]string{"look_at": lookAtSeeingDef, "check_page": checkPageScrollSeeingDef})
 
+// engineToolDefsPDF is tool set 8 (Dec 16, the user's "Yes, build it" after Qwen3.8 Flash Next spent a
+// reply's 60 tool calls failing to read an attached PDF): set 7's fourteen, the same bytes but for
+// read_file's, which says it reads a PDF's words page by page, and look_at's, which looks at a page of
+// a PDF (pdf_read.go). The older sets' read_file reads PDFs too, and their look_at takes a page when
+// it's given one: only these definitions say so. Fixed from its first release, like the others.
+var engineToolDefsPDF = swapDefs(engineToolDefsScroll, map[string]string{"read_file": readFilePDFDef, "look_at": lookAtPDFDef})
+
+// engineToolDefsSeesPDF is set 8 for a chat whose engine sees pictures: its look_at and check_page in
+// words for a model that sees, as the older twins have them.
+var engineToolDefsSeesPDF = swapDefs(engineToolDefsPDF, map[string]string{"look_at": lookAtPDFSeeingDef, "check_page": checkPageScrollSeeingDef})
+
 // engineToolDefsSees is tool set 5 for a chat whose engine sees pictures (Dec 1): set 5's
 // definitions with look_at's and check_page's put in words for a model that sees what they
 // show it (no vision model in between, so no question), the rest the same bytes. It's set
@@ -160,7 +171,11 @@ const (
 	lookAtSeeingDef    = `{"type":"function","function":{"name":"look_at","description":"Look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like): it's shown to you with what this gives back, as a copy at most 1,024 pixels across, so very small details and writing may be lost. An SVG is code: read it with read_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's path in the chat's folder."}},"required":["path"]}}}`
 	checkPageSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load and whether it drew anything (text, a canvas, WebGL), with a screenshot of it shown to you. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."}},"required":["path"]}}}`
 	// Set 7's check_page (Dec 9), and its twin for a model that sees.
-	checkPageScrollDef       = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL), how tall it is and, when there's room for the vision model, what a screenshot of it shows. The screenshot is of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."},"question":{"type":"string","description":"What to ask about the screenshot, like \"Is the start button showing?\". Default: what the page shows and whether anything looks broken."}},"required":["path"]}}}`
+	checkPageScrollDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL), how tall it is and, when there's room for the vision model, what a screenshot of it shows. The screenshot is of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."},"question":{"type":"string","description":"What to ask about the screenshot, like \"Is the start button showing?\". Default: what the page shows and whether anything looks broken."}},"required":["path"]}}}`
+	// Set 8's read_file and look_at (Dec 16), and its look_at for a model that sees.
+	readFilePDFDef           = `{"type":"function","function":{"name":"read_file","description":"Read a text file in this chat's folder: code, pages, Markdown, CSV, JSON, SVG, .obj, .mtl and the like, a Word file's words, or a PDF's words, page by page (a page whose words are only drawn, not text, is read with macOS's text recognition). It gives up to 400 lines at a time; ask for more with start_line.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The file's path in the chat's folder, like \"src/main.js\"."},"start_line":{"type":"integer","description":"The first line to give (1 is the file's first line). Default 1."},"max_lines":{"type":"integer","description":"How many lines to give, up to 2000. Default 400."}},"required":["path"]}}}`
+	lookAtPDFDef             = `{"type":"function","function":{"name":"look_at","description":"Have a vision model on this computer look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like), or at a page of a PDF there, and answer a question about it. You can't see pictures yourself: ask for what you need to know, such as what it shows, its colours, where things are in it or the words in it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's or the PDF's path in the chat's folder."},"page":{"type":"integer","description":"For a PDF: which page to look at (1 is its first). Default 1."},"question":{"type":"string","description":"What to find out about the picture."}},"required":["path","question"]}}}`
+	lookAtPDFSeeingDef       = `{"type":"function","function":{"name":"look_at","description":"Look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like), or at a page of a PDF there: it's shown to you with what this gives back, as a copy at most 1,024 pixels across, so very small details and writing may be lost (read_file gives a PDF's words). An SVG is code: read it with read_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's or the PDF's path in the chat's folder."},"page":{"type":"integer","description":"For a PDF: which page to look at (1 is its first). Default 1."}},"required":["path"]}}}`
 	checkPageScrollSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL) and how tall it is, with a screenshot of it shown to you: of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."}},"required":["path"]}}}`
 )
 
@@ -192,10 +207,10 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 7 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 8 have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
@@ -208,6 +223,7 @@ const (
 	toolSetAssets = 5 // and make_assets, asset_status (Nov 30)
 	toolSetWeb    = 6 // and web_search, read_url (Dec 2)
 	toolSetScroll = 7 // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
+	toolSetPDF    = 8 // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
 )
 
 var toolSetNames = map[int][]string{
@@ -218,11 +234,14 @@ var toolSetNames = map[int][]string{
 	toolSetAssets: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status"},
 	toolSetWeb:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 	toolSetScroll: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetPDF:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetPDF:
+		return engineToolDefsPDF
 	case toolSetScroll:
 		return engineToolDefsScroll
 	case toolSetWeb:
@@ -253,6 +272,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetPDF:
+			return engineToolDefsSeesPDF
 		case toolSetScroll:
 			return engineToolDefsSeesScroll
 		case toolSetWeb:
@@ -394,6 +415,8 @@ type toolArgs struct {
 	Text      string   `json:"text"`
 	Regex     flexBool `json:"regex"`
 	Question  string   `json:"question"`
+	// look_at's page of a PDF (tool set 8 says so; the older sets' look_at takes it when given)
+	Page flexInt `json:"page"`
 	// write_file
 	Content string `json:"content"`
 	Mode    string `json:"mode"`
@@ -528,7 +551,7 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	case "list_files":
 		return ts.list(a)
 	case "read_file":
-		return ts.read(a)
+		return ts.read(ctx, a)
 	case "search_files":
 		return ts.search(ctx, a)
 	case "look_at":
@@ -573,6 +596,9 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 	case "search_files":
 		return fmt.Sprintf("Searching the folder for %q…", shortLine(a.Text, 60))
 	case "look_at":
+		if a.Page > 0 && strings.EqualFold(path.Ext(p), ".pdf") {
+			p = fmt.Sprintf("page %d of %s", a.Page, p)
+		}
 		if vision != "" {
 			return "Looking at " + p + " with " + vision + "…"
 		}
@@ -953,7 +979,7 @@ func quickFacts(full, rel string, size int64) fileFacts {
 	if x.Words != "" { // a Word file: its words aren't in a listing, read_file gives them
 		x.Detail, x.Words = "read_file gives its words", ""
 	}
-	return x
+	return pdfToolFacts(x) // a PDF: read_file gives its words too (pdf_read.go)
 }
 
 func model3DByName(rel string) (fileFacts, bool) {
@@ -1018,7 +1044,7 @@ func capResult(s string) string {
 
 // ---------- read_file ----------
 
-func (ts *toolSet) read(a toolArgs) (string, string, bool) {
+func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) {
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
@@ -1047,6 +1073,8 @@ func (ts *toolSet) read(a toolArgs) (string, string, bool) {
 	format := x.Format
 	var src io.Reader
 	switch {
+	case x.Format == "PDF": // its words, page by page (pdf_read.go)
+		return ts.readPDF(ctx, full, rel, start, want)
 	case x.Format == "Word":
 		words := docxWords(full)
 		if words == "" {
@@ -1217,6 +1245,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		inFiles     = map[string]bool{}
 		read        int64
 		texts, big  int
+		pdfs        int // PDFs passed over: read_file gives their words (pdf_read.go)
 		stopped     string
 		perFile     = map[string]int{}
 		searchedOne = false
@@ -1240,6 +1269,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			return
 		}
 		head := readHead(p, 8<<10)
+		if bytes.HasPrefix(head, []byte("%PDF-")) { // its syntax isn't its words, even when it reads as text
+			pdfs++
+			return
+		}
 		if !looksText(head) {
 			return
 		}
@@ -1326,6 +1359,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if big > 0 {
 			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
 		}
+		msg += pdfsNotSearched(pdfs, "")
 		if stopped != "" {
 			msg += " The search " + stopped + "."
 		}
@@ -1338,6 +1372,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	if big > 0 {
 		out += fmt.Sprintf("\n[Chimera: %s over %s weren't searched.]", countOf(big, "file", "files"), humanBytes(textMax))
+	}
+	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
+		out += n
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
 }
@@ -1374,21 +1411,18 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which picture: look_at needs its path in the chat's folder.", "Asked to look at a picture without saying which", true
 	}
-	q := strings.TrimSpace(a.Question)
-	if q == "" {
-		q = "What does this picture show?"
-	}
 	full, rel, err := ts.where(a.Path)
 	if err != nil {
 		return err.Error(), "Couldn't look at " + shownPath(rel, false), true
 	}
-	shownQ := fmt.Sprintf("Looked at `%s`: %s", rel, shortLine(q, 90))
 	st, err := os.Stat(full)
 	if err != nil || st.IsDir() {
 		return fmt.Sprintf("%s is a folder, not a picture.", shownPath(rel, true)), "Couldn't look at " + shownPath(rel, true), true
 	}
 	x := readFacts(full, rel, st.Size(), func(string) bool { return false })
 	switch {
+	case x.Format == "PDF": // a page of it, drawn (pdf_read.go)
+		return ts.lookPDF(ctx, full, rel, a)
 	case x.Kind == "picture" && x.Format == "SVG":
 		return fmt.Sprintf("`%s` is an SVG, which is code: read it with read_file.", rel), "Couldn't look at `" + rel + "`: it's an SVG", true
 	case x.Kind != "picture":
@@ -1398,13 +1432,35 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return msg, "Couldn't look at `" + rel + "`: it isn't a picture", true
 	}
-	if ts.showsPictures() {
-		return ts.showPicture(ctx, full, rel, x, st.Size(), a)
+	return ts.lookAt(ctx, lookTarget{full: full, name: "`" + rel + "`", what: factsWords(x, st.Size(), 1), x: x, size: st.Size()}, a)
+}
+
+// lookTarget is what look_at looks at: a picture in the chat's folder, or a PDF's page drawn as
+// one (lookPDF).
+type lookTarget struct {
+	full  string    // the picture's file (a PDF's page: drawn into a temporary PNG)
+	name  string    // how the answers name it: "`logo.png`", or "page 3 of `spec.pdf`"
+	what  string    // what it is, in the answers: a picture's facts (factsWords)
+	x     fileFacts // the picture's facts
+	size  int64
+	page  int  // a PDF's page (0: a picture)
+	first bool // the page is a PDF's first, looked at since no page was given
+}
+
+// lookAt looks at a target: shows it to a model that sees, or has the vision model answer about it.
+func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string, string, bool) {
+	q := strings.TrimSpace(a.Question)
+	if q == "" {
+		q = "What does this picture show?"
 	}
+	if ts.showsPictures() {
+		return ts.showPicture(ctx, t, a)
+	}
+	shownQ := fmt.Sprintf("Looked at %s: %s", t.name, shortLine(q, 90))
 	m, ok := ts.app.describeModel()
 	if !ok {
 		return "There's no vision model on this computer to look with (Chimera looks with qwen3.8 from Ollama), so nothing looked at it.",
-			"Couldn't look at `" + rel + "`: no vision model here", true
+			"Couldn't look at " + t.name + ": no vision model here", true
 	}
 	client := ts.app.ollama.Client()
 	loaded := visionLoaded(ctx, client, m.Name, ts.looker)
@@ -1413,16 +1469,19 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 		// not counting the engine's own idle memory (roomBesideEngines).
 		if ok, why := ts.app.roomBesideEngines(m.SizeBytes); !ok {
 			ts.noLook = noLookWhy
-			return ts.noRoomToLook(rel, full, m.Name, why),
-				fmt.Sprintf("Couldn't look at `%s`: no room in memory for %s", rel, m.Name), true
+			return ts.noRoomToLook(t, m.Name, why),
+				fmt.Sprintf("Couldn't look at %s: no room in memory for %s", t.name, m.Name), true
 		}
 	}
-	data, filled, _, err := visionCopy(ctx, full, x)
+	data, filled, _, err := visionCopy(ctx, t.full, t.x)
 	if err != nil {
-		return fmt.Sprintf("`%s` (%s) couldn't be looked at: %v.", rel, factsWords(x, st.Size(), 1), strings.TrimSuffix(err.Error(), ".")),
-			"Couldn't look at `" + rel + "`", true
+		return fmt.Sprintf("%s (%s) couldn't be looked at: %v.", upperFirst(t.name), t.what, strings.TrimSuffix(err.Error(), ".")),
+			"Couldn't look at " + t.name, true
 	}
 	prompt := q
+	if t.page > 0 {
+		prompt += "\n(The picture is a page of a PDF document, drawn as it shows.)"
+	}
 	if filled != "" {
 		prompt += fmt.Sprintf(describeFilled, filled)
 	}
@@ -1435,20 +1494,28 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return "Stopped.", "Stopped looking at `" + rel + "`", true
+			return "Stopped.", "Stopped looking at " + t.name, true
 		}
-		return fmt.Sprintf("%s couldn't answer about `%s`: %v.", m.Name, rel, strings.TrimSuffix(err.Error(), ".")), "Couldn't look at `" + rel + "`", true
+		return fmt.Sprintf("%s couldn't answer about %s: %v.", m.Name, t.name, strings.TrimSuffix(err.Error(), ".")), "Couldn't look at " + t.name, true
 	}
 	ts.noLook = "" // it's loaded now: looks work again in this reply
 	ans = strings.TrimSpace(ans)
 	if ans == "" {
-		return fmt.Sprintf("%s said nothing about `%s`.", m.Name, rel), shownQ, true
+		return fmt.Sprintf("%s said nothing about %s.", m.Name, t.name), shownQ, true
 	}
 	how := fmt.Sprintf("shown to it at most %d pixels across", describePx)
 	if filled != "" {
 		how += fmt.Sprintf(", its see-through parts on %s grey", filled)
 	}
-	return capResult(fmt.Sprintf("%s, a vision model on this computer, looked at `%s` (%s; %s) and answered:\n%s", m.Name, rel, factsWords(x, st.Size(), 1), how, ans)), shownQ, false
+	return capResult(fmt.Sprintf("%s, a vision model on this computer, looked at %s (%s; %s) and answered:\n%s", m.Name, t.name, t.what, how, ans) + t.firstPage()), shownQ, false
+}
+
+// firstPage is what a look at a PDF's first page adds when no page was given.
+func (t lookTarget) firstPage() string {
+	if !t.first {
+		return ""
+	}
+	return "\n[Chimera: no page was given, so that's its first page; look_at takes page for another.]"
 }
 
 // showPicture is look_at in a chat whose engine sees (Dec 1): the picture itself goes back to
@@ -1456,45 +1523,48 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 // every later turn sends the same bytes. No vision model looks, so there's no room to wait
 // for. A picture this reply showed already isn't sent again. When the chat sees and this
 // reply's server can't (ts.blind), it says so.
-func (ts *toolSet) showPicture(ctx context.Context, full, rel string, x fileFacts, size int64, a toolArgs) (string, string, bool) {
-	shown := "Looked at `" + rel + "`"
+func (ts *toolSet) showPicture(ctx context.Context, t lookTarget, a toolArgs) (string, string, bool) {
+	shown := "Looked at " + t.name
 	if q := strings.TrimSpace(a.Question); q != "" {
 		shown += ": " + shortLine(q, 90)
 	}
 	if !ts.sees {
-		return fmt.Sprintf("`%s` can't be shown to you in this reply: %s. Go on without what it shows, and say in your answer that you couldn't see it.", rel, strings.TrimSuffix(ts.blind, ".")),
-			"Couldn't show `" + rel + "`: " + ts.engine + " can't see pictures in this reply", true
+		return fmt.Sprintf("%s can't be shown to you in this reply: %s. Go on without what it shows, and say in your answer that you couldn't see it.", upperFirst(t.name), strings.TrimSuffix(ts.blind, ".")),
+			"Couldn't show " + t.name + ": " + ts.engine + " can't see pictures in this reply", true
 	}
-	data, w, h, filled, err := engineCopy(ctx, full, x)
+	data, w, h, filled, err := engineCopy(ctx, t.full, t.x)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "Stopped.", "Stopped looking at `" + rel + "`", true
+			return "Stopped.", "Stopped looking at " + t.name, true
 		}
-		return fmt.Sprintf("`%s` (%s) can't be shown to you: %v.", rel, factsWords(x, size, 1), strings.TrimSuffix(err.Error(), ".")), "Couldn't show `" + rel + "`", true
+		return fmt.Sprintf("%s (%s) can't be shown to you: %v.", upperFirst(t.name), t.what, strings.TrimSuffix(err.Error(), ".")), "Couldn't show " + t.name, true
 	}
 	p, err := ts.pictures.keep(data, w, h, filled, ts.limit)
 	if err != nil {
-		return fmt.Sprintf("`%s` can't be shown to you: Chimera couldn't keep its copy with the chat (%v).", rel, err), "Couldn't show `" + rel + "`", true
+		return fmt.Sprintf("%s can't be shown to you: Chimera couldn't keep its copy with the chat (%v).", upperFirst(t.name), err), "Couldn't show " + t.name, true
 	}
 	if ts.shown == nil {
 		ts.shown = map[string]string{}
 	}
 	switch was, ok := ts.shown[p.Sum]; {
-	case ok && was == "`"+rel+"`":
-		return fmt.Sprintf("`%s` was shown to you earlier in this reply, above: look at it there.", rel), shown, false
+	case ok && was == t.name:
+		return fmt.Sprintf("%s was shown to you earlier in this reply, above: look at it there.", upperFirst(t.name)), shown, false
 	case ok:
-		return fmt.Sprintf("`%s` is the same picture as %s, which was shown to you earlier in this reply, above: look at it there.", rel, was), shown, false
+		return fmt.Sprintf("%s is the same picture as %s, which was shown to you earlier in this reply, above: look at it there.", upperFirst(t.name), was), shown, false
 	}
-	ts.shown[p.Sum] = "`" + rel + "`"
+	ts.shown[p.Sum] = t.name
 	ts.lastPic = &p
-	text := fmt.Sprintf("Above is `%s` (%s), shown to you at %d × %d pixels", rel, factsWords(x, size, 1), w, h)
-	if x.Frames > 1 {
+	text := fmt.Sprintf("Above is %s (%s), shown to you at %d × %d pixels", t.name, t.what, w, h)
+	if t.x.Frames > 1 {
 		text += ", its first frame"
 	}
 	if filled != "" {
 		text += fmt.Sprintf(". Its see-through parts are filled with plain %s grey, which isn't part of the picture", filled)
 	}
-	return text + ".", shown, false
+	if t.page > 0 {
+		text += ". Small writing may not be readable at that size: read_file gives the page's words"
+	}
+	return text + "." + t.firstPage(), shown, false
 }
 
 // noLookWhy is what read_file, list_files and run_script say after a look had no room.
@@ -1508,10 +1578,11 @@ const noLookWhy = "the vision model has no room in memory beside you"
 // sized as it started; but another chat or a job lent here can still load the vision model,
 // or end and free memory, so look_at checks again each time), that nothing else can look
 // meanwhile, and what to go on with: the line Chimera's descriptions keep for this picture,
-// if there is one, or nothing, with how the person can have it described.
-func (ts *toolSet) noRoomToLook(rel, full, model, why string) string {
+// if there is one, or nothing, with how the person can have it described. A PDF's page has
+// read_file's words to go on with.
+func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Nothing looked at `%s`: the vision model, %s, has no room in memory beside you, %s (%s). ", rel, model, ts.engine, why)
+	fmt.Fprintf(&b, "Nothing looked at %s: the vision model, %s, has no room in memory beside you, %s (%s). ", t.name, model, ts.engine, why)
 	b.WriteString("That's unlikely to change before this reply ends, so don't call look_at again in it.")
 	var others []string
 	if inToolSet(ts.set, "check_page") {
@@ -1524,12 +1595,14 @@ func (ts *toolSet) noRoomToLook(rel, full, model, why string) string {
 		b.WriteString(" Nothing else can look for you meanwhile: " + strings.Join(others, ", and ") + ".")
 	}
 	seen := ""
-	if ts.app != nil && ts.app.dataDir != "" {
-		if sum := fileSum(full); sum != "" {
+	if t.page == 0 && ts.app != nil && ts.app.dataDir != "" {
+		if sum := fileSum(t.full); sum != "" {
 			seen, _ = seenCacheFor(ts.app.dataDir).get(model, sum)
 		}
 	}
 	switch {
+	case t.page > 0:
+		b.WriteString(" Go on without how the page looks (read_file gives its words), and say in your answer that it wasn't looked at.")
 	case seen != "":
 		// Attaching it again would bring back the same line (the cache), so no Stop for that.
 		fmt.Fprintf(&b, " Chimera had %s describe it before, when it was attached here or in another chat: \"What it shows: %s.\" That line is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen), "."))

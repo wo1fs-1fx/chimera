@@ -274,6 +274,16 @@ has(connectors(seven, onSet(5, fourteen.slice(0, 12))), ["It started with 12 too
 check(!connectors(seven, onSet(6, fourteen, { note_for: "ds" })).includes("scroll down"), "a chat begun on another engine (its next reply starts it anew)");
 check(!connectors({ ...seven, tool_set: 6 }, onSet(6)).includes('data-rail-act="update"'), "an engine whose newest set is 6");
 check(!connectors(seven, onSet(6, fourteen, { tools: false })).includes("scroll down"), "a chat without its tools");
+// Tool set 8 (Dec 16) has set 7's names, with a read_file and a look_at that say they read PDFs
+// (pdf_read.go): an older chat is offered the update by the set's number too.
+const eight = { ...seven, tool_set: 8 };
+has(connectors(eight, onSet(7)), ["Its look_at can't be asked for a PDF's page: updating it lets look_at look at a PDF's pages. Fake Next then reads the whole chat again once.", 'data-rail-act="update"'], "a set 7 chat");
+has(connectors(eight, onSet(6)), ["Its check_page sees only the top of a page: updating it lets check_page scroll down one, lets look_at look at a PDF's pages. "], "a set 6 chat, with a set 8 engine");
+has(connectors(eight, onSet(5, fourteen.slice(0, 12))), ["It started with 12 tools: updating it adds web_search and read_url, lets check_page scroll down its pages, lets look_at look at a PDF's pages. "], "a set 5 chat, with a set 8 engine");
+h = connectors(eight, onSet(8));
+check(!h.includes('data-rail-act="update"') && !h.includes("PDF's page"), `a set 8 chat: nothing to update: ${h}`);
+check(!connectors(eight, onSet(7, fourteen, { note_for: "ds" })).includes("PDF's page"), "a set 7 chat begun on another engine");
+check(rowOf(connectors(eight, onSet(8)), "read_file").includes("reads files, PDFs too"), "read_file's row");
 
 // ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
 const span = (eng, sess, pictures = true) => {

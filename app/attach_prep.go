@@ -100,6 +100,7 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 	case p.describe && ctx.Err() == nil:
 		notes = append(notes, a.describePictures(ctx, engine, folder, files, &ex, p.free, status)...)
 	}
+	ex.Tools = g.readsFiles(sess, engine)
 	files, note := describeAttachmentsWith(folder, files, a.engines.TextBudget(engine), ex)
 	if note == user.FilesNote && len(files) == len(user.Attached) {
 		changed := false

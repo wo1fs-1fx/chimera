@@ -2935,6 +2935,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentencePDF):
+		return toolSetPDF
 	case strings.Contains(note, toolsSentenceScroll):
 		return toolSetScroll
 	case strings.Contains(note, toolsSentenceWeb):
@@ -3797,13 +3799,15 @@ const (
 	toolsSentenceWeb    = "You have fourteen tools"
 	// Set 7 has set 6's fourteen, so its words differ otherwise, and don't hold set 6's.
 	toolsSentenceScroll = "You have these fourteen tools"
+	// Set 8 has them too: words no older note holds (Dec 16).
+	toolsSentencePDF = "Here are your fourteen tools"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll:
+	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
@@ -3887,10 +3891,18 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 		return ""
 	}
 	look := "look_at has a vision model on this computer look at a picture there and answer your question about it, since you can't see pictures yourself. "
+	read := "read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), "
+	if set >= toolSetPDF { // read_file and look_at read PDFs (pdf_read.go)
+		look = "look_at has a vision model on this computer look at a picture there, or at a page of a PDF, and answer your question about it, since you can't see pictures yourself. "
+		read = "read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like) or a PDF's words, page by page, "
+	}
 	check := "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and what it looks like. "
 	seen := ""
 	if sees && seeingSet(set) {
 		look = "look_at shows you a picture there: it comes back to you as the picture itself, a copy at most 1,024 pixels across. "
+		if set >= toolSetPDF {
+			look = "look_at shows you a picture there, or a page of a PDF: it comes back to you as the picture itself, a copy at most 1,024 pixels across. "
+		}
 		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors and what didn't load, and shows you a screenshot of it. "
 		seen = seesSentence + ", before its words, and the note after it says which you were shown (of a numbered run or a turntable, its first frame); look_at shows you any other. "
 	}
@@ -3912,6 +3924,9 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 	}
 	if set >= toolSetScroll { // check_page scrolls (engine_tools_page_scroll.go)
 		count = toolsSentenceScroll
+		if set >= toolSetPDF {
+			count = toolsSentencePDF
+		}
 		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load, how tall it is and what it looks like: " +
 			"the window at its top, or scrolled to any part of it, or as much of the page as fits in one picture. "
 		if sees && seeingSet(set) {
@@ -3924,7 +3939,7 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 		"(the person can then ask you to go on)."
 	lines := []string{"You are " + s.Name + ", running on this person's own computer through Chimera, an app on it, not on a cloud service.",
 		room + " Earlier messages may still end with the line they were first sent with.",
-		count + ": list_files lists what's in this chat's folder, read_file reads a text file there (code, pages, Markdown, CSV, JSON, .obj, .mtl and the like), " +
+		count + ": list_files lists what's in this chat's folder, " + read +
 			"search_files finds the lines that hold some text, and " + look +
 			"write_file creates or changes a file in the folder; Chimera keeps the version it replaces, so the person can get it back. " + edit +
 			"run_script runs a Python script from the folder in a sandbox on this computer (in Blender when it imports bpy), in a copy of the folder with no internet: " +

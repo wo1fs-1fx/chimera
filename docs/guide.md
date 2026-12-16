@@ -360,6 +360,7 @@ Each has a switch by the attachments for that message. In the chat, a turntable'
 **Its tools.** In its chat, an engine can work with the chat's folder itself, through these tools (Session → Connectors lists them):
 
 - **list_files**, **read_file** and **search_files** read the folder; **look_at** has `qwen3.8` on your computer answer a question about a picture there (only when there's memory to spare beside the engine, not counting what the engine keeps cached), or shows the picture to an engine that sees.
+- **PDFs**: **read_file** gives a PDF's words page by page, each page marked. A page whose words are only drawn (a scan, or a document printed as pictures) is read by macOS's own text recognition, on your computer with no model or download, and marked as read from its picture: a word can be misread there, a table comes as rows of cells, and a chart's labels come apart from its numbers. **look_at** with a page number draws that page and looks at it (for a chart, say). Reading a PDF needs a Mac with Apple's command line tools, which Chimera uses the first time to build its reader (a few seconds); on Linux and Windows a PDF's words aren't read. Chats that started before December 16 read PDFs too; **Update this chat** tells their model it can look at a page.
 - **write_file** creates or changes a file in the folder. Chimera keeps the old version of anything it replaces, in its data folder under `write-history`. A chat with no folder gets one the first time it writes, and a file the engine wrote in the chat itself, untouched since, can be written over again; a file you put there or changed needs it to say so.
 - **edit_file** changes part of a file there, swapping an exact stretch of its text for new text, so a small fix doesn't mean writing the whole file again (old versions kept the same way).
 - **run_script** runs a Python or Blender script from the folder in the same sandbox as the script checks (no internet, your home folder hidden, writes only to a copy), and copies pictures and models it made into `runs/<n>/` in the folder.
@@ -638,7 +639,7 @@ The memory is kept in the project's `.vmc` folder, or where `--dir` says (`--dir
 
 **Docs** lets a chat's model answer from your own documents and say where each answer came from.
 
-1. **Make a collection** in **Library → Docs**: pick folders or files, or type their paths. Chimera reads PDFs, Word files, Markdown, plain text, code and web pages into short passages and indexes them on this computer. Indexing again only reads the files that changed, and removing a collection never touches your documents.
+1. **Make a collection** in **Library → Docs**: pick folders or files, or type their paths. Chimera reads PDFs (a scanned page by macOS's text recognition), Word files, Markdown, plain text, code and web pages into short passages and indexes them on this computer. Indexing again only reads the files that changed, and removing a collection never touches your documents.
 2. **Turn it on for a chat** in **Session → Docs**. A **Docs** tag by the message box shows it's on.
 3. **Ask.** Each message goes with the best passages from your collections, numbered, and the model is told to answer from them. Its reply cites them as [1], [2]: click one to read the passage, or open its file. **From your docs** under the reply lists what it cited.
 

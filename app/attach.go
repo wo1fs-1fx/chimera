@@ -74,6 +74,9 @@ type noteExtras struct {
 	NotDescribed string // why some pictures have none (the rest weren't looked at)
 	ShownTo      string // the engine that sees, which was shown the pictures marked Seen
 	NotShown     string // why some pictures weren't shown to it (they went by their facts)
+	// Tools: the files go to an engine whose tools read them, so a PDF's line says read_file
+	// gives its words, not that they aren't read (pdf_read.go).
+	Tools bool
 }
 
 func (a *App) uploadDir() string { return filepath.Join(a.dataDir, "uploads") }
@@ -439,6 +442,11 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 		return files, ""
 	}
 	facts := attachFacts(folder, files)
+	if ex.Tools {
+		for i := range facts {
+			facts[i] = pdfToolFacts(facts[i])
+		}
+	}
 	order := attachOrder(files)
 
 	var total, madeBytes int64

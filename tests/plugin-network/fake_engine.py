@@ -26,6 +26,7 @@ attached files Chimera adds after them):
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
             read_file, search_files, look_at, check_page, run_script, web_search,
             read_url, ask_computer;
+            "use look_at <file.pdf> page <n>" looks at a PDF's page;
             "use write_file <path> <text>" writes the text there; "use edit_file
             <path> <old> => <new>" changes it; "use twice <file>"
             reads it, then lists the folder), and once the calls are answered, says
@@ -170,7 +171,8 @@ def tool_calls_for(words, since):
         "list_files": [("list_files", {"path": arg} if arg else {})],
         "read_file": [("read_file", {"path": arg})],
         "search_files": [("search_files", {"text": arg})],
-        "look_at": [("look_at", {"path": arg, "question": "What does it show, and what colours are in it?"})],
+        "look_at": [("look_at", {"path": m.group(1), "page": int(m.group(2)), "question": "What does it show, and what colours are in it?"})]
+        if (m := re.match(r"^(.+) page (\d+)$", arg)) else [("look_at", {"path": arg, "question": "What does it show, and what colours are in it?"})],
         "check_page": [("check_page", {"path": arg, "wait_seconds": 1})],
         "run_script": [("run_script", {"path": arg})],
         "web_search": [("web_search", {"query": arg})],

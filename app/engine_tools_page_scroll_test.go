@@ -47,13 +47,14 @@ func TestToolSetSixStaysAsItWent(t *testing.T) {
 
 // Set 7 is set 6's fourteen, the same bytes but for check_page's, which scrolls and says how tall
 // the page is; its seeing twin swaps look_at's and check_page's; its note counts the same fourteen
-// in words of its own, which no older note holds. New chats get it. Fixed from its first release.
+// in words of its own, which no older note holds. New chats got it until set 8 (Dec 16). Fixed from
+// its first release.
 func TestToolSetSeven(t *testing.T) {
 	s := EngineSpec{Name: "Fake Flash"}
 	notes := "Notes the person keeps for their chats follow.\n\nAbout the person (their memory, written by them):\n- I model machines in Blender 5.2"
 	skills := []string{"- platformer: a side view platform game"}
-	if toolSetVersion != toolSetScroll || toolDefTokens != toolDefTokensFor(toolSetScroll) || !slices.Equal(toolSetNames[toolSetScroll], toolSetNames[toolSetWeb]) {
-		t.Fatalf("new chats: set %d", toolSetVersion)
+	if !slices.Equal(toolSetNames[toolSetScroll], toolSetNames[toolSetWeb]) {
+		t.Fatalf("set 7's names: %v", toolSetNames[toolSetScroll])
 	}
 	type def struct {
 		Function struct {
@@ -115,9 +116,6 @@ func TestToolSetSeven(t *testing.T) {
 		if strings.Contains(old, toolsSentenceScroll) || strings.Contains(old, "how tall it is") || toolSetOfNote(old) != toolSetWeb {
 			t.Errorf("set 6's note took set 7's words (sees %v)", sees)
 		}
-	}
-	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetScroll, nil, "") {
-		t.Error("a new chat's note isn't set 7's")
 	}
 	// Fixed from its first release (Dec 9).
 	for name, c := range map[string]struct{ got, want string }{

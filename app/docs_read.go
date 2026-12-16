@@ -2,18 +2,18 @@ package main
 
 // Reading a Docs collection's files into passages (docs.go). Text, Markdown, reStructuredText,
 // code and data files as they are; web pages without their tags; Word files (docxWords); RTF,
-// older Word and OpenDocument files through macOS's textutil; PDFs through macOS's PDFKit, by
-// a small Swift helper (docs_pdftext.swift) compiled once into the data folder, page by page.
+// older Word and OpenDocument files through macOS's textutil; PDFs page by page, by the Swift
+// helper read_file uses (pdf_read.go): a page's own text, or the words of a page drawn as a
+// picture, read by macOS's text recognition (since Dec 16; until then a scan was left out).
 // A passage is about 1,000 characters, never across a heading or a page, and keeps its file,
 // page, headings and lines, so a reply can cite it and the person can find it.
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"html"
 	"os"
 	"os/exec"
@@ -21,14 +21,10 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
-
-//go:embed docs_pdftext.swift
-var pdfTextSwift string
 
 const (
 	docFileMax     = 60 << 20 // a file read at most
@@ -209,66 +205,29 @@ func webText(s string) string {
 	return strings.TrimSpace(webBlankRe.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
 }
 
-var pdfToolMu sync.Mutex
-
-// pdfTool is the Swift helper, compiled the first time a PDF is read (about 3 s) and kept
-// in the data folder under its source's hash.
-func pdfTool(ctx context.Context, dataDir string) (string, error) {
-	pdfToolMu.Lock()
-	defer pdfToolMu.Unlock()
-	sum := sha256.Sum256([]byte(pdfTextSwift))
-	dir := filepath.Join(dataDir, "docs", "bin")
-	bin := filepath.Join(dir, "pdftext-"+hex.EncodeToString(sum[:6]))
-	if fileExists(bin) {
-		return bin, nil
-	}
-	swiftc, err := exec.LookPath("swiftc")
-	if err != nil {
-		return "", errors.New("reading PDFs needs Apple's command line tools (xcode-select --install)")
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	src := filepath.Join(dir, "pdftext.swift")
-	if err := os.WriteFile(src, []byte(pdfTextSwift), 0o644); err != nil {
-		return "", err
-	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	if out, err := exec.CommandContext(cctx, swiftc, "-O", "-o", bin+".tmp", src).CombinedOutput(); err != nil {
-		return "", errors.New("couldn't build the PDF reader: " + firstLine(string(out)))
-	}
-	return bin, os.Rename(bin+".tmp", bin)
-}
-
+// readPDF reads a PDF page by page (pdf_read.go): each page's own text, or the words of its
+// drawn page where they're in a picture. A page without words isn't a passage.
 func readPDF(ctx context.Context, path, dataDir string) ([]docPage, error) {
-	tool, err := pdfTool(ctx, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	cctx, cancel := context.WithTimeout(ctx, pdfDocsTime)
 	defer cancel()
-	var out, errb bytes.Buffer
-	cmd := exec.CommandContext(cctx, tool, path)
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		why := strings.TrimSpace(lastLine(errb.String()))
-		if why == "" {
-			why = "PDFKit couldn't read it"
-		}
-		return nil, errors.New(why)
-	}
 	var pages []docPage
 	words := 0
-	for i, t := range strings.Split(out.String(), "\f") {
-		if strings.TrimSpace(t) == "" {
-			continue
+	err := readPDFPages(cctx, dataDir, path, 1, 0, func(p pdfPage) bool {
+		if strings.TrimSpace(p.Text) != "" {
+			pages = append(pages, docPage{Page: p.Page, Text: p.Text})
+			words += len(strings.Fields(p.Text))
 		}
-		pages = append(pages, docPage{Page: i + 1, Text: t})
-		words += len(strings.Fields(t))
-	}
-	if words == 0 {
-		return nil, errors.New("no text in it: a scan, pictures of pages (not read yet)")
+		return true
+	})
+	switch {
+	case errors.Is(err, errPDFLocked):
+		return nil, errors.New("it's locked with a password")
+	case err != nil && ctx.Err() == nil && cctx.Err() != nil:
+		return nil, fmt.Errorf("reading its pages took over %d minutes", int(pdfDocsTime/time.Minute))
+	case err != nil:
+		return nil, err
+	case words == 0:
+		return nil, errors.New("no words in it, as text or in its pages' pictures")
 	}
 	return pages, nil
 }
