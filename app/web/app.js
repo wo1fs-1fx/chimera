@@ -563,6 +563,7 @@ function renderModels() {
   renderFitPanel();
   renderPicks();
   renderCatalog();
+  renderBuilds();
   renderInstalled();
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
@@ -678,7 +679,7 @@ function helperPick() {
   else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
   else act = `<span class="fine" title="Its host needs Chimera ${esc(S.version)} and Hydra 1.0 in its Ollama">${S.network.joined ? "Host doesn't have it" : "Join a network"}</span>`;
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span><span class="pact">${act}</span></div>`;
+  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span><span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span><span class="pact">${act}</span></div>`;
 }
 
 async function getHelper() {
@@ -718,15 +719,87 @@ function renderPicks() {
       return `<div class="pick none"><span class="role">${esc(r.name)}</span><span class="pname">${esc(why)}</span></div>`;
     }
     const act = c.installed ? `<span class="have"><span class="led ice"></span>Installed</span>` : downloadButton(c.tag);
-    return `<div class="pick"><span class="role">${esc(r.name)}</span><span class="pname" title="${esc(c.blurb)}">${esc(c.label)}<em>${esc(c.tag)}</em></span><span class="psize">${gb(c.size_gb)}</span><span class="pact">${act}</span></div>`;
+    const month = releasedMonth(c.released);
+    return `<div class="pick"><span class="role">${esc(r.name)}</span><span class="pname" title="${esc(c.blurb)}">${esc(c.label)}<em>${esc(c.tag)}</em></span><span class="pdate"${month ? ` title="Released ${esc(releasedDay(c.released))}"` : ""}>${esc(month)}</span><span class="psize">${gb(c.size_gb)}</span><span class="pact">${act}</span></div>`;
   }).join(""));
 }
 
 const ROLE_WORDS = { planner: "planning", general: "general", coding: "coding", reasoning: "reasoning", vision: "images in", audio: "audio in", fast: "quick replies", embeddings: "search", images: "making images" };
 
+// ---------- when the catalog's models came out ----------
+// catalog.go gives a model's release as "2026-12-04", or "2026-12" when only the month is
+// known, and none when it couldn't be found.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const NEW_DAYS = 60; // how long a model is marked New after it came out
+function releasedDate(s) {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(String(s || ""));
+  if (!m) return null;
+  const y = +m[1], mo = +m[2] - 1, d = m[3] ? +m[3] : 1, t = new Date(Date.UTC(y, mo, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo && t.getUTCDate() === d ? t : null;
+}
+// "Dec 2026", or "" when it isn't known.
+function releasedMonth(s) {
+  const t = releasedDate(s);
+  return t ? `${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}` : "";
+}
+// "December 4, 2026", or "December 2026" when only the month is known.
+function releasedDay(s) {
+  const t = releasedDate(s);
+  if (!t) return "";
+  const o = { month: "long", year: "numeric", timeZone: "UTC" };
+  if (/-\d{2}-\d{2}$/.test(s)) o.day = "numeric";
+  return t.toLocaleDateString("en-US", o);
+}
+// Out in the last 60 days. A month alone counts from its first day, so a model is never marked
+// new when it might not be; a day ahead is let through for time zones.
+function releasedNew(s, now = Date.now()) {
+  const t = releasedDate(s);
+  if (!t) return false;
+  const age = now - t.getTime();
+  return age > -864e5 && age <= NEW_DAYS * 864e5;
+}
+const newMark = (c) => (releasedNew(c.released) ? `<span class="new" title="Out in the last ${NEW_DAYS} days">New</span>` : "");
+// "Released Dec 2026 · Apache 2.0": when a model came out and its licence, whichever are known.
+function releasedLine(c) {
+  const month = releasedMonth(c.released);
+  return [month && `Released ${month}`, c.license].filter(Boolean).join(" · ");
+}
+function releasedHTML(c) {
+  const line = releasedLine(c), day = releasedDay(c.released);
+  return line ? `<p class="cmeta"${day ? ` title="Released ${esc(day)}"` : ""}>${esc(line)}</p>` : "";
+}
+// The catalog newest first: those with no date last, and otherwise in its own order.
+function catalogNewest(items) {
+  const when = (c) => { const t = releasedDate(c.released); return t ? t.getTime() : -Infinity; };
+  return items.map((c, i) => ({ c, i, t: when(c) })).sort((a, b) => b.t - a.t || a.i - b.i).map((x) => x.c);
+}
+// How the catalog is listed, kept between visits: by kind (its own order) or newest first.
+let catalogOrder = "kind";
+try { if (localStorage.getItem("chimera.catalog.order") === "newest") catalogOrder = "newest"; } catch { /* private mode */ }
+function setCatalogOrder(o) {
+  catalogOrder = o === "newest" ? "newest" : "kind";
+  try { localStorage.setItem("chimera.catalog.order", catalogOrder); } catch { /* private mode */ }
+  if (S) renderCatalog();
+}
+// The jobs this computer's picks are for, by model: "qwen4:35b-a3b" → ["planner", "general", …].
+function pickedRoles(roles) {
+  const m = new Map();
+  for (const r of roles) if (r.tag) m.set(r.tag, [...(m.get(r.tag) || []), r.role]);
+  return m;
+}
+// A card's Recommended mark is for this computer's picks, and for a model recommended for a job
+// (catalog.go's recommended_for) that fits here with room to spare. Its tooltip says which.
+function recommendTip(c, picked) {
+  const jobs = (roles) => listWords(roles.map((r) => ROLE_WORDS[r] || r));
+  const rec = c.fit === "comfortable" ? c.recommended_for || [] : [], mine = picked.get(c.tag) || [];
+  return [rec.length && `Recommended for ${jobs(rec)}`, mine.length && `This computer's pick for ${jobs(mine)}`].filter(Boolean).join(". ");
+}
+
 function renderCatalog() {
-  const items = S.catalog.items || [], box = $("#catalog");
-  const bestTags = new Set((S.catalog.roles || []).map((r) => r.tag).filter(Boolean));
+  const box = $("#catalog");
+  $$("#catalog-order [data-corder]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.corder === catalogOrder)));
+  const items = catalogOrder === "newest" ? catalogNewest(S.catalog.items || []) : S.catalog.items || [];
+  const picked = pickedRoles(S.catalog.roles || []);
   setHTML(box, items.map((c) => {
     const f = fitOf(c.fit);
     const speed = c.est_tok_s ? `about ${Math.round(c.est_tok_s)} tokens/s here` : "";
@@ -744,12 +817,36 @@ function renderCatalog() {
     else act = downloadButton(c.tag);
     const roles = listWords((c.roles || []).map((r) => ROLE_WORDS[r] || r));
     const dim = c.fit === "too_big" || c.fit === "unsupported";
+    const tip = dim ? "" : recommendTip(c, picked);
     return `<div class="cat${dim ? " dim" : ""}">
-      <div class="cname"><b>${esc(c.label)}</b><span class="tag">${esc(c.tag)}</span>${bestTags.has(c.tag) && !dim ? '<span class="best">Recommended</span>' : ""}<p>${esc(c.blurb)}${roles ? ` Good for ${esc(roles)}.` : ""}${c.over_limit ? " Bigger than your lending limit." : ""}</p></div>
+      <div class="cname"><b>${esc(c.label)}</b><span class="tag">${esc(c.tag)}</span>${newMark(c)}${tip ? `<span class="best" title="${esc(tip)}.">Recommended</span>` : ""}<p>${esc(c.blurb)}${roles ? ` Good for ${esc(roles)}.` : ""}${c.over_limit ? " Bigger than your lending limit." : ""}</p>${releasedHTML(c)}</div>
       <div class="csize">${gb(c.size_gb)}</div>
       <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}${fitSub ? `<small>${esc(fitSub)}</small>` : ""}</div>
       <div class="cnet">${net}</div>
       <div class="cact">${act}</div>
+    </div>`;
+  }).join(""));
+}
+
+// Builds of models for an engine (llama.cpp or ds4) rather than Ollama. Chimera can't download
+// or set these up, so they're suggestions, each judged on the memory it keeps here: its download
+// less the lookup table the engine leaves on the SSD.
+function renderBuilds() {
+  const box = $("#builds");
+  if (!box) return;
+  const builds = (S.catalog && S.catalog.builds) || [];
+  $("#builds-wrap").hidden = !builds.length;
+  const gb1 = (v) => `${Number(v || 0).toFixed(1)} GB`; // close to a computer's limit, a tenth counts
+  setHTML(box, builds.map((b) => {
+    const f = fitOf(b.fit);
+    const disk = b.disk_only_gb ? ` Its ${gb1(b.disk_only_gb)} lookup table stays on the SSD.` : "";
+    const note = b.license_note ? `<p class="cmeta lic">${esc(b.license_note)}</p>` : "";
+    return `<div class="cat build${b.fit === "too_big" ? " dim" : ""}">
+      <div class="cname"><b>${esc(b.label)}</b><span class="tag">${esc(b.quant)}</span>${newMark(b)}<p>${esc(b.blurb + disk)}</p>${releasedHTML(b)}${note}</div>
+      <div class="csize" title="The download">${gb(b.size_gb)}</div>
+      <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}<small>uses ${esc(gb1(b.mem_gb))} in memory</small></div>
+      <div class="cnet"><a href="https://huggingface.co/${esc(b.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(b.repo)}</a><span>for ${esc(b.via)}</span></div>
+      <div class="cact"><span class="fine" title="Chimera can't download these yet: get the files from Hugging Face and describe the model in engines.json (the guide's Your own big model and files says how).">Set up by hand for now</span></div>
     </div>`;
   }).join(""));
 }
@@ -7381,6 +7478,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.remove) { removeModel(t.dataset.remove); return; }
   if (t.dataset.adv) { setAdvanced(t.dataset.adv, !$(`#view-${t.dataset.adv}`).classList.contains("show-adv")); return; }
   if (t.dataset.mtab) { setModelsTab(t.dataset.mtab === "advanced" && modelsTab === "advanced" ? "mine" : t.dataset.mtab); return; }
+  if (t.dataset.corder) { setCatalogOrder(t.dataset.corder); return; }
   if (t.dataset.drv) { driveAction(t); return; }
   if (t.dataset.cab && typeof cableAction === "function") { cableAction(t); return; }
   if (t.dataset.engineStart) { api("POST", `/api/engines/${t.dataset.engineStart}/start`).catch((err) => toast(err.message, true)); return; }

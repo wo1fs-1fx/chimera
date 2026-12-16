@@ -146,9 +146,10 @@
         <div class="asset-tools" id="asset-tools"></div>
         <div class="spaced"></div>
       </div>
-      <div class="section-head"><h2 class="section-title">Recommended for this computer</h2><span class="section-note">The biggest model that fits with room to spare, for each job</span></div>
+      <div class="section-head"><h2 class="section-title">Recommended for this computer</h2><span class="section-note">For each job, a recommended model that fits with room to spare, else the biggest that does</span></div>
       <div class="picks" id="picks"></div>
-      <div class="section-head spaced"><h2 class="section-title">All models</h2><span class="section-note" id="catalog-note">Same names and versions on every computer keep the network consistent</span></div>
+      <div class="section-head spaced"><h2 class="section-title">All models</h2><span class="section-note" id="catalog-note">Same names and versions on every computer keep the network consistent</span>
+        <div class="seg small" id="catalog-order" role="group" aria-label="Order of the models"><button type="button" data-corder="kind" aria-pressed="true">By kind</button><button type="button" data-corder="newest" aria-pressed="false">Newest first</button></div></div>
       <div class="catalog" id="catalog"></div>
       <form class="pull" id="pull-form" autocomplete="off">
         <label for="pull-name" class="pull-label">Not listed? Download any Ollama model by name</label>
@@ -157,6 +158,10 @@
           <button class="btn" type="submit" id="pull-btn">Download</button>
         </div>
       </form>
+      <div id="builds-wrap" hidden>
+        <div class="section-head spaced"><h2 class="section-title">For an engine</h2><span class="section-note">Builds that run in llama.cpp or ds4 instead of Ollama, judged by the memory they use. You set them up by hand for now, in engines.json</span></div>
+        <div class="catalog" id="builds"></div>
+      </div>
     </div>
 
     <div class="mtab" id="mtab-advanced" hidden>

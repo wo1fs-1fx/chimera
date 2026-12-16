@@ -108,8 +108,14 @@ Open **Models** and choose **Browse**. It recommends a download for each job (ch
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
   <br>
-  <sub>Models → Browse: for each job, the biggest model that fits this computer with room to spare.</sub>
+  <sub>Models → Browse: for each job, a model that fits this computer with room to spare.</sub>
 </p>
+
+For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 2B for quick replies (Chimera's picks as of December 2026). Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
+
+Each model says when its maker released it (*Released Dec 2026*) and its licence, and one out in the last 60 days is marked **New**. **Newest first**, above the list, puts the newest at the top, and Chimera remembers that; **By kind** goes back to the usual order.
+
+Under the list, **For an engine** suggests builds of Qwen 4 and Qwen 3.8 Flash Next that run in llama.cpp or ds4 instead of Ollama. Each says how much it downloads, how much memory it really uses (it leaves its lookup table on the SSD), and whether that fits this computer. Chimera can't download these yet: get the files from the Hugging Face page each one links, and add the model to `engines.json` (see [Your own big model and files](#your-own-big-model-and-files)). Check the licence first: Qwen 3.8 Flash Next's isn't Apache, and a business that offers models as a service, or sells an AI coding or office assistant, needs Qwen's own licence for it.
 
 ### 4. Say hello
 
@@ -150,7 +156,7 @@ Six tabs run along the top.
 | Tab | What it's for |
 |---|---|
 | **Network** | The Connect switch, who's in the pool and what each computer is lending, Ollama's status, and this computer's models. |
-| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog, a box to download any Ollama model by name, the helper model, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
+| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog with when it came out and its licence (**Newest first** lists the newest at the top), a box to download any Ollama model by name, builds for an engine you set up by hand, the helper model, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
@@ -335,6 +341,8 @@ This part is for people who run a large model with their own server program. An 
   }
 ]
 ```
+
+**Models → Browse → For an engine** suggests builds with links to their files, and says which fit. The memory it gives for each counts only what stays in memory. Qwen 4's builds from Unsloth leave their lookup table on the SSD when llama.cpp runs them with the flags Unsloth's guide gives: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. Unsloth's guide to Qwen 3.8 Flash Next says its table can go to the SSD with mmap too, and ds4 keeps its own build's table there by itself.
 
 The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Only InferSSD has been tried for real.
 

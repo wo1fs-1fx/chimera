@@ -50,6 +50,8 @@ type HelpItem struct {
 type CatalogView struct {
 	Items []CatalogItem       `json:"items"`
 	Roles []map[string]string `json:"roles"`
+	// Builds are models' files for an engine rather than Ollama, set up by hand (catalog.go's engineBuilds).
+	Builds []EngineBuild `json:"builds"`
 }
 
 type DeviceSelf struct {
@@ -195,7 +197,8 @@ func (a *App) buildState() UIState {
 		s.AttachTools.Describe = m.Name
 	}
 	items, best := a.catalogFor()
-	s.Catalog = CatalogView{Items: items, Roles: rolesSorted(best)}
+	usable, _ := usableMemory(a.sysInfo())
+	s.Catalog = CatalogView{Items: items, Roles: rolesSorted(best), Builds: engineBuildsFor(usable)}
 	if s.Settings.Unshared == nil {
 		s.Settings.Unshared = []string{}
 	}
