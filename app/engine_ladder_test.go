@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -513,7 +514,8 @@ func TestASliderSetDownCompactsChatsSooner(t *testing.T) {
 		id = gen.sessionID
 	}
 	sess, _ := a.sessions.Get(id)
-	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "Fake Long" {
+	// The summary's writer goes by the model's name as the picker shows it, not the version's (Dec 17 2026).
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "Fake" {
 		t.Fatalf("the chat's compaction: %+v", c)
 	}
 	if r := sess.Messages[5]; r.Status != "" || r.Model != "Fake Long" || !strings.Contains(r.Note, "sum up messages 2 to 4") {
@@ -563,7 +565,7 @@ func TestCompactingShowsAsItsOwnPhase(t *testing.T) {
 		switch {
 		case ev.Type == "status" && ev.Phase == "compacting":
 			phases++
-			if !strings.HasPrefix(ev.Reason, "Compacting: ") {
+			if ev.Reason != "Auto compact: Fake Flash is summarizing the context" { // the user's words, Dec 17 2026
 				t.Fatalf("a compacting status: %q", ev.Reason)
 			}
 		case ev.Type == "status" && ev.Phase != "":
@@ -713,5 +715,73 @@ func TestTheSwitchKeepsWholeAsManyExchangesAsPicked(t *testing.T) {
 	sess, r = chat(3)
 	if sess.Compact != nil || r.Status != "" || !strings.Contains(r.Note, "Chimera couldn't compact this chat as you asked: message 2 is only about") {
 		t.Fatalf("kept to three: %+v, %q, note %q", sess.Compact, r.Status, r.Note)
+	}
+}
+
+// Auto compact (the switch, the user's ask, Dec 17 2026): set on the chat, it stays on, and every reply
+// has the chat compacted first while there's enough beyond the exchanges it keeps whole; once there
+// isn't, the reply goes on without a word.
+func TestAutoCompactCompactsEveryReplyWhileThereIsEnough(t *testing.T) {
+	a, _, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	pad := " " + strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60)
+	send := func(id, m string) (*Session, SessionMessage) {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "engine:fake", Thinking: "off"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(gen.sessionID)
+		return sess, sess.Messages[len(sess.Messages)-1]
+	}
+	sess, _ := send("", "Message one: plan a small game."+pad)
+	id := sess.ID
+	send(id, "Message two: the hero is a fox."+pad)
+	send(id, "Message three: the level is a forest."+pad)
+	if code, b := notesCall(t, srv, "PATCH", "/api/sessions/"+id, map[string]int{"auto_compact": 2}); code != 200 {
+		t.Fatalf("switching Auto compact on: %d %s", code, b)
+	}
+	sess, r := send(id, "Message four: add a score.")
+	if c := sess.Compact; c == nil || c.Upto != 4 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 4 ") {
+		t.Fatalf("the first reply with it on: %+v, note %q", c, r.Note)
+	}
+	sess, r = send(id, "Message five: add a timer.")
+	if c := sess.Compact; c == nil || c.Upto != 6 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 6 ") {
+		t.Fatalf("the next, still on: %+v, note %q", c, r.Note)
+	}
+	sess, r = send(id, "Message six: add a pause screen.")
+	if c := sess.Compact; c == nil || c.Upto != 6 || r.Note != "" || r.Compacted || r.Status != "" || sess.AutoCompact != 2 {
+		t.Fatalf("with too little beyond what it keeps: %+v, note %q, compacted %v, auto %d", c, r.Note, r.Compacted, sess.AutoCompact)
+	}
+}
+
+// Compact this chat…, kept beside Auto compact (the user's ask, Dec 17 2026): in an engine's chat the
+// engine writes the summary itself, its thinking off, and no reply is written.
+func TestCompactThisChatIsWrittenByTheChatsEngine(t *testing.T) {
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	pad := " " + strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60)
+	id := ""
+	for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest.", "Message four: add a score."} {
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "engine:fake", Thinking: "high"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+	}
+	if code, b := notesCall(t, srv, "POST", "/api/sessions/"+id+"/compact", map[string]int{"keep": 2}); code != 200 {
+		t.Fatalf("compacting: %d %s", code, b)
+	}
+	sess, _ := a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "Fake Flash" || !strings.Contains(c.Summary, "thinking off: true") || len(sess.Messages) != 8 {
+		t.Fatalf("the chat after: %d messages, %+v", len(sess.Messages), sess.Compact)
+	}
+	reqs := requests(t, logPath)
+	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); !strings.Contains(last, "You summarize the middle of a chat") {
+		t.Fatalf("the last request: %.300s", last)
 	}
 }

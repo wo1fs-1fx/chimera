@@ -322,3 +322,59 @@ func TestAnOllamaChatKeepsWholeWhatTheSwitchSays(t *testing.T) {
 		t.Fatalf("what the reply was sent: %.500s", sent)
 	}
 }
+
+// Another model's chat with Auto compact on: a model in Ollama here sums up its middle before each reply
+// while there's enough, and the reply goes on without a word once there isn't.
+func TestAnOllamaChatsAutoCompact(t *testing.T) {
+	o := newSummaryOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	pad := " " + strings.Repeat("The car is red and races on Mars past the craters and dunes. ", 60)
+	send := func(id, m string) (*Session, SessionMessage) {
+		t.Helper()
+		g, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "qwen3:14b", Here: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, g)
+		sess, _ := a.sessions.Get(g.sessionID)
+		return sess, sess.Messages[len(sess.Messages)-1]
+	}
+	sess, _ := send("", "make a 2d car racing game with Mars in the background"+pad)
+	id := sess.ID
+	send(id, "make the car red"+pad)
+	send(id, "add a finish line"+pad)
+	a.sessions.Edit(id, func(s *Session) { s.AutoCompact = 2 })
+	sess, r := send(id, "make it faster")
+	if c := sess.Compact; c == nil || c.Upto != 4 || !strings.HasPrefix(r.Note, "Auto compact had qwen3:14b sum up messages 2 to 4 ") {
+		t.Fatalf("the first reply with it on: %+v, note %q", c, r.Note)
+	}
+	send(id, "and add boost pads")
+	sess, r = send(id, "and a lap counter")
+	if c := sess.Compact; c == nil || c.Upto != 6 || r.Note != "" {
+		t.Fatalf("with too little beyond what it keeps: %+v, note %q", c, r.Note)
+	}
+}
+
+// Compacting by hand sums up however little has come since the last summary, so long as it comes out
+// shorter; Auto compact waits until there's enough to save something.
+func TestCompactingByHandHasNoLeast(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	sess := &Session{Messages: []SessionMessage{
+		{Role: "user", Content: "Plan a game."}, {Role: "assistant", Content: "A plan."},
+		{Role: "user", Content: "Add a fox."}, {Role: "assistant", Content: "Added."},
+		{Role: "user", Content: "Add a hawk."}, {Role: "assistant", Content: "Added."},
+		{Role: "user", Content: "Make it night."},
+	}, Compact: &Compaction{Upto: 4, After: 900}}
+	if _, err := a.compactPartOf(sess, 1, compactBy{asked: true, auto: true}); err == nil || !strings.Contains(err.Error(), "too little to sum up yet") {
+		t.Fatalf("Auto compact with little since: %v", err)
+	}
+	part, err := a.compactPartOf(sess, 1, compactBy{asked: true, manual: true})
+	if err != nil || part.from != 4 || part.upto != 6 || part.sentNow <= 900 {
+		t.Fatalf("by hand: %+v, %v", part, err)
+	}
+}

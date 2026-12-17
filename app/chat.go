@@ -385,7 +385,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	toEngine := isEngine && imgData == nil
-	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50)}
+	// Auto compact (Session.AutoCompact): every reply has the chat compacted first, when there's enough
+	// beyond the exchanges it keeps whole; a message that asks for compaction itself goes as it asks.
+	auto := false
+	if sess.AutoCompact > 0 && !req.Compact {
+		req.Compact, req.CompactKeep, auto = true, sess.AutoCompact, true
+	}
+	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50), AutoCompact: auto}
 	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
 	// or such a message answered again or changed (page_edit.go).
@@ -434,6 +440,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// The other versions of its model (its ladder, engine_ladder.go) wrote their replies as it would.
 		history = engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
 		run.Compact = g.autoCompact(sess.ID, gen.id, engine, since)
+		if auto {
+			keep := run.CompactKeep
+			run.CompactWorth = func() error { return g.app.compactWorth(sess.ID, keep, gen.id) }
+		}
 		// What it called by name goes with the message; an engine reads more itself.
 		if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
@@ -598,7 +608,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
 	compactFirst := func() {
 		if req.Compact {
-			history = g.compactFirst(gen, req, history, pageChange, sent)
+			history = g.compactFirst(gen, req, history, pageChange, sent, auto)
 		}
 	}
 	switch {
@@ -706,26 +716,34 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 // says so. It gives the chat as the model is to be sent it then, with the message being answered as
 // this reply built it; the chat as it was when the summary couldn't be made, with a note saying why.
 // A page this reply changes (sent) whose reply went into the summary goes after the message instead.
-func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMessage, change bool, sent pageNow) []ChatMessage {
-	gen.emit(genEvent{Type: "status", Reason: "Compacting, as you asked: a model in Ollama here is summing up the chat's middle…", Phase: "compacting"})
+func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMessage, change bool, sent pageNow, auto bool) []ChatMessage {
+	by := compactBy{reply: gen.id, asked: true, auto: auto, keep: min(max(req.CompactKeep, 0), 50)}
+	if auto && g.app.compactWorth(gen.sessionID, by.keep, gen.id) != nil {
+		return history // Auto compact with too little beyond what it keeps whole: the chat goes as it is
+	}
+	by.started = func(model string) {
+		gen.emit(genEvent{Type: "status", Reason: fmt.Sprintf("Auto compact: %s is summarizing the context", model), Phase: "compacting"})
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer cancel()
 	var c *Compaction
 	var err error
-	by := compactBy{reply: gen.id, asked: true, keep: min(max(req.CompactKeep, 0), 50)}
 	for _, keep := range by.keeps() {
 		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil {
 			break
 		}
 	}
 	if err != nil {
-		gen.addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+		if auto {
+			gen.addNote(fmt.Sprintf("Auto compact couldn't sum up this chat: %s.", strings.TrimSuffix(err.Error(), ".")))
+		} else {
+			gen.addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+		}
 		gen.emit(genEvent{Type: "status", Reason: "Sending the chat as it is…"})
 		return history
 	}
 	gen.emit(genEvent{Type: "compacted", Compaction: c})
-	gen.addNote(fmt.Sprintf("As you asked, Chimera had %s sum up %s (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
-		c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After)))
+	gen.addNote(compactedNote(by, c))
 	sess, err := g.app.sessions.Get(gen.sessionID)
 	if err != nil || len(history) == 0 {
 		return history
@@ -772,14 +790,62 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 		} else {
 			h = append(h, last)
 		}
-		why := "This chat no longer fit in the biggest window its model has here, so Chimera"
-		if by.asked {
-			why = "As you asked, Chimera"
-		}
-		note := fmt.Sprintf("%s had %s sum up %s (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
-			why, c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After))
-		return h, c, note, nil
+		return h, c, compactedNote(by, c), nil
 	}
+}
+
+// compactedNote is a reply's note on the chat compacted before it: by Auto compact, as asked, or because
+// it no longer fit.
+func compactedNote(by compactBy, c *Compaction) string {
+	why := "This chat no longer fit in the biggest window its model has here, so Chimera had"
+	switch {
+	case by.auto:
+		why = "Auto compact had"
+	case by.asked:
+		why = "As you asked, Chimera had"
+	}
+	return fmt.Sprintf("%s %s sum up %s (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+		why, c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After))
+}
+
+// compactNow compacts a chat at once (Compact this chat…, kept beside Auto compact at the user's ask,
+// Dec 17 2026), keeping its newest keep exchanges whole. In an engine's chat the engine writes the
+// summary itself, its thinking off, taking its turn as a reply would (RunWith, CompactOnly), so no
+// model in Ollama needs room beside it; in another model's chat, a model in Ollama here does.
+func (g *GenManager) compactNow(ctx context.Context, id string, keep int) (*Compaction, error) {
+	sess, err := g.app.sessions.Get(id)
+	if err != nil {
+		return nil, errors.New("no such chat")
+	}
+	engine := ""
+	if sess.Start != nil {
+		engine = sess.Start.Engine
+	}
+	if _, ok := g.app.engines.Spec(engine); engine == "" || !ok {
+		return g.app.compactChat(ctx, id, keep)
+	}
+	if keep < 1 {
+		keep = compactKeepDefault
+	}
+	msgs := engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), time.Time{})
+	if len(msgs) == 0 {
+		return nil, errors.New("there's nothing to compact yet")
+	}
+	run := engineRun{Thinking: "off", Folder: sess.Folder, ForceCompact: true, CompactKeep: keep, CompactOnly: true}
+	run.Compact = g.autoCompact(id, "", engine, time.Time{})
+	var c *Compaction
+	ev := g.app.engines.RunWith(ctx, engine, msgs, run, func(e genEvent) {
+		if e.Type == "compacted" && e.Compaction != nil {
+			c = e.Compaction
+		}
+	})
+	if c != nil {
+		return c, nil
+	}
+	if ev.Error != "" {
+		return nil, errors.New(ev.Error)
+	}
+	return nil, errors.New("the chat couldn't be compacted")
 }
 
 // folderMaker makes a chat a folder when an engine's write_file needs one (Nov 29):

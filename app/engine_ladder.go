@@ -143,6 +143,22 @@ func (m *EngineManager) versionsLocked(id string, lent bool) []EngineSpec {
 // ladderName is what the versions of one model are called together, as the model picker's one
 // entry for them: engines.json's "family" as written, else what their names begin with ("Qwen 4
 // 35B-A3B" for "Qwen 4 35B-A3B (8K–96K, fast)" and "Qwen 4 35B-A3B (128K)"), else the first's name.
+// writerName is what a status calls engine id's model (Auto compact: "… is summarizing the context"):
+// its versions' shared name as the model picker shows it, or its own name.
+func (m *EngineManager) writerName(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if vers := m.versionsLocked(id, false); len(vers) > 1 {
+		if n := ladderName(vers); n != "" {
+			return n
+		}
+	}
+	if e, ok := m.getLocked(id); ok {
+		return e.spec.Name
+	}
+	return id
+}
+
 func ladderName(vers []EngineSpec) string {
 	if len(vers) == 0 {
 		return ""

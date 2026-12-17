@@ -319,8 +319,12 @@ type compactBy struct {
 	model   string
 	readMax int
 	reply   string
-	asked   bool // the person asked for it (the switch under Session → Context)
+	asked   bool // the person asked for it (Auto compact, or a message that asks)
+	auto    bool // asked for by the chat's Auto compact (Session.AutoCompact)
+	manual  bool // asked for by hand (Compact this chat…): however little, as long as it comes out shorter
 	keep    int  // asked for: the newest exchanges kept whole, the one being answered counted (0: Chimera's pick)
+	// started is told the name of the model writing the summary as it begins (the status says so).
+	started func(model string)
 }
 
 // keeps is how many of the newest exchanges a compaction keeps whole, tried in turn: the person's
@@ -366,55 +370,11 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 	if err != nil {
 		return nil, errors.New("no such chat")
 	}
-	for _, m := range sess.Messages {
-		if m.Status == "pending" && (by.reply == "" || m.GenID != by.reply) {
-			return nil, errors.New("a reply is still being written in this chat: compact it when that's done")
-		}
+	part, err := a.compactPartOf(sess, keep, by)
+	if err != nil {
+		return nil, err
 	}
-	if keep < 0 {
-		keep = compactKeepDefault
-	}
-	var users []int
-	for i, m := range sess.Messages {
-		if m.Role == "user" {
-			users = append(users, i)
-		}
-	}
-	upto := len(sess.Messages)
-	if keep > 0 {
-		if len(users) <= keep {
-			return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
-		}
-		upto = users[len(users)-keep]
-	}
-	if upto < 2 {
-		return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
-	}
-	from := 1
-	if c := sess.Compact; c != nil && c.Upto <= upto {
-		from = c.Upto // the earlier summary is read with what came after it
-		if from >= upto {
-			return nil, errors.New("this chat is already compacted up to there")
-		}
-	}
-	sentNow := 0 // asked for: about what the part to be summed up takes as it's sent now, at most
-	if by.asked {
-		fresh := a.compactSentMost(sess, from, upto)
-		if fresh < compactAskedLeast {
-			if from > 1 {
-				return nil, fmt.Errorf("only about %s tokens have come since it was last compacted, too little to sum up yet", fmtNum(fresh))
-			}
-			verb := "are"
-			if upto-from <= 1 {
-				verb = "is"
-			}
-			return nil, fmt.Errorf("%s %s only about %s tokens, too little to sum up yet", msgSpan(1, upto), verb, fmtNum(fresh))
-		}
-		sentNow = fresh
-		if c := sess.Compact; c != nil && from > 1 {
-			sentNow += c.After // the earlier summary, summed up again with them
-		}
-	}
+	from, upto := part.from, part.upto
 	name, budget := by.model, compactReadMax
 	if by.write == nil {
 		defer a.engines.HoldTypingStarts()() // typing starts no engine while the summary's model works
@@ -426,12 +386,8 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 	} else if by.readMax > 0 {
 		budget = min(budget, by.readMax)
 	}
-	before := a.compactBefore(sess, upto)
-	if by.write != nil && !by.asked && before < compactLeast {
-		return nil, errors.New("too little of the chat to sum up there")
-	}
-	if by.asked { // what it stands for, with the replies' work, which goes until it's summed up
-		before = max(before, a.compactSentMost(sess, 1, upto))
+	if by.started != nil {
+		by.started(name)
 	}
 	msgs := []ChatMessage{
 		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
@@ -453,10 +409,10 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 	if len([]rune(out)) < 200 || !strings.Contains(out, "## ") {
 		return nil, fmt.Errorf("%s's summary came out too short to use, so nothing was changed", name)
 	}
-	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: name, At: time.Now(), Before: before}
+	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: name, At: time.Now(), Before: part.before}
 	c.After = estimateTokens(c.text()) + 64
-	if by.asked && c.After >= sentNow {
-		return nil, fmt.Errorf("%s's summary came out no shorter than the messages it would stand for (about %s tokens), so nothing was changed", name, fmtNum(sentNow))
+	if by.asked && c.After >= part.sentNow {
+		return nil, fmt.Errorf("%s's summary came out no shorter than the messages it would stand for (about %s tokens), so nothing was changed", name, fmtNum(part.sentNow))
 	}
 	if _, err := a.sessions.Update(id, func(s *Session) {
 		if len(s.Messages) >= upto { // the chat didn't shrink meanwhile
@@ -466,4 +422,83 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 		return nil, err
 	}
 	return c, nil
+}
+
+// compactPart is what a compaction sums up: messages[from:upto] (from past an earlier summary, which
+// is read with them), about before tokens as they'd go whole, and for one asked for, sentNow as they go now.
+type compactPart struct{ from, upto, before, sentNow int }
+
+// compactPartOf is what compacting sess, keeping its newest keep exchanges whole, would sum up, or why
+// there's nothing to: a reply still being written, nothing between, compacted there already, or (asked
+// for) too little for a summary to come out shorter.
+func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart, error) {
+	for _, m := range sess.Messages {
+		if m.Status == "pending" && (by.reply == "" || m.GenID != by.reply) {
+			return compactPart{}, errors.New("a reply is still being written in this chat: compact it when that's done")
+		}
+	}
+	if keep < 0 {
+		keep = compactKeepDefault
+	}
+	var users []int
+	for i, m := range sess.Messages {
+		if m.Role == "user" {
+			users = append(users, i)
+		}
+	}
+	upto := len(sess.Messages)
+	if keep > 0 {
+		if len(users) <= keep {
+			return compactPart{}, errors.New("there's nothing between the first message and the ones kept whole yet")
+		}
+		upto = users[len(users)-keep]
+	}
+	if upto < 2 {
+		return compactPart{}, errors.New("there's nothing between the first message and the ones kept whole yet")
+	}
+	from := 1
+	if c := sess.Compact; c != nil && c.Upto <= upto {
+		from = c.Upto // the earlier summary is read with what came after it
+		if from >= upto {
+			return compactPart{}, errors.New("this chat is already compacted up to there")
+		}
+	}
+	sentNow := 0 // asked for: about what the part to be summed up takes as it's sent now, at most
+	if by.asked {
+		fresh := a.compactSentMost(sess, from, upto)
+		if fresh < compactAskedLeast && !by.manual {
+			if from > 1 {
+				return compactPart{}, fmt.Errorf("only about %s tokens have come since it was last compacted, too little to sum up yet", fmtNum(fresh))
+			}
+			verb := "are"
+			if upto-from <= 1 {
+				verb = "is"
+			}
+			return compactPart{}, fmt.Errorf("%s %s only about %s tokens, too little to sum up yet", msgSpan(1, upto), verb, fmtNum(fresh))
+		}
+		sentNow = fresh
+		if c := sess.Compact; c != nil && from > 1 {
+			sentNow += c.After // the earlier summary, summed up again with them
+		}
+	}
+	before := a.compactBefore(sess, upto)
+	if by.write != nil && !by.asked && before < compactLeast {
+		return compactPart{}, errors.New("too little of the chat to sum up there")
+	}
+	if by.asked { // what it stands for, with the replies' work, which goes until it's summed up
+		before = max(before, a.compactSentMost(sess, 1, upto))
+	}
+	return compactPart{from: from, upto: upto, before: before, sentNow: sentNow}, nil
+}
+
+// compactWorth says whether compacting chat id before reply, keeping its newest keep exchanges whole
+// (the one answered counted), has enough to sum up: Auto compact asks before each reply, and goes on
+// without a word when it hasn't.
+func (a *App) compactWorth(id string, keep int, reply string) error {
+	sess, err := a.sessions.Get(id)
+	if err != nil {
+		return err
+	}
+	_, err = a.compactPartOf(sess, keep, compactBy{asked: true, keep: keep, reply: reply})
+	return err
 }

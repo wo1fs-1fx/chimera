@@ -2988,6 +2988,13 @@ type engineRun struct {
 	// CompactKeep: the newest exchanges that compaction keeps whole, the one being answered
 	// counted (the switch's Keep whole); 0 leaves it to Chimera.
 	CompactKeep int
+	// AutoCompact: ForceCompact comes from the chat's Auto compact (Session.AutoCompact), so with
+	// too little beyond what it keeps whole (CompactWorth) the chat goes as it is, without a word.
+	AutoCompact  bool
+	CompactWorth func() error
+	// CompactOnly: compact the chat (ForceCompact) and stop there, writing no reply: Compact this
+	// chat… in an engine's chat, written by the engine itself (chat.go's compactNow).
+	CompactOnly bool
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -3206,8 +3213,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// message and newest exchanges whole (the user's ask, Dec 16 2026). The engine writes the summary
 	// itself with its thinking off, since beside a running engine a model in Ollama seldom has room,
 	// and the reply goes on with the shorter chat, on the version of the model that holds it then.
-	summed := false // the chat's middle was summed up for this reply
+	summed := false  // the chat's middle was summed up for this reply
+	compactErr := "" // why it couldn't be (CompactOnly says so)
 	for try := 0; run.Compact != nil && len(msgs) > 0 && try < 2; try++ {
+		if run.CompactOnly && try > 0 {
+			break
+		}
 		top := spec.context()
 		if len(lad) > 0 {
 			top = max(top, lad[len(lad)-1].Window)
@@ -3219,14 +3230,17 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 		}
 		asked := try == 0 && run.ForceCompact // the person asked, with this message: whether or not it fits
+		if asked && run.AutoCompact && run.CompactWorth != nil && run.CompactWorth() != nil {
+			asked = false // Auto compact with too little beyond what it keeps whole: the chat goes as it is
+		}
 		if !asked && holds+512+reserve <= top {
 			break
 		}
-		if asked {
-			phased("compacting", "Compacting, as you asked: summing up the chat's middle first…")
-		} else {
-			phased("compacting", fmt.Sprintf("Compacting: this chat takes about %s tokens, more than %s holds with room to answer, so its middle is being summed up first…", fmtNum(holds), fmtK(top)))
-		}
+		// One status while it's compacted, whatever started it (the user's ask, Dec 17 2026), naming the
+		// model as the picker does: its versions' shared name.
+		writer := m.writerName(id)
+		compacting := fmt.Sprintf("Auto compact: %s is summarizing the context", writer)
+		phased("compacting", compacting)
 		win := spec.context() // its writer's window: one that holds what it reads and writes
 		if len(lad) > 0 {
 			r := m.fit(lad, compactSumNeed)
@@ -3258,7 +3272,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				m.mu.Lock()
 				outside := e.external
 				m.mu.Unlock()
-				phased("compacting", fmt.Sprintf("Compacting: %s is summing up the chat's middle…", spec.Name))
+				phased("compacting", compacting)
 				part, failed := m.ask(ctx, e, spec, body, false, outside, func(string) {}, func(genEvent) {})
 				if failed != nil {
 					if failed.Error != "" {
@@ -3272,7 +3286,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			var small []ChatMessage
 			var note string
 			var c *Compaction
-			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax, asked: asked, keep: run.CompactKeep}, msgs[len(msgs)-1]); err == nil {
+			by := compactBy{write: write, model: writer, readMax: readMax, asked: asked, auto: asked && run.AutoCompact, manual: run.CompactOnly, keep: run.CompactKeep}
+			if small, c, note, err = run.Compact(rctx, by, msgs[len(msgs)-1]); err == nil {
 				msgs, summed = small, true
 				emit(genEvent{Type: "compacted", Compaction: c}) // the page marks it at once
 				addNote(note)
@@ -3283,12 +3298,26 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			m.dropTyped(id)
 			return genEvent{Type: "cancelled", Local: true}
 		}
+		compactErr = err.Error()
 		if asked { // then as any chat: compacted by itself only if it doesn't fit
-			addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+			if run.AutoCompact {
+				addNote(fmt.Sprintf("Auto compact couldn't sum up this chat: %s.", strings.TrimSuffix(err.Error(), ".")))
+			} else {
+				addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+			}
 			continue
 		}
 		addNote(fmt.Sprintf("This chat no longer fits in the biggest window its model has here, and Chimera couldn't sum up its middle: %s.", strings.TrimSuffix(err.Error(), ".")))
 		break
+	}
+	if run.CompactOnly { // compacted, or why not, and no reply
+		if summed {
+			return genEvent{Type: "done", Local: true}
+		}
+		if compactErr == "" {
+			compactErr = "there was nothing to compact"
+		}
+		return genEvent{Type: "error", Error: compactErr}
 	}
 	want := 0 // the window its server starts with: 0, the one it's set to
 	if len(lad) > 0 {

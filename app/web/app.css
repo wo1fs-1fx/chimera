@@ -785,37 +785,53 @@ details.tool-call.err > summary { color: var(--amber); }
 .cpip.armed .cpip-ring { animation: cpip-blink 1.6s steps(1, end) infinite; }
 @keyframes cpip-blink { 50% { opacity: .18; } }
 
-/* Session → Context: the switch, the chat as a strip of blocks, and Keep whole */
+/* Session → Context: a card of two parts that each fold away, Compacted (or Compact now) and Auto
+   compact, the chat drawn a column an exchange */
 .ctx-compact { margin-top: 14px; }
 .ctx-compact .rail-note { margin-top: 0; }
-.cc { display: grid; gap: 10px; padding: 12px; border-radius: var(--r-unit); background: var(--well); border: 1px solid var(--edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35); transition: border-color .4s steps(4), box-shadow .4s steps(4); }
+.cc { display: grid; padding: 4px 12px; border-radius: var(--r-unit); background: var(--well); border: 1px solid var(--edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35); transition: border-color .4s steps(4), box-shadow .4s steps(4); }
 .cc.armed { border-color: var(--room-edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), 0 0 0 3px rgba(199, 184, 230, .07), 0 0 18px rgba(199, 184, 230, .08); }
-.cc-done { display: grid; grid-template-columns: 12px 1fr; gap: 8px 10px; align-items: start; padding-bottom: 11px; border-bottom: 1px solid var(--edge-soft); }
-.cc-done .cpip { margin-top: 3px; }
-.cc-done p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--pewter); }
-.cc-done b { color: var(--room); font-weight: 600; }
-.cc-acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.cc-sec { display: grid; gap: 10px; padding: 10px 0 12px; }
+.cc-sec + .cc-sec { border-top: 1px solid var(--edge-soft); }
+.cc-sec.folded { padding-bottom: 10px; }
+.cc-sec.folded .cc-sec-body { display: none; }
+.cc-sec-body { display: grid; gap: 10px; }
+.cc-sec-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.cc-sec-head > .chi, .cc-sec-head > .cpip, .cc-switch > .chi { color: var(--room); }
+.cc-sec-head > .cpip { margin: 0 2px; }
+.cc-switch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.cc-sec-title { flex: 1; min-width: 0; display: grid; font-size: 13.5px; font-weight: 600; font-stretch: 112%; line-height: 1.25; color: var(--silver); }
+.cc-sec-title small { font-size: 12px; font-weight: 450; font-stretch: 100%; color: var(--pewter); }
+.cc-auto.on .cc-sec-title small { color: var(--room); }
+.cc-switch input:checked { background: rgba(199, 184, 230, .22); border-color: rgba(199, 184, 230, .6); }
+.cc-switch input:checked::after { background: linear-gradient(180deg, #f6f2ff, #cdbfea); }
+/* the fold: the Session sections' chevron, in a small button */
+.cc-fold { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-chip); background: none; color: var(--pewter); cursor: pointer; }
+.cc-fold::after { content: ""; width: 6px; height: 6px; opacity: .7; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.cc-fold[aria-expanded="false"]::after { transform: rotate(-45deg); }
+.cc-fold:hover { color: var(--silver); background: rgba(255, 255, 255, .05); }
+.cc-fold:focus-visible { outline: 2px solid var(--room); outline-offset: 1px; }
+.cc-say { margin: 0; font-size: 12px; line-height: 1.45; color: var(--pewter); }
+.cc-acts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .cc-acts .btn.small { min-height: 26px; padding: 3px 9px; font-size: 12px; }
-.cc-head { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.cc-head > .chi { color: var(--room); }
-.cc-title { flex: 1; min-width: 0; display: grid; font-size: 13.5px; font-weight: 600; font-stretch: 112%; line-height: 1.25; color: var(--silver); }
-.cc-title small { font-size: 12px; font-weight: 450; font-stretch: 100%; color: var(--pewter); }
-.cc-head input:checked { background: rgba(199, 184, 230, .22); border-color: rgba(199, 184, 230, .6); }
-.cc-head input:checked::after { background: linear-gradient(180deg, #f6f2ff, #cdbfea); }
-.cc-strip { display: flex; align-items: flex-end; gap: 1px; height: 22px; padding: 5px 7px; border-radius: var(--r-chip); background: #101214; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55); overflow: hidden; }
-.cc-strip i { flex: 1 1 0; max-width: 6px; min-width: 1px; height: 6px; background: #5f666d; }
-.cc-strip i.u { height: 12px; }
-.cc-strip i.old, .cc-legend i.old { background: rgba(199, 184, 230, .38); }
-.cc-strip i.sum, .cc-legend i.sum { background: var(--room); box-shadow: 0 0 5px rgba(199, 184, 230, .45); }
-.cc-strip i.new, .cc-legend i.new { background: none; box-shadow: inset 0 0 0 1px var(--silver); }
-.cc.armed .cc-strip i.new { animation: cc-blink 1.2s steps(1, end) infinite; }
+/* the chat, a column an exchange: your message over its reply */
+.cc-strip { display: flex; align-items: flex-end; gap: 2px; height: 27px; padding: 5px 7px; border-radius: var(--r-chip); background: #101214; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55); overflow: hidden; }
+.cc-col { flex: 1 1 0; max-width: 12px; min-width: 2px; height: 17px; display: grid; grid-template-rows: 1fr 1fr; gap: 1px; }
+.cc-col i, .cc-legend i { display: block; background: #3a3f45; }
+.cc-col i.none { background: transparent; }
+.cc-col i.whole, .cc-legend i.whole { background: #6d747b; }
+.cc-col i.keep, .cc-legend i.keep { background: #e9ecef; box-shadow: 0 0 5px rgba(233, 236, 239, .35); }
+.cc-col i.sum, .cc-legend i.sum { background: var(--room); box-shadow: 0 0 5px rgba(199, 184, 230, .5); }
+.cc-col i.old, .cc-legend i.old { background: #6f6491; }
+.cc-col i.new, .cc-legend i.new { background: none; box-shadow: inset 0 0 0 1px var(--silver); }
+.cc-col i.next { background: none; box-shadow: inset 0 0 0 1px rgba(218, 221, 224, .3); }
+.cc.armed .cc-col i.new { animation: cc-blink 1.2s steps(1, end) infinite; }
 @keyframes cc-blink { 50% { box-shadow: inset 0 0 0 1px transparent; } }
 .cc-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: -4px; font-size: 11px; color: var(--lead); }
 .cc-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.cc-legend i { flex: none; width: 6px; height: 6px; background: #5f666d; }
+.cc-legend i { flex: none; width: 6px; height: 6px; }
 .cc-what { margin: 0; font-size: 12px; line-height: 1.45; color: var(--pewter); }
 .cc-what b { color: var(--silver); font-weight: 560; }
-.cc-what.warn { color: var(--amber); }
 .cc-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .cc-label { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; font-stretch: 112%; color: var(--lead); }
 .cc-segs { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-chip); background: #101214; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55); }
@@ -824,9 +840,10 @@ details.tool-call.err > summary { color: var(--amber); }
 .cc-seg.on { color: #191520; background: var(--room); box-shadow: 0 0 10px rgba(199, 184, 230, .3); }
 .cc-seg:focus-visible { outline: 2px solid var(--room); outline-offset: 1px; }
 .cc-keep-words { flex: 1 1 100%; font-size: 11.5px; color: var(--lead); }
-.cc-now { margin-top: 8px; }
+.cp-live { display: inline-flex; align-items: center; gap: 2px; color: var(--room); }
+.cp-live .room-anim { margin: -4px 8px -4px 0; }
 
-/* Under the message box while the switch is on: the light blinking, Keep whole, and Don't */
+/* Under the message box while Auto compact is on: its light, Keep whole, and Turn off */
 .compact-armed { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 8px 7px 11px; border-radius: var(--r-ctl); background: var(--room-wash); border: 1px solid var(--room-edge); color: var(--room); font-size: 12.5px; }
 .ca-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .ca-text b { font-weight: 600; font-stretch: 106%; color: #e6def8; }

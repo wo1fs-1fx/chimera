@@ -155,6 +155,10 @@ type Session struct {
 	// need it, and Chimera searches for them before the reply (web_chat.go): on by default since
 	// Dec 2, so a chat that had "web" (on) from before is on as it was, and one without it is now.
 	NoWeb bool `json:"no_web,omitempty"`
+	// AutoCompact: Auto compact is on for this chat (the switch under Session → Context, the user's
+	// ask, Dec 17 2026): every reply has it compacted first when there's enough beyond its newest
+	// AutoCompact exchanges, the one answered counted, to sum up (compact.go). 0: off.
+	AutoCompact int `json:"auto_compact,omitempty"`
 }
 
 type SessionSummary struct {
