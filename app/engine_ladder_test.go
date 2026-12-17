@@ -584,7 +584,7 @@ func TestCompactingShowsAsItsOwnPhase(t *testing.T) {
 	}
 }
 
-// A message can ask for its chat to be compacted (the checkbox under Session → Context, the user's ask,
+// A message can ask for its chat to be compacted (the switch under Session → Context, the user's ask,
 // Dec 17 2026): the engine sums up the chat's middle first even though it fits, and the reply says it was
 // as asked. A middle too short to come out shorter, or none yet, isn't: the reply says why and goes on.
 func TestAMessageCanAskForItsChatToBeCompacted(t *testing.T) {
@@ -678,5 +678,40 @@ func TestAnAskedCompactionCountsTheRepliesToolRounds(t *testing.T) {
 	reqs := requests(t, logPath)
 	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Contains(last, "const x300 = 300;") || !strings.Contains(last, "messages 2 to 4 of this chat were shortened") {
 		t.Fatalf("what the reply was sent: %.600s", last)
+	}
+}
+
+// The switch's Keep whole is how many of the newest exchanges stay whole, the one being answered
+// counted, exactly: kept to the new message, everything after the first is summed up; kept to three,
+// what's left between is too short, and the reply says so rather than summing up more than asked.
+func TestTheSwitchKeepsWholeAsManyExchangesAsPicked(t *testing.T) {
+	a, _, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	pad := " " + strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60)
+	chat := func(keep int) (*Session, SessionMessage) {
+		t.Helper()
+		id := ""
+		for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
+			gen, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "engine:fake", Thinking: "off"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitSaved(t, a, gen)
+			id = gen.sessionID
+		}
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: "Message four: add a score.", Model: "engine:fake", Thinking: "off", Compact: true, CompactKeep: keep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(id)
+		return sess, sess.Messages[len(sess.Messages)-1]
+	}
+	sess, r := chat(1)
+	if c := sess.Compact; c == nil || c.Upto != 6 || !strings.HasPrefix(r.Note, "As you asked, Chimera had Fake Flash sum up messages 2 to 6 ") {
+		t.Fatalf("kept to the new message: %+v, note %q", c, r.Note)
+	}
+	sess, r = chat(3)
+	if sess.Compact != nil || r.Status != "" || !strings.Contains(r.Note, "Chimera couldn't compact this chat as you asked: message 2 is only about") {
+		t.Fatalf("kept to three: %+v, %q, note %q", sess.Compact, r.Status, r.Note)
 	}
 }

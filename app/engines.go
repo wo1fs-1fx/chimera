@@ -2982,9 +2982,12 @@ type engineRun struct {
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
 	// reply's note. nil: never (a step for another computer, whose chat isn't here).
 	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error)
-	// ForceCompact: the person asked for the chat to be compacted with this message (the checkbox
+	// ForceCompact: the person asked for the chat to be compacted with this message (the switch
 	// under Session → Context), whether or not it fits: Compact runs first all the same.
 	ForceCompact bool
+	// CompactKeep: the newest exchanges that compaction keeps whole, the one being answered
+	// counted (the switch's Keep whole); 0 leaves it to Chimera.
+	CompactKeep int
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -3269,7 +3272,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			var small []ChatMessage
 			var note string
 			var c *Compaction
-			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax, asked: asked}, msgs[len(msgs)-1]); err == nil {
+			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax, asked: asked, keep: run.CompactKeep}, msgs[len(msgs)-1]); err == nil {
 				msgs, summed = small, true
 				emit(genEvent{Type: "compacted", Compaction: c}) // the page marks it at once
 				addNote(note)

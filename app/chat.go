@@ -169,9 +169,12 @@ type chatReq struct {
 	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
 	Edits bool `json:"edits,omitempty"`
 	// Compact: sum up the chat's middle before this message's reply, as Compact this chat does
-	// (the checkbox under Session → Context, the user's ask, Dec 17 2026): an engine writes the
+	// (the switch under Session → Context, the user's ask, Dec 17 2026): an engine writes the
 	// summary itself (engine_ladder.go), and for a chat on another model, a model in Ollama here.
 	Compact bool `json:"compact,omitempty"`
+	// CompactKeep is the switch's Keep whole: how many of the newest exchanges stay whole, the
+	// one being answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
+	CompactKeep int `json:"compact_keep,omitempty"`
 }
 
 type chatImage struct {
@@ -382,7 +385,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	toEngine := isEngine && imgData == nil
-	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact}
+	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50)}
 	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
 	// or such a message answered again or changed (page_edit.go).
@@ -696,8 +699,9 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 }
 
 // compactFirst compacts a chat before another model's reply, when its message asked for it (the
-// checkbox under Session → Context): a model in this computer's Ollama writes the summary, as Compact
-// this chat does, the newest two exchanges kept whole, or only the message being answered. Its status
+// switch under Session → Context): a model in this computer's Ollama writes the summary, as Compact
+// this chat does, with the newest exchanges the person picked kept whole (Keep whole), else the newest
+// two, or only the message being answered. Its status
 // shows as compacting, the page marks the summed-up part at once ("compacted"), and the reply's note
 // says so. It gives the chat as the model is to be sent it then, with the message being answered as
 // this reply built it; the chat as it was when the summary couldn't be made, with a note saying why.
@@ -708,8 +712,9 @@ func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMe
 	defer cancel()
 	var c *Compaction
 	var err error
-	for _, keep := range []int{compactKeepDefault, 1} {
-		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, compactBy{reply: gen.id, asked: true}); err == nil {
+	by := compactBy{reply: gen.id, asked: true, keep: min(max(req.CompactKeep, 0), 50)}
+	for _, keep := range by.keeps() {
+		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil {
 			break
 		}
 	}
@@ -719,8 +724,8 @@ func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMe
 		return history
 	}
 	gen.emit(genEvent{Type: "compacted", Compaction: c})
-	gen.addNote(fmt.Sprintf("As you asked, Chimera had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
-		c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After)))
+	gen.addNote(fmt.Sprintf("As you asked, Chimera had %s sum up %s (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+		c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After)))
 	sess, err := g.app.sessions.Get(gen.sessionID)
 	if err != nil || len(history) == 0 {
 		return history
@@ -749,7 +754,7 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 		by.reply = genID
 		var c *Compaction
 		var err error
-		for _, keep := range []int{compactKeepDefault, 1} {
+		for _, keep := range by.keeps() {
 			if c, err = g.app.compactChatWith(ctx, id, keep, by); err == nil || ctx.Err() != nil {
 				break
 			}
@@ -771,8 +776,8 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 		if by.asked {
 			why = "As you asked, Chimera"
 		}
-		note := fmt.Sprintf("%s had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
-			why, c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After))
+		note := fmt.Sprintf("%s had %s sum up %s (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+			why, c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After))
 		return h, c, note, nil
 	}
 }

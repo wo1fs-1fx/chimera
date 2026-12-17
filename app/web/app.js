@@ -3331,11 +3331,20 @@ function syncMark(s, on) {
 }
 // Beside the status line while it waits or writes; the thinking box has its own while it thinks.
 function syncLive3d(el, on) { syncMark($(".live3d", el), on); }
-// roomAnimSVG is the making-room mark: lines with arrows pointing in (compacting) or out (growing).
-function roomAnimSVG(grow) {
-  const arrows = grow ? '<path class="ra-top" d="M8 5.5L12 2l4 3.5"/><path class="ra-bot" d="M8 18.5l4 3.5 4-3.5"/>'
-    : '<path class="ra-top" d="M8 2l4 3.5L16 2"/><path class="ra-bot" d="M8 22l4-3.5 4 3.5"/>';
-  return `<svg viewBox="0 0 24 24" aria-hidden="true">${arrows}<rect class="ra-b1" x="5" y="8" width="14" height="2" rx="1"/><rect class="ra-b2" x="5" y="11" width="14" height="2" rx="1"/><rect class="ra-b3" x="5" y="14" width="14" height="2" rx="1"/></svg>`;
+// ---------- compaction, in 8-bit (the user's ask, Dec 17 2026) ----------
+// ChimeraLink's language in the compaction's purple: 16-px pixel icons (.chi, crisp edges on a 16 × 16
+// grid) and lights of 2-px blocks a pixel apart that step a whole block at a time (its .chi-led and mark).
+const CHI_COMPACT = '<svg class="chi chi-compact" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1h2v1h-2zM10 1h2v1h-2zM5 2h2v1h-2zM9 2h2v1h-2zM6 3h4v1h-4zM7 4h2v1h-2zM2 6h12v1h-12zM2 8h12v1h-12zM2 10h12v1h-12zM7 12h2v1h-2zM6 13h4v1h-4zM5 14h2v1h-2zM9 14h2v1h-2zM4 15h2v1h-2zM10 15h2v1h-2z"/></svg>';
+const CHI_CLOSE = '<svg class="chi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" shape-rendering="geometricPrecision"/></svg>';
+// pipSVG is a 3 × 3 light: its ring blinks while a compaction waits for your next message (armed), lit once done.
+const pipSVG = (state) => `<svg class="cpip ${state}" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path class="cpip-ring" d="M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM0 3h2v2h-2zM6 3h2v2h-2zM0 6h2v2h-2zM3 6h2v2h-2zM6 6h2v2h-2z"/><path class="cpip-core" d="M3 3h2v2h-2z"/></svg>`;
+// roomAnimSVG is the making-room light, an 8 × 8 dot-matrix panel: the chat's rows step in a block at a
+// time and merge into one bright summary while it's compacted, or step apart from it while its window
+// grows (.grow runs the same steps backwards).
+function roomAnimSVG() {
+  const row = (y, x0 = 0, n = 8) => Array.from({ length: n }, (_, i) => `M${(x0 + i) * 3} ${y}h2v2h-2z`).join("");
+  const off = [0, 3, 6, 9, 12, 15, 18, 21].map((y) => row(y)).join("");
+  return `<svg viewBox="0 0 23 23" shape-rendering="crispEdges" aria-hidden="true"><path class="ra-off" d="${off}"/><path class="ra-top" d="${row(0)}"/><path class="ra-r1" d="${row(6, 1, 6)}"/><path class="ra-r2" d="${row(15, 1, 6)}"/><path class="ra-bot" d="${row(21)}"/><path class="ra-sum" d="${row(9)}${row(12)}"/></svg>`;
 }
 // syncRoomAnim shows the making-room mark for a status's phase ("" hides it).
 function syncRoomAnim(el, phase) {
@@ -3344,7 +3353,7 @@ function syncRoomAnim(el, phase) {
   if (s._phase !== phase) {
     s._phase = phase;
     s.className = `room-anim ${phase === "growing" ? "grow" : "squeeze"}`;
-    s.innerHTML = phase ? roomAnimSVG(phase === "growing") : "";
+    s.innerHTML = phase ? roomAnimSVG() : "";
     s.title = phase === "growing" ? "Growing the window" : phase ? "Compacting the chat" : "";
   }
   s.hidden = !phase;
@@ -3377,8 +3386,9 @@ function drawCompacted(sess) {
   $$(".msg", box).forEach((el) => { const i = Number(el.dataset.index); if (i >= 1 && i < c.upto) el.classList.add("compacted"); });
   const mark = document.createElement("div");
   mark.className = "compact-mark";
-  const sizes = c.before && c.after ? `, about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}` : "";
-  mark.innerHTML = `<span class="room-anim squeeze still">${roomAnimSVG(false)}</span><span>Summed up to make room: the model gets messages 2 to ${c.upto} above as a summary by ${esc(c.model)}${sizes}. They're all still here.</span><button type="button" class="link small" data-compact="show">Show the summary</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
+  mark.title = `To make room, the model gets ${spanWords(1, c.upto)} above as one summary by ${c.model}. They're all still here.`;
+  const sizes = c.before && c.after ? ` · ${ctxNum(c.before)} → ${ctxNum(c.after)} tokens` : "";
+  mark.innerHTML = `<span class="cm-dots"></span><span class="cm-chip">${CHI_COMPACT}<span class="cm-text"><b>Summed up</b> ${spanWords(1, c.upto)} above${sizes} · ${esc(c.model)}</span><span class="cm-acts"><button type="button" class="link small" data-compact="show">Show the summary</button><button type="button" class="link small" data-compact="undo">Undo</button></span></span><span class="cm-dots"></span>`;
   box.insertBefore(mark, at);
 }
 
@@ -4588,7 +4598,7 @@ function chatBody(extra) {
 
   if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; }
   // Compact with my next message (Session → Context): this one, then the box is clear again.
-  if (chat.current && chat.compactNext === chat.current) { b.compact = true; chat.compactNext = ""; setTimeout(syncCompactNext, 0); }
+  if (chat.current && chat.compactNext === chat.current) { b.compact = true; b.compact_keep = compactKeep() + 1; chat.compactNext = ""; setTimeout(syncCompactNext, 0); }
   return b;
 }
 
@@ -5295,44 +5305,139 @@ function chatLeftOut(sees) {
 }
 
 // Compact this chat (compact.go): its first message and newest exchanges go whole, the rest as a
-// summary; the whole chat stays here. Shown under the context's parts, with Undo once done.
-// The chat's compaction is asked for with a box (the user's ask, Dec 17 2026): ticked, the next message
-// has the chat compacted before its reply, the summary written by the engine itself (engine_ladder.go),
-// or for another model's chat by a model in Ollama here, so nothing else needs room beside a running
-// engine. Its status shows it compacting, and the summed-up part is marked at once. A chat on another
-// model can also be compacted at once, from the dialog (openCompact).
+// summary; the whole chat stays here. Asked for with a switch (the user's ask, Dec 17 2026): on, the next
+// message has the chat compacted before its reply, the summary written by the engine itself
+// (engine_ladder.go), or for another model's chat by a model in Ollama here, so nothing else needs room
+// beside a running engine. Keep whole says how many of the newest exchanges stay as they are. The card
+// draws the chat as a strip of blocks, the part to be summed up lit. Another model's chat can also be
+// compacted at once, from the dialog (openCompact).
+// Keep whole: how many of the newest exchanges a compaction you ask for keeps whole besides the message
+// you send with it, kept on this computer for every chat.
+const COMPACT_KEEPS = [0, 1, 2, 4];
+const COMPACT_ASKED_LEAST = 1000; // compact.go's compactAskedLeast: less isn't summed up
+function compactKeep() {
+  const v = localStorage.getItem("chimera.compactKeep"), n = v === null ? 1 : Number(v);
+  return COMPACT_KEEPS.includes(n) ? n : 1;
+}
+function setCompactKeep(k) {
+  localStorage.setItem("chimera.compactKeep", String(k));
+  renderCompact(railSess());
+}
+const keepWords = (k) => (k === 0 ? "only it" : k === 1 ? "the newest exchange" : `the ${k} newest exchanges`);
+// spanWords names messages[from:upto], counted from 1: "messages 2–9", or "message 2".
+const spanWords = (from, upto) => (upto - from <= 1 ? `message ${from + 1}` : `messages ${from + 1}–${upto}`);
+// spanTokens is about what messages[from:upto] take as they're sent, as compact.go counts them: their
+// words and lines, an engine's pictures as it's to get them next, and with work, the replies' thinking
+// and tool rounds an engine is sent again until they're summed up (compactSentMost).
+function spanTokens(els, from, upto, work) {
+  const cs = railSess(), eng = cs && cs.note_for ? ((S && S.engines) || []).find((x) => x.id === cs.note_for) : null;
+  const sees = cs && cs.note_for ? chatSees(eng, cs) : undefined;
+  const third = (t) => Math.floor((t || "").length / 3);
+  let tokens = 0;
+  for (const el of els) {
+    const i = Number(el.dataset.index), m = el._m;
+    if (i < from || i >= upto) continue;
+    // estimateTokens' 64, and compactBefore's own 64 a message
+    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "") + (m.docs_line || "")) + 128;
+    if (sees === undefined) continue; // not an engine's chat
+    const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
+    if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
+    else if (shown.length) tokens += PICS_LINE_TOKENS;
+    for (const r of m.rounds || []) for (const c of r.calls || []) if (cs.tools && c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;
+    if (!work || m.role !== "assistant") continue;
+    tokens += third(m.thinking) + 64;
+    for (const r of m.rounds || []) {
+      tokens += third((r.thinking || "") + (r.text || "") + (r.pick_up || "")) + 64;
+      for (const c of r.calls || []) tokens += third((c.name || "") + (c.args ? JSON.stringify(c.args) : "") + (c.result || "")) + 80;
+    }
+  }
+  return tokens;
+}
+// compactPlan is what your next message would have summed up, keeping k of the newest exchanges whole
+// besides it: messages[from:upto] and about how many tokens they take now; null with nothing between.
+function compactPlan(k) {
+  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending");
+  if (!els.length) return null;
+  const users = els.filter((el) => el._m.role === "user").map((el) => Number(el.dataset.index));
+  let upto = Number(els[els.length - 1].dataset.index) + 1;
+  if (k > 0) {
+    if (users.length <= k) return null;
+    upto = users[users.length - k];
+  }
+  if (upto < 2) return null;
+  const c = chat.sess && chat.sess.compact, from = c && c.upto <= upto ? c.upto : 1;
+  if (from >= upto) return { from, upto, tokens: 0, done: true };
+  return { from, upto, tokens: spanTokens(els, from, upto, true) };
+}
+// compactStripHTML draws the chat as blocks, one a message (yours taller): lit where the next compaction
+// sums it up, dimmer where an earlier one did, and an outline for the message to come. Past 80
+// messages, neighbours share a block, the one that matters most showing.
+function compactStripHTML(plan) {
+  const c = chat.sess && chat.sess.compact;
+  const items = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending").map((el) => {
+    const i = Number(el.dataset.index);
+    return { u: el._m.role === "user", state: i > 0 && plan && !plan.done && i >= plan.from && i < plan.upto ? "sum" : i > 0 && c && i < c.upto ? "old" : "keep" };
+  });
+  items.push({ u: true, state: "new" });
+  const rank = { new: 3, sum: 2, old: 1, keep: 0 };
+  let blocks = items;
+  if (items.length > 80) {
+    const per = Math.ceil(items.length / 80);
+    blocks = [];
+    for (let i = 0; i < items.length; i += per) blocks.push(items.slice(i, i + per).reduce((a, b) => (rank[b.state] > rank[a.state] ? b : a)));
+  }
+  return `<div class="cc-strip" aria-hidden="true">${blocks.map((b) => `<i class="${b.state}${b.u ? " u" : ""}"></i>`).join("")}</div>`;
+}
+function compactPlanHTML(plan, who) {
+  if (!plan) return `<p class="cc-what warn">There's nothing between your first message and the ones kept whole yet: keep fewer whole.</p>`;
+  if (plan.done) return `<p class="cc-what warn">It's compacted up to there already: keep fewer whole to sum up more.</p>`;
+  const what = plan.from > 1 ? `the last summary and ${spanWords(plan.from, plan.upto)}` : spanWords(plan.from, plan.upto);
+  if (plan.tokens < COMPACT_ASKED_LEAST) return `<p class="cc-what warn">That would sum up only about ${ctxNum(plan.tokens)} tokens (${what}), too little for a summary to save anything: keep fewer whole, or wait until the chat is longer.</p>`;
+  return `<p class="cc-what">Sums up <b>${what}</b>, about <b>${ctxNum(plan.tokens)}</b> tokens, into one summary by ${who} before it answers.</p>`;
+}
 function renderCompact(cs) {
   const box = $("#rail-compact");
   if (!box) return;
   const c = cs && cs.compact;
   const n = cs ? $$("#messages .msg.user").length : 0;
-  const on = !!(cs && chat.compactNext === cs.id), eng = engineFor($("#sel-model").value);
-  const tick = (label) => `<label class="check compact-next"><input type="checkbox" data-compact-next${on ? " checked" : ""}><span>${label}</span></label>`;
-  const now = !eng && cs && n >= 3 ? `<button type="button" class="link small" data-compact="open">Or compact it now…</button>` : "";
-  const who = eng ? `, which ${esc(eng.ladder_name || eng.name)} writes before it answers` : ", written by a model in Ollama here before the reply";
-  if (c) {
-    setHTML(box, `<p class="rail-note">Compacted: messages 2 to ${c.upto} go to the model as a summary by ${esc(c.model)} (about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}). They're all still here.</p>
-      <div class="rail-btns"><button type="button" class="btn small quiet" data-compact="show">Show the summary</button><button type="button" class="btn small quiet" data-compact="undo">Undo</button></div>
-      ${tick("Compact again with my next message")}${now}`);
-  } else {
-    setHTML(box, cs && n >= 2
-      ? `${tick("Compact this chat with my next message")}<p class="rail-note">Its first message and newest exchanges go as they are; the middle goes as a summary${who}. The whole chat stays here, and Undo sends all of it again.</p>${now}`
-      : `<p class="rail-note">Compact a chat once it gets long: the model then gets a summary of its middle instead of all of it.</p>`);
+  if (!cs || n < 2) {
+    setHTML(box, `<p class="rail-note">Compact a chat once it gets long: the model then gets a summary of its middle instead of all of it.</p>`);
+    syncCompactNext();
+    return;
   }
+  const on = chat.compactNext === cs.id, eng = engineFor($("#sel-model").value), k = compactKeep();
+  const who = eng ? esc(eng.ladder_name || eng.name) : "a model in Ollama here";
+  const done = c ? `<div class="cc-done">${pipSVG("lit")}<p><b>Compacted</b> · ${spanWords(1, c.upto)} go as one summary by ${esc(c.model)}, about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}. They're all still here.</p>
+    <div class="cc-acts"><button type="button" class="btn small quiet" data-compact="show">Show the summary</button><button type="button" class="btn small quiet" data-compact="undo">Undo</button></div></div>` : "";
+  const segs = COMPACT_KEEPS.map((x) => `<button type="button" class="cc-seg${x === k ? " on" : ""}" data-compact-keep="${x}" aria-pressed="${x === k}" title="Keep ${x === 0 ? "only your new message" : `${keepWords(x)} and your new message`} whole">${x}</button>`).join("");
+  const now = !eng && n >= 3 ? `<button type="button" class="link small cc-now" data-compact="open">Or compact it now…</button>` : "";
+  setHTML(box, `<div class="cc${on ? " armed" : ""}">${done}
+    <label class="cc-head">${CHI_COMPACT}<span class="cc-title">${c ? "Compact again" : "Compact this chat"}<small>with my next message</small></span><input type="checkbox" data-compact-next${on ? " checked" : ""}></label>
+    ${compactStripHTML(compactPlan(k))}
+    <div class="cc-legend" aria-hidden="true"><span><i class="sum"></i>summed up</span>${c ? `<span><i class="old"></i>summed up before</span>` : ""}<span><i class="keep"></i>sent whole</span><span><i class="new"></i>your next message</span></div>
+    ${compactPlanHTML(compactPlan(k), who)}
+    <div class="cc-keep"><span class="cc-label">Keep whole</span><span class="cc-segs" role="group" aria-label="Newest exchanges kept whole">${segs}</span><span class="cc-keep-words">${k === 0 ? "only your new message" : `${keepWords(k)}, and your new message`}</span></div>
+  </div>${now}`);
   syncCompactNext();
 }
-// syncCompactNext shows whether the next message compacts this chat: the box, and a note under the message box.
+// syncCompactNext shows whether your next message compacts this chat: the switch, and under the
+// message box a bar with its light blinking, Keep whole and Don't.
 function syncCompactNext() {
-  const on = !!(chat.current && chat.compactNext === chat.current);
-  composerWarn("compact", on ? `<span class="compact-soon"><span class="room-anim squeeze still">${roomAnimSVG(false)}</span>Your next message compacts this chat first: its middle is summed up before the reply.</span><button type="button" class="link" data-compact-next-off>Don't</button>` : "");
-  const cb = $("[data-compact-next]");
-  if (cb) cb.checked = on;
+  const on = !!(chat.current && chat.compactNext === chat.current), k = compactKeep();
+  const opts = COMPACT_KEEPS.map((x) => `<option value="${x}"${x === k ? " selected" : ""}>${keepWords(x)}</option>`).join("");
+  composerWarn("compact", on ? `<span class="compact-armed">${pipSVG("armed")}<span class="ca-text"><b>Your next message compacts this chat</b><span class="ca-sub">keeps <select class="ca-keep" data-compact-keep-select aria-label="Keep whole">${opts}</select> whole</span></span><button type="button" class="ca-off" data-compact-next-off title="Don't compact with my next message">${CHI_CLOSE}<span>Don't</span></button></span>` : "");
+  $$("[data-compact-next]").forEach((cb) => { cb.checked = on; });
+  $$(".cc").forEach((x) => x.classList.toggle("armed", on));
 }
 document.addEventListener("change", (e) => {
   const cb = e.target.closest("[data-compact-next]");
-  if (!cb) return;
-  chat.compactNext = cb.checked && chat.current ? chat.current : "";
-  syncCompactNext();
+  if (cb) {
+    chat.compactNext = cb.checked && chat.current ? chat.current : "";
+    syncCompactNext();
+    return;
+  }
+  const sel = e.target.closest("[data-compact-keep-select]");
+  if (sel) setCompactKeep(Number(sel.value));
 });
 // Which messages a compaction keeping the newest keep exchanges would sum up, and about how many tokens.
 function compactSpan(keep) {
@@ -5342,23 +5447,8 @@ function compactSpan(keep) {
   if (upto < 2) return null;
   const from = chat.sess && chat.sess.compact && chat.sess.compact.upto <= upto ? chat.sess.compact.upto : 1;
   // The pictures an engine was shown in that part go as the chat's own engine is to get them next
-  // (compact.go's compactBefore counts them the same way): as pictures while it sees, else as the
-  // lines in their place; a call's only with the chat's tools. None for a chat whose note isn't an engine's.
-  const cs = railSess(), eng = cs && cs.note_for ? ((S && S.engines) || []).find((x) => x.id === cs.note_for) : null;
-  const sees = cs && cs.note_for ? chatSees(eng, cs) : undefined;
-  let tokens = 0;
-  for (const el of els) {
-    const i = Number(el.dataset.index), m = el._m;
-    if (i < 1 || i >= upto) continue;
-    tokens += Math.floor(((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "")).length / 3) + 64;
-    if (sees === undefined) continue;
-    const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
-    if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0);
-    else if (shown.length) tokens += PICS_LINE_TOKENS;
-    if (!cs.tools) continue;
-    for (const r of m.rounds || []) for (const c of r.calls || []) if (c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;
-  }
-  return { upto, from, tokens };
+  // (compact.go's compactBefore counts them the same way): spanTokens.
+  return { upto, from, tokens: spanTokens(els, 1, upto, false) };
 }
 function openCompact() {
   const id = chat.current;
@@ -5402,7 +5492,7 @@ function showCompactSummary() {
   const box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="cs-title">
-    <h2 class="dialog-title" id="cs-title">What the model gets for messages 2 to ${c.upto}</h2>
+    <h2 class="dialog-title cs-title" id="cs-title">${CHI_COMPACT}<span>What the model gets for ${spanWords(1, c.upto)}</span></h2>
     <p class="fine">Written by ${esc(c.model)} on ${esc(new Date(c.at).toLocaleString())}.</p>
     <div class="cs-body msg"><div class="body">${md(c.summary)}${c.asks ? `<h4>Your own messages in that part, newest first</h4>${md(c.asks)}` : ""}</div></div>
     <div class="sf-buttons"><button type="button" class="btn primary" data-cs="done">Done</button></div></div>`;
@@ -7370,6 +7460,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.railShow) { showRailAt(t.dataset.railShow); return; }
   if (t.dataset.compact) { compactAction(t.dataset.compact); return; }
   if ("compactNextOff" in t.dataset) { chat.compactNext = ""; syncCompactNext(); return; }
+  if (t.dataset.compactKeep !== undefined) { setCompactKeep(Number(t.dataset.compactKeep)); return; }
   if (t.dataset.remove) { removeModel(t.dataset.remove); return; }
   if (t.dataset.adv) { setAdvanced(t.dataset.adv, !$(`#view-${t.dataset.adv}`).classList.contains("show-adv")); return; }
   if (t.dataset.mtab) { setModelsTab(t.dataset.mtab === "advanced" && modelsTab === "advanced" ? "mine" : t.dataset.mtab); return; }

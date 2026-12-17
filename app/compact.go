@@ -257,7 +257,7 @@ type noRoomError struct{ error }
 // compactSentMost is about how many tokens messages[from:upto] take as the chat sends them now, at
 // most: compactBefore's count, with, in an engine's chat, the thinking and tool rounds of the replies,
 // which go to the engine again until its window fills (keepsReplyWork). A compaction asked for (the
-// checkbox) sums up at least compactAskedLeast of it, only into less, and says it stood for that much.
+// switch) sums up at least compactAskedLeast of it, only into less, and says it stood for that much.
 func (a *App) compactSentMost(sess *Session, from, upto int) int {
 	n := a.compactBefore(sess, upto) - a.compactBefore(sess, from)
 	if st := sess.Start; st == nil || st.Engine == "" {
@@ -319,7 +319,26 @@ type compactBy struct {
 	model   string
 	readMax int
 	reply   string
-	asked   bool // the person asked for it (the checkbox): a short middle is summed up too
+	asked   bool // the person asked for it (the switch under Session → Context)
+	keep    int  // asked for: the newest exchanges kept whole, the one being answered counted (0: Chimera's pick)
+}
+
+// keeps is how many of the newest exchanges a compaction keeps whole, tried in turn: the person's
+// pick when they asked for one with it (the switch's Keep whole), else two, or one when two leave
+// nothing to sum up.
+func (by compactBy) keeps() []int {
+	if by.asked && by.keep > 0 {
+		return []int{by.keep}
+	}
+	return []int{compactKeepDefault, 1}
+}
+
+// msgSpan names messages 2 to upto (counted from 1) in a note: "messages 2 to 9", or "message 2".
+func msgSpan(from, upto int) string {
+	if upto-from <= 1 {
+		return fmt.Sprintf("message %d", from+1)
+	}
+	return fmt.Sprintf("messages %d to %d", from+1, upto)
 }
 
 // compactSumOut is the room a summary has (tokens), and compactSumNeed about the window its writer
@@ -330,7 +349,7 @@ const (
 	// compactLeast is the least of a chat a compaction by itself sums up (tokens): a shorter part
 	// isn't worth a summary, and it keeps fewer exchanges whole instead (autoCompact).
 	compactLeast = 2000
-	// compactAskedLeast is the least a compaction the person asked for (the checkbox) sums up: a
+	// compactAskedLeast is the least a compaction the person asked for (the switch) sums up: a
 	// summary of less would come out about as long as what it stands for.
 	compactAskedLeast = 1000
 )
@@ -385,7 +404,11 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 			if from > 1 {
 				return nil, fmt.Errorf("only about %s tokens have come since it was last compacted, too little to sum up yet", fmtNum(fresh))
 			}
-			return nil, fmt.Errorf("messages 2 to %d are only about %s tokens, too little to sum up yet", upto, fmtNum(fresh))
+			verb := "are"
+			if upto-from <= 1 {
+				verb = "is"
+			}
+			return nil, fmt.Errorf("%s %s only about %s tokens, too little to sum up yet", msgSpan(1, upto), verb, fmtNum(fresh))
 		}
 		sentNow = fresh
 		if c := sess.Compact; c != nil && from > 1 {

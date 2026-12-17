@@ -289,3 +289,36 @@ func TestAPageInTheSummedUpPartGoesWithTheChangeToIt(t *testing.T) {
 		t.Fatalf("what the change was sent:\n%.1500s", newest)
 	}
 }
+
+// Another model's chat keeps whole as many of the newest exchanges as the switch's Keep whole says.
+func TestAnOllamaChatKeepsWholeWhatTheSwitchSays(t *testing.T) {
+	o := newSummaryOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	pad := " " + strings.Repeat("The car is red and races on Mars past the craters and dunes. ", 60)
+	id := ""
+	for _, m := range []string{"make a 2d car racing game with Mars in the background", "make the car red", "add a finish line"} {
+		g, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "qwen3:14b", Here: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, g)
+		id = g.sessionID
+	}
+	g, err := a.gens.Start(chatReq{SessionID: id, Message: "make it faster", Model: "qwen3:14b", Here: true, Compact: true, CompactKeep: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g)
+	sess, _ := a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 6 {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	if sent := fmt.Sprint(o.last()); strings.Count(sent, "make it faster") != 1 || !strings.Contains(sent, "messages 2 to 6 of this chat were shortened") {
+		t.Fatalf("what the reply was sent: %.500s", sent)
+	}
+}
