@@ -4927,6 +4927,7 @@ const engineLED = (e) => (e.status === "ready" ? "ice" : e.status === "starting"
 function renderEngineLine(e) {
   const box = $("#engine-line");
   if (!e) { box.hidden = true; composerWarn("engine", ""); return; }
+  e = ladderUp(e) || e; // another version of the model runs: that's the one to show, and stop
   box.hidden = false;
   let btn = "";
   if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="link small" data-engine-stop="${esc(e.id)}">Stop it now</button>`;
@@ -4985,6 +4986,22 @@ function ladderFit(lad, need) {
   }
   const top = lad[lad.length - 1], w = run(top.id);
   return w > top.window ? { ...top, window: w } : top;
+}
+// The model picker shows a model's versions as one entry: its first version's, which a chat starts
+// on and moves up from, named for the model with the windows it spans (ladder_name).
+const ladderLead = (e) => !ladderOf(e) || e.ladder[0].id === e.id;
+const ladderLabel = (e) => { const lad = ladderOf(e); return lad ? `${e.ladder_name || e.name} (${ctxWordK(lad[0].window)}–${ctxWordK(lad[lad.length - 1].window)})` : e.name; };
+// leadModel is the picker's value for engine e: its model's entry when it's one of its versions.
+const leadModel = (e) => (ladderOf(e) ? `engine:${e.ladder[0].id}` : e.model);
+// leadValue is a picker value with any version of a model standing for the model's one entry.
+const leadValue = (v) => { const e = typeof v === "string" ? engineFor(v) : null; return e ? leadModel(e) : v; };
+// ladderUp is another version of e's model that's up (starting, running or stopping): with one entry
+// for the model, the line under the message box shows that one, which is what runs.
+function ladderUp(e) {
+  const lad = ladderOf(e);
+  if (!lad) return null;
+  const ids = new Set(lad.map((r) => r.id)), up = (x) => ["starting", "ready", "stopping"].includes(x.status);
+  return up(e) ? null : ((S && S.engines) || []).find((x) => x.id !== e.id && ids.has(x.id) && up(x)) || null;
 }
 // ladderWords says how a chat on e grows: its model's windows in order, each version named once.
 function ladderWords(e) {
@@ -5131,7 +5148,11 @@ function renderContext(e, preview) {
   const left = win - used - 512;
   const pct = Math.min(100, Math.round((100 * used) / win));
   let cls = "", warn = "";
-  if (top - used - 512 < 1024) { cls = "full"; warn = lad ? `<span class="err">Too long for ${ctxWordK(top)}, the biggest window this model has here: compact the chat.</span>` : `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context, or compact the chat.</span>`; }
+  // Near the most it holds: before the next message Chimera makes room by itself, earlier tool results
+  // and thinking out of what it sends, or the chat's middle summed up (engine_ladder.go's compaction).
+  const over = !preview && used + 512 > top; // past the most it holds: the next message is made smaller first
+  if (!preview && top - used - 512 < growRoom(e, level)) { cls = "tight"; warn = `<span class="warn">${over ? "Over" : "Near"} ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here: before your next message, Chimera makes room (earlier tool results and thinking out, or the chat's middle summed up).${lad ? "" : " Raise Context for more."}</span>`; }
+  else if (preview && top - used - 512 < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window.</span>`; }
   else if (left < 32768 && win >= top && ["high", "xhigh", "max"].includes(level)) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : level === "xhigh" ? "xhigh" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
   const files = chat.files && chat.files.length ? `, plus notes on the files you attach${shown}` : "";
@@ -5142,7 +5163,7 @@ function renderContext(e, preview) {
   else if (preview && preview !== e.context) restart = " Let go to set it.";
   const grows = lad && win < top ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
   setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
-    + `<span>This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens${files}. ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${grows}${restart}</span>${warn}`);
+    + `<span>This chat: about ${ctxNum(used)} ${over ? "tokens as it stands" : `of ${ctxWordK(win)} tokens`}${files}.${over ? "" : left > 0 ? ` ${ctxNum(left)} left for thinking and the answer.` : " No room left."}${grows}${restart}</span>${warn}`);
   // The ring beside Send, and what needs you under the message box.
   mini.className = `ctx-mini ${cls}`;
   $("#ctx-mini-val").textContent = `${ctxNum(used)} / ${ctxWordK(win)}`;
@@ -5622,7 +5643,7 @@ function replyModel(messages, engines, devices, self) {
     const m = messages[i];
     if (m.role !== "assistant" || m.plugin || m.task || m.task_id) continue;
     const e = (engines || []).find((x) => x.name === m.model || x.model === m.model);
-    if (e) return e.model;
+    if (e) return e.ladder && e.ladder.length > 1 ? `engine:${e.ladder[0].id}` : e.model; // a model's versions are one entry (ladderLead)
     if (!m.model) continue;
     if (m.local) return `here:${m.model}`;
     if (!m.device || m.device === self) continue;
@@ -5658,7 +5679,7 @@ function followChat(sess) {
 function keepChatModel() {
   if (chat.current) chatModels.set(chat.current, { value: $("#sel-model").value, count: chat.count });
 }
-const chatModel = () => { const c = chat.current && chatModels.get(chat.current); return c ? c.value : null; };
+const chatModel = () => { const c = chat.current && chatModels.get(chat.current); return c ? leadValue(c.value) : null; };
 
 // The Ollama model a pick names (here: or dev:), the computer it's on and whether that
 // computer's Chimera is too old to pass a Thinking choice on; null for Best available or an engine.
@@ -5737,7 +5758,7 @@ function refreshPickers() {
   const opt = (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`;
   const groups = [];
   const local = S.ollama.status === "running" ? S.ollama.models.filter(forChat).sort(bySize) : [];
-  const engines = (S.engines || []).map((e) => ({ value: e.model, label: e.name }));
+  const engines = (S.engines || []).filter(ladderLead).map((e) => ({ value: e.model, label: ladderLabel(e) })); // a model's versions as one (engine_ladder.go)
   const ollama = local.map((m) => ({ value: `here:${m.name}`, label: shortModel(m.name) }));
   if (offline()) { // you choose: an engine can be better but much slower than Ollama's models
     if (engines.length) groups.push(["Engines (bigger, slower)", engines]);
@@ -5759,8 +5780,8 @@ function refreshPickers() {
     // picked now, when this mode has it and it's the same chat.
     const has = (v) => all.some((o) => o.value === v);
     let kept = null;
-    try { kept = localStorage.getItem(modelKey()); } catch { /* private mode */ }
-    const now = selM.value, switched = selM._mode !== netMode;
+    try { kept = leadValue(localStorage.getItem(modelKey())); } catch { /* private mode */ }
+    const now = leadValue(selM.value), switched = selM._mode !== netMode; // a model's versions stand for its one entry
     if (selM._html !== htmlM) { selM.innerHTML = htmlM; selM._html = htmlM; }
     selM._mode = netMode; selM._chat = chatModelSeq;
     // Hydra with no pick of its own is Best available, not Offline's choice carried over.

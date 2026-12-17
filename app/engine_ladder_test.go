@@ -358,3 +358,74 @@ func TestAReplyStartsOnTheFastestVersionThatHoldsIt(t *testing.T) {
 		t.Fatal("typing started the fast one for a long chat")
 	}
 }
+
+// The model picker shows a model's versions as one entry, named for what they share, or for
+// engines.json's family as written.
+func TestAModelsVersionsShareOneName(t *testing.T) {
+	v := func(name, family string) EngineSpec { return EngineSpec{Name: name, Family: family} }
+	for _, c := range []struct {
+		vers []EngineSpec
+		want string
+	}{
+		{[]EngineSpec{v("Qwen 4 35B-A3B (8K–96K, fast)", ""), v("Qwen 4 35B-A3B (128K)", "")}, "Qwen 4 35B-A3B"},
+		{[]EngineSpec{v("Qwen 4 fast", "Qwen 4 35B-A3B"), v("Qwen 4 long", "Qwen 4 35B-A3B")}, "Qwen 4 35B-A3B"},
+		{[]EngineSpec{v("Deep", ""), v("Other", "")}, "Deep"},
+		{[]EngineSpec{v("Qwen 4 - fast", ""), v("Qwen 4 - long", "")}, "Qwen 4"},
+	} {
+		if got := ladderName(c.vers); got != c.want {
+			t.Errorf("%v: %q, want %q", c.vers, got, c.want)
+		}
+	}
+	a, _ := ladderApp(t, nil)
+	for _, e := range a.engines.Views() {
+		if e.LadderName != "Fake" { // "Fake Fast" and "Fake Long"
+			t.Fatalf("%s's ladder name: %q", e.ID, e.LadderName)
+		}
+	}
+}
+
+// A chat that no longer fits the biggest window its model has here, even with earlier tool results
+// and thinking taken out, is compacted by itself before the reply: the engine sums up its middle with
+// its thinking off, the reply goes on with the shorter chat, and the chat keeps every message, with
+// the summary as Compact this chat would leave it (Undo sends it whole again). The user's ask, Dec 16
+// 2026: chats compacted by themselves once they reach the most the model holds.
+func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 32768 })
+	long := func(n int) string { // about 7,000 tokens, its mark at the end
+		return fmt.Sprintf("Message %d. ", n) + strings.Repeat("All work and no play makes a long chat. ", 520) + fmt.Sprintf("END-OF-MESSAGE-%d", n)
+	}
+	id := ""
+	for i := 1; i <= 4; i++ {
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: long(i), Model: "engine:fake", Thinking: "off"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+		if s, _ := a.sessions.Get(id); i < 4 && s.Compact != nil {
+			t.Fatalf("compacted after message %d", i)
+		}
+	}
+	sess, _ := a.sessions.Get(id)
+	c := sess.Compact
+	if c == nil || c.Upto != 4 || c.Model != "Fake Flash" || !strings.Contains(c.Summary, "thinking off: true") {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	r := sess.Messages[7]
+	if r.Status != "" || r.Content != "Hello there." || !strings.Contains(r.Note, "so Chimera had Fake Flash sum up messages 2 to 4 (about") {
+		t.Fatalf("the reply: %q %q, note %q", r.Status, r.Content, r.Note)
+	}
+	reqs := requests(t, logPath)
+	last := fmt.Sprint(reqs[len(reqs)-1]["messages"])
+	if !strings.Contains(last, "messages 2 to 4 of this chat were shortened to the summary below") || strings.Contains(last, "END-OF-MESSAGE-2") {
+		t.Fatalf("what the reply was sent: %.400s", last)
+	}
+	for _, keep := range []string{"END-OF-MESSAGE-1", "END-OF-MESSAGE-3", "END-OF-MESSAGE-4"} {
+		if !strings.Contains(last, keep) {
+			t.Fatalf("the reply wasn't sent %s whole", keep)
+		}
+	}
+	if len(sess.Messages) != 8 || !strings.Contains(sess.Messages[2].Content, "END-OF-MESSAGE-2") {
+		t.Fatal("the chat lost a message")
+	}
+}

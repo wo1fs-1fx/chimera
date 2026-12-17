@@ -19,7 +19,8 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### Not released yet
 
-- **One model, several windows.** Versions of one model with different windows (say, Qwen 4 with MTP up to 96K, and without it up to 128K) work as one. Each reply starts on the fastest version that holds the chat. When its tool rounds fill the window, the engine starts again with its `max_context`, or the chat moves to the next version up, with everything it holds, and the reply goes on. Rounds are cut down only once the biggest window is full. The Context slider stops at an engine's `max_context`, and a lent engine offers the pool its biggest lent window. See [One model, several windows](docs/guide.md#one-model-several-windows).
+- **One model, several windows.** Versions of one model with different windows (say, Qwen 4 with MTP up to 96K, and without it up to 128K) work as one. Each reply starts on the fastest version that holds the chat. When its tool rounds fill the window, the engine starts again with its `max_context`, or the chat moves to the next version up, with everything it holds, and the reply goes on. Rounds are cut down only once the biggest window is full. The Context slider stops at an engine's `max_context`, and a lent engine offers the pool its biggest lent window. The model picker shows a model's versions as one entry. See [One model, several windows](docs/guide.md#one-model-several-windows).
+- **Chats compact themselves when they outgrow an engine.** A message that won't fit an engine's biggest window has Chimera sum up the chat's middle first, written by the engine itself, as **Compact this chat** does by hand. Undo sends the whole chat again.
 
 ### 1.1.0: web search, pictures, phones and faster fixes (Dec 5, 2026)
 

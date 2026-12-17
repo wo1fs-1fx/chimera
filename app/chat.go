@@ -413,6 +413,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		// The other versions of its model (its ladder, engine_ladder.go) wrote their replies as it would.
 		history = engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
+		run.Compact = g.autoCompact(sess.ID, gen.id, engine, since)
 		// What it called by name goes with the message; an engine reads more itself.
 		if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
@@ -659,6 +660,40 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	gen.emit(final)
 	g.saveResult(gen)
 	g.forgetLater(gen)
+}
+
+// autoCompact compacts an engine chat by itself once it no longer fits the biggest window its model
+// has here (engine_ladder.go): its middle is summed up as Compact this chat does (compact.go), written
+// by the engine (by), keeping the newest two exchanges whole, or only the message being answered
+// when that's all there is to keep. It gives the chat as the engine is sent it from then on, with
+// the message being answered (last) as this reply built it, and the reply's note.
+func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error) {
+	return func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error) {
+		by.reply = genID
+		var c *Compaction
+		var err error
+		for _, keep := range []int{compactKeepDefault, 1} {
+			if c, err = g.app.compactChatWith(ctx, id, keep, by); err == nil || ctx.Err() != nil {
+				break
+			}
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		sess, err := g.app.sessions.Get(id)
+		if err != nil {
+			return nil, "", err
+		}
+		h := engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
+		if n := len(h); n > 0 && h[n-1].Role == "user" {
+			h[n-1] = last
+		} else {
+			h = append(h, last)
+		}
+		note := fmt.Sprintf("This chat no longer fit in the biggest window its model has here, so Chimera had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+			c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After))
+		return h, note, nil
+	}
 }
 
 // folderMaker makes a chat a folder when an engine's write_file needs one (Nov 29):

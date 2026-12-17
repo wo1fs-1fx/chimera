@@ -144,6 +144,8 @@ type EngineView struct {
 	// ladder knows it: engines with the same one are versions of one model.
 	Ladder []rung `json:"ladder,omitempty"`
 	Family string `json:"family,omitempty"`
+	// LadderName is the model's name for its versions together: the model picker shows them as one.
+	LadderName string `json:"ladder_name,omitempty"`
 	// What Chimera's note to the model adds to every request (tokens, counted as Chimera counts):
 	// for a new chat (with its tools), and for a chat from before notes, which has no tools.
 	NoteTokens       int `json:"note_tokens,omitempty"`
@@ -567,7 +569,7 @@ func (m *EngineManager) Views() []EngineView {
 			v.RunningContext, v.Grown = e.ctx, e.grown
 		}
 		if lad := m.ladderLocked(s.ID, false); len(lad) > 1 {
-			v.Ladder = lad
+			v.Ladder, v.LadderName = lad, ladderName(m.versionsLocked(s.ID, false))
 		}
 		v.Family = familyKey(s)
 		if e.status == "stopped" || e.status == "error" {
@@ -2898,6 +2900,11 @@ type engineRun struct {
 	Lent      bool
 	MaxTokens int
 	Sampling  map[string]any
+	// Compact has the chat compacted by itself when it no longer fits the biggest window its model
+	// has here (engine_ladder.go): its middle summed up by the engine (by), as Compact this chat does.
+	// It gives the chat to send then, with the message being answered (last) as it went, and the
+	// reply's note. nil: never (a step for another computer, whose chat isn't here).
+	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error)
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -3053,30 +3060,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		assigned()
 		return nil
 	}
-	want := 0 // the window its server starts with: 0, the one it's set to
-	if len(lad) > 1 {
-		holds := promptWith(seePics)
-		m.mu.Lock()
-		r := m.fitLocked(lad, holds+512+reserve)
-		up := m.runningWindowLocked(r.ID) == r.Window // running as it is: a move that costs nothing goes unsaid
-		m.mu.Unlock()
-		if r.ID != id {
-			if !up {
-				moves = append(moves, ladderMove{from: spec.Name, to: r.Name, window: r.Window, holds: holds, down: r.Window < spec.context()})
-			}
-			if err := moveTo(r.ID); err != nil {
-				return genEvent{Type: "error", Error: err.Error()}
-			}
+	addNote := func(s string) {
+		if run.AddNote != nil {
+			run.AddNote(s)
+		} else {
+			emit(genEvent{Type: "note", Reason: s})
 		}
-		want = r.Window
-		m.stopOthers(id, status)
-	}
-
-	// Another engine that started as someone typed to it, and that nothing used, gives way:
-	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
-	// is still stopping (given way just before, or stopped by hand) is waited for.
-	if m.makeWay(rctx, id, status) != nil {
-		return genEvent{Type: "cancelled", Local: true}
 	}
 	// started makes sure the server runs with the window this reply plans for (want: the one its
 	// ladder gives, or the one it's set to): one running with another (the Context slider moved
@@ -3123,6 +3112,109 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		return nil
 	}
+	// A chat too long for the biggest window its model has here with room to answer, even with
+	// earlier replies' tool results and thinking taken out of what's sent (what the top of the ladder
+	// does next), is compacted by itself, as Compact this chat does: its middle summed up, its first
+	// message and newest exchanges whole (the user's ask, Dec 16 2026). The engine writes the summary
+	// itself with its thinking off, since beside a running engine a model in Ollama seldom has room,
+	// and the reply goes on with the shorter chat, on the version of the model that holds it then.
+	for try := 0; run.Compact != nil && len(msgs) > 0 && try < 2; try++ {
+		top := spec.context()
+		if len(lad) > 0 {
+			top = max(top, lad[len(lad)-1].Window)
+		}
+		holds := promptWith(seePics)
+		if tools {
+			if _, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), seePics); saved > 256 {
+				holds -= saved
+			}
+		}
+		if holds+512+reserve <= top {
+			break
+		}
+		status(fmt.Sprintf("This chat takes about %s tokens, more than %s holds with room to answer: having the model sum up its middle first…", fmtNum(holds), fmtK(top)))
+		win := spec.context() // its writer's window: one that holds what it reads and writes
+		if len(lad) > 0 {
+			r := m.fit(lad, compactSumNeed)
+			if r.ID != id {
+				if err := moveTo(r.ID); err != nil {
+					return genEvent{Type: "error", Error: err.Error()}
+				}
+			}
+			win = r.Window
+			m.stopOthers(id, status)
+		}
+		if m.makeWay(rctx, id, status) != nil {
+			return genEvent{Type: "cancelled", Local: true}
+		}
+		err := started(win)
+		if err == nil {
+			m.mu.Lock()
+			if e.ctx > 0 {
+				win = e.ctx
+			}
+			m.mu.Unlock()
+			write := func(ctx context.Context, sum []ChatMessage, maxTokens int) (string, error) {
+				body := map[string]any{"messages": engineMessages(sum, false, nil), "stream": true, "max_tokens": maxTokens,
+					"stream_options": map[string]any{"include_usage": true}, "temperature": 0.2}
+				if spec.ModelName != "" {
+					body["model"] = spec.ModelName
+				}
+				spec.thinkingFields("off", body)
+				m.mu.Lock()
+				outside := e.external
+				m.mu.Unlock()
+				status(fmt.Sprintf("%s is summing up the chat's middle…", spec.Name))
+				part, failed := m.ask(ctx, e, spec, body, false, outside, func(string) {}, func(genEvent) {})
+				if failed != nil {
+					if failed.Error != "" {
+						return "", errors.New(failed.Error)
+					}
+					return "", errors.New(failed.Type)
+				}
+				return strings.TrimSpace(part.content), nil
+			}
+			readMax := min(compactReadMax, max(6000, (win-compactSumOut-2500)*3))
+			var small []ChatMessage
+			var note string
+			if small, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax}, msgs[len(msgs)-1]); err == nil {
+				msgs = small
+				addNote(note)
+				continue
+			}
+		}
+		if rctx.Err() != nil {
+			m.dropTyped(id)
+			return genEvent{Type: "cancelled", Local: true}
+		}
+		addNote(fmt.Sprintf("This chat no longer fits in the biggest window its model has here, and Chimera couldn't sum up its middle: %s.", strings.TrimSuffix(err.Error(), ".")))
+		break
+	}
+	want := 0 // the window its server starts with: 0, the one it's set to
+	if len(lad) > 1 {
+		holds := promptWith(seePics)
+		m.mu.Lock()
+		r := m.fitLocked(lad, holds+512+reserve)
+		up := m.runningWindowLocked(r.ID) == r.Window // running as it is: a move that costs nothing goes unsaid
+		m.mu.Unlock()
+		if r.ID != id {
+			if !up {
+				moves = append(moves, ladderMove{from: spec.Name, to: r.Name, window: r.Window, holds: holds, down: r.Window < spec.context()})
+			}
+			if err := moveTo(r.ID); err != nil {
+				return genEvent{Type: "error", Error: err.Error()}
+			}
+		}
+		want = r.Window
+		m.stopOthers(id, status)
+	}
+
+	// Another engine that started as someone typed to it, and that nothing used, gives way:
+	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
+	// is still stopping (given way just before, or stopped by hand) is waited for.
+	if m.makeWay(rctx, id, status) != nil {
+		return genEvent{Type: "cancelled", Local: true}
+	}
 	if err := started(want); err != nil {
 		if rctx.Err() != nil {
 			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
@@ -3162,13 +3254,6 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		return "its server is running without its vision projector"
 	}
 	blind := blindWhy(seesWhy)
-	addNote := func(s string) {
-		if run.AddNote != nil {
-			run.AddNote(s)
-		} else {
-			emit(genEvent{Type: "note", Reason: s})
-		}
-	}
 	prompt := promptWith(pics) // as it's sent: a picture whose copy is gone as its line
 	// The top of its ladder: the biggest window the reply may grow into (its own, with no ladder).
 	top := window

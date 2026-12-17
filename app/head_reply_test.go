@@ -93,7 +93,7 @@ func TestAHeadsReplyGoesToAChatModelAsChimerasLine(t *testing.T) {
 	}
 
 	// Compacting such a chat: the summarizer reads the Head's reply as the tool's, not the model's.
-	tr := compactTranscript(&Session{Messages: msgs}, 0, 4)
+	tr := compactTranscript(&Session{Messages: msgs}, 0, 4, compactReadMax)
 	if !strings.Contains(tr, "Chimera's tool Z-Image Turbo pictures (a Head), not the model") || !strings.Contains(tr, "The model (qwen3.8:27b)") || strings.Contains(tr, "The model (Z-Image") {
 		t.Fatalf("the summarizer read:\n%s", tr)
 	}

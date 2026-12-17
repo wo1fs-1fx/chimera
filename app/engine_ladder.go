@@ -62,6 +62,20 @@ func familyKey(s EngineSpec) string {
 // step from another computer (lent), only the versions engines.json lends. One rung: id's own
 // window, which it keeps.
 func (m *EngineManager) ladderLocked(id string, lent bool) []rung {
+	var out []rung
+	for _, s := range m.versionsLocked(id, lent) {
+		for _, w := range []int{s.context(), s.topWindow()} {
+			if len(out) == 0 || w > out[len(out)-1].Window {
+				out = append(out, rung{ID: s.ID, Name: s.Name, Window: w})
+			}
+		}
+	}
+	return out
+}
+
+// versionsLocked is engine id and the other versions of its model (with m.mu held), the one with
+// the smaller largest window first; for a step from another computer (lent), only those lent.
+func (m *EngineManager) versionsLocked(id string, lent bool) []EngineSpec {
 	var self *EngineSpec
 	for i := range m.specs {
 		if m.specs[i].ID == id {
@@ -79,15 +93,33 @@ func (m *EngineManager) ladderLocked(id string, lent bool) []rung {
 		}
 	}
 	sort.SliceStable(vers, func(i, j int) bool { return vers[i].topWindow() < vers[j].topWindow() })
-	var out []rung
-	for _, s := range vers {
-		for _, w := range []int{s.context(), s.topWindow()} {
-			if len(out) == 0 || w > out[len(out)-1].Window {
-				out = append(out, rung{ID: s.ID, Name: s.Name, Window: w})
-			}
-		}
+	return vers
+}
+
+// ladderName is what the versions of one model are called together, as the model picker's one
+// entry for them: engines.json's "family" as written, else what their names begin with ("Qwen 4
+// 35B-A3B" for "Qwen 4 35B-A3B (8K–96K, fast)" and "Qwen 4 35B-A3B (128K)"), else the first's name.
+func ladderName(vers []EngineSpec) string {
+	if len(vers) == 0 {
+		return ""
 	}
-	return out
+	if f := strings.TrimSpace(vers[0].Family); f != "" {
+		return f
+	}
+	common := []rune(vers[0].Name)
+	for _, s := range vers[1:] {
+		r := []rune(s.Name)
+		n := 0
+		for n < len(common) && n < len(r) && common[n] == r[n] {
+			n++
+		}
+		common = common[:n]
+	}
+	name := strings.TrimRight(string(common), " ([{-–—,:;/")
+	if len([]rune(name)) < 3 {
+		return vers[0].Name
+	}
+	return name
 }
 
 // ladder is ladderLocked, taking the lock.
