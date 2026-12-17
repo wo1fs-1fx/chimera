@@ -62,6 +62,12 @@ type genEvent struct {
 	// page draws the chat again with its summary marked.
 	LeftOut   int  `json:"left_out,omitempty"`
 	Compacted bool `json:"compacted,omitempty"`
+	// Phase marks a status that's about making room: "compacting" while the chat's middle is summed
+	// up, "growing" while the window grows or the chat moves up its model's ladder and the server
+	// reads it again; the page shows those apart from thinking and reading. A "compacted" event
+	// carries the summary as soon as it's kept (Compaction), so the page marks it at once.
+	Phase      string      `json:"phase,omitempty"`
+	Compaction *Compaction `json:"compaction,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -86,6 +92,7 @@ type generation struct {
 	plugin     string // the plugin making this reply, if any
 	pluginName string
 	statusMsg  string // what the plugin is doing now
+	statusPh   string // and whether that's making room (genEvent.Phase)
 	fraction   float64
 	files      []SessionFile  // what it made
 	thinkAt    time.Time      // its first thinking
@@ -672,8 +679,8 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 // by the engine (by), keeping the newest two exchanges whole, or only the message being answered
 // when that's all there is to keep. It gives the chat as the engine is sent it from then on, with
 // the message being answered (last) as this reply built it, and the reply's note.
-func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error) {
-	return func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error) {
+func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error) {
+	return func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error) {
 		by.reply = genID
 		var c *Compaction
 		var err error
@@ -683,11 +690,11 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 			}
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		sess, err := g.app.sessions.Get(id)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		h := engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
 		if n := len(h); n > 0 && h[n-1].Role == "user" {
@@ -697,7 +704,7 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 		}
 		note := fmt.Sprintf("This chat no longer fit in the biggest window its model has here, so Chimera had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
 			c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After))
-		return h, note, nil
+		return h, c, note, nil
 	}
 }
 
@@ -980,11 +987,11 @@ func (gen *generation) emit(ev genEvent) {
 		gen.content.Reset()
 		gen.thinking.Reset()
 		gen.meta = genEvent{}
-		gen.statusMsg, gen.fraction = "", 0
+		gen.statusMsg, gen.fraction, gen.statusPh = "", 0, ""
 	case "plugin":
 		gen.plugin, gen.pluginName = ev.Plugin, ev.Model
 	case "status":
-		gen.statusMsg, gen.fraction = ev.Reason, ev.Fraction
+		gen.statusMsg, gen.fraction, gen.statusPh = ev.Reason, ev.Fraction, ev.Phase
 	case "assets":
 		gen.assetsMsg, gen.assetsFrac = ev.Reason, ev.Fraction
 	case "file":
@@ -1028,7 +1035,7 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 		replay = append(replay, gen.meta)
 	}
 	if gen.statusMsg != "" && gen.final == nil {
-		replay = append(replay, genEvent{Type: "status", GenID: gen.id, Reason: gen.statusMsg, Fraction: gen.fraction})
+		replay = append(replay, genEvent{Type: "status", GenID: gen.id, Reason: gen.statusMsg, Fraction: gen.fraction, Phase: gen.statusPh})
 	}
 	if gen.assetsMsg != "" && gen.final == nil {
 		replay = append(replay, genEvent{Type: "assets", GenID: gen.id, Reason: gen.assetsMsg, Fraction: gen.assetsFrac})

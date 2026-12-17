@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -529,5 +530,56 @@ func TestASliderSetDownCompactsChatsSooner(t *testing.T) {
 	}
 	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Contains(last, "END-OF-MESSAGE-2") || !strings.Contains(last, "END-OF-MESSAGE-3") {
 		t.Fatalf("what the third reply was sent: %.300s", last)
+	}
+}
+
+// Compacting shows as its own phase (the user's ask, Dec 17 2026: "a compact icon animation while
+// waiting for the chat to compact so visually users know when its compacting vs thinking or
+// reading"): its statuses say "compacting", the engine writes the summary with its thinking off, a
+// "compacted" event carries the summary as soon as it's kept, and the reply says it was compacted.
+func TestCompactingShowsAsItsOwnPhase(t *testing.T) {
+	a, _ := engineApp(t, func(s *EngineSpec) { s.Context = 16384 })
+	big := strings.Repeat("All work and no play makes a long chat. ", 1500) // about 20,000 tokens
+	msgs := []ChatMessage{{Role: "user", Content: big}, {Role: "assistant", Content: "Noted."}, {Role: "user", Content: "hello"}}
+	var summary string
+	run := engineRun{Thinking: "off", Compact: func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error) {
+		sum, err := by.write(ctx, []ChatMessage{{Role: "system", Content: "You summarize the middle of a chat between a person and an AI model."}, {Role: "user", Content: "The messages to summarize: ..."}}, 300)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		summary = sum
+		return []ChatMessage{{Role: "user", Content: "A short start."}, {Role: "assistant", Content: sum}, last}, &Compaction{Upto: 2, Summary: sum, Model: by.model, Before: 20000, After: 300}, "summed up", nil
+	}}
+	var evs []genEvent
+	final := a.engines.RunWith(context.Background(), "fake", msgs, run, func(ev genEvent) { evs = append(evs, ev) })
+	if final.Type != "done" || !final.Compacted {
+		t.Fatalf("the reply: %s (compacted %v): %s", final.Type, final.Compacted, final.Error)
+	}
+	if !strings.Contains(summary, "thinking off: true") {
+		t.Fatalf("the summary wasn't written with thinking off: %q", summary)
+	}
+	phases, compacted := 0, 0
+	for _, ev := range evs {
+		switch {
+		case ev.Type == "status" && ev.Phase == "compacting":
+			phases++
+			if !strings.HasPrefix(ev.Reason, "Compacting: ") {
+				t.Fatalf("a compacting status: %q", ev.Reason)
+			}
+		case ev.Type == "status" && ev.Phase != "":
+			t.Fatalf("a status in another phase: %+v", ev)
+		case ev.Type == "compacted":
+			compacted++
+			if ev.Compaction == nil || ev.Compaction.Upto != 2 || ev.Compaction.Model != "Fake Flash" {
+				t.Fatalf("the compacted event: %+v", ev.Compaction)
+			}
+		}
+	}
+	if phases < 2 || compacted != 1 {
+		t.Fatalf("%d compacting statuses, %d compacted events", phases, compacted)
+	}
+	// After it, the statuses are plain again (reading, writing).
+	if last := evs[len(evs)-1]; last.Type == "status" && last.Phase != "" {
+		t.Fatalf("the last status stayed in a phase: %+v", last)
 	}
 }

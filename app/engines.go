@@ -2981,7 +2981,7 @@ type engineRun struct {
 	// has here (engine_ladder.go): its middle summed up by the engine (by), as Compact this chat does.
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
 	// reply's note. nil: never (a step for another computer, whose chat isn't here).
-	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, string, error)
+	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error)
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -3053,6 +3053,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	assigned()
 	status := func(s string) { emit(genEvent{Type: "status", Reason: s}) }
+	// phased is a status about making room (genEvent.Phase): "compacting" or "growing".
+	phased := func(phase, s string) { emit(genEvent{Type: "status", Reason: s, Phase: phase}) }
 
 	// One reply at a time: the server works on one prompt at once, and the versions of one model
 	// (its ladder) run one at a time, so they take turns too.
@@ -3173,6 +3175,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				}
 			}
 			switch {
+			case was != 0 && want > was && spec.Grows:
+				phased("growing", fmt.Sprintf("Growing the window: restarting %s with %s tokens (it had %s)…", spec.Name, fmtK(want), fmtK(was)))
+				m.stopExcept(id, n)
 			case was != 0:
 				status(fmt.Sprintf("Restarting %s with a %s-token window (it had %s)…", spec.Name, fmtK(want), fmtK(was)))
 				m.stopExcept(id, n)
@@ -3210,7 +3215,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if holds+512+reserve <= top {
 			break
 		}
-		status(fmt.Sprintf("This chat takes about %s tokens, more than %s holds with room to answer: having the model sum up its middle first…", fmtNum(holds), fmtK(top)))
+		phased("compacting", fmt.Sprintf("Compacting: this chat takes about %s tokens, more than %s holds with room to answer, so its middle is being summed up first…", fmtNum(holds), fmtK(top)))
 		win := spec.context() // its writer's window: one that holds what it reads and writes
 		if len(lad) > 0 {
 			r := m.fit(lad, compactSumNeed)
@@ -3242,7 +3247,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				m.mu.Lock()
 				outside := e.external
 				m.mu.Unlock()
-				status(fmt.Sprintf("%s is summing up the chat's middle…", spec.Name))
+				phased("compacting", fmt.Sprintf("Compacting: %s is summing up the chat's middle…", spec.Name))
 				part, failed := m.ask(ctx, e, spec, body, false, outside, func(string) {}, func(genEvent) {})
 				if failed != nil {
 					if failed.Error != "" {
@@ -3255,8 +3260,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			readMax := min(compactReadMax, max(6000, (win-compactSumOut-2500)*3))
 			var small []ChatMessage
 			var note string
-			if small, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax}, msgs[len(msgs)-1]); err == nil {
+			var c *Compaction
+			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax}, msgs[len(msgs)-1]); err == nil {
 				msgs, summed = small, true
+				emit(genEvent{Type: "compacted", Compaction: c}) // the page marks it at once
 				addNote(note)
 				continue
 			}
@@ -3428,9 +3435,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		mv := ladderMove{from: spec.Name, to: r.Name, window: r.Window, holds: used, same: r.ID == id}
 		if mv.same {
-			status(fmt.Sprintf("Making room: starting %s again with a %s-token window (this chat takes about %s tokens of its %s)…", spec.Name, fmtK(r.Window), fmtNum(used), fmtK(window)))
+			phased("growing", fmt.Sprintf("Growing the window: starting %s again with %s tokens (this chat takes about %s of its %s)…", spec.Name, fmtK(r.Window), fmtNum(used), fmtK(window)))
 		} else {
-			status(fmt.Sprintf("Making room: moving this chat to %s, which holds %s tokens (it takes about %s of %s's %s)…", r.Name, fmtK(r.Window), fmtNum(used), spec.Name, fmtK(window)))
+			phased("growing", fmt.Sprintf("Growing the window: moving this chat to %s, which holds %s tokens (it takes about %s of %s's %s)…", r.Name, fmtK(r.Window), fmtNum(used), spec.Name, fmtK(window)))
 			if err := moveTo(r.ID); err != nil {
 				return false, err
 			}
@@ -3649,7 +3656,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 		}
 		maxTok = min(budget-written, window-used-512)
-		reading := "Reading what the tools gave back…"
+		reading, readPhase := "Reading what the tools gave back…", ""
 		// Short of room in the window for its next request (not in the reply's own length): up its
 		// ladder first, a bigger window or the next version of the model (engine_ladder.go).
 		if left := window - used - 512; left < reserve && budget-written > left {
@@ -3659,7 +3666,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			if grew {
 				maxTok = min(budget-written, window-used-512)
-				reading = fmt.Sprintf("Reading the chat again with %s (about %s tokens)…", spec.Name, fmtNum(used))
+				reading, readPhase = fmt.Sprintf("Growing the window: %s is reading the chat again (about %s tokens)…", spec.Name, fmtNum(used)), "growing"
 			}
 		}
 		// Short of working room in the window at its ladder's top: what's sent is made smaller,
@@ -3687,7 +3694,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name))
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
 		}
-		status(reading)
+		phased(readPhase, reading)
 	}
 }
 

@@ -2757,7 +2757,7 @@ function messageEl(m, idx) {
   }
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -2861,7 +2861,12 @@ function fillAssistant(el, m) {
   fillPageCheck(el, m);
   fillEdits(el, m);
   const live = m.status === "pending";
-  syncLive3d(el, live && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
+  // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
+  // press together while the chat is compacted, or move apart while its window grows.
+  const phase = live ? m._phase || "" : "";
+  syncLive3d(el, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
+  syncRoomAnim(el, phase);
+  $(".meta", el).classList.toggle("room-phase", !!phase);
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
     if (!$(".code.editing", body)) { const held = afterWeb(el, m); body.innerHTML = (m.content ? md(m.content, { ...editable(el, m), held, pics: picOpts(m, false, m._session || chat.current) }) : "") + pagesHTML(m, held); watchPreviews(body); }
@@ -3326,6 +3331,24 @@ function syncMark(s, on) {
 }
 // Beside the status line while it waits or writes; the thinking box has its own while it thinks.
 function syncLive3d(el, on) { syncMark($(".live3d", el), on); }
+// roomAnimSVG is the making-room mark: lines with arrows pointing in (compacting) or out (growing).
+function roomAnimSVG(grow) {
+  const arrows = grow ? '<path class="ra-top" d="M8 5.5L12 2l4 3.5"/><path class="ra-bot" d="M8 18.5l4 3.5 4-3.5"/>'
+    : '<path class="ra-top" d="M8 2l4 3.5L16 2"/><path class="ra-bot" d="M8 22l4-3.5 4 3.5"/>';
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${arrows}<rect class="ra-b1" x="5" y="8" width="14" height="2" rx="1"/><rect class="ra-b2" x="5" y="11" width="14" height="2" rx="1"/><rect class="ra-b3" x="5" y="14" width="14" height="2" rx="1"/></svg>`;
+}
+// syncRoomAnim shows the making-room mark for a status's phase ("" hides it).
+function syncRoomAnim(el, phase) {
+  const s = $(".room-anim", el);
+  if (!s) return;
+  if (s._phase !== phase) {
+    s._phase = phase;
+    s.className = `room-anim ${phase === "growing" ? "grow" : "squeeze"}`;
+    s.innerHTML = phase ? roomAnimSVG(phase === "growing") : "";
+    s.title = phase === "growing" ? "Growing the window" : phase ? "Compacting the chat" : "";
+  }
+  s.hidden = !phase;
+}
 
 function renderMessages(sess) {
   const box = $("#messages");
@@ -3335,20 +3358,28 @@ function renderMessages(sess) {
   markLaterPages(sess.messages);
   markHeldPages(sess.messages);
   sess.messages.forEach((m, i) => { m._session = sess.id; box.appendChild(messageEl(m, i)); });
-  // A compacted chat: what the model gets as a summary is dimmed, and a line marks where it ends.
-  const c = sess.compact;
-  if (c && c.upto >= 2 && c.upto <= sess.messages.length) {
-    $$(".msg", box).forEach((el) => { const i = Number(el.dataset.index); if (i >= 1 && i < c.upto) el.classList.add("compacted"); });
-    const mark = document.createElement("div");
-    mark.className = "compact-mark";
-    const sizes = c.before && c.after ? `, about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}` : "";
-    mark.innerHTML = `<span>Summed up to make room: the model gets messages 2 to ${c.upto} above as a summary by ${esc(c.model)}${sizes}. They're all still here.</span><button type="button" class="link small" data-compact="show">Show the summary</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
-    const at = $(`.msg[data-index="${c.upto}"]`, box);
-    if (at) box.insertBefore(mark, at); else box.appendChild(mark);
-  }
+  drawCompacted(sess);
   syncRegen();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
+}
+
+// drawCompacted marks a compacted chat: what the model gets as a summary is dimmed, and a line marks
+// where it ends. Drawn with the chat, and at once when a reply's chat is compacted (engine_ladder.go).
+function drawCompacted(sess) {
+  const box = $("#messages");
+  $$(".compact-mark", box).forEach((x) => x.remove());
+  $$(".msg.compacted", box).forEach((x) => x.classList.remove("compacted"));
+  const c = sess && sess.compact;
+  if (!c || c.upto < 2) return;
+  const at = $(`.msg[data-index="${c.upto}"]`, box);
+  if (!at) return;
+  $$(".msg", box).forEach((el) => { const i = Number(el.dataset.index); if (i >= 1 && i < c.upto) el.classList.add("compacted"); });
+  const mark = document.createElement("div");
+  mark.className = "compact-mark";
+  const sizes = c.before && c.after ? `, about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}` : "";
+  mark.innerHTML = `<span class="room-anim squeeze still">${roomAnimSVG(false)}</span><span>Summed up to make room: the model gets messages 2 to ${c.upto} above as a summary by ${esc(c.model)}${sizes}. They're all still here.</span><button type="button" class="link small" data-compact="show">Show the summary</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
+  box.insertBefore(mark, at);
 }
 
 // A reply being written is drawn again at most once a frame, and less often when a draw
@@ -3452,6 +3483,7 @@ function liveMessage(el) {
           break;
         case "status": {
           m._fraction = ev.fraction || 0;
+          m._phase = ev.phase || ""; // making room (engine_ladder.go): compacting or growing
           const where = m.device && m.plugin ? (m.local ? "Here" : `On ${deviceLabel(m.device, m.owner)}`) : "";
           m._runner = `${where ? where + ": " : ""}${ev.reason || "Working"}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}`;
           break;
@@ -3488,7 +3520,7 @@ function liveMessage(el) {
         case "pictures": m.pictures = ev.pictures || []; break; // what's been found for the pictures it asked for
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
-          m.status = ev.type === "cancelled" ? "cancelled" : "";
+          m.status = ev.type === "cancelled" ? "cancelled" : ""; m._phase = "";
           Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",
             left_out: ev.left_out, compacted: ev.compacted, prompt_tokens: ev.prompt_tokens || m.prompt_tokens });
           if (ev.local) m.local = true;
@@ -3500,6 +3532,16 @@ function liveMessage(el) {
           }
           break;
         case "error": m.status = "error"; m.error = ev.error; break;
+        case "compacted": { // the chat's middle was just summed up for this reply: marked at once
+          m._phase = ""; m.compacted = true;
+          const sid = m._session || chat.current;
+          if (ev.compaction && chat.sess && chat.sess.id === sid && chat.current === sid) {
+            chat.sess.compact = ev.compaction;
+            drawCompacted(chat.sess);
+            if (S) renderContext(engineFor($("#sel-model").value));
+          }
+          break;
+        }
       }
       schedule();
       if (ev.type === "done" || ev.type === "cancelled" || ev.type === "error") requestAnimationFrame(syncRegen);
@@ -5173,7 +5215,7 @@ function renderContext(e, preview) {
   const sends = used - lo.all, sums = tooBig && sends + 512 + room > most;
   const fit = lad ? ladderFit(lad, Math.min(sends, most) + 512 + room) : null;
   const win = fit ? fit.window : ctx, top = lad ? Math.max(win, most) : ctx;
-  const shows = sums ? used : sends; // what the bar and the ring count
+  const shows = sends; // what the bar and the ring count: what the next message sends, a summary to come aside
   const left = win - shows - 512;
   const pct = Math.min(100, Math.round((100 * shows) / win));
   let cls = "", warn = "";
@@ -5204,8 +5246,10 @@ function renderContext(e, preview) {
   $(".ctx-arc", mini).style.strokeDasharray = `${shows > 0 ? Math.max(3, pct) : 0} 100`;
   mini.title = lo.all > 0 && !sums
     ? `Your next message sends about ${ctxNum(sends)} of ${ctxWordK(win)} tokens: this chat is about ${ctxNum(used)} in all, and its earlier thinking and tool results aren't sent again. Click for Session.`
-    : `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens (${pct}%). ${sums ? "Its middle is summed up before your next message." : room2.trim()}${grows} Click for Session.`;
-  composerWarn("ctx", warn ? `${warn}<button type="button" class="link" data-rail-show="rs-context">Context</button>` : "");
+    : sums ? `This chat: about ${ctxNum(used)} tokens in all, about ${ctxNum(sends)} as it's sent: before your next message, Chimera compacts it to fit ${ctxWordK(top)}. Click for Session.`
+    : `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens (${pct}%). ${room2.trim()}${grows} Click for Session.`;
+  const short = sums ? `<span class="warn">Before your next message, Chimera compacts this chat: its middle is summed up to fit ${ctxWordK(top)}. The messages stay here, and Undo brings them back.</span>` : warn;
+  composerWarn("ctx", short ? `${short}<button type="button" class="link" data-rail-show="rs-context">Context</button>` : "");
   // Session's parts: as they're sent, with what's left out on a line of its own (still in the chat).
   const vals = { ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT };
   let after = "";
