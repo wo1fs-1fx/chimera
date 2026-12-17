@@ -116,6 +116,11 @@ type SessionMessage struct {
 	EditLine    string `json:"edit_line,omitempty"`
 	Edits       string `json:"edits,omitempty"`
 	EditsFailed string `json:"edits_failed,omitempty"`
+	// LeftOut: about how many tokens of earlier thinking, tool results and file contents an
+	// engine's reply was sent without, to make room (engine_compact.go); the chat keeps them all.
+	LeftOut int `json:"left_out,omitempty"`
+	// Compacted: the chat's middle was summed up for this reply (engine_ladder.go).
+	Compacted bool `json:"compacted,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).

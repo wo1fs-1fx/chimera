@@ -57,6 +57,11 @@ type genEvent struct {
 	// or, when they didn't fit and the whole page is being asked for, those edits (page_edit.go).
 	Edits       string `json:"edits,omitempty"`
 	EditsFailed string `json:"edits_failed,omitempty"`
+	// An engine's reply made room (engine_ladder.go): LeftOut, the tokens of earlier thinking and
+	// tool results it was sent without; Compacted, the chat's middle was summed up for it, so the
+	// page draws the chat again with its summary marked.
+	LeftOut   int  `json:"left_out,omitempty"`
+	Compacted bool `json:"compacted,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -1362,6 +1367,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			if final.PromptTokens > 0 {
 				m.PromptTokens = final.PromptTokens
 			}
+			m.LeftOut, m.Compacted = final.LeftOut, final.Compacted
 			m.At = time.Now()
 			switch final.Type {
 			case "done":

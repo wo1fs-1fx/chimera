@@ -676,11 +676,14 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 // others' let go), as far as the model goes here; at the top, no setting. It unlocks m.mu.
 func (m *EngineManager) setLimitLocked(e *engine, tokens int) (EngineView, error) {
 	id, vers := e.spec.ID, m.versionsLocked(e.spec.ID, false)
-	top := m.ladderTopLocked(id)
+	top, start := m.ladderTopLocked(id), 0
+	if lad := fullLadder(vers); len(lad) > 0 {
+		start = lad[0].Window
+	}
 	switch {
-	case tokens < contextMin:
+	case tokens < max(contextMin, start):
 		m.mu.Unlock()
-		return EngineView{}, fmt.Errorf("the window can't be under %s tokens", fmtK(contextMin))
+		return EngineView{}, fmt.Errorf("chats on %s start at %s tokens, so they can't grow to less", ladderName(vers), fmtK(start))
 	case tokens > top:
 		m.mu.Unlock()
 		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer", ladderName(vers), fmtK(top))
@@ -3192,6 +3195,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// message and newest exchanges whole (the user's ask, Dec 16 2026). The engine writes the summary
 	// itself with its thinking off, since beside a running engine a model in Ollama seldom has room,
 	// and the reply goes on with the shorter chat, on the version of the model that holds it then.
+	summed := false // the chat's middle was summed up for this reply
 	for try := 0; run.Compact != nil && len(msgs) > 0 && try < 2; try++ {
 		top := spec.context()
 		if len(lad) > 0 {
@@ -3252,7 +3256,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			var small []ChatMessage
 			var note string
 			if small, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax}, msgs[len(msgs)-1]); err == nil {
-				msgs = small
+				msgs, summed = small, true
 				addNote(note)
 				continue
 			}
@@ -3343,6 +3347,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if small, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics); saved > 256 {
 			msgs, prompt, room = small, prompt-saved, room+saved
 			madeRoom, roomSaved = 1, saved
+			status(fmt.Sprintf("Making room: earlier thinking and tool results stay in this chat but aren't sent again (about %s tokens)…", fmtNum(saved)))
 		}
 	}
 	if room < 1024 {
@@ -3483,6 +3488,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		pickUps  int // times it filled its room while still thinking and went on (pickup.go)
 	)
 	finish := func(part enginePart) genEvent {
+		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
 			addNote(ladderNote(moves))
 		}

@@ -203,6 +203,9 @@ func TestTheSliderIsHowFarAChatGrows(t *testing.T) {
 	if _, err := m.SetContext("fast", 131072); err == nil || !strings.Contains(err.Error(), "Fake holds at most 64K tokens on this computer") {
 		t.Fatalf("past the most the model holds: %v", err)
 	}
+	if _, err := m.SetContext("fast", 8192); err == nil || !strings.Contains(err.Error(), "chats on Fake start at 16K tokens, so they can't grow to less") {
+		t.Fatalf("under where a chat starts: %v", err)
+	}
 	if _, err := m.SetContext("fast", 24576); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +245,7 @@ func TestTheSliderIsHowFarAChatGrows(t *testing.T) {
 	// Set down, the ladder ends at the slider, on the fastest version that holds it.
 	vers := []EngineSpec{{ID: "f", Context: 32768, MaxContext: 98304}, {ID: "l", Context: 131072}}
 	for limit, want := range map[int]string{0: "f@32K f@96K l@128K", 131072: "f@32K f@96K l@128K", 65536: "f@32K f@64K",
-		114688: "f@32K f@96K l@112K", 16384: "f@16K", 32768: "f@32K", 98304: "f@32K f@96K"} {
+		114688: "f@32K f@96K l@112K", 16384: "f@32K", 32768: "f@32K", 98304: "f@32K f@96K"} { // a chat starts at 32K: never less
 		var parts []string
 		for _, r := range limitLadder(fullLadder(vers), vers, limit) {
 			parts = append(parts, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
@@ -470,7 +473,7 @@ func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
 		t.Fatalf("the chat's compaction: %+v", c)
 	}
 	r := sess.Messages[7]
-	if r.Status != "" || r.Content != "Hello there." || !strings.Contains(r.Note, "so Chimera had Fake Flash sum up messages 2 to 4 (about") {
+	if r.Status != "" || r.Content != "Hello there." || !r.Compacted || !strings.Contains(r.Note, "so Chimera had Fake Flash sum up messages 2 to 4 (about") {
 		t.Fatalf("the reply: %q %q, note %q", r.Status, r.Content, r.Note)
 	}
 	reqs := requests(t, logPath)

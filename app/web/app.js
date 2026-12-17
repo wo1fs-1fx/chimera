@@ -2690,6 +2690,9 @@ function metaText(m) {
     bits.push((m.local ? `Ran here with ${m.model}` : `Ran on ${deviceLabel(m.device, m.owner)} with ${m.model}`) + (m.think_level ? ` (thinking: ${m.think_level})` : ""));
   }
   if (m.tokens) bits.push(`${fmtNum(m.tokens)} tokens${m.tok_s ? ` at ${m.tok_s} per second` : ""}`);
+  // It made room (engine_compact.go): sent without earlier thinking and tool results, which the chat keeps.
+  if (m.left_out) bits.push(`Sent ${m.prompt_tokens ? `${ctxNum(m.prompt_tokens)} tokens, ` : ""}without ${ctxNum(m.left_out)} of earlier thinking and tool results`);
+  if (m.compacted) bits.push("Sent with the chat's middle summed up");
   const calls = toolCalls(m), thought = (m.think_s || 0) + (m.rounds || []).reduce((n, r) => n + (r.think_s || 0), 0);
   if (calls) bits.push(`Used its tools ${calls === 1 ? "once" : `${fmtNum(calls)} times`}`);
   if (thought >= 1) bits.push(`Thought for ${fmtDur(thought)}`);
@@ -2852,6 +2855,7 @@ function toolCalls(m) {
 function fillAssistant(el, m) {
   const body = $(".body", el), meta = $(".meta", el), tools = $(".msg-tools", el);
   setNote(el, m.note);
+  $(".note", el).classList.toggle("room", !!(m.left_out || m.compacted)); // it made room (engine_compact.go)
   fillRounds(el, m);
   fillThinking(el, m);
   fillPageCheck(el, m);
@@ -3337,7 +3341,8 @@ function renderMessages(sess) {
     $$(".msg", box).forEach((el) => { const i = Number(el.dataset.index); if (i >= 1 && i < c.upto) el.classList.add("compacted"); });
     const mark = document.createElement("div");
     mark.className = "compact-mark";
-    mark.innerHTML = `<span>Above, messages 2 to ${c.upto} go to the model as a summary by ${esc(c.model)}</span><button type="button" class="link small" data-compact="show">Show it</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
+    const sizes = c.before && c.after ? `, about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}` : "";
+    mark.innerHTML = `<span>Summed up to make room: the model gets messages 2 to ${c.upto} above as a summary by ${esc(c.model)}${sizes}. They're all still here.</span><button type="button" class="link small" data-compact="show">Show the summary</button><button type="button" class="link small" data-compact="undo">Undo</button>`;
     const at = $(`.msg[data-index="${c.upto}"]`, box);
     if (at) box.insertBefore(mark, at); else box.appendChild(mark);
   }
@@ -3484,9 +3489,12 @@ function liveMessage(el) {
         case "requeued": m.content = ""; m.thinking = ""; m.note = `Moved to another device: ${ev.reason}`; m._runner = "Finding another device…"; break;
         case "done": case "cancelled":
           m.status = ev.type === "cancelled" ? "cancelled" : "";
-          Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length" });
+          Object.assign(m, { tokens: ev.tokens, tok_s: ev.tok_s, credits: ev.credits, free: ev.free, think_s: ev.think_s, cut: ev.done_reason === "length",
+            left_out: ev.left_out, compacted: ev.compacted, prompt_tokens: ev.prompt_tokens || m.prompt_tokens });
           if (ev.local) m.local = true;
-          if (ev.next && el.isConnected) { // Chimera's message and the next reply follow it: show them
+          // Chimera's message and the next reply follow it, or the chat's middle was summed up for it
+          // (engine_ladder.go): the chat is drawn again, with the summed-up part marked.
+          if ((ev.next || ev.compacted) && el.isConnected) {
             const sid = chat.current;
             setTimeout(() => { if (sid && chat.current === sid && el.isConnected) openSession(sid); }, 250);
           }
@@ -5020,8 +5028,9 @@ const ctxNum = (n) => (n >= 1024 ? `${(n / 1024).toFixed(n >= 102400 ? 0 : 1)}K`
 const sliderAt = (e) => (ladderOf(e) ? e.limit || e.ladder_max : e.context);
 function ctxSteps(e) {
   const grows = ladderOf(e), max = grows ? e.ladder_max : e.max_context || 1048576, at = sliderAt(e);
-  const steps = (e.context_steps || []).filter((n) => n <= max);
-  for (const n of grows ? [at, max] : [at]) if (!steps.includes(n)) steps.push(n);
+  const least = grows ? e.ladder[0].window : 0; // a chat starts there: it can't grow to less
+  const steps = (e.context_steps || []).filter((n) => n <= max && n >= least);
+  for (const n of grows ? [least, at, max] : [at]) if (!steps.includes(n)) steps.push(n);
   return steps.sort((a, b) => a - b);
 }
 // What the chat sends, part by part, counted the way Chimera counts it (3 characters a token,
@@ -5149,21 +5158,26 @@ function renderContext(e, preview) {
   const sees = chatSees(e, cs), parts = chatParts(tools, sees, true);
   const drafted = sees && chat.files.length && !chat.describeOff ? Math.min(showCount(chat.files, turning()), e.see_max || 6) : 0;
   parts.pictures += drafted * (e.picture_tokens || 0);
-  const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT;
+  const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT; // the chat as it stands
   chat.ctxUsed = { id: e.id, used };
-  const level = $("#sel-think").value;
+  const level = $("#sel-think").value, room = growRoom(e, level);
   // Its ladder (engine_ladder.go): the version and window the next message gets, growing to the top
   // as the chat does. Without one, the window it's set to (or the one being dragged to).
   const lad = !preview && ladderOf(e);
-  const fit = lad ? ladderFit(lad, used + 512 + growRoom(e, level)) : null;
-  const win = fit ? fit.window : ctx, top = lad ? Math.max(win, lad[lad.length - 1].window) : ctx;
-  const left = win - used - 512;
-  const pct = Math.min(100, Math.round((100 * used) / win));
+  const most = lad ? lad[lad.length - 1].window : ctx; // the most it grows to: past that, room is made
+  // Too big for that with room to answer: before the next message Chimera makes room by itself.
+  // Earlier thinking and tool results stay in the chat but aren't sent again (chatLeftOut), and if
+  // that's not enough, the chat's middle is summed up. What's sent is shown beside the whole.
+  const tooBig = !preview && used + 512 + room > most;
+  const lo = tooBig && tools ? chatLeftOut(sees) : { thinking: 0, calls: 0, pictures: 0, all: 0 };
+  const sends = used - lo.all, sums = tooBig && sends + 512 + room > most;
+  const fit = lad ? ladderFit(lad, Math.min(sends, most) + 512 + room) : null;
+  const win = fit ? fit.window : ctx, top = lad ? Math.max(win, most) : ctx;
+  const shows = sums ? used : sends; // what the bar and the ring count
+  const left = win - shows - 512;
+  const pct = Math.min(100, Math.round((100 * shows) / win));
   let cls = "", warn = "";
-  // Near the most it holds: before the next message Chimera makes room by itself, earlier tool results
-  // and thinking out of what it sends, or the chat's middle summed up (engine_ladder.go's compaction).
-  const over = !preview && used + 512 > top; // past the most it holds: the next message is made smaller first
-  if (!preview && top - used - 512 < growRoom(e, level)) { cls = "tight"; warn = `<span class="warn">${over ? "Over" : "Near"} ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here: before your next message, Chimera makes room (earlier tool results and thinking out, or the chat's middle summed up).${lad ? "" : " Raise Context for more."}</span>`; }
+  if (sums) { cls = "tight"; warn = `<span class="warn">Even without its earlier thinking and tool results, this chat (about ${ctxNum(sends)} as it's sent) leaves too little of ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here, for thinking and the answer: before your next message, Chimera sums up its middle. The messages stay here, and Undo brings them back.${lad ? "" : " Or raise Context."}</span>`; }
   else if (preview && top - used - 512 < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window.</span>`; }
   else if (left < 32768 && win >= top && ["high", "xhigh", "max"].includes(level)) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : level === "xhigh" ? "xhigh" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
@@ -5173,21 +5187,64 @@ function renderContext(e, preview) {
   if (other) restart = ` Your next message goes to ${esc(other.name)}, the version of this model that holds it${other.status === "ready" ? "" : ": it starts, then reads the chat once"}.`;
   else if (e.running_context && e.running_context !== win) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(win)} (about 1 to 2 minutes).`;
   else if (preview && preview !== sliderAt(e)) restart = ladderOf(e) ? ` Let go to have chats grow to ${ctxWordK(preview)}, then compact.` : " Let go to set it.";
-  const grows = lad && win < top ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
+  const grows = lad && win < top && !sums ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
   if (preview && ladderOf(e)) { // dragging the slider of an engine that grows: what the setting does
     setHTML(line, `<span>This chat: about ${ctxNum(used)} tokens. Let go to have chats on this model start at ${ctxWordK(e.ladder[0].window)} and grow to ${ctxWordK(Math.max(preview, e.ladder[0].window))} as they need, then compact.</span>`);
     return;
   }
+  const room2 = left > 0 ? ` ${ctxNum(left)} left for thinking and the answer.` : " No room left.";
+  const says = sums ? `This chat: about ${ctxNum(used)} tokens in all${files}.`
+    : lo.all > 0 ? `This chat: about ${ctxNum(used)} tokens in all${files}. Your next message sends about ${ctxNum(sends)} of ${ctxWordK(win)}: ${ctxNum(lo.all)} of earlier thinking and tool results stay in the chat but aren't sent again.${left > 0 ? room2 : ""}`
+    : `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens${files}.${room2}`;
   setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
-    + `<span>This chat: about ${ctxNum(used)} ${over ? "tokens as it stands" : `of ${ctxWordK(win)} tokens`}${files}.${over ? "" : left > 0 ? ` ${ctxNum(left)} left for thinking and the answer.` : " No room left."}${grows}${restart}</span>${warn}`);
+    + `<span>${says}${grows}${restart}</span>${warn}`);
   // The ring beside Send, and what needs you under the message box.
   mini.className = `ctx-mini ${cls}`;
-  $("#ctx-mini-val").textContent = `${ctxNum(used)} / ${ctxWordK(win)}`;
-  $(".ctx-arc", mini).style.strokeDasharray = `${used > 0 ? Math.max(3, pct) : 0} 100`;
-  mini.title = `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens (${pct}%). ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${grows} Click for Session.`;
+  $("#ctx-mini-val").textContent = `${ctxNum(shows)} / ${ctxWordK(win)}`;
+  $(".ctx-arc", mini).style.strokeDasharray = `${shows > 0 ? Math.max(3, pct) : 0} 100`;
+  mini.title = lo.all > 0 && !sums
+    ? `Your next message sends about ${ctxNum(sends)} of ${ctxWordK(win)} tokens: this chat is about ${ctxNum(used)} in all, and its earlier thinking and tool results aren't sent again. Click for Session.`
+    : `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens (${pct}%). ${sums ? "Its middle is summed up before your next message." : room2.trim()}${grows} Click for Session.`;
   composerWarn("ctx", warn ? `${warn}<button type="button" class="link" data-rail-show="rs-context">Context</button>` : "");
-  setHTML($("#rail-ctx-break"), ctxBreakHTML({ ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT }, win));
+  // Session's parts: as they're sent, with what's left out on a line of its own (still in the chat).
+  const vals = { ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT };
+  let after = "";
+  if (lo.all > 0 && !sums) {
+    vals.thinking = Math.max(0, vals.thinking - lo.thinking); vals.calls = Math.max(0, vals.calls - lo.calls); vals.pictures = Math.max(0, vals.pictures - lo.pictures);
+    after = `<p class="rail-note ctx-leftout">Left out of what's sent: about ${ctxNum(lo.all)} tokens of earlier thinking and tool results. They're still in this chat, and the model can read a file again if it needs it.</p>`;
+  } else if (sums) {
+    after = `<p class="rail-note ctx-leftout">Too little of ${ctxWordK(top)}, the most it holds, is left for thinking and the answer: before your next message, Chimera sums up this chat's middle. Above, as the chat stands.</p>`;
+  }
+  setHTML($("#rail-ctx-break"), ctxBreakHTML(vals, sums ? 0 : win) + after);
   renderCompact(cs);
+}
+
+// chatLeftOut is about what Chimera leaves out of what it sends once a chat is too big for the most
+// its model holds (engine_compact.go's compactChat): every earlier reply's thinking and, of their tool
+// rounds, the thinking, each result or argument of more than 400 characters (a line saying what it
+// was goes instead) and the pictures calls showed. The chat keeps them all. sees: pictures count.
+function chatLeftOut(sees) {
+  const est = (s) => Math.floor((s || "").length / 3), out = { thinking: 0, calls: 0, pictures: 0, all: 0 };
+  const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
+  const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
+  const thinkOff = $("#sel-think").value === "off";
+  let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }));
+  if (comp) list = list.filter((x) => x.i === 0 || x.i >= comp.upto); // in the summary: not sent anyway
+  for (const { m } of list.slice(-40)) {
+    if (m.role !== "assistant" || m.status === "pending" || m.status === "error") continue;
+    if (m.thinking && !thinkOff) out.thinking += Math.max(0, est(m.thinking) - 64);
+    for (const r of m.rounds || []) {
+      if (r.pick_up) continue;
+      out.thinking += est(r.thinking);
+      for (const c of r.calls || []) {
+        if ((c.result || "").length > 400) out.calls += Math.max(0, est(c.result) - 45);
+        for (const v of Object.values(c.args || {})) if (typeof v === "string" && v.length > 400) out.calls += Math.max(0, est(v) - 15);
+        if (c.picture && sees) out.pictures += c.picture.tokens || 0;
+      }
+    }
+  }
+  out.all = out.thinking + out.calls + out.pictures;
+  return out;
 }
 
 // Compact this chat (compact.go): its first message and newest exchanges go whole, the rest as a

@@ -87,11 +87,13 @@ func fullLadder(vers []EngineSpec) []rung {
 
 // limitLadder is a ladder that goes no further than limit (the Context slider set down): its rungs
 // below it, then limit itself on the fastest version that holds it, where a chat is compacted.
-// 0, or one at the top or past it: the whole ladder.
+// 0, or one at the top or past it: the whole ladder. A chat starts on the first rung, so a limit
+// under it is the first rung: below, Chimera's note and tools alone could leave no room.
 func limitLadder(lad []rung, vers []EngineSpec, limit int) []rung {
 	if limit <= 0 || len(lad) == 0 || limit >= lad[len(lad)-1].Window {
 		return lad
 	}
+	limit = max(limit, lad[0].Window)
 	var out []rung
 	for _, r := range lad {
 		if r.Window < limit {
