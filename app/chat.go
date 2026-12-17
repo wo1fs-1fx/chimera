@@ -411,7 +411,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if sess.Start != nil {
 			since = sess.Start.ToolsSince
 		}
-		history = engineHistory(compactedMessages(sess), g.app.engines.Name(engine), since)
+		// The other versions of its model (its ladder, engine_ladder.go) wrote their replies as it would.
+		history = engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
 		// What it called by name goes with the message; an engine reads more itself.
 		if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
@@ -805,6 +806,12 @@ func (g *GenManager) attach(sess *Session, user *SessionMessage, atts []chatAtta
 // for the whole page goes with it; one asking for edits doesn't, since each reply goes as
 // the chat shows it, with the whole page (page_edit.go).
 func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []ChatMessage {
+	return engineHistoryOf(msgs, []string{engineName}, since)
+}
+
+// engineHistoryOf is engineHistory for an engine named any of names: the versions of its model,
+// whose replies are its own work (engine_ladder.go).
+func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []ChatMessage {
 	var out []ChatMessage
 	for _, m := range msgs {
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
@@ -822,7 +829,7 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 			if pics := shownPictures(m.Attached); m.RoomLine != "" || len(pics) > 0 {
 				c.extra = &engineExtra{room: m.RoomLine, pictures: pics}
 			}
-		} else if keepsReplyWork(m, engineName, since) {
+		} else if keepsReplyWork(m, names, since) {
 			c.Thinking = m.Thinking
 			if len(m.Rounds) > 0 {
 				c.extra = &engineExtra{rounds: m.Rounds}

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -334,8 +335,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		// ?when=typing: the page starts a stopped engine as someone begins typing to it, so it's
 		// up by the time the message goes (19 of 35 engine replies waited 9-14 s for a start, Nov 30).
 		// That goes ahead only when nothing is in its way (TypingStart).
-		if r.URL.Query().Get("when") == "typing" {
-			started, why := a.engines.TypingStart(id)
+		// need (tokens) and think say what the chat takes and its Thinking, for an engine with a
+		// ladder: the version and window its message is to get start (engine_ladder.go).
+		if q := r.URL.Query(); q.Get("when") == "typing" {
+			need, _ := strconv.Atoi(q.Get("need"))
+			started, why := a.engines.TypingStartFor(id, max(need, 0), q.Get("think"))
 			writeJSON(w, 200, map[string]any{"ok": true, "started": started, "why": why})
 			return
 		}

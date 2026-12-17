@@ -17,6 +17,10 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
+### Not released yet
+
+- **One model, several windows.** Versions of one model with different windows (say, Qwen 4 with MTP up to 96K, and without it up to 128K) work as one. Each reply starts on the fastest version that holds the chat. When its tool rounds fill the window, the engine starts again with its `max_context`, or the chat moves to the next version up, with everything it holds, and the reply goes on. Rounds are cut down only once the biggest window is full. The Context slider stops at an engine's `max_context`, and a lent engine offers the pool its biggest lent window. See [One model, several windows](docs/guide.md#one-model-several-windows).
+
 ### 1.1.0: web search, pictures, phones and faster fixes (Dec 5, 2026)
 
 Chats can now look things up on the web and show pictures, Chimera works from a phone and on Linux, and a broken page is fixed with small edits instead of being written out again.

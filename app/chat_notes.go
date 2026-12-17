@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -427,7 +428,9 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note s
 		return spec.legacyNote(), false, false
 	}
 	can := spec.toolsOn()
-	if st.Engine == engine && (st.Tools == 0 || can) && (st.Note == "") == spec.NoNote {
+	// Another version of the model it started with (its ladder, engine_ladder.go) goes on with what
+	// the chat started with: it moves between them as it grows.
+	if g.app.engines.SameModel(st.Engine, engine) && (st.Tools == 0 || can) && (st.Note == "") == spec.NoNote {
 		return st.Note, st.Tools > 0 && can, st.Sees && st.Tools > 0 && can
 	}
 	// The chat's first reply from this engine, or the engine can't take what the chat
@@ -490,10 +493,10 @@ func skillsChangedLine(told, now []string) string {
 }
 
 // keepsReplyWork says whether a reply's thinking and tool rounds go to the engine
-// again: only an engine's own (another model's thinking isn't its own), and only
-// replies written since the chat had tools.
-func keepsReplyWork(m SessionMessage, engineName string, since time.Time) bool {
-	return m.Model == engineName && !m.At.Before(since)
+// again: only an engine's own, its model's other versions' too (names: engine_ladder.go;
+// another model's thinking isn't its own), and only replies written since the chat had tools.
+func keepsReplyWork(m SessionMessage, names []string, since time.Time) bool {
+	return slices.Contains(names, m.Model) && !m.At.Before(since)
 }
 
 // startTokens is what a chat's start adds to each request to its engine, as
@@ -518,6 +521,7 @@ type sessionView struct {
 	*Session
 	Legacy      bool     `json:"legacy,omitempty"`       // from before notes: the old note, no tools, with any engine
 	NoteFor     string   `json:"note_for,omitempty"`     // the engine its note was made for
+	NoteFamily  string   `json:"note_family,omitempty"`  // that engine's model: its other versions go on with the note too (engine_ladder.go)
 	NoteTokens  int      `json:"note_tokens,omitempty"`  // what that note and its tools add
 	Tools       bool     `json:"tools,omitempty"`        // it offers that engine its tools
 	ToolNames   []string `json:"tool_names,omitempty"`   // which: its own set (an older chat may have fewer than a new one)
@@ -534,6 +538,9 @@ func (a *App) sessionView(s *Session) sessionView {
 		return v
 	}
 	v.NoteFor, v.NoteTokens, v.Tools = s.Start.Engine, startTokens(s.Start), s.Start.Tools > 0
+	if s.Start.Engine != "" && a.engines != nil {
+		v.NoteFamily = a.engines.FamilyOf(s.Start.Engine)
+	}
 	if s.Start.Tools > 0 {
 		v.ToolNames, v.ToolSet, v.ToolTokens = toolSetNames[s.Start.Tools], s.Start.Tools, toolDefTokensOf(s.Start.Tools, s.Start.Sees)
 		v.Sees = s.Start.Sees

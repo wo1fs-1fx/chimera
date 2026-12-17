@@ -4907,7 +4907,7 @@ const typingStarts = {}; // engine id → when this page last started it as some
 function releaseTypedStarts() {
   const eng = engineFor($("#sel-model").value);
   for (const e of (S && S.engines) || []) {
-    if (e.typed && (!eng || eng.id !== e.id)) api("POST", `/api/engines/${encodeURIComponent(e.id)}/stop?when=unpicked`).catch(() => {});
+    if (e.typed && !sameModel(eng, e)) api("POST", `/api/engines/${encodeURIComponent(e.id)}/stop?when=unpicked`).catch(() => {});
   }
 }
 // typingWould says whether typing to the picked engine e would start it now.
@@ -4956,6 +4956,42 @@ function composerWarn(part, html) {
 }
 // ---------- an engine's window (the Context slider) ----------
 const ctxWordK = (n) => (n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${Math.round(n / 1024)}K`);
+// An engine's ladder (engine_ladder.go): the windows a chat on it can have, smallest first, with the
+// version of its model that has each; null when it has only its own window.
+const ladderOf = (e) => (e && e.ladder && e.ladder.length > 1 ? e.ladder : null);
+// sameModel says whether engines a and b (views) are versions of one model: a chat moves between them.
+const sameModel = (a, b) => !!(a && b && (a.id === b.id || (a.family && a.family === b.family)));
+const engineById = (id) => ((S && S.engines) || []).find((x) => x.id === id);
+// growRoom is the room a request should have in the window before it goes (Go's growRoom).
+function growRoom(e, level) {
+  if (!e || !(e.thinking || []).length) return 8192;
+  const l = level || e.default_thinking;
+  return l === "off" ? 4096 : l === "low" || l === "minimal" ? 8192 : l === "xhigh" || l === "max" ? 32768 : 16384;
+}
+// ladderFit is the version and window a request that needs need tokens gets (Go's fitLocked): the
+// first rung that holds it, at its server's window when it runs with one that holds it (the one
+// it's set to, or one a chat grew it to), else the top.
+function ladderFit(lad, need) {
+  const run = (id) => {
+    const x = engineById(id);
+    if (!x || x.status !== "ready") return 0;
+    if (x.external) return x.context;
+    return x.running_context && (x.running_context === x.context || x.grown) ? x.running_context : 0;
+  };
+  for (const r of lad) {
+    if (r.window < need) continue;
+    const w = run(r.id);
+    return w >= need ? { ...r, window: w } : r;
+  }
+  const top = lad[lad.length - 1], w = run(top.id);
+  return w > top.window ? { ...top, window: w } : top;
+}
+// ladderWords says how a chat on e grows: its model's windows in order, each version named once.
+function ladderWords(e) {
+  const lad = ladderOf(e);
+  if (!lad) return "";
+  return lad.map((r, i) => (i > 0 && lad[i - 1].id === r.id ? ctxWordK(r.window) : `${r.id === e.id ? "this one" : esc(r.name)} at ${ctxWordK(r.window)}`)).join(" → ");
+}
 const ctxNum = (n) => (n >= 1024 ? `${(n / 1024).toFixed(n >= 102400 ? 0 : 1)}K` : String(Math.max(0, n))); // K = 1,024, as the window's own label
 function ctxSteps(e) {
   const max = e.max_context || 1048576;
@@ -5077,33 +5113,43 @@ function renderContext(e, preview) {
   // the old note and no tools; one that started has its own (chat_notes.go).
   let tools = !!e.tools, noteT = e.note_tokens || 0, toolT = e.tools ? e.tool_tokens || 0 : 0, notesT = 0;
   if (cs && cs.legacy) { tools = false; noteT = e.legacy_note_tokens || 0; toolT = 0; }
-  else if (cs && cs.note_for === e.id) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
+  else if (startedWith(cs, e)) { tools = !!cs.tools; noteT = cs.note_tokens || 0; toolT = cs.tools ? cs.tool_tokens || 0 : 0; notesT = cs.notes_tokens || 0; }
   else { notesT = cs ? cs.notes_tokens || 0 : notesOff ? 0 : S.notes_tokens || 0; noteT += notesT; }
   // Pictures (engine_pictures.go): what this chat's engine was shown, as Chimera recorded them,
   // and those you're attaching, at the most they'll take.
   const sees = chatSees(e, cs), parts = chatParts(tools, sees, true);
   const drafted = sees && chat.files.length && !chat.describeOff ? Math.min(showCount(chat.files, turning()), e.see_max || 6) : 0;
   parts.pictures += drafted * (e.picture_tokens || 0);
-  const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT, left = ctx - used - 512;
-  const pct = Math.min(100, Math.round((100 * used) / ctx));
+  const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT;
+  chat.ctxUsed = { id: e.id, used };
   const level = $("#sel-think").value;
+  // Its ladder (engine_ladder.go): the version and window the next message gets, growing to the top
+  // as the chat does. Without one, the window it's set to (or the one being dragged to).
+  const lad = !preview && ladderOf(e);
+  const fit = lad ? ladderFit(lad, used + 512 + growRoom(e, level)) : null;
+  const win = fit ? fit.window : ctx, top = lad ? Math.max(win, lad[lad.length - 1].window) : ctx;
+  const left = win - used - 512;
+  const pct = Math.min(100, Math.round((100 * used) / win));
   let cls = "", warn = "";
-  if (left < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context, or compact the chat.</span>`; }
-  else if (left < 32768 && (level === "high" || level === "max")) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
+  if (top - used - 512 < 1024) { cls = "full"; warn = lad ? `<span class="err">Too long for ${ctxWordK(top)}, the biggest window this model has here: compact the chat.</span>` : `<span class="err">Too long for a ${ctxWordK(ctx)} window: raise Context, or compact the chat.</span>`; }
+  else if (left < 32768 && win >= top && ["high", "xhigh", "max"].includes(level)) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : level === "xhigh" ? "xhigh" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
   const files = chat.files && chat.files.length ? `, plus notes on the files you attach${shown}` : "";
   let restart = "";
-  if (e.running_context && e.running_context !== ctx) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(ctx)} (about 1 to 2 minutes).`;
+  const other = fit && fit.id !== e.id ? engineById(fit.id) : null;
+  if (other) restart = ` Your next message goes to ${esc(other.name)}, the version of this model that holds it${other.status === "ready" ? "" : ": it starts, then reads the chat once"}.`;
+  else if (e.running_context && e.running_context !== win) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(win)} (about 1 to 2 minutes).`;
   else if (preview && preview !== e.context) restart = " Let go to set it.";
+  const grows = lad && win < top ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
   setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
-    + `<span>This chat: about ${ctxNum(used)} of ${ctxWordK(ctx)} tokens${files}. ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${restart}</span>${warn}`);
+    + `<span>This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens${files}. ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${grows}${restart}</span>${warn}`);
   // The ring beside Send, and what needs you under the message box.
   mini.className = `ctx-mini ${cls}`;
-  $("#ctx-mini-val").textContent = `${ctxNum(used)} / ${ctxWordK(ctx)}`;
+  $("#ctx-mini-val").textContent = `${ctxNum(used)} / ${ctxWordK(win)}`;
   $(".ctx-arc", mini).style.strokeDasharray = `${used > 0 ? Math.max(3, pct) : 0} 100`;
-  mini.title = `This chat: about ${ctxNum(used)} of ${ctxWordK(ctx)} tokens (${pct}%). ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."} Click for Session.`;
+  mini.title = `This chat: about ${ctxNum(used)} of ${ctxWordK(win)} tokens (${pct}%). ${left > 0 ? `${ctxNum(left)} left for thinking and the answer.` : "No room left."}${grows} Click for Session.`;
   composerWarn("ctx", warn ? `${warn}<button type="button" class="link" data-rail-show="rs-context">Context</button>` : "");
-  setHTML($("#rail-ctx-break"), ctxBreakHTML({ ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT }, ctx));
+  setHTML($("#rail-ctx-break"), ctxBreakHTML({ ...parts, system: Math.max(0, noteT - toolT - notesT), tools: toolT, notes: notesT }, win));
   renderCompact(cs);
 }
 
@@ -5228,6 +5274,7 @@ function renderEngines() {
   wrap.hidden = !list.length;
   setHTML(box, list.map((e) => {
     const bits = [`up to <b>${ctxWord(e.context)}</b> context`, `answers up to ${ctxWord(e.max_tokens)} tokens`];
+    if (ladderOf(e)) bits.push(`a chat moves up its model's windows as it grows: ${ladderWords(e)}`);
     if (e.thinking && e.thinking.length) bits.push(`thinking ${esc(e.thinking.join(", "))}`);
     if (e.sees) bits.push("sees pictures (its vision projector loads with it)");
     let btn = "";
@@ -5740,12 +5787,12 @@ function refreshPickers() {
   wrapT.hidden = !levels.length || (!eng && $("#chk-task").checked && !draftCalls().length); // a long task picks its own models
   if (levels.length) {
     const own = !eng && (om.m.think_levels || []).length > 1;
-    const key = eng ? eng.id : `m:${om.m.name}`;
+    const key = eng ? (ladderOf(eng) && eng.family ? `ladder:${eng.family}` : eng.id) : `m:${om.m.name}`; // a model's versions share it
     const def = eng ? eng.default_thinking : own && levels.includes(om.m.think_default) ? om.m.think_default : levels.includes("on") ? "on" : "medium";
     const htmlT = levels.map((l) => `<option value="${esc(l)}">Thinking: ${esc(l)}</option>`).join("");
     if (selT._html !== htmlT || selT._for !== key) {
       let want = selT.value;
-      try { want = localStorage.getItem(`chimera.think.${key}`) || def || want; } catch { want = def || want; }
+      try { want = localStorage.getItem(`chimera.think.${key}`) || (eng && localStorage.getItem(`chimera.think.${eng.id}`)) || def || want; } catch { want = def || want; }
       selT.innerHTML = htmlT; selT._html = htmlT; selT._for = key;
       selT.value = levels.includes(want) ? want : eng ? levels[levels.length - 1] : def;
     }
@@ -7636,6 +7683,9 @@ function typingStartFor(engines, eng, text, files, tools, switches, starts, now,
   if (now - (starts[eng.id] || 0) < 5 * 60e3) return "";
   return eng.id;
 }
+// startedWith says whether chat cs began with engine e, or another version of its model (its ladder,
+// engine_ladder.go), which goes on with what the chat began with.
+const startedWith = (cs, e) => !!(cs && e && (cs.note_for === e.id || (cs.note_family && cs.note_family === e.family)));
 // chatSees says whether this chat's pictures go to engine e as pictures (engine_pictures.go),
 // as Chimera decides it for the next message (engineSend and EngineManager.Sees): e sees now,
 // or would once started (sees), and the chat is new, moves to e (a new start, made seeing), or
@@ -7645,12 +7695,12 @@ function chatSees(e, cs = railSess()) {
   if (!e || !e.sees) return false;
   if (!cs) return true;
   if (cs.legacy) return false;
-  return cs.note_for === e.id ? !!cs.sees : true;
+  return startedWith(cs, e) ? !!cs.sees : true;
 }
 // chatBlind says whether this chat began seeing with engine e, which can't see now (Go's blind in
 // RunWith): its pictures go as a line in their place, and look_at and check_page say why, with
 // no vision model in between. blindWhy is why, in Go's words.
-const chatBlind = (e, cs = railSess()) => !!(e && cs && !cs.legacy && cs.sees && cs.note_for === e.id && !chatSees(e, cs));
+const chatBlind = (e, cs = railSess()) => !!(e && cs && !cs.legacy && cs.sees && startedWith(cs, e) && !chatSees(e, cs));
 const blindWhy = (e) => e.no_sight || (e.see_max ? "its server is running without its vision projector" : "engines.json names no vision projector for it now");
 function startEngineAsTyping() {
   if (!S) return;
@@ -7661,7 +7711,10 @@ function startEngineAsTyping() {
   typingStarts[id] = at;
   // Refused (a model here busy, a message's files being readied…): it may try again 15 s on.
   const retry = () => { if (typingStarts[id] === at) typingStarts[id] = at - 5 * 60e3 + 15e3; };
-  api("POST", `/api/engines/${encodeURIComponent(id)}/start?when=typing`).then((r) => { if (!r || !r.started) retry(); }, retry);
+  // What the chat takes, as the window line counted it, and its Thinking: an engine with a ladder
+  // starts as the version and window the message is to get (engine_ladder.go).
+  const need = chat.ctxUsed && chat.ctxUsed.id === id ? chat.ctxUsed.used : 0;
+  api("POST", `/api/engines/${encodeURIComponent(id)}/start?when=typing&need=${need}&think=${encodeURIComponent($("#sel-think").value || "")}`).then((r) => { if (!r || !r.started) retry(); }, retry);
 }
 $("#prompt").addEventListener("input", startEngineAsTyping);
 $("#sel-model").addEventListener("change", releaseTypedStarts);

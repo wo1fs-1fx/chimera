@@ -336,7 +336,7 @@ This part is for people who run a large model with their own server program. An 
 ]
 ```
 
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Only InferSSD has been tried for real.
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Only InferSSD has been tried for real.
 
 The engine then shows in the chat's model picker under this computer's name. It starts as you begin typing to it, so it's ready by the time you send, and stops after a while unused, when you press Stop, or when Chimera quits. Typing doesn't start it while another engine is running (InferSSD runs one engine at a time: stop the other first, on **Models** or with **Stop it now**), once you've stopped it yourself (until you send it a message or press its **Start**), while a model on this computer is busy, or while 3D models, or pictures for an engine that doesn't see them itself, are attached (those are looked at first, with the memory free). If you pick another model, or send to another one, before it's used, it stops again. Long replies are saved as they're written.
 
@@ -364,6 +364,27 @@ A page the engine writes or changes with these tools shows under its reply, read
 A chat keeps the tools it started with: an older one gets the newest with **Update this chat**, after which the engine reads the whole chat once more.
 
 **What it needs.** Turntables and GLBs need Blender on the computer you chat from, and run in the same sandbox as the script checks, so macOS (or Linux with bubblewrap, not yet tried) and not Windows. The first turntable with a Blender version spends about 3 minutes preparing its GPU code. Picture lines need `qwen3.8` (**Models**) and, while an engine is running, memory to spare beside it that isn't the engine's own cache, which beside DeepSeek or Qwen there usually isn't. The same goes for **look_at** and **check_page**'s look, and for the look at props made for a game in an engine chat: such a prop says so, and a weapon is then centred rather than held at its grip. When a look has no room, the model is told it's unlikely to get any in that reply and to go on without it (with the line on what the picture shows, if Chimera described it before). To have a picture described, press **Stop** on the engine and attach the picture to a new message: it's described before the engine starts again. An engine that sees needs none of this room for your pictures, **look_at** or **check_page**: it's shown them itself. The look at a game's props is still `qwen3.8`'s, so beside a running engine it needs that room as before.
+
+### One model, several windows
+
+A big window costs memory and speed. On a 24 GB Mac, Qwen 4 35B-A3B runs with MTP (much faster code and tool calls) up to a 96K window, or without it up to 128K, and only one of the two fits at a time. List both as engines that load the same model file, give each the biggest window it may have on that computer as `max_context`, and Chimera moves each chat between them as it grows:
+
+```json
+[
+  { "id": "qwen4-fast", "name": "Qwen 4 (fast)", "command": ["/path/to/start.sh", "fast", "{model}", "{port}", "{context}"],
+    "model_paths": ["/path/to/qwen4.gguf"], "port": 18080, "context": 32768, "max_context": 98304 },
+  { "id": "qwen4-long", "name": "Qwen 4 (128K)", "command": ["/path/to/start.sh", "long", "{model}", "{port}", "{context}"],
+    "model_paths": ["/path/to/qwen4.gguf"], "port": 18082, "context": 131072 }
+]
+```
+
+- **Each reply starts on the fastest version that holds the chat**, with room left for its thinking (about 4K tokens with thinking off, 16K on High, 32K on xhigh or Max). A short chat picked for the 128K one is written by the fast one, which the other makes way for.
+- **As a reply's tool rounds fill the window, the chat moves up.** Here that means the fast one starting again with its `max_context` (96K), then the chat moving to the 128K one. It takes everything it holds: Chimera's note, its tools, its pictures and the reply's rounds so far. The new server reads it all once (for that Qwen 4 on an M4 Pro, about a minute for every 30,000 tokens), and the reply goes on. Earlier tool results and thinking are cut down only once the biggest window is full.
+- **A window a chat grew stays while that engine runs**, so the chat doesn't make it start again. The next start uses the window the chat sending then needs.
+- **The versions take turns.** One reply at a time goes to any of them, and the one a chat leaves is stopped first. The reply's model shows which one wrote it, the model picker follows it, and its note says when Chimera moved the chat.
+- **The Context slider sets the window an engine starts with**, and stops at its `max_context`. A chat that needs more gets it without the slider.
+
+Engines that load the same model file are versions of one model. To group versions that load different files (two quantizations, say), give them the same `"family"`. To keep two that load one file apart, give them different families. An engine with a `max_context` and no other versions still grows from its window to that one. Under the message box, the window line shows the window the next message gets and the version it goes to. **Models** lists each engine's windows in order. An engine you lend offers the pool the biggest window of its lent versions, so another computer's long chat can come to it and move up here (see [Lending an engine](#lending-an-engine)).
 
 ### Engines that see pictures
 

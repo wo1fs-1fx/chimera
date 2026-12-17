@@ -47,7 +47,15 @@ type EngineSpec struct {
 	ModelPaths []string `json:"model_paths,omitempty"`
 	Port       int      `json:"port"`    // its API, on 127.0.0.1
 	Context    int      `json:"context"` // tokens the server holds: prompt and answer
-	MaxTokens  int      `json:"max_tokens,omitempty"`
+	// MaxContext is the biggest window it may have on this computer (what its memory holds): a
+	// chat that outgrows its window has it started again with this one, and the Context slider
+	// stops here (engine_ladder.go). 0: it keeps the window it's set to.
+	MaxContext int `json:"max_context,omitempty"`
+	// Family names the model it runs, for versions of one model with different windows: a chat
+	// moves between them as it needs (engine_ladder.go). Engines that load the same model file are
+	// one model's versions without it.
+	Family    string `json:"family,omitempty"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
 	// Thinking lists the thinking levels it takes ("off" turns thinking off; the
 	// rest go as reasoning_effort). Empty: it doesn't think, or not on request.
 	Thinking        []string `json:"thinking,omitempty"`
@@ -125,9 +133,17 @@ type EngineView struct {
 	// The window: as set (Context), as engines.json gives it, the most the model
 	// takes (from its file; 0 when unknown) and the one its server is running with.
 	BaseContext    int   `json:"base_context"`
-	MaxContext     int   `json:"max_context"`
+	MaxContext     int   `json:"max_context"` // and no more than engines.json's max_context
 	RunningContext int   `json:"running_context,omitempty"`
 	ContextSteps   []int `json:"context_steps"`
+	// Grown: its server runs with a bigger window than it's set to, which a chat grew it to; it keeps
+	// that until it stops (engine_ladder.go).
+	Grown bool `json:"grown,omitempty"`
+	// Ladder is the windows a chat on it can have, smallest first, with the version of its model
+	// that has each (engine_ladder.go); none when it has only its own. Family is its model, as the
+	// ladder knows it: engines with the same one are versions of one model.
+	Ladder []rung `json:"ladder,omitempty"`
+	Family string `json:"family,omitempty"`
 	// What Chimera's note to the model adds to every request (tokens, counted as Chimera counts):
 	// for a new chat (with its tools), and for a chat from before notes, which has no tools.
 	NoteTokens       int `json:"note_tokens,omitempty"`
@@ -341,10 +357,10 @@ type engine struct {
 	lastUsed  time.Time
 	busy      int
 	ctx       int           // the window its server was started with (0: not Chimera's, or not running)
+	grown     bool          // that window is bigger than it's set to: a chat grew it (engine_ladder.go)
 	starting  chan struct{} // closed when a start finishes (ready or not)
 	cancels   map[int]context.CancelFunc
 	nextReq   int
-	turn      chan struct{} // one reply at a time
 	// Its server's sight: the projector Chimera started it with ("" for none, or not Chimera's),
 	// whether it sees pictures by its own word (GET /props), and why not. For a server started
 	// outside Chimera, asked is what engines.json named when it answered (askedFor): its word
@@ -404,6 +420,8 @@ type EngineManager struct {
 	// it ends, and rereadAt when each was last read.
 	rereads  map[string]chan struct{}
 	rereadAt map[string]time.Time
+	// turns: one reply at a time on each server, and on the versions of one model (turnLocked).
+	turns map[string]chan struct{}
 }
 
 // blindStart is why a start's projector didn't work (EngineManager.blind). unread: its file
@@ -419,7 +437,7 @@ func NewEngineManager(app *App, dataDir string) *EngineManager {
 	m := &EngineManager{app: app, path: filepath.Join(dataDir, "engines.json"), logs: filepath.Join(dataDir, "engines"),
 		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, modelMax: map[string]int{}, reading: map[string]time.Time{},
 		engines: map[string]*engine{},
-		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{},
+		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{}, turns: map[string]chan struct{}{},
 		client:  &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
 	m.reloadLocked()
 	return m
@@ -476,6 +494,12 @@ func (m *EngineManager) reloadLocked() {
 		if set, ok := m.settings[s.ID]; ok && set.Context >= contextMin {
 			s.Context, s.FillAnswer = set.Context, true
 		}
+		// No window above max_context, the most its memory holds here (engine_ladder.go): one set
+		// above it, before it was given, has the max.
+		if s.MaxContext > 0 {
+			s.MaxContext = max(s.MaxContext, contextMin)
+			s.BaseContext, s.Context = min(s.BaseContext, s.MaxContext), min(s.context(), s.MaxContext)
+		}
 		s.Copies = m.settings[s.ID].Copies
 		seen[s.ID] = true
 		m.specs = append(m.specs, s)
@@ -493,7 +517,7 @@ func (m *EngineManager) getLocked(id string) (*engine, bool) {
 		}
 		e := m.engines[id]
 		if e == nil {
-			e = &engine{spec: s, status: "stopped", cancels: map[int]context.CancelFunc{}, turn: make(chan struct{}, 1)}
+			e = &engine{spec: s, status: "stopped", cancels: map[int]context.CancelFunc{}}
 			m.engines[id] = e
 		}
 		return e, true
@@ -536,9 +560,16 @@ func (m *EngineManager) Views() []EngineView {
 			v.MaxContext = m.modelMaxLocked(p)
 			v.Waiting = m.waitingLocked(p)
 		}
-		if e.cmd != nil && e.status == "ready" {
-			v.RunningContext = e.ctx
+		if s.MaxContext > 0 && (v.MaxContext <= 0 || s.MaxContext < v.MaxContext) {
+			v.MaxContext = s.MaxContext // the most it holds here (engines.json): the slider stops there
 		}
+		if e.cmd != nil && e.status == "ready" {
+			v.RunningContext, v.Grown = e.ctx, e.grown
+		}
+		if lad := m.ladderLocked(s.ID, false); len(lad) > 1 {
+			v.Ladder = lad
+		}
+		v.Family = familyKey(s)
 		if e.status == "stopped" || e.status == "error" {
 			if p, want := s.modelPath(); p == "" && want != "" {
 				v.Status, v.Error = "missing", "Can't find the model at "+want+" (is the drive plugged in?)"
@@ -580,6 +611,9 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 	case tokens > limit:
 		m.mu.Unlock()
 		return EngineView{}, fmt.Errorf("%s takes at most %s tokens", e.spec.Name, fmtK(limit))
+	case e.spec.MaxContext > 0 && tokens > e.spec.MaxContext:
+		m.mu.Unlock()
+		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer (its max_context in engines.json)", e.spec.Name, fmtK(e.spec.MaxContext))
 	}
 	err := m.changeSettingLocked(id, func(set *engineSetting) {
 		set.Context = tokens
@@ -974,6 +1008,11 @@ func (m *EngineManager) Lent() []ModelInfo {
 		e, _ := m.getLocked(s.ID)
 		mi := ModelInfo{Name: s.ID, Caps: []string{"completion"}, Context: s.context(), CtxMax: s.context(),
 			Fits: "comfortable", Loaded: e.status == "ready", Engine: true, ParamsB: s.ParamsB, ByNameOnly: s.ByNameOnly}
+		// The most a chat sent to it can grow to: the top of its ladder of lent versions
+		// (engine_ladder.go), which it moves up as it needs, so a longer chat may come here too.
+		if lad := m.ladderLocked(s.ID, true); len(lad) > 0 {
+			mi.CtxMax = max(mi.CtxMax, lad[len(lad)-1].Window)
+		}
 		if len(s.Thinking) > 0 {
 			mi.Caps = append(mi.Caps, "thinking")
 		}
@@ -1410,7 +1449,14 @@ func (m *EngineManager) HoldTypingStarts() func() {
 // time the message goes, unless something is in its way (typingBlockedLocked). The check and
 // the claim are one step, so two windows typing to two engines at once can't both start one.
 // It stays marked typed until a reply uses it (RunWith).
-func (m *EngineManager) TypingStart(id string) (bool, string) {
+//
+// need is about what the chat being typed takes (0: not known) and level its Thinking: an engine
+// with a ladder (engine_ladder.go) starts as the version, and with the window, the message is to
+// get, so the send needn't start it again.
+func (m *EngineManager) TypingStart(id string) (bool, string) { return m.TypingStartFor(id, 0, "") }
+
+// TypingStartFor is TypingStart for a chat that takes about need tokens, at Thinking level.
+func (m *EngineManager) TypingStartFor(id string, need int, level string) (bool, string) {
 	// Not while a model here is working: the engine's cache takes what's free as it loads, and
 	// would be sized around it. The send starts it then, as before.
 	if why := m.app.localWorkBusy(); why != "" {
@@ -1422,11 +1468,18 @@ func (m *EngineManager) TypingStart(id string) (bool, string) {
 		m.mu.Unlock()
 		return false, "there's no such engine"
 	}
+	window := 0
+	if lad := m.ladderLocked(id, false); need > 0 && len(lad) > 1 {
+		r := m.fitLocked(lad, need+512+growRoom(e.spec, level, 0))
+		if other, ok := m.getLocked(r.ID); ok {
+			id, e, window = r.ID, other, r.Window
+		}
+	}
 	if why := m.typingBlockedLocked(id, e); why != "" {
 		m.mu.Unlock()
 		return false, why
 	}
-	c := m.claimLocked(context.Background(), e)
+	c := m.claimLocked(context.Background(), e, window)
 	e.typed = true
 	m.mu.Unlock()
 	m.changed() // starting, it has the GPU: the network hears at once (node.go)
@@ -1675,16 +1728,19 @@ func (m *EngineManager) Starting() string {
 // Start makes sure the engine's server is up, starting it if it isn't.
 // status is told what's happening while it waits.
 func (m *EngineManager) Start(ctx context.Context, id string, status func(string)) error {
-	return m.startFor(ctx, id, status, false)
+	return m.startWith(ctx, id, 0, status, false)
 }
 
 // errGaveUpWaiting: what was starting an engine stopped while it waited for what
 // had the GPU (the network's steps on Ollama, Heads that need it), so it never started.
 var errGaveUpWaiting = errors.New("stopped while waiting for the GPU")
 
-// startFor is Start; lent says it's for another computer's step, whose asker is
-// told what happens without this computer's folders.
-func (m *EngineManager) startFor(ctx context.Context, id string, status func(string), lent bool) error {
+// startWith is Start, with the window a stopped engine starts with (0: the one it's set to;
+// a reply asks for the one its ladder gives, engine_ladder.go). An engine that's running, or
+// starting, is left with its own: the reply checks that and starts it again when it must.
+// lent says it's for another computer's step, whose asker is told what happens without this
+// computer's folders.
+func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent bool) error {
 	for {
 		m.mu.Lock()
 		e, ok := m.getLocked(id)
@@ -1762,7 +1818,7 @@ func (m *EngineManager) startFor(ctx context.Context, id string, status func(str
 			m.mu.Unlock()
 			return err
 		}
-		c := m.claimLocked(ctx, e)
+		c := m.claimLocked(ctx, e, window)
 		m.mu.Unlock()
 		m.changed()
 		return m.finishStart(e, c, status, lent)
@@ -1779,10 +1835,16 @@ func (m *EngineManager) dropOutsideLocked(e *engine) {
 
 // claimLocked marks a stopped engine as starting (with m.mu held), so whatever else wants it
 // waits for this start (e.starting) and none claims it again until it has ended. A claim is a
-// real use: a stop by hand no longer holds off typing.
-func (m *EngineManager) claimLocked(ctx context.Context, e *engine) startClaim {
+// real use: a stop by hand no longer holds off typing. window is the one it starts with (0: the
+// one it's set to); a bigger one is a window a chat grew it to (engine_ladder.go).
+func (m *EngineManager) claimLocked(ctx context.Context, e *engine, window int) startClaim {
 	sctx, cancel := context.WithCancel(ctx)
-	c := startClaim{ctx: sctx, cancel: cancel, done: make(chan struct{}), spec: e.spec}
+	spec := e.spec
+	if window > 0 {
+		spec.Context = window
+	}
+	c := startClaim{ctx: sctx, cancel: cancel, done: make(chan struct{}), spec: spec}
+	e.grown = spec.context() > e.spec.context()
 	e.status, e.err = "starting", ""
 	e.starting, e.startStop, e.callingOff = c.done, cancel, false
 	e.claimedAt = time.Now()
@@ -2876,13 +2938,19 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		return genEvent{Type: "error", Error: "There's no engine called " + id + " on this computer any more."}
 	}
 	spec := e.spec
-	e.busy++
-	e.lastUsed = time.Now()
-	n := e.nextReq
-	e.nextReq++
 	rctx, cancel := context.WithCancel(ctx)
-	e.cancels[n] = cancel
-	turn := e.turn
+	// The engine this reply is on (e, as id): the one asked for, until its ladder moves the chat to
+	// another version of the model (engine_ladder.go). n is this reply's request there.
+	var n int
+	take := func() { // with m.mu held
+		e.busy++
+		e.lastUsed = time.Now()
+		n = e.nextReq
+		e.nextReq++
+		e.cancels[n] = cancel
+	}
+	take()
+	turn := m.turnLocked(id)
 	m.mu.Unlock()
 	m.app.notify()
 	defer func() {
@@ -2896,14 +2964,18 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}()
 
 	cfg := m.app.config()
-	emit(genEvent{Type: "assigned", Device: cfg.DeviceID, DeviceName: cfg.DeviceName, Owner: cfg.Owner, Model: spec.Name, Local: true})
+	assigned := func() {
+		emit(genEvent{Type: "assigned", Device: cfg.DeviceID, DeviceName: cfg.DeviceName, Owner: cfg.Owner, Model: spec.Name, Local: true})
+	}
+	assigned()
 	status := func(s string) { emit(genEvent{Type: "status", Reason: s}) }
 
-	// One reply at a time: the server works on one prompt at once.
+	// One reply at a time: the server works on one prompt at once, and the versions of one model
+	// (its ladder) run one at a time, so they take turns too.
 	select {
 	case turn <- struct{}{}:
 	default:
-		status("Waiting for " + spec.Name + " to finish another reply…")
+		status("Waiting for " + m.busyName(id, spec.Name) + " to finish another reply…")
 		select {
 		case turn <- struct{}{}:
 		case <-rctx.Done():
@@ -2912,71 +2984,6 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	defer func() { <-turn }()
 
-	// Another engine that started as someone typed to it, and that nothing used, gives way:
-	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
-	// is still stopping (given way just before, or stopped by hand) is waited for.
-	if m.makeWay(rctx, id, status) != nil {
-		return genEvent{Type: "cancelled", Local: true}
-	}
-	// started makes sure the server runs with the window this reply plans for: one running with
-	// another (the Context slider moved since it started, perhaps while a start begun as
-	// someone typed was under way) is started again with this one. The settings are read as
-	// they are now, after the waiting. For a chat that sees, a server Chimera started without
-	// the projector engines.json gives now (named since it started, or its drive back since)
-	// is started again with it, when that projector should work (configSight).
-	started := func() error {
-		for range 2 {
-			m.mu.Lock()
-			spec = e.spec
-			was := 0
-			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != spec.context() {
-				was = e.ctx
-			}
-			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.Vision
-			m.mu.Unlock()
-			again := false
-			if was == 0 && noProj {
-				// A projector whose file couldn't be read is read again first (readAgain): one that
-				// still can't be isn't worth a restart, and one that can now is.
-				if again, _ = m.configSight(spec); !again && m.readAgain(rctx, spec, status) {
-					again, _ = m.configSight(spec)
-				}
-			}
-			switch {
-			case was != 0:
-				status(fmt.Sprintf("Restarting %s with a %s-token window (it had %s)…", spec.Name, fmtK(spec.context()), fmtK(was)))
-				m.stopExcept(id, n)
-			case again:
-				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
-				m.stopExcept(id, n)
-			}
-			if err := m.startFor(rctx, id, status, run.Lent); err != nil {
-				return err
-			}
-			if was != 0 || again {
-				return nil
-			}
-		}
-		return nil
-	}
-	if err := started(); err != nil {
-		if rctx.Err() != nil {
-			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
-			return genEvent{Type: "cancelled", Local: true}
-		}
-		return genEvent{Type: "error", Error: err.Error()}
-	}
-	// This reply uses it now. One that started as someone typed hasn't made room since: what
-	// loaded into Ollama meanwhile is let go, as a start would at the send.
-	m.mu.Lock()
-	wasTyped, adopted := e.typed, e.external
-	seesNow, seesWhy := e.sees, e.seesWhy // what its server said (GET /props)
-	e.typed, e.handStop = false, false
-	m.mu.Unlock()
-	if wasTyped && spec.FreeOllama {
-		status("Making room: unloading Ollama's idle models…")
-		m.app.unloadIdleOllama(rctx)
-	}
 	// Chimera's note to the model goes before the chat, and how much room this reply
 	// has at the end of the newest message. With tools, that line is kept with the
 	// message, so later turns send it as it was (the template keeps every reply's
@@ -2999,22 +3006,162 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// saying it can't reach the model, the same way every time, and look_at and check_page say
 	// why (blind).
 	chatSees := run.Sees && tools && seeingSet(set) && run.Pictures != nil
+	var seePics *picLoader // the chat's pictures as a server that sees is sent them
+	if chatSees {
+		seePics = newPicLoader(run.Pictures)
+	}
+	// promptWith is what the chat takes as it's sent, its pictures as pics sends them (nil: the
+	// lines in their place; a picture whose copy is gone goes as its line too).
+	promptWith := func(pics *picLoader) int {
+		p := engineTokensWith(msgs, tools, spec.thinkingOn(run.Thinking), pics)
+		if note != "" {
+			p += estimateTokens(note) + roomLineTokens
+		}
+		if tools {
+			p += toolDefTokensOf(set, chatSees)
+		}
+		return p
+	}
+	// The ladder (engine_ladder.go): the versions of this model and their windows. The reply
+	// starts on the first that holds the chat and room for its request (reserve), and goes up it
+	// as the chat grows. A server started outside Chimera keeps the window it has.
+	m.mu.Lock()
+	lad := m.ladderLocked(id, run.Lent)
+	if e.external && e.status == "ready" {
+		lad = nil
+	}
+	m.mu.Unlock()
+	reserve := growRoom(spec, run.Thinking, run.MaxTokens)
+	var moves []ladderMove
+	// moveTo has the reply go on with engine to, another version of the model: its request on the
+	// one it leaves ends, the versions that are up stop (they run one at a time), and to is told.
+	moveTo := func(to string) error {
+		m.mu.Lock()
+		next, ok := m.getLocked(to)
+		if !ok {
+			m.mu.Unlock()
+			return fmt.Errorf("there's no engine called %s here any more", to)
+		}
+		e.busy--
+		e.lastUsed = time.Now()
+		delete(e.cancels, n)
+		e, id, spec = next, to, next.spec
+		take()
+		m.mu.Unlock()
+		m.app.notify()
+		m.stopOthers(id, status)
+		assigned()
+		return nil
+	}
+	want := 0 // the window its server starts with: 0, the one it's set to
+	if len(lad) > 1 {
+		holds := promptWith(seePics)
+		m.mu.Lock()
+		r := m.fitLocked(lad, holds+512+reserve)
+		up := m.runningWindowLocked(r.ID) == r.Window // running as it is: a move that costs nothing goes unsaid
+		m.mu.Unlock()
+		if r.ID != id {
+			if !up {
+				moves = append(moves, ladderMove{from: spec.Name, to: r.Name, window: r.Window, holds: holds, down: r.Window < spec.context()})
+			}
+			if err := moveTo(r.ID); err != nil {
+				return genEvent{Type: "error", Error: err.Error()}
+			}
+		}
+		want = r.Window
+		m.stopOthers(id, status)
+	}
+
+	// Another engine that started as someone typed to it, and that nothing used, gives way:
+	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
+	// is still stopping (given way just before, or stopped by hand) is waited for.
+	if m.makeWay(rctx, id, status) != nil {
+		return genEvent{Type: "cancelled", Local: true}
+	}
+	// started makes sure the server runs with the window this reply plans for (want: the one its
+	// ladder gives, or the one it's set to): one running with another (the Context slider moved
+	// since it started, perhaps while a start begun as someone typed was under way) is started
+	// again with this one. The settings are read as they are now, after the waiting. For a chat
+	// that sees, a server Chimera started without the projector engines.json gives now (named
+	// since it started, or its drive back since) is started again with it, when that projector
+	// should work (configSight).
+	started := func(want int) error {
+		for range 2 {
+			m.mu.Lock()
+			spec = e.spec
+			if want <= 0 {
+				want = spec.context()
+			}
+			was := 0
+			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != want {
+				was = e.ctx
+			}
+			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.Vision
+			m.mu.Unlock()
+			again := false
+			if was == 0 && noProj {
+				// A projector whose file couldn't be read is read again first (readAgain): one that
+				// still can't be isn't worth a restart, and one that can now is.
+				if again, _ = m.configSight(spec); !again && m.readAgain(rctx, spec, status) {
+					again, _ = m.configSight(spec)
+				}
+			}
+			switch {
+			case was != 0:
+				status(fmt.Sprintf("Restarting %s with a %s-token window (it had %s)…", spec.Name, fmtK(want), fmtK(was)))
+				m.stopExcept(id, n)
+			case again:
+				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
+				m.stopExcept(id, n)
+			}
+			if err := m.startWith(rctx, id, want, status, run.Lent); err != nil {
+				return err
+			}
+			if was != 0 || again {
+				return nil
+			}
+		}
+		return nil
+	}
+	if err := started(want); err != nil {
+		if rctx.Err() != nil {
+			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
+			return genEvent{Type: "cancelled", Local: true}
+		}
+		return genEvent{Type: "error", Error: err.Error()}
+	}
+	// This reply uses it now. One that started as someone typed hasn't made room since: what
+	// loaded into Ollama meanwhile is let go, as a start would at the send.
+	m.mu.Lock()
+	wasTyped, adopted := e.typed, e.external
+	seesNow, seesWhy := e.sees, e.seesWhy // what its server said (GET /props)
+	window := e.ctx                       // the window it runs with
+	if window <= 0 {
+		window = spec.context() // a server started outside Chimera: the one it's set to
+	}
+	e.typed, e.handStop = false, false
+	m.mu.Unlock()
+	if wasTyped && spec.FreeOllama {
+		status("Making room: unloading Ollama's idle models…")
+		m.app.unloadIdleOllama(rctx)
+	}
 	sees := chatSees && seesNow
 	var pics *picLoader
 	if sees {
-		pics = newPicLoader(run.Pictures)
+		pics = seePics
 	}
-	blind := ""
-	if chatSees && !sees {
+	blindWhy := func(seesWhy string) string {
 		switch {
+		case !chatSees || sees:
+			return ""
 		case seesWhy != "":
-			blind = seesWhy
+			return seesWhy
 		case spec.Vision == "":
-			blind = "engines.json names no vision projector for it now"
-		default:
-			blind = "its server is running without its vision projector"
+			return "engines.json names no vision projector for it now"
 		}
+		return "its server is running without its vision projector"
 	}
+	blind := blindWhy(seesWhy)
 	addNote := func(s string) {
 		if run.AddNote != nil {
 			run.AddNote(s)
@@ -3022,18 +3169,18 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			emit(genEvent{Type: "note", Reason: s})
 		}
 	}
-	prompt := engineTokensWith(msgs, tools, spec.thinkingOn(run.Thinking), pics) // as it's sent: a picture whose copy is gone as its line
-	if note != "" {
-		prompt += estimateTokens(note) + roomLineTokens
+	prompt := promptWith(pics) // as it's sent: a picture whose copy is gone as its line
+	// The top of its ladder: the biggest window the reply may grow into (its own, with no ladder).
+	top := window
+	if len(lad) > 1 {
+		top = max(top, lad[len(lad)-1].Window)
 	}
-	if tools {
-		prompt += toolDefTokensOf(set, chatSees)
-	}
-	room := spec.context() - prompt - 512
+	room := window - prompt - 512
 	// A chat whose earlier replies' rounds leave too little room goes with those made smaller
-	// (engine_compact.go), as a reply's own rounds do below.
+	// (engine_compact.go), as a reply's own rounds do below: at its ladder's top, since below it
+	// a bigger window was given instead.
 	madeRoom, roomSaved := 0, 0
-	if tools && room < workRoom(spec.context()) {
+	if tools && room < workRoom(window) && window >= top {
 		if small, saved := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics); saved > 256 {
 			msgs, prompt, room = small, prompt-saved, room+saved
 			madeRoom, roomSaved = 1, saved
@@ -3041,40 +3188,53 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	if room < 1024 {
 		if run.Lent {
-			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window.", spec.Name, fmtK(spec.context()))}
+			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window.", spec.Name, fmtK(window))}
 		}
-		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. Raise Context under the message box, or start a new chat.", spec.Name, fmtK(spec.context()))}
+		if len(lad) > 1 {
+			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, the biggest this model has here. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(window))}
+		}
+		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. Raise Context under the message box, or start a new chat.", spec.Name, fmtK(window))}
 	}
-	budget := spec.maxTokens() // for the whole reply, every round of it
+	// The reply's length, every round of it: as the engine allows at the top of its ladder, which
+	// the reply may grow into, within what the chat leaves there.
+	topSpec := spec
+	topSpec.Context = top
+	budget := topSpec.maxTokens()
 	if run.MaxTokens > 0 && budget > run.MaxTokens {
 		budget = run.MaxTokens
 	}
-	if budget > room {
-		budget = room
+	if budget > top-prompt-512 {
+		budget = top - prompt - 512
 	}
 	budget0 := budget // what a reply has: a pick-up's new request has it again (pickup.go)
 	send := msgs
 	line := ""
 	if note != "" {
-		line = roomLine(prompt, spec.context(), budget)
+		line = roomLine(prompt, window, budget)
+		if top > window {
+			line = roomLineGrows(prompt, window, top, budget)
+		}
 		send = withModelNote(msgs, note, line)
 		if tools {
 			emit(genEvent{Type: "room", Reason: line})
 		}
 	}
 	base := engineMessages(send, tools, pics)
-	switch {
-	case blind != "" && hasPictures(msgs):
-		why := strings.TrimSuffix(blind, ".")
-		if adopted && seesWhy != "" { // its server's own word: the model is told only that (blind), the person what to do about it
-			why += m.outsideFix(spec)
+	pictureNote := func() {
+		switch {
+		case blind != "" && hasPictures(msgs):
+			why := strings.TrimSuffix(blind, ".")
+			if adopted && seesWhy != "" { // its server's own word: the model is told only that (blind), the person what to do about it
+				why += m.outsideFix(spec)
+			}
+			addNote(fmt.Sprintf("%s couldn't see this chat's pictures in this reply: %s. A line saying so went in their place.", spec.Name, why))
+		case !chatSees && hasPictures(msgs): // shown to another engine before (this chat doesn't see with this one)
+			addNote(fmt.Sprintf("This chat's pictures can't go to %s, so a line saying so went in their place.", spec.Name))
+		case pics != nil && pics.missing > 0:
+			addNote(fmt.Sprintf("%s couldn't be shown some of this chat's pictures again: their copies kept with the chat are gone or changed, so a line saying so went in their place.", spec.Name))
 		}
-		addNote(fmt.Sprintf("%s couldn't see this chat's pictures in this reply: %s. A line saying so went in their place.", spec.Name, why))
-	case !chatSees && hasPictures(msgs): // shown to another engine before (this chat doesn't see with this one)
-		addNote(fmt.Sprintf("This chat's pictures can't go to %s, so a line saying so went in their place.", spec.Name))
-	case pics != nil && pics.missing > 0:
-		addNote(fmt.Sprintf("%s couldn't be shown some of this chat's pictures again: their copies kept with the chat are gone or changed, so a line saying so went in their place.", spec.Name))
 	}
+	pictureNote()
 	var ts *toolSet
 	if tools {
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, offline: run.Offline, makeFolder: run.MakeFolder,
@@ -3086,18 +3246,87 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		defer ts.finish()
 	}
+	var (
+		extra  []map[string]any // the rounds so far, as messages after the chat
+		rounds []ToolRound      // and as they were, to send again smaller (engine_compact.go)
+	)
+	// grow takes the reply up its ladder when the window is short of room for its next request,
+	// with used what the window holds now: the engine starts again with a bigger window, or the
+	// chat moves to the next version up, with all it holds (engine_ladder.go). The next request
+	// reads it all there. It says whether it went up.
+	grow := func(used int) (bool, error) {
+		if window >= top {
+			return false, nil
+		}
+		r := m.fit(lad, used+512+reserve)
+		if r.Window <= window {
+			return false, nil
+		}
+		mv := ladderMove{from: spec.Name, to: r.Name, window: r.Window, holds: used, same: r.ID == id}
+		if mv.same {
+			status(fmt.Sprintf("Making room: starting %s again with a %s-token window (this chat takes about %s tokens of its %s)…", spec.Name, fmtK(r.Window), fmtNum(used), fmtK(window)))
+		} else {
+			status(fmt.Sprintf("Making room: moving this chat to %s, which holds %s tokens (it takes about %s of %s's %s)…", r.Name, fmtK(r.Window), fmtNum(used), spec.Name, fmtK(window)))
+			if err := moveTo(r.ID); err != nil {
+				return false, err
+			}
+		}
+		if err := m.makeWay(rctx, id, status); err != nil {
+			return false, err
+		}
+		if err := started(r.Window); err != nil {
+			return false, err
+		}
+		moves = append(moves, mv)
+		m.mu.Lock()
+		window, adopted = e.ctx, e.external
+		if window <= 0 {
+			window = spec.context()
+		}
+		nowSees, nowWhy := e.sees, e.seesWhy
+		e.typed, e.handStop = false, false
+		m.mu.Unlock()
+		top = max(top, window)
+		if ts != nil {
+			ts.engine, ts.outside, ts.limit = spec.Name, adopted, spec.visionMax()
+		}
+		// A server that sees differently gets the chat as it takes it: pictures, or the lines in their place.
+		if s := chatSees && nowSees; s != sees {
+			sees, seesWhy = s, nowWhy
+			pics = nil
+			if sees {
+				pics = seePics
+			}
+			blind = blindWhy(seesWhy)
+			send := msgs
+			if note != "" {
+				send = withModelNote(msgs, note, line)
+			}
+			base = engineMessages(send, tools, pics)
+			extra = nil
+			for _, r := range rounds {
+				extra = append(extra, roundMessagesWith(r, pics)...)
+			}
+			if ts != nil {
+				ts.sees, ts.blind = sees, blind
+			}
+			pictureNote()
+		}
+		return true, nil
+	}
 	status(fmt.Sprintf("Reading your message (about %s tokens)…", fmtNum(prompt)))
 	var (
 		final    = genEvent{Type: "done", Free: true, Local: true}
-		extra    []map[string]any // the rounds so far, as messages after the chat
-		rounds   []ToolRound      // and as they were, to send again smaller (engine_compact.go)
-		written  int              // tokens written in this reply so far
-		sentEst  = prompt         // what's been sent, as Chimera counts it
+		written  int      // tokens written in this reply so far
+		sentEst  = prompt // what's been sent, as Chimera counts it
 		predN    int
 		predSecs float64
 		pickUps  int // times it filled its room while still thinking and went on (pickup.go)
 	)
 	finish := func(part enginePart) genEvent {
+		if len(moves) > 0 {
+			addNote(ladderNote(moves))
+		}
 		if madeRoom > 0 {
 			addNote(roomMadeNote(spec.Name, madeRoom, roomSaved))
 		}
@@ -3120,7 +3349,23 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		return final
 	}
-	maxTok := budget
+	// grew is what a reply does after going up its ladder (grow): the next request reads the whole
+	// chat on the new server. One that couldn't (the engine wouldn't start with the bigger window,
+	// say) ends where it is, as one out of room does, saying why.
+	grewOr := func(grew bool, err error) (bool, *genEvent) {
+		switch {
+		case rctx.Err() != nil:
+			ev := finish(enginePart{})
+			return false, &ev
+		case err != nil:
+			addNote(fmt.Sprintf("This chat outgrew %s's %s-token window, and Chimera couldn't give it a bigger one: %s. Ask it to go on, or compact the chat.",
+				spec.Name, fmtK(window), strings.TrimSuffix(err.Error(), ".")))
+			ev := finish(enginePart{finish: "length"})
+			return false, &ev
+		}
+		return grew, nil
+	}
+	maxTok := min(budget, room)
 	for round := 0; ; round++ {
 		body := map[string]any{"messages": append(append([]map[string]any(nil), base...), extra...), "stream": true, "max_tokens": maxTok,
 			"stream_options": map[string]any{"include_usage": true}}
@@ -3163,7 +3408,14 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			if now <= 0 {
 				now = sentEst
 			}
-			read := min(pickUpRead, spec.context()-now-512-pickUpSum)
+			// Up its ladder first (engine_ladder.go), when the window is short of room for the summary
+			// and what follows it.
+			if window-now-512-pickUpSum < pickUpRead+reserve {
+				if _, end := grewOr(grow(now + pickUpRead + pickUpSum)); end != nil {
+					return *end
+				}
+			}
+			read := min(pickUpRead, window-now-512-pickUpSum)
 			if read < pickUpLeast || estimateTokens(part.thinking) < pickUpLeast {
 				return finish(part)
 			}
@@ -3187,7 +3439,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			rounds = append(rounds, rec)
 			sentEst = now + roundTokensWith(rec, pics) // its cut thinking isn't sent again
 			budget = written + budget0                 // a new request: the room a reply has, again
-			maxTok = min(budget-written, spec.context()-sentEst-512)
+			maxTok = min(budget-written, window-sentEst-512)
 			if maxTok < 1024 {
 				return finish(part)
 			}
@@ -3231,11 +3483,23 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				used += estimateTokens(c.Result) + 16 + callPictureTokensWith(c, pics)
 			}
 		}
-		maxTok = min(budget-written, spec.context()-used-512)
-		// Short of working room in the window (not in the reply's own length): what's sent
-		// is made smaller, earlier replies and this reply's rounds but the newest, and it goes
-		// on (engine_compact.go).
-		if left := spec.context() - used - 512; left < workRoom(spec.context()) && budget-written > left {
+		maxTok = min(budget-written, window-used-512)
+		reading := "Reading what the tools gave back…"
+		// Short of room in the window for its next request (not in the reply's own length): up its
+		// ladder first, a bigger window or the next version of the model (engine_ladder.go).
+		if left := window - used - 512; left < reserve && budget-written > left {
+			grew, end := grewOr(grow(used))
+			if end != nil {
+				return *end
+			}
+			if grew {
+				maxTok = min(budget-written, window-used-512)
+				reading = fmt.Sprintf("Reading the chat again with %s (about %s tokens)…", spec.Name, fmtNum(used))
+			}
+		}
+		// Short of working room in the window at its ladder's top: what's sent is made smaller,
+		// earlier replies and this reply's rounds but the newest, and it goes on (engine_compact.go).
+		if left := window - used - 512; left < workRoom(window) && budget-written > left && window >= top {
 			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
 			smallExtra, savedRounds := compactRounds(rounds, pics)
 			if saved := savedChat + savedRounds; saved > 256 {
@@ -3250,7 +3514,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				madeRoom++
 				roomSaved += saved
 				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
-				maxTok = min(budget-written, spec.context()-used-512)
+				maxTok = min(budget-written, window-used-512)
 			}
 		}
 		if maxTok < 1024 {
@@ -3258,7 +3522,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name))
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
 		}
-		status("Reading what the tools gave back…")
+		status(reading)
 	}
 }
 

@@ -1,0 +1,360 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// ladderSpecs is two fake engines that are versions of one model (they load the same file):
+// "fast", whose window is 16K and may grow to 18K, and "long", with 64K. Each logs its requests
+// to its own file, with the window its server was started with (_context).
+func ladderSpecs(t *testing.T, dir string) (fast, long EngineSpec, logs map[string]string) {
+	t.Helper()
+	model := filepath.Join(dir, "model.gguf")
+	if err := os.WriteFile(model, []byte("not really a model"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs = map[string]string{"fast": filepath.Join(dir, "fast.jsonl"), "long": filepath.Join(dir, "long.jsonl")}
+	mk := func(id, name string, window int) EngineSpec {
+		return EngineSpec{ID: id, Name: name, Port: freePort(t), Context: window, ModelPaths: []string{model},
+			Command:  []string{os.Args[0], "-test.run=^TestFakeEngineServer$", "--", "fake-engine", "{port}", logs[id], "{context}"},
+			Thinking: []string{"off", "low", "medium", "high", "max"}, DefaultThinking: "high", StartSeconds: 30}
+	}
+	fast, long = mk("fast", "Fake Fast", 16384), mk("long", "Fake Long", 65536)
+	fast.MaxContext = 18432
+	return fast, long, logs
+}
+
+// ladderApp is an app whose engines.json has the two, as toolApp sets one up (a home with
+// Documents, an Ollama with a vision model), changed by edit first.
+func ladderApp(t *testing.T, edit func(fast, long *EngineSpec)) (*App, map[string]string) {
+	t.Helper()
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "Documents"), 0o755)
+	t.Setenv("HOME", home)
+	dir := t.TempDir()
+	fast, long, logs := ladderSpecs(t, dir)
+	if edit != nil {
+		edit(&fast, &long)
+	}
+	b, _ := json.Marshal([]EngineSpec{fast, long})
+	if err := os.WriteFile(filepath.Join(dir, "engines.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(a.engines.StopAll)
+	e := newLookEyes(t)
+	a.ollama = NewOllamaMonitor(a, e.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	return a, logs
+}
+
+// requestsIn is requests for a log that may not be there yet (an engine never asked).
+func requestsIn(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	return requests(t, path)
+}
+
+func managerWith(t *testing.T, specs ...EngineSpec) *EngineManager {
+	t.Helper()
+	dir := t.TempDir()
+	b, _ := json.Marshal(specs)
+	if err := os.WriteFile(filepath.Join(dir, "engines.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return NewEngineManager(&App{}, dir)
+}
+
+// The versions of one model make one ladder: by the model file they load, or engines.json's
+// family; the one with the smaller largest window first, each engine's window as set, then its
+// max_context, every rung bigger than the one before.
+func TestTheVersionsOfOneModelMakeALadder(t *testing.T) {
+	spec := func(id string, window, max int, file, family string, lend bool) EngineSpec {
+		return EngineSpec{ID: id, Name: "N " + id, Command: []string{"x"}, Port: 1, Context: window, MaxContext: max, ModelPaths: []string{file}, Family: family, Lend: lend}
+	}
+	m := managerWith(t,
+		spec("long", 131072, 0, "/m/qwen4.gguf", "", false),
+		spec("fast", 32768, 98304, "/m/qwen4.gguf", "", true),
+		spec("other", 65536, 0, "/m/other.gguf", "", true),
+		spec("q8", 65536, 0, "/m/qwen4-q8.gguf", "Qwen4", true),
+		spec("q3", 16384, 49152, "/m/qwen4-q3.gguf", "qwen4", true),
+	)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	got := func(id string, lent bool) string {
+		var parts []string
+		for _, r := range m.ladderLocked(id, lent) {
+			parts = append(parts, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
+		}
+		return strings.Join(parts, " ")
+	}
+	for _, c := range []struct {
+		id   string
+		lent bool
+		want string
+	}{
+		{"fast", false, "fast@32K fast@96K long@128K"},
+		{"long", false, "fast@32K fast@96K long@128K"}, // whichever is asked for
+		{"fast", true, "fast@32K fast@96K"},            // long isn't lent
+		{"long", true, "fast@32K fast@96K long@128K"},  // the lent versions, and its own
+		{"other", true, "other@64K"},
+		{"other", false, "other@64K"},
+		{"q8", false, "q3@16K q3@48K q8@64K"}, // a family by name, any case
+	} {
+		if g := got(c.id, c.lent); g != c.want {
+			t.Errorf("%s (lent %v): %s, want %s", c.id, c.lent, g, c.want)
+		}
+	}
+	// What fits: the first rung that holds the request, else the top.
+	lad := m.ladderLocked("fast", false)
+	for need, want := range map[int]string{1000: "fast@32K", 32768: "fast@32K", 40000: "fast@96K", 98305: "long@128K", 500000: "long@128K"} {
+		if r := m.fitLocked(lad, need); fmt.Sprintf("%s@%dK", r.ID, r.Window/1024) != want {
+			t.Errorf("need %d: %s@%d, want %s", need, r.ID, r.Window, want)
+		}
+	}
+	// A version running with a window that holds the request is used as it is: grown...
+	fast, _ := m.getLocked("fast")
+	fast.status, fast.cmd, fast.ctx, fast.grown = "ready", fakeCmd(), 98304, true
+	if r := m.fitLocked(lad, 1000); r.ID != "fast" || r.Window != 98304 {
+		t.Errorf("a grown window that holds it: %+v", r)
+	}
+	// ...but one left from before the slider moved (not grown, not as set) starts again as set.
+	fast.grown = false
+	if r := m.fitLocked(lad, 1000); r.Window != 32768 {
+		t.Errorf("a window left from before: %+v", r)
+	}
+	// A slower version that runs doesn't keep a chat the fast one holds.
+	fast.status, fast.cmd, fast.ctx = "stopped", nil, 0
+	long, _ := m.getLocked("long")
+	long.status, long.cmd, long.ctx = "ready", fakeCmd(), 131072
+	if r := m.fitLocked(lad, 1000); r.ID != "fast" {
+		t.Errorf("a short chat with the long version running: %+v", r)
+	}
+	if r := m.fitLocked(lad, 100000); r.ID != "long" || r.Window != 131072 {
+		t.Errorf("a long chat with the long version running: %+v", r)
+	}
+}
+
+// fakeCmd stands in for a running server's command in tests that never start one.
+func fakeCmd() *exec.Cmd { return &exec.Cmd{} }
+
+// The room a request should have grows with the thinking; a step from another computer needs
+// no more than its asker's longest reply.
+func TestGrowRoomFollowsTheThinking(t *testing.T) {
+	s := EngineSpec{Thinking: []string{"off", "low", "high", "xhigh"}, DefaultThinking: "high"}
+	for level, want := range map[string]int{"off": 4096, "low": 8192, "high": 16384, "": 16384, "xhigh": 32768, "max": 32768} {
+		if got := growRoom(s, level, 0); got != want {
+			t.Errorf("%q: %d, want %d", level, got, want)
+		}
+	}
+	if got := growRoom(EngineSpec{}, "high", 0); got != 8192 {
+		t.Errorf("no thinking levels: %d", got)
+	}
+	if got := growRoom(s, "xhigh", 2000); got != 2512 {
+		t.Errorf("a step with a 2,000-token reply: %d", got)
+	}
+}
+
+// max_context is the most an engine holds here: the window is never set above it (an
+// engine-settings.json from before it was given has it capped), the slider stops there, and
+// SetContext refuses more.
+func TestMaxContextCapsTheWindow(t *testing.T) {
+	dir := t.TempDir()
+	fast, long, _ := ladderSpecs(t, dir)
+	b, _ := json.Marshal([]EngineSpec{fast, long})
+	os.WriteFile(filepath.Join(dir, "engines.json"), b, 0o644)
+	os.WriteFile(filepath.Join(dir, "engine-settings.json"), []byte(`{"fast": {"context": 131072}}`), 0o644)
+	m := NewEngineManager(&App{}, dir)
+	s, _ := m.Spec("fast")
+	if s.context() != 18432 || s.topWindow() != 18432 {
+		t.Fatalf("a window set above max_context: %d (top %d)", s.context(), s.topWindow())
+	}
+	if _, err := m.SetContext("fast", 32768); err == nil || !strings.Contains(err.Error(), "holds at most 18K tokens on this computer") {
+		t.Fatalf("set above max_context: %v", err)
+	}
+	if _, err := m.SetContext("fast", 16384); err != nil {
+		t.Fatal(err)
+	}
+	if !m.SameModel("fast", "long") || m.SameModel("fast", "nope") || !m.SameModel("x", "x") {
+		t.Fatal("SameModel")
+	}
+	if names := m.ModelNames("long"); len(names) != 2 || names[0] != "Fake Fast" || names[1] != "Fake Long" {
+		t.Fatalf("ModelNames: %q", names)
+	}
+}
+
+// A lent engine offers the network the top of its lent ladder, so another computer's longer
+// chat is sent to it and moves up here; a version that isn't lent doesn't count.
+func TestALentLadderOffersItsTopWindow(t *testing.T) {
+	dir := t.TempDir()
+	fast, long, _ := ladderSpecs(t, dir)
+	fast.Lend, long.Lend = true, true
+	other := long
+	other.ID, other.Name, other.Port, other.Context, other.Lend = "longer", "Fake Longer", freePort(t), 262144, false
+	b, _ := json.Marshal([]EngineSpec{fast, long, other})
+	os.WriteFile(filepath.Join(dir, "engines.json"), b, 0o644)
+	m := NewEngineManager(&App{}, dir)
+	lent := m.Lent()
+	if len(lent) != 2 || lent[0].Name != "fast" || lent[0].Context != 16384 || lent[0].CtxMax != 65536 || lent[1].CtxMax != 65536 {
+		t.Fatalf("%+v", lent)
+	}
+}
+
+// A reply whose tool rounds outgrow the fast version's window goes on with the long one: the
+// chat moves with everything it holds (the reply's rounds whole, not made smaller), the fast one
+// stops, and the reply says so. The user's ask, Dec 16 2026: FX1's two Qwen 4 engines.
+func TestAReplyMovesUpItsLadderMidway(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logs := ladderApp(t, nil)
+	gen, err := a.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fast", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	fastReqs, longReqs := requestsIn(t, logs["fast"]), requestsIn(t, logs["long"])
+	if len(fastReqs) != 1 || fastReqs[0]["_context"] != "16384" {
+		t.Fatalf("the fast one's requests: %d (%v)", len(fastReqs), fastReqs)
+	}
+	if len(longReqs) != 2 || longReqs[0]["_context"] != "65536" {
+		t.Fatalf("the long one's requests: %d", len(longReqs))
+	}
+	// The long one is sent the whole chat: the note it started with, the file read whole.
+	sent := fmt.Sprint(longReqs[0]["messages"])
+	if strings.Contains(sent, "taken out of the chat to make room") || !strings.Contains(sent, "const x900 = 900;") {
+		i := max(0, strings.Index(sent, "role:tool")-200)
+		t.Fatalf("what the long one read: %.1200s", sent[i:])
+	}
+	if fmt.Sprint(fastReqs[0]["messages"].([]any)[0]) != fmt.Sprint(longReqs[0]["messages"].([]any)[0]) {
+		t.Fatal("the chat's note changed as it moved")
+	}
+	if !strings.Contains(fmt.Sprint(fastReqs[0]["messages"]), "which grows as the chat needs, up to 65,536 tokens") {
+		t.Fatal("the room line doesn't say the window grows")
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	r := sess.Messages[1]
+	if r.Status != "" || r.Cut || len(r.Rounds) != 2 || r.Model != "Fake Long" || !strings.HasPrefix(r.Content, "Tool said:") {
+		t.Fatalf("the reply: %q, cut %v, %d rounds, by %q: %q", r.Status, r.Cut, len(r.Rounds), r.Model, r.Content)
+	}
+	if !strings.Contains(r.Note, "moved the chat to Fake Long, with a 64K-token window, when it took about") || strings.Contains(r.Note, "To make room") {
+		t.Fatalf("the reply's note: %q", r.Note)
+	}
+	if a.engines.Running("fast") || !a.engines.Running("long") {
+		t.Fatal("the fast one should have stopped, the long one be running")
+	}
+	if sess.Start == nil || sess.Start.Engine != "fast" {
+		t.Fatalf("the chat's start: %+v", sess.Start)
+	}
+
+	// Its next message is the long one's too (the chat is long now), with the same note, the
+	// rounds the long one wrote going back to it as its own.
+	gen2, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "thanks", Model: "engine:fast", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen2)
+	longReqs = requestsIn(t, logs["long"])
+	if len(longReqs) != 3 || len(requestsIn(t, logs["fast"])) != 1 {
+		t.Fatalf("the next message went to the wrong one: %d long requests", len(longReqs))
+	}
+	if next := fmt.Sprint(longReqs[2]["messages"]); !strings.Contains(next, "const x900 = 900;") || !strings.Contains(next, "thanks") {
+		t.Fatalf("the next message's request: %.300s", next)
+	}
+	sess, _ = a.sessions.Get(gen.sessionID)
+	if r := sess.Messages[3]; r.Model != "Fake Long" || strings.Contains(r.Note, "moved") {
+		t.Fatalf("the next reply: by %q, note %q", r.Model, r.Note)
+	}
+}
+
+// Within one engine the ladder goes from its window to its max_context: the reply starts it
+// again with that, and goes on.
+func TestAReplyGrowsItsEnginesWindow(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logs := ladderApp(t, func(fast, long *EngineSpec) { fast.MaxContext = 49152 })
+	gen, err := a.gens.Start(chatReq{Message: "use bigthen src/big.js", Model: "engine:fast", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	fastReqs := requestsIn(t, logs["fast"])
+	if len(fastReqs) != 3 || fastReqs[0]["_context"] != "16384" || fastReqs[1]["_context"] != "49152" || fastReqs[2]["_context"] != "49152" {
+		t.Fatalf("the fast one's windows: %d requests", len(fastReqs))
+	}
+	if n := len(requestsIn(t, logs["long"])); n != 0 {
+		t.Fatalf("the long one had %d requests", n)
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	r := sess.Messages[1]
+	if r.Status != "" || r.Model != "Fake Fast" || !strings.Contains(r.Note, "started Fake Fast again with a 48K-token window when the chat took about") {
+		t.Fatalf("the reply: %q by %q, note %q", r.Status, r.Model, r.Note)
+	}
+	// The grown window stays while it runs: a short chat now uses it as it is.
+	for _, v := range a.engines.Views() {
+		if v.ID == "fast" && (v.RunningContext != 49152 || !v.Grown || v.Context != 16384 || len(v.Ladder) != 3) {
+			t.Fatalf("the fast one's view: running %d, grown %v, set %d, ladder %+v", v.RunningContext, v.Grown, v.Context, v.Ladder)
+		}
+	}
+	gen2, _ := a.gens.Start(chatReq{Message: "hello", Model: "engine:fast", Thinking: "off"})
+	waitSaved(t, a, gen2)
+	if fastReqs = requestsIn(t, logs["fast"]); len(fastReqs) != 4 || fastReqs[3]["_context"] != "49152" {
+		t.Fatalf("a short chat after: %d requests, the last with %v", len(fastReqs), fastReqs[len(fastReqs)-1]["_context"])
+	}
+}
+
+// A chat starts each reply on the fastest version that holds it: a long one goes straight to the
+// long version (no start of the fast one first), and a short one picked for the long version goes
+// to the fast one, which the long one makes way for.
+func TestAReplyStartsOnTheFastestVersionThatHoldsIt(t *testing.T) {
+	a, logs := ladderApp(t, nil)
+	long := "Please read this. " + strings.Repeat("All work and no play makes a long chat. ", 3000) // about 40,000 tokens
+	gen, err := a.gens.Start(chatReq{Message: long, Model: "engine:fast", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if n := len(requestsIn(t, logs["fast"])); n != 0 {
+		t.Fatalf("the fast one was asked %d times", n)
+	}
+	if reqs := requestsIn(t, logs["long"]); len(reqs) != 1 || reqs[0]["_context"] != "65536" {
+		t.Fatalf("the long one's requests: %d", len(reqs))
+	}
+	sess, _ := a.sessions.Get(gen.sessionID)
+	if r := sess.Messages[1]; r.Status != "" || r.Model != "Fake Long" || !strings.Contains(r.Note, "moved the chat to Fake Long") {
+		t.Fatalf("a long chat: %q by %q, note %q", r.Status, r.Model, r.Note)
+	}
+	gen2, err := a.gens.Start(chatReq{Message: "hello", Model: "engine:long", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen2)
+	if reqs := requestsIn(t, logs["fast"]); len(reqs) != 1 || reqs[0]["_context"] != "16384" {
+		t.Fatalf("a short chat picked for the long one: %d fast requests", len(reqs))
+	}
+	sess, _ = a.sessions.Get(gen2.sessionID)
+	if r := sess.Messages[1]; r.Model != "Fake Fast" || !strings.Contains(r.Note, "wrote this reply with Fake Fast, a faster version of the model that holds this chat") {
+		t.Fatalf("a short chat: by %q, note %q", r.Model, r.Note)
+	}
+	if a.engines.Running("long") {
+		t.Fatal("the long one didn't make way")
+	}
+	// Typing to a chat that long starts the version and window its message is to get.
+	a.engines.Stop("fast")
+	if ok, why := a.engines.TypingStartFor("fast", 40000, "off"); !ok {
+		t.Fatal(why)
+	}
+	waitEngine(t, a, "long", "ready")
+	if a.engines.Running("fast") {
+		t.Fatal("typing started the fast one for a long chat")
+	}
+}
