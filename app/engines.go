@@ -2982,6 +2982,9 @@ type engineRun struct {
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
 	// reply's note. nil: never (a step for another computer, whose chat isn't here).
 	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error)
+	// ForceCompact: the person asked for the chat to be compacted with this message (the checkbox
+	// under Session → Context), whether or not it fits: Compact runs first all the same.
+	ForceCompact bool
 }
 
 // toolSetOfNote is the tool set a chat's note was made for: each set's note says how
@@ -3212,10 +3215,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				holds -= saved
 			}
 		}
-		if holds+512+reserve <= top {
+		asked := try == 0 && run.ForceCompact // the person asked, with this message: whether or not it fits
+		if !asked && holds+512+reserve <= top {
 			break
 		}
-		phased("compacting", fmt.Sprintf("Compacting: this chat takes about %s tokens, more than %s holds with room to answer, so its middle is being summed up first…", fmtNum(holds), fmtK(top)))
+		if asked {
+			phased("compacting", "Compacting, as you asked: summing up the chat's middle first…")
+		} else {
+			phased("compacting", fmt.Sprintf("Compacting: this chat takes about %s tokens, more than %s holds with room to answer, so its middle is being summed up first…", fmtNum(holds), fmtK(top)))
+		}
 		win := spec.context() // its writer's window: one that holds what it reads and writes
 		if len(lad) > 0 {
 			r := m.fit(lad, compactSumNeed)
@@ -3261,7 +3269,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			var small []ChatMessage
 			var note string
 			var c *Compaction
-			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax}, msgs[len(msgs)-1]); err == nil {
+			if small, c, note, err = run.Compact(rctx, compactBy{write: write, model: spec.Name, readMax: readMax, asked: asked}, msgs[len(msgs)-1]); err == nil {
 				msgs, summed = small, true
 				emit(genEvent{Type: "compacted", Compaction: c}) // the page marks it at once
 				addNote(note)
@@ -3271,6 +3279,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if rctx.Err() != nil {
 			m.dropTyped(id)
 			return genEvent{Type: "cancelled", Local: true}
+		}
+		if asked { // then as any chat: compacted by itself only if it doesn't fit
+			addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+			continue
 		}
 		addNote(fmt.Sprintf("This chat no longer fits in the biggest window its model has here, and Chimera couldn't sum up its middle: %s.", strings.TrimSuffix(err.Error(), ".")))
 		break

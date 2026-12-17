@@ -168,6 +168,10 @@ type chatReq struct {
 	// Edits: the message is a change to the page the chat has (Change it under a page), to be
 	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
 	Edits bool `json:"edits,omitempty"`
+	// Compact: sum up the chat's middle before this message's reply, as Compact this chat does
+	// (the checkbox under Session → Context, the user's ask, Dec 17 2026): an engine writes the
+	// summary itself (engine_ladder.go), and for a chat on another model, a model in Ollama here.
+	Compact bool `json:"compact,omitempty"`
 }
 
 type chatImage struct {
@@ -378,7 +382,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	toEngine := isEngine && imgData == nil
-	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline}
+	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact}
+	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
 	// A change asked for to the page the chat has, besides Ask it to fix that's own words: Change it,
 	// or such a message answered again or changed (page_edit.go).
 	changeAsked := req.Edits || (req.Regenerate || req.EditAt != nil) && changeLine(kept.EditLine)
@@ -461,6 +466,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if change && !req.Edits && asksForFix(text) && !fixesNewest(msgs, text) {
 			change = false
 		}
+		pageChange = change
 		history, sent = g.app.chatSent(sess, req, change)
 		switch {
 		case change && sent.Page != "":
@@ -585,17 +591,32 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if !isEngine && len(req.Attachments) > 0 {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 	}
+	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
+	// before it starts (an engine's does in RunWith, with the engine writing the summary).
+	compactFirst := func() {
+		if req.Compact {
+			history = g.compactFirst(gen, req, history, pageChange, sent)
+		}
+	}
 	switch {
 	case img != nil:
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
 	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0:
-		go func() { giveWay(); g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn) }()
+		go func() {
+			giveWay()
+			compactFirst()
+			g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn)
+		}()
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
-		go func() { giveWay(); g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong) }()
+		go func() {
+			giveWay()
+			compactFirst()
+			g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong)
+		}()
 	default:
-		go func() { giveWay(); g.run(gen, req, history) }()
+		go func() { giveWay(); compactFirst(); g.run(gen, req, history) }()
 	}
 	return gen, nil
 }
@@ -674,6 +695,50 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	g.forgetLater(gen)
 }
 
+// compactFirst compacts a chat before another model's reply, when its message asked for it (the
+// checkbox under Session → Context): a model in this computer's Ollama writes the summary, as Compact
+// this chat does, the newest two exchanges kept whole, or only the message being answered. Its status
+// shows as compacting, the page marks the summed-up part at once ("compacted"), and the reply's note
+// says so. It gives the chat as the model is to be sent it then, with the message being answered as
+// this reply built it; the chat as it was when the summary couldn't be made, with a note saying why.
+// A page this reply changes (sent) whose reply went into the summary goes after the message instead.
+func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMessage, change bool, sent pageNow) []ChatMessage {
+	gen.emit(genEvent{Type: "status", Reason: "Compacting, as you asked: a model in Ollama here is summing up the chat's middle…", Phase: "compacting"})
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
+	defer cancel()
+	var c *Compaction
+	var err error
+	for _, keep := range []int{compactKeepDefault, 1} {
+		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, compactBy{reply: gen.id, asked: true}); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		gen.addNote(fmt.Sprintf("Chimera couldn't compact this chat as you asked: %s.", strings.TrimSuffix(err.Error(), ".")))
+		gen.emit(genEvent{Type: "status", Reason: "Sending the chat as it is…"})
+		return history
+	}
+	gen.emit(genEvent{Type: "compacted", Compaction: c})
+	gen.addNote(fmt.Sprintf("As you asked, Chimera had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+		c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After)))
+	sess, err := g.app.sessions.Get(gen.sessionID)
+	if err != nil || len(history) == 0 {
+		return history
+	}
+	h, now := g.app.chatSent(sess, req, change)
+	last := history[len(history)-1]
+	if sent.Page != "" && !sent.Attach && now.Page != sent.Page && (gen.edit != nil || gen.editAnyway != nil) {
+		last.Content = withNotesLine(last.Content, pageNow{Page: sent.Page, Attach: true}.line())
+		gen.pageAfter = estimateTokens(sent.Page)
+	}
+	if n := len(h); n > 0 && h[n-1].Role == "user" {
+		h[n-1] = last // the message being answered, as this reply built it
+	} else {
+		h = append(h, last)
+	}
+	return h
+}
+
 // autoCompact compacts an engine chat by itself once it no longer fits the biggest window its model
 // has here (engine_ladder.go): its middle is summed up as Compact this chat does (compact.go), written
 // by the engine (by), keeping the newest two exchanges whole, or only the message being answered
@@ -702,8 +767,12 @@ func (g *GenManager) autoCompact(id, genID, engine string, since time.Time) func
 		} else {
 			h = append(h, last)
 		}
-		note := fmt.Sprintf("This chat no longer fit in the biggest window its model has here, so Chimera had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
-			c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After))
+		why := "This chat no longer fit in the biggest window its model has here, so Chimera"
+		if by.asked {
+			why = "As you asked, Chimera"
+		}
+		note := fmt.Sprintf("%s had %s sum up messages 2 to %d (about %s tokens, now about %s) and sent that in their place. They're all still in the chat: Session → Context shows the summary, and Undo there sends them whole again.",
+			why, c.Model, c.Upto, fmtNum(c.Before), fmtNum(c.After))
 		return h, c, note, nil
 	}
 }

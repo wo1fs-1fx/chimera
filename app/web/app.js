@@ -4504,6 +4504,7 @@ function newChat(group = "") {
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
+  syncCompactNext(); // a new chat has nothing to compact: no note under the message box
   if (S) refreshPickers();
   $("#prompt").focus();
 }
@@ -4586,6 +4587,8 @@ function chatBody(extra) {
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 
   if (!chat.current) { if (chat.folder) b.folder = chat.folder; if (chat.group) b.group = chat.group; if (chat.noNotes) b.no_notes = true; if ((chat.docs || []).length) b.docs = chat.docs; if (chat.noWeb) b.no_web = true; }
+  // Compact with my next message (Session → Context): this one, then the box is clear again.
+  if (chat.current && chat.compactNext === chat.current) { b.compact = true; chat.compactNext = ""; setTimeout(syncCompactNext, 0); }
   return b;
 }
 
@@ -5293,20 +5296,44 @@ function chatLeftOut(sees) {
 
 // Compact this chat (compact.go): its first message and newest exchanges go whole, the rest as a
 // summary; the whole chat stays here. Shown under the context's parts, with Undo once done.
+// The chat's compaction is asked for with a box (the user's ask, Dec 17 2026): ticked, the next message
+// has the chat compacted before its reply, the summary written by the engine itself (engine_ladder.go),
+// or for another model's chat by a model in Ollama here, so nothing else needs room beside a running
+// engine. Its status shows it compacting, and the summed-up part is marked at once. A chat on another
+// model can also be compacted at once, from the dialog (openCompact).
 function renderCompact(cs) {
   const box = $("#rail-compact");
   if (!box) return;
   const c = cs && cs.compact;
+  const n = cs ? $$("#messages .msg.user").length : 0;
+  const on = !!(cs && chat.compactNext === cs.id), eng = engineFor($("#sel-model").value);
+  const tick = (label) => `<label class="check compact-next"><input type="checkbox" data-compact-next${on ? " checked" : ""}><span>${label}</span></label>`;
+  const now = !eng && cs && n >= 3 ? `<button type="button" class="link small" data-compact="open">Or compact it now…</button>` : "";
+  const who = eng ? `, which ${esc(eng.ladder_name || eng.name)} writes before it answers` : ", written by a model in Ollama here before the reply";
   if (c) {
     setHTML(box, `<p class="rail-note">Compacted: messages 2 to ${c.upto} go to the model as a summary by ${esc(c.model)} (about ${ctxNum(c.before)} tokens down to ${ctxNum(c.after)}). They're all still here.</p>
-      <div class="rail-btns"><button type="button" class="btn small quiet" data-compact="show">Show the summary</button><button type="button" class="btn small quiet" data-compact="open">Compact again…</button><button type="button" class="btn small quiet" data-compact="undo">Undo</button></div>`);
-    return;
+      <div class="rail-btns"><button type="button" class="btn small quiet" data-compact="show">Show the summary</button><button type="button" class="btn small quiet" data-compact="undo">Undo</button></div>
+      ${tick("Compact again with my next message")}${now}`);
+  } else {
+    setHTML(box, cs && n >= 2
+      ? `${tick("Compact this chat with my next message")}<p class="rail-note">Its first message and newest exchanges go as they are; the middle goes as a summary${who}. The whole chat stays here, and Undo sends all of it again.</p>${now}`
+      : `<p class="rail-note">Compact a chat once it gets long: the model then gets a summary of its middle instead of all of it.</p>`);
   }
-  const n = cs ? $$("#messages .msg.user").length : 0;
-  setHTML(box, cs && n >= 3
-    ? `<div class="rail-btns"><button type="button" class="btn small" data-compact="open">Compact this chat…</button></div>`
-    : `<p class="rail-note">Compact a chat once it gets long: the model then gets a summary of its middle instead of all of it.</p>`);
+  syncCompactNext();
 }
+// syncCompactNext shows whether the next message compacts this chat: the box, and a note under the message box.
+function syncCompactNext() {
+  const on = !!(chat.current && chat.compactNext === chat.current);
+  composerWarn("compact", on ? `<span class="compact-soon"><span class="room-anim squeeze still">${roomAnimSVG(false)}</span>Your next message compacts this chat first: its middle is summed up before the reply.</span><button type="button" class="link" data-compact-next-off>Don't</button>` : "");
+  const cb = $("[data-compact-next]");
+  if (cb) cb.checked = on;
+}
+document.addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-compact-next]");
+  if (!cb) return;
+  chat.compactNext = cb.checked && chat.current ? chat.current : "";
+  syncCompactNext();
+});
 // Which messages a compaction keeping the newest keep exchanges would sum up, and about how many tokens.
 function compactSpan(keep) {
   const els = $$("#messages .msg").filter((el) => el._m), users = els.filter((el) => el._m.role === "user").map((el) => Number(el.dataset.index));
@@ -7342,6 +7369,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.chatAct === "folder") { openFolderMenu(); return; }
   if (t.dataset.railShow) { showRailAt(t.dataset.railShow); return; }
   if (t.dataset.compact) { compactAction(t.dataset.compact); return; }
+  if ("compactNextOff" in t.dataset) { chat.compactNext = ""; syncCompactNext(); return; }
   if (t.dataset.remove) { removeModel(t.dataset.remove); return; }
   if (t.dataset.adv) { setAdvanced(t.dataset.adv, !$(`#view-${t.dataset.adv}`).classList.contains("show-adv")); return; }
   if (t.dataset.mtab) { setModelsTab(t.dataset.mtab === "advanced" && modelsTab === "advanced" ? "mine" : t.dataset.mtab); return; }

@@ -812,6 +812,11 @@ details.tool-call.err > summary { color: var(--amber); }
 @keyframes ra-thin { 50% { transform: scaleX(.78); opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .room-anim * { animation: none !important; } }
 .meta.room-phase { color: #c7b8e6; }
+/* Compact with my next message (Session → Context), and the note under the message box while it's ticked. */
+.compact-next input:checked { background: rgba(199,184,230,.22); border-color: rgba(199,184,230,.6); }
+.compact-soon { display: inline-flex; align-items: center; gap: 6px; color: #c7b8e6; }
+.compact-soon .room-anim { width: 16px; height: 16px; margin: 0; }
+.compact-soon .room-anim svg { width: 16px; height: 16px; }
 .cs-body { max-height: 58vh; overflow: auto; margin-top: 12px; padding: 12px 16px; border-radius: 10px; background: var(--well); border: 1px solid var(--edge-soft); max-width: none; }
 .rail-notes-sum { display: grid; gap: 3px; margin-top: 8px; margin-bottom: 12px; font-size: 12.5px; color: var(--pewter); }
 .rail-mem { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }

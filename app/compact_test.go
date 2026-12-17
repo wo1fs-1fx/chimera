@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -201,5 +202,90 @@ func TestChatModelsHearThatPagesPlayHere(t *testing.T) {
 	waitSaved(t, a, g)
 	if m := o.last(); m[0].Role == "system" {
 		t.Fatalf("a chat from before notes got a system message: %q", m[0].Content)
+	}
+}
+
+// A message to another model's chat can ask for the chat to be compacted first (the checkbox under
+// Session → Context): a model in Ollama here writes the summary before the reply, the reply is sent
+// the chat with it, and says so.
+func TestAnOllamaChatIsCompactedWhenAMessageAsks(t *testing.T) {
+	o := newSummaryOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	pad := " " + strings.Repeat("The car is red and races on Mars past the craters and dunes. ", 60)
+	id := ""
+	for _, m := range []string{"make a 2d car racing game with Mars in the background", "make the car red", "add a finish line"} {
+		g, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "qwen3:14b", Here: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, g)
+		id = g.sessionID
+	}
+	g, err := a.gens.Start(chatReq{SessionID: id, Message: "make it faster", Model: "qwen3:14b", Here: true, Compact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g)
+	sess, _ := a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "qwen3:14b" {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	if r := sess.Messages[7]; r.Status != "" || !strings.HasPrefix(r.Note, "As you asked, Chimera had qwen3:14b sum up messages 2 to 4") {
+		t.Fatalf("the reply: %q, note %q", r.Status, r.Note)
+	}
+	sent := fmt.Sprint(o.last())
+	if !strings.Contains(sent, "messages 2 to 4 of this chat were shortened") || strings.Count(sent, "make it faster") != 1 ||
+		strings.Count(sent, "add a finish line") != 1 || !strings.Contains(sent, "(message 3) make the car red") {
+		t.Fatalf("what the reply was sent: %.600s", sent)
+	}
+}
+
+// A change to a page whose reply goes into the summary when a message asks for the chat to be compacted
+// still has the page to change: it goes after the message, as it stands now.
+func TestAPageInTheSummedUpPartGoesWithTheChangeToIt(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
+	o := newEditOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	sid := ""
+	ask := func(req chatReq) *Session {
+		t.Helper()
+		req.SessionID, req.Here, req.Model = sid, true, "qwen3:14b"
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		sid = s.ID
+		return s
+	}
+	pad := " " + strings.Repeat("Stars fall faster as the score climbs, and the player catches them. ", 50)
+	o.answer("Here it is.\n\n**game.html**\n\n```html\n" + editTestPage + "\n```")
+	ask(chatReq{Message: "make a little game" + pad})
+	ask(chatReq{Message: "what makes it hard?" + pad})
+	ask(chatReq{Message: "and what would make it easier?" + pad})
+	summary := "## Goal\nA little game where the player catches falling stars.\n\n## Completed actions\n- Wrote game.html with a canvas and the stars.\n\n## Active state\nThe game runs; the hazard colour has a typo.\n\n## Unverified\n- Nothing."
+	o.answer(summary, "```text\n<<<<<<< FIND\n      ctx.fillStyle = COLOURS.hazard;\n=======\n      ctx.fillStyle = COLORS.hazard;\n>>>>>>> END\n```")
+	sess := ask(chatReq{Message: "fix the hazard colour", Edits: true, Compact: true})
+	if c := sess.Compact; c == nil || c.Upto != 4 {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	sent, _ := o.requests(1)
+	msgs := sent[0]
+	newest := msgs[len(msgs)-1].Content
+	all := fmt.Sprint(msgs)
+	if !strings.Contains(all, "messages 2 to 4 of this chat were shortened") || !strings.HasPrefix(newest, "fix the hazard colour") ||
+		!strings.Contains(newest, pageNowHead) || !strings.Contains(newest, "COLOURS.hazard") || strings.Count(all, "COLOURS.hazard") != 1 {
+		t.Fatalf("what the change was sent:\n%.1500s", newest)
 	}
 }

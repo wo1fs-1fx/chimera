@@ -583,3 +583,100 @@ func TestCompactingShowsAsItsOwnPhase(t *testing.T) {
 		t.Fatalf("the last status stayed in a phase: %+v", last)
 	}
 }
+
+// A message can ask for its chat to be compacted (the checkbox under Session → Context, the user's ask,
+// Dec 17 2026): the engine sums up the chat's middle first even though it fits, and the reply says it was
+// as asked. A middle too short to come out shorter, or none yet, isn't: the reply says why and goes on.
+func TestAMessageCanAskForItsChatToBeCompacted(t *testing.T) {
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	pad := " " + strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60)
+	chatOf := func(pad string) string {
+		id := ""
+		for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
+			gen, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "engine:fake", Thinking: "off"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitSaved(t, a, gen)
+			id = gen.sessionID
+		}
+		return id
+	}
+	ask := func(id, m string) (*Session, SessionMessage) {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "engine:fake", Thinking: "off", Compact: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(gen.sessionID)
+		return sess, sess.Messages[len(sess.Messages)-1]
+	}
+
+	id := chatOf(pad)
+	sess, r := ask(id, "Message four: add a score.")
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "Fake Flash" || c.After >= c.Before {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	if r.Status != "" || !r.Compacted || !strings.HasPrefix(r.Note, "As you asked, Chimera had Fake Flash sum up messages 2 to 4") {
+		t.Fatalf("the reply: %q, compacted %v, note %q", r.Status, r.Compacted, r.Note)
+	}
+	reqs := requests(t, logPath)
+	last := fmt.Sprint(reqs[len(reqs)-1]["messages"])
+	if !strings.Contains(last, "messages 2 to 4 of this chat were shortened") || !strings.Contains(last, "(message 3) Message two: the hero is a fox.") ||
+		strings.Count(last, "Message three: the level is a forest.") != 1 || strings.Count(last, "Message four: add a score.") != 1 {
+		t.Fatalf("what the reply was sent: %.600s", last)
+	}
+
+	// A chat whose middle is short: a summary of it would be about as long.
+	id = chatOf("")
+	sess, r = ask(id, "Message four: add a score.")
+	if sess.Compact != nil || r.Status != "" || r.Compacted || !strings.Contains(r.Note, "Chimera couldn't compact this chat as you asked: messages 2 to 6 are only about") ||
+		!strings.Contains(r.Note, "too little to sum up yet") {
+		t.Fatalf("a short middle: %+v, %q, compacted %v, note %q", sess.Compact, r.Status, r.Compacted, r.Note)
+	}
+
+	// A chat with nothing between its first message and the one being answered.
+	sess, r = ask("", "Only one message.")
+	if sess.Compact != nil || r.Status != "" || r.Compacted || !strings.Contains(r.Note, "Chimera couldn't compact this chat as you asked: there's nothing between") {
+		t.Fatalf("nothing to compact: %q, compacted %v, note %q", r.Status, r.Compacted, r.Note)
+	}
+}
+
+// A compaction asked for in an engine's chat counts what the summed-up replies' tool rounds took, as
+// they're sent until then: a middle of few words but a long file read is summed up, says how much it
+// stood for, and the file's lines go no more.
+func TestAnAskedCompactionCountsTheRepliesToolRounds(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	id := ""
+	for _, m := range []string{"Plan a tiny game.", "use read_file src/big.js", "Thanks, now plan the second level."} {
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "engine:fake", Thinking: "off", Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+	}
+	sess, _ := a.sessions.Get(id)
+	if len(sess.Messages[3].Rounds) == 0 || a.compactBefore(sess, 4) >= compactAskedLeast {
+		t.Fatalf("the read: %d rounds; the words alone: %d tokens", len(sess.Messages[3].Rounds), a.compactBefore(sess, 4))
+	}
+	gen, err := a.gens.Start(chatReq{SessionID: id, Message: "Add a score.", Model: "engine:fake", Thinking: "off", Compact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	sess, _ = a.sessions.Get(id)
+	c := sess.Compact
+	if c == nil || c.Upto != 4 || c.Before < 3000 || c.After >= c.Before {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	if r := sess.Messages[len(sess.Messages)-1]; !strings.HasPrefix(r.Note, "As you asked, Chimera had Fake Flash sum up messages 2 to 4 (about "+fmtNum(c.Before)) {
+		t.Fatalf("the reply's note: %q", r.Note)
+	}
+	reqs := requests(t, logPath)
+	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Contains(last, "const x300 = 300;") || !strings.Contains(last, "messages 2 to 4 of this chat were shortened") {
+		t.Fatalf("what the reply was sent: %.600s", last)
+	}
+}
