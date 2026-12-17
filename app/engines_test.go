@@ -128,6 +128,21 @@ func TestFakeEngineServer(t *testing.T) {
 			fmt.Fprint(w, "data: [DONE]\n\n")
 			fl.Flush()
 		}
+		// Asked to sum up a chat's middle (compact.go's summarizer, as a chat compacted by itself has
+		// its engine do: engine_ladder.go), it writes a summary under its headings, saying whether it
+		// was asked with its thinking off.
+		if ms, _ := req["messages"].([]any); len(ms) > 0 {
+			if first, _ := ms[0].(map[string]any); first["role"] == "system" {
+				if c, _ := first["content"].(string); strings.HasPrefix(c, "You summarize the middle of a chat") {
+					kw, _ := req["chat_template_kwargs"].(map[string]any)
+					off := kw != nil && kw["enable_thinking"] == false
+					delta("content", fmt.Sprintf("## Goal\nKeep the long chat going (summed up with thinking off: %v).\n\n## Completed actions\n%s", off,
+						strings.Repeat("The person sent long messages and the model answered each. ", 6)))
+					stop("stop", 120)
+					return
+				}
+			}
+		}
 		switch {
 		case strings.HasPrefix(last, pickUpAskMark):
 			kw, _ := req["chat_template_kwargs"].(map[string]any)

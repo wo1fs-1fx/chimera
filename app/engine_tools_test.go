@@ -760,7 +760,7 @@ func TestAReplyWhoseRoundsFillItsWindowHasRoomMade(t *testing.T) {
 	sess, _ := a.sessions.Get(gen.sessionID)
 	r := sess.Messages[1]
 	if r.Cut || r.Status != "" || len(r.Rounds) != 2 || !strings.HasPrefix(r.Content, "Tool said: [[Chimera: taken out of the chat to make room") ||
-		!strings.Contains(r.Note, "To make room in Fake Flash's window, Chimera took earlier tool results") {
+		!strings.Contains(r.Note, "To make room in Fake Flash's window, Chimera took earlier tool results") || r.LeftOut < 1000 || r.Compacted {
 		t.Fatalf("the reply: cut %v, %d rounds, %q, note %q", r.Cut, len(r.Rounds), r.Content, r.Note)
 	}
 	if len(r.Rounds[0].Calls[0].Result) < 40000 { // the chat keeps the round whole
