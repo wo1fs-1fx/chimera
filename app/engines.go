@@ -91,6 +91,12 @@ type EngineSpec struct {
 	// Set from engine-settings.json (the chat's Context slider), not from engines.json:
 	BaseContext int  `json:"-"` // the window engines.json gives it
 	FillAnswer  bool `json:"-"` // the window was set by hand: an answer may use all the room the chat leaves
+	// Grows: a chat on it moves up its model's windows (engine_ladder.go: a max_context above its
+	// window, or other versions of its model). Its window is then engines.json's, a chat's start, and
+	// the slider sets Limit: how far a chat on its model may grow before it's compacted (0: as far
+	// as the model goes).
+	Grows bool `json:"-"`
+	Limit int  `json:"-"`
 	// Copies of the model that Chimera made on other drives (drives.go), newest
 	// first: tried before ModelPaths.
 	Copies []string `json:"-"`
@@ -100,10 +106,11 @@ type EngineSpec struct {
 // engine-settings.json beside engines.json (so engines.json stays as written).
 type engineSetting struct {
 	Context int      `json:"context,omitempty"`
+	Limit   int      `json:"limit,omitempty"`  // for an engine that grows: how far a chat may grow (EngineSpec.Limit)
 	Copies  []string `json:"copies,omitempty"` // the model copied to faster drives (drives.go)
 }
 
-func (s engineSetting) empty() bool { return s.Context == 0 && len(s.Copies) == 0 }
+func (s engineSetting) empty() bool { return s.Context == 0 && s.Limit == 0 && len(s.Copies) == 0 }
 
 // Context windows the chat's slider offers (tokens), up to what the model takes.
 var contextSteps = []int{8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576}
@@ -146,6 +153,12 @@ type EngineView struct {
 	Family string `json:"family,omitempty"`
 	// LadderName is the model's name for its versions together: the model picker shows them as one.
 	LadderName string `json:"ladder_name,omitempty"`
+	// Grows: a chat on it moves up its model's windows (EngineSpec.Grows). Limit is how far, the
+	// Context slider's place (the top of Ladder), and LadderMax the most the model holds here, as
+	// far as the slider goes.
+	Grows     bool `json:"grows,omitempty"`
+	Limit     int  `json:"limit,omitempty"`
+	LadderMax int  `json:"ladder_max,omitempty"`
 	// What Chimera's note to the model adds to every request (tokens, counted as Chimera counts):
 	// for a new chat (with its tools), and for a chat from before notes, which has no tools.
 	NoteTokens       int `json:"note_tokens,omitempty"`
@@ -484,6 +497,12 @@ func (m *EngineManager) reloadLocked() {
 	m.loadErr = ""
 	m.specs = nil
 	seen := map[string]bool{}
+	versions := map[string]int{} // engines per model (familyKey): two or more grow (engine_ladder.go)
+	for _, s := range specs {
+		if k := familyKey(s); k != "" && validEngineID(s.ID) {
+			versions[k]++
+		}
+	}
 	for _, s := range specs {
 		if !validEngineID(s.ID) || seen[s.ID] || len(s.Command) == 0 || s.Port <= 0 || s.Port > 65535 {
 			log.Printf("engines: skipping an entry with a bad id, no command or no port (%q)", s.ID)
@@ -493,13 +512,21 @@ func (m *EngineManager) reloadLocked() {
 			s.Name = s.ID
 		}
 		s.BaseContext = s.context()
-		if set, ok := m.settings[s.ID]; ok && set.Context >= contextMin {
+		if s.MaxContext > 0 {
+			s.MaxContext = max(s.MaxContext, contextMin)
+		}
+		// An engine that grows starts a chat with the window engines.json gives (the smallest, the
+		// fastest), and the slider is how far the chat may grow before it's compacted; a window the
+		// slider set before is let go. Another has the slider's window, as before.
+		s.Grows = s.MaxContext > s.context() || versions[familyKey(s)] > 1
+		if set := m.settings[s.ID]; s.Grows && set.Limit >= contextMin {
+			s.Limit = set.Limit
+		} else if !s.Grows && set.Context >= contextMin {
 			s.Context, s.FillAnswer = set.Context, true
 		}
 		// No window above max_context, the most its memory holds here (engine_ladder.go): one set
 		// above it, before it was given, has the max.
 		if s.MaxContext > 0 {
-			s.MaxContext = max(s.MaxContext, contextMin)
 			s.BaseContext, s.Context = min(s.BaseContext, s.MaxContext), min(s.context(), s.MaxContext)
 		}
 		s.Copies = m.settings[s.ID].Copies
@@ -568,8 +595,12 @@ func (m *EngineManager) Views() []EngineView {
 		if e.cmd != nil && e.status == "ready" {
 			v.RunningContext, v.Grown = e.ctx, e.grown
 		}
-		if lad := m.ladderLocked(s.ID, false); len(lad) > 1 {
-			v.Ladder, v.LadderName = lad, ladderName(m.versionsLocked(s.ID, false))
+		if lad := m.ladderLocked(s.ID, false); s.Grows && len(lad) > 0 {
+			v.Grows, v.Ladder, v.LadderName = true, lad, ladderName(m.versionsLocked(s.ID, false))
+			v.Limit, v.LadderMax = lad[len(lad)-1].Window, m.ladderTopLocked(s.ID)
+			top := s
+			top.Context = v.Limit
+			v.MaxTokens = top.maxTokens() // a reply may grow to the top
 		}
 		v.Family = familyKey(s)
 		if e.status == "stopped" || e.status == "error" {
@@ -598,6 +629,9 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 	if !ok {
 		m.mu.Unlock()
 		return EngineView{}, fmt.Errorf("there's no engine called %s here", id)
+	}
+	if e.spec.Grows {
+		return m.setLimitLocked(e, tokens) // unlocks
 	}
 	limit := 0
 	if p, _ := e.spec.modelPath(); p != "" {
@@ -628,6 +662,46 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 		return EngineView{}, err
 	}
 	log.Printf("engines: %s's window set to %d tokens", id, tokens)
+	m.app.notify()
+	for _, v := range m.Views() {
+		if v.ID == id {
+			return v, nil
+		}
+	}
+	return EngineView{}, fmt.Errorf("there's no engine called %s here", id)
+}
+
+// setLimitLocked is SetContext for an engine that grows (engine_ladder.go): the slider is how far a
+// chat on its model may grow before it's compacted, kept for all its versions on this one (the
+// others' let go), as far as the model goes here; at the top, no setting. It unlocks m.mu.
+func (m *EngineManager) setLimitLocked(e *engine, tokens int) (EngineView, error) {
+	id, vers := e.spec.ID, m.versionsLocked(e.spec.ID, false)
+	top := m.ladderTopLocked(id)
+	switch {
+	case tokens < contextMin:
+		m.mu.Unlock()
+		return EngineView{}, fmt.Errorf("the window can't be under %s tokens", fmtK(contextMin))
+	case tokens > top:
+		m.mu.Unlock()
+		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer", ladderName(vers), fmtK(top))
+	}
+	var err error
+	for _, v := range vers {
+		vid := v.ID
+		if err = m.changeSettingLocked(vid, func(set *engineSetting) {
+			set.Context, set.Limit = 0, 0
+			if vid == id && tokens < top {
+				set.Limit = tokens
+			}
+		}); err != nil {
+			break
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return EngineView{}, err
+	}
+	log.Printf("engines: chats on %s grow to %d tokens before they're compacted", id, tokens)
 	m.app.notify()
 	for _, v := range m.Views() {
 		if v.ID == id {
@@ -1012,8 +1086,8 @@ func (m *EngineManager) Lent() []ModelInfo {
 			Fits: "comfortable", Loaded: e.status == "ready", Engine: true, ParamsB: s.ParamsB, ByNameOnly: s.ByNameOnly}
 		// The most a chat sent to it can grow to: the top of its ladder of lent versions
 		// (engine_ladder.go), which it moves up as it needs, so a longer chat may come here too.
-		if lad := m.ladderLocked(s.ID, true); len(lad) > 0 {
-			mi.CtxMax = max(mi.CtxMax, lad[len(lad)-1].Window)
+		if lad := m.ladderLocked(s.ID, true); s.Grows && len(lad) > 0 {
+			mi.CtxMax = lad[len(lad)-1].Window
 		}
 		if len(s.Thinking) > 0 {
 			mi.Caps = append(mi.Caps, "thinking")
@@ -1471,7 +1545,7 @@ func (m *EngineManager) TypingStartFor(id string, need int, level string) (bool,
 		return false, "there's no such engine"
 	}
 	window := 0
-	if lad := m.ladderLocked(id, false); need > 0 && len(lad) > 1 {
+	if lad := m.ladderLocked(id, false); need > 0 && len(lad) > 0 {
 		r := m.fitLocked(lad, need+512+growRoom(e.spec, level, 0))
 		if other, ok := m.getLocked(r.ID); ok {
 			id, e, window = r.ID, other, r.Window
@@ -3191,7 +3265,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		break
 	}
 	want := 0 // the window its server starts with: 0, the one it's set to
-	if len(lad) > 1 {
+	if len(lad) > 0 {
 		holds := promptWith(seePics)
 		m.mu.Lock()
 		r := m.fitLocked(lad, holds+512+reserve)
@@ -3257,7 +3331,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	prompt := promptWith(pics) // as it's sent: a picture whose copy is gone as its line
 	// The top of its ladder: the biggest window the reply may grow into (its own, with no ladder).
 	top := window
-	if len(lad) > 1 {
+	if len(lad) > 0 {
 		top = max(top, lad[len(lad)-1].Window)
 	}
 	room := window - prompt - 512
@@ -3275,7 +3349,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if run.Lent {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window.", spec.Name, fmtK(window))}
 		}
-		if len(lad) > 1 {
+		if spec.Grows {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, the biggest this model has here. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(window))}
 		}
 		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. Raise Context under the message box, or start a new chat.", spec.Name, fmtK(window))}

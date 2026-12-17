@@ -302,6 +302,9 @@ type compactBy struct {
 const (
 	compactSumOut  = 3000
 	compactSumNeed = compactReadMax/3 + 2000 + compactSumOut + 512
+	// compactLeast is the least of a chat a compaction by itself sums up (tokens): a shorter part
+	// isn't worth a summary, and it keeps fewer exchanges whole instead (autoCompact).
+	compactLeast = 2000
 )
 
 // compactChat writes a chat's summary and keeps it, leaving its first message and its newest
@@ -359,6 +362,9 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 		budget = min(budget, by.readMax)
 	}
 	before := a.compactBefore(sess, upto)
+	if by.write != nil && before < compactLeast {
+		return nil, errors.New("too little of the chat to sum up there")
+	}
 	msgs := []ChatMessage{
 		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
 		{Role: "user", Content: "The chat's first message, kept as it is (for context only, don't summarize it):\n\n" + shortenForSummary(sess.Messages[0].Content, 4000) +

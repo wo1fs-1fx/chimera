@@ -62,8 +62,20 @@ func familyKey(s EngineSpec) string {
 // step from another computer (lent), only the versions engines.json lends. One rung: id's own
 // window, which it keeps.
 func (m *EngineManager) ladderLocked(id string, lent bool) []rung {
+	vers := m.versionsLocked(id, lent)
+	limit := 0 // the slider: how far a chat on the model may grow (EngineSpec.Limit)
+	for _, s := range vers {
+		if s.Limit > 0 && (limit == 0 || s.Limit < limit) {
+			limit = s.Limit
+		}
+	}
+	return limitLadder(fullLadder(vers), vers, limit)
+}
+
+// fullLadder is the rungs of a model's versions (versionsLocked's order), as far as they go.
+func fullLadder(vers []EngineSpec) []rung {
 	var out []rung
-	for _, s := range m.versionsLocked(id, lent) {
+	for _, s := range vers {
 		for _, w := range []int{s.context(), s.topWindow()} {
 			if len(out) == 0 || w > out[len(out)-1].Window {
 				out = append(out, rung{ID: s.ID, Name: s.Name, Window: w})
@@ -71,6 +83,36 @@ func (m *EngineManager) ladderLocked(id string, lent bool) []rung {
 		}
 	}
 	return out
+}
+
+// limitLadder is a ladder that goes no further than limit (the Context slider set down): its rungs
+// below it, then limit itself on the fastest version that holds it, where a chat is compacted.
+// 0, or one at the top or past it: the whole ladder.
+func limitLadder(lad []rung, vers []EngineSpec, limit int) []rung {
+	if limit <= 0 || len(lad) == 0 || limit >= lad[len(lad)-1].Window {
+		return lad
+	}
+	var out []rung
+	for _, r := range lad {
+		if r.Window < limit {
+			out = append(out, r)
+		}
+	}
+	for _, s := range vers {
+		if s.topWindow() >= limit {
+			return append(out, rung{ID: s.ID, Name: s.Name, Window: limit})
+		}
+	}
+	return out
+}
+
+// ladderTopLocked is the most engine id's model holds here (with m.mu held): the top of its
+// ladder before the slider limits it, which is as far as the slider goes.
+func (m *EngineManager) ladderTopLocked(id string) int {
+	if lad := fullLadder(m.versionsLocked(id, false)); len(lad) > 0 {
+		return lad[len(lad)-1].Window
+	}
+	return 0
 }
 
 // versionsLocked is engine id and the other versions of its model (with m.mu held), the one with
@@ -137,21 +179,19 @@ func (m *EngineManager) ladder(id string, lent bool) []rung {
 // or one a chat grew it to (engine.grown): one left from before the Context slider moved starts
 // again with the slider's. A server started outside Chimera keeps the window it has.
 func (m *EngineManager) fitLocked(lad []rung, need int) rung {
-	for _, r := range lad {
-		if r.Window < need {
-			continue
-		}
-		if w := m.runningWindowLocked(r.ID); w >= need {
-			return rung{ID: r.ID, Name: r.Name, Window: w}
-		}
-		return r
-	}
 	if len(lad) == 0 {
 		return rung{}
 	}
 	top := lad[len(lad)-1]
-	if w := m.runningWindowLocked(top.ID); w > top.Window {
-		top.Window = w
+	for _, r := range lad {
+		if r.Window < need {
+			continue
+		}
+		// Not past the top: with the slider set down, a window grown before it moved starts again.
+		if w := m.runningWindowLocked(r.ID); w >= need && w <= top.Window {
+			return rung{ID: r.ID, Name: r.Name, Window: w}
+		}
+		return r
 	}
 	return top
 }

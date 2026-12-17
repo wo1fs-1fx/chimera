@@ -4959,7 +4959,8 @@ function composerWarn(part, html) {
 const ctxWordK = (n) => (n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${Math.round(n / 1024)}K`);
 // An engine's ladder (engine_ladder.go): the windows a chat on it can have, smallest first, with the
 // version of its model that has each; null when it has only its own window.
-const ladderOf = (e) => (e && e.ladder && e.ladder.length > 1 ? e.ladder : null);
+// An engine that grows (grows) has one even when the slider is set down to its first window.
+const ladderOf = (e) => (e && e.grows && e.ladder && e.ladder.length ? e.ladder : null);
 // sameModel says whether engines a and b (views) are versions of one model: a chat moves between them.
 const sameModel = (a, b) => !!(a && b && (a.id === b.id || (a.family && a.family === b.family)));
 const engineById = (id) => ((S && S.engines) || []).find((x) => x.id === id);
@@ -4990,7 +4991,12 @@ function ladderFit(lad, need) {
 // The model picker shows a model's versions as one entry: its first version's, which a chat starts
 // on and moves up from, named for the model with the windows it spans (ladder_name).
 const ladderLead = (e) => !ladderOf(e) || e.ladder[0].id === e.id;
-const ladderLabel = (e) => { const lad = ladderOf(e); return lad ? `${e.ladder_name || e.name} (${ctxWordK(lad[0].window)}–${ctxWordK(lad[lad.length - 1].window)})` : e.name; };
+const ladderLabel = (e) => {
+  const lad = ladderOf(e);
+  if (!lad) return e.name;
+  const lo = ctxWordK(lad[0].window), hi = ctxWordK(lad[lad.length - 1].window);
+  return `${e.ladder_name || e.name} (${lo === hi ? lo : `${lo}–${hi}`})`;
+};
 // leadModel is the picker's value for engine e: its model's entry when it's one of its versions.
 const leadModel = (e) => (ladderOf(e) ? `engine:${e.ladder[0].id}` : e.model);
 // leadValue is a picker value with any version of a model standing for the model's one entry.
@@ -4998,10 +5004,9 @@ const leadValue = (v) => { const e = typeof v === "string" ? engineFor(v) : null
 // ladderUp is another version of e's model that's up (starting, running or stopping): with one entry
 // for the model, the line under the message box shows that one, which is what runs.
 function ladderUp(e) {
-  const lad = ladderOf(e);
-  if (!lad) return null;
-  const ids = new Set(lad.map((r) => r.id)), up = (x) => ["starting", "ready", "stopping"].includes(x.status);
-  return up(e) ? null : ((S && S.engines) || []).find((x) => x.id !== e.id && ids.has(x.id) && up(x)) || null;
+  if (!ladderOf(e) || !e.family) return null;
+  const up = (x) => ["starting", "ready", "stopping"].includes(x.status);
+  return up(e) ? null : ((S && S.engines) || []).find((x) => x.id !== e.id && x.family === e.family && up(x)) || null;
 }
 // ladderWords says how a chat on e grows: its model's windows in order, each version named once.
 function ladderWords(e) {
@@ -5010,10 +5015,13 @@ function ladderWords(e) {
   return lad.map((r, i) => (i > 0 && lad[i - 1].id === r.id ? ctxWordK(r.window) : `${r.id === e.id ? "this one" : esc(r.name)} at ${ctxWordK(r.window)}`)).join(" → ");
 }
 const ctxNum = (n) => (n >= 1024 ? `${(n / 1024).toFixed(n >= 102400 ? 0 : 1)}K` : String(Math.max(0, n))); // K = 1,024, as the window's own label
+// sliderAt is what the Context slider stands for: for an engine that grows, how far a chat on its
+// model may grow before Chimera compacts it (limit); for another, its window.
+const sliderAt = (e) => (ladderOf(e) ? e.limit || e.ladder_max : e.context);
 function ctxSteps(e) {
-  const max = e.max_context || 1048576;
+  const grows = ladderOf(e), max = grows ? e.ladder_max : e.max_context || 1048576, at = sliderAt(e);
   const steps = (e.context_steps || []).filter((n) => n <= max);
-  if (!steps.includes(e.context)) steps.push(e.context);
+  for (const n of grows ? [at, max] : [at]) if (!steps.includes(n)) steps.push(n);
   return steps.sort((a, b) => a - b);
 }
 // What the chat sends, part by part, counted the way Chimera counts it (3 characters a token,
@@ -5122,10 +5130,14 @@ function renderContext(e, preview) {
   const ctx = preview || e.context;
   if (!range._drag) {
     range.max = String(steps.length - 1);
-    range.value = String(Math.max(0, steps.indexOf(e.context)));
+    range.value = String(Math.max(0, steps.indexOf(sliderAt(e))));
     range._steps = steps; range._for = e.id;
   }
-  $("#ctx-val").textContent = ctxWordK(ctx);
+  $("#ctx-val").textContent = ctxWordK(preview || sliderAt(e));
+  // For an engine that grows, the slider is how far a chat's window grows before it's compacted.
+  if (wrap._title === undefined) wrap._title = wrap.title;
+  $("span", wrap).textContent = ladderOf(e) ? "Grows to" : "Window";
+  wrap.title = ladderOf(e) ? "How far a chat's window grows before Chimera sums up its middle. A chat starts small and grows as it needs; set it lower and chats compact sooner." : wrap._title;
   // With Chimera's note to the model, as this chat sends it: a chat from before notes has
   // the old note and no tools; one that started has its own (chat_notes.go).
   let tools = !!e.tools, noteT = e.note_tokens || 0, toolT = e.tools ? e.tool_tokens || 0 : 0, notesT = 0;
@@ -5160,8 +5172,12 @@ function renderContext(e, preview) {
   const other = fit && fit.id !== e.id ? engineById(fit.id) : null;
   if (other) restart = ` Your next message goes to ${esc(other.name)}, the version of this model that holds it${other.status === "ready" ? "" : ": it starts, then reads the chat once"}.`;
   else if (e.running_context && e.running_context !== win) restart = ` ${esc(e.name)} is running with ${ctxWordK(e.running_context)}; your next message restarts it with ${ctxWordK(win)} (about 1 to 2 minutes).`;
-  else if (preview && preview !== e.context) restart = " Let go to set it.";
+  else if (preview && preview !== sliderAt(e)) restart = ladderOf(e) ? ` Let go to have chats grow to ${ctxWordK(preview)}, then compact.` : " Let go to set it.";
   const grows = lad && win < top ? ` The window grows as the chat does, up to ${ctxWordK(top)}.` : "";
+  if (preview && ladderOf(e)) { // dragging the slider of an engine that grows: what the setting does
+    setHTML(line, `<span>This chat: about ${ctxNum(used)} tokens. Let go to have chats on this model start at ${ctxWordK(e.ladder[0].window)} and grow to ${ctxWordK(Math.max(preview, e.ladder[0].window))} as they need, then compact.</span>`);
+    return;
+  }
   setHTML(line, `<span class="ctx-bar ${cls}" title="${pct}% of the window"><span style="width:${pct}%"></span></span>`
     + `<span>This chat: about ${ctxNum(used)} ${over ? "tokens as it stands" : `of ${ctxWordK(win)} tokens`}${files}.${over ? "" : left > 0 ? ` ${ctxNum(left)} left for thinking and the answer.` : " No room left."}${grows}${restart}</span>${warn}`);
   // The ring beside Send, and what needs you under the message box.
@@ -5282,6 +5298,7 @@ async function compactAction(act) {
 async function setContext(id, tokens) {
   try {
     const v = await api("POST", `/api/engines/${id}/settings`, { context: tokens });
+    if (ladderOf(v)) { toast(`Chats on ${v.ladder_name || v.name} now grow to ${ctxWordK(v.limit)}, then compact.`); return; }
     toast(v.running_context && v.running_context !== v.context
       ? `Window set to ${ctxWordK(v.context)}. ${v.name} restarts with it on your next message.`
       : `Window set to ${ctxWordK(v.context)}.`);
@@ -5294,8 +5311,8 @@ function renderEngines() {
   const list = (S.engines || []);
   wrap.hidden = !list.length;
   setHTML(box, list.map((e) => {
-    const bits = [`up to <b>${ctxWord(e.context)}</b> context`, `answers up to ${ctxWord(e.max_tokens)} tokens`];
-    if (ladderOf(e)) bits.push(`a chat moves up its model's windows as it grows: ${ladderWords(e)}`);
+    const bits = [`up to <b>${ctxWord(ladderOf(e) ? e.limit : e.context)}</b> context`, `answers up to ${ctxWord(e.max_tokens)} tokens`];
+    if (ladderOf(e)) bits.push(`a chat moves up its model's windows as it grows (${ladderWords(e)}), then Chimera sums up its middle`);
     if (e.thinking && e.thinking.length) bits.push(`thinking ${esc(e.thinking.join(", "))}`);
     if (e.sees) bits.push("sees pictures (its vision projector loads with it)");
     let btn = "";
@@ -7751,7 +7768,7 @@ $("#ctx-range").addEventListener("change", async (e) => {
   r._drag = false;
   if (!eng || !r._steps) return;
   const tokens = r._steps[Number(r.value)];
-  if (tokens !== eng.context) await setContext(eng.id, tokens);
+  if (tokens !== sliderAt(eng)) await setContext(eng.id, tokens);
 });
 $("#btn-attach").addEventListener("click", () => pickFiles(true));
 $("#btn-files").addEventListener("click", () => {

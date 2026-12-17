@@ -167,31 +167,89 @@ func TestGrowRoomFollowsTheThinking(t *testing.T) {
 	}
 }
 
-// max_context is the most an engine holds here: the window is never set above it (an
-// engine-settings.json from before it was given has it capped), the slider stops there, and
-// SetContext refuses more.
-func TestMaxContextCapsTheWindow(t *testing.T) {
+// max_context is the most an engine holds here. An engine that grows starts a chat with the window
+// engines.json gives it (one the slider set before is let go), and the slider is how far a chat on
+// its model may grow before it's compacted: as far as the model goes, kept for all its versions.
+// An engine that doesn't grow keeps the slider's window, as before.
+func TestTheSliderIsHowFarAChatGrows(t *testing.T) {
 	dir := t.TempDir()
 	fast, long, _ := ladderSpecs(t, dir)
-	b, _ := json.Marshal([]EngineSpec{fast, long})
+	solo := long
+	solo.ID, solo.Name, solo.Port, solo.Context, solo.MaxContext = "solo", "Solo", freePort(t), 16384, 16384
+	solo.ModelPaths = []string{filepath.Join(dir, "other.gguf")}
+	os.WriteFile(solo.ModelPaths[0], []byte("another model"), 0o644)
+	b, _ := json.Marshal([]EngineSpec{fast, long, solo})
 	os.WriteFile(filepath.Join(dir, "engines.json"), b, 0o644)
 	os.WriteFile(filepath.Join(dir, "engine-settings.json"), []byte(`{"fast": {"context": 131072}}`), 0o644)
 	m := NewEngineManager(&App{}, dir)
-	s, _ := m.Spec("fast")
-	if s.context() != 18432 || s.topWindow() != 18432 {
-		t.Fatalf("a window set above max_context: %d (top %d)", s.context(), s.topWindow())
+	if s, _ := m.Spec("fast"); !s.Grows || s.context() != 16384 || s.topWindow() != 18432 || s.FillAnswer {
+		t.Fatalf("an engine that grows, with a window the slider set before: %d (top %d, grows %v)", s.context(), s.topWindow(), s.Grows)
 	}
-	if _, err := m.SetContext("fast", 32768); err == nil || !strings.Contains(err.Error(), "holds at most 18K tokens on this computer") {
-		t.Fatalf("set above max_context: %v", err)
+	ladderOf := func(id string) string {
+		for _, v := range m.Views() {
+			if v.ID == id {
+				var parts []string
+				for _, r := range v.Ladder {
+					parts = append(parts, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
+				}
+				return fmt.Sprintf("%s limit %dK of %dK", strings.Join(parts, " "), v.Limit/1024, v.LadderMax/1024)
+			}
+		}
+		return ""
 	}
-	if _, err := m.SetContext("fast", 16384); err != nil {
+	if got := ladderOf("long"); got != "fast@16K fast@18K long@64K limit 64K of 64K" {
+		t.Fatalf("as far as the model goes: %s", got)
+	}
+	if _, err := m.SetContext("fast", 131072); err == nil || !strings.Contains(err.Error(), "Fake holds at most 64K tokens on this computer") {
+		t.Fatalf("past the most the model holds: %v", err)
+	}
+	if _, err := m.SetContext("fast", 24576); err != nil {
 		t.Fatal(err)
 	}
-	if !m.SameModel("fast", "long") || m.SameModel("fast", "nope") || !m.SameModel("x", "x") {
+	for _, id := range []string{"fast", "long"} { // set on one version, it's the model's
+		if got := ladderOf(id); got != "fast@16K fast@18K long@24K limit 24K of 64K" {
+			t.Fatalf("%s with the slider at 24K: %s", id, got)
+		}
+	}
+	if _, err := m.SetContext("long", 65536); err != nil {
+		t.Fatal(err)
+	}
+	if got := ladderOf("fast"); got != "fast@16K fast@18K long@64K limit 64K of 64K" {
+		t.Fatalf("the slider back at the top: %s", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "engine-settings.json")); strings.Contains(string(b), "limit") || strings.Contains(string(b), "131072") {
+		t.Fatalf("the settings at the top: %s", b)
+	}
+	// One that doesn't grow: the slider sets its window, up to its max_context.
+	if s, _ := m.Spec("solo"); s.Grows {
+		t.Fatal("solo grows")
+	}
+	if _, err := m.SetContext("solo", 32768); err == nil || !strings.Contains(err.Error(), "holds at most 16K tokens on this computer (its max_context") {
+		t.Fatalf("solo past its max_context: %v", err)
+	}
+	if _, err := m.SetContext("solo", 8192); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := m.Spec("solo"); s.context() != 8192 || !s.FillAnswer {
+		t.Fatalf("solo's window: %d", s.context())
+	}
+	if !m.SameModel("fast", "long") || m.SameModel("fast", "solo") || !m.SameModel("x", "x") {
 		t.Fatal("SameModel")
 	}
 	if names := m.ModelNames("long"); len(names) != 2 || names[0] != "Fake Fast" || names[1] != "Fake Long" {
 		t.Fatalf("ModelNames: %q", names)
+	}
+	// Set down, the ladder ends at the slider, on the fastest version that holds it.
+	vers := []EngineSpec{{ID: "f", Context: 32768, MaxContext: 98304}, {ID: "l", Context: 131072}}
+	for limit, want := range map[int]string{0: "f@32K f@96K l@128K", 131072: "f@32K f@96K l@128K", 65536: "f@32K f@64K",
+		114688: "f@32K f@96K l@112K", 16384: "f@16K", 32768: "f@32K", 98304: "f@32K f@96K"} {
+		var parts []string
+		for _, r := range limitLadder(fullLadder(vers), vers, limit) {
+			parts = append(parts, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
+		}
+		if got := strings.Join(parts, " "); got != want {
+			t.Errorf("limit %d: %s, want %s", limit, got, want)
+		}
 	}
 }
 
@@ -427,5 +485,46 @@ func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
 	}
 	if len(sess.Messages) != 8 || !strings.Contains(sess.Messages[2].Content, "END-OF-MESSAGE-2") {
 		t.Fatal("the chat lost a message")
+	}
+}
+
+// With the slider set down, a chat grows only that far and is compacted there, sooner than the
+// model's biggest window would have it: the user's "unless the slider is set down; to which then
+// chats would just compact faster" (Dec 17 2026).
+func TestASliderSetDownCompactsChatsSooner(t *testing.T) {
+	a, logs := ladderApp(t, nil) // fast 16K to 18K, long 64K
+	if _, err := a.engines.SetContext("fast", 24576); err != nil {
+		t.Fatal(err)
+	}
+	msg := func(n int) string { // about 5,000 tokens, its mark at the end
+		return fmt.Sprintf("Message %d. ", n) + strings.Repeat("All work and no play makes a long chat. ", 375) + fmt.Sprintf("END-OF-MESSAGE-%d", n)
+	}
+	id := ""
+	for i := 1; i <= 3; i++ {
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: msg(i), Model: "engine:fast", Thinking: "off"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+	}
+	sess, _ := a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Model != "Fake Long" {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	if r := sess.Messages[5]; r.Status != "" || r.Model != "Fake Long" || !strings.Contains(r.Note, "sum up messages 2 to 4") {
+		t.Fatalf("the third reply: %q by %q, note %q", r.Status, r.Model, r.Note)
+	}
+	reqs := requestsIn(t, logs["long"])
+	if len(reqs) == 0 {
+		t.Fatal("the long version was never asked")
+	}
+	for _, r := range reqs {
+		if r["_context"] != "24576" {
+			t.Fatalf("the long version ran with %v, past the slider", r["_context"])
+		}
+	}
+	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Contains(last, "END-OF-MESSAGE-2") || !strings.Contains(last, "END-OF-MESSAGE-3") {
+		t.Fatalf("what the third reply was sent: %.300s", last)
 	}
 }
