@@ -1,0 +1,33 @@
+{
+  "chimera_plugin": 1,
+  "id": "dust-3d",
+  "name": "Dust 3D models written as Sand3D programs",
+  "version": "0.1.0",
+  "summary": "A 3D model (GLB) of an object from words or from one picture: Dust 9B writes it as a Sand3D program of named parts in real sizes, and Blender builds it on this Mac. The program comes back too, to change a number and build a variant.",
+  "when_to_use": "Someone asks for a 3D model of an object from words alone (no picture), or from a picture of one object: furniture, tools, household things, vehicles, machines and CAD parts, buildings, plants, rocks or terrain, for Blender, a game or 3D printing. Or asks for Dust or Sand3D by name, or for an editable or parametric 3D model.",
+  "when_not_to_use": "Creatures, animals, people or characters (a picture-to-3D Head or the rig Head does those), whole rooms or scenes, pictures, videos, sounds, questions about a picture.",
+  "tags": ["dust", "sand3d", "3d model", "text to 3d", "words to 3d", "editable 3d", "parametric", "cad", "glb", "prop", "furniture", "3d"],
+  "task_kinds": ["text-to-3d", "program-to-3d"],
+
+  "accepts": ["image/png", "image/jpeg", "image/webp"],
+  "optional_input": true,
+  "produces": ["model/gltf-binary", "image/png", "text/plain"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "local-ports",
+  "gpu": true,
+  "env": ["DUST_DIR", "DUST_MODEL", "DUST_MMPROJ", "DUST_LLAMA_SERVER", "SAND3D_DIR"],
+  "timeout_s": 2400,
+
+  "options": {
+    "type": "object",
+    "properties": {
+      "form": {"type": "string", "enum": ["parts", "flat"], "description": "parts (default): the object as named parts; flat: one solid built like a CAD feature tree, only when a single machined or CAD part is asked for"},
+      "joints": {"type": "boolean", "description": "only when moving parts are asked for: say how the parts move (hinges, sliders, wheels that turn)"},
+      "size_mm": {"type": "integer", "minimum": 1, "maximum": 1000000, "description": "only when a size is given: the object's longest side in millimetres (2 m = 2000, 30 cm = 300)"},
+      "tries": {"type": "integer", "minimum": 1, "maximum": 5, "description": "how many programs to write until one builds (default 3)"},
+      "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "a fixed seed for the tries after the first"}
+    }
+  }
+}
