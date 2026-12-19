@@ -369,16 +369,26 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	// The chat's Context slider: an engine's window in tokens. A running server keeps
-	// its window until the next reply, which starts it again with this one.
+	// its window until the next reply, which starts it again with this one. Or its Shared
+	// switch: whether the network may use it, and only when someone picks it by name.
 	mux.HandleFunc("POST /api/engines/{id}/settings", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Context int `json:"context"`
+			Context    int   `json:"context"`
+			Lend       *bool `json:"lend"`
+			ByNameOnly *bool `json:"by_name_only"`
 		}
-		if err := readJSON(r, &req, 1<<10); err != nil || req.Context <= 0 {
-			writeErr(w, 400, "say how many tokens")
+		err := readJSON(r, &req, 1<<10)
+		share := req.Lend != nil || req.ByNameOnly != nil
+		if err != nil || (req.Context > 0) == share { // one or the other
+			writeErr(w, 400, "say how many tokens, or whether to share it")
 			return
 		}
-		v, err := a.engines.SetContext(r.PathValue("id"), req.Context)
+		var v EngineView
+		if share {
+			v, err = a.engines.SetLend(r.PathValue("id"), req.Lend, req.ByNameOnly)
+		} else {
+			v, err = a.engines.SetContext(r.PathValue("id"), req.Context)
+		}
 		if err != nil {
 			writeErr(w, 400, err.Error())
 			return

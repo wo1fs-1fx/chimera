@@ -306,6 +306,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .model .why { color: var(--amber); font-size: 12px; }
 .model .why.muted { color: var(--lead); }
 .model label { display: flex; align-items: center; gap: 8px; color: var(--pewter); font-size: 12.5px; cursor: pointer; }
+.model label.by-name { display: inline-flex; margin-top: 6px; font-size: 12px; color: var(--lead); }
 .pull { margin-top: 18px; }
 .pull-label { display: block; color: var(--pewter); font-size: 12.5px; margin-bottom: 6px; }
 .pull-row { display: flex; gap: 8px; }
@@ -635,6 +636,9 @@ details.tool-call.err > summary { color: var(--amber); }
 .ctx-line .err { color: var(--brick); }
 .engines .imeta { line-height: 1.5; }
 .engines .imeta .warn { color: var(--amber); }
+.eng-opts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 4px; font-size: 12.5px; color: var(--pewter); }
+.eng-opts label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.eng-opts label:has(:disabled) { color: var(--lead); cursor: default; }
 
 /* the composer's small parts: how full the window is, Long task, and what needs you */
 .ctx-mini {

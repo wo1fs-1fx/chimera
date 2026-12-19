@@ -3,10 +3,11 @@ package main
 // Engines: models that run on this computer outside Ollama, each from its own
 // server that Chimera starts when a chat needs it and stops once it's been idle
 // a while (DeepSeek V4.1 Flash read from an SSD by InferSSD, for example). An
-// engine is this computer's own unless engines.json lends it ("lend": true):
-// then other computers' chats and long tasks' steps can have it answer too, and
-// start it the same way (node.go). Heads don't use it. While any engine runs it
-// has the GPU, so the network gets none of this computer's Ollama models then.
+// engine is this computer's own unless it's shared with the network, by its
+// Shared switch (SetLend) or in engines.json ("lend": true): then other computers'
+// chats and long tasks' steps can have it answer too, and start it the same way
+// (node.go). Heads don't use it. While any engine runs it has the GPU, so the
+// network gets none of this computer's Ollama models then.
 // Engines are described in engines.json in the data folder; the server must
 // speak the OpenAI chat API (streamed).
 
@@ -80,9 +81,12 @@ type EngineSpec struct {
 	// biggest model it would otherwise get every chat that doesn't name one.
 	ByNameOnly bool `json:"by_name_only,omitempty"`
 
-	// Set from engine-settings.json (the chat's Context slider), not from engines.json:
+	// Set from engine-settings.json (the chat's Context slider and the Shared switch), not from
+	// engines.json:
 	BaseContext int  `json:"-"` // the window engines.json gives it
 	FillAnswer  bool `json:"-"` // the window was set by hand: an answer may use all the room the chat leaves
+	BaseLend    bool `json:"-"` // whether engines.json lends it
+	BaseByName  bool `json:"-"` // whether it's by name only when shared, with nothing else picked (SetLend)
 	// Copies of the model that Chimera made on other drives (drives.go), newest
 	// first: tried before ModelPaths.
 	Copies []string `json:"-"`
@@ -100,11 +104,15 @@ type EngineSpec struct {
 // engineSetting is what the person changed for an engine in Chimera, kept in
 // engine-settings.json beside engines.json (so engines.json stays as written).
 type engineSetting struct {
-	Context int      `json:"context,omitempty"`
-	Copies  []string `json:"copies,omitempty"` // the model copied to faster drives (drives.go)
+	Context    int      `json:"context,omitempty"`
+	Copies     []string `json:"copies,omitempty"`       // the model copied to faster drives (drives.go)
+	Lend       *bool    `json:"lend,omitempty"`         // the Shared switch, over engines.json's "lend" (SetLend)
+	ByNameOnly *bool    `json:"by_name_only,omitempty"` // and over its "by_name_only"
 }
 
-func (s engineSetting) empty() bool { return s.Context == 0 && len(s.Copies) == 0 }
+func (s engineSetting) empty() bool {
+	return s.Context == 0 && len(s.Copies) == 0 && s.Lend == nil && s.ByNameOnly == nil
+}
 
 // Context windows the chat's slider offers (tokens), up to what the model takes.
 var contextSteps = []int{8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576}
@@ -159,7 +167,12 @@ type EngineView struct {
 	NoSight       string `json:"no_sight,omitempty"`
 	SeeMax        int    `json:"see_max,omitempty"`
 	PictureTokens int    `json:"picture_tokens,omitempty"`
-	Lend          bool   `json:"lend,omitempty"` // lent to the network (engines.json)
+	// Lend: shared with the network, here (SetLend) or in engines.json; ByNameOnly: the network
+	// runs it only when someone picks it by name, or would once it's shared. Pair: a cable
+	// pair's engine, shared under Cable pairs (cable_pair.go).
+	Lend       bool `json:"lend,omitempty"`
+	ByNameOnly bool `json:"by_name_only,omitempty"`
+	Pair       bool `json:"pair,omitempty"`
 	// HoldsGPU: while it runs, the network gets none of this computer's Ollama
 	// models, since it fills a graphics card of its own (separateGPU, node.go).
 	HoldsGPU bool `json:"holds_gpu,omitempty"`
@@ -502,6 +515,17 @@ func (m *EngineManager) reloadLocked() {
 			s.Context, s.FillAnswer = set.Context, true
 		}
 		s.Copies = m.settings[s.ID].Copies
+		if s.Pair == nil { // a cable pair's are in pairs.json
+			s.BaseLend, s.BaseByName = s.Lend, s.ByNameOnly || !s.Lend
+			s.ByNameOnly = s.BaseByName
+			set := m.settings[s.ID]
+			if set.Lend != nil {
+				s.Lend = *set.Lend
+			}
+			if set.ByNameOnly != nil {
+				s.ByNameOnly = *set.ByNameOnly
+			}
+		}
 		seen[s.ID] = true
 		m.specs = append(m.specs, s)
 		if e := m.engines[s.ID]; e != nil {
@@ -564,7 +588,7 @@ func (m *EngineManager) Views() []EngineView {
 		v := EngineView{ID: s.ID, Model: enginePrefix + s.ID, Name: s.Name, Note: s.Note, Status: e.status, Error: e.err,
 			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
-			BaseContext: s.BaseContext, ContextSteps: contextSteps, Lend: s.Lend, HoldsGPU: holdsGPU}
+			BaseContext: s.BaseContext, ContextSteps: contextSteps, Lend: s.Lend, ByNameOnly: s.ByNameOnly, Pair: s.Pair != nil, HoldsGPU: holdsGPU}
 		// A new chat's note and tools: the seeing ones when it would see (ChatStart.Sees).
 		sees := sight[s.ID].sees && s.toolsOn()
 		if note := s.modelNoteStart(s.newChatTools(), sees, !m.app.config().SkillsAuto, m.app.skillIndexFor(s.newChatTools()), ""); note != "" {
@@ -643,6 +667,54 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 	}
 	log.Printf("engines: %s's window set to %d tokens", id, tokens)
 	m.app.notify()
+	for _, v := range m.Views() {
+		if v.ID == id {
+			return v, nil
+		}
+	}
+	return EngineView{}, fmt.Errorf("there's no engine called %s here", id)
+}
+
+// SetLend shares an engine with the network or keeps it to this computer, and says whether the
+// network runs it only when someone picks it by name; nil leaves that one as it is. Kept in
+// engine-settings.json like the window, over what engines.json says, and gone once it says the
+// same. An engine engines.json doesn't lend starts by name only: the biggest model in a network
+// gets every chat that names none, and one read from a drive as it runs writes slowly.
+func (m *EngineManager) SetLend(id string, lend, byName *bool) (EngineView, error) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok {
+		m.mu.Unlock()
+		return EngineView{}, fmt.Errorf("there's no engine called %s here", id)
+	}
+	spec := e.spec
+	if spec.Pair != nil {
+		m.mu.Unlock()
+		return EngineView{}, fmt.Errorf("%s runs on two computers: share it under Models → Advanced → Cable pairs", spec.Name)
+	}
+	over := func(v *bool, base bool) *bool {
+		if *v == base {
+			return nil // as engines.json says: no setting
+		}
+		return v
+	}
+	err := m.changeSettingLocked(id, func(set *engineSetting) {
+		if lend != nil {
+			set.Lend = over(lend, spec.BaseLend)
+		}
+		if byName != nil {
+			set.ByNameOnly = over(byName, spec.BaseByName)
+		}
+	})
+	if err == nil {
+		spec = e.spec
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return EngineView{}, err
+	}
+	log.Printf("engines: %s: shared with the network %v, by name only %v", id, spec.Lend, spec.ByNameOnly)
+	m.changed() // the network hears at once
 	for _, v := range m.Views() {
 		if v.ID == id {
 			return v, nil
@@ -994,7 +1066,7 @@ func (m *EngineManager) Holding() []EngineSpec {
 	return out
 }
 
-// lentSpecs is the engines that engines.json lends.
+// lentSpecs is the engines lent to the network, by engines.json or by their Shared switch.
 func (m *EngineManager) lentSpecs() []EngineSpec {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1008,7 +1080,7 @@ func (m *EngineManager) lentSpecs() []EngineSpec {
 	return out
 }
 
-// Lent is the engines that engines.json lends, as the network sees them: models
+// Lent is the engines lent to the network, as it sees them: models
 // like Ollama's, each named by its id, with the window its server runs with, what
 // it can do, how fast it writes here and how long it takes to start. One whose
 // model isn't there (a drive that's unplugged) isn't offered.
@@ -1037,6 +1109,9 @@ func (m *EngineManager) Lent() []ModelInfo {
 		}
 		if p, _ := s.modelPath(); p != "" {
 			mi.SizeBytes, mi.Quant = modelFilesSize(p), quantInName(filepath.Base(p))
+			if mi.ParamsB <= 0 { // as its file's name gives it: 35 for Qwen4-35B-A3B-Q4_K_M.gguf
+				mi.ParamsB = sizeInName(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)))
+			}
 		}
 		if mi.ParamsB > 0 {
 			mi.ParamSize = strconv.FormatFloat(round1(mi.ParamsB), 'f', -1, 64) + "B"

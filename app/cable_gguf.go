@@ -41,13 +41,8 @@ func (l ggufLayout) gpuBytes() int64 { return l.Bytes - l.InputBytes }
 // else a plain size label ("35B-A3B", "1.5B", "135M"), else what its tensors hold. An experts'
 // label ("256x23B", "8x7B") is no total: Qwen4 35B's file says 256x23B.
 func (l ggufLayout) paramsB() float64 {
-	if m := sizeInNameRe.FindStringSubmatch(l.Name); m != nil {
-		if n, err := strconv.ParseFloat(m[1], 64); err == nil && n > 0 {
-			if strings.EqualFold(m[2], "M") {
-				n /= 1000
-			}
-			return round1(n)
-		}
+	if n := sizeInName(l.Name); n > 0 {
+		return n
 	}
 	label := strings.ToUpper(strings.TrimSpace(l.SizeLabel))
 	if i := strings.IndexAny(label, "-_ "); i > 0 {
@@ -68,6 +63,22 @@ func (l ggufLayout) paramsB() float64 {
 		}
 	}
 	return round1(float64(l.Params) / 1e9)
+}
+
+// sizeInName is the size a model's name gives, in billions of parameters (0 when it gives none).
+func sizeInName(name string) float64 {
+	m := sizeInNameRe.FindStringSubmatch(name)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	if strings.EqualFold(m[2], "M") {
+		n /= 1000
+	}
+	return round1(n)
 }
 
 // sizeInNameRe finds a size in a model's name: "35B" in "Qwen4-35B-A3B-Uncensored", not "3.1" in

@@ -448,18 +448,37 @@ async function doHelp(i) {
 }
 
 // ---------- this computer ----------
+const BY_NAME_TIP = "Best available, long tasks and Chimera's own jobs then go to other models. As the biggest model in your network it would otherwise get every chat that names none, and a model read from the drive as it runs writes slowly.";
+// An engine (a model outside Ollama, such as one read from an SSD as it runs) among this
+// computer's models, with its Shared switch (SetLend, engines.go). A cable pair's is under Cable pairs.
+function mineEngineHTML(e) {
+  const meta = e.status === "missing" ? e.error
+    : ["outside Ollama", e.context ? `up to ${ctxWord(e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
+  const word = e.lend ? "Shared" : "Not shared";
+  const right = e.pair ? `<span class="why muted" title="It runs on two computers: share it under Models → Advanced → Cable pairs">${word}</span>`
+    : `<label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}><span>${word}</span></label>`;
+  const byName = e.lend && !e.pair ? `<label class="by-name" title="${esc(BY_NAME_TIP)}"><input type="checkbox" data-engine-byname="${esc(e.id)}" ${e.by_name_only ? "checked" : ""}><span>Only when someone picks it by name</span></label>` : "";
+  return `<div class="model${e.lend ? "" : " off"}"><div><div class="mname"><span title="${esc(e.name)}">${esc(e.name)}</span>${e.status === "ready" ? '<span class="loaded">running</span>' : ""}</div><div class="mmeta">${esc(meta)}</div>${byName}</div>${right}</div>`;
+}
+async function setEngineShared(el, id, what) {
+  try {
+    const v = await api("POST", `/api/engines/${id}/settings`, what);
+    if (what.lend !== undefined) toast(v.lend ? `${v.name} is shared with your network, as ${v.id}` : `${v.name} is only for this computer now`);
+  } catch (err) { toast(err.message, true); el.checked = !el.checked; }
+}
 function renderMine() {
-  const o = S.ollama, set = S.settings, hw = hwLine(S.device.info), p = S.profile;
+  const o = S.ollama, set = S.settings, hw = hwLine(S.device.info), p = S.profile, engs = S.engines || [];
   $("#mine-hw").textContent = hw ? `${S.device.name}: ${hw.main}${hw.sub ? ", " + hw.sub : ""}` : S.device.name;
-  const box = $("#mine-models");
+  const box = $("#mine-models"), engRows = engs.map(mineEngineHTML).join(""), engLent = engs.filter((e) => e.lend).length;
+  const note = (lent, all) => { $("#mine-note").textContent = all ? `${lent} of ${all} shared when you connect` : ""; };
   if (o.status !== "running") {
-    $("#mine-note").textContent = "";
-    setHTML(box, `<p class="blank">Your models show up here once Ollama is running.</p>`);
+    note(engLent, engs.length);
+    setHTML(box, `${engRows}<p class="blank">Your ${engs.length ? "Ollama models" : "models"} show up here once Ollama is running.</p>`);
     return;
   }
   if (!o.models.length) {
-    $("#mine-note").textContent = "";
-    setHTML(box, `<p class="blank">No models yet. Models has picks that fit this computer.</p>`);
+    note(engLent, engs.length);
+    setHTML(box, `${engRows}<p class="blank">No ${engs.length ? "Ollama models" : "models"} yet. Models has picks that fit this computer.</p>`);
     return;
   }
   const unshared = new Set((set.unshared || []).map(normModel));
@@ -480,8 +499,8 @@ function renderMine() {
     else right = `<label><input type="checkbox" data-share="${esc(m.name)}" ${on ? "checked" : ""}><span>${on ? "Shared" : "Not shared"}</span></label>`;
     return `<div class="model${on ? "" : " off"}"><div><div class="mname"><span title="${esc(m.name)}">${esc(shortModel(m.name))}</span>${m.loaded ? '<span class="loaded">in memory</span>' : ""}${fit}</div><div class="mmeta">${esc(meta)}</div></div>${right}</div>`;
   }).join("");
-  $("#mine-note").textContent = `${lent} of ${o.models.length} shared when you connect`;
-  setHTML(box, html);
+  note(lent + engLent, o.models.length + engs.length);
+  setHTML(box, engRows + html);
 }
 
 async function setShared(model, on) {
@@ -592,7 +611,7 @@ function renderOwned() {
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
-    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
+    rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
   let note = "";
   if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. Open it from Network.</p>`);
@@ -6638,8 +6657,10 @@ function renderEngines() {
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
+    const share = e.pair ? `<span class="eng-opts">${e.lend ? "Shared" : "Not shared"} with your network: change that under Cable pairs.</span>`
+      : `<span class="eng-opts"><label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}> Share it with your network</label><label title="${esc(BY_NAME_TIP)}"><input type="checkbox" data-engine-byname="${esc(e.id)}" ${e.by_name_only ? "checked" : ""} ${e.lend ? "" : "disabled"}> Only when someone picks it by name</label></span>`;
     return `<div class="inst"><span class="iname">${esc(e.name)}</span><span><span class="ifit"><span class="led ${engineLED(e)}"></span>${esc(e.status === "ready" && e.busy ? "writing" : e.status)}</span> ${btn}</span>
-      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. ${e.lend ? `Lent to your network as <b>${esc(e.id)}</b> ("lend" in engines.json): other computers' chats can start it too.` : "Only your own chats on this computer use it: it's not lent."}${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span></div>`;
+      <span class="imeta">${e.note ? esc(e.note) + ". " : ""}${esc(engineLine(e))}<br>${bits.join(", ")}. ${e.lend ? `Your network sees it as <b>${esc(e.id)}</b>, and other computers' chats can start it.` : "Only your own chats on this computer use it."}${e.waiting ? `<br><span class="warn">${esc(e.waiting)}</span>` : ""}${e.no_sight ? `<br><span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : ""}</span>${share}</div>`;
   }).join(""));
 }
 
@@ -8681,6 +8702,8 @@ document.addEventListener("change", async (e) => {
     return;
   }
   if (el.dataset.share !== undefined) { setShared(el.dataset.share, el.checked); return; }
+  if (el.dataset.engineLend !== undefined) { setEngineShared(el, el.dataset.engineLend, { lend: el.checked }); return; }
+  if (el.dataset.engineByname !== undefined) { setEngineShared(el, el.dataset.engineByname, { by_name_only: el.checked }); return; }
   if (el.dataset.pick) { togglePick(el.dataset.pick); return; }
   if (el.id === "sel-think" && el._for) { fitSelect(el); try { localStorage.setItem(`chimera.think.${el._for}`, el.value); } catch { /* private mode */ } return; }
   if (el.id === "sel-detail") { fitSelect(el); try { localStorage.setItem("chimera.detail", el.value); } catch { /* private mode */ } return; }
