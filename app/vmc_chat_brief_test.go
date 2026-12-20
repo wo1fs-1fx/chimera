@@ -662,7 +662,7 @@ func TestACompactedChatSendsOnlyTheNewestBrief(t *testing.T) {
 	if got := with - a.compactBefore(&bare, 4); got != extra || extra <= 0 || older == 0 {
 		t.Fatalf("the briefs counted %d tokens, want %d (their words; %d tokens of older brief pictures don't go)", got, extra, older)
 	}
-	if tr := compactTranscript(sess, 1, 4); strings.Contains(tr, "Chimera VMC") || strings.Contains(tr, vmcBriefClosing) {
+	if tr := compactTranscript(sess, 1, 4, compactReadMax); strings.Contains(tr, "Chimera VMC") || strings.Contains(tr, vmcBriefClosing) {
 		t.Fatalf("the summarizer read a brief:\n%s", tr)
 	}
 
