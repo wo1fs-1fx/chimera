@@ -4684,6 +4684,8 @@ function railConnectors(eng, task) {
     const newest = eng.tool_names || [], missing = newest.filter((n) => !names.includes(n));
     const folder = s ? s.folder : chat.folder, where = folder ? esc(folderName(folder)) : "the chat's folder (it has none yet)";
     const others = offline() ? 0 : lendingDevices().filter((d) => d.id !== S.device.id).length;
+    const webOn = ((S.settings || {}).web_search || {}).on !== false;
+    const webTool = (how) => (offline() ? ["off while Offline", false] : webOn ? [how, true] : ["off: web search is off in Settings", false]);
     const sees = chatSees(eng, s); // it's shown pictures itself (engine_pictures.go), no vision model between
     const blind = chatBlind(eng, s); // begun seeing, and it can't see now: no vision model between either
     const WHAT = {
@@ -4696,6 +4698,7 @@ function railConnectors(eng, task) {
       check_page: [sees ? "opens its pages in a hidden Chrome and sees a screenshot" : blind ? "opens its pages in a hidden Chrome (it can't see the screenshot now)" : "opens its pages in a hidden Chrome", true],
       ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
+      web_search: webTool("searches the web itself"), read_url: webTool("reads pages it finds, or you link to"),
     };
     const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
@@ -7653,6 +7656,7 @@ function railWeb() {
   if (!el || !S) return;
   const eng = engineFor($("#sel-model").value), w = S.settings.web_search || {}, on = chatWeb();
   if (!w.on) { setHTML(el, `<p class="rail-note">Web search is switched off in Settings, under Web search.</p><button type="button" class="btn small" data-web-go="settings">Open Settings</button>`); return; }
+  if (offline()) { setHTML(el, `<p class="rail-note">Offline chats stay off the web: nothing is searched for, and no page is read.</p>`); return; }
   setHTML(el, `<label class="check rail-doc"><input type="checkbox" id="rail-web-on"${on ? " checked" : ""}${eng ? " disabled" : ""}><span>Search the web when a message needs it</span></label>`
     + `<p class="rail-note">${eng ? `${esc(eng.name)} searches the web itself when it needs to, with its web_search tool (in chats it starts from now on), so this switch is for the other models.`
       : on ? "A small model here picks the messages that need current facts (news, weather, prices, versions), Chimera searches DuckDuckGo and reads the top pages, and what they say goes with your message, numbered: the reply cites it like [1]. Other messages go as they are."

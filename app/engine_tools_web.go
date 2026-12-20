@@ -62,7 +62,15 @@ func orHost(title, link string) string {
 	return webHost(link)
 }
 
+// offlineWeb is what both say in an Offline chat, as ask_computer does of the other computers:
+// Settings and the guide say such a chat stays off the web, so none of its words go to DuckDuckGo.
+const offlineWeb = "The person set this chat to Offline: only this computer is used, so nothing on the web can be searched or read. " +
+	"Answer from what you know and what's in the chat, and say what may have changed since."
+
 func (ts *toolSet) webSearchTool(ctx context.Context, a toolArgs) (string, string, bool) {
+	if ts.offline {
+		return "Not searched. " + offlineWeb, "Didn't search the web: Offline", true
+	}
 	q := cleanQuery(a.Query)
 	if q == "" {
 		q = cleanQuery(a.Text) // a model that calls it text
@@ -106,6 +114,9 @@ func (ts *toolSet) webSearchTool(ctx context.Context, a toolArgs) (string, strin
 }
 
 func (ts *toolSet) readURL(ctx context.Context, a toolArgs) (string, string, bool) {
+	if ts.offline {
+		return "Not read. " + offlineWeb, "Didn't read a page: Offline", true
+	}
 	raw := strings.TrimSpace(a.URL)
 	if raw == "" {
 		raw = strings.TrimSpace(a.Path) // a model that calls it path

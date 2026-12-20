@@ -30,8 +30,8 @@ const md = (s) => `<p>${s}</p>`;
 const railSess = () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null);
 // Session's parts (railConnectors, railModel, railFiles), for one engine on this computer and no
 // network; and what attaching files draws (counted).
-let railList = [], drawn = 0;
-const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => false, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
+let railList = [], drawn = 0, isOffline = false;
+const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
   toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
 const code = ['"use strict";', "let S = null;",
@@ -238,8 +238,8 @@ check(!page.chatBlind(blindQw, begun({ sees: false })), "begun blind");
 check(!page.chatBlind(blindQw, null) && !page.chatBlind(null, begun()), "a new chat, or no engine");
 // Session's Connectors: look_at and check_page say it can't be shown pictures now, and why (Go's
 // blind), not that a vision model looks for it; Model says its pictures go as a line.
-const connectors = (eng, sess) => {
-  page.setS({ engines: [eng], attach_tools: { describe: "qwen3.8:27b", turntables: true }, device: { id: "me" } });
+const connectors = (eng, sess, more = {}) => {
+  page.setS({ engines: [eng], attach_tools: { describe: "qwen3.8:27b", turntables: true }, device: { id: "me" }, ...more });
   chat.sess = sess;
   page.railConnectors(eng, false);
   return doms["#rail-connectors"]._html;
@@ -284,6 +284,16 @@ h = connectors(eight, onSet(8));
 check(!h.includes('data-rail-act="update"') && !h.includes("PDF's page"), `a set 8 chat: nothing to update: ${h}`);
 check(!connectors(eight, onSet(7, fourteen, { note_for: "ds" })).includes("PDF's page"), "a set 7 chat begun on another engine");
 check(rowOf(connectors(eight, onSet(8)), "read_file").includes("reads files, PDFs too"), "read_file's row");
+// Offline, its web tools are off, as ask_computer is (offlineWeb in engine_tools_web.go); so are they
+// when web search is off in Settings.
+h = connectors(eight, onSet(8));
+check(rowOf(h, "web_search").includes("searches the web itself") && rowOf(h, "read_url").includes("reads pages it finds") && !rowOf(h, "web_search").includes('class="off"'), `its web tools: ${rowOf(h, "web_search")}`);
+isOffline = true;
+h = connectors(eight, onSet(8));
+for (const t of ["web_search", "read_url", "ask_computer"]) has(rowOf(h, t), ['<li class="off">', "off while Offline"], `${t} while Offline`);
+isOffline = false;
+h = connectors(eight, onSet(8), { settings: { web_search: { on: false } } });
+for (const t of ["web_search", "read_url"]) has(rowOf(h, t), ['<li class="off">', "web search is off in Settings"], `${t} with web search off`);
 
 // ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
 const span = (eng, sess, pictures = true) => {

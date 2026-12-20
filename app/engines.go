@@ -2973,7 +2973,7 @@ type engineRun struct {
 	// ToolSet is the chat's tool set (engine_tools.go). 0: the one its Note describes
 	// (each set's note names its tools), or the newest for a nil Note.
 	ToolSet int
-	Offline bool // this computer only: ask_computer asks nobody (chatReq.Offline)
+	Offline bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
 	// MakeFolder makes the chat a folder and keeps it with the chat, for write_file in
 	// a chat that has none (nil: write_file refuses there, as before Nov 29).
 	MakeFolder func() (string, error)
