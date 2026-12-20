@@ -515,13 +515,49 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 		}
 	}
 	before := a.compactBefore(sess, upto)
-	if by.write != nil && !by.asked && before < compactLeast {
+	if by.write != nil && !by.asked && before+sentWhole(sess, upto) < compactLeast {
 		return compactPart{}, errors.New("too little of the chat to sum up there")
 	}
 	if by.asked { // what it stands for, with the replies' work, which goes until it's summed up
 		before = max(before, a.compactSentMost(sess, 1, upto))
 	}
 	return compactPart{from: from, upto: upto, before: before, sentNow: sentNow}, nil
+}
+
+// sentWhole is about what the tool rounds of messages 1 to upto still take once room is made for a
+// reply: results that go whole however long (staysWhole, such as jobs' answers), which a summary
+// then stands for. An engine's chat with tools has them; compactBefore counts the words alone.
+func sentWhole(sess *Session, upto int) int {
+	if st := sess.Start; st == nil || st.Engine == "" || st.Tools == 0 {
+		return 0
+	}
+	n := 0
+	for _, m := range sess.Messages[1:upto] {
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				if staysWhole(c, true) {
+					n += estimateTokens(c.Result)
+				}
+			}
+		}
+	}
+	return n
+}
+
+// compactable says whether chat id, which no longer fits, has a part that a compaction by itself
+// would sum up before reply (nil), keeping whole what one keeps (keeps).
+func (a *App) compactable(id, reply string) error {
+	sess, err := a.sessions.Get(id)
+	if err != nil {
+		return err
+	}
+	by := compactBy{reply: reply, write: func(context.Context, []ChatMessage, int) (string, error) { return "", nil }}
+	for _, keep := range by.keeps() {
+		if _, err = a.compactPartOf(sess, keep, by); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // compactWorth says whether compacting chat id before reply, keeping its newest keep exchanges whole

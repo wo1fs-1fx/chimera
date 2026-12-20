@@ -456,6 +456,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// The other versions of its model (its ladder, engine_ladder.go) wrote their replies as it would.
 		history = engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), since)
 		run.Compact = g.autoCompact(sess.ID, gen.id, engine, since)
+		run.Compactable = func() error { return g.app.compactable(sess.ID, gen.id) }
 		if auto {
 			keep := run.CompactKeep
 			run.CompactWorth = func() error { return g.app.compactWorth(sess.ID, keep, gen.id) }

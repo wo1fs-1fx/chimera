@@ -46,7 +46,8 @@ const code = ['"use strict";', "let S = null;",
   part("// Which messages a compaction keeping", "function openCompact("), fn("function spanTokens("),
   fn("function replySent("), fn("function editLineSent("), fn("function railModel("), fn("function railConnectors("),
   part("function typingStartFor(", "function startEngineAsTyping("), fn("function railFiles("),
-  "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactSpan, railModel, railConnectors, addFiles, railFiles };",
+  fn("function growRoom("), line("const reserveRoom = "), part("const STAYS_WHOLE = ", "function chatLeftOut("), fn("function chatLeftOut("),
+  "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactSpan, railModel, railConnectors, addFiles, railFiles, chatLeftOut, reserveRoom };",
 ].join("\n");
 const page = new Function("$", "$$", "chat", "document", "attachEngine", "md", "railSess", ...Object.keys(rail), code)($, $$, chat, document, attachEngine, md, railSess, ...Object.values(rail));
 
@@ -299,6 +300,27 @@ for (const t of ["web_search", "read_url"]) has(rowOf(h, t), ['<li class="off">'
 const sixteen = [...fourteen, "start_jobs", "job_results"], setNine = { ...seven, tool_names: sixteen, tool_set: 9 };
 has(connectors(setNine, onSet(8)), ["It started with 14 tools: updating it adds start_jobs and job_results. "], "a set 8 chat, with a set 9 engine");
 check(!connectors(setNine, onSet(9, sixteen)).includes('data-rail-act="update"') && rowOf(connectors(setNine, onSet(9, sixteen)), "start_jobs").includes("no other computer is lending"), "a set 9 chat, nobody lending");
+
+// ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
+// Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and
+// the assets said goes whole, since it can't be had again (staysWhole), unless the call failed.
+{
+  const words = "word ".repeat(300), est = Math.floor(words.length / 3); // 1,500 characters
+  const left = (...calls) => { put([user("make it"), reply("Done.", { rounds: [{ calls }] }), user("and now")], begun()); return page.chatLeftOut(false).calls; };
+  check(left({ name: "read_file", args: { path: "a.js" }, result: words }) === est - 45, "a file read goes as a line");
+  for (const name of ["start_jobs", "make_assets", "job_results", "asset_status"]) {
+    check(left({ name, args: {}, result: words }) === 0, `${name}'s words go whole`);
+    check(left({ name, args: {}, result: words, error: true }) === est - 45, `${name} that failed goes as a line`);
+  }
+  check(left({ name: "start_jobs", args: { jobs: [{ name: "lion", task: words }, { name: "goat", task: words }] }, result: "2 jobs are started." }) === 2 * (est - 15), "each job's task goes as a line");
+  check(left({ name: "write_file", args: { path: "a.js", content: words }, result: "Wrote a.js" }) === est - 15, "as a written file does");
+}
+// The room kept for thinking and the answer, held to a quarter of the window (Go's reserveRoom).
+{
+  const e = { thinking: ["off", "low", "high", "max"], default_thinking: "high" };
+  for (const [level, top, want] of [["low", 16384, 4096], ["max", 32768, 8192], ["max", 131072, 32768], ["high", 1048576, 16384], ["off", 8192, 4096]])
+    check(page.reserveRoom(e, level, top) === want, `${level} on ${top}: ${page.reserveRoom(e, level, top)}`);
+}
 
 // ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
 const span = (eng, sess, pictures = true) => {

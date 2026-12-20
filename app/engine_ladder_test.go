@@ -185,6 +185,94 @@ func TestACablePairIsALadderOfItsOwn(t *testing.T) {
 	}
 }
 
+// A version shared only when someone picks it by name (the Shared switch) is no rung for a step that
+// named another version: the network is told the window without it, and nothing moves up onto it
+// unasked. A step that names it has the whole ladder, as a chat here has.
+func TestAVersionSharedByNameOnlyIsNoRungForOthers(t *testing.T) {
+	spec := func(id string, window, max int, byName bool) EngineSpec {
+		return EngineSpec{ID: id, Name: "N " + id, Command: []string{"x"}, Port: 1, Context: window, MaxContext: max, ModelPaths: []string{"/m/qwen4.gguf"}, Lend: true, ByNameOnly: byName}
+	}
+	m := managerWith(t, spec("fast", 32768, 98304, false), spec("long", 131072, 0, true))
+	for _, c := range []struct {
+		id   string
+		lent bool
+		want string
+	}{{"fast", true, "fast@32K fast@96K"}, {"long", true, "fast@32K fast@96K long@128K"}, {"fast", false, "fast@32K fast@96K long@128K"}} {
+		var got []string
+		for _, r := range m.ladder(c.id, c.lent) {
+			got = append(got, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
+		}
+		if g := strings.Join(got, " "); g != c.want {
+			t.Errorf("%s (lent %v): %s, want %s", c.id, c.lent, g, c.want)
+		}
+	}
+}
+
+// A new chat on a small window has nothing to sum up and nowhere to grow: it goes as it is, with no
+// word of compacting and no request but its own. The room kept for thinking is a quarter of the
+// window at most, so Low (8,192 anywhere else) fits 16K beside Chimera's note and tools.
+func TestANewChatOnASmallWindowGoesAsItIs(t *testing.T) {
+	s := EngineSpec{Thinking: []string{"off", "low", "high", "max"}, DefaultThinking: "high"}
+	for _, c := range []struct {
+		level     string
+		top, want int
+	}{{"low", 16384, 4096}, {"max", 32768, 8192}, {"max", 131072, 32768}, {"high", 1048576, 16384}, {"off", 8192, 4096}} {
+		if got := reserveRoom(s, c.level, 0, c.top); got != c.want {
+			t.Errorf("%s on %d: %d, want %d", c.level, c.top, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		window int
+		level  string
+	}{{16384, "low"}, {10240, "low"}, {32768, "max"}} { // the second is short of room even so
+		a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = c.window })
+		gen, err := a.gens.Start(chatReq{Message: "hello there", Model: "engine:fake", Thinking: c.level})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		sess, _ := a.sessions.Get(gen.sessionID)
+		if r := sess.Messages[1]; r.Status != "" || r.Content != "Hello there." || r.Note != "" || r.Compacted || sess.Compact != nil {
+			t.Errorf("%d on %s: %q %q, note %q", c.window, c.level, r.Status, r.Content, r.Note)
+		}
+		if n := len(requests(t, logPath)); n != 1 {
+			t.Errorf("%d on %s: %d requests", c.window, c.level, n)
+		}
+	}
+}
+
+// Jobs' answers go whole on later messages (staysWhole), so a chat can hold more of them than its
+// window beside few words of its own: they count as something to sum up, and the next message goes.
+func TestAChatFullOfJobsAnswersIsSummedUp(t *testing.T) {
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 32768 })
+	gen, err := a.gens.Start(chatReq{Message: "have the others research it", Model: "engine:fake", Thinking: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	id := gen.sessionID
+	a.sessions.Update(id, func(s *Session) {
+		s.Messages[1].Rounds = []ToolRound{{Calls: []ToolCall{{ID: "j", Name: "job_results", Args: json.RawMessage(`{}`), Shown: "Waited 2 min for the jobs: 4 of 4 done",
+			Result: "4 of 4 jobs are over.\n" + strings.Repeat("A goat's horns sweep back over its neck. ", 1900)}}}} // about 26,000 tokens
+	})
+	if gen, err = a.gens.Start(chatReq{SessionID: id, Message: "thanks", Model: "engine:fake", Thinking: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	sess, _ := a.sessions.Get(id)
+	if r := sess.Messages[3]; r.Status != "" || r.Error != "" || !r.Compacted || sess.Compact == nil || sess.Compact.Upto != 2 {
+		t.Fatalf("the next message: %q %q, note %q, compaction %+v", r.Status, r.Error, r.Note, sess.Compact)
+	}
+	reqs := requests(t, logPath)
+	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Count(last, "horns sweep back") > 200 || !strings.Contains(last, "have the others research it") {
+		t.Fatalf("what it was sent: %.600s", last)
+	}
+	// The summary was written from them, though they're in no one's words.
+	if sum := fmt.Sprint(reqs[len(reqs)-2]["messages"]); !strings.Contains(sum, "What its jobs on the person's other computers gave back: 4 of 4 jobs are over.") {
+		t.Fatalf("what the summary was written from: %.900s", sum)
+	}
+}
+
 // fakeCmd stands in for a running server's command in tests that never start one.
 func fakeCmd() *exec.Cmd { return &exec.Cmd{} }
 
@@ -489,7 +577,8 @@ func TestAModelsVersionsShareOneName(t *testing.T) {
 // the summary as Compact this chat would leave it (Undo sends it whole again). The user's ask, Dec 16
 // 2026: chats compacted by themselves once they reach the most the model holds.
 func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
-	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 32768 })
+	// Chimera's note and sixteen tools take about 8,000 tokens of it.
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 36864 })
 	long := func(n int) string { // about 7,000 tokens, its mark at the end
 		return fmt.Sprintf("Message %d. ", n) + strings.Repeat("All work and no play makes a long chat. ", 520) + fmt.Sprintf("END-OF-MESSAGE-%d", n)
 	}

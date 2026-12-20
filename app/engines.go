@@ -1682,7 +1682,7 @@ func (m *EngineManager) TypingStartFor(id string, need int, level string) (bool,
 	}
 	window := 0
 	if lad := m.ladderLocked(id, false); need > 0 && len(lad) > 0 {
-		r := m.fitLocked(lad, need+512+growRoom(e.spec, level, 0))
+		r := m.fitLocked(lad, need+512+reserveRoom(e.spec, level, 0, lad[len(lad)-1].Window))
 		if other, ok := m.getLocked(r.ID); ok {
 			id, e, window = r.ID, other, r.Window
 		}
@@ -3152,6 +3152,9 @@ type engineRun struct {
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
 	// reply's note. nil: never (a step for another computer, whose chat isn't here).
 	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error)
+	// Compactable says whether there's a part Compact would sum up, for a chat that doesn't fit: a new
+	// chat on a small window has none, and goes as it is without a status, a start or a note.
+	Compactable func() error
 	// ForceCompact: the person asked for the chat to be compacted with this message (the switch
 	// under Session → Context), whether or not it fits: Compact runs first all the same.
 	ForceCompact bool
@@ -3306,7 +3309,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		lad = nil
 	}
 	m.mu.Unlock()
-	reserve := growRoom(spec, run.Thinking, run.MaxTokens)
+	mostHeld := spec.context() // the most this chat's window can be here
+	if len(lad) > 0 {
+		mostHeld = max(mostHeld, lad[len(lad)-1].Window)
+	}
+	reserve := reserveRoom(spec, run.Thinking, run.MaxTokens, mostHeld)
 	var moves []ladderMove
 	// moveTo has the reply go on with engine to, another version of the model: its request on the
 	// one it leaves ends, the versions that are up stop (they run one at a time), and to is told.
@@ -3411,6 +3418,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if !asked && holds+512+reserve <= top {
 			break
+		}
+		if !asked && run.Compactable != nil && run.Compactable() != nil {
+			break // nothing there to sum up: it goes as it is, without a word, and the room it has decides below
 		}
 		// One status while it's compacted, whatever started it (the user's ask, Dec 17 2026), naming the
 		// model as the picker does: its versions' shared name.

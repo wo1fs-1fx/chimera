@@ -698,6 +698,53 @@ func TestACompactedChatSendsOnlyTheNewestBrief(t *testing.T) {
 // A brief that can't be made leaves the message without one, and the reply says why: no subject yet, no
 // visual memory yet, one of another subject, one that won't open, a chat with no folder, and a brief that
 // fails or breaks. The reply itself goes on.
+// While a message's brief is made (up to a minute), the chat can be changed: Auto compact switched, the
+// chat compacted by hand, or that undone. The message is saved over the chat as it is then, so those
+// stand; a summary of a part the message cut into goes, as Start has it.
+func TestWhatChangesWhileABriefIsMadeStands(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	for _, c := range []struct {
+		what           string
+		read, now      *Compaction
+		kept, upto     int // messages kept from the chat as read; the summary's end, 0 for none
+		autoRead, auto int
+	}{
+		{"compacted meanwhile", nil, &Compaction{Upto: 2, Summary: "new"}, 4, 2, 0, 0},
+		{"undone meanwhile", &Compaction{Upto: 2, Summary: "old"}, nil, 4, 0, 0, 0},
+		{"as it was", &Compaction{Upto: 2, Summary: "old"}, &Compaction{Upto: 2, Summary: "old"}, 4, 2, 2, 2},
+		{"an edit inside what it summed up", nil, &Compaction{Upto: 4, Summary: "old"}, 2, 0, 0, 0},
+		{"Auto compact switched on meanwhile", nil, nil, 4, 0, 0, 2},
+		{"and off", nil, nil, 4, 0, 2, 0},
+	} {
+		s := a.sessions.New()
+		s.VMC = &ChatVMC{On: true, Subject: "look.png", Kind: "picture", Dir: ".vmc"}
+		for i := range 4 {
+			s.Messages = append(s.Messages, SessionMessage{Role: []string{"user", "assistant"}[i%2], Content: fmt.Sprint("message ", i), At: time.Unix(int64(i+1), 0).UTC()})
+		}
+		s.Compact, s.AutoCompact = c.now, c.auto // as the chat is by the time the brief is made
+		if err := a.sessions.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		mine := *s // and as Start read it, with its message and reply
+		mine.Compact, mine.AutoCompact = c.read, c.autoRead
+		mine.Messages = append(append([]SessionMessage(nil), s.Messages[:c.kept]...), SessionMessage{Role: "user", Content: "next", At: time.Unix(9, 0).UTC()}, SessionMessage{Role: "assistant", Status: "pending", At: time.Unix(9, 0).UTC()})
+		if err := a.gens.briefSave(&mine, c.kept, ""); err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.sessions.Get(s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upto := 0
+		if got.Compact != nil {
+			upto = got.Compact.Upto
+		}
+		if upto != c.upto || got.AutoCompact != c.auto || len(got.Messages) != c.kept+2 || got.Messages[c.kept].Content != "next" {
+			t.Errorf("%s: summed up to %d (want %d), Auto compact %d (want %d), %d messages", c.what, upto, c.upto, got.AutoCompact, c.auto, len(got.Messages))
+		}
+	}
+}
+
 func TestABriefThatCantBeMadeSaysWhy(t *testing.T) {
 	o := newBriefOllama(t)
 	a := briefApp(t, o.srv.URL)

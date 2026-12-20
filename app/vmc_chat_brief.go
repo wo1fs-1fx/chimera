@@ -581,7 +581,8 @@ func vmcBriefClean(s string) string {
 // briefSave saves a chat as Start made it (sess, with this message and its reply). For a chat that has a
 // visual memory, or had one when it was read, it's saved over the chat as it is now, so what changed of it
 // meanwhile stands: its switches, subject and round (the person can change them while a brief is made, up to
-// a minute and more), a folder it was given meanwhile, and the messages before this one as they're saved now
+// a minute and more), its Auto compact and its summary (Compact this chat, or Undo), a folder it was given
+// meanwhile, and the messages before this one as they're saved now
 // (a snap's round and line on a reply). kept is how many of sess's messages are from the chat as it was read
 // (the rest are this message and its reply); folder is the folder it had then. Every other chat is saved as
 // Start always saved it.
@@ -594,6 +595,10 @@ func (g *GenManager) briefSave(sess *Session, kept int, folder string) error {
 		}
 		merged := *sess
 		merged.VMC = s.VMC
+		merged.AutoCompact = s.AutoCompact
+		if s.Compact == nil || s.Compact.Upto <= kept {
+			merged.Compact = s.Compact // compacted, or undone, meanwhile; Start drops one that its cut went into
+		}
 		if sess.Folder == folder && s.Folder != "" {
 			merged.Folder = s.Folder
 		}

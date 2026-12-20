@@ -123,7 +123,9 @@ func (m *EngineManager) ladderTopLocked(id string) int {
 }
 
 // versionsLocked is engine id and the other versions of its model (with m.mu held), the one with
-// the smaller largest window first; for a step from another computer (lent), only those lent.
+// the smaller largest window first; for a step from another computer (lent), only those lent, and
+// one lent only when someone picks it by name (the Shared switch) only beside one that is too: a
+// step that named nobody mustn't move up onto it.
 func (m *EngineManager) versionsLocked(id string, lent bool) []EngineSpec {
 	var self *EngineSpec
 	for i := range m.specs {
@@ -137,7 +139,7 @@ func (m *EngineManager) versionsLocked(id string, lent bool) []EngineSpec {
 	key := familyKey(*self)
 	var vers []EngineSpec
 	for _, s := range m.specs {
-		if s.ID == id || key != "" && familyKey(s) == key && (!lent || s.Lend) {
+		if s.ID == id || key != "" && familyKey(s) == key && (!lent || s.Lend && (!s.ByNameOnly || self.ByNameOnly)) {
 			vers = append(vers, s)
 		}
 	}
@@ -303,6 +305,14 @@ func growRoom(s EngineSpec, level string, maxTokens int) int {
 		room = maxTokens + 512
 	}
 	return room
+}
+
+// reserveRoom is growRoom held to a quarter of top, the most the model holds here (4,096 at the
+// least): on a small window Chimera's note and tools can leave less than that room even in a new
+// chat (a 16K engine on Low, Dec 20 2026), where no move or summary would make more. The page's
+// reserveRoom (app.js) works it out the same way.
+func reserveRoom(s EngineSpec, level string, maxTokens, top int) int {
+	return min(growRoom(s, level, maxTokens), max(top/4, 4096))
 }
 
 // SameModel says whether engines a and b are versions of one model (one ladder): a chat keeps

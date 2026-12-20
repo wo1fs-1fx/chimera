@@ -6448,6 +6448,8 @@ function growRoom(e, level) {
   const l = level || e.default_thinking;
   return l === "off" ? 4096 : l === "low" || l === "minimal" ? 8192 : l === "xhigh" || l === "max" ? 32768 : 16384;
 }
+// reserveRoom is growRoom held to a quarter of top, the most the model holds here (Go's reserveRoom).
+const reserveRoom = (e, level, top) => Math.min(growRoom(e, level), Math.max(Math.floor(top / 4), 4096));
 // ladderFit is the version and window a request that needs need tokens gets (Go's fitLocked): the
 // first rung that holds it, at its server's window when it runs with one that holds it (the one
 // it's set to, or one a chat grew it to), else the top.
@@ -6643,11 +6645,12 @@ function renderContext(e, preview) {
   parts.pictures += drafted * (e.picture_tokens || 0);
   const used = Object.values(parts).reduce((a, b) => a + b, 0) + noteT; // the chat as it stands
   chat.ctxUsed = { id: e.id, used };
-  const level = $("#sel-think").value, room = growRoom(e, level);
+  const level = $("#sel-think").value;
   // Its ladder (engine_ladder.go): the version and window the next message gets, growing to the top
   // as the chat does. Without one, the window it's set to (or the one being dragged to).
   const lad = !preview && ladderOf(e);
   const most = lad ? lad[lad.length - 1].window : ctx; // the most it grows to: past that, room is made
+  const room = reserveRoom(e, level, most);
   // Too big for that with room to answer: before the next message Chimera makes room by itself.
   // Earlier thinking and tool results stay in the chat but aren't sent again (chatLeftOut), and if
   // that's not enough, the chat's middle is summed up. What's sent is shown beside the whole.
@@ -6707,9 +6710,13 @@ function renderContext(e, preview) {
 // chatLeftOut is about what Chimera leaves out of what it sends once a chat is too big for the most
 // its model holds (engine_compact.go's compactChat): every earlier reply's thinking and, of their tool
 // rounds, the thinking, each result or argument of more than 400 characters (a line saying what it
-// was goes instead) and the pictures calls showed. The chat keeps them all. sees: pictures count.
+// was goes instead) and the pictures calls showed. Results it couldn't have again go whole (Go's
+// staysWhole). The chat keeps them all. sees: pictures count.
+const STAYS_WHOLE = ["start_jobs", "make_assets", "job_results", "asset_status"];
 function chatLeftOut(sees) {
   const est = (s) => Math.floor((s || "").length / 3), out = { thinking: 0, calls: 0, pictures: 0, all: 0 };
+  const cut = (v) => (typeof v === "string" ? (v.length > 400 ? Math.max(0, est(v) - 15) : 0) // strings at any depth, as compactArgs has them
+    : v && typeof v === "object" ? Object.values(v).reduce((n, x) => n + cut(x), 0) : 0);
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   const thinkOff = $("#sel-think").value === "off";
@@ -6722,8 +6729,8 @@ function chatLeftOut(sees) {
       if (r.pick_up) continue;
       out.thinking += est(r.thinking);
       for (const c of r.calls || []) {
-        if ((c.result || "").length > 400) out.calls += Math.max(0, est(c.result) - 45);
-        for (const v of Object.values(c.args || {})) if (typeof v === "string" && v.length > 400) out.calls += Math.max(0, est(v) - 15);
+        if ((c.result || "").length > 400 && (c.error || !STAYS_WHOLE.includes(c.name))) out.calls += Math.max(0, est(c.result) - 45);
+        if (c.args && typeof c.args === "object") out.calls += cut(c.args);
         if (c.picture && sees) out.pictures += c.picture.tokens || 0;
       }
     }
