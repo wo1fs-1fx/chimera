@@ -16,7 +16,7 @@ func TestARoundMadeSmaller(t *testing.T) {
 		{ID: "b", Name: "read_file", Args: json.RawMessage(`{"path":"src/big.js"}`), Result: strings.Repeat("const x = 1;\n", 400), Picture: &SentPicture{Tokens: 600}},
 		{ID: "c", Name: "list_files", Args: json.RawMessage(`{}`), Result: "game.html\nsrc/"},
 	}}
-	s := compactRound(r)
+	s := compactRound(r, false)
 	if s.Thinking != "" || s.Text != "Writing the page." || len(s.Calls) != 3 {
 		t.Fatalf("%+v", s)
 	}
@@ -33,7 +33,7 @@ func TestARoundMadeSmaller(t *testing.T) {
 	if r.Calls[1].Picture == nil || len(r.Calls[1].Result) < 4000 { // the round itself is left as it was
 		t.Fatal("compacting changed the round it was given")
 	}
-	if again := compactRound(s); again.Calls[1].Result != s.Calls[1].Result || string(again.Calls[0].Args) != string(s.Calls[0].Args) {
+	if again := compactRound(s, false); again.Calls[1].Result != s.Calls[1].Result || string(again.Calls[0].Args) != string(s.Calls[0].Args) {
 		t.Fatal("compacting twice changed it again")
 	}
 	if roundTokens(s) >= roundTokens(r)/4 {
@@ -54,7 +54,7 @@ func TestARoundMadeSmaller(t *testing.T) {
 		t.Fatalf("a chat with nothing to compact saved %d", saved)
 	}
 	// A pick-up's line goes whole; its cut thinking never goes (pickup.go).
-	if p := compactRound(ToolRound{Thinking: "long thinking", PickUp: "the line it went on from"}); p.PickUp != "the line it went on from" || p.Thinking != "" {
+	if p := compactRound(ToolRound{Thinking: "long thinking", PickUp: "the line it went on from"}, false); p.PickUp != "the line it went on from" || p.Thinking != "" {
 		t.Fatalf("a pick-up made smaller: %+v", p)
 	}
 	// This reply's rounds: all but the newest made smaller, the newest whole (it's being answered).

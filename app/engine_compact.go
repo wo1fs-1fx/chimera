@@ -29,14 +29,33 @@ func workRoom(window int) int {
 	return min(max(window/4, 4096), 16384)
 }
 
-// compactRound is a round as it goes to the model once room is short (see the top of the file).
-func compactRound(r ToolRound) ToolRound {
+// staysWhole says whether a call's result goes as it is however long: one the model couldn't have
+// again by calling the tool again. start_jobs and make_assets would start the work a second time,
+// and what they said is its names and files. job_results gives each answer once, and asset_status
+// speaks of what was asked in its own reply: from an earlier reply, neither can say it again.
+func staysWhole(c ToolCall, earlier bool) bool {
+	switch c.Name {
+	case "start_jobs", "make_assets":
+		return !c.Error
+	case "job_results", "asset_status":
+		return !c.Error && earlier
+	}
+	return false
+}
+
+// compactRound is a round as it goes to the model once room is short (see the top of the file);
+// earlier: it's an earlier reply's, not the one being written.
+func compactRound(r ToolRound, earlier bool) ToolRound {
 	out := ToolRound{Text: r.Text, ThinkSecs: r.ThinkSecs, PickUp: r.PickUp} // a pick-up's line goes whole: it's where the model is
 	for _, c := range r.Calls {
 		c.Picture = nil
-		if len(c.Result) > compactKeep {
-			c.Result = fmt.Sprintf("[Chimera: taken out of the chat to make room: %s gave back about %s tokens here. Call it again if you need it.]",
-				callLabel(c), fmtNum(estimateTokens(c.Result)))
+		if len(c.Result) > compactKeep && !staysWhole(c, earlier) {
+			again := "Call it again if you need it."
+			if c.Name == "job_results" { // it has been given its answers: they come again by name (jobResults)
+				again = "Call it again with names, the jobs' names, to have their answers again."
+			}
+			c.Result = fmt.Sprintf("[Chimera: taken out of the chat to make room: %s gave back about %s tokens here. %s]",
+				callLabel(c), fmtNum(estimateTokens(c.Result)), again)
 		}
 		c.Args = compactArgs(c.Args)
 		out.Calls = append(out.Calls, c)
@@ -44,8 +63,9 @@ func compactRound(r ToolRound) ToolRound {
 	return out
 }
 
-// compactArgs is a call's arguments with each long string in them a line saying how long it was.
-// Arguments that aren't a JSON object go as they are, unless they're long.
+// compactArgs is a call's arguments with each long string in them, at any depth (a job's task in
+// start_jobs' list), a line saying how long it was. Arguments that aren't a JSON object go as they
+// are, unless they're long.
 func compactArgs(raw json.RawMessage) json.RawMessage {
 	if len(raw) <= compactKeep {
 		return raw
@@ -55,16 +75,31 @@ func compactArgs(raw json.RawMessage) json.RawMessage {
 		b, _ := json.Marshal(map[string]string{"arguments": fmt.Sprintf("[%s characters, taken out of the chat to make room]", fmtNum(len(raw)))})
 		return b
 	}
-	for k, v := range args {
-		if s, ok := v.(string); ok && len(s) > compactKeep {
-			args[k] = fmt.Sprintf("[%s characters, taken out of the chat to make room]", fmtNum(len(s)))
-		}
-	}
-	b, err := json.Marshal(args)
+	b, err := json.Marshal(shortStrings(args))
 	if err != nil {
 		return raw
 	}
 	return b
+}
+
+// shortStrings is a value from a call's arguments with each long string in it a line saying how
+// long it was. It changes the maps and lists it's given.
+func shortStrings(v any) any {
+	switch v := v.(type) {
+	case string:
+		if len(v) > compactKeep {
+			return fmt.Sprintf("[%s characters, taken out of the chat to make room]", fmtNum(len(v)))
+		}
+	case map[string]any:
+		for k, x := range v {
+			v[k] = shortStrings(x)
+		}
+	case []any:
+		for i, x := range v {
+			v[i] = shortStrings(x)
+		}
+	}
+	return v
 }
 
 // callLabel names a call in a stub: its tool and the path or query it was given.
@@ -101,7 +136,7 @@ func compactChat(msgs []ChatMessage, tools, thinking bool, pics *picLoader) ([]C
 		if rounds := m.toolRounds(); len(rounds) > 0 {
 			small := make([]ToolRound, len(rounds))
 			for j, r := range rounds {
-				small[j] = compactRound(r)
+				small[j] = compactRound(r, true)
 			}
 			ex := *m.extra
 			ex.rounds = small
@@ -122,7 +157,7 @@ func compactRounds(rounds []ToolRound, pics *picLoader) ([]map[string]any, int) 
 	saved := 0
 	for i, r := range rounds {
 		if i < len(rounds)-1 {
-			small := compactRound(r)
+			small := compactRound(r, false)
 			saved += roundTokensWith(r, pics) - roundTokensWith(small, pics)
 			r = small
 		}

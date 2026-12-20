@@ -411,6 +411,102 @@ func TestAnEngineHandsOutJobsAndGoesOn(t *testing.T) {
 	b.mu.Unlock()
 }
 
+// A reply that outgrows its window goes on with a bigger one (engine_ladder.go) while its jobs run:
+// they're the reply's, not its engine's, so the version it moved to gets what they gave back, and no
+// job is handed out twice.
+func TestJobsGoOnWhenTheirReplyMovesUpItsLadder(t *testing.T) {
+	_, b := newJobBench(t, pc("a", "FX1", j8), pc("b", "FX2", j27))
+	folder, _ := toolFolder(t)
+	a, logs := ladderApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
+	gate := make(chan struct{})
+	b.mu.Lock()
+	b.gate["a"], b.gate["b"] = gate, gate
+	b.say = func(r submitReq, _ int) genEvent {
+		if strings.HasPrefix(r.Messages[1].Content, "a head") {
+			return genEvent{Type: "done", Content: "```python\nimport bpy\n```", Tokens: 3}
+		}
+		return genEvent{Type: "done", Content: "A goat's horns sweep back.", Tokens: 6}
+	}
+	b.mu.Unlock()
+	gen, err := a.gens.Start(chatReq{Message: `use jobsgrow [{"name":"lion","task":"a head","save_as":"lion.py"},{"name":"facts","task":"say how a goat's horns go"}]`,
+		Model: "engine:fast", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the chat to move to the long version", func() bool { return a.engines.Running("long") })
+	close(gate) // only now do the other computers answer
+	waitSaved(t, a, gen)
+	sess, _ := a.sessions.Get(gen.sessionID)
+	m := sess.Messages[1]
+	if m.Status != "" || m.Model != "Fake Long" || len(m.Rounds) != 3 || !strings.Contains(m.Content, "2 of 2 jobs are over") {
+		t.Fatalf("the reply: %q by %q, %d rounds: %q (%s)", m.Status, m.Model, len(m.Rounds), m.Content, m.Note)
+	}
+	res := m.Rounds[2].Calls[0]
+	if res.Name != "job_results" || !strings.Contains(res.Result, "A goat's horns sweep back.") || !strings.Contains(res.Result, "saved as `lion.py`") {
+		t.Fatalf("what the long version was given: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "lion.py")); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(b.targets()); n != 2 {
+		t.Fatalf("%d jobs were handed out, not 2", n)
+	}
+	if n := len(requestsIn(t, logs["fast"])); n != 2 {
+		t.Fatalf("the fast version had %d requests, not the 2 before it was outgrown", n)
+	}
+}
+
+// Once a reply's window is full its earlier rounds go made smaller (engine_compact.go). What the jobs
+// are stays whole, since start_jobs again would start them again, and an answer taken out says how to
+// have it back. An earlier reply's answers can't be had again: they go whole, and when a chat's middle
+// is summed up, the summary is written from them too.
+func TestJobAnswersAreNotLostWhenRoomIsMade(t *testing.T) {
+	task := strings.Repeat("Model a lion's head in Blender. ", 60)
+	started := "8 jobs are started. Each computer does one at a time:" + strings.Repeat("\n- lion: big:27b on FX2 is working on it, to be saved as `heads/lion.py`", 8)
+	answers := "2 of 2 jobs are over.\n- facts: done by big:27b on FX2 in 40s\n```\n" + strings.Repeat("A lion's mane starts at its cheeks. ", 40) + "\n```"
+	planned := "Making 6 assets:" + strings.Repeat("\n- lion: characters/lion.glb, 2 m tall, 20 animations", 12)
+	r := ToolRound{Calls: []ToolCall{
+		{ID: "a", Name: "start_jobs", Args: json.RawMessage(`{"jobs":[{"name":"lion","task":` + jsonQuote(task) + `,"save_as":"heads/lion.py"}]}`), Result: started, Saved: map[string]string{"heads/lion.py": "x"}},
+		{ID: "b", Name: "job_results", Args: json.RawMessage(`{"wait_seconds":600}`), Result: answers, Shown: "Waited 40 s for the jobs: 2 of 2 done"},
+		{ID: "c", Name: "make_assets", Args: json.RawMessage(`{"assets":[]}`), Result: planned},
+		{ID: "d", Name: "asset_status", Args: json.RawMessage(`{}`), Result: planned},
+		{ID: "e", Name: "start_jobs", Args: json.RawMessage(`{"jobs":[]}`), Result: "Nothing was started. Fix these" + started, Error: true},
+	}}
+	now, before := compactRound(r, false), compactRound(r, true)
+	for who, small := range map[string]ToolRound{"this reply's": now, "an earlier reply's": before} {
+		if c := small.Calls[0]; c.Result != started || c.Saved["heads/lion.py"] != "x" {
+			t.Errorf("%s start_jobs: %+v", who, c)
+		}
+		if args := string(small.Calls[0].Args); !strings.Contains(args, `"name":"lion"`) || !strings.Contains(args, `"save_as":"heads/lion.py"`) ||
+			strings.Contains(args, "Model a lion") || !strings.Contains(args, "characters, taken out of the chat to make room]") {
+			t.Errorf("%s start_jobs, its jobs: %s", who, args)
+		}
+		if small.Calls[2].Result != planned {
+			t.Errorf("%s make_assets: %s", who, small.Calls[2].Result)
+		}
+		if small.Calls[4].Result == r.Calls[4].Result {
+			t.Errorf("%s start_jobs that started nothing stayed whole", who)
+		}
+	}
+	if got := now.Calls[1].Result; !strings.HasPrefix(got, "[Chimera: taken out of the chat to make room: job_results gave back about") || !strings.Contains(got, "Call it again with names, the jobs' names") {
+		t.Errorf("this reply's answers: %s", got)
+	}
+	if got := now.Calls[3].Result; !strings.Contains(got, "asset_status gave back about") || !strings.Contains(got, "Call it again if you need it.") {
+		t.Errorf("this reply's asset_status: %s", got)
+	}
+	if before.Calls[1].Result != answers || before.Calls[3].Result != planned {
+		t.Errorf("an earlier reply's answers: %s / %s", before.Calls[1].Result, before.Calls[3].Result)
+	}
+	if !strings.Contains(string(r.Calls[0].Args), "Model a lion") || r.Calls[1].Result != answers {
+		t.Error("making a round smaller changed the one it was given")
+	}
+	sess := &Session{Messages: []SessionMessage{{Role: "user", Content: "make a chimera"}, {Role: "assistant", Content: "Here it is.", Rounds: []ToolRound{r}}}}
+	if tr := compactTranscript(sess, 0, 2, compactReadMax); !strings.Contains(tr, "A lion's mane starts at its cheeks.") || !strings.Contains(tr, "Here it is.") || !strings.Contains(tr, "Waited 40 s for the jobs") {
+		t.Errorf("what a summary is written from: %s", tr)
+	}
+}
+
 // Through a real hub, with two computers lending a stand-in Ollama each.
 func TestJobsThroughARealNetwork(t *testing.T) {
 	h := helperTestHub(t)

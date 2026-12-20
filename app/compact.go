@@ -32,6 +32,7 @@ const (
 	compactKeepDefault = 2      // newest exchanges kept whole
 	compactReadMax     = 72_000 // characters of the chat the summarizer reads (about 24K tokens)
 	compactMsgMax      = 8_000  // characters of one message it reads
+	compactJobsMax     = 3_000  // of which what its jobs on other computers gave back (engine_tools_jobs.go)
 	compactAsksMax     = 6_000  // characters of the person's own words kept with it
 	compactWords       = 900    // the summary's length, about
 )
@@ -136,11 +137,17 @@ func compactTranscript(sess *Session, from, upto, budget int) string {
 		if m.Role == "user" && len(m.Skills) > 0 {
 			body += "\n\n[Chimera gave it these skills, tested templates to start from: " + strings.Join(m.Skills, ", ") + "]"
 		}
-		var used []string
+		var used, jobs []string
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
 				used = append(used, strings.ReplaceAll(c.Shown, "`", ""))
+				if c.Name == "job_results" && !c.Error {
+					jobs = append(jobs, c.Result)
+				}
 			}
+		}
+		if len(jobs) > 0 { // given to the model once, and not to be had again: what matters of them goes on in the summary
+			body = "[What its jobs on the person's other computers gave back: " + shortenForSummary(strings.Join(jobs, "\n\n"), compactJobsMax) + "]\n\n" + body
 		}
 		if len(used) > 0 {
 			body = "[It used its tools: " + strings.Join(used, "; ") + "]\n\n" + body

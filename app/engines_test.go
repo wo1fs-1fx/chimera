@@ -236,6 +236,15 @@ func TestFakeEngineServer(t *testing.T) {
 					default:
 						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60}))
 					}
+				case f[1] == "jobsgrow" && len(since) < 3: // "use jobsgrow <JSON>": hand them out, read a big file whole, wait, answer
+					switch len(since) {
+					case 0:
+						calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+					case 1:
+						calls = append(calls, one("read_file", map[string]any{"path": "src/big.js", "max_lines": 2000}))
+					default:
+						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60}))
+					}
 				case f[1] == "make_game" && len(since) < 3: // "use make_game <assets JSON>": ask, write, wait, answer
 					switch len(since) {
 					case 0:
@@ -264,7 +273,7 @@ func TestFakeEngineServer(t *testing.T) {
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
 				prompt := 100
-				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && f[1] == "bigthen" {
+				if f := strings.Fields(asTyped(last)); len(f) >= 2 && f[0] == "use" && (f[1] == "bigthen" || f[1] == "jobsgrow") {
 					prompt = sent / 3 // as a real server counts the whole chat it read
 				}
 				send(map[string]any{"choices": []any{}, "usage": map[string]int{"prompt_tokens": prompt, "completion_tokens": 7},
