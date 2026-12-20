@@ -35,6 +35,9 @@ type SessionMessage struct {
 	Error     string    `json:"error,omitempty"`
 	GenID     string    `json:"gen_id,omitempty"`
 	Note      string    `json:"note,omitempty"` // e.g. "nobody was lending, so it ran here"
+	// Offline: this reply was written Offline (chatReq.Offline), so rating it sends nothing to the
+	// network's hub (sendFeedback). Replies from before Dec 20 2026 don't say.
+	Offline bool `json:"offline,omitempty"`
 
 	Rating     int         `json:"rating,omitempty"`
 	RatingNote string      `json:"rating_note,omitempty"`
