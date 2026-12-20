@@ -23,7 +23,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
 - One computer hosts the pool's **hub**. It matches each step to a computer and keeps the credits and the library. Any computer can host, and if nobody does, one volunteers itself, so the pool always exists.
 - Other computers only ever dial out. Nobody but the host opens a port.
 - Chimera works out what each computer can run (its memory, the biggest model that fits, how long a prompt it can take, which tools such as Blender are installed) and only sends a step where it fits. A step that stalls, or whose computer goes away, is retried on another one.
-- Chats are saved only on the computer that sent them. Replies you rate highly are also copied to the host's library.
+- Chats are saved only on the computer that sent them. Rating a reply is the exception: a thumbs up or down also copies your message and the reply to the host, unless the reply was written **Offline** (see [Safety, privacy and limits](#safety-privacy-and-limits)).
 
 ### Words you'll see
 
@@ -148,7 +148,7 @@ The chat shows the plan, then each step with the computer and model working on i
 
 ### 8. Rate the replies
 
-Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass.
+Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
 
 ## Using Chimera
 
@@ -673,10 +673,11 @@ Models can search the web and read pages, with no account or key: Chimera does t
 
 Give any reply a thumbs up or down. For a thumbs up Chimera asks what worked, and the biggest model in the pool turns your answer into a reusable entry: code, a Blender script, a lesson or a prompt. Long tasks reuse checked entries instead of asking a model again. Over time the library becomes the pool's own memory of what works, built from its best answers.
 
+- **What a rating copies.** A thumbs up or down copies your message, the reply and its model's name to the host, with your name and your computer's. A thumbs up adds what you said worked; click **Skip**, or leave it for three minutes, and it goes without that. The host keeps the last 500 ratings. The words of a thumbs up also go to the computer with the pool's biggest model, which writes the entry; those of a thumbs down go no further. Rating a reply written **Offline** copies nothing: the rating stays in your chat.
 - The biggest model checks new entries. When a lending computer has been idle for a while (10 minutes by default), the pool re-checks entries. Anything that fails or looks like spam waits in the host's **Library** tab for review.
 - Only the host reviews the library, and only the host can test-run scripts, and only if it turns on **Settings → Library → Test library scripts on this computer**. Scripts run in an empty temporary folder with a time limit; on a Mac they also run in a sandbox with no network and no access to your home folder.
 - Long tasks only reuse entries that passed the checks, so an unchecked entry never reaches the workers.
-- The host can export every rated reply as a JSON-lines file: the pool's best answers, ready for fine-tuning a small model.
+- The host can export the rated replies it keeps, up and down, as a JSON-lines file, for fine-tuning a small model on the pool's best answers.
 
 ## Connecting over the internet
 
@@ -767,7 +768,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 ## Safety, privacy and limits
 
-**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Replies you give a thumbs up are also copied to the host's library. That's fine for friends, and not for anything sensitive. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
+**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Rating a reply, up or down, also copies your message and the reply to the host ([what a rating copies](#the-library)). That's fine for friends, and not for anything sensitive. A reply written **Offline** (**Session → Model**) is rated on your computer only, and nothing is copied; one written Offline with Chimera 1.1.0 or older isn't marked as such, so rating it still copies it. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
 
 **What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. An engine is yours alone unless you share it: Chimera starts the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run.
 
