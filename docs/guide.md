@@ -23,7 +23,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
 - One computer hosts the pool's **hub**. It matches each step to a computer and keeps the credits and the library. Any computer can host, and if nobody does, one volunteers itself, so the pool always exists.
 - Other computers only ever dial out. Nobody but the host opens a port.
 - Chimera works out what each computer can run (its memory, the biggest model that fits, how long a prompt it can take, which tools such as Blender are installed) and only sends a step where it fits. A step that stalls, or whose computer goes away, is retried on another one.
-- Chats are saved only on the computer that sent them. Replies you rate highly are also copied to the host's library.
+- Chats are saved only on the computer that sent them. Rating a reply is the exception: a thumbs up or down also copies your message and the reply to the host, unless the reply was written **Offline** (see [Safety, privacy and limits](#safety-privacy-and-limits)).
 
 ### Words you'll see
 
@@ -148,7 +148,7 @@ The chat shows the plan, then each step with the computer and model working on i
 
 ### 8. Rate the replies
 
-Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass.
+Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
 
 ## Using Chimera
 
@@ -319,7 +319,7 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 - **`zimage-win/`** and **`hunyuan3d-win/`** are those two for a Windows or Linux PC with an NVIDIA card: each runs a Python of its own per job, with no server.
 - **`rig-transfer/`** turns a front picture of a character, standing like its template's mannequin, into a rigged, animated, painted GLB for three.js games, in about 2 minutes. It comes with its template, built from Quaternius's public-domain (CC0) packs, and needs Blender 5.0 or newer and this computer's Hunyuan3D (see its README).
 - **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. Its `install.sh` sets it up; on a Mac it also adds a ComfyUI fix it needs there (see its README).
-- **Mixxer** isn't in `heads/`: Chimera installs it by itself on a Mac with a Mixxer checkout and a built Mixxer.app (Settings → Heads).
+- **Mixxer** isn't in `heads/`: Chimera installs it by itself on a Mac with [chimeraMX](https://github.com/wo1fs-1fx/chimeraMX) (called Mixxer before its version 57), its toolkit and the app built from it. It makes music visualizers, covers and stems from a song you name, and tells you its tempo and key. The public chimeraMX doesn't come with that toolkit yet, so for now a fresh copy of it isn't enough (see [its README](../app/heads/mixxer/README.md)).
 - **`TEMPLATE/`** is a skeleton to copy for a Head written by hand.
 
 `hunyuan3d-mac`, `zimage-mac` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win` and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
@@ -345,7 +345,7 @@ This part is for people who run a large model with their own server program. An 
 
 **Models → Browse → For an engine** suggests builds with links to their files, and says which fit. The memory it gives for each counts only what stays in memory. Qwen 4's builds from Unsloth leave their lookup table on the SSD when llama.cpp runs them with the flags Unsloth's guide gives: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. Unsloth's guide to Qwen 3.8 Flash Next says its table can go to the SSD with mmap too, and ds4 keeps its own build's table there by itself.
 
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Only InferSSD has been tried for real.
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. InferSSD and llama.cpp's `llama-server` have been tried for real.
 
 The engine then shows in the chat's model picker under this computer's name. It starts as you begin typing to it, so it's ready by the time you send, and stops after a while unused, when you press Stop, or when Chimera quits. Typing doesn't start it while another engine is running (InferSSD runs one engine at a time: stop the other first, on **Models** or with **Stop it now**), once you've stopped it yourself (until you send it a message or press its **Start**), while a model on this computer is busy, or while 3D models, or pictures for an engine that doesn't see them itself, are attached (those are looked at first, with the memory free). If you pick another model, or send to another one, before it's used, it stops again. Long replies are saved as they're written.
 
@@ -598,7 +598,7 @@ A 3D model in a chat has **Edit** beside **Full screen**: it opens in Chimera3D 
 
 - **Needs** Chimera3D on this computer, with the Python of its own its `install.sh` makes. Chimera looks in `~/chimera-tools/Chimera3D` and the usual places, or where `CHIMERA3D_HOME` says.
 - **GLB, PLY and STL** models in one file can be edited.
-- **A rigged character** keeps its skeleton, its weights and its animations, when your Chimera3D has the Rig tools (from December 2026). Select the mesh and open **Rig: bones and weights**:
+- **A rigged character** keeps its skeleton, its weights and its animations, when your Chimera3D has the Rig tools. For now that's its `bench-r6` branch: `git clone -b bench-r6 https://github.com/wo1fs-1fx/chimera3D ~/chimera-tools/Chimera3D`, then its `install.sh`. Select the mesh and open **Rig: bones and weights**:
   - **Pose** plays its animations (or shows the rest pose, the T-pose they start from), so you can see what's off.
   - **Bones** fits the skeleton into the mesh. Drag a joint: **Turn** swings the bone above it about its own joint (the bones after it follow), **Move joint** moves the pivot itself (the mesh stays and turns about the new place). With a bone picked, R and G do the same from the keyboard, and X, Y or Z keeps to an axis. **Both sides** does the other side's bone too.
   - **Weights** shows the picked bone's weights as heat (red moves fully with the bone, blue not at all) and paints them with a brush (Add, Subtract, Smooth, Set). **From bones** works the weights out again from where the bones are now, round a bone or everywhere; **Take its children's** makes a mitten hand stop bending with its finger bones.
@@ -699,10 +699,11 @@ Models can search the web and read pages, with no account or key: Chimera does t
 
 Give any reply a thumbs up or down. For a thumbs up Chimera asks what worked, and the biggest model in the pool turns your answer into a reusable entry: code, a Blender script, a lesson or a prompt. Long tasks reuse checked entries instead of asking a model again. Over time the library becomes the pool's own memory of what works, built from its best answers.
 
+- **What a rating copies.** A thumbs up or down copies your message, the reply and its model's name to the host, with your name and your computer's. A thumbs up adds what you said worked; click **Skip**, or leave it for three minutes, and it goes without that. The host keeps the last 500 ratings. The words of a thumbs up also go to the computer with the pool's biggest model, which writes the entry; those of a thumbs down go no further. Rating a reply written **Offline** copies nothing: the rating stays in your chat.
 - The biggest model checks new entries. When a lending computer has been idle for a while (10 minutes by default), the pool re-checks entries. Anything that fails or looks like spam waits in the host's **Library** tab for review.
 - Only the host reviews the library, and only the host can test-run scripts, and only if it turns on **Settings → Library → Test library scripts on this computer**. Scripts run in an empty temporary folder with a time limit; on a Mac they also run in a sandbox with no network and no access to your home folder.
 - Long tasks only reuse entries that passed the checks, so an unchecked entry never reaches the workers.
-- The host can export every rated reply as a JSON-lines file: the pool's best answers, ready for fine-tuning a small model.
+- The host can export the rated replies it keeps, up and down, as a JSON-lines file, for fine-tuning a small model on the pool's best answers.
 
 ## Connecting over the internet
 
@@ -793,7 +794,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 ## Safety, privacy and limits
 
-**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Replies you give a thumbs up are also copied to the host's library. That's fine for friends, and not for anything sensitive. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
+**Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Rating a reply, up or down, also copies your message and the reply to the host ([what a rating copies](#the-library)). That's fine for friends, and not for anything sensitive. A reply written **Offline** (**Session → Model**) is rated on your computer only, and nothing is copied; one written Offline with Chimera 1.1.0 or older isn't marked as such, so rating it still copies it. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
 
 **What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. An engine is yours alone unless you share it: Chimera starts the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run.
 
@@ -811,15 +812,15 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 - Macs: Apple silicon only, macOS 13 or newer. Chimera's window is a local web page (in a Chrome or Edge app window, or your browser), not a native window.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.
-- Engines and attached files have only been used on one Mac, with one engine: DeepSeek V4.1 Flash on InferSSD. Lending an engine has only been tried in Chimera's own tests, not yet between real computers. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have only been tried on a Mac, the PC ones with stand-ins for a PC's Python and card. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
+- Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
 - Heads: one picture per message; long tasks don't call Heads yet.
-- Chimera finds and links tools like Blender and ComfyUI but doesn't install them. It does download Ollama models itself.
+- Chimera downloads Ollama models, Blender and its own picture and 3D tools when you ask for them (**Models → Browse**). It finds and links other tools, such as ComfyUI, but doesn't install them.
 - Pages built from some skills load their library from jsDelivr when they open (three.js for the 3D ones, Matter.js for the physics sandbox, ECharts for charts), so those need the internet.
 - The library stores text (code, scripts, lessons), not generated meshes or images.
 
 ## Updating
 
-**Put the same version on all your computers** (1.1.0 now), the host first. **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
+**Put the same version on all your computers** (1.2.0 now), the host first. **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
 
 Opening a newer Chimera replaces the older one that's still running. To check it worked, look beside the logo at the top left: it shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 

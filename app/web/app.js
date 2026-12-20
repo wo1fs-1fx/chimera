@@ -3387,8 +3387,10 @@ function fillRate(el, m) {
   const thumb = (n, up) => `<button type="button" class="thumb${(up ? r >= 4 : r && r <= 2) ? " on" : ""}" data-star="${n}" aria-pressed="${up ? r >= 4 : !!r && r <= 2}" aria-label="${up ? "Good reply" : "Bad reply"}" title="${up ? "Good reply" : "Bad reply"}">${up ? THUMB_UP : THUMB_DOWN}</button>`;
   const stars = thumb(5, true) + thumb(1, false);
   let after = "";
-  const askNote = r >= 4 && !m.rating_sent && !m._noteDone && S && S.network.joined;
-  if (m._rateMsg) after = `<span class="rdone">${esc(m._rateMsg)}</span>`;
+  // A reply written Offline is only rated here (handleFeedback): nothing is asked for sharing, or said of it.
+  const askNote = r >= 4 && !m.offline && !m.rating_sent && !m._noteDone && S && S.network.joined;
+  if (m.offline) after = r ? `<span class="rdone" title="Written Offline: rating it sends nothing to your network">Kept on this computer</span>` : "";
+  else if (m._rateMsg) after = `<span class="rdone">${esc(m._rateMsg)}</span>`;
   else if (m.rating_sent && m.plugin) after = `<span class="rdone">Counted toward the Head's rating</span>`;
   else if (m.rating_sent && r >= 4) after = `<span class="rdone">Shared with the library</span>`;
   else if (r) after = `<span class="rdone">Rated</span>`;
@@ -3408,7 +3410,8 @@ async function rateMessage(el, n) {
   if (f) f.focus();
   try {
     const r = await api("POST", "/api/feedback", { session_id: chat.current, index: idx, rating: n, send: n <= 3 });
-    if (n <= 3) { m.rating_sent = !!r.sent; m._rateMsg = "Thanks"; fillRate(el, m); }
+    if (r.offline) { m.offline = true; fillRate(el, m); }
+    else if (n <= 3) { m.rating_sent = !!r.sent; m._rateMsg = "Thanks"; fillRate(el, m); }
     else if (!r.joined) { m._rateMsg = "Saved. Join a network to share what works."; fillRate(el, m); }
   } catch (e) { toast(e.message, true); }
 }
@@ -5016,7 +5019,7 @@ async function send(opts = {}) {
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
-  const el = messageEl(asTask ? { role: "assistant", status: "pending", content: "", task: { phase: "planning", steps: [] } } : { role: "assistant", status: "pending", content: "", think_level: body.thinking }, base + 1);
+  const el = messageEl(asTask ? { role: "assistant", status: "pending", content: "", task: { phase: "planning", steps: [] } } : { role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, base + 1);
   box.appendChild(el);
   chat.count = base + 2;
   box.scrollTop = box.scrollHeight;
@@ -5069,7 +5072,7 @@ async function send(opts = {}) {
 async function regenerate(el) {
   if (chat.busy || !chat.current || needsModel()) return;
   const body = chatBody({ regenerate: true });
-  const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking }, Number(el.dataset.index));
+  const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
   el.replaceWith(fresh);
   await postReply("/api/chat", body, liveMessage(fresh));
 }
@@ -5103,7 +5106,7 @@ function editMessage(el) {
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
     el.replaceWith(user);
     const body = chatBody({ message: text, edit_at: idx });
-    const reply = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking }, idx + 1);
+    const reply = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, idx + 1);
     $("#messages").appendChild(reply);
     chat.count = idx + 2;
     // A message a compaction summed up: once it's taken, the chat goes to the model whole again

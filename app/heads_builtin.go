@@ -2,10 +2,11 @@ package main
 
 // Heads built into Chimera (app/heads), installed by Chimera itself on a computer that can
 // run them, the way its own skills are (skills.go): Mixxer's (app/heads/mixxer), on a Mac
-// with a Mixxer checkout (its agent/toolkit) and a built Mixxer.app, so any chat in the pool
-// can ask that Mac for a music visualizer, a song's tempo and key, its stems and the like.
+// with the chimeraMX folder (its agent/toolkit) and the app built from it, so any chat in the
+// pool can ask that Mac for a music visualizer, a song's tempo and key, its stems and the like.
 // A built-in Head goes into the data folder's plugins/ when it isn't there, and a newer one
-// replaces it when it wasn't changed since Chimera put it there. One the person changed is
+// replaces it when it wasn't changed since Chimera put it there, whether or not the computer
+// can run it just then: the one that's there says what's missing. One the person changed is
 // left as it is, a Head of their own with that name too, and one they deleted stays deleted
 // (heads.json remembers). The files a person is meant to edit (song-folders.txt) are written
 // once, kept across updates and left out of the comparison.
@@ -84,7 +85,8 @@ func installBuiltinHeads(dataDir string) []string {
 		if wanted == nil || slices.Contains(st.Removed, name) {
 			continue
 		}
-		if ok, why := wanted(); !ok {
+		dst := filepath.Join(dir, name)
+		if ok, why := wanted(); !ok && !fileExists(dst) {
 			log.Printf("heads: not installing the built-in %s Head: %s", name, why)
 			continue
 		}
@@ -93,7 +95,6 @@ func installBuiltinHeads(dataDir string) []string {
 			continue
 		}
 		want := headHash(src)
-		dst := filepath.Join(dir, name)
 		rec := st.Builtins[name]
 		if _, err := os.Stat(dst); err == nil {
 			have := headHash(os.DirFS(dst))
@@ -227,42 +228,66 @@ func copyHeadFS(src fs.FS, dir, name string) error {
 
 // ---------- Mixxer ----------
 
-// mixxerHere says whether this computer can run Mixxer's Head: a Mac with a Mixxer checkout
-// that has its toolkit, and a built Mixxer.app. The Head looks in the same places (run.py).
+// Mixxer is called chimeraMX since its version 57: its repository, so the folder (a clone, or
+// GitHub's zip unpacked), and the app built in it. The new names are looked for first, then
+// the old ones. The app's program inside is still called Mixxer, and so is the Head.
+var (
+	mixxerFolders = []string{"chimeraMX", "chimeraMX-main", "Mixxer"}
+	mixxerApps    = []string{"ChimeraMX.app", "Mixxer.app"}
+)
+
+// mixxerHere says whether this computer can run Mixxer's Head: a Mac with the chimeraMX folder
+// with its toolkit, and the app built from it. The Head looks in the same places (run.py).
 func mixxerHere() (bool, string) {
 	if runtime.GOOS != "darwin" {
-		return false, "Mixxer runs on Macs only"
+		return false, "chimeraMX runs on Macs only"
 	}
-	home := findMixxerCheckout()
-	if home == "" {
-		return false, "there's no Mixxer folder with its toolkit (agent/toolkit/mixxer) in ~/Desktop/Mixxer, ~/Mixxer, ~/Documents/Mixxer, ~/Developer/Mixxer or $MIXXER_HOME"
-	}
-	if findMixxerApp(home) == "" {
-		return false, "Mixxer.app isn't built (python3 build/build_app.py in " + home + ")"
+	home, bare := findMixxerCheckout()
+	switch {
+	case home == "" && bare != "":
+		return false, bare + " has no toolkit (agent/toolkit/mixxer), which the Head runs"
+	case home == "":
+		return false, "there's no chimeraMX folder (called Mixxer before its version 57) with its toolkit (agent/toolkit/mixxer) in ~/Desktop, ~, ~/Documents, ~/Developer or $MIXXER_HOME"
+	case findMixxerApp(home) == "":
+		return false, "ChimeraMX.app isn't built (python3 build/build_app.py in " + home + ")"
 	}
 	return true, ""
 }
 
-// findMixxerCheckout is the Mixxer folder (its git checkout) with the toolkit, or "".
-func findMixxerCheckout() string {
+// findMixxerCheckout is the chimeraMX folder with the toolkit, or "" and then a chimeraMX
+// folder that is here without it, if there's one.
+func findMixxerCheckout() (home, bare string) {
 	h := realHome()
-	for _, d := range []string{os.Getenv("MIXXER_HOME"), filepath.Join(h, "Desktop", "Mixxer"), filepath.Join(h, "Mixxer"),
-		filepath.Join(h, "Documents", "Mixxer"), filepath.Join(h, "Developer", "Mixxer")} {
+	dirs := []string{os.Getenv("MIXXER_HOME")}
+	for _, name := range mixxerFolders {
+		for _, in := range []string{"Desktop", "", "Documents", "Developer"} {
+			dirs = append(dirs, filepath.Join(h, in, name))
+		}
+	}
+	for _, d := range dirs {
 		if !filepath.IsAbs(d) {
 			continue
 		}
 		if fileExists(filepath.Join(d, "agent", "toolkit", "mixxer")) && fileExists(filepath.Join(d, "agent", "toolkit", "toolkit.py")) {
-			return d
+			return d, ""
+		}
+		if bare == "" && fileExists(filepath.Join(d, "build", "build_app.py")) {
+			bare = d
 		}
 	}
-	return ""
+	return "", bare
 }
 
-// findMixxerApp is a built Mixxer.app: in the checkout, /Applications or ~/Applications.
+// findMixxerApp is the built app, or "": in the chimeraMX folder, /Applications or
+// ~/Applications, under the new name in all three before the old one.
 func findMixxerApp(home string) string {
-	h := realHome()
-	for _, a := range []string{os.Getenv("MIXXER_APP"), filepath.Join(home, "Mixxer.app"), "/Applications/Mixxer.app",
-		filepath.Join(h, "Applications", "Mixxer.app")} {
+	apps := []string{os.Getenv("MIXXER_APP")}
+	for _, name := range mixxerApps {
+		for _, in := range []string{home, "/Applications", filepath.Join(realHome(), "Applications")} {
+			apps = append(apps, filepath.Join(in, name))
+		}
+	}
+	for _, a := range apps {
 		if strings.TrimSpace(a) != "" && filepath.IsAbs(a) && fileExists(filepath.Join(a, "Contents", "MacOS", "Mixxer")) {
 			return a
 		}

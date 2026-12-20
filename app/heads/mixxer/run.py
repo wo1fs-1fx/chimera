@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mixxer Head for Chimera, built into Chimera (app/heads/mixxer): Mixxer's jobs for one of your songs, on a Mac.
 
-Chimera installs this Head by itself on a Mac with a Mixxer checkout (its agent/toolkit) and a built Mixxer.app.
+Mixxer is called chimeraMX since its version 57. The Head, and most names inside the app, are still Mixxer. Chimera
+installs this Head by itself on a Mac with the chimeraMX folder (its agent/toolkit) and the app built from it.
 The words of a request pick one job for a song named in them:
 
   video      an audio-reactive music visualizer (MP4 with the song) and a moving preview picture of it
@@ -11,7 +12,7 @@ The words of a request pick one job for a song named in them:
   envelopes  per-frame curves (kick, snare, bass, energy ...) as JSON, for pages and games
   stems      its stems (vocals, drums, bass, other ...) or an instrumental, as AAC (.m4a) files
 
-Each job is one or two calls of the `mixxer` toolkit (agent/toolkit/mixxer in the Mixxer folder; MIXXER_TOOLS.md
+Each job is one or two calls of the `mixxer` toolkit (agent/toolkit/mixxer in the chimeraMX folder; MIXXER_TOOLS.md
 there says what it does) with --home in this Head's cache, so nothing of the person's own Mixxer is written: Mixxer's
 analyses, renders and settings land there, with their Mixxer runtime (stem splitter, beat tracker, weights) linked in
 to be read.
@@ -105,28 +106,55 @@ def mb(n):
     return "%.1f MB" % (n / 1e6) if n < 10e6 else "%.0f MB" % (n / 1e6)
 
 
-# ------------------------------------------------------------------------------------------------ finding Mixxer
+# ------------------------------------------------------------------------------------------------ finding chimeraMX
+# The folder and the app, by their names since version 57 and then the ones before. A clone of the repository is called
+# chimeraMX, its zip from GitHub unpacks as chimeraMX-main. Inside, the app's program is still Contents/MacOS/Mixxer,
+# and its folders in Library, Movies and Music are still called Mixxer.
+# Chimera looks in the same places (app/heads_builtin.go) before it installs this Head.
+FOLDERS = ("chimeraMX", "chimeraMX-main", "Mixxer")
+APPS = ("ChimeraMX.app", "Mixxer.app")
+PLACES = ("~/Desktop", "~", "~/Documents", "~/Developer")
+GITHUB = "https://github.com/wo1fs-1fx/chimeraMX"
+
+
+def mixxer_folders():
+    """Where the chimeraMX folder may be: $MIXXER_HOME, then every place under each name, the new ones first."""
+    dirs = [os.environ.get("MIXXER_HOME")] + [os.path.join(p, n) for n in FOLDERS for p in PLACES]
+    return [os.path.abspath(os.path.expanduser(d)) for d in dirs if d]
+
+
 def mixxer_home():
-    """The Mixxer folder (its git checkout) with the toolkit: agent/toolkit/mixxer, the Demo song, often Mixxer.app.
-    Chimera looks in the same places (app/heads_builtin.go) before it installs this Head."""
-    for d in (os.environ.get("MIXXER_HOME"), "~/Desktop/Mixxer", "~/Mixxer", "~/Documents/Mixxer",
-              "~/Developer/Mixxer"):
-        if d:
-            d = os.path.abspath(os.path.expanduser(d))
-            if os.path.isfile(os.path.join(d, "agent", "toolkit", "mixxer")) and \
-                    os.path.isfile(os.path.join(d, "agent", "toolkit", "toolkit.py")):
-                return d
+    """The chimeraMX folder with the toolkit: agent/toolkit/mixxer, the Demo song, often the app too."""
+    for d in mixxer_folders():
+        if os.path.isfile(os.path.join(d, "agent", "toolkit", "mixxer")) and \
+                os.path.isfile(os.path.join(d, "agent", "toolkit", "toolkit.py")):
+            return d
+    return None
+
+
+def without_toolkit():
+    """A chimeraMX folder that is here but has no toolkit (the app can be built from it, this Head can't use it)."""
+    for d in mixxer_folders():
+        if os.path.isfile(os.path.join(d, "build", "build_app.py")):
+            return d
     return None
 
 
 def mixxer_app(home):
-    for a in (os.environ.get("MIXXER_APP"), home and os.path.join(home, "Mixxer.app"), "/Applications/Mixxer.app",
-              "~/Applications/Mixxer.app"):
+    """The built app, in the chimeraMX folder, /Applications or ~/Applications: the new name in all three first."""
+    places = [p for p in (home, "/Applications", "~/Applications") if p]
+    for a in [os.environ.get("MIXXER_APP")] + [os.path.join(p, n) for n in APPS for p in places]:
         if a:
             a = os.path.abspath(os.path.expanduser(a))
             if os.path.isfile(os.path.join(a, "Contents", "MacOS", "Mixxer")):
                 return a
     return None
+
+
+def tilde(path):
+    """A path with ~ for the home folder: what --probe says is missing goes to every computer in the network."""
+    h = HOME.rstrip(os.sep)
+    return "~" + path[len(h):] if h and path.startswith(h + os.sep) else path
 
 
 def mixxer_python(app):
@@ -164,15 +192,20 @@ def song_folders(home, check=True):
 def probe():
     missing = []
     home = mixxer_home()
-    app = mixxer_app(home)
-    if not home:
-        missing.append("the Mixxer folder with its toolkit (agent/toolkit/mixxer) isn't in ~/Desktop/Mixxer, ~/Mixxer, "
-                       "~/Documents/Mixxer or ~/Developer/Mixxer: clone https://github.com/wo1fs-1fx/Mixxer there, or "
-                       "set MIXXER_HOME")
+    folder = home or without_toolkit()
+    app = mixxer_app(folder)
+    if not folder:
+        missing.append("chimeraMX (called Mixxer before its version 57) isn't in your Desktop, home, Documents or "
+                       "Developer folder: put a copy that has its toolkit (agent/toolkit) in one of them, from %s, or "
+                       "set MIXXER_HOME" % GITHUB)
+    elif not home:
+        missing.append("%s has no toolkit (agent/toolkit/mixxer), which this Head runs: get a version of chimeraMX "
+                       "that has one, or set MIXXER_HOME to a folder that does" % tilde(folder))
     if not app:
-        missing.append("Mixxer.app isn't built: run python3 build/build_app.py in the Mixxer folder, or set MIXXER_APP")
+        missing.append("ChimeraMX.app isn't built: run python3 build/build_app.py in %s, or set MIXXER_APP"
+                       % (tilde(folder) if folder else "the chimeraMX folder"))
     elif not mixxer_python(app):
-        missing.append("%s has no Python of its own (Contents/Resources/*/python): build it again" % app)
+        missing.append("%s has no Python of its own (Contents/Resources/*/python): build it again" % tilde(app))
     # Song folders aren't looked into here: listing Downloads from a probe would make macOS ask about it every time.
     reads = [home, app, runtime_dir(), REAL_DIRECTOR_CACHE] + song_folders(home, check=False)
     keep = []
@@ -239,7 +272,7 @@ mins min first last part of for to from with and in on at by it what whats what'
 tempo bpm key keys chord chords loudness sections section structure drop drops analysis analyse analyze analysed
 analyzed report beat beats bar bars grid map midi csv json audacity labels envelope envelopes curves stem stems
 vocals vocal drums bass other instrumental karaoke acapella still poster picture image cover album art artwork
-wallpaper thumbnail banner frame mixxer""".split())
+wallpaper thumbnail banner frame mixxer chimeramx""".split())
 
 
 def words(s):
@@ -597,7 +630,7 @@ PROMPT_DROP = [
     r"\bvisuali[sz](?:er|ers|ation|ations|e)\b", r"\bvideos?\b", r"\bvisuals?\b", r"\bclips?\b", r"\bmp4\b",
     r"\b(?:album\s+(?:cover|art(?:work)?)|cover\s+art|artwork|posters?|wallpapers?|thumbnails?|banners?|stills?|"
     r"pictures?|images?|png|frame|phone|desktop|square|vertical|story|reels?)\b",
-    r"\b(?:in|with|using|by|from)\s+mixxer\b", r"\bmixxer\b", r"\bvj\b",
+    r"\b(?:in|with|using|by|from)\s+(?:mixxer|chimera\s?mx)\b", r"\b(?:mixxer|chimera\s?mx)\b", r"\bvj\b",
     r"\b(?:my|the|this|that|our|your|an?|some)\b", r"\b(?:song|track|tune|file|audio|music)\b",
 ]
 CONNECTOR = {"for", "of", "to", "from", "with", "and", "in", "using", "plus", "by", "on", "at", "as", ",", "+", "&",
@@ -1323,7 +1356,7 @@ class Job:
         if plan["transparent"]:
             raise JobError("A see-through overlay is a ProRes 4444 video of 20 to 35 MB a second, far more than Chimera "
                            "carries (32 MB a file). Make it on the Mac itself: mixxer video \"%s\" \"<look>\" "
-                           "--transparent --seconds 10 --out overlay.mov (agent/toolkit in the Mixxer folder)."
+                           "--transparent --seconds 10 --out overlay.mov (agent/toolkit in the chimeraMX folder)."
                            % self.song_name, code=2)
         look = self.look_words()
         f = self.analyse(0.02, 0.1)
@@ -1438,7 +1471,7 @@ def run(req, out_dir):
     att = req.get("image") or req.get("audio") or req.get("file")
     p = probe()
     if not p["have"]:
-        raise JobError("Mixxer can't run on this computer: " + "; ".join(p["missing"]), retryable=True, code=3)
+        raise JobError("The Mixxer Head can't run on this computer: " + "; ".join(p["missing"]), retryable=True, code=3)
     try:
         port = int(os.environ.get("CHIMERA_PORT") or 0)
     except ValueError:

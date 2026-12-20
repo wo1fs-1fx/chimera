@@ -138,7 +138,8 @@ type chatReq struct {
 	// (the model picker's "this computer" models, Nov 27).
 	Here bool `json:"here,omitempty"`
 	// Offline (Session → Model): this computer only, its models and Heads, nothing through
-	// the network. Best available means the best model here.
+	// the network. Best available means the best model here. The reply keeps that it was
+	// (SessionMessage.Offline), so its rating stays here as well.
 	Offline bool        `json:"offline,omitempty"`
 	Images  []chatImage `json:"images,omitempty"` // a picture for a plugin to work on
 	// Files for an engine, uploaded first (POST /api/uploads): they're copied into the
@@ -565,7 +566,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		user.Files = []SessionFile{f}
 		img = &f
 	}
-	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model}
+	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model, Offline: req.Offline}
 	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think

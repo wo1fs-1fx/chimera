@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 1.1.0</h1>
+<h1 align="center">Chimera 1.2.0</h1>
 
 <p align="center">
   <b>Split the task, not the model.</b><br>
@@ -25,7 +25,7 @@ Chimera is a free app for Mac, Windows and Linux. It links computers running [Ol
 - **Split big jobs.** A long task runs its steps on several computers at once, then combines them.
 - **Share tools.** An image maker or Blender on one computer works for everyone. Chimera calls these **Heads**.
 - **Make games, apps and websites** from tested starting points, and play them right in the chat.
-- **Bring your own big model** that runs outside Ollama, and hand it your files.
+- **Bring your own big model** that runs outside Ollama and hand it your files, or run one too big for a single Mac on two joined by a cable.
 
 > [!IMPORTANT]
 > **Only use it on networks and with people you trust.** Pools aren't encrypted, so the host can read every message, and Chimera joins an open pool it finds on your Wi-Fi by itself.

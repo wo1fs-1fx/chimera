@@ -135,10 +135,11 @@ func (p *pendingFeedback) later(key string, d time.Duration, fn func()) {
 	})
 }
 
-// handleFeedback saves a star rating on a reply. Ratings of 4 or 5 also go to
-// the network (with what the person said worked), where the biggest model
-// turns the answer into a library entry. 4 and 5 stars wait for the "what
-// worked?" note, or send on their own after a few minutes.
+// handleFeedback saves a star rating on a reply. In a network it also goes to
+// the hub, with the question and the reply, whatever the rating. From 4 or 5
+// stars (with what the person said worked) the biggest model makes a library
+// entry; those wait for the "what worked?" note, or send on their own after a
+// few minutes. A reply written Offline is only rated here, in its chat.
 func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SessionID string `json:"session_id"`
@@ -153,6 +154,7 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	note := strings.TrimSpace(req.Note)
 	var bad string
+	offline := false
 	_, err := a.sessions.Update(req.SessionID, func(s *Session) {
 		if req.Index < 0 || req.Index >= len(s.Messages) {
 			bad = "no such message"
@@ -167,6 +169,7 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		if note != "" || req.Send {
 			m.RatingNote = truncate(note, 2000)
 		}
+		offline = m.Offline
 	})
 	if err != nil {
 		writeErr(w, 404, "no such chat")
@@ -179,7 +182,10 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	key := fmt.Sprintf("%s:%d", req.SessionID, req.Index)
 	joined := a.config().Joined()
 	resp := map[string]any{"ok": true, "joined": joined}
-	if !joined {
+	if offline {
+		resp["offline"] = true // nothing to ask for or wait on: it isn't shared
+	}
+	if !joined || offline {
 		writeJSON(w, 200, resp)
 		return
 	}
@@ -199,13 +205,18 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
-// sendFeedback sends one rated reply to the network, once.
+// sendFeedback sends one rated reply to the network, once; one written Offline,
+// never. Every rating that's sent goes through here, so that holds too when the
+// wait for a note began for the reply that was in its place (Write again, Offline).
 func (a *App) sendFeedback(sessionID string, idx int) (queued, sent bool, err error) {
 	sess, err := a.sessions.Get(sessionID)
 	if err != nil || idx < 0 || idx >= len(sess.Messages) {
 		return false, false, errors.New("that chat is gone")
 	}
 	m := sess.Messages[idx]
+	if m.Offline {
+		return false, false, nil
+	}
 	if m.RatingSent || m.Rating == 0 {
 		return false, m.RatingSent, nil
 	}

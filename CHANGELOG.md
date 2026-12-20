@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
 | **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux and new Heads |
 | **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
 | **0.9.0** | Nov 9, 2026 | Engines (models outside Ollama), a new chat page, files and 3D turntables |
@@ -24,6 +25,30 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Chats compact themselves when they outgrow an engine.** A message that won't fit an engine's biggest window has Chimera sum up the chat's middle first, written by the engine itself, as you can ask for with the next point. Undo sends the whole chat again. The window line shows what's actually sent beside the whole chat, a reply that made room says so in a *Made room* box, a summed-up part is marked in the chat as soon as it happens, and while a chat is compacted (or its window grows) its status shows lavender lines instead of Chimera's mark.
 - **Auto compact, and Compact this chat again.** The **Compact this chat** button under Session → Context needed a model in Ollama, which seldom had room beside a running engine. Now the card there has two parts, each folding away. **Compact this chat…** sums up the middle at once, and in an engine's chat the engine writes the summary itself, so nothing else has to fit beside it. **Auto compact** is a switch kept with the chat: while it's on, every reply has the chat compacted first when there's enough beyond the newest exchanges **Keep whole** keeps (0, 1, 2 or 4), with the same marks and lavender lights as when a chat compacts itself, and goes as it is when there isn't. Its status reads *Auto compact: (the model) is summarizing the context*. A bar under the message box says it's on.
 - **Compaction in 8-bit.** Compacting looks like ChimeraLink, in purple: pixel icons, a dot-matrix light whose rows step together into a summary (or apart, while a window grows), a strip that draws the chat a column an exchange (the ones Keep whole keeps lit silver, what gets summed up purple), a light that's lit while Auto compact is on, a *Made room* panel on the reply, and a dotted line of blocks where the summed-up part ends.
+
+### 1.2.0: two Macs as one, 3D models you can edit, and a memory for long jobs (Dec 20, 2026)
+
+This release is about **bigger jobs on your own computers**. Two Macs can run one model together, long visual work keeps a memory of what you already approved, and a laptop stays in your network wherever it goes.
+
+- **Two Macs, one model.** Join two Macs with a Thunderbolt cable and they run a model too big for either: one runs it while the other holds part of it in memory. **Models → Advanced → Cable pairs** sets it up ([how](docs/guide.md#two-computers-joined-by-a-cable)), and **Network** draws the two as one. A 60 GB Qwen 4 on a 36 GB and a 24 GB MacBook writes about 29 tokens a second.
+- **3D models edited by hand.** **Edit** on a 3D model in a chat, on the shelf or attached to a chat opens it in [Chimera3D](https://github.com/wo1fs-1fx/chimera3D) over the chat. Turn it, resize it, recolor it or cut a piece away, and each save goes into the game that uses it, the reply and, if you tick it, the shelf. **Put back the original** undoes it everywhere. With Chimera3D's newest version a rigged character keeps its skeleton and animations, so you can fix an arm or a hand.
+- **A visual memory for long jobs.** After many rounds a model starts undoing its own fixes. With **Session → Visual memory** on, Chimera takes the same pictures of a Blender scene, a web page or a 3D model every round, measures what changed, and tells the model when it breaks something you'd accepted ([how](docs/guide.md#visual-memory)). `chimera vmc` does it from a terminal, for other tools too.
+- **Your network goes with you.** A laptop stays in its network on any Wi-Fi. With [Tailscale](https://tailscale.com) it reaches the host from anywhere. With no connection, its chats run on its own models while it keeps looking for the same host. It no longer starts a network of its own or joins a stranger's.
+- **Offline stays offline.** Rating a reply written **Offline** no longer copies it to the computer that hosts your network. In 1.1.0 and older it did, and replies written Offline back then aren't marked, so rating one of those still copies it.
+- **PDFs, scans included.** An engine reads a PDF page by page and can look at a page for its charts, and **Docs** indexes scanned ones. It uses macOS's own text recognition, on your computer.
+- **Every page gets a test run.** When one of your Ollama models writes a page with code in it, Chimera plays it in a hidden Chrome first, whether or not it started from a skill. A line under the reply says whether it ran or what broke, with **Ask it to fix that**.
+- **Any model shared with a switch.** A model that runs outside Ollama has the same **Shared** box as the others on **Network**. It's used only when someone picks it by name, until you untick that.
+- **A fresher model list.** Each model says when it came out and its licence, ones from the last 60 days are marked **New**, and **Newest first** sorts them. Qwen 4 is now the pick for most jobs wherever it fits. **For an engine** lists builds for llama.cpp and ds4.
+- **Better game characters.** Chimera counts a drawing's arms before rigging it, and has it drawn again when there are extra ones. Characters drawn with their arms down are fitted properly, and generated hands no longer fold into claws.
+- **Pictures described in detail.** Ask a model that can't see for something made like your photo, and it gets a full description (the view, every part, proportions, colors) instead of one line.
+- **Dust 3D.** A new Head in [`heads/`](heads/) that writes an object as a small program of named parts, which Blender builds. The program comes back too, so you can change a number and build again.
+- **Smaller things.** An engine can check any part of a page it wrote, not only the top. Numbers in a reply's code are no longer read as citations. A 3D preview draws only when something moves, so one left on screen no longer keeps the graphics card busy. The **Mixxer** Head looks for chimeraMX, Mixxer's new name; it still needs a toolkit that the public chimeraMX doesn't have yet.
+
+**Needs:** a cable pair needs two Macs with Apple silicon, a Thunderbolt 4 or 5 cable, and llama.cpp built with RPC on both. Editing 3D models needs Chimera3D on the Mac you chat from, and keeping a character's skeleton needs its `bench-r6` branch for now. Reading PDFs needs a Mac with Apple's command line tools. The visual memory needs Blender for 3D work and Google Chrome for pages. Dust 3D needs a Mac, the Dust model (free for noncommercial use), llama.cpp and Blender.
+
+**Not tested:** cable pairs have run on one pair of MacBooks, with one model. Editing by hand, PDFs and Dust 3D have only been used on Macs, and the visual memory on one.
+
+**Updating:** update the computer that hosts the network first. Computers on 1.1.0 can still join. Cable pairs need 1.2.0 on the host and on both Macs, and a laptop that travels needs it on the host and the laptop.
 
 ### 1.1.0: web search, pictures, phones and faster fixes (Dec 5, 2026)
 

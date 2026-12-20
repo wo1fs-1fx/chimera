@@ -37,9 +37,10 @@ CAD solid), `joints` (hinges and sliders), `size_mm`, `tries`, `seed`.
 
 ## What it needs
 
-- Dust as GGUF files in `DUST_DIR` (default `/Volumes/EnvoyStripe/Dust-9B/gguf`): the model and its vision
-  projector (`mmproj-…gguf`; without it only words work). Made from the Hugging Face files with llama.cpp's
-  `convert_hf_to_gguf.py` (once with `--outtype bf16`, once with `--mmproj`).
+- Dust as GGUF files in `~/chimera-tools/dust-9b/gguf`: the model and its vision projector (`mmproj-…gguf`;
+  without it only words work). Made from the Hugging Face files with llama.cpp's `convert_hf_to_gguf.py` (once
+  with `--outtype bf16`, once with `--mmproj`). Files kept somewhere else, on another drive say: set `DUST_DIR` to
+  their folder, or change the default near the top of `run.py`.
 - llama.cpp's `llama-server` built with Metal (`DUST_LLAMA_SERVER`, default
   `~/chimera-tools/llama.cpp-nemochonk/build/bin/llama-server`).
 - Sand3D 1.7's `sand3d/` folder (`SAND3D_DIR`, default `~/chimera-tools/sand3d/v1.7.0`).

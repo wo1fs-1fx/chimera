@@ -36,13 +36,16 @@ on a Mac still nothing beyond the computer, and never Chimera's own interface or
 normal network, so the log says so. `"network": "local-ports"` is narrower: on a Mac the Head reaches only its
 run's own port (`CHIMERA_PORT`, a free port Chimera picks for each run, where a server the Head starts itself
 listens) and the ports it lists in `local_ports` (say Ollama's 11434), and no Unix sockets, so it can't drive a
-Blender, Mixxer or other app's door that happens to be open. A Head with network access gets `CHIMERA_PORT` either
+Blender, chimeraMX or other app's door that happens to be open. A Head with network access gets `CHIMERA_PORT` either
 way. **Lend** beside each Head under Settings → Heads keeps a single Head to your own computers while you lend
 the rest; a Head whose `plugin.json` says `"lend": false` starts that way (Chimera's own Mixxer Head does: lent,
 it gives each job up to 2 hours of your GPU and the songs in its song folders).
 
 Chimera brings one Head of its own: **Mixxer** (`app/heads/mixxer`), which it installs by itself when it starts
-on a Mac with a Mixxer checkout and a built `Mixxer.app` (see its README). Delete its folder to remove it for good.
+on a Mac with [chimeraMX](https://github.com/wo1fs-1fx/chimeraMX) (called Mixxer before its version 57): the folder
+with its toolkit (`agent/toolkit`), and the app built from it. The public chimeraMX doesn't come with that toolkit
+yet, so a fresh copy isn't enough (see the Head's [README](../app/heads/mixxer/README.md)). Delete the Head's folder
+to remove it for good.
 Windows has no sandbox Chimera trusts, so Heads are off there by default; the owner can allow them
 anyway under Settings → Heads → **Run Heads without a sandbox on this computer** (then a Head runs with
 your normal permissions — install only Heads you trust). That's the switch for an Nvidia PC that hosts
