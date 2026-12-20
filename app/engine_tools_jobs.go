@@ -879,6 +879,29 @@ func (ej *engineJobs) takeSaved(ts *toolSet) map[string]string {
 	return out
 }
 
+// keepSaved puts files its jobs saved after its last call with that call, where the ones before are
+// (ToolCall.Saved): the model's own for a later write, and among the chat's files.
+func (gen *generation) keepSaved(files map[string]string) {
+	gen.mu.Lock()
+	defer gen.mu.Unlock()
+	for i := len(gen.rounds) - 1; i >= 0; i-- {
+		n := len(gen.rounds[i].Calls)
+		if n == 0 {
+			continue
+		}
+		calls := append([]ToolCall(nil), gen.rounds[i].Calls...) // the round as it was sent is someone else's to read
+		saved := map[string]string{}
+		for _, m := range []map[string]string{calls[n-1].Saved, files} {
+			for p, sum := range m {
+				saved[p] = sum
+			}
+		}
+		calls[n-1].Saved = saved
+		gen.rounds[i].Calls = calls
+		return
+	}
+}
+
 // line says in a few words how a job is going.
 func (j *remoteJob) line() string {
 	who := j.device
@@ -1080,6 +1103,9 @@ func (ej *engineJobs) settle(ctx context.Context, final genEvent) genEvent {
 	}
 	ej.movedLocked()
 	ej.mu.Unlock()
+	if files := ej.takeSaved(&toolSet{}); len(files) > 0 && ej.gen != nil {
+		ej.gen.keepSaved(files)
+	}
 	if ej.gen != nil && ctx.Err() == nil {
 		if len(late) > 0 {
 			ej.gen.addNote("It answered before its other computers had finished, so it hasn't seen what came after: " + andList(late) + ".")

@@ -3861,6 +3861,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			t0 := time.Now()
 			ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
 			result, shown, bad := ts.run(rctx, c.name, c.args)
+			for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
+				if ts.lastSaved == nil {
+					ts.lastSaved = map[string]string{}
+				}
+				ts.lastSaved[p] = sum
+			}
 			if rctx.Err() != nil {
 				break // Stop: the calls that finished are kept with the round
 			}

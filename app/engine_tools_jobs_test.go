@@ -507,6 +507,86 @@ func TestJobAnswersAreNotLostWhenRoomIsMade(t *testing.T) {
 	}
 }
 
+// A file that lands while the reply waits for it, or after its last word, is the chat's own as much as
+// one that came sooner: kept with a call, so it's among the chat's files and the model's next write over
+// it isn't refused as someone else's. (Dec 20 2026: found in the page, where most files land that way.)
+func TestFilesThatLandWhileItWaitsAreTheChatsOwn(t *testing.T) {
+	_, b := newJobBench(t, pc("a", "FX1", j8))
+	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
+	b.say = func(r submitReq, _ int) genEvent {
+		return genEvent{Type: "done", Content: "```python\nimport bpy\n```", Tokens: 3}
+	}
+	folder, id := t.TempDir(), ""
+	shown := map[string]bool{} // the files the open page was told of, as each round came
+	say := func(msg string, gated bool) SessionMessage {
+		t.Helper()
+		if gated {
+			gate := make(chan struct{})
+			b.mu.Lock()
+			b.gate["a"] = gate
+			b.mu.Unlock()
+			go func() { // once the job is at work, and its engine has had the time to wait for it, or to be done
+				for at := 0; at == 0; time.Sleep(20 * time.Millisecond) {
+					b.mu.Lock()
+					at = b.now["a"]
+					b.mu.Unlock()
+				}
+				time.Sleep(700 * time.Millisecond)
+				close(gate)
+			}()
+		}
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: msg, Model: "engine:fake", Thinking: "off", Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, events := gen.Subscribe()
+		go func() {
+			for ev := range events {
+				if ev.Type == "round" && ev.Round != nil {
+					b.mu.Lock()
+					for _, c := range ev.Round.Calls {
+						for p := range c.Saved {
+							shown[p] = true
+						}
+					}
+					b.mu.Unlock()
+				}
+			}
+		}()
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+		s, err := a.sessions.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Messages[len(s.Messages)-1]
+	}
+	lastCall := func(m SessionMessage) ToolCall {
+		t.Helper()
+		r := m.Rounds[len(m.Rounds)-1]
+		return r.Calls[len(r.Calls)-1]
+	}
+	if c := lastCall(say(`use jobs [{"name":"lion","task":"a head","save_as":"lion.py"}]`, true)); c.Name != "job_results" || c.Saved["lion.py"] == "" {
+		t.Errorf("landed while it waited: %s, %v", c.Name, c.Saved)
+	}
+	if b.mu.Lock(); !shown["lion.py"] {
+		t.Error("the page wasn't told of the file with the call that waited for it")
+	}
+	b.mu.Unlock()
+	if c := lastCall(say(`use onlyjobs [{"name":"late","task":"a head","save_as":"late.py"}]`, true)); c.Name != "start_jobs" || c.Saved["late.py"] == "" {
+		t.Errorf("landed after its last word: %s, %v", c.Name, c.Saved)
+	}
+	for _, f := range []string{"lion.py", "late.py"} {
+		if c := lastCall(say("use write_file "+f+" print(1)", false)); c.Error || !strings.Contains(c.Result, "Wrote "+f) && !strings.Contains(c.Result, f) {
+			t.Errorf("writing over %s: %s", f, c.Result)
+		}
+		if got, _ := os.ReadFile(filepath.Join(folder, f)); string(got) != "print(1)\n" {
+			t.Errorf("%s holds %q", f, got)
+		}
+	}
+}
+
 // Through a real hub, with two computers lending a stand-in Ollama each.
 func TestJobsThroughARealNetwork(t *testing.T) {
 	h := helperTestHub(t)
