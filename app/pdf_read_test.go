@@ -383,14 +383,14 @@ func TestDocsReadAScannedPDF(t *testing.T) {
 
 // Set 8 is set 7's fourteen, the same bytes but for read_file's, which says it reads a PDF's words,
 // and look_at's, which takes a PDF's page; its seeing twin is set 7's but for look_at's; its note
-// counts the fourteen in words of its own, which no older note holds. New chats get it. Fixed from
+// counts the fourteen in words of its own, which no older note holds. Fixed from
 // its first release.
 func TestToolSetEight(t *testing.T) {
 	s := EngineSpec{Name: "Fake Flash"}
 	notes := "Notes the person keeps for their chats follow.\n\nAbout the person (their memory, written by them):\n- I model machines in Blender 5.2"
 	skills := []string{"- platformer: a side view platform game"}
-	if toolSetVersion != toolSetPDF || toolDefTokens != toolDefTokensFor(toolSetPDF) || !slices.Equal(toolSetNames[toolSetPDF], toolSetNames[toolSetScroll]) || !seeingSet(toolSetPDF) {
-		t.Fatalf("new chats: set %d", toolSetVersion)
+	if !slices.Equal(toolSetNames[toolSetPDF], toolSetNames[toolSetScroll]) || !seeingSet(toolSetPDF) {
+		t.Fatalf("set 8's names: %v", toolSetNames[toolSetPDF])
 	}
 	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
 	seven, eight, twin7, twin8 := lines(toolDefsFor(toolSetScroll)), lines(toolDefsFor(toolSetPDF)), lines(toolDefsOf(toolSetScroll, true)), lines(toolDefsOf(toolSetPDF, true))
@@ -459,7 +459,7 @@ func TestToolSetEight(t *testing.T) {
 			t.Errorf("set 7's note took set 8's words (sees %v)", sees)
 		}
 	}
-	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetPDF, nil, "") {
+	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetVersion, nil, "") {
 		t.Error("a new chat's note isn't set 8's")
 	}
 	// Fixed from its first release (Dec 16).

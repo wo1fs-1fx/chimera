@@ -285,6 +285,11 @@ check(!h.includes('data-rail-act="update"') && !h.includes("PDF's page"), `a set
 check(!connectors(eight, onSet(7, fourteen, { note_for: "ds" })).includes("PDF's page"), "a set 7 chat begun on another engine");
 check(rowOf(connectors(eight, onSet(8)), "read_file").includes("reads files, PDFs too"), "read_file's row");
 
+// Tool set 9 (Dec 20) adds start_jobs and job_results: a set 8 chat is offered them by name.
+const sixteen = [...fourteen, "start_jobs", "job_results"], setNine = { ...seven, tool_names: sixteen, tool_set: 9 };
+has(connectors(setNine, onSet(8)), ["It started with 14 tools: updating it adds start_jobs and job_results. "], "a set 8 chat, with a set 9 engine");
+check(!connectors(setNine, onSet(9, sixteen)).includes('data-rail-act="update"') && rowOf(connectors(setNine, onSet(9, sixteen)), "start_jobs").includes("no other computer is lending"), "a set 9 chat, nobody lending");
+
 // ---------- what Compact counts of the pictures (compact.go's compactBefore counts the same) ----------
 const span = (eng, sess, pictures = true) => {
   const strip = (m) => (pictures ? m : { ...m, attached: (m.attached || []).map(({ seen, ...f }) => f), rounds: (m.rounds || []).map((r) => ({ ...r, calls: r.calls.map(({ picture, ...c }) => c) })) });

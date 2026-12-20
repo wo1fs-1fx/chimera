@@ -708,9 +708,9 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	// All the lines a call may give (about 16,000 tokens) don't fit 8K: the reply ends
+	// All the lines a call may give (about 16,000 tokens) don't fit 10K: the reply ends
 	// after the round, cut, with a note.
-	b, logB, _ := toolApp(t, func(s *EngineSpec) { s.Context = 8192; s.MaxTokens = 4096 })
+	b, logB, _ := toolApp(t, func(s *EngineSpec) { s.Context = 10240; s.MaxTokens = 4096 }) // 8K holds too little beside sixteen tools
 	gen2, err := b.gens.Start(chatReq{Message: "use read_all src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
 	if err != nil {
 		t.Fatal(err)

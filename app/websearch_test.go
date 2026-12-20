@@ -885,10 +885,10 @@ func TestEnginesSearchTheWebThemselves(t *testing.T) {
 		t.Fatalf("the search: %s", shortLine(c.Result, 400))
 	}
 	req := lastRequest(t, logPath)
-	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetWeb]) {
+	if names := toolNamesIn(req); !reflect.DeepEqual(names, toolSetNames[toolSetVersion]) {
 		t.Fatalf("offered %v", names)
 	}
-	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentencePDF+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
+	if _, note := msgText(req["messages"].([]any)[0]); !strings.Contains(note, toolsSentenceJobs+": list_files") || !strings.Contains(note, "web_search searches the web (DuckDuckGo's results)") {
 		t.Fatalf("the note:\n%s", note)
 	}
 	_, c = ask(s.ID, "use read_url "+w.site.URL+"/article/mars-moons?a=1")

@@ -23,6 +23,8 @@ attached files Chimera adds after them):
   "crash"   the server exits mid-reply
   "use make_game <JSON>"  asks make_assets for that list, writes game.html while they're
             made, waits with asset_status, then answers (tool set 5)
+  "use jobs <JSON>"  gives start_jobs that list, writes body.py meanwhile, waits with
+            job_results, then answers (tool set 9)
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
             read_file, search_files, look_at, check_page, run_script, web_search,
             read_url, ask_computer;
@@ -153,6 +155,10 @@ def tool_calls_for(words, since):
         return []
     # "use make_game <assets JSON>": ask Chimera for the assets, write a page that loads
     # them while they're made, wait for them, then answer (tool set 5)
+    # "use jobs <jobs JSON>": hand jobs to the other computers, write its own part, wait, answer (tool set 9)
+    if name == "jobs":
+        return [[("start_jobs", {"jobs": arg})], [("write_file", {"path": "body.py", "content": "import bpy\n"})],
+                [("job_results", {"wait_seconds": 120})], []][min(since, 3)]
     if name == "make_game":
         if since == 0:
             try:

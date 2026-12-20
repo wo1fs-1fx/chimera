@@ -2983,6 +2983,9 @@ type engineRun struct {
 	// Assets is what make_assets makes for this reply (engine_tools_assets.go; nil: the
 	// chat's tools can't ask for any).
 	Assets *engineAssets
+	// Jobs is what start_jobs hands to the other computers for this reply (engine_tools_jobs.go;
+	// nil: the chat's tools can't).
+	Jobs *engineJobs
 	// Sees: the chat started seeing pictures (ChatStart.Sees, engine_pictures.go): with set 5's
 	// seeing twin, its pictures go as pictures while its server sees, kept in Pictures (nil:
 	// nowhere to keep them, and it doesn't see).
@@ -3010,6 +3013,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceJobs):
+		return toolSetJobs
 	case strings.Contains(note, toolsSentencePDF):
 		return toolSetPDF
 	case strings.Contains(note, toolsSentenceScroll):
@@ -3249,7 +3254,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	var ts *toolSet
 	if tools {
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, offline: run.Offline, makeFolder: run.MakeFolder,
-			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, outside: adopted,
+			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
 			webBefore: run.ReadWeb, asked: run.Asked}
 		for k, v := range run.Wrote {
@@ -3376,13 +3381,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			status(toolStatus(c.name, c.args, vision))
 			t0 := time.Now()
-			ts.lastFile, ts.lastSum, ts.lastPic = "", "", nil
+			ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
 			result, shown, bad := ts.run(rctx, c.name, c.args)
 			if rctx.Err() != nil {
 				break // Stop: the calls that finished are kept with the round
 			}
 			rec.Calls = append(rec.Calls, ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-				File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic})
+				File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved})
 		}
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})
@@ -3876,13 +3881,15 @@ const (
 	toolsSentenceScroll = "You have these fourteen tools"
 	// Set 8 has them too: words no older note holds (Dec 16).
 	toolsSentencePDF = "Here are your fourteen tools"
+	// Set 9 has sixteen (Dec 20).
+	toolsSentenceJobs = "Here are your sixteen tools"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF:
+	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
@@ -4001,6 +4008,12 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 		count = toolsSentenceScroll
 		if set >= toolSetPDF {
 			count = toolsSentencePDF
+		}
+		if set >= toolSetJobs {
+			count = toolsSentenceJobs
+			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
+				"job_results waits for them and gives what came back. For big work, split off the parts that can be made alone, tell each job exactly what its part has to fit, do the main part yourself meanwhile, " +
+				"and put the parts together and check them once they're back. "
 		}
 		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load, how tall it is and what it looks like: " +
 			"the window at its top, or scrolled to any part of it, or as much of the page as fits in one picture. "
