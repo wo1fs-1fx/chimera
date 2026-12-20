@@ -28,7 +28,7 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 8 since Dec 16 (set 7's tools, with a read_file and a look_at that say they read
+// set 9 since Dec 20 (set 8 and start_jobs, job_results: engine_tools_jobs.go); set 8 since Dec 16 (set 7's tools, with a read_file and a look_at that say they read
 // PDFs: pdf_read.go); set 7 was set 6's tools with a check_page that scrolls and says how
 // tall a page is (Dec 9); set 6 was set 5 and web_search, read_url (Dec 2); set 5 was set 4 and make_assets,
 // asset_status (Nov 30, with the skills that ask for assets listed too); set 4 was set 3 and edit_file; set 3 was set 2 and
@@ -36,7 +36,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetPDF
+const toolSetVersion = toolSetJobs
 
 // ChatStart is what a chat began with.
 type ChatStart struct {

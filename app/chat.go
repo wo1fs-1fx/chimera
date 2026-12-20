@@ -428,6 +428,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
 			if set := run.ToolSet; set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
+				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
+					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
+				}
 			}
 		}
 		// A chat whose note lists the skills hears once when they've changed since.
@@ -725,8 +728,14 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	if run.Assets != nil {
 		run.Assets.ctx = ctx // Stop stops what it asked Chimera to make, too
 	}
+	if run.Jobs != nil {
+		run.Jobs.ctx = ctx // and the jobs it handed to other computers
+	}
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
+	if run.Jobs != nil { // the files other computers are still writing (engine_tools_jobs.go)
+		final = run.Jobs.settle(ctx, final)
+	}
 	if run.Assets != nil { // done once what it asked for is made (engine_tools_assets.go)
 		final = run.Assets.settle(ctx, final)
 	}
@@ -910,6 +919,9 @@ func modelWrote(msgs []SessionMessage) map[string]string {
 			for _, c := range r.Calls {
 				if c.File != "" && c.Sum != "" && !c.Error {
 					out[strings.ToLower(c.File)] = c.Sum
+				}
+				for p, sum := range c.Saved { // what its jobs on other computers wrote
+					out[strings.ToLower(p)] = sum
 				}
 			}
 		}

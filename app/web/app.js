@@ -3212,7 +3212,7 @@ function fillAssistant(el, m) {
   holdCode(body, kept);
   citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
-  if (live && m._assets) meta.innerHTML = `${esc(m._runner || "Sending…")}<span class="assets-line">${esc(m._assets)}</span>`;
+  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(m._runner || "Sending…") + [m._assets, m._jobs].filter(Boolean).map((s) => `<span class="assets-line">${esc(s)}</span>`).join("");
   else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
@@ -3820,6 +3820,7 @@ function liveMessage(el) {
         case "assets": // how the models an engine asked for are coming along, beside what it writes
           m._assets = ev.reason ? `${ev.reason}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}` : "";
           break;
+        case "jobs": m._jobs = ev.reason || ""; break; // the jobs an engine handed to your other computers
         case "folder": // its write_file made the chat a folder: the head and Session show it
           if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
           loadSessions();
@@ -4532,6 +4533,10 @@ function railFiles() {
       const a = c.args || {};
       if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
+      // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
+      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
+      if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
+      if (c.name === "job_results") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
       if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
@@ -4752,6 +4757,8 @@ function railConnectors(eng, task) {
       run_script: ["runs Python or Blender, sandboxed", true],
       check_page: [sees ? "opens its pages in a hidden Chrome and sees a screenshot" : blind ? "opens its pages in a hidden Chrome (it can't see the screenshot now)" : "opens its pages in a hidden Chrome", true],
       ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
+      start_jobs: [offline() ? "off while Offline" : others ? `gives jobs to your ${plural(others, "other computer")} while it goes on` : "no other computer is lending", others > 0],
+      job_results: ["gets what they made", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
     };
     const rows = names.map((n) => { const [how, on] = WHAT[n] || ["", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });

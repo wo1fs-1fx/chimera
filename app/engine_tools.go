@@ -79,6 +79,9 @@ type ToolCall struct {
 	// look_at or check_page in a chat whose engine sees: the picture it showed the model
 	// (its copy kept with the chat), which goes before the result on every later turn.
 	Picture *SentPicture `json:"picture,omitempty"`
+	// Files jobs on other computers had written by then (start_jobs), each with its sum: the
+	// model's own for a later write, as File and Sum are.
+	Saved map[string]string `json:"saved,omitempty"`
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -160,6 +163,14 @@ var engineToolDefsPDF = swapDefs(engineToolDefsScroll, map[string]string{"read_f
 // words for a model that sees, as the older twins have them.
 var engineToolDefsSeesPDF = swapDefs(engineToolDefsPDF, map[string]string{"look_at": lookAtPDFSeeingDef, "check_page": checkPageScrollSeeingDef})
 
+// engineToolDefsJobs is tool set 9 (Dec 20, the user's ask: the other computers work on parts
+// while the engine goes on with its own): set 8's fourteen, the same bytes, then start_jobs and
+// job_results (engine_tools_jobs.go). Fixed from its first release, like the others.
+var engineToolDefsJobs = json.RawMessage(strings.TrimSuffix(string(engineToolDefsPDF), "\n]") + ",\n" + startJobsDef + ",\n" + jobResultsDef + "\n]")
+
+// engineToolDefsSeesJobs is set 9 for a chat whose engine sees pictures.
+var engineToolDefsSeesJobs = swapDefs(engineToolDefsJobs, map[string]string{"look_at": lookAtPDFSeeingDef, "check_page": checkPageScrollSeeingDef})
+
 // engineToolDefsSees is tool set 5 for a chat whose engine sees pictures (Dec 1): set 5's
 // definitions with look_at's and check_page's put in words for a model that sees what they
 // show it (no vision model in between, so no question), the rest the same bytes. It's set
@@ -177,6 +188,12 @@ const (
 	lookAtPDFDef             = `{"type":"function","function":{"name":"look_at","description":"Have a vision model on this computer look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like), or at a page of a PDF there, and answer a question about it. You can't see pictures yourself: ask for what you need to know, such as what it shows, its colours, where things are in it or the words in it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's or the PDF's path in the chat's folder."},"page":{"type":"integer","description":"For a PDF: which page to look at (1 is its first). Default 1."},"question":{"type":"string","description":"What to find out about the picture."}},"required":["path","question"]}}}`
 	lookAtPDFSeeingDef       = `{"type":"function","function":{"name":"look_at","description":"Look at a picture in this chat's folder (PNG, JPEG, WebP, GIF, HEIC, TIFF and the like), or at a page of a PDF there: it's shown to you with what this gives back, as a copy at most 1,024 pixels across, so very small details and writing may be lost (read_file gives a PDF's words). An SVG is code: read it with read_file.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The picture's or the PDF's path in the chat's folder."},"page":{"type":"integer","description":"For a PDF: which page to look at (1 is its first). Default 1."}},"required":["path"]}}}`
 	checkPageScrollSeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL) and how tall it is, with a screenshot of it shown to you: of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."}},"required":["path"]}}}`
+)
+
+// Set 9's start_jobs and job_results (Dec 20).
+const (
+	startJobsDef  = `{"type":"function","function":{"name":"start_jobs","description":"Give jobs to models on the person's other computers and go on working while they do them: it answers at once, each computer does one job at a time, and job_results gives what came back. Use it to split big work into parts that can be made alone, such as each piece of a Blender model or each section of a site, while you do the main part. The other models see only a job's words and the files you send with it (no pictures, not this chat), so give each one the names, sizes, units and places its part has to fit. Called with no jobs, it lists the computers that can take some, with their models and speeds.","parameters":{"type":"object","properties":{"jobs":{"type":"array","description":"The jobs, all that can be done at the same time.","items":{"type":"object","properties":{"name":{"type":"string","description":"A short name for it, like \"lion-head\"."},"task":{"type":"string","description":"The whole job, with everything the other model needs to know."},"files":{"type":"array","items":{"type":"string"},"description":"Text files from this chat's folder to send with it, by path, like a brief every part has to follow."},"save_as":{"type":"string","description":"Where to save the file it writes, in this chat's folder, like \"heads/lion.py\": you don't have to write it out again. Text files only. Leave it out to get its answer as words."},"computer":{"type":"string","description":"Which computer, by its name. Default: shared out over the ones that are free."},"model":{"type":"string","description":"Which of its models. Default: its best one."}},"required":["name","task"]}}},"required":["jobs"]}}}`
+	jobResultsDef = `{"type":"function","function":{"name":"job_results","description":"What start_jobs' jobs gave back: each one's answer (given once, unless you ask by name), where its file was saved, or why it wasn't done. With wait_seconds it waits up to that long for them.","parameters":{"type":"object","properties":{"wait_seconds":{"type":"number","description":"How long to wait, up to 900. Default 0: how they are now."},"wait_for":{"type":"string","enum":["all","any"],"description":"Wait for all of them (the default), or only until one more is over."},"names":{"type":"array","items":{"type":"string"},"description":"Only these jobs. Default: all."}},"required":[]}}}`
 )
 
 // seeingDefs is a set's definitions with look_at's and check_page's lines swapped for the
@@ -207,10 +224,10 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 8 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 9 have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
@@ -224,6 +241,7 @@ const (
 	toolSetWeb    = 6 // and web_search, read_url (Dec 2)
 	toolSetScroll = 7 // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
 	toolSetPDF    = 8 // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
+	toolSetJobs   = 9 // and start_jobs, job_results (Dec 20)
 )
 
 var toolSetNames = map[int][]string{
@@ -235,11 +253,14 @@ var toolSetNames = map[int][]string{
 	toolSetWeb:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 	toolSetScroll: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 	toolSetPDF:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
+	toolSetJobs:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetJobs:
+		return engineToolDefsJobs
 	case toolSetPDF:
 		return engineToolDefsPDF
 	case toolSetScroll:
@@ -272,6 +293,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetJobs:
+			return engineToolDefsSeesJobs
 		case toolSetPDF:
 			return engineToolDefsSeesPDF
 		case toolSetScroll:
@@ -353,6 +376,10 @@ type toolSet struct {
 	lastFile, lastSum string
 	// assets is what this reply asks Chimera to make (make_assets; nil: it can't).
 	assets *engineAssets
+	// jobs is what this reply hands to the other computers (start_jobs; nil: it can't), and
+	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
+	jobs      *engineJobs
+	lastSaved map[string]string
 	// outside: the engine was started outside Chimera (a server already on its port, which
 	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
 	outside bool
@@ -441,6 +468,10 @@ type toolArgs struct {
 	ReplaceAll flexBool `json:"replace_all"`
 	// make_assets (asset_status takes wait_seconds)
 	Assets json.RawMessage `json:"assets"`
+	// start_jobs; job_results takes wait_seconds too
+	Jobs    json.RawMessage `json:"jobs"`
+	Names   json.RawMessage `json:"names"`
+	WaitFor string          `json:"wait_for"`
 	// web_search and read_url
 	Query      string  `json:"query"`
 	MaxResults flexInt `json:"max_results"`
@@ -529,6 +560,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and
 // whether the call failed.
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
+	ts.lastSaved = ts.jobs.takeSaved(ts)
 	ts.calls++
 	if ts.calls > toolCallsMax {
 		return fmt.Sprintf("Not run: this reply has made %d tool calls, the most one reply can. Answer with what you have.", toolCallsMax),
@@ -572,6 +604,10 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		return ts.makeAssets(a)
 	case "asset_status":
 		return ts.assetStatus(ctx, a)
+	case "start_jobs":
+		return ts.startJobs(ctx, a)
+	case "job_results":
+		return ts.jobResults(ctx, a)
 	case "web_search":
 		return ts.webSearchTool(ctx, a)
 	case "read_url":
@@ -625,6 +661,13 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 			return "Waiting for the assets…"
 		}
 		return "Seeing how the assets are going…"
+	case "start_jobs":
+		return "Handing jobs to your other computers…"
+	case "job_results":
+		if a.WaitSeconds > 0 {
+			return "Waiting for your other computers…"
+		}
+		return "Seeing how the jobs are going…"
 	case "web_search":
 		return fmt.Sprintf("Searching the web for %q…", shortLine(cleanQuery(a.Query), 60))
 	case "read_url":

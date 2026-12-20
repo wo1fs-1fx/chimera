@@ -225,6 +225,17 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("web_search", map[string]any{"query": arg}))
 				case f[1] == "read_url" && len(since) == 0:
 					calls = append(calls, one("read_url", map[string]any{"url": arg}))
+				case f[1] == "onlyjobs" && len(since) == 0: // "use onlyjobs <JSON>": hand them out and answer
+					calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+				case f[1] == "jobs" && len(since) < 3: // "use jobs <JSON>": hand them out, write, wait, answer
+					switch len(since) {
+					case 0:
+						calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+					case 1:
+						calls = append(calls, one("write_file", map[string]any{"path": "body.py", "content": "import bpy\n"}))
+					default:
+						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60}))
+					}
 				case f[1] == "make_game" && len(since) < 3: // "use make_game <assets JSON>": ask, write, wait, answer
 					switch len(since) {
 					case 0:
@@ -748,7 +759,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentencePDF + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceJobs + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
