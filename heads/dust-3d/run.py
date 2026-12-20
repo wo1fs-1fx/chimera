@@ -9,7 +9,7 @@ one. A program that doesn't build is written again, sampled this time, up to `tr
 preview picture and the program come back; change a number in the program and build it again for a variant.
 
 It needs only the standard library. Environment: DUST_DIR (the folder of Dust's GGUF and its vision projector,
-default /Volumes/EnvoyStripe/Dust-9B/gguf), DUST_MODEL and DUST_MMPROJ (files, else found in DUST_DIR),
+default ~/chimera-tools/dust-9b/gguf), DUST_MODEL and DUST_MMPROJ (files, else found in DUST_DIR),
 DUST_LLAMA_SERVER (llama.cpp's llama-server, default ~/chimera-tools/llama.cpp-nemochonk/build/bin/llama-server),
 SAND3D_DIR (the folder holding sand3d/, default ~/chimera-tools/sand3d/v1.7.0).
 """
@@ -17,7 +17,7 @@ import base64, http.client, json, os, random, re, shutil, signal, struct, subpro
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
-DIR = os.path.expanduser(os.environ.get("DUST_DIR") or "/Volumes/EnvoyStripe/Dust-9B/gguf")
+DIR = os.path.expanduser(os.environ.get("DUST_DIR") or "~/chimera-tools/dust-9b/gguf")
 SERVER = os.path.expanduser(os.environ.get("DUST_LLAMA_SERVER") or "~/chimera-tools/llama.cpp-nemochonk/build/bin/llama-server")
 SAND3D = os.path.expanduser(os.environ.get("SAND3D_DIR") or "~/chimera-tools/sand3d/v1.7.0")
 OLDEST = (4, 5)          # Sand3D runs on bpy 4.5 (Python 3.11) and 5.2 (Python 3.13)
