@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"strings"
@@ -284,10 +285,22 @@ func readCapped(full string, max int64) ([]byte, error) {
 // picturesAsWords is the reply's note when a message's pictures went as words to a model that
 // doesn't see them, or can't be sent them: why, and what it got instead.
 func picturesAsWords(why string, files []AttachedFile) string {
+	lines, detailed := 0, 0 // in detail: the message asks for something made like them (describe.go)
 	for _, f := range files {
 		if f.Shows != "" {
-			return "The pictures went as words: " + why + ", so it was told what each shows, as a vision model on this computer saw it."
+			lines++
 		}
+		if f.ShowsDetail != "" {
+			detailed++
+		}
+	}
+	switch {
+	case detailed > 0 && detailed == lines:
+		return "The pictures went as words: " + why + ", so it was told what each shows in detail, as a vision model on this computer saw it, since your message asks for something made like them."
+	case detailed > 0:
+		return fmt.Sprintf("The pictures went as words: %s, so it was told what each shows, as a vision model on this computer saw it (%d of them in detail, since your message asks for something made like them).", why, detailed)
+	case lines > 0:
+		return "The pictures went as words: " + why + ", so it was told what each shows, as a vision model on this computer saw it."
 	}
 	return "The pictures went as words: " + why + ", so it got only what Chimera could read from each (its kind and size)."
 }

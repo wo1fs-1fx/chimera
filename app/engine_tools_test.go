@@ -331,7 +331,7 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	if !strings.HasSuffix(res, "GB is free). That's unlikely to change before this reply ends, so don't call look_at again in it. "+
 		"Go on without what the picture shows, and say in your answer that it wasn't looked at. "+
 		"If the person wants it looked at, they can press Stop on Fake Flash and attach the picture to a new message: before Fake Flash starts again, "+
-		"Chimera has qwen3.8:27b write one line on what it shows (not an answer to your question), which comes with that message.") {
+		"Chimera has qwen3.8:27b write one line on what it shows, or describe it in detail when the message asks for something made like it (not an answer to your question), which comes with that message.") {
 		t.Fatalf("no room: %q", res)
 	}
 	for _, not := range []string{"right now", "check_page", "ask_computer"} {
@@ -352,7 +352,7 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 	// A picture Chimera described before: its line to go on with, and nothing about attaching it
 	// again, which would bring back the same line.
 	seen, sum := seenCacheFor(a.dataDir), fileSum(filepath.Join(folder, "logo.png"))
-	seen.put("qwen3.8:27b", sum, "logo, orange on see-through: a fox's head.")
+	seen.put("qwen3.8:27b", sum, false, seenItem{Line: "logo, orange on see-through: a fox's head."})
 	if res, _, _ := toolCall(t, &toolSet{app: a, engine: "Fake Flash", folder: folder}, "look_at", `{"path": "logo.png"}`); !strings.HasSuffix(res,
 		" so don't call look_at again in it. Chimera had qwen3.8:27b describe it before, when it was attached here or in another chat: "+
 			"\"What it shows: logo, orange on see-through: a fox's head.\" That line is all there is of it now, the same whatever the question, "+
@@ -361,7 +361,7 @@ func TestLookAtUsesTheVisionModelOnlyWithRoom(t *testing.T) {
 		t.Fatalf("no room, described before: %q", res)
 	}
 	seen.mu.Lock()
-	delete(seen.items, seenKey("qwen3.8:27b", sum))
+	delete(seen.items, seenKey("qwen3.8:27b", sum, false))
 	seen.mu.Unlock()
 	if n, _ := e.asked(); n != 0 {
 		t.Fatal("it asked the vision model without room for it")

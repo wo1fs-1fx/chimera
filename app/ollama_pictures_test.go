@@ -63,8 +63,12 @@ func newPicOllama(t *testing.T) *picOllama {
 			defer o.mu.Unlock()
 			if req["stream"] == false {
 				o.looks = append(o.looks, req)
-				json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"role": "assistant",
-					"content": `{"shows":"a red circle on white","kind":"illustration","words":"","tone":"light","text_space":"around the circle"}`}, "done": true})
+				content := `{"shows":"a red circle on white","kind":"illustration","words":"","tone":"light","text_space":"around the circle"}`
+				if strings.Contains(fmt.Sprint(req["format"]), "subject") { // in detail (describe.go)
+					b, _ := json.Marshal(eyesDetail)
+					content = string(b)
+				}
+				json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"role": "assistant", "content": content}, "done": true})
 				return
 			}
 			if req["format"] != nil { // "should a Head do this?": yes when the request is to make something

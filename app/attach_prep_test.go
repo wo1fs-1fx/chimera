@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image/color"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,12 +17,29 @@ import (
 )
 
 // eyes is a stand-in Ollama with qwen3.8:27b: it answers every picture with the
-// same description and counts what it's asked.
+// same description (in detail when it's asked for that: eyesDetail, or detail when
+// set) and counts what it's asked, keeping each request as it came.
 type eyes struct {
 	mu      sync.Mutex
 	asked   int
 	unloads int
+	bodies  []string
+	detail  string // what it answers when asked in detail ("": eyesDetail)
 	srv     *httptest.Server
+}
+
+// eyesDetail is the stand-in's description in detail.
+var eyesDetail = describeDetailAnswer{
+	Subject:     "A white compact track loader with a black cab and a wide black bucket",
+	Kind:        "cut-out",
+	View:        "Three-quarter view of its front and left side, from about the cab's floor; it faces right and a little towards the camera",
+	Parts:       []string{"bucket: wide, black steel, at the front on the right, on the ground", "cab: a boxy black frame with mesh windows, on top in the middle", "tracks: black rubber, under the body", "cab: a boxy black frame with mesh windows, on top in the middle"},
+	Proportions: "The tracks are about as long as the machine is tall; the bucket is a little wider than the tracks",
+	Colours:     []string{"white #F2F2F0: the body and the arms", "black #1C1C1C: the cab, the tracks and the bucket"},
+	Materials:   "Glossy painted steel, matte rubber tracks, a little wear on the bucket's edge",
+	Words:       "",
+	Hidden:      "The right side and the back, most likely like the left",
+	Setting:     "A plain white background, soft light from the top left, a faint shadow under the tracks",
 }
 
 func newEyes(t *testing.T) *eyes {
@@ -46,16 +64,22 @@ func newEyes(t *testing.T) *eyes {
 			}
 			w.Write([]byte(`{"done":true}`))
 		case "/api/chat":
-			var req struct {
-				Messages []struct {
-					Images []string `json:"images"`
-				} `json:"messages"`
-			}
-			json.NewDecoder(r.Body).Decode(&req)
+			body, _ := io.ReadAll(r.Body)
 			e.mu.Lock()
 			e.asked++
+			e.bodies = append(e.bodies, string(body))
+			detail := e.detail
 			e.mu.Unlock()
-			w.Write([]byte(`{"message":{"role":"assistant","content":"{\"shows\":\"an orange stock picker\",\"kind\":\"render\",\"words\":\"\",\"tone\":\"mixed\",\"text_space\":\"the empty right side\"}"}}`))
+			if !strings.Contains(string(body), `"subject"`) {
+				w.Write([]byte(`{"message":{"role":"assistant","content":"{\"shows\":\"an orange stock picker\",\"kind\":\"render\",\"words\":\"\",\"tone\":\"mixed\",\"text_space\":\"the empty right side\"}"}}`))
+				return
+			}
+			if detail == "" {
+				b, _ := json.Marshal(eyesDetail)
+				detail = string(b)
+			}
+			b, _ := json.Marshal(map[string]any{"message": map[string]any{"role": "assistant", "content": detail}})
+			w.Write(b)
 		}
 	}))
 	t.Cleanup(e.srv.Close)
@@ -68,12 +92,24 @@ func (e *eyes) counts() (int, int) {
 	return e.asked, e.unloads
 }
 
+// requests is what it was asked, each request as it came.
+func (e *eyes) requests() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.bodies...)
+}
+
 // prepApp is an engine app (engines_test.go) with the stand-in Ollama and Blender.
 func prepApp(t *testing.T) (*App, string, *eyes, func(string, []byte) chatAttachment) {
+	return prepAppWith(t, nil)
+}
+
+// prepAppWith is prepApp with its engine's spec changed by edit.
+func prepAppWith(t *testing.T, edit func(*EngineSpec)) (*App, string, *eyes, func(string, []byte) chatAttachment) {
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, "Documents"), 0o755)
 	t.Setenv("HOME", home)
-	a, logPath := engineApp(t, nil)
+	a, logPath := engineApp(t, edit)
 	e := newEyes(t)
 	a.ollama = NewOllamaMonitor(a, e.srv.URL)
 	a.sysMu.Lock()

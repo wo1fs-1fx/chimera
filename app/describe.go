@@ -21,6 +21,14 @@ package main
 // All of that is for engines that read only text. A chat whose engine sees pictures
 // (Dec 1: Qwen3.8 Flash Next with its vision projector) is shown the pictures
 // themselves instead: engineCopy makes the copy it gets, from the same readers.
+//
+// The line is for a picture a page will use. A message that asks for something made like
+// what its pictures show (asksForLikeness: recreate, model, design, copy or match it) gets
+// its first few described in detail instead (Dec 11: for "make the skid steer model designed
+// more like this attached photo", qwen4-uncensored:q8, which can't see, got only "A white and
+// black compact track loader with a front bucket, shown in profile", and it was a three-quarter
+// view): where the camera is, every part and where it sits, rough proportions, colours with hex
+// codes, materials and finish, any writing, and what the view hides (describeDetailPrompt).
 
 import (
 	"bytes"
@@ -38,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -49,10 +58,22 @@ import (
 
 const (
 	describeMax    = 40              // pictures looked at in one message
-	describeTime   = 3 * time.Minute // for all of them
+	describeTime   = 3 * time.Minute // for all of them, those described in detail too
 	describeEach   = 90 * time.Second
 	describePx     = 1024
 	describePixMax = 60_000_000 // bigger pictures are shrunk by sips first, or skipped
+	// Described in detail, for a message that asks for something made like them: the first
+	// describeDetailMax pictures of the list, fewer when the engine's window has room for
+	// fewer (describeDetailRoom characters each, out of its TextBudget). On the Studio one took
+	// qwen3.8:27b 12.8 s (Dec 11, a 1500 × 1500 photo, 2,301 characters; its line 4-6 s), so
+	// four fit in describeTime with room to spare on a slower Mac; each may take
+	// describeDetailEach, and answer in up to describeDetailTokens tokens, kept to
+	// describeDetailChars characters.
+	describeDetailMax    = 4
+	describeDetailRoom   = 3000
+	describeDetailEach   = 2 * time.Minute
+	describeDetailTokens = 1600
+	describeDetailChars  = 4500
 	// For an engine that sees: the pictures shown with one message (a numbered run or a
 	// turntable counts once, by its first frame), and how long making their copies may take.
 	showMax  = 6
@@ -80,9 +101,41 @@ type describeAnswer struct {
 	TextSpace string `json:"text_space"`
 }
 
-// seenCache remembers what pictures showed, by their bytes and the model that looked
-// (describe-cache.json in the data folder), so a folder attached again, in this chat
-// or another, isn't looked at again.
+// The description in detail, for a message that asks for something made like what the picture
+// shows. Left and right are the picture's own, so the view can't be read the other way round.
+const describeDetailSystem = "You describe pictures in detail for someone who can't see them and has to make what they show, as a 3D model, a drawing or a page that looks just like it. Be concrete and plain, say only what you can see, and give your best estimate where you must."
+
+const describeDetailPrompt = `Describe this picture in detail, so someone who can't see it can make what it shows look just like it. Say left and right as they are in the picture.
+- subject: what it shows, in one sentence: the main thing or scene and what kind of thing it is (a make or model only if it's written on it).
+- kind: photo, cut-out (one thing on its own, no background), logo, illustration, render, screenshot, icon, pattern or other.
+- view: where the camera is: which sides of the main thing face it (front, back, left or right side, top), how far it's turned (head-on, three-quarter, in profile), from how high (above, eye level, below), how near and how wide the lens looks, which way the main thing faces in the picture, and what the edges cut off.
+- parts: every part you can see, big and small (down to lights, handles, buttons, labels, hoses, grilles and mesh), each once, the biggest first: what it is, its shape, where it is relative to the parts around it, its colour and what it's made of.
+- proportions: the rough sizes of the main parts against each other, and how long, wide and tall the whole thing is, one against another (as ratios, or "about as tall as…").
+- colours: each main colour once, as a name, a hex code (your best estimate) and where it is, like "white #F2F2F0: the body".
+- materials: what each kind of surface looks made of and its finish (matte or glossy paint, bare, brushed or worn metal, rubber, glass, plastic, fabric, wood…), with any dirt, wear or reflections.
+- words: every writing, number or logo on it, exactly as written, with where it is, or "" if there are none.
+- hidden: what this view can't show (the far side, underneath, behind, what's cut off) and what it most likely looks like there, said as a guess.
+- setting: the background, the ground, and the light: where it comes from, hard or soft, and the shadows.
+Write each part and colour once, in all at most about 500 words.`
+
+var describeDetailFormat = json.RawMessage(`{"type":"object","properties":{"subject":{"type":"string"},"kind":{"type":"string","enum":["photo","cut-out","logo","illustration","render","screenshot","icon","pattern","other"]},"view":{"type":"string"},"parts":{"type":"array","items":{"type":"string"}},"proportions":{"type":"string"},"colours":{"type":"array","items":{"type":"string"}},"materials":{"type":"string"},"words":{"type":"string"},"hidden":{"type":"string"},"setting":{"type":"string"}},"required":["subject","kind","view","parts","proportions","colours","materials","words","hidden","setting"]}`)
+
+type describeDetailAnswer struct {
+	Subject     string   `json:"subject"`
+	Kind        string   `json:"kind"`
+	View        string   `json:"view"`
+	Parts       []string `json:"parts"`
+	Proportions string   `json:"proportions"`
+	Colours     []string `json:"colours"`
+	Materials   string   `json:"materials"`
+	Words       string   `json:"words"`
+	Hidden      string   `json:"hidden"`
+	Setting     string   `json:"setting"`
+}
+
+// seenCache remembers what pictures showed, by their bytes, the model that looked and how
+// (a line, or in detail), in describe-cache.json in the data folder, so a folder attached
+// again, in this chat or another, isn't looked at again.
 type seenCache struct {
 	mu    sync.Mutex
 	path  string
@@ -90,14 +143,19 @@ type seenCache struct {
 	dirty bool
 }
 
+// seenItem is what a picture shows: its line, and when it was described in detail, that
+// description (the line then sums it up: it has no room for a heading).
 type seenItem struct {
-	Line string    `json:"line"`
-	At   time.Time `json:"at"`
+	Line   string    `json:"line"`
+	Detail string    `json:"detail,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 const (
-	seenCacheMax    = 5000
-	describeVersion = "1" // raise it when the prompt changes, so pictures are looked at again
+	seenCacheMax = 5000
+	// Raise it when a prompt changes, so pictures are looked at again. 2 (Dec 11): the key
+	// names how it was described, a line or in detail (version 1's lines are kept as lines).
+	describeVersion = "2"
 )
 
 var seenCaches = struct {
@@ -115,23 +173,47 @@ func seenCacheFor(dataDir string) *seenCache {
 	if b, err := os.ReadFile(c.path); err == nil {
 		_ = json.Unmarshal(b, &c.items)
 	}
+	for k, it := range c.items {
+		if strings.HasPrefix(k, describeVersion+" ") {
+			continue
+		}
+		// Version 1's were all lines, asked for as a line still is, byte for byte, so they're
+		// kept as lines; anything older is never asked for again.
+		if rest, ok := strings.CutPrefix(k, "1 "); ok && it.Line != "" {
+			if _, have := c.items[describeVersion+" line "+rest]; !have {
+				c.items[describeVersion+" line "+rest] = it
+			}
+		}
+		delete(c.items, k)
+		c.dirty = true
+	}
 	seenCaches.m[dataDir] = c
 	return c
 }
 
-func seenKey(model, sum string) string { return describeVersion + " " + model + " " + sum }
-
-func (c *seenCache) get(model, sum string) (string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	it, ok := c.items[seenKey(model, sum)]
-	return it.Line, ok && it.Line != ""
+// seenKey is a picture's place in the cache: the version, how it was described ("line" or
+// "detail"), the model and the picture's SHA-256.
+func seenKey(model, sum string, detail bool) string {
+	how := "line"
+	if detail {
+		how = "detail"
+	}
+	return describeVersion + " " + how + " " + model + " " + sum
 }
 
-func (c *seenCache) put(model, sum, line string) {
+// get is what model said a picture shows, as a line, or in detail (then with its line too).
+func (c *seenCache) get(model, sum string, detail bool) (seenItem, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.items[seenKey(model, sum)] = seenItem{Line: line, At: time.Now().UTC()}
+	it, ok := c.items[seenKey(model, sum, detail)]
+	return it, ok && it.Line != "" && (!detail || it.Detail != "")
+}
+
+func (c *seenCache) put(model, sum string, detail bool, it seenItem) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	it.At = time.Now().UTC()
+	c.items[seenKey(model, sum, detail)] = it
 	c.dirty = true
 	if len(c.items) > seenCacheMax { // the oldest go
 		keys := make([]string, 0, len(c.items))
@@ -651,6 +733,164 @@ func askDescribe(ctx context.Context, client *OllamaClient, model string, data [
 		return ans, errors.New("it said nothing about it")
 	}
 	return ans, nil
+}
+
+// askDescribeDetail asks the vision model to describe one picture in detail (data as for
+// askDescribe), for a message that asks for something made like it.
+func askDescribeDetail(ctx context.Context, client *OllamaClient, model string, data []byte, filled string) (describeDetailAnswer, error) {
+	var ans describeDetailAnswer
+	prompt := describeDetailPrompt
+	if filled != "" {
+		prompt += fmt.Sprintf(describeFilled, filled)
+	}
+	reply, err := client.ChatImageN(ctx, model, describeDetailSystem, prompt, data, describeDetailFormat, describeDetailTokens)
+	if err != nil {
+		return ans, err
+	}
+	if err := json.Unmarshal([]byte(reply), &ans); err != nil {
+		return ans, errors.New("its answer wasn't readable") // cut off at describeDetailTokens, say
+	}
+	if strings.TrimSpace(ans.Subject) == "" || detailText(ans) == "" {
+		return ans, errors.New("it said nothing about it")
+	}
+	return ans, nil
+}
+
+// asksForLikeness says whether a message's words ask for something made like what its pictures
+// show: recreated, modelled, designed, copied or matched, or built in 3D (three.js, Blender, a
+// 3D model), where the picture is what to follow. Then they're described in detail. A picture
+// a page will use isn't ("build a website with this as its hero picture"), nor one asked about
+// ("what's in this photo?"), nor "like" as in liking ("I'd like this page darker").
+func asksForLikeness(words string) bool {
+	s := strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("’", "'", "‘", "'").Replace(words))), " ")
+	for _, re := range likenessRes {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	for _, re := range likeRes {
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			before := strings.Fields(s[:m[0]])
+			if len(before) == 0 || !liker(before[len(before)-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The words that ask for a likeness, said in lowercase on one line.
+var likenessRes = []*regexp.Regexp{
+	// making it again
+	regexp.MustCompile(`\b(?:re-?creat|replicat|reproduc|remak|imitat|mimic|emulat|resembl|vectori[sz])\w*|\bclon(?:e|es|ed|ing)\b`),
+	// looking like it: "make it look more like the photo", "this is what it should look like"
+	regexp.MustCompile(`\b(?:look|looks|looking|looked|appear|appears)(?: \w+){0,2} like\b`),
+	// matching it, copying its look, the same as it, like it in some way
+	regexp.MustCompile(`\b(?:match|matches|matching|matched) (?:this|that|these|those|it|them|the|its|my|your)\b`),
+	regexp.MustCompile(`\bcop(?:y|ies|ying|ied) (?:the |this |that |its |their )?(?:look|style|design|shape|layout|colou?rs?|proportions|details?)\b`),
+	regexp.MustCompile(`\b(?:copy|replica|clone|recreation|reproduction|rendition|version|model|mock-?up|likeness|look-?alike) of (?:this|that|these|those|it|them)\b`),
+	regexp.MustCompile(`\bsame as (?:in )?(?:this|that|these|those|the|my|your|it|them)\b|\bexactly the same\b|\bidentical\b|\bspitting image\b|\bsimilar\b|\bas close as (?:possible|you can)\b`),
+	regexp.MustCompile(`\b(?:based|modell?ed|designed|patterned) (?:on|off|after) (?:this|that|these|those|the|my|your|it|them)\b|\binspired by\b|\b(?:true|faithful|accurate) to\b`),
+	regexp.MustCompile(`\bin the style of\b|\b(?:as|for) (?:a |the |my |your )?(?:visual )?reference\b|\breference (?:photo|picture|image|pic|shot|render|sheet|drawing)s?\b`),
+	// asking for it in detail: "view this screenshot; then describe it in detail"
+	regexp.MustCompile(`\bin (?:great |more |full |fine )?detail\b`),
+	regexp.MustCompile(`\bcloser to (?:this|that|the|my|your)(?: \w+){0,2} (?:photo|picture|image|pic|reference|original|real (?:thing|one))\b`),
+	// drawing it, or making what's in it: "build the car in this picture", "a site from this screenshot"
+	regexp.MustCompile(`\b(?:draw|paint|sketch|illustrate|trace|sculpt) (?:this|that|these|those|it|them)\b|\b(?:as|in|into) (?:an? )?(?:svg|vector)\b`),
+	regexp.MustCompile(`\b(?:build|make|create|design|model|sculpt|draw|paint|code|render)\b(?: \S+){0,4} in (?:this|that|these|those|the|my|your)(?: \S+)? (?:photo|picture|image|pic|screenshot|render|drawing|sketch)s?\b`),
+	regexp.MustCompile(`\b(?:build|make|create|design|code)\b(?: \S+){0,4} (?:from|off|after) (?:this|that|these|those|the|my|your)(?: \S+)? (?:screenshot|mock-?up|wireframe|design|sketch|drawing|blueprint|layout|template)s?\b`),
+	regexp.MustCompile(`\b(?:build|make|create|design|model|code)\b(?: \S+){0,2} (?:one|some|a pair) of (?:these|those|them)\b`),
+	// in 3D: three.js, Blender, a 3D model (not "3D printing")
+	regexp.MustCompile(`\b(?:three\.?js|three js|webgl|blender|babylon(?:\.?js)?|unreal engine|godot)\b|\bin 3d\b|\b3d (?:model|models|modell?ing|scene|version|replica|copy|asset|object|print|render|mesh|game)\b`),
+	regexp.MustCompile(`\bmodel (?:it|this|that|these|those|them|one)\b|\bmodell?(?:ed|ing)\b|\b(?:sculpt\w*|low[- ]?poly|voxel\w*|mesh|meshes|gltf|glb|cad)\b`),
+}
+
+// "like this", "like the attached photo": a likeness unless the word before says liking it.
+var likeRes = []*regexp.Regexp{
+	regexp.MustCompile(`\blike (?:this|that|these|those)\b`),
+	regexp.MustCompile(`\blike (?:the|my|your|its|their|in the|on the|in my|in this|in that)(?: \S+){0,2} (?:photo|picture|image|pic|screenshot|shot|reference|ref|render|drawing|sketch|example|original|attachment|one|ones|design|model|version)s?\b`),
+}
+
+// liker is a word before "like" that makes it liking: "I'd like this", "do you like this?".
+func liker(w string) bool {
+	w = strings.Trim(w, `,.;:!?"()`)
+	switch w {
+	case "i", "we", "you", "they", "he", "she", "would", "do", "does", "did", "don't", "doesn't", "didn't",
+		"really", "also", "still", "to", "might", "may", "will", "won't", "feel", "feels", "felt", "u", "ya":
+		return true
+	}
+	return strings.HasSuffix(w, "'d")
+}
+
+// detailLine sums a description in detail up as a line, as showsLine writes one (the tone
+// measured when it was), with no words and no room for a heading: those are in the detail, or
+// not asked.
+func detailLine(ans describeDetailAnswer, tone string) string {
+	return showsLine(describeAnswer{Shows: ans.Subject, Kind: ans.Kind}, tone)
+}
+
+// detailText is a description in detail as the model is told it, a part to a line:
+//
+//	View: …
+//	Parts:
+//	- …
+//	Proportions: …
+//	Colours (the hex codes are estimates):
+//	- …
+//	Materials and finish: …
+//	Writing on it: …
+//	Not seen from here: …
+//	Background and light: …
+//
+// A list's item said twice goes once, and the whole is kept to describeDetailChars, ending at a
+// line ("" when it says nothing).
+func detailText(ans describeDetailAnswer) string {
+	var lines []string
+	say := func(head, s string, n int) {
+		if s = strings.TrimSuffix(shortLine(s, n), "."); s != "" {
+			if !strings.HasSuffix(s, "…") {
+				s += "."
+			}
+			lines = append(lines, head+": "+upperFirst(s))
+		}
+	}
+	list := func(head string, items []string, most int) {
+		seen := map[string]bool{}
+		var out []string
+		for _, it := range items {
+			it = strings.TrimLeft(strings.TrimSuffix(shortLine(it, 240), "."), "-•* ")
+			if it == "" || seen[strings.ToLower(it)] || len(out) == most {
+				continue
+			}
+			seen[strings.ToLower(it)] = true
+			out = append(out, "- "+it)
+		}
+		if len(out) > 0 {
+			lines = append(append(lines, head+":"), out...)
+		}
+	}
+	say("View", ans.View, 700)
+	list("Parts", ans.Parts, 30)
+	say("Proportions", ans.Proportions, 600)
+	list("Colours (the hex codes are estimates)", ans.Colours, 12)
+	say("Materials and finish", ans.Materials, 600)
+	if w := shortLine(ans.Words, 300); strings.Trim(w, `"' .`) != "" && !strings.EqualFold(strings.Trim(w, `"' .`), "none") {
+		lines = append(lines, "Writing on it: "+w)
+	}
+	say("Not seen from here", ans.Hidden, 600)
+	say("Background and light", ans.Setting, 500)
+	out := ""
+	for _, l := range lines {
+		if len(out)+len(l)+1 > describeDetailChars {
+			out += "\n…"
+			break
+		}
+		if out != "" {
+			out += "\n"
+		}
+		out += l
+	}
+	return out
 }
 
 // showsLine is what the model is told a picture shows: "photo, light: a branch

@@ -1594,22 +1594,32 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 	if len(others) > 0 {
 		b.WriteString(" Nothing else can look for you meanwhile: " + strings.Join(others, ", and ") + ".")
 	}
-	seen := ""
+	// What Chimera's descriptions keep for it: in detail (for a message that asked for something
+	// made like it) before a line, which says less. A PDF's page has neither.
+	var seen seenItem
 	if t.page == 0 && ts.app != nil && ts.app.dataDir != "" {
 		if sum := fileSum(t.full); sum != "" {
-			seen, _ = seenCacheFor(ts.app.dataDir).get(model, sum)
+			c := seenCacheFor(ts.app.dataDir)
+			if it, ok := c.get(model, sum, true); ok {
+				seen = it
+			} else if it, ok := c.get(model, sum, false); ok {
+				seen = it
+			}
 		}
 	}
 	switch {
 	case t.page > 0:
 		b.WriteString(" Go on without how the page looks (read_file gives its words), and say in your answer that it wasn't looked at.")
-	case seen != "":
+	case seen.Detail != "":
+		// As below, with the description in detail after its line.
+		fmt.Fprintf(&b, " Chimera had %s describe it in detail before, when it was attached here or in another chat to a message asking for something made like it: \"What it shows: %s.\" In detail:\n%s\nThat description is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen.Line), "."), seen.Detail)
+	case seen.Line != "":
 		// Attaching it again would bring back the same line (the cache), so no Stop for that.
-		fmt.Fprintf(&b, " Chimera had %s describe it before, when it was attached here or in another chat: \"What it shows: %s.\" That line is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen), "."))
+		fmt.Fprintf(&b, " Chimera had %s describe it before, when it was attached here or in another chat: \"What it shows: %s.\" That line is all there is of it now, the same whatever the question, so it isn't an answer to yours, and attaching the picture again would only bring it back. Go on with it, and say what it can't tell you.", model, strings.TrimSuffix(strings.TrimSpace(seen.Line), "."))
 	case ts.outside:
 		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. %s was started outside Chimera, which can't stop it to make room for %s.", ts.engine, model)
 	default:
-		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. If the person wants it looked at, they can press Stop on %s and attach the picture to a new message: before %s starts again, Chimera has %s write one line on what it shows (not an answer to your question), which comes with that message.", ts.engine, ts.engine, model)
+		fmt.Fprintf(&b, " Go on without what the picture shows, and say in your answer that it wasn't looked at. If the person wants it looked at, they can press Stop on %s and attach the picture to a new message: before %s starts again, Chimera has %s write one line on what it shows, or describe it in detail when the message asks for something made like it (not an answer to your question), which comes with that message.", ts.engine, ts.engine, model)
 	}
 	return b.String()
 }
