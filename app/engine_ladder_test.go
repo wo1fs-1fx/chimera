@@ -149,6 +149,42 @@ func TestTheVersionsOfOneModelMakeALadder(t *testing.T) {
 	}
 }
 
+// A cable pair (cable_pair.go) is a ladder of its own, even when an engine here loads the same
+// file: it runs on a second computer's memory, so a chat goes on it only when the person picks it.
+func TestACablePairIsALadderOfItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model.gguf")
+	engines, _ := json.Marshal([]EngineSpec{{ID: "solo", Name: "Solo", Command: []string{"x"}, Port: freePort(t), Context: 32768, MaxContext: 65536, ModelPaths: []string{model}}})
+	pairs, _ := json.Marshal(cableSaved{Pairs: []PairSpec{{ID: "both", Name: "Both", Model: model, Peer: "b", PeerName: "FX1", Share: 40, Port: freePort(t), Context: 131072}}})
+	for name, b := range map[string][]byte{"engines.json": engines, "pairs.json": pairs} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(a.engines.StopAll)
+	if s, ok := a.engines.Spec("both"); !ok || s.Pair == nil || s.ModelPaths[0] != model {
+		t.Fatalf("the pair's engine: %+v", s)
+	}
+	for id, want := range map[string]string{"solo": "solo@32K solo@64K", "both": "both@128K"} {
+		var got []string
+		for _, r := range a.engines.ladder(id, false) {
+			got = append(got, fmt.Sprintf("%s@%dK", r.ID, r.Window/1024))
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("%s: %s, want %s", id, g, want)
+		}
+	}
+	if a.engines.SameModel("solo", "both") {
+		t.Error("a chat on one would keep its work on the other")
+	}
+	for _, v := range a.engines.Views() {
+		if v.ID == "both" && (v.Grows || v.Family != "") {
+			t.Errorf("the page would offer the pair as a version of the other: %+v", v)
+		}
+	}
+}
+
 // fakeCmd stands in for a running server's command in tests that never start one.
 func fakeCmd() *exec.Cmd { return &exec.Cmd{} }
 

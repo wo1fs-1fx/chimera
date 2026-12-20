@@ -481,7 +481,7 @@ func NewEngineManager(app *App, dataDir string) *EngineManager {
 	m := &EngineManager{app: app, path: filepath.Join(dataDir, "engines.json"), logs: filepath.Join(dataDir, "engines"),
 		sets: filepath.Join(dataDir, "engine-settings.json"), settings: map[string]engineSetting{}, modelMax: map[string]int{}, reading: map[string]time.Time{},
 		engines: map[string]*engine{},
-		blind: map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{}, turns: map[string]chan struct{}{},
+		blind:   map[string]blindStart{}, rereads: map[string]chan struct{}{}, rereadAt: map[string]time.Time{}, turns: map[string]chan struct{}{},
 		client: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}}
 	m.reloadLocked()
 	return m
