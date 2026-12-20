@@ -1,10 +1,22 @@
 # Mixxer (a Head built into Chimera)
 
-Mixxer turns a song into an audio-reactive 3D music visualizer (Blender inside, macOS on Apple silicon) and knows a
-lot about a song. This Head lets any chat reach it on a Mac that has Mixxer: Chimera installs it by itself when it
-starts on a Mac with a Mixxer checkout (with `agent/toolkit`) in `~/Desktop/Mixxer`, `~/Mixxer`,
-`~/Documents/Mixxer`, `~/Developer/Mixxer` or `$MIXXER_HOME`, and a built `Mixxer.app` (in that folder,
-`/Applications` or `~/Applications`).
+[chimeraMX](https://github.com/wo1fs-1fx/chimeraMX), called Mixxer before its version 57, turns a song into an
+audio-reactive 3D music visualizer (Blender inside, macOS on Apple silicon) and knows a lot about a song. This Head,
+which keeps the old name, lets any chat reach it on a Mac that has it.
+
+## What it needs
+
+Chimera installs the Head by itself when it starts on a Mac with both of these:
+
+- **The chimeraMX folder with its toolkit** (`agent/toolkit`), on the Desktop or in your home, Documents or Developer
+  folder. It can be called `chimeraMX` (a clone), `chimeraMX-main` (GitHub's zip, unpacked) or `Mixxer`. If it is
+  anywhere else, name it in `$MIXXER_HOME`.
+- **The app built from it**: `ChimeraMX.app`, or `Mixxer.app` from before version 57, in that folder, `/Applications`
+  or `~/Applications`. If it is anywhere else, name it in `$MIXXER_APP`.
+
+**The public chimeraMX doesn't come with the toolkit yet** (version 57, December 2026). You can build and use the app
+from it, but until a version has `agent/toolkit`, a fresh copy has nothing for this Head to run: Chimera doesn't
+install the Head beside it, and says why in its log (`chimera.log` in the data folder).
 
 ## What to ask
 
@@ -20,24 +32,25 @@ Name the song in the words (a chat can attach only pictures to a Head). One job 
 | "envelopes of Wraith at 60 fps", "kick and bass curves of Wraith" | per-frame curves as JSON, for pages and games |
 | "the stems of Wraith", "an instrumental of Wraith", "the vocals of Wraith", "six stems of Wraith" | AAC (.m4a) files |
 
-Songs are looked up by name in Mixxer's Demo folder and the folders in `song-folders.txt` (beside this file; Chimera
+Songs are looked up by name in chimeraMX's Demo folder and the folders in `song-folders.txt` (beside this file; Chimera
 keeps your edits). A transparent overlay is too big for a chat (ProRes 4444): make it with `mixxer` on the Mac.
 
 ## How it runs
 
 `run.py` calls the `mixxer` toolkit (`agent/toolkit/mixxer`, guide in `MIXXER_TOOLS.md` there) once or twice per job,
-with `--home` in this Head's cache (`plugin-cache/mixxer/home` in Chimera's data folder), so nothing of your own
-Mixxer folders is written; your Mixxer runtime (stem splitter, beat tracker, weights) is linked in to be read. Jobs
-that open Mixxer for a render or stems run one at a time on a Mac; song facts don't wait for them.
+with `--home` in this Head's cache (`plugin-cache/mixxer/home` in Chimera's data folder), so nothing is written in
+chimeraMX's own folders (still called Mixxer, in your Library, Movies and Music); its runtime there (stem splitter,
+beat tracker, weights) is linked in to be read. Jobs that open chimeraMX for a render or stems run one at a time on a
+Mac; song facts don't wait for them.
 
 Chimera runs it in its sandbox with `"network": "local-ports"`: no internet, your home folder hidden except the
-folders its probe names (the Mixxer folder, Mixxer.app, Mixxer's runtime, the song folders), and only two ports on
-this Mac: the run's own (`CHIMERA_PORT`, where the Mixxer it opens listens) and Ollama's 11434. Chimera's own ports,
-other Mixxer and Blender doors and Unix sockets are refused.
+folders its probe names (the chimeraMX folder, its app, its runtime, the song folders), and only two ports on this
+Mac: the run's own (`CHIMERA_PORT`, where the chimeraMX it opens listens) and Ollama's 11434. Chimera's own ports,
+other chimeraMX and Blender doors and Unix sockets are refused.
 
 Lending: the Head is **not lent** to other people in the pool until you switch it on in Settings -> Heads (your own
 computers use it either way). Lent, it gives each job up to 2 hours of this Mac's GPU, and the songs in its song
 folders to whoever asks.
 
-When Chimera stops a job (Stop, or 20 s before it gives up), the toolkit stops its render and closes its Mixxer, and
-the Head stops whatever is left on its port.
+When Chimera stops a job (Stop, or 20 s before it gives up), the toolkit stops its render and closes its chimeraMX,
+and the Head stops whatever is left on its port.
