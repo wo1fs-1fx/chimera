@@ -862,6 +862,42 @@ func TestAPageThatIsMostlyAListGoesAsItsList(t *testing.T) {
 // Engines search and read pages themselves (tool set 6): a search's results come back quoted and
 // numbered; a page is read from a link the person gave or an earlier result gave, never from one
 // that came from nowhere or a local address; switched off says so; new chats' note and tools say so.
+// An Offline chat stays off the web with an engine too, as Settings and the guide say: its web tools
+// say why, and nothing goes out, neither the words of a search nor a visit to a page the person named.
+func TestAnEnginesOfflineChatStaysOffTheWeb(t *testing.T) {
+	w := newWebStandIns(t)
+	a, _ := engineApp(t, nil)
+	link := w.site.URL + "/article/mars-moons"
+	first := func(msg string, offline bool) ToolCall {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{Message: msg, Model: "engine:fake", Thinking: "off", Offline: offline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		r := s.Messages[len(s.Messages)-1]
+		if len(r.Rounds) == 0 || len(r.Rounds[0].Calls) == 0 {
+			t.Fatalf("%q made no call: %+v", msg, r)
+		}
+		return r.Rounds[0].Calls[0]
+	}
+	for msg, want := range map[string]string{"use web_search mars moons": "Didn't search the web: Offline", "use read_url " + link: "Didn't read a page: Offline"} {
+		if c := first(msg, true); !c.Error || c.Shown != want || !strings.Contains(c.Result, "set this chat to Offline") {
+			t.Errorf("%q Offline: %+v", msg, c)
+		}
+	}
+	if searched, read := w.asked(); len(searched)+len(read) != 0 {
+		t.Fatalf("an Offline chat reached the web: searched %q, read %q", searched, read)
+	}
+	// The same two in a chat that isn't Offline go out, so the stand-ins would have seen them.
+	first("use web_search mars moons", false)
+	first("use read_url "+link, false)
+	if searched, read := w.asked(); len(searched) != 1 || len(read) != 1 {
+		t.Fatalf("not Offline: searched %q, read %q", searched, read)
+	}
+}
+
 func TestEnginesSearchTheWebThemselves(t *testing.T) {
 	w := newWebStandIns(t)
 	a, logPath := engineApp(t, nil)
