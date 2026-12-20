@@ -529,7 +529,7 @@ check(ctx.vmcBriefSent(since, chat.sess.compact) && !ctx.vmcBriefSent(old, chat.
 // their tokens (they went only to a model that takes them), in an engine's chat only while it sees.
 let seesNow = false;
 const cmp = new Function("$$", "chat", "railSess", "S", "chatSees", '"use strict";\n' + line("const PICS_LINE_TOKENS = ")
-  + part("// ---- what the brief takes of the window (vmc_chat_brief.go) ----", "// ---- a round, opened ----") + fn("function compactSpan(") + "\nreturn { compactSpan };")(
+  + part("// ---- what the brief takes of the window (vmc_chat_brief.go) ----", "// ---- a round, opened ----") + fn("function spanTokens(") + fn("function compactSpan(") + "\nreturn { compactSpan };")(
   (s) => (s === "#messages .msg" ? msgEls : []), chat, () => chat.sess, { engines: [{ id: "flash" }] }, () => seesNow);
 const u = (content, at, more = {}) => ({ role: "user", content, at, ...more });
 const chatOf = (b2, b4) => put([u("start", "2026-12-14T19:00:00Z"), reply(1), u("the cab", "2026-12-14T20:00:00Z", b2), reply(2), u("the boom", "2026-12-14T22:00:00Z", b4), reply(3), u("the tracks", "2026-12-14T23:00:00Z"), reply(4)]);

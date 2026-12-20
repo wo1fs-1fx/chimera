@@ -122,6 +122,11 @@ type SessionMessage struct {
 	EditLine    string `json:"edit_line,omitempty"`
 	Edits       string `json:"edits,omitempty"`
 	EditsFailed string `json:"edits_failed,omitempty"`
+	// LeftOut: about how many tokens of earlier thinking, tool results and file contents an
+	// engine's reply was sent without, to make room (engine_compact.go); the chat keeps them all.
+	LeftOut int `json:"left_out,omitempty"`
+	// Compacted: the chat's middle was summed up for this reply (engine_ladder.go).
+	Compacted bool `json:"compacted,omitempty"`
 }
 
 // SessionFile is a file kept with a chat (in sessions/files/<chat>/<id>).
@@ -162,6 +167,10 @@ type Session struct {
 	// need it, and Chimera searches for them before the reply (web_chat.go): on by default since
 	// Dec 2, so a chat that had "web" (on) from before is on as it was, and one without it is now.
 	NoWeb bool `json:"no_web,omitempty"`
+	// AutoCompact: Auto compact is on for this chat (the switch under Session → Context, the user's
+	// ask, Dec 17 2026): every reply has it compacted first when there's enough beyond its newest
+	// AutoCompact exchanges, the one answered counted, to sum up (compact.go). 0: off.
+	AutoCompact int `json:"auto_compact,omitempty"`
 }
 
 type SessionSummary struct {

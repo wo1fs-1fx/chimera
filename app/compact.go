@@ -113,8 +113,8 @@ func shortenForSummary(s string, max int) string {
 
 // compactTranscript is what the summarizer reads: the earlier summary, if the chat was
 // compacted before, then the messages in order, newest kept fullest. Older ones past the
-// budget shrink to their first line.
-func compactTranscript(sess *Session, from, upto int) string {
+// budget (characters) shrink to their first line.
+func compactTranscript(sess *Session, from, upto, budget int) string {
 	type part struct{ head, body string }
 	var parts []part
 	for i := from; i < upto; i++ {
@@ -150,7 +150,6 @@ func compactTranscript(sess *Session, from, upto int) string {
 		}
 		parts = append(parts, part{fmt.Sprintf("### Message %d, %s", i+1, who), body})
 	}
-	budget := compactReadMax
 	out := make([]string, len(parts))
 	for i := len(parts) - 1; i >= 0; i-- { // newest first, while there's room
 		full := parts[i].head + "\n\n" + shortenForSummary(parts[i].body, compactMsgMax)
@@ -254,6 +253,30 @@ func (a *App) compactModelNow(ctx context.Context) (ModelInfo, error) {
 // noRoomError is compactModel's error when a running engine holds the memory the summary's model needs.
 type noRoomError struct{ error }
 
+// compactSentMost is about how many tokens messages[from:upto] take as the chat sends them now, at
+// most: compactBefore's count, with, in an engine's chat, the thinking and tool rounds of the replies,
+// which go to the engine again until its window fills (keepsReplyWork). A compaction asked for (the
+// switch) sums up at least compactAskedLeast of it, only into less, and says it stood for that much.
+func (a *App) compactSentMost(sess *Session, from, upto int) int {
+	n := a.compactBefore(sess, upto) - a.compactBefore(sess, from)
+	if st := sess.Start; st == nil || st.Engine == "" {
+		return n // another model's chat: its replies go as their words
+	}
+	for _, m := range sess.Messages[from:upto] {
+		if m.Role != "assistant" {
+			continue
+		}
+		n += estimateTokens(m.Thinking)
+		for _, r := range m.Rounds {
+			n += estimateTokens(r.Thinking + r.Text + r.PickUp)
+			for _, c := range r.Calls {
+				n += estimateTokens(c.Name+string(c.Args)+c.Result) + 16
+			}
+		}
+	}
+	return n
+}
+
 // compactBefore is what a chat's messages 2 to upto take as the chat sends them. The pictures an
 // engine was shown go as the chat's own engine is to get them next (RunWith): as pictures while
 // it sees, else as the lines in their place; a call's picture only with the chat's tools, which
@@ -308,16 +331,136 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 	return before
 }
 
+// summaryWriter writes a chat's summary from what the summarizer is given (compactPrompt and the
+// chat's middle), at most maxTokens long.
+type summaryWriter func(ctx context.Context, msgs []ChatMessage, maxTokens int) (string, error)
+
+// compactBy is who writes a summary (compactChatWith). With no write, a model in this computer's
+// Ollama (compactModel), as Compact this chat has it. A chat that no longer fits the biggest window
+// its model has here is compacted by itself (engine_ladder.go): write is its engine, model its name,
+// readMax the most of the chat it reads (characters: what its window holds), and reply the reply
+// being written meanwhile (its GenID), which the chat is compacted for.
+type compactBy struct {
+	write   summaryWriter
+	model   string
+	readMax int
+	reply   string
+	asked   bool // the person asked for it (Auto compact, or a message that asks)
+	auto    bool // asked for by the chat's Auto compact (Session.AutoCompact)
+	manual  bool // asked for by hand (Compact this chat…): however little, as long as it comes out shorter
+	keep    int  // asked for: the newest exchanges kept whole, the one being answered counted (0: Chimera's pick)
+	// started is told the name of the model writing the summary as it begins (the status says so).
+	started func(model string)
+}
+
+// keeps is how many of the newest exchanges a compaction keeps whole, tried in turn: the person's
+// pick when they asked for one with it (the switch's Keep whole), else two, or one when two leave
+// nothing to sum up.
+func (by compactBy) keeps() []int {
+	if by.asked && by.keep > 0 {
+		return []int{by.keep}
+	}
+	return []int{compactKeepDefault, 1}
+}
+
+// msgSpan names messages 2 to upto (counted from 1) in a note: "messages 2 to 9", or "message 2".
+func msgSpan(from, upto int) string {
+	if upto-from <= 1 {
+		return fmt.Sprintf("message %d", from+1)
+	}
+	return fmt.Sprintf("messages %d to %d", from+1, upto)
+}
+
+// compactSumOut is the room a summary has (tokens), and compactSumNeed about the window its writer
+// needs: what it reads at most, the chat's first message, the prompt, and the summary.
+const (
+	compactSumOut  = 3000
+	compactSumNeed = compactReadMax/3 + 2000 + compactSumOut + 512
+	// compactLeast is the least of a chat a compaction by itself sums up (tokens): a shorter part
+	// isn't worth a summary, and it keeps fewer exchanges whole instead (autoCompact).
+	compactLeast = 2000
+	// compactAskedLeast is the least a compaction the person asked for (the switch) sums up: a
+	// summary of less would come out about as long as what it stands for.
+	compactAskedLeast = 1000
+)
+
 // compactChat writes a chat's summary and keeps it, leaving its first message and its newest
 // keep exchanges whole.
 func (a *App) compactChat(ctx context.Context, id string, keep int) (*Compaction, error) {
+	return a.compactChatWith(ctx, id, keep, compactBy{})
+}
+
+// compactChatWith is compactChat with the summary written by by.
+func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compactBy) (*Compaction, error) {
 	sess, err := a.sessions.Get(id)
 	if err != nil {
 		return nil, errors.New("no such chat")
 	}
+	part, err := a.compactPartOf(sess, keep, by)
+	if err != nil {
+		return nil, err
+	}
+	from, upto := part.from, part.upto
+	name, budget := by.model, compactReadMax
+	if by.write == nil {
+		defer a.engines.HoldTypingStarts()() // typing starts no engine while the summary's model works
+		m, err := a.compactModelNow(ctx)
+		if err != nil {
+			return nil, err
+		}
+		name = m.Name
+	} else if by.readMax > 0 {
+		budget = min(budget, by.readMax)
+	}
+	if by.started != nil {
+		by.started(name)
+	}
+	msgs := []ChatMessage{
+		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
+		{Role: "user", Content: "The chat's first message, kept as it is (for context only, don't summarize it):\n\n" + shortenForSummary(sess.Messages[0].Content, 4000) +
+			"\n\n---\n\nThe messages to summarize:\n\n" + compactTranscript(sess, from, upto, budget)},
+	}
+	sctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	var out string
+	if by.write != nil {
+		out, err = by.write(sctx, msgs, compactSumOut)
+	} else {
+		out, err = a.ollama.Client().ChatPlain(sctx, name, msgs, map[string]any{"temperature": 0.2, "num_ctx": 32768, "num_predict": compactSumOut})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s couldn't write the summary: %v", name, err)
+	}
+	out = strings.TrimSpace(out)
+	if len([]rune(out)) < 200 || !strings.Contains(out, "## ") {
+		return nil, fmt.Errorf("%s's summary came out too short to use, so nothing was changed", name)
+	}
+	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: name, At: time.Now(), Before: part.before}
+	c.After = estimateTokens(c.text()) + 64
+	if by.asked && c.After >= part.sentNow {
+		return nil, fmt.Errorf("%s's summary came out no shorter than the messages it would stand for (about %s tokens), so nothing was changed", name, fmtNum(part.sentNow))
+	}
+	if _, err := a.sessions.Update(id, func(s *Session) {
+		if len(s.Messages) >= upto { // the chat didn't shrink meanwhile
+			s.Compact = c
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// compactPart is what a compaction sums up: messages[from:upto] (from past an earlier summary, which
+// is read with them), about before tokens as they'd go whole, and for one asked for, sentNow as they go now.
+type compactPart struct{ from, upto, before, sentNow int }
+
+// compactPartOf is what compacting sess, keeping its newest keep exchanges whole, would sum up, or why
+// there's nothing to: a reply still being written, nothing between, compacted there already, or (asked
+// for) too little for a summary to come out shorter.
+func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart, error) {
 	for _, m := range sess.Messages {
-		if m.Status == "pending" {
-			return nil, errors.New("a reply is still being written in this chat: compact it when that's done")
+		if m.Status == "pending" && (by.reply == "" || m.GenID != by.reply) {
+			return compactPart{}, errors.New("a reply is still being written in this chat: compact it when that's done")
 		}
 	}
 	if keep < 0 {
@@ -332,49 +475,56 @@ func (a *App) compactChat(ctx context.Context, id string, keep int) (*Compaction
 	upto := len(sess.Messages)
 	if keep > 0 {
 		if len(users) <= keep {
-			return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
+			return compactPart{}, errors.New("there's nothing between the first message and the ones kept whole yet")
 		}
 		upto = users[len(users)-keep]
 	}
 	if upto < 2 {
-		return nil, errors.New("there's nothing between the first message and the ones kept whole yet")
+		return compactPart{}, errors.New("there's nothing between the first message and the ones kept whole yet")
 	}
 	from := 1
 	if c := sess.Compact; c != nil && c.Upto <= upto {
 		from = c.Upto // the earlier summary is read with what came after it
 		if from >= upto {
-			return nil, errors.New("this chat is already compacted up to there")
+			return compactPart{}, errors.New("this chat is already compacted up to there")
 		}
 	}
-	defer a.engines.HoldTypingStarts()() // typing starts no engine while the summary's model works
-	m, err := a.compactModelNow(ctx)
-	if err != nil {
-		return nil, err
+	sentNow := 0 // asked for: about what the part to be summed up takes as it's sent now, at most
+	if by.asked {
+		fresh := a.compactSentMost(sess, from, upto)
+		if fresh < compactAskedLeast && !by.manual {
+			if from > 1 {
+				return compactPart{}, fmt.Errorf("only about %s tokens have come since it was last compacted, too little to sum up yet", fmtNum(fresh))
+			}
+			verb := "are"
+			if upto-from <= 1 {
+				verb = "is"
+			}
+			return compactPart{}, fmt.Errorf("%s %s only about %s tokens, too little to sum up yet", msgSpan(1, upto), verb, fmtNum(fresh))
+		}
+		sentNow = fresh
+		if c := sess.Compact; c != nil && from > 1 {
+			sentNow += c.After // the earlier summary, summed up again with them
+		}
 	}
 	before := a.compactBefore(sess, upto)
-	msgs := []ChatMessage{
-		{Role: "system", Content: fmt.Sprintf(compactPrompt, compactWords)},
-		{Role: "user", Content: "The chat's first message, kept as it is (for context only, don't summarize it):\n\n" + shortenForSummary(sess.Messages[0].Content, 4000) +
-			"\n\n---\n\nThe messages to summarize:\n\n" + compactTranscript(sess, from, upto)},
+	if by.write != nil && !by.asked && before < compactLeast {
+		return compactPart{}, errors.New("too little of the chat to sum up there")
 	}
-	sctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
-	defer cancel()
-	out, err := a.ollama.Client().ChatPlain(sctx, m.Name, msgs, map[string]any{"temperature": 0.2, "num_ctx": 32768, "num_predict": 3000})
+	if by.asked { // what it stands for, with the replies' work, which goes until it's summed up
+		before = max(before, a.compactSentMost(sess, 1, upto))
+	}
+	return compactPart{from: from, upto: upto, before: before, sentNow: sentNow}, nil
+}
+
+// compactWorth says whether compacting chat id before reply, keeping its newest keep exchanges whole
+// (the one answered counted), has enough to sum up: Auto compact asks before each reply, and goes on
+// without a word when it hasn't.
+func (a *App) compactWorth(id string, keep int, reply string) error {
+	sess, err := a.sessions.Get(id)
 	if err != nil {
-		return nil, fmt.Errorf("%s couldn't write the summary: %v", m.Name, err)
+		return err
 	}
-	out = strings.TrimSpace(out)
-	if len([]rune(out)) < 200 || !strings.Contains(out, "## ") {
-		return nil, fmt.Errorf("%s's summary came out too short to use, so nothing was changed", m.Name)
-	}
-	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: m.Name, At: time.Now(), Before: before}
-	c.After = estimateTokens(c.text()) + 64
-	if _, err := a.sessions.Update(id, func(s *Session) {
-		if len(s.Messages) >= upto { // the chat didn't shrink meanwhile
-			s.Compact = c
-		}
-	}); err != nil {
-		return nil, err
-	}
-	return c, nil
+	_, err = a.compactPartOf(sess, keep, compactBy{asked: true, keep: keep, reply: reply})
+	return err
 }

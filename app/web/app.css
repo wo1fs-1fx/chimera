@@ -777,14 +777,132 @@ details.tool-call.err > summary { color: var(--amber); }
 .ctx-legend li i { width: 10px; height: 10px; border-radius: 2px; }
 .ctx-legend li b { color: var(--silver); font-weight: 520; font-variant-numeric: tabular-nums; }
 .ctx-legend li em { font-style: normal; color: var(--lead); text-align: right; font-variant-numeric: tabular-nums; }
-.ctx-compact { margin-top: 12px; }
+/* ---------- compaction, in 8-bit (the user's ask, Dec 17 2026) ----------
+   ChimeraLink's language in the compaction's purple: 16-px pixel icons (.chi, crisp edges), and lights
+   of 2-px blocks a pixel apart that step a whole block at a time, never glide. */
+:root { --room: #c7b8e6; --room-hi: #efe8ff; --room-dim: rgba(199, 184, 230, .14); --room-edge: rgba(199, 184, 230, .3); --room-wash: rgba(199, 184, 230, .07); }
+.chi { inline-size: 16px; block-size: 16px; flex: none; display: inline-block; vertical-align: -3px; fill: currentColor; shape-rendering: crispEdges; }
+.cpip { inline-size: 12px; block-size: 12px; flex: none; }
+.cpip-ring { fill: var(--room-dim); }
+.cpip-core { fill: var(--room-hi); }
+.cpip.lit .cpip-ring, .cpip.armed .cpip-ring { fill: var(--room); }
+.cpip.armed .cpip-ring { animation: cpip-blink 1.6s steps(1, end) infinite; }
+@keyframes cpip-blink { 50% { opacity: .18; } }
+
+/* Session → Context: a card of two parts that each fold away, Compacted (or Compact now) and Auto
+   compact, the chat drawn a column an exchange */
+.ctx-compact { margin-top: 14px; }
 .ctx-compact .rail-note { margin-top: 0; }
-/* a compacted chat: what goes as the summary is dimmed, and a line says where it ends */
-.msg.compacted { opacity: .6; transition: opacity .15s; }
+.cc { display: grid; padding: 4px 12px; border-radius: var(--r-unit); background: var(--well); border: 1px solid var(--edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35); transition: border-color .4s steps(4), box-shadow .4s steps(4); }
+.cc.armed { border-color: var(--room-edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), 0 0 0 3px rgba(199, 184, 230, .07), 0 0 18px rgba(199, 184, 230, .08); }
+.cc-sec { display: grid; gap: 10px; padding: 10px 0 12px; }
+.cc-sec + .cc-sec { border-top: 1px solid var(--edge-soft); }
+.cc-sec.folded { padding-bottom: 10px; }
+.cc-sec.folded .cc-sec-body { display: none; }
+.cc-sec-body { display: grid; gap: 10px; }
+.cc-sec-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.cc-sec-head > .chi, .cc-sec-head > .cpip, .cc-switch > .chi { color: var(--room); }
+.cc-sec-head > .cpip { margin: 0 2px; }
+.cc-switch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.cc-sec-title { flex: 1; min-width: 0; display: grid; font-size: 13.5px; font-weight: 600; font-stretch: 112%; line-height: 1.25; color: var(--silver); }
+.cc-sec-title small { font-size: 12px; font-weight: 450; font-stretch: 100%; color: var(--pewter); }
+.cc-auto.on .cc-sec-title small { color: var(--room); }
+.cc-switch input:checked { background: rgba(199, 184, 230, .22); border-color: rgba(199, 184, 230, .6); }
+.cc-switch input:checked::after { background: linear-gradient(180deg, #f6f2ff, #cdbfea); }
+/* the fold: the Session sections' chevron, in a small button */
+.cc-fold { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-chip); background: none; color: var(--pewter); cursor: pointer; }
+.cc-fold::after { content: ""; width: 6px; height: 6px; opacity: .7; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.cc-fold[aria-expanded="false"]::after { transform: rotate(-45deg); }
+.cc-fold:hover { color: var(--silver); background: rgba(255, 255, 255, .05); }
+.cc-fold:focus-visible { outline: 2px solid var(--room); outline-offset: 1px; }
+.cc-say { margin: 0; font-size: 12px; line-height: 1.45; color: var(--pewter); }
+.cc-acts { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.cc-acts .btn.small { min-height: 26px; padding: 3px 9px; font-size: 12px; }
+/* the chat, a column an exchange: your message over its reply */
+.cc-strip { display: flex; align-items: flex-end; gap: 2px; height: 27px; padding: 5px 7px; border-radius: var(--r-chip); background: #101214; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55); overflow: hidden; }
+.cc-col { flex: 1 1 0; max-width: 12px; min-width: 2px; height: 17px; display: grid; grid-template-rows: 1fr 1fr; gap: 1px; }
+.cc-col i, .cc-legend i { display: block; background: #3a3f45; }
+.cc-col i.none { background: transparent; }
+.cc-col i.whole, .cc-legend i.whole { background: #6d747b; }
+.cc-col i.keep, .cc-legend i.keep { background: #e9ecef; box-shadow: 0 0 5px rgba(233, 236, 239, .35); }
+.cc-col i.sum, .cc-legend i.sum { background: var(--room); box-shadow: 0 0 5px rgba(199, 184, 230, .5); }
+.cc-col i.old, .cc-legend i.old { background: #6f6491; }
+.cc-col i.new, .cc-legend i.new { background: none; box-shadow: inset 0 0 0 1px var(--silver); }
+.cc-col i.next { background: none; box-shadow: inset 0 0 0 1px rgba(218, 221, 224, .3); }
+.cc.armed .cc-col i.new { animation: cc-blink 1.2s steps(1, end) infinite; }
+@keyframes cc-blink { 50% { box-shadow: inset 0 0 0 1px transparent; } }
+.cc-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: -4px; font-size: 11px; color: var(--lead); }
+.cc-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.cc-legend i { flex: none; width: 6px; height: 6px; }
+.cc-what { margin: 0; font-size: 12px; line-height: 1.45; color: var(--pewter); }
+.cc-what b { color: var(--silver); font-weight: 560; }
+.cc-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.cc-label { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; font-stretch: 112%; color: var(--lead); }
+.cc-segs { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-chip); background: #101214; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55); }
+.cc-seg { min-width: 28px; height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: var(--pewter); font: inherit; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.cc-seg:hover { color: var(--silver); background: rgba(255, 255, 255, .05); }
+.cc-seg.on { color: #191520; background: var(--room); box-shadow: 0 0 10px rgba(199, 184, 230, .3); }
+.cc-seg:focus-visible { outline: 2px solid var(--room); outline-offset: 1px; }
+.cc-keep-words { flex: 1 1 100%; font-size: 11.5px; color: var(--lead); }
+.cp-live { display: inline-flex; align-items: center; gap: 2px; color: var(--room); }
+.cp-live .room-anim { margin: -4px 8px -4px 0; }
+
+/* Under the message box while Auto compact is on: its light, Keep whole, and Turn off */
+.compact-armed { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 8px 7px 11px; border-radius: var(--r-ctl); background: var(--room-wash); border: 1px solid var(--room-edge); color: var(--room); font-size: 12.5px; }
+.ca-text { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ca-text b { font-weight: 600; font-stretch: 106%; color: #e6def8; }
+.ca-sub::before { content: "·"; margin-right: 8px; color: var(--room-edge); }
+.ca-keep { appearance: none; -webkit-appearance: none; margin: 0 2px; padding: 0 13px 0 2px; border: 0; border-bottom: 1px dashed var(--room-edge); border-radius: 0; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%23c7b8e6' d='M1 2h6v1h-6zM2 3h4v1h-4zM3 4h2v1h-2z'/%3E%3C/svg%3E") right 1px center / 8px 8px no-repeat; color: var(--room-hi); font: inherit; cursor: pointer; }
+.ca-keep:focus-visible { outline: 2px solid var(--room); outline-offset: 2px; }
+@supports (field-sizing: content) { .ca-keep { field-sizing: content; } } /* as wide as the choice, not the longest one */
+.ca-keep option { color: var(--silver); background: var(--panel); }
+.ca-off { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 6px; border-radius: var(--r-chip); border: 1px solid var(--room-edge); background: none; color: var(--room); font: inherit; font-size: 12px; cursor: pointer; }
+.ca-off:hover { background: rgba(199, 184, 230, .12); color: var(--room-hi); }
+.ca-off .chi { inline-size: 14px; block-size: 14px; vertical-align: 0; }
+
+/* A compacted chat: what goes as the summary is dimmed, and a line of blocks says where it ends */
+.msg.compacted { opacity: .55; transition: opacity .15s; }
 .msg.compacted:hover { opacity: 1; }
-.compact-mark { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 8px 12px; border-radius: 9px; border: 1px dashed rgba(179, 157, 219, .5); color: #c7b8e6; font-size: 12.5px; }
-.compact-mark span { flex: 1; min-width: 0; }
-.compact-mark .link { color: #c7b8e6; }
+.compact-mark { display: flex; align-items: center; gap: 10px; margin: 4px 0; color: var(--room); font-size: 12px; }
+.cm-dots { flex: 1 1 16px; min-width: 12px; height: 2px; background: linear-gradient(90deg, var(--room-edge) 2px, transparent 2px) 0 0 / 5px 2px repeat-x; }
+.cm-chip { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 12px; border-radius: var(--r-ctl); background: var(--room-wash); border: 1px solid var(--room-edge); }
+.cm-text b { font-weight: 600; font-stretch: 108%; color: #e6def8; }
+.cm-acts { display: inline-flex; gap: 10px; }
+.compact-mark .link { color: var(--room); }
+.compact-mark .link:hover { color: var(--room-hi); }
+
+/* A reply that made room (engine_compact.go, engine_ladder.go): a panel headed like a pixel label */
+.msg .note.room { padding: 9px 12px 10px; border-radius: var(--r-ctl); background: var(--room-wash); border: 1px solid var(--room-edge); color: #d9cff0; line-height: 1.5; }
+.msg .note.room::before { content: "Made room"; display: block; margin-bottom: 4px; padding-left: 24px; min-height: 16px; line-height: 16px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23c7b8e6' d='M4 1h2v1h-2zM10 1h2v1h-2zM5 2h2v1h-2zM9 2h2v1h-2zM6 3h4v1h-4zM7 4h2v1h-2zM2 6h12v1h-12zM2 8h12v1h-12zM2 10h12v1h-12zM7 12h2v1h-2zM6 13h4v1h-4zM5 14h2v1h-2zM9 14h2v1h-2zM4 15h2v1h-2zM10 15h2v1h-2z'/%3E%3C/svg%3E") left center / 16px 16px no-repeat; font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; font-stretch: 112%; color: var(--room); }
+.ctx-leftout { color: var(--room); }
+
+/* Making room, beside a live reply's status (engine_ladder.go): the light above, 23 px so each block
+   is whole pixels. The Chimera mark is for thinking, reading and writing. */
+.room-anim { flex: none; width: 23px; height: 23px; margin: -4px 8px -4px 0; display: inline-grid; place-items: center; }
+.room-anim[hidden] { display: none; }
+.room-anim svg { width: 23px; height: 23px; overflow: visible; filter: drop-shadow(0 0 3px rgba(199, 184, 230, .3)); }
+.room-anim .ra-off { fill: var(--room-dim); }
+.room-anim .ra-top, .room-anim .ra-bot, .room-anim .ra-r1, .room-anim .ra-r2 { fill: var(--room); }
+.room-anim .ra-sum { fill: var(--room-hi); opacity: 0; }
+.room-anim .ra-top { animation: ra-top 2s steps(1, end) infinite, ra-rows 2s steps(1, end) infinite; }
+.room-anim .ra-bot { animation: ra-bot 2s steps(1, end) infinite, ra-rows 2s steps(1, end) infinite; }
+.room-anim .ra-r1 { animation: ra-r1 2s steps(1, end) infinite, ra-rows 2s steps(1, end) infinite; }
+.room-anim .ra-r2 { animation: ra-r2 2s steps(1, end) infinite, ra-rows 2s steps(1, end) infinite; }
+.room-anim .ra-sum { animation: ra-sum 2s steps(1, end) infinite; }
+.room-anim.grow * { animation-direction: reverse; }
+@keyframes ra-top { 0% { transform: translateY(0); } 15% { transform: translateY(3px); } 30% { transform: translateY(6px); } 45%, 100% { transform: translateY(9px); } }
+@keyframes ra-bot { 0% { transform: translateY(0); } 15% { transform: translateY(-3px); } 30% { transform: translateY(-6px); } 45%, 100% { transform: translateY(-9px); } }
+@keyframes ra-r1 { 0%, 15% { transform: translateY(0); } 30%, 100% { transform: translateY(3px); } }
+@keyframes ra-r2 { 0%, 15% { transform: translateY(0); } 30%, 100% { transform: translateY(-3px); } }
+@keyframes ra-rows { 0%, 60% { opacity: 1; } 85%, 100% { opacity: 0; } }
+@keyframes ra-sum { 0%, 45% { opacity: 0; } 60%, 75% { opacity: 1; } 85%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .room-anim *, .cpip *, .cc-strip i { animation: none !important; }
+  .room-anim .ra-sum { opacity: 1; }
+}
+.meta.room-phase { color: var(--room); }
+.cs-title { display: flex; align-items: center; gap: 10px; }
+.cs-title .chi { color: var(--room); }
 .cs-body { max-height: 58vh; overflow: auto; margin-top: 12px; padding: 12px 16px; border-radius: 10px; background: var(--well); border: 1px solid var(--edge-soft); max-width: none; }
 .rail-notes-sum { display: grid; gap: 3px; margin-top: 8px; margin-bottom: 12px; font-size: 12.5px; color: var(--pewter); }
 .rail-mem { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
