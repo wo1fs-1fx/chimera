@@ -22,21 +22,16 @@ import (
 	"time"
 )
 
-// fakeMixxer makes a home folder with a Mixxer checkout (its toolkit) and, if built, a
-// Mixxer.app in it, and points HOME there; it returns the checkout.
-func fakeMixxer(t *testing.T, built bool) string {
+// buildMixxer fills dir as a chimeraMX folder: the code the app is built from, the toolkit, and
+// the apps built in it, each with its own Python.
+func buildMixxer(t *testing.T, dir string, apps ...string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("MIXXER_HOME", "")
-	t.Setenv("MIXXER_APP", "")
-	mx := filepath.Join(home, "Desktop", "Mixxer")
-	files := []string{"agent/toolkit/mixxer", "agent/toolkit/toolkit.py"}
-	if built {
-		files = append(files, "Mixxer.app/Contents/MacOS/Mixxer")
+	files := []string{"build/build_app.py", "agent/toolkit/mixxer", "agent/toolkit/toolkit.py"}
+	for _, app := range apps {
+		files = append(files, app+"/Contents/MacOS/Mixxer", app+"/Contents/Resources/5.2/python/bin/python3.13")
 	}
 	for _, f := range files {
-		p := filepath.Join(mx, filepath.FromSlash(f))
+		p := filepath.Join(dir, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -44,14 +39,190 @@ func fakeMixxer(t *testing.T, built bool) string {
 			t.Fatal(err)
 		}
 	}
+}
+
+// fakeMixxer makes a home folder with a chimeraMX folder called name on its Desktop, the apps
+// built in it, and points HOME there; it returns the folder.
+func fakeMixxer(t *testing.T, name string, apps ...string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MIXXER_HOME", "")
+	t.Setenv("MIXXER_APP", "")
+	mx := filepath.Join(home, "Desktop", name)
+	buildMixxer(t, mx, apps...)
 	return mx
+}
+
+// realMixxer says whether this Mac has the real app in /Applications, which the made-up home
+// folder HOME points to doesn't hide.
+func realMixxer() bool { return findMixxerApp("") != "" }
+
+// mixxerProbe is what the Head itself finds (run.py --probe) with the test's home folder.
+func mixxerProbe(t *testing.T) pluginProbe {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 to run the Head with")
+	}
+	cmd := exec.Command(py, filepath.Join("heads", "mixxer", "run.py"), "--probe")
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	out, err := cmd.Output()
+	var pr pluginProbe
+	if err != nil || json.Unmarshal(lastJSONLine(out), &pr) != nil {
+		t.Fatalf("run.py --probe: %v\n%s", err, out)
+	}
+	return pr
+}
+
+// olderMixxerHead turns the installed Head into an older copy, as if an earlier Chimera had put
+// it there.
+func olderMixxerHead(t *testing.T, data string) {
+	t.Helper()
+	dir := filepath.Join(data, "plugins", "mixxer")
+	if err := os.WriteFile(filepath.Join(dir, "run.py"), []byte("# an older run.py\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := loadHeadsState(data)
+	st.Builtins["mixxer"] = headHash(os.DirFS(dir))
+	b, _ := json.Marshal(st)
+	if err := os.WriteFile(headsStatePath(data), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Mixxer is called chimeraMX since its version 57. Chimera and the Head itself find the folder and
+// the app under the new names, and still under the old ones.
+func TestMixxerIsFoundUnderItsNewNamesAndItsOldOnes(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("chimeraMX runs on Macs only")
+	}
+	for _, c := range []struct{ folder, app string }{
+		{"chimeraMX", "ChimeraMX.app"},      // a clone of the repository
+		{"chimeraMX-main", "ChimeraMX.app"}, // its zip from GitHub, unpacked
+		{"Mixxer", "Mixxer.app"},            // both from before version 57
+		{"Mixxer", "ChimeraMX.app"},         // the folder from before, the app built since
+	} {
+		t.Run(c.folder+" with "+c.app, func(t *testing.T) {
+			mx := fakeMixxer(t, c.folder, c.app)
+			if ok, why := mixxerHere(); !ok {
+				t.Fatalf("Chimera doesn't find it: %s", why)
+			}
+			home, _ := findMixxerCheckout()
+			app := findMixxerApp(home)
+			if home != mx || (app != filepath.Join(mx, c.app) && !realMixxer()) {
+				t.Fatalf("Chimera found %q and %q", home, app)
+			}
+			if got := installBuiltinHeads(t.TempDir()); !slices.Equal(got, []string{"mixxer"}) {
+				t.Fatalf("installed %v, want the mixxer Head", got)
+			}
+			if pr := mixxerProbe(t); !pr.Have || !slices.Contains(pr.Sandbox.Read, home) || !slices.Contains(pr.Sandbox.Read, app) {
+				t.Fatalf("the Head itself should find %q and %q too: %+v", home, app, pr)
+			}
+		})
+	}
+}
+
+// With both names there, the new one is used: the app, in a folder that kept the one from before,
+// and the folder.
+func TestMixxersNewNamesComeBeforeItsOldOnes(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("chimeraMX runs on Macs only")
+	}
+	check := func(mx string) {
+		t.Helper()
+		home, _ := findMixxerCheckout()
+		app := findMixxerApp(home)
+		if home != mx || app != filepath.Join(mx, "ChimeraMX.app") {
+			t.Fatalf("Chimera found %q and %q, want %s and its ChimeraMX.app", home, app, mx)
+		}
+		if pr := mixxerProbe(t); !pr.Have || !slices.Contains(pr.Sandbox.Read, home) || !slices.Contains(pr.Sandbox.Read, app) {
+			t.Fatalf("the Head itself should find %q and %q too: %+v", home, app, pr)
+		}
+	}
+	check(fakeMixxer(t, "Mixxer", "Mixxer.app", "ChimeraMX.app"))
+	newer := filepath.Join(os.Getenv("HOME"), "Developer", "chimeraMX")
+	buildMixxer(t, newer, "ChimeraMX.app")
+	check(newer)
+}
+
+// What's missing: in Chimera's log, and in the Head's own words, which every computer in the
+// network sees (so no home folder's name in them).
+func TestMixxerHeadSaysWhatIsMissing(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("chimeraMX runs on Macs only")
+	}
+	// A copy without the toolkit, its app built: only the toolkit is missing.
+	mx := fakeMixxer(t, "chimeraMX", "ChimeraMX.app")
+	if err := os.RemoveAll(filepath.Join(mx, "agent")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := mixxerHere(); ok || !strings.HasPrefix(why, mx+" has no toolkit (agent/toolkit/mixxer)") {
+		t.Fatalf("without the toolkit: %v %q", ok, why)
+	}
+	if pr := mixxerProbe(t); pr.Have || len(pr.Missing) != 1 || !strings.HasPrefix(pr.Missing[0], "~/Desktop/chimeraMX has no toolkit (agent/toolkit/mixxer)") {
+		t.Fatalf("without the toolkit, the Head says %q", pr.Missing)
+	}
+	// Nothing there at all: where it looked, and where to get it.
+	t.Setenv("HOME", t.TempDir())
+	if ok, why := mixxerHere(); ok || !strings.Contains(why, "no chimeraMX folder") {
+		t.Fatalf("without the folder: %v %q", ok, why)
+	}
+	if pr := mixxerProbe(t); pr.Have || len(pr.Missing) == 0 || !strings.HasPrefix(pr.Missing[0], "chimeraMX (called Mixxer before its version 57) isn't in ") ||
+		!strings.Contains(pr.Missing[0], "https://github.com/wo1fs-1fx/chimeraMX,") {
+		t.Fatalf("without the folder, the Head says %q", pr.Missing)
+	}
+	// The folder with its toolkit, the app not built yet.
+	mx = fakeMixxer(t, "chimeraMX")
+	if realMixxer() {
+		t.Skip("this Mac has the app in /Applications")
+	}
+	if ok, why := mixxerHere(); ok || why != "ChimeraMX.app isn't built (python3 build/build_app.py in "+mx+")" {
+		t.Fatalf("without the app: %v %q", ok, why)
+	}
+	if pr := mixxerProbe(t); pr.Have || !slices.Equal(pr.Missing, []string{"ChimeraMX.app isn't built: run python3 build/build_app.py in ~/Desktop/chimeraMX, or set MIXXER_APP"}) {
+		t.Fatalf("without the app, the Head says %q", pr.Missing)
+	}
+}
+
+// A request may call it by either name: the Head is the first pick for both, ahead of one that
+// makes videos from words, and neither name is taken for a word about the look.
+func TestMixxerHeadAnswersToBothNames(t *testing.T) {
+	m, _, err := readManifest(filepath.Join("heads", "mixxer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, asker := poolHub(t, append(poolHeads(t), poolHead{Device: "FX1", PluginInfo: PluginInfo{ID: m.ID, Name: m.Name, Version: m.Version,
+		Summary: m.Summary, WhenToUse: m.WhenToUse, WhenNotToUse: m.WhenNotToUse, Tags: m.Tags, TaskKinds: m.TaskKinds,
+		Accepts: m.Accepts, Produces: m.Produces, OptionalInput: m.OptionalInput, Have: true}}), true)
+	var asked []string
+	for _, name := range []string{"Mixxer", "chimeraMX"} {
+		q := "make a " + name + " video of Nightfall with dark storm clouds"
+		if got := h.pluginCandidatesLocked(asker, q, "", false, pluginScope{}); firstID(got) != "mixxer" {
+			t.Errorf("%q: %s", q, showRanked(got))
+		}
+		asked = append(asked, q)
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 to run the Head with")
+	}
+	cmd := exec.Command(py, append([]string{"-c", `import sys
+sys.path.insert(0, "heads/mixxer")
+import run
+for q in sys.argv[1:]:
+    print(run.style_prompt(q, ["Nightfall"]))`}, asked...)...)
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "dark storm clouds\ndark storm clouds\n" {
+		t.Errorf("the words about the look: %v\n%s", err, out)
+	}
 }
 
 func TestBuiltinMixxerHeadInstallsWhereMixxerIs(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("Mixxer runs on Macs only")
+		t.Skip("chimeraMX runs on Macs only")
 	}
-	fakeMixxer(t, true)
+	fakeMixxer(t, "chimeraMX", "ChimeraMX.app")
 	data := t.TempDir()
 	if got := installBuiltinHeads(data); !slices.Equal(got, []string{"mixxer"}) {
 		t.Fatalf("installed %v, want the mixxer Head", got)
@@ -87,13 +258,7 @@ func TestBuiltinMixxerHeadInstallsWhereMixxerIs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "song-folders.txt"), mine, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "run.py"), []byte("# an older run.py\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	st := loadHeadsState(data)
-	st.Builtins["mixxer"] = headHash(os.DirFS(dir)) // as if Chimera had put that copy there
-	b, _ := json.Marshal(st)
-	os.WriteFile(headsStatePath(data), b, 0o644)
+	olderMixxerHead(t, data)
 	if got := installBuiltinHeads(data); !slices.Equal(got, []string{"mixxer"}) {
 		t.Fatalf("the older copy wasn't updated: %v", got)
 	}
@@ -127,29 +292,76 @@ func TestBuiltinMixxerHeadInstallsWhereMixxerIs(t *testing.T) {
 	}
 }
 
-func TestBuiltinMixxerHeadNeedsABuiltMixxer(t *testing.T) {
-	fakeMixxer(t, false) // a checkout, but no Mixxer.app
-	data := t.TempDir()
-	if got := installBuiltinHeads(data); len(got) != 0 {
-		t.Fatalf("installed %v without a built Mixxer.app", got)
+// A copy Chimera put there is brought up to date where chimeraMX isn't found any more too: that
+// copy is what looks for it and says what's missing.
+func TestInstalledMixxerHeadIsUpdatedWithoutMixxer(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("chimeraMX runs on Macs only")
 	}
-	t.Setenv("HOME", t.TempDir()) // no Mixxer at all
+	fakeMixxer(t, "chimeraMX", "ChimeraMX.app")
+	data := t.TempDir()
+	installBuiltinHeads(data)
+	olderMixxerHead(t, data)
+	t.Setenv("HOME", t.TempDir()) // chimeraMX is gone
+	if got := installBuiltinHeads(data); !slices.Equal(got, []string{"mixxer"}) {
+		t.Fatalf("the older copy wasn't updated: %v", got)
+	}
+	dir := filepath.Join(data, "plugins", "mixxer")
+	if headHash(os.DirFS(dir)) != loadHeadsState(data).Builtins["mixxer"] {
+		t.Fatal("heads.json doesn't hold the updated copy's hash")
+	}
+	if got := installBuiltinHeads(data); len(got) != 0 {
+		t.Fatalf("an up-to-date Head was installed again: %v", got)
+	}
+	// One the person changed stays theirs, and one they deleted isn't put back.
+	edited := []byte("# my own run.py\n")
+	os.WriteFile(filepath.Join(dir, "run.py"), edited, 0o644)
+	if got := installBuiltinHeads(data); len(got) != 0 {
+		t.Fatalf("a Head the person changed was replaced: %v", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "run.py")); string(b) != string(edited) {
+		t.Fatal("the person's run.py was replaced")
+	}
+	os.RemoveAll(dir)
+	if got := installBuiltinHeads(data); len(got) != 0 || fileExists(dir) {
+		t.Fatalf("a deleted Head came back: %v", got)
+	}
+	fakeMixxer(t, "chimeraMX", "ChimeraMX.app") // and chimeraMX is back
+	if got := installBuiltinHeads(data); len(got) != 0 || fileExists(dir) {
+		t.Fatalf("a deleted Head came back with chimeraMX: %v", got)
+	}
+}
+
+func TestBuiltinMixxerHeadNeedsABuiltMixxer(t *testing.T) {
+	fakeMixxer(t, "chimeraMX") // the folder and its toolkit, but no app
+	data := t.TempDir()
+	if got := installBuiltinHeads(data); len(got) != 0 && !realMixxer() {
+		t.Fatalf("installed %v without a built ChimeraMX.app", got)
+	}
+	data = t.TempDir()
+	t.Setenv("HOME", t.TempDir()) // no chimeraMX at all
 	if got := installBuiltinHeads(data); len(got) != 0 || fileExists(filepath.Join(data, "plugins", "mixxer")) {
 		t.Fatalf("installed %v without Mixxer", got)
 	}
 	// A Head of the person's own called mixxer is never touched.
-	mx := fakeMixxer(t, true)
+	mx := fakeMixxer(t, "chimeraMX", "ChimeraMX.app")
 	own := filepath.Join(data, "plugins", "mixxer")
 	os.MkdirAll(own, 0o755)
 	os.WriteFile(filepath.Join(own, "plugin.json"), []byte(`{"chimera_plugin":1,"id":"mixxer","entry":"run.py"}`), 0o644)
 	if got := installBuiltinHeads(data); len(got) != 0 {
 		t.Fatalf("the person's own mixxer Head was replaced: %v", got)
 	}
-	// MIXXER_HOME names a checkout elsewhere.
+	// MIXXER_HOME names a folder elsewhere, MIXXER_APP an app.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("MIXXER_HOME", mx)
 	if ok, why := mixxerHere(); runtime.GOOS == "darwin" && !ok {
 		t.Fatalf("MIXXER_HOME wasn't used: %s", why)
+	}
+	app := filepath.Join(t.TempDir(), "Elsewhere.app")
+	buildMixxer(t, filepath.Dir(app), "Elsewhere.app")
+	t.Setenv("MIXXER_APP", app)
+	if got := findMixxerApp(mx); got != app {
+		t.Fatalf("MIXXER_APP wasn't used: %q", got)
 	}
 }
 
