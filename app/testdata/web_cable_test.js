@@ -72,6 +72,26 @@ ok(!html.includes('class="pairing') && (html.match(/class="unit"/g) || []).lengt
 html = lib.rackWithPairs([{ ...fx2, pairs: [{ ...fx2.pairs[0], model: "Small", state: "stopped" }, fx2.pairs[0]] }, fx1]);
 ok(html.includes("Qwen4 35B Q8_0") && html.includes("+1 more") && html.includes("Working as one"), "the one at work of two");
 
+// With no cable between them, a pair set up on the two isn't drawn as one: only while the cable
+// joins them or its model runs, and for 5 minutes after the cable was last seen.
+const fx1Bare = { ...fx1, cable: [], pairs: [] }, fx2Rest = { ...fx2, pairs: [{ ...fx2.pairs[0], state: "stopped", why: "FX1 isn't at the other end of a cable now" }] };
+const t0 = 1_000_000_000;
+html = lib.rackWithPairs([fx2Rest, { ...fx1Bare, id: "z" }], t0);
+ok(!html.includes('class="pairing') && (html.match(/class="unit"/g) || []).length === 2, "no cable, never seen: apart");
+const fx2RestZ = { ...fx2Rest, pairs: [{ ...fx2Rest.pairs[0], peer: "z" }] }, fx1Z = { ...fx1Bare, id: "z" };
+html = lib.rackWithPairs([fx2RestZ, fx1Z], t0);
+ok(!html.includes('class="pairing'), "a pair at rest with no cable: apart");
+html = lib.rackWithPairs([fx2RestZ, { ...fx1Z, cable: [{ ip: "169.254.9.9", peers: [{ id: "a", name: "FX2" }] }] }], t0);
+ok(html.includes("Joined by a cable"), "the cable plugged in: one");
+html = lib.rackWithPairs([fx2RestZ, fx1Z], t0 + 2 * 60_000);
+ok(html.includes("Joined by a cable") && html.includes("at the other end of a cable now"), "two minutes after it was pulled: still one, saying so");
+html = lib.rackWithPairs([fx2RestZ, fx1Z], t0 + 5 * 60_000 + 1);
+ok(!html.includes('class="pairing') && (html.match(/class="unit"/g) || []).length === 2, "five minutes after: apart");
+html = lib.rackWithPairs([{ ...fx2RestZ, pairs: [{ ...fx2RestZ.pairs[0], state: "ready", why: "" }] }, fx1Z], t0 + 60 * 60_000);
+ok(html.includes("Working as one"), "running: one, whatever the cable list says");
+html = lib.rackWithPairs([fx2RestZ, { ...fx1Z, cable: [{ ip: "169.254.9.9", peers: [{ id: "q", name: "FX7" }] }] }], t0 + 2 * 60 * 60_000);
+ok(!html.includes('class="pairing'), "a cable to some other computer doesn't join them");
+
 // A computer's cable beside its name, when it isn't in a pair.
 ok(lib.cableTag(fx3) === "", "no cable, no tag");
 ok(lib.cableTag({ ...fx3, cable: [{ ip: "169.254.1.2", peers: [{ id: "x", name: "FX1" }] }] }).includes("Cabled to FX1"), "a cable to FX1");

@@ -334,14 +334,43 @@ document.addEventListener("change", async (e) => {
 
 // ---------- the Network page: two computers working as one ----------
 
+// A pair is drawn as one while its cable joins the two (either end sees the other on it) or its
+// model runs, and for 5 minutes after the cable was last seen, so a cable that's only moved
+// doesn't make the rack jump; after that the two show as any other computers (the user's ask,
+// Dec 21 2026: FX1 and FX2 showed as one all evening with no cable between them).
+const PAIR_GRACE_MS = 5 * 60 * 1000;
+const pairSeen = (() => {
+  try { return JSON.parse(localStorage.getItem("chimera.cable.seen") || "{}") || {}; } catch { return {}; }
+})();
+let pairSeenKept = 0;
+
+function cabledNow(a, b) {
+  const sees = (x, y) => (x.cable || []).some((l) => (l.peers || []).some((p) => p.id === y.id));
+  return sees(a, b) || sees(b, a);
+}
+
+function pairJoined(host, helper, p, now) {
+  const key = host.id + ">" + helper.id;
+  if (cabledNow(host, helper) || ["ready", "starting", "stopping"].includes(p.state)) {
+    pairSeen[key] = now;
+    if (Math.abs(now - pairSeenKept) > 15000) { // kept across a reload, a few times a minute at most
+      pairSeenKept = now;
+      try { localStorage.setItem("chimera.cable.seen", JSON.stringify(pairSeen)); } catch { /* no storage here */ }
+    }
+    return true;
+  }
+  return pairSeen[key] > 0 && now - pairSeen[key] < PAIR_GRACE_MS;
+}
+
 // The pairs among the network's computers: a computer hosting a pair, and the computer at the
 // other end of its cable holding its layers. Of a host's pairs with one helper, the one at work.
-function pairGroups(devices) {
+function pairGroups(devices, now = Date.now()) {
   const byId = new Map(devices.map((d) => [d.id, d])), used = new Set(), groups = [];
   const rank = (p) => ({ ready: 0, starting: 1, stopping: 2, error: 3 }[p.state] ?? 4);
   for (const d of devices) {
     if (!d.online || used.has(d.id)) continue;
-    const hosted = (d.pairs || []).filter((p) => p.role === "host" && byId.has(p.peer) && byId.get(p.peer).online && !used.has(p.peer));
+    const hosted = (d.pairs || []).filter((p) => p.role === "host" && byId.has(p.peer) && byId.get(p.peer).online && !used.has(p.peer)
+      && pairJoined(d, byId.get(p.peer), p, now));
     if (!hosted.length) continue;
     hosted.sort((a, b) => rank(a) - rank(b));
     const p = hosted[0];
@@ -371,8 +400,8 @@ function pairGroupHTML(g) {
 }
 
 // The rack in its order, each pair's two computers drawn together where the first of them is.
-function rackWithPairs(ordered) {
-  const { groups, used } = pairGroups(ordered);
+function rackWithPairs(ordered, now = Date.now()) {
+  const { groups, used } = pairGroups(ordered, now);
   const at = new Map();
   for (const g of groups) at.set(g.host.id, g).set(g.helper.id, g);
   const done = new Set();

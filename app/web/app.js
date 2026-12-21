@@ -3067,7 +3067,7 @@ function messageEl(m, idx) {
     }
     return el;
   }
-  el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="rounds" hidden></div>
+  el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span></summary><div class="think-body"></div></details>
 <div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
@@ -3114,6 +3114,200 @@ function lastAssistant(el) {
   return all[all.length - 1] === el;
 }
 
+// The green window (Dec 21 2026, the user's ask): when an engine hands work to the models on
+// the person's other computers (start_jobs and job_results, engine_tools_jobs.go; ask_computer,
+// engine_tools_ask.go), its reply shows a green panel at its top: each job, who does it, how
+// it's going, how long it took and what it gave back. It's read from the reply's saved rounds,
+// so it's there when the chat is opened again, and from the live "jobs" line while they work.
+const HELPER_TOOLS = ["start_jobs", "job_results", "ask_computer"];
+
+// helperArgs is a call's arguments (an older chat kept them as a string).
+function helperArgs(c) {
+  let a = c && c.args;
+  if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = {}; } }
+  return a && typeof a === "object" && !Array.isArray(a) ? a : {};
+}
+
+// jobAsks is start_jobs' list as the model wrote it: a list, one job, or either as a string.
+function jobAsks(v) {
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { return []; } }
+  if (v && !Array.isArray(v) && typeof v === "object") v = [v];
+  return Array.isArray(v) ? v.filter((j) => j && typeof j === "object") : [];
+}
+
+// splitWho reads "model on computer", or a computer alone.
+function splitWho(w) {
+  const i = (w || "").lastIndexOf(" on ");
+  return i > 0 ? { model: w.slice(0, i), device: w.slice(i + 4) } : { model: "", device: w || "" };
+}
+
+// jobLine reads one "name: …" line of start_jobs' or job_results' answer (remoteJob.line).
+const JOB_DUR = "((?:\\d+ h )?\\d+ (?:s|min))";
+const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?\\))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:; (.*))?$");
+const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far\)(?:, to be saved as `([^`]+)`)?$/;
+const JOB_FAIL_RE = /^(.+?): not done: (.*)$/;
+const JOB_WAIT_RE = /^(.+?): waiting for (.+)$/;
+function jobLine(line) {
+  const s = (line || "").replace(/ \(you've had its answer; ask for it by name to have it again\)$/, "");
+  const num = (x) => (x ? +x.replace(/,/g, "") : 0);
+  let g;
+  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, saved: g[6] || "", lines: num(g[7]), cut: !!g[8], note: g[9] || "" };
+  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], saveAs: g[4] || "" };
+  if ((g = s.match(JOB_FAIL_RE))) return { name: g[1], state: "failed", why: g[2] };
+  if ((g = s.match(JOB_WAIT_RE))) return { name: g[1], state: "waiting", why: g[2] };
+  return null;
+}
+
+// jobResultLines reads a start_jobs or job_results answer: each job's line, and the answer
+// that came back with it (in a fence after its line).
+function jobResultLines(text) {
+  const out = [], lines = (text || "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("- ")) continue;
+    const j = jobLine(lines[i].slice(2));
+    if (!j) continue;
+    let k = i + 1;
+    if ((lines[k] || "").trim() === "It said beside the file:") k++;
+    const f = (lines[k] || "").match(/^(`{3,})\s*$/);
+    if (f) {
+      const end = lines.indexOf(f[1], k + 1);
+      if (end > k) { j.answer = lines.slice(k + 1, end).join("\n"); i = end; }
+    }
+    out.push(j);
+  }
+  return out;
+}
+
+// liveJobs reads the line under a reply while its jobs work ("Your other computers: a on FX2 · b ✓").
+function liveJobs(line) {
+  const out = new Map(), head = "Your other computers: ";
+  if (!(line || "").startsWith(head)) return out;
+  for (const w of line.slice(head.length).split(" · ")) {
+    const i = w.lastIndexOf(" on ");
+    if (w.endsWith(" ✓")) out.set(w.slice(0, -2), { state: "done" });
+    else if (w.endsWith(" ✗")) out.set(w.slice(0, -2), { state: "failed" });
+    else if (w.endsWith(" waiting")) out.set(w.slice(0, -8), { state: "waiting" });
+    else if (i > 0) out.set(w.slice(0, i), { state: "running", device: w.slice(i + 4) });
+  }
+  return out;
+}
+
+// askAnswer is the answer in ask_computer's result ("…The answer from X (…):\n<answer>").
+function askAnswer(text) {
+  const i = (text || "").indexOf("The answer from ");
+  if (i < 0) return "";
+  const nl = text.indexOf(":\n", i);
+  return nl < 0 ? "" : text.slice(nl + 2);
+}
+
+// helperRows is everything the reply handed to other computers: its jobs by name, in the order
+// they were handed over, and its questions (ask_computer), each as it last stood.
+function helperRows(m) {
+  const jobs = new Map(), asks = [];
+  for (const r of (m && m.rounds) || []) {
+    for (const c of r.calls || []) {
+      if (!HELPER_TOOLS.includes(c.name)) continue;
+      if (c.name === "ask_computer") {
+        const a = helperArgs(c), who = (c.shown || "").match(/^Asked (.+?): /);
+        const w = who ? who[1] : a.computer || "another computer", ap = w.indexOf("'s ");
+        asks.push({ task: String(a.task || ""), who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "",
+          secs: c.secs || 0, error: !!c.error, answer: askAnswer(c.result || ""), why: c.error ? c.result || "" : "", pending: !c.result });
+        continue;
+      }
+      if (c.error) continue;
+      const lines = jobResultLines(c.result || "");
+      if (c.name === "start_jobs") {
+        const asked = jobAsks(helperArgs(c).jobs);
+        lines.forEach((j, i) => {
+          const a = asked[i] || {};
+          jobs.set(j.name, { ...j, task: String(a.task || a.text || ""), asked: a.computer || "", askedModel: a.model || "", saveAs: a.save_as || a.path || j.saveAs || "" });
+        });
+        continue;
+      }
+      for (const j of lines) {
+        const was = jobs.get(j.name) || { name: j.name };
+        jobs.set(j.name, { ...was, ...j, answer: j.answer !== undefined ? j.answer : was.answer, task: was.task || "", saveAs: was.saveAs || j.saveAs || "" });
+      }
+    }
+  }
+  if (m && m.status === "pending") {
+    for (const [name, l] of liveJobs(m._jobs)) {
+      const was = jobs.get(name) || { name, task: "" };
+      if (was.state === "done" || was.state === "failed") continue; // its line in a round said more
+      jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "" });
+    }
+  }
+  return { jobs: [...jobs.values()], asks };
+}
+
+const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting" };
+
+function helperRowHTML(key, st, name, who, stateWords, facts, task, answer, why) {
+  let h = `<details class="helper st-${st}" data-helper="${esc(key)}"><summary><span class="hl-dot"></span><span class="hl-name">${esc(name)}</span>`
+    + (who ? `<span class="hl-who">${esc(who)}</span>` : "") + `<span class="hl-state">${esc(stateWords)}</span>`
+    + (facts ? `<span class="hl-facts">${toolLineHTML(facts)}</span>` : "") + "</summary>";
+  if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
+  if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
+  if (answer) h += `<div class="hl-label">What it gave back</div><pre class="hl-answer">${esc(answer)}</pre>`;
+  return h + "</details>";
+}
+
+function helpersHTML(m, rows = helperRows(m)) {
+  const { jobs, asks } = rows, live = m.status === "pending";
+  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device)].filter((d) => d && !/^a free computer$/.test(d)))];
+  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer).length;
+  const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length;
+  const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length;
+  const waiting = jobs.filter((j) => j.state === "waiting").length;
+  const parts = [];
+  if (jobs.length) parts.push(plural(jobs.length, "job"));
+  if (asks.length) parts.push(plural(asks.length, "question"));
+  let sum = parts.join(" and ") + (devs.length ? ` on ${devs.join(", ")}` : "");
+  const st = [];
+  if (done) st.push(`${done} done`);
+  if (working) st.push(`${working} working`);
+  if (waiting) st.push(`${waiting} waiting`);
+  if (failed) st.push(`${failed} not done`);
+  if (st.length) sum += " · " + st.join(", ");
+  let h = `<div class="helpers-head"><span class="helpers-dot"></span><b>Helpers</b><span class="helpers-sum">${esc(sum)}</span></div>`;
+  for (const j of jobs) {
+    const who = j.model ? `${j.model} on ${j.device}` : j.device || (j.asked ? `for ${j.asked}` : "");
+    let words = HELPER_STATE[j.state] || j.state || "";
+    if (j.state === "done" || j.state === "running") words += j.took ? ` · ${j.took}` : "";
+    const facts = [];
+    if (j.tokens) facts.push(`${fmtNum(j.tokens)} tokens${j.speed ? ` at ${j.speed} a second` : ""}`);
+    if (j.saved) facts.push(`saved as \`${j.saved}\`${j.lines ? ` (${plural(j.lines, "line")})` : ""}`);
+    else if (j.saveAs && j.state !== "done") facts.push(`to be saved as \`${j.saveAs}\``);
+    if (j.cut) facts.push("cut off at its length limit");
+    if (j.note) facts.push(j.note);
+    h += helperRowHTML("job:" + j.name, j.state || "waiting", j.name, who, words, facts.join(" · "), j.task, j.answer || "", j.state === "failed" || j.state === "waiting" ? j.why || "" : "");
+  }
+  asks.forEach((a, i) => {
+    const st = a.pending ? "running" : a.error ? "failed" : "done";
+    const words = (a.pending ? "working" : a.error ? "no answer" : "answered") + (a.secs >= 1 ? ` · ${fmtDur(a.secs)}` : "");
+    h += helperRowHTML("ask:" + i, st, "Question", a.who, words, "", a.task, a.answer, a.error ? a.why : "");
+  });
+  return h;
+}
+
+// fillHelpers draws the green window, keeping what was opened in it as it changes.
+function fillHelpers(el, m) {
+  const box = $(".helpers", el);
+  if (!box) return;
+  const rows = helperRows(m);
+  const any = rows.jobs.length || rows.asks.length;
+  box.hidden = !any;
+  box.classList.toggle("live", !!any && m.status === "pending" && (rows.jobs.some((j) => j.state === "running" || j.state === "waiting") || rows.asks.some((a) => a.pending)));
+  if (!any) { box.innerHTML = ""; box._key = ""; return; }
+  const key = JSON.stringify(rows) + "|" + m.status;
+  if (box._key === key) return;
+  box._key = key;
+  const open = new Set($$("details.helper[open]", box).map((d) => d.dataset.helper));
+  box.innerHTML = helpersHTML(m, rows);
+  for (const d of $$("details.helper", box)) if (open.has(d.dataset.helper)) d.open = true;
+}
+// End of the green window.
+
 // An engine's tool rounds before what it's writing now (engine_tools.go): each one's
 // thinking and words, and its calls, each with what it gave back, folded. Rounds only
 // ever get added, so the ones drawn stay as they are (opened or not).
@@ -3144,7 +3338,7 @@ function roundHTML(r, sid) {
     h += '<div class="tool-calls">';
     for (const c of r.calls) {
       const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
-      h += `<details class="tool-call${c.error ? " err" : ""}"><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
+      h += `<details class="tool-call${c.error ? " err" : ""}${/^(start_jobs|job_results|ask_computer)$/.test(c.name) ? " helper-call" : ""}"><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
         + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
@@ -3169,6 +3363,7 @@ function fillAssistant(el, m) {
   setNote(el, m.note);
   $(".note", el).classList.toggle("room", !!(m.left_out || m.compacted)); // it made room (engine_compact.go)
   fillRounds(el, m);
+  fillHelpers(el, m); // the green window: what its other computers did for it
   fillThinking(el, m);
   fillPageCheck(el, m);
   fillVMC(el, m); // the round of the visual memory it became
