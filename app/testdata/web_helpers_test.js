@@ -54,11 +54,11 @@ const rows = helperRows(m);
 same(rows.jobs.map((j) => [j.name, j.state, j.device, j.model, j.task, j.saveAs]), [
   ["terrain", "done", "FX2", "qwen4-35b-a3b-q4", "Write the terrain.", "src/terrain.js"],
   ["critic", "done", "FX1", "qwen4-35b-a3b-iq3", "Attack the page.", ""],
-  ["hud", "running", "FX1", "qwen4-35b-a3b-iq3", "Write the HUD.", ""]], "the jobs, each as it last stood, with the job it was given");
+  ["hud", "ended", "FX1", "qwen4-35b-a3b-iq3", "Write the HUD.", ""]], "the jobs, each as it last stood, with the job it was given (the reply is over: hud wasn't waited for)");
 same(rows.asks.map((a) => [a.device, a.model, a.answer, a.error]), [["FX4", "qwen4-35b-a3b-q4", "Cerberus, the Hydra, the Minotaur.", false], ["FX2", "", "", true]], "the questions");
 const h = helpersHTML(m, rows);
 check(h.includes("<b>Helpers</b>") && h.includes("3 jobs and 2 questions on FX2, FX1, FX4"), "its head says how many and where: " + h.slice(0, 300));
-check(h.includes("3 done, 1 working, 1 not done"), "and how they stand");
+check(h.includes("3 done, 1 not done, 1 not waited for"), "and how they stand: " + h.slice(0, 400));
 check((h.match(/class="helper st-/g) || []).length === 5, "a row each");
 check(h.includes("qwen4-35b-a3b-q4 on FX2") && h.includes("6,012 tokens at 50.2 a second") && h.includes("saved as <code>src/terrain.js</code> (240 lines)"), "who did it, how much and where it went");
 check(h.includes("What it gave back") && h.includes("1. The fog hides the temple."), "what a critic gave back, to open");
@@ -68,7 +68,8 @@ check(!h.includes("<script") && helpersHTML(reply([{ name: "start_jobs", args: {
 const live = reply([{ name: "start_jobs", args: { jobs: [{ name: "terrain", task: "t" }, { name: "hud", task: "h" }] }, result: "2 jobs are started. Each computer does one at a time:\n- terrain: FX2 is working on it (0 s so far)\n- hud: waiting for a free computer" }],
   { status: "pending", _jobs: "Your other computers: terrain ✓ · hud on FX1 · late waiting" });
 same(helperRows(live).jobs.map((j) => [j.name, j.state, j.device]), [["terrain", "done", "FX2"], ["hud", "running", "FX1"], ["late", "waiting", ""]], "the live line, a job it names that no round has yet included");
-same(helperRows({ ...live, status: "done" }).jobs.map((j) => j.state), ["running", "waiting"], "a finished reply goes by its rounds alone");
+same(helperRows({ ...live, status: "done" }).jobs.map((j) => j.state), ["ended", "ended"], "a finished reply goes by its rounds alone, and what they left working wasn't waited for");
+check(helpersHTML({ ...live, status: "done" }).includes("2 not waited for") && helpersHTML({ ...live, status: "done" }).includes("still working when the reply ended"), "and says so");
 same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", args: {}, result: "x" }] }] }), { jobs: [], asks: [] }, "a reply that handed nothing over");
 
 console.log(`${checks - fails} of ${checks} checks passed`);

@@ -3230,6 +3230,9 @@ function helperRows(m) {
       }
     }
   }
+  if (m && m.status !== "pending") { // the reply is over: a job its last word left working wasn't waited for
+    for (const [name, j] of jobs) if (j.state === "running" || j.state === "waiting") jobs.set(name, { ...j, state: "ended" });
+  }
   if (m && m.status === "pending") {
     for (const [name, l] of liveJobs(m._jobs)) {
       const was = jobs.get(name) || { name, task: "" };
@@ -3240,7 +3243,7 @@ function helperRows(m) {
   return { jobs: [...jobs.values()], asks };
 }
 
-const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting" };
+const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
 
 function helperRowHTML(key, st, name, who, stateWords, facts, task, answer, why) {
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"><summary><span class="hl-dot"></span><span class="hl-name">${esc(name)}</span>`
@@ -3268,6 +3271,8 @@ function helpersHTML(m, rows = helperRows(m)) {
   if (working) st.push(`${working} working`);
   if (waiting) st.push(`${waiting} waiting`);
   if (failed) st.push(`${failed} not done`);
+  const ended = jobs.filter((j) => j.state === "ended").length;
+  if (ended) st.push(`${ended} not waited for`);
   if (st.length) sum += " · " + st.join(", ");
   let h = `<div class="helpers-head"><span class="helpers-dot"></span><b>Helpers</b><span class="helpers-sum">${esc(sum)}</span></div>`;
   for (const j of jobs) {

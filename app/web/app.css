@@ -1970,3 +1970,4 @@ details.tool-call.helper-call { border-color: rgba(92, 214, 140, .5); background
 details.tool-call.helper-call > summary { color: #8fe7b2; }
 @keyframes hl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .helpers.live .helpers-dot, .helper.st-running .hl-dot { animation: none; } }
+.helper.st-ended .hl-dot { background: var(--pewter); }
