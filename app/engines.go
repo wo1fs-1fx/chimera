@@ -1224,6 +1224,9 @@ func (m *EngineManager) Lent() []ModelInfo {
 		}
 		if len(s.Thinking) > 0 {
 			mi.Caps = append(mi.Caps, "thinking")
+			// Its levels, as an Ollama model's are said (ModelInfo.ThinkLevels): a job another
+			// computer hands it asks for one it has, or for its least (engine_tools_jobs.go).
+			mi.ThinkLevels, mi.ThinkDefault = append([]string(nil), s.Thinking...), s.DefaultThinking
 		}
 		if p, _ := s.modelPath(); p != "" {
 			mi.SizeBytes, mi.Quant = modelFilesSize(p), quantInName(filepath.Base(p))
@@ -3175,6 +3178,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceThink):
+		return toolSetThink
 	case strings.Contains(note, toolsSentenceJobs):
 		return toolSetJobs
 	case strings.Contains(note, toolsSentencePDF):
@@ -3722,7 +3727,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		sentEst  = prompt // what's been sent, as Chimera counts it
 		predN    int
 		predSecs float64
-		pickUps  int // times it filled its room while still thinking and went on (pickup.go)
+		pickUps  int  // times it filled its room while still thinking and went on (pickup.go)
+		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 	)
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
@@ -3734,6 +3740,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if pickUps > 0 {
 			addNote(pickUpNote(pickUps))
+		}
+		if carried {
+			addNote(carryOnNote)
 		}
 		final.Tokens = written
 		if predSecs > 0 {
@@ -3801,6 +3810,26 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			final.WaitSecs = part.waitSecs
 		}
 		if len(part.calls) == 0 || !tools || rctx.Err() != nil {
+			// It stopped after its thinking with no call and no answer (Dec 21 2026: Qwen3.8 Flash Next
+			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
+			if tools && !run.Lent && !carried && rctx.Err() == nil && part.finish != "length" &&
+				strings.TrimSpace(part.content) == "" && strings.TrimSpace(part.thinking) != "" {
+				line, now := carryOnLine(part.thinking), part.prompt
+				if now <= 0 {
+					now = sentEst
+				}
+				if left := min(budget-written, window-now-512-estimateTokens(line)); left >= 1024 {
+					rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: line}
+					carried = true
+					emit(genEvent{Type: "round", Round: &rec})
+					extra = append(extra, roundMessagesWith(rec, pics)...)
+					rounds = append(rounds, rec)
+					sentEst = now + roundTokensWith(rec, pics)
+					maxTok = left
+					status("It stopped after its thinking, with nothing done: asking it to carry on…")
+					continue
+				}
+			}
 			// It filled the room it had while still thinking: it sums up what it had worked
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
 			if pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" {
@@ -4379,13 +4408,15 @@ const (
 	toolsSentencePDF = "Here are your fourteen tools"
 	// Set 9 has sixteen (Dec 20).
 	toolsSentenceJobs = "Here are your sixteen tools"
+	// Set 10 has them too: words no older note holds (Dec 21).
+	toolsSentenceThink = "These are your sixteen tools"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs:
+	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
@@ -4510,6 +4541,10 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
 				"job_results waits for them and gives what came back. For big work, split off the parts that can be made alone, tell each job exactly what its part has to fit, do the main part yourself meanwhile, " +
 				"and put the parts together and check them once they're back. "
+		}
+		if set >= toolSetThink { // a job's thinking, and jobs that outlive their reply (engine_tools_jobs.go)
+			count = toolsSentenceThink
+			assets += "A job's think says how much its model thinks: thinking can be most of a job's time. Jobs still going when your reply ends go on, and your next reply has what they give back. "
 		}
 		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load, how tall it is and what it looks like: " +
 			"the window at its top, or scrolled to any part of it, or as much of the page as fits in one picture. "

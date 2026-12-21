@@ -19,11 +19,18 @@ const same = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), `${w
 
 // Lines as remoteJob.line writes them (engine_tools_jobs.go), fmtDurShort's durations included.
 same(jobLine("terrain: done by qwen4-35b-a3b-q4 on FX2 in 4 min (6,012 tokens at 50.2 a second), saved as `src/terrain.js` (240 lines)"),
-  { name: "terrain", state: "done", model: "qwen4-35b-a3b-q4", device: "FX2", took: "4 min", tokens: 6012, speed: 50.2, saved: "src/terrain.js", lines: 240, cut: false, note: "" }, "a job done with its file");
+  { name: "terrain", state: "done", model: "qwen4-35b-a3b-q4", device: "FX2", took: "4 min", tokens: 6012, speed: 50.2, think: "", saved: "src/terrain.js", lines: 240, cut: false, note: "" }, "a job done with its file");
 same(jobLine("critic: done by FX1 in 1 h 5 min (1 token), cut off at its length limit; its file had no end"),
-  { name: "critic", state: "done", model: "", device: "FX1", took: "1 h 5 min", tokens: 1, speed: 0, saved: "", lines: 0, cut: true, note: "its file had no end" }, "a long one, cut off, with a note");
+  { name: "critic", state: "done", model: "", device: "FX1", took: "1 h 5 min", tokens: 1, speed: 0, think: "", saved: "", lines: 0, cut: true, note: "its file had no end" }, "a long one, cut off, with a note");
 same(jobLine("hud: done by qwen4-35b-a3b-iq3 on FX1 in 45 s (you've had its answer; ask for it by name to have it again)").took, "45 s", "a job already given");
-same(jobLine("hud: FX1 is working on it (0 s so far), to be saved as `hud.js`"), { name: "hud", state: "running", model: "", device: "FX1", took: "0 s", saveAs: "hud.js" }, "a job started");
+same(jobLine("hud: FX1 is working on it (0 s so far), to be saved as `hud.js`"), { name: "hud", state: "running", model: "", device: "FX1", took: "0 s", think: "", speed: 0, saveAs: "hud.js" }, "a job started");
+// Since Dec 21 a line says the thinking a job was asked for and, while it works, how fast it writes.
+same(jobLine("critic: done by qwen4-35b-a3b-iq3 on FX1 in 4 min (6,115 tokens at 52.0 a second, thinking off)"),
+  { name: "critic", state: "done", model: "qwen4-35b-a3b-iq3", device: "FX1", took: "4 min", tokens: 6115, speed: 52, think: "off", saved: "", lines: 0, cut: false, note: "" }, "a job done, with the thinking it was asked for");
+same(jobLine("hud: qwen4 on FX2 is working on it (3 min so far, thinking low, 4.7 tokens a second), to be saved as `hud.js`"),
+  { name: "hud", state: "running", model: "qwen4", device: "FX2", took: "3 min", think: "low", speed: 4.7, saveAs: "hud.js" }, "a job at work, its thinking and how fast it writes");
+same(jobLine("sky: waiting for a free computer to try again (FX2 wrote 4.7 tokens a second, against the 52 it lists, so it went to another computer)").why,
+  "a free computer to try again (FX2 wrote 4.7 tokens a second, against the 52 it lists, so it went to another computer)", "a job taken from a computer far too slow");
 same(jobLine("hud: qwen4-35b-a3b-iq3 on FX1 is working on it (3 min so far)").model, "qwen4-35b-a3b-iq3", "its model once it's known");
 same(jobLine("sky: not done: FX4 answered with nothing"), { name: "sky", state: "failed", why: "FX4 answered with nothing" }, "a job not done");
 same(jobLine("sky: waiting for a free computer to try again (FX4 answered with nothing)").state, "waiting", "a job waiting");
@@ -61,6 +68,10 @@ check(h.includes("<b>Helpers</b>") && h.includes("3 jobs and 2 questions on FX2,
 check(h.includes("3 done, 1 not done, 1 not waited for"), "and how they stand: " + h.slice(0, 400));
 check((h.match(/class="helper st-/g) || []).length === 5, "a row each");
 check(h.includes("qwen4-35b-a3b-q4 on FX2") && h.includes("6,012 tokens at 50.2 a second") && h.includes("saved as <code>src/terrain.js</code> (240 lines)"), "who did it, how much and where it went");
+{
+  const t = helpersHTML(reply([{ name: "job_results", args: {}, result: "0 of 2 jobs are over.\n- slow: qwen4 on FX2 is working on it (3 min so far, thinking low, 4.7 tokens a second)\n- lean: done by qwen4 on FX1 in 2 min (900 tokens at 50.0 a second, thinking off)" }], { status: "pending" }));
+  check(t.includes("4.7 tokens a second") && t.includes("thinking low") && t.includes("thinking off"), "a job's thinking, and how fast one at work writes: " + t.slice(0, 600));
+}
 check(h.includes("What it gave back") && h.includes("1. The fog hides the temple."), "what a critic gave back, to open");
 check(!h.includes("<script") && helpersHTML(reply([{ name: "start_jobs", args: { jobs: [{ name: "<img src=x onerror=alert(1)>", task: "<script>" }] }, result: "1 job is started. Each computer does one at a time:\n- <img src=x onerror=alert(1)>: FX2 is working on it (0 s so far)" }])).replace(/&lt;img/g, "").indexOf("<img") < 0, "names and jobs escaped");
 

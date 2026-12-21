@@ -171,6 +171,17 @@ var engineToolDefsJobs = json.RawMessage(strings.TrimSuffix(string(engineToolDef
 // engineToolDefsSeesJobs is set 9 for a chat whose engine sees pictures.
 var engineToolDefsSeesJobs = swapDefs(engineToolDefsJobs, map[string]string{"look_at": lookAtPDFSeeingDef, "check_page": checkPageScrollSeeingDef})
 
+// engineToolDefsThink is tool set 10 (Dec 21 2026, after the overnight orchestration test): set 9's
+// sixteen, the same bytes but for start_jobs', which takes a thinking level for each job (think) and
+// says jobs outlive the reply, job_results', which gives what an earlier reply's jobs gave back too
+// (engine_tools_jobs.go), and check_page's, whose path can carry a query for the page's own scripts:
+// Qwen3.8 Flash Next tried index.html?nopost twice that night and was refused. Fixed from its first
+// release, like the others.
+var engineToolDefsThink = swapDefs(engineToolDefsJobs, map[string]string{"start_jobs": startJobsThinkDef, "job_results": jobResultsCarryDef, "check_page": checkPageQueryDef})
+
+// engineToolDefsSeesThink is set 10 for a chat whose engine sees pictures.
+var engineToolDefsSeesThink = swapDefs(engineToolDefsThink, map[string]string{"look_at": lookAtPDFSeeingDef, "check_page": checkPageQuerySeeingDef})
+
 // engineToolDefsSees is tool set 5 for a chat whose engine sees pictures (Dec 1): set 5's
 // definitions with look_at's and check_page's put in words for a model that sees what they
 // show it (no vision model in between, so no question), the rest the same bytes. It's set
@@ -194,6 +205,14 @@ const (
 const (
 	startJobsDef  = `{"type":"function","function":{"name":"start_jobs","description":"Give jobs to models on the person's other computers and go on working while they do them: it answers at once, each computer does one job at a time, and job_results gives what came back. Use it to split big work into parts that can be made alone, such as each piece of a Blender model or each section of a site, while you do the main part. The other models see only a job's words and the files you send with it (no pictures, not this chat), so give each one the names, sizes, units and places its part has to fit. Called with no jobs, it lists the computers that can take some, with their models and speeds.","parameters":{"type":"object","properties":{"jobs":{"type":"array","description":"The jobs, all that can be done at the same time.","items":{"type":"object","properties":{"name":{"type":"string","description":"A short name for it, like \"lion-head\"."},"task":{"type":"string","description":"The whole job, with everything the other model needs to know."},"files":{"type":"array","items":{"type":"string"},"description":"Text files from this chat's folder to send with it, by path, like a brief every part has to follow."},"save_as":{"type":"string","description":"Where to save the file it writes, in this chat's folder, like \"heads/lion.py\": you don't have to write it out again. Text files only. Leave it out to get its answer as words."},"computer":{"type":"string","description":"Which computer, by its name. Default: shared out over the ones that are free."},"model":{"type":"string","description":"Which of its models. Default: its best one."}},"required":["name","task"]}}},"required":["jobs"]}}}`
 	jobResultsDef = `{"type":"function","function":{"name":"job_results","description":"What start_jobs' jobs gave back: each one's answer (given once, unless you ask by name), where its file was saved, or why it wasn't done. With wait_seconds it waits up to that long for them.","parameters":{"type":"object","properties":{"wait_seconds":{"type":"number","description":"How long to wait, up to 900. Default 0: how they are now."},"wait_for":{"type":"string","enum":["all","any"],"description":"Wait for all of them (the default), or only until one more is over."},"names":{"type":"array","items":{"type":"string"},"description":"Only these jobs. Default: all."}},"required":[]}}}`
+)
+
+// Set 10's start_jobs, job_results and check_page (Dec 21), and its check_page for a model that sees.
+const (
+	startJobsThinkDef       = `{"type":"function","function":{"name":"start_jobs","description":"Give jobs to models on the person's other computers and go on working while they do them: it answers at once, each computer does one job at a time, and job_results gives what came back. Use it to split big work into parts that can be made alone, such as each piece of a Blender model or each section of a site, while you do the main part. The other models see only a job's words and the files you send with it (no pictures, not this chat), so give each one the names, sizes, units and places its part has to fit. Jobs still going when your reply ends go on, and your next reply has what they give back. Called with no jobs, it lists the computers that can take some, with their models, their speeds, how jobs went there and how each thinks.","parameters":{"type":"object","properties":{"jobs":{"type":"array","description":"The jobs, all that can be done at the same time.","items":{"type":"object","properties":{"name":{"type":"string","description":"A short name for it, like \"lion-head\"."},"task":{"type":"string","description":"The whole job, with everything the other model needs to know."},"files":{"type":"array","items":{"type":"string"},"description":"Text files from this chat's folder to send with it, by path, like a brief every part has to follow."},"save_as":{"type":"string","description":"Where to save the file it writes, in this chat's folder, like \"heads/lion.py\": you don't have to write it out again. Text files only. Leave it out to get its answer as words."},"computer":{"type":"string","description":"Which computer, by its name. Default: shared out over the free ones, where jobs have gone quickest first."},"model":{"type":"string","description":"Which of its models. Default: its best one."},"think":{"type":"string","description":"How much its model thinks before it answers: \"off\", or a level such as \"low\", \"medium\" or \"high\" (a model without that level gets the nearest it has). Thinking can be most of a job's time. Default: as little as it can on an engine another computer lends, and a model's own setting on the rest."}},"required":["name","task"]}}},"required":["jobs"]}}}`
+	jobResultsCarryDef      = `{"type":"function","function":{"name":"job_results","description":"What start_jobs' jobs gave back, this reply's and those your earlier replies left going: each one's answer (given once, unless you ask by name), where its file was saved, or why it wasn't done. With wait_seconds it waits up to that long for them.","parameters":{"type":"object","properties":{"wait_seconds":{"type":"number","description":"How long to wait, up to 900. Default 0: how they are now."},"wait_for":{"type":"string","enum":["all","any"],"description":"Wait for all of them (the default), or only until one more is over."},"names":{"type":"array","items":{"type":"string"},"description":"Only these jobs. Default: all."}},"required":[]}}}`
+	checkPageQueryDef       = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL), how tall it is and, when there's room for the vision model, what a screenshot of it shows. The screenshot is of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\", and before that, if the page's scripts read one, a query, like \"game.html?level=2\" or \"index.html?debug#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."},"question":{"type":"string","description":"What to ask about the screenshot, like \"Is the start button showing?\". Default: what the page shows and whether anything looks broken."}},"required":["path"]}}}`
+	checkPageQuerySeeingDef = `{"type":"function","function":{"name":"check_page","description":"Open an HTML page from this chat's folder in a hidden Chrome on this computer, as the chat shows pages (a sandbox, with the folder's files behind it and the internet for libraries), and say what happened: its title, script errors with their lines, console errors and warnings, files and addresses that didn't load, whether it drew anything (text, a canvas, WebGL) and how tall it is, with a screenshot of it shown to you: of the 1280 × 800 window at the top of the page, unless scroll_to, a #id on the path or full_page says otherwise. Use it after writing or changing a page.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"The page's path in the chat's folder, like \"index.html\" or \"site/game.html\", with a #id after it to scroll to that element, like \"index.html#pricing\", and before that, if the page's scripts read one, a query, like \"game.html?level=2\" or \"index.html?debug#pricing\"."},"wait_seconds":{"type":"number","description":"How long to let it run after it loads before looking, up to 20. Default 2."},"scroll_to":{"type":"string","description":"Where to scroll before the screenshot: a CSS selector, like \"#pricing\" or \"footer\" (the first element it matches goes to the top of the window, below any header fixed there), or how far down in pixels, like \"2400\". Default: the top."},"full_page":{"type":"boolean","description":"Take the screenshot of as much of the page as fits in one picture instead of one window: up to 3,200 pixels of it from where it's scrolled to, at half size or larger, so small text may not be readable. Default false."}},"required":["path"]}}}`
 )
 
 // seeingDefs is a set's definitions with look_at's and check_page's lines swapped for the
@@ -224,24 +243,25 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 9 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 10 have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
 // new chats get toolSetVersion, the newest (chat_notes.go).
 const (
-	toolSetRead   = 1 // list_files, read_file, search_files, look_at (Nov 12): they only read
-	toolSetMake   = 2 // and write_file, run_script, check_page, ask_computer (Nov 27)
-	toolSetSkills = 3 // and read_skill (Nov 27, later)
-	toolSetEdit   = 4 // and edit_file (Nov 29)
-	toolSetAssets = 5 // and make_assets, asset_status (Nov 30)
-	toolSetWeb    = 6 // and web_search, read_url (Dec 2)
-	toolSetScroll = 7 // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
-	toolSetPDF    = 8 // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
-	toolSetJobs   = 9 // and start_jobs, job_results (Dec 20)
+	toolSetRead   = 1  // list_files, read_file, search_files, look_at (Nov 12): they only read
+	toolSetMake   = 2  // and write_file, run_script, check_page, ask_computer (Nov 27)
+	toolSetSkills = 3  // and read_skill (Nov 27, later)
+	toolSetEdit   = 4  // and edit_file (Nov 29)
+	toolSetAssets = 5  // and make_assets, asset_status (Nov 30)
+	toolSetWeb    = 6  // and web_search, read_url (Dec 2)
+	toolSetScroll = 7  // the same, with a check_page that scrolls and says how tall a page is (Dec 9)
+	toolSetPDF    = 8  // the same, with a read_file and a look_at that say they read PDFs (Dec 16)
+	toolSetJobs   = 9  // and start_jobs, job_results (Dec 20)
+	toolSetThink  = 10 // the same, with a start_jobs that takes a thinking level per job and a check_page that takes a query (Dec 21)
 )
 
 var toolSetNames = map[int][]string{
@@ -254,11 +274,14 @@ var toolSetNames = map[int][]string{
 	toolSetScroll: {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 	toolSetPDF:    {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"},
 	toolSetJobs:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
+	toolSetThink:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetThink:
+		return engineToolDefsThink
 	case toolSetJobs:
 		return engineToolDefsJobs
 	case toolSetPDF:
@@ -293,6 +316,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetThink:
+			return engineToolDefsSeesThink
 		case toolSetJobs:
 			return engineToolDefsSeesJobs
 		case toolSetPDF:
@@ -563,7 +588,12 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	ts.lastSaved = ts.jobs.takeSaved(ts)
 	ts.calls++
 	if ts.calls > toolCallsMax {
-		return fmt.Sprintf("Not run: this reply has made %d tool calls, the most one reply can. Answer with what you have.", toolCallsMax),
+		going := ""
+		if n := ts.jobs.going(); n > 0 { // they outlive the reply (engine_tools_jobs.go)
+			going = fmt.Sprintf(" The %s on the other computers %s on after this reply: your next one can have what %s back with job_results.",
+				countOf(n, "job still going", "jobs still going"), map[bool]string{true: "goes", false: "go"}[n == 1], map[bool]string{true: "it gives", false: "they give"}[n == 1])
+		}
+		return fmt.Sprintf("Not run: this reply has made %d tool calls, the most one reply can. Answer with what you have.", toolCallsMax) + going,
 			"Not run: the most tool calls one reply can make", true
 	}
 	if !inToolSet(ts.set, name) {

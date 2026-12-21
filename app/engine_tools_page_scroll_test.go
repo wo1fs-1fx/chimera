@@ -466,3 +466,30 @@ func TestCheckPageSeesBelowTheFold(t *testing.T) {
 		t.Fatalf("%d hidden Chromes are still running", n-before)
 	}
 }
+
+// check_page opens a page with a query on its path, as a link to it would, for the page's own
+// scripts to read (Dec 21 2026: Qwen3.8 Flash Next tried index.html?nopost twice that night and was
+// refused), in every set that has check_page; set 10's definition says so. A #id after the query
+// still goes to the page in the sets that scroll.
+func TestCheckPageTakesAQuery(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here: check_page needs one")
+	}
+	folder := t.TempDir()
+	os.WriteFile(filepath.Join(folder, "q.html"), []byte(`<!doctype html><title>q</title><body><div id="top">Query page</div>`+
+		`<script>document.title = "query " + location.search + " hash " + location.hash;</script>`), 0o644)
+	for _, set := range []int{toolSetMake, toolSetThink} {
+		ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "Fake Flash", folder: folder, set: set}
+		res, shown, bad := toolCall(t, ts, "check_page", `{"path": "q.html?nopost", "wait_seconds": 0.5}`)
+		if bad || !strings.Contains(res, "Opened `q.html?nopost` in a hidden Chrome") || !strings.Contains(res, `Title: "query ?nopost hash"`) || shown != "Checked `q.html?nopost`: no errors" {
+			t.Fatalf("set %d (%s):\n%s", set, shown, res)
+		}
+	}
+	ts := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "Fake Flash", folder: folder, set: toolSetThink}
+	if res, _, bad := toolCall(t, ts, "check_page", `{"path": "q.html?level=2 b#top", "wait_seconds": 0.5}`); bad || !strings.Contains(res, `Title: "query ?level=2%20b hash #top"`) {
+		t.Fatalf("with a #id too:\n%s", res)
+	}
+	if res, _, bad := toolCall(t, ts, "check_page", `{"path": "gone.html?x"}`); !bad || !strings.Contains(res, "gone.html") || strings.Contains(res, "gone.html?x") {
+		t.Fatalf("a page that isn't there: %s", res)
+	}
+}

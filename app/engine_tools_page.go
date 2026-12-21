@@ -369,6 +369,44 @@ func (l *pageLog) take(m cdpMsg) {
 	}
 }
 
+// pageQuery takes a query off a page's path, as a link to the page would carry one
+// ("index.html?nopost"): the page is opened with it, for its own scripts to read, and its file is
+// the path before it. A file whose name holds a ? is taken whole. In the sets that don't scroll, a
+// #id after the query goes, as such a path was refused before; set 7 and on took it off already
+// (scrollArgs).
+func (ts *toolSet) pageQuery(p string) (path, query string) {
+	before, q, ok := strings.Cut(p, "?")
+	if !ok {
+		return p, ""
+	}
+	if full, _, err := ts.where(p); err == nil && isFileAt(full) {
+		return p, ""
+	}
+	q, _, _ = strings.Cut(q, "#")
+	return before, "?" + queryEscape(q)
+}
+
+// queryEscape is a query as a browser's address bar would send it: what a query may hold stays,
+// and so does an escape already in it; anything else (a space, a quote, a letter outside ASCII) is
+// escaped.
+func queryEscape(q string) string {
+	var b strings.Builder
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case c == '%' && i+2 < len(q) && isHex(q[i+1]) && isHex(q[i+2]):
+			b.WriteByte(c)
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.IndexByte("-._~!$&'()*+,;=:@/?", c) >= 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
 func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, bool) {
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which page: check_page needs its path in the chat's folder.", "Asked to check a page without saying which", true
@@ -387,11 +425,14 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Say which page: check_page needs its path in the chat's folder, with the #id after it.", "Asked to check a page without saying which", true
 		}
 	}
+	// A query on the path goes to the page's own scripts, as a link's would (the tools since Dec 21).
+	pagePath, query := ts.pageQuery(pagePath)
 	full, rel, err := ts.where(pagePath)
 	if err != nil {
 		return err.Error(), "Couldn't check " + shownPath(rel, false), true
 	}
-	shown := "`" + rel + "`"
+	page := rel + query // as it's opened
+	shown := "`" + page + "`"
 	st, err := os.Stat(full)
 	switch {
 	case err != nil:
@@ -432,7 +473,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", ln.Addr().(*net.TCPAddr).Port, tok)
-	pageURL := base + escapePath(rel)
+	pageURL := base + escapePath(rel) + query
 	if sa.id != "" { // opened with it, as a link to it would: the page's own scripts see it too
 		pageURL += "#" + (&url.URL{Fragment: sa.id}).EscapedFragment()
 	}
@@ -448,7 +489,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 		defer unhold()
 	}
-	ts.say("Starting a hidden Chrome to check " + rel + "…")
+	ts.say("Starting a hidden Chrome to check " + page + "…")
 	h, err := startHeadless(cctx, chrome, pageW, pageH, extra...)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -484,7 +525,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
 		}
 	}
-	ts.say("Opening " + rel + " in the hidden Chrome…")
+	ts.say("Opening " + page + " in the hidden Chrome…")
 	t0 := time.Now()
 	navRes, err := cc.call(cctx, "Page.navigate", map[string]any{"url": pageURL})
 	if err != nil {
@@ -498,7 +539,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	_ = json.Unmarshal(navRes, &nav)
 	if nav.ErrorText != "" {
-		return fmt.Sprintf("Chrome couldn't open `%s`: %s.", rel, nav.ErrorText), "Couldn't check " + shown, true
+		return fmt.Sprintf("Chrome couldn't open `%s`: %s.", page, nav.ErrorText), "Couldn't check " + shown, true
 	}
 	loadedIn := ""
 	select {
@@ -516,7 +557,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 		loadedIn = "it didn't finish loading in time"
 	}
-	ts.say(fmt.Sprintf("Letting %s run for %s…", rel, durWords(wait)))
+	ts.say(fmt.Sprintf("Letting %s run for %s…", page, durWords(wait)))
 	select {
 	case <-time.After(wait):
 	case <-cctx.Done():
@@ -580,7 +621,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	log.mu.Unlock()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%d × %d), as the chat shows pages: %s, then it ran for %s.\n", rel, pageW, pageH, loadedIn, durWords(wait))
+	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%d × %d), as the chat shows pages: %s, then it ran for %s.\n", page, pageW, pageH, loadedIn, durWords(wait))
 	if facts.Title != "" {
 		fmt.Fprintf(&b, "Title: %q\n", facts.Title)
 	}
@@ -673,16 +714,16 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 		if ts.showsPictures() {
 			if pl != nil {
-				b.WriteString(ts.showShotAs(ctx, "`"+rel+"`"+sa.at(), shotPath, c) + "\n")
+				b.WriteString(ts.showShotAs(ctx, "`"+page+"`"+sa.at(), shotPath, c) + "\n")
 			} else {
-				b.WriteString(ts.showShot(ctx, rel, shotPath) + "\n")
+				b.WriteString(ts.showShot(ctx, page, shotPath) + "\n")
 			}
 		} else {
 			q := strings.TrimSpace(a.Question)
 			if q == "" {
 				q = "What does this page show? Does anything look broken, missing, unstyled, cut off or blank?"
 			}
-			ts.say("Looking at a screenshot of " + rel + "…")
+			ts.say("Looking at a screenshot of " + page + "…")
 			var ans, who, why string
 			if pl != nil {
 				ans, who, why = ts.askAboutShotAs(ctx, shotPath, c, pl.lookWords(c), q)

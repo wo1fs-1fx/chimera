@@ -168,7 +168,8 @@ func TestALentEngineIsOfferedLikeAModel(t *testing.T) {
 	}
 	e := lent[slices.IndexFunc(lent, func(m ModelInfo) bool { return m.Name == "fake" })]
 	want := ModelInfo{Name: "fake", SizeBytes: 39_662_884_992 + 18_419_167_360, ParamSize: "125B", ParamsB: 125, Quant: "IQ4_XS",
-		Caps: []string{"completion", "thinking"}, Context: 32768, CtxMax: 32768, Fits: "comfortable", TokS: 12.7, Engine: true, StartSecs: 15.2}
+		Caps: []string{"completion", "thinking"}, Context: 32768, CtxMax: 32768, Fits: "comfortable", TokS: 12.7, Engine: true, StartSecs: 15.2,
+		ThinkLevels: []string{"off", "low", "medium", "high", "max"}, ThinkDefault: "high"} // its levels, since Dec 21 (engine_tools_jobs.go)
 	if b, w := mustJSON(e), mustJSON(want); b != w {
 		t.Fatalf("the engine as the network sees it:\n%s\nwant\n%s", b, w)
 	}

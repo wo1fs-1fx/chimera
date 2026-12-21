@@ -19,8 +19,8 @@ import (
 // Set 9 is set 8's fourteen, the same bytes, then start_jobs and job_results; its note counts
 // sixteen in words no older note holds. Fixed from its first release, as the others are.
 func TestToolSetNine(t *testing.T) {
-	if toolSetVersion != toolSetJobs || toolDefTokens != toolDefTokensFor(toolSetJobs) || !seeingSet(toolSetJobs) {
-		t.Fatalf("new chats: set %d", toolSetVersion)
+	if !seeingSet(toolSetJobs) {
+		t.Fatal("set 9 has no seeing twin")
 	}
 	for _, sees := range []bool{false, true} {
 		eight, nine := string(toolDefsOf(toolSetPDF, sees)), string(toolDefsOf(toolSetJobs, sees))
@@ -67,14 +67,15 @@ func TestToolSetNine(t *testing.T) {
 
 // jobBench is a reply's tools with stand-in computers: what each is given, and what it answers.
 type jobBench struct {
-	mu   sync.Mutex
-	got  []submitReq
-	ds   []DeviceView
-	gate map[string]chan struct{} // by device id: it answers once this is closed
-	say  func(submitReq, int) genEvent
-	n    map[string]int
-	now  map[string]int // at work there now
-	most int            // the most any one had at once
+	mu      sync.Mutex
+	got     []submitReq
+	ds      []DeviceView
+	gate    map[string]chan struct{} // by device id: it answers once this is closed
+	say     func(submitReq, int) genEvent
+	n       map[string]int
+	now     map[string]int // at work there now
+	most    int            // the most any one had at once
+	stopped int            // jobs stopped while they waited at their gate
 }
 
 func pc(id, name string, ms ...ModelInfo) DeviceView {
@@ -105,6 +106,9 @@ func newJobBench(t *testing.T, ds ...DeviceView) (*toolSet, *jobBench) {
 			select {
 			case <-gate:
 			case <-ctx.Done():
+				b.mu.Lock()
+				b.stopped++
+				b.mu.Unlock()
 				return genEvent{Type: "cancelled"}
 			}
 		}
@@ -342,7 +346,7 @@ func TestAJobsFileIsSavedSafely(t *testing.T) {
 }
 
 // A whole reply: the engine hands out jobs, writes its own part, waits, answers; a reply over
-// early waits for files and stops the rest; Stop stops everything.
+// early waits for files and leaves the rest to go on (since Dec 21); Stop stops everything.
 func TestAnEngineHandsOutJobsAndGoesOn(t *testing.T) {
 	_, b := newJobBench(t, pc("a", "FX1", j8), pc("b", "FX2", j27))
 	a, _ := engineApp(t, nil)
@@ -391,7 +395,8 @@ func TestAnEngineHandsOutJobsAndGoesOn(t *testing.T) {
 	go func() { time.Sleep(300 * time.Millisecond); close(gate) }()
 	_, s = run(`use onlyjobs [{"name":"late","task":"a head","save_as":"late.py"},{"name":"words","task":"say something"}]`)
 	m = s.Messages[len(s.Messages)-1]
-	if _, err := os.Stat(filepath.Join(folder, "late.py")); err != nil || !strings.Contains(m.Note, "it hasn't seen what came after: `late.py`") || !strings.Contains(m.Note, "Chimera stopped them: words") {
+	if _, err := os.Stat(filepath.Join(folder, "late.py")); err != nil || !strings.Contains(m.Note, "it hasn't seen what came after: `late.py`") ||
+		!strings.Contains(m.Note, "words") || !strings.Contains(m.Note, "this chat's next reply can have") || strings.Contains(m.Note, "stopped") {
 		t.Fatalf("%v; %s", err, m.Note)
 	}
 	b.mu.Lock()
@@ -645,5 +650,318 @@ func TestJobsThroughARealNetwork(t *testing.T) {
 			t.Errorf("%s was asked %d times", id, len(o.got))
 		}
 		o.mu.Unlock()
+	}
+}
+
+// Set 10 (Dec 21) is set 9's sixteen, the same bytes but for start_jobs' (a thinking level for each
+// job, and jobs that outlive their reply), job_results' (an earlier reply's jobs too) and
+// check_page's (a query on the page's path); its note counts the sixteen in words no older note
+// holds, and says the two. New chats get it. Fixed from its first release, as the others are.
+func TestToolSetTen(t *testing.T) {
+	if toolSetVersion != toolSetThink || toolDefTokens != toolDefTokensFor(toolSetThink) || !seeingSet(toolSetThink) ||
+		!slices.Equal(toolSetNames[toolSetThink], toolSetNames[toolSetJobs]) {
+		t.Fatalf("new chats: set %d", toolSetVersion)
+	}
+	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
+	for _, sees := range []bool{false, true} {
+		nine, ten := lines(toolDefsOf(toolSetJobs, sees)), lines(toolDefsOf(toolSetThink, sees))
+		if len(ten) != len(nine) {
+			t.Fatalf("set 10 has %d lines, set 9 %d", len(ten), len(nine))
+		}
+		for i := range nine {
+			changed := strings.Contains(nine[i], `"name":"start_jobs"`) || strings.Contains(nine[i], `"name":"job_results"`) || strings.Contains(nine[i], `"name":"check_page"`)
+			if (nine[i] == ten[i]) == changed {
+				t.Errorf("line %d (sees %v): set 10 should differ from set 9 only in start_jobs', job_results' and check_page's: %.80s", i, sees, ten[i])
+			}
+		}
+		var defs []map[string]any
+		if err := json.Unmarshal([]byte(strings.Join(ten, "\n")), &defs); err != nil {
+			t.Fatal(err)
+		}
+		at := func(v any, keys ...string) any {
+			for _, k := range keys {
+				m, _ := v.(map[string]any)
+				v = m[k]
+			}
+			return v
+		}
+		for _, d := range defs {
+			name, _ := at(d, "function", "name").(string)
+			desc, _ := at(d, "function", "description").(string)
+			switch name {
+			case "start_jobs":
+				think, _ := at(d, "function", "parameters", "properties", "jobs", "items", "properties", "think", "description").(string)
+				if !strings.Contains(think, `"off", or a level such as \"low\"`) && !strings.Contains(think, `"off", or a level such as "low"`) || !strings.Contains(desc, "Jobs still going when your reply ends go on") {
+					t.Errorf("set 10's start_jobs (sees %v): %q / %q", sees, desc, think)
+				}
+			case "job_results":
+				if !strings.Contains(desc, "those your earlier replies left going") {
+					t.Errorf("set 10's job_results: %q", desc)
+				}
+			case "check_page":
+				p, _ := at(d, "function", "parameters", "properties", "path", "description").(string)
+				if !strings.Contains(p, `"game.html?level=2"`) || at(d, "function", "parameters", "properties", "scroll_to") == nil {
+					t.Errorf("set 10's check_page (sees %v): %q", sees, p)
+				}
+			}
+		}
+	}
+	s := EngineSpec{Name: "Fake Flash"}
+	skills := []string{"- platformer: a side view platform game"}
+	for _, sees := range []bool{false, true} {
+		note, old := s.modelNoteSees(toolSetThink, sees, skills, "notes"), s.modelNoteSees(toolSetJobs, sees, skills, "notes")
+		if toolSetOfNote(note) != toolSetThink || toolSetOfNote(old) != toolSetJobs || noteSees(note) != sees || !strings.Contains(note, toolsSentenceThink+": list_files") ||
+			!strings.Contains(note, "start_jobs gives jobs in words") || !strings.Contains(note, "A job's think says how much its model thinks") ||
+			!strings.Contains(note, "Jobs still going when your reply ends go on") || strings.Contains(old, "think says") || strings.Contains(old, toolsSentenceThink) {
+			t.Errorf("set 10's note (sees %v):\n%s", sees, note)
+		}
+	}
+	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetThink, nil, "") {
+		t.Error("a new chat's note isn't set 10's")
+	}
+	sha := func(b string) string { x := sha256.Sum256([]byte(b)); return hex.EncodeToString(x[:]) }
+	for name, c := range map[string][2]string{
+		"definitions":        {sha(string(toolDefsFor(toolSetThink))), "39861ace58a359a079b460a619c4465f2a1f615cf2e87a18607e1728597265c8"},
+		"seeing definitions": {sha(string(toolDefsOf(toolSetThink, true))), "4e5b1d8014b38936e5dbf61dd34c2e8785a24a2d81a364e1fdb292aa94fb3a21"},
+		"note":               {sha(s.modelNoteWith(toolSetThink, skills, "notes")), "fdbd4e3234f5deb53bb1a98b68d9d40eab3d8c7274f28ee272281c71c0aa4598"},
+		"seeing note":        {sha(s.modelNoteSees(toolSetThink, true, skills, "notes")), "3743e2d56c5e76cb202665bc1a933ce492ab58f21b3d846b43777e1163fa3fbd"},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("set 10's %s changed: %s", name, c[0])
+		}
+	}
+}
+
+// chatJobsOf is a chat's jobs as the app keeps them between its replies (nil: none).
+func chatJobsOf(a *App, chat string) *engineJobs {
+	a.gens.jobsMu.Lock()
+	defer a.gens.jobsMu.Unlock()
+	return a.gens.chatJobs[chat]
+}
+
+// jobsAllOver says whether every job a chat has is over.
+func jobsAllOver(a *App, chat string) bool {
+	ej := chatJobsOf(a, chat)
+	if ej == nil {
+		return false
+	}
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	return len(ej.jobs) > 0 && !slices.ContainsFunc(ej.jobs, func(j *remoteJob) bool { return !j.over() })
+}
+
+// A reply that ends (out of its calls, or answered too soon) leaves the jobs it handed over to go on:
+// the chat's next message is told of them in a line after it, kept with the message, once while they
+// go and once when they're back, and a reply has what they gave back with job_results; after that
+// they're the chat's no more. (Dec 21 2026: in the overnight orchestration test the critics were
+// stopped with their reply, and the next one started them again.)
+func TestJobsGoOnAfterTheirReplyEnds(t *testing.T) {
+	_, b := newJobBench(t, pc("a", "FX1", j8))
+	a, logPath := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
+	gate := make(chan struct{})
+	b.mu.Lock()
+	b.gate["a"] = gate
+	b.say = func(r submitReq, _ int) genEvent {
+		return genEvent{Type: "done", Content: "The fog hides the far columns.", Tokens: 9, TokPerSec: 20}
+	}
+	b.mu.Unlock()
+	folder, id := t.TempDir(), ""
+	say := func(msg string) (SessionMessage, SessionMessage) {
+		t.Helper()
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: msg, Model: "engine:fake", Thinking: "off", Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+		s, _ := a.sessions.Get(id)
+		return s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]
+	}
+	_, m := say(`use onlyjobs [{"name":"critic","task":"Review index.html line by line."}]`)
+	if b.mu.Lock(); b.now["a"] != 1 || b.stopped != 0 {
+		t.Fatalf("the job went with its reply: %d at work, %d stopped", b.now["a"], b.stopped)
+	}
+	b.mu.Unlock()
+	if !strings.Contains(m.Note, "It answered while 1 job on your other computers was still going: critic. It goes on, and this chat's next reply can have what it gives back for 2 hours after this one.") {
+		t.Fatalf("its note: %s", m.Note)
+	}
+	// The next message is told it's still going; the one after isn't told again while it still is.
+	if you, _ := say("echo one"); you.JobsLine != "[Chimera: jobs your earlier replies handed to the other computers went on after them: critic is still going. They're this chat's: job_results gives you what they gave back, so don't start them again.]" {
+		t.Fatalf("what the next message was told: %q", you.JobsLine)
+	}
+	if you, _ := say("echo two"); you.JobsLine != "" {
+		t.Fatalf("told again: %q", you.JobsLine)
+	}
+	close(gate)
+	waitFor(t, "the job to be done", func() bool { return jobsAllOver(a, id) })
+	you, m := say("use results")
+	want := "[Chimera: jobs your earlier replies handed to the other computers went on after them: critic is back. They're this chat's: job_results gives you what they gave back, so don't start them again.]"
+	if you.JobsLine != want {
+		t.Fatalf("what it was told once it was back: %q", you.JobsLine)
+	}
+	req := lastRequest(t, logPath)
+	msgs := req["messages"].([]any)
+	var lastYours string
+	for _, x := range msgs {
+		if mm := x.(map[string]any); mm["role"] == "user" {
+			lastYours, _ = mm["content"].(string)
+		}
+	}
+	if !strings.Contains(lastYours, "\n\n"+want) {
+		t.Fatalf("it wasn't sent the line: %q", lastYours)
+	}
+	if len(m.Rounds) != 1 || m.Rounds[0].Calls[0].Name != "job_results" || !strings.Contains(m.Rounds[0].Calls[0].Result, "critic: done by m-a on FX1") ||
+		!strings.Contains(m.Rounds[0].Calls[0].Result, "The fog hides the far columns.") {
+		t.Fatalf("the next reply had: %+v", m.Rounds)
+	}
+	// Had: the next message isn't told again, and the chat lets go of the job.
+	you, _ = say("echo thanks")
+	if you.JobsLine != "" || chatJobsOf(a, id) != nil {
+		t.Fatalf("told again: %q", you.JobsLine)
+	}
+	if n := len(b.targets()); n != 1 {
+		t.Fatalf("handed out %d times", n)
+	}
+}
+
+// A reply written again takes the jobs it handed over with it: they're stopped, the new one isn't told
+// of them, and their names are free. Stop stops what earlier replies left going too.
+func TestAReplyWrittenAgainTakesItsJobsWithIt(t *testing.T) {
+	_, b := newJobBench(t, pc("a", "FX1", j8))
+	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
+	b.mu.Lock()
+	b.gate["a"] = make(chan struct{})
+	b.mu.Unlock()
+	folder := t.TempDir()
+	gen, err := a.gens.Start(chatReq{Message: `use onlyjobs [{"name":"critic","task":"Review it."}]`, Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	waitFor(t, "the job at work", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.now["a"] == 1 })
+	again, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Regenerate: true, Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, again)
+	s, _ := a.sessions.Get(gen.sessionID)
+	you, m := s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]
+	if b.mu.Lock(); b.stopped != 1 {
+		t.Errorf("the first reply's job wasn't stopped: %d stopped", b.stopped)
+	}
+	b.mu.Unlock()
+	if you.JobsLine != "" || !strings.Contains(m.Rounds[0].Calls[0].Result, "- critic: ") || strings.Contains(m.Rounds[0].Calls[0].Result, "critic 2") {
+		t.Fatalf("written again: %q / %s", you.JobsLine, m.Rounds[0].Calls[0].Result)
+	}
+	// Stop, in a reply after it, stops the job it left going.
+	waitFor(t, "the new job at work", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.now["a"] == 1 })
+	next, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "use results", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond) // it's waiting for the job (job_results)
+	a.gens.Cancel(next.id)
+	waitSaved(t, a, next)
+	waitFor(t, "the job stopped", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.now["a"] == 0 && b.stopped == 2 })
+	if chatJobsOf(a, gen.sessionID) != nil {
+		t.Error("Stop left the chat's jobs")
+	}
+}
+
+// What no reply has had is let go jobsKeep after the last reply ended.
+func TestWhatNoReplyHadIsLetGo(t *testing.T) {
+	_, b := newJobBench(t, pc("a", "FX1", j8))
+	was := jobsKeep
+	jobsKeep = 400 * time.Millisecond
+	t.Cleanup(func() { jobsKeep = was })
+	a, _ := engineApp(t, nil)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName = "http://127.0.0.1:1", "tok", "Studio" })
+	gate := make(chan struct{})
+	b.mu.Lock()
+	b.gate["a"] = gate
+	b.mu.Unlock()
+	folder := t.TempDir()
+	gen, err := a.gens.Start(chatReq{Message: `use onlyjobs [{"name":"critic","task":"Review it."}]`, Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	close(gate)
+	waitFor(t, "the job to be done", func() bool { return jobsAllOver(a, gen.sessionID) })
+	if chatJobsOf(a, gen.sessionID) == nil {
+		t.Fatal("let go at once")
+	}
+	waitFor(t, "what it gave back to be let go", func() bool { return chatJobsOf(a, gen.sessionID) == nil })
+	next, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "use results", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, next)
+	s, _ := a.sessions.Get(gen.sessionID)
+	if you, m := s.Messages[len(s.Messages)-2], s.Messages[len(s.Messages)-1]; you.JobsLine != "" || !strings.Contains(m.Rounds[0].Calls[0].Result, "No jobs were started") {
+		t.Fatalf("%q / %s", you.JobsLine, m.Rounds[0].Calls[0].Result)
+	}
+}
+
+// A job asks for a thinking level (think): a level its model has, or the nearest one it has (the
+// lower of two as near). One that asks for none thinks as little as it can on an engine another
+// computer lends, and as it would on any other model. A word that isn't a level of the model a job
+// is for is refused, with the levels it has. (Dec 21 2026: FX4's lent Flash Next spent most of a
+// 13-minute critic's job thinking at medium.)
+func TestAJobThinksAsAsked(t *testing.T) {
+	qwen4 := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion", "thinking"}, ThinkLevels: []string{"off", "low", "medium", "high", "xhigh", "max"}, ThinkDefault: "high"}
+	flash := ModelInfo{Name: "qwen3.8-flash-next", ParamsB: 80, CtxMax: 65536, Engine: true, Caps: []string{"completion", "thinking"}, ThinkLevels: []string{"off", "low", "medium", "xhigh"}, ThinkDefault: "medium"}
+	mistral := ModelInfo{Name: "mistral-5-flash", ParamsB: 30, CtxMax: 65536, Engine: true, Caps: []string{"completion", "thinking"}, ThinkLevels: []string{"low", "high", "max"}, ThinkDefault: "low"}
+	older := ModelInfo{Name: "qwen4-35b-a3b-q4", ParamsB: 35, CtxMax: 65536, Engine: true, Caps: []string{"completion", "thinking"}} // its computer doesn't say its levels
+	ts, b := newJobBench(t, pc("a", "FX1", qwen4), pc("b", "FX4", flash, mistral, older))
+	res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[
+		{"name":"odd","task":"x","computer":"FX4","model":"qwen3.8-flash-next","think":"turbo"},
+		{"name":"num","task":"y","think":3}]}`)
+	if !bad || !strings.Contains(res, `"odd": FX4's qwen3.8-flash-next doesn't think at "turbo": its levels are off, low, medium, xhigh`) || !strings.Contains(res, `"num": think is off, or a level such as low, medium or high`) {
+		t.Fatalf("a word that isn't a level: %s", res)
+	}
+	if !strings.Contains(res, "qwen3.8-flash-next (80B, up to 64K of context, thinking off/low/medium/xhigh, off unless a job asks") ||
+		!strings.Contains(res, "qwen4:35b (35B, up to 64K of context, thinking off/low/medium/high/xhigh/max, high unless a job asks") ||
+		!strings.Contains(res, "qwen4-35b-a3b-q4 (35B, up to 64K of context, thinks as little as it can unless a job asks") {
+		t.Fatalf("how each thinks: %s", res)
+	}
+	res, _, bad = toolCall(t, ts, "start_jobs", `{"jobs":[
+		{"name":"plain","task":"plain","computer":"FX1"},
+		{"name":"low","task":"low","computer":"FX1","think":"low"},
+		{"name":"none","task":"none","computer":"FX1","think":false},
+		{"name":"lean","task":"lean","computer":"FX4","model":"qwen3.8-flash-next"},
+		{"name":"deep","task":"deep","computer":"FX4","model":"qwen3.8-flash-next","thinking":"High"},
+		{"name":"mis","task":"mis","computer":"FX4","model":"mistral-5-flash"},
+		{"name":"old","task":"old","computer":"FX4","model":"qwen4-35b-a3b-q4"}]}`)
+	if bad {
+		t.Fatal(res)
+	}
+	res, _, _ = toolCall(t, ts, "job_results", `{"wait_seconds":10}`)
+	if !strings.HasPrefix(res, "7 of 7 jobs are over.") || !strings.Contains(res, "lean: done by m-b on FX4 in 0 s (5 tokens at 10.0 a second, thinking off)") ||
+		!strings.Contains(res, "plain: done by m-a on FX1 in 0 s (5 tokens at 10.0 a second)\n") {
+		t.Fatal(res)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	want := map[string]string{"plain": "", "low": "low", "none": "off", "lean": "off", "deep": "medium", "mis": "low", "old": "off"}
+	for _, r := range b.got {
+		if task := r.Messages[1].Content; r.Think != want[task] {
+			t.Errorf("%s asked its computer for thinking %q, not %q", task, r.Think, want[task])
+		}
+	}
+}
+
+// A computer that lends an engine says how it thinks, as Ollama's models are said to, so a job
+// another computer hands it can ask for one of its levels, or its least.
+func TestLentEnginesSayHowTheyThink(t *testing.T) {
+	a, _ := engineApp(t, func(s *EngineSpec) { s.Lend = true })
+	lent := a.engines.Lent()
+	if len(lent) != 1 || !slices.Equal(lent[0].ThinkLevels, []string{"off", "low", "medium", "high", "max"}) || lent[0].ThinkDefault != "high" || !lent[0].HasCap("thinking") {
+		t.Fatalf("%+v", lent)
+	}
+	if got := jobThinkFor(lent[0], ""); got != "off" {
+		t.Fatalf("a job that asks nothing of it: %q", got)
 	}
 }

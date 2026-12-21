@@ -25,6 +25,8 @@ attached files Chimera adds after them):
             made, waits with asset_status, then answers (tool set 5)
   "use jobs <JSON>"  gives start_jobs that list, writes body.py meanwhile, waits with
             job_results, then answers (tool set 9)
+  "use onlyjobs <JSON>"  gives start_jobs that list and answers at once; "use results"
+            waits with job_results for the chat's jobs, an earlier reply's too (tool set 10)
   "use <tool> <argument>"  with tools offered, asks for that tool (list_files,
             read_file, search_files, look_at, check_page, run_script, web_search,
             read_url, ask_computer;
@@ -159,6 +161,12 @@ def tool_calls_for(words, since):
     if name == "jobs":
         return [[("start_jobs", {"jobs": arg})], [("write_file", {"path": "body.py", "content": "import bpy\n"})],
                 [("job_results", {"wait_seconds": 120})], []][min(since, 3)]
+    # "use onlyjobs <jobs JSON>": hand them out and answer at once (they go on after the reply: tool set 10);
+    # "use results": wait for the chat's jobs, an earlier reply's too, and answer
+    if name == "onlyjobs":
+        return [("start_jobs", {"jobs": arg})] if since == 0 else []
+    if name == "results":
+        return [("job_results", {"wait_seconds": 120})] if since == 0 else []
     if name == "make_game":
         if since == 0:
             try:

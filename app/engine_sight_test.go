@@ -126,21 +126,21 @@ func TestToolSetFiveStaysAsItWent(t *testing.T) {
 		"73b4bb9686ec2a41747ef1690dee425b226903e24b9d38985591c950639a09ff",
 		"e8f4b07be32b9e89055c5fac8db5ad635cfa9cf6d3fc210eef1786d0b8035dda"
 	for name, c := range map[string]struct{ got, want string }{
-		"set 5's definitions":                   {sha(string(toolDefsFor(toolSetAssets))), defs},
-		"set 5's note":                          {sha(s.modelNoteWith(toolSetAssets, skills, notes)), note},
-		"set 5's note, no notes":                {sha(s.modelNoteWith(toolSetAssets, nil, "")), bare},
-		"set 5's definitions, by its sight":     {sha(string(toolDefsOf(toolSetAssets, false))), defs},
-		"set 5's note, by its sight":            {sha(s.modelNoteSees(toolSetAssets, false, skills, notes)), note},
-		"set 5's note, no notes, by its sight":  {sha(s.modelNoteSees(toolSetAssets, false, nil, "")), bare},
-		"set 5's note, the words before sight":  {sha(s.modelNoteSkillsFor(toolSetAssets, skills, notes)), note},
-		"set 9's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetJobs, nil, ""))},
+		"set 5's definitions":                    {sha(string(toolDefsFor(toolSetAssets))), defs},
+		"set 5's note":                           {sha(s.modelNoteWith(toolSetAssets, skills, notes)), note},
+		"set 5's note, no notes":                 {sha(s.modelNoteWith(toolSetAssets, nil, "")), bare},
+		"set 5's definitions, by its sight":      {sha(string(toolDefsOf(toolSetAssets, false))), defs},
+		"set 5's note, by its sight":             {sha(s.modelNoteSees(toolSetAssets, false, skills, notes)), note},
+		"set 5's note, no notes, by its sight":   {sha(s.modelNoteSees(toolSetAssets, false, nil, "")), bare},
+		"set 5's note, the words before sight":   {sha(s.modelNoteSkillsFor(toolSetAssets, skills, notes)), note},
+		"set 10's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetThink, nil, ""))},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s changed: %s", name, c.got)
 		}
 	}
-	if toolDefTokensOf(toolSetJobs, false) != toolDefTokens {
-		t.Errorf("set 9's definitions count %d, not %d", toolDefTokensOf(toolSetJobs, false), toolDefTokens)
+	if toolDefTokensOf(toolSetThink, false) != toolDefTokens {
+		t.Errorf("set 10's definitions count %d, not %d", toolDefTokensOf(toolSetThink, false), toolDefTokens)
 	}
 	// Sight is sets 5 to 8's alone: the older sets have no seeing twin.
 	for _, set := range []int{0, toolSetRead, toolSetMake, toolSetSkills, toolSetEdit} {

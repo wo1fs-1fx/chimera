@@ -110,16 +110,21 @@ type generation struct {
 	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
+	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 }
 
 type GenManager struct {
 	app  *App
 	mu   sync.Mutex
 	gens map[string]*generation
+	// Each chat's jobs on the other computers, by chat (engine_tools_jobs.go): they go on
+	// between its replies.
+	jobsMu   sync.Mutex
+	chatJobs map[string]*engineJobs
 }
 
 func NewGenManager(app *App) *GenManager {
-	return &GenManager{app: app, gens: map[string]*generation{}}
+	return &GenManager{app: app, gens: map[string]*generation{}, chatJobs: map[string]*engineJobs{}}
 }
 
 func (g *GenManager) Get(id string) *generation {
@@ -284,7 +289,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	userAt := time.Now()
-	var kept SessionMessage // the message answered again, or changed: it keeps its files
+	var kept SessionMessage   // the message answered again, or changed: it keeps its files
+	cut := len(sess.Messages) // the messages from here on go: their replies' jobs go with them
 	switch {
 	case req.Regenerate:
 		// Write the last reply again: drop it, then answer the message before it once more.
@@ -296,9 +302,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			if last.Plugin != "" {
 				return nil, errors.New("a Head made that reply: send your request again to run it again")
 			}
-			sess.Messages = sess.Messages[:i]
 		}
 		j := len(sess.Messages) - 1
+		if j >= 0 && sess.Messages[j].Role == "assistant" {
+			j-- // the reply written again
+		}
 		if j < 0 || sess.Messages[j].Role != "user" {
 			return nil, errors.New("there's no message to answer again")
 		}
@@ -306,14 +314,18 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			return nil, errors.New("that message has a picture: send it again for a Head to work on")
 		}
 		text, userAt, kept = sess.Messages[j].Content, sess.Messages[j].At, sess.Messages[j]
-		sess.Messages = sess.Messages[:j]
+		cut = j
 	case req.EditAt != nil:
 		k := *req.EditAt
 		if k < 0 || k >= len(sess.Messages) || sess.Messages[k].Role != "user" {
 			return nil, errors.New("can't find that message to change")
 		}
 		kept = sess.Messages[k]
-		sess.Messages = sess.Messages[:k]
+		cut = k
+	}
+	if cut < len(sess.Messages) {
+		g.dropJobs(sess.ID, replyIDs(sess.Messages[cut:])) // engine_tools_jobs.go
+		sess.Messages = sess.Messages[:cut]
 	}
 	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
 		sess.Compact = nil // what it summed up changed: the chat goes whole again
@@ -431,6 +443,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
+					user.JobsLine = run.Jobs.carriedLine()                      // what earlier replies left going, or unread
 				}
 			}
 		}
@@ -707,6 +720,9 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 			history[len(history)-1].extra = shownWith(history[len(history)-1], pics) // as engineHistory gives it on later turns
 		}
 		if ctx.Err() != nil {
+			if run.Jobs != nil { // Stop stops the chat's jobs too
+				run.Jobs.settle(ctx, genEvent{})
+			}
 			gen.emit(genEvent{Type: "cancelled", Local: true})
 			g.saveResult(gen)
 			g.forgetLater(gen)
@@ -730,12 +746,9 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	if run.Assets != nil {
 		run.Assets.ctx = ctx // Stop stops what it asked Chimera to make, too
 	}
-	if run.Jobs != nil {
-		run.Jobs.ctx = ctx // and the jobs it handed to other computers
-	}
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
-	if run.Jobs != nil { // the files other computers are still writing (engine_tools_jobs.go)
+	if run.Jobs != nil { // the files other computers are still writing; the rest go on (engine_tools_jobs.go)
 		final = run.Jobs.settle(ctx, final)
 	}
 	if run.Assets != nil { // done once what it asked for is made (engine_tools_assets.go)
@@ -1521,7 +1534,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
-	pictures, drawn := append([]ReplyPicture(nil), gen.pictures...), gen.drawn
+	pictures, drawn, jobs := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs
 	var edit pageEditJob
 	if gen.edit != nil {
 		edit = *gen.edit
@@ -1579,6 +1592,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 				m.Status, m.Error = "error", final.Error
 			}
 			g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
+			if jobs {
+				m.JobsReply = gen.id // written again, it takes its jobs with it (dropJobs)
+			}
 			m.GenID = ""
 		}
 		s.Messages = append(s.Messages, then...)

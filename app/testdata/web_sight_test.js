@@ -190,6 +190,10 @@ const pickUpRound = { thinking: "Row 1\nRow 2 <i>", think_s: 40, pick_up: "[Chim
 h = page.roundHTML(pickUpRound, "c1");
 has(h, ['class="tool-call pick-up"', "Its window filled while it was still thinking", '<pre class="tool-result">[Chimera: your reply to this ran out of room…]\n\n```\nSUMMARY &lt;b&gt;\n```</pre>', "Thought for", "Row 2 &lt;i&gt;"], "a pick-up's step");
 check(h.indexOf('class="think"') < h.indexOf("pick-up"), "its cut thinking, then the line it went on from");
+// One that stopped after its thinking with nothing done, and was asked to carry on from it (pickup.go, Dec 21).
+h = page.roundHTML({ thinking: "Plan: the hall", think_s: 240, pick_up: "[Chimera: your reply to this stopped after your thinking, with no tool call and no answer, so nothing was done. …]\n\n```\nPlan: the hall\n```", calls: [] }, "c1");
+has(h, ['class="tool-call pick-up"', "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there", "Thought for 4 min"], "a step it was asked to carry on from");
+check(!h.includes("Its window filled"), "not called a pick-up");
 
 // ---------- the window's parts ----------
 const user = (content, more = {}) => ({ role: "user", content, ...more });
@@ -300,6 +304,12 @@ for (const t of ["web_search", "read_url"]) has(rowOf(h, t), ['<li class="off">'
 const sixteen = [...fourteen, "start_jobs", "job_results"], setNine = { ...seven, tool_names: sixteen, tool_set: 9 };
 has(connectors(setNine, onSet(8)), ["It started with 14 tools: updating it adds start_jobs and job_results. "], "a set 8 chat, with a set 9 engine");
 check(!connectors(setNine, onSet(9, sixteen)).includes('data-rail-act="update"') && rowOf(connectors(setNine, onSet(9, sixteen)), "start_jobs").includes("no other computer is lending"), "a set 9 chat, nobody lending");
+// Tool set 10 (Dec 21) has set 9's names, with a start_jobs that sets how much a job thinks and a check_page
+// that takes a query: a set 9 chat is told, by its number, and offered the update; a set 10 chat isn't.
+const setTen = { ...setNine, tool_set: 10 };
+has(connectors(setTen, onSet(9, sixteen)), ["Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query. ", 'data-rail-act="update"'], "a set 9 chat, with a set 10 engine");
+check(!connectors(setTen, onSet(10, sixteen)).includes('data-rail-act="update"'), "a set 10 chat");
+has(connectors(setTen, onSet(8)), ["It started with 14 tools: updating it adds start_jobs and job_results. "], "a set 8 chat, with a set 10 engine");
 
 // ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
 // Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and

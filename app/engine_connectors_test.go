@@ -89,7 +89,7 @@ func TestToolSetOneStaysAsItWent(t *testing.T) {
 	if !strings.HasPrefix(string(engineToolDefsEdit), strings.TrimSuffix(string(engineToolDefsSkills), "\n]")) {
 		t.Fatal("set 4 doesn't start with set 3's nine, as they were")
 	}
-	if toolSetVersion != toolSetJobs || toolDefTokens != toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
+	if toolSetVersion != toolSetThink || toolDefTokens != toolDefTokensFor(toolSetThink) || toolDefTokensFor(toolSetThink) <= toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
 		toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
 		toolDefTokensFor(toolSetSkills) <= toolDefTokensFor(toolSetMake) || toolDefTokensFor(toolSetMake) <= toolDefTokensFor(toolSetRead) {
 		t.Fatalf("new chats: set %d, %d tokens", toolSetVersion, toolDefTokens)

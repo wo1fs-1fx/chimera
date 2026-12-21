@@ -43,6 +43,7 @@ type App struct {
 	assetFinisher func(ctx context.Context, blender string, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error)
 	tasks         *TaskManager
 	perf          *PerfStore
+	jobPace       *JobPaceStore // what jobs take on each other computer (job_pace.go)
 	tools         *ToolScanner
 	engines       *EngineManager // models of this computer's own, outside Ollama (engines.go)
 	gpuHeads      gpuHeadRuns    // the Heads running here that need the GPU (gpu_heads.go)
@@ -98,6 +99,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.shelf = newShelf(dataDir)
 	a.tasks = NewTaskManager(a)
 	a.perf = NewPerfStore(dataDir)
+	a.jobPace = NewJobPaceStore(dataDir)
 	a.tools = NewToolScanner(a)
 	a.cable = NewCableManager(a, dataDir)
 	a.engines = NewEngineManager(a, dataDir)

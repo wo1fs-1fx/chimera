@@ -103,6 +103,14 @@ type SessionMessage struct {
 	VMCLine     string        `json:"vmc_line,omitempty"`
 	VMCPictures []SentPicture `json:"vmc_pictures,omitempty"`
 	VMCRound    int           `json:"vmc_round,omitempty"`
+	// JobsReply: on a reply that had the chat's jobs on the other computers to hand out and collect
+	// (engine_tools_jobs.go), its id (GenID's, which goes once it's saved): written again, or cut off by
+	// a changed message, it takes the jobs it handed over with it, and the answers it had are unread.
+	JobsReply string `json:"jobs_reply,omitempty"`
+	// JobsLine: on your message to an engine, what it was told of the jobs its earlier replies had
+	// handed to the other computers, which went on after them (engine_tools_jobs.go' carriedLine),
+	// sent after the visual memory's brief on every later turn as it first went.
+	JobsLine string `json:"jobs_line,omitempty"`
 
 	// On a reply to a message that went with a skill: how the play of the page it wrote
 	// went (page_play.go).

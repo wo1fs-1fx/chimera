@@ -77,6 +77,26 @@ func pickUpLine(summary string) string {
 		fence + "\n" + summary + "\n" + fence
 }
 
+// A reply that stopped after its thinking, with no tool call and no answer (Dec 21 2026: in the
+// overnight orchestration test Qwen3.8 Flash Next planned for 4 minutes and stopped there, and a
+// nudge to carry on was all it took) is asked once to carry on, in a new request with its thinking
+// after the chat as a line of yours, as a pick-up's summary goes (a ToolRound with PickUp: the page
+// tells the two apart by the line's start).
+const (
+	carryOnMark = "[Chimera: your reply to this stopped after your thinking, with no tool call and no answer"
+	carryOnRead = 8000 // the most of its thinking that goes with the line, in tokens
+	carryOnNote = "It stopped after its thinking, with no tool call and no answer, so Chimera asked it once to carry on from there."
+)
+
+// carryOnLine is the line a reply that stopped after its thinking goes on from: that thinking (as
+// much as carryOnRead holds of it, thinkingExcerpt) and what to do with it.
+func carryOnLine(thinking string) string {
+	excerpt := thinkingExcerpt(thinking, carryOnRead)
+	fence := tickFence(excerpt)
+	return carryOnMark + ", so nothing was done. Your thinking is below. Carry on from it now: make the tool calls you planned, or give your answer.]\n\n" +
+		fence + "\n" + excerpt + "\n" + fence
+}
+
 // pickUpNote is the reply's note once it was picked up.
 func pickUpNote(times int) string {
 	how := ""

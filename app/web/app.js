@@ -1232,7 +1232,7 @@ async function updateChatStart(id) {
   let chars = 0, pics = 0;
   const newestPics = sight ? vmcNewestBriefPics(sess.messages || []) : null; // only the newest brief's pictures go
   for (const m of sess.messages || []) {
-    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length; // a visual memory's brief goes with its message
+    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length + (m.jobs_line || "").length; // a visual memory's brief goes with its message, and what it was told of its jobs
     if (sight) for (const f of m.attached || []) if (f.seen && f.seen.sum) pics += f.seen.tokens || 0;
     if (sight && m === newestPics) for (const p of m.vmc_pictures || []) pics += (p && p.tokens) || 0;
   }
@@ -3143,16 +3143,18 @@ function splitWho(w) {
 
 // jobLine reads one "name: …" line of start_jobs' or job_results' answer (remoteJob.line).
 const JOB_DUR = "((?:\\d+ h )?\\d+ (?:s|min))";
-const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?\\))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:; (.*))?$");
-const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far\)(?:, to be saved as `([^`]+)`)?$/;
+// Since Dec 21 a line may say the thinking its job was asked for ("thinking low") and, while it
+// works, how fast it's writing.
+const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?(?:, thinking ([a-z]+))?\\))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:; (.*))?$");
+const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far(?:, thinking ([a-z]+))?(?:, ([\d.]+) tokens a second)?\)(?:, to be saved as `([^`]+)`)?$/;
 const JOB_FAIL_RE = /^(.+?): not done: (.*)$/;
 const JOB_WAIT_RE = /^(.+?): waiting for (.+)$/;
 function jobLine(line) {
   const s = (line || "").replace(/ \(you've had its answer; ask for it by name to have it again\)$/, "");
   const num = (x) => (x ? +x.replace(/,/g, "") : 0);
   let g;
-  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, saved: g[6] || "", lines: num(g[7]), cut: !!g[8], note: g[9] || "" };
-  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], saveAs: g[4] || "" };
+  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, think: g[6] || "", saved: g[7] || "", lines: num(g[8]), cut: !!g[9], note: g[10] || "" };
+  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], think: g[4] || "", speed: g[5] ? +g[5] : 0, saveAs: g[6] || "" };
   if ((g = s.match(JOB_FAIL_RE))) return { name: g[1], state: "failed", why: g[2] };
   if ((g = s.match(JOB_WAIT_RE))) return { name: g[1], state: "waiting", why: g[2] };
   return null;
@@ -3281,6 +3283,8 @@ function helpersHTML(m, rows = helperRows(m)) {
     if (j.state === "done" || j.state === "running") words += j.took ? ` · ${j.took}` : "";
     const facts = [];
     if (j.tokens) facts.push(`${fmtNum(j.tokens)} tokens${j.speed ? ` at ${j.speed} a second` : ""}`);
+    else if (j.state === "running" && j.speed) facts.push(`${j.speed} tokens a second`);
+    if (j.think) facts.push(`thinking ${j.think}`);
     if (j.saved) facts.push(`saved as \`${j.saved}\`${j.lines ? ` (${plural(j.lines, "line")})` : ""}`);
     else if (j.saveAs && j.state !== "done") facts.push(`to be saved as \`${j.saveAs}\``);
     if (j.cut) facts.push("cut off at its length limit");
@@ -3336,7 +3340,11 @@ function roundHTML(r, sid) {
   }
   if ((r.text || "").trim()) h += `<div class="round-text">${md(r.text)}</div>`;
   if (r.pick_up) { // it filled its window while still thinking, summed up what it had worked out and went on (pickup.go)
-    h += `<details class="tool-call pick-up"><summary><span class="tool-line">Its window filled while it was still thinking, so it summed up what it had worked out and went on from there</span></summary>`
+    // Or it stopped after its thinking with nothing done, and was asked to carry on (pickup.go's carryOnMark).
+    const said = String(r.pick_up).startsWith("[Chimera: your reply to this stopped after your thinking")
+      ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
+      : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
+    h += `<details class="tool-call pick-up"><summary><span class="tool-line">${said}</span></summary>`
       + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
   }
   if ((r.calls || []).length) {
@@ -4977,16 +4985,20 @@ function railConnectors(eng, task) {
     // (pdf_read.go): an older chat's read_file reads them too, but only set 8's look_at is told of pages.
     const pdfs = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("look_at") && (s.tool_set || 0) < 8 && (eng.tool_set || 0) >= 8);
     const pages = pdfs ? ", lets look_at look at a PDF's pages" : "";
+    // Tool set 10 (Dec 21) has set 9's names, with a start_jobs that sets how much each job thinks and a
+    // check_page that opens a page with a query (engine_tools_jobs.go): a set 9 chat is told by its number.
+    const thinks = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("start_jobs") && (s.tool_set || 0) < 10 && (eng.tool_set || 0) >= 10);
     let upd = "";
     if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
     else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${pages}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (scrolls) upd = `Its check_page sees only the top of a page: updating it lets check_page scroll down one${pages}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (pdfs) upd = `Its look_at can't be asked for a PDF's page: updating it lets look_at look at a PDF's pages${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (thinks) upd = `Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)
@@ -7004,7 +7016,7 @@ function spanTokens(els, from, upto, work) {
     if (brief && (m.vmc_pictures || []).length && newestPics === undefined) newestPics = vmcNewestBriefPics(els.map((x) => x._m).filter((x) => x && vmcBriefSent(x, comp)));
     const briefTokens = brief && m === newestPics ? (m.vmc_pictures || []).reduce((n, x) => n + ((x && x.tokens) || 0), 0) : 0;
     // estimateTokens' 64, and compactBefore's own 64 a message
-    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "")) + 128;
+    tokens += third((m.content || "") + (m.files_note || "") + (m.notes_line || "") + (m.time_line || "") + (m.skill_line || "") + (m.docs_line || "") + (brief ? m.vmc_line || "" : "") + (m.jobs_line || "")) + 128;
     if (sees === undefined) { tokens += briefTokens; continue; } // not an engine's chat: its pictures went only to a model that takes them
     const shown = (m.attached || []).filter((f) => f.seen && f.seen.sum);
     if (sees) tokens += shown.reduce((n, f) => n + (f.seen.tokens || 0), 0) + briefTokens;

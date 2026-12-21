@@ -361,3 +361,50 @@ func TestAReplyIsPickedUpWhereItWasWritten(t *testing.T) {
 		t.Fatalf("the reply: %q on %q, cut %v, %d steps, note %q", m.Content, m.Device, m.Cut, len(m.Rounds), m.Note)
 	}
 }
+
+// A reply that stops after its thinking, with no tool call and no answer, is asked once to carry on
+// from it, its thinking going with the line (Dec 21 2026: in the overnight test Qwen3.8 Flash Next
+// planned for 4 minutes and stopped there, and a nudge was all it took). The step is kept with the
+// reply, which says so, and later turns send the line where it went. One that stops so again ends.
+func TestAReplyThatStopsAfterThinkingIsAskedToCarryOn(t *testing.T) {
+	a, logPath := engineApp(t, nil)
+	folder := t.TempDir()
+	gen, err := a.gens.Start(chatReq{Message: "onlythinks", Model: "engine:fake", Thinking: "high", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	s, _ := a.sessions.Get(gen.sessionID)
+	m := s.Messages[1]
+	if m.Content != "Carrying on now." || len(m.Rounds) != 1 || !strings.HasPrefix(m.Rounds[0].PickUp, carryOnMark) ||
+		!strings.Contains(m.Rounds[0].PickUp, "Plan: write index.html, then check it with check_page.") || m.Rounds[0].Thinking == "" || !strings.Contains(m.Note, carryOnNote) {
+		t.Fatalf("the reply: %q, %d steps, note %q", m.Content, len(m.Rounds), m.Note)
+	}
+	reqs := requests(t, logPath)
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests", len(reqs))
+	}
+	msgs := reqs[1]["messages"].([]any)
+	if went := msgs[len(msgs)-1].(map[string]any); went["role"] != "user" || went["content"] != m.Rounds[0].PickUp {
+		t.Fatalf("went on from: %.300v", went)
+	}
+	// It stops so again: once is all.
+	g2, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "onlythinks always", Model: "engine:fake", Thinking: "high", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g2)
+	s, _ = a.sessions.Get(gen.sessionID)
+	if m2 := s.Messages[3]; m2.Content != "" || len(m2.Rounds) != 1 || len(requests(t, logPath)) != 4 {
+		t.Fatalf("again: %q, %d steps, %d requests", m2.Content, len(m2.Rounds), len(requests(t, logPath)))
+	}
+	// Later turns send the line where it went.
+	g3, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "echo hi", Model: "engine:fake", Thinking: "high", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g3)
+	if last := fmt.Sprint(lastRequest(t, logPath)["messages"]); !strings.Contains(last, carryOnMark) || !strings.Contains(last, "Plan: write index.html") {
+		t.Fatalf("the next turn: %.600s", last)
+	}
+}

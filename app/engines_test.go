@@ -143,7 +143,26 @@ func TestFakeEngineServer(t *testing.T) {
 				}
 			}
 		}
+		always := false // "onlythinks always": it stops after its thinking even when asked to carry on
+		for _, m := range req["messages"].([]any) {
+			if c, _ := m.(map[string]any)["content"].(string); strings.Contains(c, "onlythinks always") {
+				always = true
+			}
+		}
 		switch {
+		case strings.HasPrefix(last, carryOnMark): // asked to carry on from its thinking (pickup.go)
+			if always {
+				delta("reasoning_content", "Still planning.")
+				stop("stop", 6)
+				return
+			}
+			delta("content", "Carrying on now.")
+			stop("stop", 5)
+			return
+		case strings.HasPrefix(asTyped(last), "onlythinks"): // it plans, then stops with nothing done
+			delta("reasoning_content", "Plan: write index.html, then check it with check_page.")
+			stop("stop", 12)
+			return
 		case strings.HasPrefix(last, pickUpAskMark):
 			kw, _ := req["chat_template_kwargs"].(map[string]any)
 			if kw == nil || kw["enable_thinking"] != false {
@@ -227,6 +246,8 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("read_url", map[string]any{"url": arg}))
 				case f[1] == "onlyjobs" && len(since) == 0: // "use onlyjobs <JSON>": hand them out and answer
 					calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+				case f[1] == "results" && len(since) == 0: // "use results": wait for the chat's jobs, then answer
+					calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60}))
 				case f[1] == "jobs" && len(since) < 3: // "use jobs <JSON>": hand them out, write, wait, answer
 					switch len(since) {
 					case 0:
@@ -356,10 +377,14 @@ func engineApp(t *testing.T, edit func(*EngineSpec)) (*App, string) {
 }
 
 // asTyped is a message as the person wrote it (with its files' note): what was
-// sent, without the line on the room left that Chimera adds to the newest one, and
-// the date and time every message of a chat with a start ends with (timeLine).
+// sent, without the line on the room left that Chimera adds to the newest one, the
+// line on the jobs earlier replies left going (carriedLine), and the date and time
+// every message of a chat with a start ends with (timeLine).
 func asTyped(s string) string {
 	if i := strings.LastIndex(s, "\n\n[Chimera: "); i >= 0 && strings.HasSuffix(s, "]") {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "\n\n[Chimera: jobs your earlier replies "); i >= 0 && strings.HasSuffix(s, "]") && !strings.Contains(s[i+2:], "\n") {
 		s = s[:i]
 	}
 	if i := strings.LastIndex(s, "\n\n[Chimera: on the person's computer it's "); i >= 0 && strings.HasSuffix(s, "]") && !strings.Contains(s[i+2:], "\n") {
@@ -768,7 +793,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceJobs + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceThink + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {
