@@ -120,7 +120,9 @@ type remoteJob struct {
 	ran      string
 	thought  string // the thinking its computer was asked for ("": its model's own)
 	t0       time.Time
-	took     time.Duration
+	began    time.Time     // when its first try began
+	spent    time.Duration // what its thinking took on the computer now answering from it
+	took     time.Duration // all in, from began to its answer
 	tokens   int
 	speed    float64
 	liveTokS float64 // how fast it's writing, measured on the way
@@ -138,6 +140,12 @@ type remoteJob struct {
 	toldIn   string // and which reply that was
 	overAt   time.Time
 	dropped  bool // its reply was written again: nothing of it is kept
+	halted   bool // stopped by its chat (stopAllLocked): it isn't tried again
+	// A job that used up its thinking answers from it (job_think.go): thoughts is that thinking,
+	// ranOut why it stopped there, thinkWas the level it thought at. tale is what became of each of
+	// its requests that gave no answer, for its line.
+	thoughts, ranOut, thinkWas string
+	tale                       []string
 }
 
 func (j *remoteJob) over() bool { return j.state == "done" || j.state == "failed" }
@@ -785,7 +793,11 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	if len(jobs) == 0 {
 		return b.String(), "Didn't start again the jobs an earlier reply left going", false
 	}
-	b.WriteString("\nThey work while you go on: do your own part now. Then call job_results with wait_seconds (up to 900) for what came back, and don't finish your answer before you've had them all.")
+	if ts.set >= toolSetSteps {
+		b.WriteString("\nThey work while you go on: do your own part now. Then call job_results with wait_seconds (up to 900): it gives each answer as soon as it's there. Work with that one, then ask for the next, and don't finish your answer before you've had them all.")
+	} else {
+		b.WriteString("\nThey work while you go on: do your own part now. Then call job_results with wait_seconds (up to 900) for what came back, and don't finish your answer before you've had them all.")
+	}
 	var named []string // what it won't get without asking for it
 	for _, d := range ds {
 		for _, m := range d.Models {
@@ -1143,8 +1155,11 @@ func (ej *engineJobs) beginLocked(j *remoteJob, d DeviceView, m ModelInfo) {
 	j.stop = func() { stop(); move(context.Canceled) }
 	j.move = move
 	j.tries++
+	if j.began.IsZero() {
+		j.began = j.t0
+	}
 	j.thought = jobThinkFor(m, j.Think)
-	if j.noThink { // it came back with nothing: as little thinking as it goes, off where nothing says
+	if j.noThink || j.thoughts != "" { // it came back with nothing, or answers from the thinking it had done: as little more as it goes, off where nothing says
 		j.thought = firstOf(jobThinkFor(m, "off"), "off")
 	}
 	ej.busy[d.ID] = true
@@ -1163,22 +1178,30 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	}
 	user := j.Task + j.Files
 	est := estimateTokens(system + user)
-	room := jobRoom
+	ej.mu.Lock()
+	think, model, thoughts, ranOut := j.thought, j.Model, j.thoughts, j.ranOut
+	ej.mu.Unlock()
+	if thoughts != "" { // it answers from the thinking it had done, after the same words, which its server may still hold (job_think.go)
+		read := jobCarryRead
+		if m.CtxMax > 0 {
+			read = min(read, m.CtxMax-est-jobCarryAnswer)
+		}
+		user += "\n\n" + jobCarryLine(thoughts, ranOut, read)
+		est = estimateTokens(system + user)
+	}
+	room := jobRoomFor(m, think)
 	if m.CtxMax > 0 {
 		room = max(min(room, m.CtxMax-est), jobRoomLeast)
 	}
-	ej.mu.Lock()
-	think, model := j.thought, j.Model
-	ej.mu.Unlock()
-	if model == "" { // Chimera's pick there: named only when it isn't the hub's own (a slow one passed over)
-		if def, ok := jobModel(d); !ok || normModel(def.Name) != normModel(m.Name) {
+	if model == "" { // Chimera's pick there: named only when it isn't the hub's own (a slow one passed over), or its thinking is the one this goes on from
+		if def, ok := jobModel(d); !ok || thoughts != "" || normModel(def.Name) != normModel(m.Name) {
 			model = m.Name
 		}
 	}
 	req := submitReq{Model: model, Target: d.ID, NotHere: true, NoShift: true, Think: think,
 		Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
 		NeedCtx:  est + room, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
-	var answer strings.Builder
+	var answer, thinking strings.Builder
 	var wrote int // characters it has written so far, thinking too
 	var first, looked time.Time
 	final := askRunPrompt(ej.app, ctx, req, func(ev genEvent) {
@@ -1190,10 +1213,13 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			return
 		case "delta":
 			answer.WriteString(ev.Content)
+			thinking.WriteString(ev.Thinking)
 			wrote += len(ev.Content) + len(ev.Thinking)
 		case "replay": // the whole of it so far, after a reconnect
 			answer.Reset()
 			answer.WriteString(ev.Content)
+			thinking.Reset()
+			thinking.WriteString(ev.Thinking)
 			wrote = max(wrote, len(ev.Content)+len(ev.Thinking))
 		default:
 			return
@@ -1203,23 +1229,32 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			first = now
 			return
 		}
-		if ran := now.Sub(first); ran >= jobSlowLook && now.Sub(looked) >= jobSlowLook/4 {
+		ran := now.Sub(first)
+		if ran >= jobThinkTime && thoughts == "" && strings.TrimSpace(answer.String()) == "" {
+			ej.thoughtEnough(j)
+			return
+		}
+		if ran >= jobSlowLook && now.Sub(looked) >= jobSlowLook/4 {
 			looked = now
 			ej.watchPace(j, d, m, float64(wrote)/3/ran.Seconds())
 		}
 	})
 	text := strings.TrimSpace(answer.String())
-	// Taken to another computer, unless its answer came whole just then.
-	moved := errors.Is(context.Cause(ctx), errJobSlow) && !(final.Type == "done" && text != "")
-	timedOut := !moved && errors.Is(ctx.Err(), context.DeadlineExceeded)
-	stopped := !moved && ctx.Err() != nil && !timedOut
 	pace := ej.app.jobPaceOf()
 
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
+	// Taken to another computer, or stopped as it had only thought for as long as it may, unless its
+	// answer came whole just then, or its chat stopped it too.
+	whole := final.Type == "done" && text != ""
+	moved := errors.Is(context.Cause(ctx), errJobSlow) && !whole && !j.halted
+	thoughtOut := errors.Is(context.Cause(ctx), errJobThought) && !whole && !j.halted
+	timedOut := !moved && !thoughtOut && !j.halted && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	stopped := !moved && !thoughtOut && ctx.Err() != nil && !timedOut
 	j.stop()
 	delete(ej.busy, d.ID)
-	j.took = time.Since(j.t0)
+	took := time.Since(j.t0) // this request's
+	j.took = time.Since(j.began)
 	j.t0 = time.Time{}
 	if j.dropped { // its reply was written again: nothing of it is kept
 		j.state = "failed"
@@ -1234,12 +1269,13 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		}
 	}
 	again := func(why string) {
-		j.why = why
+		j.why, j.spent = why, 0
 		if j.Computer == "" {
 			j.not[d.ID] = true
 		}
 		if j.tries < jobTries && !timedOut {
 			j.state = "waiting"
+			j.tell(why, took)
 		} else {
 			j.state = "failed"
 		}
@@ -1249,33 +1285,39 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		again(j.moving + ", so it went to another computer")
 	case stopped:
 		j.state, j.why = "failed", firstOf(j.why, "it was stopped")
-	case final.Type == "cancelled":
-		again(fmt.Sprintf("%s hadn't answered after %s", d.Name, durWords(jobTime)))
-		if !timedOut {
-			j.why = "it was stopped on " + d.Name
-		} else {
-			// It couldn't do a job in its time: held out of jobs that don't name it (job_pace.go).
-			pace.learn(d, ran, jobTime.Seconds(), j.liveTokS, false)
-			pace.markSlow(d, ran, 0)
-		}
-	case final.Type == "error":
-		again(strings.TrimSuffix(strings.TrimSpace(final.Error), "."))
-	case text == "":
-		pace.learn(d, ran, j.took.Seconds(), final.TokPerSec, true)
-		// It only thought, or its window ran out first: asked once more with its thinking as
-		// low as it goes, on the same computer.
-		if !j.noThink && j.tries < jobTries {
+	case thoughtOut && j.keepThinking(thinking.String(), thoughtTime, took),
+		final.Type == "done" && text == "" && j.keepThinking(thinking.String(), map[bool]string{true: thoughtRoom, false: thoughtEnd}[final.DoneReason == "length"], took):
+		// It answers from the thinking it did (job_think.go), at once and on the same computer: the
+		// same try goes on.
+		j.spent += took
+		j.tries--
+		ej.beginLocked(j, d, ran)
+	case thoughtOut, final.Type == "done" && text == "":
+		pace.learn(d, ran, (j.spent + took).Seconds(), final.TokPerSec, true)
+		// It gave nothing at all, or nothing after its thinking either: asked once more with its
+		// thinking as low as it goes, on the same computer.
+		if !j.noThink && j.thoughts == "" && j.tries < jobTries {
 			j.noThink, j.state, j.why = true, "waiting", d.Name+" answered with nothing"
+			j.tell(j.why, took)
 		} else {
 			again(d.Name + " answered with nothing")
 		}
+	case final.Type == "cancelled" && !timedOut:
+		again("it was stopped on " + d.Name)
+	case final.Type == "cancelled":
+		again(fmt.Sprintf("%s hadn't answered after %s", d.Name, durWords(jobTime)))
+		// It couldn't do a job in its time: held out of jobs that don't name it (job_pace.go).
+		pace.learn(d, ran, jobTime.Seconds(), j.liveTokS, false)
+		pace.markSlow(d, ran, 0)
+	case final.Type == "error":
+		again(strings.TrimSuffix(strings.TrimSpace(final.Error), "."))
 	default:
 		j.state, j.answer, j.tokens, j.speed, j.cut = "done", text, final.Tokens, final.TokPerSec, final.DoneReason == "length"
 		speed := j.speed
 		if speed <= 0 && !first.IsZero() && time.Since(first) > time.Second {
 			speed = float64(wrote) / 3 / time.Since(first).Seconds() // as it came in, when its computer doesn't say
 		}
-		pace.learn(d, ran, j.took.Seconds(), speed, false)
+		pace.learn(d, ran, (j.spent + took).Seconds(), speed, false)
 		if j.SaveAs != "" {
 			j.save(ej.app)
 		}
@@ -1286,6 +1328,16 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		go ej.loop(ej.ctx, jobsTick)
 	}
 	ej.movedLocked()
+}
+
+// thoughtEnough stops a job's request that has only thought for jobThinkTime: it answers from that
+// (do, job_think.go).
+func (ej *engineJobs) thoughtEnough(j *remoteJob) {
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	if j.state == "running" && j.move != nil && j.moving == "" {
+		j.move(errJobThought)
+	}
 }
 
 // watchPace judges how fast a job is being written on the way (tokS, from what came in since the
@@ -1457,19 +1509,19 @@ func (j *remoteJob) line() string {
 	switch j.state {
 	case "running":
 		how := ""
-		if j.thought != "" {
-			how += ", thinking " + j.thought
+		if level := j.level(); level != "" {
+			how += ", thinking " + level
 		}
 		if j.liveTokS > 0 {
 			how += fmt.Sprintf(", %.1f tokens a second", j.liveTokS)
 		}
-		s := fmt.Sprintf("%s: %s is working on it (%s so far%s)", j.Name, who, fmtDurShort(time.Since(j.t0)), how)
+		s := fmt.Sprintf("%s: %s is working on it (%s so far%s)", j.Name, who, fmtDurShort(time.Since(j.began)), how)
 		if j.SaveAs != "" {
 			s += ", to be saved as `" + j.SaveAs + "`"
 		}
-		return s
+		return s + j.talk()
 	case "failed":
-		return fmt.Sprintf("%s: not done: %s", j.Name, j.why)
+		return fmt.Sprintf("%s: not done: %s", j.Name, j.why) + j.talk()
 	case "done":
 		s := fmt.Sprintf("%s: done by %s in %s", j.Name, who, fmtDurShort(j.took))
 		if j.tokens > 0 {
@@ -1477,8 +1529,8 @@ func (j *remoteJob) line() string {
 			if j.speed > 0 {
 				s += fmt.Sprintf(" at %.1f a second", j.speed)
 			}
-			if j.thought != "" {
-				s += ", thinking " + j.thought
+			if level := j.level(); level != "" {
+				s += ", thinking " + level
 			}
 			s += ")"
 		}
@@ -1490,7 +1542,7 @@ func (j *remoteJob) line() string {
 		if j.note != "" {
 			s += "; " + j.note
 		}
-		return s
+		return s + j.talk()
 	}
 	s := j.Name + ": waiting for "
 	if j.ComputerWas != "" {
@@ -1536,7 +1588,11 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 	if len(unknown) > 0 {
 		return fmt.Sprintf("There's no job called %s in this chat now.", andList(unknown)), "Asked for a job there isn't", true
 	}
-	first := strings.EqualFold(strings.TrimSpace(a.WaitFor), "any")
+	// One more, or all of them: all unless it asked, until tool set 11, where each answer comes as it
+	// lands unless all are asked for. (Overnight on Dec 21 Qwen waited for its critics together, 41
+	// minutes of it with one's answer already here.)
+	waitFor := strings.ToLower(strings.TrimSpace(a.WaitFor))
+	first := waitFor == "any" || ts.set >= toolSetSteps && waitFor != "all"
 	wait := time.Duration(math.Min(math.Max(float64(a.WaitSeconds), 0), jobsWaitMax) * float64(time.Second))
 	t0 := time.Now()
 	timer := time.NewTimer(wait)
@@ -1604,6 +1660,8 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 		b.WriteString("\n" + fence + "\n" + text + "\n" + fence)
 	}
 	switch {
+	case over < len(want) && ts.set >= toolSetSteps:
+		b.WriteString("\nThe rest are still going. Work with what's here first, and do more of your own part; job_results with wait_seconds then gives the next one as soon as it's over.")
 	case over < len(want):
 		b.WriteString("\nThe rest are still going: do more of your own part, or call job_results again with wait_seconds.")
 	case slices.ContainsFunc(want, func(j *remoteJob) bool { return j.saved != "" }):
@@ -1626,7 +1684,7 @@ func (ej *engineJobs) stopAllLocked(why string) {
 		case j.state == "waiting":
 			j.state, j.why = "failed", why
 		case j.stop != nil:
-			j.why = why
+			j.why, j.halted = why, true
 			j.stop()
 		}
 	}

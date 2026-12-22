@@ -41,6 +41,7 @@ const code = ['"use strict";', "let S = null;",
   part("// list: [{file, path}], path being where", "// Files dropped, pasted or picked"),
   part("const MODEL_EXT = ", "function removeAttachment("),
   part("// The files attached to a message of yours:", "// Once the message is saved:"),
+  part("// The Helpers panel (Dec 21 2026", "// End of the Helpers panel."), // the colors of a call that hands work out
   part("function roundHTML(", "function toolCalls("),
   part("// What the chat sends, part by part", "function renderContext("),
   part("// Which messages a compaction keeping", "function openCompact("), fn("function spanTokens("),
@@ -310,6 +311,17 @@ const setTen = { ...setNine, tool_set: 10 };
 has(connectors(setTen, onSet(9, sixteen)), ["Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query. ", 'data-rail-act="update"'], "a set 9 chat, with a set 10 engine");
 check(!connectors(setTen, onSet(10, sixteen)).includes('data-rail-act="update"'), "a set 10 chat");
 has(connectors(setTen, onSet(8)), ["It started with 14 tools: updating it adds start_jobs and job_results. "], "a set 8 chat, with a set 10 engine");
+
+// Tool set 11 (Dec 21, later): a check_page that uses a page, a job_results that gives each answer as it lands.
+const setEleven = { ...setNine, tool_set: 11 };
+has(connectors(setEleven, onSet(10, sixteen)), ["Its check_page can only look at a page: updating it lets check_page click, type and hold keys on one, at a phone's size too, and job_results give each answer as it lands. ", 'data-rail-act="update"', ">opens its pages in a hidden Chrome<"], "a set 10 chat, once its engine's newest is 11");
+has(connectors({ ...setEleven, sees: true }, onSet(10, sixteen)), ["as it lands, and lets Fake Next see its pictures. "], "a set 10 chat that began without sight");
+has(connectors(setEleven, onSet(9, sixteen)), ["open a page with a ?query, lets check_page click, type and press keys on a page. "], "a set 9 chat gets both");
+has(connectors(setEleven, onSet(7)), ["updating it adds start_jobs and job_results, lets look_at look at a PDF's pages, lets check_page click, type and press keys on a page. "], "a set 7 chat too");
+h = connectors(setEleven, onSet(11, sixteen));
+check(!h.includes('data-rail-act="update"') && h.includes("opens its pages in a hidden Chrome, clicks and plays them<"), "a set 11 chat is up to date");
+check(connectors({ ...setEleven, sees: true }, onSet(11, sixteen, { sees: true })).includes("opens its pages in a hidden Chrome, clicks and plays them and sees a screenshot<"), "and one that sees");
+check(connectors(setEleven, null).includes("clicks and plays them<") && !connectors(setTen, null).includes("clicks and plays"), "a chat to come has the engine's newest");
 
 // ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
 // Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and

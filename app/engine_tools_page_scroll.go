@@ -294,17 +294,19 @@ type pagePlace struct {
 	BadSel   string   `json:"badSel"`   // why the selector couldn't be read
 	IDs      []string `json:"ids"`      // the page's ids, when nothing was found
 	// What Go makes of it.
-	ok       bool   // measured (else only why not, in err)
-	err      string // why it couldn't be measured
-	from, to int    // what the screenshot shows, in pixels down what scrolls
-	windows  int    // full_page: the windows it was put together from (0 or 1: it's one window's)
-	cantMore bool   // full_page asked, and the page didn't scroll on after its first window
-	text     string // the text in the screenshot, when it isn't of the top
+	scr      pageScreen // the window it was opened in
+	sticks   [][2]any   // what makes it scroll sideways (set 11, pageSticksJS): what, and how far it goes
+	ok       bool       // measured (else only why not, in err)
+	err      string     // why it couldn't be measured
+	from, to int        // what the screenshot shows, in pixels down what scrolls
+	windows  int        // full_page: the windows it was put together from (0 or 1: it's one window's)
+	cantMore bool       // full_page asked, and the page didn't scroll on after its first window
+	text     string     // the text in the screenshot, when it isn't of the top
 }
 
-// placePage measures the page and scrolls it as asked, then lets it settle there.
-func (ts *toolSet) placePage(ctx context.Context, cc *cdpConn, sa scrollAsk, rel string) *pagePlace {
-	pl := &pagePlace{}
+// placePage measures the page, in a window scr, and scrolls it as asked, then lets it settle there.
+func (ts *toolSet) placePage(ctx context.Context, cc *cdpConn, sa scrollAsk, rel string, scr pageScreen) *pagePlace {
+	pl := &pagePlace{scr: scr}
 	ask := map[string]any{"sel": sa.sel, "id": sa.id, "y": sa.y, "hasY": sa.hasY}
 	if sa.idToo { // scroll_to goes
 		ask["id"] = ""
@@ -341,6 +343,10 @@ func (ts *toolSet) placePage(ctx context.Context, cc *cdpConn, sa scrollAsk, rel
 		}
 	}
 	pl.from, pl.to = pl.Y, min(pl.Height, pl.Y+pl.View)
+	if pl.Sideways && ts.set >= toolSetSteps {
+		h := &pageHands{cc: cc}
+		_ = h.eval(ctx, pageSticksJS, &pl.sticks, 0)
+	}
 	return pl
 }
 
@@ -492,7 +498,7 @@ func wholeCopy(img image.Image, pl *pagePlace, budget int) *shotCopy {
 		size = fmt.Sprintf("%d%% of its size", int(math.Round(100*float64(w)/float64(W))))
 	}
 	return &shotCopy{data: buf.Bytes(), w: w, h: h,
-		says: fmt.Sprintf(": %s to %s pixels down the page, at %s (it ran in a %d × %d window)", fmtNum(pl.from), fmtNum(pl.to), size, pageW, pageH)}
+		says: fmt.Sprintf(": %s to %s pixels down the page, at %s (it ran in a %d × %d window)", fmtNum(pl.from), fmtNum(pl.to), size, pl.scr.W, pl.scr.H)}
 }
 
 // pixelWords is a number of pixels in words: "3,200 pixels".
@@ -625,7 +631,15 @@ func (pl *pagePlace) words(sa scrollAsk, kept bool) string {
 	}
 	line(shows)
 	if pl.Sideways {
-		line(fmt.Sprintf("It's %s wide, so it scrolls sideways in the %s window: something sticks out on the right.", pixelWords(pl.Width), fmtNum(pl.VW)))
+		what := "something sticks out on the right"
+		if len(pl.sticks) > 0 {
+			var out []string
+			for _, x := range pl.sticks {
+				out = append(out, fmt.Sprintf("`%v` (to %v pixels)", x[0], x[1]))
+			}
+			what = andList(out) + map[bool]string{true: " sticks", false: " stick"}[len(out) == 1] + " out on the right"
+		}
+		line(fmt.Sprintf("It's %s wide, so it scrolls sideways in the %s window: %s.", pixelWords(pl.Width), fmtNum(pl.VW), what))
 	}
 	if pl.text != "" {
 		in := "in the screenshot"
@@ -641,15 +655,15 @@ func (pl *pagePlace) words(sa scrollAsk, kept bool) string {
 func (pl *pagePlace) lookWords(c *shotCopy) string {
 	switch {
 	case !pl.ok || pl.Max == 0 && pl.Inner == "":
-		return fmt.Sprintf("This is a screenshot of a web page, %d × %d, a few seconds after it loaded.", pageW, pageH)
+		return fmt.Sprintf("This is a screenshot of a web page, %d × %d, a few seconds after it loaded.", pl.scr.W, pl.scr.H)
 	case pl.windows > 1 && c != nil:
 		return fmt.Sprintf("This is a screenshot of a web page %d pixels wide, from %s to %s pixels down it (it's %s tall), shrunk to %d × %d and put together from windows taken as it was scrolled down, a few seconds after it loaded.",
-			pageW, fmtNum(pl.from), fmtNum(pl.to), fmtNum(pl.Height), c.w, c.h)
+			pl.scr.W, fmtNum(pl.from), fmtNum(pl.to), fmtNum(pl.Height), c.w, c.h)
 	case pl.windows > 1:
 		return fmt.Sprintf("This is a screenshot of a web page %d pixels wide, from %s to %s pixels down it (it's %s tall), put together from windows taken as it was scrolled down, a few seconds after it loaded.",
-			pageW, fmtNum(pl.from), fmtNum(pl.to), fmtNum(pl.Height))
+			pl.scr.W, fmtNum(pl.from), fmtNum(pl.to), fmtNum(pl.Height))
 	case pl.from == 0:
-		return fmt.Sprintf("This is a screenshot of the top of a web page, in a window %d × %d (the page is %s pixels tall), a few seconds after it loaded.", pageW, pageH, fmtNum(pl.Height))
+		return fmt.Sprintf("This is a screenshot of the top of a web page, in a window %d × %d (the page is %s pixels tall), a few seconds after it loaded.", pl.scr.W, pl.scr.H, fmtNum(pl.Height))
 	}
-	return fmt.Sprintf("This is a screenshot of a web page in a window %d × %d, scrolled %s pixels down (the page is %s tall), a few seconds after it loaded.", pageW, pageH, fmtNum(pl.from), fmtNum(pl.Height))
+	return fmt.Sprintf("This is a screenshot of a web page in a window %d × %d, scrolled %s pixels down (the page is %s tall), a few seconds after it loaded.", pl.scr.W, pl.scr.H, fmtNum(pl.from), fmtNum(pl.Height))
 }

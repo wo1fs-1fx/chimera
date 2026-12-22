@@ -28,8 +28,10 @@ import (
 const noteVersion = 2
 
 // toolSetVersion is the tool set new chats with an engine get (engine_tools.go):
-// set 10 since Dec 21 (set 9's tools, with a start_jobs that takes a thinking level per job and a
-// check_page that takes a query); set 9 was set 8 and start_jobs, job_results (Dec 20:
+// set 11 since Dec 21, later (set 10's tools, with a check_page that opens a page at a phone's size
+// and uses it, and a job_results that gives each answer as it lands: engine_tools_page_steps.go);
+// set 10 was set 9's with a start_jobs that takes a thinking level per job and a
+// check_page that takes a query; set 9 was set 8 and start_jobs, job_results (Dec 20:
 // engine_tools_jobs.go); set 8 was set 7's tools, with a read_file and a look_at that say they read
 // PDFs (Dec 16: pdf_read.go); set 7 was set 6's tools with a check_page that scrolls and says how
 // tall a page is (Dec 9); set 6 was set 5 and web_search, read_url (Dec 2); set 5 was set 4 and make_assets,
@@ -38,7 +40,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetThink
+const toolSetVersion = toolSetSteps
 
 // ChatStart is what a chat began with.
 type ChatStart struct {

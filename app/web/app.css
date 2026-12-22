@@ -23,6 +23,8 @@
   --ice-dim: rgba(147, 212, 238, .16);
   --amber: #e2b062;      /* finishing up / paused */
   --brick: #dc7462;      /* offline / problems */
+  --h: 93, 157, 181;     /* this computer's own color in a chat; a helper's own takes its place (app.js's helperHue) */
+  --ht: 147, 212, 238;   /* the same, lighter, for words */
   --r-panel: 18px;
   --r-unit: 12px;
   --r-ctl: 9px;
@@ -560,14 +562,15 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .ce-foot { display: flex; gap: 12px; flex-wrap: wrap; padding: 5px 12px; border-top: 1px solid var(--edge-soft); background: #191c1f; color: var(--lead); font-size: 11.5px; }
 .ce-foot .grow { flex: 1; }
 
-details.think { margin: 0 0 10px; border: 1px solid var(--edge-soft); border-radius: 10px; background: #1b1e21; }
+/* Outlined in the color of the computer that thinks: this one's blue, or another's in its own (app.js's setWho). */
+details.think { margin: 0 0 10px; border: 1px solid rgba(var(--h), .5); border-radius: 10px; background: rgba(var(--h), .08); }
 details.think > summary { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; cursor: pointer; color: var(--pewter); font-size: 12.5px; list-style: none; }
 details.think > summary::-webkit-details-marker { display: none; }
-details.think > summary::before { content: ""; width: 7px; height: 7px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-right: 2px; align-self: center; transition: transform .15s; }
+details.think > summary::before { content: ""; width: 7px; height: 7px; flex: none; color: rgb(var(--h)); border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-right: 2px; align-self: center; transition: transform .15s; }
 details.think[open] > summary::before { transform: rotate(45deg); }
-.think-title { color: var(--silver); font-weight: 520; }
-.think-time { color: var(--lead); }
-.think-body { max-height: 360px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 14px 12px; color: var(--pewter); font-size: 12.5px; line-height: 1.55; border-top: 1px solid var(--edge-soft); padding-top: 10px; }
+.think-title { color: rgb(var(--ht)); font-weight: 520; }
+.think-time { color: var(--pewter); }
+.think-body { max-height: 360px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 14px 12px; color: var(--pewter); font-size: 12.5px; line-height: 1.55; border-top: 1px solid rgba(var(--h), .22); padding-top: 10px; }
 
 /* An engine's tool rounds (engine_tools.go): thinking, a few words, then its calls. */
 .rounds { margin: 0 0 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -1940,34 +1943,37 @@ html.touch #rail-vmc label.check { min-height: 40px; } /* the switch and the rat
   .vmc-thumb { width: 100%; height: auto; aspect-ratio: 4 / 3; max-height: 200px; }
 }
 
-/* The green window (Dec 21 2026): what the engine's other computers did for it (start_jobs,
-   job_results, ask_computer), at the top of its reply. */
-.helpers { margin: 2px 0 12px; padding: 8px 12px 6px; border: 1px solid rgba(92, 214, 140, .45); border-radius: 12px;
-  background: linear-gradient(180deg, rgba(64, 196, 120, .14), rgba(64, 196, 120, .05)); box-shadow: inset 0 0 28px rgba(64, 196, 120, .08); }
+/* The Helpers panel (Dec 21 2026): what the engine's other computers did for it (start_jobs,
+   job_results, ask_computer), at the top of its reply. Each helper has a color of its own in the
+   chat (app.js's helperHue): --h its red, green and blue, --ht a lighter one for words, --hl-edge
+   and --hl-tint a frame that runs through the colors of all it's about. */
+.helpers, details.tool-call.helper-call { border: 1px solid transparent;
+  background: var(--hl-tint) padding-box, linear-gradient(var(--graphite), var(--graphite)) padding-box, var(--hl-edge) border-box; }
+.helpers { margin: 2px 0 12px; padding: 8px 12px 6px; border-radius: 12px; }
 .helpers[hidden] { display: none; }
-.helpers-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 2px 0 6px; font-size: 12.5px; color: #8fe7b2; }
-.helpers-head b { color: #b4f3cd; font-weight: 650; letter-spacing: .02em; }
-.helpers-dot { width: 8px; height: 8px; flex: none; align-self: center; border-radius: 50%; background: #5cd68c; box-shadow: 0 0 8px rgba(92, 214, 140, .8); }
+.helpers-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 2px 0 6px; font-size: 12.5px; }
+.helpers-head b { font-weight: 650; letter-spacing: .02em; }
+.helpers-dots { display: inline-flex; gap: 4px; flex: none; align-self: center; }
+.helpers-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: rgb(var(--h)); box-shadow: 0 0 8px rgba(var(--h), .7); }
 .helpers.live .helpers-dot { animation: hl-pulse 1.6s ease-in-out infinite; }
-.helpers-sum { color: #8fe7b2; }
-details.helper { border-top: 1px solid rgba(92, 214, 140, .2); }
+.helpers-sum { color: var(--pewter); }
+details.helper { --h: 143, 150, 157; --ht: 218, 221, 224; border-top: 1px solid rgba(255, 255, 255, .08); }
 details.helper > summary { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: baseline; padding: 6px 2px; cursor: pointer; list-style: none; font-size: 12.5px; color: var(--silver); }
 details.helper > summary::-webkit-details-marker { display: none; }
-.hl-dot { width: 7px; height: 7px; flex: none; align-self: center; border-radius: 50%; background: var(--lead); }
-.helper.st-running .hl-dot { background: #5cd68c; animation: hl-pulse 1.2s ease-in-out infinite; }
-.helper.st-done .hl-dot { background: #5cd68c; }
-.helper.st-waiting .hl-dot { background: var(--amber); }
+.hl-dot { width: 7px; height: 7px; flex: none; align-self: center; border-radius: 50%; background: rgb(var(--h)); }
+.helper.st-running .hl-dot { animation: hl-pulse 1.2s ease-in-out infinite; }
+.helper.st-waiting .hl-dot { background: none; box-shadow: inset 0 0 0 1.5px rgb(var(--h)); }
 .helper.st-failed .hl-dot { background: var(--brick); }
-.hl-name { font-weight: 600; color: #c9f6db; }
-.hl-who { color: #8fe7b2; }
+.helper.st-ended .hl-dot { opacity: .45; }
+.hl-name { font-weight: 600; color: rgb(var(--ht)); }
+.hl-who { color: rgb(var(--h)); }
 .hl-state { color: var(--silver); }
 .hl-facts { color: var(--pewter); }
 .hl-facts code { font-size: 11.5px; }
-.hl-label { margin: 2px 0 2px 17px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #8fe7b2; }
+.hl-label { margin: 2px 0 2px 17px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--h)); }
 details.helper pre { margin: 2px 0 8px 17px; padding: 8px 10px; max-height: 340px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font: 12px/1.45 var(--mono); color: var(--silver); background: rgba(0, 0, 0, .28); border: 1px solid rgba(92, 214, 140, .16); border-radius: 8px; }
-details.tool-call.helper-call { border-color: rgba(92, 214, 140, .5); background: rgba(64, 196, 120, .08); }
-details.tool-call.helper-call > summary { color: #8fe7b2; }
+  font: 12px/1.45 var(--mono); color: var(--silver); background: rgba(0, 0, 0, .28); border: 1px solid rgba(var(--h), .2); border-radius: 8px; }
+details.tool-call.helper-call > summary { color: rgb(var(--ht)); }
+details.tool-call.helper-call.many > summary { color: var(--silver); }
 @keyframes hl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .helpers.live .helpers-dot, .helper.st-running .hl-dot { animation: none; } }
-.helper.st-ended .hl-dot { background: var(--pewter); }

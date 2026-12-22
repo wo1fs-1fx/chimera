@@ -3114,12 +3114,71 @@ function lastAssistant(el) {
   return all[all.length - 1] === el;
 }
 
-// The green window (Dec 21 2026, the user's ask): when an engine hands work to the models on
+// The Helpers panel (Dec 21 2026, the user's ask): when an engine hands work to the models on
 // the person's other computers (start_jobs and job_results, engine_tools_jobs.go; ask_computer,
-// engine_tools_ask.go), its reply shows a green panel at its top: each job, who does it, how
-// it's going, how long it took and what it gave back. It's read from the reply's saved rounds,
-// so it's there when the chat is opened again, and from the live "jobs" line while they work.
+// engine_tools_ask.go), its reply shows a panel at its top: each job, who does it, how it's
+// going, how long it took and what it gave back. It's read from the reply's saved rounds, so
+// it's there when the chat is opened again, and from the live "jobs" line while they work.
 const HELPER_TOOLS = ["start_jobs", "job_results", "ask_computer"];
+
+// Who's who by color (the user's ask, the same day, when all of it was green): each computer that
+// helps in a chat has a color of its own there, and a second model on it another, from the
+// context grid's (CTX_PARTS) but its two pinks. What this computer thinks and does is the grid's
+// blue, the one "Its thinking" has there.
+const HERE_HUE = "#5d9db5";
+const HELPER_HUES = ["#e2b062", "#b39ddb", "#c8d65f", "#5fc4b4", "#9fcf9f", "#dadde0"];
+const helperHues = { chat: null, by: new Map(), first: new Map() };
+
+// helperHue is the color of a helper in the open chat. The network's other computers have the
+// first ones, in the order of their names, so each keeps its color from chat to chat; what else
+// turns up (a second model on one, a computer that has left) takes the next that's free.
+function helperHue(device, model) {
+  const open = (chat && chat.current) || "";
+  if (helperHues.chat !== open) { helperHues.chat = open; helperHues.by.clear(); helperHues.first.clear(); }
+  const net = (S && S.network && S.network.devices) || [], me = (S && S.device) || {};
+  const known = [...new Set(net.filter((d) => d.id !== me.id && d.name !== me.name).map((d) => d.name))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const name = known.find((n) => n.toLowerCase() === String(device || "").trim().toLowerCase()) || String(device || "").trim();
+  if (!name) return "";
+  model = String(model || "").trim().toLowerCase().replace(/:latest$/, "");
+  const { by, first } = helperHues;
+  if (model && !first.has(name)) first.set(name, model);
+  const key = !model || first.get(name) === model ? name : `${name}\n${model}`;
+  if (by.has(key)) return by.get(key);
+  const kept = known.slice(0, HELPER_HUES.length).indexOf(key);
+  let hue = HELPER_HUES[kept];
+  if (kept < 0) {
+    const taken = new Set([...by.values(), ...known.map((n, i) => HELPER_HUES[i])]);
+    hue = HELPER_HUES.find((h) => !taken.has(h)) || HELPER_HUES.find((h) => ![...by.values()].includes(h)) || HELPER_HUES[by.size % HELPER_HUES.length];
+  }
+  by.set(key, hue);
+  return hue;
+}
+
+// The style sheet's take on colors: --h one's red, green and blue, --ht a lighter one for words,
+// and, for a frame around the work of one or more of them, --hl-edge and --hl-tint, which run from
+// each to the next.
+const mixHue = (hex, white) => [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(v + (255 - v) * white); }).join(", ");
+const hueVars = (hex) => `--h:${mixHue(hex, 0)};--ht:${hex === HERE_HUE ? "147, 212, 238" : mixHue(hex, .3)}`;
+const hueRun = (hues, a) => `linear-gradient(90deg, ${(hues.length > 1 ? hues : [hues[0], hues[0]]).map((h) => `rgba(${mixHue(h, 0)}, ${a})`).join(", ")})`;
+const hueFrame = (hues) => `${hueVars(hues[0])};--hl-edge:${hueRun(hues, .6)};--hl-tint:${hueRun(hues, .1)}`;
+
+// callHues is the colors of a call that has to do with helpers: those it gave jobs to, those it had
+// something back from, the one it asked. None: this computer only looked, or waited.
+function callHues(c) {
+  const out = [], add = (h) => { if (h && !out.includes(h)) out.push(h); };
+  if (c.name === "ask_computer") {
+    const a = askWho(c);
+    if (a.device !== "another computer") add(helperHue(a.device, a.model));
+    return out;
+  }
+  const asked = c.name === "start_jobs" ? jobAsks(helperArgs(c).jobs) : [];
+  jobResultLines(c.result || "").forEach((j, i) => {
+    const a = asked[i] || {};
+    if (c.name === "start_jobs") add(helperHue(j.device || a.computer, j.model || a.model));
+    else if (j.state === "done" && !j.given) add(helperHue(j.device, j.model));
+  });
+  return out;
+}
 
 // helperArgs is a call's arguments (an older chat kept them as a string).
 function helperArgs(c) {
@@ -3143,18 +3202,19 @@ function splitWho(w) {
 
 // jobLine reads one "name: …" line of start_jobs' or job_results' answer (remoteJob.line).
 const JOB_DUR = "((?:\\d+ h )?\\d+ (?:s|min))";
-// Since Dec 21 a line may say the thinking its job was asked for ("thinking low") and, while it
-// works, how fast it's writing.
+// Since Dec 21 a line may say the thinking its job was asked for ("thinking low"), while it works,
+// how fast it's writing, and what became of it on the way ("; on the way, …", job_think.go).
 const JOB_DONE_RE = new RegExp("^(.+?): done by (.+?) in " + JOB_DUR + "(?: \\(([\\d,]+) tokens?(?: at ([\\d.]+) a second)?(?:, thinking ([a-z]+))?\\))?(?:, saved as `([^`]+)` \\(([\\d,]+) lines?\\))?(, cut off at its length limit)?(?:; (.*))?$");
-const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far(?:, thinking ([a-z]+))?(?:, ([\d.]+) tokens a second)?\)(?:, to be saved as `([^`]+)`)?$/;
+const JOB_RUN_RE = /^(.+?): (.+?) is working on it \((.+?) so far(?:, thinking ([a-z]+))?(?:, ([\d.]+) tokens a second)?\)(?:, to be saved as `([^`]+)`)?(?:; (.*))?$/;
 const JOB_FAIL_RE = /^(.+?): not done: (.*)$/;
 const JOB_WAIT_RE = /^(.+?): waiting for (.+)$/;
 function jobLine(line) {
   const s = (line || "").replace(/ \(you've had its answer; ask for it by name to have it again\)$/, "");
+  const given = s !== (line || "") ? { given: true } : {};
   const num = (x) => (x ? +x.replace(/,/g, "") : 0);
   let g;
-  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, think: g[6] || "", saved: g[7] || "", lines: num(g[8]), cut: !!g[9], note: g[10] || "" };
-  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], think: g[4] || "", speed: g[5] ? +g[5] : 0, saveAs: g[6] || "" };
+  if ((g = s.match(JOB_DONE_RE))) return { name: g[1], state: "done", ...splitWho(g[2]), took: g[3], tokens: num(g[4]), speed: g[5] ? +g[5] : 0, think: g[6] || "", saved: g[7] || "", lines: num(g[8]), cut: !!g[9], note: g[10] || "", ...given };
+  if ((g = s.match(JOB_RUN_RE))) return { name: g[1], state: "running", ...splitWho(g[2]), took: g[3], think: g[4] || "", speed: g[5] ? +g[5] : 0, saveAs: g[6] || "", ...(g[7] ? { note: g[7] } : {}) };
   if ((g = s.match(JOB_FAIL_RE))) return { name: g[1], state: "failed", why: g[2] };
   if ((g = s.match(JOB_WAIT_RE))) return { name: g[1], state: "waiting", why: g[2] };
   return null;
@@ -3202,6 +3262,13 @@ function askAnswer(text) {
   return nl < 0 ? "" : text.slice(nl + 2);
 }
 
+// askWho is who an ask_computer call went to, from its line ("Asked FX4's qwen4: …").
+function askWho(c) {
+  const who = (c.shown || "").match(/^Asked (.+?): /);
+  const w = who ? who[1] : helperArgs(c).computer || "another computer", ap = w.indexOf("'s ");
+  return { who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "" };
+}
+
 // helperRows is everything the reply handed to other computers: its jobs by name, in the order
 // they were handed over, and its questions (ask_computer), each as it last stood.
 function helperRows(m) {
@@ -3210,9 +3277,7 @@ function helperRows(m) {
     for (const c of r.calls || []) {
       if (!HELPER_TOOLS.includes(c.name)) continue;
       if (c.name === "ask_computer") {
-        const a = helperArgs(c), who = (c.shown || "").match(/^Asked (.+?): /);
-        const w = who ? who[1] : a.computer || "another computer", ap = w.indexOf("'s ");
-        asks.push({ task: String(a.task || ""), who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "",
+        asks.push({ task: String(helperArgs(c).task || ""), ...askWho(c),
           secs: c.secs || 0, error: !!c.error, answer: askAnswer(c.result || ""), why: c.error ? c.result || "" : "", pending: !c.result });
         continue;
       }
@@ -3245,10 +3310,14 @@ function helperRows(m) {
   return { jobs: [...jobs.values()], asks };
 }
 
+// rowHue is the color of a job's or a question's row: its helper's, "" for one no computer has yet.
+const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "") ? "" : helperHue(x.device || x.asked, x.model || x.askedModel));
+const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks].map(rowHue).filter(Boolean))];
+
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
 
-function helperRowHTML(key, st, name, who, stateWords, facts, task, answer, why) {
-  let h = `<details class="helper st-${st}" data-helper="${esc(key)}"><summary><span class="hl-dot"></span><span class="hl-name">${esc(name)}</span>`
+function helperRowHTML(key, st, hue, name, who, stateWords, facts, task, answer, why) {
+  let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary><span class="hl-dot"></span><span class="hl-name">${esc(name)}</span>`
     + (who ? `<span class="hl-who">${esc(who)}</span>` : "") + `<span class="hl-state">${esc(stateWords)}</span>`
     + (facts ? `<span class="hl-facts">${toolLineHTML(facts)}</span>` : "") + "</summary>";
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
@@ -3267,7 +3336,10 @@ function helpersHTML(m, rows = helperRows(m)) {
   const parts = [];
   if (jobs.length) parts.push(plural(jobs.length, "job"));
   if (asks.length) parts.push(plural(asks.length, "question"));
-  let sum = parts.join(" and ") + (devs.length ? ` on ${devs.join(", ")}` : "");
+  // Each computer's name in its color (the first of them, where it has two models at work).
+  const hueOf = new Map();
+  for (const x of [...jobs, ...asks]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
+  let sum = esc(parts.join(" and ")) + (devs.length ? ` on ${devs.map((d) => (hueOf.get(d) ? `<span class="hl-who" style="${hueVars(hueOf.get(d))}">${esc(d)}</span>` : esc(d))).join(", ")}` : "");
   const st = [];
   if (done) st.push(`${done} done`);
   if (working) st.push(`${working} working`);
@@ -3275,8 +3347,9 @@ function helpersHTML(m, rows = helperRows(m)) {
   if (failed) st.push(`${failed} not done`);
   const ended = jobs.filter((j) => j.state === "ended").length;
   if (ended) st.push(`${ended} not waited for`);
-  if (st.length) sum += " · " + st.join(", ");
-  let h = `<div class="helpers-head"><span class="helpers-dot"></span><b>Helpers</b><span class="helpers-sum">${esc(sum)}</span></div>`;
+  if (st.length) sum += esc(" · " + st.join(", "));
+  const dots = rowHues(rows).map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("");
+  let h = `<div class="helpers-head"><span class="helpers-dots">${dots || '<span class="helpers-dot"></span>'}</span><b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
   for (const j of jobs) {
     const who = j.model ? `${j.model} on ${j.device}` : j.device || (j.asked ? `for ${j.asked}` : "");
     let words = HELPER_STATE[j.state] || j.state || "";
@@ -3289,17 +3362,17 @@ function helpersHTML(m, rows = helperRows(m)) {
     else if (j.saveAs && j.state !== "done") facts.push(`to be saved as \`${j.saveAs}\``);
     if (j.cut) facts.push("cut off at its length limit");
     if (j.note) facts.push(j.note);
-    h += helperRowHTML("job:" + j.name, j.state || "waiting", j.name, who, words, facts.join(" · "), j.task, j.answer || "", j.state === "failed" || j.state === "waiting" ? j.why || "" : "");
+    h += helperRowHTML("job:" + j.name, j.state || "waiting", rowHue(j), j.name, who, words, facts.join(" · "), j.task, j.answer || "", j.state === "failed" || j.state === "waiting" ? j.why || "" : "");
   }
   asks.forEach((a, i) => {
     const st = a.pending ? "running" : a.error ? "failed" : "done";
     const words = (a.pending ? "working" : a.error ? "no answer" : "answered") + (a.secs >= 1 ? ` · ${fmtDur(a.secs)}` : "");
-    h += helperRowHTML("ask:" + i, st, "Question", a.who, words, "", a.task, a.answer, a.error ? a.why : "");
+    h += helperRowHTML("ask:" + i, st, rowHue(a), "Question", a.who, words, "", a.task, a.answer, a.error ? a.why : "");
   });
   return h;
 }
 
-// fillHelpers draws the green window, keeping what was opened in it as it changes.
+// fillHelpers draws the Helpers panel, keeping what was opened in it as it changes.
 function fillHelpers(el, m) {
   const box = $(".helpers", el);
   if (!box) return;
@@ -3308,14 +3381,37 @@ function fillHelpers(el, m) {
   box.hidden = !any;
   box.classList.toggle("live", !!any && m.status === "pending" && (rows.jobs.some((j) => j.state === "running" || j.state === "waiting") || rows.asks.some((a) => a.pending)));
   if (!any) { box.innerHTML = ""; box._key = ""; return; }
-  const key = JSON.stringify(rows) + "|" + m.status;
+  const hues = rowHues(rows), key = JSON.stringify(rows) + "|" + m.status + "|" + hues.join();
   if (box._key === key) return;
   box._key = key;
+  box.style.cssText = hueFrame(hues.length ? hues : [HERE_HUE]);
   const open = new Set($$("details.helper[open]", box).map((d) => d.dataset.helper));
   box.innerHTML = helpersHTML(m, rows);
   for (const d of $$("details.helper", box)) if (open.has(d.dataset.helper)) d.open = true;
 }
-// End of the green window.
+
+// jobsLineHTML is the line under a reply while its jobs work, each job in its helper's color.
+function jobsLineHTML(m) {
+  const head = "Your other computers: ", line = m._jobs || "";
+  if (!line.startsWith(head)) return esc(line);
+  const hue = new Map(helperRows(m).jobs.map((j) => [j.name, rowHue(j)]));
+  return esc(head) + line.slice(head.length).split(" · ").map((w) => {
+    const h = hue.get([...liveJobs(head + w).keys()][0]);
+    return h ? `<span class="hl-who" style="${hueVars(h)}">${esc(w)}</span>` : esc(w);
+  }).join(" · ");
+}
+
+// setWho gives a reply the color of the computer that wrote it: its thinking is outlined in it
+// (this computer's blue, unless another computer's model answered).
+function setWho(el, m) {
+  const hue = m.device && !m.local && !m.plugin ? helperHue(m.device, m.model) : "";
+  const s = hue ? hueVars(hue) : "";
+  if (el._who === s) return;
+  el._who = s;
+  el.style.setProperty("--h", hue ? mixHue(hue, 0) : "");
+  el.style.setProperty("--ht", hue ? mixHue(hue, .3) : "");
+}
+// End of the Helpers panel.
 
 // An engine's tool rounds before what it's writing now (engine_tools.go): each one's
 // thinking and words, and its calls, each with what it gave back, folded. Rounds only
@@ -3351,7 +3447,10 @@ function roundHTML(r, sid) {
     h += '<div class="tool-calls">';
     for (const c of r.calls) {
       const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
-      h += `<details class="tool-call${c.error ? " err" : ""}${/^(start_jobs|job_results|ask_computer)$/.test(c.name) ? " helper-call" : ""}"><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
+      // A call to do with helpers is outlined in their colors, one that only looked or waited in this computer's.
+      const hues = HELPER_TOOLS.includes(c.name) ? callHues(c) : null, many = hues && hues.length > 1;
+      h += `<details class="tool-call${c.error ? " err" : ""}${hues ? ` helper-call${many ? " many" : ""}` : ""}"${hues ? ` style="${hueFrame(hues.length ? hues : [HERE_HUE])}"` : ""}><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
+        + (many ? `<span class="helpers-dots">${hues.map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("")}</span>` : "")
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
         + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
@@ -3376,7 +3475,8 @@ function fillAssistant(el, m) {
   setNote(el, m.note);
   $(".note", el).classList.toggle("room", !!(m.left_out || m.compacted)); // it made room (engine_compact.go)
   fillRounds(el, m);
-  fillHelpers(el, m); // the green window: what its other computers did for it
+  setWho(el, m);
+  fillHelpers(el, m); // what its other computers did for it
   fillThinking(el, m);
   fillPageCheck(el, m);
   fillVMC(el, m); // the round of the visual memory it became
@@ -3420,7 +3520,7 @@ function fillAssistant(el, m) {
   holdCode(body, kept);
   citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
-  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(m._runner || "Sending…") + [m._assets, m._jobs].filter(Boolean).map((s) => `<span class="assets-line">${esc(s)}</span>`).join("");
+  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(m._runner || "Sending…") + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
   else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
@@ -3526,7 +3626,9 @@ function stepSub(s, t) {
   if (s.status === "library") return `<span class="ssub lib">Reused from the library: ${esc(s.from_library)}. No model needed.</span>`;
   if (s.status === "failed" && s.error === "cancelled") return `<span class="ssub">Stopped</span>`;
   if (s.status === "failed") return `<span class="ssub bad">${esc(s.error || "Didn't finish")}</span>`;
-  const where = s.device ? (s.local ? `Here with ${esc(s.model)}` : `On ${esc(deviceLabel(s.device, s.owner))} with ${esc(s.model)}`) : "";
+  // The computer that has it, in its color in this chat (helperHue).
+  const at = (words, hue) => `<span class="hl-who" style="${hueVars(hue || HERE_HUE)}">${esc(words)}</span>`;
+  const where = s.device ? (s.local ? `${at("Here")} with ${esc(s.model)}` : `${at(`On ${deviceLabel(s.device, s.owner)}`, helperHue(s.device, s.model))} with ${esc(s.model)}`) : "";
   if (s.status === "running") return `<span class="ssub">${where ? where + ", writing…" : "Waiting for a free device…"}</span>`;
   if (s.status === "done") {
     const cut = t && (t.cut_steps || []).includes(s.id) ? ", cut off at its output limit" : "";
@@ -4961,6 +5063,9 @@ function railConnectors(eng, task) {
     const webTool = (how) => (offline() ? ["off while Offline", false] : webOn ? [how, true] : ["off: web search is off in Settings", false]);
     const sees = chatSees(eng, s); // it's shown pictures itself (engine_pictures.go), no vision model between
     const blind = chatBlind(eng, s); // begun seeing, and it can't see now: no vision model between either
+    // Tool set 11 (Dec 21, later) has set 10's names, with a check_page that uses a page, at a phone's
+    // size too (engine_tools_page_steps.go), and a job_results that gives each answer as it lands.
+    const plays = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 11;
     const WHAT = {
       list_files: ["lists the folder", true], read_file: ["reads files, PDFs too", true], search_files: ["searches them", true],
       look_at: sees ? ["shows it a picture itself", true] : blind ? [`can't show it pictures now: ${blindWhy(eng)}`, false]
@@ -4968,7 +5073,7 @@ function railConnectors(eng, task) {
       write_file: ["writes and changes files (old versions kept)", true],
       edit_file: ["changes part of a file (old versions kept)", true],
       run_script: ["runs Python or Blender, sandboxed", true],
-      check_page: [sees ? "opens its pages in a hidden Chrome and sees a screenshot" : blind ? "opens its pages in a hidden Chrome (it can't see the screenshot now)" : "opens its pages in a hidden Chrome", true],
+      check_page: [`opens its pages in a hidden Chrome${plays ? ", clicks and plays them" : ""}${sees ? " and sees a screenshot" : blind ? " (it can't see the screenshot now)" : ""}`, true],
       ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
       start_jobs: [offline() ? "off while Offline" : others ? `gives jobs to your ${plural(others, "other computer")} while it goes on` : "no other computer is lending", others > 0],
       job_results: ["gets what they made", others > 0],
@@ -4988,17 +5093,20 @@ function railConnectors(eng, task) {
     // Tool set 10 (Dec 21) has set 9's names, with a start_jobs that sets how much each job thinks and a
     // check_page that opens a page with a query (engine_tools_jobs.go): a set 9 chat is told by its number.
     const thinks = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("start_jobs") && (s.tool_set || 0) < 10 && (eng.tool_set || 0) >= 10);
+    const uses = !!(s && !s.legacy && s.tools && s.note_for === eng.id && names.includes("check_page") && !plays && (eng.tool_set || 0) >= 11);
+    const hands = uses ? ", lets check_page click, type and press keys on a page" : "";
     let upd = "";
     if (s && s.legacy) upd = eng.sees ? `Updating it also lets ${esc(eng.name)} see its pictures. ` : "";
-    else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${pages}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
-    else if (scrolls) upd = `Its check_page sees only the top of a page: updating it lets check_page scroll down one${pages}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
-    else if (pdfs) upd = `Its look_at can't be asked for a PDF's page: updating it lets look_at look at a PDF's pages${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
-    else if (thinks) upd = `Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (s && names.length && missing.length) upd = `It started with ${plural(names.length, "tool")}: updating it adds ${esc(listWords(missing))}${scrolls ? ", lets check_page scroll down its pages" : ""}${pages}${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (scrolls) upd = `Its check_page sees only the top of a page: updating it lets check_page scroll down one${pages}${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (pdfs) upd = `Its look_at can't be asked for a PDF's page: updating it lets look_at look at a PDF's pages${hands}${sight ? ` and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (thinks) upd = `Its start_jobs can't say how much a job thinks: updating it lets start_jobs set that for each job and check_page open a page with a ?query${hands}${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
+    else if (uses) upd = `Its check_page can only look at a page: updating it lets check_page click, type and hold keys on one, at a phone's size too, and job_results give each answer as it lands${sight ? `, and lets ${esc(eng.name)} see its pictures` : ""}. `;
     else if (sight) upd = `It started before ${esc(eng.name)} could see pictures: updating it lets ${esc(eng.name)} see this chat's pictures. `;
     h += `<div class="rail-group"><div class="rail-sub">Its tools${names.length ? ` · ${names.length}` : ""}</div>
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">Only inside ${where}.${names.includes("write_file") ? " What it writes there replaces the file; Chimera keeps the old version." : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
-      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+      ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
     h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)
@@ -6626,10 +6734,10 @@ function renderEngineLine(e) {
   const lending = S.lending && S.lending.state && S.lending.state !== "disconnected";
   // Set up to see pictures (a vision projector in engines.json) but it can't now: why (engine_pictures.go).
   const blind = e.no_sight ? `<span class="warn">${esc(`It can't see pictures now: ${e.no_sight}.`)}</span>` : "";
-  // On a graphics card of its own an engine that runs has it, so lending offers none of Ollama's
-  // models then (holds_gpu, node.go); a Mac's memory is shared, and they're lent beside it.
+  // On a graphics card of its own an engine you use has it, so lending offers none of Ollama's models
+  // then (holds_gpu, engine_giveway.go); a Mac's memory is shared, and they're lent beside it.
   const lentToo = e.lend ? "It's lent to your network too, so others can start it. " : "";
-  const lendWord = !lending ? "" : e.holds_gpu ? (e.lend ? `${lentToo}While it runs, your Ollama models aren't lent.` : "While it runs, your Ollama models aren't lent: it has the GPU.")
+  const lendWord = !lending ? "" : e.holds_gpu ? (e.lend ? `${lentToo}While you use it, your Ollama models aren't lent.` : "While you use it, your Ollama models aren't lent: it has the GPU.")
     : `${lentToo}Lending is on, so someone's job could use this computer's memory while it runs.`;
   setHTML(box, `<span class="led ${engineLED(e)}"></span><span>${esc(engineLine(e, typingWould(e)))}</span>${btn}${e.waiting ? `<span class="warn">${esc(e.waiting)}</span>` : ""}${blind}${lendWord ? `<span class="warn">${esc(lendWord)}</span>` : ""}`);
   // What needs you shows under the message box too: the rest of it is in Session.

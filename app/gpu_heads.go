@@ -11,6 +11,8 @@ import (
 // take turns. While an engine has the GPU, such a Head isn't offered to the
 // network and doesn't run here; and an engine that's starting waits for those
 // running to finish, as it waits for the network's steps on Ollama (node.go).
+// One that only other computers' steps used, and is idle, stops for the Head
+// instead (engine_giveway.go).
 
 // gpuHeadRuns is the Heads running here now that need the GPU, one name per run:
 // the network's steps and this computer's own jobs alike.
@@ -42,12 +44,13 @@ func (a *App) useGPU(head string) (done func(), why string) {
 }
 
 // gpuTaken says why a Head that needs the GPU can't run here now: an engine has
-// it, or a step for the network is about to start one. "" when it can.
+// it, or a step for the network is about to start one. "" when it can, also when
+// an engine is up that gives way to it (GiveWay stops it first).
 func (a *App) gpuTaken(head string) string {
 	if a.node == nil {
 		return ""
 	}
-	held := a.node.gpuHolders()
+	held := a.node.gpuKeepers(true)
 	if len(held) == 0 {
 		return ""
 	}

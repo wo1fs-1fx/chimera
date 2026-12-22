@@ -1,0 +1,178 @@
+package main
+
+// An engine that only other computers' work has used gives way (Dec 21 2026, after a second look at
+// the overnight orchestration test). On a computer whose GPU is a card of its own one engine fills
+// the card, so while one was up nothing else there was lent: none of Ollama's models, no other
+// engine, no Head that needs the GPU, until it had sat idle for idle_minutes (20). FX4 sat like that
+// through both rounds of model-making that night, its Flash Next still up from a job long over and
+// its picture and 3D Heads off the network.
+//
+// So one that's up only for other computers' steps has the card while it works, and gives it up,
+// once idle, to whatever needs it next: another engine, a step on Ollama, a Head. One that this
+// computer uses itself (a chat here, now or in the last engineKeep; its Start button; someone
+// typing to it) keeps the card as before. So does a server started outside Chimera, which isn't
+// Chimera's to stop, and a cable pair, which takes most of a minute to start on two computers.
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"sort"
+	"time"
+)
+
+// engineKeep is how long after this computer last used an engine itself it keeps the GPU. A
+// variable, for tests.
+var engineKeep = 5 * time.Minute
+
+// use counts a request to e as it begins, leave as it ends: lent, a step for another computer.
+func (e *engine) use(lent bool) {
+	e.busy++
+	if lent {
+		e.lent++
+	}
+	e.usedNow(lent)
+}
+
+func (e *engine) leave(lent bool) {
+	e.busy--
+	if lent {
+		e.lent--
+	}
+	e.usedNow(lent)
+}
+
+func (e *engine) usedNow(lent bool) {
+	e.lastUsed = time.Now()
+	if lent {
+		e.lentAt = e.lastUsed
+	} else {
+		e.hereAt = e.lastUsed
+	}
+}
+
+// keepsGPU says whether e keeps this computer's GPU for its own use (with m.mu held).
+func (e *engine) keepsGPU() bool {
+	return e.external || e.typed || e.spec.Pair != nil || e.busy > e.lent || !e.hereAt.IsZero() && time.Since(e.hereAt) < engineKeep
+}
+
+// idle says whether e's server is up with nothing using it (with m.mu held).
+func (e *engine) idle() bool { return e.status == "ready" && e.starting == nil && e.busy == 0 }
+
+// GivesWay says whether engine id gives up this computer's GPU to other work for the network: now,
+// idle, or, when working says to count that, once the step it's on is done.
+func (m *EngineManager) GivesWay(id string, working bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.getLocked(id)
+	return ok && !e.keepsGPU() && (working || e.idle())
+}
+
+// idleLeft are the engines other than id that are idle and may stop for other work: any that
+// doesn't keep the GPU (any), or only those that other computers used last.
+func (m *EngineManager) idleLeft(id string, any bool) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for oid, o := range m.engines {
+		if oid != id && o.idle() && !o.keepsGPU() && (any || o.lentAt.After(o.hereAt)) {
+			out = append(out, oid)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// stopLeft stops such an engine, if it's still idle and nobody here has turned to it since.
+func (m *EngineManager) stopLeft(id string) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	stop := ok && e.idle() && !e.keepsGPU()
+	m.mu.Unlock()
+	if !stop {
+		return
+	}
+	log.Printf("engines: %s was idle after another computer's step; it stops for other work", id)
+	m.stopExcept(id, keepAll) // nothing uses it: there's no reply to end
+}
+
+// GiveWay stops the engines that are up, idle and not kept for this computer's own use, for other
+// work that needs its GPU: a step on Ollama, or a Head. say is told. It comes back once they've
+// stopped (ctx ends the wait; a stop under way goes on by itself). Only a card of its own is had
+// that way (separateGPU).
+func (m *EngineManager) GiveWay(ctx context.Context, say func(string)) {
+	if m == nil || !m.app.separateGPU() {
+		return
+	}
+	ids := m.idleLeft("", true)
+	if len(ids) == 0 && m.windingDown("") == "" {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, id := range ids {
+			if say != nil {
+				say(fmt.Sprintf("Stopping %s, which is idle, to free the GPU…", m.Name(id)))
+			}
+			m.stopLeft(id)
+		}
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return
+	}
+	m.waitStopped(ctx, say)
+}
+
+// waitStopped waits for any engine that's still stopping, for stopAllWait at most.
+func (m *EngineManager) waitStopped(ctx context.Context, say func(string)) {
+	told := ""
+	for end := time.Now().Add(stopAllWait); time.Now().Before(end); {
+		name := m.windingDown("")
+		if name == "" {
+			return
+		}
+		if say != nil && name != told {
+			say("Waiting for " + name + " to stop…")
+			told = name
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// gpuKeepers is the engines that have this computer's GPU and don't give it up for the network's
+// other work. working says to count one at work on another computer's step too: no Head is offered
+// behind it, nor, where more than one step runs at a time, a model beside it.
+func (n *Node) gpuKeepers(working bool) []EngineSpec {
+	var out []EngineSpec
+	for _, s := range n.gpuHolders() {
+		if !n.app.engines.GivesWay(s.ID, !working) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// modelKeepers is gpuKeepers for the models this computer lends.
+func (n *Node) modelKeepers() []EngineSpec { return n.gpuKeepers(n.app.config().MaxSlots > 1) }
+
+// keptFrom is the engine that keeps this computer's GPU from engine id ("" when none does): not
+// another version of its own model, which it takes turns with (engine_ladder.go).
+func (n *Node) keptFrom(id string) string {
+	spec, ok := n.app.engines.Spec(id)
+	if !ok {
+		return ""
+	}
+	for _, s := range n.modelKeepers() {
+		if s.ID != id && familyKey(s) != familyKey(spec) {
+			return s.Name
+		}
+	}
+	return ""
+}

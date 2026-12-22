@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -656,11 +657,10 @@ func TestJobsThroughARealNetwork(t *testing.T) {
 // Set 10 (Dec 21) is set 9's sixteen, the same bytes but for start_jobs' (a thinking level for each
 // job, and jobs that outlive their reply), job_results' (an earlier reply's jobs too) and
 // check_page's (a query on the page's path); its note counts the sixteen in words no older note
-// holds, and says the two. New chats get it. Fixed from its first release, as the others are.
+// holds, and says the two. Fixed from its first release, as the others are.
 func TestToolSetTen(t *testing.T) {
-	if toolSetVersion != toolSetThink || toolDefTokens != toolDefTokensFor(toolSetThink) || !seeingSet(toolSetThink) ||
-		!slices.Equal(toolSetNames[toolSetThink], toolSetNames[toolSetJobs]) {
-		t.Fatalf("new chats: set %d", toolSetVersion)
+	if !seeingSet(toolSetThink) || !slices.Equal(toolSetNames[toolSetThink], toolSetNames[toolSetJobs]) {
+		t.Fatalf("set 10's tools: %s", toolList(toolSetThink))
 	}
 	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
 	for _, sees := range []bool{false, true} {
@@ -716,9 +716,6 @@ func TestToolSetTen(t *testing.T) {
 			t.Errorf("set 10's note (sees %v):\n%s", sees, note)
 		}
 	}
-	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetThink, nil, "") {
-		t.Error("a new chat's note isn't set 10's")
-	}
 	sha := func(b string) string { x := sha256.Sum256([]byte(b)); return hex.EncodeToString(x[:]) }
 	for name, c := range map[string][2]string{
 		"definitions":        {sha(string(toolDefsFor(toolSetThink))), "39861ace58a359a079b460a619c4465f2a1f615cf2e87a18607e1728597265c8"},
@@ -729,6 +726,155 @@ func TestToolSetTen(t *testing.T) {
 		if c[0] != c[1] {
 			t.Errorf("set 10's %s changed: %s", name, c[0])
 		}
+	}
+}
+
+// Set 11 (Dec 21, later) is set 10's sixteen, the same bytes but for check_page's (a phone's size, and
+// steps that use the page), job_results' (each answer as it lands) and start_jobs' (what thinking is
+// worth its time for); its note counts the sixteen in words no older note holds, and says all three.
+// New chats get it. Fixed from its first release, as the others are.
+func TestToolSetEleven(t *testing.T) {
+	if toolSetVersion != toolSetSteps || toolDefTokens != toolDefTokensFor(toolSetSteps) || !seeingSet(toolSetSteps) ||
+		!slices.Equal(toolSetNames[toolSetSteps], toolSetNames[toolSetThink]) {
+		t.Fatalf("new chats: set %d", toolSetVersion)
+	}
+	type schema struct {
+		Description string            `json:"description"`
+		Enum        []string          `json:"enum"`
+		Properties  map[string]schema `json:"properties"`
+		Items       *schema           `json:"items"`
+	}
+	lines := func(b json.RawMessage) []string { return strings.Split(string(b), "\n") }
+	for _, sees := range []bool{false, true} {
+		ten, eleven := lines(toolDefsOf(toolSetThink, sees)), lines(toolDefsOf(toolSetSteps, sees))
+		if len(ten) != len(eleven) {
+			t.Fatalf("set 11 has %d lines, set 10 %d", len(eleven), len(ten))
+		}
+		for i := range ten {
+			changed := strings.Contains(ten[i], `"name":"start_jobs"`) || strings.Contains(ten[i], `"name":"job_results"`) || strings.Contains(ten[i], `"name":"check_page"`)
+			if (ten[i] == eleven[i]) == changed {
+				t.Errorf("line %d (sees %v): set 11 should differ from set 10 only in start_jobs', job_results' and check_page's: %.80s", i, sees, eleven[i])
+			}
+		}
+		var defs []struct {
+			Function struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				Parameters  schema `json:"parameters"`
+			} `json:"function"`
+		}
+		if err := json.Unmarshal([]byte(strings.Join(eleven, "\n")), &defs); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range defs {
+			p := d.Function.Parameters.Properties
+			switch d.Function.Name {
+			case "start_jobs":
+				if think := p["jobs"].Items.Properties["think"].Description; !strings.Contains(think, "takes a job several times as long: ask for it where the work has to be reasoned out") || !strings.Contains(d.Function.Description, "job_results gives each answer as soon as it's there") {
+					t.Errorf("set 11's start_jobs (sees %v): %q", sees, think)
+				}
+			case "job_results":
+				if w := p["wait_for"]; !slices.Equal(w.Enum, []string{"any", "all"}) || !strings.Contains(w.Description, "(any, the default)") || !strings.Contains(d.Function.Description, "it waits until one more is over") {
+					t.Errorf("set 11's job_results: %q %+v", d.Function.Description, w)
+				}
+			case "check_page":
+				if _, asks := p["question"]; asks == sees || !strings.Contains(p["screen"].Description, `"phone" (390 × 844, touch)`) || p["scroll_to"].Description == "" || p["full_page"].Description == "" ||
+					strings.Contains(d.Function.Description, "shown to you") != sees {
+					t.Errorf("set 11's check_page (sees %v): %q", sees, d.Function.Description)
+				}
+				st := p["steps"].Items
+				if st == nil || !slices.Equal(st.Properties["do"].Enum, []string{"click", "type", "press", "drag", "move", "scroll", "wait", "read"}) {
+					t.Fatalf("set 11's steps: %+v", p["steps"])
+				}
+				for _, do := range st.Properties["do"].Enum { // what it offers, it does
+					if stepVerb(do) != do {
+						t.Errorf("a step can't %s", do)
+					}
+				}
+				for _, f := range []string{"on", "to", "key", "seconds", "text", "js"} {
+					if st.Properties[f].Description == "" || stepFields[f][0] != f {
+						t.Errorf("a step's %s: %+v", f, st.Properties[f])
+					}
+				}
+				if !strings.Contains(p["steps"].Description, fmt.Sprintf("up to %d steps taking %g seconds in all", stepsMax, stepsTime.Seconds())) || !strings.Contains(st.Properties["seconds"].Description, fmt.Sprintf("up to %g", stepHoldMax.Seconds())) {
+					t.Errorf("set 11's steps don't say how many: %q", p["steps"].Description)
+				}
+			}
+		}
+	}
+	s := EngineSpec{Name: "Fake Flash"}
+	skills := []string{"- platformer: a side view platform game"}
+	for _, sees := range []bool{false, true} {
+		note, old := s.modelNoteSees(toolSetSteps, sees, skills, "notes"), s.modelNoteSees(toolSetThink, sees, skills, "notes")
+		if toolSetOfNote(note) != toolSetSteps || toolSetOfNote(old) != toolSetThink || noteSees(note) != sees || !strings.Contains(note, toolsSentenceSteps+": list_files") || strings.Contains(old, toolsSentenceSteps) ||
+			!strings.Contains(note, "job_results gives what came back, each answer as soon as it's there: work with it, then ask for the next.") || !strings.Contains(note, "It can open the page at a phone's size too, and use it before it looks") ||
+			!strings.Contains(note, "ask for it where the work has to be reasoned out") || !strings.Contains(note, "Jobs still going when your reply ends go on") || strings.Contains(old, "phone's size") || strings.Contains(note, "job_results waits for them") {
+			t.Errorf("set 11's note (sees %v):\n%s", sees, note)
+		}
+	}
+	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetSteps, nil, "") {
+		t.Error("a new chat's note isn't set 11's")
+	}
+	sha := func(b string) string { x := sha256.Sum256([]byte(b)); return hex.EncodeToString(x[:]) }
+	for name, c := range map[string][2]string{
+		"definitions":        {sha(string(toolDefsFor(toolSetSteps))), "5be184cd2580bfe7cc9d4c1b32b8a30acbb6c87a6b14339178bac96bdf5614c0"},
+		"seeing definitions": {sha(string(toolDefsOf(toolSetSteps, true))), "d4011933525db9db8e81ff51854a17fefac86ea1bc68df3422bfed3113f35beb"},
+		"note":               {sha(s.modelNoteWith(toolSetSteps, skills, "notes")), "c7c88a962708b16a90483dfa083bda7bea927ebb6e4df615a608973387ee9748"},
+		"seeing note":        {sha(s.modelNoteSees(toolSetSteps, true, skills, "notes")), "321414913344a98416094fbb55147551168f0ee90a6bb5e054dc92836ab5a8dc"},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("set 11's %s changed: %s", name, c[0])
+		}
+	}
+}
+
+// From set 11 job_results gives each answer as it lands: asked to wait, it comes back with the first
+// that's over while another goes on, and again with the next, unless all of them are asked for. The
+// sets before wait for all unless one is asked for, as they did. (Overnight on Dec 21 2026 Qwen3.8 Flash
+// Next waited 41 minutes in all with one critic's answer already here.)
+func TestEachAnswerComesAsItLands(t *testing.T) {
+	for _, c := range []struct {
+		name, args string
+		set        int
+		first      string // how the first call begins
+	}{
+		{"set 11", `{"wait_seconds":20}`, toolSetSteps, "1 of 2 jobs are over."},
+		{"set 11, all asked for", `{"wait_seconds":20,"wait_for":"all"}`, toolSetSteps, "2 of 2 jobs are over."},
+		{"set 10", `{"wait_seconds":20}`, toolSetThink, "2 of 2 jobs are over."},
+		{"set 10, one asked for", `{"wait_seconds":20,"wait_for":"any"}`, toolSetThink, "1 of 2 jobs are over."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ts, b := newJobBench(t, pc("a", "FX1", j8), pc("b", "FX2", j8))
+			ts.set = c.set
+			slow := make(chan struct{})
+			b.mu.Lock()
+			b.gate["b"] = slow
+			b.say = func(r submitReq, _ int) genEvent {
+				return genEvent{Type: "done", Content: "seen by " + r.Target, Tokens: 9, TokPerSec: 20}
+			}
+			b.mu.Unlock()
+			res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"one","task":"look","computer":"FX1"},{"name":"two","task":"look","computer":"FX2"}]}`)
+			if bad || strings.Contains(res, "it gives each answer as soon as it's there") != (c.set == toolSetSteps) {
+				t.Fatal(res)
+			}
+			time.AfterFunc(700*time.Millisecond, func() { close(slow) })
+			t0 := time.Now()
+			res, _, _ = toolCall(t, ts, "job_results", c.args)
+			took := time.Since(t0)
+			one := strings.HasPrefix(c.first, "1")
+			if !strings.HasPrefix(res, c.first) || !strings.Contains(res, "seen by a") || strings.Contains(res, "seen by b") == one || one != (took < 600*time.Millisecond) {
+				t.Fatalf("after %v:\n%s", took, res)
+			}
+			if !one {
+				return
+			}
+			if strings.Contains(res, "Work with what's here first") != (c.set == toolSetSteps) || !strings.Contains(res, "The rest are still going") {
+				t.Errorf("what it says of the rest:\n%s", res)
+			}
+			if res, _, _ = toolCall(t, ts, "job_results", c.args); !strings.HasPrefix(res, "2 of 2 jobs are over.") || !strings.Contains(res, "seen by b") || strings.Contains(res, "seen by a") {
+				t.Errorf("the next:\n%s", res)
+			}
+		})
 	}
 }
 

@@ -448,20 +448,12 @@ func (r *pageRig) keep(m cdpMsg) bool {
 	l := r.cur.Load()
 	switch m.Method {
 	case "Page.javascriptDialogOpening":
-		var p struct {
-			Message       string `json:"message"`
-			Type          string `json:"type"`
-			DefaultPrompt string `json:"defaultPrompt"`
-		}
-		_ = json.Unmarshal(m.Params, &p)
-		answer := map[string]any{"accept": p.Type != "beforeunload"} // asked whether to leave: it stays
-		if p.Type == "prompt" {
-			answer["promptText"] = p.DefaultPrompt
-		}
-		if l != nil && p.Type != "beforeunload" {
+		answer, kind, said := dialogAnswer(m)
+		answer["accept"] = kind != "beforeunload" // asked whether to leave: it stays
+		if l != nil && kind != "beforeunload" {
 			l.mu.Lock()
 			if len(l.dialogs) < playKeepDialogs {
-				l.add(&l.dialogs, capRunes(strings.Join(strings.Fields(p.Message), " "), 120))
+				l.add(&l.dialogs, said)
 			}
 			l.mu.Unlock()
 		}

@@ -110,6 +110,13 @@ type pageLog struct {
 	dialogs   []string
 	left      []string
 	calledOff map[string]bool
+	// check_page's steps (engine_tools_page_steps.go): what the page did besides breaking, in
+	// words and in order, where it is, whether it's on its way to another page, and whether the
+	// last click was on something made to be clicked.
+	went       []string
+	at         string
+	leavingFor bool
+	pressed    bool
 }
 
 // heldBack takes the pictures a held page was kept from out of broken (they're kept, not
@@ -209,6 +216,7 @@ func (l *pageLog) add(list *[]string, s string) {
 func (l *pageLog) take(m cdpMsg) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.stepEvent(m)
 	switch m.Method {
 	case "Page.loadEventFired":
 		l.loadOnce.Do(func() { close(l.loaded) })
@@ -425,6 +433,17 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Say which page: check_page needs its path in the chat's folder, with the #id after it.", "Asked to check a page without saying which", true
 		}
 	}
+	// Set 11 opens it at a phone's size, or another, and uses it (engine_tools_page_steps.go).
+	scr, steps := deskScreen, []pageStep(nil)
+	if ts.set >= toolSetSteps {
+		var bad string
+		if scr, bad = screenArg(a.Screen); bad != "" {
+			return bad, "Couldn't read what it asked check_page for", true
+		}
+		if steps, bad = stepsArg(a.Steps); bad != "" {
+			return bad, "Couldn't read what it asked check_page to do", true
+		}
+	}
 	// A query on the path goes to the page's own scripts, as a link's would (the tools since Dec 21).
 	pagePath, query := ts.pageQuery(pagePath)
 	full, rel, err := ts.where(pagePath)
@@ -459,7 +478,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	wait = min(wait, pageWaitMax)
 
-	cctx, cancel := context.WithTimeout(ctx, pageCheckTime)
+	limit := pageCheckTime
+	if len(steps) > 0 {
+		limit += stepsTime + 15*time.Second
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	// The page, as the chat's preview serves it, from a server of this call's own.
 	tok := ts.app.previews.add(string(html), ts.folder)
@@ -510,7 +533,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
 	go func() {
 		for m := range cc.events {
-			log.take(m)
+			if !log.heed(cc, m) { // a dialog is answered, or it would hold the page, and the check with it
+				log.take(m)
+			}
 		}
 	}()
 	for _, c := range []struct {
@@ -519,11 +544,21 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
 		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
-		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
 		}
+	}
+	if err := scr.set(cctx, cc); err != nil {
+		return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
+	}
+	// No downloads: a page's would go in the person's Downloads folder.
+	deny := map[string]any{"behavior": "deny", "eventsEnabled": true}
+	if _, err := cc.call(cctx, "Browser.setDownloadBehavior", deny); err != nil {
+		_, _ = cc.call(cctx, "Page.setDownloadBehavior", map[string]any{"behavior": "deny"})
+	}
+	if len(steps) > 0 {
+		readyForSteps(cctx, cc)
 	}
 	ts.say("Opening " + page + " in the hidden Chrome…")
 	t0 := time.Now()
@@ -536,6 +571,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	var nav struct {
 		ErrorText string `json:"errorText"`
+		FrameID   string `json:"frameId"`
 	}
 	_ = json.Unmarshal(navRes, &nav)
 	if nav.ErrorText != "" {
@@ -565,6 +601,17 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Stopped.", "Stopped checking " + shown, true
 		}
 	}
+	var told []string
+	done, now := 0, rel // the page it's on: the steps may have taken it to another of the folder's
+	if len(steps) > 0 {
+		told, done = ts.doSteps(cctx, cc, log, scr, steps, page, rel, nav.FrameID)
+		if ctx.Err() != nil {
+			return "Stopped.", "Stopped checking " + shown, true
+		}
+		log.mu.Lock()
+		now = strings.Trim(log.at, "`")
+		log.mu.Unlock()
+	}
 	var facts pageFacts
 	if res, err := cc.call(cctx, "Runtime.evaluate", map[string]any{"expression": pageState, "returnByValue": true, "timeout": 5000}); err == nil {
 		var r struct {
@@ -581,9 +628,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	var shot []byte
 	var whole image.Image // full_page's, of more than one window
 	if scrolls {
-		pl = ts.placePage(cctx, cc, sa, rel)
+		pl = ts.placePage(cctx, cc, sa, now, scr)
 		if pl.wantsWhole(sa) {
-			if img := ts.wholePage(cctx, cc, pl, rel); img != nil {
+			if img := ts.wholePage(cctx, cc, pl, now); img != nil {
 				var buf bytes.Buffer
 				if png.Encode(&buf, img) == nil {
 					shot = buf.Bytes()
@@ -611,17 +658,33 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if len(shot) > 0 {
 		shotPath = ts.keepShot(rel, shot)
 	}
+	narrow := "" // a phone's own trouble with it
+	if scr.Touch && min(scr.W, scr.H) < 500 {
+		narrow = phoneTrouble(cctx, cc, scr)
+	}
 
 	// What it said, gathered so far (events still coming in are left out).
 	facts.Broken = log.heldBack(facts.Broken)
 	log.mu.Lock()
-	kept := log.keptHosts()
+	kept, dialogs := log.keptHosts(), append([]string(nil), log.dialogs...)
 	exceptions, errs, warns, failed, logs := append([]string(nil), log.exceptions...), append([]string(nil), log.errors...),
 		append([]string(nil), log.warnings...), append([]string(nil), log.failed...), log.logs
 	log.mu.Unlock()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%d × %d), as the chat shows pages: %s, then it ran for %s.\n", page, pageW, pageH, loadedIn, durWords(wait))
+	ran := durWords(wait)
+	if ts.set >= toolSetSteps && wait%time.Second != 0 { // the older sets' words stay as they were
+		ran = fmt.Sprintf("%.1f seconds", wait.Seconds())
+	}
+	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%s), as the chat shows pages: %s, then it ran for %s.\n", page, scr.words(), loadedIn, ran)
+	if len(steps) > 0 {
+		b.WriteString(stepsTold(told, done, len(steps)))
+		if now != rel {
+			fmt.Fprintf(&b, "It's on `%s` now, and that's the page the rest of this is about.\n", now)
+		}
+	} else if len(dialogs) > 0 {
+		fmt.Fprintf(&b, "It opened %s, answered OK: %s.\n", countOf(len(dialogs), "dialog", "dialogs"), quoteList(dialogs))
+	}
 	if facts.Title != "" {
 		fmt.Fprintf(&b, "Title: %q\n", facts.Title)
 	}
@@ -663,6 +726,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if pl != nil {
 		b.WriteString(pl.words(sa, shotPath != ""))
 	}
+	b.WriteString(narrow)
 	blank := ""
 	if len(shot) > 0 {
 		drawn := 0
@@ -714,7 +778,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 		if ts.showsPictures() {
 			if pl != nil {
-				b.WriteString(ts.showShotAs(ctx, "`"+page+"`"+sa.at(), shotPath, c) + "\n")
+				b.WriteString(ts.showShotAs(ctx, "`"+page+"`"+sa.at()+scr.at()+stepsAt(steps), shotPath, c, scr) + "\n")
 			} else {
 				b.WriteString(ts.showShot(ctx, page, shotPath) + "\n")
 			}
@@ -726,7 +790,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			ts.say("Looking at a screenshot of " + page + "…")
 			var ans, who, why string
 			if pl != nil {
-				ans, who, why = ts.askAboutShotAs(ctx, shotPath, c, pl.lookWords(c), q)
+				ans, who, why = ts.askAboutShotAs(ctx, shotPath, c, pl.lookWords(c)+stepsShort(steps, done), q)
 			} else {
 				ans, who, why = ts.askAboutShot(ctx, shotPath, q)
 			}
@@ -767,8 +831,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	case strings.HasPrefix(blank, "looks blank"):
 		short = "no errors, but it looks blank"
 	}
+	if done < len(steps) {
+		short += map[bool]string{true: ", and", false: ", but"}[problems > 0] + fmt.Sprintf(" step %d of %d couldn't be done", done+1, len(steps))
+	}
 	if pl != nil {
-		shown += sa.at()
+		shown += sa.at() + scr.at() + stepsAt(steps)
 	}
 	return capResult(strings.TrimRight(b.String(), "\n")), "Checked " + shown + ": " + short, false
 }
@@ -864,12 +931,12 @@ func blankWords(png []byte, hasContent bool) string {
 // newest screenshots, and a later turn sends this one again). It says what was shown, or why
 // nothing was; a screenshot this reply showed already isn't sent again.
 func (ts *toolSet) showShot(ctx context.Context, rel, file string) string {
-	return ts.showShotAs(ctx, "`"+rel+"`", file, nil)
+	return ts.showShotAs(ctx, "`"+rel+"`", file, nil, deskScreen)
 }
 
 // showShotAs is showShot for a screenshot of what (its path, and in set 7 where it was looked at),
-// with a copy made already (full_page's: c) or made here from the file (nil).
-func (ts *toolSet) showShotAs(ctx context.Context, what, file string, c *shotCopy) string {
+// with a copy made already (full_page's: c) or made here from the file (nil), of a window scr.
+func (ts *toolSet) showShotAs(ctx context.Context, what, file string, c *shotCopy, scr pageScreen) string {
 	if !ts.sees {
 		return "The screenshot can't be shown to you in this reply: " + strings.TrimSuffix(ts.blind, ".") + "."
 	}
@@ -902,7 +969,7 @@ func (ts *toolSet) showShotAs(ctx context.Context, what, file string, c *shotCop
 	if c != nil {
 		return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels%s.", w, h, c.says)
 	}
-	return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels (the page ran at %d × %d).", w, h, pageW, pageH)
+	return fmt.Sprintf("Above is a screenshot of it, shown to you at %d × %d pixels (the page ran at %d × %d).", w, h, scr.W, scr.H)
 }
 
 // askAboutShot has the vision model answer a question about a screenshot, on the

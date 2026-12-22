@@ -516,6 +516,11 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return pluginRunResult{Error: "The input is too large for a plugin."}
 	}
 	if p.Manifest.GPU {
+		a.engines.GiveWay(ctx, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
+			if progress != nil {
+				progress(s, -1)
+			}
+		})
 		done, why := a.useGPU(p.Manifest.Name)
 		if why != "" {
 			return pluginRunResult{Error: why, Retryable: true}

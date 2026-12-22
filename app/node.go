@@ -135,9 +135,10 @@ func (n *Node) runningModel(model string) bool {
 
 // lentModels is what this computer offers the network now: its shared Ollama
 // models and the engines that engines.json lends. On a computer with a graphics
-// card of its own (separateGPU), an engine that runs, or that a step is about to
-// start, has the card: then that engine alone is offered, if it's lent, and none
-// of Ollama's models.
+// card of its own (separateGPU), an engine that this computer uses itself has the
+// card: then that engine alone is offered, if it's lent, and none of Ollama's
+// models. One that's up only for other computers' steps gives way to the next
+// one, whatever it needs, so everything stays offered (engine_giveway.go).
 func (n *Node) lentModels() []ModelInfo {
 	if n.app.cable.Holding() != "" {
 		return nil // its memory holds a cable pair's layers (cable.go): nothing else fits beside them
@@ -145,7 +146,7 @@ func (n *Node) lentModels() []ModelInfo {
 	if n.app.engines == nil {
 		return n.sharedModels()
 	}
-	held := n.gpuHolders()
+	held := n.modelKeepers()
 	engines := n.app.engines.Lent()
 	var out []ModelInfo
 	if len(held) == 0 {
@@ -164,10 +165,11 @@ func (n *Node) lentModels() []ModelInfo {
 }
 
 // lentProfile is this computer's profile as the network sees it: while an engine
-// has the GPU, the Heads that need it can't run here (gpu_heads.go).
+// has the GPU, the Heads that need it can't run here (gpu_heads.go). An idle one
+// that gives way to them doesn't count (engine_giveway.go).
 func (n *Node) lentProfile() DeviceProfile {
 	p := n.app.profile()
-	pauseLentHeads(&p, n.app.cable.Holding(), n.gpuHolders())
+	pauseLentHeads(&p, n.app.cable.Holding(), n.gpuKeepers(true))
 	return p
 }
 
@@ -253,7 +255,7 @@ func (n *Node) nothingToLend() string {
 	if h := n.app.cable.Holding(); h != "" {
 		return "This computer's memory is holding " + h + "'s layers over the Thunderbolt cable, so your models are paused. Lending resumes when " + h + " lets them go."
 	}
-	if held := n.gpuHolders(); len(held) > 0 {
+	if held := n.modelKeepers(); len(held) > 0 {
 		return held[0].Name + " is running on this computer and has its GPU, so your Ollama models are paused. Lending resumes when it stops."
 	}
 	return "No shared models right now."
@@ -850,23 +852,46 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			return
 		}
 
+		handBack := func(why string) {
+			fctx, fc := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = c.Fail(fctx, a.StepID, failReq{Error: why, Retryable: true})
+			fc()
+		}
 		if rs.engine != "" {
+			// Another engine that this computer uses itself keeps the GPU: the step was on its way
+			// as that began.
+			if kept := n.keptFrom(rs.engine); kept != "" {
+				handBack(n.app.config().DeviceName + " is running " + kept + ", which has its GPU")
+				return
+			}
 			n.runEngineStep(ctx, cancel, c, a, rs, out)
 			return
 		}
 
-		if !n.offersOllama(a.Model) {
-			why := a.Model + " isn't shared on " + n.app.config().DeviceName
-			if held := n.gpuHolders(); len(held) > 0 {
-				why = n.app.config().DeviceName + " is running " + held[0].Name + ", which has its GPU"
+		notOffered := func() string {
+			if n.offersOllama(a.Model) {
+				return ""
 			}
-			fctx, fc := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = c.Fail(fctx, a.StepID, failReq{Error: why, Retryable: true})
-			fc()
+			if held := n.modelKeepers(); len(held) > 0 {
+				return n.app.config().DeviceName + " is running " + held[0].Name + ", which has its GPU"
+			}
+			return a.Model + " isn't shared on " + n.app.config().DeviceName
+		}
+		if why := notOffered(); why != "" {
+			handBack(why)
 			return
 		}
 
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
+		// An engine another computer's step left idle stops first (engine_giveway.go). It counts as
+		// an Ollama step meanwhile, so an engine that starts now waits for it (waitGPUWork).
+		n.app.engines.GiveWay(ctx, out.say)
+		if why := notOffered(); why != "" && ctx.Err() == nil { // someone here took the GPU as it stopped
+			close(stopRelay)
+			<-relayDone
+			handBack(why)
+			return
+		}
 		opts := stepOptions(a)
 		keep := "15m"
 		if a.KeepAlive != "" && !n.app.ollamaHas(a.Model) { // loaded just for this step: let it go as asked
@@ -1082,7 +1107,7 @@ func (n *Node) engineRunFor(id string, a *Assignment) (run engineRun, why string
 		return run, spec.Name + " can't be held to the answer format this step needs"
 	}
 	none := ""
-	run = engineRun{Lent: true, Note: &none, NoTools: true}
+	run = engineRun{Lent: true, Note: &none, NoTools: true, Window: a.NumCtx}
 	if slices.Contains(spec.Thinking, a.Think) { // "off" or a level it has; else its own default
 		run.Thinking = a.Think
 	} else if a.TaskWork && a.Think == "" && len(spec.Thinking) > 0 {
@@ -1188,6 +1213,14 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 		return
 	}
 	starting := status
+	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.Manifest.GPU {
+		// An engine another computer's step left idle stops before a model here reads the options.
+		n.app.engines.GiveWay(ctx, func(msg string) {
+			smu.Lock()
+			status, dirty = msg, true
+			smu.Unlock()
+		})
+	}
 	input, note, took := n.app.withPluginOptions(ctx, a.Plugin, a.Input, own, func(msg string) {
 		smu.Lock()
 		status, dirty = msg, true
@@ -1273,11 +1306,11 @@ type runningView struct {
 }
 
 func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
-	var held, lent []EngineSpec
+	var held, working, lent []EngineSpec
 	if n.app.engines != nil {
-		held, lent = n.gpuHolders(), n.app.engines.lentSpecs()
+		held, working, lent = n.modelKeepers(), n.gpuKeepers(true), n.app.engines.lentSpecs()
 	}
-	gpuHeads := len(held) > 0 && n.app.tools.hasGPUHeads()
+	gpuHeads := len(working) > 0 && n.app.tools.hasGPUHeads()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v := LendingView{State: "disconnected", Error: n.lendErr, Running: []runningView{}}
@@ -1294,6 +1327,9 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		v.State, v.Reason = "paused", n.pausedReason
 	case n.lending:
 		v.State, v.Note = "connected", lendNote(held, lent, ollamaUp, gpuHeads)
+		if v.Note == "" && gpuHeads { // at work for another computer: only the Heads wait for it
+			v.Note = "While " + working[0].Name + " works for another computer it has the GPU, so the Heads that need the GPU wait until it's done."
+		}
 	}
 	for _, rs := range n.running {
 		v.Running = append(v.Running, runningView{

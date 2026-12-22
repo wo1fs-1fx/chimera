@@ -204,8 +204,8 @@ type EngineView struct {
 	Lend       bool `json:"lend,omitempty"`
 	ByNameOnly bool `json:"by_name_only,omitempty"`
 	Pair       bool `json:"pair,omitempty"`
-	// HoldsGPU: while it runs, the network gets none of this computer's Ollama
-	// models, since it fills a graphics card of its own (separateGPU, node.go).
+	// HoldsGPU: while this computer uses it, the network gets none of its Ollama
+	// models, since it fills a graphics card of its own (separateGPU, engine_giveway.go).
 	HoldsGPU bool `json:"holds_gpu,omitempty"`
 }
 
@@ -397,6 +397,9 @@ type engine struct {
 	readyAt   time.Time
 	lastUsed  time.Time
 	busy      int
+	lent      int           // how many of busy are other computers' steps (engine_giveway.go)
+	lentAt    time.Time     // when one of those last used it
+	hereAt    time.Time     // when this computer last used it itself
 	ctx       int           // the window its server was started with (0: not Chimera's, or not running)
 	grown     bool          // that window is bigger than it's set to: a chat grew it (engine_ladder.go)
 	starting  chan struct{} // closed when a start finishes (ready or not)
@@ -1165,7 +1168,7 @@ func (m *EngineManager) Running(id string) bool {
 }
 
 // Holding is the engines whose servers are up or on their way. Each has the GPU
-// then, so the network gets none of this computer's Ollama models (node.go).
+// then (node.go's gpuHolders), until it gives way (engine_giveway.go).
 func (m *EngineManager) Holding() []EngineSpec {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1731,10 +1734,17 @@ func (m *EngineManager) StopTyped(id string) bool {
 // stopping (one given way just before, as another model was picked). It ends when ctx does; a
 // stop under way goes on by itself.
 func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), waitHere bool) {
-	if ids := m.typedOthers(""); len(ids) > 0 {
-		for _, id := range ids {
-			if say != nil {
+	var left []string // on a graphics card of its own, what other computers' steps left idle there goes too (engine_giveway.go)
+	if waitHere && m.app.separateGPU() {
+		left = m.idleLeft("", false)
+	}
+	if ids := m.typedOthers(""); len(ids)+len(left) > 0 {
+		if say != nil {
+			for _, id := range ids {
 				say(fmt.Sprintf("Stopping %s, which started as you typed…", m.Name(id)))
+			}
+			for _, id := range left {
+				say(fmt.Sprintf("Stopping %s, which is idle, to free the GPU…", m.Name(id)))
 			}
 		}
 		done := make(chan struct{})
@@ -1743,6 +1753,9 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 			for _, id := range ids {
 				m.StopTyped(id)
 			}
+			for _, id := range left {
+				m.stopLeft(id)
+			}
 		}()
 		select {
 		case <-done:
@@ -1750,32 +1763,25 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 			return
 		}
 	}
-	if !waitHere {
-		return
-	}
-	told := ""
-	for end := time.Now().Add(stopAllWait); time.Now().Before(end); {
-		name := m.windingDown("")
-		if name == "" {
-			return
-		}
-		if say != nil && name != told {
-			say("Waiting for " + name + " to stop…")
-			told = name
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(100 * time.Millisecond):
-		}
+	if waitHere {
+		m.waitStopped(ctx, say)
 	}
 }
 
 // makeWay has the other engines give way before id starts: one that typing started and nothing
-// uses is stopped, and one still stopping is waited for (they share InferSSD's device lock, which
-// a server holds until it has exited). It ends early, with ctx's error, if ctx does.
-func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string)) error {
+// uses is stopped, as is an idle one that only other computers' steps used last, and one still
+// stopping is waited for (they share InferSSD's device lock, which a server holds until it has
+// exited). lent says id starts for another computer's step: on a graphics card of its own every
+// idle engine that doesn't keep the card gives way to it (engine_giveway.go). It ends early, with
+// ctx's error, if ctx does.
+func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
 	name := m.Name(id)
+	for _, oid := range m.idleLeft(id, lent && m.app.separateGPU()) {
+		if status != nil {
+			status(fmt.Sprintf("Stopping %s, which is idle, so %s can start…", m.Name(oid), name))
+		}
+		m.stopLeft(oid)
+	}
 	for _, oid := range m.typedOthers(id) {
 		if status != nil {
 			status(fmt.Sprintf("Stopping %s, which started as you typed, so %s can start…", m.Name(oid), name))
@@ -1842,7 +1848,7 @@ func (m *EngineManager) Wanted(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e, ok := m.getLocked(id); ok {
-		e.typed, e.handStop = false, false
+		e.typed, e.handStop, e.hereAt = false, false, time.Now()
 	}
 }
 
@@ -1962,6 +1968,9 @@ func (m *EngineManager) startWith(ctx context.Context, id string, window int, st
 		if !ok {
 			m.mu.Unlock()
 			return fmt.Errorf("there's no engine called %s here (see engines.json)", id)
+		}
+		if !lent {
+			e.hereAt = time.Now() // this computer's own use: it keeps the GPU (engine_giveway.go)
 		}
 		switch {
 		case e.status == "ready" && !e.callingOff && e.external:
@@ -3150,6 +3159,10 @@ type engineRun struct {
 	Lent      bool
 	MaxTokens int
 	Sampling  map[string]any
+	// Window is what its asker says the step needs, its answer's room and its thinking's with it
+	// (Assignment.NumCtx): the engine starts at the first window of its ladder that holds it. A
+	// job's review at FX1 had 32K of the 128K its model has there, and filled it thinking (job_think.go).
+	Window int
 	// Compact has the chat compacted by itself when it no longer fits the biggest window its model
 	// has here (engine_ladder.go): its middle summed up by the engine (by), as Compact this chat does.
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
@@ -3178,6 +3191,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceSteps):
+		return toolSetSteps
 	case strings.Contains(note, toolsSentenceThink):
 		return toolSetThink
 	case strings.Contains(note, toolsSentenceJobs):
@@ -3224,8 +3239,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// another version of the model (engine_ladder.go). n is this reply's request there.
 	var n int
 	take := func() { // with m.mu held
-		e.busy++
-		e.lastUsed = time.Now()
+		e.use(run.Lent)
 		n = e.nextReq
 		e.nextReq++
 		e.cancels[n] = cancel
@@ -3237,8 +3251,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	defer func() {
 		cancel()
 		m.mu.Lock()
-		e.busy--
-		e.lastUsed = time.Now()
+		e.leave(run.Lent)
 		delete(e.cancels, n)
 		m.mu.Unlock()
 		m.app.notify()
@@ -3329,8 +3342,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			m.mu.Unlock()
 			return fmt.Errorf("there's no engine called %s here any more", to)
 		}
-		e.busy--
-		e.lastUsed = time.Now()
+		e.leave(run.Lent)
 		delete(e.cancels, n)
 		e, id, spec = next, to, next.spec
 		take()
@@ -3443,7 +3455,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			win = r.Window
 			m.stopOthers(id, status)
 		}
-		if m.makeWay(rctx, id, status) != nil {
+		if m.makeWay(rctx, id, status, run.Lent) != nil {
 			return genEvent{Type: "cancelled", Local: true}
 		}
 		err := started(win)
@@ -3514,7 +3526,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if len(lad) > 0 {
 		holds := promptWith(seePics)
 		m.mu.Lock()
-		r := m.fitLocked(lad, holds+512+reserve)
+		r := m.fitLocked(lad, max(holds+512+reserve, run.Window))
 		up := m.runningWindowLocked(r.ID) == r.Window // running as it is: a move that costs nothing goes unsaid
 		m.mu.Unlock()
 		if r.ID != id {
@@ -3532,7 +3544,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// Another engine that started as someone typed to it, and that nothing used, gives way:
 	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
 	// is still stopping (given way just before, or stopped by hand) is waited for.
-	if m.makeWay(rctx, id, status) != nil {
+	if m.makeWay(rctx, id, status, run.Lent) != nil {
 		return genEvent{Type: "cancelled", Local: true}
 	}
 	if err := started(want); err != nil {
@@ -3677,7 +3689,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return false, err
 			}
 		}
-		if err := m.makeWay(rctx, id, status); err != nil {
+		if err := m.makeWay(rctx, id, status, run.Lent); err != nil {
 			return false, err
 		}
 		if err := started(r.Window); err != nil {
@@ -4410,13 +4422,15 @@ const (
 	toolsSentenceJobs = "Here are your sixteen tools"
 	// Set 10 has them too: words no older note holds (Dec 21).
 	toolsSentenceThink = "These are your sixteen tools"
+	// set 11's sixteen (Dec 21, later: a check_page that uses the page)
+	toolsSentenceSteps = "Your sixteen tools follow"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink:
+	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
@@ -4536,21 +4550,32 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 		if set >= toolSetPDF {
 			count = toolsSentencePDF
 		}
-		if set >= toolSetJobs {
+		switch {
+		case set >= toolSetSteps: // each answer as it lands, and what thinking is worth (engine_tools_jobs.go)
+			count = toolsSentenceSteps
+			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
+				"job_results gives what came back, each answer as soon as it's there: work with it, then ask for the next. For big work, split off the parts that can be made alone, tell each job exactly what its part has to fit, do the main part yourself meanwhile, " +
+				"and put the parts together and check them as they come back. A job's think says how much its model thinks, which can take it several times as long: ask for it where the work has to be reasoned out, not where a full brief only has to be written out. " +
+				"Jobs still going when your reply ends go on, and your next reply has what they give back. "
+		case set >= toolSetJobs:
 			count = toolsSentenceJobs
 			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
 				"job_results waits for them and gives what came back. For big work, split off the parts that can be made alone, tell each job exactly what its part has to fit, do the main part yourself meanwhile, " +
 				"and put the parts together and check them once they're back. "
-		}
-		if set >= toolSetThink { // a job's thinking, and jobs that outlive their reply (engine_tools_jobs.go)
-			count = toolsSentenceThink
-			assets += "A job's think says how much its model thinks: thinking can be most of a job's time. Jobs still going when your reply ends go on, and your next reply has what they give back. "
+			if set >= toolSetThink { // a job's thinking, and jobs that outlive their reply (engine_tools_jobs.go)
+				count = toolsSentenceThink
+				assets += "A job's think says how much its model thinks: thinking can be most of a job's time. Jobs still going when your reply ends go on, and your next reply has what they give back. "
+			}
 		}
 		check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load, how tall it is and what it looks like: " +
 			"the window at its top, or scrolled to any part of it, or as much of the page as fits in one picture. "
 		if sees && seeingSet(set) {
 			check = "check_page opens a page from the folder in a hidden Chrome, as the chat shows pages, and tells you its errors, what didn't load and how tall it is, and shows you a screenshot of it: " +
 				"the window at its top, or scrolled to any part of it, or as much of the page as fits in one picture. "
+		}
+		if set >= toolSetSteps { // it uses the page, at any size (engine_tools_page_steps.go)
+			check += "It can open the page at a phone's size too, and use it before it looks: click, type, hold keys, drag, and read a value from its scripts. " +
+				"A page that loads without errors can still break at its first click, so press its buttons and play its game before you say it works. "
 		}
 	}
 	room := "The person's newest message ends with a line from Chimera in square brackets saying how big your context window is, how much of it this chat takes " +

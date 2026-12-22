@@ -94,10 +94,10 @@ func TestJobsGoWhereTheyAreQuickest(t *testing.T) {
 // it named none; one that named that computer stays there.
 func TestACrawlingJobGoesToAnotherComputer(t *testing.T) {
 	qwen := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}, TokS: 400}
-	ts, b := newJobBench(t, pc("a", "FX2", qwen), pc("b", "FX1", qwen))
-	wasLook := jobSlowLook
+	wasLook := jobSlowLook // first, so it's put back only once the bench's jobs are over
 	jobSlowLook = 150 * time.Millisecond
 	t.Cleanup(func() { jobSlowLook = wasLook })
+	ts, b := newJobBench(t, pc("a", "FX2", qwen), pc("b", "FX1", qwen))
 	ts.app.jobPace.learn(pc("b", "FX1", qwen), qwen, 900, 380, false) // FX1 has been slower to finish: FX2 goes first
 	inner := askRunPrompt
 	askRunPrompt = func(a *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {

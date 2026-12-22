@@ -480,7 +480,7 @@ func TestALentEngineAnswersAsTheAskerChose(t *testing.T) {
 }
 
 // For real: one computer's chat, through a real hub, answered by another's lent
-// engine, which starts for it and stops offering Ollama's models while it runs.
+// engine, which starts for it.
 func TestAnotherComputersChatRunsOnALentEngine(t *testing.T) {
 	hub := helperTestHub(t)
 	hubSrv := httptest.NewServer(hub.routes())
@@ -556,8 +556,16 @@ func TestAnotherComputersChatRunsOnALentEngine(t *testing.T) {
 		t.Fatalf("Thinking off didn't reach it: %v", req)
 	}
 
-	// While it runs, the hub hears it's the only model there; stopped, Ollama's are back.
-	waitOffered("the engine alone, running", func(ms []ModelInfo) bool { return len(ms) == 1 && ms[0].Name == "fake" && ms[0].Loaded })
+	// Left idle, it keeps nothing back: the hub hears of everything there, the engine loaded, since
+	// it would stop for the next step (engine_giveway.go). Used by a chat there, it's the only one;
+	// stopped, Ollama's are back.
+	waitOffered("everything, with the engine loaded", func(ms []ModelInfo) bool {
+		return hasModel(ms, "qwen3:14b") && slices.ContainsFunc(ms, func(m ModelInfo) bool { return m.Name == "fake" && m.Loaded })
+	})
+	if ev := lendApp.engines.Run(context.Background(), "fake", []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {}); ev.Type != "done" {
+		t.Fatalf("a chat there: %+v", ev)
+	}
+	waitOffered("the engine alone, in use there", func(ms []ModelInfo) bool { return len(ms) == 1 && ms[0].Name == "fake" && ms[0].Loaded })
 	lendApp.engines.Stop("fake")
 	waitOffered("Ollama's models again", func(ms []ModelInfo) bool { return hasModel(ms, "qwen3:14b") && hasModel(ms, "fake") })
 }

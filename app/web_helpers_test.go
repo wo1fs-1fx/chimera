@@ -6,9 +6,10 @@ import (
 	"testing"
 )
 
-// The green window: what an engine's reply handed to the person's other computers, read from
-// its rounds and from the live jobs line (testdata/web_helpers_test.js, with Node).
-func TestThePageShowsTheHelpersInGreen(t *testing.T) {
+// The Helpers panel: what an engine's reply handed to the person's other computers, read from its
+// rounds and from the live jobs line, each helper in a color of its own (testdata/web_helpers_test.js,
+// with Node).
+func TestThePageShowsTheHelpersInTheirColors(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("no Node to run the page's code with")
