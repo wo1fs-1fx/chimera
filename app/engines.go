@@ -3178,25 +3178,26 @@ type engineRun struct {
 	// job's review at FX1 had 32K of the 128K its model has there, and filled it thinking (job_think.go).
 	Window int
 	// Compact has the chat compacted by itself when it no longer fits the biggest window its model
-	// has here (engine_ladder.go): its middle summed up by the engine (by), as Compact this chat does.
+	// has here (engine_ladder.go): its middle summed up by the engine (by), as the Compact button does.
 	// It gives the chat to send then, with the message being answered (last) as it went, and the
 	// reply's note. nil: never (a step for another computer, whose chat isn't here).
 	Compact func(ctx context.Context, by compactBy, last ChatMessage) ([]ChatMessage, *Compaction, string, error)
 	// Compactable says whether there's a part Compact would sum up, for a chat that doesn't fit: a new
 	// chat on a small window has none, and goes as it is without a status, a start or a note.
 	Compactable func() error
-	// ForceCompact: the person asked for the chat to be compacted with this message (the switch
-	// under Session → Context), whether or not it fits: Compact runs first all the same.
+	// ForceCompact: the person asked for the chat to be compacted (Auto compact, due with this message,
+	// or the Compact button), whether or not it fits: Compact runs first all the same.
 	ForceCompact bool
 	// CompactKeep: the newest exchanges that compaction keeps whole, the one being answered
-	// counted (the switch's Keep whole); 0 leaves it to Chimera.
+	// counted; 0 leaves it to Chimera. With CompactOnly, exactly what stays whole.
 	CompactKeep int
-	// AutoCompact: ForceCompact comes from the chat's Auto compact (Session.AutoCompact), so with
-	// too little beyond what it keeps whole (CompactWorth) the chat goes as it is, without a word.
-	AutoCompact  bool
-	CompactWorth func() error
-	// CompactOnly: compact the chat (ForceCompact) and stop there, writing no reply: Compact this
-	// chat… in an engine's chat, written by the engine itself (chat.go's compactNow).
+	// AutoCompact: ForceCompact comes from the chat's Auto compact (Session.CompactEvery), so with
+	// too little to sum up yet the chat goes as it is, without a word: CompactPick says so, or how many
+	// of its newest exchanges stay whole (autoPick).
+	AutoCompact bool
+	CompactPick func() (int, error)
+	// CompactOnly: compact the chat (ForceCompact) and stop there, writing no reply: the Compact
+	// button in an engine's chat, written by the engine itself (chat.go's compactNow).
 	CompactOnly bool
 }
 
@@ -3423,7 +3424,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	// A chat too long for the biggest window its model has here with room to answer, even with
 	// earlier replies' tool results and thinking taken out of what's sent (what the top of the ladder
-	// does next), is compacted by itself, as Compact this chat does: its middle summed up, its first
+	// does next), is compacted by itself, as the Compact button has it: its middle summed up, its first
 	// message and newest exchanges whole (the user's ask, Dec 16 2026). The engine writes the summary
 	// itself with its thinking off, since beside a running engine a model in Ollama seldom has room,
 	// and the reply goes on with the shorter chat, on the version of the model that holds it then.
@@ -3444,8 +3445,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 		}
 		asked := try == 0 && run.ForceCompact // the person asked, with this message: whether or not it fits
-		if asked && run.AutoCompact && run.CompactWorth != nil && run.CompactWorth() != nil {
-			asked = false // Auto compact with too little beyond what it keeps whole: the chat goes as it is
+		if asked && run.AutoCompact && run.CompactPick != nil {
+			keep, err := run.CompactPick()
+			asked, run.CompactKeep = err == nil, keep // too little to sum up yet: the chat goes as it is
 		}
 		if !asked && holds+512+reserve <= top {
 			break

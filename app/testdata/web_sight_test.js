@@ -45,11 +45,11 @@ const code = ['"use strict";', icons, "let S = null;",
   part("// The Helpers panel (Dec 21 2026", "// End of the Helpers panel."), // the colors of a call that hands work out
   part("function roundHTML(", "function toolCalls("),
   part("// What the chat sends, part by part", "function renderContext("),
-  part("// Which messages a compaction keeping", "function openCompact("), fn("function spanTokens("),
+  fn("function spanTokens("), fn("function compactPlan("),
   fn("function replySent("), fn("function editLineSent("), fn("function railModel("), fn("function railConnectors("),
   part("function typingStartFor(", "function startEngineAsTyping("), fn("function railFiles("),
   fn("function growRoom("), line("const reserveRoom = "), part("const STAYS_WHOLE = ", "function chatLeftOut("), fn("function chatLeftOut("),
-  "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactSpan, railModel, railConnectors, addFiles, railFiles, chatLeftOut, reserveRoom };",
+  "return { setS: (v) => { S = v; }, prepSwitches, showCount, attachedHTML, roundHTML, chatParts, ctxBreakHTML, chatSees, chatBlind, compactPlan, railModel, railConnectors, addFiles, railFiles, chatLeftOut, reserveRoom };",
 ].join("\n");
 const page = new Function("$", "$$", "chat", "document", "attachEngine", "md", "railSess", ...Object.keys(rail), code)($, $$, chat, document, attachEngine, md, railSess, ...Object.values(rail));
 
@@ -353,7 +353,7 @@ const span = (eng, sess, pictures = true) => {
   const strip = (m) => (pictures ? m : { ...m, attached: (m.attached || []).map(({ seen, ...f }) => f), rounds: (m.rounds || []).map((r) => ({ ...r, calls: r.calls.map(({ picture, ...c }) => c) })) });
   page.setS({ engines: eng ? [eng] : [] });
   put([user("first"), reply("ok"), user("look at these", { attached: pics }), reply("Two pictures.", { rounds: [{ calls: [look] }] }), user("next"), reply("two")].map(strip), sess);
-  return page.compactSpan(1);
+  return page.compactPlan(1);
 };
 const adds = (eng, sess) => span(eng, sess).tokens - span(eng, sess, false).tokens;
 check(span(qwen, begun()).upto === 4, "keeping the newest exchange sums up messages 2 to 4");

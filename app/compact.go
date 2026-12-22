@@ -1,12 +1,17 @@
 package main
 
-// Compacting a chat (Session → Context → Compact this chat; the roadmap's 2.4, "shorten by
-// hand", Nov 27, the user's ask). What's sent to the model gets shorter; the whole chat stays
-// on the page and in its file. The chat's first message and its newest exchanges go as they
-// are, and the messages between go as one summary, written under Hermes's headings by a model
-// in this computer's Ollama (one already in memory if it can: never DeepSeek, which reads
-// slowly here, and never the helper), followed by the person's own words from that part, kept
-// word for word. A summary that fails is never used, and Undo sends the whole chat again.
+// Compacting a chat (Session → Context; the roadmap's 2.4, "shorten by hand", Nov 27, the user's
+// ask). What's sent to the model gets shorter; the whole chat stays on the page and in its file.
+// The chat's first message and its newest exchanges go as they are, and the messages between go
+// as one summary, written under Hermes's headings by the chat's engine itself or, for another
+// model's chat, by a model in this computer's Ollama, followed by the person's own words from that
+// part, kept word for word. A summary that fails is never used, and Undo sends the whole chat again.
+//
+// It's a button and a switch (the user's ask, Dec 22 2026: "all we need is a 'compact' button to
+// compact the chat whenever with just a click; then an 'auto compact' feature that allows chats to get
+// compacted after a set amount of chats"). Compact does it at once, picking by itself how much stays
+// whole (compactPick). Auto compact does it before the person's next message each time as many of
+// theirs as they set have been answered (Session.CompactEvery, sinceCompacted).
 
 import (
 	"context"
@@ -26,6 +31,9 @@ type Compaction struct {
 	At      time.Time `json:"at"`
 	Before  int       `json:"before"` // what those messages took, in tokens as Chimera counts
 	After   int       `json:"after"`  // what the summary takes
+	// Len is how many messages the chat had then, the one being answered not counted: Auto compact
+	// counts the person's messages from here.
+	Len int `json:"len,omitempty"`
 }
 
 const (
@@ -343,7 +351,7 @@ func (a *App) compactBefore(sess *Session, upto int) int {
 type summaryWriter func(ctx context.Context, msgs []ChatMessage, maxTokens int) (string, error)
 
 // compactBy is who writes a summary (compactChatWith). With no write, a model in this computer's
-// Ollama (compactModel), as Compact this chat has it. A chat that no longer fits the biggest window
+// Ollama (compactModel), as in a chat on an Ollama model. A chat that no longer fits the biggest window
 // its model has here is compacted by itself (engine_ladder.go): write is its engine, model its name,
 // readMax the most of the chat it reads (characters: what its window holds), and reply the reply
 // being written meanwhile (its GenID), which the chat is compacted for.
@@ -352,19 +360,18 @@ type compactBy struct {
 	model   string
 	readMax int
 	reply   string
-	asked   bool // the person asked for it (Auto compact, or a message that asks)
-	auto    bool // asked for by the chat's Auto compact (Session.AutoCompact)
-	manual  bool // asked for by hand (Compact this chat…): however little, as long as it comes out shorter
+	asked   bool // the person asked for it (the Compact button, Auto compact, or a message that asks)
+	auto    bool // asked for by the chat's Auto compact (Session.CompactEvery)
+	manual  bool // the Compact button: no reply is being written, and keep is exactly what stays whole
 	keep    int  // asked for: the newest exchanges kept whole, the one being answered counted (0: Chimera's pick)
 	// started is told the name of the model writing the summary as it begins (the status says so).
 	started func(model string)
 }
 
-// keeps is how many of the newest exchanges a compaction keeps whole, tried in turn: the person's
-// pick when they asked for one with it (the switch's Keep whole), else two, or one when two leave
-// nothing to sum up.
+// keeps is how many of the newest exchanges a compaction keeps whole, tried in turn: what the button's
+// pick or a message that asks says, else two, or one when two leave nothing to sum up.
 func (by compactBy) keeps() []int {
-	if by.asked && by.keep > 0 {
+	if by.manual || by.asked && by.keep > 0 {
 		return []int{by.keep}
 	}
 	return []int{compactKeepDefault, 1}
@@ -386,7 +393,7 @@ const (
 	// compactLeast is the least of a chat a compaction by itself sums up (tokens): a shorter part
 	// isn't worth a summary, and it keeps fewer exchanges whole instead (autoCompact).
 	compactLeast = 2000
-	// compactAskedLeast is the least a compaction the person asked for (the switch) sums up: a
+	// compactAskedLeast is the least a compaction the person asked for (the button, the switch) sums up: a
 	// summary of less would come out about as long as what it stands for.
 	compactAskedLeast = 1000
 )
@@ -442,7 +449,7 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 	if len([]rune(out)) < 200 || !strings.Contains(out, "## ") {
 		return nil, fmt.Errorf("%s's summary came out too short to use, so nothing was changed", name)
 	}
-	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: name, At: time.Now(), Before: part.before}
+	c := &Compaction{Upto: upto, Summary: out, Asks: compactAsks(sess, 1, upto), Model: name, At: time.Now(), Before: part.before, Len: compactLen(sess, by.reply)}
 	c.After = estimateTokens(c.text()) + 64
 	if by.asked && c.After >= part.sentNow {
 		return nil, fmt.Errorf("%s's summary came out no shorter than the messages it would stand for (about %s tokens), so nothing was changed", name, fmtNum(part.sentNow))
@@ -457,9 +464,77 @@ func (a *App) compactChatWith(ctx context.Context, id string, keep int, by compa
 	return c, nil
 }
 
+// compactLen is how many messages a chat has as it's compacted, for Compaction.Len: up to the message
+// being answered by reply (its GenID), or all of them.
+func compactLen(sess *Session, reply string) int {
+	for i := len(sess.Messages) - 1; i > 0 && reply != ""; i-- {
+		if sess.Messages[i].GenID == reply {
+			return i - 1
+		}
+	}
+	return len(sess.Messages)
+}
+
+// sinceCompacted is how many of the person's messages a chat holds since it was last compacted, or since
+// it began: what Auto compact counts. Chimera's own (characters it hands over) aren't theirs.
+func sinceCompacted(sess *Session) int {
+	from := 0
+	if c := sess.Compact; c != nil {
+		from = max(c.Len, c.Upto) // one from before Len counts from where its summary ends
+	}
+	n := 0
+	for _, m := range sess.Messages[min(from, len(sess.Messages)):] {
+		if m.Role == "user" && m.By != byChimera {
+			n++
+		}
+	}
+	return n
+}
+
+// compactEveryOK is a setting for Auto compact as it's kept: 0 is off, 200 messages the most.
+func compactEveryOK(n int) int { return min(max(n, 0), 200) }
+
+// compactPick is how many of a chat's newest exchanges stay whole when the person presses Compact, or Auto
+// compact is due (by.reply, the message being answered, counted as one): the newest two or one while they're
+// small beside the rest, at most a quarter of what there is to sum up or compactStays tokens, else they're
+// summed up with it, so a chat is short after it however long its newest run was. Another model's chat keeps
+// its newest exchange all the same: the page or code it's working on may be nowhere but there, where an engine
+// has it in the chat's folder. An error says why there's nothing to do. The page works out the same
+// (compactPick in app.js).
+func (a *App) compactPick(sess *Session, by compactBy) (int, error) {
+	if by.manual && sess.Compact != nil && sinceCompacted(sess) == 0 {
+		return 0, errors.New("there's nothing new to sum up since it was last compacted")
+	}
+	least := 0
+	if by.reply != "" {
+		least++ // the message being answered always goes as it is
+	}
+	if st := sess.Start; st == nil || st.Engine == "" {
+		least++
+	}
+	all, err := a.compactPartOf(sess, least, by)
+	if err != nil {
+		return 0, err
+	}
+	if all.fresh < compactAskedLeast {
+		return 0, fmt.Errorf("there are only about %s tokens to sum up, too few to be worth it yet", fmtNum(all.fresh))
+	}
+	for keep := compactKeepDefault; keep > least; keep-- {
+		part, err := a.compactPartOf(sess, keep, by)
+		if err == nil && part.fresh >= compactAskedLeast && all.fresh-part.fresh <= max(compactStays, all.fresh/4) {
+			return keep, nil
+		}
+	}
+	return least, nil
+}
+
+// compactStays is how many tokens the newest exchanges may take and stay whole, however little the rest is.
+const compactStays = 4000
+
 // compactPart is what a compaction sums up: messages[from:upto] (from past an earlier summary, which
-// is read with them), about before tokens as they'd go whole, and for one asked for, sentNow as they go now.
-type compactPart struct{ from, upto, before, sentNow int }
+// is read with them), about before tokens as they'd go whole, and for one asked for, fresh as they go now
+// and sentNow with that earlier summary.
+type compactPart struct{ from, upto, before, sentNow, fresh int }
 
 // compactPartOf is what compacting sess, keeping its newest keep exchanges whole, would sum up, or why
 // there's nothing to: a reply still being written, nothing between, compacted there already, or (asked
@@ -496,9 +571,9 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 			return compactPart{}, errors.New("this chat is already compacted up to there")
 		}
 	}
-	sentNow := 0 // asked for: about what the part to be summed up takes as it's sent now, at most
+	sentNow, fresh := 0, 0 // asked for: about what the part to be summed up takes as it's sent now, at most
 	if by.asked {
-		fresh := a.compactSentMost(sess, from, upto)
+		fresh = a.compactSentMost(sess, from, upto)
 		if fresh < compactAskedLeast && !by.manual {
 			if from > 1 {
 				return compactPart{}, fmt.Errorf("only about %s tokens have come since it was last compacted, too little to sum up yet", fmtNum(fresh))
@@ -521,7 +596,7 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 	if by.asked { // what it stands for, with the replies' work, which goes until it's summed up
 		before = max(before, a.compactSentMost(sess, 1, upto))
 	}
-	return compactPart{from: from, upto: upto, before: before, sentNow: sentNow}, nil
+	return compactPart{from: from, upto: upto, before: before, sentNow: sentNow, fresh: fresh}, nil
 }
 
 // sentWhole is about what the tool rounds of messages 1 to upto still take once room is made for a
@@ -560,14 +635,12 @@ func (a *App) compactable(id, reply string) error {
 	return err
 }
 
-// compactWorth says whether compacting chat id before reply, keeping its newest keep exchanges whole
-// (the one answered counted), has enough to sum up: Auto compact asks before each reply, and goes on
-// without a word when it hasn't.
-func (a *App) compactWorth(id string, keep int, reply string) error {
+// autoPick is compactPick for Auto compact, due before reply: an error when there's too little to sum up yet, and
+// the chat goes as it is, without a word (the next message asks again).
+func (a *App) autoPick(id, reply string) (int, error) {
 	sess, err := a.sessions.Get(id)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_, err = a.compactPartOf(sess, keep, compactBy{asked: true, keep: keep, reply: reply})
-	return err
+	return a.compactPick(sess, compactBy{asked: true, auto: true, reply: reply})
 }

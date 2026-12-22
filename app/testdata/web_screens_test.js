@@ -146,9 +146,9 @@ const [stood] = page.screens, n = stood.draws;
 at(20000);
 check(stood.draws === n, "and it stays still");
 
-// The styles give a screen its size in whole blocks, on a phone too.
+// The styles give a screen its size in whole blocks.
 const app = read("app.css"), size = [...app.matchAll(/\.hl-screen \{ width: (\d+)px; height: (\d+)px;/g)].map((m) => [(+m[1] + 1) / W, (+m[2] + 1) / H]);
-check(size.length === 2 && size.every(([x, y]) => x === y && Number.isInteger(x)), `whole blocks: ${JSON.stringify(size)}`);
+check(size.length > 0 && size.every(([x, y]) => x === y && Number.isInteger(x)), `whole blocks: ${JSON.stringify(size)}`);
 
 console.log(`${checks - fails} of ${checks} checks passed`);
 process.exit(fails ? 1 : 0);

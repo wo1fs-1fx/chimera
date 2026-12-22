@@ -574,7 +574,7 @@ func TestAModelsVersionsShareOneName(t *testing.T) {
 // A chat that no longer fits the biggest window its model has here, even with earlier tool results
 // and thinking taken out, is compacted by itself before the reply: the engine sums up its middle with
 // its thinking off, the reply goes on with the shorter chat, and the chat keeps every message, with
-// the summary as Compact this chat would leave it (Undo sends it whole again). The user's ask, Dec 16
+// the summary as the Compact button would leave it (Undo sends it whole again). The user's ask, Dec 16
 // 2026: chats compacted by themselves once they reach the most the model holds.
 func TestAChatTooLongForItsModelIsCompactedByItself(t *testing.T) {
 	// Chimera's note and sixteen tools take about 8,000 tokens of it.
@@ -808,17 +808,17 @@ func TestAnAskedCompactionCountsTheRepliesToolRounds(t *testing.T) {
 	}
 }
 
-// The switch's Keep whole is how many of the newest exchanges stay whole, the one being answered
-// counted, exactly: kept to the new message, everything after the first is summed up; kept to three,
+// A message that asks for the chat to be compacted with it says how many of the newest exchanges stay whole, the
+// one being answered counted, exactly: kept to the new message, everything after the first is summed up; kept to three,
 // what's left between is too short, and the reply says so rather than summing up more than asked.
-func TestTheSwitchKeepsWholeAsManyExchangesAsPicked(t *testing.T) {
+func TestAMessageThatCompactsKeepsWholeWhatItSays(t *testing.T) {
 	a, _, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
 	pad := " " + strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60)
-	chat := func(keep int) (*Session, SessionMessage) {
+	chat := func(keep, every int) (*Session, SessionMessage) {
 		t.Helper()
 		id := ""
 		for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
-			gen, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "engine:fake", Thinking: "off"})
+			gen, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "engine:fake", Thinking: "off", CompactEvery: every})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -833,20 +833,22 @@ func TestTheSwitchKeepsWholeAsManyExchangesAsPicked(t *testing.T) {
 		sess, _ := a.sessions.Get(id)
 		return sess, sess.Messages[len(sess.Messages)-1]
 	}
-	sess, r := chat(1)
-	if c := sess.Compact; c == nil || c.Upto != 6 || !strings.HasPrefix(r.Note, "As you asked, Chimera had Fake Flash sum up messages 2 to 6 ") {
-		t.Fatalf("kept to the new message: %+v, note %q", c, r.Note)
+	for _, every := range []int{0, 3} { // with Auto compact due as well, it still goes as the message asks
+		sess, r := chat(1, every)
+		if c := sess.Compact; c == nil || c.Upto != 6 || !strings.HasPrefix(r.Note, "As you asked, Chimera had Fake Flash sum up messages 2 to 6 ") {
+			t.Fatalf("kept to the new message, Auto compact after %d: %+v, note %q", every, c, r.Note)
+		}
 	}
-	sess, r = chat(3)
+	sess, r := chat(3, 0)
 	if sess.Compact != nil || r.Status != "" || !strings.Contains(r.Note, "Chimera couldn't compact this chat as you asked: message 2 is only about") {
 		t.Fatalf("kept to three: %+v, %q, note %q", sess.Compact, r.Status, r.Note)
 	}
 }
 
-// Auto compact (the switch, the user's ask, Dec 17 2026): set on the chat, it stays on, and every reply
-// has the chat compacted first while there's enough beyond the exchanges it keeps whole; once there
-// isn't, the reply goes on without a word.
-func TestAutoCompactCompactsEveryReplyWhileThereIsEnough(t *testing.T) {
+// Auto compact in an engine's chat (the user's ask, Dec 22 2026: "allows chats to get compacted after a set
+// amount of chats"): once as many of the person's messages as they set have been answered, the engine sums the
+// chat up before the next one's reply, and counts anew; with too little to sum up, the reply goes on without a word.
+func TestAutoCompactWaitsForItsNumberOfMessages(t *testing.T) {
 	a, _, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
 	srv := httptest.NewServer(a.routes())
 	t.Cleanup(srv.Close)
@@ -865,25 +867,63 @@ func TestAutoCompactCompactsEveryReplyWhileThereIsEnough(t *testing.T) {
 	id := sess.ID
 	send(id, "Message two: the hero is a fox."+pad)
 	send(id, "Message three: the level is a forest."+pad)
-	if code, b := notesCall(t, srv, "PATCH", "/api/sessions/"+id, map[string]int{"auto_compact": 2}); code != 200 {
+	if code, b := notesCall(t, srv, "PATCH", "/api/sessions/"+id, map[string]int{"compact_every": 2}); code != 200 {
 		t.Fatalf("switching Auto compact on: %d %s", code, b)
 	}
-	sess, r := send(id, "Message four: add a score.")
-	if c := sess.Compact; c == nil || c.Upto != 4 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 4 ") {
+	sess, r := send(id, "Message four: add a score.") // more than two are answered already
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Len != 6 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 4 ") {
 		t.Fatalf("the first reply with it on: %+v, note %q", c, r.Note)
 	}
-	sess, r = send(id, "Message five: add a timer.")
-	if c := sess.Compact; c == nil || c.Upto != 6 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 6 ") {
-		t.Fatalf("the next, still on: %+v, note %q", c, r.Note)
+	if sess, r = send(id, "Message five: add a timer."); sess.Compact.Upto != 4 || r.Note != "" || r.Compacted {
+		t.Fatalf("one answered since: %+v, note %q", sess.Compact, r.Note)
 	}
-	sess, r = send(id, "Message six: add a pause screen.")
-	if c := sess.Compact; c == nil || c.Upto != 6 || r.Note != "" || r.Compacted || r.Status != "" || sess.AutoCompact != 2 {
-		t.Fatalf("with too little beyond what it keeps: %+v, note %q, compacted %v, auto %d", c, r.Note, r.Compacted, sess.AutoCompact)
+	if sess, r = send(id, "Message six: add a pause screen."); sess.Compact.Upto != 8 || sess.Compact.Len != 10 || !strings.HasPrefix(r.Note, "Auto compact had Fake Flash sum up messages 2 to 8 ") {
+		t.Fatalf("two answered since: %+v, note %q", sess.Compact, r.Note)
+	}
+	// Set to every message, the next is due, with next to nothing to sum up.
+	if code, b := notesCall(t, srv, "PATCH", "/api/sessions/"+id, map[string]int{"compact_every": 1}); code != 200 {
+		t.Fatalf("setting it to every message: %d %s", code, b)
+	}
+	if sess, r = send(id, "Message seven: thanks."); sess.Compact.Upto != 8 || r.Note != "" || r.Compacted || r.Status != "" || sess.CompactEvery != 1 {
+		t.Fatalf("with too little to sum up: %+v, note %q, compacted %v, every %d", sess.Compact, r.Note, r.Compacted, sess.CompactEvery)
 	}
 }
 
-// Compact this chat…, kept beside Auto compact (the user's ask, Dec 17 2026): in an engine's chat the
-// engine writes the summary itself, its thinking off, and no reply is written.
+// Auto compact in an engine's chat whose newest run took most of the window sums that run up too: only the
+// message being answered goes as it is, and what the run read goes no more.
+func TestAutoCompactSumsUpALongNewestRun(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
+	id := ""
+	for _, m := range []string{"Plan a tiny game.", "use read_file src/big.js", "Add a score."} {
+		gen, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "engine:fake", Thinking: "off", Folder: folder, CompactEvery: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		id = gen.sessionID
+	}
+	sess, _ := a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Before < 3000 {
+		t.Fatalf("the chat's compaction: %+v", c)
+	}
+	reqs := requests(t, logPath)
+	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); strings.Contains(last, "const x300 = 300;") || !strings.Contains(last, "messages 2 to 4 of this chat were shortened") {
+		t.Fatalf("what the reply was sent: %.600s", last)
+	}
+	// The button, with nothing but such a run in the chat: it goes as its summary too, and nothing stays whole.
+	gen, err := a.gens.Start(chatReq{Message: "use read_file src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if c, err := a.gens.compactNow(context.Background(), gen.sessionID, -1); err != nil || c.Upto != 2 || c.Len != 2 || c.After >= c.Before {
+		t.Fatalf("pressing Compact on one long run: %+v, %v", c, err)
+	}
+}
+
+// The Compact button: in an engine's chat the engine writes the summary itself, its thinking off, and no reply is
+// written.
 func TestCompactThisChatIsWrittenByTheChatsEngine(t *testing.T) {
 	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 65536 })
 	srv := httptest.NewServer(a.routes())
@@ -908,5 +948,20 @@ func TestCompactThisChatIsWrittenByTheChatsEngine(t *testing.T) {
 	reqs := requests(t, logPath)
 	if last := fmt.Sprint(reqs[len(reqs)-1]["messages"]); !strings.Contains(last, "You summarize the middle of a chat") {
 		t.Fatalf("the last request: %.300s", last)
+	}
+
+	// As the page presses it, with nothing said on what stays whole: Chimera picks. At once again there's nothing new.
+	if code, b := notesCall(t, srv, "DELETE", "/api/sessions/"+id+"/compact", nil); code != 200 {
+		t.Fatalf("sending it whole again: %d %s", code, b)
+	}
+	if code, b := notesCall(t, srv, "POST", "/api/sessions/"+id+"/compact", map[string]int{}); code != 200 {
+		t.Fatalf("pressing Compact: %d %s", code, b)
+	}
+	sess, _ = a.sessions.Get(id)
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Len != 8 || c.After >= c.Before {
+		t.Fatalf("the chat after a press: %+v", c)
+	}
+	if code, b := notesCall(t, srv, "POST", "/api/sessions/"+id+"/compact", map[string]int{}); code == 200 || !strings.Contains(string(b), "nothing new to sum up") {
+		t.Fatalf("pressing it again: %d %s", code, b)
 	}
 }

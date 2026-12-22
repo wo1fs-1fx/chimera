@@ -181,15 +181,17 @@ type chatReq struct {
 	NoNotes bool     `json:"no_notes,omitempty"`
 	Docs    []string `json:"docs,omitempty"`   // and the collections it answers from (docs_chat.go)
 	NoWeb   bool     `json:"no_web,omitempty"` // and no_web to keep its messages off the web (web_chat.go)
+	// CompactEvery: and Auto compact, on from its start (Session.CompactEvery).
+	CompactEvery int `json:"compact_every,omitempty"`
 	// Edits: the message is a change to the page the chat has (Change it under a page), to be
 	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
 	Edits bool `json:"edits,omitempty"`
-	// Compact: sum up the chat's middle before this message's reply, as Compact this chat does
-	// (the switch under Session → Context, the user's ask, Dec 17 2026): an engine writes the
-	// summary itself (engine_ladder.go), and for a chat on another model, a model in Ollama here.
+	// Compact: sum up the chat's middle before this message's reply, as Auto compact does when it's
+	// due: an engine writes the summary itself (engine_ladder.go), and for a chat on another model, a
+	// model in Ollama here.
 	Compact bool `json:"compact,omitempty"`
-	// CompactKeep is the switch's Keep whole: how many of the newest exchanges stay whole, the
-	// one being answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
+	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
+	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
 }
 
@@ -292,6 +294,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.NoNotes = req.NoNotes
 		sess.Docs = g.app.docs.validIDs(req.Docs)
 		sess.NoWeb = req.NoWeb
+		sess.CompactEvery = compactEveryOK(req.CompactEvery)
 	}
 	for _, m := range sess.Messages {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
@@ -420,11 +423,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	toEngine := isEngine && imgData == nil
-	// Auto compact (Session.AutoCompact): every reply has the chat compacted first, when there's enough
-	// beyond the exchanges it keeps whole; a message that asks for compaction itself goes as it asks.
+	// Auto compact (Session.CompactEvery): once that many of the person's messages have been answered since
+	// the last summary, this one has the chat compacted first, when there's enough to sum up; a message
+	// that asks for compaction itself goes as it asks.
 	auto := false
-	if sess.AutoCompact > 0 && !req.Compact {
-		req.Compact, req.CompactKeep, auto = true, sess.AutoCompact, true
+	if sess.CompactEvery > 0 && !req.Compact && sinceCompacted(sess) >= sess.CompactEvery {
+		req.Compact, req.CompactKeep, auto = true, 0, true
 	}
 	run := engineRun{Thinking: req.Thinking, Folder: sess.Folder, Offline: req.Offline, ForceCompact: req.Compact, CompactKeep: min(max(req.CompactKeep, 0), 50), AutoCompact: auto}
 	pageChange := false // a change asked for to the page the chat has (another model's chat): for compactFirst
@@ -481,8 +485,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		run.Compact = g.autoCompact(sess.ID, gen.id, engine, since)
 		run.Compactable = func() error { return g.app.compactable(sess.ID, gen.id) }
 		if auto {
-			keep := run.CompactKeep
-			run.CompactWorth = func() error { return g.app.compactWorth(sess.ID, keep, gen.id) }
+			run.CompactPick = func() (int, error) { return g.app.autoPick(sess.ID, gen.id) }
 		}
 		// What it called by name goes with the message; an engine reads more itself.
 		if req.Regenerate && (kept.SkillLine != "" || len(called) == 0) {
@@ -769,18 +772,21 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	g.forgetLater(gen)
 }
 
-// compactFirst compacts a chat before another model's reply, when its message asked for it (the
-// switch under Session → Context): a model in this computer's Ollama writes the summary, as Compact
-// this chat does, with the newest exchanges the person picked kept whole (Keep whole), else the newest
-// two, or only the message being answered. Its status
+// compactFirst compacts a chat before another model's reply, when Auto compact is due or its message
+// asked for it: a model in this computer's Ollama writes the summary, as the Compact button has it,
+// with the newest two exchanges kept whole, or only the message being answered. Its status
 // shows as compacting, the page marks the summed-up part at once ("compacted"), and the reply's note
 // says so. It gives the chat as the model is to be sent it then, with the message being answered as
 // this reply built it; the chat as it was when the summary couldn't be made, with a note saying why.
 // A page this reply changes (sent) whose reply went into the summary goes after the message instead.
 func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMessage, change bool, sent pageNow, auto bool) []ChatMessage {
 	by := compactBy{reply: gen.id, asked: true, auto: auto, keep: min(max(req.CompactKeep, 0), 50)}
-	if auto && g.app.compactWorth(gen.sessionID, by.keep, gen.id) != nil {
-		return history // Auto compact with too little beyond what it keeps whole: the chat goes as it is
+	if auto {
+		keep, err := g.app.autoPick(gen.sessionID, gen.id)
+		if err != nil {
+			return history // too little to sum up yet: the chat goes as it is
+		}
+		by.keep = keep
 	}
 	by.started = func(model string) {
 		gen.emit(genEvent{Type: "status", Reason: fmt.Sprintf("Auto compact: %s is summarizing the context", model), Phase: "compacting"})
@@ -824,7 +830,7 @@ func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMe
 }
 
 // autoCompact compacts an engine chat by itself once it no longer fits the biggest window its model
-// has here (engine_ladder.go): its middle is summed up as Compact this chat does (compact.go), written
+// has here (engine_ladder.go): its middle is summed up as the Compact button has it (compact.go), written
 // by the engine (by), keeping the newest two exchanges whole, or only the message being answered
 // when that's all there is to keep. It gives the chat as the engine is sent it from then on, with
 // the message being answered (last) as this reply built it, and the reply's note.
@@ -869,8 +875,8 @@ func compactedNote(by compactBy, c *Compaction) string {
 		why, c.Model, msgSpan(1, c.Upto), fmtNum(c.Before), fmtNum(c.After))
 }
 
-// compactNow compacts a chat at once (Compact this chat…, kept beside Auto compact at the user's ask,
-// Dec 17 2026), keeping its newest keep exchanges whole. In an engine's chat the engine writes the
+// compactNow compacts a chat at once (the Compact button), keeping its newest keep exchanges whole, or
+// as many as compactPick says when keep is under 0. In an engine's chat the engine writes the
 // summary itself, its thinking off, taking its turn as a reply would (RunWith, CompactOnly), so no
 // model in Ollama needs room beside it; in another model's chat, a model in Ollama here does.
 func (g *GenManager) compactNow(ctx context.Context, id string, keep int) (*Compaction, error) {
@@ -878,15 +884,17 @@ func (g *GenManager) compactNow(ctx context.Context, id string, keep int) (*Comp
 	if err != nil {
 		return nil, errors.New("no such chat")
 	}
+	if keep < 0 {
+		if keep, err = g.app.compactPick(sess, compactBy{asked: true, manual: true}); err != nil {
+			return nil, err
+		}
+	}
 	engine := ""
 	if sess.Start != nil {
 		engine = sess.Start.Engine
 	}
 	if _, ok := g.app.engines.Spec(engine); engine == "" || !ok {
-		return g.app.compactChat(ctx, id, keep)
-	}
-	if keep < 1 {
-		keep = compactKeepDefault
+		return g.app.compactChatWith(ctx, id, keep, compactBy{asked: true, manual: true, keep: keep})
 	}
 	msgs := engineHistoryOf(compactedMessages(sess), g.app.engines.ModelNames(engine), time.Time{})
 	if len(msgs) == 0 {

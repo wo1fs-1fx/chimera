@@ -20,7 +20,7 @@ import (
 // a copy that's gone, a chat that starts again keeping its sight, and the reply's notes.
 
 // Compact's figure for the part it sums up counts the pictures as the chat's own engine is to get
-// them next, as the page's Compact dialog does (compactSpan): as pictures while it sees, else as
+// them next, as the page counts them (spanTokens): as pictures while it sees, else as
 // the lines in their place; a call's picture only with the chat's tools; none for a chat whose
 // start isn't an engine's.
 func TestCompactCountsPicturesAsTheChatSendsThem(t *testing.T) {

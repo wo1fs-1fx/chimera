@@ -1,7 +1,7 @@
 /* asset-tools.css: the picture and 3D tools on the Models page (asset-tools.js). Its
    rows are the Models page's own (.own), with a line on the install and its bar. */
-.asset-tools { display: grid; gap: 6px; max-width: 980px; }
-#asset-tools-mine:not(:empty) { display: grid; gap: 6px; max-width: 980px; margin-top: 6px; }
+.asset-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 6px; }
+#asset-tools-mine:not(:empty) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 6px; margin-top: 6px; }
 .atool .own-main .sub { overflow-wrap: anywhere; }
 .atool-line { color: var(--pewter); font-size: 12.5px; line-height: 1.5; margin-top: 4px; overflow-wrap: anywhere; }
 .atool-line .err { color: var(--brick); }

@@ -69,23 +69,16 @@
 .helper.st-ended .hl-dot { --l: var(--l-off); }
 
 /* ---------- fold arrows ---------- */
-.fold, details.think > summary::before, details.tool-call > summary::after, .rail-sec > summary::after, .cc-fold::after,
+.fold, details.think > summary::before, details.tool-call > summary::after, .rail-sec > summary::after,
 .att-told > summary::before, .cn-part > summary::before, .check-out > summary::before, .docs-skipped > summary::before {
   content: ""; display: inline-block; flex: none; width: 8px; height: 8px; background: currentColor;
   -webkit-mask: var(--fold-right) center / 8px no-repeat; mask: var(--fold-right) center / 8px no-repeat;
 }
-.group:not(.folded) .group-toggle .fold, details[open] > summary::before, details[open] > summary::after, .cc-fold[aria-expanded="true"]::after,
+.group:not(.folded) .group-toggle .fold, details[open] > summary::before, details[open] > summary::after, [aria-expanded="true"] > .fold,
 .mode-pick .fold { -webkit-mask-image: var(--fold-down); mask-image: var(--fold-down); }
 .att-told > summary, .cn-part > summary, .check-out > summary, .docs-skipped > summary { list-style: none; }
 .att-told > summary::-webkit-details-marker, .cn-part > summary::-webkit-details-marker, .check-out > summary::-webkit-details-marker, .docs-skipped > summary::-webkit-details-marker { display: none; }
 .att-told > summary::before, .cn-part > summary::before, .check-out > summary::before, .docs-skipped > summary::before { margin-right: 8px; opacity: .8; }
-
-/* ---------- how full the window is: 12 blocks, like a clock's hours ---------- */
-.ctx-mini svg { width: 14px; height: 14px; flex: none; shape-rendering: crispEdges; }
-.ctx-mini rect { fill: var(--edge); }
-.ctx-mini rect.on { fill: var(--ice); }
-.ctx-mini.tight rect.on { fill: var(--amber); }
-.ctx-mini.full rect.on { fill: var(--brick); }
 
 /* ---------- flipbooks (icons/px-*.png): a row of frames, a block a pixel ---------- */
 .px { flex: none; display: block; background-repeat: no-repeat; image-rendering: pixelated; }
@@ -109,26 +102,12 @@
   .pic.finding .pic-box::before { background-position-x: -420px; }
 }
 
-/* ---------- bars: a download, a job, a window: rows of blocks ---------- */
-.pull-bar, .ctx-bar, .plugin-progress, .bal .track {
+/* ---------- bars: a download, a job: rows of blocks ---------- */
+.pull-bar, .plugin-progress, .bal .track {
   height: 8px; background: #2f343a; overflow: hidden;
   -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px);
   mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px);
 }
-
-/* ---------- sliders: a block on a row of them, lit as far as it is (--at, app.js's slideFill) ---------- */
-input[type="range"] {
-  --slot: #1b1e21; /* what's behind it, between its blocks */
-  --row: repeating-linear-gradient(90deg, transparent 0 4px, var(--slot) 4px 6px), linear-gradient(var(--ice) 0 0) 0 0 / var(--at, 0%) 100% no-repeat, #2f343a;
-  appearance: none; -webkit-appearance: none; height: 20px; margin: 0; background: none; cursor: pointer;
-}
-.dialog input[type="range"] { --slot: #212529; }
-input[type="range"]::-webkit-slider-runnable-track { height: 8px; background: var(--row); }
-input[type="range"]::-moz-range-track { height: 8px; background: var(--row); }
-input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 16px; margin-top: -4px; background: var(--silver); box-shadow: 0 0 0 2px var(--slot); }
-input[type="range"]::-moz-range-thumb { width: 10px; height: 16px; border: 0; border-radius: 0; background: var(--silver); box-shadow: 0 0 0 2px var(--slot); }
-html.touch input[type="range"] { height: 40px; }
-html.touch input[type="range"]::-webkit-slider-thumb { width: 16px; height: 24px; margin-top: -8px; }
 
 /* ---------- how hard a computer is working (app.js's loadHTML), beside its name ---------- */
 .load { flex: none; display: inline-flex; gap: 12px; margin-left: auto; font-size: 13px; font-weight: 500; font-stretch: 100%; line-height: 1; font-variant-numeric: tabular-nums; }

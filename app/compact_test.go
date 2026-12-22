@@ -65,7 +65,7 @@ func (o *summaryOllama) last() []ChatMessage {
 	return o.chats[len(o.chats)-1]
 }
 
-// Compact this chat (compact.go): the first message and the newest exchanges go whole, the rest
+// The Compact button (compact.go): the first message and the newest exchanges go whole, the rest
 // as a summary written with thinking off, the person's own words kept; Undo, a changed earlier
 // message and a failed summary all leave the chat going whole.
 func TestCompactingAChat(t *testing.T) {
@@ -290,8 +290,8 @@ func TestAPageInTheSummedUpPartGoesWithTheChangeToIt(t *testing.T) {
 	}
 }
 
-// Another model's chat keeps whole as many of the newest exchanges as the switch's Keep whole says.
-func TestAnOllamaChatKeepsWholeWhatTheSwitchSays(t *testing.T) {
+// Another model's chat keeps whole as many of the newest exchanges as a message that asks for it says.
+func TestAnOllamaChatKeepsWholeWhatItsMessageSays(t *testing.T) {
 	o := newSummaryOllama(t)
 	a, _ := engineApp(t, nil)
 	a.ollama = NewOllamaMonitor(a, o.srv.URL)
@@ -323,8 +323,9 @@ func TestAnOllamaChatKeepsWholeWhatTheSwitchSays(t *testing.T) {
 	}
 }
 
-// Another model's chat with Auto compact on: a model in Ollama here sums up its middle before each reply
-// while there's enough, and the reply goes on without a word once there isn't.
+// Another model's chat with Auto compact on: once that many of the person's messages have been answered, a
+// model in Ollama here sums up its middle before the next one's reply, its newest exchange kept whole, and it
+// counts anew from there; with too little to sum up, the reply goes on without a word.
 func TestAnOllamaChatsAutoCompact(t *testing.T) {
 	o := newSummaryOllama(t)
 	a, _ := engineApp(t, nil)
@@ -336,7 +337,7 @@ func TestAnOllamaChatsAutoCompact(t *testing.T) {
 	pad := " " + strings.Repeat("The car is red and races on Mars past the craters and dunes. ", 60)
 	send := func(id, m string) (*Session, SessionMessage) {
 		t.Helper()
-		g, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "qwen3:14b", Here: true})
+		g, err := a.gens.Start(chatReq{SessionID: id, Message: m, Model: "qwen3:14b", Here: true, CompactEvery: 3})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,22 +347,136 @@ func TestAnOllamaChatsAutoCompact(t *testing.T) {
 	}
 	sess, _ := send("", "make a 2d car racing game with Mars in the background"+pad)
 	id := sess.ID
-	send(id, "make the car red"+pad)
-	send(id, "add a finish line"+pad)
-	a.sessions.Edit(id, func(s *Session) { s.AutoCompact = 2 })
-	sess, r := send(id, "make it faster")
-	if c := sess.Compact; c == nil || c.Upto != 4 || !strings.HasPrefix(r.Note, "Auto compact had qwen3:14b sum up messages 2 to 4 ") {
-		t.Fatalf("the first reply with it on: %+v, note %q", c, r.Note)
+	if sess.CompactEvery != 3 {
+		t.Fatalf("a new chat that starts with it on: %d", sess.CompactEvery)
 	}
-	send(id, "and add boost pads")
-	sess, r = send(id, "and a lap counter")
-	if c := sess.Compact; c == nil || c.Upto != 6 || r.Note != "" {
-		t.Fatalf("with too little beyond what it keeps: %+v, note %q", c, r.Note)
+	send(id, "make the car red"+pad)
+	if sess, r := send(id, "add a finish line"+pad); sess.Compact != nil || r.Note != "" {
+		t.Fatalf("before three were answered: %+v, note %q", sess.Compact, r.Note)
+	}
+	sess, r := send(id, "make it faster")
+	if c := sess.Compact; c == nil || c.Upto != 4 || c.Len != 6 || !strings.HasPrefix(r.Note, "Auto compact had qwen3:14b sum up messages 2 to 4 ") {
+		t.Fatalf("the reply after three: %+v, note %q", c, r.Note)
+	}
+	for _, m := range []string{"and add boost pads", "and a lap counter"} {
+		if sess, r = send(id, m); sess.Compact.Upto != 4 || r.Note != "" {
+			t.Fatalf("%q, counting anew: %+v, note %q", m, sess.Compact, r.Note)
+		}
+	}
+	if sess, r = send(id, "and a pause screen"); sess.Compact.Upto != 10 || sess.Compact.Len != 12 || !strings.HasPrefix(r.Note, "Auto compact had qwen3:14b sum up messages 2 to 10 ") {
+		t.Fatalf("three later: %+v, note %q", sess.Compact, r.Note)
+	}
+	for _, m := range []string{"thanks", "and one more lap", "and a trophy"} { // the last is due again
+		if sess, r = send(id, m); sess.Compact.Upto != 10 || r.Note != "" || r.Status != "" {
+			t.Fatalf("%q, with little to sum up: %+v, note %q", m, sess.Compact, r.Note)
+		}
 	}
 }
 
-// Compacting by hand sums up however little has come since the last summary, so long as it comes out
-// shorter; Auto compact waits until there's enough to save something.
+// What Auto compact counts: the person's own messages since the last summary was made, or since the chat
+// began, not the ones Chimera wrote for them. One from before Len was kept counts from where it ends.
+func TestAutoCompactCountsYourMessages(t *testing.T) {
+	sess := &Session{}
+	for i := range 6 {
+		sess.Messages = append(sess.Messages, SessionMessage{Role: "user", Content: fmt.Sprint(i)}, SessionMessage{Role: "assistant", Content: "ok"})
+	}
+	sess.Messages[4].By = byChimera
+	for _, c := range []struct {
+		c    *Compaction
+		want int
+	}{{nil, 5}, {&Compaction{Upto: 4, Len: 8}, 2}, {&Compaction{Upto: 4}, 3}, {&Compaction{Upto: 8, Len: 12}, 0}, {&Compaction{Upto: 8, Len: 40}, 0}} {
+		sess.Compact = c.c
+		if n := sinceCompacted(sess); n != c.want {
+			t.Errorf("after %+v: %d, want %d", c.c, n, c.want)
+		}
+	}
+	if a, b, c := compactEveryOK(-3), compactEveryOK(10), compactEveryOK(9999); a != 0 || b != 10 || c != 200 {
+		t.Errorf("a setting as it's kept: %d %d %d", a, b, c)
+	}
+}
+
+// What Compact sums up when it's pressed: all but the newest two exchanges, or one, while they're small beside
+// the rest; a run that takes most of an engine's chat is summed up with it, while another model's chat keeps its
+// newest exchange whatever its size. The page picks the same (compactPick in app.js, web_compact_test.js), so
+// what the button says is what's done.
+func TestCompactPicksWhatToSumUp(t *testing.T) {
+	a, _, _ := toolApp(t, nil)
+	words := func(tokens int) string { return strings.Repeat("abc", tokens) }
+	engine := &ChatStart{Engine: "fake", Tools: toolSetVersion}
+	// A chat of exchanges: each a short message and a reply of so many tokens, the work of a run when it's an engine's.
+	chat := func(start *ChatStart, replies ...int) *Session {
+		s := &Session{Start: start}
+		for i, n := range replies {
+			r := SessionMessage{Role: "assistant", Content: "Done."}
+			if start != nil && start.Engine != "" {
+				r.Rounds = []ToolRound{{Thinking: words(n / 2), Calls: []ToolCall{{ID: "c1", Name: "read_file", Args: json.RawMessage(`{"path":"a.js"}`), Result: words(n - n/2)}}}}
+			} else {
+				r.Content = words(n)
+			}
+			s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: fmt.Sprintf("Message %d.", i+1)}, r)
+		}
+		return s
+	}
+	with := func(s *Session, c *Compaction) *Session { s.Compact = c; return s }
+	type pick struct {
+		What string   `json:"what"`
+		Chat *Session `json:"chat"`
+		Upto int      `json:"upto"` // 0: nothing worth summing up
+	}
+	cases := []pick{
+		{"an engine's chat with two short exchanges at its end", chat(engine, 20000, 9000, 900, 800), 4},
+		{"its newest two too long to stay beside the rest", chat(engine, 9000, 5000, 5000, 3000), 6},
+		{"its newest run takes most of it", chat(engine, 3000, 2000, 90000), 6},
+		{"only one exchange, and that long", chat(engine, 90000), 2},
+		{"one short exchange", chat(engine, 60), 0},
+		{"a short one after a long one", chat(engine, 30000, 500), 2},
+		{"another model's chat, its newest reply the page it works on", chat(nil, 6000, 6000, 9000), 4},
+		{"another model's, its newest two short", chat(&ChatStart{}, 9000, 9000, 700, 600), 4},
+		{"another model's with one exchange", chat(nil, 9000), 0},
+		{"nothing new since it was compacted", with(chat(engine, 20000, 9000, 30000), &Compaction{Upto: 4, Len: 6}), 0},
+		{"a long one since it was compacted", with(chat(engine, 20000, 9000, 30000), &Compaction{Upto: 4, Len: 4}), 6},
+		{"a short one since it was compacted", with(chat(engine, 20000, 9000, 300), &Compaction{Upto: 4, Len: 4}), 0},
+		{"its newest two over 4,000 tokens, and small beside a long chat", chat(engine, 20000, 20000, 3000, 3000), 4},
+		{"its newest two under 4,000 tokens, though over a quarter of a short chat", chat(engine, 5000, 1500, 1500), 2},
+		{"next to nothing before its newest one", chat(engine, 300, 3000), 4},
+	}
+	for _, c := range cases {
+		upto := 0
+		if keep, err := a.compactPick(c.Chat, compactBy{asked: true, manual: true}); err == nil {
+			part, err := a.compactPartOf(c.Chat, keep, compactBy{asked: true, manual: true, keep: keep})
+			if err != nil {
+				t.Errorf("%s: picked to keep %d, which can't be done: %v", c.What, keep, err)
+				continue
+			}
+			upto = part.upto
+		}
+		if upto != c.Upto {
+			t.Errorf("%s: summed up to %d, want %d", c.What, upto, c.Upto)
+		}
+	}
+	// Auto compact picks the same way with the message being answered on top, which always goes as it is.
+	for _, c := range []struct {
+		what string
+		chat *Session
+		want int
+	}{
+		{"an engine's, its newest run most of it", chat(engine, 3000, 2000, 90000), 1},
+		{"an engine's, its newest exchange short", chat(engine, 20000, 9000, 900), 2},
+		{"another model's, its newest reply the page it works on", chat(nil, 6000, 6000, 9000), 2},
+	} {
+		c.chat.Messages = append(c.chat.Messages, SessionMessage{Role: "user", Content: "And now?"}, SessionMessage{Role: "assistant", Status: "pending", GenID: "g1"})
+		if keep, err := a.compactPick(c.chat, compactBy{asked: true, auto: true, reply: "g1"}); err != nil || keep != c.want {
+			t.Errorf("Auto compact, %s: keeps %d, want %d (%v)", c.what, keep, c.want, err)
+		}
+	}
+	if _, err := a.compactPick(cases[9].Chat, compactBy{asked: true, manual: true}); err == nil || !strings.Contains(err.Error(), "nothing new to sum up since it was last compacted") {
+		t.Errorf("pressed again at once: %v", err)
+	}
+	pageAgrees(t, "web_compact_test.js", cases)
+}
+
+// Compacting by hand up to a place that's given sums up however little has come since the last summary, so long
+// as it comes out shorter; Auto compact waits until there's enough to save something.
 func TestCompactingByHandHasNoLeast(t *testing.T) {
 	a, _ := engineApp(t, nil)
 	sess := &Session{Messages: []SessionMessage{

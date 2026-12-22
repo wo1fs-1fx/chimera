@@ -110,9 +110,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			Keep *int `json:"keep"`
 		}
 		_ = readJSON(r, &req, 4096)
-		keep := compactKeepDefault
+		keep := -1 // the Compact button: Chimera picks what stays whole (compactPick)
 		if req.Keep != nil {
-			keep = *req.Keep
+			keep = max(*req.Keep, 0)
 		}
 		if _, err := a.gens.compactNow(r.Context(), r.PathValue("id"), keep); err != nil {
 			writeErr(w, 409, err.Error())
@@ -171,8 +171,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			NoNotes *bool     `json:"no_notes"` // your notes switched off (or on again) for this chat
 			Docs    *[]string `json:"docs"`     // the collections it answers from (docs_chat.go); [] for none
 			Web     *bool     `json:"web"`      // its messages searched for on the web when they need it (web_chat.go), or not
-			// Auto compact: the newest exchanges it keeps whole, the one answered counted; 0 off (compact.go)
-			AutoCompact *int `json:"auto_compact"`
+			// Auto compact: after how many of your messages it's compacted; 0 off (Session.CompactEvery)
+			CompactEvery *int `json:"compact_every"`
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -215,8 +215,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			if req.Web != nil {
 				s.NoWeb = !*req.Web
 			}
-			if req.AutoCompact != nil {
-				s.AutoCompact = min(max(*req.AutoCompact, 0), 50)
+			if req.CompactEvery != nil {
+				s.CompactEvery = compactEveryOK(*req.CompactEvery)
 			}
 		})
 		if err != nil {

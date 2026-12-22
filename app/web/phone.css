@@ -105,7 +105,7 @@ html.shell .composer { padding: 8px max(10px, env(safe-area-inset-right)) max(8p
 html.shell.kb-open .composer { padding-bottom: 6px; }
 html.shell .to-bottom { bottom: 120px; right: 14px; }
 @media (max-width: 760px) {
-  html.shell .messages { padding: 16px 12px 12px; gap: 18px; }
+  html.shell .messages { --top: 16px; padding: var(--top) 12px 12px; gap: 18px; }
   html.shell .chat-title { max-width: 46%; }
   html.shell .rail-toggle span { display: none; }
   .chat.rail-open .rail { width: 100% !important; }

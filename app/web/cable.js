@@ -226,7 +226,6 @@ async function openPairSetup(peerId) {
     if (!m) return;
     const f = pairFit(m, share, meGB, peerGB);
     range.value = String(share);
-    slideFill(range);
     setHTML($('[data-dlg="split"]', box), splitBarHTML(V.me, peer.name, 100 - share, share, 0)); // the line under it gives each one's figure
     const lines = [`${esc(V.me)} holds about ${cabGB(f.meNeed)} of its ${cabGB(meGB)} for models; ${esc(peer.name)} about ${cabGB(f.peerNeed)} of its ${cabGB(peerGB)}.`];
     if (m.input_bytes > 1e9) lines.push(`Its ${cabGB(m.input_bytes / 1e9)} per-layer table stays in ${esc(V.me)}'s memory, read from its drive a little at a time.`);

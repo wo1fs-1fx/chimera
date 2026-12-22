@@ -616,7 +616,7 @@ func TestAChatWithoutItsVisualMemorySendsWhatItAlwaysSent(t *testing.T) {
 	}
 }
 
-// Compact this chat drops the briefs of every message from before it: the next message's brief is the only
+// The Compact button drops the briefs of every message from before it: the next message's brief is the only
 // one sent, its pictures the only pictures, and the summary never sees a brief. A reply written again right
 // after it still goes with its message's brief, as that message is sent whole. Compact's count of what it
 // summed up includes the briefs' words and pictures.
@@ -721,12 +721,12 @@ func TestWhatChangesWhileABriefIsMadeStands(t *testing.T) {
 		for i := range 4 {
 			s.Messages = append(s.Messages, SessionMessage{Role: []string{"user", "assistant"}[i%2], Content: fmt.Sprint("message ", i), At: time.Unix(int64(i+1), 0).UTC()})
 		}
-		s.Compact, s.AutoCompact = c.now, c.auto // as the chat is by the time the brief is made
+		s.Compact, s.CompactEvery = c.now, c.auto // as the chat is by the time the brief is made
 		if err := a.sessions.Save(s); err != nil {
 			t.Fatal(err)
 		}
 		mine := *s // and as Start read it, with its message and reply
-		mine.Compact, mine.AutoCompact = c.read, c.autoRead
+		mine.Compact, mine.CompactEvery = c.read, c.autoRead
 		mine.Messages = append(append([]SessionMessage(nil), s.Messages[:c.kept]...), SessionMessage{Role: "user", Content: "next", At: time.Unix(9, 0).UTC()}, SessionMessage{Role: "assistant", Status: "pending", At: time.Unix(9, 0).UTC()})
 		if err := a.gens.briefSave(&mine, c.kept, ""); err != nil {
 			t.Fatal(err)
@@ -739,8 +739,8 @@ func TestWhatChangesWhileABriefIsMadeStands(t *testing.T) {
 		if got.Compact != nil {
 			upto = got.Compact.Upto
 		}
-		if upto != c.upto || got.AutoCompact != c.auto || len(got.Messages) != c.kept+2 || got.Messages[c.kept].Content != "next" {
-			t.Errorf("%s: summed up to %d (want %d), Auto compact %d (want %d), %d messages", c.what, upto, c.upto, got.AutoCompact, c.auto, len(got.Messages))
+		if upto != c.upto || got.CompactEvery != c.auto || len(got.Messages) != c.kept+2 || got.Messages[c.kept].Content != "next" {
+			t.Errorf("%s: summed up to %d (want %d), Auto compact %d (want %d), %d messages", c.what, upto, c.upto, got.CompactEvery, c.auto, len(got.Messages))
 		}
 	}
 }

@@ -69,12 +69,6 @@ for (const f of ["pixels.css", "app.css", "cable.css", "phone.css", "app.js", "c
 }
 for (const p of pics) check(fs.existsSync(path.join(web, "icons", p)), `icons/${p} isn't there`);
 check(pics.size >= 6, `only ${pics.size} pictures were found`);
-// A slider's blocks are lit up to where it is (slideFill): the styles can't tell by themselves.
-{
-  const slide = new Function(list("function slideFill(r) {", "\n}\n") + "\n}\nreturn slideFill;")(), at = (r) => { let v; slide({ ...r, style: { setProperty: (k, x) => { v = `${k} ${x}`; } } }); return v; };
-  const got = [at({ min: "0", max: "12", value: "3" }), at({ min: "5", max: "95", value: "95" }), at({ min: "", max: "", value: "40" }), at({ min: "0", max: "0", value: "0" })];
-  check(JSON.stringify(got) === JSON.stringify(["--at 25%", "--at 100%", "--at 40%", "--at 0%"]), `a slider lit as far as it is: ${got}`);
-}
 // A light has a shape of its own for each state, not only a color, and holds still when motion is turned off.
 const css = read("pixels.css");
 check(/prefers-reduced-motion: reduce/.test(css), "nothing holds still for people who turn motion off");
