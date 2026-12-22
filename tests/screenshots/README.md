@@ -27,7 +27,7 @@ It uses its own ports (interfaces 18470 to 18473, hub 18480, fake Ollamas 18434 
 
 ## Changing what they show
 
-- The pool's names, hardware and models: `DEVICES` and `MODELS` at the top of `stack.py`. Hardware goes through the app's `CHIMERA_SYSINFO` switch.
+- The pool's names, hardware and models: `DEVICES` and `MODELS` at the top of `stack.py`. Hardware, and how busy each computer is (`load`), go through the app's `CHIMERA_SYSINFO` switch.
 - The plan, the pieces and the replies: `fake_ollama_shots.py`.
 - Window sizes and which views are captured: `shoot.py`. The chat pictures use a narrower window (1100 px) so the text stays readable when the README scales them down.
 

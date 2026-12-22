@@ -21,6 +21,7 @@ type SysInfo struct {
 	RAMGB     float64   `json:"ram_gb"`
 	Cores     int       `json:"cores"`
 	GPUs      []GPUInfo `json:"gpus"`
+	Laptop    bool      `json:"laptop,omitempty"` // which icon it gets
 }
 
 type GPUInfo struct {
@@ -61,6 +62,7 @@ func detectSysInfo() SysInfo {
 				}
 			}
 		}
+		s.Laptop = strings.Contains(runOut(3*time.Second, "/usr/bin/pmset", "-g", "batt"), "InternalBattery")
 		// Apple GPUs share unified memory.
 		gpu.VRAMGB = s.RAMGB
 		s.GPUs = []GPUInfo{gpu}
@@ -71,6 +73,7 @@ func detectSysInfo() SysInfo {
 		}
 		s.OSVersion = strings.TrimPrefix(ps("(Get-CimInstance Win32_OperatingSystem).Caption"), "Microsoft ")
 		s.Chip = strings.TrimSpace(ps("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name"))
+		s.Laptop = portableChassis(ps("(Get-CimInstance Win32_SystemEnclosure).ChassisTypes"))
 		if v, err := strconv.ParseFloat(ps("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"), 64); err == nil {
 			s.RAMGB = round1(v / (1 << 30))
 		}
@@ -135,6 +138,9 @@ func detectSysInfo() SysInfo {
 			}
 			f.Close()
 		}
+		if b, err := os.ReadFile("/sys/class/dmi/id/chassis_type"); err == nil {
+			s.Laptop = portableChassis(string(b))
+		}
 		s.GPUs = append(nvidiaGPUs(), amdLinuxGPUs()...)
 		if len(s.GPUs) == 0 {
 			if out := runOut(4*time.Second, "sh", "-c", "lspci 2>/dev/null | grep -Ei 'vga|3d controller'"); out != "" {
@@ -150,6 +156,18 @@ func detectSysInfo() SysInfo {
 		s.GPUs = []GPUInfo{}
 	}
 	return s
+}
+
+// portableChassis says whether a PC's maker calls its case a laptop's (SMBIOS's chassis types: portable,
+// laptop, notebook, hand-held, sub-notebook, tablet, convertible and detachable).
+func portableChassis(out string) bool {
+	for _, f := range strings.Fields(out) {
+		switch f {
+		case "8", "9", "10", "11", "14", "30", "31", "32":
+			return true
+		}
+	}
+	return false
 }
 
 func nvidiaGPUs() []GPUInfo {

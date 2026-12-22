@@ -334,29 +334,31 @@ func TestChimerasOwnSkillsPassTheirTests(t *testing.T) {
 		t.Fatal("no skills are built in")
 	}
 	for _, n := range names {
-		sk, err := readSkillDir(filepath.Join("skills", n))
-		if err != nil || sk.Problem != "" {
-			t.Errorf("%s: %v %s", n, err, sk.Problem)
-			continue
-		}
-		most := int64(16_500)
-		if sk.Assets { // a game built from Chimera's models has more to it
-			most = 22_000
-		}
-		for _, f := range sk.Files {
-			if strings.HasPrefix(f.Path, "templates/") && f.Bytes > most {
-				t.Errorf("%s: %s is %d bytes, over what a local model rewrites quickly", n, f.Path, f.Bytes)
+		t.Run(n, func(t *testing.T) { // by name, so a few can run in one process and the rest in others
+			sk, err := readSkillDir(filepath.Join("skills", n))
+			if err != nil || sk.Problem != "" {
+				t.Errorf("%s: %v %s", n, err, sk.Problem)
+				return
 			}
-		}
-		c := checkSkillDir(nil, filepath.Join("skills", n))
-		if c.Status != "passed" {
-			t.Errorf("%s: %s: %s", n, c.Status, c.Why)
-		}
-		for _, p := range c.Pages {
-			if p.Test == "" {
-				t.Errorf("%s: %s has no test", n, p.Path)
+			most := int64(16_500)
+			if sk.Assets { // a game built from Chimera's models has more to it
+				most = 22_000
 			}
-		}
+			for _, f := range sk.Files {
+				if strings.HasPrefix(f.Path, "templates/") && f.Bytes > most {
+					t.Errorf("%s: %s is %d bytes, over what a local model rewrites quickly", n, f.Path, f.Bytes)
+				}
+			}
+			c := checkSkillDir(nil, filepath.Join("skills", n))
+			if c.Status != "passed" {
+				t.Errorf("%s: %s: %s", n, c.Status, c.Why)
+			}
+			for _, p := range c.Pages {
+				if p.Test == "" {
+					t.Errorf("%s: %s has no test", n, p.Path)
+				}
+			}
+		})
 	}
 }
 

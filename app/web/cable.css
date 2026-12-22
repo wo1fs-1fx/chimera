@@ -1,26 +1,6 @@
 /* cable.css: cable pairs (cable.js): Models → Advanced → Cable pairs, and two computers working
    as one on the Network page. */
 
-/* From the design kit (chimera-design/chimera-handoff/ui-icons/chimera-ui.css): icons that take the
-   text colour, and the 3 x 3 block status lights, on the app's own colours. */
-:root { --chi-accent: var(--ice); --chi-ok: #8fe0b0; --chi-warn: var(--amber); --chi-err: #f49a9a; }
-.chi{inline-size:16px;block-size:16px;flex:none;display:inline-block;vertical-align:-3px;fill:currentColor;shape-rendering:crispEdges}
-.chi-pip,.chi-led{inline-size:var(--chi-pip,8px);block-size:var(--chi-pip,8px);flex:none;display:inline-block;vertical-align:middle;
-background:var(--chi-c,currentColor);-webkit-mask:var(--chi-m) 0 0/auto 100% no-repeat;mask:var(--chi-m) 0 0/auto 100% no-repeat}
-.chi-led[data-state="connected"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM3 0h2v2h-2zM3 3h2v2h-2zM3 6h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2z'/%3E%3C/svg%3E");--chi-c:var(--chi-accent,#93D4EE)}
-.chi-led[data-state="disconnected"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM3 0h2v2h-2zM3 6h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2z' opacity='.4'/%3E%3C/svg%3E")}
-.chi-led[data-state="idle"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 3h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM3 0h2v2h-2zM3 6h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2z' opacity='.4'/%3E%3C/svg%3E");--chi-c:var(--chi-accent,#93D4EE)}
-.chi-led[data-state="paused"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2z'/%3E%3Cpath d='M3 0h2v2h-2zM3 3h2v2h-2zM3 6h2v2h-2z' opacity='.4'/%3E%3C/svg%3E")}
-.chi-led[data-state="ok"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM3 0h2v2h-2zM3 3h2v2h-2zM3 6h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2z'/%3E%3C/svg%3E");--chi-c:var(--chi-ok,#8FE0B0)}
-.chi-led[data-state="warning"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 3h2v2h-2zM3 0h2v2h-2zM3 3h2v2h-2zM3 6h2v2h-2zM6 3h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM0 6h2v2h-2zM6 0h2v2h-2zM6 6h2v2h-2z' opacity='.4'/%3E%3C/svg%3E");--chi-c:var(--chi-warn,#F4C77B)}
-.chi-led[data-state="error"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM0 6h2v2h-2zM3 3h2v2h-2zM6 0h2v2h-2zM6 6h2v2h-2z'/%3E%3Cpath d='M0 3h2v2h-2zM3 0h2v2h-2zM3 6h2v2h-2zM6 3h2v2h-2z' opacity='.4'/%3E%3C/svg%3E");--chi-c:var(--chi-err,#F49A9A)}
-.chi-led[data-state="loading"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM11 0h2v2h-2zM22 0h2v2h-2zM30 3h2v2h-2zM38 6h2v2h-2zM43 6h2v2h-2zM48 6h2v2h-2zM56 3h2v2h-2z'/%3E%3Cpath d='M0 3h2v2h-2zM8 0h2v2h-2zM19 0h2v2h-2zM30 0h2v2h-2zM38 3h2v2h-2zM46 6h2v2h-2zM51 6h2v2h-2zM56 6h2v2h-2z' opacity='.7'/%3E%3Cpath d='M0 6h2v2h-2zM8 3h2v2h-2zM16 0h2v2h-2zM27 0h2v2h-2zM38 0h2v2h-2zM46 3h2v2h-2zM54 6h2v2h-2zM59 6h2v2h-2z' opacity='.5'/%3E%3Cpath d='M3 6h2v2h-2zM8 6h2v2h-2zM16 3h2v2h-2zM24 0h2v2h-2zM35 0h2v2h-2zM46 0h2v2h-2zM54 3h2v2h-2zM62 6h2v2h-2z' opacity='.38'/%3E%3Cpath d='M3 0h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2zM11 6h2v2h-2zM14 0h2v2h-2zM14 3h2v2h-2zM14 6h4v2h-4zM19 6h2v2h-2zM22 3h4v2h-4zM22 6h4v2h-4zM27 6h2v2h-2zM30 6h4v2h-4zM32 0h2v2h-2zM32 3h2v2h-2zM35 6h2v2h-2zM40 0h2v2h-2zM40 3h2v2h-2zM40 6h2v2h-2zM43 0h2v2h-2zM48 0h2v2h-2zM48 3h2v2h-2zM51 0h2v2h-2zM54 0h4v2h-4zM59 0h2v2h-2zM62 0h2v2h-2zM62 3h2v2h-2z' opacity='.3'/%3E%3C/svg%3E");--chi-c:var(--chi-accent,#93D4EE);animation:chi-steps-8 .8s steps(8) infinite}
-.chi-led[data-state="waiting"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 3h2v2h-2zM11 3h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM0 3h2v2h-2zM0 6h2v2h-2zM3 0h2v2h-2zM3 6h2v2h-2zM6 0h4v2h-4zM6 3h4v2h-4zM6 6h4v2h-4zM11 0h2v2h-2zM11 6h2v2h-2zM14 0h4v2h-4zM14 3h4v2h-4zM14 6h4v2h-4zM19 0h2v2h-2zM19 6h2v2h-2zM22 0h4v2h-4zM22 3h4v2h-4zM22 6h4v2h-4zM27 0h2v2h-2zM27 6h2v2h-2zM30 0h2v2h-2zM30 3h2v2h-2zM30 6h2v2h-2z' opacity='.4'/%3E%3Cpath d='M19 3h2v2h-2zM27 3h2v2h-2z' opacity='.22'/%3E%3C/svg%3E");animation:chi-steps-4 1.2s steps(4) infinite}
-.chi-led[data-state="busy"]{--chi-m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 3h2v2h-2zM3 0h2v2h-2zM3 6h2v2h-2zM6 3h2v2h-2zM8 0h2v2h-2zM8 6h2v2h-2zM14 0h2v2h-2zM14 6h2v2h-2zM27 3h2v2h-2z'/%3E%3Cpath d='M3 3h2v2h-2zM8 3h2v2h-2zM11 0h2v2h-2zM11 6h2v2h-2zM14 3h2v2h-2zM16 0h2v2h-2zM16 6h2v2h-2zM22 0h2v2h-2zM22 6h2v2h-2z' opacity='.5'/%3E%3Cpath d='M0 0h2v2h-2zM0 6h2v2h-2zM6 0h2v2h-2zM6 6h2v2h-2zM11 3h2v2h-2zM16 3h2v2h-2zM19 0h2v2h-2zM19 3h2v2h-2zM19 6h2v2h-2zM22 3h4v2h-4zM24 0h2v2h-2zM24 6h2v2h-2zM27 0h2v2h-2zM27 6h2v2h-2zM30 0h2v2h-2zM30 3h2v2h-2zM30 6h2v2h-2z' opacity='.3'/%3E%3C/svg%3E");--chi-c:var(--chi-accent,#93D4EE);animation:chi-steps-4 .8s steps(4) infinite}
-@keyframes chi-steps-4{to{-webkit-mask-position:calc(var(--chi-pip,8px)*-4) 0;mask-position:calc(var(--chi-pip,8px)*-4) 0}}
-@keyframes chi-steps-8{to{-webkit-mask-position:calc(var(--chi-pip,8px)*-8) 0;mask-position:calc(var(--chi-pip,8px)*-8) 0}}
-@media (prefers-reduced-motion:reduce){.chi-pip,.chi-led{animation:none!important}}
-
 /* ---------- Models → Advanced → Cable pairs ---------- */
 .cable { display: grid; gap: 6px; }
 .cab { padding: 11px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--edge-soft); display: grid; gap: 6px; min-width: 0; }
@@ -29,7 +9,6 @@ background:var(--chi-c,currentColor);-webkit-mask:var(--chi-m) 0 0/auto 100% no-
 .cab.pair.s-ready { border-color: rgba(147, 212, 238, .35); box-shadow: inset 0 0 0 1px rgba(147, 212, 238, .12); }
 .cab.pair.s-error { border-color: rgba(220, 116, 98, .45); }
 .cab-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.cab-head .chi-led { --chi-pip: 10px; }
 .cab-ico { color: var(--ice); display: inline-flex; }
 .cab-name { font-weight: 540; min-width: 0; overflow-wrap: anywhere; }
 .cab-kind { color: var(--pewter); font-size: 12px; }
@@ -55,10 +34,10 @@ background:var(--chi-c,currentColor);-webkit-mask:var(--chi-m) 0 0/auto 100% no-
 .cab .fine { margin: 0; }
 
 /* How a model's layers are split between two computers: this one's share, then the other's. */
-.cab-split { display: flex; height: 22px; border-radius: 6px; overflow: hidden; border: 1px solid var(--edge-soft); background: var(--well); font-size: 11.5px; min-width: 0; }
+.cab-split { display: flex; gap: 2px; height: 22px; overflow: hidden; font-size: 11.5px; min-width: 0; }
 .cab-split i { font-style: normal; display: flex; align-items: center; padding: 0 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--silver); background: linear-gradient(180deg, rgba(147, 212, 238, .26), rgba(147, 212, 238, .14)); }
-.cab-split i.peer { color: var(--silver); background: linear-gradient(180deg, rgba(218, 221, 224, .14), rgba(218, 221, 224, .07)); border-left: 1px solid var(--edge); justify-content: flex-end; }
+  color: var(--silver); background: #2f4853; }
+.cab-split i.peer { background: #353b41; justify-content: flex-end; }
 
 /* The setup */
 .cab-dialog .dialog { width: min(600px, 100%); }
@@ -80,46 +59,45 @@ background:var(--chi-c,currentColor);-webkit-mask:var(--chi-m) 0 0/auto 100% no-
 
 /* ---------- the Network page: a pair's two computers, working as one ---------- */
 .pairing { border-radius: calc(var(--r-unit) + 6px); padding: 8px; display: grid; gap: 8px;
-  background: linear-gradient(180deg, rgba(147, 212, 238, .05), rgba(147, 212, 238, .015));
-  border: 1px solid rgba(147, 212, 238, .14); }
-.pairing.s-ready, .pairing.s-starting { border-color: rgba(147, 212, 238, .38); box-shadow: 0 0 0 1px rgba(147, 212, 238, .06), 0 0 24px rgba(147, 212, 238, .06); }
+  background: linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, .01));
+  border: 1px solid rgba(179, 157, 219, .26); } /* the cable's purple, brighter while they work as one */
+.pairing.s-ready, .pairing.s-starting { border-color: rgba(179, 157, 219, .9); }
 .pairing.s-error { border-color: rgba(220, 116, 98, .35); background: none; }
-.pair-band { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(160px, 1fr) auto; gap: 14px; align-items: center; padding: 4px 10px 2px; }
-.pair-ico { color: var(--ice); display: inline-flex; }
-.pair-ico .chi { width: 16px; height: 16px; }
+.pair-band { display: grid; grid-template-columns: auto minmax(min-content, 1fr) minmax(150px, 1fr) auto; gap: 14px; align-items: center; padding: 6px 19px 4px 23px; } /* its edges in line with the computers' under it */
 .pair-what { display: grid; min-width: 0; line-height: 1.3; }
-.pair-what b { font-weight: 600; font-stretch: 108%; letter-spacing: .01em; }
+.pair-what b { white-space: nowrap; font-weight: 600; font-stretch: 108%; letter-spacing: .01em; }
 .pairing:not(.s-ready):not(.s-starting) .pair-what b { color: var(--pewter); }
-.pair-model { color: var(--pewter); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pair-model { width: 0; min-width: 100%; color: var(--pewter); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pair-model em { font-style: normal; color: var(--lead); }
 .pair-band .cab-split { height: 20px; }
-.pair-state { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--pewter); text-align: right; justify-content: flex-end; flex-wrap: wrap; max-width: 320px; }
+.pair-state { display: grid; justify-items: end; gap: 2px; font-size: 12.5px; color: var(--pewter); text-align: right; max-width: 320px; }
+.pair-now { display: flex; align-items: center; gap: 8px; }
 .pair-state.ice { color: var(--ice); }
 .pair-state.amber { color: var(--amber); }
 .pair-state.brick { color: var(--brick); }
-.pair-lent { flex-basis: 100%; color: var(--lead); font-size: 11.5px; }
-.pair-body { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; align-items: stretch; }
+.pair-lent { color: var(--lead); font-size: 11.5px; }
 .pair-units { display: grid; gap: 8px; min-width: 0; }
-.pair-units .unit { margin: 0; }
-/* The cable: a line from the first computer's middle to the second's, with sparks along it while they work. */
-.pair-cable { position: relative; }
-.pair-cable .wire { position: absolute; left: 7px; width: 4px; top: 24%; bottom: 24%; border-radius: 2px; background: #3a4046; }
-.pair-cable::before, .pair-cable::after { content: ""; position: absolute; left: 3px; width: 12px; height: 4px; border-radius: 1px; background: #3a4046; }
-.pair-cable::before { top: 24%; }
-.pair-cable::after { bottom: 24%; }
-.pairing.s-ready .pair-cable .wire, .pairing.s-ready .pair-cable::before, .pairing.s-ready .pair-cable::after,
-.pairing.s-starting .pair-cable .wire, .pairing.s-starting .pair-cable::before, .pairing.s-starting .pair-cable::after { background: var(--ice); box-shadow: 0 0 8px rgba(147, 212, 238, .55); }
-.pair-cable .spark { position: absolute; left: 6px; width: 6px; height: 6px; top: 24%; background: #fff; opacity: 0; }
-.pairing.s-ready .pair-cable .spark { animation: pair-spark 1.6s steps(12) infinite; }
-.pairing.s-ready .pair-cable .spark.late { animation-delay: -.8s; animation-direction: reverse; }
-.pairing.s-starting .pair-cable .spark { animation: pair-spark 2.4s steps(12) infinite; }
-@keyframes pair-spark { 0% { top: 24%; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { top: calc(76% - 6px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .pair-cable .spark { animation: none !important; opacity: 0 !important; } }
+.pair-units .unit { margin: 0; position: relative; }
+.pair-units .px.tether { position: relative; z-index: 2; }
+/* The cable down from one computer to the other, two blocks wide, in the icons' own blocks (2 px): it leaves under
+   the first's foot and ends behind the top of the second's screen, and runs on across the gap between their cards. */
+.pair-units .unit::after { content: ""; position: absolute; z-index: 1; left: 32px; width: 4px; pointer-events: none;
+  --run: linear-gradient(var(--head, var(--wire)) 0 2px, var(--near, var(--wire)) 2px 4px, var(--wire) 4px 14px, var(--near, var(--wire)) 14px 16px);
+  background: var(--run) 0 0 / 2px 16px repeat-y, var(--run) 2px 0 / 2px 16px repeat-y; }
+.pair-units .unit:first-child::after { top: 40px; bottom: -5px; background-position: 0 100%, 2px 100%; }
+.pair-units .unit:last-child::after { top: -5px; height: 25px; }
+.pairing .unit { --wire: #4a5157; }
+.pairing.s-ready .unit, .pairing.s-starting .unit { --wire: #6f609c; --near: #b39ddb; }
+.pairing.s-ready .unit { --head: #fff; }
+.pairing.s-ready .unit:first-child::after, .pairing.s-starting .unit:first-child::after { animation: wire-out .96s steps(8) infinite; }
+.pairing.s-ready .unit:last-child::after, .pairing.s-starting .unit:last-child::after { animation: wire-in .96s steps(8) infinite; }
+.pairing.s-starting .pair-units .unit::after { animation-duration: 1.92s; }
+@keyframes wire-out { to { background-position: 0 calc(100% + 16px), 2px calc(100% - 16px); } }
+@keyframes wire-in { to { background-position: 0 16px, 2px -16px; } }
 .cable-tag { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--ice); font-size: 11.5px; }
-.cable-tag .chi { width: 12px; height: 12px; }
 @media (max-width: 900px) {
   .pair-band { grid-template-columns: auto minmax(0, 1fr); }
-  .pair-band .cab-split, .pair-state { grid-column: 1 / -1; justify-content: flex-start; text-align: left; max-width: none; }
+  .pair-band .cab-split, .pair-state { grid-column: 1 / -1; justify-items: start; text-align: left; max-width: none; }
 }
 #cable-wrap > .section-head { margin-top: 14px; }
 .cab-model.alone b { color: var(--pewter); }

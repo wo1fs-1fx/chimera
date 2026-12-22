@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image/color"
 	"net"
 	"net/http"
@@ -1146,8 +1147,9 @@ func TestAStartOnPurposeAndAReplyElsewhere(t *testing.T) {
 	if s := engineStatus(a, "fake"); s != "ready" {
 		t.Fatalf("an engine started on purpose gave way: %s", s)
 	}
-	a.engines.Stop("fake")
 
+	// Engines of their own: the button's start above may still be waiting to see that it's ready.
+	a, _ = standInEngines(t, nil, "fake", "Fake Flash")
 	gen := &generation{id: "far", status: "running", elsewhere: true}
 	a.gens.mu.Lock()
 	a.gens.gens[gen.id] = gen
@@ -1183,5 +1185,41 @@ func TestTheShelfKeepsAnAssetsWarning(t *testing.T) {
 	m, err := ea.fromShelf(assetAsk{Name: "rifle", Kind: kindWeapon, Look: "a rifle", Size: 0.9}, got, root)
 	if err != nil || m.Warning != w {
 		t.Fatalf("reused for an engine: %q (%v)", m.Warning, err)
+	}
+}
+
+// Stop is the later word: a Start button pressed while the engine was starting already waits for that start to
+// end, and doesn't start it again when Stop was pressed before it looks.
+func TestAStopByHandOutlastsAStartThatWaits(t *testing.T) {
+	a, _ := standInEngines(t, nil, "fake", "Fake Flash")
+	m, under := a.engines, make(chan struct{})
+	m.mu.Lock()
+	e, _ := m.getLocked("fake")
+	e.status, e.starting, e.claimedAt = "starting", under, time.Now() // a start from typing, under way
+	m.mu.Unlock()
+	over := make(chan error, 1)
+	go func() { over <- m.StartByHand(context.Background(), "fake") }()
+	for end, pressed := time.Now().Add(10*time.Second), false; !pressed; time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		pressed = !e.hereAt.IsZero()
+		m.mu.Unlock()
+		if time.Now().After(end) {
+			t.Fatal("the Start button did nothing")
+		}
+	}
+	m.mu.Lock()
+	e.status, e.starting, e.handStop = "stopped", nil, true // ready, then stopped by hand
+	close(under)
+	m.mu.Unlock()
+	select {
+	case err := <-over:
+		if !errors.Is(err, errStoppedByHand) || engineStatus(a, "fake") != "stopped" {
+			t.Fatalf("the engine is %s after Stop, the waiting start said %v", engineStatus(a, "fake"), err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the start still waits")
+	}
+	if err := m.StartByHand(context.Background(), "fake"); err != nil || engineStatus(a, "fake") != "ready" {
+		t.Fatalf("Start pressed after that: %s, %v", engineStatus(a, "fake"), err)
 	}
 }

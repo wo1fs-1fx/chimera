@@ -69,7 +69,7 @@ const modePick = (() => {
   const b = document.createElement("button");
   b.type = "button"; b.className = "mode-pick";
   b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
-  b.innerHTML = `<span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  b.innerHTML = `<span></span>${CHEVRON}`;
   nav.after(b);
   b.addEventListener("pointerdown", () => { b._wasOpen = !!$("#menu"); }, true); // a tap that closes the menu doesn't open it again
   b.addEventListener("click", (e) => {
@@ -78,7 +78,7 @@ const modePick = (() => {
     b._wasOpen = false;
     closeMenu();
     if (was) { b.setAttribute("aria-expanded", "false"); return; }
-    openMenu(b, $$(".mode").map((m) => mi(m.textContent.trim() + (m.dataset.view === view ? "  ✓" : ""), () => setView(m.dataset.view))));
+    openMenu(b, $$(".mode").map((m) => mi(m.textContent.trim(), () => setView(m.dataset.view), { on: m.dataset.view === view })));
     const menu = $("#menu");
     if (menu) { // under the button, from its left
       const r = b.getBoundingClientRect();

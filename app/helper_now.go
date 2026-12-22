@@ -1,0 +1,156 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+// What each helper is doing at this moment, for its small screen in the chat's Helpers panel (web/screens.js;
+// the user's ask, Dec 21 2026: an animation of what a helper does that turns into its status light and back).
+// A job another computer has is being read there until its first word, thought about while thinking comes in,
+// and written once its answer does. A computer making pictures and 3D shapes for a game is drawing one or
+// making one in 3D.
+const (
+	nowReading  = "reading"
+	nowThinking = "thinking"
+	nowWriting  = "writing"
+	nowDrawing  = "drawing"
+	nowModeling = "modeling"
+)
+
+// nowDoing follows one request on another computer: what it does goes by what comes back from it.
+type nowDoing struct {
+	is  string
+	say func(string) // told each time it changes
+}
+
+func (n *nowDoing) set(doing string) {
+	if n.is == doing {
+		return
+	}
+	n.is = doing
+	if n.say != nil {
+		n.say(doing)
+	}
+}
+
+// heard takes a piece of what came back: words of the answer, or of its thinking. A blank piece (some
+// models begin with one) says nothing, and one that thinks again after it began to answer goes on writing.
+func (n *nowDoing) heard(content, thinking string) {
+	switch {
+	case strings.TrimSpace(content) != "":
+		n.set(nowWriting)
+	case strings.TrimSpace(thinking) != "" && n.is != nowWriting:
+		n.set(nowThinking)
+	}
+}
+
+// askNow is the question ask_computer has another computer answering, while it does.
+type askNow struct {
+	On    string `json:"on"` // the computer ("" while none has it)
+	Model string `json:"model,omitempty"`
+	Task  string `json:"task,omitempty"`
+	Doing string `json:"doing,omitempty"`
+}
+
+// makerNow is another computer making pictures and 3D shapes for a reply's game (assets_make.go): what it does
+// now, and what it has made. Kept on the reply, so the panel still says who made what.
+type makerNow struct {
+	On    string   `json:"on"`
+	Doing string   `json:"doing,omitempty"` // drawing or modeling ("": nothing right now)
+	What  string   `json:"what,omitempty"`  // "3D shape of crate"
+	Made  []string `json:"made,omitempty"`
+	Secs  float64  `json:"secs,omitempty"` // how long it has worked, all in
+	Over  bool     `json:"over,omitempty"` // nothing is left to make: it isn't waiting for its next one
+	began time.Time
+}
+
+// What a maker's steps are, in words: a character's drawing, a prop's picture, and the 3D shape made from one.
+var makerWords = map[string]string{"draw": "Drawing of ", "picture": "Picture of ", "mesh": "3D shape of "}
+
+// makerStartsLocked and makerEndsLocked keep what another computer does, and tell whoever shows it. This
+// computer's own steps aren't a helper's: the line under the reply says those.
+func (r *assetRun) makerStartsLocked(m assetMaker, s *assetStep) {
+	if m.Device == "" || makerWords[s.kind] == "" {
+		return
+	}
+	i := slices.IndexFunc(r.others, func(o *makerNow) bool { return o.On == m.Name })
+	if i < 0 {
+		i = len(r.others)
+		r.others = append(r.others, &makerNow{On: m.Name})
+	}
+	o := r.others[i]
+	o.Doing, o.What, o.began = nowDrawing, makerWords[s.kind]+s.job.made.Name, time.Now()
+	if s.kind == "mesh" {
+		o.Doing = nowModeling
+	}
+	r.tellMakersLocked()
+}
+
+func (r *assetRun) makerEndsLocked(m assetMaker, s *assetStep, made bool) {
+	i := slices.IndexFunc(r.others, func(o *makerNow) bool { return o.On == m.Name && o.Doing != "" })
+	if m.Device == "" || i < 0 {
+		return
+	}
+	o := r.others[i]
+	o.Secs += time.Since(o.began).Seconds()
+	if made {
+		o.Made = append(o.Made, o.What)
+	}
+	o.Doing, o.What = "", ""
+	r.tellMakersLocked()
+}
+
+func (r *assetRun) tellMakersLocked() {
+	if r.tell != nil {
+		r.tell(r.makersLocked())
+	}
+}
+
+func (r *assetRun) makersLocked() []makerNow {
+	out := make([]makerNow, len(r.others))
+	for i, o := range r.others {
+		out[i] = *o
+		out[i].Made = slices.Clone(o.Made)
+	}
+	return out
+}
+
+// makersOver tells whoever shows the makers that nothing is left to make, once Make is done, and gives who
+// made what.
+func (r *assetRun) makersOver() []makerNow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	made := atRest(r.makersLocked())
+	if r.tell != nil && len(made) > 0 {
+		r.tell(made)
+	}
+	return made
+}
+
+// atRest is makers with nothing going on: as a finished reply keeps them.
+func atRest(ms []makerNow) []makerNow {
+	out := slices.Clone(ms)
+	for i := range out {
+		out[i].Doing, out[i].What, out[i].Over = "", "", true
+	}
+	return out
+}
+
+// joinMakers is the makers of a reply that asked for things more than once, a computer once.
+func joinMakers(before, now []makerNow) []makerNow {
+	out := slices.Clone(before)
+	for _, n := range now {
+		i := slices.IndexFunc(out, func(o makerNow) bool { return o.On == n.On })
+		if i < 0 {
+			out = append(out, n)
+			continue
+		}
+		o := out[i]
+		o.Doing, o.What, o.Over, o.Secs = n.Doing, n.What, n.Over, o.Secs+n.Secs
+		o.Made = append(slices.Clone(o.Made), n.Made...)
+		out[i] = o
+	}
+	return out
+}

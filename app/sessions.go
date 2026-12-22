@@ -46,6 +46,7 @@ type SessionMessage struct {
 	TaskID     string      `json:"task_id,omitempty"`
 
 	Files  []SessionFile `json:"files,omitempty"`   // pictures sent with a message, or made by a plugin
+	Makers []makerNow    `json:"makers,omitempty"`  // the other computers that made things for its game (helper_now.go)
 	Plugin string        `json:"plugin,omitempty"`  // the plugin that made this reply (its rating goes there)
 	Drawn  string        `json:"drawn,omitempty"`   // the words a Head that can only draw got for the picture above (picture_above.go)
 	StepID string        `json:"step_id,omitempty"` // the network step that ran it (rated once, by its asker)

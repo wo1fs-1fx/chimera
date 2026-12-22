@@ -277,6 +277,9 @@ type assetRun struct {
 	spare func() bool
 	// onDone is told each asset as soon as it's made (nil: nothing), before Make returns.
 	onDone func(j *assetJob)
+	// tell is told what the other computers do and have made, each time that changes (helper_now.go; nil: nobody).
+	tell   func([]makerNow)
+	others []*makerNow
 
 	ctx      context.Context
 	once     sync.Once
@@ -521,6 +524,7 @@ func (r *assetRun) work(m assetMaker) {
 		doing := stepWords[s.kind] + " " + s.job.made.Name
 		r.doing[m.lane()] = doing + " on " + where
 		s.job.stepNow, s.job.onNow = s.kind, where
+		r.makerStartsLocked(m, s)
 		r.reportLocked(true)
 		r.mu.Unlock()
 
@@ -534,6 +538,7 @@ func (r *assetRun) work(m assetMaker) {
 		r.mu.Lock()
 		delete(r.doing, m.lane())
 		s.job.stepNow, s.job.onNow = "", ""
+		r.makerEndsLocked(m, s, err == nil && r.ctx.Err() == nil)
 		switch {
 		case r.ctx.Err() != nil:
 		case s.kind == "look":

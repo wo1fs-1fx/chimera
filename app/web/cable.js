@@ -8,10 +8,7 @@
 
 const cab = { view: null, timer: 0, loading: false, job: "" };
 
-// The kit's icons (chimera-design/chimera-handoff/ui-icons/svg), in the text's colour.
-const CAB_LINK = `<svg class="chi" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 5h1v-1h5v2h-4v4h4v2h-5v-1h-1zM5 7h6v2h-6zM9 4h5v1h1v6h-1v1h-5v-2h4v-4h-4z"/></svg>`;
-const CAB_PLUG = `<svg class="chi" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M2 5h2v-4h2v4h4v-4h2v4h2v4h-1v1h-1v1h-2v1h-1v3h-2v-3h-1v-1h-2v-1h-1v-1h-1z"/></svg>`;
-const CAB_TRANSFER = `<svg class="chi" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 4h9v-2h2v1h1v1h1v2h-1v1h-1v1h-2v-2h-9zM2 10h1v-1h1v-1h2v2h9v2h-9v2h-2v-1h-1v-1h-1z"/></svg>`;
+const CAB_LINK = chi("link"), CAB_PLUG = chi("plug"), CAB_TRANSFER = chi("transfer"); // icons.js
 // The loaders' 16 px animations (chimera-handoff/loaders-batch3/micro): borrow on the computer
 // using the other's memory, lend on the one holding layers, orbit while they join up, standby
 // while they rest, error when it stopped.
@@ -229,6 +226,7 @@ async function openPairSetup(peerId) {
     if (!m) return;
     const f = pairFit(m, share, meGB, peerGB);
     range.value = String(share);
+    slideFill(range);
     setHTML($('[data-dlg="split"]', box), splitBarHTML(V.me, peer.name, 100 - share, share, 0)); // the line under it gives each one's figure
     const lines = [`${esc(V.me)} holds about ${cabGB(f.meNeed)} of its ${cabGB(meGB)} for models; ${esc(peer.name)} about ${cabGB(f.peerNeed)} of its ${cabGB(peerGB)}.`];
     if (m.input_bytes > 1e9) lines.push(`Its ${cabGB(m.input_bytes / 1e9)} per-layer table stays in ${esc(V.me)}'s memory, read from its drive a little at a time.`);
@@ -381,6 +379,9 @@ function pairGroups(devices, now = Date.now()) {
   return { groups, used };
 }
 
+// A pair's computer, as pixels.css draws it: its screen fills with their work while they work as one, slower
+// while they join up, and is dark at rest. cable.css runs the cable from one down to the other.
+const tetherHTML = (d, p) => `<span class="px tether ${deviceIcon(d)}${p.state === "ready" ? " on" : p.state === "starting" ? " on joining" : ""}"></span>`;
 function pairGroupHTML(g) {
   const p = g.pair, w = pairStateWords(p, g.host.name, g.helper.name);
   const working = p.state === "ready" || p.state === "starting";
@@ -389,13 +390,12 @@ function pairGroupHTML(g) {
   const lent = p.lent ? `<span class="pair-lent">Shared with the network${p.state === "ready" ? "" : " when it runs"}</span>` : "";
   return `<div class="pairing s-${esc(p.state || "stopped")}">
     <div class="pair-band">
-      <span class="pair-ico">${CAB_LINK}</span>
+      <span class="px cable" role="img" aria-label="${esc(g.host.name)} and ${esc(g.helper.name)}, joined by a cable"></span>
       <span class="pair-what"><b>${head}</b><span class="pair-model" title="${esc(p.model)}">${esc(p.model)}${g.more ? ` <em>+${g.more} more</em>` : ""}</span></span>
       ${splitBarHTML(g.host.name, g.helper.name, 100 - share, share, 0)}
-      <span class="pair-state ${w.cls}">${cabMicro(w.micro, "")}<span>${esc(w.text)}</span>${lent}</span>
+      <span class="pair-state ${w.cls}"><span class="pair-now"><span class="chi-led" data-state="${w.led}"></span><span>${esc(w.text)}</span></span>${lent}</span>
     </div>
-    <div class="pair-body"><div class="pair-cable" aria-hidden="true"><span class="wire"></span><span class="spark"></span><span class="spark late"></span></div>
-      <div class="pair-units">${unitHTML(g.host)}${unitHTML(g.helper)}</div></div>
+    <div class="pair-units">${unitHTML(g.host, tetherHTML(g.host, p))}${unitHTML(g.helper, tetherHTML(g.helper, p))}</div>
   </div>`;
 }
 

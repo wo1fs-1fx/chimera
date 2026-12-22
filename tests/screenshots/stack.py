@@ -21,14 +21,15 @@ MODELS = {
     "llama3.2:3b": dict(size_gb=2.0, params="3.2B", arch="llama", layers=28, heads=24, kv=8, emb=3072, ctx=131072, tps=95, caps=["completion", "tools"]),
     "hydra:1.0": dict(size_gb=2.9, params="4.0B", arch="qwen3", layers=36, heads=32, kv=8, emb=2560, ctx=262144, tps=110, caps=["completion"]),
 }
-MAC_M4PRO = {"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Pro", "ram_gb": 24, "cores": 12, "gpus": [{"name": "16-core GPU", "vram_gb": 24}]}
+MAC_M4PRO = {"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Pro", "ram_gb": 24, "cores": 12, "gpus": [{"name": "16-core GPU", "vram_gb": 24}],
+             "load": {"gpu": 8, "cpu": 6, "mem": 49, "others": 8}}
 DEVICES = [
     dict(key="A", owner="Maya", name="Maya's MacBook", ui=18470, ollama=18434, step_seconds=5,
-         sysinfo={"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16, "gpus": [{"name": "40-core GPU", "vram_gb": 64}]},
+         sysinfo={"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16, "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}},
          models=[("qwen3:32b", True), ("gpt-oss:20b", False), ("hydra:1.0", False), ("llama3.2:3b", False)]),
     dict(key="B", owner="Leo", name="Gaming PC", ui=18471, ollama=18435, step_seconds=3,
          sysinfo={"os": "Windows", "os_version": "Windows 11 Pro", "arch": "amd64", "chip": "Intel(R) Core(TM) i9-13900K", "ram_gb": 64, "cores": 24,
-                  "gpus": [{"name": "NVIDIA GeForce RTX 4090", "vram_gb": 24}]},
+                  "gpus": [{"name": "NVIDIA GeForce RTX 4090", "vram_gb": 24}], "load": {"gpu": 17, "cpu": 9, "mem": 41, "vram": 38, "temp": 52, "others": 3}},
          models=[("qwen3:14b", True), ("gemma3:12b", False)]),
     dict(key="C", owner="Priya", name="Mac mini", ui=18472, ollama=18436, step_seconds=6, sysinfo=MAC_M4PRO,
          models=[("gemma3:12b", True), ("llama3.2:3b", False)]),

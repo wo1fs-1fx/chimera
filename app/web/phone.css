@@ -78,9 +78,8 @@ html.touch .toast { bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px));
     color: var(--silver); font: inherit; font-size: 14px; font-weight: 560; cursor: pointer; -webkit-tap-highlight-color: transparent;
   }
   .mode-pick span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mode-pick svg { width: 15px; height: 15px; flex: none; color: var(--pewter); transition: transform .15s; }
+  .mode-pick .fold { color: var(--pewter); }
   .mode-pick[aria-expanded="true"] { background: var(--panel-2); }
-  .mode-pick[aria-expanded="true"] svg { transform: rotate(180deg); }
   /* your own message keeps to its words; what went with it (files, web results) sits under it */
   .msg.user > .bubble { justify-self: start; }
 }

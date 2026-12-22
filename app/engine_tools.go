@@ -414,6 +414,8 @@ type toolSet struct {
 	skills  map[string]bool // skill files read in this reply (read_skill)
 	// status says what a long call is doing now, on the reply's status line (nil: nowhere).
 	status func(string)
+	// emit tells the reply's page anything else a call has to say while it runs (nil: nobody).
+	emit func(genEvent)
 	// makeFolder makes the chat a folder and keeps it with the chat, for a write in a
 	// chat that has none (nil: it can't, and the write is refused as before).
 	makeFolder func() (string, error)
@@ -479,6 +481,12 @@ func (ts *toolSet) cantLook() string {
 func (ts *toolSet) say(s string) {
 	if ts.status != nil {
 		ts.status(s)
+	}
+}
+
+func (ts *toolSet) tell(ev genEvent) {
+	if ts.emit != nil {
+		ts.emit(ev)
 	}
 }
 

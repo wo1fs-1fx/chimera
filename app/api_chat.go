@@ -360,8 +360,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			// As a message does: an engine typing started gives way, and one still stopping is
 			// waited for, so this one doesn't run into InferSSD's device lock (makeWay).
 			_ = a.engines.makeWay(ctx, id, nil, false)
-			a.engines.Wanted(id)
-			if err := a.engines.Start(ctx, id, nil); err != nil {
+			if err := a.engines.StartByHand(ctx, id); err != nil {
 				log.Printf("engines: %s: %v", id, err)
 			}
 		}()

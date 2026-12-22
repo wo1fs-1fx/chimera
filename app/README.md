@@ -34,9 +34,10 @@ One Go program (standard library only) plus a plain HTML/CSS/JS interface embedd
 | `hubclient.go` | HTTP client for the hub |
 | `chat.go`, `sessions.go` | Chats, stored on the computer that sent them |
 | `api.go`, `api_more.go`, `state.go` | The local API the interface uses (127.0.0.1 only) |
+| `load.go`, `load_other.go`, `load_windows.go` | How hard this computer is working, read every few seconds while it's in a network (ioreg, ps and vm_stat on a Mac; nvidia-smi or the AMD driver, /proc or Windows' own calls on a PC), and how the hub passes over a computer that's busy with something else (`elsewhereLocked`) |
 | `sysinfo.go` | Chip, memory and GPU (NVIDIA through nvidia-smi, AMD through the registry on Windows and amdgpu on Linux) |
 | `web/` | The interface (Archivo font, OFL licence in `web/fonts`) |
-| `packaging/` | Icons, Info.plist, icon generator, `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
+| `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
 
 ## Fit and context
 

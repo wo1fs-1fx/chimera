@@ -48,6 +48,8 @@ type engineAssets struct {
 	ctx  context.Context // the reply's: Stop ends the making (runEngine sets it)
 	jobs []*engineAssetJob
 	used assetBudget // what this reply's earlier make_assets calls took of the Detail
+
+	makers []makerNow // what other computers made for its earlier calls (helper_now.go)
 }
 
 // engineAssetJob is what one make_assets call started.
@@ -92,6 +94,17 @@ func (ea *engineAssets) progress(msg string, f float64) {
 	if ea.gen != nil {
 		ea.gen.emit(genEvent{Type: "assets", Reason: msg, Fraction: f})
 	}
+}
+
+// tellMakers shows what the other computers are making, with what they made for this reply's earlier calls.
+func (ea *engineAssets) tellMakers(now []makerNow) {
+	if ea.gen == nil {
+		return
+	}
+	ea.mu.Lock()
+	before := ea.makers
+	ea.mu.Unlock()
+	ea.gen.emit(genEvent{Type: "makers", Makers: joinMakers(before, now)})
 }
 
 // assetsWords is what an engine is told with a skill that asks for models: its block
@@ -336,7 +349,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			finish: func(ctx context.Context, mesh, photo []byte, fj finishJob, line func(string)) ([]byte, finishFacts, error) {
 				return app.finishAsset(ctx, blender, mesh, photo, fj, line)
 			},
-			progress: ea.progress, spare: ea.spare,
+			progress: ea.progress, spare: ea.spare, tell: ea.tellMakers,
 			onDone: func(j *assetJob) { ea.save(job, j.made) }}
 		if _, ok := app.describeModel(); ok {
 			run.look, run.lookRoom = app.lookAtAsset, app.lookRoom
@@ -370,6 +383,10 @@ func (ea *engineAssets) make(ctx context.Context, job *engineAssetJob, asks []as
 	}
 	defer func() { <-app.charactersTurn }()
 	jobs := job.run.Make(ctx, asks)
+	made := job.run.makersOver()
+	ea.mu.Lock()
+	ea.makers = joinMakers(ea.makers, made)
+	ea.mu.Unlock()
 	job.mu.Lock()
 	defer job.mu.Unlock()
 	for _, j := range jobs {

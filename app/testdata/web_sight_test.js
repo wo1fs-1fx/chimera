@@ -10,6 +10,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const icons = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8"); // chi, the pixel icons
 const line = (p) => { const l = app.split("\n").find((x) => x.startsWith(p)); if (!l) throw new Error(`app.js has moved: no line starting ${JSON.stringify(p)}`); return l; };
 const part = (from, to) => {
   const i = app.indexOf(from), j = app.indexOf(to, i);
@@ -34,9 +35,9 @@ let railList = [], drawn = 0, isOffline = false;
 const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
   toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
-const code = ['"use strict";', "let S = null;",
+const code = ['"use strict";', icons, "let S = null;",
   line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
-  line("const FOLDER_ICON = "), line("const EYE_ICON = "), line("const ctxWordK = "), line("const ctxNum = "), fn("function fmtDur("), fn("function listWords("),
+  line("const FOLDER_ICON = "), line("const EYE_ICON = "), line("const CHI_COMPACT = "), part("const FILE_KINDS = ", "// Whether what's attached can go"), line("const ctxWordK = "), line("const ctxNum = "), fn("function fmtDur("), fn("function listWords("),
   line("const ATTACH_MAX = "), line("const isPicFile = "), line("const extOf = "), line("const SKILL_ICON = "),
   part("// list: [{file, path}], path being where", "// Files dropped, pasted or picked"),
   part("const MODEL_EXT = ", "function removeAttachment("),
@@ -56,6 +57,9 @@ let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
 const has = (html, words, what) => { for (const w of words) check(html.includes(w), `${what}: no ${JSON.stringify(w)} in ${html}`); };
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+// The page without its icons, which are drawings of their own (web/icons.js, since Dec 21 2026 pixel ones):
+// the hashes below are of what the page drew before engines could see, with its icons of then taken out too.
+const bare = (h) => h.replace(/<svg\b[^>]*>.*?<\/svg>/gs, "");
 const count = (s, sub) => s.split(sub).length - 1;
 const sum = (c) => c.repeat(64);
 
@@ -173,7 +177,7 @@ const plain = { role: "user", _session: "c1", attached_in: "/Users/alex/Document
     { path: "x.obj", kind: "3d", bytes: 1e7, turntable: "x-turntable" }, ...frames72("x.obj", "x-turntable"), { path: "x-turntable/poster.webp", kind: "picture", made: "turntable", from: "x.obj" },
     { path: "x-web.glb", kind: "3d", made: "glb", from: "x.obj", bytes: 1e6 }, { path: "photo.heic", kind: "picture", bytes: 900000 }] };
 h = page.attachedHTML(plain);
-check(sha(h) === "1ba9ea6b27fa59d7deb6cfef33f8616cb405628c8fee04de80d8c288614a993a", `a message with no picture shown changed: ${h}`);
+check(sha(bare(h)) === "f09e60663c269bdf73ac1d4ffe20c73a9f11fcd90f27ede78f4ba4b4b182696c", `a message with no picture shown changed: ${h}`);
 check(!h.includes("seen-badge") && !h.includes("att-seen") && !h.includes("/api/files/"), "no eye, no line, no copies");
 
 // ---------- a tool call's picture ----------
@@ -184,7 +188,7 @@ check(h.indexOf("tool-seen") < h.indexOf("</summary>") && h.indexOf("tool-pic") 
 check(!page.roundHTML({ calls: [shot] }, "").includes("tool-pic"), "with no chat to fetch it from, no picture");
 const plainRound = { thinking: "hmm", think_s: 3, text: "Let me look.", calls: [{ name: "read_file", args: { path: "a.txt" }, result: "hello <b>", shown: "Read `a.txt`", secs: 2 }, { name: "look_at", error: true, result: "no room", shown: "Couldn't look at `a.png`" }] };
 h = page.roundHTML(plainRound, "c1");
-check(sha(h) === "231ffb39ddc3b8da8472b8577d6d0ca2390ac1dd46bd03d5da4351f5f0994bdd", `a round with no picture changed: ${h}`);
+check(sha(bare(h)) === "231ffb39ddc3b8da8472b8577d6d0ca2390ac1dd46bd03d5da4351f5f0994bdd", `a round with no picture changed: ${h}`);
 
 // ---------- a pick-up: it filled its window while still thinking and went on (pickup.go) ----------
 const pickUpRound = { thinking: "Row 1\nRow 2 <i>", think_s: 40, pick_up: "[Chimera: your reply to this ran out of room…]\n\n```\nSUMMARY <b>\n```", calls: [] };
@@ -227,7 +231,7 @@ check(Object.values(page.chatParts(true, true)).every((v) => typeof v === "numbe
 // The grid: a row for the pictures only when there are some.
 const vals = { system: 1200, tools: 900, notes: 40, summary: 300, mine: 3000, files: 700, skills: 100, replies: 5000, thinking: 800, calls: 2000, draft: 30 };
 h = page.ctxBreakHTML(vals, 32768);
-check(sha(h) === "55589c2807d9cfe81e8d3c31ed8f1230da8ef6cfc8dc77995b80d9f831ad962b" && page.ctxBreakHTML({ ...vals, pictures: 0 }, 32768) === h, `no pictures: the grid as before: ${h}`);
+check(sha(bare(h)) === "55589c2807d9cfe81e8d3c31ed8f1230da8ef6cfc8dc77995b80d9f831ad962b" && page.ctxBreakHTML({ ...vals, pictures: 0 }, 32768) === h, `no pictures: the grid as before: ${h}`);
 h = page.ctxBreakHTML({ ...vals, pictures: 2098 }, 32768);
 has(h, ["<span>Pictures it's shown</span><b>2.0K</b>", 'title="Pictures it&#39;s shown"'], "a row and squares for the pictures");
 check(h.indexOf("Notes on your files") < h.indexOf("Pictures it") && h.indexOf("Pictures it") < h.indexOf("Skills it was given"), "after the notes on your files");

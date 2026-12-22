@@ -4,12 +4,13 @@
 // shows beside its name when it isn't in a pair.
 "use strict";
 const fs = require("fs"), path = require("path");
-const src = fs.readFileSync(path.join(__dirname, "..", "web", "cable.js"), "utf8");
+const src = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8") + fs.readFileSync(path.join(__dirname, "..", "web", "cable.js"), "utf8"); // icons.js: the pixel icons
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const unitHTML = (d) => `<div class="unit" data-name="${esc(d.name)}"></div>`;
+const unitHTML = (d, icon = "its own icon") => `<div class="unit" data-name="${esc(d.name)}">${icon}</div>`;
+const deviceIcon = (d) => (d.name === "FX1" ? "laptop" : "computer");
 const document = { addEventListener() {}, getElementById() { return null; } };
-const lib = new Function("esc", "unitHTML", "document", "S", src +
-  "\nreturn { pairFit, suggestShare, pairGroups, rackWithPairs, pairStateWords, cableTag, splitBarHTML, pairGroupHTML };")(esc, unitHTML, document, undefined);
+const lib = new Function("esc", "unitHTML", "deviceIcon", "document", "S", src +
+  "\nreturn { pairFit, suggestShare, pairGroups, rackWithPairs, pairStateWords, cableTag, splitBarHTML, pairGroupHTML };")(esc, unitHTML, deviceIcon, document, undefined);
 
 let checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) throw new Error(what); };
@@ -50,7 +51,12 @@ const pairing = html.slice(html.indexOf('<div class="pairing'), html.indexOf('da
 ok(pairing.includes("Working as one") && pairing.includes("Qwen4 35B Q8_0") && pairing.includes("s-ready"), "the band says they work as one");
 ok(pairing.includes("FX2 60%") && pairing.includes("FX1 40%"), "the split: " + pairing);
 ok(pairing.includes("Running · 30.1 tokens a second") || pairing.includes("Running · 30.2 tokens a second"), "its speed");
-ok(pairing.includes("chimera-micro-borrow-onDark.svg") && pairing.includes('class="pair-cable"') && pairing.includes("Shared with the network"), "its animation, its cable and that it's lent");
+ok(pairing.includes('<span class="px cable" role="img" aria-label="FX2 and FX1, joined by a cable"></span>') && pairing.includes('<span class="chi-led" data-state="connected">') && pairing.includes("Shared with the network"), "its still picture, its light and that it's lent");
+ok(/<span class="pair-now"><span class="chi-led" data-state="connected"><\/span><span>Running[^<]*<\/span><\/span><span class="pair-lent">/.test(pairing), "the light stands beside its words, with who may use it under them");
+const outline = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "cable.css"), "utf8").match(/\n\.pairing\.s-ready, \.pairing\.s-starting \{ border-color: rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/).slice(1).map(Number);
+ok(outline.slice(0, 3).map((v) => v.toString(16)).join("") === "b39ddb" && outline[3] > .7, "an outline in the cable's purple holds the two that work as one: " + outline);
+ok(pairing.includes('data-name="FX2"><span class="px tether computer on"></span>') && pairing.includes('data-name="FX1"><span class="px tether laptop on"></span>'), "each computer as what it is, its screen at their work: " + pairing);
+ok(html.slice(0, html.indexOf('<div class="pairing')).includes("its own icon") && !html.slice(html.indexOf('data-name="FX4"')).includes("tether"), "the others keep their icons");
 ok(pairing.indexOf('data-name="FX2"') < pairing.indexOf('data-name="FX1"'), "the computer running it first");
 
 // Resting, starting, a reason it can't run, stopped with an error.
@@ -64,6 +70,9 @@ w = lib.pairStateWords({ state: "error", why: "the layer server stopped" }, "FX2
 ok(w.cls === "brick" && w.micro === "error", "an error: " + JSON.stringify(w));
 html = lib.rackWithPairs([fx3, { ...fx2, pairs: [{ ...fx2.pairs[0], state: "stopped" }] }, fx1]);
 ok(html.includes("Joined by a cable") && !html.includes("Working as one") && html.includes("s-stopped"), "a pair at rest says it's joined, not working");
+ok(html.includes('<span class="px tether computer"></span>') && html.includes('<span class="px tether laptop"></span>'), "and its screens are dark: " + html);
+html = lib.rackWithPairs([{ ...fx2, pairs: [{ ...fx2.pairs[0], state: "starting" }] }, fx1]);
+ok(html.includes('<span class="px tether computer on joining"></span>') && html.includes('<span class="px tether laptop on joining"></span>'), "joining up, they come on slower");
 
 // The helper offline: the two are drawn apart.
 html = lib.rackWithPairs([fx2, { ...fx1, online: false }]);

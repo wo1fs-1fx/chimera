@@ -2,7 +2,7 @@ package main
 
 import (
 	"os/exec"
-	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,28 +42,19 @@ func TestTheVisualMemorysPartsOfThePageAreBuiltIn(t *testing.T) {
 			t.Errorf("index.html has no %s", id)
 		}
 	}
-	js, css := read("app.js"), read("app.css")
+	js, icons := read("app.js"), read("icons.js")
 	from, to := strings.Index(js, "// ---------- the visual memory (vmc_chat.go)"), strings.Index(js, "// ---------- a message's files (Save files) ----------")
 	if from < 0 || to < from {
 		t.Fatal("app.js has no visual memory section where this check looks")
 	}
+	// The icons it draws (web/icons.js): the round dialog's arrows and cross, and the picture a target lacks.
 	section := js[from:to]
-	named := map[string]bool{}
-	for _, m := range regexp.MustCompile(`icons/(chimera-[A-Za-z0-9${}-]+\.svg)`).FindAllStringSubmatch(section+css, -1) {
-		name := m[1]
-		if strings.Contains(name, "${icon}") { // the round dialog's arrows: one name for both
-			named[strings.Replace(name, "${icon}", "left", 1)] = true
-			named[strings.Replace(name, "${icon}", "right", 1)] = true
-			continue
+	for name, asks := range map[string]string{"arrow-left": `chi("arrow-" + icon)`, "arrow-right": `chi("arrow-" + icon)`, "close": "CHI_CLOSE", "image": `chi("image"`} {
+		if !strings.Contains(section, asks) {
+			t.Errorf("the visual memory doesn't draw %s", asks)
 		}
-		named[name] = true
-	}
-	if len(named) < 4 {
-		t.Fatalf("the visual memory names %d icons, want at least 4: %v", len(named), named)
-	}
-	for name := range named {
-		if _, err := webFS.ReadFile("web/icons/" + name); err != nil {
-			t.Errorf("icons/%s isn't built in: %v", name, err)
+		if !strings.Contains(icons, "\n  "+strconv.Quote(name)+": ") {
+			t.Errorf("icons.js has no %s", name)
 		}
 	}
 }

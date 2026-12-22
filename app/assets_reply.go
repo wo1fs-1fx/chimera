@@ -157,7 +157,8 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			finish: func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
 				return g.app.finishAsset(ctx, blender, mesh, photo, job, line)
 			},
-			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) }}
+			progress: func(msg string, f float64) { gen.emit(genEvent{Type: "status", Reason: msg, Fraction: f}) },
+			tell:     func(now []makerNow) { gen.emit(genEvent{Type: "makers", Makers: now}) }}
 		if _, ok := g.app.describeModel(); ok {
 			run.look, run.lookRoom = g.app.lookAtAsset, g.app.lookRoom
 		}
@@ -167,6 +168,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			}
 		}
 		jobs = run.Make(ctx, toMake)
+		run.makersOver()
 	}
 	byName := map[string]*assetJob{}
 	var where []string

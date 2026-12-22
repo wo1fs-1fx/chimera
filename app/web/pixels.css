@@ -1,0 +1,143 @@
+/* pixels.css: the pages' 8-bit parts (the user's ask, Dec 21 2026: blocks in place of the glowing dots, the
+   design kit's icons in place of the thin lines). A light is 3 × 3 blocks, a shape of its own for each state,
+   so its colour isn't needed to tell it; whatever moves steps a whole block at a time, and nothing glows,
+   fades or glides. With reduced motion each stops on a frame that still says what it is. Loaded last. */
+/* made: begin (packaging/make_pixels.py writes this part) */
+:root {
+  --l-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h3v3h-3zM4 0h3v3h-3zM8 0h3v3h-3zM0 4h3v3h-3zM4 4h3v3h-3zM8 4h3v3h-3zM0 8h3v3h-3zM4 8h3v3h-3zM8 8h3v3h-3z'/%3E%3C/svg%3E");
+  --s-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM0 3h2v2h-2zM3 3h2v2h-2zM6 3h2v2h-2zM0 6h2v2h-2zM3 6h2v2h-2zM6 6h2v2h-2z'/%3E%3C/svg%3E");
+  --l-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h3v3h-3zM4 0h3v3h-3zM8 0h3v3h-3zM8 4h3v3h-3zM8 8h3v3h-3zM4 8h3v3h-3zM0 8h3v3h-3zM0 4h3v3h-3z' opacity='0.4'/%3E%3C/svg%3E");
+  --s-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2zM3 6h2v2h-2zM0 6h2v2h-2zM0 3h2v2h-2z' opacity='0.4'/%3E%3C/svg%3E");
+  --l-idle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M4 4h3v3h-3z'/%3E%3Cpath d='M0 0h3v3h-3zM4 0h3v3h-3zM8 0h3v3h-3zM8 4h3v3h-3zM8 8h3v3h-3zM4 8h3v3h-3zM0 8h3v3h-3zM0 4h3v3h-3z' opacity='0.4'/%3E%3C/svg%3E");
+  --s-idle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 3h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2zM3 6h2v2h-2zM0 6h2v2h-2zM0 3h2v2h-2z' opacity='0.4'/%3E%3C/svg%3E");
+  --l-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M4 0h3v3h-3zM0 4h3v3h-3zM4 4h3v3h-3zM8 4h3v3h-3zM4 8h3v3h-3z'/%3E%3Cpath d='M0 0h3v3h-3zM8 0h3v3h-3zM0 8h3v3h-3zM8 8h3v3h-3z' opacity='0.3'/%3E%3C/svg%3E");
+  --s-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 0h2v2h-2zM0 3h2v2h-2zM3 3h2v2h-2zM6 3h2v2h-2zM3 6h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM6 0h2v2h-2zM0 6h2v2h-2zM6 6h2v2h-2z' opacity='0.3'/%3E%3C/svg%3E");
+  --l-err: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h3v3h-3zM8 0h3v3h-3zM4 4h3v3h-3zM0 8h3v3h-3zM8 8h3v3h-3z'/%3E%3Cpath d='M4 0h3v3h-3zM0 4h3v3h-3zM8 4h3v3h-3zM4 8h3v3h-3z' opacity='0.25'/%3E%3C/svg%3E");
+  --s-err: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM6 0h2v2h-2zM3 3h2v2h-2zM0 6h2v2h-2zM6 6h2v2h-2z'/%3E%3Cpath d='M3 0h2v2h-2zM0 3h2v2h-2zM6 3h2v2h-2zM3 6h2v2h-2z' opacity='0.25'/%3E%3C/svg%3E");
+  --l-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h3v3h-3zM8 0h3v3h-3zM0 4h3v3h-3zM8 4h3v3h-3zM0 8h3v3h-3zM8 8h3v3h-3z'/%3E%3Cpath d='M4 0h3v3h-3zM4 4h3v3h-3zM4 8h3v3h-3z' opacity='0.25'/%3E%3C/svg%3E");
+  --s-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM6 0h2v2h-2zM0 3h2v2h-2zM6 3h2v2h-2zM0 6h2v2h-2zM6 6h2v2h-2z'/%3E%3Cpath d='M3 0h2v2h-2zM3 3h2v2h-2zM3 6h2v2h-2z' opacity='0.25'/%3E%3C/svg%3E");
+  --l-wait: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 11' shape-rendering='crispEdges'%3E%3Cpath d='M4 4h3v3h-3zM15 4h3v3h-3z'/%3E%3Cpath d='M0 0h3v3h-3zM4 0h3v3h-3zM8 0h3v3h-3zM8 4h3v3h-3zM8 8h3v3h-3zM4 8h3v3h-3zM0 8h3v3h-3zM0 4h3v3h-3zM11 0h3v3h-3zM15 0h3v3h-3zM19 0h3v3h-3zM19 4h3v3h-3zM19 8h3v3h-3zM15 8h3v3h-3zM11 8h3v3h-3zM11 4h3v3h-3zM22 0h3v3h-3zM26 0h3v3h-3zM30 0h3v3h-3zM30 4h3v3h-3zM30 8h3v3h-3zM26 8h3v3h-3zM22 8h3v3h-3zM22 4h3v3h-3zM33 0h3v3h-3zM37 0h3v3h-3zM41 0h3v3h-3zM41 4h3v3h-3zM41 8h3v3h-3zM37 8h3v3h-3zM33 8h3v3h-3zM33 4h3v3h-3z' opacity='0.4'/%3E%3Cpath d='M26 4h3v3h-3zM37 4h3v3h-3z' opacity='0.15'/%3E%3C/svg%3E");
+  --s-wait: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 3h2v2h-2zM11 3h2v2h-2z'/%3E%3Cpath d='M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2zM3 6h2v2h-2zM0 6h2v2h-2zM0 3h2v2h-2zM8 0h2v2h-2zM11 0h2v2h-2zM14 0h2v2h-2zM14 3h2v2h-2zM14 6h2v2h-2zM11 6h2v2h-2zM8 6h2v2h-2zM8 3h2v2h-2zM16 0h2v2h-2zM19 0h2v2h-2zM22 0h2v2h-2zM22 3h2v2h-2zM22 6h2v2h-2zM19 6h2v2h-2zM16 6h2v2h-2zM16 3h2v2h-2zM24 0h2v2h-2zM27 0h2v2h-2zM30 0h2v2h-2zM30 3h2v2h-2zM30 6h2v2h-2zM27 6h2v2h-2zM24 6h2v2h-2zM24 3h2v2h-2z' opacity='0.4'/%3E%3Cpath d='M19 3h2v2h-2zM27 3h2v2h-2z' opacity='0.15'/%3E%3C/svg%3E");
+  --l-load: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 88 11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h3v3h-3zM15 0h3v3h-3zM30 0h3v3h-3zM41 4h3v3h-3zM52 8h3v3h-3zM59 8h3v3h-3zM66 8h3v3h-3zM77 4h3v3h-3z'/%3E%3Cpath d='M0 4h3v3h-3zM11 0h3v3h-3zM26 0h3v3h-3zM41 0h3v3h-3zM52 4h3v3h-3zM63 8h3v3h-3zM70 8h3v3h-3zM77 8h3v3h-3z' opacity='0.7'/%3E%3Cpath d='M0 8h3v3h-3zM11 4h3v3h-3zM22 0h3v3h-3zM37 0h3v3h-3zM52 0h3v3h-3zM63 4h3v3h-3zM74 8h3v3h-3zM81 8h3v3h-3z' opacity='0.5'/%3E%3Cpath d='M4 8h3v3h-3zM11 8h3v3h-3zM22 4h3v3h-3zM33 0h3v3h-3zM48 0h3v3h-3zM63 0h3v3h-3zM74 4h3v3h-3zM85 8h3v3h-3z' opacity='0.35'/%3E%3Cpath d='M4 0h3v3h-3zM8 0h3v3h-3zM8 4h3v3h-3zM8 8h3v3h-3zM19 0h3v3h-3zM19 4h3v3h-3zM19 8h3v3h-3zM15 8h3v3h-3zM30 4h3v3h-3zM30 8h3v3h-3zM26 8h3v3h-3zM22 8h3v3h-3zM41 8h3v3h-3zM37 8h3v3h-3zM33 8h3v3h-3zM33 4h3v3h-3zM44 0h3v3h-3zM48 8h3v3h-3zM44 8h3v3h-3zM44 4h3v3h-3zM55 0h3v3h-3zM59 0h3v3h-3zM55 8h3v3h-3zM55 4h3v3h-3zM66 0h3v3h-3zM70 0h3v3h-3zM74 0h3v3h-3zM66 4h3v3h-3zM77 0h3v3h-3zM81 0h3v3h-3zM85 0h3v3h-3zM85 4h3v3h-3z' opacity='0.22'/%3E%3C/svg%3E");
+  --s-load: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v2h-2zM11 0h2v2h-2zM22 0h2v2h-2zM30 3h2v2h-2zM38 6h2v2h-2zM43 6h2v2h-2zM48 6h2v2h-2zM56 3h2v2h-2z'/%3E%3Cpath d='M0 3h2v2h-2zM8 0h2v2h-2zM19 0h2v2h-2zM30 0h2v2h-2zM38 3h2v2h-2zM46 6h2v2h-2zM51 6h2v2h-2zM56 6h2v2h-2z' opacity='0.7'/%3E%3Cpath d='M0 6h2v2h-2zM8 3h2v2h-2zM16 0h2v2h-2zM27 0h2v2h-2zM38 0h2v2h-2zM46 3h2v2h-2zM54 6h2v2h-2zM59 6h2v2h-2z' opacity='0.5'/%3E%3Cpath d='M3 6h2v2h-2zM8 6h2v2h-2zM16 3h2v2h-2zM24 0h2v2h-2zM35 0h2v2h-2zM46 0h2v2h-2zM54 3h2v2h-2zM62 6h2v2h-2z' opacity='0.35'/%3E%3Cpath d='M3 0h2v2h-2zM6 0h2v2h-2zM6 3h2v2h-2zM6 6h2v2h-2zM14 0h2v2h-2zM14 3h2v2h-2zM14 6h2v2h-2zM11 6h2v2h-2zM22 3h2v2h-2zM22 6h2v2h-2zM19 6h2v2h-2zM16 6h2v2h-2zM30 6h2v2h-2zM27 6h2v2h-2zM24 6h2v2h-2zM24 3h2v2h-2zM32 0h2v2h-2zM35 6h2v2h-2zM32 6h2v2h-2zM32 3h2v2h-2zM40 0h2v2h-2zM43 0h2v2h-2zM40 6h2v2h-2zM40 3h2v2h-2zM48 0h2v2h-2zM51 0h2v2h-2zM54 0h2v2h-2zM48 3h2v2h-2zM56 0h2v2h-2zM59 0h2v2h-2zM62 0h2v2h-2zM62 3h2v2h-2z' opacity='0.22'/%3E%3C/svg%3E");
+  --l-busy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 11' shape-rendering='crispEdges'%3E%3Cpath d='M4 4h3v3h-3zM15 0h3v3h-3zM11 4h3v3h-3zM19 4h3v3h-3zM15 8h3v3h-3zM22 0h3v3h-3zM30 0h3v3h-3zM22 8h3v3h-3zM30 8h3v3h-3z'/%3E%3Cpath d='M15 4h3v3h-3zM26 0h3v3h-3zM22 4h3v3h-3zM30 4h3v3h-3zM26 8h3v3h-3zM33 0h3v3h-3zM41 0h3v3h-3zM33 8h3v3h-3zM41 8h3v3h-3z' opacity='0.5'/%3E%3Cpath d='M0 0h3v3h-3zM4 0h3v3h-3zM8 0h3v3h-3zM0 4h3v3h-3zM8 4h3v3h-3zM0 8h3v3h-3zM4 8h3v3h-3zM8 8h3v3h-3zM11 0h3v3h-3zM19 0h3v3h-3zM11 8h3v3h-3zM19 8h3v3h-3zM26 4h3v3h-3zM37 0h3v3h-3zM33 4h3v3h-3zM37 4h3v3h-3zM41 4h3v3h-3zM37 8h3v3h-3z' opacity='0.3'/%3E%3C/svg%3E");
+  --s-busy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 8' shape-rendering='crispEdges'%3E%3Cpath d='M3 3h2v2h-2zM11 0h2v2h-2zM8 3h2v2h-2zM14 3h2v2h-2zM11 6h2v2h-2zM16 0h2v2h-2zM22 0h2v2h-2zM16 6h2v2h-2zM22 6h2v2h-2z'/%3E%3Cpath d='M11 3h2v2h-2zM19 0h2v2h-2zM16 3h2v2h-2zM22 3h2v2h-2zM19 6h2v2h-2zM24 0h2v2h-2zM30 0h2v2h-2zM24 6h2v2h-2zM30 6h2v2h-2z' opacity='0.5'/%3E%3Cpath d='M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM0 3h2v2h-2zM6 3h2v2h-2zM0 6h2v2h-2zM3 6h2v2h-2zM6 6h2v2h-2zM8 0h2v2h-2zM14 0h2v2h-2zM8 6h2v2h-2zM14 6h2v2h-2zM19 3h2v2h-2zM27 0h2v2h-2zM24 3h2v2h-2zM27 3h2v2h-2zM30 3h2v2h-2zM27 6h2v2h-2z' opacity='0.3'/%3E%3C/svg%3E");
+  --fold-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M2 1h1v1h-1zM2 2h2v1h-2zM2 3h3v1h-3zM2 4h4v1h-4zM2 5h3v1h-3zM2 6h2v1h-2zM2 7h1v1h-1z'/%3E%3C/svg%3E");
+  --fold-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M1 2h7v1h-7zM2 3h5v1h-5zM3 4h3v1h-3zM4 5h1v1h-1z'/%3E%3C/svg%3E");
+  --fold-menu: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%238f969d' d='M1 2h7v1h-7zM2 3h5v1h-5zM3 4h3v1h-3zM4 5h1v1h-1z'/%3E%3C/svg%3E");
+  --i-defrag: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Cpath fill='%23c7b8e6' d='M1 1h3v3h-3zM5 1h3v3h-3zM9 1h3v3h-3zM13 1h3v3h-3z'/%3E%3Cpath fill='%23c7b8e6' opacity='0.7' d='M1 5h3v3h-3zM9 5h3v3h-3zM13 5h3v3h-3zM5 9h3v3h-3z'/%3E%3Cpath fill='%23c7b8e6' opacity='0.4' d='M13 9h3v3h-3zM1 13h3v3h-3zM9 13h3v3h-3z'/%3E%3C/svg%3E");
+}
+/* made: end */
+
+/* ---------- icons (icons.js) ---------- */
+.chi { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: -3px; fill: currentColor; stroke: none; shape-rendering: crispEdges; }
+.chi-a { fill: var(--ice); }
+.chi.flip { transform: scaleX(-1); }
+
+/* ---------- lights ----------
+   11 px, and 8 px in the small places: a block is a whole number of pixels at both. --l and --s are a
+   state's drawing at each size, --lc its colour. */
+.led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
+  --n: 11px; display: inline-block; flex: none; width: var(--n); height: var(--n); background: var(--lc, var(--pewter));
+  -webkit-mask: var(--l, var(--l-off)) 0 0 / auto 100% no-repeat; mask: var(--l, var(--l-off)) 0 0 / auto 100% no-repeat;
+}
+.led.ice, .chi-led[data-state="connected"], .chi-led[data-state="ok"] { --l: var(--l-on); --s: var(--s-on); --lc: var(--ice); }
+.led.amber, .chi-led[data-state="warning"] { --l: var(--l-warn); --s: var(--s-warn); --lc: var(--amber); }
+.led.brick, .chi-led[data-state="error"] { --l: var(--l-err); --s: var(--s-err); --lc: var(--brick); }
+.chi-led[data-state="idle"] { --l: var(--l-idle); --s: var(--s-idle); --lc: var(--ice); }
+.chi-led[data-state="paused"] { --l: var(--l-pause); --s: var(--s-pause); }
+.led.ice.pulse, .chi-led[data-state="busy"] { --l: var(--l-busy); --s: var(--s-busy); --lc: var(--ice); animation: light-4 1s steps(4) infinite; } /* at work */
+.led.amber.pulse, .chi-led[data-state="loading"] { --l: var(--l-load); --s: var(--s-load); animation: light-8 .8s steps(8) infinite; } /* on its way */
+.chi-led[data-state="loading"] { --lc: var(--ice); }
+.chi-led[data-state="waiting"] { --l: var(--l-wait); --s: var(--s-wait); animation: light-4 1.2s steps(4) infinite; }
+@keyframes light-4 { to { -webkit-mask-position: calc(var(--n) * -4) 0; mask-position: calc(var(--n) * -4) 0; } }
+@keyframes light-8 { to { -webkit-mask-position: calc(var(--n) * -8) 0; mask-position: calc(var(--n) * -8) 0; } }
+.chat-row .led, .msg .meta .led, .engine-line .led, .rail .led, .checks li .led, .steps li .led, .plan-checks li .led, .vmc-back .led,
+.vmc-dlg .vd-back .led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
+  --n: 8px; -webkit-mask-image: var(--s, var(--s-off)); mask-image: var(--s, var(--s-off));
+}
+.cab-head .chi-led, .drv-head .chi-led { --n: 11px; -webkit-mask-image: var(--l, var(--l-off)); mask-image: var(--l, var(--l-off)); }
+.chip .dot { --s: var(--s-on); --lc: var(--ice); } /* a model in memory */
+.task-badge:not(.cmd-chip)::before { content: ""; --s: var(--s-on); --lc: currentColor; }
+.mode-badge::before { --lc: var(--pewter); }
+/* A helper's, in its own colour (app.js's helperHue) */
+.hl-dot, .helpers-dot { --s: var(--s-on); --lc: rgb(var(--h)); }
+.hl-dot { --l: var(--l-on); --n: 11px; -webkit-mask-image: var(--l); mask-image: var(--l); } /* as big as a screen's (screens.js) */
+.helper.st-running .hl-dot { --l: var(--l-busy); animation: light-4 1s steps(4) infinite; }
+.helper.st-waiting .hl-dot { --l: var(--l-wait); animation: light-4 1.2s steps(4) infinite; }
+.helper.st-failed .hl-dot { --l: var(--l-err); --lc: var(--brick); }
+.helper.st-ended .hl-dot { --l: var(--l-off); }
+
+/* ---------- fold arrows ---------- */
+.fold, details.think > summary::before, details.tool-call > summary::after, .rail-sec > summary::after, .cc-fold::after,
+.att-told > summary::before, .cn-part > summary::before, .check-out > summary::before, .docs-skipped > summary::before {
+  content: ""; display: inline-block; flex: none; width: 8px; height: 8px; background: currentColor;
+  -webkit-mask: var(--fold-right) center / 8px no-repeat; mask: var(--fold-right) center / 8px no-repeat;
+}
+.group:not(.folded) .group-toggle .fold, details[open] > summary::before, details[open] > summary::after, .cc-fold[aria-expanded="true"]::after,
+.mode-pick .fold { -webkit-mask-image: var(--fold-down); mask-image: var(--fold-down); }
+.att-told > summary, .cn-part > summary, .check-out > summary, .docs-skipped > summary { list-style: none; }
+.att-told > summary::-webkit-details-marker, .cn-part > summary::-webkit-details-marker, .check-out > summary::-webkit-details-marker, .docs-skipped > summary::-webkit-details-marker { display: none; }
+.att-told > summary::before, .cn-part > summary::before, .check-out > summary::before, .docs-skipped > summary::before { margin-right: 8px; opacity: .8; }
+
+/* ---------- how full the window is: 12 blocks, like a clock's hours ---------- */
+.ctx-mini svg { width: 14px; height: 14px; flex: none; shape-rendering: crispEdges; }
+.ctx-mini rect { fill: var(--edge); }
+.ctx-mini rect.on { fill: var(--ice); }
+.ctx-mini.tight rect.on { fill: var(--amber); }
+.ctx-mini.full rect.on { fill: var(--brick); }
+
+/* ---------- flipbooks (icons/px-*.png): a row of frames, a block a pixel ---------- */
+.px { flex: none; display: block; background-repeat: no-repeat; image-rendering: pixelated; }
+.px.defrag { width: 92px; height: 40px; background: url("icons/px-defrag.png") 0 0 / auto 40px no-repeat; animation: px-defrag 3.08s steps(14) infinite; } /* a chat's blocks, read one after another; .grow puts them back */
+.room-anim.grow .px.defrag { animation-direction: reverse; }
+@keyframes px-defrag { to { background-position-x: -1288px; } }
+/* A cable pair (cable.js): two computers and a cable still apart, and each of the pair's own computers, drawn as
+   every other computer's icon is, the other's work filling its screen while they work as one. */
+.px.cable { width: 88px; height: 26px; background-image: url("icons/px-cable-out.png"); background-size: auto 26px; }
+.px.tether { width: 32px; height: 32px; align-self: start; background-image: url("icons/px-tether-laptop.png"); background-size: auto 32px; }
+.px.tether.computer { background-image: url("icons/px-tether-computer.png"); }
+.px.tether.on { background-position-x: -32px; animation: px-tether .96s steps(12) infinite; }
+.px.tether.on.joining { animation-duration: 1.92s; }
+.pair-units .unit + .unit .px.tether.on { animation-delay: -.48s; }
+@keyframes px-tether { to { background-position-x: -416px; } }
+.pic.finding .pic-box::before { content: ""; width: 42px; height: 30px; background: url("icons/px-picture.png") no-repeat; image-rendering: pixelated; animation: px-picture 1.8s steps(12) infinite; } /* a picture on its way */
+@keyframes px-picture { to { background-position-x: -504px; } }
+@media (prefers-reduced-motion: reduce) {
+  .px.defrag { background-position-x: -552px; }
+  .px.tether.on { background-position-x: -256px; }
+  .pic.finding .pic-box::before { background-position-x: -420px; }
+}
+
+/* ---------- bars: a download, a job, a window: rows of blocks ---------- */
+.pull-bar, .ctx-bar, .plugin-progress, .bal .track {
+  height: 8px; background: #2f343a; overflow: hidden;
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px);
+  mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px);
+}
+
+/* ---------- sliders: a block on a row of them, lit as far as it is (--at, app.js's slideFill) ---------- */
+input[type="range"] {
+  --slot: #1b1e21; /* what's behind it, between its blocks */
+  --row: repeating-linear-gradient(90deg, transparent 0 4px, var(--slot) 4px 6px), linear-gradient(var(--ice) 0 0) 0 0 / var(--at, 0%) 100% no-repeat, #2f343a;
+  appearance: none; -webkit-appearance: none; height: 20px; margin: 0; background: none; cursor: pointer;
+}
+.dialog input[type="range"] { --slot: #212529; }
+input[type="range"]::-webkit-slider-runnable-track { height: 8px; background: var(--row); }
+input[type="range"]::-moz-range-track { height: 8px; background: var(--row); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 16px; margin-top: -4px; background: var(--silver); box-shadow: 0 0 0 2px var(--slot); }
+input[type="range"]::-moz-range-thumb { width: 10px; height: 16px; border: 0; border-radius: 0; background: var(--silver); box-shadow: 0 0 0 2px var(--slot); }
+html.touch input[type="range"] { height: 40px; }
+html.touch input[type="range"]::-webkit-slider-thumb { width: 16px; height: 24px; margin-top: -8px; }
+
+/* ---------- how hard a computer is working (app.js's loadHTML), beside its name ---------- */
+.load { flex: none; display: inline-flex; gap: 12px; margin-left: auto; font-size: 13px; font-weight: 500; font-stretch: 100%; line-height: 1; font-variant-numeric: tabular-nums; }
+.load:empty { display: none; }
+.reading { display: inline-flex; align-items: center; gap: 5px; color: var(--ice); }
+.reading .chi { color: var(--pewter); vertical-align: 0; }
+.reading > span { min-width: 28px; } /* two digits and the sign, so its icon stays put as it changes */
+.reading small { margin-left: 1px; font-size: 10.5px; opacity: .7; }
+.reading.warm, .reading.warm .chi { color: #f0a04b; }
+.reading.hot, .reading.hot .chi { color: #f2614f; }
+@media (max-width: 900px) { .load { margin-left: 0; } .unit .name .nm { margin-right: 6px; max-width: calc(100% - 25px); } } /* right after the name, or under it */
+.unit .elsewhere { display: block; margin-top: 2px; color: var(--amber); font-size: 11.5px; line-height: 1.3; }

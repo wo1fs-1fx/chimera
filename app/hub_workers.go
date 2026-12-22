@@ -81,7 +81,7 @@ func (h *Hub) workerCostLocked(d *hubDevice, m ModelInfo) float64 {
 // taskStepsOnLocked is how many of st's task's worker steps went to device id.
 // workerScoreLocked is what fits ranks a worker step by: higher is better.
 func (h *Hub) workerScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 {
-	return -h.workerCostLocked(d, m) - workerSpreadCost*float64(min(h.taskStepsOnLocked(st, d.ID), workerSpreadMax))
+	return -slowedBy(h.workerCostLocked(d, m), h.elsewhereLocked(d)) - workerSpreadCost*float64(min(h.taskStepsOnLocked(st, d.ID), workerSpreadMax))
 }
 
 // workerAboutToAskLocked says whether a computer that's free but not asking for

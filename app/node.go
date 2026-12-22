@@ -350,6 +350,7 @@ func (n *Node) heartbeat() {
 	hb.Models = n.lentModels()
 	hb.Profile = n.lentProfile()
 	hb.Cable, hb.Pairs = n.app.cable.Report()
+	hb.Load = n.app.load.Now()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}

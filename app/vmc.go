@@ -2411,10 +2411,11 @@ func vmcLock(ctx context.Context, dir string) (unlock func(), err error) {
 	deadline := time.Now().Add(vmcLockWait)
 	for {
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o644)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("couldn't open the visual memory's lock: %w", errVMCGone)
-		}
 		if err != nil {
+			// A folder taken away at this very moment: macOS answers "invalid argument" about half the time.
+			if _, e := os.Stat(dir); errors.Is(err, fs.ErrNotExist) || errors.Is(e, fs.ErrNotExist) {
+				err = errVMCGone
+			}
 			return nil, fmt.Errorf("couldn't open the visual memory's lock: %w", err)
 		}
 		got, err := vmcTryLockFile(f)

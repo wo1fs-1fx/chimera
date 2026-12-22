@@ -1634,6 +1634,47 @@ func TestAVMCInitGoesOnWhenAFailedInitTookItsFolder(t *testing.T) {
 	}
 }
 
+// A lock asked for as its folder is taken away says the folder went, so the init starts again, however the
+// system words it (macOS says "invalid argument" about half the time).
+func TestAVMCLockWhoseFolderGoesSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't take away a folder with a file open in it, so there it never goes")
+	}
+	root := t.TempDir()
+	for i := range 300 {
+		top := filepath.Join(root, fmt.Sprint(i))
+		dir := filepath.Join(top, "vmc")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gone := make(chan struct{})
+		go func() {
+			defer close(gone)
+			for range 500 { // the lock's file may be made again meanwhile
+				os.RemoveAll(top)
+				if _, err := os.Lstat(top); errors.Is(err, os.ErrNotExist) {
+					return
+				}
+			}
+		}()
+		for there := true; there; {
+			unlock, err := vmcLock(context.Background(), dir)
+			if err == nil {
+				unlock()
+			} else if !errors.Is(err, errVMCGone) {
+				t.Fatalf("try %d: %v", i, err)
+			}
+			select {
+			case <-gone:
+				there = false
+			default:
+				there = err == nil
+			}
+		}
+		<-gone
+	}
+}
+
 // What a renderer couldn't do (its facts' notes) is said in the round, where the brief and ledger.md read it,
 // and only once: the next round, whose facts say the same, doesn't say it again.
 func TestAVMCRenderersNotesAreSaidOnceInTheRound(t *testing.T) {

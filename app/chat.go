@@ -68,6 +68,12 @@ type genEvent struct {
 	// carries the summary as soon as it's kept (Compaction), so the page marks it at once.
 	Phase      string      `json:"phase,omitempty"`
 	Compaction *Compaction `json:"compaction,omitempty"`
+	// What the helpers do right now, for their small screens in the page's Helpers panel (helper_now.go):
+	// Doing, with a "jobs" event, by job; Makers, the other computers making things for a game ("makers");
+	// Asking, the question one is answering ("asking"; none: it's answered).
+	Doing  map[string]string `json:"doing,omitempty"`
+	Makers []makerNow        `json:"makers,omitempty"`
+	Asking *askNow           `json:"asking,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -105,6 +111,10 @@ type generation struct {
 	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
+	helpers    struct { // what its helpers do now (helper_now.go), for a window that opens the chat meanwhile
+		jobs, asking genEvent
+		makers       []makerNow
+	}
 	pics       *attachPrep  // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
 	drawn      string       // the words a Head that can only draw got for the picture above (picture_above.go)
 	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
@@ -1196,6 +1206,12 @@ func (gen *generation) emit(ev genEvent) {
 		gen.statusMsg, gen.fraction, gen.statusPh = ev.Reason, ev.Fraction, ev.Phase
 	case "assets":
 		gen.assetsMsg, gen.assetsFrac = ev.Reason, ev.Fraction
+	case "jobs":
+		gen.helpers.jobs = ev
+	case "asking":
+		gen.helpers.asking = ev
+	case "makers":
+		gen.helpers.makers = ev.Makers
 	case "file":
 		if ev.File != nil {
 			gen.files = append(gen.files, *ev.File)
@@ -1247,6 +1263,15 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	}
 	if len(gen.rounds) > 0 {
 		replay = append(replay, genEvent{Type: "rounds", GenID: gen.id, Rounds: append([]ToolRound(nil), gen.rounds...)})
+	}
+	if gen.helpers.jobs.Reason != "" && gen.final == nil {
+		replay = append(replay, gen.helpers.jobs)
+	}
+	if gen.helpers.asking.Asking != nil && gen.final == nil {
+		replay = append(replay, gen.helpers.asking)
+	}
+	if len(gen.helpers.makers) > 0 {
+		replay = append(replay, genEvent{Type: "makers", GenID: gen.id, Makers: gen.helpers.makers})
 	}
 	if gen.content.Len() > 0 || gen.thinking.Len() > 0 {
 		d := genEvent{Type: "delta", GenID: gen.id, Content: gen.content.String(), Thinking: gen.thinking.String()}
@@ -1534,7 +1559,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
-	pictures, drawn, jobs := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs
+	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
 	var edit pageEditJob
 	if gen.edit != nil {
 		edit = *gen.edit
@@ -1565,6 +1590,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			m.Rounds = rounds
 			m.PageCheck = pageCheck
 			m.Pictures = pictures
+			m.Makers = makers
 			if i > 0 && len(s.Messages[i-1].DocHits) > 0 {
 				m.Cites, _ = docCites(content, len(s.Messages[i-1].DocHits))
 			}

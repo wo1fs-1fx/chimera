@@ -5,16 +5,21 @@
 "use strict";
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const icons = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8"); // chi, the pixel icons
 const line = (start) => app.split("\n").find((l) => l.startsWith(start));
-const pre = [line("const esc = "), line("const plural = "), line("const fmtNum = ")];
+const lw = app.indexOf("function listWords(items) {"), lwEnd = app.indexOf("\n}\n", lw) + 3;
+const pre = [app.slice(lw, lwEnd), line("const esc = "), line("const plural = "), line("const fmtNum = "), line("const normModel = "), line("const shortModel = ")];
 const from = app.indexOf("// The Helpers panel (Dec 21 2026"), to = app.indexOf("// End of the Helpers panel.");
 const tl = app.indexOf("function toolLineHTML(s) {"), tlEnd = app.indexOf("\n}\n", tl) + 3;
 const fd = app.indexOf("function fmtDur(s) {"), fdEnd = app.indexOf("\n}\n", fd) + 3;
-if (pre.some((l) => !l) || from < 0 || to < from || tl < 0 || fd < 0) throw new Error("app.js has moved: the Helpers panel's parts aren't where this check looks");
+const di = app.indexOf("function deviceIcon(d) {"), diEnd = app.indexOf("\n}\n", di) + 3;
+if (pre.some((l) => !l) || from < 0 || to < from || tl < 0 || fd < 0 || di < 0) throw new Error("app.js has moved: the Helpers panel's parts aren't where this check looks");
 const pc = (name, id = name) => ({ id, name });
 const S = { device: pc("FX3"), network: { devices: [pc("FX4"), pc("FX3"), pc("FX1"), pc("FX2")] } }, chat = { current: "c1" };
-const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE } = new Function("S", "chat", pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(from, to)
-  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE };")(S, chat);
+const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
+  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue };")(S, chat);
+
+const chi = new Function(icons + "\nreturn chi;")();
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -75,7 +80,18 @@ const h = helpersHTML(m, rows), said = (x) => x.replace(/<[^>]*>/g, "");
 check(h.includes("<b>Helpers</b>") && said(h).includes("3 jobs and 2 questions on FX2, FX1, FX4"), "its head says how many and where: " + said(h).slice(0, 300));
 check(h.includes("3 done, 1 not done, 1 not waited for"), "and how they stand: " + h.slice(0, 400));
 check((h.match(/class="helper st-/g) || []).length === 5, "a row each");
-check(h.includes("qwen4-35b-a3b-q4 on FX2") && h.includes("6,012 tokens at 50.2 a second") && h.includes("saved as <code>src/terrain.js</code> (240 lines)"), "who did it, how much and where it went");
+// A row says it in two lines (the user's pick, Dec 21 2026): the computer's icon, who and with which model, what it
+// does; on the right how it goes and the one fact that says most. The rest shows when it's opened.
+const rowOf = (html, key) => { const i = html.indexOf(`data-helper="${key}"`), r = html.slice(i, html.indexOf("</details>", i)), j = r.indexOf("</summary>"); return { top: r.slice(0, j), more: r.slice(j) }; };
+{
+  const t = rowOf(h, "job:terrain"), c = rowOf(h, "job:critic"), q = rowOf(h, "ask:0"), bad = rowOf(h, "ask:1");
+  check(t.top.includes('<b class="hl-who">FX2</b><span class="hl-model">qwen4-35b-a3b-q4</span>') && t.top.includes('<span class="hl-state">done · 4 min</span><span class="hl-dot"></span><span class="hl-does">Write the terrain</span>'), "who, which model, how it went and what it did: " + t.top);
+  check(t.top.includes('<span class="hl-name">terrain</span> · <code>src/terrain.js</code>') && !t.top.includes("tokens"), "one that saved a file names it: " + t.top);
+  check(t.more.includes('<div class="hl-facts">6,012 tokens at 50.2 a second · saved as <code>src/terrain.js</code> (240 lines)</div>'), "how much and where it went, when opened: " + t.more.slice(0, 300));
+  check(c.top.includes('<span class="hl-name">critic</span> · 3,100 tokens</span>'), "one that only answered, how much it wrote: " + c.top);
+  check(q.top.includes("FX4") && q.top.includes("Name three Greek monsters") && !q.top.includes("hl-fact") && bad.top.includes("no answer"), "a question has no name and no fact: " + q.top);
+  check((h.match(/<svg class="chi hl-dev"/g) || []).length === 5, "each with its computer's icon");
+}
 {
   const t = helpersHTML(reply([{ name: "job_results", args: {}, result: "0 of 2 jobs are over.\n- slow: qwen4 on FX2 is working on it (3 min so far, thinking low, 4.7 tokens a second)\n- lean: done by qwen4 on FX1 in 2 min (900 tokens at 50.0 a second, thinking off)" }], { status: "pending" }));
   check(t.includes("4.7 tokens a second") && t.includes("thinking low") && t.includes("thinking off"), "a job's thinking, and how fast one at work writes: " + t.slice(0, 600));
@@ -87,13 +103,81 @@ check(h.includes("qwen4-35b-a3b-q4 on FX2") && h.includes("6,012 tokens at 50.2 
 check(h.includes("What it gave back") && h.includes("1. The fog hides the temple."), "what a critic gave back, to open");
 check(!h.includes("<script") && helpersHTML(reply([{ name: "start_jobs", args: { jobs: [{ name: "<img src=x onerror=alert(1)>", task: "<script>" }] }, result: "1 job is started. Each computer does one at a time:\n- <img src=x onerror=alert(1)>: FX2 is working on it (0 s so far)" }])).replace(/&lt;img/g, "").indexOf("<img") < 0, "names and jobs escaped");
 
+// What a row's right side says of one at work, one cut off and one no computer has yet.
+{
+  const t = helpersHTML(reply([{ name: "start_jobs", args: { jobs: [{ name: "late", task: "" }, { name: "sky", task: "Paint it", computer: "FX4", model: "qwen4" }] }, result: "2 jobs are started. Each computer does one at a time:\n- late: waiting for a free computer\n- sky: waiting for FX4" },
+    { name: "job_results", args: {}, result: "0 of 3 jobs are over.\n- slow: qwen4 on FX2 is working on it (3 min so far, 4.7 tokens a second)\n- long: done by qwen4 on FX1 in 2 min (900 tokens at 50.0 a second), saved as `a.js` (9 lines), cut off at its length limit" }], { status: "pending" }));
+  check(rowOf(t, "job:slow").top.includes("4.7 tokens a second"), "how fast one at work writes: " + rowOf(t, "job:slow").top);
+  check(rowOf(t, "job:long").top.includes("</span> · cut off</span>"), "one cut off says so before its file: " + rowOf(t, "job:long").top);
+  check(rowOf(t, "job:late").top.includes('<b class="hl-who">Any computer</b>') && rowOf(t, "job:late").top.includes('<span class="hl-does">late</span>') && rowOf(t, "job:late").top.includes(chi("hourglass-small", "hl-dev")), "one any computer may take: " + rowOf(t, "job:late").top);
+  check(rowOf(t, "job:sky").top.includes('<b class="hl-who">For FX4</b><span class="hl-model">qwen4</span>'), "one kept for a computer: " + rowOf(t, "job:sky").top);
+}
+
+// What a job is, in a line, from the task a model wrote.
+same([
+  jobDoes("You are writing ONE complete HTML page, `lore.html`, for the site. Three parts.", "lore"), jobDoes("\n\n**You're** a harsh critic of games: say what's wrong!\nMore.", "c"),
+  jobDoes("Fix fig. 3 of the page so it fits. Then stop.", "f"), jobDoes("# Terrain", "t"), jobDoes("  ", "sky"), jobDoes("write v0.170.0 of the page", "v")],
+["Writing ONE complete HTML page, lore.html, for the site", "A harsh critic of games: say what's wrong!", "Fix fig. 3 of the page so it fits", "Terrain", "sky", "Write v0.170.0 of the page"], "its first sentence, said of the helper");
+check(jobDoes("a".repeat(900), "x").length === 300, "no longer than a line needs");
+
+// A computer's icon says what kind it is, and a model on two joined by cable names both.
+{
+  const pcOf = (name, laptop) => ({ info: { gpus: [{ name, vram_gb: 16 }], laptop } });
+  same([deviceIcon(pcOf("32-core GPU", true)), deviceIcon(pcOf("80-core GPU")), deviceIcon(pcOf("NVIDIA GeForce RTX 3080 Ti Laptop GPU")), deviceIcon(pcOf("NVIDIA GeForce GTX 1070 Mobile")), deviceIcon(pcOf("AMD Radeon RX 7900 XTX")), deviceIcon({}), deviceIcon(undefined)],
+    ["laptop", "computer", "laptop", "laptop", "computer", "computer", "computer"], "a laptop, a desktop, an older Chimera's laptop by its card, and one that doesn't say");
+  const fx2 = S.network.devices.find((d) => d.name === "FX2"), was = { ...fx2 };
+  Object.assign(fx2, { info: { laptop: true }, pairs: [{ role: "host", peer_name: "FX1", engine: "qwen4-35b-q8", model: "Qwen4 35B Q8_0" }] });
+  const t = helpersHTML(reply([{ name: "job_results", args: {}, result: "0 of 2 jobs are over.\n- light: qwen4-35b-q8 on FX2 is working on it (5 min so far)\n- mist: hf.co/someone/tiny:2b on FX2 is working on it (5 min so far)" }], { status: "pending" }));
+  check(rowOf(t, "job:light").top.includes('<b class="hl-who">FX1 + FX2</b><span class="hl-model">Qwen4 35B Q8_0, joined by cable</span>') && rowOf(t, "job:light").top.includes(chi("laptop", "hl-dev")), "two joined by cable, by their names: " + rowOf(t, "job:light").top);
+  check(rowOf(t, "job:mist").top.includes('<b class="hl-who">FX2</b><span class="hl-model">tiny:2b</span>'), "its own small model is its own: " + rowOf(t, "job:mist").top);
+  delete fx2.info; delete fx2.pairs; Object.assign(fx2, was);
+}
+
 // While it works the live line moves a job on; a job its rounds already call over stays so.
 const live = reply([{ name: "start_jobs", args: { jobs: [{ name: "terrain", task: "t" }, { name: "hud", task: "h" }] }, result: "2 jobs are started. Each computer does one at a time:\n- terrain: FX2 is working on it (0 s so far)\n- hud: waiting for a free computer" }],
   { status: "pending", _jobs: "Your other computers: terrain ✓ · hud on FX1 · late waiting" });
 same(helperRows(live).jobs.map((j) => [j.name, j.state, j.device]), [["terrain", "done", "FX2"], ["hud", "running", "FX1"], ["late", "waiting", ""]], "the live line, a job it names that no round has yet included");
 same(helperRows({ ...live, status: "done" }).jobs.map((j) => j.state), ["ended", "ended"], "a finished reply goes by its rounds alone, and what they left working wasn't waited for");
 check(helpersHTML({ ...live, status: "done" }).includes("2 not waited for") && helpersHTML({ ...live, status: "done" }).includes("still working when the reply ended"), "and says so");
-same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", args: {}, result: "x" }] }] }), { jobs: [], asks: [] }, "a reply that handed nothing over");
+check(helpersHTML({ ...live, status: "done" }).includes("still waiting when the reply ended"), "one no computer had taken was still waiting, not working");
+same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", args: {}, result: "x" }] }] }), { jobs: [], asks: [], makers: [] }, "a reply that handed nothing over");
+
+// While the reply is written each row has a small screen of what its helper does right now (helper_now.go's
+// words for it, drawn by screens.js); after, its light.
+const shows = (t, key) => (rowOf(t, key).top.match(/<canvas class="hl-screen" data-row="([^"]*)" data-doing="([a-z]+)"/) || []).slice(1).join(" ") || (rowOf(t, key).top.includes('<span class="hl-dot"></span>') ? "a light" : "nothing");
+const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)</)[1];
+{
+  const now = { ...live, _jobs: "Your other computers: terrain on FX2 · hud on FX1 · late waiting", _doing: { terrain: "writing", hud: "thinking" } }, t = helpersHTML(now);
+  same(["job:terrain", "job:hud", "job:late"].map((k) => shows(t, k)), ["job:terrain writing", "job:hud thinking", "job:late waiting"], "what each does, on its screen");
+  check(says(t, "job:terrain").startsWith("writing") && says(t, "job:hud").startsWith("thinking") && says(t, "job:late") === "waiting", "and in words: " + says(t, "job:terrain") + ", " + says(t, "job:hud"));
+  same(shows(helpersHTML({ ...now, _doing: { terrain: "reading" } }), "job:hud"), "job:hud reading", "one that hasn't said yet is reading its job");
+  const over = helpersHTML({ ...now, _jobs: "Your other computers: terrain \u2713 · hud \u2717 · late waiting", _doing: {} });
+  same(["job:terrain", "job:hud"].map((k) => shows(over, k)), ["job:terrain done", "job:hud failed"], "done and not done, while the reply goes on");
+  const after = helpersHTML({ ...now, status: "done" });
+  check(!after.includes("<canvas") && shows(after, "job:terrain") === "a light" && !says(after, "job:terrain").includes("writing"), "once the reply is over, its light: " + rowOf(after, "job:terrain").top);
+}
+
+// A question, while it's answered: whom it went to and what they do, and that it's answered till its round says so.
+{
+  const m = { role: "assistant", status: "pending", _asks: [{ device: "FX1", model: "qwen4", task: "Which pass?", doing: "", over: true }, { device: "FX2", model: "tiny:2b", task: "Which light?", doing: "thinking" }] }, t = helpersHTML(m);
+  same([shows(t, "ask:0"), says(t, "ask:0"), shows(t, "ask:1"), says(t, "ask:1")], ["ask:0 done", "answered", "ask:1 thinking", "thinking"], "two questions, one answered");
+  check(t.includes("2 questions on ") && t.includes("1 done, 1 working"), "counted: " + t.slice(0, 500));
+  same(helperRows({ ...m, status: "done" }).asks, [], "a finished reply's are in its rounds");
+}
+
+// The other computers at a game's pictures and models: a row each, with what it does and has made, kept after.
+{
+  const makers = [{ on: "FX4", doing: "modeling", what: "3D shape of lantern", made: ["Picture of lantern", "Picture of boat"], secs: 80 }, { on: "FX2", made: ["Drawing of statue"], secs: 40 }, { on: "FX1", made: ["3D shape of <b>"], secs: 200, over: true }];
+  const t = helpersHTML({ role: "assistant", status: "pending", makers });
+  same(["maker:FX4", "maker:FX2", "maker:FX1"].map((k) => [shows(t, k), says(t, k)]), [["maker:FX4 modeling", "making 3D"], ["maker:FX2 waiting", "waiting"], ["maker:FX1 done", "done · 3 min 20 s"]], "at work, waiting for its next one, and done");
+  check(rowOf(t, "maker:FX4").top.includes('<span class="hl-does">3D shape of lantern</span>') && rowOf(t, "maker:FX4").top.includes("2 made") && rowOf(t, "maker:FX4").more.includes("Picture of lantern and Picture of boat"), "what it makes, how many it has made and which: " + rowOf(t, "maker:FX4").top);
+  check(t.includes("a game's pictures and models on ".replace("'", "&#39;")) || t.includes("a game's pictures and models on "), "what the panel's about: " + t.slice(0, 400));
+  check(t.includes("4 made, 1 working"), "counted: " + t.slice(0, 700));
+  check(t.slice(t.indexOf('data-helper="maker:FX4"')).split(">")[0].includes(`--h:${mixHue(helperHue("FX4", ""), 0)};`), "in its computer's color");
+  check(!t.includes("<b>\"") && rowOf(t, "maker:FX1").top.includes("3D shape of &lt;b&gt;"), "names escaped: " + rowOf(t, "maker:FX1").top);
+  const after = helpersHTML({ role: "assistant", status: "", makers });
+  same([shows(after, "maker:FX4"), says(after, "maker:FX4"), rowOf(after, "maker:FX4").top.includes("Picture of lantern and Picture of boat")], ["a light", "done · 1 min 20 s", true], "a finished reply says who made what");
+}
 
 // Colors (the user's ask, Dec 21 2026): the context grid's but its pinks, one a computer, another
 // for a second model on it, and the grid's blue for what this computer does.
@@ -132,7 +216,7 @@ const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).joi
   const f = hueFrame([fx1, fx2]);
   check(f.includes(`--hl-edge:linear-gradient(90deg, rgba(${rgb(fx1)}, 0.6), rgba(${rgb(fx2)}, 0.6))`), "a frame about two of them runs from one to the other: " + f);
   const l = jobsLineHTML(live);
-  check(l.startsWith("Your other computers: <span") && l.includes(`--h:${rgb(fx2)};`) && l.includes(">terrain ✓</span>") && l.includes(">hud on FX1</span>") && l.endsWith("late waiting"), "the live line, each job in its helper's color: " + l);
+  check(l.startsWith("Your other computers: <span") && l.includes(`--h:${rgb(fx2)};`) && l.includes(`>terrain ${chi("check")}<span class="vh">done</span></span>`) && l.includes(">hud on FX1</span>") && l.endsWith("late waiting"), "the live line, each job in its helper's color: " + l);
 }
 
 console.log(`${checks - fails} of ${checks} checks passed`);

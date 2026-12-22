@@ -9,6 +9,7 @@
 "use strict";
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const icons = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8"); // chi, the pixel icons
 const line = (p) => { const l = app.split("\n").find((x) => x.startsWith(p)); if (!l) throw new Error(`app.js has moved: no line starting ${JSON.stringify(p)}`); return l; };
 const part = (from, to) => {
   const i = app.indexOf(from), j = app.indexOf(to, i);
@@ -34,7 +35,7 @@ const stubs = {
   sessFields: (s) => s, railSess: () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null),
   fmtBytes: (n) => `${n} bytes`, ago: () => "2h ago", S: { ok: true }, location: { replace() {} },
 };
-const code = ['"use strict";', line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("),
+const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("),
   part("// ---------- the visual memory (vmc_chat.go)", "// ---------- a message's files (Save files) ----------"),
   "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody };",
 ].join("\n");
@@ -47,7 +48,11 @@ const hasNot = (html, words, what) => { for (const w of words) check(!html.inclu
 // Every tag drawn is one the page means to draw, and none has an on…= attribute: the ledger's words
 // can't make HTML of their own (everything from it is escaped, so a < in the output starts a real tag).
 const TAGS = /^(div|span|b|button|img|bdi|p|ul|li|label|input|select|option|details|summary|pre|a|figure|figcaption|small|h2)$/;
-function safe(html, what) {
+// Chimera's own icons (web/icons.js) hold nothing but numbers, so they're taken out first.
+const ICON = /<svg class="chi[\w -]*" viewBox="0 0 16 16" aria-hidden="true"><path d="[\dMhvz .-]+"\/><\/svg>/g;
+const chi = new Function(icons + "\nreturn chi;")();
+function safe(drawn, what) {
+  const html = drawn.replace(ICON, "");
   for (const m of html.matchAll(/<\/?([a-zA-Z0-9-]+)[^>]*>/g)) {
     check(TAGS.test(m[1]), `${what}: a tag it shouldn't make: ${m[0]}`);
     check(!/\son[a-z]+\s*=/i.test(m[0].replace(/"[^"]*"/g, '""')), `${what}: an on… attribute: ${m[0]}`); // names only: escaped values hold no "
@@ -235,7 +240,7 @@ check(page.vmcFilmHTML(Array.from({ length: 6 }, (_, i) => ({ round: i, broken: 
 h = page.vmcSettledHTML(st.settled, "m");
 const rows = h.split("<li").slice(1);
 check(rows.length === 3, `three settled: ${rows.length}`);
-has(rows[0], ['<span class="led ice"></span>', "<bdi>Boom_Body</bdi>", "since round 1", "“make the boom shorter” · holds", 'data-vmc-act="unsettle" data-vmc-part="Boom_Body"', 'aria-label="Unsettle Boom_Body"', ">×</button>"], "a part that holds");
+has(rows[0], ['<span class="led ice"></span>', "<bdi>Boom_Body</bdi>", "since round 1", "“make the boom shorter” · holds", 'data-vmc-act="unsettle" data-vmc-part="Boom_Body"', 'aria-label="Unsettle Boom_Body"', `>${chi("close")}</button>`], "a part that holds");
 has(rows[1], [' class="broken"', '<span class="led brick"></span>', "<bdi>Bucket</bdi>", "since round 2", '<span class="err">broken in round 4</span>'], "a part that broke");
 check(/“the teeth face the wrong way, they should…”/.test(rows[1]), `its request shortened: ${rows[1]}`);
 has(rows[2], ["<bdi>Track_L</bdi>", "since round 3", "dims.x 3.1 m ± 0.05 m · settled by hand · holds"], "a value set by hand");
@@ -254,7 +259,7 @@ check(page.vmcStep(gaps, 2, 1) === 4 && page.vmcStep(gaps, 2, -1) === 1 && page.
 check(page.vmcStep([], 3, 1) === 3, "no rounds: where it is");
 const dlg = (d) => page.vmcDialogHTML(st, { sid, n: 4, cmp: -1, view: "three-quarter", pass: "clay", changes: false, ...d });
 h = dlg({});
-has(h, ['<h2 class="dialog-title">Round 4</h2>', "5 of 5 · 2h ago", 'data-vd="prev" aria-label', 'data-vd="close"', "icons/chimera-hd-chevron-left-onDark.svg", "icons/chimera-hd-close-onDark.svg",
+has(h, ['<h2 class="dialog-title">Round 4</h2>', "5 of 5 · 2h ago", 'data-vd="prev" aria-label', 'data-vd="close"', chi("arrow-left"), chi("close"),
   'data-vd-view="three-quarter" aria-pressed="true"', 'data-vd-view="blender-front" aria-pressed="false"', 'data-vd-pass="clay" aria-pressed="true">Clay</button>', 'data-vd-pass="parts" aria-pressed="false">Parts</button>',
   'data-vd="changes" aria-pressed="false"', 'src="/api/sessions/c1/vmc/file/4/views/three-quarter.clay.png"', "Round 4 · three-quarter · clay · the best so far",
   "Asked: “make the tracks wider”", "Track_L</bdi> Y size 0.50 to 0.60 m", "Score: three-quarter 0.91, blender-right 0.87, the best so far.", '<option value="1">Round 1</option>'], "round 4 opened");

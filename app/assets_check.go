@@ -179,7 +179,7 @@ func characterCheckersIn(devs []DeviceView, me, owner string, private bool) []ch
 			}
 		}
 		if best != "" {
-			picks = append(picks, pick{characterChecker{d.ID, d.Name, best}, ours(best), d.Busy == 0})
+			picks = append(picks, pick{characterChecker{d.ID, d.Name, best}, ours(best), d.Busy == 0 && d.Elsewhere == 0})
 		}
 	}
 	slices.SortStableFunc(picks, func(x, y pick) int {

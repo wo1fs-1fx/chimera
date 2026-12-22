@@ -84,7 +84,7 @@ function listWords(items) {
   if (items.length <= 1) return items.join("");
   return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
 }
-const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6.1 6.7.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6-4.9-4.6 6.7-.8z"/></svg>';
+const STAR = chi("star");
 function agoSec(sec) {
   if (sec < 60) return "just now";
   if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
@@ -209,6 +209,9 @@ function renderBar() {
 }
 
 // ---------- the deck: connect / disconnect ----------
+// The fixed icons (index.html's data-chi).
+$$("[data-chi]").forEach((e) => { const [name, cls] = e.dataset.chi.split(" "); e.outerHTML = chi(name, cls); });
+
 function lendState() {
   const L = S.lending;
   if (L.state === "connected" && L.running.length) return "busy";
@@ -357,8 +360,14 @@ const runnableOn = (d, m) => d.ollama_ok || m.engine;
 // A model's name as lists show it: one from Hugging Face without its "hf.co/<who>/" (the
 // whole name is in the tooltip, and long ones are cut with … where they're shown).
 const shortModel = (n) => String(n || "").replace(/^(hf\.co|huggingface\.co)\/[^/]+\//, "");
-function unitHTML(d) {
-  const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info);
+// What kind of computer one is, by its icon (icons.js): a laptop, else a desktop. An older Chimera doesn't
+// say, but a laptop's graphics card does ("RTX 3080 Ti Laptop GPU").
+function deviceIcon(d) {
+  const i = (d && d.info) || {};
+  return i.laptop || (i.gpus || []).some((g) => /\b(laptop|mobile|max-q)\b/i.test(g.name || "")) ? "laptop" : "computer";
+}
+function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
+  const s = deviceStatus(d), me = d.id === S.device.id, hw = hwLine(d.info), away = awayWords(d);
   const models = (d.models || []).filter(canChat);
   const chips = models.slice(0, 4).map((m) =>
     `<span class="chip" title="${esc(m.name)}: ${esc(m.param_size)} ${esc(m.quant)}${m.engine ? ", an engine: it runs outside Ollama, one reply at a time" : ""}${m.loaded ? (m.engine ? ", running" : ", loaded in memory") : ""}">${m.loaded ? '<span class="dot"></span>' : ""}<span class="cn">${esc(shortModel(m.name))}</span><em>${fmtGB(m.size)}</em></span>`).join("");
@@ -366,12 +375,54 @@ function unitHTML(d) {
   let slots = "";
   if (d.online) slots = chips + more || `<span class="chip more">No models shared</span>`;
   return `<div class="unit${s.off ? " offline" : ""}">
-    <span class="led ${s.led}"></span>
-    <div class="who"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div>${typeof cableTag === "function" ? cableTag(d) : ""}</div>
+    ${icon}
+    <div class="who"><div class="name" title="${esc(d.name)}"><span class="led ${s.led}"></span><span class="nm">${esc(d.name)}</span><span class="load" data-load="${esc(d.id)}"></span></div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div>${typeof cableTag === "function" ? cableTag(d) : ""}</div>
     <div class="hw">${hw ? `<b title="${esc(hw.main)}">${esc(hw.main)}</b>${esc(hw.sub)}` : ""}${bestForLine(d)}</div>
     <div class="slots">${slots}</div>
-    <div class="status ${s.cls}">${esc(s.text)}${d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : ""}</div>
+    <div class="status ${s.cls}">${esc(s.text)}${away ? `<span class="elsewhere" title="Something that isn't the network's work is using its graphics, so steps go to a free computer first, and to this one when it's the only one or much the better">${esc(away)}</span>` : ""}${d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : ""}</div>
   </div>`;
+}
+
+// How hard a computer is working (load.go), beside its name: how busy its graphics and its processor are, each
+// with an icon that fills with it, orange past 65% and red past 75%. What else there is to say is in each one's
+// tip. They're filled in by themselves (fillLoads): they change every few seconds, and the rest of a row
+// shouldn't be drawn again for it.
+const LOAD_MINDS = 25; // load.go's loadMinds
+const LOAD_WARM = 65, LOAD_HOT = 75;
+// What fills in each one's icon as the load grows, a block at a time from the bottom: the bar on the card and the
+// core of the chip (make_pixels.py's faint blocks): where it begins, its bottom, and how wide and high it is.
+const LOAD_FILL = { gpu: [13, 12, 1, 8], chip: [5, 11, 6, 6] };
+function loadIcon(icon, v) {
+  const [x, y, w, h] = LOAD_FILL[icon], n = Math.round(Math.min(v, 100) * w * h / 100), full = Math.floor(n / w), rest = n % w;
+  const lit = (full ? `M${x} ${y - full}h${w}v${full}h-${w}z` : "") + (rest ? `M${x} ${y - full - 1}h${rest}v1h-${rest}z` : "");
+  return chi(icon).replace("</svg>", `${lit ? `<path d="${lit}"/>` : ""}</svg>`);
+}
+function loadHTML(d) {
+  const l = d.online && d.load;
+  if (!l) return ""; // offline, or an older Chimera that doesn't say
+  const reading = (icon, v, tip) => {
+    if (!(v >= 0)) return ""; // it can't be read there
+    return `<span class="reading${v > LOAD_HOT ? " hot" : v > LOAD_WARM ? " warm" : ""}" title="${esc(tip)}">${loadIcon(icon, v)}<span>${v}<small>%</small></span></span>`;
+  };
+  // Past LOAD_MINDS and yet not busy elsewhere, says the hub: a Head's own server, at the network's work.
+  const other = l.others > 0 && (l.others < LOAD_MINDS || d.elsewhere > 0) ? Math.min(l.others, l.gpu) : 0;
+  let gpu = `Graphics: ${l.gpu}% busy`;
+  if (l.others >= 0 && l.gpu > 0) gpu += `, ${other}% with programs that aren't Chimera's`;
+  if (l.vram) gpu += `; its own memory ${l.vram}% full`;
+  if (l.temp) gpu += `; ${l.temp} °C`;
+  return reading("gpu", l.gpu, gpu) + reading("chip", l.cpu, `Processor: ${l.cpu}% busy${l.mem > 0 ? `; memory ${l.mem}% in use` : ""}`);
+}
+// What a lending computer is busy with that isn't the network's work, as the hub reads its load (load.go's
+// elsewhereLocked): other programs, or a chat of its own person's.
+function awayWords(d) {
+  if (!d.online || !d.lending || d.draining || !(d.elsewhere > 0) || (d.pairs || []).some((p) => p.role === "helper" && p.state === "holding")) return "";
+  return d.load && d.load.others >= LOAD_MINDS ? "Busy with other work" : "Busy with own work"; // each fits its column
+}
+function fillLoads() {
+  for (const el of $$("[data-load]")) {
+    const d = S.network.devices.find((x) => x.id === el.dataset.load);
+    setHTML(el, d ? loadHTML(d) : "");
+  }
 }
 
 function bestForLine(d) {
@@ -401,11 +452,12 @@ function renderRack() {
   $("#rack-note").textContent = `${online} online, ${lending} lending${n.queue ? `, ${n.queue} waiting` : ""}${n.ok ? "" : ", hub unreachable"}`;
   const ordered = [...n.devices].sort((a, b) => (b.id === S.device.id) - (a.id === S.device.id));
   // A cable pair's two computers are drawn together, working as one (cable.js).
-  let html = typeof rackWithPairs === "function" ? rackWithPairs(ordered) : ordered.map(unitHTML).join("");
+  let html = typeof rackWithPairs === "function" ? rackWithPairs(ordered) : ordered.map((d) => unitHTML(d)).join("");
   if (n.devices.length <= 1) {
     html += `<p class="fine">${S.hosting.enabled ? "Only you so far. Send a friend the address and invite code above." : "Only you so far."}</p>`;
   }
   setHTML(rack, html);
+  fillLoads();
 }
 
 function renderInvite() {
@@ -1408,7 +1460,7 @@ function isImage(f) { return !f.mime || /^image\//.test(f.mime); }
 const isAudio = (f) => /^audio\//.test(f.mime || "") || (!f.mime && /\.(mp3|wav|ogg|opus|flac|aiff?)$/i.test(f.name || ""));
 const isVideo = (f) => /^video\/(mp4|webm)$/.test(f.mime || "") || (!f.mime && /\.(mp4|webm)$/i.test(f.name || ""));
 const isModel = (f) => f.mime === "model/gltf-binary" || /\.glb$/i.test(f.name || "");
-const DOWNLOAD_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.75v7.5M4.75 7.25L8 10.5l3.25-3.25M2.75 11v1.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const DOWNLOAD_ICON = chi("download");
 const fileDownload = (u, name) => `<a class="btn small quiet file-get" href="${esc(u)}" download="${esc(name)}">${DOWNLOAD_ICON}<span>Download</span></a>`;
 // The files with a message: a model a Head made (GLB) shows in 3D (model_viewer.go), then the
 // pictures, then videos and sounds in a player, then the rest. Files download only from their own button, never from the space
@@ -1514,7 +1566,7 @@ window.addEventListener("message", async (e) => {
 // Chimera3D Studio, the user's 3D tool, in a frame over the chat. It edits a copy; each Save there is
 // written where the model is used: the file the chat's game loads, the reply's 3D preview, and the shelf's
 // copy when that's ticked. Only on the Mac itself: the Studio listens on 127.0.0.1.
-const EDIT3D_ICON = '<svg class="file-get-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.75 13.5 4.9v6.2L8 14.25 2.5 11.1V4.9L8 1.75Zm0 0v6.3m0 0 5.5-3.15M8 8.05 2.5 4.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+const EDIT3D_ICON = chi("model");
 let edit3d = null; // the model open in the editor: { id, box, studio, name, chat, dirty, busy }
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
@@ -1685,6 +1737,17 @@ const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n 
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
 const attachEngine = () => engineFor($("#sel-model").value);
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
+// fileIcon is the kit's icon for a file, by its name.
+const FILE_KINDS = [["html", /^x?html?$/], ["css", /^s?css$/], ["js", /^([cm]?js|[jt]sx|[cm]?ts)$/], ["json", /^jsonl?$/], ["py", /^py$/], ["md", /^(md|mdx|markdown)$/],
+  ["csv", /^(csv|tsv|xlsx?|numbers|ods)$/], ["zip", /^(zip|gz|tgz|tar|xz|7z|rar|dmg)$/], ["audio", /^(mp3|wav|aiff?|ogg|flac|m4a)$/], ["video", /^(mp4|webm|mov|m4v|mkv|avi)$/],
+  ["text", /^(txt|pdf|docx?|rtf|odt|log)$/], ["code", /^(go|rs|c|cc|cpp|h|hpp|java|kt|swift|rb|php|sh|zsh|bat|cmd|command|ps1|toml|ya?ml|xml|glsl|wgsl|vert|frag|lua|sql|mtl)$/]];
+function fileIcon(p) {
+  const x = (String(p || "").match(/\.([a-z0-9]+)$/i) || ["", ""])[1].toLowerCase();
+  if (/^(png|jpe?g|webp|gif|svg|heic|heif|avif|tiff?|bmp|psd|ico)$/.test(x)) return chi("image");
+  if (/^(glb|gltf|obj|fbx|stl|ply|blend|usd[acz]?|abc)$/.test(x)) return chi("model");
+  const k = FILE_KINDS.find(([, re]) => re.test(x));
+  return chi(k ? "file-" + k[0] : "file");
+}
 // Whether what's attached can go with the model picked now: anything with an engine; else up
 // to six pictures, which go to the model with the message (a model that sees gets them; one
 // that doesn't, a line on what each shows), or, with Best available, maybe to a Head (Dec 2).
@@ -1878,11 +1941,11 @@ function renderAttachments() {
   let groups = attachGroups(), rest = [];
   if (groups.length > ATTACH_CHIPS) { rest = groups.slice(ATTACH_CHIPS - 1); groups = groups.slice(0, ATTACH_CHIPS - 1); }
   const size = (xs) => fmtBytes(xs.reduce((n, x) => n + x.file.size, 0));
-  const rm = (key, label) => `<button class="link small" type="button" data-act="remove-attachment" data-key="${esc(key)}" aria-label="Remove ${esc(label)}">×</button>`;
+  const rm = (key, label) => `<button class="link small" type="button" data-act="remove-attachment" data-key="${esc(key)}" aria-label="Remove ${esc(label)}">${CHI_CLOSE}</button>`;
   const chips = groups.map(([key, xs]) => {
     if (key.endsWith("/")) return `<span class="attachment folder" title="${esc(key)}">${FOLDER_ICON}<span>${esc(key.slice(0, -1))}</span><span class="fine">${plural(xs.length, "file")} · ${size(xs)}</span>${rm(key, key.slice(0, -1))}</span>`;
     const x = xs[0];
-    return `<span class="attachment" title="${esc(x.path)}">${x.url ? `<img src="${esc(x.url)}" alt="">` : `<span class="ext">${esc(extOf(x.path))}</span>`}<span>${esc(x.path)}</span><span class="fine">${size(xs)}</span>${rm(key, x.path)}</span>`;
+    return `<span class="attachment" title="${esc(x.path)}">${x.url ? `<img src="${esc(x.url)}" alt="">` : `<span class="ext">${fileIcon(x.path)}</span>`}<span>${esc(x.path)}</span><span class="fine">${size(xs)}</span>${rm(key, x.path)}</span>`;
   });
   if (rest.length) {
     const xs = rest.flatMap(([, v]) => v);
@@ -3022,8 +3085,9 @@ function messageEl(m, idx) {
   el._m = m;
   if (m.by === "chimera") { // Chimera's own message: the characters a reply asked for (characters.go)
     el.className = "msg user chimera";
-    const n = (m.content.match(/^- characters\//gm) || []).length;
-    el.innerHTML = `<div class="by-chimera">${PEOPLE_ICON}<span>Chimera handed the model ${n === 1 ? "its character" : `its ${n} characters`} to build with</span></div><details class="att-told"><summary>What it was told</summary><pre></pre></details>`;
+    const n = (m.content.match(/^- characters\//gm) || []).length, k = (m.content.match(/^- assets\//gm) || []).length; // and props, plants, ground and sky (assets_reply.go)
+    const its = [n ? plural(n, "character") : "", k ? plural(k, "asset") : ""].filter(Boolean).join(" and ") || "what it asked for";
+    el.innerHTML = `<div class="by-chimera">${n || !k ? PEOPLE_ICON : chi("model", "chimera-ico")}<span>Chimera handed the model ${its} to build with</span></div><details class="att-told"><summary>What it was told</summary><pre></pre></details>`;
     $("pre", el).textContent = m.content;
     return el;
   }
@@ -3304,22 +3368,56 @@ function helperRows(m) {
     for (const [name, l] of liveJobs(m._jobs)) {
       const was = jobs.get(name) || { name, task: "" };
       if (was.state === "done" || was.state === "failed") continue; // its line in a round said more
-      jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "" });
+      jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "", doing: (m._doing || {})[name] || "" });
     }
+    for (const a of m._asks || []) asks.push({ ...a, who: a.device, secs: 0, error: false, answer: "", why: "", pending: !a.over });
   }
-  return { jobs: [...jobs.values()], asks };
+  return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [] };
 }
 
 // rowHue is the color of a job's or a question's row: its helper's, "" for one no computer has yet.
 const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "") ? "" : helperHue(x.device || x.asked, x.model || x.askedModel));
-const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks].map(rowHue).filter(Boolean))];
+const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on }))].map(rowHue).filter(Boolean))];
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
+// What one at work does at this moment (helper_now.go), as its row says it; its screen draws it (screens.js).
+const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D" };
 
-function helperRowHTML(key, st, hue, name, who, stateWords, facts, task, answer, why) {
-  let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary><span class="hl-dot"></span><span class="hl-name">${esc(name)}</span>`
-    + (who ? `<span class="hl-who">${esc(who)}</span>` : "") + `<span class="hl-state">${esc(stateWords)}</span>`
-    + (facts ? `<span class="hl-facts">${toolLineHTML(facts)}</span>` : "") + "</summary>";
+// What a job is, in a line: its task's first sentence, said of the helper ("You are writing the lore page"
+// reads "Writing the lore page"); its name when nothing says more.
+function jobDoes(task, name) {
+  let s = (String(task || "").split("\n").find((l) => l.trim()) || "").replace(/`|\*\*|^\s*#+\s*/g, "").trim();
+  const first = s.match(/^.{12,}?[.!?](?=\s|$)/);
+  if (first) s = first[0];
+  s = s.replace(/^you(?: are|'re|\u2019re) /i, "").replace(/[.:;,]+$/, "").slice(0, 300);
+  return s ? s[0].toUpperCase() + s.slice(1) : name;
+}
+
+// Who a helper is, for its row: its computer and its model. A cable pair's model runs on two computers
+// (cable_pair.go), so both are named.
+function helperWho(device, model) {
+  const d = ((S && S.network && S.network.devices) || []).find((x) => x.name === device);
+  const p = d && model && (d.pairs || []).find((q) => q.role === "host" && normModel(q.engine) === normModel(model));
+  return p ? { icon: deviceIcon(d), who: [d.name, p.peer_name].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).join(" + "), model: `${shortModel(p.model || model)}, joined by cable` }
+    : { icon: deviceIcon(d), who: device || "", model: shortModel(model) };
+}
+
+// What a row's screen shows: what its helper does now, else how it stands (screens.js draws each).
+const helperScreen = (st, doing) => (st === "running" ? (HELPER_DOING[doing] ? doing : "reading") : { waiting: "waiting", failed: "failed" }[st] || "done");
+
+// A row: who does it and what, and on the right how it's going and the one fact that says most (x.fact); all
+// else about it shows when it's opened. While the reply is being written (x.live) each has a small screen of
+// what its helper does; after, its light.
+function helperRowHTML(key, st, hue, w, x, answer) {
+  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", live = false, doing = "" } = x;
+  const shows = helperScreen(st, doing);
+  let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
+    + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
+    + `<span class="hl-state">${esc(words)}</span>`
+    + (live ? `<canvas class="hl-screen" data-row="${esc(key)}" data-doing="${shows}" aria-hidden="true"></canvas>` : '<span class="hl-dot"></span>')
+    + `<span class="hl-does">${esc(does || jobDoes(task, name || "A question"))}</span>`
+    + (name || fact ? `<span class="hl-fact">${name ? `<span class="hl-name">${esc(name)}</span>` : ""}${name && fact ? " · " : ""}${toolLineHTML(fact)}</span>` : "") + "</summary>";
+  if (facts) h += `<div class="hl-facts">${toolLineHTML(facts)}</div>`;
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
   if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
   if (answer) h += `<div class="hl-label">What it gave back</div><pre class="hl-answer">${esc(answer)}</pre>`;
@@ -3327,32 +3425,36 @@ function helperRowHTML(key, st, hue, name, who, stateWords, facts, task, answer,
 }
 
 function helpersHTML(m, rows = helperRows(m)) {
-  const { jobs, asks } = rows, live = m.status === "pending";
-  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device)].filter((d) => d && !/^a free computer$/.test(d)))];
-  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer).length;
+  const { jobs, asks, makers } = rows, live = m.status === "pending";
+  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device), ...makers.map((k) => k.on)].filter((d) => d && !/^(a free computer|another computer)$/.test(d)))];
+  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer || a.over).length;
   const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length;
+  const made = makers.reduce((n, k) => n + (k.made || []).length, 0), making = makers.filter((k) => live && k.doing).length;
   const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length;
   const waiting = jobs.filter((j) => j.state === "waiting").length;
   const parts = [];
   if (jobs.length) parts.push(plural(jobs.length, "job"));
   if (asks.length) parts.push(plural(asks.length, "question"));
+  if (makers.length) parts.push("a game's pictures and models");
   // Each computer's name in its color (the first of them, where it has two models at work).
   const hueOf = new Map();
-  for (const x of [...jobs, ...asks]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
-  let sum = esc(parts.join(" and ")) + (devs.length ? ` on ${devs.map((d) => (hueOf.get(d) ? `<span class="hl-who" style="${hueVars(hueOf.get(d))}">${esc(d)}</span>` : esc(d))).join(", ")}` : "");
+  for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on }))]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
+  let sum = esc(listWords(parts)) + (devs.length ? ` on ${devs.map((d) => (hueOf.get(d) ? `<span class="hl-who" style="${hueVars(hueOf.get(d))}">${esc(d)}</span>` : esc(d))).join(", ")}` : "");
   const st = [];
   if (done) st.push(`${done} done`);
-  if (working) st.push(`${working} working`);
+  if (made) st.push(`${made} made`);
+  if (working + making) st.push(`${working + making} working`);
   if (waiting) st.push(`${waiting} waiting`);
   if (failed) st.push(`${failed} not done`);
   const ended = jobs.filter((j) => j.state === "ended").length;
   if (ended) st.push(`${ended} not waited for`);
   if (st.length) sum += esc(" · " + st.join(", "));
-  const dots = rowHues(rows).map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("");
-  let h = `<div class="helpers-head"><span class="helpers-dots">${dots || '<span class="helpers-dot"></span>'}</span><b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
+  let h = `<div class="helpers-head">${chi("pool")}<b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
   for (const j of jobs) {
-    const who = j.model ? `${j.model} on ${j.device}` : j.device || (j.asked ? `for ${j.asked}` : "");
-    let words = HELPER_STATE[j.state] || j.state || "";
+    // One no computer has yet: whom it's for, or that it waits for any of them.
+    const taken = j.device && j.device !== "a free computer";
+    const w = taken ? helperWho(j.device, j.model) : { icon: "hourglass-small", who: j.asked ? `For ${j.asked}` : "Any computer", model: j.askedModel || "" };
+    let words = (live && j.state === "running" && HELPER_DOING[j.doing]) || (j.state === "ended" && !taken && "still waiting when the reply ended") || HELPER_STATE[j.state] || j.state || "";
     if (j.state === "done" || j.state === "running") words += j.took ? ` · ${j.took}` : "";
     const facts = [];
     if (j.tokens) facts.push(`${fmtNum(j.tokens)} tokens${j.speed ? ` at ${j.speed} a second` : ""}`);
@@ -3362,12 +3464,20 @@ function helpersHTML(m, rows = helperRows(m)) {
     else if (j.saveAs && j.state !== "done") facts.push(`to be saved as \`${j.saveAs}\``);
     if (j.cut) facts.push("cut off at its length limit");
     if (j.note) facts.push(j.note);
-    h += helperRowHTML("job:" + j.name, j.state || "waiting", rowHue(j), j.name, who, words, facts.join(" · "), j.task, j.answer || "", j.state === "failed" || j.state === "waiting" ? j.why || "" : "");
+    const fact = j.cut ? "cut off" : j.saved ? `\`${j.saved}\`` : j.state === "running" && j.speed ? `${j.speed} tokens a second` : j.tokens ? `${fmtNum(j.tokens)} tokens` : "";
+    h += helperRowHTML("job:" + j.name, j.state || "waiting", rowHue(j), w,
+      { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", live, doing: j.doing }, j.answer || "");
+  }
+  for (const k of makers) { // a computer drawing or making in 3D for the reply's game (assets_make.go)
+    const n = (k.made || []).length, busy = live && k.doing, wait = live && !k.doing && !k.over;
+    const words = busy ? HELPER_DOING[k.doing] || "working" : wait ? "waiting" : `done${k.secs >= 1 ? ` · ${fmtDur(k.secs)}` : ""}`;
+    h += helperRowHTML("maker:" + k.on, busy ? "running" : wait ? "waiting" : "done", rowHue({ device: k.on }), helperWho(k.on, ""),
+      { words, fact: n ? `${n} made` : "", does: busy ? k.what : wait ? "Waiting for the next one to make" : listWords(k.made || []) || "Nothing", facts: busy || wait ? listWords(k.made || []) : "", live, doing: k.doing }, "");
   }
   asks.forEach((a, i) => {
     const st = a.pending ? "running" : a.error ? "failed" : "done";
-    const words = (a.pending ? "working" : a.error ? "no answer" : "answered") + (a.secs >= 1 ? ` · ${fmtDur(a.secs)}` : "");
-    h += helperRowHTML("ask:" + i, st, rowHue(a), "Question", a.who, words, "", a.task, a.answer, a.error ? a.why : "");
+    const words = (a.pending ? (live && HELPER_DOING[a.doing]) || "working" : a.error ? "no answer" : "answered") + (a.secs >= 1 ? ` · ${fmtDur(a.secs)}` : "");
+    h += helperRowHTML("ask:" + i, st, rowHue(a), helperWho(a.device, a.model), { words, task: a.task, why: a.error ? a.why : "", live, doing: a.doing }, a.answer);
   });
   return h;
 }
@@ -3377,17 +3487,16 @@ function fillHelpers(el, m) {
   const box = $(".helpers", el);
   if (!box) return;
   const rows = helperRows(m);
-  const any = rows.jobs.length || rows.asks.length;
+  const any = rows.jobs.length || rows.asks.length || rows.makers.length;
   box.hidden = !any;
-  box.classList.toggle("live", !!any && m.status === "pending" && (rows.jobs.some((j) => j.state === "running" || j.state === "waiting") || rows.asks.some((a) => a.pending)));
   if (!any) { box.innerHTML = ""; box._key = ""; return; }
   const hues = rowHues(rows), key = JSON.stringify(rows) + "|" + m.status + "|" + hues.join();
   if (box._key === key) return;
   box._key = key;
-  box.style.cssText = hueFrame(hues.length ? hues : [HERE_HUE]);
   const open = new Set($$("details.helper[open]", box).map((d) => d.dataset.helper));
   box.innerHTML = helpersHTML(m, rows);
   for (const d of $$("details.helper", box)) if (open.has(d.dataset.helper)) d.open = true;
+  playScreens();
 }
 
 // jobsLineHTML is the line under a reply while its jobs work, each job in its helper's color.
@@ -3396,8 +3505,9 @@ function jobsLineHTML(m) {
   if (!line.startsWith(head)) return esc(line);
   const hue = new Map(helperRows(m).jobs.map((j) => [j.name, rowHue(j)]));
   return esc(head) + line.slice(head.length).split(" · ").map((w) => {
-    const h = hue.get([...liveJobs(head + w).keys()][0]);
-    return h ? `<span class="hl-who" style="${hueVars(h)}">${esc(w)}</span>` : esc(w);
+    const h = hue.get([...liveJobs(head + w).keys()][0]), end = w.slice(-2);
+    const words = end === " ✓" ? `${esc(w.slice(0, -2))} ${chi("check")}<span class="vh">done</span>` : end === " ✗" ? `${esc(w.slice(0, -2))} ${chi("close")}<span class="vh">not done</span>` : esc(w);
+    return h ? `<span class="hl-who" style="${hueVars(h)}">${words}</span>` : words;
   }).join(" · ");
 }
 
@@ -3440,7 +3550,7 @@ function roundHTML(r, sid) {
     const said = String(r.pick_up).startsWith("[Chimera: your reply to this stopped after your thinking")
       ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
-    h += `<details class="tool-call pick-up"><summary><span class="tool-line">${said}</span></summary>`
+    h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
       + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
   }
   if ((r.calls || []).length) {
@@ -3449,7 +3559,7 @@ function roundHTML(r, sid) {
       const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
       // A call to do with helpers is outlined in their colors, one that only looked or waited in this computer's.
       const hues = HELPER_TOOLS.includes(c.name) ? callHues(c) : null, many = hues && hues.length > 1;
-      h += `<details class="tool-call${c.error ? " err" : ""}${hues ? ` helper-call${many ? " many" : ""}` : ""}"${hues ? ` style="${hueFrame(hues.length ? hues : [HERE_HUE])}"` : ""}><summary><span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
+      h += `<details class="tool-call${c.error ? " err" : ""}${hues ? ` helper-call${many ? " many" : ""}` : ""}"${hues ? ` style="${hueFrame(hues.length ? hues : [HERE_HUE])}"` : ""}><summary>${callIcon(c)}<span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
         + (many ? `<span class="helpers-dots">${hues.map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("")}</span>` : "")
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
@@ -3459,6 +3569,16 @@ function roundHTML(r, sid) {
     h += "</div>";
   }
   return h + "</div>";
+}
+
+// The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
+const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window",
+  read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow" };
+function callIcon(c) {
+  if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
+  let a = c.args;
+  if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = null; } } // an older chat's
+  return fileIcon(String((a && a.path) || ""));
 }
 
 // A tool call's line for the page: its words, with `paths` as code.
@@ -3708,8 +3828,8 @@ function fillRate(el, m) {
   if (askNote) note = `<form class="rate-note" data-rate-note><input class="field" name="note" placeholder="${m.plugin ? "What worked well? The Head's owner sees it." : "What worked well? It helps the network reuse it."}" maxlength="2000"><button class="btn small" type="submit">Send</button><button class="btn small quiet" type="button" data-rate-skip>Skip</button></form>`;
   setHTML(box, `<div class="rate">${stars}${askNote ? "" : after}</div>${note}`);
 }
-const THUMB_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10.5v10.5H4.2A1.2 1.2 0 0 1 3 19.8v-8.1a1.2 1.2 0 0 1 1.2-1.2zm0 0 3.9-7.6c.2-.4.6-.6 1-.5 1.6.4 2.5 2 2.1 3.6l-.7 2.9h5.4a2 2 0 0 1 2 2.4l-1.4 7.2a2.3 2.3 0 0 1-2.3 1.9H7"/></svg>';
-const THUMB_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 13.5V3h2.8A1.2 1.2 0 0 1 21 4.2v8.1a1.2 1.2 0 0 1-1.2 1.2zm0 0-3.9 7.6c-.2.4-.6.6-1 .5-1.6-.4-2.5-2-2.1-3.6l.7-2.9H5.3a2 2 0 0 1-2-2.4l1.4-7.2A2.3 2.3 0 0 1 7 3h10"/></svg>';
+const THUMB_UP = chi("thumbs-up");
+const THUMB_DOWN = chi("thumbs-down");
 
 async function rateMessage(el, n) {
   const m = el._m, idx = Number(el.dataset.index);
@@ -3962,18 +4082,13 @@ function syncLive3d(el, on) { syncMark($(".live3d", el), on); }
 // ---------- compaction, in 8-bit (the user's ask, Dec 17 2026) ----------
 // ChimeraLink's language in the compaction's purple: 16-px pixel icons (.chi, crisp edges on a 16 × 16
 // grid) and lights of 2-px blocks a pixel apart that step a whole block at a time (its .chi-led and mark).
-const CHI_COMPACT = '<svg class="chi chi-compact" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1h2v1h-2zM10 1h2v1h-2zM5 2h2v1h-2zM9 2h2v1h-2zM6 3h4v1h-4zM7 4h2v1h-2zM2 6h12v1h-12zM2 8h12v1h-12zM2 10h12v1h-12zM7 12h2v1h-2zM6 13h4v1h-4zM5 14h2v1h-2zM9 14h2v1h-2zM4 15h2v1h-2zM10 15h2v1h-2z"/></svg>';
-const CHI_CLOSE = '<svg class="chi" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" shape-rendering="geometricPrecision"/></svg>';
+const CHI_COMPACT = chi("defrag", "chi-compact");
+const CHI_CLOSE = chi("close");
 // pipSVG is a 3 × 3 light: its ring blinks while a compaction waits for your next message (armed), lit once done.
 const pipSVG = (state) => `<svg class="cpip ${state}" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path class="cpip-ring" d="M0 0h2v2h-2zM3 0h2v2h-2zM6 0h2v2h-2zM0 3h2v2h-2zM6 3h2v2h-2zM0 6h2v2h-2zM3 6h2v2h-2zM6 6h2v2h-2z"/><path class="cpip-core" d="M3 3h2v2h-2z"/></svg>`;
-// roomAnimSVG is the making-room light, an 8 × 8 dot-matrix panel: the chat's rows step in a block at a
-// time and merge into one bright summary while it's compacted, or step apart from it while its window
-// grows (.grow runs the same steps backwards).
-function roomAnimSVG() {
-  const row = (y, x0 = 0, n = 8) => Array.from({ length: n }, (_, i) => `M${(x0 + i) * 3} ${y}h2v2h-2z`).join("");
-  const off = [0, 3, 6, 9, 12, 15, 18, 21].map((y) => row(y)).join("");
-  return `<svg viewBox="0 0 23 23" shape-rendering="crispEdges" aria-hidden="true"><path class="ra-off" d="${off}"/><path class="ra-top" d="${row(0)}"/><path class="ra-r1" d="${row(6, 1, 6)}"/><path class="ra-r2" d="${row(15, 1, 6)}"/><path class="ra-bot" d="${row(21)}"/><path class="ra-sum" d="${row(9)}${row(12)}"/></svg>`;
-}
+// roomAnim is the making-room mark (pixels.css's .px.defrag): the chat's blocks are read one after another
+// while it's compacted, and come back while its window grows (.grow plays the same frames backwards).
+const roomAnim = () => '<i class="px defrag"></i>';
 // syncRoomAnim shows the making-room mark for a status's phase ("" hides it).
 function syncRoomAnim(el, phase) {
   const s = $(".room-anim", el);
@@ -3981,7 +4096,7 @@ function syncRoomAnim(el, phase) {
   if (s._phase !== phase) {
     s._phase = phase;
     s.className = `room-anim ${phase === "growing" ? "grow" : "squeeze"}`;
-    s.innerHTML = phase ? roomAnimSVG() : "";
+    s.innerHTML = phase ? roomAnim() : "";
     s.title = phase === "growing" ? "Growing the window" : phase ? "Compacting the chat" : "";
   }
   s.hidden = !phase;
@@ -4133,7 +4248,14 @@ function liveMessage(el) {
         case "assets": // how the models an engine asked for are coming along, beside what it writes
           m._assets = ev.reason ? `${ev.reason}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}` : "";
           break;
-        case "jobs": m._jobs = ev.reason || ""; break; // the jobs an engine handed to your other computers
+        case "jobs": m._jobs = ev.reason || ""; m._doing = ev.doing || {}; break; // the jobs an engine handed to your other computers, and what each does now
+        case "makers": m.makers = ev.makers || []; break; // your other computers at a game's pictures and models
+        case "asking": { // whom ask_computer has answering, till its round says what came back
+          const asks = m._asks || (m._asks = []), last = asks[asks.length - 1];
+          if (ev.asking) asks.splice(last && !last.over ? asks.length - 1 : asks.length, 1, { device: ev.asking.on, model: ev.asking.model || "", task: ev.asking.task || "", doing: ev.asking.doing || "" });
+          else if (last) last.over = true;
+          break;
+        }
         case "folder": // its write_file made the chat a folder: the head and Session show it
           if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
           loadSessions();
@@ -4153,6 +4275,7 @@ function liveMessage(el) {
         case "replay": m.content = ev.content || ""; m.thinking = ev.thinking || ""; m.edits = ev.edits || ""; m.edits_failed = ev.edits_failed || ""; break;
         case "round": { // an engine's tool calls ran: what it wrote before them goes with them
           if (ev.round) m.rounds = (m.rounds || []).concat([ev.round]);
+          m._asks = [];
           m.content = ""; m.thinking = ""; m._thinkStart = 0; m._answerAt = 0;
           const det = $(":scope > details.think", el); if (det) { det._mine = undefined; $(".think-body", det)._len = -1; }
           break;
@@ -4364,7 +4487,7 @@ function renderCalls() {
   let styleCount = 0, skillCount = 0;
   setHTML($("#cmd-chips"), calls.map((c) => {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
-    return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x" aria-hidden="true">×</span></button>`;
+    return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x">${CHI_CLOSE}</span></button>`;
   }).join("") + (calls.length ? "" : hintHTML()));
   const task = $("#chk-task").checked && !$("#task-wrap").hidden;
   composerWarn("cmd", !calls.length ? "" : task ? `<span class="soft">Sends as a normal message: a long task takes no styles or skills.</span>` : "");
@@ -4440,9 +4563,9 @@ function dayBucket(iso) {
   return d.getFullYear() === now.getFullYear() ? d.toLocaleString(undefined, { month: "long" }) : String(d.getFullYear());
 }
 
-const CHEVRON = '<svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const DOTS = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>';
-const FOLDER_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4.2c0-.8.6-1.4 1.4-1.4h3l1.4 1.5h5.2c.8 0 1.4.6 1.4 1.4v6.1c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+const CHEVRON = '<i class="fold" aria-hidden="true"></i>';
+const DOTS = chi("more-h");
+const FOLDER_ICON = chi("folder");
 
 function chatRow(s) {
   const on = s.id === chat.current, picked = chat.selected.has(s.id);
@@ -4584,7 +4707,7 @@ function openMenu(anchor, items) {
   const menu = document.createElement("div");
   menu.className = "menu"; menu.id = "menu"; menu.setAttribute("role", "menu");
   menu.innerHTML = items.map((it) => it.sep ? `<div class="menu-sep"></div>` : it.label ? `<div class="menu-label">${esc(it.label)}</div>`
-    : `<button type="button" role="menuitem" class="${it.danger ? "danger" : ""}${it.sub ? " sub" : ""}" data-menu="${it.n}" ${it.disabled ? "disabled" : ""}>${esc(it.text)}</button>`).join("");
+    : `<button type="button" role="menuitem" class="${it.danger ? "danger" : ""}${it.sub ? " sub" : ""}" data-menu="${it.n}" ${it.disabled ? "disabled" : ""}>${it.on ? chi("check") : ""}${esc(it.text)}</button>`).join("");
   document.body.appendChild(menu);
   const r = anchor.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
   menu.style.left = `${Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw))}px`;
@@ -4608,7 +4731,7 @@ function chatMenu(anchor, id) {
   if (!s) return;
   const items = [mi("Open", () => openSession(id)), mi("Rename", () => startRename(id))];
   items.push({ label: "Move to group" });
-  for (const g of chat.groups) items.push(mi(g.name + (g.id === s.group ? "  ✓" : ""), () => moveChats([id], g.id), { sub: true, disabled: g.id === s.group }));
+  for (const g of chat.groups) items.push(mi(g.name, () => moveChats([id], g.id), { sub: true, on: g.id === s.group, disabled: g.id === s.group }));
   items.push(mi("New group…", () => newGroup([id]), { sub: true }));
   if (s.group) items.push(mi("Out of its group", () => moveChats([id], ""), { sub: true }));
   items.push({ sep: true });
@@ -4878,7 +5001,7 @@ function railFiles() {
     return;
   }
   const src = (f, m) => f.url || (m.attached && (m._session || sid) ? `/api/sessions/${encodeURIComponent(m._session || sid)}/attached/${f.path.split("/").map(encodeURIComponent).join("/")}` : "");
-  const badge = (p, pic) => pic ? `<span class="kind"><img src="${esc(pic)}" alt="" loading="lazy"></span>` : `<span class="kind">${esc(extOf(p).slice(0, 4))}</span>`;
+  const badge = (p, pic) => pic ? `<span class="kind"><img src="${esc(pic)}" alt="" loading="lazy"></span>` : `<span class="kind">${fileIcon(p)}</span>`;
   const name = (p) => `<span class="nm" title="${esc(p)}"><bdi>${esc(p)}</bdi></span>`;
   const list = (rows, more) => `<ul class="rail-list">${rows.slice(0, RAIL_ROWS).join("")}${rows.length > RAIL_ROWS ? `<li class="more"><span></span><span>and ${fmtNum(rows.length - RAIL_ROWS)} more${more || ""}</span></li>` : ""}</ul>`;
   let h = "";
@@ -4892,7 +5015,7 @@ function railFiles() {
   if (tried.size) h += `<div class="rail-group"><div class="rail-sub">Ran and checked</div>${list(did(tried))}</div>`;
   if (asked.length) {
     const rows = asked.map((x) => { const t = x.line.replace(/^Couldn't ask another computer:?\s*/, "") || "another computer";
-      return `<li${x.err ? ' class="off"' : ""}><span class="kind">→</span><span class="nm ltr" title="${esc(t)}">${esc(t)}</span><span class="how">${x.err ? "couldn't" : "asked"}</span></li>`; });
+      return `<li${x.err ? ' class="off"' : ""}><span class="kind">${chi("computer")}</span><span class="nm ltr" title="${esc(t)}">${esc(t)}</span><span class="how">${x.err ? "couldn't" : "asked"}</span></li>`; });
     h += `<div class="rail-group"><div class="rail-sub">Asked your other computers</div>${list(rows)}</div>`;
   }
   if (used.size) {
@@ -4903,7 +5026,7 @@ function railFiles() {
     h += `<div class="rail-group"><div class="rail-sub">Read with its tools</div>${list(rows)}</div>`;
   }
   if (searched.length) {
-    const rows = searched.map((x) => `<li${x.err ? ' class="off"' : ""}><span class="kind">⌕</span>${name(`“${x.text}”${x.path ? ` in ${x.path}` : ""}`)}<span class="how">searched</span></li>`);
+    const rows = searched.map((x) => `<li${x.err ? ' class="off"' : ""}><span class="kind">${chi("search")}</span>${name(`“${x.text}”${x.path ? ` in ${x.path}` : ""}`)}<span class="how">searched</span></li>`);
     h += `<div class="rail-group"><div class="rail-sub">Searched for</div>${list(rows)}</div>`;
   }
   if (attached.size) {
@@ -4923,7 +5046,7 @@ function railFiles() {
     h += `<div class="rail-group"><div class="rail-sub">You attached</div>${list(rows)}</div>`;
   }
   if (made.size) {
-    const rows = [...made.values()].map((x) => `${x.glb ? badge(x.label) : `<span class="kind">360</span>`}${name(x.label)}<span class="how">${x.glb ? "web GLB" : `${fmtNum(x.frames)} frames${x.shown ? ", first shown" : ""}`}</span>`).map((r) => `<li>${r}</li>`);
+    const rows = [...made.values()].map((x) => `${x.glb ? badge(x.label) : `<span class="kind">${chi("refresh")}</span>`}${name(x.label)}<span class="how">${x.glb ? "web GLB" : `${fmtNum(x.frames)} frames${x.shown ? ", first shown" : ""}`}</span>`).map((r) => `<li>${r}</li>`);
     h += `<div class="rail-group"><div class="rail-sub">Chimera made for it</div>${list(rows)}</div>`;
   }
   if (returned.length) {
@@ -4966,7 +5089,7 @@ function railNotes() {
   let memH = `<p class="rail-note">Loading…</p>`;
   if (mem && mem.error) memH = `<p class="rail-note err">${esc(mem.error)}</p>`;
   else if (mem) {
-    const rows = mem.entries.map((e) => `<li><span class="t">${esc(e.text)}</span><button type="button" class="btn small quiet" data-mem="change" data-id="${esc(e.id)}">Edit</button><button type="button" class="btn small quiet" data-mem="delete" data-id="${esc(e.id)}" aria-label="Delete it" title="Delete it">×</button></li>`).join("");
+    const rows = mem.entries.map((e) => `<li><span class="t">${esc(e.text)}</span><button type="button" class="btn small quiet" data-mem="change" data-id="${esc(e.id)}">Edit</button><button type="button" class="btn small quiet" data-mem="delete" data-id="${esc(e.id)}" aria-label="Delete it" title="Delete it">${CHI_CLOSE}</button></li>`).join("");
     memH = `${rows ? `<ul class="rail-mem">${rows}</ul>` : `<p class="rail-note">Nothing yet. Add a line, or start a message with “remember that…”.</p>`}
       <div class="rail-mem-add"><input class="field" id="rail-mem-new" maxlength="600" placeholder="Something to remember"><button type="button" class="btn small" data-mem="add">Add</button></div>
       <label class="check"><input type="checkbox" id="rail-mem-on" ${mem.off ? "" : "checked"}><span>New chats start with my memory</span></label>`;
@@ -5737,13 +5860,13 @@ function vmcSettledHTML(list, units = "m") {
       const state = broken ? `<span class="err">something fills it${s.broken_in ? ` since round ${vmcInt(s.broken_in)}` : ""}</span>` : "empty";
       const more = [between, why, state].filter(Boolean).join(" · ");
       return `<li class="vmc-space${broken ? " broken" : ""}"><span class="led ${broken ? "brick" : "ice"}"></span><span class="nm" title="${esc(`The space ${space}, kept empty`)}">Space <bdi>“${esc(space)}”</bdi></span><span class="how">kept empty since round ${vmcInt(s.since)}</span>`
-        + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" data-vmc-space="${esc(space)}" aria-label="${esc(`Stop keeping ${space} empty`)}" title="Stop keeping it empty: anything may go there again">×</button><span class="vmc-req">${more}</span></li>`;
+        + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" data-vmc-space="${esc(space)}" aria-label="${esc(`Stop keeping ${space} empty`)}" title="Stop keeping it empty: anything may go there again">${CHI_CLOSE}</button><span class="vmc-req">${more}</span></li>`;
     }
     const req = String(s.request || "").trim() ? `“${esc(vmcShort(s.request, 48))}”` : s.by === "hand" ? "settled by hand" : "";
     const state = broken ? `<span class="err">broken${s.broken_in ? ` in round ${vmcInt(s.broken_in)}` : ""}</span>` : "holds";
     const more = [s.key ? esc(vmcValueWords(s, units)) : "", req, state].filter(Boolean).join(" · ");
     return `<li${broken ? ' class="broken"' : ""}><span class="led ${broken ? "brick" : "ice"}"></span><span class="nm" title="${esc(s.part)}"><bdi>${esc(s.part)}</bdi></span><span class="how">since round ${vmcInt(s.since)}</span>`
-      + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" aria-label="${esc(`Unsettle ${s.part}`)}" title="Unsettle it: it's free to change again">×</button><span class="vmc-req">${more}</span></li>`;
+      + `<button type="button" class="vmc-x-btn" data-vmc-act="unsettle" data-vmc-part="${esc(s.part)}" aria-label="${esc(`Unsettle ${s.part}`)}" title="Unsettle it: it's free to change again">${CHI_CLOSE}</button><span class="vmc-req">${more}</span></li>`;
   }).join("")}</ul>`;
 }
 // Parts fixed on the person's request that settle unless the next message asks about them again.
@@ -5801,7 +5924,7 @@ function vmcRailHTML(st, o = {}) {
   const targets = vmcTargets(st);
   const rows = vmcViewNames(st).map((v) => {
     const t = targets.find((x) => x.view === v), u = t ? vmcTargetURL(o.sid, t) : "";
-    return `<li class="vmc-target" data-vmc-view="${esc(v)}"><span class="vmc-tpic">${u ? `<img class="vmc-img" src="${esc(u)}" alt="${esc(`The target for ${v}`)}" loading="lazy" draggable="false">` : `<img class="vmc-none" src="icons/chimera-hd-image-onDark.svg" width="16" height="16" alt="">`}</span>`
+    return `<li class="vmc-target" data-vmc-view="${esc(v)}"><span class="vmc-tpic">${u ? `<img class="vmc-img" src="${esc(u)}" alt="${esc(`The target for ${v}`)}" loading="lazy" draggable="false">` : `${chi("image", "vmc-none")}`}</span>`
       + `<span class="nm"><bdi>${esc(v)}</bdi>${t && t.note ? `<small>${esc(vmcShort(t.note, 80))}</small>` : ""}</span>`
       + `<button type="button" class="btn small quiet" data-vmc-act="target" data-vmc-view="${esc(v)}"${o.busy ? " disabled" : ""}>${t ? "Change…" : "Add a target…"}</button></li>`;
   });
@@ -5941,11 +6064,11 @@ function vmcDialogHTML(st, d) {
   const r = vmcRoundIn(st, n) || { round: n }, views = vmcViewNames(st), view = views.includes(d.view) ? d.view : vmcMain(st) || views[0] || "";
   const passes = vmcPasses(st), pass = passes.includes(d.pass) ? d.pass : passes[0], i = ns.indexOf(n);
   const at = r.at ? ` · ${esc(typeof ago === "function" ? ago(r.at) : String(r.at))}` : "";
-  const step = (dir, label, icon) => `<button type="button" class="btn quiet small vd-step" data-vd="${dir}"${vmcStep(rounds, n, dir === "next" ? 1 : -1) === n ? " disabled" : ""} aria-label="${label}" title="${label}"><img src="icons/chimera-hd-chevron-${icon}-onDark.svg" width="16" height="16" alt=""></button>`;
+  const step = (dir, label, icon) => `<button type="button" class="btn quiet small vd-step" data-vd="${dir}"${vmcStep(rounds, n, dir === "next" ? 1 : -1) === n ? " disabled" : ""} aria-label="${label}" title="${label}">${chi("arrow-" + icon)}</button>`;
   const head = `<div class="vd-head"><div class="vd-titles"><h2 class="dialog-title">${cmp >= 0 ? `Round ${cmp} beside round ${n}` : `Round ${n}`}</h2>`
     + `<p class="vd-sub">${i >= 0 ? `${i + 1} of ${ns.length}` : `Round ${n}`}${cmp >= 0 ? "" : at}${cmp >= 0 ? " · ← and → step the round on the right" : ""}</p></div>`
     + `<div class="vd-nav">${step("prev", "The round before (←)", "left")}${step("next", "The round after (→)", "right")}`
-    + `<button type="button" class="btn quiet small vd-close" data-vd="close" aria-label="Close (Esc)" title="Close (Esc)"><img src="icons/chimera-hd-close-onDark.svg" width="16" height="16" alt=""></button></div></div>`;
+    + `<button type="button" class="btn quiet small vd-close" data-vd="close" aria-label="Close (Esc)" title="Close (Esc)">${CHI_CLOSE}</button></div></div>`;
   const tabs = views.length > 1 ? `<div class="seg vd-views" role="group" aria-label="Views">${views.map((v) => `<button type="button" data-vd="view" data-vd-view="${esc(v)}" aria-pressed="${v === view}">${esc(v)}</button>`).join("")}</div>` : "";
   const noChanges = cmp < 0 && n === 0;
   const seg = `<div class="seg vd-passes" role="group" aria-label="What to show">${passes.map((p) => `<button type="button" data-vd="pass" data-vd-pass="${p}" aria-pressed="${!d.changes && p === pass}">${VMC_PASSES[p]}</button>`).join("")}`
@@ -6945,6 +7068,7 @@ function renderContext(e, preview) {
   if (!range._drag) {
     range.max = String(steps.length - 1);
     range.value = String(Math.max(0, steps.indexOf(sliderAt(e))));
+    slideFill(range);
     range._steps = steps; range._for = e.id;
   }
   $("#ctx-val").textContent = ctxWordK(preview || sliderAt(e));
@@ -7007,7 +7131,8 @@ function renderContext(e, preview) {
   // The ring beside Send, and what needs you under the message box.
   mini.className = `ctx-mini ${cls}`;
   $("#ctx-mini-val").textContent = `${ctxNum(shows)} / ${ctxWordK(win)}`;
-  $(".ctx-arc", mini).style.strokeDasharray = `${shows > 0 ? Math.max(3, pct) : 0} 100`;
+  const lit = shows > 0 ? Math.max(1, Math.min(12, Math.round(pct * .12))) : 0;
+  $$("rect", mini).forEach((b, i) => b.classList.toggle("on", i < lit));
   mini.title = lo.all > 0 && !sums
     ? `Your next message sends about ${ctxNum(sends)} of ${ctxWordK(win)} tokens: this chat is about ${ctxNum(used)} in all, and its earlier thinking and tool results aren't sent again. Click for Session.`
     : sums ? `This chat: about ${ctxNum(used)} tokens in all, about ${ctxNum(sends)} as it's sent: before your next message, Chimera compacts it to fit ${ctxWordK(top)}. Click for Session.`
@@ -7282,7 +7407,7 @@ function openCompact() {
   go.addEventListener("click", async () => {
     go._busy = true; go.disabled = true; err.hidden = true;
     go.textContent = "Summarizing…";
-    what.innerHTML = `<span class="cp-live"><span class="room-anim squeeze">${roomAnimSVG()}</span>${name ? esc(name) : "A model in Ollama"} is summarizing the context…</span>`;
+    what.innerHTML = `<span class="cp-live"><span class="room-anim squeeze">${roomAnim()}</span>${name ? esc(name) : "A model in Ollama"} is summarizing the context…</span>`;
     try {
       const v = await api("POST", `/api/sessions/${id}/compact`, { keep: Number($("#cp-keep", box).value) });
       close();
@@ -8004,7 +8129,7 @@ function fillStyleControls(el, id) {
   if (!r) return;
   const cmd = el.querySelector(".stc-cmd"), sk = cmd && skills.list.find((x) => x.style && !x.problem && x.from === `${styles.round}/${id}`);
   if (cmd) setHTML(cmd, sk ? `<code>/${esc(sk.name)}</code><button type="button" class="linkish" data-use-cmd="${esc(sk.name)}">Use in a new chat</button>` : "");
-  setHTML(el.querySelector(".stc-stars"), [1, 2, 3, 4, 5].map((n) => `<button type="button" class="stc-star${n <= (g.stars || 0) ? " on" : ""}" data-style-star="${n}" aria-label="${plural(n, "star")}" aria-pressed="${n === g.stars}">★</button>`).join(""));
+  setHTML(el.querySelector(".stc-stars"), [1, 2, 3, 4, 5].map((n) => `<button type="button" class="stc-star${n <= (g.stars || 0) ? " on" : ""}" data-style-star="${n}" aria-label="${plural(n, "star")}" aria-pressed="${n === g.stars}">${STAR}</button>`).join(""));
   setHTML(el.querySelector(".stc-parts"), r.parts.map((p) => {
     const v = (g.parts || {})[p.id] || 0;
     return `<button type="button" class="stc-part${v > 0 ? " up" : v < 0 ? " down" : ""}" data-style-part="${esc(p.id)}" title="Click to like it, again to dislike it, again for neither">${v > 0 ? "+ " : v < 0 ? "− " : ""}${esc(p.name)}</button>`;
@@ -8039,7 +8164,7 @@ function openStyle(id) {
   box.className = "overlay";
   box.innerHTML = `<div class="dialog style-dlg" role="dialog" aria-modal="true" aria-label="${esc(s.name)}">
     <div class="sd-head"><div class="sd-titles"><h2 class="dialog-title">${esc(s.name)}</h2><p>${esc(s.description || "")}</p></div>
-      <div class="sd-nav"><button type="button" class="btn quiet small" data-stdlg="prev" aria-label="The style before">←</button><span class="fine">${i + 1} of ${r.styles.length}</span><button type="button" class="btn quiet small" data-stdlg="next" aria-label="The next style">→</button><button type="button" class="btn quiet small" data-stdlg="close">Close</button></div></div>
+      <div class="sd-nav"><button type="button" class="btn quiet small" data-stdlg="prev" aria-label="The style before">${chi("arrow-left")}</button><span class="fine">${i + 1} of ${r.styles.length}</span><button type="button" class="btn quiet small" data-stdlg="next" aria-label="The next style">${chi("arrow-right")}</button><button type="button" class="btn quiet small" data-stdlg="close">Close</button></div></div>
     <div class="sd-frame">${styleFrame(s.id)}</div>
     <div class="sd-grade" data-style="${esc(s.id)}"><div class="stc-cmd"></div><span class="stc-stars"></span><div class="stc-parts"></div><textarea class="field stc-note" rows="2" placeholder="What works, what doesn't…" data-style-note="${esc(s.id)}"></textarea></div></div>`;
   document.body.appendChild(box);
@@ -8064,7 +8189,7 @@ function openCompare(a, b) {
       <div class="cmp-side"><select class="field" data-cmp="a" aria-label="The style on the left">${opts(a)}</select><div class="cmp-frame">${styleFrame(a)}</div></div>
       <div class="cmp-side"><select class="field" data-cmp="b" aria-label="The style on the right">${opts(b)}</select><div class="cmp-frame">${styleFrame(b)}</div></div>
     </div>
-    <div class="cmp-buttons"><button type="button" class="btn" data-stdlg="pick-a">← Left is better</button><button type="button" class="btn quiet" data-stdlg="pick-same">About the same</button><button type="button" class="btn" data-stdlg="pick-b">Right is better →</button></div></div>`;
+    <div class="cmp-buttons"><button type="button" class="btn" data-stdlg="pick-a">${chi("arrow-left")}<span>Left is better</span></button><button type="button" class="btn quiet" data-stdlg="pick-same">About the same</button><button type="button" class="btn" data-stdlg="pick-b"><span>Right is better</span>${chi("arrow-right")}</button></div></div>`;
   document.body.appendChild(box);
   styleDlg = { box, kind: "compare", a, b };
   box.addEventListener("click", (e) => { if (e.target === box) closeStyleDlg(); });
@@ -8242,7 +8367,7 @@ function newDocsDialog() {
     <p class="fine err" id="dn-err" hidden></p>
     <div class="dialog-buttons"><button type="button" class="btn primary" data-dn="make">Make it and index it</button><button type="button" class="btn quiet" data-dn="cancel">Cancel</button></div></div>`;
   document.body.appendChild(box);
-  const draw = () => setHTML($("#dn-sources", box), sources.map((s, i) => `<span class="dn-src"><span class="mono">${esc(homePath(s))}</span><button type="button" class="linkish" data-dn-drop="${i}" aria-label="Leave it out">×</button></span>`).join(""));
+  const draw = () => setHTML($("#dn-sources", box), sources.map((s, i) => `<span class="dn-src"><span class="mono">${esc(homePath(s))}</span><button type="button" class="linkish" data-dn-drop="${i}" aria-label="Leave it out">${CHI_CLOSE}</button></span>`).join(""));
   const fail = (msg) => { const e = $("#dn-err", box); e.hidden = !msg; e.textContent = msg || ""; };
   const close = () => { box.remove(); document.removeEventListener("keydown", onKey, true); };
   const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
@@ -8497,9 +8622,9 @@ $("#docs-q").addEventListener("input", () => { clearTimeout(docsTryTimer); docsT
 // The Library page lists them; one opens in a dialog with its files, how its test went,
 // its template playing live, and its notes and template to change.
 const skills = { list: [], builtins: [], allOff: false, chrome: true, loaded: false, error: "", poll: 0 };
-const PEOPLE_ICON = '<svg class="chimera-ico" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 9h1v-1h8v1h1v6h-10zM3 2h1v-1h4v1h1v4h-1v1h-4v-1h-1zM10 3h1v-1h2v1h1v3h-1v1h-2v-1h-1zM11 8h3v1h1v6h-3v-6h-1z"/></svg>'; // from the design kit (users)
-const EYE_ICON = '<svg class="chimera-ico" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 7h1v-1h1v-1h2v-1h6v1h2v1h1v1h1v2h-1v1h-1v1h-2v1h-6v-1h-2v-1h-1v-1h-1zM4 7v2h1v1h2v-1h-1v-2h1v-1h-2v1zM9 6v1h1v2h-1v1h2v-1h1v-2h-1v-1z"/></svg>'; // from the design kit (eye): what an engine that sees was shown
-const SKILL_ICON = '<svg class="skill-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7.5" width="12.5" height="12.5" rx="2.5"/><path d="M8 4.5h9.2a2.3 2.3 0 0 1 2.3 2.3V16"/></svg>';
+const PEOPLE_ICON = chi("users", "chimera-ico");
+const EYE_ICON = chi("eye", "chimera-ico"); // what an engine that sees was shown
+const SKILL_ICON = chi("wrench", "skill-ico");
 let skillDlg = null; // the skill open in its dialog: { name, box, files, skill, cur, edits, play }
 
 async function loadSkills() {
@@ -9813,6 +9938,12 @@ function startEngineAsTyping() {
 $("#prompt").addEventListener("input", startEngineAsTyping);
 $("#sel-model").addEventListener("change", releaseTypedStarts);
 $("#sel-think").addEventListener("change", () => S && renderContext(engineFor($("#sel-model").value)));
+// slideFill lights a slider's blocks up to where it is (pixels.css): a browser doesn't say how far that is.
+function slideFill(r) {
+  const lo = Number(r.min) || 0, hi = Number(r.max) || 100;
+  r.style.setProperty("--at", `${hi > lo ? Math.round((1000 * (Number(r.value) - lo)) / (hi - lo)) / 10 : 0}%`);
+}
+document.addEventListener("input", (e) => { if (e.target.type === "range") slideFill(e.target); }, true);
 $("#ctx-range").addEventListener("input", (e) => {
   const r = e.target, eng = engineFor($("#sel-model").value);
   if (!eng || !r._steps) return;

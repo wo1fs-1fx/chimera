@@ -607,7 +607,7 @@ func (h *Hub) libraryTickLocked(now time.Time) {
 	}
 	idle := false
 	for _, d := range h.st.Devices {
-		if h.readyLocked(d) && !d.lastWork.IsZero() && now.Sub(d.lastWork) >= time.Duration(h.st.VerifyIdleMin)*time.Minute {
+		if h.readyLocked(d) && h.elsewhereLocked(d) == 0 && !d.lastWork.IsZero() && now.Sub(d.lastWork) >= time.Duration(h.st.VerifyIdleMin)*time.Minute {
 			idle = true
 			break
 		}

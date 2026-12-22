@@ -109,6 +109,7 @@ type remoteJob struct {
 	reply       string // the reply that handed it over
 
 	state    string
+	doing    string          // what its computer does with it now, for the page (helper_now.go)
 	not      map[string]bool // computers that failed it
 	tries    int
 	noThink  bool // asked again with its thinking as low as it goes
@@ -621,6 +622,8 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 		fmt.Fprintf(&b, "\n- %s", d.Name)
 		if d.Busy > 0 {
 			b.WriteString(", busy with something now")
+		} else if d.Elsewhere > 0 {
+			fmt.Fprintf(&b, ", busy with the person's own work now (%d%% of its GPU), so a job there goes slowly and slows that work too", d.Elsewhere)
 		}
 		b.WriteString(": " + strings.Join(ms, "; "))
 	}
@@ -1045,7 +1048,13 @@ func (ej *engineJobs) movedLocked() {
 			j.overAt = now
 		}
 	}
-	line := ""
+	ej.sayLocked()
+}
+
+// sayLocked tells the page how the jobs stand, when that changed: the line under the reply, and what each
+// computer does with its own now.
+func (ej *engineJobs) sayLocked() {
+	line, doing := "", map[string]string{}
 	if slices.ContainsFunc(ej.jobs, func(j *remoteJob) bool { return !j.over() }) {
 		var ws []string
 		for _, j := range ej.jobs {
@@ -1053,6 +1062,7 @@ func (ej *engineJobs) movedLocked() {
 			switch j.state {
 			case "running":
 				w += "on " + j.device
+				doing[j.Name] = j.doing
 			case "done":
 				w += "✓"
 			case "failed":
@@ -1064,10 +1074,14 @@ func (ej *engineJobs) movedLocked() {
 		}
 		line = "Your other computers: " + strings.Join(ws, " · ")
 	}
-	if line != ej.said && ej.gen != nil {
-		ej.gen.emit(genEvent{Type: "jobs", Reason: line})
+	said := ""
+	if line != "" {
+		said = line + fmt.Sprint(doing)
 	}
-	ej.said = line
+	if said != ej.said && ej.gen != nil {
+		ej.gen.emit(genEvent{Type: "jobs", Reason: line, Doing: doing})
+	}
+	ej.said = said
 }
 
 // handOutLocked gives each free computer a waiting job it can do: first the jobs that name
@@ -1117,6 +1131,8 @@ func (ej *engineJobs) handOutLocked() {
 				s := -pace.cost(d, m)
 				if d.Busy > 0 { // someone else's work there: only when nothing else is free
 					s -= 1e6
+				} else if d.Elsewhere > 0 { // its own person's, likely (load.go): after the free ones
+					s -= 5e5
 				}
 				if s > top {
 					best, top, pick = i, s, m
@@ -1152,6 +1168,7 @@ func (ej *engineJobs) beginLocked(j *remoteJob, d DeviceView, m ModelInfo) {
 	cctx, move := context.WithCancelCause(ej.ctx)
 	ctx, stop := context.WithTimeout(cctx, jobTime)
 	j.state, j.device, j.ran, j.t0, j.why, j.liveTokS, j.moving, j.heldOut = "running", d.Name, j.Model, time.Now(), "", 0, "", false
+	j.doing = nowReading
 	j.stop = func() { stop(); move(context.Canceled) }
 	j.move = move
 	j.tries++
@@ -1204,6 +1221,12 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	var answer, thinking strings.Builder
 	var wrote int // characters it has written so far, thinking too
 	var first, looked time.Time
+	now := nowDoing{is: nowReading, say: func(doing string) {
+		ej.mu.Lock()
+		j.doing = doing
+		ej.sayLocked()
+		ej.mu.Unlock()
+	}}
 	final := askRunPrompt(ej.app, ctx, req, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
@@ -1221,21 +1244,28 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			thinking.Reset()
 			thinking.WriteString(ev.Thinking)
 			wrote = max(wrote, len(ev.Content)+len(ev.Thinking))
+		case "requeued": // its computer lost it: it's done from its start again, and nothing of this try is the answer's
+			answer.Reset()
+			thinking.Reset()
+			wrote, first = 0, time.Time{}
+			now.set(nowReading)
+			return
 		default:
 			return
 		}
-		now := time.Now()
+		now.heard(ev.Content, ev.Thinking)
+		at := time.Now()
 		if first.IsZero() {
-			first = now
+			first = at
 			return
 		}
-		ran := now.Sub(first)
+		ran := at.Sub(first)
 		if ran >= jobThinkTime && thoughts == "" && strings.TrimSpace(answer.String()) == "" {
 			ej.thoughtEnough(j)
 			return
 		}
-		if ran >= jobSlowLook && now.Sub(looked) >= jobSlowLook/4 {
-			looked = now
+		if ran >= jobSlowLook && at.Sub(looked) >= jobSlowLook/4 {
+			looked = at
 			ej.watchPace(j, d, m, float64(wrote)/3/ran.Seconds())
 		}
 	})

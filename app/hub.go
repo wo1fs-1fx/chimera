@@ -71,7 +71,9 @@ type hubDevice struct {
 	can         []string // what its build does that older ones don't (chimeraCan)
 	cable       []CableLink
 	pairs       []PairView
+	load        *Load // how hard it's working, by its last heartbeat (load.go); nil: it doesn't say
 	lastWork    time.Time
+	lastHead    time.Time // when a Head last finished there for the network
 }
 
 func (d *hubDevice) hasTool(id string) bool {
@@ -678,6 +680,7 @@ type heartbeatReq struct {
 	// computers joined by a cable, running one model as one, together.
 	Cable []CableLink `json:"cable,omitempty"`
 	Pairs []PairView  `json:"pairs,omitempty"`
+	Load  *Load       `json:"load,omitempty"` // how hard it's working now (load.go)
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -710,6 +713,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.lendPlugins = hb.LendPlugins
 	d.can = hb.Can
 	d.cable, d.pairs = trimCable(hb.Cable, hb.Pairs)
+	d.load = hb.Load
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -776,6 +780,10 @@ type DeviceView struct {
 	Can           []string      `json:"can,omitempty"`   // what its build does that older ones don't (chimeraCan)
 	Cable         []CableLink   `json:"cable,omitempty"` // its Thunderbolt cables (cable.go)
 	Pairs         []PairView    `json:"pairs,omitempty"` // the cable pairs it's part of
+	Load          *Load         `json:"load,omitempty"`  // how hard it's working (load.go); an older build says nothing
+	// Elsewhere is how much of it something other than the network's work uses, 0 when it's free
+	// or nobody knows (elsewhereLocked): steps go to free computers first.
+	Elsewhere int `json:"elsewhere,omitempty"`
 }
 
 // runsModels says whether the computer can take chats now: its Ollama is ready,
@@ -853,6 +861,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 			v.Profile = d.profile
 			v.Can = d.can
 			v.Cable, v.Pairs = d.cable, d.pairs
+			v.Load, v.Elsewhere = d.load, h.elsewhereLocked(d)
 		}
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
@@ -1065,6 +1074,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 		if h.activeLocked(d.ID) == 0 {
 			score += 0.25
 		}
+		score -= 0.6 * float64(h.elsewhereLocked(d)) / 100 // busy with something else: another computer's, if it's there
 		return "", score, true
 	case "run_python", "run_blender":
 		// Only the hosting computer, when its owner opted in, ever runs library scripts.
@@ -1080,6 +1090,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 		}
 		return "", 1, true
 	}
+	away := h.elsewhereLocked(d) // what isn't the network's work there makes it slower (load.go)
 	if st.Model != "" {
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.Model) {
@@ -1089,7 +1100,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 				if st.NeedCtx > 0 && m.CtxMax > 0 && m.CtxMax < st.NeedCtx {
 					return "", 0, false
 				}
-				return m.Name, 10000 - eta(m), true
+				return m.Name, 10000 - slowedBy(eta(m), away), true
 			}
 		}
 		return "", 0, false
@@ -1099,7 +1110,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	if st.PreferModel != "" {
 		for _, m := range d.models {
 			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && d.usable(m) && modelOK(m, st) {
-				return m.Name, preferredScore - eta(m), true
+				return m.Name, preferredScore - slowedBy(eta(m), away), true
 			}
 		}
 		// A free computer that has the helper is about to ask for work (it has
@@ -1122,9 +1133,9 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 		}
 		switch st.Prefer {
 		case "largest":
-			s = m.ParamsB*100 + loaded*50 - eta(m)
+			s = sizedBy(m.ParamsB, away)*100 + loaded*50 - slowedBy(eta(m), away)
 		case "fastest":
-			s = 10000 - eta(m)
+			s = 10000 - slowedBy(eta(m), away)
 		case "worker":
 			s = h.workerScoreLocked(st, d, m)
 		default:
@@ -1132,7 +1143,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 			if m.Fits == "tight" {
 				size *= 0.6 // works, but close to the memory limit: prefer roomier choices
 			}
-			s = size*10 + loaded*30 - eta(m)
+			s = sizedBy(size, away)*10 + loaded*30 - slowedBy(eta(m), away)
 		}
 		if s > best {
 			best, model, bestParams = s, m.Name, m.ParamsB
@@ -1975,6 +1986,9 @@ func (h *Hub) finishLocked(st *hubStep, worker *hubDevice, status, errMsg string
 	st.Err = errMsg
 	st.Finished = time.Now()
 	h.removeFromQueueLocked(st)
+	if worker != nil && st.Kind == "run_plugin" {
+		worker.lastHead = st.Finished
+	}
 	if worker != nil && status == "done" {
 		h.noteWorkerStepLocked(st, worker)
 	}

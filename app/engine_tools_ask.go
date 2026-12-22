@@ -140,16 +140,26 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 	ts.say("Handing the job to " + where + "…")
 	var answer strings.Builder
 	device, owner, ran := "", "", ""
+	now := nowDoing{say: func(doing string) { // the Helpers panel shows whom it asked while it answers (helper_now.go)
+		ts.tell(genEvent{Type: "asking", Asking: &askNow{On: deviceOf(device, owner, cfg.Owner), Model: ran, Task: task, Doing: doing}})
+	}}
+	defer ts.tell(genEvent{Type: "asking"})
 	final := askRunPrompt(app, actx, req, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			device, owner, ran = ev.DeviceName, ev.Owner, ev.Model
+			now.set(nowReading)
 			ts.say(fmt.Sprintf("Waiting for %s's %s to answer…", deviceOf(device, owner, cfg.Owner), ran))
 		case "delta":
 			answer.WriteString(ev.Content)
+			now.heard(ev.Content, ev.Thinking)
 		case "replay":
 			answer.Reset()
 			answer.WriteString(ev.Content)
+			now.heard(ev.Content, ev.Thinking)
+		case "requeued": // its computer lost it: it's answered from its start again
+			answer.Reset()
+			now.is = "" // whoever takes it next reads it first
 		}
 	})
 	who := ran

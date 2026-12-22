@@ -1949,8 +1949,18 @@ func (m *EngineManager) Starting() string {
 // Start makes sure the engine's server is up, starting it if it isn't.
 // status is told what's happening while it waits.
 func (m *EngineManager) Start(ctx context.Context, id string, status func(string)) error {
-	return m.startWith(ctx, id, 0, status, false)
+	return m.startWith(ctx, id, 0, status, false, false)
 }
+
+// StartByHand is Start for its button. An engine stopped by hand before this gets to start it (it waited for
+// a start from typing to end, say, and Stop was pressed as that one got ready) stays stopped: that was the
+// later word.
+func (m *EngineManager) StartByHand(ctx context.Context, id string) error {
+	m.Wanted(id)
+	return m.startWith(ctx, id, 0, nil, false, true)
+}
+
+var errStoppedByHand = errors.New("stopped by hand before it started")
 
 // errGaveUpWaiting: what was starting an engine stopped while it waited for what
 // had the GPU (the network's steps on Ollama, Heads that need it), so it never started.
@@ -1960,8 +1970,8 @@ var errGaveUpWaiting = errors.New("stopped while waiting for the GPU")
 // a reply asks for the one its ladder gives, engine_ladder.go). An engine that's running, or
 // starting, is left with its own: the reply checks that and starts it again when it must.
 // lent says it's for another computer's step, whose asker is told what happens without this
-// computer's folders.
-func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent bool) error {
+// computer's folders. byHand says it's its Start button's (StartByHand).
+func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent, byHand bool) error {
 	for {
 		m.mu.Lock()
 		e, ok := m.getLocked(id)
@@ -2041,6 +2051,10 @@ func (m *EngineManager) startWith(ctx context.Context, id string, window int, st
 		if err := ctx.Err(); err != nil {
 			m.mu.Unlock()
 			return err
+		}
+		if byHand && e.handStop {
+			m.mu.Unlock()
+			return errStoppedByHand
 		}
 		c := m.claimLocked(ctx, e, window)
 		m.mu.Unlock()
@@ -3398,7 +3412,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
 				m.stopExcept(id, n)
 			}
-			if err := m.startWith(rctx, id, want, status, run.Lent); err != nil {
+			if err := m.startWith(rctx, id, want, status, run.Lent, false); err != nil {
 				return err
 			}
 			if was != 0 || again {
@@ -3655,7 +3669,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	pictureNote()
 	var ts *toolSet
 	if tools {
-		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, offline: run.Offline, makeFolder: run.MakeFolder,
+		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
 			webBefore: run.ReadWeb, asked: run.Asked}

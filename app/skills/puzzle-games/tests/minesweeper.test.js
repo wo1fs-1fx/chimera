@@ -19,8 +19,8 @@ const want = new Set();
 for (const todo = [40]; todo.length; ) { const j = todo.pop(); if (!want.has(j)) { want.add(j); if (!game.cells[j].n) todo.push(...game.around(j)); } }
 T.assert(game.cells.every((c, j) => c.open === want.has(j)) && want.size > 9, `the 0 opened the right ${want.size} squares`);
 T.assert(game.cells.every((c, j) => !c.open || sq(j).textContent === (c.n ? String(c.n) : "")), "open squares show how many mines are around them");
-await T.wait(1100);
-T.assert(game.time() >= 1 && Number($("clock").textContent) >= 1, "the clock runs from the first square");
+// (the clock on screen is drawn again every quarter second, so it may show a second that much late)
+await T.until(() => game.time() >= 1 && Number($("clock").textContent) >= 1, 3000, "the clock runs from the first square");
 
 // Flags: a right click, or a press held; a flagged square doesn't open
 const shut = game.cells.findIndex((c) => !c.open);
