@@ -273,6 +273,42 @@ func TestAJobThatFailsGoesElsewhere(t *testing.T) {
 	})
 }
 
+// A job that names its computer goes there again, but only a while after that computer gave it back: what kept
+// it from the job (its person's own work, say) needs a moment to pass. One for any computer goes to the next at
+// once. (Until Dec 22 2026 the hub held both back for 30 s, waiting for a computer that could take them.)
+func TestAJobGoesBackToTheComputerItNamesLater(t *testing.T) {
+	ts, b := newJobBench(t, pc("a", "FX1", j8), pc("b", "FX2", j27))
+	was := jobAgainIn
+	jobAgainIn = 400 * time.Millisecond
+	t.Cleanup(func() { jobAgainIn = was })
+	var mu sync.Mutex
+	asked := map[string][]time.Time{}
+	b.say = func(r submitReq, n int) genEvent {
+		mu.Lock()
+		asked[r.Messages[1].Content] = append(asked[r.Messages[1].Content], time.Now())
+		mu.Unlock()
+		if n == 1 {
+			return genEvent{Type: "error", Error: "FX1 is running Engine One, which has its GPU."}
+		}
+		return genEvent{Type: "done", Content: "ok from " + r.Target}
+	}
+	if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"mine","task":"mine","computer":"FX1"},{"name":"any","task":"any"}]}`); bad {
+		t.Fatal(res)
+	}
+	if res, _, _ := toolCall(t, ts, "job_results", `{"wait_seconds":10,"wait_for":"all"}`); strings.Count(res, "ok from ") != 2 || !strings.Contains(res, "ok from a") {
+		t.Fatal(res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	between := func(name string) time.Duration { return asked[name][1].Sub(asked[name][0]) }
+	if len(asked["mine"]) != 2 || between("mine") < jobAgainIn {
+		t.Errorf("the job for FX1 was asked %d times, %v apart", len(asked["mine"]), between("mine"))
+	}
+	if len(asked["any"]) != 2 || between("any") >= jobAgainIn {
+		t.Errorf("the job for any computer was asked %d times, %v apart", len(asked["any"]), between("any"))
+	}
+}
+
 func toolCall2(ts *toolSet, name, args string) (string, string, bool) {
 	ts.calls = 0
 	return ts.run(context.Background(), name, json.RawMessage(args))

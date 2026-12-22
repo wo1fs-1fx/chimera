@@ -764,6 +764,7 @@ type DeviceView struct {
 	ID            string        `json:"id"`
 	Name          string        `json:"name"`
 	Owner         string        `json:"owner"`
+	Joined        time.Time     `json:"joined"` // when it joined the network: the page gives its computers their colors in that order
 	Info          SysInfo       `json:"info"`
 	Online        bool          `json:"online"`
 	Lending       bool          `json:"lending"`
@@ -850,7 +851,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	for _, d := range h.st.Devices {
 		online := now.Sub(d.lastSeen) < offlineAfter
 		v := DeviceView{
-			ID: d.ID, Name: d.Name, Owner: d.Owner, Info: d.Info,
+			ID: d.ID, Name: d.Name, Owner: d.Owner, Joined: d.Joined, Info: d.Info,
 			Online: online, Lending: online && d.lending, Draining: online && d.draining,
 			OllamaOK: online && d.ollamaOK, OllamaVersion: d.ollamaVer,
 			Slots: d.slots, Busy: h.activeLocked(d.ID), AppVersion: d.appVer,
@@ -1964,6 +1965,13 @@ func (st *hubStep) closeSubs() {
 func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	if exclude && st.Assigned != "" {
 		st.Exclude[st.Assigned] = true
+		if st.Target == st.Assigned {
+			// It was for that computer alone, so nobody else may take it: its asker hears why at once
+			// (Dec 22 2026: a picture FX1 had no memory for waited 30 s for nobody, and then failed as
+			// something no device can run).
+			h.finishLocked(st, nil, "failed", h.saidByLocked(st.Assigned, reason))
+			return
+		}
 	}
 	if st.Attempts >= maxAttempts {
 		h.finishLocked(st, nil, "failed", "Gave up after "+fmt.Sprint(st.Attempts)+" tries. Last problem: "+reason)
@@ -1978,6 +1986,23 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	h.queue = append(h.queue, st)
 	st.emit(hubEvent{Type: "requeued", Reason: reason})
 	h.dispatchLocked()
+}
+
+// saidByLocked is why a computer gave a step back, as a sentence that names it.
+func (h *Hub) saidByLocked(id, reason string) string {
+	reason = strings.TrimSpace(reason)
+	d := h.st.Devices[id]
+	switch {
+	case d == nil || strings.Contains(reason, d.Name):
+	case reason == "":
+		reason = d.Name + " gave it back"
+	default:
+		reason = d.Name + ": " + reason
+	}
+	if reason != "" && !strings.ContainsAny(reason[len(reason)-1:], ".!?…") {
+		reason += "."
+	}
+	return reason
 }
 
 // finishLocked ends a step, charges credits and records it.
@@ -2128,7 +2153,11 @@ func (h *Hub) monitor() {
 				d := h.st.Devices[st.Assigned]
 				switch {
 				case d == nil || !h.onlineLocked(d):
-					h.requeueLocked(st, "the device went offline", true)
+					gone := "the device went offline"
+					if d != nil {
+						gone = d.Name + " went offline"
+					}
+					h.requeueLocked(st, gone, true)
 				case st.Status == "assigned" && now.Sub(st.LastProgress) > ackAfter:
 					h.requeueLocked(st, d.Name+" didn't pick it up", true)
 				case st.Status == "running" && now.Sub(st.LastProgress) > stallAfter:

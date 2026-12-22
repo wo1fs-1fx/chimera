@@ -12,6 +12,12 @@ package main
 // computer uses itself (a chat here, now or in the last engineKeep; its Start button; someone
 // typing to it) keeps the card as before. So does a server started outside Chimera, which isn't
 // Chimera's to stop, and a cable pair, which takes most of a minute to start on two computers.
+//
+// A Mac's GPU shares the computer's memory, so an engine there stays up beside other work that has
+// room, and gives way, once idle, to work that hasn't (Dec 22 2026: on FX1, 24 GB, the Qwen4 a job
+// had just used held most of its memory; its picture Head wouldn't load beside it, and its 3D Head
+// was killed after a minute and a half). There only one that another computer's step used last
+// stops: a chat's own would have to read the chat again.
 
 import (
 	"context"
@@ -24,6 +30,10 @@ import (
 // engineKeep is how long after this computer last used an engine itself it keeps the GPU. A
 // variable, for tests.
 var engineKeep = 5 * time.Minute
+
+// headRoom is the memory a Head that makes pictures or 3D models wants free where the GPU shares the
+// computer's: what Z-Image takes uncompressed, and more than Hunyuan3D does.
+const headRoom int64 = 36 << 30
 
 // use counts a request to e as it begins, leave as it ends: lent, a step for another computer.
 func (e *engine) use(lent bool) {
@@ -98,13 +108,26 @@ func (m *EngineManager) stopLeft(id string) {
 
 // GiveWay stops the engines that are up, idle and not kept for this computer's own use, for other
 // work that needs its GPU: a step on Ollama, or a Head. say is told. It comes back once they've
-// stopped (ctx ends the wait; a stop under way goes on by itself). Only a card of its own is had
-// that way (separateGPU).
-func (m *EngineManager) GiveWay(ctx context.Context, say func(string)) {
-	if m == nil || !m.app.separateGPU() {
+// stopped (ctx ends the wait; a stop under way goes on by itself). A card of its own (separateGPU)
+// is given up to any such work; memory the GPU shares only to work that wants more of it (need,
+// in bytes; 0: none) than is free.
+func (m *EngineManager) GiveWay(ctx context.Context, need int64, say func(string)) {
+	if m == nil {
 		return
 	}
-	ids := m.idleLeft("", true)
+	card, what := m.app.separateGPU(), "the GPU"
+	if !card && need <= 0 {
+		return
+	}
+	ids := m.idleLeft("", card)
+	if !card {
+		what = "its memory"
+		if len(ids) > 0 {
+			if free, known := freeMemoryNow(); known && free >= need {
+				ids = nil // there's room beside it
+			}
+		}
+	}
 	if len(ids) == 0 && m.windingDown("") == "" {
 		return
 	}
@@ -113,7 +136,7 @@ func (m *EngineManager) GiveWay(ctx context.Context, say func(string)) {
 		defer close(done)
 		for _, id := range ids {
 			if say != nil {
-				say(fmt.Sprintf("Stopping %s, which is idle, to free the GPU…", m.Name(id)))
+				say(fmt.Sprintf("Stopping %s, which is idle, to free %s…", m.Name(id), what))
 			}
 			m.stopLeft(id)
 		}

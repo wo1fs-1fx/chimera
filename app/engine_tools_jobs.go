@@ -56,6 +56,7 @@ const (
 var (
 	jobsTick    = 3 * time.Second  // how often waiting jobs look for a free computer (tests: shorter)
 	jobsNoneFor = 90 * time.Second // how long a job waits with no computer lending at all
+	jobAgainIn  = 30 * time.Second // how long before a job that names its computer goes there again, once that computer has given it back
 	// jobsKeep is how long what the chat's jobs gave back waits for a reply to have it, after
 	// the last reply ended (tests: shorter).
 	jobsKeep = 2 * time.Hour
@@ -116,6 +117,7 @@ type remoteJob struct {
 	stop     context.CancelFunc
 	move     context.CancelCauseFunc // takes it from a computer writing it far too slowly
 	moving   string                  // why it was taken
+	after    time.Time               // not handed out before this: the computer it names has just given it back
 	heldOut  bool                    // its computer was found far too slow on the way (watchPace), this try
 	device   string                  // who does it, or did: its name
 	ran      string
@@ -1104,7 +1106,7 @@ func (ej *engineJobs) handOutLocked() {
 	gone := !ej.noneAt.IsZero() && time.Since(ej.noneAt) > jobsNoneFor
 	for _, named := range []bool{true, false} {
 		for _, j := range ej.jobs {
-			if j.state != "waiting" || (j.Computer != "") != named {
+			if j.state != "waiting" || (j.Computer != "") != named || time.Now().Before(j.after) {
 				continue
 			}
 			can := slices.DeleteFunc(slices.Clone(ds), func(d DeviceView) bool { return !j.fitsOn(d) })
@@ -1341,6 +1343,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		pace.markSlow(d, ran, 0)
 	case final.Type == "error":
 		again(strings.TrimSuffix(strings.TrimSpace(final.Error), "."))
+		if j.Computer != "" { // what kept it from the job may pass: its person's own work, say
+			j.after = time.Now().Add(jobAgainIn)
+		}
 	default:
 		j.state, j.answer, j.tokens, j.speed, j.cut = "done", text, final.Tokens, final.TokPerSec, final.DoneReason == "length"
 		speed := j.speed

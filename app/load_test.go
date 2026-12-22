@@ -259,6 +259,7 @@ func TestTheHubPassesLoadsOn(t *testing.T) {
 	d := lender("b", "Laptop", "Bob", midM)
 	h.st.Devices["b"] = d
 	d.online = false // so the heartbeat is what brings it back
+	d.Joined = time.Date(2026, 10, 24, 3, 49, 8, 0, time.FixedZone("", -5*3600))
 	beat := func(body string) DeviceView {
 		t.Helper()
 		rr := httptest.NewRecorder()
@@ -279,6 +280,8 @@ func TestTheHubPassesLoadsOn(t *testing.T) {
 	b, _ := json.Marshal(hb)
 	if v := beat(string(b)); v.Load == nil || *v.Load != *hb.Load || v.Elsewhere != 70 { // no step runs there, so all it does is its own
 		t.Errorf("%+v, busy with something else %d", v.Load, v.Elsewhere)
+	} else if !v.Joined.Equal(d.Joined) { // the page's colors go by it
+		t.Errorf("it joined at %s, not %s", v.Joined, d.Joined)
 	}
 	hb.Load = nil
 	if b, _ = json.Marshal(hb); strings.Contains(string(b), "others") {
@@ -337,8 +340,13 @@ func TestWhatCountsAsBusyWithSomethingElse(t *testing.T) {
 	}{
 		{"nothing said", nil, long, false, 0, ""},
 		{"its desktop being drawn", &Load{GPU: 9, Others: 9}, long, false, 0, ""},
+		{"an idle laptop's desktop, its graphics at a slow clock", &Load{GPU: 38, Others: 28}, long, false, 0, ""},
 		{"a game", &Load{GPU: 80, Others: 78}, long, false, 80, ""},
+		{"a light step there, the programs counted a moment before it", &Load{GPU: 30, Others: 71}, time.Now(), true, 0, ""},
 		{"a game while a step runs there", &Load{GPU: 100, Others: 64}, time.Now(), true, 64, ""},
+		{"PC: other programs while a step runs there, which its driver only guesses at", &Load{GPU: 85, Others: 61}, time.Now(), true, 0, ""},
+		{"PC: the same just after", &Load{GPU: 77, Others: 58}, time.Now().Add(-5 * time.Second), false, 0, ""},
+		{"PC: a game", &Load{GPU: 80, Others: 78}, long, false, 80, ""},
 		{"a step that has been running there for an hour", &Load{GPU: 98, Others: 3}, long, true, 0, ""},
 		{"a step that has just finished", &Load{GPU: 60, Others: 3}, time.Now().Add(-5 * time.Second), false, 0, ""},
 		{"a chat of its own person's", &Load{GPU: 95, Others: 2}, long, false, 95, ""},
@@ -349,7 +357,10 @@ func TestWhatCountsAsBusyWithSomethingElse(t *testing.T) {
 		{"the same just after", &Load{GPU: 60, Others: 58}, long, false, 0, "5s"},
 		{"and once it has long ended", &Load{GPU: 97, Others: 95}, long, false, 97, "2m"},
 	} {
-		d.load, d.lastWork, d.lastHead = c.load, c.last, time.Time{}
+		d.load, d.lastWork, d.lastHead, d.Info.OS = c.load, c.last, time.Time{}, "macOS"
+		if strings.HasPrefix(c.name, "PC: ") {
+			d.Info.OS = "Linux"
+		}
 		h.steps = map[string]*hubStep{}
 		if c.busy {
 			h.steps["s"] = &hubStep{ID: "s", Assigned: "b", Status: "running"}

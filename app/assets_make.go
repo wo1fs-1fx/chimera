@@ -255,6 +255,15 @@ type assetStep struct {
 	job   *assetJob
 	kind  string // draw, check, rig, picture, mesh, look
 	avoid map[string]bool
+	// While it's done: in which lane, on which computer, since when, and what stops it. twin is the same
+	// step on a second computer, once this one took too long (assets_second.go); beaten, that its twin was
+	// done first.
+	lane   string
+	place  string
+	began  time.Time
+	stop   context.CancelFunc
+	twin   *assetStep
+	beaten bool
 }
 
 type assetRun struct {
@@ -290,7 +299,10 @@ type assetRun struct {
 	jobs     []*assetJob
 	ready    []*assetStep
 	open     int
-	doing    map[string]string // per maker: what it's doing
+	doing    map[string]string        // per maker: what it's doing
+	going    []*assetStep             // the steps being done
+	took     map[string]time.Duration // by lane and kind of step: how long the last one took there
+	wakeAt   time.Time                // when every lane looks again by itself (wakeInLocked)
 	local    sync.WaitGroup
 	blenders chan struct{}
 	last     time.Time
@@ -329,7 +341,7 @@ func (r *assetRun) wake() {
 func (r *assetRun) setup() {
 	r.once.Do(func() {
 		r.cond = sync.NewCond(&r.mu)
-		r.doing = map[string]string{}
+		r.doing, r.took = map[string]string{}, map[string]time.Duration{}
 		r.blenders = make(chan struct{}, 1)
 		r.allDone = make(chan struct{})
 	})
@@ -508,7 +520,10 @@ func (r *assetRun) work(m assetMaker) {
 				}
 				r.mu.Lock()
 			}
-			if s = r.nextLocked(m); s != nil {
+			if s = r.nextLocked(m); s == nil {
+				s = r.secondLocked(m)
+			}
+			if s != nil {
 				break
 			}
 			r.cond.Wait()
@@ -521,26 +536,40 @@ func (r *assetRun) work(m assetMaker) {
 		if m.Device == "" {
 			where = "this computer"
 		}
+		ctx, stop := context.WithCancel(r.ctx)
+		s.lane, s.place, s.began, s.stop = m.lane(), where, time.Now(), stop
+		r.going = append(r.going, s)
 		doing := stepWords[s.kind] + " " + s.job.made.Name
 		r.doing[m.lane()] = doing + " on " + where
-		s.job.stepNow, s.job.onNow = s.kind, where
+		r.placesLocked(s.job)
 		r.makerStartsLocked(m, s)
 		r.reportLocked(true)
 		r.mu.Unlock()
 
-		files, summary, seen, looked, err := r.runStep(m, s, func(_ string, f float64) {
+		files, summary, seen, looked, err := r.runStep(ctx, m, s, func(_ string, f float64) {
 			r.mu.Lock()
-			s.job.part = stepPart(s.kind, f)
+			if part := stepPart(s.kind, f); s.twin == nil || part > s.job.part {
+				s.job.part = part
+			}
 			r.reportLocked(false)
 			r.mu.Unlock()
 		})
 
 		r.mu.Lock()
+		stop()
+		r.going = slices.DeleteFunc(r.going, func(x *assetStep) bool { return x == s })
 		delete(r.doing, m.lane())
-		s.job.stepNow, s.job.onNow = "", ""
-		r.makerEndsLocked(m, s, err == nil && r.ctx.Err() == nil)
+		twin := r.twinGoesOnLocked(s)
+		if twin && err == nil && !s.beaten {
+			s.twin.beaten = true
+			s.twin.stop()
+		}
+		if !s.beaten {
+			r.placesLocked(s.job)
+		}
+		r.makerEndsLocked(m, s, err)
 		switch {
-		case r.ctx.Err() != nil:
+		case r.ctx.Err() != nil || s.beaten:
 		case s.kind == "look":
 			r.lookedLocked(s.job, seen, looked)
 		case s.kind == "check":
@@ -548,12 +577,15 @@ func (r *assetRun) work(m assetMaker) {
 		case err != nil:
 			log.Printf("assets: %s failed on %s: %v", doing, where, err)
 			s.avoid[m.Device] = true
-			if slices.ContainsFunc(r.makers, func(o assetMaker) bool { return s.canRun(o, r) }) {
+			if twin { // the other computer goes on with it
+				s.twin.twin = nil
+			} else if slices.ContainsFunc(r.makers, func(o assetMaker) bool { return s.canRun(o, r) }) {
 				r.ready = append(r.ready, s)
 			} else {
 				r.failLocked(s.job, err)
 			}
 		default:
+			r.took[m.lane()+" "+s.kind] = time.Since(s.began)
 			if !slices.Contains(s.job.where, where) {
 				s.job.where = append(s.job.where, where)
 			}
@@ -585,22 +617,22 @@ func stepPart(kind string, f float64) float64 {
 	return 0
 }
 
-func (r *assetRun) runStep(m assetMaker, s *assetStep, progress func(string, float64)) (files []StepFile, summary string, seen assetSeen, looked bool, err error) {
+func (r *assetRun) runStep(ctx context.Context, m assetMaker, s *assetStep, progress func(string, float64)) (files []StepFile, summary string, seen assetSeen, looked bool, err error) {
 	j := s.job
 	switch s.kind {
 	case "draw":
-		files, summary, err = r.run(r.ctx, m, m.Draw, assetInput(j.made.Look+". "+poseWords, nil, "pose.png", r.pose), progress)
+		files, summary, err = r.run(ctx, m, m.Draw, assetInput(j.made.Look+". "+poseWords, nil, "pose.png", r.pose), progress)
 	case "rig":
-		files, summary, err = r.run(r.ctx, m, m.Rig, assetInput("rig this character", nil, j.made.Name+".png", j.made.Picture), progress)
+		files, summary, err = r.run(ctx, m, m.Rig, assetInput("rig this character", nil, j.made.Name+".png", j.made.Picture), progress)
 	case "picture":
 		words, opts := assetPicture(j.made.assetAsk)
-		files, summary, err = r.run(r.ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
+		files, summary, err = r.run(ctx, m, m.Image, assetInput(words, opts, "", nil), progress)
 	case "mesh":
-		files, summary, err = r.run(r.ctx, m, m.Mesh, assetInput("make a 3D mesh", map[string]any{"texture": false}, j.made.Name+".png", j.made.Picture), progress)
+		files, summary, err = r.run(ctx, m, m.Mesh, assetInput("make a 3D mesh", map[string]any{"texture": false}, j.made.Name+".png", j.made.Picture), progress)
 	case "look":
-		seen, looked = r.look(r.ctx, j.made.Kind, j.cut)
+		seen, looked = r.look(ctx, j.made.Kind, j.cut)
 	case "check":
-		seen.Count, looked = r.check(r.ctx, j.made.Picture)
+		seen.Count, looked = r.check(ctx, j.made.Picture)
 	}
 	return
 }

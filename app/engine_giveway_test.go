@@ -218,7 +218,7 @@ func TestAnEngineUsedHereKeepsItsCard(t *testing.T) {
 			t.Fatalf("a step for %s that was on its way: %+v", model, f)
 		}
 	}
-	a.engines.GiveWay(context.Background(), nil)
+	a.engines.GiveWay(context.Background(), headRoom, nil)
 	if engineStatus(a, "one") != "ready" {
 		t.Fatal("it gave way while it's this computer's own")
 	}
@@ -262,7 +262,7 @@ func TestWorkHereStopsAnEngineLeftIdle(t *testing.T) {
 	mac(true)
 	asLent(a, "one", "echo hi")
 	a.engines.StopAllTyped(context.Background(), say, true)
-	a.engines.GiveWay(context.Background(), say)
+	a.engines.GiveWay(context.Background(), 0, say)
 	if engineStatus(a, "one") != "ready" || len(said) != 0 {
 		t.Fatalf("on a Mac: one is %s, said %q", engineStatus(a, "one"), said)
 	}
@@ -279,6 +279,112 @@ func TestWorkHereStopsAnEngineLeftIdle(t *testing.T) {
 	a.engines.StopAllTyped(context.Background(), say, true)
 	if engineStatus(a, "one") != "stopped" || !slices.Equal(said, []string{"Stopping Engine One, which is idle, to free the GPU…"}) {
 		t.Fatalf("one is %s, said %q", engineStatus(a, "one"), said)
+	}
+}
+
+// A Mac's GPU shares the computer's memory: there an engine another computer's step left idle stays up
+// beside work that has room, and stops for work that hasn't. One a chat there used last stays. (Dec 22
+// 2026: FX1's idle Qwen4 held most of its 24 GB, so its picture Head wouldn't load, and its 3D Head was
+// killed after a minute and a half.)
+func TestAnEngineLeftIdleOnAMacGivesUpItsMemory(t *testing.T) {
+	a, _, o := cardApp(t)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Chip: "Apple M4 Pro", RAMGB: 24, Cores: 12}
+	a.sysMu.Unlock()
+	free, known, was := int64(0), true, freeMemoryNow
+	freeMemoryNow = func() (int64, bool) { return free, known }
+	t.Cleanup(func() { freeMemoryNow = was })
+	installHead(t, a, "shapes", "Shapes", false) // made before Heads could say they need the GPU
+	installHead(t, a, "speaks", "Speaks", false)
+	a.tools.mu.Lock()
+	m := &a.tools.plugins["shapes"].Manifest
+	m.TaskKinds, m.Accepts, m.Produces = []string{"mesh-generation"}, []string{"image/png"}, []string{"model/gltf-binary"}
+	m = &a.tools.plugins["speaks"].Manifest
+	m.TaskKinds, m.Produces = []string{"speech"}, []string{"audio/aiff"}
+	a.tools.mu.Unlock()
+	hub := newHandedBack(t)
+
+	const said = "Stopping Engine One, which is idle, to free its memory…"
+	head := func(id string) func(func(string)) {
+		return func(say func(string)) {
+			a.runPlugin(context.Background(), "s-"+id, id, []byte(`{}`), func(s string, _ float64) { say(s) })
+		}
+	}
+	for _, c := range []struct {
+		what  string
+		free  int64
+		known bool
+		stops bool
+		do    func(say func(string))
+	}{
+		{"a Head with room", 40 << 30, true, false, head("paints")},
+		{"a Head with too little", 5 << 30, true, true, head("paints")},
+		{"one that makes 3D and doesn't say it needs the GPU", 5 << 30, true, true, head("shapes")},
+		{"one that needs neither", 5 << 30, true, false, head("speaks")},
+		{"a Head where free memory can't be told", 0, false, true, head("paints")},
+		{"a Head's step for the network", 5 << 30, true, true, func(say func(string)) {
+			hub.run(t, a, &Assignment{StepID: "s-net", Kind: "run_plugin", Plugin: "paints", Input: []byte(`{"options":{}}`)})
+			say(said) // it's over within the second its words are posted after
+		}},
+		{"a model that has room", 20 << 30, true, false, func(func(string)) {
+			hub.run(t, a, &Assignment{StepID: "s-fits", Kind: "chat", Model: "qwen3:14b", Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+		}},
+		{"a model that hasn't", 10 << 30, true, true, func(say func(string)) {
+			hub.run(t, a, &Assignment{StepID: "s-big", Kind: "chat", Model: "qwen3:14b", Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+			for _, s := range hub.said() {
+				say(s)
+			}
+		}},
+	} {
+		if ev, _ := asLent(a, "one", "echo hi"); ev.Type != "done" {
+			t.Fatalf("%s: the step before it: %+v", c.what, ev)
+		}
+		hub.mu.Lock()
+		hub.lines = nil
+		hub.mu.Unlock()
+		free, known = c.free, c.known
+		var mu sync.Mutex
+		var heard []string
+		c.do(func(s string) { mu.Lock(); heard = append(heard, s); mu.Unlock() })
+		want := map[bool]string{true: "stopped", false: "ready"}[c.stops]
+		if got := engineStatus(a, "one"); got != want || slices.Contains(heard, said) != c.stops {
+			t.Fatalf("%s: the engine is %s, want %s; heard %q", c.what, got, want, heard)
+		}
+	}
+	if last, _ := o.sent(); last["model"] != "qwen3:14b" {
+		t.Fatalf("Ollama was asked %v", last["model"])
+	}
+
+	// One that's loaded wants no more room; and work that wants none stops nothing.
+	if n := a.node.ollamaRoom("qwen3:14b"); n != roomFor(9e9) {
+		t.Fatalf("a model of 9 GB wants %d", n)
+	}
+	a.ollama.mu.Lock()
+	for i := range a.ollama.state.Models {
+		a.ollama.state.Models[i].Loaded = a.ollama.state.Models[i].Name == "qwen3:14b"
+	}
+	a.ollama.mu.Unlock()
+	if n := a.node.ollamaRoom("qwen3:14b"); n != 0 {
+		t.Fatalf("a loaded one wants %d", n)
+	}
+	asLent(a, "one", "echo hi")
+	free, known = 1<<30, true
+	a.engines.GiveWay(context.Background(), 0, nil)
+	if engineStatus(a, "one") != "ready" {
+		t.Fatal("stopped for work that wants no memory")
+	}
+
+	// A chat on this Mac used it last, a while ago: it would have to read the chat again.
+	if ev := a.engines.Run(context.Background(), "one", []ChatMessage{{Role: "user", Content: "echo hi"}}, "off", func(genEvent) {}); ev.Type != "done" {
+		t.Fatalf("%+v", ev)
+	}
+	keep := engineKeep
+	engineKeep = time.Millisecond
+	t.Cleanup(func() { engineKeep = keep })
+	time.Sleep(5 * time.Millisecond)
+	a.engines.GiveWay(context.Background(), headRoom, nil)
+	if engineStatus(a, "one") != "ready" {
+		t.Fatal("stopped one that a chat here used last")
 	}
 }
 

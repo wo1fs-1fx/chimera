@@ -227,8 +227,26 @@ func TestTheOtherComputersMakingAGame(t *testing.T) {
 			return nil, "", errors.New("out of memory")
 		}}
 	bad.Make(context.Background(), []assetAsk{{Name: "crate", Kind: kindObject, Look: "a crate", Size: 1}})
-	if m := bad.makersOver(); len(m) != 1 || len(m[0].Made) != 0 {
-		t.Fatalf("a failed step: %+v", m)
+	failed := bad.makersOver()
+	if len(failed) != 1 || len(failed[0].Made) != 0 || !slices.Equal(failed[0].Not, []string{"Picture of crate"}) || failed[0].Why != "out of memory" {
+		t.Fatalf("a failed step: %+v", failed)
+	}
+	// One that was stopped didn't fail.
+	ctx, stop := context.WithCancel(context.Background())
+	halted := &assetRun{makers: bad.makers, run: func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		stop()
+		return nil, "", context.Canceled
+	}}
+	halted.Make(ctx, []assetAsk{{Name: "crate", Kind: kindObject, Look: "a crate", Size: 1}})
+	if m := halted.makersOver(); len(m) != 1 || len(m[0].Made)+len(m[0].Not) != 0 || m[0].Why != "" {
+		t.Fatalf("a stopped step: %+v", m)
+	}
+	// What failed for an earlier call is kept beside a later one's, with the last reason there was.
+	if m := joinMakers(failed, []makerNow{{On: "FX4", Made: []string{"Picture of boat"}}}); len(m) != 1 || len(m[0].Not) != 1 || m[0].Why != "out of memory" || len(m[0].Made) != 1 {
+		t.Fatalf("a failed call, then one that wasn't: %+v", m)
+	}
+	if m := joinMakers(failed, []makerNow{{On: "FX4", Not: []string{"Picture of boat"}, Why: "FX4 went offline."}}); len(m[0].Not) != 2 || m[0].Why != "FX4 went offline." {
+		t.Fatalf("two failed calls: %+v", m)
 	}
 
 	// What it made for the reply's earlier call is kept beside what it does now.

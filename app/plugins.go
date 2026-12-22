@@ -134,6 +134,15 @@ func (p *installedPlugin) failedWithoutOllama() bool {
 	return p.noOllama && !p.Probe.Have
 }
 
+// needsRoom says whether the Head needs most of the GPU, or of the memory a Mac's shares: it says so
+// ("gpu"), or, made before Heads could, it lists pictures or 3D models as what it makes.
+func (p *installedPlugin) needsRoom() bool {
+	m := p.Manifest
+	i := PluginInfo{Have: true, TaskKinds: m.TaskKinds, Caps: p.Probe.Caps, Accepts: m.Accepts, Produces: m.Produces, OptionalInput: m.OptionalInput}
+	words, redraws := pictureHead(i)
+	return m.GPU || words || redraws || meshHead(i)
+}
+
 // PluginInfo is what a device tells the network about one of its plugins.
 type PluginInfo struct {
 	ID            string          `json:"id"`
@@ -515,12 +524,14 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if len(input) > pluginInputMax {
 		return pluginRunResult{Error: "The input is too large for a plugin."}
 	}
-	if p.Manifest.GPU {
-		a.engines.GiveWay(ctx, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
+	if p.needsRoom() {
+		a.engines.GiveWay(ctx, headRoom, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
 			if progress != nil {
 				progress(s, -1)
 			}
 		})
+	}
+	if p.Manifest.GPU {
 		done, why := a.useGPU(p.Manifest.Name)
 		if why != "" {
 			return pluginRunResult{Error: why, Retryable: true}

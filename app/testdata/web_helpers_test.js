@@ -177,6 +177,14 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   check(!t.includes("<b>\"") && rowOf(t, "maker:FX1").top.includes("3D shape of &lt;b&gt;"), "names escaped: " + rowOf(t, "maker:FX1").top);
   const after = helpersHTML({ role: "assistant", status: "", makers });
   same([shows(after, "maker:FX4"), says(after, "maker:FX4"), rowOf(after, "maker:FX4").top.includes("Picture of lantern and Picture of boat")], ["a light", "done · 1 min 20 s", true], "a finished reply says who made what");
+  // What one couldn't make is said on its row, with why (Dec 22 2026: FX1 failed twice and only said it waited).
+  const some = [{ on: "FX1", not: ["Picture of key", "3D shape of key"], why: "FX1: There's only 5 GB <free>.", secs: 95 }, { on: "FX2", made: ["3D shape of lantern"], not: ["3D shape of boat"], why: "out of memory", secs: 60, over: true }];
+  const now = helpersHTML({ role: "assistant", status: "pending", makers: some });
+  same([shows(now, "maker:FX1"), says(now, "maker:FX1"), shows(now, "maker:FX2")], ["maker:FX1 waiting", "waiting", "maker:FX2 done"], "it may still make the next one");
+  check(rowOf(now, "maker:FX1").top.includes("2 failed") && rowOf(now, "maker:FX1").more.includes("Couldn&#39;t make: Picture of key and 3D shape of key") && rowOf(now, "maker:FX1").more.includes("only 5 GB &lt;free&gt;"), "how many, which and why: " + rowOf(now, "maker:FX1").top + rowOf(now, "maker:FX1").more);
+  check(rowOf(now, "maker:FX2").top.includes("1 made, 1 failed") && rowOf(now, "maker:FX2").top.includes("3D shape of lantern"), "beside what it made: " + rowOf(now, "maker:FX2").top);
+  const over = helpersHTML({ role: "assistant", status: "", makers: some.map((k) => ({ ...k, over: true })) });
+  same([shows(over, "maker:FX1"), says(over, "maker:FX1"), rowOf(over, "maker:FX1").top.includes('<span class="hl-does">Picture of key and 3D shape of key</span>'), /class="helper st-failed" data-helper="maker:FX1"/.test(over)], ["a light", "not done · 1 min 35 s", true, true], "one that made nothing at all wasn't done: " + rowOf(over, "maker:FX1").top);
 }
 
 // Colors (the user's ask, Dec 21 2026): the context grid's but its pinks, one a computer, another
@@ -199,6 +207,11 @@ const [fx1, fx2, fx4] = HELPER_HUES;
   same(helperHue("FX4", "qwen3.8-flash-next"), fx4, "another chat starts anew");
   const net = S.network; S.network = null; chat.current = "c4";
   same([helperHue("FX4", "a"), helperHue("FX1", "b")], [HELPER_HUES[0], HELPER_HUES[1]], "out of a network they go as they come");
+  // A computer that joins later takes the next color, whatever its name; the others keep theirs (Dec 22 2026: FX0
+  // joined, and FX1 took FX2's color, FX2 FX4's). The host's zone changes with the season: it's the moments that count.
+  const at = { FX1: "2026-10-24T03:49:08.369251-05:00", FX2: "2026-12-01T02:57:42-06:00", FX4: "2026-12-02T12:06:03.096104-06:00" };
+  S.network = { ...net, devices: [{ id: "z", name: "FX0", joined: "2026-12-22T03:06:30.068543-06:00" }, ...net.devices.map((d) => ({ ...d, joined: at[d.name] || "2026-10-23T22:44:13-05:00" }))] }; chat.current = "c5";
+  same(["FX0", "FX1", "FX2", "FX4"].map((n) => helperHue(n, "qwen4")), [HELPER_HUES[3], fx1, fx2, fx4], "one that joins later leaves the others' colors alone");
   S.network = net; chat.current = "c1";
 }
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ");

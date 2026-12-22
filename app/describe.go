@@ -282,13 +282,16 @@ func (a *App) describeModel() (ModelInfo, bool) {
 	return a.visionModel(name)
 }
 
+// roomFor is the memory a model of size bytes on disk needs: loaded, it takes some more.
+func roomFor(size int64) int64 { return size + size/4 + 4<<30 }
+
 // roomBeside says whether a model of size bytes fits in memory beside what's running
-// now, and if not, why (a size on disk; loaded, it needs some more).
+// now, and if not, why.
 func roomBeside(size int64, free int64, known bool) (bool, string) {
 	if !known {
 		return false, "how much memory is free can't be told on this computer"
 	}
-	need := size + size/4 + 4<<30
+	need := roomFor(size)
 	if free >= need {
 		return true, ""
 	}

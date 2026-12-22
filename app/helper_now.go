@@ -61,6 +61,8 @@ type makerNow struct {
 	Doing string   `json:"doing,omitempty"` // drawing or modeling ("": nothing right now)
 	What  string   `json:"what,omitempty"`  // "3D shape of crate"
 	Made  []string `json:"made,omitempty"`
+	Not   []string `json:"not,omitempty"`  // what it was given and couldn't make (another computer makes it then, or none)
+	Why   string   `json:"why,omitempty"`  // and why, the last time
 	Secs  float64  `json:"secs,omitempty"` // how long it has worked, all in
 	Over  bool     `json:"over,omitempty"` // nothing is left to make: it isn't waiting for its next one
 	began time.Time
@@ -88,14 +90,18 @@ func (r *assetRun) makerStartsLocked(m assetMaker, s *assetStep) {
 	r.tellMakersLocked()
 }
 
-func (r *assetRun) makerEndsLocked(m assetMaker, s *assetStep, made bool) {
+func (r *assetRun) makerEndsLocked(m assetMaker, s *assetStep, err error) {
 	i := slices.IndexFunc(r.others, func(o *makerNow) bool { return o.On == m.Name && o.Doing != "" })
 	if m.Device == "" || i < 0 {
 		return
 	}
 	o := r.others[i]
 	o.Secs += time.Since(o.began).Seconds()
-	if made {
+	switch {
+	case r.ctx.Err() != nil || s.beaten: // stopped, or another computer made it first: it neither made it nor failed
+	case err != nil:
+		o.Not, o.Why = append(o.Not, o.What), cutRunes(strings.TrimSpace(err.Error()), 600)
+	default:
 		o.Made = append(o.Made, o.What)
 	}
 	o.Doing, o.What = "", ""
@@ -112,7 +118,7 @@ func (r *assetRun) makersLocked() []makerNow {
 	out := make([]makerNow, len(r.others))
 	for i, o := range r.others {
 		out[i] = *o
-		out[i].Made = slices.Clone(o.Made)
+		out[i].Made, out[i].Not = slices.Clone(o.Made), slices.Clone(o.Not)
 	}
 	return out
 }
@@ -149,7 +155,10 @@ func joinMakers(before, now []makerNow) []makerNow {
 		}
 		o := out[i]
 		o.Doing, o.What, o.Over, o.Secs = n.Doing, n.What, n.Over, o.Secs+n.Secs
-		o.Made = append(slices.Clone(o.Made), n.Made...)
+		o.Made, o.Not = append(slices.Clone(o.Made), n.Made...), append(slices.Clone(o.Not), n.Not...)
+		if n.Why != "" {
+			o.Why = n.Why
+		}
 		out[i] = o
 	}
 	return out

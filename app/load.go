@@ -29,8 +29,10 @@ import (
 const (
 	loadEvery  = 4 * time.Second
 	loadSmooth = 3 // a load shown is the last few readings' average: one reply's pauses aren't idleness
-	// A computer's GPU below this isn't busy: its desktop being drawn, a video.
-	loadMinds = 25
+	// A computer's GPU below this isn't busy: its desktop being drawn, a video. An idle laptop's GPU runs at a slow
+	// clock, where drawing the desktop alone took up to 38 (FX4 and FX2, Dec 22 2026); a game or a render takes 80
+	// and more.
+	loadMinds = 50
 	// How long after the network's last step there its GPU still shows that step.
 	loadSettles = 30 * time.Second
 )
@@ -477,8 +479,16 @@ func (h *Hub) elsewhereLocked(d *hubDevice) int {
 		return 0
 	}
 	n := d.load.Others
+	if d.load.GPU >= 0 {
+		n = min(n, d.load.GPU) // on a PC the two are counted a moment apart: never more than there is
+	}
 	if h.activeLocked(d.ID) == 0 && time.Since(d.lastWork) > loadSettles {
 		n = max(n, d.load.GPU)
+	} else if d.Info.OS != "macOS" {
+		// Only macOS counts each program's time on the GPU. What a PC's driver says of its programs is rough:
+		// doing a job of the network's, FX4 had other programs at up to 61 (Dec 22 2026), and so was passed
+		// over for the next one, which is handed out the moment a job ends.
+		return 0
 	}
 	if n < loadMinds {
 		return 0

@@ -464,7 +464,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	if plan.Name != "make_assets" || plan.Error || wait.Name != "asset_status" || wait.Error {
 		t.Fatalf("the calls: %+v / %+v", plan, wait)
 	}
-	for _, want := range []string{"4 of 4 assets ready:", "assets/crate.glb (object \"crate\": a wooden crate): 1.00 × 0.80 × 1.10 (x, y, z)", "They're all in this chat's folder now (made on this computer)"} {
+	for _, want := range []string{"4 of 4 assets ready:", "assets/crate.glb (object \"crate\": a wooden crate): 1.00 × 0.80 × 1.10 (x, y, z)", " Ready, made on this computer.", "They're all in this chat's folder now: check the page"} {
 		if !strings.Contains(wait.Result, want) {
 			t.Errorf("asset_status lacks %q:\n%s", want, wait.Result)
 		}

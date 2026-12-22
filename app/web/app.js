@@ -387,7 +387,7 @@ function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
 // with an icon that fills with it, orange past 65% and red past 75%. What else there is to say is in each one's
 // tip. They're filled in by themselves (fillLoads): they change every few seconds, and the rest of a row
 // shouldn't be drawn again for it.
-const LOAD_MINDS = 25; // load.go's loadMinds
+const LOAD_MINDS = 50; // load.go's loadMinds
 const LOAD_WARM = 65, LOAD_HOT = 75;
 // What fills in each one's icon as the load grows, a block at a time from the bottom: the bar on the card and the
 // core of the chip (make_pixels.py's faint blocks): where it begins, its bottom, and how wide and high it is.
@@ -3252,13 +3252,15 @@ const HELPER_HUES = ["#e2b062", "#b39ddb", "#c8d65f", "#5fc4b4", "#9fcf9f", "#da
 const helperHues = { chat: null, by: new Map(), first: new Map() };
 
 // helperHue is the color of a helper in the open chat. The network's other computers have the
-// first ones, in the order of their names, so each keeps its color from chat to chat; what else
-// turns up (a second model on one, a computer that has left) takes the next that's free.
+// first ones, in the order they joined it, so each keeps its color from chat to chat and when
+// another joins (by their names, one had them all move along); what else turns up (a second model
+// on one, a computer that has left) takes the next that's free.
 function helperHue(device, model) {
   const open = (chat && chat.current) || "";
   if (helperHues.chat !== open) { helperHues.chat = open; helperHues.by.clear(); helperHues.first.clear(); }
   const net = (S && S.network && S.network.devices) || [], me = (S && S.device) || {};
-  const known = [...new Set(net.filter((d) => d.id !== me.id && d.name !== me.name).map((d) => d.name))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const since = (d) => Date.parse(d.joined) || 0; // a host on an older Chimera doesn't say: then by their names
+  const known = [...new Set(net.filter((d) => d.id !== me.id && d.name !== me.name).sort((a, b) => since(a) - since(b) || a.name.localeCompare(b.name, "en", { numeric: true })).map((d) => d.name))];
   const name = known.find((n) => n.toLowerCase() === String(device || "").trim().toLowerCase()) || String(device || "").trim();
   if (!name) return "";
   model = String(model || "").trim().toLowerCase().replace(/:latest$/, "");
@@ -3527,10 +3529,12 @@ function helpersHTML(m, rows = helperRows(m)) {
       { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", live, doing: j.doing }, j.answer || "");
   }
   for (const k of makers) { // a computer drawing or making in 3D for the reply's game (assets_make.go)
-    const n = (k.made || []).length, busy = live && k.doing, wait = live && !k.doing && !k.over;
-    const words = busy ? HELPER_DOING[k.doing] || "working" : wait ? "waiting" : `done${k.secs >= 1 ? ` · ${fmtDur(k.secs)}` : ""}`;
-    h += helperRowHTML("maker:" + k.on, busy ? "running" : wait ? "waiting" : "done", rowHue({ device: k.on }), helperWho(k.on, ""),
-      { words, fact: n ? `${n} made` : "", does: busy ? k.what : wait ? "Waiting for the next one to make" : listWords(k.made || []) || "Nothing", facts: busy || wait ? listWords(k.made || []) : "", live, doing: k.doing }, "");
+    // What it couldn't make is said too, with why: another computer made it then, or none did.
+    const n = (k.made || []).length, not = k.not || [], busy = live && k.doing, wait = live && !k.doing && !k.over, none = !busy && !wait && !n && not.length > 0;
+    const words = busy ? HELPER_DOING[k.doing] || "working" : wait ? "waiting" : `${none ? HELPER_STATE.failed : "done"}${k.secs >= 1 ? ` · ${fmtDur(k.secs)}` : ""}`;
+    const facts = [busy || wait ? listWords(k.made || []) : "", not.length && !none ? `Couldn't make: ${listWords(not)}` : ""].filter(Boolean).join(" · ");
+    h += helperRowHTML("maker:" + k.on, busy ? "running" : wait ? "waiting" : none ? "failed" : "done", rowHue({ device: k.on }), helperWho(k.on, ""),
+      { words, fact: [n && `${n} made`, not.length && `${not.length} failed`].filter(Boolean).join(", "), does: busy ? k.what : wait ? "Waiting for the next one to make" : listWords(n ? k.made : not) || "Nothing", facts, why: not.length ? k.why || "" : "", live, doing: k.doing }, "");
   }
   asks.forEach((a, i) => {
     const st = a.pending ? "running" : a.error ? "failed" : "done";

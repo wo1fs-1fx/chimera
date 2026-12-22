@@ -276,6 +276,17 @@ func (n *Node) offersOllama(model string) bool {
 	return false
 }
 
+// ollamaRoom is the memory a step on one of this computer's Ollama models wants free: none for one
+// that's loaded.
+func (n *Node) ollamaRoom(model string) int64 {
+	for _, m := range n.lentModels() {
+		if !m.Engine && normModel(m.Name) == normModel(model) && !m.Loaded {
+			return roomFor(m.SizeBytes)
+		}
+	}
+	return 0
+}
+
 // ollamaSteps is how many steps this computer is running on Ollama for the network.
 func (n *Node) ollamaSteps() int {
 	n.mu.Lock()
@@ -886,7 +897,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
 		// An engine another computer's step left idle stops first (engine_giveway.go). It counts as
 		// an Ollama step meanwhile, so an engine that starts now waits for it (waitGPUWork).
-		n.app.engines.GiveWay(ctx, out.say)
+		n.app.engines.GiveWay(ctx, n.ollamaRoom(a.Model), out.say)
 		if why := notOffered(); why != "" && ctx.Err() == nil { // someone here took the GPU as it stopped
 			close(stopRelay)
 			<-relayDone
@@ -1214,9 +1225,9 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 		return
 	}
 	starting := status
-	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.Manifest.GPU {
+	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.needsRoom() {
 		// An engine another computer's step left idle stops before a model here reads the options.
-		n.app.engines.GiveWay(ctx, func(msg string) {
+		n.app.engines.GiveWay(ctx, headRoom, func(msg string) {
 			smu.Lock()
 			status, dirty = msg, true
 			smu.Unlock()

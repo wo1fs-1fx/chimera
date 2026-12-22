@@ -747,7 +747,6 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 	var failed []string
 	being := 0
 	kinds := map[string]bool{}
-	var where []string
 	for _, j := range jobs {
 		states := map[string]assetState{}
 		if j.run != nil {
@@ -768,7 +767,13 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 				if m.Warning != "" {
 					line += " Note: " + m.Warning
 				}
-				lines = append(lines, line+" Ready.")
+				by := states[a.Name].Where // each says who made it: told them all at the end, a model guessed who made what
+				if len(by) > 0 && !m.Reused {
+					line += " Ready, made on " + andList(by) + "."
+				} else {
+					line += " Ready."
+				}
+				lines = append(lines, line)
 				continue
 			}
 			if why, ok := j.failed[a.Name]; ok {
@@ -788,11 +793,6 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 				now = stepWordsNow[st.Step] + " on " + st.On
 			}
 			lines = append(lines, fmt.Sprintf("%s (%s %q): being made, %d%% done: %s.", j.paths[a.Name], a.Kind, a.Name, int(math.Round(st.Part*100)), now))
-		}
-		for _, w := range j.where {
-			if !slices.Contains(where, w) {
-				where = append(where, w)
-			}
 		}
 		j.mu.Unlock()
 	}
@@ -820,11 +820,7 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 	case len(failed) > 0:
 		b.WriteString("\nThe rest are in this chat's folder now: make the page work without the ones that weren't made, then check it with check_page.")
 	default:
-		if len(where) > 0 {
-			fmt.Fprintf(&b, "\nThey're all in this chat's folder now (made on %s): check the page that loads them with check_page.", andList(where))
-		} else {
-			b.WriteString("\nThey're all in this chat's folder now: check the page that loads them with check_page.")
-		}
+		b.WriteString("\nThey're all in this chat's folder now: check the page that loads them with check_page.")
 	}
 	return capResult(b.String()), ready, all
 }
