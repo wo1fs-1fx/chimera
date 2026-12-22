@@ -57,12 +57,18 @@ var (
 	jobsTick    = 3 * time.Second  // how often waiting jobs look for a free computer (tests: shorter)
 	jobsNoneFor = 90 * time.Second // how long a job waits with no computer lending at all
 	jobAgainIn  = 30 * time.Second // how long before a job that names its computer goes there again, once that computer has given it back
+	// jobSilent, and what reading the job takes at jobReadRate tokens a second, is how long a job may go without a
+	// word from its computer before it goes to a free one (tests: shorter).
+	jobSilent   = 2 * time.Minute
+	jobReadRate = time.Duration(150)
+	// jobsAllMore is how long job_results, asked for all of them, still waits once an answer is there.
+	jobsAllMore = time.Minute
 	// jobsKeep is how long what the chat's jobs gave back waits for a reply to have it, after
 	// the last reply ended (tests: shorter).
 	jobsKeep = 2 * time.Hour
 )
 
-// errJobSlow takes a job from a computer writing it far slower than that computer lists.
+// errJobSlow takes a job from a computer writing it far slower than that computer lists, or not at all.
 var errJobSlow = errors.New("its computer was writing it far too slowly")
 
 // jobSystem is what the other computer's model is told before a job.
@@ -72,6 +78,10 @@ const jobSystem = "You're helping another AI model, which handed you this job th
 
 // jobSaveSystem follows it for a job whose file Chimera saves.
 const jobSaveSystem = " Your answer is one file, saved as %s: give the whole file in a single code block, complete, with nothing left out and no placeholders. Anything you want to say about it goes outside the block, in a sentence or two."
+
+// jobWalkSystem follows that for a page: what's done with it then (job_mend.go).
+const jobWalkSystem = " The page is then opened in a browser at every size from a small phone to a wide screen and used: its buttons are pressed, its forms sent empty and filled in, its links followed. " +
+	"So nothing on it may be wider than a phone, and everything on it has to work."
 
 // engineJobs is a chat's jobs: the ones its replies handed over, while they go and until a
 // reply has had what they gave back. The reply writing now is attached to it (attach).
@@ -94,6 +104,12 @@ type engineJobs struct {
 	said    string
 	endedAt time.Time   // when the last reply ended
 	keep    *time.Timer // lets go of what nobody had (sweep)
+	// sharedTold: what the chat's pages share that's wrong, told with the first job whose page has it (job_mend.go).
+	// assets: what the reply that handed jobs over has Chimera make, some of which their pages show
+	sharedTold map[string]bool
+	assets     *engineAssets
+	// what's been read through by another computer's model, by remoteJob's reads: its lines as they were then
+	readBefore map[string]map[string]bool
 }
 
 // remoteJob is one job: waiting, running, done or failed.
@@ -139,6 +155,7 @@ type remoteJob struct {
 	why      string
 	given    bool   // a reply has had its answer
 	givenIn  string // which one
+	heard    bool   // the reply has been told that it's over (back)
 	toldAs   string // what a later reply's message said of it: "going" or "back" (carriedLine)
 	toldIn   string // and which reply that was
 	overAt   time.Time
@@ -149,6 +166,17 @@ type remoteJob struct {
 	// its requests that gave no answer, for its line.
 	thoughts, ranOut, thinkWas string
 	tale                       []string
+	// A page it writes is walked through here and fixed by its writer before the job is over (job_mend.go,
+	// tool set 12): beside is the page sent along with it, held whether the chat has read the web.
+	walk, held, mending, walked bool
+	beside, walkWhy             string
+	mended                      int      // things its writer fixed
+	left, shared                []string // what's still wrong with it, and what's wrong with all of them
+	// It reads something through for the lead, a site's words (proofread.go) or a page's code (code_read.go):
+	// reads says what, found makes the lead's words of its answer.
+	reads string
+	found func(answer string) string
+	wrote float64 // tokens it has written over all its requests, thinking included
 }
 
 func (j *remoteJob) over() bool { return j.state == "done" || j.state == "failed" }
@@ -184,7 +212,7 @@ func (g *GenManager) dropJobs(chat string, replies []string) {
 	ej.jobs = slices.DeleteFunc(ej.jobs, func(j *remoteJob) bool {
 		if !slices.Contains(replies, j.reply) {
 			if j.given && slices.Contains(replies, j.givenIn) {
-				j.given, j.givenIn = false, ""
+				j.given, j.givenIn, j.heard = false, "", false
 			}
 			if slices.Contains(replies, j.toldIn) { // the message it was told of goes too
 				j.toldAs, j.toldIn = "", ""
@@ -563,7 +591,7 @@ func jobModelOn(d DeviceView, pace *JobPaceStore) (ModelInfo, bool) {
 	}
 	rest := d
 	rest.Models = slices.DeleteFunc(slices.Clone(d.Models), func(x ModelInfo) bool { _, s := pace.slowNow(d, x); return s })
-	if alt, ok := jobModel(rest); ok {
+	if alt, ok := jobModel(rest); ok && !smallModel(alt, m.ParamsB) { // not a small one for a big one that's slow: other computers may have a big one
 		return alt, true
 	}
 	return m, true
@@ -585,6 +613,7 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 		return "No other computer is lending right now: the person's other computers have to be Connected in Chimera (the switch on its Network page) to take jobs."
 	}
 	var b strings.Builder
+	biggest := biggestPick(ds, pace)
 	b.WriteString("Computers that can take jobs now:")
 	for _, d := range ds {
 		pick, auto := jobModelOn(d, pace)
@@ -612,6 +641,8 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 			}
 			if m.ByNameOnly {
 				facts = append(facts, "only when you name it")
+			} else if smallModel(m, biggest) {
+				facts = append(facts, "small: for short, simple jobs that name it")
 			}
 			if p := pace.words(d, m); p != "" {
 				facts = append(facts, p)
@@ -625,7 +656,7 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 		if d.Busy > 0 {
 			b.WriteString(", busy with something now")
 		} else if d.Elsewhere > 0 {
-			fmt.Fprintf(&b, ", busy with the person's own work now (%d%% of its GPU), so a job there goes slowly and slows that work too", d.Elsewhere)
+			fmt.Fprintf(&b, ", busy with the person's own work now (%d%% of it), so a job there goes slowly and slows that work too", d.Elsewhere)
 		}
 		b.WriteString(": " + strings.Join(ms, "; "))
 	}
@@ -746,6 +777,11 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 			bad(j.Name, "%v", err)
 			continue
 		}
+		for _, p := range list { // the page its own is written after
+			if _, rel, err := ts.where(p); err == nil && isPageFile(rel) && (j.beside == "" || path.Base(rel) == "index.html") {
+				j.beside = rel
+			}
+		}
 		// The same job as one an earlier reply left going, or back unread, isn't started again.
 		if i := slices.IndexFunc(carried, func(c *remoteJob) bool { return c.Task == j.Task && c.Files == j.Files }); i >= 0 {
 			if !slices.Contains(twins, carried[i]) {
@@ -764,6 +800,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 			} else {
 				files[low] = true
 			}
+			j.walk, j.held = ts.set >= toolSetSite && isPageFile(j.SaveAs), ts.webBefore || ts.webSeen
 		}
 		jobs = append(jobs, j)
 	}
@@ -772,7 +809,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	}
 	var b strings.Builder
 	if len(jobs) > 0 {
-		ej.start(jobs)
+		ej.start(jobs, ts.assets)
 		fmt.Fprintf(&b, "%s started. Each computer does one at a time:", countOf(len(jobs), "job is", "jobs are"))
 		ej.mu.Lock()
 		for _, j := range jobs {
@@ -814,7 +851,8 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	if len(named) > 0 {
 		b.WriteString("\nUsed only when a job names it (model): " + andList(named) + ".")
 	}
-	// A job for a computer whose model was found far too slow goes there as asked, with a word.
+	// A job for a computer whose model was found far too slow goes there as asked only when no other could do it,
+	// or it was a while ago (sparedLocked): with a word.
 	for _, j := range jobs {
 		if j.Computer == "" {
 			continue
@@ -822,7 +860,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 		for _, d := range ds {
 			if m, ok := j.modelOn(d, pace); d.ID == j.Computer && ok {
 				if _, slow := pace.slowNow(d, m); slow {
-					fmt.Fprintf(&b, "\n%s goes to %s as you asked, though %s: expect it to take long.", j.Name, d.Name, pace.words(d, m))
+					fmt.Fprintf(&b, "\n%s goes to %s as you asked, though %s: expect it to take long.", j.Name, d.Name, pace.slowWords(d, m))
 				}
 			}
 		}
@@ -868,6 +906,36 @@ func (j *remoteJob) modelOn(d DeviceView, pace *JobPaceStore) (ModelInfo, bool) 
 		return deviceModel(d, j.Model)
 	}
 	return jobModelOn(d, pace)
+}
+
+// jobSmall is the size, in billions, under which a model is a small one for a job, as one is that has less
+// than a third of the size of the biggest that could do it. Small ones get no job that names neither a
+// computer nor a model while a bigger one could do it, even one that's at work now. On Dec 22 2026, in the old
+// way, two of the three texts of a website went to a 2B model (23,700 tokens of it) and a 9B, each the best its
+// computer had just then, with a computer's 35B free half a minute later.
+const jobSmall = 8
+
+func smallModel(m ModelInfo, biggest float64) bool {
+	return m.ParamsB > 0 && (m.ParamsB < min(jobSmall, biggest) || m.ParamsB*3 < biggest)
+}
+
+// bigEnough leaves out the computers whose model for this job is a small one, when others have a bigger one.
+func (j *remoteJob) bigEnough(can []DeviceView, pace *JobPaceStore) []DeviceView {
+	if j.Model != "" {
+		return can
+	}
+	biggest := biggestPick(can, pace)
+	return slices.DeleteFunc(slices.Clone(can), func(d DeviceView) bool { m, ok := j.modelOn(d, pace); return !ok || smallModel(m, biggest) })
+}
+
+// biggestPick is the size of the biggest model a job that names none would get on these computers.
+func biggestPick(ds []DeviceView, pace *JobPaceStore) (n float64) {
+	for _, d := range ds {
+		if m, ok := jobModelOn(d, pace); ok {
+			n = max(n, m.ParamsB)
+		}
+	}
+	return n
 }
 
 // thinkRefused is why a job's think can't be had where it's going ("" when it can): a job for one
@@ -983,9 +1051,10 @@ func (ts *toolSet) jobTarget(j *remoteJob, p string) error {
 }
 
 // start puts jobs in the queue and sees that it's worked through.
-func (ej *engineJobs) start(jobs []*remoteJob) {
+func (ej *engineJobs) start(jobs []*remoteJob, assets *engineAssets) {
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
+	ej.assets = assets
 	if ej.ctx == nil {
 		ej.ctx, ej.cancel = context.WithCancel(context.Background())
 	}
@@ -1106,11 +1175,12 @@ func (ej *engineJobs) handOutLocked() {
 	gone := !ej.noneAt.IsZero() && time.Since(ej.noneAt) > jobsNoneFor
 	for _, named := range []bool{true, false} {
 		for _, j := range ej.jobs {
-			if j.state != "waiting" || (j.Computer != "") != named || time.Now().Before(j.after) {
+			if j.state != "waiting" || (j.Computer != "") != named || time.Now().Before(j.after) || ej.sparedLocked(j, ds, pace) {
 				continue
 			}
 			can := slices.DeleteFunc(slices.Clone(ds), func(d DeviceView) bool { return !j.fitsOn(d) })
 			if j.Computer == "" {
+				can = j.bigEnough(can, pace)
 				quick := slices.DeleteFunc(slices.Clone(can), func(d DeviceView) bool {
 					m, ok := j.modelOn(d, pace)
 					_, slow := pace.slowNow(d, m)
@@ -1191,6 +1261,9 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	system := jobSystem
 	if j.SaveAs != "" {
 		system += fmt.Sprintf(jobSaveSystem, "`"+j.SaveAs+"`")
+		if j.walk {
+			system += jobWalkSystem
+		}
 	}
 	if words := j.Task + j.SaveAs; blenderTaskRe.MatchString(words) { // it runs here, in this computer's Blender
 		system += ej.app.namesBlock(ctx, "blender", hydraPlan{}, "")
@@ -1205,7 +1278,10 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if m.CtxMax > 0 {
 			read = min(read, m.CtxMax-est-jobCarryAnswer)
 		}
-		user += "\n\n" + jobCarryLine(thoughts, ranOut, read)
+		user += "\n\n" + jobCarryLine(thoughts, ranOut, j.thinkTime(), read)
+		if j.reads != "" {
+			user += "\n\nEvery find you had worked out goes in the list, not only the last one you were on."
+		}
 		est = estimateTokens(system + user)
 	}
 	room := jobRoomFor(m, think)
@@ -1220,6 +1296,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	req := submitReq{Model: model, Target: d.ID, NotHere: true, NoShift: true, Think: think,
 		Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
 		NeedCtx:  est + room, Purpose: "A job " + ej.engine + " handed over: " + j.Name}
+	go ej.watchSilence(ctx, j, d, jobSilent+time.Duration(est)*time.Second/jobReadRate)
 	var answer, thinking strings.Builder
 	var wrote int // characters it has written so far, thinking too
 	var first, looked time.Time
@@ -1262,7 +1339,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 			return
 		}
 		ran := at.Sub(first)
-		if ran >= jobThinkTime && thoughts == "" && strings.TrimSpace(answer.String()) == "" {
+		if ran >= j.thinkTime() && thoughts == "" && strings.TrimSpace(answer.String()) == "" {
 			ej.thoughtEnough(j)
 			return
 		}
@@ -1276,6 +1353,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
+	j.wrote += max(float64(final.Tokens), float64(wrote)/3)
 	// Taken to another computer, or stopped as it had only thought for as long as it may, unless its
 	// answer came whole just then, or its chat stopped it too.
 	whole := final.Type == "done" && text != ""
@@ -1314,6 +1392,7 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 	}
 	switch {
 	case moved:
+		j.Computer = "" // the one it named was a wish (otherFor)
 		again(j.moving + ", so it went to another computer")
 	case stopped:
 		j.state, j.why = "failed", firstOf(j.why, "it was stopped")
@@ -1352,9 +1431,15 @@ func (ej *engineJobs) do(ctx context.Context, j *remoteJob, d DeviceView, m Mode
 		if speed <= 0 && !first.IsZero() && time.Since(first) > time.Second {
 			speed = float64(wrote) / 3 / time.Since(first).Seconds() // as it came in, when its computer doesn't say
 		}
-		pace.learn(d, ran, (j.spent + took).Seconds(), speed, false)
+		pace.learn(d, ran, usualSecs((j.spent+took).Seconds(), j.wrote, speed), speed, false)
+		if j.found != nil {
+			j.answer = j.found(j.answer)
+		}
 		if j.SaveAs != "" {
 			j.save(ej.app)
+		}
+		if j.walk && j.saved != "" && !j.halted && ej.ctx != nil && ej.ctx.Err() == nil && chromePath() != "" { // not over yet: what's wrong with its page is found and fixed first
+			ej.mendLocked(j, d, ran, []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}, {Role: "assistant", Content: text}})
 		}
 	}
 	ej.handOutLocked()
@@ -1377,9 +1462,8 @@ func (ej *engineJobs) thoughtEnough(j *remoteJob) {
 
 // watchPace judges how fast a job is being written on the way (tokS, from what came in since the
 // first of it). Far slower than its computer lists, that computer and model are held out of jobs
-// that don't name them (job_pace.go), and this job goes to another computer, when it named none
-// and another could do it: FX2's Qwen4 wrote 4.7 tokens a second against the 52 it listed, and its
-// critic ran into the 45-minute job limit.
+// (job_pace.go), and this one goes to another computer that could do it: FX2's Qwen4 wrote 4.7 tokens a
+// second against the 52 it listed, and its critic ran into the 45-minute job limit.
 func (ej *engineJobs) watchPace(j *remoteJob, d DeviceView, m ModelInfo, tokS float64) {
 	ej.mu.Lock()
 	j.liveTokS = round1(tokS)
@@ -1393,21 +1477,72 @@ func (ej *engineJobs) watchPace(j *remoteJob, d DeviceView, m ModelInfo, tokS fl
 	pace.markSlow(d, m, tokS) // once a try: what it wrote in the end is learned when it's done
 	ej.mu.Lock()
 	defer ej.mu.Unlock()
-	if j.Computer != "" || j.state != "running" || j.move == nil || j.moving != "" {
-		return
+	if j.state == "running" && j.move != nil && j.moving == "" && ej.otherFor(j, d.ID, jobLenders(ej.app), pace, false) {
+		j.moving = fmt.Sprintf("%s wrote %.1f tokens a second, against the %.0f it lists", d.Name, tokS, m.Speed())
+		j.move(errJobSlow)
 	}
-	for _, o := range jobLenders(ej.app) {
-		if o.ID == d.ID || !j.fitsOn(o) {
-			continue
+}
+
+// watchSilence takes a job from a computer that hasn't written a word of it after limit, once another that could
+// do it is free: its engine doesn't start, its person's own work goes first, or it reads the job far too slowly.
+func (ej *engineJobs) watchSilence(ctx context.Context, j *remoteJob, d DeviceView, limit time.Duration) {
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
-		if om, ok := j.modelOn(o, pace); ok {
-			if _, slow := pace.slowNow(o, om); !slow {
-				j.moving = fmt.Sprintf("%s wrote %.1f tokens a second, against the %.0f it lists", d.Name, tokS, m.Speed())
-				j.move(errJobSlow)
-				return
-			}
+		ej.mu.Lock()
+		if j.state != "running" || j.doing != nowReading || j.move == nil || j.moving != "" {
+			ej.mu.Unlock()
+			return
 		}
+		if ej.otherFor(j, d.ID, jobLenders(ej.app), ej.app.jobPaceOf(), true) {
+			j.moving = fmt.Sprintf("%s hadn't written a word of it after %s", d.Name, fmtDurShort(time.Since(j.t0)))
+			j.move(errJobSlow)
+			ej.mu.Unlock()
+			return
+		}
+		ej.mu.Unlock()
+		t.Reset(jobsTick)
 	}
+}
+
+// otherFor says whether a computer other than id (one of ds, free now when that's asked) could do j, with a model
+// that's no small one and wasn't found too slow. The computer a job names is a wish: a job is words, which any
+// computer with the model can answer. On Dec 22 2026 a page that named FX2, whose processor something else kept
+// busy, was written there at 0.55 tokens a second, with FX1 and FX4 done with theirs and free.
+func (ej *engineJobs) otherFor(j *remoteJob, id string, ds []DeviceView, pace *JobPaceStore, free bool) bool {
+	named := j.Computer
+	j.Computer = ""
+	defer func() { j.Computer = named }()
+	biggest := biggestPick(ds, pace)
+	return slices.ContainsFunc(ds, func(o DeviceView) bool {
+		if o.ID == id || !j.fitsOn(o) || free && (ej.busy[o.ID] || o.Busy > 0 || o.Elsewhere > 0) {
+			return false
+		}
+		m, ok := j.modelOn(o, pace)
+		_, slow := pace.slowNow(o, m)
+		return ok && !slow && (j.Model != "" || !smallModel(m, biggest))
+	})
+}
+
+// sparedLocked has a job that names a computer found far too slow within jobSlowNamed go to another instead, when
+// one could do it. It says whether it did.
+func (ej *engineJobs) sparedLocked(j *remoteJob, ds []DeviceView, pace *JobPaceStore) bool {
+	i := slices.IndexFunc(ds, func(d DeviceView) bool { return d.ID == j.Computer })
+	if i < 0 {
+		return false
+	}
+	m, ok := j.modelOn(ds[i], pace)
+	if r, slow := pace.slowNow(ds[i], m); !ok || !slow || time.Since(r.Slow) > jobSlowNamed || !ej.otherFor(j, ds[i].ID, ds, pace, false) {
+		return false
+	}
+	j.not[ds[i].ID], j.Computer = true, ""
+	j.tell(strings.Replace(pace.slowWords(ds[i], m), "a job here", ds[i].Name+"'s last job", 1)+", so it went to another computer", 0)
+	return true
 }
 
 // jobFileOf is the file in a job's answer, what it said around it, and what to mind.
@@ -1496,7 +1631,7 @@ func (ej *engineJobs) takeSaved(ts *toolSet) map[string]string {
 	defer ej.mu.Unlock()
 	var out map[string]string
 	for _, j := range ej.jobs {
-		if j.saved == "" || j.told {
+		if j.saved == "" || j.told || !j.over() {
 			continue
 		}
 		j.told = true
@@ -1554,6 +1689,9 @@ func (j *remoteJob) line() string {
 		if j.SaveAs != "" {
 			s += ", to be saved as `" + j.SaveAs + "`"
 		}
+		if j.mending {
+			s += "; it's written, and Chimera walks through it while " + j.device + " fixes what's wrong with it"
+		}
 		return s + j.talk()
 	case "failed":
 		return fmt.Sprintf("%s: not done: %s", j.Name, j.why) + j.talk()
@@ -1571,6 +1709,9 @@ func (j *remoteJob) line() string {
 		}
 		if j.saved != "" {
 			s += fmt.Sprintf(", saved as `%s` (%s)", j.saved, countOf(j.lines, "line", "lines"))
+			if j.mended > 0 {
+				s += fmt.Sprintf("; %s fixed in it on the way", countOf(j.mended, "thing", "things"))
+			}
 		} else if j.cut {
 			s += ", cut off at its length limit"
 		}
@@ -1632,6 +1773,10 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 	t0 := time.Now()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	// Asked for all of them, it doesn't wait for the last one with answers here to work with (from tool set 12
+	// on): that one may be on a slow computer.
+	var more <-chan time.Time
+	landed := 0
 	for waiting := wait > 0; waiting; {
 		ej.mu.Lock()
 		over, fresh := 0, false
@@ -1646,7 +1791,12 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 		if over == len(want) || first && fresh {
 			break
 		}
+		if ts.set >= toolSetSite && fresh && over > landed {
+			landed, more = over, time.After(jobsAllMore)
+		}
 		select {
+		case <-more:
+			waiting = false
 		case <-changed:
 		case <-timer.C:
 			waiting = false
@@ -1677,6 +1827,9 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 		if j.given && !show && j.answer != "" {
 			b.WriteString(" (you've had its answer; ask for it by name to have it again)")
 		}
+		if !j.given || len(names) > 0 {
+			b.WriteString(j.walkWords())
+		}
 		if !j.given {
 			j.given, j.givenIn = true, reply
 		}
@@ -1699,6 +1852,8 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 		b.WriteString("\nThe rest are still going. Work with what's here first, and do more of your own part; job_results with wait_seconds then gives the next one as soon as it's over.")
 	case over < len(want):
 		b.WriteString("\nThe rest are still going: do more of your own part, or call job_results again with wait_seconds.")
+	case slices.ContainsFunc(want, func(j *remoteJob) bool { return j.walked }):
+		b.WriteString("\nThe files are in the chat's folder. What can be measured on a page has been, but nobody has seen how it looks or read it through: look at each one with check_page before you build on it, and once the site is together walk through all of it with check_site.")
 	case slices.ContainsFunc(want, func(j *remoteJob) bool { return j.saved != "" }):
 		b.WriteString("\nThe files are in the chat's folder, written by models that saw only their own job: run or read each one before you build on it, and fix small slips with edit_file.")
 	default:
@@ -1709,6 +1864,52 @@ func (ts *toolSet) jobResults(ctx context.Context, a toolArgs) (string, string, 
 		shown = fmt.Sprintf("Waited %s for the jobs: %d of %d done", fmtDurShort(time.Since(t0)), over, len(want))
 	}
 	return capResult(b.String()), shown, false
+}
+
+// jobsBackHead begins what has come back from the other computers at the end of another call's result.
+const jobsBackHead = "\n\nMeanwhile, back from the other computers:"
+
+// back is what has come back since the model last heard of it: a reader's finds whole, as they're short and only
+// help if they're read, and of any other job that it's there. It names the readers. (Dec 22 2026: a game's code
+// had been read through seven minutes after its first check. Nobody told the lead, which went on fixing by
+// itself, and what was found lay there for the rest of the run.)
+func (ej *engineJobs) back() (words string, readers []string) {
+	if ej == nil {
+		return "", nil
+	}
+	ej.mu.Lock()
+	defer ej.mu.Unlock()
+	var b strings.Builder
+	wait := 0
+	for _, j := range ej.jobs {
+		if !j.over() || j.given || j.heard || j.toldAs == "back" && j.toldIn == ej.reply { // said with the message (carriedLine)
+			continue
+		}
+		j.heard = true
+		b.WriteString("\n- " + j.line())
+		switch {
+		case j.state != "done" || j.answer == "" && j.saved == "":
+		case j.reads != "":
+			j.given, j.givenIn = true, ej.reply
+			text := j.answer
+			if len(text) > toolResultMax/3 {
+				text = strings.ToValidUTF8(text[:toolResultMax/3], "") + "\n[Chimera: cut here]"
+			}
+			fence := tickFence(text)
+			b.WriteString("\n" + fence + "\n" + text + "\n" + fence)
+			readers = append(readers, j.Name)
+		default:
+			wait++
+		}
+	}
+	if b.Len() == 0 {
+		return "", nil
+	}
+	words = jobsBackHead + b.String()
+	if wait > 0 {
+		words += "\njob_results gives what " + map[bool]string{true: "it gave", false: "they gave"}[wait == 1] + " back."
+	}
+	return words, readers
 }
 
 // stopAllLocked stops every job of the chat's and waits for them, and forgets them all.

@@ -16,8 +16,8 @@ const di = app.indexOf("function deviceIcon(d) {"), diEnd = app.indexOf("\n}\n",
 if (pre.some((l) => !l) || from < 0 || to < from || tl < 0 || fd < 0 || di < 0) throw new Error("app.js has moved: the Helpers panel's parts aren't where this check looks");
 const pc = (name, id = name) => ({ id, name });
 const S = { device: pc("FX3"), network: { devices: [pc("FX4"), pc("FX3"), pc("FX1"), pc("FX2")] } }, chat = { current: "c1" };
-const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
-  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue };")(S, chat);
+const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
+  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack };")(S, chat);
 
 const chi = new Function(icons + "\nreturn chi;")();
 
@@ -45,6 +45,11 @@ same(jobLine("critic: done by qwen4 on FX1 in 13 min (1,900 tokens at 59.0 a sec
 same(jobLine("sky: waiting for a free computer to try again (FX2 wrote 4.7 tokens a second, against the 52 it lists, so it went to another computer)").why,
   "a free computer to try again (FX2 wrote 4.7 tokens a second, against the 52 it lists, so it went to another computer)", "a job taken from a computer far too slow");
 same(jobLine("hud: qwen4-35b-a3b-iq3 on FX1 is working on it (3 min so far)").model, "qwen4-35b-a3b-iq3", "its model once it's known");
+// A page a job wrote is walked through and fixed before the job is over (job_mend.go).
+same(jobLine("world: qwen4 on FX1 is working on it (2 min so far, thinking off), to be saved as `world.html`; it's written, and Chimera walks through it while FX1 fixes what's wrong with it"),
+  { name: "world", state: "running", model: "qwen4", device: "FX1", took: "2 min", think: "off", speed: 0, saveAs: "world.html", note: "it's written, and Chimera walks through it while FX1 fixes what's wrong with it" }, "a job whose page is walked through");
+same(jobLine("world: done by qwen4 on FX1 in 3 min (4,100 tokens at 44.0 a second, thinking off), saved as `world.html` (210 lines); 2 things fixed in it on the way"),
+  { name: "world", state: "done", model: "qwen4", device: "FX1", took: "3 min", tokens: 4100, speed: 44, think: "off", saved: "world.html", lines: 210, cut: false, note: "2 things fixed in it on the way" }, "and one that's done, with what was fixed");
 same(jobLine("sky: not done: FX4 answered with nothing"), { name: "sky", state: "failed", why: "FX4 answered with nothing" }, "a job not done");
 same(jobLine("sky: waiting for a free computer to try again (FX4 answered with nothing)").state, "waiting", "a job waiting");
 same(jobLine("Something else entirely"), null, "a line that isn't a job's");
@@ -133,9 +138,41 @@ check(jobDoes("a".repeat(900), "x").length === 300, "no longer than a line needs
   delete fx2.info; delete fx2.pairs; Object.assign(fx2, was);
 }
 
+// What walking through a job's page came to shows with its row.
+{
+  const walked = "1 of 1 job is over.\n- world: done by qwen4 on FX1 in 3 min (4,100 tokens at 44.0 a second), saved as `world.html` (210 lines); 2 things fixed in it on the way\n  Chimera walked through it as check_site does, and FX1 fixed 2 things. Still wrong with it, yours to fix:\n  - pressing the button \u201cGo\u201d breaks\n  It said beside the file:\n```\nThe map is an SVG.\n```\nThe files are in the chat's folder.";
+  const r = reply([{ name: "start_jobs", args: { jobs: [{ name: "world", task: "Write world.html", save_as: "world.html" }] }, result: "1 job is started. Each computer does one at a time:\n- world: FX1 is working on it (0 s so far), to be saved as `world.html`" }, { name: "job_results", args: {}, result: walked }]);
+  const j = helperRows(r).jobs[0], t = helpersHTML(r);
+  same([j.answer, j.walk], ["The map is an SVG.", "Chimera walked through it as check_site does, and FX1 fixed 2 things. Still wrong with it, yours to fix:\n- pressing the button \u201cGo\u201d breaks"], "what walking through its page came to, apart from its words");
+  check(t.includes("Its page, walked through") && t.includes('<pre class="hl-walk">Chimera walked through it') && t.includes("2 things fixed in it on the way"), "and its row says both");
+}
+
 // While it works the live line moves a job on; a job its rounds already call over stays so.
 const live = reply([{ name: "start_jobs", args: { jobs: [{ name: "terrain", task: "t" }, { name: "hud", task: "h" }] }, result: "2 jobs are started. Each computer does one at a time:\n- terrain: FX2 is working on it (0 s so far)\n- hud: waiting for a free computer" }],
   { status: "pending", _jobs: "Your other computers: terrain ✓ · hud on FX1 · late waiting" });
+// check_site hands the pages' words to a reader on another computer (proofread.go): a row like any job's,
+// which job_results ends; the faults it lists in the same answer aren't jobs.
+{
+  const site = { name: "check_site", args: {}, result: "Walked through 2 pages as a visitor would.\n1 thing to fix, the worst first:\n1. `a.html`: `p` is hard to read\nAnother computer's model reads the pages' words through meanwhile:\n- proofread: qwen4 on FX1 is working on it (0 s so far, thinking low)\nGo on with the rest." };
+  const found = { name: "job_results", args: {}, result: "1 of 1 job is over.\n- proofread: done by qwen4 on FX1 in 4 min (14,223 tokens at 58.4 a second, thinking low)\n```\nWhat doesn't agree, the surest first.\n1. `a.html` says \u201cnine\u201d, but `b.html` says \u201csix\u201d: Which?\n```\nOther models wrote these." };
+  const going = helperRows({ role: "assistant", status: "pending", rounds: [{ calls: [site] }] }).jobs, over = helperRows({ role: "assistant", status: "done", rounds: [{ calls: [site] }, { calls: [found] }, { calls: [{ ...site, result: site.result.replace("0 s so far", "9 min so far") }] }] });
+  same(going.map((j) => [j.name, j.state, j.device, j.task]), [["proofread", "running", "FX1", "Reading the pages' words through for what doesn't agree."]], "a reader at work");
+  same(over.jobs.map((j) => [j.name, j.state, j.think, j.answer.split("\n").length]), [["proofread", "done", "low", 2]], "a reader that's done stays so");
+  check(helpersHTML({ role: "assistant", status: "done", rounds: [{ calls: [site] }, { calls: [found] }] }).includes("words through for what doesn"), "what a reader does, in its row");
+  // check_page hands a game's code over the same way (code_read.go).
+  const page = { name: "check_page", args: { path: "index.html" }, result: "Checked `index.html` for 2 s\nAnother computer's model reads its code through meanwhile\n- code-read: qwen4 on FX4 is working on it (0 s so far, thinking low)\nGo on with the rest." };
+  const code = helperRows({ role: "assistant", status: "done", rounds: [{ calls: [page] }, { calls: [{ name: "job_results", args: {}, result: "1 of 1 job is over.\n- code-read: done by qwen4 on FX4 in 9 min (14,223 tokens at 25 a second, thinking low)\n```\nWhat breaks it, the worst first.\n1. line 3 of `index.html`\n```" }] }] }).jobs;
+  same(code.map((j) => [j.name, j.state, j.device, j.task]), [["code-read", "done", "FX4", "Reading the page's code through for what breaks it."]], "a code reader that's done");
+  // What it found comes with whatever was called next (engineJobs.back), which then has its computer's color.
+  const next = { name: "edit_file", args: { path: "index.html" }, result: "Changed `index.html`.\n- a line of its own\n\nMeanwhile, back from the other computers:\n- code-read: done by qwen4 on FX4 in 9 min (14,223 tokens at 25 a second, thinking low)\n```\nWhat breaks it, the worst first.\n1. line 3 of `index.html`\n```\n- critic: done by qwen4 on FX1 in 2 min (900 tokens)\njob_results gives what it gave back." };
+  const came = helperRows({ role: "assistant", status: "done", rounds: [{ calls: [page] }, { calls: [next] }] }).jobs;
+  same(came.map((j) => [j.name, j.state, j.device, j.task, (j.answer || "").split("\n").length]), [["code-read", "done", "FX4", "Reading the page's code through for what breaks it.", 2], ["critic", "done", "FX1", "", 1]], "finds that came with another tool's result");
+  same(splitBack(next.result)[0], "Changed `index.html`.\n- a line of its own", "its own result");
+  check(callHues(next).length === 2 && !callHues({ ...next, result: splitBack(next.result)[0] }).length, "the colors of those it brought back");
+  const asks = helperRows({ role: "assistant", status: "done", rounds: [{ calls: [{ name: "ask_computer", args: { task: "Name it" }, result: "The answer from qwen4 on FX2 (12 tokens):\nNine Lamps" + splitBack(next.result)[1] }] }] });
+  same([asks.jobs.length, asks.asks[0].answer], [2, "Nine Lamps"], "a question's answer without them");
+  same(helperRows({ role: "assistant", status: "pending", _jobs: "Your other computers: proofread on FX1", rounds: [] }).jobs.map((j) => [j.name, j.task]), [["proofread", "Reading the pages' words through for what doesn't agree."]], "a reader no round has yet");
+}
 same(helperRows(live).jobs.map((j) => [j.name, j.state, j.device]), [["terrain", "done", "FX2"], ["hud", "running", "FX1"], ["late", "waiting", ""]], "the live line, a job it names that no round has yet included");
 same(helperRows({ ...live, status: "done" }).jobs.map((j) => j.state), ["ended", "ended"], "a finished reply goes by its rounds alone, and what they left working wasn't waited for");
 check(helpersHTML({ ...live, status: "done" }).includes("2 not waited for") && helpersHTML({ ...live, status: "done" }).includes("still working when the reply ended"), "and says so");
@@ -147,6 +184,11 @@ same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", arg
 const shows = (t, key) => (rowOf(t, key).top.match(/<canvas class="hl-screen" data-row="([^"]*)" data-doing="([a-z]+)"/) || []).slice(1).join(" ") || (rowOf(t, key).top.includes('<span class="hl-dot"></span>') ? "a light" : "nothing");
 const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)</)[1];
 {
+  // Its page being walked through and fixed reads and draws as such.
+  for (const [doing, screen, words] of [["checking", "reading", "being checked"], ["fixing", "writing", "fixing"]]) {
+    const t = helpersHTML({ ...live, _jobs: "Your other computers: terrain on FX2 · hud on FX1", _doing: { terrain: doing } });
+    check(shows(t, "job:terrain") === `job:terrain ${screen}` && says(t, "job:terrain").startsWith(words), `${doing}: ${shows(t, "job:terrain")}, ${says(t, "job:terrain")}`);
+  }
   const now = { ...live, _jobs: "Your other computers: terrain on FX2 · hud on FX1 · late waiting", _doing: { terrain: "writing", hud: "thinking" } }, t = helpersHTML(now);
   same(["job:terrain", "job:hud", "job:late"].map((k) => shows(t, k)), ["job:terrain writing", "job:hud thinking", "job:late waiting"], "what each does, on its screen");
   check(says(t, "job:terrain").startsWith("writing") && says(t, "job:hud").startsWith("thinking") && says(t, "job:late") === "waiting", "and in words: " + says(t, "job:terrain") + ", " + says(t, "job:hud"));

@@ -7,7 +7,9 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -130,7 +132,46 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 	return a.runLocalPrompt(ctx, req, note, emit)
 }
 
+// callOffSteps calls off, as Chimera quits, everything other computers are still doing for this one:
+// nobody would hear of it. (On Dec 22 2026 a test copy quit with two jobs out, and FX1 and FX4 thought
+// on for five minutes, with its next jobs waiting behind them.) It waits 3 seconds at most.
+func (a *App) callOffSteps() {
+	a.stepsMu.Lock()
+	ids := make([]string, 0, len(a.steps))
+	for id := range a.steps {
+		ids = append(ids, id)
+	}
+	a.stepsMu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	c, err := a.node.client()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() { defer wg.Done(); _ = c.Cancel(ctx, id) }()
+	}
+	wg.Wait()
+	log.Printf("Called off %s on other computers, as Chimera quits or leaves the network", countOf(len(ids), "step", "steps"))
+}
+
 func (a *App) followStep(ctx context.Context, c *HubClient, id string, emit func(genEvent)) genEvent {
+	a.stepsMu.Lock()
+	if a.steps == nil {
+		a.steps = map[string]bool{}
+	}
+	a.steps[id] = true
+	a.stepsMu.Unlock()
+	defer func() {
+		a.stepsMu.Lock()
+		delete(a.steps, id)
+		a.stepsMu.Unlock()
+	}()
 	// Cancel the hub step as soon as the context is cancelled, even mid-stream:
 	// the event stream itself is detached from ctx (so a brief reconnect doesn't
 	// drop it), so this watcher is what actually stops the work on cancel.

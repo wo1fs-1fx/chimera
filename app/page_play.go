@@ -408,7 +408,7 @@ var playSwitches = []string{"--autoplay-policy=no-user-gesture-required"}
 func (r *pageRig) asPlay(ctx context.Context) {
 	r.play.Store(true)
 	_, _ = r.cc.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true})
-	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns})
+	_, _ = r.cc.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": playStandIns + "\n" + threeHookJS})
 }
 
 // playStandIns runs before a played page's own scripts. A hidden Chrome has no screen to fill

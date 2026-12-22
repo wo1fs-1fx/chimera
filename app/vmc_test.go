@@ -1616,9 +1616,17 @@ func TestAVMCInitGoesOnWhenAFailedInitTookItsFolder(t *testing.T) {
 		done <- err
 	}()
 	time.Sleep(400 * time.Millisecond) // this one is waiting for the lock by now
-	// The other one fails and takes back the folders it made, the lock with them.
-	if err := os.RemoveAll(filepath.Join(proj, "renders")); err != nil {
-		t.Fatal(err)
+	// The other one fails and takes back the folders it made, the lock with them; the one that waits may be asking for
+	// the lock at that very moment, and then the folder isn't empty for once.
+	for i := 0; ; i++ {
+		err := os.RemoveAll(filepath.Join(proj, "renders"))
+		if err == nil {
+			break
+		}
+		if i > 100 {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	unlock()
 	select {
@@ -1672,6 +1680,50 @@ func TestAVMCLockWhoseFolderGoesSaysSo(t *testing.T) {
 			}
 		}
 		<-gone
+	}
+}
+
+// So does a folder made in one that's being taken away.
+func TestAVMCFolderWhoseParentGoesSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows words it in its own way")
+	}
+	top := filepath.Join(t.TempDir(), "renders")
+	dir, stop, gone := filepath.Join(top, "vmc"), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(gone)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				os.RemoveAll(top)
+			}
+		}
+	}()
+	went := 0
+	for range 20000 {
+		made, err := vmcMakeFolder(dir)
+		switch {
+		case errors.Is(err, errVMCGone):
+			went++
+		case err != nil:
+			t.Fatalf("%v", err)
+		case len(made) > 2:
+			t.Fatalf("it made %q", made)
+		}
+	}
+	close(stop)
+	<-gone
+	os.RemoveAll(top)
+	if made, err := vmcMakeFolder(dir); err != nil || !slices.Equal(made, []string{dir, top}) {
+		t.Errorf("made %q, %v", made, err)
+	}
+	if made, err := vmcMakeFolder(dir); err != nil || len(made) != 0 {
+		t.Errorf("made again %q, %v", made, err)
+	}
+	if went == 0 {
+		t.Skip("the folder never went at the right moment here")
 	}
 }
 

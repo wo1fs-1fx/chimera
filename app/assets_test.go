@@ -39,14 +39,14 @@ func TestAssetsAreAskedForByTheirBlock(t *testing.T) {
 		t.Fatalf("asked %v legacy %v note %q", asked, legacy, note)
 	}
 	want := []assetAsk{
-		{"marine", "character", "a marine in a ghillie suit", 1.8, ""},
-		{"rifle", "weapon", "an assault rifle", 0.9, ""},
-		{"car", "vehicle", "a wreck", 4.4, ""},
-		{"oak", "plant", "an oak", 4, ""},
-		{"oak-2", "plant", "another oak", 60, ""},
-		{"ground", "ground", "cracked asphalt", 4, ""},
-		{"sky", "sky", "a grey sky", 0, ""},
-		{"pistol", "weapon", "", 0.9, "pistol-1a2b"},
+		{Name: "marine", Kind: "character", Look: "a marine in a ghillie suit", Size: 1.8},
+		{Name: "rifle", Kind: "weapon", Look: "an assault rifle", Size: 0.9},
+		{Name: "car", Kind: "vehicle", Look: "a wreck", Size: 4.4},
+		{Name: "oak", Kind: "plant", Look: "an oak", Size: 4},
+		{Name: "oak-2", Kind: "plant", Look: "another oak", Size: 60},
+		{Name: "ground", Kind: "ground", Look: "cracked asphalt", Size: 4},
+		{Name: "sky", Kind: "sky", Look: "a grey sky"},
+		{Name: "pistol", Kind: "weapon", Size: 0.9, Shelf: "pistol-1a2b"},
 	}
 	if !slices.Equal(asks, want) {
 		t.Fatalf("got %+v", asks)
@@ -76,11 +76,11 @@ func TestAssetsAreAskedForByTheirBlock(t *testing.T) {
 		"\n```\nAnd a better rifle:\n```chimera-assets\n" +
 		`[{"name": "Rifle", "kind": "weapon", "look": "a coach gun"}]` + "\n```")
 	want = []assetAsk{
-		{"ranger", "character", "a ranger", 1.8, ""},
-		{"rifle", "weapon", "a coach gun", 0.9, ""},
-		{"oak", "plant", "an oak", 4, ""},
-		{"oak-2", "plant", "another oak", 4, ""},
-		{"skeleton", "character", "", 1.8, "skeleton-f2efe5"},
+		{Name: "ranger", Kind: "character", Look: "a ranger", Size: 1.8},
+		{Name: "rifle", Kind: "weapon", Look: "a coach gun", Size: 0.9},
+		{Name: "oak", Kind: "plant", Look: "an oak", Size: 4},
+		{Name: "oak-2", Kind: "plant", Look: "another oak", Size: 4},
+		{Name: "skeleton", Kind: "character", Size: 1.8, Shelf: "skeleton-f2efe5"},
 	}
 	if !asked || note != "" || !slices.Equal(asks, want) {
 		t.Fatalf("three blocks gave %+v (note %q)", asks, note)

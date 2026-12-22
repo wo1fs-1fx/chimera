@@ -35,6 +35,8 @@ const (
 	loadMinds = 50
 	// How long after the network's last step there its GPU still shows that step.
 	loadSettles = 30 * time.Second
+	// A processor's own work is measured while none of the network's runs there, and counts for this long after.
+	loadOwnKeeps = 10 * time.Minute
 )
 
 // Load is how hard a computer is working, each from 0 to 100; -1 where it can't be read.
@@ -478,11 +480,14 @@ func (h *Hub) elsewhereLocked(d *hubDevice) int {
 	if d.load == nil || !h.onlineLocked(d) || h.headAtWorkLocked(d) {
 		return 0
 	}
+	if time.Since(d.ownAt) < loadOwnKeeps && int(d.ownCPU+.5) >= loadMinds {
+		return int(d.ownCPU + .5)
+	}
 	n := d.load.Others
 	if d.load.GPU >= 0 {
 		n = min(n, d.load.GPU) // on a PC the two are counted a moment apart: never more than there is
 	}
-	if h.activeLocked(d.ID) == 0 && time.Since(d.lastWork) > loadSettles {
+	if h.ownNowLocked(d) {
 		n = max(n, d.load.GPU)
 	} else if d.Info.OS != "macOS" {
 		// Only macOS counts each program's time on the GPU. What a PC's driver says of its programs is rough:
@@ -494,6 +499,29 @@ func (h *Hub) elsewhereLocked(d *hubDevice) int {
 		return 0
 	}
 	return n
+}
+
+// ownNowLocked says whether what d does now is its own: nothing of the network's runs there, or did a moment ago.
+func (h *Hub) ownNowLocked(d *hubDevice) bool {
+	return h.activeLocked(d.ID) == 0 && time.Since(d.lastWork) > loadSettles
+}
+
+// ownWorkLocked follows how busy d's processor is with its own work, by each heartbeat's load while none of
+// the network's runs there: whose work a processor does isn't known otherwise, so what it did before a step
+// counts while the step runs. (On Dec 22 2026 another program kept FX2's at 60 to 80%, its GPU nearly idle, and
+// the Qwen4 there wrote 2 tokens a second instead of 41; every helper got its next job by its GPU alone.) A
+// computer with nothing to do stays under 30. Smoothed over about 20 seconds: a program that starts isn't work.
+func (h *Hub) ownWorkLocked(d *hubDevice) {
+	if d.load == nil || d.load.CPU < 0 || !h.ownNowLocked(d) || h.headAtWorkLocked(d) {
+		return
+	}
+	now := time.Now()
+	if d.ownAt.IsZero() || now.Sub(d.ownAt) > loadOwnKeeps {
+		d.ownCPU = float64(d.load.CPU)
+	} else {
+		d.ownCPU += (float64(d.load.CPU) - d.ownCPU) * min(now.Sub(d.ownAt).Seconds()/20, 1)
+	}
+	d.ownAt = now
 }
 
 // headAtWorkLocked says whether a Head runs on d for the network, or did a moment ago. A Head may use a

@@ -3242,6 +3242,10 @@ function lastAssistant(el) {
 // going, how long it took and what it gave back. It's read from the reply's saved rounds, so
 // it's there when the chat is opened again, and from the live "jobs" line while they work.
 const HELPER_TOOLS = ["start_jobs", "job_results", "ask_computer"];
+// What another computer's model reads through while the engine goes on, handed over by a check rather than by
+// start_jobs: a site's words (proofread.go) and a page's code (code_read.go), by the name of their job.
+const readerTask = (name) => /^proofread( \d+)?$/.test(name) ? "Reading the pages' words through for what doesn't agree."
+  : /^code-read( \d+)?$/.test(name) ? "Reading the page's code through for what breaks it." : "";
 
 // Who's who by color (the user's ask, the same day, when all of it was green): each computer that
 // helps in a chat has a color of its own there, and a second model on it another, from the
@@ -3353,6 +3357,10 @@ function jobResultLines(text) {
     const j = jobLine(lines[i].slice(2));
     if (!j) continue;
     let k = i + 1;
+    // What walking through its page came to (job_mend.go), then its words beside the file.
+    const walk = [];
+    while (/^  \S/.test(lines[k] || "") && lines[k].trim() !== "It said beside the file:") walk.push(lines[k++].slice(2));
+    if (walk.length) j.walk = walk.join("\n");
     if ((lines[k] || "").trim() === "It said beside the file:") k++;
     const f = (lines[k] || "").match(/^(`{3,})\s*$/);
     if (f) {
@@ -3393,12 +3401,25 @@ function askWho(c) {
   return { who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "" };
 }
 
+// What came back from the other computers while a tool ran, at the end of its result (engineJobs.back).
+const JOBS_BACK = "\n\nMeanwhile, back from the other computers:";
+const splitBack = (result) => { const s = result || "", i = s.indexOf(JOBS_BACK); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i)]; };
+
 // helperRows is everything the reply handed to other computers: its jobs by name, in the order
 // they were handed over, and its questions (ask_computer), each as it last stood.
 function helperRows(m) {
   const jobs = new Map(), asks = [];
   for (const r of (m && m.rounds) || []) {
-    for (const c of r.calls || []) {
+    for (const call of r.calls || []) {
+      const [own, back] = splitBack(call.result), c = { ...call, result: own };
+      for (const j of back ? jobResultLines(back) : []) { // what came back from the others with it, whichever tool it is
+        const was = jobs.get(j.name) || { name: j.name, task: readerTask(j.name) };
+        jobs.set(j.name, { ...was, ...j, answer: j.answer !== undefined ? j.answer : was.answer, task: was.task || "", saveAs: was.saveAs || j.saveAs || "" });
+      }
+      if (c.name === "check_site" || c.name === "check_page") { // given to a reader on another computer
+        for (const j of jobResultLines(c.result || "")) if (readerTask(j.name) && !(jobs.get(j.name) || {}).state) jobs.set(j.name, { ...j, task: readerTask(j.name), asked: "", askedModel: "", saveAs: "" });
+        continue;
+      }
       if (!HELPER_TOOLS.includes(c.name)) continue;
       if (c.name === "ask_computer") {
         asks.push({ task: String(helperArgs(c).task || ""), ...askWho(c),
@@ -3426,7 +3447,7 @@ function helperRows(m) {
   }
   if (m && m.status === "pending") {
     for (const [name, l] of liveJobs(m._jobs)) {
-      const was = jobs.get(name) || { name, task: "" };
+      const was = jobs.get(name) || { name, task: readerTask(name) };
       if (was.state === "done" || was.state === "failed") continue; // its line in a round said more
       jobs.set(name, { ...was, state: l.state, device: l.device || was.device || "", doing: (m._doing || {})[name] || "" });
     }
@@ -3441,7 +3462,7 @@ const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.maker
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
 // What one at work does at this moment (helper_now.go), as its row says it; its screen draws it (screens.js).
-const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D" };
+const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing" };
 
 // What a job is, in a line: its task's first sentence, said of the helper ("You are writing the lore page"
 // reads "Writing the lore page"); its name when nothing says more.
@@ -3463,13 +3484,13 @@ function helperWho(device, model) {
 }
 
 // What a row's screen shows: what its helper does now, else how it stands (screens.js draws each).
-const helperScreen = (st, doing) => (st === "running" ? (HELPER_DOING[doing] ? doing : "reading") : { waiting: "waiting", failed: "failed" }[st] || "done");
+const helperScreen = (st, doing) => (st === "running" ? ({ checking: "reading", fixing: "writing" }[doing] || (HELPER_DOING[doing] ? doing : "reading")) : { waiting: "waiting", failed: "failed" }[st] || "done");
 
 // A row: who does it and what, and on the right how it's going and the one fact that says most (x.fact); all
 // else about it shows when it's opened. While the reply is being written (x.live) each has a small screen of
 // what its helper does; after, its light.
 function helperRowHTML(key, st, hue, w, x, answer) {
-  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", live = false, doing = "" } = x;
+  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", live = false, doing = "" } = x;
   const shows = helperScreen(st, doing);
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
     + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
@@ -3480,6 +3501,7 @@ function helperRowHTML(key, st, hue, w, x, answer) {
   if (facts) h += `<div class="hl-facts">${toolLineHTML(facts)}</div>`;
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
   if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
+  if (walk) h += `<div class="hl-label">Its page, walked through</div><pre class="hl-walk">${esc(walk)}</pre>`;
   if (answer) h += `<div class="hl-label">What it gave back</div><pre class="hl-answer">${esc(answer)}</pre>`;
   return h + "</details>";
 }
@@ -3526,7 +3548,7 @@ function helpersHTML(m, rows = helperRows(m)) {
     if (j.note) facts.push(j.note);
     const fact = j.cut ? "cut off" : j.saved ? `\`${j.saved}\`` : j.state === "running" && j.speed ? `${j.speed} tokens a second` : j.tokens ? `${fmtNum(j.tokens)} tokens` : "";
     h += helperRowHTML("job:" + j.name, j.state || "waiting", rowHue(j), w,
-      { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", live, doing: j.doing }, j.answer || "");
+      { name: j.name, words, fact, facts: facts.join(" · "), task: j.task, why: j.state === "failed" || j.state === "waiting" ? j.why || "" : "", walk: j.walk || "", live, doing: j.doing }, j.answer || "");
   }
   for (const k of makers) { // a computer drawing or making in 3D for the reply's game (assets_make.go)
     // What it couldn't make is said too, with why: another computer made it then, or none did.
@@ -3620,7 +3642,7 @@ function roundHTML(r, sid) {
     for (const c of r.calls) {
       const p = c.picture && c.picture.sum && sid ? c.picture : null, u = p ? `/api/files/${encodeURIComponent(sid)}/${encodeURIComponent(p.sum)}` : "";
       // A call to do with helpers is outlined in their colors, one that only looked or waited in this computer's.
-      const hues = HELPER_TOOLS.includes(c.name) ? callHues(c) : null, many = hues && hues.length > 1;
+      const hues = HELPER_TOOLS.includes(c.name) || splitBack(c.result)[1] ? callHues(c) : null, many = hues && hues.length > 1;
       h += `<details class="tool-call${c.error ? " err" : ""}${hues ? ` helper-call${many ? " many" : ""}` : ""}"${hues ? ` style="${hueFrame(hues.length ? hues : [HERE_HUE])}"` : ""}><summary>${callIcon(c)}<span class="tool-line">${toolLineHTML(c.shown || c.name)}</span>`
         + (many ? `<span class="helpers-dots">${hues.map((x) => `<span class="helpers-dot" style="${hueVars(x)}"></span>`).join("")}</span>` : "")
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
@@ -3634,7 +3656,7 @@ function roundHTML(r, sid) {
 }
 
 // The icon before a tool call's line: what kind of thing it did, or the kind of file it wrote or read.
-const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window",
+const CALL_ICONS = { list_files: "folder-open", search_files: "search", look_at: "eye", edit_file: "edit", run_script: "terminal", check_page: "window", check_site: "window",
   read_skill: "wrench", make_assets: "model", asset_status: "hourglass", web_search: "globe", read_url: "link", ask_computer: "computer", start_jobs: "pool", job_results: "borrow" };
 function callIcon(c) {
   if (c.name !== "write_file" && c.name !== "read_file") return chi(CALL_ICONS[c.name] || "wrench");
@@ -5039,7 +5061,7 @@ function railFiles() {
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
       for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
-      if (c.name === "job_results") continue;
+      if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
       if (c.name === "read_skill") { const n = String(a.name || String(a.path || "").split("/")[0] || "?"); if (!c.error || !skillsUsed.has(n)) skillsUsed.set(n, c.error ? "couldn't read" : "read it"); continue; }
       if (c.name === "write_file" || c.name === "edit_file" || c.name === "run_script" || c.name === "check_page") {
@@ -5232,7 +5254,7 @@ function makesWhat() {
   const a = S.assets || {}, can = a.character || a.mesh || a.picture;
   if (!can) return ["no picture or 3D tool is ready", false];
   const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
-  return [`has models made for games, on ${where}`, true];
+  return [`${a.picture ? "has pictures made for pages, and models for games," : "has models made for games,"} on ${where}`, true];
 }
 
 // What the model can reach from this chat: an engine's tools and what readies your files
@@ -5264,6 +5286,7 @@ function railConnectors(eng, task) {
       edit_file: ["changes part of a file (old versions kept)", true],
       run_script: ["runs Python or Blender, sandboxed", true],
       check_page: [`opens its pages in a hidden Chrome${plays ? ", clicks and plays them" : ""}${sees ? " and sees a screenshot" : blind ? " (it can't see the screenshot now)" : ""}`, true],
+      check_site: ["walks through every page of a site at every size, and presses and sends what's on it", true],
       ask_computer: [offline() ? "off while Offline" : others ? `hands jobs to your ${plural(others, "other computer")}` : "no other computer is lending", others > 0],
       start_jobs: [offline() ? "off while Offline" : others ? `gives jobs to your ${plural(others, "other computer")} while it goes on` : "no other computer is lending", others > 0],
       job_results: ["gets what they made", others > 0],
@@ -7238,7 +7261,7 @@ function chatLeftOut(sees) {
       if (r.pick_up) continue;
       out.thinking += est(r.thinking);
       for (const c of r.calls || []) {
-        if ((c.result || "").length > 400 && (c.error || !STAYS_WHOLE.includes(c.name))) out.calls += Math.max(0, est(c.result) - 45);
+        if ((c.result || "").length > 400 && (c.error || !STAYS_WHOLE.includes(c.name))) out.calls += Math.max(0, est(splitBack(c.result)[0]) - 45);
         if (c.args && typeof c.args === "object") out.calls += cut(c.args);
         if (c.picture && sees) out.pictures += c.picture.tokens || 0;
       }
@@ -7972,8 +7995,9 @@ function refreshPickers() {
   railSoon();
 }
 
-// Detail: how much a game skill may ask Chimera to make (assets.go). Kept in this browser.
+// Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
 const DETAIL_WORDS = "off nothing · low 2 characters and 1 3D prop · medium 2 characters, 3 props and 3 of plants, ground or sky · high 3, 6 and 5 · max 4, 12 and 8";
+const DETAIL_PICTURES = "low 6 · medium 12 · high 20 · max 30";
 function syncDetail(eng) {
   const wrap = $("#detail-wrap"), sel = $("#sel-detail"), a = S.assets || {};
   wrap.hidden = (eng && !engineMakesAssets(eng)) || $("#chk-task").checked || !(a.character || a.mesh || a.picture);
@@ -7986,7 +8010,10 @@ function syncDetail(eng) {
     sel._set = true;
   }
   const where = offline() ? "this computer" : (a.computers || []).join(", ") || "this computer";
-  wrap.title = `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. Each 3D item takes about 3 minutes on one computer; now made on ${where}.`;
+  // A page's pictures are an engine's to ask for (tool set 12, assets_picture.go).
+  const s = railSess(), set = !eng ? 0 : s && s.note_for === eng.id ? s.tool_set || 0 : eng.tool_set || 0;
+  wrap.title = `How much Chimera makes for a game it builds: ${DETAIL_WORDS}. Each 3D item takes about 3 minutes on one computer`
+    + `${set >= 12 && a.picture ? `. And the pictures it may have made for a page, about half a minute each: ${DETAIL_PICTURES}` : ""}; now made on ${where}.`;
   fitSelect(sel);
 }
 

@@ -491,7 +491,7 @@ func TestJobsGoToAComputerThatIsntBusy(t *testing.T) {
 	b.ds[1].Busy = 1 // and a step of someone's
 	b.mu.Unlock()
 	run("a")
-	if words := rosterWords([]DeviceView{{Name: "Desk", OllamaOK: true, Elsewhere: 80, Models: []ModelInfo{j27}}, {Name: "Shelf", OllamaOK: true, Models: []ModelInfo{j27}}}, nil); !strings.Contains(words, "- Desk, busy with the person's own work now (80% of its GPU), so a job there goes slowly and slows that work too: big:27b") || !strings.Contains(words, "- Shelf: big:27b") {
+	if words := rosterWords([]DeviceView{{Name: "Desk", OllamaOK: true, Elsewhere: 80, Models: []ModelInfo{j27}}, {Name: "Shelf", OllamaOK: true, Models: []ModelInfo{j27}}}, nil); !strings.Contains(words, "- Desk, busy with the person's own work now (80% of it), so a job there goes slowly and slows that work too: big:27b") || !strings.Contains(words, "- Shelf: big:27b") {
 		t.Errorf("the model is told:\n%s", words)
 	}
 

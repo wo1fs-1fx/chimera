@@ -1,0 +1,104 @@
+package main
+
+// ComfyUI keeps the models of its last picture on the graphics card, so the next one starts at once. On a
+// computer whose card has memory of its own nothing else fits beside them: on Dec 22 2026 FX4 drew one
+// picture at 3:37 in the morning, and from then on its Qwen4 "didn't start: exiting due to model loading
+// error", three tries a job, with the card idle and 76% full. So before an engine, a model of Ollama's
+// that isn't loaded, or a Head that does without ComfyUI starts there, ComfyUI is asked to let go of them
+// (its own POST /free), unless it's at work. Its next picture loads them again.
+//
+// On a Mac the GPU shares the computer's memory, and what runs there is checked by what's free.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	comfyHolds = 1 << 30         // less than this on the card isn't worth asking for
+	comfyWait  = 8 * time.Second // for it to let go
+)
+
+// comfyAt is where ComfyUI answers on this computer: where its Heads look for it (COMFYUI_URL), if that's here.
+func comfyAt() string {
+	at := strings.TrimRight(firstOf(strings.TrimSpace(os.Getenv("COMFYUI_URL")), "http://127.0.0.1:8188"), "/")
+	if u, err := url.Parse(at); err != nil || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1" {
+		return ""
+	}
+	return at
+}
+
+// comfyLetGo has ComfyUI let go of the card's memory, when there's a card of its own, ComfyUI runs here and
+// holds some, and nothing is being made with it. It comes back once it has, or after comfyWait. say is told.
+func (a *App) comfyLetGo(ctx context.Context, say func(string)) {
+	at := comfyAt()
+	if at == "" || !a.separateGPU() {
+		return
+	}
+	hc := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	ask := func(method, p, body string, out any) bool {
+		req, err := http.NewRequestWithContext(ctx, method, at+p, strings.NewReader(body))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := hc.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return false
+		}
+		return out == nil || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) == nil
+	}
+	held := func() (n int64) { // what its PyTorch has of the cards
+		var s struct {
+			Devices []struct {
+				Torch int64 `json:"torch_vram_total"`
+			} `json:"devices"`
+		}
+		if !ask("GET", "/system_stats", "", &s) {
+			return 0
+		}
+		for _, d := range s.Devices {
+			n += d.Torch
+		}
+		return n
+	}
+	was := held()
+	if was < comfyHolds {
+		return
+	}
+	var q struct {
+		Running []json.RawMessage `json:"queue_running"`
+		Pending []json.RawMessage `json:"queue_pending"`
+	}
+	if !ask("GET", "/queue", "", &q) || len(q.Running)+len(q.Pending) > 0 {
+		return
+	}
+	if say != nil {
+		say("Having ComfyUI let go of the graphics card…")
+	}
+	if !ask("POST", "/free", `{"unload_models": true, "free_memory": true}`, nil) {
+		return
+	}
+	for end := time.Now().Add(comfyWait); time.Now().Before(end) && ctx.Err() == nil; {
+		if held() < comfyHolds {
+			log.Printf("gpu: ComfyUI let go of %s of the graphics card for other work", humanBytes(was))
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	log.Printf("gpu: ComfyUI still holds %s of the graphics card", humanBytes(held()))
+}

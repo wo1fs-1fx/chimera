@@ -543,7 +543,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + map[bool]string{true: "\n" + threeHookJS}[ts.set >= toolSetSite]}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
@@ -622,6 +622,10 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		if json.Unmarshal(res, &r) == nil {
 			_ = json.Unmarshal([]byte(r.Result.Value), &facts)
 		}
+	}
+	three, unseen := "", 0 // its 3D scene, and what's wrong in it (page_three.go)
+	if v, has := lookIntoThree(cctx, cc); has {
+		three, unseen = v.words()
 	}
 	// Set 7: how tall it is, scrolled where it was asked to be, and full_page's windows put together.
 	var pl *pagePlace
@@ -720,6 +724,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	} else if facts.Elements > 0 {
 		fmt.Fprintf(&b, "On it: no text, canvas or pictures (%s in all).\n", countOf(facts.Elements, "element", "elements"))
 	}
+	b.WriteString(three)
 	if len(facts.Broken) > 0 {
 		fmt.Fprintf(&b, "Pictures that didn't show: %s.\n", "`"+strings.Join(facts.Broken, "`, `")+"`")
 	}
@@ -831,13 +836,20 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	case strings.HasPrefix(blank, "looks blank"):
 		short = "no errors, but it looks blank"
 	}
+	if unseen > 0 {
+		short += map[bool]string{true: ", but ", false: ", and "}[short == "no errors"] + countOf(unseen, "thing", "things") + " wrong in its 3D scene"
+	}
 	if done < len(steps) {
 		short += map[bool]string{true: ", and", false: ", but"}[problems > 0] + fmt.Sprintf(" step %d of %d couldn't be done", done+1, len(steps))
 	}
 	if pl != nil {
 		shown += sa.at() + scr.at() + stepsAt(steps)
 	}
-	return capResult(strings.TrimRight(b.String(), "\n")), "Checked " + shown + ": " + short, false
+	read := ts.readCode(rel, problems, a.ReadCode)
+	if strings.Contains(read, "\n- ") {
+		short += "; another computer reads its code through"
+	}
+	return capResult(strings.TrimRight(b.String(), "\n") + read), "Checked " + shown + ": " + short, false
 }
 
 func fileExt(p string) string { return strings.ToLower(path.Ext(p)) }
@@ -987,7 +999,7 @@ func (ts *toolSet) askAboutShotAs(ctx context.Context, file string, c *shotCopy,
 	}
 	m, ok := ts.app.describeModel()
 	if !ok {
-		return "", "", "there's no vision model on this computer (Chimera looks with qwen3.8 from Ollama)"
+		return "", "", "there's no vision model on this computer (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama)"
 	}
 	client := ts.app.ollama.Client()
 	loaded := visionLoaded(ctx, client, m.Name, ts.looker)

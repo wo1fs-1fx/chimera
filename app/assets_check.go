@@ -124,16 +124,19 @@ func readCharacterCount(reply, by string) (characterCount, bool) {
 	return characterCount{Arms: *ans.Arms, Hands: *ans.Hands, By: by}, true
 }
 
-// checkModelName says whether a model's name is one that counts arms: qwen3.8 (gemma4
-// flagged more than twice as many good renders in Hydra's look, Nov 1), or the model
+// checkModelName says whether a model's name is one that counts arms: one of lookers (gemma4
+// flagged more than twice as many good renders as qwen3.8 in Hydra's look, Nov 1), or the model
 // CHIMERA_DESCRIBE_MODEL names.
 func checkModelName(name string) bool {
-	want := strings.ToLower(os.Getenv("CHIMERA_DESCRIBE_MODEL"))
-	if want == "" {
-		want = "qwen3.8"
+	want := lookers
+	if s := os.Getenv("CHIMERA_DESCRIBE_MODEL"); s != "" {
+		want = []string{s}
 	}
 	n := strings.ToLower(name)
-	return strings.HasPrefix(n, want) || strings.Contains(n, "/"+want) || strings.Contains(n, want+"-")
+	return slices.ContainsFunc(want, func(w string) bool {
+		w = strings.TrimSuffix(strings.ToLower(w), ":")
+		return strings.HasPrefix(n, w) || strings.Contains(n, "/"+w) || strings.Contains(n, w+"-")
+	})
 }
 
 type characterChecker struct {
@@ -215,61 +218,79 @@ func (a *App) canCheckCharacters(scope pluginScope) bool {
 
 // checkCharacter counts the arms and hands on a character's drawing. ok is false when no
 // vision model could look at it.
-func (a *App) checkCharacter(ctx context.Context, scope pluginScope, drawing []byte) (characterCount, bool) {
-	jpg, err := characterCheckJPEG(drawing)
-	if err != nil {
-		return characterCount{}, false
-	}
-	if c, ok := a.checkCharacterHere(ctx, jpg); ok || ctx.Err() != nil {
-		return c, ok
-	}
-	for _, ch := range a.characterCheckersElsewhere(scope) {
-		if c, ok := a.checkCharacterOn(ctx, ch, jpg); ok || ctx.Err() != nil {
-			return c, ok
-		}
-	}
-	return characterCount{}, false
+func (a *App) checkCharacter(ctx context.Context, scope pluginScope, drawing []byte) (c characterCount, ok bool) {
+	ok = a.askOfPicture(ctx, scope, drawing, armsQuestion, func(reply, by string) (read bool) {
+		c, read = readCharacterCount(reply, by)
+		return read
+	})
+	return c, ok
 }
 
-// checkCharacterHere asks this computer's vision model, when it's loaded or has room
+// pictureQuestion is one thing a vision model is asked about one drawing, answered in JSON.
+type pictureQuestion struct {
+	system, ask, purpose string
+	schema               json.RawMessage
+}
+
+var armsQuestion = pictureQuestion{characterCheckPrompt, characterCheckQuestion, "Counting the arms on a character's drawing", characterCheckSchema}
+
+// askOfPicture asks this computer's vision model, else one another computer lends, until read can read an
+// answer; false when none could look.
+func (a *App) askOfPicture(ctx context.Context, scope pluginScope, drawing []byte, q pictureQuestion, read func(reply, by string) bool) bool {
+	jpg, err := characterCheckJPEG(drawing)
+	if err != nil {
+		return false
+	}
+	if reply, by, ok := a.askOfPictureHere(ctx, jpg, q); ok && read(reply, by) || ctx.Err() != nil {
+		return ctx.Err() == nil
+	}
+	for _, ch := range a.characterCheckersElsewhere(scope) {
+		if reply, by, ok := a.askOfPictureOn(ctx, ch, jpg, q); ok && read(reply, by) || ctx.Err() != nil {
+			return ctx.Err() == nil
+		}
+	}
+	return false
+}
+
+// askOfPictureHere asks this computer's vision model, when it's loaded or has room
 // (beside a running engine only memory that isn't the engine's counts, roomToLoad).
-func (a *App) checkCharacterHere(ctx context.Context, jpg []byte) (characterCount, bool) {
+func (a *App) askOfPictureHere(ctx context.Context, jpg []byte, q pictureQuestion) (reply, by string, ok bool) {
 	m, ok := a.describeModel()
 	if !ok || a.ollama == nil || !a.ollama.Running() {
-		return characterCount{}, false
+		return "", "", false
 	}
 	was := a.modelInUse(m)
 	if !was {
 		if ok, why := a.roomToLoad(m.SizeBytes); !ok {
-			log.Printf("assets: no room here to check a character's drawing: %s", why)
-			return characterCount{}, false
+			log.Printf("assets: no room here to check a drawing: %s", why)
+			return "", "", false
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	reply, err := a.ollama.Client().ChatImageN(cctx, m.Name, characterCheckPrompt, characterCheckQuestion, jpg, characterCheckSchema, 100)
+	reply, err := a.ollama.Client().ChatImageN(cctx, m.Name, q.system, q.ask, jpg, q.schema, 100)
 	if !was {
 		uctx, uc := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = a.ollama.Client().Unload(uctx, m.Name)
 		uc()
 	}
 	if err != nil {
-		log.Printf("assets: checking a character's drawing here failed: %v", err)
-		return characterCount{}, false
+		log.Printf("assets: checking a drawing here failed: %v", err)
+		return "", "", false
 	}
-	return readCharacterCount(reply, m.Name+" on this computer")
+	return reply, m.Name + " on this computer", true
 }
 
-// checkCharacterOn asks a vision model another computer lends, through the hub.
-func (a *App) checkCharacterOn(ctx context.Context, ch characterChecker, jpg []byte) (characterCount, bool) {
+// askOfPictureOn asks a vision model another computer lends, through the hub.
+func (a *App) askOfPictureOn(ctx context.Context, ch characterChecker, jpg []byte, q pictureQuestion) (answer, by string, ok bool) {
 	pics := pictureData{base64.StdEncoding.EncodeToString(jpg)}
 	msgs := []ChatMessage{
-		{Role: "system", Content: characterCheckPrompt},
-		{Role: "user", Content: characterCheckQuestion, Images: &pics},
+		{Role: "system", Content: q.system},
+		{Role: "user", Content: q.ask, Images: &pics},
 	}
 	req := submitReq{Model: ch.Model, Target: ch.Device, NotHere: true, NeedCaps: []string{"vision"}, Messages: msgs,
-		Format: characterCheckSchema, Options: map[string]any{"temperature": 0, "num_predict": 100}, Think: "off", KeepAlive: "0s",
-		NeedCtx: historyTokens(msgs) + 1600, Purpose: "Counting the arms on a character's drawing"}
+		Format: q.schema, Options: map[string]any{"temperature": 0, "num_predict": 100}, Think: "off", KeepAlive: "0s",
+		NeedCtx: historyTokens(msgs) + 1600, Purpose: q.purpose}
 	cctx, cancel := context.WithTimeout(ctx, characterCheckWait)
 	defer cancel()
 	var reply strings.Builder
@@ -283,8 +304,8 @@ func (a *App) checkCharacterOn(ctx context.Context, ch characterChecker, jpg []b
 		}
 	}, nil)
 	if final.Type != "done" {
-		log.Printf("assets: checking a character's drawing on %s failed: %s", ch.Name, firstNonEmpty(final.Error, final.Type))
-		return characterCount{}, false
+		log.Printf("assets: checking a drawing on %s failed: %s", ch.Name, firstNonEmpty(final.Error, final.Type))
+		return "", "", false
 	}
-	return readCharacterCount(reply.String(), fmt.Sprintf("%s on %s", ch.Model, ch.Name))
+	return reply.String(), fmt.Sprintf("%s on %s", ch.Model, ch.Name), true
 }

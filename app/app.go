@@ -25,6 +25,9 @@ type App struct {
 	cfgMu sync.Mutex
 	cfg   Config
 
+	stepsMu sync.Mutex
+	steps   map[string]bool // what other computers are doing for this one now, by its id on the hub (callOffSteps)
+
 	sysMu sync.Mutex
 	sys   SysInfo
 
@@ -386,6 +389,7 @@ func (a *App) staleHubWatch() {
 
 func (a *App) Shutdown() {
 	a.phones.stop()
+	a.callOffSteps()
 	a.engines.StopAll()    // they hold a lot of memory: never leave one running
 	a.cable.Stop()         // a layer server held for a computer at the other end of a cable, and the listeners
 	a.drives.StopAll()     // a model being copied: its part files go
@@ -509,6 +513,7 @@ func (a *App) joinNetwork(address, invite, owner, deviceName string) error {
 }
 
 func (a *App) leaveNetwork() {
+	a.callOffSteps() // while the hub still knows this computer
 	a.node.Disconnect("now")
 	cfg := a.config()
 	if cfg.Joined() {

@@ -133,14 +133,14 @@ func TestToolSetFiveStaysAsItWent(t *testing.T) {
 		"set 5's note, by its sight":             {sha(s.modelNoteSees(toolSetAssets, false, skills, notes)), note},
 		"set 5's note, no notes, by its sight":   {sha(s.modelNoteSees(toolSetAssets, false, nil, "")), bare},
 		"set 5's note, the words before sight":   {sha(s.modelNoteSkillsFor(toolSetAssets, skills, notes)), note},
-		"set 11's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetSteps, nil, ""))},
+		"set 12's note, a chat's start of today": {sha((EngineSpec{Name: "Fake Flash"}).modelNote()), sha(s.modelNoteWith(toolSetSite, nil, ""))},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s changed: %s", name, c.got)
 		}
 	}
-	if toolDefTokensOf(toolSetSteps, false) != toolDefTokens {
-		t.Errorf("set 11's definitions count %d, not %d", toolDefTokensOf(toolSetSteps, false), toolDefTokens)
+	if toolDefTokensOf(toolSetSite, false) != toolDefTokens {
+		t.Errorf("set 12's definitions count %d, not %d", toolDefTokensOf(toolSetSite, false), toolDefTokens)
 	}
 	// Sight is sets 5 to 8's alone: the older sets have no seeing twin.
 	for _, set := range []int{0, toolSetRead, toolSetMake, toolSetSkills, toolSetEdit} {

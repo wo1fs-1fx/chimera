@@ -197,14 +197,16 @@ func TestFakeEngineServer(t *testing.T) {
 				words = words[:i]
 			}
 			var calls []map[string]any
+			var pause time.Duration
+			arg := ""
 			if f := strings.Fields(words); len(f) >= 2 && f[0] == "use" {
-				arg := strings.Join(f[2:], " ")
+				arg = strings.Join(f[2:], " ")
 				one := func(name string, args map[string]any) map[string]any {
 					return map[string]any{"name": name, "args": args}
 				}
 				switch {
 				case f[1] == "many" && len(since) == 0:
-					for i := 0; i < 70; i++ {
+					for i := 0; i < toolCallsMax+10; i++ {
 						calls = append(calls, one("read_file", map[string]any{"path": "notes.txt"}))
 					}
 				case f[1] == "twice" && len(since) < 2:
@@ -246,6 +248,14 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("read_url", map[string]any{"url": arg}))
 				case f[1] == "onlyjobs" && len(since) == 0: // "use onlyjobs <JSON>": hand them out and answer
 					calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
+				case f[1] == "handover" && len(since) < 4: // "use handover <JSON>": in one turn a brief, the jobs, and a long file of its own; then wait
+					if len(since) == 0 {
+						calls = append(calls, one("write_file", map[string]any{"path": "brief.md", "content": "Two towers.\n"}),
+							one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}), one("write_file", map[string]any{"path": "site.css", "content": "a{}\n"}))
+						pause = 1500 * time.Millisecond
+					} else {
+						calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60, "wait_for": "all"}))
+					}
 				case f[1] == "results" && len(since) == 0: // "use results": wait for the chat's jobs, then answer
 					calls = append(calls, one("job_results", map[string]any{"wait_seconds": 60}))
 				case f[1] == "jobs" && len(since) < 3: // "use jobs <JSON>": hand them out, write, wait, answer
@@ -290,6 +300,12 @@ func TestFakeEngineServer(t *testing.T) {
 						send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{tc}}}}})
 					}
 					call(map[string]any{"name": c["name"], "arguments": string(args[:half])}, true)
+					if i == len(calls)-1 && pause > 0 { // the last one takes long to write
+						time.Sleep(pause)
+						if strings.Contains(arg, "BREAK") { // or its server dies as it does
+							return
+						}
+					}
 					call(map[string]any{"arguments": string(args[half:])}, false)
 				}
 				send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "tool_calls"}}})
@@ -707,7 +723,7 @@ func TestTheContextSliderKeepsItsSettingApartAndRestartsTheServer(t *testing.T) 
 	if req["_context"] != "65536" {
 		t.Fatalf("not restarted with the new window: %v", req["_context"])
 	}
-	if mt := req["max_tokens"].(float64); mt < 56000 { // far over engines.json's 8,192: the room the 64K window leaves
+	if mt := req["max_tokens"].(float64); mt < 55000 { // far over engines.json's 8,192: the room the 64K window leaves
 		t.Fatalf("a window set by hand should let the answer use the room left: max_tokens %v", mt)
 	}
 	if !strings.Contains(strings.Join(statuses, " | "), "Restarting Fake Flash with a 64K-token window (it had 32K)") {
@@ -793,7 +809,7 @@ func TestTheModelIsToldWhereItRunsAndHowMuchRoomItHas(t *testing.T) {
 	// A new chat's note (version 2, chat_notes.go): the room line gives the window's
 	// size, so the note doesn't, and a Context change leaves it as it was.
 	for _, want := range []string{"You are Fake Flash, running on this person's own computer through Chimera", "how big your context window is",
-		toolsSentenceSteps + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make the models", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
+		toolsSentenceSite + ": list_files", "edit_file changes part of a file there", "make_assets has Chimera make pictures for a page", "web_search searches the web", "your tools can read them", "Earlier messages may still end with the line they were first sent with",
 		"read_skill reads one of Chimera's skills", "Chimera's skills, tested starting points for kinds of work that read_skill reads, are all switched off now",
 		"in backticks alone on the line just above it (like `src/main.js`)", "For files the person needs, write them."} {
 		if !strings.Contains(note, want) {

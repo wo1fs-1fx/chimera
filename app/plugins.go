@@ -524,6 +524,10 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if len(input) > pluginInputMax {
 		return pluginRunResult{Error: "The input is too large for a plugin."}
 	}
+	input, why := childSafeInput(input, drawsOrFilms(p.Manifest.Produces)) // pictures_children.go
+	if why != "" {
+		return pluginRunResult{Error: why}
+	}
 	if p.needsRoom() {
 		a.engines.GiveWay(ctx, headRoom, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
 			if progress != nil {
@@ -537,6 +541,13 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			return pluginRunResult{Error: why, Retryable: true}
 		}
 		defer done()
+		if p.Manifest.Network == "" { // one that talks to no server here can't be ComfyUI's own: the card may still hold its models (gpu_letgo.go)
+			a.comfyLetGo(ctx, func(s string) {
+				if progress != nil {
+					progress(s, -1)
+				}
+			})
+		}
 	}
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {

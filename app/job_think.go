@@ -34,6 +34,15 @@ const (
 // FX4's Flash Next's 9, 8,000 rather than the half hour its first tries took. A variable, for tests.
 var jobThinkTime = jobTime / 3
 
+// thinkTime is how long j may only think: a third longer for one that reads something through (code_read.go),
+// which is nearly all thinking, and which nobody waits for from the start.
+func (j *remoteJob) thinkTime() time.Duration {
+	if j.reads != "" {
+		return jobThinkTime * 4 / 3
+	}
+	return jobThinkTime
+}
+
 // errJobThought ends a job's request once it has only thought for jobThinkTime.
 var errJobThought = errors.New("it had only thought for as long as a job may")
 
@@ -61,8 +70,9 @@ const (
 	thoughtEnd  = "end"  // it stopped there by itself
 )
 
-// ranOutWords is ranOut in words: of the job (its line), or to its model (you).
-func ranOutWords(ranOut string, you bool) string {
+// ranOutWords is ranOut in words: of the job (its line), or to its model (you). after is how long it may only
+// think.
+func ranOutWords(ranOut string, after time.Duration, you bool) string {
 	switch ranOut {
 	case thoughtRoom:
 		if you {
@@ -71,9 +81,9 @@ func ranOutWords(ranOut string, you bool) string {
 		return "its thinking filled the room it had"
 	case thoughtTime:
 		if you {
-			return "you had only thought for " + durWords(jobThinkTime)
+			return "you had only thought for " + durWords(after)
 		}
-		return "it had only thought for " + durWords(jobThinkTime)
+		return "it had only thought for " + durWords(after)
 	}
 	if you {
 		return "you stopped after your thinking"
@@ -86,10 +96,10 @@ const jobCarryMark = "[Chimera: you were already given this job, and your reply 
 
 // jobCarryLine is what a job that used up its thinking is asked with, after the job itself: that
 // thinking, its start and as much of its end as read tokens hold (thinkingExcerpt), and to answer.
-func jobCarryLine(thinking, ranOut string, read int) string {
+func jobCarryLine(thinking, ranOut string, after time.Duration, read int) string {
 	excerpt := thinkingExcerpt(thinking, max(read, jobCarryLeast))
 	fence := tickFence(excerpt)
-	return jobCarryMark + ": " + ranOutWords(ranOut, true) + ". Your thinking is below. Don't start it over: give your answer now, " +
+	return jobCarryMark + ": " + ranOutWords(ranOut, after, true) + ". Your thinking is below. Don't start it over: give your answer now, " +
 		"all of it, as the job asks, from what you had worked out.]\n\n" + fence + "\n" + excerpt + "\n" + fence
 }
 
@@ -101,7 +111,7 @@ func (j *remoteJob) keepThinking(thinking, ranOut string, took time.Duration) bo
 		return false
 	}
 	j.thoughts, j.ranOut, j.thinkWas = thinking, ranOut, j.thought
-	j.tell(ranOutWords(ranOut, false), took)
+	j.tell(ranOutWords(ranOut, j.thinkTime(), false), took)
 	return true
 }
 

@@ -38,7 +38,9 @@ func TestCompactCountsPicturesAsTheChatSendsThem(t *testing.T) {
 			{Role: "user", Content: "look at these", Attached: files}, {Role: "assistant", Content: "Two pictures.", Rounds: []ToolRound{{Calls: []ToolCall{call}}}},
 			{Role: "user", Content: "next"}, {Role: "assistant", Content: "two"}}}
 	}
-	adds := func(st *ChatStart) int { return a.compactBefore(chat(st, true), 4) - a.compactBefore(chat(st, false), 4) }
+	adds := func(st *ChatStart) int {
+		return a.compactBefore(chat(st, true), 4) - a.compactBefore(chat(st, false), 4)
+	}
 	seeing := &ChatStart{Engine: "fake", Tools: toolSetVersion, Sees: true}
 	noTools := &ChatStart{Engine: "fake", Sees: true}
 	if n := adds(seeing); n != 1026+770+302 {
@@ -224,7 +226,7 @@ func TestAPictureThatCantBeReadLeavesItsPlaceToTheNext(t *testing.T) {
 func TestARepliesRoomCountsPicturesAsTheyreSent(t *testing.T) {
 	folder, _ := toolFolder(t)
 	os.WriteFile(filepath.Join(folder, "big.png"), pngOf(t, flat(1024, 1024, color.NRGBA{90, 160, 30, 255})), 0o644)
-	a, logPath, _, _, up := seeingApp(t, func(s *EngineSpec) { s.Context = 18432 }) // sixteen tools and the chat, and 8,192 for a reply
+	a, logPath, _, _, up := seeingApp(t, func(s *EngineSpec) { s.Context = 19968 }) // seventeen tools and the chat, and 8,192 for a reply
 	no := false
 	var six []chatAttachment
 	for i, n := range []string{"a", "b", "c", "d", "e", "f"} {
@@ -257,7 +259,7 @@ func TestARepliesRoomCountsPicturesAsTheyreSent(t *testing.T) {
 	}
 	before, budget := next("next")
 	if budget >= 8192 {
-		t.Fatalf("six pictures in an 18K window should leave less than its 8,192 for a reply: %v", budget)
+		t.Fatalf("six pictures in a 19K window should leave less than its 8,192 for a reply: %v", budget)
 	}
 	sess, _ := a.sessions.Get(sid)
 	os.Remove(filepath.Join(a.dataDir, "sessions", "files", sid, sess.Messages[0].Attached[0].Seen.Sum))
@@ -463,7 +465,7 @@ func TestAChatThatSeesKeepsItsSightWhenItStartsAgain(t *testing.T) {
 // A reply's notes are added to, not put in place of each other: what a /name left out, what its
 // pictures got, why the engine couldn't see them, and that its tool calls filled its room.
 func TestARepliesNotesAllStay(t *testing.T) {
-	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 11264, 4096 })
+	a, _, proj, _, up := seeingApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 13120, 4096 })
 	a.skills.installBuiltins()
 	var eight []chatAttachment
 	for i, n := range []string{"apple", "boat", "cat", "door", "egg", "fox", "goat", "hat"} {

@@ -74,6 +74,8 @@ type hubDevice struct {
 	load        *Load // how hard it's working, by its last heartbeat (load.go); nil: it doesn't say
 	lastWork    time.Time
 	lastHead    time.Time // when a Head last finished there for the network
+	ownCPU      float64   // how busy its processor was with its own work, at ownAt (load.go's ownWorkLocked)
+	ownAt       time.Time
 }
 
 func (d *hubDevice) hasTool(id string) bool {
@@ -655,6 +657,18 @@ func (h *Hub) handleLeave(w http.ResponseWriter, r *http.Request, d *hubDevice) 
 			h.requeueLocked(st, d.Name+" left the network", true)
 		}
 	}
+	for _, st := range h.steps { // and what was asked for it is for nobody now
+		if st.RequesterID != d.ID {
+			continue
+		}
+		switch st.Status {
+		case "queued":
+			h.removeFromQueueLocked(st)
+			h.finishLocked(st, nil, "cancelled", "")
+		case "assigned", "running":
+			st.CancelReq = true // its computer hears of it with its next word
+		}
+	}
 	delete(h.tokens, d.Token)
 	delete(h.st.Devices, d.ID)
 	delete(h.waiters, d.ID)
@@ -714,6 +728,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.can = hb.Can
 	d.cable, d.pairs = trimCable(hb.Cable, hb.Pairs)
 	d.load = hb.Load
+	h.ownWorkLocked(d)
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info

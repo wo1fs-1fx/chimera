@@ -81,7 +81,7 @@ background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), 
 .four { grid-template-columns: 1fr 1fr; } .numbers { grid-template-columns: 1fr; } .book { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-.cell .caps { font-size: 8.5px; } .cell:nth-child(2) .caps, .cell:nth-child(8) .caps { display: none; }
+.cell .caps { font-size: 8.5px; } .cell:nth-child(2) .caps, .cell:nth-child(8) .caps, .cell .bl + .br { display: none; }
 .four { grid-template-columns: 1fr; } .svc, .svc + .svc { border-right: 0; border-bottom: 1px solid var(--line-dark); padding-left: 0; } .svc.pic { padding: 0; }
 }
 /* Picture slots, drawn in CSS: a real picture goes in as <img class="ph" src="…" alt="…">. */

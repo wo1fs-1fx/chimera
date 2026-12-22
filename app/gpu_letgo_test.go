@@ -1,0 +1,223 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeComfy is ComfyUI as far as its memory goes: what it holds of the card, what it's making, and what it
+// was asked, in order. It lets go a moment after it's asked.
+type fakeComfy struct {
+	mu      sync.Mutex
+	holds   int64
+	running int
+	asked   []string
+	when    time.Time // when it was asked to let go
+}
+
+func newFakeComfy(t *testing.T, holds int64) *fakeComfy {
+	t.Helper()
+	c := &fakeComfy{holds: holds}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		b, _ := io.ReadAll(r.Body)
+		c.asked = append(c.asked, r.Method+" "+r.URL.Path+" "+string(b))
+		switch r.URL.Path {
+		case "/system_stats":
+			json.NewEncoder(w).Encode(map[string]any{"devices": []any{map[string]any{"name": "cuda:0", "vram_total": 16 << 30, "torch_vram_total": c.holds}}})
+		case "/queue":
+			json.NewEncoder(w).Encode(map[string]any{"queue_running": make([]int, c.running), "queue_pending": []int{}})
+		case "/free":
+			c.when = time.Now()
+			time.AfterFunc(300*time.Millisecond, func() { c.mu.Lock(); c.holds = 40 << 20; c.mu.Unlock() })
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("COMFYUI_URL", srv.URL)
+	return c
+}
+
+func (c *fakeComfy) freed() (n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, a := range c.asked {
+		if a == `POST /free {"unload_models": true, "free_memory": true}` {
+			n++
+		}
+	}
+	return n
+}
+
+// On a computer whose card has memory of its own, what ComfyUI holds of it since its last picture is let go
+// before anything else starts there: an engine for a job, a model of Ollama's, a Head of another kind. Not
+// while it makes something, not when it holds next to nothing, and not on a Mac.
+func TestComfyUILetsGoOfTheCard(t *testing.T) {
+	gb := func(n int64) int64 { return n << 30 }
+	for _, c := range []struct {
+		name    string
+		sys     SysInfo
+		holds   int64
+		running int
+		want    int
+	}{
+		{"it holds the card", roomySys, gb(12), 0, 1},
+		{"it's making something", roomySys, gb(12), 1, 0},
+		{"it holds next to nothing", roomySys, 200 << 20, 0, 0},
+		{"a Mac", SysInfo{OS: "macOS", Arch: "arm64", RAMGB: 36}, gb(12), 0, 0},
+	} {
+		comfy := newFakeComfy(t, c.holds)
+		comfy.running = c.running
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		a.sysMu.Lock()
+		a.sys = c.sys
+		a.sysMu.Unlock()
+		var said []string
+		a.comfyLetGo(context.Background(), func(s string) { said = append(said, s) })
+		if comfy.freed() != c.want || len(said) != c.want {
+			t.Errorf("%s: asked to let go %d times, said %q", c.name, comfy.freed(), said)
+		}
+		comfy.mu.Lock()
+		if c.want == 1 && comfy.holds > comfyHolds {
+			t.Errorf("%s: it still holds %d when what needs the card starts", c.name, comfy.holds)
+		}
+		comfy.mu.Unlock()
+	}
+	// Nothing there, or an address that isn't this computer's: nothing is asked, and nothing waits.
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.sys = roomySys
+	for _, at := range []string{"http://127.0.0.1:1", "http://192.0.2.7:8188"} {
+		t.Setenv("COMFYUI_URL", at)
+		t0 := time.Now()
+		a.comfyLetGo(context.Background(), nil)
+		if time.Since(t0) > time.Second {
+			t.Errorf("%s: waited %v", at, time.Since(t0))
+		}
+	}
+	if t.Setenv("COMFYUI_URL", "http://192.0.2.7:8188"); comfyAt() != "" {
+		t.Error("another computer's ComfyUI would be asked")
+	}
+
+	// A lent engine's start, and a step on a model Ollama hasn't loaded.
+	comfy := newFakeComfy(t, gb(12))
+	b, _, _ := lendingApp(t, func(s *EngineSpec) { s.Lend = true })
+	if final, told := asLent(b, "fake", "hello there"); final.Type != "done" || comfy.freed() != 1 || !strings.Contains(told, "Having ComfyUI let go of the graphics card…") {
+		t.Errorf("the engine: %+v, asked %d times, said %q", final, comfy.freed(), told)
+	}
+	b.engines.mu.Lock()
+	ready := b.engines.engines["fake"].readyAt
+	b.engines.mu.Unlock()
+	if !comfy.when.Before(ready) {
+		t.Errorf("it was asked at %v, after the engine was up at %v", comfy.when, ready)
+	}
+}
+
+// How busy a computer's processor is with its own work counts too, by what its heartbeats say while none of
+// the network's runs there, and goes on counting while a step does. A program that starts, or a step's own
+// work, isn't it.
+func TestAComputersBusyProcessorCounts(t *testing.T) {
+	h := helperTestHub(t)
+	d := lender("b", "Laptop", "Bob", midM)
+	h.st.Devices["b"] = d
+	d.Info.OS = "macOS"
+	at := time.Now().Add(-5 * time.Minute)
+	beats := func(cpu, n int) {
+		for range n {
+			d.load = &Load{GPU: 9, CPU: cpu, Others: 8}
+			d.ownAt = d.ownAt.Add(-3 * time.Second) // as if 3 seconds had gone by
+			h.ownWorkLocked(d)
+		}
+	}
+	d.lastWork, d.ownAt = at, time.Time{}
+	d.load = &Load{GPU: 9, CPU: 10, Others: 8}
+	h.ownWorkLocked(d)
+	if beats(95, 2); h.elsewhereLocked(d) != 0 {
+		t.Errorf("a program starting: %d", h.elsewhereLocked(d))
+	}
+	if beats(75, 30); h.elsewhereLocked(d) < 70 || h.elsewhereLocked(d) > 75 {
+		t.Errorf("another program at it for a while: %d, want about 75", h.elsewhereLocked(d))
+	}
+	// A step of the network's begins there: its own work still counts, and the step's doesn't add to it.
+	h.steps = map[string]*hubStep{"s": {ID: "s", Assigned: "b", Status: "running"}}
+	d.lastWork = time.Now()
+	was := h.elsewhereLocked(d)
+	beats(100, 30)
+	if h.elsewhereLocked(d) != was {
+		t.Errorf("while a step runs: %d, was %d", h.elsewhereLocked(d), was)
+	}
+	d.ownAt = time.Now().Add(-loadOwnKeeps - time.Second)
+	if h.elsewhereLocked(d) != 0 {
+		t.Error("what it did long ago still counts")
+	}
+	// Quiet again once the step is over.
+	h.steps = map[string]*hubStep{}
+	d.lastWork = at
+	if beats(9, 30); h.elsewhereLocked(d) != 0 {
+		t.Errorf("quiet: %d", h.elsewhereLocked(d))
+	}
+	// A computer working only for the network: nothing of it is its own's.
+	d.lastWork, d.ownCPU, d.ownAt = time.Now(), 0, time.Time{}
+	if beats(98, 10); h.elsewhereLocked(d) != 0 || !d.ownAt.Equal(time.Time{}.Add(-30*time.Second)) {
+		t.Errorf("the network's work counted as its own: %d", h.elsewhereLocked(d))
+	}
+}
+
+// A job that names neither a computer nor a model waits for a computer with a bigger model rather than go to
+// one whose only model is small; where all are small, or the job names it, it goes there.
+func TestASmallModelGetsNoJobWhileABiggerOneCould(t *testing.T) {
+	small := ModelInfo{Name: "tiny:2b", ParamsB: 2.2, CtxMax: 262144, Caps: []string{"completion"}}
+	for _, c := range []struct {
+		size, beside float64
+		small        bool
+	}{{2.2, 35, true}, {9, 35, true}, {14, 35, false}, {8, 27, true}, {8, 14, false}, {4, 8, true}, {2.2, 2.2, false}, {0, 35, false}, {35, 35, false}} {
+		if got := smallModel(ModelInfo{ParamsB: c.size}, c.beside); got != c.small {
+			t.Errorf("%vB beside %vB is small: %v", c.size, c.beside, got)
+		}
+	}
+	ts, b := newJobBench(t, pc("a", "FX1", j27), pc("b", "FX0", small))
+	hold := make(chan struct{})
+	b.gate["a"] = hold
+	res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"one","task":"first"},{"name":"two","task":"second"},{"name":"three","task":"third","computer":"FX0"}]}`)
+	if bad {
+		t.Fatal(res)
+	}
+	waitFor(t, "the two that can start", func() bool { return len(b.targets()) == 2 })
+	time.Sleep(100 * time.Millisecond)
+	b.mu.Lock()
+	for _, r := range b.got {
+		if r.Target == "b" && r.Messages[1].Content != "third" {
+			t.Errorf("%q went to the small model", r.Messages[1].Content)
+		}
+	}
+	b.mu.Unlock()
+	close(hold)
+	if res, _, _ = toolCall(t, ts, "job_results", `{"wait_seconds":20,"wait_for":"all"}`); !strings.HasPrefix(res, "3 of 3 jobs are over.") || !strings.Contains(res, "two: done by m-a on FX1") {
+		t.Fatal(res)
+	}
+	if words := rosterWords([]DeviceView{pc("b", "FX0", small), pc("a", "FX1", j27)}, nil); !strings.Contains(words, "small: for short, simple jobs that name it") || strings.Count(words, "small:") != 1 {
+		t.Errorf("the list:\n%s", words)
+	}
+	// Only small ones there: they take it.
+	ts, b = newJobBench(t, pc("b", "FX0", small))
+	toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"one","task":"first"}]}`)
+	if res, _, _ = toolCall(t, ts, "job_results", `{"wait_seconds":20}`); !strings.Contains(res, "one: done by m-b on FX0") {
+		t.Fatal(res)
+	}
+	// A big model held out for writing far too slowly isn't put off on its computer's small one while another has a big one.
+	slow := ModelInfo{Name: "qwen4", ParamsB: 35, CtxMax: 65536, TokS: 42, Caps: []string{"completion"}}
+	two := pc("c", "FX2", slow, small)
+	pace := NewJobPaceStore(t.TempDir())
+	pace.markSlow(two, slow, 2)
+	if m, _ := jobModelOn(two, pace); m.Name != "qwen4" {
+		t.Errorf("in place of its slow 35B: %s", m.Name)
+	}
+}

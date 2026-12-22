@@ -202,8 +202,12 @@ func TestToolsReadOnlyInsideTheChatsFolder(t *testing.T) {
 	}
 	many := &toolSet{app: &App{}, engine: "Fake Flash", folder: folder}
 	for i := 0; i < toolCallsMax; i++ {
-		if _, _, bad := toolCall(t, many, "read_file", `{"path": "notes.txt"}`); bad {
+		res, _, bad := toolCall(t, many, "read_file", `{"path": "notes.txt"}`)
+		if bad {
 			t.Fatalf("call %d refused", i)
+		}
+		if near := strings.Contains(res, "[Chimera: this reply can make 10 more tool calls."); near != (i == toolCallsMax-11) {
+			t.Errorf("call %d, told that few are left: %v", i, near)
 		}
 	}
 	if res, _, bad := toolCall(t, many, "read_file", `{"path": "notes.txt"}`); !bad || !strings.Contains(res, "the most one reply can") {
@@ -683,7 +687,7 @@ func TestAnEngineUsesItsToolsInRounds(t *testing.T) {
 			refused++
 		}
 	}
-	if len(r4.Rounds) != 1 || len(r4.Rounds[0].Calls) != 70 || refused != 70-toolCallsMax || !strings.HasPrefix(r4.Content, "Tool said: ") {
+	if len(r4.Rounds) != 1 || len(r4.Rounds[0].Calls) != toolCallsMax+10 || refused != 10 || !strings.HasPrefix(r4.Content, "Tool said: ") {
 		t.Fatalf("many calls: %d rounds, %d calls, %d refused, %q", len(r4.Rounds), len(r4.Rounds[0].Calls), refused, r4.Content)
 	}
 }
@@ -708,9 +712,9 @@ func TestAReplyStopsWhenItsToolsFillTheWindow(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	// All the lines a call may give (about 16,000 tokens) don't fit 10K: the reply ends
+	// All the lines a call may give (about 16,000 tokens) don't fit 12K: the reply ends
 	// after the round, cut, with a note.
-	b, logB, _ := toolApp(t, func(s *EngineSpec) { s.Context = 10240; s.MaxTokens = 4096 }) // 8K holds too little beside sixteen tools
+	b, logB, _ := toolApp(t, func(s *EngineSpec) { s.Context = 12288; s.MaxTokens = 4096 }) // 8K holds too little beside seventeen tools
 	gen2, err := b.gens.Start(chatReq{Message: "use read_all src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})
 	if err != nil {
 		t.Fatal(err)

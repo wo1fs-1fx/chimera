@@ -151,6 +151,8 @@ func compactTranscript(sess *Session, from, upto, budget int) string {
 				used = append(used, strings.ReplaceAll(c.Shown, "`", ""))
 				if c.Name == "job_results" && !c.Error {
 					jobs = append(jobs, c.Result)
+				} else if _, back, has := strings.Cut(c.Result, jobsBackHead); has {
+					jobs = append(jobs, strings.TrimSpace(back))
 				}
 			}
 		}
@@ -612,6 +614,8 @@ func sentWhole(sess *Session, upto int) int {
 			for _, c := range r.Calls {
 				if staysWhole(c, true) {
 					n += estimateTokens(c.Result)
+				} else if _, back, has := strings.Cut(c.Result, jobsBackHead); has {
+					n += estimateTokens(back)
 				}
 			}
 		}

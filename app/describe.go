@@ -272,14 +272,24 @@ func (a *App) visionModel(prefix string) (ModelInfo, bool) {
 	return pickLocalModel(eyes, "", []string{"vision"}, "largest", "")
 }
 
-// describeModel is the model that describes attached pictures (CHIMERA_DESCRIBE_MODEL
-// tries another).
+// lookers is the models that look at pictures for Chimera, best first, by how their names begin. Qwen 4 since
+// Dec 22 2026: with qwen3.8 taken off this Mac for it, nothing had looked at a drawing any more, and nothing said so.
+// Measured that day, straight to Ollama: qwen4-uncensored:q8 counted the arms right on all 21 drawings kept for it,
+// the 4 with an extra pair or a third arm among them, and saw which of 8 pictures had a child not dressed (1).
+var lookers = []string{"qwen3.8:", "qwen4"}
+
+// describeModel is the model that describes attached pictures and looks at what Chimera made
+// (CHIMERA_DESCRIBE_MODEL tries another).
 func (a *App) describeModel() (ModelInfo, bool) {
-	name := os.Getenv("CHIMERA_DESCRIBE_MODEL")
-	if name == "" {
-		name = "qwen3.8:"
+	if name := os.Getenv("CHIMERA_DESCRIBE_MODEL"); name != "" {
+		return a.visionModel(name)
 	}
-	return a.visionModel(name)
+	for _, name := range lookers {
+		if m, ok := a.visionModel(name); ok {
+			return m, true
+		}
+	}
+	return ModelInfo{}, false
 }
 
 // roomFor is the memory a model of size bytes on disk needs: loaded, it takes some more.

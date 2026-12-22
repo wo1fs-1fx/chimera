@@ -224,7 +224,7 @@ func TestANewChatOnASmallWindowGoesAsItIs(t *testing.T) {
 	for _, c := range []struct {
 		window int
 		level  string
-	}{{16384, "low"}, {10240, "low"}, {32768, "max"}} { // the second is short of room even so
+	}{{16384, "low"}, {12288, "low"}, {32768, "max"}} { // the second is short of room even so
 		a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = c.window })
 		gen, err := a.gens.Start(chatReq{Message: "hello there", Model: "engine:fake", Thinking: c.level})
 		if err != nil {

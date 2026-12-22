@@ -327,6 +327,13 @@ check(!h.includes('data-rail-act="update"') && h.includes("opens its pages in a 
 check(connectors({ ...setEleven, sees: true }, onSet(11, sixteen, { sees: true })).includes("opens its pages in a hidden Chrome, clicks and plays them and sees a screenshot<"), "and one that sees");
 check(connectors(setEleven, null).includes("clicks and plays them<") && !connectors(setTen, null).includes("clicks and plays"), "a chat to come has the engine's newest");
 
+// Tool set 12 (Dec 22): check_site, so a set 11 chat is offered it by name.
+const seventeen = [...sixteen, "check_site"], setTwelve = { ...setEleven, tool_names: seventeen, tool_set: 12 };
+has(connectors(setTwelve, onSet(11, sixteen)), ["It started with 16 tools: updating it adds check_site. ", 'data-rail-act="update"'], "a set 11 chat, with a set 12 engine");
+has(connectors(setTwelve, onSet(10, sixteen)), ["updating it adds check_site, lets check_page click, type and press keys on a page. "], "a set 10 chat too");
+h = connectors(setTwelve, onSet(12, seventeen));
+check(!h.includes('data-rail-act="update"') && rowOf(h, "check_site").includes("walks through every page of a site at every size") && h.includes("Its tools · 17"), "a set 12 chat is up to date");
+
 // ---------- what isn't sent again once a chat is too big (engine_compact.go's compactChat) ----------
 // Long results and arguments go as a line, a job's task inside start_jobs' list too; what the jobs and
 // the assets said goes whole, since it can't be had again (staysWhole), unless the call failed.

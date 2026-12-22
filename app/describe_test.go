@@ -697,3 +697,38 @@ func TestAnOllamaModelThatDoesntSeeGetsTheDetailToo(t *testing.T) {
 		t.Fatalf("the look: %v", look["options"])
 	}
 }
+
+// Which of this computer's models looks at pictures for Chimera, and which of another's may count a drawing's arms.
+func TestWhichModelLooksAtPictures(t *testing.T) {
+	t.Setenv("CHIMERA_DESCRIBE_MODEL", "")
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, "http://127.0.0.1:1")
+	a.sys = detectSysInfo()
+	sees, blind := []string{"completion", "vision"}, []string{"completion"}
+	for _, c := range []struct {
+		have []ModelInfo
+		want string
+	}{
+		{[]ModelInfo{{Name: "qwen4-uncensored:q8", Caps: sees}, {Name: "qwen3.8:27b", Caps: sees}}, "qwen3.8:27b"},
+		{[]ModelInfo{{Name: "hydra:1.0", Caps: blind}, {Name: "gemma4:12b", Caps: sees}, {Name: "qwen4-uncensored:q8", Caps: sees}}, "qwen4-uncensored:q8"},
+		{[]ModelInfo{{Name: "qwen3.8:27b", Caps: blind}, {Name: "qwen4:35b-a3b", Caps: sees}}, "qwen4:35b-a3b"},
+		{[]ModelInfo{{Name: "qwen4:35b-a3b", Caps: blind}, {Name: "gemma4:12b", Caps: sees}}, ""},
+	} {
+		for i := range c.have {
+			c.have[i].SizeBytes, c.have[i].ParamsB, c.have[i].CtxMax = 1<<30, 8, 32768
+		}
+		a.ollama.state.Models = c.have
+		if m, ok := a.describeModel(); m.Name != c.want || ok != (c.want != "") {
+			t.Errorf("of %v: %q", c.have, m.Name)
+		}
+	}
+	for name, want := range map[string]bool{"qwen3.8:27b": true, "qwen4-uncensored:q8": true, "hf.co/x/Qwen4-35B-GGUF:Q4": true, "hf.co/x/Qwen4:Q8": true, "x/my-qwen4-tune:q4": true, "qwen3.5:9b": false, "gemini-3-flash-preview:latest": false} {
+		if checkModelName(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
+	t.Setenv("CHIMERA_DESCRIBE_MODEL", "gemma4:")
+	if m, _ := a.describeModel(); m.Name != "gemma4:12b" || checkModelName("qwen4:35b-a3b") || !checkModelName("gemma4:12b") {
+		t.Error("CHIMERA_DESCRIBE_MODEL isn't the one that counts")
+	}
+}

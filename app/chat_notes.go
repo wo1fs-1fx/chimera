@@ -40,7 +40,7 @@ const noteVersion = 2
 // write_file, run_script, check_page and ask_computer; set 1 the four that read.
 // Chats keep the one they started with, definitions and note alike, until they're
 // updated ("Update this chat").
-const toolSetVersion = toolSetSteps
+const toolSetVersion = toolSetSite
 
 // ChatStart is what a chat began with.
 type ChatStart struct {

@@ -144,6 +144,7 @@ func (b *jobBench) targets() []string {
 
 var (
 	j8  = ModelInfo{Name: "mid:8b", ParamsB: 8, CtxMax: 32768, Caps: []string{"completion"}}
+	j14 = ModelInfo{Name: "good:14b", ParamsB: 14, CtxMax: 65536, Caps: []string{"completion"}}
 	j27 = ModelInfo{Name: "big:27b", ParamsB: 27, CtxMax: 65536, Caps: []string{"completion"}}
 	jEn = ModelInfo{Name: "qwen4", ParamsB: 35, CtxMax: 65536, Engine: true, ByNameOnly: true, Caps: []string{"completion"}}
 )
@@ -151,7 +152,7 @@ var (
 // The bench the user asked for: a body here, a head on each other computer. The jobs start at
 // once, one a computer, with the brief in their words, and each file lands in the folder.
 func TestJobsGoToEveryComputerAtOnce(t *testing.T) {
-	ts, b := newJobBench(t, pc("a", "FX1", j8, jEn), pc("b", "FX2", j27), pc("c", "FX4", j8))
+	ts, b := newJobBench(t, pc("a", "FX1", j8, jEn), pc("b", "FX2", j14), pc("c", "FX4", j8))
 	for _, id := range []string{"a", "b", "c"} {
 		b.gate[id] = make(chan struct{})
 	}
@@ -768,9 +769,9 @@ func TestToolSetTen(t *testing.T) {
 // Set 11 (Dec 21, later) is set 10's sixteen, the same bytes but for check_page's (a phone's size, and
 // steps that use the page), job_results' (each answer as it lands) and start_jobs' (what thinking is
 // worth its time for); its note counts the sixteen in words no older note holds, and says all three.
-// New chats get it. Fixed from its first release, as the others are.
+// Fixed from its first release, as the others are.
 func TestToolSetEleven(t *testing.T) {
-	if toolSetVersion != toolSetSteps || toolDefTokens != toolDefTokensFor(toolSetSteps) || !seeingSet(toolSetSteps) ||
+	if !seeingSet(toolSetSteps) ||
 		!slices.Equal(toolSetNames[toolSetSteps], toolSetNames[toolSetThink]) {
 		t.Fatalf("new chats: set %d", toolSetVersion)
 	}
@@ -847,9 +848,6 @@ func TestToolSetEleven(t *testing.T) {
 			!strings.Contains(note, "ask for it where the work has to be reasoned out") || !strings.Contains(note, "Jobs still going when your reply ends go on") || strings.Contains(old, "phone's size") || strings.Contains(note, "job_results waits for them") {
 			t.Errorf("set 11's note (sees %v):\n%s", sees, note)
 		}
-	}
-	if (EngineSpec{Name: "Fake Flash"}).modelNote() != s.modelNoteWith(toolSetSteps, nil, "") {
-		t.Error("a new chat's note isn't set 11's")
 	}
 	sha := func(b string) string { x := sha256.Sum256([]byte(b)); return hex.EncodeToString(x[:]) }
 	for name, c := range map[string][2]string{

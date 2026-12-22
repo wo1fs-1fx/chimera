@@ -111,6 +111,10 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		in["image"] = map[string]string{"name": img.Name, "data_base64": base64.StdEncoding.EncodeToString(data)}
 	}
 	input, _ := json.Marshal(in)
+	input, no := childSafeInput(input, drawsOrFilms(choice.Produces)) // pictures_children.go
+	if no != "" {
+		return genEvent{Type: "error", Error: no}
+	}
 
 	saved := map[string]bool{} // a reconnect replays the files; keep each once
 	emit := func(ev genEvent) {

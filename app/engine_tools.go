@@ -262,10 +262,10 @@ func swapDefs(defs json.RawMessage, with map[string]string) json.RawMessage {
 	return json.RawMessage(strings.Join(lines, "\n"))
 }
 
-// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 11 have their
+// seeingSet says whether a chat with this tool set can see pictures: sets 5 to 12 have their
 // seeing twins (definitions and note).
 func seeingSet(set int) bool {
-	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink || set == toolSetSteps
+	return set == toolSetAssets || set == toolSetWeb || set == toolSetScroll || set == toolSetPDF || set == toolSetJobs || set == toolSetThink || set == toolSetSteps || set == toolSetSite
 }
 
 // The tool sets, by number. A chat keeps the one it started with (ChatStart.Tools);
@@ -282,6 +282,7 @@ const (
 	toolSetJobs   = 9  // and start_jobs, job_results (Dec 20)
 	toolSetThink  = 10 // the same, with a start_jobs that takes a thinking level per job and a check_page that takes a query (Dec 21)
 	toolSetSteps  = 11 // the same, with a check_page that uses the page, at any size, and a job_results that gives each answer as it lands (Dec 21, later)
+	toolSetSite   = 12 // and check_site, with a job's pages walked through and fixed by their writers and an edit_file that makes several changes at once (Dec 22)
 )
 
 var toolSetNames = map[int][]string{
@@ -296,11 +297,14 @@ var toolSetNames = map[int][]string{
 	toolSetJobs:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetThink:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
 	toolSetSteps:  {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results"},
+	toolSetSite:   {"list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url", "start_jobs", "job_results", "check_site"},
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetSite:
+		return engineToolDefsSite
 	case toolSetSteps:
 		return engineToolDefsSteps
 	case toolSetThink:
@@ -339,6 +343,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetSite:
+			return engineToolDefsSeesSite
 		case toolSetSteps:
 			return engineToolDefsSeesSteps
 		case toolSetThink:
@@ -388,7 +394,8 @@ func toolList(set int) string {
 }
 
 const (
-	toolCallsMax     = 60     // in one reply
+	toolCallsMax     = 120    // in one reply: 60 until Dec 22 2026, when a game's hour of checks and fixes ran out before its last look
+	toolCallsNear    = 10     // told when this many are left
 	toolResultMax    = 48_000 // characters one call gives back (about 16,000 tokens)
 	readLinesDefault = 400
 	readLinesMax     = 2000
@@ -527,8 +534,15 @@ type toolArgs struct {
 	OldString  string   `json:"old_string"`
 	NewString  string   `json:"new_string"`
 	ReplaceAll flexBool `json:"replace_all"`
+	// and several at once, in set 12 (editMany)
+	Edits json.RawMessage `json:"edits"`
+	// check_site
+	Paths     json.RawMessage `json:"paths"`
+	Proofread *flexBool       `json:"proofread"`
+	ReadCode  *flexBool       `json:"read_code"`
 	// make_assets (asset_status takes wait_seconds)
 	Assets json.RawMessage `json:"assets"`
+	Style  string          `json:"style"` // how all of a page's pictures are painted (assets_picture.go)
 	// start_jobs; job_results takes wait_seconds too
 	Jobs    json.RawMessage `json:"jobs"`
 	Names   json.RawMessage `json:"names"`
@@ -618,9 +632,24 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// run runs one call. It gives what goes back to the model, a line for the page, and
-// whether the call failed.
+// run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
+// From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
+	result, shown, bad := ts.runOne(ctx, name, args)
+	if ts.calls == toolCallsMax-toolCallsNear {
+		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", toolCallsNear)
+	}
+	if ts.set >= toolSetSite && ts.calls <= toolCallsMax {
+		back, readers := ts.jobs.back()
+		result += back
+		if len(readers) > 0 {
+			shown += "; what " + andList(readers) + " found came with it"
+		}
+	}
+	return result, shown, bad
+}
+
+func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.lastSaved = ts.jobs.takeSaved(ts)
 	ts.calls++
 	if ts.calls > toolCallsMax {
@@ -674,6 +703,8 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		return ts.startJobs(ctx, a)
 	case "job_results":
 		return ts.jobResults(ctx, a)
+	case "check_site":
+		return ts.checkSite(ctx, a)
 	case "web_search":
 		return ts.webSearchTool(ctx, a)
 	case "read_url":
@@ -729,6 +760,8 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 		return "Seeing how the assets are going…"
 	case "start_jobs":
 		return "Handing jobs to your other computers…"
+	case "check_site":
+		return "Walking through the pages in a hidden browser…"
 	case "job_results":
 		if a.WaitSeconds > 0 {
 			return "Waiting for your other computers…"
@@ -1568,7 +1601,7 @@ func (ts *toolSet) lookAt(ctx context.Context, t lookTarget, a toolArgs) (string
 	shownQ := fmt.Sprintf("Looked at %s: %s", t.name, shortLine(q, 90))
 	m, ok := ts.app.describeModel()
 	if !ok {
-		return "There's no vision model on this computer to look with (Chimera looks with qwen3.8 from Ollama), so nothing looked at it.",
+		return "There's no vision model on this computer to look with (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama), so nothing looked at it.",
 			"Couldn't look at " + t.name + ": no vision model here", true
 	}
 	client := ts.app.ollama.Client()

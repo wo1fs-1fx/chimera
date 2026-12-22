@@ -17,6 +17,9 @@ const (
 	nowWriting  = "writing"
 	nowDrawing  = "drawing"
 	nowModeling = "modeling"
+	// A job's page, once it's written (job_mend.go): walked through here, and then fixed by its writer.
+	nowChecking = "checking"
+	nowFixing   = "fixing"
 )
 
 // nowDoing follows one request on another computer: what it does goes by what comes back from it.

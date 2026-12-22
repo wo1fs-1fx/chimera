@@ -37,6 +37,8 @@ type assetAsk struct {
 	Look  string  `json:"look"`
 	Size  float64 `json:"size,omitempty"`  // metres, the longest side (plants: the height)
 	Shelf string  `json:"shelf,omitempty"` // one made before, to use again
+	Shape string  `json:"shape,omitempty"` // a page's picture: one of pictureShapes (assets_picture.go)
+	Style string  `json:"style,omitempty"` // and how it's painted, the same for all of a page's
 }
 
 // kindWords are other words a model may use for a kind.
@@ -47,6 +49,8 @@ var kindWords = map[string]string{
 	"object": kindObject, "prop": kindObject, "item": kindObject, "furniture": kindObject, "crate": kindObject, "building": kindObject, "rock": kindObject, "mesh": kindObject,
 	"plant": kindPlant, "tree": kindPlant, "bush": kindPlant, "grass": kindPlant, "foliage": kindPlant, "flower": kindPlant,
 	"ground": kindGround, "floor": kindGround, "terrain": kindGround, "texture": kindGround,
+	"picture": kindPicture, "image": kindPicture, "photo": kindPicture, "photograph": kindPicture, "illustration": kindPicture, "painting": kindPicture, "artwork": kindPicture, "art": kindPicture,
+	"scene": kindPicture, "portrait": kindPicture, "poster": kindPicture, "banner": kindPicture, "hero": kindPicture, "key art": kindPicture,
 	"sky": kindSky, "skybox": kindSky, "backdrop": kindSky, "background": kindSky, "panorama": kindSky,
 }
 
@@ -54,8 +58,8 @@ var kindWords = map[string]string{
 var assetDefaultSize = map[string]float64{kindCharacter: 1.8, kindWeapon: 0.9, kindVehicle: 4.2, kindObject: 1.0, kindPlant: 4.0, kindGround: 4.0}
 
 // assetBudget is what one request may ask for: characters, 3D props (weapon, vehicle,
-// object) and flat things (plant cards, ground, sky).
-type assetBudget struct{ Characters, Props, Flats int }
+// object), flat things (plant cards, ground, sky) and pictures for a page.
+type assetBudget struct{ Characters, Props, Flats, Pictures int }
 
 const detailDefault = "low"
 
@@ -63,10 +67,10 @@ var detailLevels = []string{"off", "low", "medium", "high", "max"}
 
 var detailBudgets = map[string]assetBudget{
 	"off":    {},
-	"low":    {2, 1, 0},
-	"medium": {2, 3, 3},
-	"high":   {3, 6, 5},
-	"max":    {4, 12, 8},
+	"low":    {2, 1, 0, 6},
+	"medium": {2, 3, 3, 12},
+	"high":   {3, 6, 5, 20},
+	"max":    {4, 12, 8, 30},
 }
 
 // detailOf is a Detail value as sent, or the default.
@@ -85,6 +89,8 @@ func budgetClass(kind string) int {
 		return 0
 	case kindWeapon, kindVehicle, kindObject:
 		return 1
+	case kindPicture:
+		return 3
 	}
 	return 2
 }
@@ -254,8 +260,12 @@ func assetsFrom(raw []map[string]any) (asks []assetAsk) {
 		if look == "" && shelf == "" {
 			continue
 		}
-		if r := []rune(look); len(r) > characterLookMax {
-			look = string(r[:characterLookMax])
+		most := characterLookMax
+		if kind == kindPicture {
+			most = pictureLookMax
+		}
+		if r := []rune(look); len(r) > most {
+			look = string(r[:most])
 		}
 		given := str(m, "name")
 		if given == "" {
@@ -267,7 +277,13 @@ func assetsFrom(raw []map[string]any) (asks []assetAsk) {
 			name = fmt.Sprintf("%s-%d", base, n)
 		}
 		seen[name] = true
-		asks = append(asks, assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf})
+		ask := assetAsk{Name: name, Kind: kind, Look: look, Size: assetSize(m["size"], kind), Shelf: shelf}
+		if kind == kindPicture {
+			size := str(m, "size") // "16:9", or what kind of picture it is
+			ask.Style = capRunes(str(m, "style"), pictureStyleMax)
+			ask.Size, ask.Shape = 0, shapeAsked(str(m, "shape", "format", "aspect", "ratio"), size, str(m, "kind", "type"))
+		}
+		asks = append(asks, ask)
 	}
 	return asks
 }
@@ -302,8 +318,16 @@ func assetSize(v any, kind string) float64 {
 // ground and the first sky take their places before any plant: a scene is set in them,
 // and the first watched run lost its sky to a tree (Nov 29).
 func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kept []assetAsk, note string) {
-	limit := [3]int{b.Characters, b.Props, b.Flats}
-	var used [3]int
+	limit := [4]int{b.Characters, b.Props, b.Flats, b.Pictures}
+	var used [4]int
+	var refused []string
+	asks = slices.DeleteFunc(slices.Clone(asks), func(a assetAsk) bool { // pictures_children.go
+		no := childUndressed(a.Look + ". " + a.Style)
+		if no {
+			refused = append(refused, a.Name)
+		}
+		return no
+	})
 	keep := make([]bool, len(asks))
 	var order []int
 	backdrop := map[string]bool{}
@@ -338,7 +362,16 @@ func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kep
 		}
 	}
 	if len(left) > 0 {
-		note = fmt.Sprintf("Left out %s: more than this chat's Detail allows (%s).", andList(left), budgetWords(b))
+		allows := budgetWords(b)
+		if allPictures(asks) {
+			allows = plural(b.Pictures, "picture")
+		} else if slices.ContainsFunc(asks, isPicture) {
+			allows += ", and " + plural(b.Pictures, "picture") + " for a page"
+		}
+		note = fmt.Sprintf("Left out %s: more than this chat's Detail allows (%s).", andList(left), allows)
+	}
+	if len(refused) > 0 {
+		note = strings.TrimSpace(fmt.Sprintf("Left out %s: %s %s", andList(refused), childRefusal, note))
 	}
 	return kept, note
 }
@@ -379,8 +412,10 @@ func assetPicture(a assetAsk) (words string, opts map[string]any) {
 		backdrop = assetBackdropGrey
 	}
 	photo := fmt.Sprintf(assetPhoto, backdrop)
-	look := strings.TrimRight(a.Look, ". ")
+	look := strings.TrimRight(dressChildren(a.Look), ". ")
 	switch a.Kind {
+	case kindPicture:
+		return pageWords(a)
 	case kindWeapon: // Z-Image draws side on for "side profile … exactly from the side" (Nov 29)
 		return "Side profile view of " + lowerArticle(look) + ", photographed exactly from the side, lying horizontal, the tip or muzzle pointing to the right. " + photo, map[string]any{}
 	case kindVehicle:
@@ -402,6 +437,7 @@ type assetFacts struct {
 	Triangles int             `json:"triangles,omitempty"` //
 	Grip      bool            `json:"grip,omitempty"`      // a weapon whose grip is at the origin
 	Character *characterFacts `json:"character,omitempty"`
+	Pixels    [2]int          `json:"pixels,omitempty"` // a page's picture
 }
 
 type assetMade struct {
@@ -424,6 +460,8 @@ func assetPath(a assetAsk) string {
 		return "characters/" + a.Name + ".glb"
 	case kindGround, kindSky:
 		return "assets/" + a.Name + ".png"
+	case kindPicture:
+		return "assets/" + a.Name + ".jpg"
 	}
 	return "assets/" + a.Name + ".glb"
 }
@@ -433,6 +471,8 @@ func assetLine(m assetMade) string {
 	var b strings.Builder
 	size := m.Facts.Size
 	switch m.Kind {
+	case kindPicture:
+		return pictureLine(m)
 	case kindCharacter:
 		fmt.Fprintf(&b, "%s (character %q: %s): rigged and painted, %.2f m tall, stands on y = 0, faces +Z, nothing in its hands.", m.Path, m.Name, m.Look, size[1])
 		if c := m.Facts.Character; c != nil {

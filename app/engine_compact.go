@@ -54,8 +54,12 @@ func compactRound(r ToolRound, earlier bool) ToolRound {
 			if c.Name == "job_results" { // it has been given its answers: they come again by name (jobResults)
 				again = "Call it again with names, the jobs' names, to have their answers again."
 			}
+			own, back, has := strings.Cut(c.Result, jobsBackHead) // what readers found came with it, once
 			c.Result = fmt.Sprintf("[Chimera: taken out of the chat to make room: %s gave back about %s tokens here. %s]",
-				callLabel(c), fmtNum(estimateTokens(c.Result)), again)
+				callLabel(c), fmtNum(estimateTokens(own)), again)
+			if has {
+				c.Result += jobsBackHead + back
+			}
 		}
 		c.Args = compactArgs(c.Args)
 		out.Calls = append(out.Calls, c)

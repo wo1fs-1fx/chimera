@@ -166,6 +166,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
 				return g.app.checkCharacter(ctx, scope, drawing)
 			}
+			run.dressed = func(ctx context.Context, pic []byte) (bool, bool) { return g.app.childrenDressed(ctx, scope, pic) }
 		}
 		jobs = run.Make(ctx, toMake)
 		run.makersOver()
@@ -214,7 +215,8 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 				continue
 			}
 			m = j.made
-			if it, err := g.app.shelf.Add(m); err != nil {
+			if m.Kind == kindPicture { // a page's picture is that page's own
+			} else if it, err := g.app.shelf.Add(m); err != nil {
 				log.Printf("assets: %s isn't on the shelf: %v", m.Name, err)
 			} else {
 				m.ShelfID = it.ID

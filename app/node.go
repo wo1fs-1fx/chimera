@@ -897,7 +897,11 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
 		// An engine another computer's step left idle stops first (engine_giveway.go). It counts as
 		// an Ollama step meanwhile, so an engine that starts now waits for it (waitGPUWork).
-		n.app.engines.GiveWay(ctx, n.ollamaRoom(a.Model), out.say)
+		need := n.ollamaRoom(a.Model)
+		n.app.engines.GiveWay(ctx, need, out.say)
+		if need > 0 { // it isn't loaded: ComfyUI may hold the card since its last picture (gpu_letgo.go)
+			n.app.comfyLetGo(ctx, out.say)
+		}
 		if why := notOffered(); why != "" && ctx.Err() == nil { // someone here took the GPU as it stopped
 			close(stopRelay)
 			<-relayDone

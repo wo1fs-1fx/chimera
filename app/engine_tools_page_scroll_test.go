@@ -315,7 +315,7 @@ func TestCheckPageSeesBelowTheFold(t *testing.T) {
 	old := &toolSet{app: &App{dataDir: t.TempDir()}, engine: "Fake Flash", folder: folder, set: toolSetWeb}
 	const was = "Opened `long.html` in a hidden Chrome on this computer (1280 × 800), as the chat shows pages: it loaded in …, then it ran for 1 second.\nTitle: \"Long page\"\n" +
 		"On it: 89 characters of text (\"Acme Rentals Boom lifts and loaders Forty machines MARKER BELOW THE FOLD Call us any day.\"); 15 elements in all.\n" +
-		"No script errors, console errors or failed loads.\nNothing looked at the screenshot: there's no vision model on this computer (Chimera looks with qwen3.8 from Ollama).\n" +
+		"No script errors, console errors or failed loads.\nNothing looked at the screenshot: there's no vision model on this computer (Chimera looks with a qwen3.8, or a Qwen 4 that sees, from Ollama).\n" +
 		"The screenshot is kept outside the chat's folder, at …."
 	for _, args := range []string{`{"path": "long.html", "wait_seconds": 0.5}`, `{"path": "long.html", "wait_seconds": 0.5, "scroll_to": "#marker", "full_page": true}`} {
 		res, shown, bad := toolCall(t, old, "check_page", args)

@@ -139,7 +139,7 @@ func detectSysInfo() SysInfo {
 			f.Close()
 		}
 		if b, err := os.ReadFile("/sys/class/dmi/id/chassis_type"); err == nil {
-			s.Laptop = portableChassis(string(b))
+			s.Laptop = portableChassis(string(b)) && ownBattery("/sys/class/power_supply")
 		}
 		s.GPUs = append(nvidiaGPUs(), amdLinuxGPUs()...)
 		if len(s.GPUs) == 0 {
@@ -164,6 +164,26 @@ func portableChassis(out string) bool {
 	for _, f := range strings.Fields(out) {
 		switch f {
 		case "8", "9", "10", "11", "14", "30", "31", "32":
+			return true
+		}
+	}
+	return false
+}
+
+// ownBattery says whether a Linux computer has a battery of its own, since an iMac Pro's firmware calls its
+// case a laptop's. A wireless keyboard's or mouse's is listed there too, as a device's. Where the list can't
+// be read, the case's word stands.
+func ownBattery(dir string) bool {
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		return true
+	}
+	for _, e := range list {
+		says := func(what string) string {
+			b, _ := os.ReadFile(filepath.Join(dir, e.Name(), what))
+			return strings.TrimSpace(string(b))
+		}
+		if says("type") == "Battery" && says("scope") != "Device" {
 			return true
 		}
 	}

@@ -71,8 +71,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	_ "image/gif" // pictures Go reads itself: PNG, JPEG and GIF
-	_ "image/jpeg"
 	"image/png"
 	"io"
 	"io/fs"
@@ -89,6 +87,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -511,15 +510,11 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 	}
 	ldir := vmcLedgerDir(proj, dir)
 	for try := 1; ; try++ {
-		// The folders this call makes, the ledger's own first (--dir renders/vmc can make two).
-		var made []string
-		for d := ldir; filepath.Dir(d) != d; d = filepath.Dir(d) {
-			if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
-				break
-			}
-			made = append(made, d)
-		}
-		if err := os.MkdirAll(ldir, 0o755); err != nil {
+		made, err := vmcMakeFolder(ldir)
+		if errors.Is(err, errVMCGone) && try < 3 {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		} else if err != nil {
 			return nil, err
 		}
 		l, err := vmcInitIn(ctx, proj, ldir, subject, full, rig)
@@ -537,6 +532,28 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 			return nil, err
 		}
 	}
+}
+
+// vmcMakeFolder makes a ledger's folder and says which folders that took, the ledger's own first (--dir
+// renders/vmc can take two). A folder on the way taken away at this very moment, by another init that failed,
+// is errVMCGone (macOS answers "invalid argument" then, as often as "no such file").
+func vmcMakeFolder(ldir string) (made []string, err error) {
+	for d := ldir; filepath.Dir(d) != d; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		made = append(made, d)
+	}
+	if err := os.MkdirAll(ldir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
+			for _, d := range made {
+				os.Remove(d) // only an empty folder goes
+			}
+			err = fmt.Errorf("couldn't make the visual memory's folder: %w", errVMCGone)
+		}
+		return nil, err
+	}
+	return made, nil
 }
 
 // vmcInitIn is the rest of InitVMC, its folder made: the folder checked, then round 0 under the lock.

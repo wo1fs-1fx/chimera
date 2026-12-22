@@ -74,6 +74,7 @@ func main() {
 	turntable := flags.String("turntable", "", "render a turntable of a 3D model (glTF, OBJ, FBX, STL or PLY) beside it, as a chat does for an engine, print what was made as JSON, and exit")
 	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
 	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays the page in a chat's reply, print what broke, and exit")
+	walkSiteFlag := flags.String("walk-site", "", "walk through a folder's pages (or one page) the way a model's check_site does, print what's wrong with them, and exit")
 	_ = flags.Parse(args)
 
 	if *showVersion {
@@ -90,6 +91,9 @@ func main() {
 	}
 	if *playPageFlag != "" {
 		os.Exit(runPlayPageCLI(*playPageFlag))
+	}
+	if *walkSiteFlag != "" {
+		os.Exit(runWalkSiteCLI(*walkSiteFlag))
 	}
 
 	if *blenderNames {

@@ -2269,6 +2269,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		if err != nil {
 			return errGaveUpWaiting
 		}
+		m.app.comfyLetGo(ctx, say) // ComfyUI may hold the card since its last picture (gpu_letgo.go)
 	}
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
@@ -3206,6 +3207,8 @@ type engineRun struct {
 // none (no_note, or one without tools) goes with the newest.
 func toolSetOfNote(note string) int {
 	switch {
+	case strings.Contains(note, toolsSentenceSite):
+		return toolSetSite
 	case strings.Contains(note, toolsSentenceSteps):
 		return toolSetSteps
 	case strings.Contains(note, toolsSentenceThink):
@@ -3492,7 +3495,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				outside := e.external
 				m.mu.Unlock()
 				phased("compacting", compacting)
-				part, failed := m.ask(ctx, e, spec, body, false, outside, func(string) {}, func(genEvent) {})
+				part, failed := m.ask(ctx, e, spec, body, false, outside, func(string) {}, func(genEvent) {}, nil)
 				if failed != nil {
 					if failed.Error != "" {
 						return "", errors.New(failed.Error)
@@ -3678,6 +3681,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
+		if run.Assets != nil {
+			run.Assets.sees = sees && run.Pictures != nil
+		}
 		defer ts.finish()
 	}
 	var (
@@ -3804,6 +3810,29 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		return grew, nil
 	}
+	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
+	runCall := func(c engineCall, told bool) (ToolCall, bool) {
+		vision := ""
+		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
+			if vm, ok := m.app.describeModel(); ok {
+				vision = vm.Name
+			}
+		}
+		if told {
+			status(toolStatus(c.name, c.args, vision))
+		}
+		t0 := time.Now()
+		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
+		result, shown, bad := ts.run(rctx, c.name, c.args)
+		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
+			if ts.lastSaved == nil {
+				ts.lastSaved = map[string]string{}
+			}
+			ts.lastSaved[p] = sum
+		}
+		return ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}, rctx.Err() == nil
+	}
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {
 		body := map[string]any{"messages": append(append([]map[string]any(nil), base...), extra...), "stream": true, "max_tokens": maxTok,
@@ -3818,7 +3847,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body[k] = v
 		}
 		spec.thinkingFields(run.Thinking, body)
-		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit)
+		early := &earlyCalls{run: func(c engineCall) (ToolCall, bool) { return runCall(c, false) }}
+		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit, early.complete)
+		ran := early.wait() // calls that handed work over, run while it wrote the rest (engine_early.go)
+		if len(ran) > 0 && (failed != nil || rctx.Err() != nil) {
+			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}}) // done all the same
+			if failed == nil {
+				return finish(enginePart{})
+			}
+		}
 		if failed != nil {
 			return *failed
 		}
@@ -3906,29 +3943,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			continue
 		}
 		// A round of tool calls: run them, then ask again with what they gave back.
-		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs}
-		for _, c := range part.calls {
-			vision := ""
-			if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
-				if vm, ok := m.app.describeModel(); ok {
-					vision = vm.Name
-				}
-			}
-			status(toolStatus(c.name, c.args, vision))
-			t0 := time.Now()
-			ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
-			result, shown, bad := ts.run(rctx, c.name, c.args)
-			for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
-				if ts.lastSaved == nil {
-					ts.lastSaved = map[string]string{}
-				}
-				ts.lastSaved[p] = sum
-			}
-			if rctx.Err() != nil {
+		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}
+		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
+			call, ok := runCall(c, true)
+			if !ok {
 				break // Stop: the calls that finished are kept with the round
 			}
-			rec.Calls = append(rec.Calls, ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-				File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved})
+			rec.Calls = append(rec.Calls, call)
 		}
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})
@@ -4008,7 +4029,7 @@ func (m *EngineManager) pickUpSummary(ctx context.Context, e *engine, spec Engin
 		body[k] = v
 	}
 	spec.thinkingFields("off", body)
-	part, failed := m.ask(ctx, e, spec, body, tools, adopted, func(string) {}, func(genEvent) {})
+	part, failed := m.ask(ctx, e, spec, body, tools, adopted, func(string) {}, func(genEvent) {}, nil)
 	if failed != nil {
 		if failed.Error != "" {
 			return "", failed.Error
@@ -4037,8 +4058,9 @@ type engineCall struct {
 // ask sends one request to the engine's server and streams its reply: thinking and
 // words go out as they come, tool calls are gathered. failed is the reply's last
 // event when the request didn't finish (an error, or Stop before it answered).
-// adopted says the reply began on a server started outside Chimera.
-func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent)) (enginePart, *genEvent) {
+// adopted says the reply began on a server started outside Chimera. complete is told of each call as the
+// next one begins, which is when it has been written to its end.
+func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
 	var part enginePart
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))
@@ -4099,6 +4121,14 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 		calls              = map[int]*pending{}
 		order              []int
 	)
+	// whole is the i-th call it asked for, as it stands (false: one with no name).
+	whole := func(i int) (engineCall, bool) {
+		p := calls[order[i]]
+		if p.id == "" {
+			p.id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1_000_000, i)
+		}
+		return engineCall{id: p.id, name: p.name, args: callArgs(p.args.String())}, p.name != ""
+	}
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
 	for sc.Scan() {
@@ -4116,6 +4146,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			continue
 		}
 		if ch.Error != nil {
+			part.thinking, part.content = thinkText.String(), answerText.String()
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s: %v", spec.Name, ch.Error)}
 		}
 		if ch.Usage != nil {
@@ -4136,6 +4167,11 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			for _, tc := range c.Delta.ToolCalls {
 				p := calls[tc.Index]
 				if p == nil {
+					if n := len(order); n > 0 && complete != nil {
+						if c, ok := whole(n - 1); ok {
+							complete(c)
+						}
+					}
 					p = &pending{}
 					calls[tc.Index] = p
 					order = append(order, tc.Index)
@@ -4190,6 +4226,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			why = e.err
 		}
 		m.mu.Unlock()
+		part.thinking, part.content = thinkText.String(), answerText.String()
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s stopped in the middle of its reply (%s). What it wrote is kept above.", spec.Name, strings.TrimSuffix(why, "."))}
 	}
 	part.thinking, part.content = thinkText.String(), answerText.String()
@@ -4214,16 +4251,10 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 	if ctx.Err() != nil {
 		return part, nil // Stop: what it wrote is kept
 	}
-	for i, k := range order {
-		p := calls[k]
-		if p.name == "" {
-			continue
+	for i := range order {
+		if c, ok := whole(i); ok {
+			part.calls = append(part.calls, c)
 		}
-		id := p.id
-		if id == "" {
-			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano()%1_000_000, i)
-		}
-		part.calls = append(part.calls, engineCall{id: id, name: p.name, args: callArgs(p.args.String())})
 	}
 	return part, nil
 }
@@ -4440,13 +4471,15 @@ const (
 	toolsSentenceThink = "These are your sixteen tools"
 	// set 11's sixteen (Dec 21, later: a check_page that uses the page)
 	toolsSentenceSteps = "Your sixteen tools follow"
+	// set 12's seventeen (Dec 22: check_site)
+	toolsSentenceSite = "You have seventeen tools"
 )
 
 // modelNoteWith is modelNoteFor with the skills a new chat starts with (tool sets 3
 // and on list them: skills.go's IndexLinesFor).
 func (s EngineSpec) modelNoteWith(set int, skills []string, notes string) string {
 	switch set {
-	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps:
+	case toolSetEdit, toolSetAssets, toolSetWeb, toolSetScroll, toolSetPDF, toolSetJobs, toolSetThink, toolSetSteps, toolSetSite:
 		return s.modelNoteSkillsFor(set, skills, notes)
 	case toolSetSkills:
 		return s.modelNoteSkills(skills, notes)
@@ -4548,13 +4581,22 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 	count, edit, assets := toolsSentenceSkills, "", ""
 	if set >= toolSetEdit {
 		count = toolsSentenceEdit
-		edit = "edit_file changes part of a file there, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. " +
-			"A file you wrote in this chat, unchanged since, can be written over without mode replace. "
+		edit = "edit_file changes part of a file there, swapping an exact stretch of its text for new text, so a fix doesn't mean writing the whole file again. "
+		if set >= toolSetSite {
+			edit += "Several changes to one file go in one call, in its edits. "
+		}
+		edit += "A file you wrote in this chat, unchanged since, can be written over without mode replace. "
 	}
 	if set >= toolSetAssets {
 		count = toolsSentenceAssets
 		assets = "make_assets has Chimera make the models and pictures a game needs (rigged, animated characters, weapons, vehicles, objects, plants, the ground and the sky) " +
 			"on the person's computers while you go on writing: it answers at once with where each file will be, and asset_status says how they're going or waits for them. "
+		if set >= toolSetSite { // and a page's pictures (assets_picture.go)
+			assets = "make_assets has Chimera make pictures for a page (people, places, things, textures) and the models and pictures a game needs (rigged, animated characters, weapons, vehicles, objects, plants, the ground and the sky) " +
+				"on the person's computers while you go on writing: it answers at once with where each file will be, and asset_status says how they're going or waits for them. " +
+				"A site that tells of people, places or things wants a picture of each. The person's own pictures lead; where there's none of someone or somewhere the page tells of, have one made in their look " +
+				"rather than show the same few again or leave an empty panel. The picture tools have nothing to do while you design, so ask for all of a site's pictures at once, as soon as you know what they show and how it looks. "
+		}
 	}
 	if set >= toolSetWeb {
 		count = toolsSentenceWeb
@@ -4567,6 +4609,14 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 			count = toolsSentencePDF
 		}
 		switch {
+		case set >= toolSetSite: // whole pieces, handed over early, and pages that come back walked through (engine_tools_site.go, job_mend.go)
+			count = toolsSentenceSite
+			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
+				"job_results gives what came back, each answer as soon as it's there: work with it, then ask for the next. For big work, hand over whole pieces that can be made alone (a page, a module, a long text): write down what they have to fit first, " +
+				"the names, the shared files, the style, then start them all at once and do the main part yourself meanwhile. The other models can't see pictures, so how things look stays with you. " +
+				"A page a job writes is walked through as check_site does before you get it, and its writer fixes what's wrong with it. " +
+				"A job's think says how much its model thinks, which can take it several times as long: ask for it where the work has to be reasoned out, not where a full brief only has to be written out. " +
+				"Jobs still going when your reply ends go on, and your next reply has what they give back. "
 		case set >= toolSetSteps: // each answer as it lands, and what thinking is worth (engine_tools_jobs.go)
 			count = toolsSentenceSteps
 			assets += "start_jobs gives jobs in words to models on the person's other computers, which work on them while you go on, and can save the file each one writes straight into the folder; " +
@@ -4592,6 +4642,12 @@ func (s EngineSpec) modelNoteSkillsSeeWith(set int, sees bool, skillsPara string
 		if set >= toolSetSteps { // it uses the page, at any size (engine_tools_page_steps.go)
 			check += "It can open the page at a phone's size too, and use it before it looks: click, type, hold keys, drag, and read a value from its scripts. " +
 				"A page that loads without errors can still break at its first click, so press its buttons and play its game before you say it works. "
+		}
+		if set >= toolSetSite {
+			check += "check_site walks through every page of a website in the folder at once, at every size from a small phone to a wide screen, presses its buttons, sends its forms and follows its links, and lists what's wrong with the measurements: " +
+				"call it when a site's pages are there, fix what it lists, and call it again. " +
+				"When another of the person's computers can, check_site has a site's words read through there for what doesn't agree, and check_page the code of a game or a tool for what breaks it, while you go on: " +
+				"what they find comes at the end of a later tool's result, whichever you call, or with job_results: have that before you finish. "
 		}
 	}
 	room := "The person's newest message ends with a line from Chimera in square brackets saying how big your context window is, how much of it this chat takes " +

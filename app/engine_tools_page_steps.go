@@ -769,7 +769,11 @@ const pageFindJS = `((a) => {
   }
   if (!el) {
     out.missing = true;
-    out.can = [...document.querySelectorAll(CAN)].filter(shows).slice(0, 12).map((e) => [name(e), words(e).slice(0, 40)]);
+    // The likest first: "Get the editions" for a button that says "See the editions" got the menu's links alone.
+    const parts = [...new Set(a.q.toLowerCase().match(/[a-z0-9]{3,}/g) || [])].filter((p) => !/^(the|and|for|btn|nth|child|type|last|first)$/.test(p));
+    const like = (e) => { const t = (name(e) + " " + words(e)).toLowerCase(); return parts.filter((p) => t.includes(p)).length; };
+    out.can = [...document.querySelectorAll(CAN)].filter(shows).map((e, i) => [e, like(e), i]).sort((x, y) => y[1] - x[1] || x[2] - y[2])
+      .slice(0, 12).map(([e]) => [name(e), words(e).slice(0, 40)]);
     return JSON.stringify(out);
   }
   const what = el;
@@ -1242,6 +1246,8 @@ func (h *pageHands) click(ctx context.Context, s pageStep) (string, bool, error)
 		return fmt.Sprintf("%s where %s is, but `%s` is over it there and got the %s", did, f.called(), f.Under, map[bool]string{true: "tap", false: "click"}[h.scr.Touch]), true, nil
 	case f.Off:
 		return did + " " + f.called() + ", which is disabled", true, nil
+	case f.Tag == "select": // and the keys pressed next go nowhere, as engines found out a round later
+		return did + " " + f.called() + "; its list doesn't open in a hidden Chrome: a type step picks one by its words", true, nil
 	}
 	return did + " " + f.called(), true, nil
 }

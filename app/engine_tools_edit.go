@@ -15,6 +15,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,11 +37,15 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 		return "This chat has no folder yet, so there's no file to change: write it whole with write_file first (that makes the chat its folder).",
 			"Couldn't change " + shownP + ": the chat has no folder", true
 	}
-	if a.OldString == "" {
+	many, bad := ts.editsArg(a)
+	if bad != "" {
+		return bad, "Couldn't read the changes to " + shownP, true
+	}
+	if len(many) == 0 && a.OldString == "" {
 		return "Say what to change: old_string is the text to find in the file, exactly as it is there. To write a whole file, use write_file.",
 			"Couldn't change " + shownP + ": nothing to find", true
 	}
-	if a.OldString == a.NewString {
+	if len(many) == 0 && a.OldString == a.NewString {
 		return "old_string and new_string are the same, so there's nothing to change.", "Didn't change " + shownP + ": nothing to change", true
 	}
 	ts.writes++
@@ -93,6 +98,9 @@ func (ts *toolSet) edit(a toolArgs) (string, string, bool) {
 		return fmt.Sprintf("`%s` isn't a text file, so edit_file can't change it.", rel), "Couldn't change " + shownP + ": not text", true
 	}
 	text := string(old)
+	if len(many) > 0 {
+		return ts.editMany(rel, root, dst, st.Mode().Perm(), old, many)
+	}
 	find, put := a.OldString, a.NewString
 	if strings.Contains(text, "\r\n") && !strings.Contains(find, "\r\n") { // a Windows file's own line ends
 		find = strings.ReplaceAll(strings.ReplaceAll(find, "\r\n", "\n"), "\n", "\r\n")
@@ -276,4 +284,118 @@ func firstLineHint(text, find string) string {
 		return fmt.Sprintf(" (its first line is at line %s, but what follows it there differs)", at[0])
 	}
 	return fmt.Sprintf(" (its first line is at lines %s, but what follows it there differs)", strings.Join(at, ", "))
+}
+
+// oneEdit is one of the changes edit_file makes at once (tool set 12, Dec 22 2026: overnight on Dec 21, 280 of
+// the lead's 477 tool calls each made one change to one file, against a limit of 60 calls a reply).
+type oneEdit struct {
+	OldString  string   `json:"old_string"`
+	NewString  string   `json:"new_string"`
+	ReplaceAll flexBool `json:"replace_all"`
+}
+
+// editsArg is edit_file's list of changes, one given beside it first. The sets before 12 don't read it.
+func (ts *toolSet) editsArg(a toolArgs) (list []oneEdit, bad string) {
+	raw := strings.TrimSpace(string(a.Edits))
+	if ts.set < toolSetSite || raw == "" || raw == "null" {
+		return nil, ""
+	}
+	var s string
+	if json.Unmarshal([]byte(raw), &s) == nil { // the list, written as a string
+		raw = s
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return nil, `edits couldn't be read (` + err.Error() + `). Give a list like [{"old_string": "…", "new_string": "…"}].`
+	}
+	if len(list) > 0 && a.OldString != "" {
+		list = append([]oneEdit{{a.OldString, a.NewString, a.ReplaceAll}}, list...)
+	}
+	return list, ""
+}
+
+// editMany makes several changes to a file, in order, and writes it once: the ones that fit, with why any other doesn't.
+func (ts *toolSet) editMany(rel, root, dst string, mode os.FileMode, old []byte, list []oneEdit) (string, string, bool) {
+	shownP := "`" + rel + "`"
+	text, crlf := string(old), strings.Contains(string(old), "\r\n")
+	var missed []string
+	var made []int // which edits, from 1
+	places := 0
+	for i, e := range list {
+		miss := func(format string, args ...any) {
+			missed = append(missed, fmt.Sprintf("edit %d: ", i+1)+fmt.Sprintf(format, args...))
+		}
+		find, put := e.OldString, e.NewString
+		if crlf && !strings.Contains(find, "\r\n") { // a Windows file's own line ends
+			find = strings.ReplaceAll(strings.ReplaceAll(find, "\r\n", "\n"), "\n", "\r\n")
+			put = strings.ReplaceAll(strings.ReplaceAll(put, "\r\n", "\n"), "\n", "\r\n")
+		}
+		if find == "" {
+			miss("it has no old_string")
+			continue
+		}
+		if find == put {
+			miss("its old_string and new_string are the same")
+			continue
+		}
+		spans := exactSpans(text, find)
+		if len(spans) == 0 {
+			spans = looseSpans(text, find)
+		}
+		switch {
+		case len(spans) == 0:
+			miss("its old_string isn't there%s", firstLineHint(text, find))
+			continue
+		case len(spans) > 1 && !bool(e.ReplaceAll):
+			var at []string
+			for _, s := range spans[:min(len(spans), 6)] {
+				at = append(at, fmt.Sprint(lineAt(text, s[0])))
+			}
+			miss("its old_string is there %d times (at lines %s): take in a line or two around the one you mean, or set replace_all", len(spans), strings.Join(at, ", "))
+			continue
+		}
+		var b strings.Builder
+		last := 0
+		for _, s := range spans {
+			b.WriteString(text[last:s[0]])
+			b.WriteString(put)
+			last = s[1]
+		}
+		b.WriteString(text[last:])
+		text = b.String()
+		made, places = append(made, i+1), places+len(spans)
+	}
+	not := ""
+	if len(missed) > 0 {
+		not = fmt.Sprintf(" Not made: %s. Read those parts with read_file and copy them exactly.", strings.Join(missed, "; "))
+	}
+	if len(made) == 0 {
+		return fmt.Sprintf("`%s` wasn't changed.%s", rel, not), "Couldn't change " + shownP + ": none of the changes fit", true
+	}
+	data := []byte(text)
+	if bytes.Equal(data, old) {
+		ts.left(rel, data)
+		return fmt.Sprintf("`%s` already reads that way, so nothing changed.%s", rel, not), "Changed " + shownP + ": unchanged", false
+	}
+	kept, err := ts.keepVersion(root, rel, old)
+	if err != nil {
+		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%v).", rel, err), "Couldn't change " + shownP, true
+	}
+	if err := writeSaved(dst, data, mode); err != nil {
+		return fmt.Sprintf("`%s` couldn't be changed: %v", rel, err), "Couldn't change " + shownP, true
+	}
+	ts.left(rel, data)
+	how := "all " + countOf(len(list), "change", "changes") + " made"
+	if len(list) == 1 {
+		how = "the change made"
+	}
+	if len(missed) > 0 {
+		how = fmt.Sprintf("%d of %d changes made", len(made), len(list))
+	}
+	out := fmt.Sprintf("Changed `%s`: %s, in %s, and the file is %s (%s).%s Its old version is kept at %s, outside the chat's folder, for the person.",
+		rel, how, countOf(places, "place", "places"), countOf(lineCount(data), "line", "lines"), humanBytes(int64(len(data))), not, kept)
+	shown := fmt.Sprintf("Changed %s (%s)", shownP, countOf(places, "place", "places"))
+	if len(missed) > 0 {
+		shown = fmt.Sprintf("Changed %s (%d of %d changes)", shownP, len(made), len(list))
+	}
+	return out, shown, false
 }

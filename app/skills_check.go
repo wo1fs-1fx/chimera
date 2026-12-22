@@ -311,6 +311,13 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 			}
 		}
 	}
+	if r.play.Load() { // what no error tells of (page_three.go)
+		if v, has := lookIntoThree(ctx, r.cc); has {
+			for _, s := range v.faults(true) {
+				problems = append(problems, "in its 3D scene: "+s)
+			}
+		}
+	}
 	if r.play.Load() { // what the play gave it that a hidden Chrome can't (playStandIns)
 		if res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "JSON.stringify(window.__chimeraGave || [])", "returnByValue": true}); err == nil {
 			var v struct {

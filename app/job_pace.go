@@ -10,9 +10,10 @@ package main
 // in (handed over to answered: the queue there, loading, reading the job, thinking, writing)
 // and how fast it wrote. Jobs go where they'll be done soonest by that (engineJobs.handOutLocked),
 // and a computer and model that wrote at a quarter or less of the speed it lists, or couldn't
-// do a job in its time, gets no job that doesn't name it for jobSlowFor, unless nothing else
-// could do it. A job it's writing that slowly goes to another computer on the way
-// (engineJobs.watchPace). Kept in job-pace.json in the data folder.
+// do a job in its time, gets no job that doesn't name it for jobSlowFor, nor one that does for
+// jobSlowNamed, unless nothing else could do it. A job it's writing that slowly goes to another
+// computer on the way (engineJobs.watchPace), as does one it hasn't begun to write long after it
+// should have (watchSilence). Kept in job-pace.json in the data folder.
 
 import (
 	"encoding/json"
@@ -31,6 +32,7 @@ const (
 	jobWasted     = 300.0               // and against one whose job came back with nothing
 	jobSlowShare  = 0.25                // writing at this share of the speed it lists, or less, is far too slow
 	jobSlowFor    = 12 * time.Hour      // how long that keeps it out of jobs that don't name it
+	jobSlowNamed  = 3 * time.Hour       // and out of those that do, while another could do them
 	jobPaceKeep   = 30 * 24 * time.Hour // what's learned of one no job has gone to since is let go
 	jobPaceMost   = 200                 // computers and models kept
 )
@@ -151,6 +153,23 @@ func (p *JobPaceStore) learn(d DeviceView, m ModelInfo, secs, tokS float64, wast
 	p.saveLocked()
 }
 
+// usualSecs is what a job that took secs and wrote tokens at tokS would have taken had it been of the usual
+// length: a long one, a critic's or a reader's, says no more of its computer than a short one does.
+func usualSecs(secs, tokens, tokS float64) float64 {
+	if tokS <= 0 || tokens <= jobPaceTokens {
+		return secs
+	}
+	return max(secs-(tokens-jobPaceTokens)/tokS, jobPaceTokens/tokS)
+}
+
+// speed is how fast d's model m writes, as measured on jobs there, else as its computer lists it (0: not known).
+func (p *JobPaceStore) speed(d DeviceView, m ModelInfo) float64 {
+	if r, ok := p.get(d.ID, m.Name); ok && r.TokS > 0 {
+		return r.TokS
+	}
+	return m.Speed()
+}
+
 // markSlow holds d's model m out of jobs that don't name it: it's writing at tokS, far slower than
 // it lists, or (tokS 0) it couldn't do a job in its time.
 func (p *JobPaceStore) markSlow(d DeviceView, m ModelInfo, tokS float64) {
@@ -204,14 +223,22 @@ func (p *JobPaceStore) cost(d DeviceView, m ModelInfo) float64 {
 	return jobPaceTokens/speed + loadSecs(m) + jobUnproven + workerExtras(m)
 }
 
+// slowWords is what kept d's model m out of jobs, or "".
+func (p *JobPaceStore) slowWords(d DeviceView, m ModelInfo) string {
+	r, slow := p.slowNow(d, m)
+	switch {
+	case !slow:
+		return ""
+	case r.SlowTokS > 0:
+		return fmt.Sprintf("a job here wrote %.1f tokens a second, against the %.0f it lists", r.SlowTokS, r.Listed)
+	}
+	return "a job here ran out of its " + fmtDurShort(jobTime)
+}
+
 // words is what start_jobs tells a model of a computer's model from what jobs did there, or "".
 func (p *JobPaceStore) words(d DeviceView, m ModelInfo) string {
 	if r, slow := p.slowNow(d, m); slow {
-		until := r.Slow.Add(jobSlowFor).Format("15:04")
-		if r.SlowTokS > 0 {
-			return fmt.Sprintf("a job here wrote %.1f tokens a second, against the %.0f it lists, so it gets no job that doesn't name it until %s", r.SlowTokS, r.Listed, until)
-		}
-		return fmt.Sprintf("a job here ran out of its %s, so it gets no job that doesn't name it until %s", fmtDurShort(jobTime), until)
+		return p.slowWords(d, m) + ", so jobs go to other computers until " + r.Slow.Add(jobSlowFor).Format("15:04")
 	}
 	r, ok := p.get(d.ID, m.Name)
 	if !ok || r.Jobs == 0 {

@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type engineAssets struct {
 	sessID string
 	detail string // the message's Detail (assets.go)
 	scope  pluginScope
+	sees   bool // the engine sees pictures in this reply: it's shown a page's (assets_picture.go)
 
 	waiting  atomic.Int32 // asset_status calls waiting for them: this computer helps too
 	answered atomic.Bool  // the engine has answered: this computer helps too
@@ -48,6 +50,9 @@ type engineAssets struct {
 	ctx  context.Context // the reply's: Stop ends the making (runEngine sets it)
 	jobs []*engineAssetJob
 	used assetBudget // what this reply's earlier make_assets calls took of the Detail
+
+	style  string // how this reply's last call had a page's pictures painted: later ones match
+	redone int    // pictures made again under their names, which the Detail doesn't count
 
 	makers []makerNow // what other computers made for its earlier calls (helper_now.go)
 }
@@ -66,6 +71,15 @@ type engineAssetJob struct {
 	failed map[string]string    // by name: why it wasn't made
 	where  []string             // the computers that made them
 	took   time.Duration
+	seen   map[string]bool // by name: a page's pictures the engine has been shown (showNewPictures)
+
+	again map[string]paintedBefore // by name: a page's pictures made again, and the ones they take the place of
+}
+
+// paintedBefore is a page's picture as this reply had it made before.
+type paintedBefore struct {
+	path string
+	sum  [sha256.Size]byte
 }
 
 // newEngineAssets is what an engine reply with tool set 5 can ask Chimera to make.
@@ -200,6 +214,7 @@ func (ts *toolSet) makeAssets(a toolArgs) (string, string, bool) {
 	if err != nil {
 		return err.Error(), "Couldn't read what it asked make_assets for", true
 	}
+	ea.styled(asks, capRunes(strings.Join(strings.Fields(cleanNoteText(a.Style, false)), " "), pictureStyleMax))
 	if ea.detail == "off" {
 		return "This chat's Detail is off, so Chimera makes nothing: build the game's models in code (shapes and boxes), " +
 			"and tell the person they can set Detail (beside Thinking, under the message box) and ask again.", "Asked for assets with Detail off", true
@@ -218,6 +233,62 @@ func (ts *toolSet) makeAssets(a toolArgs) (string, string, bool) {
 	return ea.start(asks, ts.folder)
 }
 
+// styled gives a page's pictures the style of their call, or that of the reply's call before it, unless one says
+// its own.
+func (ea *engineAssets) styled(asks []assetAsk, style string) {
+	ea.mu.Lock()
+	defer ea.mu.Unlock()
+	if style != "" {
+		ea.style = style
+	}
+	for i, a := range asks {
+		if isPicture(a) && a.Style == "" && (style != "" || !styleRe.MatchString(a.Look)) {
+			asks[i].Style = ea.style
+		}
+	}
+}
+
+// before is which of a call's pictures this reply had made already, by name: one that came out wrong is asked for
+// again under its name and takes the old one's place, so no page has to change. Up to half as many as the Detail
+// allows don't count toward it.
+func (ea *engineAssets) before(asks []assetAsk) map[string]paintedBefore {
+	ea.mu.Lock()
+	defer ea.mu.Unlock()
+	out := map[string]paintedBefore{}
+	for _, a := range asks {
+		if !isPicture(a) || ea.redone+len(out) >= max(2, detailBudgets[ea.detail].Pictures/2) {
+			continue
+		}
+		for _, j := range ea.jobs {
+			j.mu.Lock()
+			if m, ok := j.made[a.Name]; ok && isPicture(m.assetAsk) {
+				out[a.Name] = paintedBefore{m.Path, sha256.Sum256(m.Data)}
+			}
+			j.mu.Unlock()
+		}
+	}
+	return out
+}
+
+// canPaint is how many more pictures for a page this reply can have made: none with Detail off, or with no
+// picture tool online.
+func (ea *engineAssets) canPaint() int {
+	if ea == nil || ea.g == nil {
+		return 0
+	}
+	ea.mu.Lock()
+	used := ea.used.Pictures
+	ea.mu.Unlock()
+	n := detailBudgets[ea.detail].Pictures - used
+	if n <= 0 {
+		return 0
+	}
+	if picture, _, _, _ := assetAbilities(ea.g.app.assetMakers(ea.scope)); !picture {
+		return 0
+	}
+	return n
+}
+
 // start begins making what one make_assets call asks for, and says where each file
 // will be. It doesn't wait for any of them.
 func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, bool) {
@@ -229,7 +300,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		ctx = context.Background()
 	}
 	full := detailBudgets[ea.detail]
-	left := assetBudget{max(0, full.Characters-used.Characters), max(0, full.Props-used.Props), max(0, full.Flats-used.Flats)}
+	left := assetBudget{max(0, full.Characters-used.Characters), max(0, full.Props-used.Props), max(0, full.Flats-used.Flats), max(0, full.Pictures-used.Pictures)}
 	hits := map[string]shelfItem{}
 	if app.shelf != nil {
 		for _, a := range asks {
@@ -238,13 +309,18 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			}
 		}
 	}
-	kept, cut := withinBudget(asks, left, func(a assetAsk) bool { _, ok := hits[a.Name]; return ok })
+	again := ea.before(asks)
+	kept, cut := withinBudget(asks, left, func(a assetAsk) bool { _, shelf := hits[a.Name]; _, redo := again[a.Name]; return shelf || redo })
 	var told []string
 	if cut != "" {
 		if earlier > 0 {
 			cut = strings.TrimSuffix(cut, ".") + ", after what this reply's earlier make_assets took."
 		}
 		told = append(told, cut)
+	}
+
+	if n := len(slices.DeleteFunc(slices.Clone(kept), func(a assetAsk) bool { return !isPicture(a) || a.Style != "" || styleRe.MatchString(a.Look) })); n > 1 {
+		told = append(told, "The pictures came without a style, so they may not look like one set: give style with the next ones.")
 	}
 
 	// What can't be made now is said at once, so the game isn't planned around it.
@@ -278,7 +354,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			why = blenderWhy
 		case budgetClass(a.Kind) == 1 && !mesh:
 			why = "no 3D tool is online"
-		case budgetClass(a.Kind) == 2 && !picture:
+		case budgetClass(a.Kind) >= 2 && !picture:
 			why = "no picture tool is online"
 		}
 		if why != "" {
@@ -293,7 +369,11 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		for _, a := range kept {
 			fmt.Fprintf(&b, "; %q: %s", a.Name, failed[a.Name])
 		}
-		b.WriteString(". Build those models in code instead.")
+		if allPictures(kept) {
+			b.WriteString(". Go on without them.")
+		} else {
+			b.WriteString(". Build those models in code instead.")
+		}
 		for _, t := range told {
 			b.WriteString(" " + t)
 		}
@@ -305,7 +385,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	}
 
 	job := &engineAssetJob{t0: time.Now(), paths: map[string]string{}, root: root, over: make(chan struct{}),
-		made: map[string]assetMade{}, failed: failed}
+		made: map[string]assetMade{}, failed: failed, again: again}
 	taken := map[string]bool{}
 	for _, a := range kept {
 		job.asks = append(job.asks, a)
@@ -322,24 +402,35 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			taken[strings.ToLower(m.Path)] = true
 			continue
 		}
-		p := freeAssetPath(root, assetPath(a), taken)
+		p := again[a.Name].path
+		if p == "" {
+			p = freeAssetPath(root, assetPath(a), taken)
+		}
 		job.paths[a.Name] = p
 		taken[strings.ToLower(p)] = true
 	}
 	var spent assetBudget
+	redone := 0
 	for _, a := range toMake {
+		if _, ok := again[a.Name]; ok {
+			redone++
+			continue
+		}
 		switch budgetClass(a.Kind) {
 		case 0:
 			spent.Characters++
 		case 1:
 			spent.Props++
+		case 3:
+			spent.Pictures++
 		default:
 			spent.Flats++
 		}
 	}
 	ea.mu.Lock()
 	ea.jobs = append(ea.jobs, job)
-	ea.used = assetBudget{used.Characters + spent.Characters, used.Props + spent.Props, used.Flats + spent.Flats}
+	ea.redone += redone
+	ea.used = assetBudget{used.Characters + spent.Characters, used.Props + spent.Props, used.Flats + spent.Flats, used.Pictures + spent.Pictures}
 	ea.mu.Unlock()
 
 	if len(toMake) == 0 {
@@ -358,12 +449,21 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			run.check = func(ctx context.Context, drawing []byte) (characterCount, bool) {
 				return app.checkCharacter(ctx, scope, drawing)
 			}
+			run.dressed = func(ctx context.Context, pic []byte) (bool, bool) { return app.childrenDressed(ctx, scope, pic) }
 		}
 		run.setup()
 		job.run = run
 		go ea.make(ctx, job, toMake)
 	}
-	return ea.plan(job, toMake, makers, rig, told), fmt.Sprintf("Asked Chimera for %s", plural(len(kept), "asset")), false
+	return ea.plan(job, toMake, makers, rig, told), "Asked Chimera for " + assetCount(kept), false
+}
+
+// assetCount is "3 assets", or "3 pictures" when that's all they are.
+func assetCount(asks []assetAsk) string {
+	if allPictures(asks) {
+		return plural(len(asks), "picture")
+	}
+	return plural(len(asks), "asset")
 }
 
 // make makes one call's assets, one set at a time on the computer (each step takes
@@ -407,7 +507,7 @@ func (ea *engineAssets) make(ctx context.Context, job *engineAssetJob, asks []as
 // shelf, and on the reply, where the chat shows it.
 func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
 	app := ea.g.app
-	if app.shelf != nil {
+	if app.shelf != nil && m.Kind != kindPicture { // a page's picture is that page's own
 		if it, err := app.shelf.Add(m); err != nil {
 			log.Printf("assets: %s isn't on the shelf: %v", m.Name, err)
 		} else {
@@ -416,8 +516,14 @@ func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
 	}
 	job.mu.Lock()
 	planned := job.paths[m.Name]
+	was, redo := job.again[m.Name]
 	job.mu.Unlock()
-	rel, err := saveAssetAt(job.root, planned, m.Data)
+	rel, err := "", error(nil)
+	if redo {
+		rel, err = saveInPlace(job.root, planned, m.Data, was.sum)
+	} else {
+		rel, err = saveAssetAt(job.root, planned, m.Data)
+	}
 	job.mu.Lock()
 	if err != nil {
 		job.failed[m.Name] = "it couldn't be saved: " + err.Error()
@@ -427,6 +533,17 @@ func (ea *engineAssets) save(job *engineAssetJob, m assetMade) {
 	m.Path = rel
 	job.paths[m.Name], job.made[m.Name] = rel, m
 	job.mu.Unlock()
+	if redo { // the one before it is gone
+		ea.mu.Lock()
+		for _, j := range ea.jobs {
+			if j != job {
+				j.mu.Lock()
+				j.asks = slices.DeleteFunc(j.asks, func(a assetAsk) bool { return a.Name == m.Name && j.made[a.Name].Path == rel })
+				j.mu.Unlock()
+			}
+		}
+		ea.mu.Unlock()
+	}
 	ea.keepFiles(m)
 }
 
@@ -465,7 +582,7 @@ func (ea *engineAssets) keepFiles(m assetMade) {
 		data       []byte
 	}
 	files := []file{{m.Name + ext, m.MIME, m.Data}}
-	if ext != ".png" && m.Picture != nil {
+	if ext != ".png" && m.Picture != nil && m.Kind != kindPicture {
 		files = append(files, file{m.Name + "-drawing.png", "image/png", m.Picture})
 	}
 	if m.Poses != nil {
@@ -516,6 +633,16 @@ func saveAssetAt(root, rel string, data []byte) (string, error) {
 		}
 	}
 	return saveAsset(root, rel, data)
+}
+
+// saveInPlace writes a picture made again over the one before it, unless that has changed since; then it's numbered.
+func saveInPlace(root, rel string, data []byte, was [sha256.Size]byte) (string, error) {
+	if dst, err := saveTarget(root, rel, true); err == nil {
+		if b, err := os.ReadFile(dst); err == nil && sha256.Sum256(b) == was {
+			return rel, writeSaved(dst, data, 0o644)
+		}
+	}
+	return saveAssetAt(root, rel, data)
 }
 
 // rigTemplateFacts is what a rig Head's characters will be, from its template beside
@@ -577,17 +704,23 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	}
 	switch {
 	case len(toMake) > 0 && reused > 0:
-		fmt.Fprintf(&b, "Chimera is making %s %s and took %s from the shelf.", plural(len(toMake), "asset"), makersWords(toMake, makers, ea.spare()), plural(reused, "more"))
+		fmt.Fprintf(&b, "Chimera is making %s %s and took %s from the shelf.", assetCount(toMake), makersWords(toMake, makers, ea.spare()), plural(reused, "more"))
 	case len(toMake) > 0:
-		fmt.Fprintf(&b, "Chimera is making %s %s.", plural(len(toMake), "asset"), makersWords(toMake, makers, ea.spare()))
+		fmt.Fprintf(&b, "Chimera is making %s %s.", assetCount(toMake), makersWords(toMake, makers, ea.spare()))
 	default:
 		fmt.Fprintf(&b, "Chimera took %s from the shelf: they're in the folder now.", plural(reused, "asset"))
 	}
-	b.WriteString(" Each is saved into this chat's folder as soon as it's ready, at these paths, which your page loads them by (models with three.js's GLTFLoader, pictures with TextureLoader, set colorSpace = THREE.SRGBColorSpace). Sizes are in metres; +Y is up.")
+	pics := allPictures(job.asks)
+	b.WriteString(" Each is saved into this chat's folder as soon as it's ready, at these paths, which your page loads them by")
+	if pics {
+		b.WriteString(".")
+	} else {
+		b.WriteString(" (models with three.js's GLTFLoader, pictures with TextureLoader, set colorSpace = THREE.SRGBColorSpace). Sizes are in metres; +Y is up.")
+	}
 	kinds := map[string]bool{}
 	for _, a := range job.asks {
 		if why, ok := job.failed[a.Name]; ok {
-			fmt.Fprintf(&b, "\n- %q (%s) won't be made: %s. Build it in code.", a.Name, a.Kind, why)
+			fmt.Fprintf(&b, "\n- %q (%s) won't be made: %s. %s", a.Name, a.Kind, why, map[bool]string{true: "Go on without it.", false: "Build it in code."}[a.Kind == kindPicture])
 			continue
 		}
 		kinds[a.Kind] = true
@@ -596,6 +729,9 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 			continue
 		}
 		b.WriteString("\n- " + plannedLine(a, job.paths[a.Name], rig))
+		if _, ok := job.again[a.Name]; ok {
+			b.WriteString(" It takes the place of the one there.")
+		}
 	}
 	for _, t := range told {
 		b.WriteString("\n" + t)
@@ -603,7 +739,14 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	if kinds[kindCharacter] && kinds[kindWeapon] {
 		b.WriteString("\nTo put a weapon in a character's hand: clone it, add it to hand_r, and set its world rotation so its +Z points the way the character faces while aiming (keep that local rotation).")
 	}
-	if len(toMake) > 0 {
+	if pics && len(toMake) > 0 {
+		b.WriteString("\nThey aren't in the folder yet: each takes about half a minute, and the computers make several at once. Go on with the page meanwhile, against these paths. " +
+			"Then call asset_status with wait_seconds before you check the page")
+		if ea.sees {
+			b.WriteString(": it shows you all of them at once, so you see whether one came out wrong")
+		}
+		b.WriteString(". Make the page cope with one that never comes: a colour behind it, and its alt text.")
+	} else if len(toMake) > 0 {
 		b.WriteString("\nThey aren't in the folder yet: a character takes about 4 minutes, a 3D prop about 2, a plant, the ground or the sky under one, and the computers make several at once. " +
 			"Write the game now, against these paths. Then call asset_status with wait_seconds (up to 900) before you check the page with check_page: a file that isn't ready doesn't load. " +
 			"Make the page cope with one that never comes (leave it out, or a plain shape in its place).")
@@ -653,6 +796,9 @@ func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
 	if spare && here {
 		s += " while you write here"
 	}
+	if allPictures(toMake) && (spare || !here) {
+		return s + ")"
+	}
 	if slices.ContainsFunc(toMake, func(a assetAsk) bool { return a.Kind == kindCharacter }) {
 		return s + "; the characters rigged and the rest on this computer)"
 	}
@@ -662,6 +808,9 @@ func makersWords(toMake []assetAsk, makers []assetMaker, spare bool) string {
 // plannedLine is what one asset being made will be, from what was asked.
 func plannedLine(a assetAsk, rel string, rig characterFacts) string {
 	switch a.Kind {
+	case kindPicture:
+		wh := pictureShapes[shapeAsked(a.Shape)]
+		return fmt.Sprintf("%s (picture %q): about %d × %d pixels.", rel, a.Name, wh[0], wh[1])
 	case kindCharacter:
 		h := rig.Height
 		if h <= 0 {
@@ -723,6 +872,7 @@ func (ts *toolSet) assetStatus(ctx context.Context, a toolArgs) (string, string,
 		ea.wakeRuns()
 	}
 	text, ready, all := ea.report(jobs)
+	text += ts.showNewPictures(jobs)
 	shown := fmt.Sprintf("Asked how the assets are going: %d of %d ready", ready, all)
 	if waited := time.Since(t0); wait > 0 {
 		shown = fmt.Sprintf("Waited %s for the assets: %d of %d ready", fmtDurShort(waited), ready, all)
