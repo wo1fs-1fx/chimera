@@ -127,8 +127,8 @@ const applesPython = "/usr/bin/python3"
 
 // developerTools says whether Apple's developer tools are installed: without them a Mac's own python3
 // only offers to install them, in a window. xcode-select knows, and is asked again when one of the
-// places it goes by has changed.
-func developerTools() bool {
+// places it goes by has changed. (Tests set their own.)
+var developerTools = func() bool {
 	at, _ := os.Readlink("/var/db/xcode_select_link")
 	for _, p := range []string{"/Library/Developer/CommandLineTools", "/Applications/Xcode.app"} {
 		at += "|" + fileFace(p)

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "chimeramx",
+  "name": "ChimeraMX",
+  "what": "3D music visualizers that move with a song",
+  "find": {"mac": {"bundle": ["engineering.chimera.mx", "com.mixxer.app"], "paths": ["{applications}/ChimeraMX.app", "{clones}/chimeraMX/ChimeraMX.app", "{clones}/Mixxer/ChimeraMX.app"]}},
+  "program": "{app}/Contents/Resources/*/python/bin/python3.??",
+  "needs": [
+    {"path": "{app}/Contents/Resources/mixxer_runtime", "for": ["facts", "make"], "why": "The part of it that listens to a song isn't in it: it may be an older version."},
+    {"path": "{app}/../agent/mixxer_kit.py", "for": ["looks", "make"], "why": "Its looks need the agent folder beside the app, from its source."}
+  ],
+  "fence": {"read": ["{app}/../agent"]},
+  "run": ["-I", "-B", "{card}/chimeramx.py"],
+  "seconds": 600,
+  "params": [
+    {"name": "song", "type": "file", "ends": ["wav", "mp3", "m4a", "flac", "aif", "aiff", "ogg"], "also": ["audio", "music", "track"]},
+    {"name": "look", "what": "A look's name. looks: a word or two to find some by.", "also": ["words", "search", "style", "preset"]}
+  ],
+  "actions": [
+    {"name": "facts", "what": "a song's length, tempo, key, sections and drops", "effect": "tells", "needs": ["song"], "also": ["song_facts", "analyze", "analyse", "info"], "seconds": 300},
+    {"name": "looks", "what": "looks to choose from", "effect": "tells", "may": ["look"], "also": ["find_looks", "list", "presets"]},
+    {"name": "make", "what": "a visualizer of a song in a look: a .blend to open and a picture of it", "effect": "makes", "needs": ["song", "look"], "also": ["create", "visualize", "render"], "new": "{song}-visualizer.blend"}
+  ]
+}

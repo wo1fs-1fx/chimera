@@ -123,6 +123,7 @@ function setView(v) {
   if (v === "chat") { for (const draw of [...paintLate]) draw(true); playScreens(); enterChat(); }
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
+  if (v === "settings" && typeof loadApps === "function") loadApps(); // apps.js
   drivePoll(v === "models" && modelsTab === "advanced");
   if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   tendMarks(); // the logo's clips play only in the view they're in
@@ -1038,6 +1039,7 @@ function renderSettings() {
   renderMemorySettings();
   if (typeof renderPhoneSettings === "function") renderPhoneSettings(); // phone.js
   if (typeof renderAllowedSettings === "function") renderAllowedSettings(); // allowed.js
+  if (typeof renderAppsSettings === "function") renderAppsSettings(); // apps.js
   $$("[data-setting]").forEach((el) => {
     if (document.activeElement === el) return;
     const v = set[el.dataset.setting];
@@ -5223,8 +5225,9 @@ function railFiles() {
     h += `<div class="rail-group"><div class="rail-sub">Chimera made for it</div>${list(rows)}</div>`;
   }
   if (returned.length) {
-    const rows = returned.map(({ f, m }) => `<li><a href="${esc(fileURL(f, m))}" target="_blank" rel="noopener" class="row">${badge(f.name, isImage(f) ? fileURL(f, m) : "")}${name(f.name)}<span class="how">from a Head</span></a></li>`);
-    h += `<div class="rail-group"><div class="rail-sub">Made by Heads</div>${list(rows)}</div>`;
+    const rows = returned.map(({ f, m }) => `<li><a href="${esc(fileURL(f, m))}" target="_blank" rel="noopener" class="row">${badge(f.name, isImage(f) ? fileURL(f, m) : "")}${name(f.name)}<span class="how">${esc(f.by || "from a Head")}</span></a></li>`);
+    const byApps = returned.filter(({ f }) => f.by).length; // the person's apps (apps.go)
+    h += `<div class="rail-group"><div class="rail-sub">${!byApps ? "Made by Heads" : byApps === returned.length ? "Made with your apps" : "Made by Heads and your apps"}</div>${list(rows)}</div>`;
   }
   setHTML(box, h);
 }
@@ -5378,6 +5381,7 @@ function railConnectors(eng, task) {
       job_results: ["gets what they made", others > 0],
       make_assets: makesWhat(), asset_status: ["says how they're going", true],
       web_search: webTool("searches the web itself"), read_url: webTool("reads pages it finds, or you link to"),
+      read_skill: ["", true],
       organize_files: ["moves, renames, zips and bins files", true],
       convert_file: ["makes a picture, sound, video or document in another format or size", true],
       run_command: ["runs commands, asking you first", true],
@@ -5387,7 +5391,7 @@ function railConnectors(eng, task) {
     // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
     const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
     if (deskSet) WHAT.list_files = ["lists folders, and finds files by name", true];
-    const rows = names.map((n) => { const [how, on] = WHAT[n] || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
+    const rows = names.map((n) => { const [how, on] = WHAT[n] || (typeof appWords === "function" && appWords(n)) || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
     // Tool set 7 (Dec 9) has set 6's names with a check_page that scrolls (engine_tools_page_scroll.go):

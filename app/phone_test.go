@@ -195,6 +195,7 @@ func TestPairingAPhone(t *testing.T) {
 		{"POST", "/api/sessions/abc/open-page", "opens a window on the Mac"},
 		{"POST", "/api/drives/eject", "Drives"},
 		{"POST", "/api/live/take", "own window on the Mac"},
+		{"POST", "/api/apps/chimeranode", "set on the Mac itself"},
 		{"GET", "/api/phone", "paired from the Mac"}, // it holds the code
 		{"GET", "/api/page-settings", "keeps its own"},
 		{"PUT", "/api/page-settings", "keeps its own"},

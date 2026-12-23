@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "chimeravfx",
+  "name": "chimeraVFX",
+  "what": "a video editor",
+  "own": "video projects",
+  "find": {"mac": {"bundle": ["engineering.chimera.vfx"], "paths": ["{applications}/chimeraVFX.app"]}},
+  "program": "{app}/Contents/Helpers/chimeravfx",
+  "home": "person",
+  "fence": {
+    "read": ["~/Library/Application Support/chimeraVFX", "~/Library/Caches/chimeraVFX"],
+    "write": ["~/Library/Application Support/chimeraVFX", "~/Library/Caches/chimeraVFX"],
+    "net": "this computer"
+  },
+  "run": ["--json", "--progress", "--agent", "{model}", "apply", "-"],
+  "answer": {"ok": "ok", "say": "message", "notes": "warnings"},
+  "seconds": 900,
+  "params": [
+    {"name": "project", "also": ["name", "project_name"]},
+    {"name": "media", "type": "files", "what": "Pictures and clips, in order.", "also": ["clips", "pictures", "images", "videos"]},
+    {"name": "music", "type": "file", "what": "A song: the cuts fall on its beats.", "also": ["song", "audio"]},
+    {"name": "seconds", "type": "number", "also": ["duration", "length"]},
+    {"name": "shape", "type": "choice", "of": ["landscape", "vertical", "square"], "also": ["format", "aspect"]},
+    {"name": "title", "what": "Words at the start.", "also": ["text"]},
+    {"name": "style", "what": "In plain words: old camcorder.", "also": ["look", "effect"]}
+  ],
+  "actions": [
+    {"name": "projects", "what": "the projects there are, or with project its timeline", "effect": "reads", "may": ["project"], "also": ["list", "read"],
+      "send": {"op": "batch", "ops": [{"if": "!project", "op": "list_projects"}, {"if": "project", "op": "read_project", "project": "{project}"}]}},
+    {"name": "make", "what": "a new project cut from media", "effect": "changes", "needs": ["project", "media"], "may": ["music", "seconds", "shape", "title", "style"], "also": ["create", "new"],
+      "ask": "make a new video project, {project},", "yes": "Make it", "shows": true, "new": "{project}.jpg",
+      "run": ["--json", "--progress", "--agent", "{model}", "--picture", "{new}", "apply", "-"],
+      "send": {"op": "batch", "ops": [
+        {"op": "create_project", "name": "{project}", "format": "{shape}"},
+        {"op": "cut_to_beat", "media": "{media}", "music": "{music}", "duration": "{seconds}"},
+        {"if": "title", "op": "add_title", "texts": ["{title}"], "at": 0.3, "duration": 2.5},
+        {"if": "style", "op": "style", "clip": "all", "style": "{style}"},
+        {"op": "contact_sheet"}]},
+      "next": "export makes the video of it."},
+    {"name": "look", "what": "a picture of a project's shots", "effect": "reads", "needs": ["project"], "also": ["preview", "show"], "shows": true, "new": "{project}.jpg",
+      "run": ["--json", "--progress", "--agent", "{model}", "--picture", "{new}", "apply", "-"],
+      "send": {"op": "batch", "project": "{project}", "ops": [{"op": "contact_sheet"}]}},
+    {"name": "export", "what": "the project as an MP4", "effect": "reads", "needs": ["project"], "also": ["export_video", "render", "save"], "new": "{project}.mp4",
+      "send": {"op": "export_video", "project": "{project}", "file": "{new}"}}
+  ]
+}

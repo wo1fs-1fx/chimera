@@ -26,7 +26,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 )
 
 // cmdFence is what one command may do.
@@ -105,9 +104,6 @@ var macNeverRun = []string{
 	"/usr/bin/pbcopy", "/usr/bin/pbpaste", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/say", "/usr/bin/afplay", "/usr/bin/crontab", "/usr/bin/at",
 	"/usr/bin/tccutil", "/usr/bin/hdiutil", "/usr/sbin/diskutil", "/usr/bin/ssh-add", "/usr/bin/ssh-agent",
 }
-
-// developerTools says whether Apple's developer tools are on this Mac (tests set their own).
-var developerTools = func() bool { return runOut(3*time.Second, "/usr/bin/xcode-select", "-p") != "" }
 
 // standIns are the Mac's git, python3, make, cc and the like where Apple's developer tools aren't installed: each is
 // the same small program, which offers the person to install them. Starting one would put that on their screen.

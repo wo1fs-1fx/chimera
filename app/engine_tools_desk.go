@@ -210,6 +210,7 @@ var newChatSet = toolSetVersion
 // startKit is what a chat that starts now with an engine gets: window is the most its window can be here, sees
 // whether it's shown pictures, offline whether the chat starts Offline.
 func (a *App) startKit(window int, sees, offline bool) toolKit {
+	a.apps.lookSoon(500 * time.Millisecond) // an app put in or taken away a moment ago (apps.go)
 	return a.kitWith(a.deskCan(offline), smallWindow(window), sees)
 }
 

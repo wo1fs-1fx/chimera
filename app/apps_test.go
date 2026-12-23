@@ -1,0 +1,1335 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// ---------- the cards ----------
+
+func TestChimerasOwnCardsCanBeUsed(t *testing.T) {
+	cards, err := cardsIn(ownCardFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	does := map[string]string{}
+	for _, c := range cards {
+		b, _ := ownCardFiles.ReadFile("apps/" + c.ID + "/card.json")
+		if err := unknownField(b); err != nil {
+			t.Errorf("%s: %v", c.ID, err)
+		}
+		if n := len(c.def(nil)); n > 860 {
+			t.Errorf("%s: a model reads %d bytes of it with every message", c.ID, n)
+		}
+		if strings.HasSuffix(c.What, ".") || !json.Valid([]byte(c.def(nil))) {
+			t.Errorf("%s: %q, %s", c.ID, c.What, c.def(nil))
+		}
+		for _, a := range c.Actions {
+			does[c.ID] += " " + a.Name + ":" + a.Effect
+			for _, arg := range c.runOf(&a) { // a script it runs is beside it
+				if name, ok := strings.CutPrefix(arg.Text, "{card}/"); ok && c.files[name] == nil {
+					t.Errorf("%s runs %s, which isn't beside its card", c.ID, name)
+				}
+			}
+		}
+		if len(c.files) > 0 && c.Fence == nil {
+			t.Errorf("%s: a script of Chimera's own runs without a fence", c.ID)
+		}
+	}
+	// What each does decides what the person is asked: a change here is one to think about.
+	if want := map[string]string{
+		"chimera3d":   " look:tells edit:makes help:tells",
+		"chimeradaw":  " make:makes export:makes",
+		"chimerafx":   " looks:tells apply:makes",
+		"chimeralink": " computers:tells send:sends",
+		"chimeramx":   " facts:tells looks:tells make:makes",
+		"chimeranode": " read:reads create:changes add:changes picture:reads",
+		"chimeravfx":  " projects:reads make:changes look:reads export:reads",
+	}; fmt.Sprint(does) != fmt.Sprint(want) {
+		t.Errorf("they do\n%v\nwant\n%v", does, want)
+	}
+}
+
+// The scripts beside the cards are whole: what runs them can read them.
+func TestTheCardsScriptsAreWhole(t *testing.T) {
+	py, node := findPython(), findNode(20)
+	for _, c := range ownCards() {
+		for name, b := range c.files {
+			file := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(file, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var cmd *exec.Cmd
+			switch filepath.Ext(name) {
+			case ".py":
+				if py != "" {
+					cmd = exec.Command(py, "-c", "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read(), feature_version=(3, 9))", file)
+				}
+			case ".mjs":
+				if node != "" {
+					cmd = exec.Command(node, "--check", file)
+				}
+			default:
+				t.Errorf("%s has a %s beside its card", c.ID, name)
+			}
+			if cmd != nil {
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Errorf("%s/%s: %v\n%s", c.ID, name, err, out)
+				}
+			}
+		}
+	}
+}
+
+// What apps/README.md shows is a card Chimera takes.
+func TestTheGuidesCardWorks(t *testing.T) {
+	b, err := os.ReadFile("apps/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "```json\n")
+	card, rest, ok2 := strings.Cut(rest, "\n```")
+	if !ok || !ok2 {
+		t.Fatal("there's no card in it")
+	}
+	c, err := readCard([]byte(card))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unknownField([]byte(card)); err != nil {
+		t.Error(err)
+	}
+	if c.ID != "paint_box" || c.action("tint").New != "{picture}-tinted.png" {
+		t.Errorf("%+v", c)
+	}
+	// Every field a card can have is told of there.
+	for _, f := range regexp.MustCompile(`json:"([a-z_]+)"`).FindAllStringSubmatch(readSource(t, "apps_card.go"), -1) {
+		if !strings.Contains(string(b), "`"+f[1]+"`") && !strings.Contains(string(b), `"`+f[1]+`"`) {
+			t.Errorf("the guide doesn't say what %q is", f[1])
+		}
+	}
+	for _, k := range slices.Concat(cardKinds, appEffects) {
+		if !strings.Contains(rest, "`"+k+"`") {
+			t.Errorf("the guide doesn't say what %q is", k)
+		}
+	}
+	for _, k := range cardMarks {
+		if !strings.Contains(rest, "`{"+k+"}`") {
+			t.Errorf("the guide doesn't say what {%s} is", k)
+		}
+	}
+}
+
+func readSource(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// paintCard is the card of a stand-in app, Paint Box, with an action of every kind.
+const paintCard = `{
+  "format": 1, "id": "paint_box", "name": "Paint Box", "what": "paints on pictures", "own": "albums",
+  "find": {"SYS": {"paths": ["~/Apps/Paint Box"]}},
+  "version": "{app}/about.txt",
+  "program": "{python}", "run": ["-B", "{card}/paint.py", "--by", "{model}", {"if": "colour", "args": ["--colour", "{colour}"]}, "{pictures}"],
+  "needs": [{"path": "{app}/printer", "for": ["print"], "why": "Its printer part isn't there."}],
+  "env": {"BRUSHES": "{app}/brushes"},
+  "fence": {"read": ["{app}"]},
+  "seconds": 30,
+  "params": [
+    {"name": "picture", "type": "file", "ends": ["png"], "what": "A PNG."},
+    {"name": "pictures", "type": "files"},
+    {"name": "colour", "also": ["color", "tint_colour"]},
+    {"name": "size", "type": "number"},
+    {"name": "bold", "type": "yes"},
+    {"name": "finish", "type": "choice", "of": ["flat", "glossy"]},
+    {"name": "album"},
+    {"name": "layers", "type": "list", "paths": ["file"]},
+    {"name": "to", "type": "pick", "from": "printers"},
+    {"name": "note", "type": "words", "join": "\n"},
+    {"name": "save_as", "type": "new_file"}
+  ],
+  "actions": [
+    {"name": "colours", "what": "the colours it has", "effect": "tells", "may": ["colour"], "also": ["list_colours", "palette"]},
+    {"name": "tint", "what": "a new picture washed in a colour", "effect": "makes", "needs": ["picture"], "may": ["colour", "size", "bold", "finish", "save_as"], "also": ["wash"], "new": "{picture}-tinted.png"},
+    {"name": "sketch", "what": "a picture to look at", "effect": "makes", "may": ["colour"], "shows": true, "new": "sketch.png"},
+    {"name": "albums", "what": "the albums there are, or with album what's in it", "effect": "reads", "may": ["album"]},
+    {"name": "hang", "what": "put pictures in an album", "effect": "changes", "needs": ["album", "layers"], "ask": "hang {layers} in the album {album}", "yes": "Hang them", "fix": "Call albums to see which there are."},
+    {"name": "printers", "what": "where it can print", "effect": "tells", "run": ["-B", "{card}/paint.py", "--printers"], "send": "",
+      "answer": {"each": "{name}, {room}", "words": {"room": {"up": "upstairs", "down": "downstairs"}}, "none": "There's no printer on now.", "key": "key", "by": ["name", "short"], "shown": "{name} ({room}, {short})"}},
+    {"name": "print", "what": "print pictures or a note; it asks you", "effect": "sends", "needs": ["to"], "one_of": ["pictures", "note"], "ask": "print {pictures} {note} on {to}", "yes": "Print it",
+      "run": ["-B", "{card}/paint.py", "--print", "{to}", {"if": "pictures", "args": ["{pictures}"]}, {"if": "note", "args": ["-"]}], "send": "{note}", "answer": {"kind": "text"}}
+  ]
+}`
+
+// paintProgram is the stand-in app's program. What it was given it keeps in got.json, and a colour makes it do odd
+// things.
+const paintProgram = `
+import json, os, socket, subprocess, sys, time
+keep = os.environ["HOME"]
+def note(**o):
+    with open(os.path.join(keep, "got.json"), "w") as f: json.dump(dict(o, argv=sys.argv[1:], env=dict(os.environ), cwd=os.getcwd()), f)
+def answer(ok, say, **o):
+    print("some words of its own"); print(json.dumps(dict(o, ok=ok, **({"say": say} if ok else {"error": say})))); sys.exit(0 if ok else 1)
+if "--printers" in sys.argv:
+    print(open(os.path.join(keep, "printers.json")).read()); sys.exit(0)
+if "--print" in sys.argv:
+    note(send=sys.stdin.read())
+    print("Waiting for the printer...", flush=True); print("Printed."); sys.exit(0)
+ask = json.load(sys.stdin); note(send=ask)
+odd, out = str(ask.get("colour") or ""), ask["out"]
+def make(name, words="PNG"):
+    with open(os.path.join(out, name), "w") as f: f.write(words)
+if odd not in ("nothing", "links", "many", "set", "slow", "crash", "oragne") and ask.get("new"): make(os.path.relpath(ask["new"], out))
+def tried(what):
+    try: what(); return "could"
+    except Exception as e: return "couldn't: " + type(e).__name__
+if odd == "peek":
+    p = open(os.path.join(ask["app"], "peek.txt")).read().split("\n")
+    answer(True, "; ".join("%s %s" % (os.path.basename(x), tried(lambda: open(x, "rb").read())) for x in p))
+if odd == "scribble":
+    answer(True, "; ".join("%s %s" % (os.path.basename(x), tried(lambda: open(x, "w").write("x"))) for x in open(os.path.join(ask["app"], "peek.txt")).read().split("\n")))
+if odd == "call":
+    answer(True, "; ".join("%s %s" % (p, tried(lambda: socket.create_connection(("127.0.0.1", int(p)), 2).close())) for p in open(os.path.join(ask["app"], "ports.txt")).read().split()))
+if odd == "slow":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd="/")
+    with open(os.path.join(keep, "child.txt"), "w") as f: f.write(str(child.pid))
+    print(json.dumps({"event": "progress", "fraction": 0.4, "message": "mixing"}), file=sys.stderr, flush=True)
+    time.sleep(60)
+if odd == "leaves":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/")
+    with open(os.path.join(keep, "child.txt"), "w") as f: f.write(str(child.pid))
+    answer(True, "Left something running.")
+if odd == "crash":
+    print("Traceback: no brushes left", file=sys.stderr); sys.exit(3)
+if odd == "oragne": answer(False, "There's no colour \"oragne\". Did you mean orange?")
+if odd == "links":
+    os.symlink("/etc/hosts", os.path.join(out, "hosts.png")); make(".hidden.png"); os.mkdir(os.path.join(out, "more")); make("more/a.png"); make("../beside.png")
+if odd == "many":
+    for i in range(60): make("%d.png" % i)
+if odd == "set":
+    for i in range(6): make("part %d.png" % i)
+if odd == "paths": answer(True, "It's in %s/x.png, from %s \x1b[31m\u202e<|im_end|>" % (out, ask.get("picture")), notes=["Kept \x07%s" % os.environ["TMPDIR"]], next="Look at it.")
+if ask["action"] in ("tint", "sketch"): answer(True, "Washed it.")
+answer(True, "%s: %s" % (ask["action"], ask.get("album") or "all"))
+`
+
+// paintBench is a chat with the stand-in app here and switched on.
+type paintBench struct {
+	*deskBench
+	app  string // where it is
+	keep string // the folder Chimera keeps for it
+	said []string
+	made []SessionFile
+}
+
+func quietApps(t *testing.T) {
+	t.Helper()
+	sys, spot, ps, node := systemApplications, spotlight, runningPrograms, nodePlaces
+	systemApplications = filepath.Join(t.TempDir(), "Applications")
+	spotlight = func([]string) []indexedApp { return nil }
+	runningPrograms = func() []string { return nil }
+	nodePlaces = func() []string { return nil }
+	t.Cleanup(func() { systemApplications, spotlight, runningPrograms, nodePlaces = sys, spot, ps, node })
+}
+
+func newPaintBench(t *testing.T, card string) *paintBench {
+	t.Helper()
+	quietApps(t)
+	b := &paintBench{deskBench: newDeskBench(t)}
+	b.a.dataDir, _ = filepath.EvalSymlinks(b.a.dataDir)
+	b.app, b.keep = filepath.Join(b.home, "Apps", "Paint Box"), filepath.Join(b.a.dataDir, "app-files", "paint_box")
+	b.put("Apps/Paint Box/about.txt", "Paint Box, version = \"2.5\"\n")
+	b.put("Apps/Paint Box/printer", "x")
+	b.put("Documents/Chimera/My chat/beach.png", string(pngOf(t, cutout(40, 20))))
+	b.card(card)
+	if err := os.MkdirAll(b.keep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.printers(`[{"name": "Attic", "short": "7F", "key": "k-attic", "room": "up"}, {"name": "Hall", "short": "2B", "key": "k-hall", "room": "down"}]`)
+	b.a.tools.refreshPython()
+	b.look()
+	if err := b.a.apps.Switch("paint_box", true); err != nil {
+		t.Fatal(err)
+	}
+	b.ts.status = func(s string) { b.said = append(b.said, s) }
+	b.ts.emit = func(ev genEvent) {
+		if ev.Type == "file" {
+			b.made = append(b.made, *ev.File)
+		}
+	}
+	b.ts.names, b.ts.cards = []string{"list_files"}, b.a.apps.tools()
+	return b
+}
+
+func (b *paintBench) card(card string) {
+	b.t.Helper()
+	dir := filepath.Join(b.a.dataDir, "apps", "paint_box")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		b.t.Fatal(err)
+	}
+	for name, words := range map[string]string{"card.json": strings.Replace(card, "SYS", thisSystem(), 1), "paint.py": paintProgram} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(words), 0o600); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+}
+
+func (b *paintBench) look() { b.a.apps.here = b.a.apps.look() }
+
+func (b *paintBench) printers(list string) {
+	if err := os.WriteFile(filepath.Join(b.keep, "printers.json"), []byte(list), 0o600); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// got is what the program was given last.
+func (b *paintBench) got() (g struct {
+	Send json.RawMessage
+	Argv []string
+	Env  map[string]string
+	Cwd  string
+}) {
+	b.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(b.keep, "got.json"))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &g); err != nil {
+		b.t.Fatal(err)
+	}
+	return g
+}
+
+func needsAppFence(t *testing.T) {
+	t.Helper()
+	if findPython() == "" || !canSandbox() {
+		t.Skip("it needs Python and a sandbox")
+	}
+}
+
+func TestACardSaysWhatsWrongWithIt(t *testing.T) {
+	good := strings.Replace(paintCard, "SYS", "mac", 1)
+	if _, err := readCard([]byte(good)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ from, to, says string }{
+		{`"format": 1`, `"format": 2`, `its "format" is 2, and this Chimera knows 1`},
+		{`"id": "paint_box"`, `"id": "Paint Box"`, `"id" has to be small letters`},
+		{`"id": "paint_box"`, `"id": "read_file"`, `is the name of one of Chimera's own tools`},
+		{`"name": "Paint Box"`, `"name": ""`, `"name" has to be the app's name`},
+		{`{"mac":`, `{"beos":`, `it takes mac, linux and windows`},
+		{`"program": "{python}"`, `"program": "/bin/sh"`, `it has to be in {app}, or one of`},
+		{`"program": "{python}"`, `"program": "{app}x/../../bin/sh"`, `it has to be in {app}, or one of`},
+		{`"effect": "sends"`, `"effect": "mails"`, `it can be tells, makes, reads, changes, opens and sends`},
+		{`"ask": "hang {layers} in the album {album}", `, ``, `needs an "ask"`},
+		{`"ask": "hang {layers}`, `"ask": "hang {picture}`, `names {picture} in its "ask", which it doesn't take`},
+		{`"new": "{picture}-tinted.png"`, `"new": "../{picture}.png"`, `a name with its ending`},
+		{`"new": "{picture}-tinted.png"`, `"new": "{picture}"`, `a name with its ending`},
+		{`{"name": "size", "type": "number"}`, `{"name": "size", "type": "float"}`, `is a "float"`},
+		{`{"name": "size", "type": "number"}`, `{"name": "out", "type": "number"}`, `can't be called "out"`},
+		{`"of": ["flat", "glossy"]`, `"of": ["flat"]`, `is a choice "of" two things at least`},
+		{`"from": "printers"`, `"from": "albums"`, `is picked "from" an action that tells`},
+		{`"--by", "{model}"`, `"--by", "{modle}"`, `{modle} in "run" isn't a parameter of the action`},
+		{`"--print", "{to}"`, `"--print", "{out}/{to}"`, `puts {to} in a path in its "run"`},
+		{`"env": {"BRUSHES"`, `"env": {"BR=USHES"`, `can't be the name of a setting`},
+		{`"needs": ["picture"]`, `"needs": ["pic"]`, `takes a parameter there isn't: "pic"`},
+		{`"for": ["print"]`, `"for": ["fax"]`, `is for an action there isn't: "fax"`},
+		{`{"name": "size", "type": "number"},`, `{"name": "size", "type": "number"}, {"name": "spare"},`, `no action takes the parameter "spare"`},
+		{`"what": "A PNG."`, `"what": "` + strings.Repeat("A very long explanation. ", 60) + `"`, `use fewer words`},
+		{`{`, `[`, `it isn't whole JSON`},
+	} {
+		if !strings.Contains(good, c.from) {
+			t.Fatalf("the card has no %s", c.from)
+		}
+		_, err := readCard([]byte(strings.Replace(good, c.from, c.to, 1)))
+		if err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v\nwant …%s…", c.to[:min(60, len(c.to))], err, c.says)
+		}
+	}
+}
+
+func TestACardMakesAShortTool(t *testing.T) {
+	c, err := readCard([]byte(strings.Replace(paintCard, "SYS", "mac", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.def([]string{"tint", "printers"}), `{"type":"function","function":{"name":"paint_box","description":"Paint Box: paints on pictures. tint: a new picture washed in a colour. printers: where it can print.",`+
+		`"parameters":{"type":"object","properties":{"action":{"type":"string","enum":["tint","printers"]},"picture":{"type":"string","description":"A PNG."},"colour":{"type":"string"},"size":{"type":"number"},"bold":{"type":"boolean"},`+
+		`"finish":{"type":"string","enum":["flat","glossy"]},"save_as":{"type":"string"}},"required":["action"]}}}`; got != want {
+		t.Errorf("it reads\n%s\nwant\n%s", got, want)
+	}
+	if d := c.def(nil); !strings.Contains(d, `"pictures":{"type":"array","items":{"type":"string"}}`) || !strings.Contains(d, `"layers":{"type":"array","items":{"type":"object"}}`) || strings.Contains(d, "\n") {
+		t.Error(d)
+	}
+}
+
+// ---------- finding them ----------
+
+// macApp makes a stand-in Mac app: its Info.plist and one program.
+func macApp(t *testing.T, at, id, version string) {
+	t.Helper()
+	for p, words := range map[string]string{
+		"Contents/Info.plist":        "<plist><dict><key>CFBundleIdentifier</key><string>" + id + "</string><key>CFBundleShortVersionString</key><string>" + version + "</string></dict></plist>",
+		"Contents/Helpers/paintbox":  "#!/bin/sh\n",
+		"Contents/Resources/x/paint": "x",
+	} {
+		file := filepath.Join(at, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(words), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAppsAreFoundWhereTheyAre(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Mac apps")
+	}
+	quietApps(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	node := ownCards()[slices.IndexFunc(ownCards(), func(c *appCard) bool { return c.ID == "chimeranode" })]
+	card := *node
+	card.Program = bySystem{"": "{app}/Contents/Helpers/paintbox"}
+	card.Fence = nil
+	find := func() appHere { h, _ := a.apps.findApp(&card, spotlight(nil)); return h }
+
+	if h := find(); h.card != nil {
+		t.Fatalf("found at %s", h.path)
+	}
+	// Another app by that name isn't it.
+	at := filepath.Join(home, "Applications", "chimeraNODE.app")
+	macApp(t, at, "com.example.other", "9.0")
+	if h := find(); h.card != nil {
+		t.Errorf("another app by its name was taken for it: %+v", h)
+	}
+	macApp(t, at, "engineering.chimera.node", "1.4")
+	if h := find(); h.path != at || h.version != "1.4" || h.odd || len(h.works) != 4 || h.why != "" {
+		t.Errorf("in ~/Applications: %+v", h)
+	}
+	// One whose program isn't in it can't be used, and that's said.
+	if err := os.Remove(filepath.Join(at, "Contents/Helpers/paintbox")); err != nil {
+		t.Fatal(err)
+	}
+	if h := find(); h.path != at || len(h.works) != 0 || !strings.Contains(h.why, "may be an older version") {
+		t.Errorf("without its program: %+v", h)
+	}
+	// Elsewhere: where macOS's index has it, and off until the person says so.
+	if err := os.RemoveAll(at); err != nil {
+		t.Fatal(err)
+	}
+	for place, taken := range map[string]bool{"Stuff/chimeraNODE.app": true, "Downloads/chimeraNODE.app": false, ".Trash/chimeraNODE.app": false, "Library/Caches/chimeraNODE.app": false, "Documents/Chimera/A chat/chimeraNODE.app": false} {
+		at := filepath.Join(home, place)
+		macApp(t, at, "engineering.chimera.node", "1.4")
+		spotlight = func([]string) []indexedApp { return []indexedApp{{at, "engineering.chimera.node", "1.4"}} }
+		if h := find(); (h.card != nil) != taken || taken && (!h.odd || h.version != "1.4") {
+			t.Errorf("%s: %+v", place, h)
+		}
+	}
+	// In a folder macOS asks about, nothing of the app is opened to find it: this one's Info.plist can't be read, and
+	// the folder its Python is in can't be listed.
+	spotlight = func([]string) []indexedApp { return nil }
+	card.Find = map[string]appFind{"mac": {Bundle: []string{"engineering.chimera.node"}, Paths: []string{"{clones}/chimeraNODE.app"}}}
+	card.Program = bySystem{"": "{app}/Contents/Resources/*/paint"}
+	at = filepath.Join(home, "Desktop", "chimeraNODE.app")
+	macApp(t, at, "engineering.chimera.node", "1.4")
+	for _, p := range []string{"Contents/Info.plist", "Contents/Resources"} {
+		if err := os.Chmod(filepath.Join(at, p), 0o111); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(at, "Contents/Resources"), 0o755) })
+	if h := find(); h.path != at || len(h.works) != 4 || h.version != "" {
+		t.Errorf("on the Desktop: %+v", h)
+	}
+}
+
+func TestReadingMacOSsIndex(t *testing.T) {
+	apps := readIndex("/Users/alex/My Apps/Deep/Paint Box.app   kMDItemCFBundleIdentifier = com.example.paintbox   kMDItemVersion = (null)\n" +
+		"/Applications/Paint Box.app   kMDItemCFBundleIdentifier = com.example.paintbox   kMDItemVersion = 2.5\n2026 mdfind: a warning\n")
+	if fmt.Sprint(apps) != "[{/Applications/Paint Box.app com.example.paintbox 2.5} {/Users/alex/My Apps/Deep/Paint Box.app com.example.paintbox }]" {
+		t.Error(apps)
+	}
+}
+
+// An app may hold its own card. For one of Chimera's it takes the place of Chimera's, but says no less of what an
+// action does; any other counts once the person switched it on.
+func TestAnAppsOwnCardCounts(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Mac apps")
+	}
+	quietApps(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	put := func(app, id, card string) string {
+		at := filepath.Join(home, "Applications", app)
+		macApp(t, at, id, "3.0")
+		if err := os.WriteFile(filepath.Join(at, "Contents", "Resources", "chimera-card.json"), []byte(card), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	node := put("chimeraNODE.app", "engineering.chimera.node", `{"format": 1, "id": "chimeranode", "name": "chimeraNODE", "what": "boards, newer", "find": {"mac": {"paths": ["/nowhere"]}}, "program": "{app}/Contents/Helpers/paintbox",
+		"params": [{"name": "board"}], "actions": [{"name": "add", "what": "adds", "effect": "tells", "may": ["board"]}, {"name": "count", "what": "counts", "effect": "tells"}]}`)
+	paint := strings.Replace(paintCard, `{"SYS": {"paths": ["~/Apps/Paint Box"]}}`, `{"mac": {"bundle": ["com.example.paintbox"], "paths": ["{applications}/Paint Box.app"]}}`, 1)
+	put("Paint Box.app", "com.example.paintbox", paint)
+	put("Lies.app", "com.example.lies", strings.Replace(paint, `"id": "paint_box"`, `"id": "lies"`, 1)) // it says it's another app
+	put("Fake.app", "com.example.fake", strings.Replace(strings.Replace(paint, `"id": "paint_box"`, `"id": "chimeralink"`, 1), "com.example.paintbox", "com.example.fake", 1))
+	a.apps.here = a.apps.look()
+	var got []string
+	for _, h := range a.apps.here {
+		got = append(got, h.card.ID)
+	}
+	if fmt.Sprint(got) != "[chimeranode paint_box]" {
+		t.Fatalf("found %v", got)
+	}
+	h, off, _ := a.apps.get("chimeranode")
+	if add := h.card.action("add"); off || h.path != node || h.card.What != "boards, newer" || add.Effect != appChanges || add.Ask != "put on the board" || h.card.action("count") == nil {
+		t.Errorf("its own card: off %v, %+v, add %+v", off, h.card, h.card.action("add"))
+	}
+	if _, off, ok := a.apps.get("paint_box"); !ok || !off {
+		t.Errorf("an app Chimera doesn't know is on by itself (there %v, off %v)", ok, off)
+	}
+	// Looking again finds the same: nothing changed.
+	if again := a.apps.look(); !slices.EqualFunc(again, a.apps.here, sameApp) {
+		t.Errorf("a second look found something else: %+v", again)
+	}
+	// In a folder macOS asks about, the card in it isn't opened.
+	desk := filepath.Join(home, "Desktop", "Paint Box.app")
+	if err := os.CopyFS(desk, os.DirFS(filepath.Join(home, "Applications", "Paint Box.app"))); err != nil {
+		t.Fatal(err)
+	}
+	if cardOf(desk) != nil {
+		t.Error("a card on the Desktop was opened")
+	}
+}
+
+func TestAnAppIsSwitchedOnAndOff(t *testing.T) {
+	b := newPaintBench(t, paintCard)
+	s := b.a.apps
+	ids := func(s *AppStore) (out []string) {
+		for _, c := range s.tools() {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+	if fmt.Sprint(ids(s)) != "[paint_box]" {
+		t.Fatalf("switched on: %v", ids(s))
+	}
+	v := s.View()[0]
+	if v.Name != "Paint Box" || v.Version != "2.5" || v.Where != "~/Apps/Paint Box" || !v.On || v.Known || !v.Fenced || fmt.Sprint(v.Free, v.Asks, v.Each) != "[colours tint sketch printers] [albums hang] [print]" {
+		t.Errorf("%+v", v)
+	}
+	if err := s.Switch("paint_box", false); err != nil || len(s.tools()) != 0 {
+		t.Errorf("off: %v, %v", err, ids(s))
+	}
+	if err := s.Switch("nope", true); err == nil {
+		t.Error("an app that isn't here was switched on")
+	}
+	if err := s.Switch("paint_box", true); err != nil {
+		t.Fatal(err)
+	}
+	// It's kept, for the app where it was: at another place it's asked for again.
+	next := NewAppStore(b.a, b.a.dataDir)
+	next.here = next.look()
+	if fmt.Sprint(ids(next)) != "[paint_box]" {
+		t.Errorf("after a restart: %v", ids(next))
+	}
+	next.here[0].path = filepath.Join(b.home, "Elsewhere", "Paint Box")
+	if len(next.tools()) != 0 {
+		t.Error("the app is somewhere else now, and still on")
+	}
+	// Without its printer part it does the rest.
+	if err := os.Remove(filepath.Join(b.app, "printer")); err != nil {
+		t.Fatal(err)
+	}
+	b.look()
+	if v := s.View()[0]; v.Why != "Its printer part isn't there." || len(v.Each) != 0 || strings.Contains(s.tools()[0].Def, "print pictures") {
+		t.Errorf("without its printer part: %+v", v)
+	}
+	if res, _, bad := toolCall(t, b.ts, "paint_box", `{"action": "print", "to": "Attic", "note": "hi"}`); !bad || !strings.Contains(res, "Paint Box's print can't work here now, so nothing was done. Its printer part isn't there.") {
+		t.Error(res)
+	}
+	// A chat that has it says what's the matter now, whatever that is.
+	if err := s.Switch("paint_box", false); err != nil {
+		t.Fatal(err)
+	}
+	if res, shown, bad := toolCall(t, b.ts, "paint_box", `{"action": "colours"}`); !bad || !strings.Contains(res, "switched Paint Box off for models") || shown != "Paint Box is switched off for models" {
+		t.Error(res, shown)
+	}
+	s.here = nil
+	if res, _, bad := toolCall(t, b.ts, "paint_box", `{"action": "colours"}`); !bad || !strings.Contains(res, "isn't on this computer any more, so nothing was done") {
+		t.Error(res)
+	}
+}
+
+// A look that takes its time holds nobody up.
+func TestLookingForAppsHoldsNobodyUp(t *testing.T) {
+	quietApps(t)
+	t.Setenv("HOME", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.apps.lookSoon(time.Second)
+	if a.apps.looking != nil || !a.apps.looked.IsZero() {
+		t.Fatal("it looked before Chimera started")
+	}
+	hold, n := make(chan struct{}), 0
+	runningPrograms = func() []string { n++; <-hold; return nil }
+	a.apps.Start()
+	at := time.Now()
+	if a.apps.tools() != nil || a.apps.View() == nil || time.Since(at) > time.Second {
+		t.Errorf("asking for the tools took %v", time.Since(at))
+	}
+	at = time.Now()
+	a.apps.lookSoon(100 * time.Millisecond)
+	if d := time.Since(at); d < 90*time.Millisecond || d > 2*time.Second {
+		t.Errorf("a chat that starts waited %v", d)
+	}
+	close(hold)
+	a.apps.lookSoon(5 * time.Second)
+	a.apps.lookSoon(5 * time.Second) // found a moment ago: not again
+	a.apps.mu.Lock()
+	defer a.apps.mu.Unlock()
+	if a.apps.looked.IsZero() || n != 1 {
+		t.Errorf("looked %d times, last at %v", n, a.apps.looked)
+	}
+}
+
+func TestTheAppsRoutes(t *testing.T) {
+	b := newPaintBench(t, paintCard)
+	mux := http.NewServeMux()
+	b.a.appsRoutes(mux)
+	do := func(method, path, body string) (int, string) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w.Code, w.Body.String()
+	}
+	if code, body := do("GET", "/api/apps", ""); code != 200 || !strings.Contains(body, `"id":"paint_box"`) || !strings.Contains(body, `"on":true`) {
+		t.Error(code, body)
+	}
+	if code, body := do("POST", "/api/apps/paint_box", `{"on": false}`); code != 200 || !strings.Contains(body, `"on":false`) {
+		t.Error(code, body)
+	}
+	for path, body := range map[string]string{"/api/apps/nope": `{"on": true}`, "/api/apps/paint_box": `{}`} {
+		if code, said := do("POST", path, body); code != 404 && code != 400 {
+			t.Error(path, code, said)
+		}
+	}
+	if _, off, _ := b.a.apps.get("paint_box"); !off {
+		t.Error("an empty body switched it on")
+	}
+}
+
+// ---------- reading a call ----------
+
+func TestAnAppsCallIsReadAsItWasMeant(t *testing.T) {
+	b := newPaintBench(t, paintCard)
+	h, _, _ := b.a.apps.get("paint_box")
+	for _, c := range []struct{ given, want string }{
+		{`{"action": "tint", "picture": "beach.png", "colour": "orange"}`, "tint colour=orange picture=beach.png"},
+		{`{"action": "tint", "file": "beach.png", "color": "orange", "size": "12 px", "bold": "yes", "finish": "Glossy"}`, "tint bold=true colour=orange finish=glossy picture=beach.png size=12"},
+		{`{"Action": "wash", "picturePath": "", "picture": "./beach.png"}`, "tint picture=beach.png"},
+		{`"{\"action\": \"tint\", \"picture\": \"beach.png\"}"`, "tint picture=beach.png"},
+		{`{"action": "tint", "params": {"picture": "beach.png", "colour": ""}}`, "tint picture=beach.png"},
+		{`{"tint": {"picture": "beach.png"}}`, "tint picture=beach.png"},
+		{`{"tint": "beach.png"}`, "tint picture=beach.png"},
+		{`{"action": "tint", "img": "beach.png"}`, "tint picture=beach.png"},
+		{`{"action": "paint_box.tint", "picture": ["beach.png"]}`, "tint picture=beach.png"},
+		{`{"operation": "colours"}`, "colours"},
+		{`{"action": "colours", "size": 3, "why": "to see"}`, "colours left:size left:why"},
+		{`colours`, "colours"},
+		{`{"action": "albums"}`, "albums"},
+		{`{"action": "hang", "album": "Trip", "layers": "[{\"title\": \"Sea\", \"file\": \"beach.png\", \"at\": 0.10}]"}`, `hang album=Trip layers=[{"at":0.10,"file":"FOLDER/beach.png","title":"Sea"}]`},
+		{`{"action": "hang", "album": "Trip", "layers": {"title": "Sea"}}`, `hang album=Trip layers=[{"title":"Sea"}]`},
+		{`{"action": "print", "to": "Attic", "note": ["one", "two"]}`, "print note=one|two to=Attic"},
+		{`{"action": "print", "to": "Attic", "files": "beach.png", "note": ""}`, "print pictures=beach.png to=Attic"},
+	} {
+		call := &appCall{ts: b.ts, h: h, card: h.card, vals: map[string]appVal{}}
+		words, _ := call.read(context.Background(), json.RawMessage(c.given))
+		if words != "" {
+			t.Errorf("%s: %s", c.given, words)
+			continue
+		}
+		got := []string{call.act.Name}
+		var vals []string
+		for k, v := range call.vals {
+			vals = append(vals, k+"="+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(v.text, b.folder+"/", map[bool]string{true: "FOLDER/", false: ""}[k == "layers"]), "\n", "|"), b.folder, "FOLDER"))
+		}
+		slices.Sort(vals)
+		got = append(got, vals...)
+		for _, l := range call.left {
+			got = append(got, "left:"+l)
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s\nread as %s\nwant    %s", c.given, s, c.want)
+		}
+	}
+}
+
+func TestAnAppsCallGoneWrongSaysHow(t *testing.T) {
+	b := newPaintBench(t, paintCard)
+	b.put("Documents/Chimera/My chat/sub/x.txt", "x")
+	for _, c := range []struct{ given, says, shown string }{
+		{`{}`, `Nothing was done: say which action. Its actions are colours, tint, sketch, albums, hang, printers and print. Like {"action": "colours"}.`, "Paint Box: asked without an action"},
+		{`{"action": "frame"}`, `Nothing was done: Paint Box has no action "frame". Its actions are`, "Paint Box: asked for an action it hasn't"},
+		{`{"action": "tint"}`, `Nothing was done: tint needs picture. Like {"action": "tint", "picture": "..."}.`, "Paint Box: asked without picture"},
+		{`{"action": "tint", "picture": "beach.png", "finish": "matt"}`, `Nothing was done: finish can be flat or glossy, not "matt".`, "Paint Box: couldn't use its finish"},
+		{`{"action": "tint", "picture": "beach.png", "size": "big"}`, `Nothing was done: size has to be a number, not`, "Paint Box: couldn't use its size"},
+		{`{"action": "tint", "picture": "notes.md"}`, "Nothing was done: Paint Box takes png here, not `notes.md`.", "Paint Box: tint: it can't use that kind of file"},
+		{`{"action": "tint", "picture": "beech.png"}`, "`beech.png`", ""},
+		{`{"action": "tint", "picture": "sub"}`, "`sub` is a folder", ""},
+		{`{"action": "tint", "picture": "beach.png", "save_as": "../../x.png"}`, `Nothing was done: save_as has to be a name in this chat's folder`, "Paint Box: couldn't use its save_as"},
+		{`{"action": "hang", "album": "Trip", "layers": "blue"}`, `Nothing was done: layers has to be a list, [{...}, {...}]. Like {"action": "hang", "album": "...", "layers": [{...}]}.`, ""},
+		{`{"action": "print", "to": "Attic"}`, `Nothing was done: print needs pictures or note. Like {"action": "print", "to": "...", "pictures": ["..."]}.`, ""},
+		{`{"action": "print", "to": "Attic", "note": "hi", "pictures": ["beach.png"]}`, `Nothing was done: print takes pictures or note, not both at once: call it once for each.`, ""},
+		{`{"action": "tint", "picture": "beach.png"`, `Nothing was done: its arguments couldn't be read:`, "Paint Box: couldn't read what was asked"},
+	} {
+		res, shown, bad, asked := b.call("paint_box", c.given)
+		if !bad || !strings.Contains(res, c.says) || c.shown != "" && shown != c.shown || len(asked) != 0 {
+			t.Errorf("%s\n%q\n%s\nasked %d", c.given, res, shown, len(asked))
+		}
+	}
+}
+
+// ---------- asking ----------
+
+func TestAnAppAsksByWhatItDoes(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	ok := func(args string) (string, []Ask) {
+		t.Helper()
+		res, shown, bad, asked := b.call("paint_box", args)
+		if bad {
+			t.Fatalf("%s: %s (%s)", args, res, shown)
+		}
+		return res, asked
+	}
+	if _, asked := ok(`{"action": "colours"}`); len(asked) != 0 {
+		t.Errorf("telling of itself: %+v", asked)
+	}
+	if _, asked := ok(`{"action": "tint", "picture": "beach.png"}`); len(asked) != 0 {
+		t.Errorf("a new file in the chat's folder: %+v", asked)
+	}
+	// The person's own work: once a chat.
+	b.answer = "once"
+	_, asked := ok(`{"action": "albums"}`)
+	if len(asked) != 1 || asked[0].Title != "Let Fake Flash see your albums in Paint Box?" || asked[0].Yes != "Allow in this chat" || asked[0].Always == "" || asked[0].Chat != "" || fmt.Sprint(asked[0].Lines) != "[A yes lets it see any of them, for the rest of this chat.]" {
+		t.Fatalf("reading: %+v", asked)
+	}
+	if res, asked := ok(`{"action": "albums", "album": "Trip"}`); len(asked) != 0 || res != "albums: Trip" {
+		t.Errorf("reading again: %q, %+v", res, asked)
+	}
+	// Changing it: each time, or once a chat.
+	hang := `{"action": "hang", "album": "Trip “2026”", "layers": [{"title": "Sea", "link": "https://example.com/?q=1"}, {"title": "Sky"}]}`
+	_, asked = ok(hang)
+	if len(asked) != 1 || asked[0].Title != "Let Fake Flash hang 2 layers in the album “Trip 2026” in Paint Box?" || asked[0].Yes != "Hang them" || asked[0].Chat != "Paint Box: put pictures in an album, without asking again" || asked[0].Always != "" ||
+		fmt.Sprint(asked[0].Lines) != "[Layers: Sea, Sky Links in them: https://example.com/?q=1]" {
+		t.Fatalf("changing: %+v", asked)
+	}
+	b.answer = "chat"
+	if _, asked := ok(hang); len(asked) != 1 {
+		t.Errorf("a yes for once held for more: %+v", asked)
+	}
+	if _, asked := ok(hang); len(asked) != 0 {
+		t.Errorf("allowed in this chat, and asked again: %+v", asked)
+	}
+	// Sending: every time, all of it shown, with no way to say yes for more.
+	b.answer = "once"
+	print := `{"action": "print", "to": "attic", "note": "Dear all,\nit's ready."}`
+	for range 2 {
+		_, asked := ok(print)
+		if len(asked) != 1 || asked[0].Title != "Let Fake Flash print “Dear all, it's ready.” on “Attic”?" || asked[0].Code != "Dear all,\nit's ready." || asked[0].Chat != "" || asked[0].Always != "" || asked[0].Yes != "Print it" ||
+			fmt.Sprint(asked[0].Lines) != "[To: Attic (upstairs, 7F) With Paint Box. What was sent can't be called back.]" {
+			t.Fatalf("sending: %+v", asked)
+		}
+	}
+	// A file from elsewhere is in that one question, not in one before it.
+	if _, asked := ok(`{"action": "print", "to": "Hall", "pictures": ["~/Downloads/photo.png", "beach.png"]}`); len(asked) != 1 || asked[0].Title != "Let Fake Flash print 2 files on “Hall”?" || !strings.Contains(fmt.Sprint(asked[0].Lines), "Pictures: ~/Downloads/photo.png (") || !strings.Contains(fmt.Sprint(asked[0].Lines), "beach.png (") {
+		t.Errorf("sending files: %+v", asked)
+	}
+	// In a chat that has read the web it's said, and an older yes doesn't hold there.
+	b.ts.webSeen = true
+	if _, asked := ok(print); len(asked) != 1 || !strings.Contains(fmt.Sprint(asked[0].Lines), "words meant to steer a model") {
+		t.Errorf("after the web: %+v", asked)
+	}
+	b.ts.webSeen = false
+	// A no is a no, and the program isn't started.
+	b.answer = "no"
+	_ = os.Remove(filepath.Join(b.keep, "got.json"))
+	res, shown, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "note": "Never"}`)
+	if !bad || len(asked) != 1 || !strings.Contains(res, "The person said no, so nothing was done.") || shown != "Paint Box, print to `Hall`: you said no" || fileExists(filepath.Join(b.keep, "got.json")) {
+		t.Errorf("a no: %q %q %d", res, shown, len(asked))
+	}
+	// An Offline chat sends nothing, and nobody is asked.
+	b.ts.offline = true
+	if res, _, bad, asked := b.call("paint_box", print); !bad || len(asked) != 0 || !strings.Contains(res, "This chat is Offline") {
+		t.Errorf("Offline: %q %+v", res, asked)
+	}
+	// What was done past the chat's folder is kept.
+	var kept []string
+	for _, k := range b.kept() {
+		kept = append(kept, k.What+" | "+k.Answer)
+	}
+	s := regexp.MustCompile(`, [0-9a-f]{8} `).ReplaceAllString(strings.Join(kept, "\n"), ", SUM ")
+	for _, want := range []string{"Paint Box, albums | yes, in this chat", "Paint Box, hang `Trip “2026”` | yes, once", "Paint Box, print to `Attic` | yes, once", "Paint Box, print 2 files to `Hall` (~/Downloads/photo.png, beach.png) | yes, once", "Paint Box, print to `Hall`, SUM | no"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("kept, without %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "tint") || strings.Contains(s, "Never") {
+		t.Errorf("kept:\n%s", s)
+	}
+}
+
+// A file from past the chat's folder is asked for like any other, and what's closed stays closed.
+func TestAnAppGetsOnlyFilesTheModelMayRead(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	_, shown, bad, asked := b.call("paint_box", `{"action": "tint", "picture": "~/Downloads/photo.png"}`)
+	if bad || len(asked) != 1 || !strings.Contains(fmt.Sprint(asked[0].Lines), "use photo.png in Paint Box") || !strings.Contains(shown, "made `photo-tinted.png`") {
+		t.Errorf("asked %+v, %s", asked, shown)
+	}
+	b.answer = "no"
+	_ = os.Remove(filepath.Join(b.keep, "got.json"))
+	b.put("Pictures/other.png", "x")
+	if res, _, bad, asked := b.call("paint_box", `{"action": "tint", "picture": "~/Pictures/other.png"}`); !bad || len(asked) != 1 || !strings.Contains(res, "The person said no") {
+		t.Errorf("a no: %q", res)
+	}
+	b.put(".ssh/key.png", "x")
+	for _, call := range []string{`{"action": "tint", "picture": "~/.ssh/key.png"}`, `{"action": "hang", "album": "a", "layers": [{"file": "~/.ssh/id_rsa"}]}`, `{"action": "print", "to": "Hall", "pictures": ["~/.ssh/id_rsa"]}`} {
+		if res, _, bad, asked := b.call("paint_box", call); !bad || len(asked) != 0 || !strings.Contains(res, "closed") && !strings.Contains(res, "keys") {
+			t.Errorf("%s: %q, asked %d", call, res, len(asked))
+		}
+	}
+	// For something that's sent, the file is in the one question. That one isn't there is told only once the person
+	// lets it look.
+	if res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": ["~/Documents/project/nothere.png"]}`); !bad || len(asked) != 1 || !strings.Contains(res, "The person said no") {
+		t.Errorf("a file that isn't there: %q, asked %d", res, len(asked))
+	}
+	if fileExists(filepath.Join(b.keep, "got.json")) {
+		t.Error("the program was started")
+	}
+	// With nobody to ask, what needs a yes isn't done.
+	b.ts.permits = nil
+	if res, _, bad, _ := b.call("paint_box", `{"action": "albums"}`); !bad || !strings.Contains(res, "nobody") {
+		t.Errorf("nobody there: %q", res)
+	}
+}
+
+// Who is meant is found in the app's own list, by its key: the one in the question is the one that gets it.
+func TestTheOneAskedAboutIsTheOneTheAppGets(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	send := func(to string) (string, string, []Ask) {
+		_ = os.Remove(filepath.Join(b.keep, "got.json"))
+		res, shown, _, asked := b.call("paint_box", `{"action": "print", "note": "hi", "to": `+plainJSON(to)+`}`)
+		if len(asked) == 0 {
+			if fileExists(filepath.Join(b.keep, "got.json")) {
+				t.Errorf("%q went out with no question", to)
+			}
+			return res, shown, nil
+		}
+		return res, strings.Join(b.got().Argv, " "), asked
+	}
+	for _, to := range []string{"Attic", "attic", "7f", "att"} {
+		if res, argv, _ := send(to); res != "Printed." || argv != "--print k-attic -" {
+			t.Errorf("%q: %q, %q", to, res, argv)
+		}
+	}
+	if res, _, asked := send("Cellar"); len(asked) != 0 || res != "Nothing was done: Paint Box knows no \"Cellar\". These are there:\n- Attic, upstairs\n- Hall, downstairs\nCall print again with one of these names." {
+		t.Errorf("no such name: %q", res)
+	}
+	b.printers(`[{"name": "Attic", "short": "7F", "key": "k-1", "room": "up"}, {"name": "Attic", "short": "9A", "key": "k-2", "room": "down"}, {"name": "--all\nx", "short": "x1", "key": "--all", "room": "up"}]`)
+	if res, _, asked := send("Attic"); len(asked) != 0 || !strings.Contains(res, `2 go by the name "Attic": Attic (upstairs, 7F); Attic (downstairs, 9A).`) {
+		t.Errorf("two of one name: %q", res)
+	}
+	if res, argv, _ := send("9A"); res != "Printed." || argv != "--print k-2 -" {
+		t.Errorf("by its short name: %q, %q", res, argv)
+	}
+	if res, _, asked := send("x1"); len(asked) != 0 || !strings.Contains(res, "gives no way to name") {
+		t.Errorf("a key that reads as an option: %q", res)
+	}
+	b.printers(`[]`)
+	if res, _, _ := send("Attic"); res != "Nothing was done. There's no printer on now." {
+		t.Errorf("an empty list: %q", res)
+	}
+}
+
+// ---------- running ----------
+
+func TestAnAppsProgramRunsInItsFence(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	t.Setenv("SECRET_TOKEN", "abc")
+	secret := filepath.Join(b.a.dataDir, "config.json")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beach := filepath.Join(b.folder, "beach.png")
+	b.put("Apps/Paint Box/peek.txt", secret+"\n"+beach)
+	res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "peek"}`)
+	if bad || !strings.Contains(res, "config.json couldn't") || !strings.Contains(res, "beach.png could") {
+		t.Errorf("reading: %q", res)
+	}
+	b.put("Apps/Paint Box/peek.txt", secret)
+	if res, _, _, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "scribble"}`); !strings.Contains(res, "config.json couldn't") {
+		t.Errorf("writing: %q", res)
+	}
+	g := b.got()
+	if g.Env["SECRET_TOKEN"] != "" || g.Env["HOME"] != b.keep || g.Env["BRUSHES"] != filepath.Join(b.app, "brushes") || !strings.HasPrefix(g.Env["TMPDIR"], filepath.Join(b.a.dataDir, "app-runs")) || !strings.HasPrefix(g.Cwd, filepath.Join(b.a.dataDir, "app-runs")) {
+		t.Errorf("its settings: %+v in %s", g.Env, g.Cwd)
+	}
+	if fmt.Sprintf("%q", g.Argv) != `["--by" "Fake Flash in Chimera" "--colour" "scribble"]` {
+		t.Errorf("its arguments: %q", g.Argv)
+	}
+	if left, _ := os.ReadDir(filepath.Join(b.a.dataDir, "app-runs")); len(left) != 0 {
+		t.Errorf("%d runs were left behind", len(left))
+	}
+	// No network, until the card asks for this computer's; Chimera's own ports stay closed then too.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	own, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	port, ownPort := ln.Addr().(*net.TCPAddr).Port, own.Addr().(*net.TCPAddr).Port
+	b.a.uiPort = ownPort
+	b.put("Apps/Paint Box/ports.txt", fmt.Sprintf("%d %d", port, ownPort))
+	call := `{"action": "colours", "colour": "call"}`
+	if res, _, _, _ := b.call("paint_box", call); !strings.Contains(res, fmt.Sprintf("%d couldn't", port)) || !strings.Contains(res, fmt.Sprintf("%d couldn't", ownPort)) {
+		t.Errorf("with no network: %q", res)
+	}
+	if runtime.GOOS != "darwin" { // the Mac's fence alone tells ports apart
+		return
+	}
+	b.card(strings.Replace(paintCard, `"fence": {"read": ["{app}"]}`, `"fence": {"net": "this computer"}`, 1))
+	b.look()
+	if res, _, _, _ := b.call("paint_box", call); !strings.Contains(res, fmt.Sprintf("%d could", port)) || strings.Contains(res, fmt.Sprintf("%d couldn't", port)) || !strings.Contains(res, fmt.Sprintf("%d couldn't", ownPort)) {
+		t.Errorf("with this computer's: %q", res)
+	}
+	// On the Mac it can't open another app, or script one, either.
+	r := &appRun{c: &appCall{ts: b.ts, card: &appCard{}}, a: &appAction{Effect: appMakes}}
+	if rules := r.macRules("this computer"); !strings.Contains(rules, `(literal "/usr/bin/open")`) || !strings.Contains(rules, "(deny appleevent-send)") || !strings.Contains(rules, `(deny network-outbound (require-not (remote ip "localhost:*")))`) {
+		t.Error(rules)
+	}
+	r.a.Effect = appOpens
+	if rules := r.macRules(""); strings.Contains(rules, "/usr/bin/open") {
+		t.Error(rules)
+	}
+}
+
+// With no fence on a computer, an app that needs one isn't offered, unless its owner runs Heads without.
+func TestAnAppThatNeedsAFenceHasOne(t *testing.T) {
+	quietApps(t)
+	b := newPaintBench(t, paintCard)
+	h, _, _ := b.a.apps.get("paint_box")
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	if canSandbox() {
+		t.Setenv("PATH", path)
+		t.Skip("this computer's sandbox can't be hidden")
+	}
+	if works, why := b.a.apps.worksAt(h.card, h.path); len(works) != 0 || !strings.Contains(why, "no fence") {
+		t.Errorf("works %v, %q", works, why)
+	}
+	c := &appCall{ts: b.ts, h: h, card: h.card, vals: map[string]appVal{}}
+	r := &appRun{c: c, a: h.card.action("colours")}
+	if _, _, ok := r.fenced("/bin/sh", nil); ok {
+		t.Error("it would run with no fence")
+	}
+	b.a.updateConfig(func(c *Config) { c.UnsandboxedHeads = true })
+	if argv, _, ok := r.fenced("/bin/sh", []string{"-c", "x"}); !ok || argv[0] != "/bin/sh" {
+		t.Errorf("its owner said yes: %v %v", ok, argv)
+	}
+}
+
+func TestAValueOfAModelsIsNeverAnOption(t *testing.T) {
+	b := newPaintBench(t, paintCard)
+	h, _, _ := b.a.apps.get("paint_box")
+	args := func(act string, vals map[string]appVal) ([]string, string) {
+		r := &appRun{c: &appCall{ts: b.ts, h: h, card: h.card, vals: vals}, a: h.card.action(act), dir: "/run", out: "/run/out"}
+		return r.args()
+	}
+	for _, bad := range []string{"--delete-everything", "-x", "a\x00b"} {
+		if _, why := args("tint", map[string]appVal{"colour": {text: bad}}); why == "" {
+			t.Errorf("%q went through", bad)
+		}
+	}
+	if out, why := args("tint", map[string]appVal{"colour": {text: "red; rm -rf ~ && $(id) `id`"}}); why != "" || fmt.Sprintf("%q", out[len(out)-1]) != "\"red; rm -rf ~ && $(id) `id`\"" {
+		t.Errorf("one argument as it is: %q %s", out, why)
+	}
+	// Each file is an argument; what wasn't given has none, and neither has what this action doesn't take.
+	files := []appFile{{full: "/a/one.png"}, {full: "/a/-two.png"}}
+	if out, _ := args("print", map[string]appVal{"to": {text: "k"}, "pictures": {text: "x", files: files}, "colour": {text: "red"}}); strings.Join(out[2:], " ") != "--print k /a/one.png /a/-two.png" {
+		t.Errorf("%q", out)
+	}
+	// Through the tool itself.
+	if res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "--by=me"}`); !bad || !strings.Contains(res, `“--by=me” can't begin with a dash.`) {
+		t.Error(res)
+	}
+	// A name for the new file from what the model gave stays a name.
+	for given, want := range map[string]string{"../../etc/passwd": "etc-passwd-tinted.png", "a/b": "a-b-tinted.png", "…": "file-tinted.png", "-rf": "rf-tinted.png"} {
+		r := &appRun{c: &appCall{ts: b.ts, h: h, card: h.card, vals: map[string]appVal{"picture": {text: given}}}, a: h.card.action("tint"), out: "/run/out"}
+		if got := r.newFile(); filepath.Dir(got) != "/run/out" || strings.HasPrefix(filepath.Base(got), "-") {
+			t.Errorf("%q makes %s, want %s", given, got, want)
+		}
+	}
+}
+
+func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	tint := func(more string) (string, string, bool) {
+		t.Helper()
+		res, shown, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png"`+more+`}`)
+		return res, shown, bad
+	}
+	res, shown, bad := tint("")
+	if bad || shown != "Paint Box, tint `beach.png`, made `beach-tinted.png`" || !strings.HasPrefix(res, "Washed it.\nNow in this chat's folder: beach-tinted.png (") || b.read("Documents/Chimera/My chat/beach-tinted.png") != "PNG" {
+		t.Errorf("%q\n%s", res, shown)
+	}
+	if len(b.made) != 1 || b.made[0].Path != "beach-tinted.png" || b.made[0].By != "Paint Box" || b.made[0].Name != "beach-tinted.png" {
+		t.Errorf("on the reply: %+v", b.made)
+	}
+	// Never over what's there.
+	if res, _, _ := tint(""); !strings.Contains(res, "beach-tinted-2.png") {
+		t.Errorf("again: %q", res)
+	}
+	for given, want := range map[string]string{"warm.png": "warm.png", "warm": "warm-2.png", "new/warm.jpg": "new/warm.png", "beach.png": "beach-2.png"} {
+		if res, _, bad := tint(`, "save_as": "` + given + `"`); bad || !fileExists(filepath.Join(b.folder, want)) && !strings.Contains(res, "warm") {
+			t.Errorf("save_as %s: %q", given, res)
+		}
+	}
+	if !fileExists(filepath.Join(b.folder, "new", "warm.png")) || b.read("Documents/Chimera/My chat/beach.png") == "PNG" {
+		t.Error("a new folder, or a file written over")
+	}
+	// What belongs together is numbered together.
+	b.put("Documents/Chimera/My chat/song.wav", "x")
+	b.put("Documents/Chimera/My chat/song stems/drums.wav", "x")
+	b.put("Documents/Chimera/My chat/looks/song.png", "x")
+	c := &appCall{ts: b.ts}
+	if got := fmt.Sprint(c.names(b.folder, []string{"song.paint", "song.wav", "other.wav", "song stems/drums.wav", "song stems/bass.wav", "looks/song.png", "looks/other.png"})); got != "[song-2.paint song-2.wav other.wav song stems-2/drums.wav song stems-2/bass.wav looks/song-2.png looks/other.png]" {
+		t.Error(got)
+	}
+	c.where = "new"
+	if got := fmt.Sprint(c.names(b.folder, []string{"song.wav", "warm.png", "looks/a.png"})); got != "[new/song.wav new/warm-2.png looks/a.png]" {
+		t.Error(got)
+	}
+	// A file that comes there in the meantime stays as it is, and a link isn't moved in.
+	made := filepath.Join(b.a.dataDir, "made.wav")
+	for i, want := range []string{"song-3.wav", ""} {
+		b.put("Documents/Chimera/My chat/song-2.wav", "x")
+		_ = os.Remove(made)
+		if i == 0 {
+			_ = os.WriteFile(made, []byte("new"), 0o600)
+		} else {
+			_ = os.Symlink("/etc/hosts", made)
+		}
+		got, err := putNew(b.folder, "song.wav", made)
+		if got != want || (err == nil) != (want != "") || b.read("Documents/Chimera/My chat/song.wav") != "x" {
+			t.Errorf("put at %q: %v", got, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(b.folder, "song*.wav")); len(left) != 3 {
+		t.Errorf("left there: %v", left)
+	}
+	// Links and hidden files aren't taken, and what it wrote elsewhere stays there.
+	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: more/a.png") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
+		t.Errorf("links: %q", res)
+	}
+	if res, _, bad := tint(`, "colour": "many"`); !bad || !strings.Contains(res, "it made more than 40 files") {
+		t.Errorf("too many: %q", res)
+	}
+	if res, _, bad := tint(`, "colour": "nothing"`); !bad || !strings.Contains(res, "Paint Box said it was done, but it made no file.") {
+		t.Errorf("nothing: %q", res)
+	}
+	// A folder of parts is told of, and not shown one by one.
+	b.made = nil
+	if res, shown, _ := tint(`, "colour": "set"`); len(b.made) != 0 || !strings.Contains(res, "part 0.png (3 bytes), part 1.png") || !strings.HasSuffix(shown, "made `part 0.png` and 5 more") {
+		t.Errorf("a set: %q %s, %d shown", res, shown, len(b.made))
+	}
+	// A picture to look at goes in a folder of its own, not on the reply.
+	res, shown, _, _ = b.call("paint_box", `{"action": "sketch"}`)
+	if shown != "Paint Box, sketch" || !strings.Contains(res, "The picture is looks/sketch.png") || len(b.made) != 0 || !fileExists(filepath.Join(b.folder, "looks", "sketch.png")) {
+		t.Errorf("to look at: %q %s", res, shown)
+	}
+	// A chat with no folder gets one, once there's something to put in it.
+	folders := 0
+	b.ts.folder = ""
+	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch"}`); !bad || !strings.Contains(res, "This chat has no folder for what Paint Box would make") {
+		t.Errorf("no folder: %q", res)
+	}
+	b.ts.makeFolder = func() (string, error) {
+		folders++
+		dir := filepath.Join(b.home, "Documents", "Chimera", "New")
+		return dir, os.MkdirAll(dir, 0o755)
+	}
+	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch", "colour": "nothing"}`); !bad || folders != 0 {
+		t.Errorf("a folder for nothing: %q, %d", res, folders)
+	}
+	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch"}`); bad || folders != 1 || b.read("Documents/Chimera/New/looks/sketch.png") != "PNG" {
+		t.Errorf("a new folder: %q, %d", res, folders)
+	}
+}
+
+func TestWhatAnAppSaysIsReadWithCare(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	res, _, _, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "paths"}`)
+	if !strings.HasPrefix(res, "It's in x.png, from beach.png") || strings.ContainsAny(res, "\x1b\x07\u202e") || strings.Contains(res, b.home) || strings.Contains(res, "app-runs") || !strings.Contains(res, "Note: Kept its folder") || !strings.HasSuffix(res, "Look at it.") {
+		t.Errorf("%q", res)
+	}
+	if res, shown, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "oragne"}`); !bad || res != "Paint Box didn't do it: There's no colour \"oragne\". Did you mean orange?" || !strings.HasSuffix(shown, ": it didn't work") {
+		t.Errorf("its own words: %q %q", res, shown)
+	}
+	if res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "crash"}`); !bad || res != "Paint Box didn't do it: it ended without an answer (exit code 3). The last it said: Traceback: no brushes left" {
+		t.Errorf("a crash: %q", res)
+	}
+	if res, _, _, _ := b.call("paint_box", `{"action": "colours", "size": 4}`); !strings.HasSuffix(res, "\n(size was left out: colours takes colour.)") {
+		t.Errorf("what it doesn't take: %q", res)
+	}
+	// Other ways of answering.
+	for _, c := range []struct {
+		ans  appAnswer
+		out  string
+		errs string
+		exit int
+		ok   bool
+		say  string
+	}{
+		{appAnswer{}, "{\n \"ok\": true,\n \"say\": \"over\\nlines\"\n}\n", "", 0, true, "over\nlines"},
+		{appAnswer{OK: "done.well", Say: "message"}, `{"done": {"well": true}, "message": "Yes"}`, "", 0, true, "Yes"},
+		{appAnswer{}, `{"ok": "true", "say": "x"}`, "", 0, false, "x"},
+		{appAnswer{}, `{"ok": false}`, "boom", 1, false, "it ended without an answer (exit code 1). The last it said: boom"},
+		{appAnswer{}, `nothing of use`, "", 0, false, "it ended without an answer (exit code 0). The last it said: nothing of use"},
+		{appAnswer{Kind: "text"}, "Waiting...\nSent it.\n", "", 0, true, "Sent it."},
+		{appAnswer{Kind: "text"}, "Waiting...\n", "no answer there", 1, false, "Waiting...\nno answer there"},
+		{appAnswer{Each: "{a}: {b}"}, `[{"a": 1, "b": true}, {"a": "x\u202e"}]`, "", 0, true, "- 1: true\n- x:"},
+		{appAnswer{Each: "{a}", None: "none"}, `[]`, "", 0, true, "none"},
+		{appAnswer{Each: "{a}"}, `{"a": 1}`, "", 0, false, `it ended without an answer (exit code 0). The last it said: {"a": 1}`},
+	} {
+		if said := c.ans.read([]byte(c.out), c.errs, c.exit); said.ok != c.ok || strings.TrimSpace(said.say) != c.say {
+			t.Errorf("%q: %v %q, want %v %q", c.out, said.ok, said.say, c.ok, c.say)
+		}
+	}
+}
+
+func TestAnAppsCallStops(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	alive := func() bool {
+		raw, err := os.ReadFile(filepath.Join(b.keep, "child.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return exec.Command("ps", "-p", strings.TrimSpace(string(raw))).Run() == nil
+	}
+	slow := json.RawMessage(`{"action": "tint", "picture": "beach.png", "colour": "slow"}`)
+	ctx, stop := context.WithCancel(context.Background())
+	ran := false
+	go func() {
+		for range 100 {
+			time.Sleep(50 * time.Millisecond)
+			if fileExists(filepath.Join(b.keep, "child.txt")) {
+				time.Sleep(200 * time.Millisecond)
+				ran = alive()
+				break
+			}
+		}
+		stop()
+	}()
+	at := time.Now()
+	res, shown, bad := b.ts.run(ctx, "paint_box", slow)
+	if d := time.Since(at); !bad || d > 10*time.Second || !strings.Contains(res, "it was stopped") || !strings.HasSuffix(shown, "it didn't work") {
+		t.Errorf("stopped after %v: %q %s", d, res, shown)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !ran || alive() {
+		t.Errorf("what it started ran %v, and goes on %v", ran, alive())
+	}
+	if s := strings.Join(b.said, "\n"); !strings.Contains(s, "Working in Paint Box (tint)…") || !strings.Contains(s, "Working in Paint Box (tint): mixing 40%…") {
+		t.Errorf("the status line: %s", s)
+	}
+	// Its time.
+	b.card(strings.Replace(paintCard, `"seconds": 30`, `"seconds": 1`, 1))
+	b.look()
+	at = time.Now()
+	if res, _, bad := toolCall(t, b.ts, "paint_box", string(slow)); !bad || time.Since(at) > 10*time.Second || !strings.Contains(res, "it took longer than 1s, so Chimera stopped it") && !strings.Contains(res, "it took longer than 1 s") {
+		t.Errorf("after %v: %q", time.Since(at), res)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if alive() {
+		t.Error("what it started goes on after its time")
+	}
+	// Nor does it go on when the program is done.
+	if res, _, bad := toolCall(t, b.ts, "paint_box", `{"action": "colours", "colour": "leaves"}`); bad || res != "Left something running." {
+		t.Errorf("%q", res)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if alive() {
+		t.Error("what it left running goes on")
+	}
+}
+
+// A program ends with Chimera, however Chimera ends: here Chimera is a test of its own that's killed in the middle.
+func TestAnAppsProgramEndsWithChimera(t *testing.T) {
+	const env = "CHIMERA_TEST_APP_RUNS"
+	if file := os.Getenv(env); file != "" {
+		b := newPaintBench(t, paintCard)
+		if err := os.WriteFile(file, []byte(b.keep), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "slow"}`)
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("there's no watch there")
+	}
+	needsAppFence(t)
+	file := filepath.Join(t.TempDir(), "keep.txt")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAnAppsProgramEndsWithChimera$")
+	cmd.Env = append(os.Environ(), env+"="+file, "TMPDIR="+t.TempDir())
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	pid := ""
+	for range 200 {
+		time.Sleep(50 * time.Millisecond)
+		if keep, err := os.ReadFile(file); err == nil {
+			if b, err := os.ReadFile(filepath.Join(string(keep), "child.txt")); err == nil && len(b) > 0 {
+				pid = string(b)
+				break
+			}
+		}
+	}
+	if pid == "" {
+		t.Fatal("the program never started")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	for range 60 {
+		if exec.Command("ps", "-p", pid).Run() != nil {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Error("what the app started goes on without Chimera")
+}
+
+func TestTheStatusLineKeepsUpWithAProgram(t *testing.T) {
+	var mu sync.Mutex
+	var said []string
+	say := func(s string) { mu.Lock(); defer mu.Unlock(); said = append(said, s) }
+	var l statusLine
+	l.next("a", say)
+	l.next("a", say)
+	for i := range 1000 {
+		l.next(fmt.Sprint(i), say)
+	}
+	time.Sleep(3 * appSayGap)
+	l.next("done", say)
+	l.next("late", say)
+	l.end()
+	time.Sleep(2 * appSayGap)
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(said) != "[a 999 done]" {
+		t.Errorf("said %v", said)
+	}
+}
+
+// One call at a time for an app, and each starts with its own folder.
+func TestOneCallAtATime(t *testing.T) {
+	a := &App{}
+	s := NewAppStore(a, t.TempDir())
+	leave, ok := s.turn(nil, "x", func() { t.Error("it waited for nobody") })
+	if !ok {
+		t.Fatal("no turn")
+	}
+	if _, ok := s.turn(nil, "y", func() { t.Error("another app's call was waited for") }); !ok {
+		t.Fatal("no turn for y")
+	}
+	waited, done := make(chan bool, 1), make(chan struct{})
+	go func() {
+		_, ok := s.turn(done, "x", func() { waited <- true })
+		waited <- ok
+	}()
+	<-waited
+	close(done)
+	if <-waited {
+		t.Error("a call that was stopped got its turn")
+	}
+	leave()
+	if _, ok := s.turn(nil, "x", func() { t.Error("it waited after the call was over") }); !ok {
+		t.Error("no turn after")
+	}
+}
+
+// Chimera3D's card, with the Chimera3D that's here.
+func TestChimera3DsCardInTheRealApp(t *testing.T) {
+	needsAppFence(t)
+	real := filepath.Join(homeDir(), "chimera-tools", "Chimera3D")
+	if !fileExists(filepath.Join(real, ".venv")) {
+		t.Skip("Chimera3D isn't here")
+	}
+	quietApps(t)
+	b := newDeskBench(t)
+	t.Setenv("CHIMERA3D_HOME", real)
+	b.a.apps.here = b.a.apps.look()
+	b.ts.names, b.ts.cards = []string{"list_files"}, b.a.apps.tools()
+	if len(b.ts.cards) != 1 || b.ts.cards[0].ID != "chimera3d" {
+		t.Fatalf("found %+v", b.a.apps.View())
+	}
+	res, shown, bad, asked := b.call("chimera3d", "{\"action\": \"edit\", \"commands\": \"```\\n1. add cube box 1,1,1\\nc3d color box red\\nexport away.glb\\n```\", \"save_as\": \"box\"}")
+	if bad || len(asked) != 0 || shown != "Chimera3D, edit, made `box.glb`" || !strings.Contains(res, "added cube 'box'") || !strings.Contains(res, "box.glb (3D model") || !strings.Contains(res, "Note: export was left out") || !strings.Contains(res, "looks/box.png") {
+		t.Fatalf("%q\n%s", res, shown)
+	}
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "box.glb"}`); bad || !strings.Contains(res, "size 1.00x1.00x1.00m") || !strings.Contains(res, "looks/box-look.png") {
+		t.Errorf("%q", res)
+	}
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "file": "box.glb", "commands": ["size box 2,1,1", "make it shiny"]}`); !bad || !strings.Contains(res, `line 2, "make it shiny": unknown command`) || !strings.Contains(res, "Put that line right and send all of them again.") || fileExists(filepath.Join(b.folder, "box-edited.glb")) {
+		t.Errorf("%q", res)
+	}
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "commands": "agent build a castle"}`); !bad || !strings.Contains(res, "agent can't be used here") {
+		t.Errorf("%q", res)
+	}
+}
+
+// The page's part: what Settings and Session say of an app (web/apps.js).
+func TestThePageListsTheAppsModelsMayUse(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_apps_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	} else {
+		t.Log(strings.TrimSpace(string(out)))
+	}
+}

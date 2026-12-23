@@ -46,11 +46,10 @@ type cmdRun struct {
 	exit   int           // its exit status, once exited is closed
 	ended  time.Time
 
-	port    int       // where it serves, on this computer (0: it doesn't)
-	shows   closer    // Linux: the listener that shows a server inside the fence
-	keep    *os.File  // the watchdog's
-	watch   *exec.Cmd //
-	outside func()    // Linux: the ports outside it may reach
+	port    int         // where it serves, on this computer (0: it doesn't)
+	shows   closer      // Linux: the listener that shows a server inside the fence
+	watch   *childWatch // ends it with Chimera
+	outside func()      // Linux: the ports outside it may reach
 
 	stopOnce sync.Once
 	stopped  chan struct{} // everything of it is gone
@@ -128,7 +127,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		return nil, err
 	}
 	ok = true
-	r.watch, r.keep = startWatchdog(cmd.Process.Pid)
+	r.watch = startWatchdog(cmd, "")
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {
@@ -161,12 +160,7 @@ func (r *cmdRun) tidy() {
 		r.outside()
 	}
 	r.web.close()
-	if r.watch != nil {
-		_ = r.watch.Process.Kill()
-	}
-	if r.keep != nil {
-		_ = r.keep.Close()
-	}
+	r.watch.stop()
 	if r.fence.tmp != "" {
 		if err := os.RemoveAll(r.fence.tmp); err != nil {
 			log.Printf("command: its temporary folder stays: %v", err)
