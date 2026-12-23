@@ -277,6 +277,48 @@ func TestOneClickGetsABigModel(t *testing.T) {
 	}
 }
 
+// What's written down of them may be damaged, or changed by hand: what makes no sense is left out, above all names that lead
+// out of a model's folder, and a file that can't be read at all is put aside. A second click at the same moment adds nothing.
+func TestBigModelsWrittenDownBadly(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	theseOffers(t, h.offerOf("first-1b", "First 1B", 90, 300_000, 90_000))
+	good := `{"id":"good-1b","name":"Good 1B","dir":"/data/Good 1B","files":[{"path":"a.gguf","size":5,"save_as":"a.gguf"}],"state":"stopped","asked":"2026-12-01T00:00:00Z"}`
+	list := []string{"null", good, good}
+	for i, c := range [][2]string{{`"id":"good-1b"`, `"id":"../x"`}, {`"name":"Good 1B"`, `"name":""`}, {`"dir":"/data/Good 1B"`, `"dir":"data"`}, {`"save_as":"a.gguf"`, `"save_as":"../../a.gguf"`},
+		{`"save_as":"a.gguf"`, `"save_as":"a.sh"`}, {`"size":5`, `"size":0`}, {`"state":"stopped"`, `"state":"odd"`}, {`[{"path":"a.gguf","size":5,"save_as":"a.gguf"}]`, `[]`}} {
+		bad := strings.Replace(good, c[0], c[1], 1)
+		if bad == good {
+			t.Fatal(c[0])
+		}
+		list = append(list, strings.Replace(bad, `"id":"good-1b"`, fmt.Sprintf(`"id":"bad-%d"`, i), 1))
+	}
+	note := filepath.Join(dir, "big-models.json")
+	if err := os.WriteFile(note, []byte(`{"models":[`+strings.Join(list, ",")+`]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	if rows := a.bigs.Rows(); len(rows) != 1 || rows[0].ID != "good-1b" {
+		t.Errorf("%+v", rows)
+	}
+	x, _ := a.bigs.planned("first-1b")
+	y, _ := a.bigs.planned("first-1b")
+	if err := errors.Join(a.bigs.add(x, ""), a.bigs.add(y, "")); err != nil || len(a.bigs.Rows()) != 2 {
+		t.Errorf("two clicks at once: %v, %+v", err, a.bigs.Rows())
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	a.bigs.StopAll()
+	if err := os.WriteFile(note, []byte(`{"models":[`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rows := bigApp(t, dir, newFakeSSD(t, t.TempDir())).bigs.Rows(); len(rows) != 0 {
+		t.Errorf("%+v", rows)
+	}
+	if b, err := os.ReadFile(note + ".unreadable"); err != nil || string(b) != `{"models":[` {
+		t.Errorf("put aside: %q, %v", b, err)
+	}
+}
+
 // asACrashLeaves copies a data folder that's in use: what's written down first and the rest after, since a drive has
 // everything before it's written down.
 func asACrashLeaves(t *testing.T, dir string) string {
@@ -621,9 +663,26 @@ func TestRemovingABigModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec, _ := a.engines.Spec("first-1b")
+	a.perf.Record(enginePrefix+"first-1b", ChatStats{EvalCount: 200, EvalDuration: 10e9})
+	release := make(chan struct{}) // while the drives have something to do, it may be just this one that's copied
+	j, err := a.drives.begin("copy", "Copying", false, func(context.Context, *jobCtl) (string, error) { <-release; return "", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.bigs.Remove("first-1b"); err != errBigBusy {
+		t.Errorf("removed while the drives are busy: %v", err)
+	}
+	if _, err := a.bigs.RemoveCopy("first-1b", filepath.Join(copied, "first-1b-00001-of-00001.gguf")); err != errBigBusy {
+		t.Errorf("a copy, while the drives are busy: %v", err)
+	}
+	close(release)
+	waitJob(t, a.drives, j.ID)
 	gone, err := a.bigs.Remove("first-1b")
 	if err != nil || gone.Name != "First 1B" || gone.Freed < 2*490_000 || gone.Left != "" {
 		t.Errorf("%+v, %v", gone, err)
+	}
+	if p := a.perf.Get(enginePrefix + "first-1b"); p.Runs != 0 {
+		t.Errorf("how fast it was is still known: %+v", p)
 	}
 	if portBusy(spec.Port) {
 		t.Error("its server still runs")
@@ -654,6 +713,9 @@ func TestRemovingABigModel(t *testing.T) {
 		}
 	}
 	bigUntil(t, a, "second-2b", "on its way", func(r BigRow) bool { return r.Done > 300_000 })
+	if _, ok := a.engines.Spec("second-2b"); ok {
+		t.Error("it's an engine before it's here")
+	}
 	if gone, err := a.bigs.Remove("second-2b"); err != nil || gone.Freed < 300_000 {
 		t.Errorf("%+v, %v", gone, err)
 	}
@@ -811,6 +873,42 @@ func TestABigModelIsMeasuredInPeace(t *testing.T) {
 	}
 }
 
+// Ejecting a drive holds what's on its way there, and lets it go on at once when the drive stays after all; erasing it
+// takes that off the list.
+func TestADownloadOntoADriveInChimerasHands(t *testing.T) {
+	quickBig(t)
+	bigLookOut = time.Hour
+	h := newBigHub(t)
+	theseOffers(t, h.offerOf("first-1b", "First 1B", 540, 1_500_000, 90_000), h.offerOf("second-2b", "Second 2B", 550, 1_500_000, 90_000))
+	h.slow.Store(int64(5 * time.Millisecond))
+	mount, _ := aDrive(t, "Fast One")
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	onIt := func(id string) {
+		t.Helper()
+		if err := a.bigs.Download(id, mount); err != nil {
+			t.Fatal(err)
+		}
+		bigUntil(t, a, id, "on its way", func(r BigRow) bool { return r.Done > 0 })
+	}
+	onIt("first-1b")
+	release := a.bigs.hold([]string{mount})
+	if r := bigRow(a, "first-1b"); r.State != "drive" {
+		t.Errorf("while its drive is ejected: %+v", r)
+	}
+	h.slow.Store(0)
+	release()
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	h.slow.Store(int64(5 * time.Millisecond))
+	onIt("second-2b")
+	a.bigs.erased([]string{mount})
+	a.bigs.mu.Lock()
+	run := a.bigs.run
+	a.bigs.mu.Unlock()
+	if len(a.bigs.Rows()) != 0 || run != nil {
+		t.Errorf("once it's erased: %+v, still at it: %t", a.bigs.Rows(), run != nil)
+	}
+}
+
 // Whatever begins while it's measured ends that, not just an engine: models being made for a chat, here.
 func TestWhatBeginsEndsTheMeasuring(t *testing.T) {
 	quickBig(t)
@@ -826,6 +924,36 @@ func TestWhatBeginsEndsTheMeasuring(t *testing.T) {
 	a.charactersTurn <- struct{}{}
 	defer func() { <-a.charactersTurn }()
 	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+}
+
+// An engine's start waits until that has ended, however far apart the looks are: nothing is measured right beside a model.
+func TestAnEngineStartsOnceTheMeasuringHasEnded(t *testing.T) {
+	quickBig(t)
+	bigGlance = 400 * time.Millisecond
+	h := newBigHub(t)
+	theseOffers(t, h.offerOf("first-1b", "First 1B", 520, 300_000, 90_000), h.offerOf("second-2b", "Second 2B", 530, 300_000, 90_000))
+	ssd := newFakeSSD(t, t.TempDir())
+	ssd.speed = 7
+	a := bigApp(t, t.TempDir(), ssd)
+	if err := a.bigs.Download("first-1b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	ssd.mu.Lock()
+	ssd.speed, ssd.takes = 0, time.Hour
+	ssd.mu.Unlock()
+	if err := a.bigs.Download("second-2b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "second-2b", "being measured for", func(r BigRow) bool { return r.Say == bigMeasuring })
+	state := ""
+	if err := a.engines.Start(context.Background(), "first-1b", func(s string) {
+		if state == "" && strings.HasPrefix(s, "Starting ") {
+			state = bigRow(a, "second-2b").State
+		}
+	}); err != nil || state != "ready" {
+		t.Errorf("as the first one started the second was %q (%v)", state, err)
+	}
 }
 
 // Quit while it's got ready, it's put among the engines when Chimera is back, and nothing of it is fetched again.
@@ -1437,6 +1565,19 @@ func TestAModelFileTheyHave(t *testing.T) {
 	}
 	if _, err := a.bigs.AddFile(context.Background(), parts[0], false); err == nil || err.Error() != "Kolibri 90B uses that file already." {
 		t.Errorf("twice: %v", err)
+	}
+	// Copied to another drive, the copy can go and the person's own can't.
+	copied := filepath.Join(t.TempDir(), "Kolibri 90B")
+	if err := errors.Join(os.CopyFS(copied, os.DirFS(filepath.Dir(parts[0]))), a.engines.AddCopy("kolibri-90b", filepath.Join(copied, filepath.Base(parts[0])))); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[string]string{parts[0]: "That's your own file: it stays where it is.", "/nowhere/a.gguf": "There's no copy of it in that place any more."} {
+		if _, err := a.bigs.RemoveCopy("kolibri-90b", at); err == nil || err.Error() != want {
+			t.Errorf("a copy at %s: %v", at, err)
+		}
+	}
+	if freed, err := a.bigs.RemoveCopy("kolibri-90b", filepath.Join(copied, filepath.Base(parts[0]))); err != nil || freed == 0 || fileExists(filepath.Join(copied, filepath.Base(parts[0]))) || !fileExists(parts[0]) {
+		t.Errorf("its copy: %d, %v", freed, err)
 	}
 	// Another build of it has a name of its own.
 	again := gguf("Kolibri-90B-Q8_0.gguf", "qwen4exp", good)
