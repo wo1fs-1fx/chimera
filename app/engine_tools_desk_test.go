@@ -176,7 +176,14 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 		t.Fatalf("a new chat has %v, its start keeps %v", names, s.Start.ToolNames)
 	}
 	// Not in a network, no skills, and nothing that isn't built: none of those is offered or told of.
+	built := map[string]bool{"organize_files": organizeFilesReady, "convert_file": convertFileReady, "run_command": runCommandReady, "computer": computerReady, "download_file": downloadFileReady}
 	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "organize_files", "convert_file", "run_command", "computer", "download_file"} {
+		if built[n] {
+			if !slices.Contains(names, n) || !strings.Contains(s.Start.Note, n) {
+				t.Errorf("%s is built, and the chat hasn't got it (or its note says nothing of it)", n)
+			}
+			continue
+		}
 		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || strings.Contains(s.Start.Note, "computer opens files") {
 			t.Errorf("%s can't work here, and the chat has it (or its note says so)", n)
 		}
@@ -227,7 +234,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files and the web.") {
+	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)
@@ -276,6 +283,7 @@ type deskBench struct {
 	folder string
 	asks   []Ask
 	answer string // "once", "chat", "always" or "no"
+	ticks  map[string]bool
 }
 
 func newDeskBench(t *testing.T) *deskBench {
@@ -314,7 +322,7 @@ func newDeskBench(t *testing.T) *deskBench {
 					continue
 				}
 				b.asks = append(b.asks, *ev.Ask)
-				ans := AskAnswer{Yes: b.answer != "no"}
+				ans := AskAnswer{Yes: b.answer != "no", Ticks: b.ticks}
 				if b.answer == "chat" || b.answer == "always" {
 					ans.For = b.answer
 				}

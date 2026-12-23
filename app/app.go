@@ -66,6 +66,8 @@ type App struct {
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 	hubWatch      nudge          // tells staleHubWatch that the network, or the way to it, changed (pace.go)
 	hubMoved      atomic.Bool    // this computer slept or is on another network: the hub is looked for at once
+	commands      commandStore   // commands models left running: servers (command_left.go)
+	scriptPy      scriptPython   // Chimera's own Python for scripts (script_python.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
 
 	muxOnce sync.Once
@@ -197,6 +199,7 @@ func (a *App) Start() {
 	// has found Python (asset_tools.go).
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
 	go a.updates.Start()
+	time.AfterFunc(time.Minute, a.tidyCommandCache)
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()
@@ -439,8 +442,9 @@ func (a *App) Shutdown() {
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
 		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
 		a.ollama.builtin.stop,
-		a.stopChromes, // the hidden ones that check pages
-		a.comfy.Stop,  // ComfyUI, if a 3D model was made lately
+		a.stopChromes,     // the hidden ones that check pages
+		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
+		a.stopAllCommands, // servers models left running
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()

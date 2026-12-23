@@ -55,6 +55,10 @@ func main() {
 	if code, ok := runUpdateCLI(args, os.Stdout, os.Stderr); ok {
 		os.Exit(code)
 	}
+	// chimera --in-fence ...: the inner side of a command's fence on Linux (command_net.go)
+	if len(args) > 0 && args[0] == "--in-fence" {
+		os.Exit(runInFence(args[1:]))
+	}
 	flags := flag.NewFlagSet("chimera", flag.ExitOnError)
 	updateFlags(flags)
 	uiPort := flags.Int("ui-port", defaultUIPort, "port for the local interface (127.0.0.1 only)")

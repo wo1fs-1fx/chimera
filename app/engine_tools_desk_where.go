@@ -853,10 +853,13 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	what := need.What // for actions.jsonl
 	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {
 		what = tellPath(what)
+	} else if need.Words != "" {
+		what = need.Words
 	}
 	ask.Fresh = ts.webRead()
 	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
 	ans, err := ts.permits.permit(ctx, need, ask)
+	ts.answered = ans
 	switch {
 	case err == nil:
 		return permitWords(ans, before), nil

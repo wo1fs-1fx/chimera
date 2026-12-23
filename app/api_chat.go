@@ -427,7 +427,8 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
-	go a.gens.forgetJobs(id) // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
 	return a.sessions.Delete(id)
 }
 

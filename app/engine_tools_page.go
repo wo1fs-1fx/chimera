@@ -445,15 +445,30 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	// A query on the path goes to the page's own scripts, as a link's would (the tools since Dec 21).
-	pagePath, query := ts.pageQuery(pagePath)
-	full, rel, err := ts.where(pagePath)
-	if err != nil {
-		return err.Error(), "Couldn't check " + shownPath(rel, false), true
+	served, err := (*servedPage)(nil), error(nil) // the address of a server run_command left running (command_left.go)
+	if ts.set >= toolSetDesk {
+		if served, err = ts.leftPage(pagePath); err != nil {
+			return err.Error(), "Couldn't check " + shownPath(shortLine(pagePath, 100), false), true
+		}
+	}
+	query, full, rel := "", "", ""
+	if served != nil {
+		defer served.done()
+		rel = served.name
+	} else {
+		pagePath, query = ts.pageQuery(pagePath)
+		if full, rel, err = ts.where(pagePath); err != nil {
+			return err.Error(), "Couldn't check " + shownPath(rel, false), true
+		}
 	}
 	page := rel + query // as it's opened
 	shown := "`" + page + "`"
-	st, err := os.Stat(full)
+	var st os.FileInfo
+	if served == nil {
+		st, err = os.Stat(full)
+	}
 	switch {
+	case served != nil:
 	case err != nil:
 		return fmt.Sprintf("`%s` can't be opened: %v", rel, err), "Couldn't check " + shown, true
 	case st.IsDir():
@@ -468,9 +483,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: check_page opens pages in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer.",
 			"Couldn't check " + shown + ": no Chrome here", true
 	}
-	html, err := os.ReadFile(full)
-	if err != nil {
-		return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't check " + shown, true
+	var html []byte
+	if served == nil {
+		if html, err = os.ReadFile(full); err != nil {
+			return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't check " + shown, true
+		}
 	}
 	wait := pageWaitDefault
 	if a.WaitSeconds > 0 {
@@ -496,18 +513,21 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", ln.Addr().(*net.TCPAddr).Port, tok)
-	pageURL := base + escapePath(rel) + query
+	pageURL, only := base+escapePath(rel)+query, ln.Addr().(*net.TCPAddr).Port // the one port of this computer it may reach, when it's held
+	if served != nil {
+		base, pageURL, only = served.base, served.url, served.port
+	}
 	if sa.id != "" { // opened with it, as a link to it would: the page's own scripts see it too
 		pageURL += "#" + (&url.URL{Fragment: sa.id}).EscapedFragment()
 	}
 
 	// After the chat read the web, the page reaches only its own folder and code libraries:
 	// what a page told the model can't have it send anything elsewhere (web_guard.go).
-	held := ts.webBefore || ts.webSeen
+	held := ts.webBefore || ts.webSeen || served != nil // a server's page isn't sandboxed as a chat's is: it reaches its own server and no other
 	var extra []string
 	if held {
 		var unhold func()
-		if extra, unhold, err = heldChrome(ln.Addr().(*net.TCPAddr).Port); err != nil {
+		if extra, unhold, err = heldChrome(only); err != nil {
 			return "Nothing was checked: Chimera couldn't keep the page off the internet (" + err.Error() + ").", "Couldn't check " + shown, true
 		}
 		defer unhold()
@@ -531,6 +551,9 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	defer cc.close()
 	log := &pageLog{base: base, folder: ts.folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: held}
+	if served != nil {
+		log.folder = "" // what its server has isn't what's in the folder
+	}
 	go func() {
 		for m := range cc.events {
 			if !log.heed(cc, m) { // a dialog is answered, or it would hold the page, and the check with it
@@ -673,6 +696,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	kept, dialogs := log.keptHosts(), append([]string(nil), log.dialogs...)
 	exceptions, errs, warns, failed, logs := append([]string(nil), log.exceptions...), append([]string(nil), log.errors...),
 		append([]string(nil), log.warnings...), append([]string(nil), log.failed...), log.logs
+	for i := range failed {
+		if served != nil {
+			failed[i] = strings.Replace(failed[i], "not in the chat's folder (404)", "its server has nothing there (404)", 1)
+		}
+	}
 	log.mu.Unlock()
 
 	var b strings.Builder
@@ -763,7 +791,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	list("Didn't load", failed)
 	list("Warnings", warns)
 	if len(kept) > 0 {
-		b.WriteString("Kept from loading: " + heldWhy(kept) + ". That's Chimera's doing, not the page's; it works as before in the person's own window once they show it.\n")
+		why := heldWhy(kept)
+		if served != nil && !ts.webRead() {
+			why = "a server's page is checked with its own server and code libraries (jsDelivr, unpkg, cdnjs and the like) only, not " + strings.Join(kept, ", ")
+		}
+		b.WriteString("Kept from loading: " + why + ". That's Chimera's doing, not the page's; it works as before in the person's own window once they show it.\n")
 	}
 	if len(exceptions)+len(errs)+len(failed) == 0 {
 		b.WriteString("No script errors, console errors or failed loads.\n")
@@ -880,7 +912,11 @@ func (ts *toolSet) keepShot(rel string, png []byte) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
-	name := time.Now().Format("20060102-150405.000") + "-" + strings.ReplaceAll(strings.TrimSuffix(rel, path.Ext(rel)), "/", "__") + ".png"
+	name := strings.ReplaceAll(strings.TrimSuffix(rel, path.Ext(rel)), "/", "__")
+	if strings.Contains(rel, "://") { // a server's page
+		name = safeAttachName(strings.ReplaceAll(strings.Trim(rel[strings.Index(rel, "://")+3:], "/"), "/", "__"))
+	}
+	name = time.Now().Format("20060102-150405.000") + "-" + name + ".png"
 	p := filepath.Join(dir, name)
 	if err := writeSaved(p, png, 0o644); err != nil {
 		return ""

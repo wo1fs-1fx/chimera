@@ -9,8 +9,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -200,9 +198,4 @@ func entryLine(text, key string) string {
 		}
 	}
 	return ""
-}
-
-func shortSum(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
 }

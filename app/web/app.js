@@ -158,6 +158,7 @@ function render() {
   if (view !== "models" && typeof assetToolsEnded === "function") assetToolsEnded(); // an install that ended says so wherever you are
   libraryStatsChanged();
   asksChanged(); // a chat waits for your answer (ask.js)
+  if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
   paintDownloads();
 }
 onAwake((on) => { if (on && drawLate) render(); if (on) playScreens(); });
@@ -2711,7 +2712,8 @@ function markLaterPages(msgs) {
 function readsWeb(m) {
   if (!m) return false;
   if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return true;
-  return (m.rounds || []).some((r) => (r.calls || []).some((c) => c && !c.error && (c.name === "web_search" || c.name === "read_url")));
+  return (m.rounds || []).some((r) => (r.calls || []).some((c) => c && (!c.error && (c.name === "web_search" || c.name === "read_url" || c.name === "download_file")
+    || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))));
 }
 function markHeldPages(msgs) {
   let seen = false;
@@ -4070,6 +4072,7 @@ const holdsPage = (m) => replyPage(m).held, showsPage = (m) => replyPage(m).show
 // newest you see. A long task's reply shows no tool but this one. With an engine picked there's
 // none: a box left open hides, with what was typed, until another model is.
 function syncChange() {
+  if (typeof drawGoing === "function") drawGoing(); // under the newest reply too (going.js)
   const all = $$(".msg.assistant", $("#messages"));
   const busy = !!chat.busy || all.some((el) => el._m && el._m.status === "pending");
   let newest = null;
