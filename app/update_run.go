@@ -131,12 +131,16 @@ func (u *Updater) Start() {
 	u.store.look()
 	why := tildeWords(u.cant())
 	u.mu.Lock()
-	u.why, u.started = why, true
+	u.why = why
 	u.mu.Unlock()
 	if why != "" && len(u.store.keys()) > 0 {
 		log.Printf("updates: this Chimera can't take one: %s", why)
 	}
+	u.sweepStages()
 	u.settle()
+	u.mu.Lock()
+	u.started = true // from now on it takes the next one
+	u.mu.Unlock()
 	u.app.notify()
 }
 

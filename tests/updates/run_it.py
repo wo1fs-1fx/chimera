@@ -410,16 +410,24 @@ def main():
     run(PROGRAMS["new"], "--add-update", last, "--data-dir", host.data)
     wait("the last one is offered", lambda: host.updates().get("ready", {}).get("built") == LAST)
     check("a failed one can be tried again with it", host.row(fx1).get("press") in ("update", "again"), host.row(fx1))
+    before = fx1.ping()["pid"]
     host.post("/api/updates/send", {"devices": [fx1.id]})
+    # Its steps can take a few hundredths of a second, and finding its process as long. So the old Chimera is held
+    # as it ends: twice it's killed while it waits for that, and the third time as it goes on.
     killed = []
-    end = time.time() + 40
-    while len(killed) < 3 and time.time() < end and fx1.plan().get("step") not in ("prove", "done"):
-        for pid, cmd in ours():
-            if cmd.endswith(" go-on") and fx1.data in cmd and pid not in killed and fx1.plan().get("step") in ("stop", "place", "start"):
-                try: os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError: continue
-                killed.append(pid)
-    check("it was killed", len(killed) == 3, killed)
+    part = lambda: next((pid for pid, cmd in ours() if cmd.endswith(" go-on") and fx1.data in cmd and pid not in killed), None)
+    if at_step(fx1, LAST, ("stop",)):
+        os.kill(before, signal.SIGSTOP)
+        for _ in range(2):
+            pid = wait("the finisher is there", part)
+            os.kill(pid, signal.SIGKILL)
+            killed.append(pid)
+        pid = wait("the finisher is there", part)
+        os.kill(before, signal.SIGCONT)
+        if at_step(fx1, LAST, ("place", "start")):
+            os.kill(pid, signal.SIGKILL)
+            killed.append(pid)
+    check("it was killed", len(killed) == 3, (killed, fx1.plan()))
     wait("FX1 is on the last one all the same", lambda: fx1.built() == LAST)
     check("and it's the one in its place", sha(fx1.program) == sha(PROGRAMS["last"]))
 
@@ -428,6 +436,16 @@ def main():
     check("the host keeps two updates", len(keeps) == 2, keeps)
     wait("nothing lies beside the programs any more", lambda: not [n for c in computers for n in os.listdir(c.bin) if n.startswith(".")], 60)
     wait("no finisher runs any more", lambda: not [c for _, c in ours() if "--finish-update" in c], 40)
+
+
+def at_step(c, built, steps, secs=40):
+    """Waits, without a pause, until a computer's update to a build is at one of these steps."""
+    end = time.time() + secs
+    while time.time() < end:
+        plan = c.plan()
+        if plan.get("to") == built and plan.get("step") in steps:
+            return True
+    return False
 
 
 def spoil(update):
