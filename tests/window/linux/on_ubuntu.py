@@ -49,6 +49,8 @@ BY_HAND = """What only a person can see:
 10. Settings, Quit Chimera: the window closes with it.
 11. The next time Chimera is updated, leave its window open: the new version shows by itself, in the same chat (its
     number is beside the logo). With words in the message box it waits, and the title bar offers Reload.
+12. Ask a model for a page with a button that runs while (true) {}, and click that button twice. Some seconds later
+    Chimera asks whether to stop it. Stop It: the window opens again, and pages in chats wait for a click.
 """
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Chimera</title>
@@ -66,7 +68,8 @@ document.getElementById("folder-attach").addEventListener("change", async (e) =>
 });</script>"""
 
 CHAT_PAGE = """<!doctype html><meta charset="utf-8"><body style="color: #888">a page in a chat
-<script>parent.postMessage(typeof window.chimeraApp + " " + typeof window.chimeraFolderPlaces, "*"); onmessage = () => alert("Chimera needs your password");</script>"""
+<script>parent.postMessage(typeof window.chimeraApp + " " + typeof window.chimeraFolderPlaces, "*");
+onmessage = (e) => { while (e.data === "loop") confirm("Again?"); while (e.data === "hang"); alert("Chimera needs your password"); };</script>"""
 
 # What the hands run in the page, each giving a text back.
 IN_PAGE = {
@@ -80,6 +83,9 @@ IN_PAGE = {
     "answers": """JSON.stringify(window.answers || null)""",
     "chat asks": """document.querySelector("iframe").contentWindow.postMessage("ask", "*"); "ok" """,
     "chat": """String(window.fromChat)""",
+    "chat asks on": """document.querySelector("iframe").contentWindow.postMessage("loop", "*"); "ok" """,
+    "chat hangs": """document.querySelector("iframe").contentWindow.postMessage("hang", "*"); "ok" """,
+    "held": """String((window.chimeraApp || {}).held)""",
     "save": """(() => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["from the page"])); a.download = "a chat.md";
         document.body.append(a); a.click(); return "ok"; })()""",
     "file": """document.getElementById("file").click(); "ok" """,
@@ -185,10 +191,10 @@ def inside(program, notes, only, part, elsewhere, rest):
 
     ask, free_name, start = cw.Kit.ask, cw.free_name, cw.App.start
 
-    def asked(kit, parent, head, words, buttons, then, typed=None):
+    def asked(kit, parent, head, words, buttons, then, typed=None, further=""):
         """A dialog comes up as it always does, and in a moment one of its buttons is pressed."""
-        d = ask(kit, parent, head, words, buttons, then, typed)
-        saw["asked"].append((head, words, buttons, d.get_visible()))
+        d = ask(kit, parent, head, words, buttons, then, typed, further)
+        saw["asked"].append((head, words, buttons + [further] * bool(further), d.get_visible()))
 
         def press():
             which, write = saw["press"].pop(0) if saw["press"] else (len(buttons) - 1, None)
@@ -335,6 +341,8 @@ def first(app, saw, note, folder, elsewhere):
     yield "outside"
     yield lambda: saw["outside"]
     note("other links go to the browser", saw["outside"] == ["https://example.com/away"], str(saw["outside"]))
+    end = time.monotonic() + 1.2
+    yield lambda: time.monotonic() > end  # (one window or address a second: a page can't open fifty)
     yield "second"
     second = yield lambda: len(app.windows) == 2 and app.windows[1].view.get_title() == "The second"
     note("Chimera's own links open a second window", second, "%d windows" % len(app.windows))
@@ -397,6 +405,31 @@ def first(app, saw, note, folder, elsewhere):
     gone = yield lambda: stops
     back = yield (lambda: main.drawn, 15)
     note("a page that stops comes back by itself", gone and back, "%s %s" % (gone, back))
+    yield wait(1)
+
+    # A page in a chat that asks again and again, and one that never ends: both can be stopped, and Chimera's comes back.
+    saw["asked"].clear()
+    saw["press"] += [(1, None), (2, None)]
+    began = main.began
+    yield "chat asks on"
+    back = yield (lambda: main.began > began and main.drawn, 20)
+    held = yield "held"
+    offered = [a[2] for a in saw["asked"]]
+    note("a page that asks on can be stopped", back and held == "stopped" and offered == [["OK", "Cancel"], ["OK", "Cancel", "Stop This Page"]], "%s %s" % (held, offered))
+    yield wait(1)
+    saw["asked"].clear()
+    saw["press"].append((0, None))
+    began = main.began
+    yield "chat hangs"
+    yield wait(1)
+    view.load_uri(main.address)  # nothing answers that, and WebKitGTK says so after 3 seconds, as after a click
+    noticed = yield (lambda: saw["asked"], 15)
+    note("a page that hangs is noticed", noticed and saw["asked"][0][0] == "Chimera's window isn't answering" or None, str(saw["asked"][:1]))
+    if not noticed:
+        act("reload")
+    back = yield (lambda: main.began > began and main.drawn, 20)
+    held = yield "held"
+    note("a page that hangs can be stopped", back and held == "stuck", held)
     yield wait(0.5)
     win.close()
 

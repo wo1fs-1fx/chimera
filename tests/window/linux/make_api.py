@@ -24,7 +24,7 @@ TAGS = ("void", "bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "
         "gtype", "utf8", "filename", "array", "interface", "glist", "gslist", "ghash", "error", "unichar")
 
 GTK = """Application ApplicationWindow Window HeaderBar MenuButton Button Label Image Box Overlay Spinner SearchEntry
-Entry MessageDialog FileChooserNative CssProvider StyleContext Settings EventControllerKey Align Orientation
+Entry MessageDialog FileChooserNative CssProvider StyleContext Settings EventControllerKey Align Justification Orientation
 MessageType ButtonsType ResponseType FileChooserAction IconSize PropagationPhase DropControllerMotion SelectionData EventControllerScroll EventControllerScrollFlags STYLE_PROVIDER_PRIORITY_APPLICATION"""
 GDK = """Display Screen Monitor Window Drop FileList ScrollDirection ScrollUnit RGBA AppLaunchContext ModifierType WindowState KEY_Return KEY_KP_Enter set_program_class"""
 WEB = """WebView WebContext CacheModel WebsiteDataManager Settings UserContentManager UserScript UserContentInjectedFrames

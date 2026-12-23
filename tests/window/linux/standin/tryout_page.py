@@ -64,6 +64,21 @@ def ask(view, *rest):
     return "ok"
 
 
+def asks_on(view, *rest):
+    """A page in a chat that asks again as soon as it's answered: nothing else in the page runs meanwhile."""
+    ends, waiting = len(view.ended_by), []
+    tag = re.search(r'ask\("(\w+@)"', view._values["user-content-manager"].scripts[1].words)[1]
+    view.answers[""] = gi.HANGS
+
+    def go():
+        if len(view.ended_by) > ends:
+            return False
+        if not waiting or waiting[-1].closed:
+            waiting.append(view.asks("confirm", tag + view.loaded + "chat-page\nAgain?"))
+        return True
+    gi.timeout_add(20, go)
+
+
 def kept(view, words=None):
     """What localStorage holds: with the rest the page keeps, in the folder the window gave it."""
     folder = view._values["network-session"].keep if "network-session" in view._values else view._values["web-context"].store._values["base-data-directory"]
@@ -89,6 +104,9 @@ PAGE = {
     "answers": lambda *rest: json.dumps(answers if len(answers) == 3 else None, separators=(",", ":")),
     "chat asks": then(lambda view, script: view.asks("alert", "Chimera needs your password")),
     "chat": lambda *rest: "undefined undefined",
+    "chat asks on": then(asks_on),
+    "chat hangs": then(lambda view, script: view.hangs()),
+    "held": lambda view, *rest: re.search(r'held: "(\w*)"', view.found)[1],
     "save": then(lambda view, script: gi.downloads(view, "a chat.md", b"from the page")),
     "file": then(lambda view, script: view.go(view.loaded + "file", clicked=True)),
     "picked": picked,

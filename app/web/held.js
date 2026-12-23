@@ -1,11 +1,11 @@
 "use strict";
 
 /* Pages in chats that wait for a click because of what they do, not of what the model had read (that's app.js's
-   readsWeb). In Chimera's window on a Mac a page in a chat runs in one process with Chimera's own page, so one with a
+   readsWeb). In Chimera's own window a page in a chat runs in one process with Chimera's own page, so one with a
    loop that never ends leaves nothing of Chimera's answering, and showing itself again it would do the same after each
    start. So a page whose test run never ended (page_play.go) waits, and so do all of them once the window had to load
-   Chimera's page again because it didn't answer (window/mac: "stuck"), stopped ("ended"), or held a page that you
-   stopped ("stopped"). The window says which as it loads the page (inApp.held). The ones that ran just then, and one
+   Chimera's page again because it didn't answer (window/mac, window/linux: "stuck"), stopped ("ended"), or held a page
+   that you stopped ("stopped"). The window says which as it loads the page (inApp.held). The ones that ran just then, and one
    you stopped, go on waiting at later starts. Loaded before app.js, whose inApp, chat, toast and mountModel it uses. */
 
 // Each reason, as it goes on from "The page it wrote, from this chat's folder:", and at length.

@@ -31,6 +31,7 @@ import threading
 import time
 import traceback
 import warnings
+from urllib.parse import urlsplit
 
 NAME = "chimera"  # what the desktop knows it by: chimera.desktop, and the window's app id or class
 HOST = "127.0.0.1"
@@ -48,6 +49,7 @@ SETS = (("WebKit", "6.0", "4.0"), ("WebKit2", "4.1", "3.0"))
 PLAIN, NO_SHARING, NO_CARD = range(3)
 
 READY_AFTER = 2500  # ms on the screen before it counts as up
+ONE_OUT = 1  # s: a click opens one window or one address, as in a browser
 NOTE_FOR = 8000  # ms a line in the title bar stays
 ZOOMS = (0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3)
 
@@ -62,8 +64,9 @@ UNSAVED = """(() => { try {
 PAGE_SCRIPT = """(() => {
   if (window !== window.top || window.origin !== __ORIGIN__ || location.pathname !== "/") return;
   const mark = __MARK__;
-  // The page asks this rather than guess from what the web view can do (app.js's inApp).
-  window.chimeraApp = Object.freeze({ kind: "linux", version: __VERSION__ });
+  // The page asks this rather than guess from what the web view can do (app.js's inApp); held is why pages in chats
+  // wait for a click this time, if they do (held.js).
+  window.chimeraApp = Object.freeze({ kind: "linux", version: __VERSION__, held: __HELD__ });
   // Its questions carry a mark no other page knows, so another page's words are never taken for Chimera's.
   for (const kind of ["alert", "confirm", "prompt"]) {
     const ask = window[kind].bind(window);
@@ -107,9 +110,20 @@ PAGE_SCRIPT = """(() => {
   }, true);
 })();"""
 
+# What runs in the pages in it: a chat's page, a 3D model's preview. Their questions say which page asks, so that one can
+# be stopped: WebKitGTK doesn't tell.
+FRAME_SCRIPT = """(() => {
+  if (window === window.top) return;
+  for (const kind of ["alert", "confirm", "prompt"]) {
+    const ask = window[kind].bind(window);
+    window[kind] = (...given) => ask(__TAG__ + location.href + "\\n" + (given.length ? given[0] : ""), ...given.slice(1));
+  }
+})();"""
+
 STYLE = """
 window.chimera { background-color: %(graphite)s; }
-.chimera-cover { background-color: %(graphite)s; }
+.chimera-cover { background-color: %(graphite)s; color: %(silver)s; }
+.chimera-cover label.chimera-head { font-size: 130%%; font-weight: bold; }
 headerbar.chimera-bar { background: %(header)s; border: none; box-shadow: none; min-height: 34px; padding: 0 6px; }
 headerbar.chimera-bar, headerbar.chimera-bar button, box.chimera-find, box.chimera-find button { color: %(silver)s; }
 headerbar.chimera-bar label.chimera-note { font-size: 90%%; opacity: 0.8; }
@@ -313,6 +327,34 @@ def files_in(folder, most=2001):
     return out
 
 
+class Waits:
+    """That a page didn't answer is remembered until the next start, in a file: opened on the same chat, it would be kept
+    busy again at once."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def mark(self, why):
+        try:
+            if why:
+                with open(self.path, "w") as f:
+                    f.write(why + "\n")
+            else:
+                os.remove(self.path)
+        except OSError:
+            pass
+
+    def take(self):
+        """Why pages in chats wait for a click this time ("" when they don't), once."""
+        try:
+            with open(self.path) as f:
+                why = f.read(20).strip()
+        except (OSError, ValueError):
+            return ""
+        self.mark("")
+        return why if why in ("stuck", "ended", "stopped") else ""
+
+
 def in_background(work, *args):
     threading.Thread(target=work, args=args, daemon=True).start()
 
@@ -510,13 +552,16 @@ class Kit:
 
     # Dialogs.
 
-    def ask(self, parent, head, rest, buttons, then, typed=None):
+    def ask(self, parent, head, rest, buttons, then, typed=None, further=""):
         """Asks something on a window. then(which, words) gets the button that was pressed, by its place in
-        buttons (Esc is the last), and what was typed when typed is what a field starts with."""
+        buttons (Esc is the last), and what was typed when typed is what a field starts with. further is one more
+        button, before the others, whose place comes after theirs."""
         Gtk = self.Gtk
         d = Gtk.MessageDialog(transient_for=parent, modal=True, destroy_with_parent=True,
                               message_type=Gtk.MessageType.OTHER, buttons=Gtk.ButtonsType.NONE,
                               text=head, secondary_text=rest or None)
+        if further:
+            d.add_button(further, len(buttons))
         for i in reversed(range(len(buttons))):  # the one that goes on is at the end, as everywhere on this desktop
             d.add_button(buttons[i], i)
         field = None
@@ -539,7 +584,7 @@ class Kit:
             answered.append(which)
             words = field.get_text() if field is not None else ""
             dialog.destroy()
-            then(which if 0 <= which < len(buttons) else len(buttons) - 1, words)
+            then(which if 0 <= which < len(buttons) + bool(further) else len(buttons) - 1, words)
 
         d.connect("response", answer)
         d.present()
@@ -636,9 +681,23 @@ class Kit:
         v.set_background_color(behind)
         return v
 
-    def own_script(self, words):
-        W = self.WebKit
-        return W.UserScript.new(words, W.UserContentInjectedFrames.TOP_FRAME, W.UserScriptInjectionTime.START, None, None)
+    def script(self, words, everywhere=False):
+        """A script of the window's own in a page, or in the pages in it as well."""
+        F, W = self.WebKit.UserContentInjectedFrames, self.WebKit
+        return W.UserScript.new(words, F.ALL_FRAMES if everywhere else F.TOP_FRAME, W.UserScriptInjectionTime.START, None, None)
+
+    def words(self, text, name=""):
+        """A few words in the middle of the window, on as many lines as they need."""
+        label = self.Gtk.Label.new(text)
+        label.set_max_width_chars(56)
+        label.set_justify(self.Gtk.Justification.CENTER)
+        if self.four:
+            label.set_wrap(True)
+        else:
+            label.set_line_wrap(True)
+        if name:
+            self.style(label, name)
+        return label
 
     def on_word(self, scripts, hear):
         """hear(words) gets what the page says through window.webkit.messageHandlers.chimera."""
@@ -670,6 +729,12 @@ class PageWindow:
         self.clicked = ("", 0)  # the last link that was clicked and when: a page may go somewhere by itself, too
         self.gone = False
         self.asking = False
+        self.question = None  # what the page asks: from which page in a chat ("" is Chimera's own), and the dialog
+        self.insists = ("", 0, 0)  # the page that asked last, how often in a row, and when
+        self.stopped = set()  # pages the person stopped
+        self.shows = ""  # Chimera's own address that's in it
+        self.ended = -60  # when its page's process last ended
+        self.wanted = False  # it ends because the person asked for the page again
         self.printing = None
         self.away = None
         self.notches = 0
@@ -695,12 +760,22 @@ class PageWindow:
         self.wait.set_halign(Gtk.Align.CENTER)
         self.wait.set_valign(Gtk.Align.CENTER)
         kit.into(self.cover, self.wait, True)
+        self.told = kit.box(False, 12)  # a few words in the page's place, and a button
+        self.told.set_halign(Gtk.Align.CENTER)
+        self.told.set_valign(Gtk.Align.CENTER)
+        self.told_words = (kit.words("", "chimera-head"), kit.words(""))
+        self.told_button = Gtk.Button.new_with_label("")
+        self.told_button.set_halign(Gtk.Align.CENTER)
+        self.told_button.connect("clicked", lambda *rest: self.open_again())
+        for part in (*self.told_words, self.told_button):
+            kit.into(self.told, part)
+        kit.into(self.cover, self.told, True)
         over.add_overlay(self.cover)
         kit.into(whole, over, True)
         kit.put(self.win, whole)
         kit.built(whole)
         kit.built(self.bar)
-        for hidden in (self.finder, self.note_box, self.cover):
+        for hidden in (self.finder, self.note_box, self.cover, self.told):
             hidden.set_visible(False)
 
         for name, do in self.actions():
@@ -754,7 +829,7 @@ class PageWindow:
                 return False  # create makes the window
             decision.ignore()
             if clicked:
-                self.app.outside(uri)
+                self.app.let_out(uri)
             return True
         # In the page, or in a page in the page: which of the two isn't said until the answer comes.
         if self.may_show(uri) or uri.split(":", 1)[0].lower() in ("http", "https", "data"):
@@ -763,7 +838,7 @@ class PageWindow:
             return False
         decision.ignore()
         if clicked:
-            self.app.outside(uri)
+            self.app.let_out(uri)
         return True
 
     def decide_answer(self, decision):
@@ -790,8 +865,8 @@ class PageWindow:
         "Open Link in New Window" in WebKitGTK's own menu comes straight here.)"""
         uri = action.get_request().get_uri() or ""
         if self.may_show(uri):
-            return self.app.open_beside(view)
-        self.app.outside(uri)
+            return self.app.open_beside(view) if self.app.one_out() else None
+        self.app.let_out(uri)
         return None
 
     def permit(self, view, request):
@@ -837,7 +912,8 @@ class PageWindow:
         return True  # and none of WebKit's own error pages
 
     def loaded(self):
-        pass
+        uri = self.view.get_uri() or ""
+        self.shows = uri if self.app.is_ours(uri) else ""
 
     def not_loaded(self, why):
         pass
@@ -849,26 +925,88 @@ class PageWindow:
         self.leave()
 
     def crashed(self, view, reason):
+        """Its page's process ended, often with that of Chimera's page, which it can share. A picture is shown again. A
+        page from a chat may be what ended it, so that one asks first, and so does anything that ends twice in a
+        minute."""
+        if self.gone:
+            return
         self.app.log.note("a page's process ended (%s)" % reason)
-        if self.app.crashed():
-            self.reload_now()
+        self.drop_question()
+        now = time.monotonic()
+        again, asked = now - self.ended < 60, self.wanted
+        self.ended, self.wanted = now, False
+        if self.shows and (asked or not again and not urlsplit(self.shows).path.startswith("/preview/")):
+            self.view.load_uri(self.shows)
+        else:
+            self.tell("This page stopped", "It may have used too much memory, or kept Chimera's window from answering.", "Open It Again" if self.shows else "")
+
+    def tell(self, head, rest, button):
+        """A few words in the page's place."""
+        for label, words in zip(self.told_words, (head, rest)):
+            label.set_text(words)
+        self.told_button.set_label(button)
+        self.told_button.set_visible(bool(button))
+        self.told.set_visible(True)
+        self.wait.set_visible(False)
+        self.cover.set_visible(True)
+
+    def open_again(self):
+        self.told.set_visible(False)
+        self.wait.set_visible(True)
+        self.cover.set_visible(False)
+        self.view.load_uri(self.shows)
+
+    def run(self, script, then=None):
+        """Runs something in the page; then(words) gets what it gives back, "" when it can't."""
+        GLib = self.kit.GLib
+
+        def done(view, result, *rest):
+            words = ""
+            try:
+                value = view.evaluate_javascript_finish(result)
+                words = value.to_string() if value is not None and value.is_string() else ""
+            except GLib.Error:
+                pass
+            if then is not None:
+                then(words)
+
+        self.view.evaluate_javascript(script, -1, None, None, None, done)
+
+    def in_time(self, script, then, ms=2000):
+        """Runs something in the page; then(words) gets None when it doesn't answer for that long."""
+        answered = []
+
+        def answer(words):
+            if not answered:
+                answered.append(words)
+                then(words)
+
+        self.run(script, answer)
+        Later(self.kit, ms, lambda: answer(None))
 
     # What's asked.
 
+    def whose(self, words):
+        """Which page some words come from that aren't Chimera's, and the words themselves."""
+        return self.view.get_uri() or "a page", words
+
     def dialog(self, view, dialog):
         """The page's alert, confirm and prompt, as this desktop's own dialogs. A page in a chat is said to be
-        one, so that its words aren't taken for Chimera's."""
+        one, so that its words aren't taken for Chimera's. One that asks again and again would hold Chimera for good:
+        from its second question in a row on it can be stopped."""
         T = self.kit.WebKit.ScriptDialogType
         kind = dialog.get_dialog_type()
         if kind == T.BEFORE_UNLOAD_CONFIRM:
             dialog.confirm_set_confirmed(True)  # asked already (unsaved), in words that say what's lost
             return True
-        words = dialog.get_message() or ""
+        words, page = dialog.get_message() or "", ""
         if words.startswith(self.app.mark):
             head, rest = split(brief(words[len(self.app.mark):], 4000, 40))
         else:
+            page, words = self.whose(words)
             head, rest = "A page in this chat says:", brief(words)
         kept = dialog.ref()  # the page waits until it's closed, long after this returns
+        buttons = ["OK"] if kind == T.ALERT else ["OK", "Cancel"]
 
         def answer(which, typed):
             if kind == T.CONFIRM:
@@ -877,9 +1015,32 @@ class PageWindow:
                 kept.prompt_set_text(typed)
             kept.close()
 
+        if page in self.stopped:  # it asks on in a loop: it gets its answers, not too fast, and nobody sees the questions
+            Later(self.kit, 200, lambda: answer(len(buttons), ""))
+            return True
+        before, times, last = self.insists
+        times = times + 1 if page == before and time.monotonic() - last < 30 else 1
+
+        def pressed(which, typed):
+            self.question = None
+            self.insists = (page, times, time.monotonic())
+            if which == len(buttons):
+                self.stop(page)
+            answer(which, typed)
+
         typed = (dialog.prompt_get_default_text() or "") if kind == T.PROMPT else None
-        self.kit.ask(self.win, head, rest, ["OK"] if kind == T.ALERT else ["OK", "Cancel"], answer, typed)
+        self.question = (page, self.kit.ask(self.win, head, rest, buttons, pressed, typed, "Stop This Page" if page and times > 1 else ""))
         return True
+
+    def drop_question(self):
+        """The page a question came from is gone: it's answered as if it had been cancelled."""
+        if self.question is not None:
+            self.question[1].response(self.kit.Gtk.ResponseType.DELETE_EVENT)
+
+    def stop(self, page):
+        self.app.log.note("a page in a chat was stopped by the person")
+        self.stopped.add(page)
+        self.leave()
 
     def pick_files(self, view, request):
         return False  # WebKitGTK shows the desktop's dialog itself
@@ -899,6 +1060,8 @@ class PageWindow:
         def answer(lost):
             if self.gone:
                 return
+            if lost is None:
+                self.hangs = True
             if not lost:
                 self.asking = False
                 return go()
@@ -913,6 +1076,8 @@ class PageWindow:
             self.kit.ask(self.win, question, lost if whole else "You'd lose %s." % lost, [yes, "Cancel"], answered)
 
         self.unsaved(answer)
+
+    hangs = False  # the page didn't answer when it was asked something
 
     def leave(self):
         if not self.gone:
@@ -1014,7 +1179,19 @@ class PageWindow:
         self.ask_first("Reload the page?", "Reload", self.reload_now)
 
     def reload_now(self):
-        self.view.reload()
+        """Loads the page again; one that doesn't answer is ended first."""
+        def answered(words):
+            if self.gone:
+                return
+            if words is None:
+                self.wanted = True
+                self.view.terminate_web_process()
+            else:
+                self.view.reload()
+
+        if self.told.get_visible():
+            return self.open_again() if self.shows else None
+        self.in_time("'yes'", answered)
 
     def full(self):
         if self.kit.is_full(self.win):
@@ -1127,6 +1304,13 @@ class MainWindow(PageWindow):
         self.drawn = False
         self.tries = 0
         self.address = ""
+        self.held = ""  # why pages in chats wait for a click in the page that's loaded
+        self.began = 0  # how often it was loaded from here
+        self.others = False  # a page in a chat, or the like, has run beside Chimera's since
+        self.ending = ""  # why the page's process was just ended from here
+        self.overdue = -60  # when nobody had said that it ended
+        self.silent = False  # the page doesn't answer
+        self.asked = None  # "Chimera's window isn't answering"
         self.folder_at = -10  # when the page last asked for a folder
         self.dragged = []  # the files and folders that are dragged over the page
         self.handed = ([], 0)  # files that were dropped, for the page to ask for, and since when
@@ -1135,6 +1319,7 @@ class MainWindow(PageWindow):
         scripts = kit.WebKit.UserContentManager()
         super().__init__(app, kit.web_view(scripts), scripts)
         kit.on_word(scripts, self.word)
+        self.view.connect("notify::is-web-process-responsive", lambda *rest: self.page_answers(self.view.get_is_web_process_responsive()))
         if kit.boxed:
             kit.on_dragged(self.view, self.dragging)
         self.view.set_zoom_level(kept.number("zoom", 0.5, 3, 1))
@@ -1174,20 +1359,28 @@ class MainWindow(PageWindow):
         address = "http://%s:%d/" % (HOST, port)
         if address == self.address and (self.drawn or self.tries == 0):
             return
+        # One that didn't answer when the window was last closed: whatever kept it busy would do so again.
+        held = self.app.waits.take() if not self.address else ""
         self.address = address
         self.drawn = False
         self.tries = 0
         self.wait_for_page()
-        self.reload_now()
+        self.reload_now(held)
 
     def dress_page(self):
-        """What Chimera's page finds in this window (PAGE_SCRIPT), from its next load on."""
-        words = PAGE_SCRIPT
-        for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version),
-                            ("__BOXED__", self.kit.boxed)):
-            words = words.replace(name, json.dumps(value))
+        """What Chimera's page and the pages in it find in this window (PAGE_SCRIPT, FRAME_SCRIPT), from the next load on."""
         self.scripts.remove_all_scripts()
-        self.scripts.add_script(self.kit.own_script(words))
+        for words, everywhere in ((PAGE_SCRIPT, False), (FRAME_SCRIPT, True)):
+            for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version),
+                                ("__HELD__", self.held), ("__BOXED__", self.kit.boxed), ("__TAG__", self.app.tag)):
+                words = words.replace(name, json.dumps(value))
+            self.scripts.add_script(self.kit.script(words, everywhere))
+
+    def decide(self, view, decision, kind):
+        if kind == self.kit.WebKit.PolicyDecisionType.NAVIGATION_ACTION:
+            uri = decision.get_navigation_action().get_request().get_uri() or ""
+            self.others = uri.split("#")[0].split("?")[0] != self.address
+        return super().decide(view, decision, kind)
 
     def wait_for_page(self):
         self.cover.set_visible(True)
@@ -1198,6 +1391,7 @@ class MainWindow(PageWindow):
         if self.drawn:
             return
         self.drawn = True
+        self.look_after(self.began)
         self.wait.stop()
         self.cover.set_visible(False)
         self.view.grab_focus()
@@ -1218,45 +1412,124 @@ class MainWindow(PageWindow):
     def page_closes(self):
         pass
 
-    def reload_now(self):
+    def reload(self):
+        # A question of a page in a chat goes with the page; one of Chimera's own wants its answer first.
+        if self.question is None:
+            super().reload()
+        elif self.question[0]:
+            self.start_over("stopped")
+
+    def reload_now(self, held=""):
+        """Loads the page, whose pages in chats wait for a click when held says why. One that doesn't answer is ended
+        first: it would never hear of it."""
+        if self.silent or self.hangs:
+            return self.start_over("stuck")
+        self.held, self.others = held, False
+        self.began += 1
+        self.stopped.clear()
         self.dress_page()
         self.view.load_uri(self.address)
 
+    # A page that ends, or doesn't answer. (As a Mac's window does it: window/mac/Sources/MainWindow.swift.)
+
     def crashed(self, view, reason):
-        self.drawn = False
+        """The page's process ended: a page in a chat may have used up its memory. Chimera's is loaded again, and pages in
+        chats wait for a click then, or it would end again."""
+        now, by_us = time.monotonic(), reason == self.kit.WebKit.WebProcessTerminationReason.TERMINATED_BY_API
+        if self.gone or by_us and not self.ending and now - self.overdue < 10:
+            return  # (the second: that word comes after all, and the page is loaded again already)
+        if reason is None:
+            self.overdue = now
+        why, self.ending = self.ending or "ended", ""
+        self.app.log.note("the page's process ended (%s, %s)" % (reason, why))
+        self.page_answers(True)
+        self.drop_question()
+        self.hangs = self.drawn = False
         self.wait_for_page()
-        super().crashed(view, reason)
+        alone = not self.others and len(self.app.windows) == 1 and reason != self.kit.WebKit.WebProcessTerminationReason.EXCEEDED_MEMORY_LIMIT
+        if why != "ended" or self.app.crashed(alone):
+            self.reload_now(why)
 
-    def run(self, script, then=None):
-        """Runs something in the page; then(words) gets what it gives back, "" when it can't."""
-        GLib = self.kit.GLib
+    def start_over(self, why):
+        """Ends a page that doesn't answer, or a page in a chat that can't be stopped alone, and loads Chimera's again."""
+        if self.ending or self.gone:
+            return
+        self.app.log.note("the page is ended and loaded again (%s)" % why)
+        self.ending = why
+        self.view.terminate_web_process()
+        # WebKitGTK says when it has ended. Nobody says so when there was nothing left to end.
+        Later(self.kit, 2000, lambda: self.crashed(self.view, None) if self.ending == why else None)
 
-        def done(view, result, *rest):
-            words = ""
-            try:
-                value = view.evaluate_javascript_finish(result)
-                words = value.to_string() if value is not None and value.is_string() else ""
-            except GLib.Error:
-                pass
-            if then is not None:
-                then(words)
+    def page_answers(self, yes):
+        """WebKitGTK tells that the page has left a click or a key without an answer for 3 seconds, and when it answers
+        again. It may only be busy for a moment, so a little later the person is asked."""
+        if self.gone or yes != self.silent:
+            return
+        self.silent = not yes
+        self.app.waits.mark("" if yes else "stuck")
+        if not yes:
+            self.app.log.note("the page doesn't answer")
+            Later(self.kit, 3000, self.ask_to_stop)
+        elif self.asked is not None:
+            self.asked.response(1)
 
-        self.view.evaluate_javascript(script, -1, None, None, None, done)
+    def ask_to_stop(self):
+        if self.gone or not self.silent or self.asked is not None:
+            return
+        if self.asking or self.question is not None:
+            Later(self.kit, 3000, self.ask_to_stop)
+            return
+
+        def answered(which, typed):
+            self.asked = None
+            if which == 0:
+                self.start_over("stuck")
+            elif self.silent:
+                Later(self.kit, 30000, self.ask_to_stop)
+
+        self.asked = self.kit.ask(self.win, "Chimera's window isn't answering", "A page in this chat may be keeping it busy. Chimera can stop it "
+                                  "and open its window again. A message you haven't sent yet would be lost.", ["Stop It", "Wait"], answered)
+
+    def look_after(self, began):
+        """WebKitGTK tells of one process that didn't answer, and may keep that word once it's ended: of the next one it
+        says nothing then, and the page is asked itself every few seconds."""
+        if self.gone or began != self.began or self.view.get_is_web_process_responsive():
+            return
+
+        def heard(words):
+            if began == self.began and self.question is None:
+                self.page_answers(words is not None)
+            Later(self.kit, 5000, lambda: self.look_after(began))
+
+        self.in_time("'yes'", heard, 3000)
+
+    def whose(self, words):
+        if words.startswith(self.app.tag):
+            page, _, words = words[len(self.app.tag):].partition("\n")
+            return page or "a page", words
+        return "a page", words
+
+    def stop(self, page):
+        """Takes a page in a chat away, frame and all (held.js). One that asks in a loop lets nothing else run, Chimera's
+        own page included: that one goes with the process it runs in."""
+        self.app.log.note("a page in a chat was stopped by the person")
+        self.stopped.add(page)
+        began = self.began
+
+        def gone(words):
+            if words != "true" and began == self.began:
+                self.start_over("stopped")
+
+        self.in_time("String(typeof stopPage === 'function' && stopPage(%s))" % json.dumps(page), gone, 1500)
 
     def unsaved(self, then):
         """What in the page would be lost now, in words ("" for nothing): code changed by hand and not saved,
-        a 3D model being edited."""
+        a 3D model being edited. None when the page doesn't answer: one that hangs doesn't keep the window open."""
         if not self.drawn:
             return then("")
-        answered = []
-
-        def answer(words):
-            if not answered:
-                answered.append(words)
-                then(words)
-
-        self.run(UNSAVED, answer)
-        Later(self.kit, 2000, lambda: answer(""))  # a page that hangs doesn't keep the window open
+        if self.question is not None and self.question[0]:
+            return then(None)  # it waits for the answer to a page in a chat
+        self.in_time(UNSAVED, then)
 
     # Files to pick.
 
@@ -1323,6 +1596,9 @@ class MainWindow(PageWindow):
         """Puts the window away at once, and lets go of it when the page has closed what it had open."""
         if self.gone:
             return
+        # A page that doesn't answer now, or that keeps asking, would do the same when the window is opened again.
+        if self.silent or self.hangs or self.question is not None and self.question[0]:
+            self.app.waits.mark("stuck")
         self.gone = True
         self.keep()
         self.app.main = None
@@ -1401,10 +1677,13 @@ class App:
         self.log = Log(os.path.join(args.data, "window.log"))
         self.kept = Kept(os.path.join(self.folder, "window.json"))
         self.boxed, self.tell = boxed, say
+        self.waits = Waits(os.path.join(args.data, "window-waits"))
         self.mark = secrets.token_hex(16) + ":"
+        self.tag = secrets.token_hex(8) + "@"  # what the words of pages in chats begin with (FRAME_SCRIPT)
         self.windows, self.main = [], None
         self.downloads = {}
-        self.crashes = []
+        self.crashes = []  # when the page's process ended, in the last minute, and whether nothing but Chimera's own page had run in it
+        self.out = -ONE_OUT  # when a page last opened a window, or an address in the browser
         self.said_up = self.over = False
         self.started_by_it = False  # the running Chimera opened this window itself: it isn't a service
         self.build = None  # which Chimera runs
@@ -1512,17 +1791,18 @@ class App:
                 self.kept.set(careful=PLAIN, careful_with=self.with_)
             self.tell({"type": "up"})
 
-    def crashed(self):
-        """A page's process ended: whether to load the page again. When it keeps ending, the window starts
-        itself again more carefully, and in the end offers the browser."""
+    def crashed(self, alone):
+        """The page's process ended by itself: whether to load the page again. When it keeps ending with nothing but
+        Chimera's own page in it (alone), it's this computer's graphics: the window starts itself again more carefully,
+        and in the end offers the browser. With a page in a chat there it's likely that one, and being careful wouldn't
+        help: a page that fills the memory would only cost the person their graphics card."""
         now = time.monotonic()
-        if self.crashes and now - self.crashes[-1] < 1:
-            return True  # the same process, in another window
-        self.crashes = [t for t in self.crashes if now - t < 60] + [now]
-        if len(self.crashes) < 3:
+        self.crashes = [c for c in self.crashes if now - c[0] < 60] + [(now, alone)]
+        drivers = sum(own for _, own in self.crashes) >= 3
+        if not drivers and len(self.crashes) <= 3:
             return True
         self.crashes = []
-        if self.level < NO_CARD:
+        if drivers and self.level < NO_CARD:
             self.again(self.level + 1)
             return False
 
@@ -1531,17 +1811,22 @@ class App:
                 self.in_browser()
                 self.end("the page keeps stopping")
             elif self.main is not None:
-                self.main.reload_now()
+                self.main.reload_now("ended")
 
+        words = ("Chimera's page keeps stopping in this window", "Its graphics may not work with this computer's driver. "
+                 "Chimera itself goes on, and works in your browser too.")
+        if not drivers:
+            words = ("Chimera's page keeps stopping", "It was opened again three times in a minute and stopped each time. Chimera itself goes on "
+                     "with its work. Something very big in the chat that's open may be the reason.")
         if self.main is not None:
-            self.kit.ask(self.main.win, "Chimera's page keeps stopping in this window", "Its graphics may not work with this computer's driver. "
-                         "Chimera itself goes on, and works in your browser too.", ["Open in the Browser", "Try Again"], answered)
+            self.kit.ask(self.main.win, *words, ["Open in the Browser", "Try Again"], answered)
         return False
 
     def again(self, level):
         self.log.note("the page keeps stopping: starting the window again, more carefully (%d)" % level)
         if self.main is not None:
             self.main.keep()
+        self.waits.mark("ended")
         self.kept.set(careful=level, careful_with=self.with_)
         os.environ.pop("XDG_ACTIVATION_TOKEN", None)
         os.environ.pop("DESKTOP_STARTUP_ID", None)
@@ -1588,6 +1873,20 @@ class App:
         self.kit.folder(self.main.win, str(said.get("text") or "Choose a folder"), lambda path: self.answer(said, path), bool(said.get("file")))
 
     # Outside Chimera.
+
+    def one_out(self):
+        """Whether a page may open a window, or an address in the browser, now: one click opens one, so a page in a chat
+        can't fill the person's browser with tabs."""
+        now = time.monotonic()
+        if now - self.out < ONE_OUT:
+            return False
+        self.out = now
+        return True
+
+    def let_out(self, uri):
+        """Opens an address a page wants opened outside."""
+        if self.one_out():
+            self.outside(uri)
 
     def is_ours(self, uri):
         """Whether an address is Chimera's own."""
