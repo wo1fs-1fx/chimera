@@ -688,6 +688,7 @@ function liveInTheWay() {
   if (chat.uploadCtl || chat.files.length || live.picking) return "files";
   if (chat.busy && chat.busy.id === "starting") return "a message on its way";
   if ($$("#messages > .msg.user").some(liveUnsaved)) return "a message that wasn't sent"; // its words are on this page alone
+  if (live.newer && live.newer < liveHere() && ($("#prompt").value.trim() || chimeraUnsaved())) return "words being typed"; // the page of a Chimera from before puts nothing back
   if ($("#messages .edit-form") || $(".rename") || $$(".rate-note input").some((n) => n.value.trim())) return "words being typed";
   const at = document.activeElement, d = (at && at.dataset) || {}; // saved as you leave its box, and not put back: a note on a style, a setting
   if (d.styleNote ? at.value.trim() : d.setting && S && /^(text|number)$/.test(at.type) && at.value !== String(S.settings[d.setting] ?? "")) return "words being typed";
