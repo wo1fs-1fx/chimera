@@ -629,7 +629,7 @@ func goPattern(p string) string {
 
 // linePlace is where a command of this chat would run.
 func (ts *toolSet) linePlace(line, dir string) linePlace {
-	cache, tmp := filepath.Join(ts.app.dataDir, "command-cache"), filepath.Join(os.TempDir(), "chi-cmd-own") // (it gets one of its own as it starts)
+	cache, tmp := commandCacheOf(ts.app.dataDir, dir), filepath.Join(os.TempDir(), "chi-cmd-own") // (it gets one of its own as it starts)
 	at := linePlace{home: filepath.ToSlash(homeDir()), dir: filepath.ToSlash(dir), env: map[string]string{}, own: []string{filepath.ToSlash(tmp), filepath.ToSlash(cache)}}
 	for _, kv := range commandEnv("", line, cmdFence{folder: dir, cache: cache}, nil, false) {
 		k, v, _ := strings.Cut(kv, "=")

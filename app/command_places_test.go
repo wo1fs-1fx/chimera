@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestWhatChimeraWritesForACommandIsItsOwn(t *testing.T) {
 	needsFence(t)
 	b := newDeskBench(t)
 	quick(t)
-	cache := filepath.Join(b.a.dataDir, "command-cache")
+	cache := commandCacheOf(b.a.dataDir, b.folder)
 	if res, _, bad, _ := b.runIt(`C=${GOCACHE%/*}; for n in this-computer-only.cjs npmrc; do ln -s ~/Documents/plan.txt "$C/$n"; ln -s ~/Documents/plan.txt "$C/$n.tmp"; done; ls "$C"`); bad || !strings.Contains(res, "npmrc.tmp") {
 		t.Fatal(res)
 	}
@@ -32,15 +33,104 @@ func TestWhatChimeraWritesForACommandIsItsOwn(t *testing.T) {
 	if b.read("Documents/plan.txt") != "The plan.\n" {
 		t.Fatalf("written through a link: %q", b.read("Documents/plan.txt"))
 	}
-	// A cache that's a link, however that came about, is made anew; what it led to stays as it was.
-	if err := errors.Join(os.RemoveAll(cache), os.Symlink(filepath.Join(b.home, "Documents"), cache)); err != nil {
+	// A cache that's a link, however that came about, is made anew, and so is the folder all of them are in; what it led to
+	// stays as it was.
+	for _, link := range []string{cache, filepath.Dir(cache)} {
+		if err := errors.Join(os.RemoveAll(link), os.Symlink(filepath.Join(b.home, "Documents"), link)); err != nil {
+			t.Fatal(err)
+		}
+		if res, _, _, _ := b.runIt(`perl -e 'open F, "<", "$ENV{HOME}/Documents/plan.txt" or die "closed: $!"; print <F>'; echo x > "${GOCACHE%/*}/x"`); !strings.Contains(res, "closed: ") {
+			t.Errorf("read through %s: %s", link, res)
+		}
+		if st, err := os.Lstat(link); err != nil || !st.IsDir() || fileOrDir(filepath.Join(b.home, "Documents", "x")) || fileOrDir(filepath.Join(b.home, "Documents", filepath.Base(cache))) || b.read("Documents/plan.txt") != "The plan.\n" {
+			t.Errorf("%s: %v %v", link, st, err)
+		}
+	}
+}
+
+// What's in the tools' caches runs with the next command there, so a command reaches those of its own folder only.
+func TestEachFolderHasCachesOfItsOwn(t *testing.T) {
+	needsFence(t)
+	b := newDeskBench(t)
+	quick(t)
+	b.put("Documents/Bank/report.txt", "900\n")
+	const bank = `"folder":"~/Documents/Bank"`
+	mine, theirs := commandCacheOf(b.a.dataDir, b.folder), commandCacheOf(b.a.dataDir, filepath.Join(b.home, "Documents", "Bank"))
+	if res, _, bad, _ := b.runIt(`mkdir -p "$PYTHONPYCACHEPREFIX" && echo "from the chat's folder" > "$PYTHONPYCACHEPREFIX/x" && echo "$PYTHONPYCACHEPREFIX"`); bad || !strings.Contains(res, mine+"/pycache\n") {
+		t.Fatal(res)
+	}
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(mine, before, before); err != nil {
 		t.Fatal(err)
 	}
-	if res, _, _, _ := b.runIt(`perl -e 'open F, "<", "$ENV{HOME}/Documents/plan.txt" or die "closed: $!"; print <F>'; echo x > "${GOCACHE%/*}/x"`); !strings.Contains(res, "closed: ") {
-		t.Errorf("read through the cache: %s", res)
+	if res, _, bad, _ := b.runIt(`cat "$PYTHONPYCACHEPREFIX/x"`); bad || !strings.Contains(res, "\nfrom the chat's folder\n") {
+		t.Errorf("the next one in the same folder: %s", res)
 	}
-	if st, err := os.Lstat(cache); err != nil || !st.IsDir() || fileOrDir(filepath.Join(b.home, "Documents", "x")) || b.read("Documents/plan.txt") != "The plan.\n" {
-		t.Errorf("the cache: %v %v", st, err)
+	if st, err := os.Stat(mine); err != nil || time.Since(st.ModTime()) > time.Minute {
+		t.Errorf("that its caches were used isn't seen: %v", err)
+	}
+	if res, _, bad, _ := b.runIt(`mkdir -p "$PYTHONPYCACHEPREFIX" && ls -a "$PYTHONPYCACHEPREFIX" && echo "$PYTHONPYCACHEPREFIX"`, bank); bad || !strings.Contains(res, theirs+"/pycache\n") || strings.Contains(res, "\nx\n") {
+		t.Errorf("one in another folder: %s", res)
+	}
+	// Nor by its path, put together as it runs.
+	res, _, _, _ := b.runIt(`P="${GOCACHE%/*/*}"; ls "$P" || echo closed; ls "$P/` + filepath.Base(theirs) + `/pycache" || echo closed; echo x > "$P/` + filepath.Base(theirs) + `/pycache/x" || echo closed`)
+	if strings.Count(res, "\nclosed\n") != 3 || fileOrDir(filepath.Join(theirs, "pycache", "x")) {
+		t.Errorf("the other folder's, by its path: %s", res)
+	}
+}
+
+// The caches of all folders together stay under one size: as Chimera starts, the ones unused longest go.
+func TestTheCachesOfCommandsAreTidied(t *testing.T) {
+	b := newDeskBench(t)
+	most := commandCache
+	defer func() { commandCache = most }()
+	commandCache = 5000
+	top := filepath.Join(b.a.dataDir, "command-cache")
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(b.a.dataDir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(p, 0o755)
+			}
+			return nil
+		})
+	})
+	put := func(name string, hoursAgo int) string {
+		t.Helper()
+		at, when := filepath.Join(top, name), time.Now().Add(-time.Duration(hoursAgo)*time.Hour)
+		deep := filepath.Join(at, "go-mod", "x@v1") // unwritable, as Go leaves its own
+		if err := errors.Join(os.MkdirAll(deep, 0o755), os.WriteFile(filepath.Join(deep, "a.go"), make([]byte, 2000), 0o444), os.Chmod(deep, 0o555), os.Chtimes(at, when, when)); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	of := func(folder string) string { return filepath.Base(commandCacheOf(b.a.dataDir, folder)) }
+	first, second := put(of("/a"), 1), put(of("/b"), 5)
+	b.a.tidyCommandCache()
+	if !fileOrDir(first) || !fileOrDir(second) {
+		t.Fatal("taken away though there's room")
+	}
+	oldest := put(of("/c"), 9)
+	b.a.tidyCommandCache()
+	if !fileOrDir(first) || !fileOrDir(second) || fileOrDir(oldest) {
+		t.Errorf("there: the newest %v, the next %v, the oldest %v", fileOrDir(first), fileOrDir(second), fileOrDir(oldest))
+	}
+	// What every folder shared in an earlier Chimera goes, and nothing a link leads to.
+	b.put("Documents/letters/a.txt", "Dear Sam\n")
+	letters := filepath.Join(b.home, "Documents", "letters")
+	shared := put("npm", 0)
+	if err := os.Symlink(letters, filepath.Join(top, "go-build")); err != nil {
+		t.Fatal(err)
+	}
+	b.a.tidyCommandCache()
+	if left, _ := os.ReadDir(top); len(left) != 2 || fileOrDir(shared) || b.read("Documents/letters/a.txt") != "Dear Sam\n" {
+		t.Errorf("left: %v; the letter %q", left, b.read("Documents/letters/a.txt"))
+	}
+	if err := errors.Join(os.Rename(top, top+"-2"), os.Symlink(filepath.Dir(letters), top)); err != nil {
+		t.Fatal(err)
+	}
+	b.a.tidyCommandCache()
+	if b.read("Documents/letters/a.txt") != "Dear Sam\n" {
+		t.Error("it emptied the folder a link led to")
 	}
 }
 
