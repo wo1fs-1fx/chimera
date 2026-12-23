@@ -269,7 +269,7 @@ func TestANewFolderNamedInTwoParts(t *testing.T) {
 
 func TestAScriptWithoutADocumentModuleIsToldWhatMakesOne(t *testing.T) {
 	ts := &toolSet{set: toolSetDesk, app: &App{}}
-	for module, want := range map[string]string{"openpyxl": "write_file makes a real .xlsx without it, from rows as CSV, with formulas like =SUM(B2:B5).", "docx.shared": "write_file makes a real .docx without it, from Markdown.", "numpy": ""} {
+	for module, want := range map[string]string{"openpyxl": "write_file makes a real .xlsx without it, from rows as CSV, with formulas like =SUM(B2:B5).", "docx.shared": "write_file makes a real .docx without it, from Markdown.", "numpy": "do it with what comes with Python, like csv for a table.", "requests": ""} {
 		got := ts.scriptHints("import x", "ModuleNotFoundError: No module named '"+module+"'", true, "python3")
 		if want == "" && strings.Contains(got, "write_file") || !strings.Contains(got, want) {
 			t.Errorf("%s: %q", module, got)
