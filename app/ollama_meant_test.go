@@ -250,6 +250,7 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 			t.Errorf("%s: %s", said, res)
 		}
 	}
+	b.ts.newest = "Where did I write that?"
 	for _, text := range []string{"plan.txt", ".gif", "lentils", "hill"} { // not here, or words to look for everywhere
 		args, _ := json.Marshal(map[string]string{"path": "~", "text": text})
 		if res, _, _, _ := b.call("search_files", string(args)); !strings.Contains(res, "`~/Documents` was searched") {
