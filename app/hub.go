@@ -1529,6 +1529,8 @@ type progressReq struct {
 	Status   string  `json:"status,omitempty"`   // a plugin step: what it's doing now
 	Fraction float64 `json:"fraction,omitempty"` // and how far along, 0..1
 	Note     string  `json:"note,omitempty"`     // a plugin step: a line for the asker (the options it read)
+
+	At *saidSoFar `json:"at,omitempty"` // what of the words came before these (hand_in.go)
 }
 
 func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -1550,6 +1552,10 @@ func (h *Hub) handleProgress(w http.ResponseWriter, r *http.Request, d *hubDevic
 	}
 	st.LastProgress = time.Now()
 	d.lastWork = time.Now()
+	if req.At != nil {
+		req.Content = passOver(req.Content, st.Text.Len(), req.At.Content)
+		req.Thinking = passOver(req.Thinking, st.Thinking.Len(), req.At.Thinking)
+	}
 	if req.Content != "" || req.Thinking != "" {
 		st.Text.WriteString(req.Content)
 		st.Thinking.WriteString(req.Thinking)

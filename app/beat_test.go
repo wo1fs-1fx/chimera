@@ -647,3 +647,47 @@ func TestAComputerTheHubForgotHearsSo(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Over a line, or with a hub, whose answers take longer than a short heartbeat waits, the whole ones go on: the
+// computer had been out of its network for as long as that lasted.
+func TestAnswersSlowerThanAShortHeartbeatWaits(t *testing.T) {
+	was := beatShortWait
+	beatShortWait = 300 * time.Millisecond
+	defer func() { beatShortWait = was }()
+	r := newBeatRig(t)
+	x := r.join(t, "dev1", "FX1")
+	x.beat(t)
+	x.beat(t)
+	if r.last().path != "/v1/beat" {
+		t.Fatalf("a quick line's second heartbeat went to %s", r.last().path)
+	}
+	slow := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			a := httptest.NewRecorder()
+			h.ServeHTTP(a, q) // the hub has taken it
+			time.Sleep(beatShortWait * 5 / 4)
+			for k, v := range a.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(a.Code)
+			_, _ = w.Write(a.Body.Bytes())
+		})
+	}
+	r.wrap.Store(&slow)
+	ok := 0
+	for range 6 {
+		if _, err := x.beats.exchange(context.Background(), x.c, x.hb, false); err == nil {
+			ok++
+		}
+	}
+	if ok != 5 { // the first short one is given up
+		t.Errorf("%d of 6 got their answer", ok)
+	}
+	quick := func(h http.Handler) http.Handler { return h }
+	r.wrap.Store(&quick)
+	x.beat(t)
+	x.beat(t)
+	if r.last().path != "/v1/beat" {
+		t.Error("a line that's quick again doesn't go back to short ones")
+	}
+}

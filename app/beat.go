@@ -306,6 +306,7 @@ type beats struct {
 	mu   sync.Mutex
 	key  string       // which hub, by its address and this computer's token there
 	id   string       // the exchange's name; "" until a hub that gives them has answered
+	slow bool         // the last whole one's answer took about as long as a short one waits
 	told heartbeatReq // what this computer said
 	net  *NetSnapshot // and what it was told
 	// off is when each computer that's off was last seen: the hub says how long ago it was once.
@@ -340,17 +341,21 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if key := c.key(); key != b.key {
-		b.key, b.id, b.net, b.off = key, "", nil, nil
+		b.key, b.id, b.slow, b.net, b.off = key, "", false, nil, nil
 	}
 	now := time.Now().Round(0) // the clock on the wall: a laptop's own count stands still while it sleeps
-	if b.id != "" {
+	if b.id != "" && !b.slow {
 		net, err := b.short(ctx, c, hb, watch, now)
 		if err == nil {
 			return net, nil
 		}
 		var ae *apiError
-		if !errors.As(err, &ae) || ae.Status == http.StatusUnauthorized {
-			return nil, err // it didn't get there, or the hub doesn't know this computer
+		if !errors.As(err, &ae) {
+			b.id = "" // the hub may have taken it, and may need more than a short one's time: the next is whole
+			return nil, err
+		}
+		if ae.Status == http.StatusUnauthorized {
+			return nil, err // the hub doesn't know this computer
 		}
 		b.id = "" // the hub was started again, or lost track, or is an older one now: from the start
 	}
@@ -359,10 +364,12 @@ func (b *beats) exchange(ctx context.Context, c *HubClient, hb heartbeatReq, wat
 	if watch {
 		says = "watch"
 	}
+	began := time.Now()
 	head, err := c.beat(ctx, "/v1/heartbeat", hb, says, &net)
 	if err != nil {
 		return nil, err
 	}
+	b.slow = time.Since(began) > beatShortWait*3/4
 	b.id, b.told = head.Get(beatHeader), hb
 	b.watched.Store(b.id == "" || head.Get(beatWatched) != "")
 	b.off = map[string]time.Time{}
