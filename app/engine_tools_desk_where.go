@@ -903,14 +903,12 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			return pl, nil
 		}
 		msg := fmt.Sprintf("There's no `%s`.", name)
-		if !look {
-		} else if _, err := readDir(have); err != nil {
-			msg = fmt.Sprintf("`%s` can't be looked in: %s.%s", tellPath(have), osWords(err), macDoor(have, err))
-			if in := intoZip(name); in != "" && errors.Is(err, syscall.ENOTDIR) {
-				msg = in
+		if look {
+			if _, err := readDir(have); err == nil {
+				msg += ts.nearHere(ctx, have, filepath.Base(real), tellPath)
+			} else if msg = intoZip(name); msg == "" || !errors.Is(err, syscall.ENOTDIR) {
+				msg = fmt.Sprintf("`%s` can't be looked in: %s.%s", tellPath(have), osWords(err), macDoor(have, err))
 			}
-		} else {
-			msg += ts.nearHere(ctx, have, filepath.Base(real), tellPath)
 		}
 		return pl, &noReach{msg, "it isn't there"}
 	}
