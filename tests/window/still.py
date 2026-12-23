@@ -8,9 +8,9 @@
 A made-up network of three computers (tests/screenshots/stack.py) goes about its work meanwhile: one of the others
 asks for something in each view, so the page keeps hearing news. For each view it says how many animations run and
 videos play, how often the page drew something (each function of its own named render...), how many things in it
-changed, and how much news came (--names: which). Models, Activity, Settings and a finished chat have nothing that moves; no view draws
-what another one shows; and once nobody can see the page nothing moves, is drawn or changes, until it's seen again.
-Ends with 1 when that isn't so. About a minute and a half; power.py measures what it costs in the Mac's own window."""
+changed, and how much news came (--names: which). Models, Activity, Settings and a finished chat have nothing that
+moves; no view draws what another one shows; and once nobody can see the page nothing moves, is drawn or changes,
+until it's seen again. Ends with 1 when that isn't so. About a minute and a half."""
 import http.client, json, os, shutil, sys, tempfile, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
