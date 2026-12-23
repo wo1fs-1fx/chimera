@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -324,6 +325,10 @@ func TestAnInstallSaysWhereAllOfItComesFrom(t *testing.T) {
 		if v := r.view(id); v.From != want {
 			t.Errorf("%s comes from %q, not %q", id, v.From, want)
 		}
+	}
+	size := func(id string) float64 { d, _ := assetToolSpecOf(id); return d.SizeGB }
+	if v, want := r.view("rig"), size("rig")+size("blender")+size("hunyuan3d"); math.Abs(v.SizeGB-want) > 0.001 { // not the 4 MB of its own part alone
+		t.Errorf("Rigged characters says it takes %.3f GB, not %.3f", v.SizeGB, want)
 	}
 	tools := r.app.assetTools
 	rig, _ := assetToolSpecOf("rig")

@@ -539,6 +539,11 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 				v.Note = pluginNote(head)
 			}
 		}
+		for _, dep := range s.Deps { // what it gets first takes its room too: the rig Head's own 4 MB aren't what Install costs
+			if d, ok := assetToolSpecOf(dep); ok && !t.ready(dep) && !own {
+				v.SizeGB += d.SizeGB
+			}
+		}
 		v.From = t.comesFrom(s)
 		v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
 		v.FreeGB = freeShown(float64(free)/1e9, v.NeedGB)
