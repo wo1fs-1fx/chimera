@@ -844,6 +844,8 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 			}
 		case errors.Is(err, syscall.ENOSPC):
 			return errors.New("the disk is full")
+		case onDisk(err):
+			return err
 		case errors.As(err, &ae) && ae.Status == 429:
 			since, wait = time.Time{}, updateAgain
 		case errors.As(err, &ae) && ae.Status != 401 && ae.Status < 500:
@@ -862,6 +864,13 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 		}
 		wait = min(2*wait, 30*time.Second)
 	}
+}
+
+// onDisk says that an error came from this computer's own disk: trying the network again doesn't help there.
+func onDisk(err error) bool {
+	var file *fs.PathError
+	var rename *os.LinkError
+	return errors.As(err, &file) || errors.As(err, &rename)
 }
 
 // stage puts the new build together beside the one that runs, and tries it.
