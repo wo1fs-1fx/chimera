@@ -5106,7 +5106,7 @@ function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
   else if (eng) {
-    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note.replace(/\.$/, ""))}` : ""}. ${eng.lend ? "Your network may use it too." : "Only your chats here use it; it isn't lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
     if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;

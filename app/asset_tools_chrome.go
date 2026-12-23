@@ -324,6 +324,9 @@ func ownChromeFence(app, profile string) string {
 
 // ownChromeOf is the program h runs when it's Chimera's own browser ("" when it isn't).
 func ownChromeOf(h *headless) string {
+	if h.cmd == nil { // it was never started
+		return ""
+	}
 	for _, arg := range h.cmd.Args {
 		if ownChromeApp(arg) != "" {
 			return arg

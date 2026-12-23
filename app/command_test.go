@@ -806,8 +806,8 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	again()
 	w := httptest.NewRecorder()
 	b.a.handler().ServeHTTP(w, httptest.NewRequest("DELETE", "/api/sessions/"+b.ts.permits.chat, nil))
-	waitFor(t, "it to stop with its chat", func() bool { return !answersHere(p) })
-	if w.Code != http.StatusOK || len(b.a.commands.views()) != 0 {
+	waitFor(t, "it to stop with its chat", func() bool { return !answersHere(p) && len(b.a.commands.views()) == 0 })
+	if w.Code != http.StatusOK {
 		t.Fatalf("deleted with its chat: %d %s", w.Code, w.Body)
 	}
 }
