@@ -5658,7 +5658,7 @@ async function send(opts = {}) {
   const text = own ? ta.value.trim() : opts.text;
   const files = own ? chat.files.slice() : [];
   if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
-    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
