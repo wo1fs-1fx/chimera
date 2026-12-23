@@ -829,6 +829,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 func toolStatus(name string, args json.RawMessage, vision string) string {
 	a, _ := readArgs(name, args)
 	p := strings.TrimSpace(a.Path)
+	if filepath.IsAbs(p) {
+		p = tellPath(p) // as the question about it says it
+	}
 	switch name {
 	case "list_files":
 		if n := strings.TrimSpace(a.Name); n != "" {
@@ -1013,6 +1016,9 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	case rel == "" && errors.Is(err, fs.ErrNotExist):
 		return "", rel, fmt.Errorf("This chat's folder (%s) isn't there any more.", ts.folder)
 	case errors.Is(err, fs.ErrNotExist):
+		if ts.deadLink(rel) {
+			return "", rel, fmt.Errorf("`%s` is a link to something that isn't there.", rel)
+		}
 		msg := fmt.Sprintf("There's no `%s` in this chat's folder.", rel)
 		if root, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.set >= toolSetDesk { // in the folders inside too
 			return "", rel, errors.New(msg + ts.nearHere(context.Background(), root, path.Base(rel), func(p string) string { return relIn(root, p) }))
@@ -1025,6 +1031,12 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 		return "", rel, fmt.Errorf("`%s` is hidden or leads out of this chat's folder: the tools read only what's inside it and not hidden.", rel)
 	}
 	return "", rel, fmt.Errorf("`%s` can't be opened: %s.", rel, osWords(err))
+}
+
+// deadLink says whether a path in the chat's folder that can't be found is there as a link, to something that isn't.
+func (ts *toolSet) deadLink(rel string) bool {
+	st, err := os.Lstat(filepath.Join(ts.folder, filepath.FromSlash(rel)))
+	return err == nil && st.Mode()&fs.ModeSymlink != 0
 }
 
 // nearNames are up to five names in the folder a missing path was meant to be in

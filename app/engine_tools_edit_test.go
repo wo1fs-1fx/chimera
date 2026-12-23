@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,9 @@ func TestToolSetFour(t *testing.T) {
 	}
 	if got := toolStatus("edit_file", []byte(`{"path": "a.js"}`), ""); got != "Changing a.js…" {
 		t.Errorf("edit_file's status: %q", got)
+	}
+	if got := toolStatus("read_file", []byte(`{"path": `+strconv.Quote(filepath.Join(homeDir(), "Outside", "a.txt"))+`}`), ""); got != "Reading ~/Outside/a.txt…" {
+		t.Errorf("a file outside the chat's folder, as the question about it names it: %q", got)
 	}
 	// A chat with set 3 can't call it, and is told newer chats can.
 	ts := &toolSet{app: &App{}, folder: t.TempDir(), set: toolSetSkills}

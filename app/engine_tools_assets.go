@@ -236,7 +236,11 @@ func (ts *toolSet) makeAssets(a toolArgs) (string, string, bool) {
 	}
 	asks, err := assetsFromArgs(a.Assets)
 	if err != nil {
-		return err.Error(), "Couldn't read what it asked make_assets for", true
+		want := err.Error()
+		if ts.set >= toolSetSite { // the sets before have no pictures for a page
+			want = strings.Replace(want, "a kind (character, ", "a kind (picture, character, ", 1)
+		}
+		return want, "Couldn't read what it asked make_assets for", true
 	}
 	ea.styled(asks, capRunes(strings.Join(strings.Fields(cleanNoteText(a.Style, false)), " "), pictureStyleMax))
 	if ea.detail == "off" {

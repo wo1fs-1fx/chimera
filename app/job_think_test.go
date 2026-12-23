@@ -283,3 +283,16 @@ func TestALentEngineStartsWithTheWindowAStepNeeds(t *testing.T) {
 		t.Fatalf("its window: %v", r["_context"])
 	}
 }
+
+// A job whose one request came to nothing says why once, not again as something on the way.
+func TestAJobsLineSaysWhyOnce(t *testing.T) {
+	j := &remoteJob{Name: "poem", state: "failed", why: "FX2 went offline"}
+	j.tell("FX2 went offline", 12*time.Minute)
+	if got := j.line(); got != "poem: not done: FX2 went offline" {
+		t.Error(got)
+	}
+	j.tell("FX1 answered with nothing", 0)
+	if got := j.line(); got != "poem: not done: FX2 went offline; on the way, FX2 went offline (12 min), then FX1 answered with nothing" {
+		t.Error(got)
+	}
+}

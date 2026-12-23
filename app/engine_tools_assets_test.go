@@ -352,6 +352,11 @@ func TestMakeAssetsSaysWhatItCantDo(t *testing.T) {
 			t.Errorf("%s: %q", args, res)
 		}
 	}
+	for set, kinds := range map[int]string{toolSetAssets: "a kind (character, weapon", toolSetSite: "a kind (picture, character, weapon"} {
+		if res, _, _ := toolCall(t, &toolSet{app: a, folder: folder, set: set, assets: ea}, "make_assets", `{}`); !strings.Contains(res, kinds) {
+			t.Errorf("the kinds in set %d: %q", set, res)
+		}
+	}
 	ea.detail = "medium" // nothing here can make anything
 	res, _, bad := toolCall(t, ts, "make_assets", `{"assets": "[{\"name\": \"crate\", \"kind\": \"object\", \"look\": \"a crate\"}, {\"name\": \"sky\", \"kind\": \"sky\", \"look\": \"a grey sky\"}]"}`)
 	if !bad || !strings.Contains(res, "Nothing was made") || !strings.Contains(res, `"sky": no picture tool is online`) {
