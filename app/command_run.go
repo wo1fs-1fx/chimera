@@ -224,6 +224,7 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 	defer t.Stop()
 	exited := r.exited
 	var gone time.Time // the shell ended, and something it started in the background goes on
+	var up time.Time   // it answers since then
 	for {
 		select {
 		case <-ctx.Done():
@@ -253,7 +254,10 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 				r.stop()
 				return cmdWide
 			}
-			if r.out.quiet() >= commandQuiet && !r.tests {
+			if up.IsZero() {
+				up = time.Now()
+			}
+			if !r.tests && (r.out.quiet() >= commandQuiet || time.Since(up) >= 5*commandQuiet) { // some print all the time
 				return cmdLeft
 			}
 		}

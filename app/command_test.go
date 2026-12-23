@@ -195,9 +195,17 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 			t.Errorf("in %s: asked %d times: %s", dir, len(asked), res)
 		}
 	}
+	// A folder with keys in it is said: with the internet they could go anywhere.
+	if _, _, _, asked := b.runIt("ls"); len(asked) != 1 || !slices.Contains(asked[0].Lines, "The folder has .env, which may hold keys: with the internet, a program there could send them.") {
+		t.Errorf("keys in the folder: %+v", asked)
+	}
+	// Nor in the whole home folder when that's the chat's own.
+	b.ts.folder = b.home
+	if res, _, bad, asked := b.runIt("ls"); !bad || len(asked) != 0 || !strings.Contains(res, "Commands don't run in the whole home folder") {
+		t.Errorf("the home folder as the chat's: %s", res)
+	}
 }
 
-// "Allow in this chat" is for one line in one folder, as it was when it was asked about.
 // Every byte of a result is read again and again: a build's hundred files are its folder and how many.
 func TestWhatACommandChangedIsSaidInFewWords(t *testing.T) {
 	many := func(dir string, n int) (out []string) {
@@ -222,6 +230,7 @@ func TestWhatACommandChangedIsSaidInFewWords(t *testing.T) {
 	}
 }
 
+// "Allow in this chat" is for one line in one folder, as it was when it was asked about.
 func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	needsFence(t)
 	b := newDeskBench(t)
@@ -676,6 +685,13 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	if answersHere(p) {
 		t.Fatal("it goes on without Chimera")
 	}
+
+	// One that prints all the time is left as well, long before its two minutes are over.
+	began := time.Now()
+	if res, _, bad, _ := b.runIt(fmt.Sprintf(`perl -MIO::Socket::INET -MIO::Select -e '$|=1; my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>%d,Listen=>5,ReuseAddr=>1) or die; my $w=IO::Select->new($s); print "http://localhost:%d/\n"; while(1){ if($w->can_read(0.05)){my $c=$s->accept; print $c "HTTP/1.0 200 OK\r\n\r\nhi"; close $c} print "still here\n" }'`, p, p)); bad || !strings.Contains(res, "it was left running") || time.Since(began) > commandMax-time.Second {
+		t.Errorf("one that prints all the time, after %s: %s", time.Since(began), res)
+	}
+	b.a.stopAllCommands()
 
 	// One nobody uses is stopped after a while.
 	commandIdle = 400 * time.Millisecond
