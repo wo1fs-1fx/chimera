@@ -62,7 +62,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !quitting { main.present() }
+        if quitting { return false }
+        // A question of the app's own ("Chimera couldn't start") comes forward by itself, not an empty window with it.
+        if let question = NSApp.modalWindow {
+            MainWindow.comeForward()
+            question.makeKeyAndOrderFront(nil)
+        } else {
+            main.present()
+        }
         return false
     }
 

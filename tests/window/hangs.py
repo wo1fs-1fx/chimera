@@ -1,7 +1,8 @@
-"""A program behind Chimera's window that hangs, can't start, is slow to stop or says its last word late; a data folder that
-can't be made; and the picks of an older Chimera's page, which are in a browser. Parts of window_test.py, which runs them."""
+"""A program behind Chimera's window that hangs, can't start, is slow to start or to stop, or says its last word late; a data
+folder that can't be made; the window's place; and the picks of an older Chimera's page, which are in a browser. Parts of
+window_test.py, which runs them."""
 import json, os, subprocess, sys, time, urllib.request
-from window_test import alive, check, forget, made_up, print_, test_bundle, wait
+from window_test import alive, bundle_id, check, forget, made_up, print_, test_bundle, wait
 
 # Stands in for Chimera's program: it does what the file named in PLAY says, a line for each start.
 STAND_IN = '''#!%s
@@ -39,8 +40,9 @@ for line in sys.stdin:
 ''' % sys.executable
 
 
-def a_program_that_hangs(start, port, url, work, bundle, old):
-    b = test_bundle(bundle, work, '-hangs')
+def stand_in(start, port, work, bundle, name):
+    """A copy of the app with STAND_IN for its program, and what starts it: run(<name>, <a play for each start>, ...)."""
+    b = test_bundle(bundle, work, '-' + name)
     own = b + '/Contents/MacOS/chimera'
     os.remove(own)  # another name for the file, never written over
     with open(own, 'w') as f: f.write(STAND_IN)
@@ -51,15 +53,22 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         with open(play, 'w') as f: f.write('\n'.join(plays))
         return play
     # macOS looks at a new program before its first run, which a busy one takes its time for.
-    subprocess.run([own, '--ui-port', '1'], env=made_up(work + '/hangs-first', PLAY=script('first', 'nothing')), stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    subprocess.run([own, '--ui-port', '1'], env=made_up(f'{work}/{name}-first', PLAY=script(name + '-first', 'nothing')), stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
 
-    def run(name, *plays):
+    def run(name, *plays, **env):
         play = script(name, *plays)
-        a = start('hangs-' + name, port, bundle=b, env={'PLAY': play})
+        a = start('hangs-' + name, port, bundle=b, env={'PLAY': play, **env})
         a.started = lambda: [int(x) for x in open(play + '.seen').read().split()]
         return a
+    return b, run
+
+
+def shown(a): return wait('the window', lambda: a.ask('windows').get('shown'))
+
+
+def a_program_that_hangs(start, port, url, work, bundle, old):
+    b, run = stand_in(start, port, work, bundle, 'hangs')
     log = lambda a: open(a.data + '/window.log').read() if os.path.exists(a.data + '/window.log') else ''
-    shown = lambda a: wait('the window', lambda: a.ask('windows').get('shown'))
     try:
         print_("A program that can't start")
         other = subprocess.Popen(['/bin/sleep', '120'])
@@ -78,8 +87,16 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         a = run('cannot', "stuck 0 Its data folder couldn't be made.")
         d = a.dialog(10)
         check('with nothing in its way, it only says why', d['words'][1:] == ["Its data folder couldn't be made."] and d['buttons'] == ['Quit'], d)
+        a.ask('reopen'); time.sleep(.5)
+        check('a click in the Dock brings no empty window with it', a.ask('windows').get('shown') is False and a.ask('dialog')['words'] == d['words'], (a.ask('windows'), a.ask('dialog')))
         a.ask('press Quit')
         check('and goes', a.ended(10) == 0)
+
+        print_('A click in the Dock while Chimera still starts')
+        a = run('starting', 'nothing')
+        time.sleep(.5); a.ask('reopen')
+        check("the window comes, and its spinner turns until there's a page", shown(a) and wait('the spinner', lambda: a.ask('plain').get('turns'), 4) and a.ask('plain').get('words') == [], a.ask('plain'))
+        check('it can be quit like that', a.quit(6) == 0)
 
         print_('A start that waits for another copy to end')
         a = run('waiting', 'waiting')
@@ -127,6 +144,35 @@ def a_program_that_hangs(start, port, url, work, bundle, old):
         forget(b)
 
 
+def where_it_was(start, port, url, work, bundle, old):
+    print_('The window comes back where it was')
+    b, run = stand_in(start, port, work, bundle, 'place')
+    try:
+        a = run('place', 'runs', CHIMERA_TEST_PLACE='1')
+        shown(a)
+        w = a.ask('windows')
+        a.quit()
+        # On each display, whichever has the person's keyboard just now (macOS would put it there).
+        for n, (x, y, wide, high) in enumerate(w['screens']):
+            was = [x + 180, y + 140, 1200, 800]
+            subprocess.run(['/usr/bin/defaults', 'write', bundle_id(b), 'NSWindow Frame Chimera', ' '.join(str(int(v)) for v in (*was, x, y, wide, high - 25)) + ' '], check=True)
+            a = run(f'place{n}', 'runs', CHIMERA_TEST_PLACE='1')
+            shown(a)
+            w = a.ask('windows')
+            check(f"on the {'display with the keyboard' if w['typing'] == [x, y, wide, high] else 'other display'}", w['windows'][0]['frame'] == was, (was, w))
+            a.quit()
+        if len(w['screens']) < 2: print_('  --   on another display than the one with the keyboard: not tried, this Mac has one')
+        subprocess.run(['/usr/bin/defaults', 'write', bundle_id(b), 'NSWindow Frame Chimera', '90000 90000 1200 800 90000 90000 2560 1415 '], check=True)
+        a = run('placegone', 'runs', CHIMERA_TEST_PLACE='1')
+        shown(a)
+        w = a.ask('windows')
+        x, y, wide, high = w['windows'][0]['frame']
+        check("on a display that's gone, it comes to one that's there", any(s[0] <= x and x + wide <= s[0] + s[2] and s[1] <= y and y + high <= s[1] + s[3] for s in w['screens']), w)
+        a.quit()
+    finally:
+        forget(b)
+
+
 def a_folder_that_cannot_be(start, port, url, work, bundle, old):
     print_("A data folder that can't be made")
     file = work + '/nofolder'
@@ -143,7 +189,7 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     print_("What was picked in an older Chimera's page")
     data, home = work + '/picks', work + '/picks-home'
     os.makedirs(data); os.makedirs(home + '/bin')
-    json.dump({'setup_done': True, 'auto_help': False}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
     with open(home + '/bin/open', 'w') as f: f.write(f'#!/bin/sh\necho "$@" >> {home}/opened\n')
     os.chmod(home + '/bin/open', 0o755)
     subprocess.run([home + '/bin/open', 'first'], stdin=subprocess.DEVNULL, timeout=90)  # the same first look
@@ -172,4 +218,4 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     check('and offers nothing any more', line(a) == [] and a.js('return view') == 'library', line(a))
 
 
-PARTS = [a_program_that_hangs, a_folder_that_cannot_be, picks_from_a_browser]
+PARTS = [a_program_that_hangs, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]

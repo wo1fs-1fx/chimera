@@ -42,6 +42,19 @@ enum TestLine {
 
     private static func dialog(_ main: MainWindow) -> NSWindow? { main.window?.attachedSheet ?? NSApp.modalWindow }
 
+    /// The windows a page opened beside Chimera's, and what each shows of its own in its page's place.
+    private static var seconds: [(window: NSWindow, view: WKWebView)] {
+        NSApp.windows.filter { $0.isVisible && $0.delegate is PageWindow }.compactMap { w in (w.contentView?.subviews.first as? WKWebView).map { (w, $0) } }
+    }
+
+    private static func plain(_ window: NSWindow?) -> (buttons: [NSButton], words: [String]) {
+        var b: [NSButton] = [], w: [String] = []
+        for v in window?.contentView?.subviews ?? [] where !(v is WKWebView) { read(v, &b, &w) }
+        return (b, w)
+    }
+
+    private static func corners(_ r: NSRect) -> [Double] { [r.minX, r.minY, r.width, r.height].map(Double.init) }
+
     private static func cut(_ s: String) -> (String, String) {
         s.firstIndex(of: " ").map { (String(s[..<$0]), String(s[s.index(after: $0)...])) } ?? (s, "")
     }
@@ -72,7 +85,8 @@ enum TestLine {
             main.window?.setContentSize(NSSize(width: n[0], height: n[1]))
             answer(["ok": true])
         case "windows":
-            answer(["windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { ["title": $0.title, "main": $0 === main.window, "sheet": $0.isSheet, "number": $0.windowNumber] as [String: Any] },
+            answer(["windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { ["title": $0.title, "main": $0 === main.window, "sheet": $0.isSheet, "number": $0.windowNumber, "frame": corners($0.frame)] as [String: Any] },
+                    "screens": NSScreen.screens.map { corners($0.frame) }, "typing": NSScreen.main.map { corners($0.frame) } ?? [],
                     "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "policy": NSApp.activationPolicy().rawValue])
         case "dialog":
             var b: [NSButton] = [], w: [String] = []
@@ -136,9 +150,10 @@ enum TestLine {
         case "key":
             TestHands.key(rest, main.page)
             answer(["ok": true])
-        case "front":  // the window counts as the one in front, and its page has the keys
-            TestHands.inFront(main.window)
-            answer(["ok": main.window?.makeFirstResponder(main.page) ?? false])
+        case "front":  // the window counts as the one in front, and its page has the keys ("second": the newest beside it)
+            let one = rest == "second" ? seconds.last : main.window.map { ($0, main.page) }
+            TestHands.inFront(one?.window)
+            answer(["ok": one?.window.makeFirstResponder(one?.view) ?? false])
         case "alerts":  // how many alert sounds since it was last asked
             TestHands.Alerts.watch()
             answer(["alerts": TestHands.Alerts.count])
@@ -149,22 +164,23 @@ enum TestLine {
             answer(["pressed": item != nil])
             if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
         case "seconds":  // the second windows: the address each shows, and what stands in it
-            let views = NSApp.windows.filter { $0.isVisible && $0.delegate is PageWindow }.compactMap { $0.contentView?.subviews.first as? WKWebView }
             var out: [[String: Any]] = []
-            func look(_ left: ArraySlice<WKWebView>) {
-                guard let v = left.first else { return answer(["windows": out]) }
+            func look(_ left: ArraySlice<(window: NSWindow, view: WKWebView)>) {
+                guard let (w, v) = left.first else { return answer(["windows": out]) }
                 v.evaluateJavaScript("document.title + ' | ' + (document.body ? document.body.innerText.trim().slice(0, 80) : '')") { said, _ in
-                    out.append(["url": v.url?.absoluteString ?? "", "holds": said as? String ?? ""])
+                    out.append(["url": v.url?.absoluteString ?? "", "holds": said as? String ?? "", "number": w.windowNumber, "pid": v.value(forKey: "_webProcessIdentifier") ?? 0,
+                                "words": plain(w).words, "buttons": plain(w).buttons.map(\.title)])
                     look(left.dropFirst())
                 }
             }
-            look(views[...])
+            look(seconds[...])
+        case "secondpress": seconds.flatMap { plain($0.window).buttons }.first { $0.title == rest }?.performClick(nil); answer(["ok": true])
         case "parts":  // the windows WebKit made for a part of a page in full screen
             answer(["parts": NSApp.windows.filter { $0.className == "WebCoreFullScreenWindow" && $0.isVisible }.count])
-        case "plain", "plainpress":  // what the window shows of its own in the page's place
-            var b: [NSButton] = [], w: [String] = []
-            for v in main.window?.contentView?.subviews ?? [] where v !== main.page { read(v, &b, &w) }
-            answer(["words": w, "buttons": b.map(\.title)])
+        case "plain", "plainpress":  // what the window shows of its own in the page's place, and whether its spinner turns
+            let (b, w) = plain(main.window)
+            let turns = main.window?.contentView?.subviews.compactMap { $0 as? NSProgressIndicator }.first?.value(forKey: "_isAnimating")
+            answer(["words": w, "buttons": b.map(\.title), "turns": turns ?? false])
             if word == "plainpress" { b.first { $0.title == rest }?.performClick(nil) }
         case "picture":  // the window's own views as they're drawn, into a file (the page is another program's)
             guard let v = main.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return answer(["error": "no picture"]) }

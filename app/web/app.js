@@ -1563,6 +1563,7 @@ function modelWait(box, words) {
 function mountModel(box) {
   const stage = $(".model3d-stage", box);
   if (box._frame || !stage || modelWaits(box)) return;
+  ranPage(box); // held.js
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "3D preview";
@@ -2766,6 +2767,7 @@ async function showPreview(block) {
   block.classList.add("previewing");
   $$(".code-tab", block).forEach((b) => b.classList.toggle("on", b.dataset.codeAct === "preview"));
   if ($(".preview", block)) return;
+  ranPage(block); // held.js
   const box = document.createElement("div");
   box.className = "preview";
   box.innerHTML = `<p class="blank">Opening the page…</p>`;
@@ -3803,7 +3805,7 @@ const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || [
 function afterWeb(el, m) {
   let why = m ? readsWeb(m) || m._held || "" : "";
   for (let p = el && el.previousElementSibling; p && why !== "web"; p = p.previousElementSibling) if (p._m) why = readsWeb(p._m) || why;
-  return why || pageWaits(m); // or it may keep Chimera from answering (held.js)
+  return why || pageWaits(m, el); // or it may keep Chimera from answering (held.js)
 }
 // md()'s choices for a finished reply: Edit on its code, and the code the model wrote
 // where you've changed it (a reply's place in the chat is how a change is saved).

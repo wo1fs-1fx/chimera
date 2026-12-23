@@ -24,8 +24,9 @@ enum TestHands {
         }
     }
 
-    /// "<key code> <character>" pressed and let go; ESC is that key.
-    static func key(_ rest: String, _ view: WKWebView) {
+    /// "<key code> <character>" pressed and let go in the window in front; ESC is that key.
+    static func key(_ rest: String, _ main: WKWebView) {
+        let view = front?.contentView?.subviews.first as? WKWebView ?? main
         let part = rest.split(separator: " ", maxSplits: 1).map(String.init)
         guard part.count == 2, let window = view.window else { return }
         let text = part[1] == "ESC" ? "\u{1B}" : part[1]
@@ -45,10 +46,19 @@ enum TestHands {
             let real = unsafeBitCast(method_getImplementation(m), to: (@convention(c) (NSWindow, Selector) -> Bool).self)
             let mine: @convention(block) (NSWindow) -> Bool = { w in MainActor.assumeIsolated { w === front || real(w, #selector(getter: NSWindow.isKeyWindow)) } }
             method_setImplementation(m, imp_implementationWithBlock(mine))
+            // A key that WebKit hands back goes to it too, not to the window macOS takes for the one in front.
+            let send = #selector(NSApplication.sendEvent(_:))
+            if let s = class_getInstanceMethod(NSApplication.self, send) {
+                let was = unsafeBitCast(method_getImplementation(s), to: (@convention(c) (NSApplication, Selector, NSEvent) -> Void).self)
+                let ours: @convention(block) (NSApplication, NSEvent) -> Void = { app, e in
+                    MainActor.assumeIsolated { if let front, e.type == .keyDown || e.type == .keyUp { front.sendEvent(e) } else { was(app, send, e) } }
+                }
+                method_setImplementation(s, imp_implementationWithBlock(ours))
+            }
         }
         if let window { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window) }
     }
-    private static weak var front: NSWindow?
+    static weak var front: NSWindow?
     private static var asked = false
 
     /// How often AppKit would have sounded its alert for a key nobody took. Counted, never sounded.
@@ -86,6 +96,7 @@ enum TestHands {
 @MainActor
 enum TestScreen {
     nonisolated(unsafe) private static var filled: Set<ObjectIdentifier> = []
+    private static weak var behind: NSWindow?  // the window that was in front before a part of its page filled the screen
 
     static func quiet() {
         guard ProcessInfo.processInfo.environment["CHIMERA_TEST_QUIET"] != nil else { return }
@@ -111,9 +122,9 @@ enum TestScreen {
             method_setImplementation(m, imp_implementationWithBlock(mine))
         }
         guard let part = NSClassFromString("WebCoreFullScreenWindow") else { return }
-        put(part, "makeKeyAndOrderFront:") { TestLine.outOfSight($0); $0.orderFront(nil) }
+        put(part, "makeKeyAndOrderFront:") { TestLine.outOfSight($0); $0.orderFront(nil); behind = TestHands.front; TestHands.inFront($0) }
         put(part, "enterFullScreenMode:") { soon($0, true) }
-        put(part, "exitFullScreenMode:") { soon($0, false) }
+        put(part, "exitFullScreenMode:") { soon($0, false); TestHands.inFront(behind) }
     }
 }
 

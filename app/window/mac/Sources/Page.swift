@@ -23,11 +23,11 @@ enum Local {
     }
 }
 
-/// The web view a page is shown in. WebKit hands a key back when the page did no more than listen to it (W, A, S and D in
-/// a game, Esc that closed a menu), and a key that nobody takes sounds the Mac's alert. A browser is silent, and so is
-/// this one. (An app that doesn't answer to WebKit's name for it has the alert.)
-final class PageView: WKWebView {
-    @objc(_web_superKeyDown:) func leftAlone(_ event: NSEvent) {}
+/// Chimera's windows. WebKit hands a key back when the page did no more than listen to it (W, A, S and D in a game, Esc
+/// that closed a menu), and a key that nobody takes sounds the Mac's alert. A browser is silent then, and so are these.
+/// The last to hear of such a key is the window's controller, where it has one (MainWindow), else the window.
+final class QuietWindow: NSWindow {
+    override func noResponder(for selector: Selector) { if selector != #selector(NSResponder.keyDown(with:)) { super.noResponder(for: selector) } }
 }
 
 /// What a web view needs from the window it's in: where it may go, its dialogs, files to pick, windows it
@@ -94,7 +94,7 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     static func webView(_ configuration: WKWebViewConfiguration) -> WKWebView {
-        let v = PageView(frame: NSRect(x: 0, y: 0, width: 1340, height: 900), configuration: configuration)
+        let v = WKWebView(frame: NSRect(x: 0, y: 0, width: 1340, height: 900), configuration: configuration)
         v.autoresizingMask = [.width, .height]
         v.allowsBackForwardNavigationGestures = false
         v.allowsMagnification = false
@@ -399,6 +399,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
     private let host = PageHost()
     private let view: WKWebView
     private var title: NSKeyValueObservation?
+    private var shows: URL?     // Chimera's own address that's in it, nil for one a page made in memory
+    private var ended = -60.0   // when its page's process last ended
+    private var plain: NSView?  // what stands in the page's place then
 
     @discardableResult
     static func open(_ configuration: WKWebViewConfiguration, port: Int) -> WKWebView {
@@ -414,7 +417,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
 
     /// Loads a second window's page again; one that doesn't answer is ended first.
     static func reload(_ window: NSWindow) {
-        guard let view = open.first(where: { $0.window === window })?.view else { return }
+        guard let one = open.first(where: { $0.window === window }) else { return }
+        if one.plain != nil { return one.openAgain() }
+        let view = one.view
         var answered = false
         view.evaluateJavaScript("1") { _, _ in if !answered { answered = true; view.reload() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -432,13 +437,18 @@ final class PageWindow: NSObject, NSWindowDelegate {
 
     private init(_ configuration: WKWebViewConfiguration, port: Int) {
         view = PageHost.webView(configuration)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         super.init()
         host.port = port
         host.window = window
         host.view = view
         host.aside = true
+        host.loaded = { [weak self] in
+            guard let self, let url = self.view.url else { return }
+            self.shows = Local.isOurs(url, port: port) ? url : nil
+        }
+        host.crashed = { [weak self] in self?.pageEnded() }
         view.navigationDelegate = host
         view.uiDelegate = host
         window.isReleasedWhenClosed = false
@@ -461,6 +471,25 @@ final class PageWindow: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { self?.window.title = (v.title?.isEmpty ?? true) ? (v.url?.lastPathComponent ?? "Chimera") : v.title! }
         }
         window.initialFirstResponder = view
+    }
+
+    /// Its page's process ended, often with that of Chimera's page, which it can share. A picture is shown again. A page
+    /// from a chat may be what ended it, so that one asks first, and so does anything that ends twice in a minute.
+    private func pageEnded() {
+        host.dropDialogs()
+        let now = ProcessInfo.processInfo.systemUptime, again = now - ended < 60
+        ended = now
+        if let shows, !again, !shows.path.hasPrefix("/preview/") { view.load(URLRequest(url: shows)); return }
+        guard plain == nil, let content = window.contentView else { return }
+        plain = Plain.put("This page stopped", "It may have used too much memory, or kept Chimera's window from answering.", in: content,
+                          button: shows == nil ? nil : "Open It Again", self, #selector(openAgain))
+    }
+
+    @objc private func openAgain() {
+        guard let shows else { return }
+        plain?.removeFromSuperview()
+        plain = nil
+        view.load(URLRequest(url: shows))
     }
 
     func windowWillClose(_ notification: Notification) {

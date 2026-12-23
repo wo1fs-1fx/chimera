@@ -28,7 +28,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     init() {
         page = PageHost.webView(PageHost.configuration())
         let frame = NSRect(x: 0, y: 0, width: 1340, height: 900)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = QuietWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Chimera"
         window.titleVisibility = .hidden
@@ -62,7 +62,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(note)
 
         window.center()
-        if !AppInfo.isACopy { window.setFrameAutosaveName("Chimera") }  // where it was last, if it was open before
+        if !AppInfo.isACopy { MainWindow.putBack(window) }
 
         host.window = window
         host.view = page
@@ -82,6 +82,20 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// A key that nobody took: without the Mac's alert (QuietWindow).
+    override func noResponder(for selector: Selector) { if selector != #selector(NSResponder.keyDown(with:)) { super.noResponder(for: selector) } }
+
+    /// Where it was last, if it was open before. With two displays macOS would put it on the one where the person types,
+    /// wherever it had been: it goes to its own place as long as a display is there.
+    private static func putBack(_ window: NSWindow) {
+        let kept = (UserDefaults.standard.string(forKey: "NSWindow Frame Chimera") ?? "").split(separator: " ").compactMap { Double($0) }
+        window.setFrameAutosaveName("Chimera")
+        guard kept.count >= 4 else { return }
+        let was = NSRect(x: kept[0], y: kept[1], width: kept[2], height: kept[3])
+        let titleBar = NSPoint(x: was.midX, y: was.maxY - 14)
+        if NSScreen.screens.contains(where: { $0.frame.contains(titleBar) }) { window.setFrame(was, display: false) }
+    }
 
     // MARK: The page
 
@@ -223,22 +237,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         Log.note("the page ended \(ends.count) times in a minute, so it isn't loaded again by itself")
         wait.stopAnimation(nil)
         guard plain == nil, let content = window?.contentView else { return }
-        let title = NSTextField(labelWithString: "Chimera's page keeps stopping")
-        title.font = .systemFont(ofSize: 17, weight: .semibold)
-        let words = NSTextField(wrappingLabelWithString: "It was opened again three times in a minute and stopped each time. Chimera itself goes on with its work. Something very big in the chat that's open may be the reason.")
-        words.alignment = .center
-        words.textColor = .secondaryLabelColor
-        words.preferredMaxLayoutWidth = 420
-        let again = NSButton(title: "Try Again", target: self, action: #selector(tryAgain))
-        again.keyEquivalent = "\r"
-        let stack = NSStackView(views: [title, words, again])
-        stack.orientation = .vertical
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-                                     stack.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40)])
-        plain = stack
+        plain = Plain.put("Chimera's page keeps stopping", "It was opened again three times in a minute and stopped each time. Chimera itself goes on with its work. Something very big in the chat that's open may be the reason.",
+                          in: content, button: "Try Again", self, #selector(tryAgain))
     }
 
     @objc func tryAgain() {
@@ -283,9 +283,10 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     // MARK: The window
 
     /// Shows the window. After an update it comes back as it was: behind what the person is busy with, or
-    /// filling the screen.
+    /// filling the screen. While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
     func present(behind: Bool = false, full: Bool = false) {
         guard let window else { return }
+        waitForPage()
         if window.isMiniaturized { window.deminiaturize(nil) }
         if behind {
             window.orderFront(nil)
@@ -370,6 +371,32 @@ enum PageWaits {
         guard FileManager.default.fileExists(atPath: file.path) else { return "" }
         mark(false)
         return "stuck"
+    }
+}
+
+/// A few words of a window's own in its page's place, and a button.
+@MainActor
+enum Plain {
+    static func put(_ title: String, _ words: String, in content: NSView, button: String?, _ target: AnyObject, _ action: Selector) -> NSView {
+        let title = NSTextField(labelWithString: title)
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let words = NSTextField(wrappingLabelWithString: words)
+        words.alignment = .center
+        words.textColor = .secondaryLabelColor
+        words.preferredMaxLayoutWidth = 420
+        let stack = NSStackView(views: [title, words])
+        if let button {
+            let b = NSButton(title: button, target: target, action: action)
+            b.keyEquivalent = "\r"
+            stack.addArrangedSubview(b)
+        }
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+                                     stack.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40)])
+        return stack
     }
 }
 

@@ -52,7 +52,12 @@ enum AppInfo {
     static let log = dataFolder.appendingPathComponent("chimera.log")
 
     /// A copy on a data folder of its own keeps its window's place apart from the real one's.
-    static let isACopy = flag("data-dir") != nil
+    static let isACopy: Bool = {
+        #if CHIMERA_TESTS
+        if ProcessInfo.processInfo.environment["CHIMERA_TEST_PLACE"] != nil { return false }
+        #endif
+        return flag("data-dir") != nil
+    }()
 
     /// Safari's Web Inspector may look at the page (`defaults write local.chimera.app Inspect -bool YES`).
     static let inspectable = UserDefaults.standard.bool(forKey: "Inspect")

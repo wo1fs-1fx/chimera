@@ -1,5 +1,5 @@
-"""Pages in chats, in Chimera's own window: one that never ends or keeps asking, keys and music in a game, links, files and
-windows, and the right-click menu. Parts of window_test.py, which runs them."""
+"""Pages in chats, in Chimera's own window: one that never ends or keeps asking, keys and music in a game, links, files,
+windows beside Chimera's, and the right-click menu. Parts of window_test.py, which runs them."""
 import base64, json, os, signal, struct, time
 from window_test import check, get, print_, wait
 
@@ -16,7 +16,7 @@ def seed(data, title, *replies, view='chat', settings=None):
     for r in replies:
         said += [{'role': 'user', 'content': 'make a page', 'at': now}, {'role': 'assistant', 'content': r, 'model': 'stub:1b', 'local': True, 'at': now}]
     json.dump({'id': '000000000001', 'title': title, 'created': now, 'updated': now, 'messages': said}, open(data + '/sessions/000000000001.json', 'w'))
-    json.dump({'setup_done': True, 'auto_help': False}, open(data + '/config.json', 'w'))
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))
     json.dump({'settings': {'chimera.view': view, **(settings or {})}}, open(data + '/page-settings.json', 'w'))
 
 
@@ -88,8 +88,20 @@ def one_that_never_ends(start, port, url, work, bundle, old):
     a.ready(); a.ask('seen on')
     time.sleep(3)
     check("the next start isn't stuck again", answers(a) and words()[:2] == ['stuck', 0], words())
+    check('nor the one after it', a.quit(15) == 0)
+    a = start('endless', port)
+    a.ready(); a.ask('seen on')
+    time.sleep(3)
+    w = words()
+    check('the page that ran then waits on, and says why', answers(a) and w[:3] == ['', 0, 'shown when you click Preview'] and 'may be why' in w[3] and w[4] == '', w)
+    again()
     a.ask('menu View > Reload')
-    check('loaded again by hand, pages show by themselves as always', wait('it busy', lambda: not answers(a, 1), 15) is True)
+    check('also after another try', back() and words()[:2] == ['stuck', 0], words())
+    a.quit(15)
+    seed(data, 'An endless page', page('<h1>Round once</h1>'))
+    a = start('endless', port)
+    a.ready(); a.ask('seen on')
+    check('another page shows by itself, as always', wait('it', lambda: frames(a) == 1) is True and words()[0] == '', words())
 
 
 def one_that_ends_its_process(start, port, url, work, bundle, old):
@@ -107,6 +119,35 @@ def one_that_ends_its_process(start, port, url, work, bundle, old):
     check("the fourth time in a minute it isn't loaded again by itself", p.get('words', [''])[0] == "Chimera's page keeps stopping" and p.get('buttons') == ['Try Again'] and not a.ask('processes')['page'], p)
     a.ask('plainpress Try Again')
     check('Try Again', wait('it back', lambda: answers(a), 10) is True and a.ask('plain').get('words') == [] and frames(a) == 0, a.ask('plain'))
+
+
+def windows_beside_it(start, port, url, work, bundle, old):
+    print_("Windows beside Chimera's, whose pages end")
+    seed(work + '/beside', 'Pears', page('<h1>Twelve pears</h1>', 'Pears'))
+    a = start('beside', port)
+    a.ready(); a.ask('seen on')
+    wait('the page', lambda: frames(a) == 1)
+    a.js("const l = document.createElement('a'); l.href = '/icon-192.png'; l.target = '_blank'; document.body.append(l); l.click(); l.remove(); return 1")
+    wait('the picture', lambda: len(a.ask('seconds').get('windows', [])) == 1)
+    a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
+    both = wait('both', lambda: (lambda w: w if len(w) == 2 and any(x['holds'] == 'Pears | Twelve pears' for x in w) and all(x['pid'] for x in w) else None)(a.ask('seconds').get('windows', []))) or []
+    pears, picture = (next((x['number'] for x in both if ('/preview/' in x['url']) == is_page), 0) for is_page in (True, False))
+    one = lambda number: next((x for x in a.ask('seconds').get('windows', []) if x['number'] == number), {})  # (one that has ended has no address)
+
+    def end(number):
+        pid = one(number)['pid']
+        os.kill(pid, signal.SIGKILL)
+        return pid
+    was = end(picture)
+    check('a picture is shown again', wait('it', lambda: one(picture)['pid'] not in (0, was) and one(picture)['url'].endswith('/icon-192.png')) and one(picture)['words'] == [], one(picture))
+    end(pears)
+    w = wait('the words', lambda: (lambda x: x if x['words'] else None)(one(pears))) or one(pears)
+    check('a page from a chat asks first', w['words'] == ['This page stopped', "It may have used too much memory, or kept Chimera's window from answering."] and w['buttons'] == ['Open It Again'], w)
+    a.ask('secondpress Open It Again')
+    check('and is there again then', wait('it', lambda: one(pears)['holds'] == 'Pears | Twelve pears') and one(pears)['words'] == [], one(pears))
+    end(picture)
+    check('a picture that ends twice in a minute asks too', wait('the words', lambda: one(picture)['words'][:1] == ['This page stopped']), one(picture))
+    check("Chimera's own window goes on, or is back", wait('it', lambda: answers(a), 12))
 
 
 def one_that_keeps_asking(start, port, url, work, bundle, old):
@@ -160,8 +201,10 @@ SILENCE = base64.b64encode(b'RIFF' + struct.pack('<I', 80036) + b'WAVEfmt ' + st
 
 def a_game(start, port, url, work, bundle, old):
     print_('A game in a chat')
-    seed(work + '/game', 'A game', page(f'''<h1>A game</h1><script>{SAY}
-      addEventListener('keydown', (e) => say('key ' + e.key));
+    seed(work + '/game', 'A game', page(f'''<h1 id="h">A game</h1><button id="full" style="position:absolute;left:10px;top:90px;width:100px;height:40px">full</button><script>{SAY}
+      addEventListener('keydown', (e) => {{ say('key ' + e.key); if (parent === window) h.textContent += ' ' + e.key; }});
+      full.onclick = () => document.documentElement.requestFullscreen().catch((e) => say('no ' + e.message));
+      document.onfullscreenchange = () => say('full ' + !!document.fullscreenElement);
       const s = new Audio('data:audio/wav;base64,{SILENCE}'); s.loop = true; let c;
       const play = async (when, secs) => {{ c = c || new AudioContext(); const on = c.resume(), how = await s.play().then(() => 'plays', (e) => e.name); await Promise.race([on, new Promise((r) => setTimeout(r, secs * 1000))]); say(when + ': ' + c.state + ', ' + how); }};
       setTimeout(() => play('by itself', 0.5), 700); addEventListener('click', () => play('after a click', 5), {{ once: true }});
@@ -177,12 +220,30 @@ def a_game(start, port, url, work, bundle, old):
     time.sleep(2)  # (a page's sound doesn't start while the test keeps asking Chimera's page things)
     got = hear(a, 'after a click')
     check('and comes with one', 'after a click: running, plays' in got, got)
-    a.ask('alerts'); said(a)
-    for code, k in ((13, 'w'), (0, 'a'), (1, 's'), (2, 'd')): a.ask(f'key {code} {k}'); time.sleep(.08)
-    got = [x for x in hear(a, 'key d') if x.startswith('key')]
-    time.sleep(.3)
-    n = a.ask('alerts')
-    check("its keys reach it, without the Mac's alert sound", got == ['key w', 'key a', 'key s', 'key d'] and n.get('alerts') == 0, (got, n))
+    a.ask('alerts')
+
+    def keys():
+        said(a); a.ask('alerts')
+        for code, k in ((13, 'w'), (0, 'a'), (1, 's'), (2, 'd')): a.ask(f'key {code} {k}'); time.sleep(.08)
+        got = [x for x in hear(a, 'key d', 2) if x.startswith('key')]
+        time.sleep(.3)
+        return got, a.ask('alerts').get('alerts')
+    heard = (['key w', 'key a', 'key s', 'key d'], 0)
+    got = keys()
+    check("its keys reach it, without the Mac's alert sound", got == heard, got)
+    a.ask(f'click {r[0] + 60} {r[1] + 110}'); time.sleep(2.5)  # (nor does a page fill the screen while it's asked things)
+    up = said(a), a.ask('parts')
+    got = keys()
+    a.ask('key 53 ESC')
+    check('and so when it fills the screen, till Esc', 'full true' in up[0] and up[1].get('parts') == 1 and got == heard and 'full false' in hear(a, 'full false'), (up, got))
+    a.ask('front')
+    a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
+    wait('its window', lambda: any(w['holds'].startswith('A page | A game') for w in a.ask('seconds').get('windows', [])))
+    a.ask('front second')
+    n = keys()[1]
+    w = a.ask('seconds')['windows']
+    check('and in a window of its own', n == 0 and w[0]['holds'].startswith('A page | A game w a s d'), (n, w))
+    a.ask('front')
     a.js("document.querySelector('.chat-row .more').click(); return 1"); a.ask('front')
     up = wait('the menu', lambda: a.js("return !!document.querySelector('#menu')"))
     a.ask('key 53 ESC')
@@ -272,4 +333,4 @@ def links_and_files(start, port, url, work, bundle, old):
     check("on one of Chimera's own, it opens beside Chimera's page", len(w) == n + 1 and any(x['url'].endswith('/px-defrag.png') for x in w) and a.js("return !!document.querySelector('#mine')") is True, w)
 
 
-PARTS = [one_that_never_ends, one_that_keeps_asking, links_and_files, a_game, one_that_ends_its_process]
+PARTS = [one_that_never_ends, one_that_keeps_asking, links_and_files, a_game, one_that_ends_its_process, windows_beside_it]

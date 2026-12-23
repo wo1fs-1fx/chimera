@@ -29,13 +29,14 @@ class El {
   insertAdjacentHTML(where, html) { this.html += html; const b = new El("button"); b.up = this; b.addEventListener = (_, f) => { b.press = () => f({ target: b }); }; this.kids.push(b); }
 }
 
-function page({ held, root = new El("body"), full = null } = {}) {
+function page({ held, root = new El("body"), full = null, store = {}, nav = "navigate" } = {}) {
   const said = [], shown = [], mounted = [], later = [];
   const $$ = (sel, at = root) => at.all().filter((e) => e.is(sel.split(" ").pop())), $ = (sel, at = root) => $$(sel, at)[0] || null;
   const doc = { addEventListener: (_, f) => later.push(f), fullscreenElement: full, exitFullscreen: () => { doc.fullscreenElement = null; return Promise.resolve(); } };
-  const got = new Function("inApp", "$", "$$", "esc", "toast", "showCode", "mountModel", "document", "performance", "setTimeout", src + "\nreturn { WAITS, pageWaits, modelWaits, stopPage };")(
+  const got = new Function("inApp", "$", "$$", "esc", "toast", "showCode", "mountModel", "document", "performance", "setTimeout", "chat", "localStorage", src + "\nreturn { WAITS, pageWaits, modelWaits, stopPage, ranPage };")(
     held === undefined ? null : { kind: "mac", held }, $, $$, (s) => String(s).replace(/"/g, "&quot;"), (t, bad) => said.push([t, !!bad]), (b) => shown.push(b), (b) => mounted.push(b), doc,
-    { timeOrigin: Date.parse("2026-12-23T12:00:00Z") }, (f) => f());
+    { timeOrigin: Date.parse("2026-12-23T12:00:00Z"), getEntriesByType: () => [{ type: nav }] }, (f) => f(), { current: "c1" },
+    { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } });
   return { ...got, said, shown, mounted, doc, start: () => later.forEach((f) => f()) };
 }
 
@@ -105,6 +106,57 @@ for (const [held, want] of [["stuck", /had stopped answering, so it was opened a
   p.stopPage(f.src);
   check(p.doc.fullscreenElement === null, "a page that filled the screen leaves it");
 }
+
+// The pages that ran when the window had to be opened again go on waiting at later starts.
+{
+  const at = "2026-12-23T11:59:00Z", chats = () => { // a chat with two pages and a 3D model, as each start draws it
+    const block = new El("div", "code"), file = new El("div", "pagefile"), model = new El("figure", "model3d", [new El("div", "model3d-wait")]);
+    const msgs = [[block], [file], [model]].map((k, i) => new El("div", "msg", k, { _m: { _session: "c9", content: "x".repeat(10 + i), at }, dataset: { index: String(2 * i + 1) } }));
+    return { block, file, model, msgs, root: new El("body", "", [new El("div", "", msgs)]) };
+  };
+  const waits = (p, c) => c.msgs.map((el) => p.pageWaits(el._m, el)), runs = (p, x) => { p.ranPage(x); x.kids.push(Object.assign(new El("iframe"), { up: x })); };
+  const store = {}, kept = () => JSON.parse(store.chimeraRan);
+  const start = (held, nav) => { const c = chats(); c.root.kids.push(new El("div", "", [], { is: (s) => s === "#toast" })); const p = page({ held, nav, store, root: c.root }); p.start(); return { c, p }; };
+  let { c, p } = start("");
+  same(waits(p, c), ["", "", ""], "nothing waits at first");
+  runs(p, c.block); runs(p, c.model); runs(p, c.block);
+  same(kept(), { now: ["c9/1/10", "c9/5/12/3d"], wait: {} }, "what runs now is noted, each once");
+  ({ c, p } = start("stuck"));
+  same([waits(p, c), kept()], [["stuck", "stuck", "stuck"], { now: [], wait: { "c9/1/10": "ran" } }], "it froze: all of them wait now, and the one that ran is remembered");
+  ({ c, p } = start(""));
+  same([waits(p, c), p.modelWaits(c.model)], [["ran", "", ""], false], "the next start: that one waits, the others don't, nor the 3D model");
+  check(/had to be opened again while it ran/.test(p.WAITS.ran[0]) && /may be why/.test(p.WAITS.ran[1]), "it says why");
+  ({ c, p } = start(""));
+  same(waits(p, c), ["ran", "", ""], "and the start after, while nobody ran it");
+  runs(p, c.block);
+  ({ c, p } = start(""));
+  same([waits(p, c), kept().wait], [["", "", ""], {}], "run by a click in a window that was left as usual, it's off the list");
+  runs(p, c.file); runs(p, c.model);
+  ({ c, p } = start("ended"));
+  same([kept().wait, p.modelWaits(c.model)], [{ "c9/3/11": "ran", "c9/5/12/3d": "ran" }, true], "the page's process ended: a 3D model may be why");
+  ({ c, p } = start(""));
+  same([waits(p, c), p.modelWaits(c.model), c.model.kids[0].html.includes(p.WAITS.ran[1])], [["", "ran", ""], true, true], "both wait at the next start too");
+  c.model.kids[0].kids[0].press();
+  same([p.mounted.length, p.modelWaits(c.model)], [1, false], "and a click shows the model");
+  c.msgs[1]._m.content = "written again";
+  same(waits(p, c), ["", "", ""], "a reply that was written again is another one");
+  ({ c, p } = start("stopped", "reload")); runs(p, c.block); page({ held: "stopped", nav: "reload", store }).ranPage(new El("div"));
+  same(kept().wait["c9/1/10"], undefined, "a page that Chimera's page loads again for a newer one isn't blamed");
+  store.chimeraRan = "{broken"; same(waits(start("").p, chats()), ["", "", ""], "what can't be read counts for nothing");
+  same([page().ranPage(chats().block), page({ held: "stuck" }).pageWaits({ at: "2026-12-23T12:01:00Z" }, null)], [undefined, ""], "a browser notes nothing");
+  const quiet = {}; page({ store: quiet, root: chats().root }).ranPage(chats().block); same(quiet, {}, "nor does it keep anything");
+}
+// One that you stopped waits at later starts as well.
+{
+  const store = {}, make = () => { const f = new El("iframe", "", [], { src: "http://127.0.0.1:7470/preview/aa/" }), code = new El("div", "code", [new El("div", "preview", [f])]), msg = new El("div", "msg", [code], { _m: { _session: "c1", content: "abc" }, dataset: { index: "1" } }); return { f, code, msg, root: new El("body", "", [msg]) }; };
+  const a = make(), p = page({ held: "", store, root: a.root });
+  p.ranPage(a.code); p.stopPage(a.f.src);
+  same(JSON.parse(store.chimeraRan), { now: [], wait: { "c1/1/3": "halted" } }, "noted as stopped, and no longer as running");
+  const b = make(), q = page({ held: "", store, root: b.root });
+  same(q.pageWaits(b.msg._m, b.msg), "halted", "it waits at the next start");
+  check(/you stopped it before/.test(q.WAITS.halted[0]), "and says why");
+}
+check(/ranPage\(block\);[^\n]*\n[^\n]*createElement\("div"\);\n\s*box\.className = "preview"/.test(app) && /modelWaits\(box\)\) return;\n\s*ranPage\(box\);/.test(app) && /pageWaits\(m, el\)/.test(app), "app.js says what runs, before it does");
 
 console.log(`${checks} checks, ${fails} failed`);
 process.exit(fails ? 1 : 0);
