@@ -239,16 +239,25 @@ func TestABusyCopyIsAskedAbout(t *testing.T) {
 	})
 	t.Run("a reply that was cut off", func(t *testing.T) { // as that copy was killed: its chat still says pending
 		dir, base := t.TempDir(), freePorts(t, uiPortTries)
-		now := time.Now().Format(time.RFC3339)
+		now, rows := time.Now().Format(time.RFC3339), []string{}
+		if err := os.Mkdir(filepath.Join(dir, "sessions"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []struct{ id, title, reply string }{{"aa", "Cut off", `"gen_id":"g1"`}, {"bb", "A game", `"gen_id":"g2"`}, {"cc", "A guide", `"task_id":"t1"`}, {"dd", "A guide cut off", `"task_id":"t2"`}} {
+			rows = append(rows, fmt.Sprintf(`{"id":%q,"title":%q,"pending":true,"updated":%q}`, r.id, r.title, now))
+			if err := os.WriteFile(filepath.Join(dir, "sessions", r.id+".json"), []byte(`{"messages":[{"role":"user"},{"role":"assistant","status":"pending",`+r.reply+`}]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		c := startOldCopy(t, base, &oldCopy{ping: `{"app":"chimera","version":"1.2.0"}`, state: fmt.Sprintf(`{"data_dir":%q,"lending":{"state":"disconnected","running":[]}}`, dir),
-			chats: fmt.Sprintf(`[{"id":"aa","title":"Cut off","pending":true,"updated":%q},{"id":"bb","title":"A game","pending":true,"updated":%q}]`, now, now),
-			more:  map[string]string{"/api/sessions/aa": `{"messages":[{"role":"user"},{"status":"error"}]}`, "/api/sessions/bb": `{"messages":[{"role":"user"},{"status":"pending"}]}`}})
+			chats: "[" + strings.Join(rows, ",") + "]", more: map[string]string{"/api/chat/g2/stream": "data: {}\n\n", "/api/task/t1/stream": "data: {}\n\n"}})
 		var said [][]string
 		place, _, err := claimFolder(dir, base, func(r runningCopy, work []string) string {
 			said = append(said, work)
 			return "replace"
 		})
-		if err != nil || place == nil || len(c.asked()) != 1 || len(said) != 1 || !slices.Equal(said[0], []string{"a reply is being written in “A game”"}) {
+		want := []string{"a reply is being written in “A game”", "a reply is being written in “A guide”"}
+		if err != nil || place == nil || len(c.asked()) != 1 || len(said) != 1 || !slices.Equal(said[0], want) {
 			t.Fatalf("claimed %v (%v), and said it was in the middle of %q", place, err, said)
 		}
 		place.unlock()
