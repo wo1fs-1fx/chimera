@@ -3189,7 +3189,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3749,6 +3749,7 @@ function fillAssistant(el, m) {
   fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
   fillAsk(el, m); // a question its model's tools have for you (ask.js)
+  fillUndos(el, m); // what it did to your files, with Undo (files.js)
   const live = m.status === "pending";
   // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
   // press together while the chat is compacted, or move apart while its window grows.
@@ -4693,10 +4694,11 @@ function useCommand(name) {
 }
 
 // ---------- the chat list ----------
-async function loadSessions() {
+async function loadSessions(held = null) { // held: it's asked for by itself, so it isn't drawn while that says so (live.js)
   const my = ++live.listAsk;
   try {
     const [list, groups] = await Promise.all([api("GET", "/api/sessions"), api("GET", "/api/chat-groups")]);
+    while (held && held()) await new Promise((r) => setTimeout(r, 100));
     if (my > live.listGot) { // not one asked for before the list this window has
       live.listGot = my;
       const folded = new Map(chat.groups.map((g) => [g.id, g.collapsed])); // folded in another window, a group stays open here
@@ -5154,7 +5156,7 @@ function railFiles() {
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
-      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
+      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
@@ -5181,7 +5183,7 @@ function railFiles() {
       u.verbs.set(verb, (u.verbs.get(verb) || 0) + 1);
       if (!c.error) u.ok = true;
     }
-    for (const f of m.files || []) returned.push({ f, m });
+    for (const f of m.files || []) if (!f.tool) returned.push({ f, m }); // what its tools made is listed as that
   }
   const box = $("#rail-files");
   const total = attached.size + made.size + used.size + returned.length + new Set([...wrote.values()].map((x) => x.p)).size + skillsUsed.size;

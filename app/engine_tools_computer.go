@@ -33,6 +33,7 @@ var computerReady = true
 
 const (
 	messagesMax  = 5       // messages on the screen in one reply
+	opensMax     = 20      // files, apps and links opened in one reply
 	copyMax      = 100_000 // characters put on the clipboard
 	screenWords  = 3000    // characters of what a screenshot says that the model reads
 	pasteShown   = 600     // characters of the clipboard shown in the question
@@ -147,6 +148,9 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if ts.nobodyThere() {
 		return "Nothing was opened: it needs the person's yes, and nobody is there to ask. Go on without it.", "Couldn't open anything: nobody was there to ask", true
 	}
+	if ts.openings >= opensMax {
+		return fmt.Sprintf("Not opened: this reply has opened %d things, the most one can. Name the others in your answer.", opensMax), "Didn't open more: the most one reply can", true
+	}
 	if hostPort.MatchString(what) { // localhost:5173
 		what = "http://" + what
 	}
@@ -171,6 +175,9 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if inFolder || strings.ContainsAny(what, "/\\~") {
 		return ts.deskOpenFile(ctx, d, what)
 	}
+	if h := homeWord(tidyPath(what)); h != "" { // Downloads
+		return ts.deskOpenFile(ctx, d, h)
+	}
 	apps := d.apps(ctx)
 	app, close := findApp(apps, what)
 	if app.name == "" {
@@ -188,6 +195,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if err != nil {
 		return err.Error(), "Didn't open " + app.name + whyShown(err), true
 	}
+	ts.openings++
 	err = d.openApp(ctx, app)
 	ts.did("opened "+app.name, how, err != nil)
 	if err != nil {
@@ -217,6 +225,10 @@ func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string
 			link = u
 		}
 		name, need = "a page on "+webHost(link), mayOpen
+		if ts.offline && !own {
+			need.Kind = ""
+			lines = append(lines, "This chat is Offline, but your browser isn't: the link goes to "+webHost(link)+".")
+		}
 		switch {
 		case own:
 			name = "the server it started"
@@ -238,6 +250,7 @@ func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string
 	if err != nil {
 		return err.Error(), "Didn't open " + short + whyShown(err), true
 	}
+	ts.openings++
 	err = d.open(ctx, link)
 	ts.did("opened "+link, how, err != nil)
 	if err != nil {
@@ -294,17 +307,23 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 	if err != nil {
 		return err.Error(), "Didn't open " + shownPath(pl.name, st.IsDir()) + whyShown(err), true
 	}
+	if pl.outside && st.Mode().IsRegular() && holdsKey(full) { // looked at once there's a yes: macOS may ask as it's read
+		err := ts.staysClosed(pl.name, "it holds a private key", false)
+		return err.Error(), "Couldn't open " + shownPath(pl.name, false) + whyShown(err), true
+	}
 	if st, err = os.Stat(full); err == nil && d.runsWhenOpened(full, st) != "" { // it was changed while the question stood
 		err = errors.New("it isn't the file it was any more")
 	}
+	ts.openings++
+	in := ""
 	if err == nil {
-		err = d.open(ctx, full)
+		in, err = d.openFile(ctx, full)
 	}
 	ts.did("opened "+tellPath(full), how, err != nil)
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't opened: %s.", pl.name, strings.TrimSuffix(osWords(err), ".")), "Couldn't open " + shownPath(pl.name, false), true
 	}
-	return fmt.Sprintf("Opened `%s` on the person's screen, in the app they have for it.", pl.name), "Opened " + shownPath(pl.name, st.IsDir()), false
+	return fmt.Sprintf("Opened `%s` on the person's screen, in %s.", pl.name, firstOf(in, "the app they have for it")), "Opened " + shownPath(pl.name, st.IsDir()), false
 }
 
 // installed is the app a path is, when it's one of a Mac's installed ones.
@@ -332,7 +351,7 @@ var (
 func (d desk) runsWhenOpened(full string, st os.FileInfo) string {
 	base := filepath.Base(full)
 	if st.IsDir() {
-		if strings.HasSuffix(strings.ToLower(base), ".app") {
+		if strings.HasSuffix(strings.ToLower(base), ".app") || d.os == "darwin" && isDir(filepath.Join(full, "Contents", "MacOS")) { // whatever it's called
 			return "is an app that isn't among the installed ones"
 		}
 		if runEnds.MatchString(base) {
@@ -426,6 +445,7 @@ func (ts *toolSet) deskCopy(ctx context.Context, d desk, text string) (string, s
 		}
 		return r
 	}, strings.ToValidUTF8(strings.ReplaceAll(text, "\r\n", "\n"), ""))
+	text = strings.TrimRight(text, "\n") // pasted into a terminal, a last line end would run what's before it
 	n := utf8.RuneCountInString(text)
 	switch {
 	case strings.TrimSpace(text) == "":
@@ -711,7 +731,7 @@ func (ts *toolSet) deskRemind(ctx context.Context, d desk, what, at string) (str
 		return "No reminder was set: " + strings.TrimSuffix(err.Error(), ".") + ".", "Couldn't set a reminder", true
 	}
 	ts.reminded++
-	ts.did(fmt.Sprintf("set a reminder for %s: “%s”", t.Format("Jan 2, 15:04"), what), "", false)
+	ts.did(fmt.Sprintf("set a reminder for %s: “%s”", t.Format("Jan 2, 3:04 PM"), what), "", false)
 	ts.app.notify()
 	return fmt.Sprintf("Set for %s: Chimera shows “%s” on the screen then. If Chimera isn't open at that time, it shows when it's next opened. The person can cancel it under this chat's newest reply.", when, what),
 		fmt.Sprintf("Set a reminder for %s: “%s”", when, shortLine(what, 80)), false
@@ -742,9 +762,11 @@ func (ts *toolSet) deskInfo(ctx context.Context, d desk) (string, string, bool) 
 		}
 	}
 	l := a.load.Now()
-	if l == nil { // it's only read all the time in a network
+	for look := 0; l == nil && look < 2; look++ { // it's only read all the time in a network; the first look alone tells nothing
 		if now, ok := a.load.read(sys); ok {
 			l = &now
+		} else {
+			time.Sleep(400 * time.Millisecond)
 		}
 	}
 	if l != nil {

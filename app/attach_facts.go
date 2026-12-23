@@ -640,45 +640,53 @@ func ispeSize(head []byte) (int, int) {
 // mp4Facts reads an MP4 or QuickTime file's size in pixels (as it's shown, so
 // a phone video filmed upright is taller than wide) and its length.
 func mp4Facts(full string) (w, h int, secs float64) {
+	if buf := mp4Moov(full); buf != nil {
+		return moovFacts(buf)
+	}
+	return
+}
+
+// mp4Moov is the part of an MP4 or QuickTime file that says what's in it (nil when there's none).
+func mp4Moov(full string) []byte {
 	f, err := os.Open(full)
 	if err != nil {
-		return
+		return nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return
+		return nil
 	}
 	hdr := make([]byte, 16)
 	for off := int64(0); off+8 <= st.Size(); {
 		if _, err := f.ReadAt(hdr[:8], off); err != nil {
-			return
+			return nil
 		}
 		size, hl := int64(binary.BigEndian.Uint32(hdr)), int64(8)
 		if size == 1 {
 			if _, err := f.ReadAt(hdr[8:16], off+8); err != nil {
-				return
+				return nil
 			}
 			size, hl = int64(binary.BigEndian.Uint64(hdr[8:])), 16
 		} else if size == 0 {
 			size = st.Size() - off
 		}
 		if size < hl {
-			return
+			return nil
 		}
 		if string(hdr[4:8]) == "moov" {
 			if size > 64<<20 {
-				return
+				return nil
 			}
 			buf := make([]byte, size-hl)
 			if _, err := f.ReadAt(buf, off+hl); err != nil {
-				return
+				return nil
 			}
-			return moovFacts(buf)
+			return buf
 		}
 		off += size
 	}
-	return
+	return nil
 }
 
 // mp4Boxes calls fn with each box in b.

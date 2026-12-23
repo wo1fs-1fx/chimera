@@ -534,7 +534,7 @@ func (o *oleFile) oldExcel(ctx context.Context) (*docText, error) {
 	if len(sheets) == 0 {
 		return nil, errDocBroken
 	}
-	out := &docLines{}
+	out := &docLines{as: readAsFrom(ctx)}
 	for i, s := range sheets {
 		o := newSheet(out, i+1, len(sheets), s.name, s.hidden)
 		rows := map[int][]sheetCell{}

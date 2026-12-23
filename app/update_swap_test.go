@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -424,6 +426,11 @@ func TestTheFinisherDoesNothingUntilItsTold(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.done = make(chan bool, 1)
+	unlock, ok := lockFolder(finishLock(r.Data)) // a Chimera that looks whether there's one, at this very moment
+	if !ok {
+		t.Fatal("the lock")
+	}
+	time.AfterFunc(200*time.Millisecond, unlock)
 	go func() { r.finish(); r.done <- true }()
 	eventually(t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 	if finisherGone(r.Data, 0) {
@@ -440,6 +447,62 @@ func TestTheFinisherDoesNothingUntilItsTold(t *testing.T) {
 }
 
 // On a Mac the window starts the program: its log says when that crashes.
+// However badly it goes, a Chimera runs in the end.
+func TestAChimeraRunsWhateverHappensToTheFinisher(t *testing.T) {
+	at := log.Flags()
+	defer func() { log.SetOutput(os.Stderr); log.SetFlags(at); log.SetPrefix("") }()
+	r := newSwapRig(t, false, playChimera(t, "good", stampA), playChimera(t, "good", stampB))
+	r.Step = stepPlace // Chimera has quit
+	if err := r.save(); err != nil {
+		t.Fatal(err)
+	}
+	// Its first part starts the second again and again, and that one stops each time: here it's this test's own
+	// program, which knows no --finish-update.
+	if code := runFinishUpdate(r.file, false); code != 1 {
+		t.Errorf("it ends with %d", code)
+	}
+	r.is("old", stampA, "")
+	if res := readSwapResult(r.Data); res == nil || res.OK || !strings.Contains(res.Why, "stopped again and again") {
+		t.Errorf("it says %+v", res)
+	}
+}
+
+func TestAMacAppThatMacOSDoesntOpen(t *testing.T) {
+	open, pause := macOpen, openPause
+	macOpen, openPause = "/usr/bin/false", time.Millisecond
+	defer func() { macOpen, openPause = open, pause }()
+	r := newSwapRig(t, true, playChimera(t, "good", stampA), playChimera(t, "good", stampB))
+	r.How = runsAsApp
+	r.goes()
+	if res := r.ends(); res == nil || res.OK || !strings.Contains(res.Why, "the new build couldn't be started") {
+		t.Errorf("it says %+v", res)
+	}
+	r.is("old", stampA, "") // the one before, without its window
+	b, _ := os.ReadFile(filepath.Join(r.Data, "started"))
+	if want := "good " + stampA + " --no-open " + strings.Join(r.Args, " ") + "\n"; string(b) != want {
+		t.Errorf("started: %q, want %q", b, want)
+	}
+}
+
+// Clearing away what's left of an update, minutes after it, leaves the next one alone.
+func TestClearingAnUpdateAwayLeavesTheNextOne(t *testing.T) {
+	r := newSwapRig(t, false, "old", "new")
+	next := *r.swapPlan
+	next.ID = randomID(6)
+	next.Stage = filepath.Join(filepath.Dir(r.Place), ".Chimera-update-"+next.ID)
+	if err := errors.Join(os.Mkdir(next.Stage, 0o700), os.WriteFile(next.in("id"), []byte(next.ID+" "+dataMark(r.Data)), 0o600), next.save()); err != nil {
+		t.Fatal(err)
+	}
+	r.clear()
+	if fileExists(r.Stage) || !fileExists(next.Stage) || !fileExists(next.file) {
+		t.Errorf("its own folder is there: %v; the next one's: %v, and its plan: %v", fileExists(r.Stage), fileExists(next.Stage), fileExists(next.file))
+	}
+	next.clear()
+	if fileExists(next.Stage) || fileExists(next.file) {
+		t.Error("the next one's stays for ever")
+	}
+}
+
 func TestAMacAppThatCrashesAgainAndAgainIsNoticed(t *testing.T) {
 	p := &swapPlan{Data: t.TempDir()}
 	if p.crashes(nil) != 0 {

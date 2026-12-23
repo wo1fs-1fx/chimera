@@ -273,6 +273,17 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
 
   // ---------- a newer Chimera ----------
   {
+    const p = page();
+    p.run("connectStream()");
+    const t = p.run("live.touched");
+    await p.pass(1000);
+    p.fire("input", { isTrusted: false });
+    p.fire("blur");
+    check(p.run("live.touched") === t, "words the page puts back itself aren't a touch of yours, nor is leaving the window");
+    p.fire("input", { isTrusted: true });
+    check(p.run("live.touched") === t + 1000, "a key of yours is");
+  }
+  {
     const open = (more) => { const p = page(more); p.run("LIVE.calm = 5000; __left = 0; liveLeft = () => { __left++; return { at: Date.now() }; }; connectStream()"); p.last().say("state", { built: "one", network: {} }); return p; };
     const again = (p) => p.log.filter((x) => x[0] === "reload").length;
     let p = open();
@@ -318,6 +329,10 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     check(!again(p), "nor in the ten minutes after");
     await p.idle(15000);
     check(again(p) === 1, "but after them");
+    p = open(); await p.idle(60000); p.fire("blur"); p.last().say("rev", rev({ built: "two" })); await p.idle(4000);
+    check(!again(p), "nor just as the window is left");
+    await p.idle(7000);
+    check(again(p) === 1, "but a while after");
     // Behind another window nobody is in the middle of anything.
     p = open(); p.fire("keydown"); p.box.document.hidden = true; p.last().say("rev", rev({ built: "two" })); await p.pass(1);
     check(again(p) === 1, "at once in a window nobody can see");

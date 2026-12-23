@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -158,7 +159,7 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 		t.Fatalf("VS Code: %+v", asked)
 	}
 	b.answer = "once"
-	for _, what := range []string{"photoshop", "notes.md", "~/Documents/plan.txt", "file://" + filepath.ToSlash(b.home) + "/Downloads/photo.png", "~/Downloads", "~", apps + "/Safari.app"} {
+	for _, what := range []string{"photoshop", "notes.md", "~/Documents/plan.txt", "file://" + filepath.ToSlash(b.home) + "/Downloads/photo.png", "downloads", "~", apps + "/Safari.app"} {
 		if res, _, bad, asked = b.comp("open", what); bad || len(asked) != 0 {
 			t.Fatalf("%s after a yes for the chat: asked %+v, %s", what, asked, res)
 		}
@@ -171,7 +172,15 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if _, _, _, asked = b.comp("open", "Uninstall Acme"); len(asked) != 1 || asked[0].Chat != "" {
 		t.Fatalf("one that uninstalls: %+v", asked)
 	}
+	// One reply opens so many things and no more, yes or not.
 	calls()
+	for b.ts.openings < opensMax {
+		b.comp("open", "notes.md")
+	}
+	if res, _, bad, asked = b.comp("open", "notes.md"); !bad || len(asked) != 0 || !strings.Contains(res, "has opened 20 things") || len(calls()) != opensMax-10 {
+		t.Fatalf("one too many: %s", res)
+	}
+	b.ts.openings = 0
 
 	// Private places stay closed, and names near one that isn't there aren't given away.
 	b.put("Documents/lease 2026.txt", "x\n")
@@ -209,7 +218,8 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 	}
 	b.put(in("runs"), "echo hi\n")
 	os.Chmod(filepath.Join(b.folder, "runs"), 0o755)
-	os.MkdirAll(filepath.Join(b.folder, "Tidy.app", "Contents", "MacOS"), 0o755)
+	os.MkdirAll(filepath.Join(b.folder, "Tidy.app"), 0o755)
+	os.MkdirAll(filepath.Join(b.folder, "Pictures", "Contents", "MacOS"), 0o755)
 	os.Symlink(filepath.Join(b.folder, "go.command"), filepath.Join(b.folder, "report.pdf"))
 	b.put(in("song.mp3"), "ID3 a song")
 	noteSavedProgram(b.a.dataDir, filepath.Join(b.folder, "song.mp3")) // one download_file saved as a program
@@ -219,12 +229,13 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 		t.Fatal("the notes weren't opened")
 	}
 	calls()
-	names := []string{"runs", "Tidy.app", "report.pdf", "song.mp3"}
+	names := []string{"runs", "Tidy.app", "./Pictures", "report.pdf", "song.mp3"}
 	for n := range runs {
 		names = append(names, n)
 	}
 	for _, n := range names {
-		if res, _, bad, asked := b.comp("open", n); !bad || len(asked) != 0 || !strings.Contains(res, "Not opened: ") || !strings.Contains(res, "opening it would run it") {
+		res, _, bad, asked := b.comp("open", n)
+		if !bad || len(asked) != 0 || !strings.Contains(res, "Not opened: ") || !strings.Contains(res, "opening it would run it") {
 			t.Errorf("%s: asked %+v, %s", n, asked, res)
 		}
 	}
@@ -324,13 +335,19 @@ func TestWhichLinksTheComputerToolOpens(t *testing.T) {
 	if _, _, bad, asked = b.comp("open", "made.html"); bad || len(asked) != 1 || asked[0].Chat != "" || !strings.Contains(asked[0].Lines[1], "can send what's in it anywhere") {
 		t.Fatalf("a page after the web: %+v", asked)
 	}
+	// So is each in an Offline chat: the browser isn't Offline.
+	b.ts.webSeen, b.ts.offline = false, true
+	if _, _, bad, asked = b.comp("open", "https://example.com/plan"); bad || len(asked) != 1 || asked[0].Chat != "" || !strings.Contains(asked[0].Lines[0], "your browser isn't") {
+		t.Fatalf("Offline: %+v", asked)
+	}
+	b.ts.webSeen, b.ts.offline = true, false
 	// Links for an app of their own, and letters, each time with the whole link.
 	for link, title := range map[string]string{"mailto:alex@example.com?body=hi": "Let Fake Flash open a draft in your mail program?", "zoommtg://example.com/join?confno=1": "Let Fake Flash open a zoommtg: link in its app?"} {
 		if _, _, bad, asked = b.comp("open", link); bad || len(asked) != 1 || asked[0].Title != title || asked[0].Code != link || asked[0].Chat != "" {
 			t.Fatalf("%s: %+v", link, asked)
 		}
 	}
-	want := 9
+	want := 10
 	if got := calls(); len(got) != want || got[0] != "open [https://example.com/plan]" || !slices.Contains(got, "open [zoommtg://example.com/join?confno=1]") {
 		t.Fatalf("opened %q", got)
 	}
@@ -392,7 +409,7 @@ func TestTheClipboard(t *testing.T) {
 	}
 
 	// Copying asks nothing, and its line says what. Characters that don't show don't get there.
-	res, shown, bad, asked := b.comp("copy", "Dear Alex,\nsee \u202eyou\u202c on Monday \u2014 k\u00f6nnten wir?\x07")
+	res, shown, bad, asked := b.comp("copy", "Dear Alex,\nsee \u202eyou\u202c on Monday \u2014 k\u00f6nnten wir?\x07\r\n\n")
 	if bad || len(asked) != 0 || given() != "Dear Alex,\nsee you on Monday \u2014 k\u00f6nnten wir?" || !strings.HasPrefix(shown, "Copied “Dear Alex, see you on Monday") {
 		t.Fatalf("copy: %s (%s) %q", res, shown, given())
 	}
@@ -573,6 +590,8 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 		defer mu.Unlock()
 		heard = append(heard, strings.TrimSpace(m.Why+" "+m.Name+" "+map[bool]string{true: m.Text}[m.Why == "notify"]))
 		switch m.Why {
+		case "open":
+			return map[bool]string{true: `{"why":"runs","text":"Terminal"}`, false: `{"ok":true,"text":"TextEdit"}`}[strings.HasSuffix(m.Text, "odd.xyz")]
 		case "apps":
 			return `{"ok":true,"names":["Safari","Notes"],"text":"Notes"}`
 		case "windows":
@@ -600,6 +619,14 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 
 	if res, _, _, _ := b.comp("running", ""); res != "Open now: Notes, Safari. In front: Notes." {
 		t.Errorf("running: %s", res)
+	}
+	// A file opens in the app the window settled on, and not at all when that app would run it.
+	if res, _, bad, _ := b.comp("open", "notes.md"); bad || res != "Opened `notes.md` on the person's screen, in TextEdit." {
+		t.Errorf("a file: %s", res)
+	}
+	b.put("Documents/Chimera/My chat/odd.xyz", "x\n")
+	if res, _, bad, _ := b.comp("open", "odd.xyz"); !bad || !strings.Contains(res, "it opens in Terminal, which would run it") {
+		t.Errorf("one a terminal would run: %s", res)
 	}
 	// The first screenshot: macOS has its own question, so the person is asked before it comes up, then sees the picture.
 	res, shown, bad, asked := b.comp("screenshot", "Safari window")
@@ -654,6 +681,18 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 	if res, _, bad, _ = b.comp("remind", "x", "in 1 hour"); !bad || !strings.Contains(res, "switched off in System Settings") || len(b.a.reminderList().all()) != 0 {
 		t.Errorf("a reminder with messages off: %s", res)
 	}
+}
+
+func TestThePageShowsWhatWasLeftGoing(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_going_test.js"), filepath.Join("web", "going.js"), filepath.Join("web", "ask.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }
 
 func TestAWindowThatDoesntAnswerHoldsNothingUp(t *testing.T) {
