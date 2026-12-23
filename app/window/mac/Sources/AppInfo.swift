@@ -48,6 +48,9 @@ enum AppInfo {
         return base.appendingPathComponent("Chimera")
     }()
 
+    /// Its program's log.
+    static let log = dataFolder.appendingPathComponent("chimera.log")
+
     /// A copy on a data folder of its own keeps its window's place apart from the real one's.
     static let isACopy = flag("data-dir") != nil
 

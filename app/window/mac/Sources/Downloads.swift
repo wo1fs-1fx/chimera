@@ -10,6 +10,37 @@ final class Downloads: NSObject, WKDownloadDelegate {
     /// Told what to say in the title bar, and the file it's about.
     static var said: ((String, URL?) -> Void)?
 
+    /// WebKit lets go of a download when the page starts another in the same moment, so a page in a chat that saves three
+    /// files with one click would leave the last one alone. This runs in such a page before its own scripts: the first
+    /// link that saves a file is pressed at once, the ones right after it a moment apart. (Such a page has an origin of
+    /// its own, "null"; Chimera's page saves one file at a time.)
+    static let oneByOne = """
+    (() => {
+      if (self.origin !== "null") return;
+      const press = HTMLElement.prototype.click, say = EventTarget.prototype.dispatchEvent, letGo = URL.revokeObjectURL, gap = 150;
+      const waiting = new Map(); // the address of a file whose turn is still to come: whether the page let go of it meanwhile
+      let free = 0;
+      const mayGo = (link) => {
+        const now = performance.now(), at = Math.max(now, free);
+        free = at + gap;
+        if (at === now) return true;
+        const later = document.createElement("a");
+        later.href = link.href;
+        later.setAttribute("download", link.getAttribute("download"));
+        waiting.set(later.href, false);
+        setTimeout(() => press.call(later), at - now);
+        setTimeout(() => { const over = waiting.get(later.href); waiting.delete(later.href); if (over) letGo.call(URL, later.href); }, at - now + 5000);
+        return false;
+      };
+      const saves = (x) => x instanceof HTMLAnchorElement && x.hasAttribute("download");
+      addEventListener("click", (e) => { const link = e.composedPath().find(saves); if (link && !e.defaultPrevented && !mayGo(link)) e.preventDefault(); });
+      // A link that was never put on the page is pressed without anyone hearing of it.
+      HTMLElement.prototype.click = function () { if (this.isConnected || !saves(this) || mayGo(this)) press.call(this); };
+      HTMLAnchorElement.prototype.dispatchEvent = function (e) { return this.isConnected || !(e instanceof MouseEvent) || e.type !== "click" || !saves(this) || mayGo(this) ? say.call(this, e) : true; };
+      URL.revokeObjectURL = (address) => { if (waiting.has(address)) waiting.set(address, true); else letGo.call(URL, address); };
+    })();
+    """
+
     private weak var host: PageHost?
     private var file: URL?
 
@@ -22,6 +53,17 @@ final class Downloads: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
+        // A file that's gone by now: what came is the server's word for it, not the file.
+        if let answer = response as? HTTPURLResponse, answer.statusCode >= 400 {
+            Downloads.going[ObjectIdentifier(download)] = nil
+            Log.note("a download came to nothing: status \(answer.statusCode)")
+            let why = [404, 410].contains(answer.statusCode) ? "it isn't there any more" : "Chimera answered with error \(answer.statusCode)"
+            // (The name it was given may be one for the server's words: robot.glb.txt.)
+            let asked = download.originalRequest?.url?.lastPathComponent ?? ""
+            let name = asked.contains(".") && suggestedFilename.hasPrefix(asked) ? asked : suggestedFilename
+            Downloads.said?("\(Downloads.clean(name)) couldn't be saved: \(why)", nil)
+            return completionHandler(nil)
+        }
         file = Downloads.free(suggestedFilename, in: Downloads.folder)
         completionHandler(file)
     }
@@ -46,11 +88,14 @@ final class Downloads: NSObject, WKDownloadDelegate {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     }
 
+    private static func clean(_ name: String) -> String {
+        let clean = name.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return clean.isEmpty ? "download" : clean
+    }
+
     /// A name that isn't taken there: "report.pdf", then "report 2.pdf".
     static func free(_ name: String, in folder: URL) -> URL {
-        let clean = name.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let base = clean.isEmpty ? "download" : clean
-        let whole = folder.appendingPathComponent(base)
+        let whole = folder.appendingPathComponent(clean(name))
         if !FileManager.default.fileExists(atPath: whole.path) { return whole }
         let ext = whole.pathExtension, stem = whole.deletingPathExtension().lastPathComponent
         for n in 2... {

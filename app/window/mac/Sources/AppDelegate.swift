@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             port = said.port ?? 7470
             main.load(port: port)
             if said.hidden == true {
-                program.tell("hidden")
+                main.isShown(false)
             } else if main.window?.isVisible != true {
                 main.present(behind: said.behind == true, full: said.full == true)
             } else {
@@ -98,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
         case "busy":
             askToReplace(said)
+        case "waiting":  // a few seconds already, and it may be a minute: better an empty window than none
+            if waiting == nil { main.waits() }
         case "other":
             closeWaiting()
             showOther(said)
@@ -121,8 +123,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             alert.messageText = "Chimera couldn't start"
             alert.informativeText = said.text ?? "Its log says why."
             alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Show Log")
+            // Another copy that has hung (its number is checked by the program that says so).
+            let stuck = "End That Copy and Start"
+            if said.pid != nil { alert.addButton(withTitle: stuck) }
+            if FileManager.default.fileExists(atPath: AppInfo.log.path) { alert.addButton(withTitle: "Show Log") }
             ask(alert) { button in
+                if button == stuck, let pid = said.pid {
+                    Log.note("ending the copy that doesn't answer (pid \(pid))")
+                    kill(pid_t(pid), SIGKILL)
+                    return program.tryAgain(again: false)
+                }
                 if button == "Show Log" { self.showLog() }
                 self.finish()
             }
@@ -132,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func programEnded(_ program: Program, asked: String?, again: Bool) {
-        if quitting || asked != nil && asked != "over" {
+        if quitting || asked != nil && asked != "over" && asked != "stuck" {
             finish()  // its Quit button, an update, or a newer Chimera in its place
             return
         }
@@ -140,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if theirs == nil { finish() }  // it had only another copy to point to
             return
         }
+        if asked == "stuck" { return }  // it said why it couldn't start, and that's on the screen
         if again { return }  // it's being started again: the page waits for it
         let alert = NSAlert()
         alert.alertStyle = .critical
@@ -158,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// lost with the window, and whether someone is at it. Nothing is asked of the person.
     private func sayWhetherItMayClose() {
         main.unsaved(update: true) { lost in
-            var lost = lost
+            var lost = lost ?? "a page that doesn't answer"
             if PageWindow.any { lost = "a second window that's open" }
             if self.asking || self.main.window?.attachedSheet != nil || NSApp.modalWindow != nil { lost = "an open dialog" }
             if Downloads.busy { lost = "a download that isn't done" }
@@ -174,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// the main queue's blocks, where most of this runs: a dialog's loop inside one holds up everything else
     /// that comes through that queue, the page and Chimera's program included.
     private func ask(_ alert: NSAlert, then: @escaping (String) -> Void) {
+        alert.window.preventsApplicationTerminationWhenModal = false  // Chimera can be quit, and the Mac shut down, all the same
         RunLoop.main.perform(inModes: [.common]) {
             MainActor.assumeIsolated {
                 MainWindow.comeForward()
@@ -197,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         alert.informativeText = words
         alert.addButton(withTitle: "Switch Now")
         alert.addButton(withTitle: "Keep the Old One")
+        alert.window.preventsApplicationTerminationWhenModal = false
         waiting = alert
         main.present()
         guard let window = main.window else { return }
@@ -204,7 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             guard let self else { return }
             self.waiting = nil
             switch answer {
-            case .alertFirstButtonReturn: self.program.tell("replace")
+            case .alertFirstButtonReturn:
+                self.program.tell("replace")
+                self.main.waits()  // it may take a while to stop
             case .alertSecondButtonReturn: self.program.tell("leave")
             default: break  // it's done: closeWaiting
             }
@@ -290,7 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             Task {
                 let now = await Ask.work(self.port)
                 self.asking = false
-                self.quit(after: lost, now)
+                self.main.leaves(silent: lost == nil && self.main.host.question != "")
+                self.quit(after: lost ?? "", now)
             }
         }
     }
@@ -312,8 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 lines.append("This computer is lending to your network, and stops when Chimera quits.")
             }
             if (now.items ?? []).contains(where: { $0.never == true }) { question = "Chimera can't quit right now" }
+        } else if own, port != 0 {
+            lines.append("Chimera isn't answering just now, so it can't say what it's in the middle of.")
         }
-        let plain = lines.count == 1 && lost.isEmpty && (now?.items ?? []).isEmpty
+        let plain = lines.count == 1 && lost.isEmpty && now != nil && (now?.items ?? []).isEmpty
         if lines.isEmpty || plain && UserDefaults.standard.bool(forKey: "QuitWithoutAsking") { return quitNow() }
 
         let alert = NSAlert()
@@ -340,13 +358,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func quitNow() {
         quitting = true
         PageWindow.closeAll()
+        main.leaves()
         main.run("if (typeof closeEdit3D === 'function') closeEdit3D()")
-        main.window?.orderOut(nil)
+        main.putAway()
         guard theirs == nil, program.isRunning else { return finish() }
         program.quit()
-        // Its parts may take a while (an engine has 20 seconds, and there can be several): then it's enough.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { self.finish() } }
+        // It gives itself a limit for stopping its parts. One that hangs all the same is ended here: left running it would
+        // hold its data folder, and Chimera couldn't start again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + AppDelegate.patience) {
+            MainActor.assumeIsolated {
+                self.program.end()
+                self.finish()
+            }
+        }
     }
+
+    /// How long Chimera's program gets to stop: a little more than it gives itself (hangs.go's stopLimit).
+    static var patience: TimeInterval = 60
 
     private func quitWithoutAsking(_ why: String) {
         guard !quitting else { return }
@@ -421,11 +449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func reload() {
-        guard NSApp.keyWindow === main.window || NSApp.keyWindow == nil else {
-            (NSApp.keyWindow?.contentView?.subviews.first as? WKWebView)?.reload()
-            return
-        }
+        if let other = NSApp.keyWindow, other !== main.window, other.sheetParent !== main.window { return PageWindow.reload(other) }
+        // A question of a page in a chat goes with the page; one of Chimera's own wants its answer first.
+        if let page = main.host.question { return page.isEmpty ? () : main.startOver("stopped") }
         main.unsaved { lost in
+            guard let lost else { return self.main.startOver("stuck") }
             if lost.isEmpty { return self.main.reload() }
             let alert = NSAlert()
             alert.messageText = "Reload the page?"
@@ -441,7 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func printPage() { main.printPage() }
     @objc func showMain() { main.present() }
     @objc func guide() { Local.openOutside(URL(string: "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md")!) }
-    @objc func showLog() { NSWorkspace.shared.open(AppInfo.dataFolder.appendingPathComponent("chimera.log")) }
+    @objc func showLog() { NSWorkspace.shared.open(AppInfo.log) }
 }
 
 extension Array {

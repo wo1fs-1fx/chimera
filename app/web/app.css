@@ -1000,6 +1000,8 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .model3d.shown .model3d-wait { display: none; }
 .model3d.failed iframe { visibility: hidden; }
 .model3d.failed .model3d-wait img { display: none; }
+.model3d-wait.asks { pointer-events: auto; } /* it waits for a click (held.js) */
+.model3d-wait.asks > :not(button) { display: none; }
 .files figure.model3d:fullscreen { display: flex; flex-direction: column; width: 100%; background: #202327; }
 .model3d:fullscreen .model3d-stage { flex: 1; height: auto; border: 0; border-radius: 0; }
 .model3d:fullscreen figcaption { margin: 0; padding: 8px 12px; }

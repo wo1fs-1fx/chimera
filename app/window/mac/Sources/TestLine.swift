@@ -12,6 +12,8 @@ enum TestLine {
         Lines(FileHandle.standardInput) { line in
             DispatchQueue.main.async { MainActor.assumeIsolated { take(line, app, main) } }
         }.start()
+        TestScreen.quiet()
+        TestBoard.quiet()
         answer(["listening": true])
     }
 
@@ -107,6 +109,9 @@ enum TestLine {
             answer(["cancelled": sheet != nil, "folders": (sheet as? NSOpenPanel)?.canChooseDirectories ?? false, "several": (sheet as? NSOpenPanel)?.allowsMultipleSelection ?? false,
                     "message": (sheet as? NSOpenPanel)?.message ?? ""])
             (sheet as? NSOpenPanel)?.cancel(nil)
+        case "full":  // into full screen, or out of it
+            main.window?.toggleFullScreen(nil)
+            answer(["ok": true])
         case "close":
             main.window?.performClose(nil)
             answer(["ok": true])
@@ -123,6 +128,54 @@ enum TestLine {
             }
             main.page.isHidden = true  // WebKit looks again
             main.page.isHidden = false
+            answer(["ok": true])
+        case "click", "rclick":  // x y in the page
+            TestMenu.last = nil
+            TestHands.click(rest, right: word == "rclick", main.page)
+            answer(["ok": true])
+        case "key":
+            TestHands.key(rest, main.page)
+            answer(["ok": true])
+        case "front":  // the window counts as the one in front, and its page has the keys
+            TestHands.inFront(main.window)
+            answer(["ok": main.window?.makeFirstResponder(main.page) ?? false])
+        case "alerts":  // how many alert sounds since it was last asked
+            TestHands.Alerts.watch()
+            answer(["alerts": TestHands.Alerts.count])
+            TestHands.Alerts.count = 0
+        case "rmenu": answer(["items": TestMenu.last?.items.map(\.title) ?? []])
+        case "rpress":  // an item of the right-click menu
+            let item = TestMenu.last?.items.first { $0.title == rest }
+            answer(["pressed": item != nil])
+            if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
+        case "seconds":  // the second windows: the address each shows, and what stands in it
+            let views = NSApp.windows.filter { $0.isVisible && $0.delegate is PageWindow }.compactMap { $0.contentView?.subviews.first as? WKWebView }
+            var out: [[String: Any]] = []
+            func look(_ left: ArraySlice<WKWebView>) {
+                guard let v = left.first else { return answer(["windows": out]) }
+                v.evaluateJavaScript("document.title + ' | ' + (document.body ? document.body.innerText.trim().slice(0, 80) : '')") { said, _ in
+                    out.append(["url": v.url?.absoluteString ?? "", "holds": said as? String ?? ""])
+                    look(left.dropFirst())
+                }
+            }
+            look(views[...])
+        case "parts":  // the windows WebKit made for a part of a page in full screen
+            answer(["parts": NSApp.windows.filter { $0.className == "WebCoreFullScreenWindow" && $0.isVisible }.count])
+        case "plain", "plainpress":  // what the window shows of its own in the page's place
+            var b: [NSButton] = [], w: [String] = []
+            for v in main.window?.contentView?.subviews ?? [] where v !== main.page { read(v, &b, &w) }
+            answer(["words": w, "buttons": b.map(\.title)])
+            if word == "plainpress" { b.first { $0.title == rest }?.performClick(nil) }
+        case "picture":  // the window's own views as they're drawn, into a file (the page is another program's)
+            guard let v = main.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return answer(["error": "no picture"]) }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest))
+            answer(["ok": true])
+        case "logout":
+            TestHands.logOut()
+            answer(["ok": true])
+        case "patience":  // how long the program gets to stop
+            AppDelegate.patience = Double(rest) ?? 60
             answer(["ok": true])
         default:
             answer(["error": "no such word: \(word)"])

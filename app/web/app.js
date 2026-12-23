@@ -1562,7 +1562,7 @@ function modelWait(box, words) {
 }
 function mountModel(box) {
   const stage = $(".model3d-stage", box);
-  if (box._frame || !stage) return;
+  if (box._frame || !stage || modelWaits(box)) return;
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "3D preview";
@@ -2727,9 +2727,9 @@ function markHeldPages(msgs) {
   let seen = "";
   for (const m of msgs) { seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = seen; }
 }
-const heldTip = (held) => held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
+const heldTip = (held) => WAITS[held] ? WAITS[held][1] : held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
   : "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
-const heldBy = (held) => held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
+const heldBy = (held) => WAITS[held] ? WAITS[held][0] : held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
 function pagesHTML(m, held = "") {
   if (m.status === "pending") return ""; // shown once the reply is done with it
   const later = m._pagesLater || new Set();
@@ -3803,7 +3803,7 @@ const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || [
 function afterWeb(el, m) {
   let why = m ? readsWeb(m) || m._held || "" : "";
   for (let p = el && el.previousElementSibling; p && why !== "web"; p = p.previousElementSibling) if (p._m) why = readsWeb(p._m) || why;
-  return why;
+  return why || pageWaits(m); // or it may keep Chimera from answering (held.js)
 }
 // md()'s choices for a finished reply: Edit on its code, and the code the model wrote
 // where you've changed it (a reply's place in the chat is how a change is saved).
