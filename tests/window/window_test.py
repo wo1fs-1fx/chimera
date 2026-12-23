@@ -222,6 +222,9 @@ def forget(b):
     subprocess.run(['/usr/bin/defaults', 'delete', id], capture_output=True)
     kept = os.path.expanduser(f'~/Library/Preferences/{id}.plist')
     if os.path.exists(kept): os.remove(kept)
+    for of in ('CACHE', 'TEMP'):  # and folders of that name, for what its page is drawn with
+        place = subprocess.run(['/usr/bin/getconf', f'DARWIN_USER_{of}_DIR'], capture_output=True, text=True).stdout.strip()
+        if place: shutil.rmtree(os.path.join(place, id), ignore_errors=True)
 
 
 def the_page(start, base, url, work, bundle, old):
