@@ -244,6 +244,20 @@ def the_page_knows_the_window_and_no_other_page_does(s):
 
 
 @test
+def the_window_opens_without_its_colours_too(s):
+    """A GTK that takes one of them for a mistake doesn't keep Chimera away."""
+    def no(css, words, length=-1):
+        raise s.gi.Error("<data>:3:20: not a valid color name")
+    s.gi.CssDoes.do_load_from_data = s.gi.CssDoes.do_load_from_string = no
+
+    def steps():
+        yield s.there
+        s.main.win.close()
+    s.open(steps())
+    assert s.code == 0 and "the window's colours: <data>:3:20: not a valid color name" in s.log()
+
+
+@test
 def a_page_that_comes_late_is_waited_for(s):
     port = s.chimera.port
     s.chimera.stop()
@@ -760,6 +774,37 @@ def every_key_and_every_line_of_the_menu_does_something(s):
         assert s.outside() == [s.chimera.page, s.cw.GUIDE]
         # The menu is at the very end of the title bar, with the note before it.
         assert type(win.bar.ends[0]).__name__ == "MenuButton" and win.bar.ends[1] is s.main.note_box
+        s.main.win.close()
+    s.open(steps())
+
+
+@test
+def ctrl_and_the_wheel_zoom(s):
+    def turn(by, ctrl=True, touchpad=False):
+        """The wheel is turned by some notches (or two fingers move on a touchpad): whether the page doesn't hear it."""
+        held = 4 if ctrl else 0
+        if s.gtk == "3":
+            way = s.gi.space("Gdk").ScrollDirection
+            e = types.SimpleNamespace(state=held, direction=way.SMOOTH, delta_y=by) if touchpad else types.SimpleNamespace(
+                state=held, direction=way.DOWN if by > 0 else way.UP, delta_y=0)
+            return s.view.emit("scroll-event", e)
+        c = next(c for c in s.view.controllers if type(c).__name__ == "EventControllerScroll")
+        c.state, c.unit = held, 1 if touchpad else 0
+        return c.emit("scroll", 0, by * 30 if touchpad else by)
+
+    def steps():
+        yield s.there
+        level = s.view.get_zoom_level
+        assert not turn(-1, ctrl=False) and level() == 1, "the page scrolls"
+        assert turn(-1) is True and level() == 1.1
+        assert turn(1) and turn(1) and level() == 0.9
+        for _ in range(4):
+            assert turn(-0.25, touchpad=True) is True
+        assert level() == 1, "four small moves are one step"
+        assert turn(0.5, touchpad=True) and level() == 1 and turn(-0.5, touchpad=True) and level() == 1, "back and forth is none"
+        if s.gtk == "3":  # to the side
+            assert s.view.emit("scroll-event", types.SimpleNamespace(state=4, direction=s.gi.space("Gdk").ScrollDirection.LEFT, delta_y=0)) is True and level() == 1
+        assert turn(-1) and s.app.kept.all["zoom"] == 1.1, "it's remembered, as the other ways to zoom"
         s.main.win.close()
     s.open(steps())
 

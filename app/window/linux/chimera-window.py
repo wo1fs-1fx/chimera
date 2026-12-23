@@ -454,6 +454,31 @@ class Kit:
         else:
             widget.connect("key-press-event", lambda w, e: press(e.keyval, bool(e.state & SHIFT)))
 
+    def on_wheel(self, view, turned):
+        """turned(notches) hears the wheel over a page while Ctrl is held, and the page doesn't: below 0 is up."""
+        CTRL = self.Gdk.ModifierType.CONTROL_MASK
+        if self.four:
+            def scrolled(c, across, down):
+                if c.get_current_event_state() & CTRL:
+                    turned(down if c.get_unit() == self.Gdk.ScrollUnit.WHEEL else down / 30)  # a touchpad says points
+                    return True
+                return False
+
+            c = self.Gtk.EventControllerScroll.new(self.Gtk.EventControllerScrollFlags.VERTICAL)
+            c.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
+            c.connect("scroll", scrolled)
+            view.add_controller(c)
+        else:
+            way = self.Gdk.ScrollDirection
+
+            def scrolled(view, e):
+                if e.state & CTRL:
+                    turned(e.delta_y if e.direction == way.SMOOTH else {way.UP: -1, way.DOWN: 1}.get(e.direction, 0))
+                    return True
+                return False
+
+            view.connect("scroll-event", scrolled)
+
     # A window's state.
 
     def on_close(self, win, asked):
@@ -646,6 +671,7 @@ class PageWindow:
         self.asking = False
         self.printing = None
         self.away = None
+        self.notches = 0
         kit, Gtk = self.kit, self.kit.Gtk
 
         self.win = Gtk.ApplicationWindow(application=app.application)
@@ -681,6 +707,7 @@ class PageWindow:
             a.connect("activate", lambda a, p, do=do: do())
             self.win.add_action(a)
         kit.on_close(self.win, self.close)
+        kit.on_wheel(view, self.wheel)
 
         view.connect("decide-policy", self.decide)
         view.connect("create", self.create)
@@ -907,6 +934,13 @@ class PageWindow:
             level = next((z for z in reversed(ZOOMS) if z < now - 0.01), ZOOMS[0])
         self.view.set_zoom_level(level)
         return level
+
+    def wheel(self, notches):
+        """Ctrl and the wheel: a step for each notch, or for as many small moves as make one."""
+        self.notches += notches
+        if abs(self.notches) >= 1:
+            self.zoom(-1 if self.notches > 0 else 1)
+            self.notches = 0
 
     def build_find(self):
         """A line under the title bar that finds words in the page."""
@@ -1390,7 +1424,10 @@ class App:
             os.getpid(), kit.whole, "4" if kit.four else "3", "" if self.boxed else ", no sandbox",
             ", careful %d" % self.level if self.level else ""))
         self.tell({"type": "starting", "careful": self.level})
-        kit.dress()
+        try:
+            kit.dress()
+        except (kit.GLib.Error, TypeError) as e:  # a GTK that won't have them: the window is there without
+            self.log.note("the window's colours: %s" % e)
         inspect = os.environ.get("CHIMERA_WINDOW_INSPECT", "") not in ("", "0")
         kit.start_web(self.data, self.boxed, self.level, inspect, self.version, self.download_started)
         self.application = kit.Gtk.Application(application_id=None, flags=kit.Gio.ApplicationFlags.NON_UNIQUE)

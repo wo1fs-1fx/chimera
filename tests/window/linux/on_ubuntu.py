@@ -43,7 +43,7 @@ BY_HAND = """What only a person can see:
  5. Play a game a model wrote, in full screen: the mouse stays in it, there's sound, Esc leaves it.
  6. Download something from a reply. The title bar says "Saved ..."; Show in Files shows it in its folder.
     Copy a reply, and paste it into another program.
- 7. Ctrl+P prints, Ctrl+F finds, Ctrl and + makes everything bigger, F11 fills the screen.
+ 7. Ctrl+P prints, Ctrl+F finds, Ctrl and + (or the wheel) makes everything bigger, F11 fills the screen.
  8. Close the window. Chimera goes on (systemctl --user status chimera); the icon brings it back as it was.
  9. Let the computer sleep and wake it: the window still draws.
 10. Settings, Quit Chimera: the window closes with it.

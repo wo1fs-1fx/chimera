@@ -773,6 +773,17 @@ class ChooserDoes:
         self.emit("response", R.ACCEPT if path else R.CANCEL)
 
 
+class ScrollDoes:
+    """The wheel over a widget: a test sets what's held and by what, and emits "scroll"."""
+    state = unit = 0
+
+    def do_get_current_event_state(self):
+        return self.state
+
+    def do_get_unit(self):
+        return self.unit
+
+
 class DropsDoes:
     """What's dragged over a widget: a test sets `drop`, and emits "enter"."""
     drop = None
@@ -1269,7 +1280,7 @@ BEHAVES = {
     "Display": DisplayDoes, "Monitor": MonitorDoes, "Screen": ScreenDoes, "RGBA": ColorDoes, "Settings": SettingsBoth, "CssProvider": CssDoes, "StyleContext": StyleDoes,
     "Widget": WidgetDoes, "Box": BoxDoes, "Label": LabelDoes, "Button": ButtonDoes, "Image": ButtonDoes, "MenuButton": WidgetDoes,
     "HeaderBar": HeaderDoes, "Entry": EntryDoes, "SearchEntry": EntryDoes, "Window": WindowDoes, "ApplicationWindow": WindowDoes,
-    "MessageDialog": DialogDoes, "FileChooserNative": ChooserDoes, "DropControllerMotion": DropsDoes, "Drop": DropDoes, "FileList": FileListDoes,
+    "MessageDialog": DialogDoes, "FileChooserNative": ChooserDoes, "EventControllerScroll": ScrollDoes, "DropControllerMotion": DropsDoes, "Drop": DropDoes, "FileList": FileListDoes,
     "WebView": WebViewDoes, "PolicyDecision": Decision, "NavigationPolicyDecision": Decision, "ResponsePolicyDecision": Decision,
     "NavigationAction": ActionDoes, "ScriptDialog": ScriptDialogDoes, "UserContentManager": ManagerDoes, "UserScript": ScriptDoes,
     "FindController": FindDoes, "FileChooserRequest": RequestDoes, "PermissionRequest": PermissionDoes, "ContextMenu": ContextMenuDoes,
