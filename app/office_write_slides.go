@@ -485,11 +485,26 @@ func (s *slideMaker) picShape(p *docPic, what string, id, x, y, wide, high int, 
 // paras writes a slide's words. size 0: its place's own. plain: no marks before them (a subtitle).
 func (s *slideMaker) paras(body []mdPiece, size int, plain bool, rels *relsPart) string {
 	var b strings.Builder
-	starts := map[int]int{} // what each depth's list that counts starts from
+	starts, next := map[int]int{}, map[int]int{} // what each depth's list that counts starts from, and its next number
+	broken := map[int]bool{}                     // where something without a number stands between: PowerPoint starts again there
 	for _, p := range body {
 		level := min(p.level, 4)
-		if p.kind == mdItem && p.order > 0 && (p.fresh || starts[level] == 0) {
-			starts[level] = p.order
+		if p.kind == mdItem && p.order > 0 {
+			if p.fresh || starts[level] == 0 {
+				starts[level], next[level] = p.order, p.order
+			} else if broken[level] {
+				starts[level] = next[level]
+			}
+			next[level]++
+			broken[level] = false
+		} else {
+			from := 0 // words, a box to tick and code are of the first depth for it, wherever they stand
+			if p.kind == mdItem && p.task == 0 {
+				from = level
+			}
+			for l := from; l <= 4; l++ {
+				broken[l] = true
+			}
 		}
 		look, as := "", mdRun{}
 		switch {

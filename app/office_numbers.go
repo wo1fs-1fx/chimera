@@ -15,18 +15,26 @@ import (
 var (
 	commaStyleRe = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*(?:\d{1,3}(?:\.\d{3})+,\d+|\d+,\d{1,2})\s*(?:[€%]|kr|zł)?$`)
 	pointStyleRe = regexp.MustCompile(`\d,\d{3}|\d\.\d{1,2}(?:\D|$)`)
-	nearNumberRe = regexp.MustCompile(`^[^\pL\d]{0,3}\d[^\n]{0,30}$`)
+	nearNumberRe = regexp.MustCompile(`^(?:(?:USD|EUR|GBP|CHF|CAD|AUD|US|C|A|R|Rs\.?|kr\.?) ?)?[^\pL\d]{0,3}\d[^\n]{0,30}$`)
 	sumOverRe    = regexp.MustCompile(`(?i)\b(?:SUM|AVERAGE|MIN|MAX|MEDIAN|PRODUCT)\(\s*\$?([A-Z]{1,3})\$?(\d{1,7})\s*:\s*\$?([A-Z]{1,3})\$?(\d{1,7})`)
 )
 
 // commaNumbers reads numbers with a decimal comma as the numbers they are, when some of a file's are written so and
 // none with a point.
 func commaNumbers(sheets []madeSheet) {
-	var found []*madeCell
+	var found, whole []*madeCell
 	for _, s := range sheets {
+		points := map[int]bool{} // the columns where points stand between thousands: 302.749 under 1.084.831
+		for _, r := range s.rows {
+			for i := range r {
+				points[i] = points[i] || saysPoints(&r[i])
+			}
+		}
 		for _, r := range s.rows {
 			for i := range r {
 				switch x := &r[i]; {
+				case points[i] && pointedRe.MatchString(x.text):
+					whole = append(whole, x)
 				case x.kind == 't' && commaStyleRe.MatchString(x.text):
 					found = append(found, x)
 				case x.kind == 'n' && !strings.HasPrefix(x.format, "date") && x.format != "time" && pointStyleRe.MatchString(x.text):
@@ -35,11 +43,17 @@ func commaNumbers(sheets []madeSheet) {
 			}
 		}
 	}
-	for _, x := range found {
-		if n := cellOf(x.text, true); n.kind == 'n' {
-			n.bold = x.bold
+	read := func(x *madeCell, s string) {
+		if n := cellOf(s, true); n.kind == 'n' {
+			n.bold, n.text = x.bold, x.text
 			*x = n
 		}
+	}
+	for _, x := range found {
+		read(x, x.text)
+	}
+	for _, x := range whole {
+		read(x, strings.ReplaceAll(x.text, ".", ""))
 	}
 }
 

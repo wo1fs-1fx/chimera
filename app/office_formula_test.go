@@ -37,6 +37,8 @@ func TestAResultsLook(t *testing.T) {
 		{`"1,205",35%,=A2*B2,=A2*2`, "421.75 2,410", "#,##0.00 #,##0"},
 		{"$20000,6%,48,=PMT(B2/12,C2,-A2)", "$469.70", `"$"#,##0.00`},
 		{"$0.01,=A2/7", "$0.0014", `"$"#,##0.0000`},
+		{`"$50,000","$38,500.75",=B2/A2`, "0.770015", ""}, // money by money is no money, whatever the cents
+		{"$20.00,$15.50,=(A2-B2)/A2", "0.225", ""},
 	} {
 		says, looks, _ := workedOut(t, "a,b,c\n"+c.row+"\n")
 		if strings.Join(says, " ") != c.says || strings.Join(looks, " ") != c.look {

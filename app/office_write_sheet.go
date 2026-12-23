@@ -59,6 +59,7 @@ var (
 	numberRe     = regexp.MustCompile(`^([-+−]?)\s*([$€£¥₹]?)\s*([-+−]?)(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d{1,3})?\s*(%|[€£¥₹]|kr|zł)?$`)
 	commaNumRe   = regexp.MustCompile(`^([-+−]?\s*[$€£¥₹]?)\s*(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\s*([€%]|kr|zł)?$`)
 	pointedRe    = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[1-9]\d{0,2}(?:\.\d{3})+\s*(?:€|kr|zł)?$`)
+	manyDotsRe   = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[1-9]\d{0,2}(?:\.\d{3}){2,}\s*(?:€|kr|zł)?$`)
 	isoDateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?)?$`)
 	slashDateRe  = regexp.MustCompile(`^(\d{1,2})([/.])(\d{1,2})[/.](\d{4})$`)
 	clockRe      = regexp.MustCompile(`^(\d{1,4}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
@@ -234,6 +235,7 @@ func (m *docMaker) oneDateOrder(sheets []madeSheet) {
 	if file == 0 {
 		return
 	}
+	told := map[[2]int]bool{}
 	for i, s := range sheets {
 		for n, r := range s.rows {
 			for c := range r {
@@ -246,7 +248,14 @@ func (m *docMaker) oneDateOrder(sheets []madeSheet) {
 				case month:
 					a, b = b, a
 				case day | month:
-					m.note(fmt.Sprintf("Some dates of column %s begin with the day and some with the month, so one that could be either may be the wrong way round: %s in %s was taken for %s", colName(c), x.text, cellName(n+1, c), cellResult{kind: 'n', num: x.num, format: "date"}.says()))
+					if at := [2]int{i, c}; !told[at] {
+						told[at] = true
+						where, one := "column "+colName(c), "one"
+						if columns[i][c] != day|month {
+							where, one = "the file", "one of column "+colName(c)
+						}
+						m.note(fmt.Sprintf("Some dates of %s begin with the day and some with the month, so %s that could be either may be the wrong way round: %s in %s was taken for %s", where, one, x.text, cellName(n+1, c), cellResult{kind: 'n', num: x.num, format: "date"}.says()))
+					}
 					continue
 				}
 				if v, format, ok := dateOf(fmt.Sprintf("%04d-%02d-%02d", y, b, a)); ok {
@@ -452,7 +461,95 @@ func filledCell(shown string) madeCell {
 
 // csvRows reads CSV, with commas, tabs or semicolons, and forgives what a model leaves out: the quotes around a
 // formula with commas in it, or those inside one.
-func csvRows(text string) [][]madeCell { return csvCells(text, cellOf) }
+func csvRows(text string) [][]madeCell {
+	rows := csvCells(text, cellOf)
+	if csvComma(text) == ',' {
+		joinThousands(rows)
+	}
+	return rows
+}
+
+var (
+	thousandsRe = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[-+−]?[1-9]\d{0,2}$`)
+	threeRe     = regexp.MustCompile(`^\d{3}(\.\d+)?$`)
+	cellNameRe  = regexp.MustCompile(`\$?\b([A-Z]{1,3})\$?(\d{1,7})\b`)
+)
+
+// joinThousands puts a number together again that its own commas parted: $1,200.00 without quotes around it is two
+// cells, and its row has one more than there are headings. Only where it can be meant in one way.
+func joinThousands(rows [][]madeCell) {
+	at := slices.IndexFunc(rows, func(r []madeCell) bool { return len(r) > 0 })
+	if at < 0 || len(rows[at]) < 2 {
+		return
+	}
+	for n := at + 1; n < len(rows); n++ {
+		r := rows[n]
+		over := len(r) - len(rows[at])
+		if over <= 0 {
+			continue
+		}
+		var all, money []int // the cells the next one may go on from
+		goes, signed := false, false
+		for i := 0; i+1 < len(r); i++ {
+			if starts := thousandsRe.MatchString(r[i].text); starts {
+				goes, signed = true, strings.ContainsAny(r[i].text, "$€£¥₹")
+			} else if m := threeRe.FindStringSubmatch(r[i].text); m == nil || m[1] != "" {
+				goes = false
+			}
+			if goes = goes && threeRe.MatchString(r[i+1].text); goes {
+				if all = append(all, i); signed {
+					money = append(money, i)
+				}
+			}
+		}
+		if len(all) != over {
+			if all = money; len(all) != over {
+				continue
+			}
+		}
+		r = slices.Clone(r)
+		for _, i := range slices.Backward(all) {
+			bold := r[i].bold
+			r[i] = cellOf(r[i].text+","+r[i+1].text, false)
+			r[i].bold = bold
+			r = slices.Delete(r, i+1, i+2)
+		}
+		if !countsOnItself(r, n) {
+			rows[n] = r
+		}
+	}
+}
+
+// countsOnItself says whether a formula of the row goes over its own cell or one to the right: its cells moved, so
+// they were $25 and 200 pieces, and not $25,200.
+func countsOnItself(r []madeCell, n int) bool {
+	for c, x := range r {
+		if x.kind != 'f' {
+			continue
+		}
+		for _, m := range cellNameRe.FindAllStringSubmatch(x.text, 50) {
+			if m[2] == strconv.Itoa(n+1) && columnOf(m[1]) >= c {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// tooManyCells is what a model hears of a row with more cells than the headings, which a comma without quotes makes.
+func tooManyCells(sheets []madeSheet) string {
+	for _, s := range sheets {
+		if s.mark != ',' || !s.head {
+			continue
+		}
+		for n, r := range s.rows {
+			if head := len(s.rows[0]); head > 1 && len(r) > head {
+				return fmt.Sprintf("Row %d has %d cells and there are %d headings: a cell with a comma in it needs quotes around it, as \"Omaha, NE\" has", n+1, len(r), head)
+			}
+		}
+	}
+	return ""
+}
 
 func csvCells(text string, cell func(string, bool) madeCell) [][]madeCell {
 	comma := csvComma(text)
@@ -526,6 +623,11 @@ func numbersAlike(rows [][]madeCell) {
 			}
 		}
 	}
+}
+
+// saysPoints says whether a cell can only be a whole number with points between its thousands: 1.084.831, or 1.200 €.
+func saysPoints(x *madeCell) bool {
+	return manyDotsRe.MatchString(x.text) || strings.ContainsAny(x.text, "€kz") && pointedRe.MatchString(x.text)
 }
 
 // fieldAt reads one field, and says where it ends: at a comma, a line's end or the end.
@@ -815,6 +917,9 @@ func (m *docMaker) sheetDocument(content string) (*madeDoc, error) {
 		return nil, errors.New("there are no rows in it: write its content as CSV, the headings on the first line")
 	}
 	commaNumbers(sheets)
+	if why := tooManyCells(sheets); why != "" {
+		m.note(why)
+	}
 	if left {
 		m.note("The words beside its tables aren't in it: a sheet holds only rows. A line \"# Name\" over a table names its sheet")
 	}

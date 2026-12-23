@@ -286,6 +286,12 @@ func (c *converting) fromPNG(out string, img image.Image) error {
 		_, err = c.program(convertTime, nil, "sips", "-s", "format", f, p, "--out", out)
 		return err
 	}
+	if c.ext == ".webp" && !canUse("ffmpeg") {
+		was := c.src[0]
+		defer func() { c.src[0] = was }()
+		c.src[0].copy, c.src[0].x = p, fileFacts{Format: "PNG"}
+		return c.chromeDraws(0, out, "image/webp", 0)
+	}
 	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-i", p}
 	if c.ext == ".webp" {
 		args = append(args, "-c:v", "libwebp", "-quality", "88")

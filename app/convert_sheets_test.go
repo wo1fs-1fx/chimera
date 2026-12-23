@@ -40,6 +40,10 @@ func TestAColumnsDatesAreReadAlike(t *testing.T) {
 		{"DE", "Theirs,Also\n04/20/2026,03/04/2026\n", "Theirs,Also|2026-04-20,2026-03-04", ""},
 		{"US", "Ours,Theirs\n03/04/2026,03/04/2026\n03/20/2026,20/04/2026\n", "Ours,Theirs|2026-03-04,2026-04-03|2026-03-20,2026-04-20", ""},
 		{"US", "When\n13/04/2026\n03/04/2026\n04/28/2026\n", "When|2026-04-13|2026-03-04|2026-04-28", "Some dates of column A begin with the day and some with the month, so one that could be either may be the wrong way round: 03/04/2026 in A3 was taken for 2026-03-04"},
+		{"US", "When,Due\n13/04/2026,04/28/2026\n03/04/2026,03/05/2026\n05/04/2026,03/06/2026\n01/30/2026,30/01/2026\n",
+			"When,Due|2026-04-13,2026-04-28|2026-03-04,2026-03-05|2026-05-04,2026-03-06|2026-01-30,2026-01-30",
+			"Some dates of column A begin with the day and some with the month, so one that could be either may be the wrong way round: 03/04/2026 in A3 was taken for 2026-03-04 " +
+				"Some dates of column B begin with the day and some with the month, so one that could be either may be the wrong way round: 03/05/2026 in B3 was taken for 2026-03-05"}, // told once a column
 		{"US", "When,Due\n13/04/2026,**02/04/2026**\n03.04.2026,=A2+1\n", "When,Due|2026-04-13,2026-04-02|2026-04-03,2026-04-14", ""},
 	} {
 		inRegion(t, c.region)

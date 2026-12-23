@@ -519,6 +519,11 @@ func TestAPictureOfAVideo(t *testing.T) {
 	if d := b.made(`{"path": "logo.png", "save_as": "logo.webp"}`, "logo.webp"); string(d[8:12]) != "WEBP" {
 		t.Fatal("not a WebP")
 	}
+	b.put(chatHome+"/note.md", "# Maple Hill\n\nApples from Friday on.\n")
+	b.made(`{"path": "note.md", "save_as": "note.pdf"}`, "note.pdf") // and a PDF's page
+	if d := b.made(`{"path": "note.pdf", "save_as": "note.webp"}`, "note.webp"); string(d[8:12]) != "WEBP" || len(d) < 1000 {
+		t.Fatalf("a page isn't a WebP: %d bytes", len(d))
+	}
 }
 
 // ---------- programs that aren't here ----------

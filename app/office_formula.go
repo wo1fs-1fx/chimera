@@ -642,7 +642,9 @@ func (p *formulaParser) reckon(op byte, a, c formulaVal) (formulaVal, error) {
 			return a, formulaErr("#DIV/0!")
 		}
 		out.num = x / y
-		if fa != fc && !percent(fa) && !(hoursLook(fa) && (hoursLook(fc) || dayParts(c, 1/y))) {
+		la, lc := lookOf(fa), lookOf(fc)
+		share := la.before+la.after != "" && la.before == lc.before && la.after == lc.after // $20 of $15.50
+		if fa != fc && !share && !percent(fa) && !(hoursLook(fa) && (hoursLook(fc) || dayParts(c, 1/y))) {
 			out.format = fa
 		}
 	case '^':

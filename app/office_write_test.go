@@ -382,6 +382,17 @@ func TestMakingAPowerPoint(t *testing.T) {
 			t.Errorf("%q: %s\nnot %s", in, got, want)
 		}
 	}
+	// A list that counts goes on behind words, a box to tick or code between two of its lines, where PowerPoint would
+	// start again; not behind a deeper list, which it counts past itself.
+	d = madeOf(t, ".pptx", "# Steps\n\n1. Oil\n2. Tracks\n\n   Both of them.\n\n3. Sign\n   - here\n4. Go\n   - now\n\n     and fast\n5. Stop\n\nThen:\n\n1. Park\n2. Lock\n", "")
+	mustBeSound(t, d)
+	var from []string
+	for _, m := range regexp.MustCompile(`startAt="(\d+)"/></a:pPr>.*?<a:t>([^<]*)`).FindAllStringSubmatch(zipPart(t, d.data, "ppt/slides/slide1.xml"), -1) {
+		from = append(from, m[1]+" "+m[2])
+	}
+	if got := strings.Join(from, ", "); got != "1 Oil, 1 Tracks, 3 Sign, 3 Go, 5 Stop, 1 Park, 1 Lock" {
+		t.Errorf("what each list starts from: %s", got)
+	}
 	d = madeOf(t, ".pptx", "# Long\n\n"+strings.Repeat("- "+strings.Repeat("many words ", 20)+"\n", 20), "")
 	mustBeSound(t, d)
 	if !strings.HasPrefix(d.is, "a PowerPoint of ") || d.is == "a PowerPoint of 1 slide" || len(d.notes) != 1 || !strings.Contains(d.notes[0], "more words than a slide holds") {
