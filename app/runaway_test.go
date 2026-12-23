@@ -290,4 +290,17 @@ func TestThisMacsMemoryIsRead(t *testing.T) {
 	if n < 60e6 || n > 500e6 {
 		t.Errorf("it holds 60 MB or a bit more, not %d", n)
 	}
+
+	// What it started may be in a group of its own, as InferSSD's server is.
+	launcher := exec.Command("/usr/bin/perl", "-e", `my $n = 60_000_000; if (!fork) { setpgrp; my $x = "a" x $n; sleep 1 while getppid > 1; exit } sleep 60`)
+	newProcessGroup(launcher)
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { killGroup(launcher); _ = launcher.Wait() }()
+	for until := time.Now().Add(10 * time.Second); engineHolds(launcher.Process.Pid) < 60e6 && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+	}
+	if all, group := engineHolds(launcher.Process.Pid), programsHold(launcher.Process.Pid); all < 60e6 || all > 500e6 || group > 30e6 || engineHolds(0) != 0 {
+		t.Errorf("it and what it started hold %d, its group %d, and nothing %d", all, group, engineHolds(0))
+	}
 }
