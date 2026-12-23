@@ -223,6 +223,18 @@ func (ts *toolSet) firstMeant(a toolArgs) string {
 	return fmt.Sprintf("Nothing was made yet: keep_from %v %s. To keep only the first %s %s, call this with keep_to %v and no keep_from. If the person wants the rest, call it again as it is.", from, starts, m[1], m[2], from)
 }
 
+var pageAskedRe = regexp.MustCompile(`(?i)\bpage (\d{1,4})\b`)
+
+// pageAsked is the page the person's newest message names, else 2: the one an example is given with.
+func (ts *toolSet) pageAsked() int {
+	if m := pageAskedRe.FindStringSubmatch(ts.newestAsk()); m != nil {
+		if n, _ := strconv.Atoi(m[1]); n > 0 {
+			return n
+		}
+	}
+	return 2
+}
+
 // ---------- a script that wants a module for documents ----------
 
 // documentModules are what scripts make documents with, and the ending write_file makes instead.

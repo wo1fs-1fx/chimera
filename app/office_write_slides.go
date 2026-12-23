@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -43,16 +45,17 @@ var (
 // slidesIn cuts what was written into slides.
 func slidesIn(content string) []madeSlide {
 	blocks := parseMarkdown(slideReadRe.ReplaceAllString(strings.ReplaceAll(content, "\r\n", "\n"), "<!-- pagebreak -->"))
-	ones, twos := 0, 0
+	ones, twos, after := 0, 0, 0
 	for _, b := range blocks {
 		if b.kind == mdHeading && b.level == 1 {
 			ones++
+			after = twos // the ## lines before it
 		} else if b.kind == mdHeading && b.level == 2 {
 			twos++
 		}
 	}
-	starts := 1 // headings of this size, and bigger, start a slide
-	if ones < 2 && twos > 0 {
+	starts := 1                                         // headings of this size, and bigger, start a slide
+	if twos > 0 && ones < 2 || twos > 2 && after == 0 { // one # line, or a few at its top, and a ## line for every slide
 		starts = 2
 	}
 	var out []madeSlide
@@ -115,7 +118,45 @@ func slidesIn(content string) []madeSlide {
 			s.body = append(s.body, b)
 		}
 	}
-	return out
+	return realTitles(out)
+}
+
+var (
+	slideNumRe   = regexp.MustCompile(`(?i)^slide (\d{1,3}) *(?:[:.)–—-] *|$)`)
+	slideTitleRe = regexp.MustCompile(`(?i)^(?:the )?title(?: slide)?:?$`)
+)
+
+// realTitles gives a deck its real titles: told that "# Title" starts a slide, small models write just that, with the
+// deck's own name under it, and others count them: "Slide 2: Prices".
+func realTitles(slides []madeSlide) []madeSlide {
+	for i := range slides {
+		s := &slides[i]
+		t := plainRuns(s.title)
+		if m := slideNumRe.FindStringSubmatch(t); m != nil && m[1] == strconv.Itoa(i+1) {
+			if t = strings.TrimSpace(t[len(m[0]):]); t != "" {
+				s.title = []mdRun{{text: t}}
+			} else if len(s.body) > 0 && s.body[0].kind == mdHeading {
+				s.title, s.body = s.body[0].runs, s.body[1:]
+			}
+		}
+		if !slideTitleRe.MatchString(t) || i > 0 {
+			continue
+		}
+		if len(s.body) > 0 && (s.body[0].kind == mdHeading || s.body[0].kind == mdPara && s.body[0].quote == 0) {
+			first := s.body[0]
+			s.title, s.body = first.runs, s.body[1:]
+			if at := slices.IndexFunc(first.runs, func(r mdRun) bool { return r.brk }); at > 0 { // its first line, and the rest under it
+				rest := slices.Clone(first.runs[at:])
+				rest[0].brk = false
+				s.title = first.runs[:at]
+				first.runs = rest
+				s.body = append([]mdPiece{first}, s.body...)
+			}
+		} else if len(slides) > 1 && len(s.body)+len(s.tables)+len(s.pics)+len(s.notes) == 0 {
+			return realTitles(slides[1:])
+		}
+	}
+	return slides
 }
 
 func (s *madeSlide) bare() bool {

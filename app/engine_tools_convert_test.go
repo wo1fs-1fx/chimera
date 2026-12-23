@@ -763,6 +763,12 @@ func TestDocumentsOnAMac(t *testing.T) {
 	if txt := string(b.made(`{"path": "second.pdf", "save_as": "second.txt"}`, "second.txt")); !strings.Contains(txt, "Second page") || strings.Contains(txt, "Track") {
 		t.Fatalf("%s", txt)
 	}
+	// A page as look_at names one, and the ends as others name them.
+	for _, args := range []string{`{"path": "report.pdf", "save_as": "two.pdf", "page": 2}`, `{"path": "report.pdf", "save_as": "two again.pdf", "first_page": 2, "last_page": 2}`} {
+		if res, _, _, _ := b.convert(args); !strings.Contains(res, "It's page 2 of 2.") {
+			t.Fatalf("%s: %s", args, res)
+		}
+	}
 	res, line, _, _ := b.convert(`{"path": "report.pdf", "save_as": "page.png", "width": 300}`)
 	if !strings.HasPrefix(res, "Made 2 pictures in this chat's folder, one for each page: `page-1.png` to `page-2.png`, ") || line != "Made 2 pictures, `page-1.png` to `page-2.png`" {
 		t.Fatalf("%s | %s", res, line)
@@ -779,13 +785,17 @@ func TestDocumentsOnAMac(t *testing.T) {
 		`{"path": "report.pdf", "save_as": "x.pdf", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
 		`{"path": "report.pdf", "save_as": "x.png", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
 		`{"path": "report.pdf", "save_as": "x.txt", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
-		`{"path": "report.pdf", "save_as": "x.pdf"}`:                 "Nothing about it would change: keep_from and keep_to take some of its pages",
+		`{"path": "report.pdf", "save_as": "x.pdf"}`:                 "Nothing about it would change: for some of its pages give keep_from and keep_to, counted from 1, so page 2 alone is keep_from 2 with keep_to 2.",
 		`{"path": "bad.pdf", "save_as": "x.png"}`:                    "`bad.pdf` can't be read as a PDF: it may be damaged",
 	} {
 		b.put(chatHome+"/bad.pdf", "%PDF-1.4\nnothing\n%%EOF\n")
 		if res, _, bad, _ := b.convert(args); !bad || !strings.Contains(res, want) {
 			t.Errorf("%s: %q lacks %q", args, res, want)
 		}
+	}
+	b.says("Page 1 of report.pdf on its own, please")
+	if res, _, _, _ := b.convert(`{"path": "report.pdf", "save_as": "x.pdf"}`); !strings.Contains(res, "page 1 alone is keep_from 1 with keep_to 1") {
+		t.Fatalf("%s", res)
 	}
 	// The older kinds and back, tables and what's bold kept.
 	b.made(`{"path": "report.docx", "save_as": "old.rtf"}`, "old.rtf")
