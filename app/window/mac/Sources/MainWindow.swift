@@ -99,9 +99,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         guard !drawn else { return }
         drawn = true
         wait.stopAnimation(nil)
-        page.alphaValue = 1
+        // Loaded isn't drawn yet: shown at once, the page was white for a moment now and then. WebKit takes a picture of
+        // it, of one point here, only after it's drawn. (Where nobody sees the window that may take long.)
+        let point = WKSnapshotConfiguration()
+        point.rect = NSRect(x: 0, y: 0, width: 1, height: 1)
+        page.takeSnapshot(with: point) { [weak self] _, _ in self?.uncover() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self.uncover() } }
         window?.makeFirstResponder(page)
     }
+
+    private func uncover() { if drawn { page.alphaValue = 1 } }
 
     /// Chimera's program may be starting again: the page is asked for once more in a moment.
     private func loadFailed(_ error: Error) {
