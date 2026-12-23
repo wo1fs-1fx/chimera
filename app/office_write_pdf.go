@@ -449,7 +449,7 @@ func (p *pageMaker) runs(runs []mdRun) string {
 			continue
 		}
 		if r.pic != "" {
-			pic := p.picture(r.pic)
+			pic := p.picture(r)
 			if pic != nil {
 				if p.size += len(pic.data); p.size > pagePicsMax {
 					p.note("Its pictures are more than one PDF made here can hold, so the last ones aren't in it")

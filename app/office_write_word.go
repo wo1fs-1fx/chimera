@@ -342,7 +342,7 @@ func (w *wordMaker) runs(runs []mdRun, as mdRun) string {
 
 // drawing is a picture in the words, no wider than the text and no higher than a page.
 func (w *wordMaker) drawing(r mdRun) string {
-	p := w.picture(r.pic)
+	p := w.picture(r)
 	if p == nil {
 		if r.text == "" {
 			return ""

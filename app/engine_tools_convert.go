@@ -87,10 +87,11 @@ type converting struct {
 	from, till float64 // the part to keep, in seconds, or pages of a PDF (0: not said)
 	is         string  // what it came to: "a JPEG picture, 800 × 600"
 	notes      []string
-	n          int      // files made on the way
-	pics       int      // pictures taken out of the documents it's made from
-	more       []string // and files made besides the one: a picture for each of a PDF's pages
-	page       int      // the first one's page
+	n          int               // files made on the way
+	pics       int               // pictures taken out of the documents it's made from
+	copies     map[string]string // and where the ones are that pages and Markdown files name (picKey)
+	more       []string          // and files made besides the one: a picture for each of a PDF's pages
+	page       int               // the first one's page
 }
 
 // srcFile is a file it's made from.

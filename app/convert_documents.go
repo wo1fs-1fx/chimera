@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,14 +74,15 @@ func (c *converting) document() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		all = append(all, strings.TrimSpace(md))
+		all = append(all, strings.TrimSpace(strings.ReplaceAll(md, "\x00", "")))
 	}
-	md := strings.Join(all, "\n\n")
-	if strings.TrimSpace(md) == "" {
+	if strings.Join(all, "") == "" {
 		return "", fmt.Errorf("`%s` has no words in it", s.name)
 	}
+	md := strings.Join(all, mdJoint)
 	switch c.ext {
 	case ".md":
+		md = strings.Join(all, "\n\n")
 		if madePicRe.MatchString(md) { // a document's own pictures have no place beside it
 			md = madePicRe.ReplaceAllStringFunc(md, func(m string) string {
 				if t := madePicRe.FindStringSubmatch(m)[1]; t != "" {
@@ -94,7 +96,7 @@ func (c *converting) document() (string, error) {
 	case ".txt":
 		return out, c.writeWords(out, plainOf(parseMarkdown(md)), nil)
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
+	m := c.maker(0)
 	if c.ext == ".html" {
 		page, n, err := m.markdownPage(md)
 		if err != nil {
@@ -111,6 +113,14 @@ func (c *converting) document() (string, error) {
 	c.is = d.is
 	c.take(d.notes)
 	return out, os.WriteFile(out, d.data, 0o600)
+}
+
+// maker makes documents of the words of the i-th file, or of it and those after it, with the pictures they name.
+func (c *converting) maker(i int) *docMaker {
+	if c.copies == nil { // filled as their words are read
+		c.copies = map[string]string{}
+	}
+	return &docMaker{ctx: c.ctx, near: c.dir, copies: c.copies, file: i, marked: true}
 }
 
 // take keeps a maker's notes, but for how to write it better, which is for a model's own words.
@@ -538,13 +548,23 @@ func plainOf(pieces []mdPiece) string {
 func (c *converting) picturesBeside(i int, md string) {
 	folder := c.besides(i)
 	lost := false
-	for _, m := range regexp.MustCompile(`!\[[^\]]*\]\(<?([^)\s>]+)|(?i:<img[^>]+src=["']([^"']+))`).FindAllStringSubmatch(md, 400) {
-		to := firstNonEmpty(m[1], m[2])
+	if c.copies == nil {
+		c.copies = map[string]string{}
+	}
+	for _, r := range picturesOf(parseMarkdown(md)) {
+		key, to := picKey(i, r.pic), strings.TrimPrefix(strings.TrimSpace(r.pic), "file://")
 		low := strings.ToLower(to)
 		if strings.HasPrefix(low, "data:") || strings.HasPrefix(low, "http:") || strings.HasPrefix(low, "https:") || strings.HasPrefix(low, "//") {
 			continue
 		}
-		rel, err := cleanToolPath(folder, strings.NewReplacer("%20", " ", "%28", "(", "%29", ")").Replace(to))
+		if _, seen := c.copies[key]; seen || len(c.copies) > 2*docPicsMax { // more than a document takes
+			continue
+		}
+		if u, err := url.PathUnescape(to); err == nil {
+			to = u
+		}
+		c.copies[key] = "" // it isn't taken for a picture of that name another file has
+		rel, err := cleanToolPath(folder, to)
 		if folder == "" || err != nil || rel == "" {
 			lost = true
 			continue
@@ -554,13 +574,12 @@ func (c *converting) picturesBeside(i int, md string) {
 			lost = true
 			continue
 		}
-		dst := filepath.Join(c.dir, filepath.FromSlash(rel))
-		if fileExists(dst) || os.MkdirAll(filepath.Dir(dst), 0o755) != nil {
-			continue
-		}
+		dst := c.made(strings.ToLower(filepath.Ext(rel)))
 		if ownCopy(c.ctx, full, dst) != nil {
 			lost = true
+			continue
 		}
+		c.copies[key] = dst
 	}
 	if lost && folder == "" {
 		c.note("Pictures it names in its folder aren't in it: Chimera may only read the file itself")
@@ -888,7 +907,7 @@ func (c *converting) toOlder(out string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			page, _, err := (&docMaker{ctx: c.ctx, near: c.dir}).markdownPage(md)
+			page, _, err := c.maker(0).markdownPage(md)
 			if err != nil {
 				return "", err
 			}
@@ -906,7 +925,7 @@ func (c *converting) toOlder(out string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := (&docMaker{ctx: c.ctx, near: c.dir, marked: true}).makeDocument(".docx", md)
+	d, err := c.maker(0).makeDocument(".docx", md)
 	if err != nil {
 		return "", err
 	}
@@ -985,7 +1004,7 @@ func (c *converting) asPDF(i int) (string, error) {
 			return "", err
 		}
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
+	m := c.maker(i)
 	keep := func(d *madeDoc, err error) (string, error) {
 		if err != nil {
 			return "", errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), ". Write it as .docx or .html instead", ""), "Write it", "Make it"))

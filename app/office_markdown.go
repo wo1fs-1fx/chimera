@@ -48,8 +48,13 @@ type mdRun struct {
 	code                 bool
 	link                 string
 	pic                  string // a picture's path: text is what it shows
+	file                 int    // which of the files that were joined names the picture, from 0
 	brk                  bool   // a line's end
 }
+
+// mdJoint stands between the words of files that are joined. Each is read on its own: a link's address, a fence left
+// open or a picture's name in one has no say in the next.
+const mdJoint = "\n\x00\n"
 
 // plainRuns is what runs say, without how they look.
 func plainRuns(runs []mdRun) string {
@@ -87,6 +92,41 @@ const (
 
 // parseMarkdown reads Markdown into its blocks.
 func parseMarkdown(src string) []mdPiece {
+	if !strings.Contains(src, mdJoint) {
+		return markdownOf(src)
+	}
+	var out []mdPiece
+	for i, part := range strings.Split(src, mdJoint) {
+		from := len(out)
+		out = append(out, markdownOf(part)...)
+		for _, r := range picturesOf(out[from:]) {
+			r.file = i
+		}
+	}
+	return out
+}
+
+// picturesOf are the runs of a text that are pictures.
+func picturesOf(pieces []mdPiece) (out []*mdRun) {
+	in := func(runs []mdRun) {
+		for i := range runs {
+			if runs[i].pic != "" {
+				out = append(out, &runs[i])
+			}
+		}
+	}
+	for _, p := range pieces {
+		in(p.runs)
+		for _, r := range p.rows {
+			for _, cell := range r {
+				in(cell)
+			}
+		}
+	}
+	return out
+}
+
+func markdownOf(src string) []mdPiece {
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	lines := strings.Split(src, "\n")
 	for i, l := range lines {
