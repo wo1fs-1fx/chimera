@@ -188,8 +188,9 @@ class Copy:
             json.dump(dict({"id": cid, "title": title, "created": at, "updated": at, "messages": ms}, **more), f)
         return path
 
-    def change(self, cid, i, **what):
-        """Changes a message in a chat's file from outside, as a script would: the file is replaced whole."""
+    def change(self, cid, i, told=True, **what):
+        """Changes a message in a chat's file from outside, as a script would: the file is replaced whole. told: Chimera
+        hears of it at once (the chat is given its own name again) rather than at its next look at the folder."""
         path, new = os.path.join(self.data, "sessions", cid + ".json"), os.path.join(self.work, cid + ".json")
         with open(path) as f:
             chat = json.load(f)
@@ -198,6 +199,8 @@ class Copy:
         with open(new, "w") as f:
             json.dump(chat, f)
         os.replace(new, path)
+        if told:
+            self.api("PATCH", "/api/sessions/" + cid, {"title": chat["title"]})
         return was
 
     def start(self, program):
@@ -557,6 +560,15 @@ def part_chat(c, a, b, phone):
     b.sees("a message changed, and what came after it gone", "%s.length === 4 && %s[2].textContent.includes('short ones') && %s.includes('A short answer')" % (MSGS, MSGS, SAYS),
            more="[%s.length, %s]" % (MSGS, SAYS))
     b.keeps("its words through it all", "$('#prompt').value === 'words of my own'")
+    # While files of its own go up, the chat itself is left alone. Its row in the list says where it belongs meanwhile.
+    gid = c.api("POST", "/api/chat-groups", {"name": "Sky"})["id"]
+    b.eval("chat.uploadCtl = new AbortController(); 0")
+    c.api("PATCH", "/api/sessions/moons00001", {"group": gid, "folder": os.path.join(c.work, "folder")})
+    b.sees("the group its chat was put in, and its folder", "chat.sess.group === '%s' && /folder$/.test(chat.sess.folder)" % gid, more="[chat.sess.group, chat.sess.folder]")
+    c.api("PATCH", "/api/sessions/moons00001", {"group": "", "folder": ""})
+    b.sees("that it was taken out again", "!chat.sess.group && !chat.sess.folder", more="[chat.sess.group, chat.sess.folder]")
+    b.eval("chat.uploadCtl = null; 0")
+    c.api("DELETE", "/api/chat-groups/" + gid)
     a.keeps("one of each message", MSGS + ".length === 4")
     # And after all that a chat reads as it does when it's opened anew.
     for w in (a, b):
@@ -654,7 +666,7 @@ def part_outside(c, a, b, phone):
     a.soon("window.__plays[0]", 6)
     c.change("mixed00001", 1, content=MIXED % "print(1)\nprint(2)", as_written=MIXED % "print(1)")
     a.sees("other code in its reply, and the page shown again with it", "$('#messages .code pre').textContent.includes('print(2)') && window.__plays[0].size === 2", 7, "window.__plays[0].size")
-    c.change("mixed00001", 1, note="It ran here.")
+    c.change("mixed00001", 1, told=False, note="It ran here.")
     a.sees("a note on it", "$('#messages .note').textContent.includes('It ran here')", 7, "$('#messages .note').textContent")
     time.sleep(0.5)
     a.keeps("the page playing", "window.__plays[0].size === 2 && $$('#messages iframe').length === 1", "window.__plays[0].size")
