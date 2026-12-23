@@ -1,8 +1,11 @@
 package main
 
 import (
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,4 +171,37 @@ func TestAHubThatDoesntAnswerIsAskedLessAndLess(t *testing.T) {
 	was := asked.Load()
 	n.heartbeat()
 	waitWithin(t, "work to be asked for once the hub is there again", 2*time.Second, func() bool { return asked.Load() > was })
+}
+
+// A host whose files can't be written (a full drive, say) tries every two seconds. The log says so once, and
+// again when it happens again after a save that worked.
+func TestAHostThatCantSaveDoesntFillTheLog(t *testing.T) {
+	h := helperTestHub(t)
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	was := [2]string{h.path, h.lib.path}
+	saves := func(n int) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for range n {
+			h.saveLocked()
+			h.lib.save()
+		}
+	}
+	inTheWay := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(inTheWay, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for round := 1; round < 3; round++ {
+		h.path, h.lib.path = inTheWay+"/hub.json", inTheWay+"/library.json"
+		saves(20)
+		for _, line := range []string{"hub: saving state:", "library: saving:"} {
+			if n := strings.Count(buf.String(), line); n != round {
+				t.Errorf("round %d: the log says %d times %q", round, n, line)
+			}
+		}
+		h.path, h.lib.path = was[0], was[1]
+		saves(1)
+	}
 }

@@ -283,6 +283,7 @@ type Hub struct {
 	demand  []demandEvent
 	lib     *library
 	dirty   bool
+	unsaved unsaved
 	stop    chan struct{}
 	running bool
 	rest    hubRest // when its own loops look next (pace.go)
@@ -499,10 +500,21 @@ func (h *Hub) saveLocked() {
 		return
 	}
 	if err := writeFileAtomic(h.path, b); err != nil {
-		log.Printf("hub: saving state: %v", err)
+		h.unsaved.log("hub: saving state: %v", err)
 		return
 	}
-	h.dirty = false
+	h.dirty, h.unsaved = false, unsaved{}
+}
+
+// unsaved is when the log last said that a file can't be written. It's tried again every two seconds, on a
+// full drive for days, so the log says it once, then once an hour.
+type unsaved struct{ said time.Time }
+
+func (u *unsaved) log(format string, args ...any) {
+	if time.Since(u.said) >= time.Hour {
+		u.said = time.Now()
+		log.Printf(format, args...)
+	}
 }
 
 func (h *Hub) routes() http.Handler {
