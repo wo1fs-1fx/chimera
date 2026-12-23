@@ -83,6 +83,8 @@ ok(!lib.ollamaReady() && toasts.pop()[0] === "Start Ollama first, then download.
 ok(show({ status: "starting" }).box === "Opening Ollama…", "opened");
 p = show({ status: "missing" });
 ok(p.box === "Not installed Install Ollama, open it once, then come back." && p.act.includes("https://ollama.com/download") && p.cardHTML.includes("https://ollama.com/download"), `none: ${JSON.stringify(p)}`);
+p = show({ status: "missing", error: "Ollama needs macOS 14 or newer, and this Mac has macOS 13" });
+ok(p.box === "Not installed Ollama needs macOS 14 or newer, and this Mac has macOS 13." && p.act === "" && p.card === p.box.slice(14) && !p.cardHTML.includes("ollama.com"), `a Mac that's too old for it: ${JSON.stringify(p)}`);
 S.settings.auto_start_ollama = false;
 ok(show({ status: "missing" }).box.includes("switch on Chimera&#39;s own in Settings"), "and Chimera's own switched off");
 ok(show({ status: "checking" }).box === "Checking…", "before the first look");
