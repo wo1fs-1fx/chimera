@@ -427,6 +427,9 @@ func (in *updateIn) keep() error {
 				}
 			}
 		}
+		if in.from == "" { // now it has been put here by hand as well, and is offered to the network's host
+			_ = os.Remove(filepath.Join(to, "note.json"))
+		}
 		_ = os.RemoveAll(in.dir)
 	} else {
 		_ = os.RemoveAll(to)

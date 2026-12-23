@@ -360,6 +360,32 @@ func (h *Hub) updatesGoing() int {
 	return n
 }
 
+// backSoonLocked says whether a computer that st could run on lends again in a moment (heartbeatReq.LendsSoon):
+// st waits for it then, while it restarts for its update too. Not for one that's gone: once its row would say
+// that it didn't come back, st is like any other that nobody can run. When it's the host that has just started,
+// it hasn't heard from any of them yet.
+func (h *Hub) backSoonLocked(st *hubStep) bool {
+	fresh := time.Since(h.upd.since) < offlineAfter
+	for _, d := range h.st.Devices {
+		if (!d.lendsSoon || time.Since(d.lastSeen) > updateGoneAfter) && !(fresh && d.lastSeen.IsZero()) {
+			continue
+		}
+		// (What it lends isn't known again yet when it has only just started, or the host has.)
+		if _, _, ok := h.fits(d, st); ok || st.Target == d.ID && len(d.models) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// awayLocked says whether the computer that a new step is for restarts just now, or this one did: st waits for it
+// then, as one that came before does. It's refused as ever while that computer finishes another step first, which
+// can take long, and once it's shown as offline.
+func (h *Hub) awayLocked(st *hubStep) bool {
+	d := h.st.Devices[st.Target]
+	return d != nil && (h.onlineLocked(d) || d.lastSeen.IsZero()) && h.activeLocked(d.ID) == 0 && h.backSoonLocked(st)
+}
+
 // ---------- the files ----------
 
 func (h *Hub) handleUpdateManifest(w http.ResponseWriter, r *http.Request, _ *hubDevice) {
@@ -517,8 +543,8 @@ func (h *Hub) handleUpdateOffer(w http.ResponseWriter, r *http.Request, d *hubDe
 		return
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.upd.offer != nil && h.upd.offerBy != d.ID && time.Since(h.upd.offerAt) < updateOfferIdle {
+		h.mu.Unlock()
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, 429, "The network's host is getting an update from another computer.")
 		return
@@ -528,12 +554,38 @@ func (h *Hub) handleUpdateOffer(w http.ResponseWriter, r *http.Request, d *hubDe
 		err = in.room()
 	}
 	if err != nil {
+		h.mu.Unlock()
 		writeErr(w, 507, "The network's host can't take the update: "+sentence(err.Error()))
 		return
 	}
 	h.upd.offer, h.upd.offerBy, h.upd.offerAt = in, d.ID, time.Now()
+	h.mu.Unlock()
 	log.Printf("hub: %s has a newer Chimera (built %s); getting it from there", d.Name, m.Built)
-	writeJSON(w, 200, in.needs())
+	needs := in.needs()
+	if len(needs.Need) == 0 && !h.keepOffer(w, in, d) { // all of it came before, and the host ended just then
+		return
+	}
+	writeJSON(w, 200, needs)
+}
+
+// keepOffer makes the update that a computer offered one of the host's own, now that every file of it is here. False
+// when it can't, and the computer has been told.
+func (h *Hub) keepOffer(w http.ResponseWriter, in *updateIn, d *hubDevice) bool {
+	if err := in.keep(); err != nil {
+		writeErr(w, 500, "The network's host couldn't keep the update: "+sentence(err.Error()))
+		return false
+	}
+	h.mu.Lock()
+	if h.upd.offer == in {
+		h.upd.offer = nil
+	}
+	changed := h.upd.changed
+	h.mu.Unlock()
+	log.Printf("hub: a newer Chimera came from %s (built %s)", d.Name, in.manifest.Built)
+	if changed != nil {
+		changed()
+	}
+	return true
 }
 
 // handleUpdatePut takes one file of the update that's being offered, from byte ?from= on.
@@ -544,7 +596,6 @@ func (h *Hub) handleUpdatePut(w http.ResponseWriter, r *http.Request, d *hubDevi
 		in = nil
 	}
 	h.upd.offerAt = time.Now()
-	changed := h.upd.changed
 	h.mu.Unlock()
 	var file updateFile
 	if in != nil {
@@ -573,20 +624,8 @@ func (h *Hub) handleUpdatePut(w http.ResponseWriter, r *http.Request, d *hubDevi
 		writeErr(w, 409, "That file didn't arrive whole: "+sentence(err.Error()))
 		return
 	}
-	if len(in.missing()) == 0 {
-		if err := in.keep(); err != nil {
-			writeErr(w, 500, "The network's host couldn't keep the update: "+sentence(err.Error()))
-			return
-		}
-		h.mu.Lock()
-		if h.upd.offer == in {
-			h.upd.offer = nil
-		}
-		h.mu.Unlock()
-		log.Printf("hub: a newer Chimera came from %s (built %s)", d.Name, in.manifest.Built)
-		if changed != nil {
-			changed()
-		}
+	if len(in.missing()) == 0 && !h.keepOffer(w, in, d) {
+		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

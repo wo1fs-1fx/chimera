@@ -320,6 +320,30 @@ func (u *Updater) hostTurn(h *Hub) {
 	}
 }
 
+// leftNetwork is for a computer that isn't in the network any more that it was in: an update which that one's host
+// asked for is called off (its person's own goes on), and the next network starts afresh.
+func (u *Updater) leftNetwork() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	theirs := u.job != nil && !u.job.hand
+	u.offers = ""
+	if u.note.HostTurn != "" { // "Update all" was pressed, and there are no others any more that would go first
+		u.note.HostTurn = ""
+		u.keepNoteLocked()
+	}
+	if u.lending.on {
+		u.lending.lent = false
+		u.app.aloneLending.Store(false)
+	}
+	u.mu.Unlock()
+	if theirs {
+		log.Printf("updates: this computer has left the network whose host asked for it")
+		u.callOff()
+	}
+}
+
 // offer sends an update that was put on this computer to the network's host, which has none as new.
 func (u *Updater) offer() {
 	p := u.store.offered()
@@ -428,7 +452,9 @@ func (u *Updater) putFile(ctx context.Context, p *updatePackage, n updateNeed) e
 		return err
 	}
 	req.Body = io.NopCloser(&tickReader{r: io.LimitReader(f, fi.Size()-n.Have), tick: func(int) { idle.Reset(updateStall) }})
-	req.ContentLength = fi.Size() - n.Have
+	if req.ContentLength = fi.Size() - n.Have; req.ContentLength == 0 { // the host has it all, and ended before it was looked over
+		req.Body = http.NoBody // (else it goes as a body whose length isn't known)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err

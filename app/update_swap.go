@@ -110,6 +110,7 @@ type swapPlan struct {
 	Why    string `json:"why,omitempty"`    // what went wrong with the new one
 	Child  int    `json:"child,omitempty"`  // the program it started, when it started one itself
 	Others []int  `json:"others,omitempty"` // programs of the same app that aren't its business: a copy on another folder
+	Ran    bool   `json:"ran,omitempty"`    // the new build got as far as being started
 
 	file string
 	pace updateTimes
@@ -295,15 +296,7 @@ func replaceWith(place, fresh, aside string) error {
 		if exchange(place, fresh) == nil {
 			return nil
 		}
-		// A disk that can't: two steps. (putNew and putBack go on from between them.)
-		_ = os.RemoveAll(aside)
-		if err := os.Rename(place, aside); err != nil {
-			return err
-		}
-		if err := os.Rename(fresh, place); err != nil {
-			return errors.Join(err, os.Rename(aside, place))
-		}
-		return nil
+		return twoSteps(place, fresh, aside) // a disk that can't
 	}
 	// One file: a second name for the old one, or a copy, and then the new one over it.
 	_ = os.Remove(aside)
@@ -312,8 +305,31 @@ func replaceWith(place, fresh, aside string) error {
 			return err
 		}
 	}
-	return stubborn(func() error { return os.Rename(fresh, place) })
+	return stubborn(func() error {
+		err := rename(fresh, place)
+		// Windows puts nothing over a program that runs: somebody has just opened Chimera again, and that one waits
+		// (claimFolder). It can be given another name, though.
+		if err != nil && twoSteps(place, fresh, aside+".was") == nil {
+			return nil
+		}
+		return err
+	})
 }
+
+// twoSteps moves what lies at place aside, and then fresh there. (putNew and putBack go on from between the two.)
+func twoSteps(place, fresh, aside string) error {
+	_ = os.RemoveAll(aside)
+	if err := rename(place, aside); err != nil {
+		return err
+	}
+	if err := rename(fresh, place); err != nil {
+		return errors.Join(err, rename(aside, place))
+	}
+	return nil
+}
+
+// rename is os.Rename. (Tests stand in a disk that doesn't let everything be replaced.)
+var rename = os.Rename
 
 // exchange is exchangeFiles. (Tests stand in a disk that can't.)
 var exchange = exchangeFiles
@@ -377,7 +393,8 @@ func runFinishUpdate(file string, second bool) int {
 	}
 	// Nothing helps. A Chimera has to run all the same: the one before, unless the new one is up already.
 	if p, err = readSwapPlan(file); err == nil && !slices.Contains([]string{stepReady, stepProve, stepDone}, p.Step) {
-		p.Step, p.Why = stepBack, firstOf(p.Why, "what puts the new build in its place stopped again and again")
+		p.Why = firstOf(p.Why, "what puts the new build in its place stopped again and again")
+		_ = p.to(stepBack)
 		p.finish()
 	}
 	return 1
@@ -414,6 +431,7 @@ func (p *swapPlan) finish() {
 			if err := p.locked(p.putNew); err != nil {
 				p.Why, next = err.Error(), stepBack
 			}
+			p.Ran = next == stepStart
 		case stepStart:
 			next = stepProve
 			if err := p.bringUp(p.To, p.pace.Up); err != nil {
@@ -431,7 +449,9 @@ func (p *swapPlan) finish() {
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)
-			p.stopNew()
+			if p.Ran { // else whatever runs there isn't the new one
+				p.stopNew()
+			}
 			p.Child = 0
 			if err := p.locked(p.putBack); err != nil {
 				log.Printf("the build before couldn't be put back: %v", err)
