@@ -1051,7 +1051,7 @@ MENU = (
     (("New Chat", "win.new-chat"), ("Settings", "win.view-6")),
     (("Find…", "win.find"), ("Print…", "win.print")),
     (("Zoom In", "win.zoom-in"), ("Zoom Out", "win.zoom-out"), ("Actual Size", "win.zoom-none")),
-    (("Reload", "win.reload"), ("Full Screen", "win.full")),
+    (("Reload", "win.reload"), ("Full Screen", "win.full"), ("Open in the Browser", "win.browser")),  # (for a page a driver leaves blank)
     (("Chimera Guide", "win.guide"), ("Show Chimera's Log", "win.log")),
 )
 
@@ -1121,7 +1121,7 @@ class MainWindow(PageWindow):
             return lambda: self.run("if (typeof setView === 'function') setView('%s')" % view)
         new = "if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }"
         return super().actions() + (("new-chat", lambda: self.run(new)), ("guide", lambda: self.app.outside(GUIDE)),
-                                    ("log", self.app.show_log)) + tuple(("view-%d" % (i + 1), go(v)) for i, v in enumerate(VIEWS))
+                                    ("log", self.app.show_log), ("browser", self.app.in_browser)) + tuple(("view-%d" % (i + 1), go(v)) for i, v in enumerate(VIEWS))
 
     def sized(self, width, height):
         if width >= self.least[0] and height >= self.least[1]:
@@ -1486,7 +1486,7 @@ class App:
 
         def answered(which, typed):
             if which == 0:
-                self.outside("http://%s:%d/" % (HOST, self.port))
+                self.in_browser()
                 self.end("the page keeps stopping")
             elif self.main is not None:
                 self.main.reload_now()
@@ -1570,6 +1570,9 @@ class App:
                 self.xdg_open(uri)
 
         Gio.AppInfo.launch_default_for_uri_async(uri, self.kit.display().get_app_launch_context(), None, done)
+
+    def in_browser(self):
+        self.outside("http://%s:%d/" % (HOST, self.port))
 
     def xdg_open(self, what):
         quiet = subprocess.DEVNULL
@@ -1665,20 +1668,27 @@ def take_place(port, data, tries=12):
     return None, False
 
 
+def keep_short(log, most=1 << 20, every=60):
+    """Empties a log that has grown too big, now and then: a graphics driver may complain about every picture it
+    draws, and a window may stay open for weeks."""
+    while True:
+        try:
+            if os.fstat(log).st_size > most:
+                os.ftruncate(log, 0)
+        except OSError:
+            return
+        time.sleep(every)
+
+
 def quiet_output(folder):
     """Hands back a way to talk to the program that started this one, and keeps standard output and error away
     from it: the web's processes inherit those, and outlive that program. What GTK and WebKit complain about goes
     to errors.log."""
     out = os.dup(1)
-    path = os.path.join(folder, "errors.log")
-    try:
-        if os.path.getsize(path) > 1 << 20:
-            os.remove(path)
-    except OSError:
-        pass
     nothing = os.open(os.devnull, os.O_RDWR)
     try:
-        errors = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        errors = os.open(os.path.join(folder, "errors.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        in_background(keep_short, errors)
     except OSError:
         errors = nothing
     os.dup2(nothing, 0)

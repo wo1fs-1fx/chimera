@@ -753,6 +753,11 @@ def every_key_and_every_line_of_the_menu_does_something(s):
         assert win not in s.gi.state["fullscreen"]
         s.gi.choose(win, "Print…")
         assert s.gi.of_class("PrintOperation")[0].view is v and s.gi.of_class("PrintOperation")[0].on is win
+        # Chimera itself works in the browser too, should the page be blank here.
+        s.gi.choose(win, "Open in the Browser")
+        s.gi.choose(win, "Chimera Guide")
+        yield lambda: len(s.outside()) == 2
+        assert s.outside() == [s.chimera.page, s.cw.GUIDE]
         # The menu is at the very end of the title bar, with the note before it.
         assert type(win.bar.ends[0]).__name__ == "MenuButton" and win.bar.ends[1] is s.main.note_box
         s.main.win.close()
@@ -1144,6 +1149,19 @@ def words_and_names_are_cut_right(s):
         f.write("x" * ((1 << 20) + 1))
     log.note("new")
     assert os.path.getsize(log.path) < 100 and os.path.exists(log.path + ".1")
+    errors = os.open(os.path.join(d, "errors.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    os.write(errors, b"a complaint\n")
+    threading.Thread(target=cw.keep_short, args=(errors, 100, 0.01), daemon=True).start()
+    time.sleep(0.1)
+    assert os.fstat(errors).st_size == 12, "a short one stays"
+    os.write(errors, b"a complaint\n" * 20)
+    for _ in range(200):
+        if os.fstat(errors).st_size == 0:
+            break
+        time.sleep(0.01)
+    os.write(errors, b"the next\n")
+    with open(os.path.join(d, "errors.log")) as f:
+        assert f.read() == "the next\n"
 
 
 @test
