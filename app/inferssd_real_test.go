@@ -357,6 +357,49 @@ func TestChimeraAloneForReal(t *testing.T) {
 	time.Sleep(time.Minute)
 }
 
+// Left alone it stops by itself, quitting takes it along while it writes, and once it's taken off nothing of its
+// runs and its chats is left.
+func TestAnIdleStopQuittingAndForgettingForReal(t *testing.T) {
+	a, p, models := realSSD(t)
+	if !fileExists(p.profile()) {
+		t.Skip("needs CHIMERA_TEST_INFERSSD_MACHINE: measuring takes minutes")
+	}
+	first := filepath.Join(models, "tiny.gguf")
+	makeTinyModel(t, first, "", 1)
+	addSSD(a, ssdModel{ID: "tiny", Name: "Tiny", First: first, Port: 26847, Context: 4096, MaxTokens: 4000})
+	if final := talk(context.Background(), a, "tiny", "hello", "", newTalk()); final.Type != "done" {
+		t.Fatalf("%+v", final)
+	}
+	a.engines.mu.Lock()
+	a.engines.engines["tiny"].lastUsed = time.Now().Add(-21 * time.Minute)
+	a.engines.mu.Unlock()
+	go a.engines.idleLoop()
+	soon(t, "the idle one to stop", func() bool { st, _ := a.engines.StatusOf("tiny"); return st == "stopped" })
+	soon(t, "all of it to end", func() bool { return len(leftOver(p)) == 0 })
+
+	s, done := newTalk(), make(chan genEvent, 1)
+	go func() { done <- talk(context.Background(), a, "tiny", "tell me a long story", "", s) }()
+	<-s.first
+	a.Quit()
+	began := time.Now()
+	a.Shutdown()
+	took := time.Since(began)
+	t.Logf("quit in the middle of a reply in %.2f s; the reply: %+v", took.Seconds(), <-done)
+	if left := leftOver(p); len(left) > 0 || took > 5*time.Second {
+		t.Errorf("quitting took %s and left %q", took, left)
+	}
+
+	kept, _ := filepath.Glob(filepath.Join(strings.ReplaceAll(p.caches(), "[", "\\["), "*", ssdStem(first)))
+	t.Logf("what it kept of its chats: %q", kept)
+	p.Forget(first)
+	soon(t, "its folder to go", func() bool { return !fileExists(p.runHome("tiny")) })
+	for _, k := range kept {
+		if fileExists(k) {
+			t.Errorf("%s stayed", k)
+		}
+	}
+}
+
 // Files that aren't whole models, and other trouble: what InferSSD makes of each, and what the person is told.
 func TestWhatABrokenModelSaysForReal(t *testing.T) {
 	a, p, models := realSSD(t)
