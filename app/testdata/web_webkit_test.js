@@ -185,6 +185,10 @@ const chat = (over = {}) => {
 }
 same(browser(AGENTS.window, "127.0.0.1", { anchors: true }).loaded.length, 0, "a WebKit that keeps your place by itself is left to it");
 
+// A round choice's size is webkit.css's only where the page gives it none (big-models.css: bigger ones for the drives).
+const sized = [...read("webkit.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, sel, d]) => sel.includes('type="radio"') && /(?:^|[\s;])(?:width|height|margin):/.test(d)).map(([, sel]) => sel.trim());
+same([sized.length > 0, sized.filter((sel) => !/^:where\(.*\)$/.test(sel))], [true, []], "a round choice's size");
+
 // Where it stands: after every stylesheet, in the head, so nothing is drawn first.
 const html = read("index.html"), at = html.indexOf('<script src="webkit.js"></script>');
 same([at > html.lastIndexOf('<link rel="stylesheet"'), at < html.indexOf("</head>"), html.indexOf('href="webkit.css"') > html.indexOf('href="pixels.css"')], [true, true, true], "in the head, after the stylesheets");

@@ -23,7 +23,10 @@ html.webkit :is(.ce-nums, .att-spin img, .spin-stage img, .vd-pic img) { -webkit
 /* The words in an empty box, where the page gives them no colour of its own. */
 :where(html.webkit) ::placeholder { color: #757575; }
 
-/* A number's little arrows show while you're at its box, not all the time. */
+/* A number's little arrows are Chrome's, and show while you're at its box, not all the time. */
+html.webkit input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; appearance: none; align-self: stretch; width: 11px; height: auto;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 3'%3E%3Cpath d='M0 3h5L2.5 0z' fill='%23fff'/%3E%3C/svg%3E") center calc(25% - .75px) / 5px 3px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 3'%3E%3Cpath d='M0 0h5L2.5 3z' fill='%23fff'/%3E%3C/svg%3E") center calc(75% + .75px) / 5px 3px no-repeat, #424242; }
 html.webkit input[type="number"]:not(:hover, :focus)::-webkit-inner-spin-button { opacity: 0; }
 
 /* Sliders and round choices as Chrome draws them on this page: WebKit's own are the system's (a white pill on
@@ -35,9 +38,12 @@ html.webkit input[type="range"]::-webkit-slider-runnable-track { height: 8px; ma
   background: linear-gradient(90deg, var(--on) calc(6px + var(--at, 0) * (100% - 12px)), #3b3b3b 0) padding-box; }
 html.webkit input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -3px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 1.5px var(--knob); }
 html.webkit input[type="range"]:not(:active)::-webkit-slider-thumb:hover { --knob: #c3e7f6; }
-html.webkit input[type="radio"] { -webkit-appearance: none; appearance: none; width: 13px; height: 13px; margin: 3px 3px 0 5px; border: 1px solid #858585; border-radius: 50%; background: #3b3b3b; }
-html.webkit input[type="radio"]:hover { border-color: #acacac; }
-html.webkit input[type="radio"]:checked { border-color: #93d4ee; background: radial-gradient(circle, #93d4ee 3.8px, #3b3b3b 4px); }
+:where(html.webkit input[type="radio"]) { width: 13px; height: 13px; margin: 3px 3px 0 5px; } /* unless the page gives it a size of its own */
+html.webkit input[type="radio"] { -webkit-appearance: none; appearance: none; border: 1px solid var(--rim); border-radius: 50%; background: #3b3b3b; --on: #93d4ee; --rim: #858585; }
+html.webkit input[type="radio"]:hover { --on: #c3e7f6; --rim: #acacac; }
+html.webkit input[type="radio"]:active { --on: #63c1e6; --rim: #6e6e6e; }
+html.webkit input[type="radio"]:checked { border-color: var(--on); background: radial-gradient(circle closest-side, var(--on) 69%, #3b3b3b 73%); }
+html.webkit input[type="radio"]:disabled { --rim: #626262; }
 
 /* A search box's cross is Chrome's: plain, and there only while you're in the box or over it. */
 html.webkit input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: calc(.67em + 6px); height: calc(.67em + 6px); margin: auto 0; opacity: 0; pointer-events: none;
