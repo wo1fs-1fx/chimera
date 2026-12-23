@@ -199,6 +199,7 @@ func TestPairingAPhone(t *testing.T) {
 		{"GET", "/api/phone", "paired from the Mac"}, // it holds the code
 		{"GET", "/api/page-settings", "keeps its own"},
 		{"PUT", "/api/page-settings", "keeps its own"},
+		{"POST", "/api/page-settings/bring", "keeps its own"},
 		{"POST", "/api/phone/code", "paired from the Mac"},
 		{"DELETE", "/api/phone/devices/x", "paired from the Mac"},
 	} {

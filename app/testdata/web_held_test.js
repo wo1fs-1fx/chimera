@@ -1,4 +1,4 @@
-// Run by held_test.go with Node: which pages in chats wait for a click because they may keep Chimera's window from
+// Run by web_window_test.go with Node: which pages in chats wait for a click because they may keep Chimera's window from
 // answering (web/held.js), with the reason they give, and how one is taken away ("Stop This Page").
 "use strict";
 const fs = require("fs"), path = require("path");
