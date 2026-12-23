@@ -58,6 +58,10 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 			} else if st.State == updWaiting {
 				row.Tip = "It updates by itself as soon as that's over."
 			}
+			if host && !mine && strings.HasPrefix(st.Order, pressedHere) { // it's not the host's to take back
+				row.Press = ""
+				row.Tip = strings.TrimSpace(row.Tip + " Update was pressed on that computer itself, and Cancel is there too.")
+			}
 			return row, true
 		case updRestarting, updUpdated:
 			return row, true

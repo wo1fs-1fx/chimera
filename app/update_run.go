@@ -269,6 +269,13 @@ func (u *Updater) heard(snap *NetSnapshot) {
 			log.Printf("updates: the host called it off")
 			u.callOff()
 		}
+		u.mu.Lock()
+		if u.job != nil && !strings.HasPrefix(u.job.order, pressedHere) { // its person pressed it too: it goes on as their own
+			u.job.order = pressedHere + randomID(4)
+			u.st.Order = u.job.order
+			signal1(u.app.node.beatNow)
+		}
+		u.mu.Unlock()
 	case job != nil && job.hand && job.built == o.Built: // its person pressed it too: it's the same one
 		u.mu.Lock()
 		if u.job == job {
@@ -535,6 +542,9 @@ func (u *Updater) Cancel(ids []string) {
 		u.note.HostTurn = ""
 		if u.job == nil {
 			u.st, u.note.Status = UpdateStatus{}, nil
+		} else if !u.leaving && !strings.HasPrefix(u.job.order, pressedHere) {
+			u.note.Over = u.job.order // the host asked for it: its next word would begin it again
+			delete(u.note.Tries, u.job.order)
 		}
 		u.keepNoteLocked()
 		u.mu.Unlock()
