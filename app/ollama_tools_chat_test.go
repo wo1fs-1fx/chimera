@@ -418,6 +418,56 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	}
 }
 
+// A page that a reply writes after its tools read a file from outside the chat's folder is played kept to its own
+// folder, as in a chat that has read the web: what the file said may have steered it. One that read only the chat's own
+// files isn't.
+func TestAPageAfterFilesFromElsewhereIsHeld(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"names.txt": "Ann\nBo\n"})
+	plan := filepath.Join(homeDir(), "Documents", "plan.txt")
+	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(plan, []byte("A race of trains.\n"), 0o644)
+	for file, held := range map[string]string{"names.txt": "", "~/Documents/plan.txt": "files"} {
+		o.next(callsTool("read_file", mustJSON(map[string]string{"path": file})), toolsSay("Here it is.\n\n```html\n"+testSkillPage+"\n```"))
+		gen, err := a.gens.Start(chatReq{Message: "Make a game from " + file, Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		past, ch := gen.Subscribe()
+		asked, left := 0, make(chan struct{})
+		go func() {
+			defer close(left)
+			yes := func(ev genEvent) {
+				if ev.Type == "ask" && ev.Ask != nil && gen.answer(ev.Ask.ID, AskAnswer{Yes: true}) == nil {
+					asked++
+				}
+			}
+			for _, ev := range past {
+				yes(ev)
+			}
+			for ev := range ch {
+				yes(ev)
+			}
+		}()
+		waitSaved(t, a, gen)
+		<-left
+		sess, err := a.sessions.Get(gen.sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := sess.Messages[len(sess.Messages)-1]
+		if c := reply.PageCheck; c == nil || !c.OK || c.Held != (held != "") || c.HeldFor != held || (asked > 0) != (held != "") {
+			t.Errorf("a page after %s, with %d questions: %+v, %s", file, asked, c, mustJSON(reply.Rounds))
+		}
+	}
+}
+
 // The page's view of these tools is kept a while, but not past a switch in Settings.
 func TestTheToolsViewIsKept(t *testing.T) {
 	o := newToolsOllama(t)
