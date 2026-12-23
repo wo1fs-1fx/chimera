@@ -53,9 +53,10 @@ type updateNote struct {
 }
 
 type updateJob struct {
-	order string // the host's order, or one of this computer's own
-	built string
-	hand  bool // its person pressed it here
+	order   string // the host's order, or one of this computer's own
+	built   string
+	hand    bool      // its person pressed it here
+	pressed time.Time // and when
 }
 
 // Updater takes updates on this computer, and offers the ones it has to its network.
@@ -79,6 +80,7 @@ type Updater struct {
 	net     *NetUpdate // what the network's host has
 	hubCan  bool       // the host's build knows of updates
 	offers  string     // the build that was offered to the host already
+	allAt   time.Time  // when "Update all" was pressed here
 	said    time.Time
 
 	lending lentHold // lending, while an update has stopped it (update_wait.go)
@@ -300,9 +302,10 @@ func (u *Updater) hostTurn(h *Hub) {
 	u.mu.Lock()
 	u.note.HostTurn = ""
 	u.keepNoteLocked()
+	at := u.allAt
 	u.mu.Unlock()
 	if stampTime(built).After(stampTime(u.stamp)) {
-		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true})
+		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true, pressed: at})
 	}
 }
 
@@ -477,11 +480,11 @@ func (u *Updater) Install() error {
 	u.mu.Lock()
 	busy := u.job != nil
 	if busy {
-		u.job.hand = true // the host asked for it, and now its person wants it too
+		u.job.hand, u.job.pressed = true, time.Now() // the host asked for it, and now its person wants it too
 	}
 	u.mu.Unlock()
 	if !busy {
-		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true})
+		u.begin(updateJob{order: pressedHere + randomID(4), built: built, hand: true, pressed: time.Now()})
 	}
 	return nil
 }
@@ -505,7 +508,7 @@ func (u *Updater) Send(ids []string, all bool) (asked int, err error) {
 	if all && stampTime(p.manifest.Built).After(stampTime(u.stamp)) && p.have[updateHere] {
 		u.mu.Lock()
 		if u.why == "" && u.job == nil {
-			u.note.HostTurn = p.manifest.Built
+			u.note.HostTurn, u.allAt = p.manifest.Built, time.Now()
 			u.keepNoteLocked()
 			asked++
 		}
@@ -989,7 +992,12 @@ func unpackUpdate(ctx context.Context, p *updatePackage, sys updatePlatform, dir
 			return err
 		}
 	}
-	return nil
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			err = os.Chmod(p, 0o755) // whatever this person's umask is, as with the files
+		}
+		return err
+	})
 }
 
 func unpackFile(p *updatePackage, f updateFile, to string) error {
@@ -1005,7 +1013,7 @@ func unpackFile(p *updatePackage, f updateFile, to string) error {
 	if err := writeChecked(to, r, f.Size, f.SHA256, mode); err != nil {
 		return err
 	}
-	return os.Chmod(to, mode) // whatever this person's umask is
+	return os.Chmod(to, mode)
 }
 
 // askBuild has a Chimera say which one it is.

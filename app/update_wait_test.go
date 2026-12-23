@@ -259,8 +259,26 @@ func TestPressedHereTheWindowIsClosedAtOnce(t *testing.T) {
 	if m := hears(t, line); m.Type != "updating" {
 		t.Fatalf("the window hears %+v", m)
 	}
-	fmt.Fprintln(line.in, `updating {"front":false,"idle":0.5}`)
-	if p := r.quits(t); !p.Behind || p.Hidden || p.Full {
+	fmt.Fprintln(line.in, `updating {"front":true,"idle":0.5}`)
+	if p := r.quits(t); p.Behind || p.Hidden || p.Full {
+		t.Errorf("the plan: %+v", p)
+	}
+}
+
+// What was pressed some time ago waits for a pause: whoever pressed it may be in the middle of a word by now, and
+// what's typed while the window is away goes to whatever lies behind it.
+func TestPressedAWhileAgoAnUpdateWaitsForAPause(t *testing.T) {
+	r := newWaitRig(t)
+	line := newLineRig(t)
+	r.a.shell = line.shellLine
+	r.u.begin(updateJob{order: pressedHere + "all", built: stampB, hand: true, pressed: time.Now().Add(-5 * time.Minute)})
+	hears(t, line)
+	fmt.Fprintln(line.in, `updating {"front":true,"idle":0.4}`)
+	r.waits(t, "someone is using it")
+	r.stays(t)
+	hears(t, line)
+	fmt.Fprintln(line.in, `updating {"front":true,"idle":3.2}`)
+	if p := r.quits(t); p.Behind {
 		t.Errorf("the plan: %+v", p)
 	}
 }
@@ -440,9 +458,11 @@ func TestTheHostGoesLast(t *testing.T) {
 	if row := v.Rows[id(old)]; row.Words != "Update this one by hand once" || row.Press != "" || !strings.Contains(row.Tip, "Its Chimera 1.2.0 doesn't take updates over the network yet") {
 		t.Errorf("a 1.2.0 computer's row: %+v", row)
 	}
+	pressed := time.Now()
 	if n, err := r.host.updates.Send(nil, true); n != 2 || err != nil {
 		t.Fatalf("asked %d: %v", n, err)
 	}
+	asked := time.Now()
 	r.beat(r.host)
 	r.beat(fx2)
 	eventually(t, "FX2 fetches it", func() bool { return r.seen.count("GET /v1/update/files/") == 1 })
@@ -461,6 +481,12 @@ func TestTheHostGoesLast(t *testing.T) {
 	eventually(t, "the host's turn", func() bool { r.beat(fx2); r.beat(r.host); return r.status(r.host).State == updWaiting })
 	if st := r.status(r.host); st.Waiting[0] != "something here" {
 		t.Errorf("the host waits for %q", st.Waiting)
+	}
+	r.host.updates.mu.Lock()
+	job := *r.host.updates.job
+	r.host.updates.mu.Unlock()
+	if !job.hand || job.pressed.Before(pressed) || job.pressed.After(asked) { // (its window goes by when that was)
+		t.Errorf("the host's own, pressed at %v: %+v", pressed, job)
 	}
 
 	// All of it called off.

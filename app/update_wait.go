@@ -22,9 +22,22 @@ import (
 	"time"
 )
 
-// updateBusyFor is how long somebody has to have left the window alone before an update that they didn't
-// ask for closes it.
-const updateBusyFor = 60 * time.Second
+// How long somebody has to have left a window that's in front alone before an update closes it.
+const (
+	updateBusyFor = 60 * time.Second // when nobody here asked for it
+	updatePause   = 3 * time.Second  // when they did, but some time ago: not in the middle of a word
+	updateJustNow = 30 * time.Second // until then they've only just pressed it, and it goes at once
+)
+
+func (j *updateJob) pause() time.Duration {
+	switch {
+	case !j.hand:
+		return updateBusyFor
+	case time.Since(j.pressed) > updateJustNow:
+		return updatePause
+	}
+	return 0
+}
 
 // handOver waits until this computer is free, has the finisher take over, and ends Chimera. It returns
 // without an error only when Chimera is ending.
@@ -223,9 +236,9 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 	}
 	u.mu.Lock()
 	plan.Order, plan.Lending = job.order, u.lending.lent
-	hand := job.hand
+	pause := job.pause()
 	u.mu.Unlock()
-	if !hand && says.Front && says.Idle < updateBusyFor.Seconds() {
+	if says.Front && says.Idle < pause.Seconds() {
 		return "someone is using it", nil
 	}
 	plan.Hidden, plan.Behind, plan.Full = u.app.shell.hidden(), !says.Front, says.Full
