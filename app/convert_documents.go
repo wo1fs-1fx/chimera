@@ -221,6 +221,7 @@ func (c *converting) readWhole(i int) (*docText, *readAs, error) {
 	case t.cut:
 		return nil, nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
 	}
+	c.take(as.leftOut())
 	return t, as, nil
 }
 
