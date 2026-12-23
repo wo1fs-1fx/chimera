@@ -47,7 +47,9 @@ type Node struct {
 	lending      bool
 	draining     bool
 	connecting   bool
-	autoHelped   bool // we connected this device to help the owner's long task
+	autoHelped   bool      // we connected this device to help the owner's long task
+	taskAt       time.Time // when the hub last said that its owner has a long task
+	handsOff     bool      // the person switched lending by hand since: that task doesn't switch it on again
 	pausedReason string
 	lendErr      string
 	running      map[string]*runningStep
@@ -490,18 +492,27 @@ func (n *Node) hubRefused() bool {
 	return n.refused
 }
 
+// taskOver is how long after a long task's last step the task counts as over: between two steps it may
+// check what it has for a while.
+var taskOver = 3 * time.Minute
+
 // autoHelp connects this device to pitch in while its owner has a long task
 // running, and stands it down again afterwards (only devices it pulled in).
 func (n *Node) autoHelp(cfg Config, ownerBusy bool) {
+	n.mu.Lock()
+	if ownerBusy {
+		n.taskAt = time.Now()
+	} else if time.Since(n.taskAt) > taskOver {
+		n.handsOff = false
+	}
+	lending, draining, connecting := n.lending, n.draining, n.connecting
+	helped, handsOff := n.autoHelped, n.handsOff
+	n.mu.Unlock()
 	if !cfg.AutoHelp || n.app.updates.holding() {
 		return
 	}
-	n.mu.Lock()
-	lending, draining, connecting := n.lending, n.draining, n.connecting
-	helped := n.autoHelped
-	n.mu.Unlock()
 	switch {
-	case ownerBusy && !lending && !connecting && n.app.ollama.Running():
+	case ownerBusy && !lending && !connecting && !handsOff && n.app.ollama.Running() && (len(n.sharedModels()) > 0 || n.lendsEngines()):
 		n.mu.Lock()
 		n.autoHelped = true
 		n.mu.Unlock()
@@ -532,10 +543,12 @@ func (n *Node) Lending() (lending, draining bool) {
 }
 
 // byHand notes that the person switched lending on or off: Chimera's own tries to start it
-// (lendAtStart) stop there.
+// (lendAtStart) stop there, and a long task of theirs that's running leaves it as they had it (autoHelp).
 func (n *Node) byHand() {
 	n.mu.Lock()
 	n.handled++
+	n.autoHelped = false
+	n.handsOff = time.Since(n.taskAt) < taskOver
 	n.mu.Unlock()
 }
 
@@ -609,9 +622,9 @@ func (n *Node) Connect() error {
 	}
 	if len(n.sharedModels()) == 0 && !engines {
 		if len(n.app.ollama.State().Models) == 0 {
-			return fail("Ollama has no models yet. Pull one under This device, then Connect.")
+			return fail("Ollama has no models yet. Download one under Models, then Connect.")
 		}
-		return fail("None of your models are shared. Turn one on under This device (or raise your size limit).")
+		return fail("None of your models are shared. Turn one on under This computer (or raise your size limit).")
 	}
 
 	n.mu.Lock()
