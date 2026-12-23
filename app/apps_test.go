@@ -1263,7 +1263,7 @@ func TestAnAppsCallStops(t *testing.T) {
 	}()
 	at := time.Now()
 	res, shown, bad := b.ts.run(ctx, "paint_box", slow)
-	if d := time.Since(at); !bad || d > 10*time.Second || !strings.Contains(res, "it was stopped") || !strings.HasSuffix(shown, "it didn't work") {
+	if d := time.Since(at); !bad || d > 10*time.Second || res != "Paint Box didn't do it: the person stopped it." || !strings.HasSuffix(shown, "it didn't work") || b.ts.leftSome() {
 		t.Errorf("stopped after %v: %q %s", d, res, shown)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -1284,6 +1284,15 @@ func TestAnAppsCallStops(t *testing.T) {
 	if alive() {
 		t.Error("what it started goes on after its time")
 	}
+	// One whose doing stays (a message sent, say) may have done it by then, which the model is told, and the call is
+	// kept on a reply that's stopped (RunWith).
+	b.card(strings.NewReplacer(`"seconds": 30`, `"seconds": 1`, `washed in a colour", "effect": "makes"`, `washed in a colour", "effect": "changes", "ask": "tint {picture}"`).Replace(paintCard))
+	b.look()
+	if res, _, bad := toolCall(t, b.ts, "paint_box", string(slow)); !bad || !strings.HasSuffix(res, ", so Chimera stopped it. It may have done it, or part of it, before that: look, or ask the person, before you try again.") || !b.ts.leftSome() {
+		t.Errorf("one that changes something: %q", res)
+	}
+	b.card(paintCard)
+	b.look()
 	// Nor does it go on when the program is done.
 	if res, _, bad := toolCall(t, b.ts, "paint_box", `{"action": "colours", "colour": "leaves"}`); bad || res != "Left something running." {
 		t.Errorf("%q", res)

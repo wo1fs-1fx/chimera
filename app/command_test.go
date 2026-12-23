@@ -1013,7 +1013,7 @@ func TestWhatACommandStartedEndsWithIt(t *testing.T) {
 	time.AfterFunc(500*time.Millisecond, cancel)
 	from := time.Now()
 	res, _, _ = b.ts.run(ctx, "run_command", json.RawMessage(`{"command":"perl -e 'sleep 60 # `+mark+`'"}`))
-	if !strings.HasPrefix(res, "Stopped") || time.Since(from) > 5*time.Second || still() != "" {
+	if !strings.HasPrefix(res, "The person stopped it after ") || time.Since(from) > 5*time.Second || still() != "" {
 		t.Errorf("a stopped reply, after %s: %s", time.Since(from), res)
 	}
 }

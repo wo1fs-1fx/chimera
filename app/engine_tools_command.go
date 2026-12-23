@@ -569,6 +569,7 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	if err != nil {
 		return "Nothing was run: it couldn't be started (" + osWords(err) + ").", "Couldn't run " + tick, true
 	}
+	ts.stays = true
 	var said time.Time
 	how := run.follow(ctx, func() {
 		if d := time.Since(run.began); d > 5*time.Second && time.Since(said) > time.Second {
@@ -576,9 +577,6 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			ts.say(fmt.Sprintf("Running %s, %s so far…", tick, durWords(d.Round(time.Second))))
 		}
 	})
-	if how == cmdStopped {
-		return "Stopped: the person stopped the reply while the command ran.", "Stopped " + tick, true
-	}
 	if online {
 		ts.webSeen = true
 	}
@@ -606,6 +604,9 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			b.WriteString(" Only this computer can reach it.")
 		}
 		shown = fmt.Sprintf("Started %s: it's running at %s", tick, l.url())
+	case cmdStopped:
+		fmt.Fprintf(&b, "The person stopped it after %s. What it finished before that stays.", secsWords(secs))
+		shown, bad = "Ran "+tick+": you stopped it", true
 	case cmdTooLong:
 		fmt.Fprintf(&b, "It was still running after %s, so it was stopped. What it finished before that stays. It has nobody to answer it: a program that asks something waits for good.", durWords(commandMax))
 		shown, bad = fmt.Sprintf("Ran %s: stopped after %s", tick, durWords(commandMax)), true

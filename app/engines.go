@@ -4170,10 +4170,12 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
 			call, ok := runCall(rctx, c, true)
-			if !ok {
-				break // Stop: the calls that finished are kept with the round
+			if ok || ts.leftSome() {
+				rec.Calls = append(rec.Calls, call)
 			}
-			rec.Calls = append(rec.Calls, call)
+			if !ok {
+				break // Stop: the calls that finished are kept with the round, and one that had done something by then
+			}
 		}
 		if len(rec.Calls) > 0 || rec.Thinking != "" || rec.Text != "" {
 			emit(genEvent{Type: "round", Round: &rec})

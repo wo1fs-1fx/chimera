@@ -450,6 +450,7 @@ type toolSet struct {
 	jobs      *engineJobs
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	stays     bool           // the call just run began something that stays, were it stopped now (leftSome)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
@@ -703,7 +704,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.stays = name, nil, false, "", false
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
@@ -726,6 +727,10 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	}
 	return result, shown, bad
 }
+
+// leftSome says whether a call that was stopped in the middle had done something by then: files moved or made, a
+// command or an app that had begun. It's kept on the reply, with what it says and its Undo.
+func (ts *toolSet) leftSome() bool { return ts.stays || ts.lastUndo != "" || ts.lastFile != "" }
 
 // runOne runs a call as it's asked for (runMeant, ollama_meant.go: as a model in Ollama means it).
 func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
