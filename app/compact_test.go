@@ -498,6 +498,7 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"nothing new since it was compacted", with(chat(engine, 20000, 9000, 30000), &Compaction{Upto: 4, Len: 6}), 0},
 		{"a long one since it was compacted", with(chat(engine, 20000, 9000, 30000), &Compaction{Upto: 4, Len: 4}), 6},
 		{"a short one since it was compacted", with(chat(engine, 20000, 9000, 300), &Compaction{Upto: 4, Len: 4}), 0},
+		{"a run after each time it was compacted: what's summed up stays so", with(chat(engine, 20000, 9000, 5000), &Compaction{Upto: 4, Len: 4}), 6},
 		{"its newest two over 4,000 tokens, and small beside a long chat", chat(engine, 20000, 20000, 3000, 3000), 4},
 		{"its newest two under 4,000 tokens, though over a quarter of a short chat", chat(engine, 5000, 1500, 1500), 2},
 		{"next to nothing before its newest one", chat(engine, 300, 3000), 4},

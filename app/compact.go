@@ -523,6 +523,9 @@ func (a *App) compactPick(sess *Session, by compactBy) (int, error) {
 	}
 	for keep := compactKeepDefault; keep > least; keep-- {
 		part, err := a.compactPartOf(sess, keep, by)
+		if err == nil && sess.Compact != nil && part.upto < sess.Compact.Upto {
+			continue // what's summed up already stays so
+		}
 		if err == nil && part.fresh >= compactAskedLeast && all.fresh-part.fresh <= max(compactStays, all.fresh/4) {
 			return keep, nil
 		}
@@ -567,7 +570,9 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 		return compactPart{}, errors.New("there's nothing between the first message and the ones kept whole yet")
 	}
 	from := 1
-	if c := sess.Compact; c != nil && c.Upto <= upto {
+	if c := sess.Compact; c != nil && c.Upto > upto && by.write != nil && !by.asked {
+		return compactPart{}, errors.New("this chat is already compacted past there") // by itself, it never sums up less than it had
+	} else if c != nil && c.Upto <= upto {
 		from = c.Upto // the earlier summary is read with what came after it
 		if from >= upto {
 			return compactPart{}, errors.New("this chat is already compacted up to there")

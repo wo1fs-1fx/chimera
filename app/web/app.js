@@ -7623,6 +7623,7 @@ function compactPick(cs) {
   if (!all || all.done || all.tokens < COMPACT_LEAST) return null;
   for (let keep = 2; keep > least; keep--) {
     const p = compactPlan(keep);
+    if (p && cs.compact && p.upto < cs.compact.upto) continue; // what's summed up already stays so
     if (p && !p.done && p.tokens >= COMPACT_LEAST && all.tokens - p.tokens <= Math.max(COMPACT_STAYS, all.tokens / 4)) return p;
   }
   return all;
