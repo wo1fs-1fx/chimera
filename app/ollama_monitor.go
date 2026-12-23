@@ -476,20 +476,22 @@ func (m *OllamaMonitor) loop() {
 	}
 }
 
-// How often Ollama is looked at: often while something is going on or it doesn't answer, less often
-// when it's idle, and least when no page of Chimera's shows it either. Anything that needs to know
-// sooner says so (Kick): an action, a page that opens, a server of Chimera's own that ends.
+// How often Ollama is looked at: often while something is going on, and while someone may be waiting
+// for one to answer; less often when it's idle, and least when no page of Chimera's shows it either.
+// Anything that needs to know sooner says so (Kick): an action, a page that opens, a server of
+// Chimera's own that ends or is due to be started again.
 const (
-	lookWhenDown   = 2500 * time.Millisecond
+	lookWhenBusy   = 2500 * time.Millisecond
 	lookWhenIdle   = 5 * time.Second
 	lookWhenUnseen = 10 * time.Second
 )
 
 func (m *OllamaMonitor) nextLook() time.Duration {
+	up, watched := m.Running(), m.app.watching()
 	switch {
-	case !m.Running() || ollamaIdleFor() < 30*time.Second:
-		return lookWhenDown
-	case m.app.watching():
+	case up && ollamaIdleFor() < 30*time.Second, !up && (watched || m.builtin.downFor() < time.Minute):
+		return lookWhenBusy
+	case watched:
 		return lookWhenIdle
 	}
 	return lookWhenUnseen

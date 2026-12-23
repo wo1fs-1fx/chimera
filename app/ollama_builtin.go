@@ -102,6 +102,7 @@ type builtinOllama struct {
 	getting  string      // what that turn is at: "download", "unpack", or ""
 	plan     ollamaPlan  // as last looked
 	misses   int         // looks in a row that found nothing answering
+	downAt   time.Time   // the first of them
 	ended    []time.Time // lately: ends nobody asked for, and starts that failed
 	fetched  int         // downloads that failed in a row
 	next     time.Time   // it isn't started by itself before then
@@ -219,7 +220,9 @@ func (b *builtinOllama) tend() {
 	b.mu.Lock()
 	p, busy, quitting := b.proc, b.turn != nil, b.quitting
 	if up {
-		b.misses, b.theirs, b.gaveWay = 0, p == nil, time.Time{}
+		b.misses, b.downAt, b.theirs, b.gaveWay = 0, time.Time{}, p == nil, time.Time{}
+	} else if b.downAt.IsZero() {
+		b.downAt = time.Now()
 	}
 	b.mu.Unlock()
 	switch {
@@ -239,7 +242,7 @@ func (b *builtinOllama) missing() {
 	}
 	b.mu.Lock()
 	b.misses++
-	misses, next, theirs, gaveWay := b.misses, b.next, b.theirs, b.gaveWay
+	misses, next, theirs, gaveWay, since := b.misses, b.next, b.theirs, b.gaveWay, time.Since(b.downAt)
 	b.mu.Unlock()
 	if time.Now().Before(next) || plan == ollamaFetch && b.declined() {
 		return
@@ -251,9 +254,9 @@ func (b *builtinOllama) missing() {
 		return
 	}
 	// Ollama's own app is running but its server isn't: it starts that again itself within a second
-	// or so, and has the port to itself for that.
-	if theirs || !gaveWay.IsZero() {
-		since := time.Duration(misses) * lookWhenDown
+	// or so, and has the port to itself for that. On Linux it may be the system's own service, which
+	// starts with the computer as Chimera may: it would find the port taken, and try again for ever.
+	if theirs || !gaveWay.IsZero() || strings.HasPrefix(b.system, "linux") {
 		if !gaveWay.IsZero() {
 			since = time.Since(gaveWay)
 		}
@@ -291,6 +294,16 @@ func (b *builtinOllama) mind(p *ownServer) {
 			time.AfterFunc(d, b.mon.Kick)
 		}
 	}
+}
+
+// downFor is how long no Ollama has answered: 0 while one does.
+func (b *builtinOllama) downFor() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.downAt.IsZero() {
+		return 0
+	}
+	return time.Since(b.downAt)
 }
 
 // ---------- one start at a time ----------
@@ -655,7 +668,9 @@ func (b *builtinOllama) stopServer(p *ownServer, why string) {
 	b.mu.Unlock()
 	if first {
 		log.Printf("ollama: stopping %s: %s", p.rt.words(), why)
-		_ = interruptGroup(p.cmd)
+		if !endTree(p.cmd) {
+			_ = interruptGroup(p.cmd)
+		}
 	}
 	select {
 	case <-p.exited:
@@ -664,6 +679,25 @@ func (b *builtinOllama) stopServer(p *ownServer, why string) {
 		killGroup(p.cmd)
 	}
 	<-p.exited
+}
+
+// endTree stops a server and the programs its models run in, on Windows: ending the server alone, which
+// is all interruptGroup can do there, leaves those with the graphics card's memory. Elsewhere it does
+// nothing (false): the server is asked to stop, and lets its models go itself.
+func endTree(cmd *exec.Cmd) bool {
+	if runtime.GOOS != "windows" || cmd.Process == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ownStopWait)
+	defer cancel()
+	k := exec.CommandContext(ctx, windowsTool("taskkill"), "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	hideWindow(k)
+	return k.Run() == nil
+}
+
+// windowsTool is one of Windows' own programs, by its full path.
+func windowsTool(name string) string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", name+".exe")
 }
 
 // stop stops what Chimera started, for good: it's quitting.
@@ -1010,13 +1044,19 @@ func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 	return err == nil && pid > 1 && strings.HasSuffix(runOut(2*time.Second, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid)), "/ollama")
 }
 
-// ollamaAppRuns says whether Ollama's own app is running (tests stand in their own answer).
+// ollamaAppRuns says whether Ollama's own app is running, or on Linux the service its installer makes,
+// also while that's still starting (tests stand in their own answer).
 var ollamaAppRuns = func() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
+	case "linux":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "ollama").Output()
+		return strings.HasPrefix(string(out), "activ") // active, activating
 	case "windows":
-		return strings.Contains(strings.ToLower(runOut(5*time.Second, "tasklist", "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
+		return strings.Contains(strings.ToLower(runOut(5*time.Second, windowsTool("tasklist"), "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
 	}
 	return false
 }

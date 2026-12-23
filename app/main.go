@@ -62,7 +62,7 @@ func main() {
 	noOpen := flags.Bool("no-open", false, "don't open the interface on start")
 	hubOnly := flags.Bool("hub-only", false, "run only a network hub, with no interface")
 	hubPort := flags.Int("hub-port", 0, fmt.Sprintf("port for hosting a hub (default %d)", defaultHubPort))
-	ollamaURL := flags.String("ollama", "", "Ollama address (default $OLLAMA_HOST or http://127.0.0.1:11434)")
+	ollamaURL := flags.String("ollama", "", "Ollama address (default $OLLAMA_HOST or http://127.0.0.1:11434); with it, Chimera never starts an Ollama of its own")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	pluginTest := flags.String("plugin-test", "", "run the plugin in this folder once, the way the network does (input JSON on stdin), and exit")
 	pluginOut := flags.String("plugin-out", "", "with --plugin-test: where to save the files it makes (default ./plugin-test-out)")

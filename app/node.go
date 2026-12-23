@@ -593,9 +593,11 @@ func (n *Node) Connect() error {
 				}
 				break
 			}
-			time.Sleep(1200 * time.Millisecond) // let the model list load
-			n.app.ollama.Refresh()
-			time.Sleep(800 * time.Millisecond)
+			if len(n.app.ollama.State().Models) == 0 {
+				time.Sleep(1200 * time.Millisecond) // let the model list load
+				n.app.ollama.Refresh()
+				time.Sleep(800 * time.Millisecond)
+			}
 		}
 	}
 	// Right after launch the hardware check (system_profiler on a Mac) may not
