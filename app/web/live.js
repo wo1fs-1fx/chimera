@@ -661,7 +661,7 @@ function liveLeft() {
     at: Date.now(), view, top: document.scrollingElement.scrollTop, focus: a && a.id ? a.id : "",
     text: p.value, from: p.selectionStart, to: p.selectionEnd, loop: $("#chk-loop").checked,
     chat: at ? { id: at, model: chatModels.get(at) || null } : { fresh: !!chat.fresh, folder: chat.folder, group: chat.group, noNotes: !!chat.noNotes, docs: chat.docs || [], noWeb: !!chat.noWeb, vmcWanted: !!chat.vmcWanted },
-    pending: chat.vmcPendingFor || "", picked: chat.selecting ? [...chat.selected] : null, place: at ? place() : null,
+    pending: chat.vmcPendingFor || "", picked: chat.selecting ? [...chat.selected] : null, place: at ? place() : null, down: !$("#to-bottom").hidden,
     drafts: [...codeDrafts], runs: [...runsOpen], steps: [...openSteps], checks: [...openChecks],
     editing: $$(".code.editing", box).map((b) => { const t = b._edit && b._edit.ta, s = $(".ce-scroll", b); return { ...blocks(".code.editing").find((x) => x.n === b.dataset.code && x.i === Number(b.closest(".msg").dataset.index)), from: t ? t.selectionStart : 0, to: t ? t.selectionEnd : 0, top: s ? s.scrollTop : 0, left: s ? s.scrollLeft : 0, on: t === a }; }),
     pages: blocks('.previewing[data-preview="manual"]'), long: blocks(".code.open"),
@@ -740,8 +740,8 @@ async function liveBackIn() {
       if (e.on) liveCaret(t, e.from, e.to); else t.blur();
     }
     if ((left.editing || []).length) $("#toast").classList.remove("show"); // "your changes are still here" goes without saying
-    put();
-    $("#to-bottom").hidden = !left.place;
+    put(); // the code opened above it may be taller now
+    $("#to-bottom").hidden = !left.down;
   }
   if ((left.editing || []).some((e) => e.on)) return;
   const p = $("#prompt"), on = (left.focus && document.getElementById(left.focus)) || p;
