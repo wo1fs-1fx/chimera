@@ -246,11 +246,17 @@ func TestAnOlderOllamaKeepsTheModelsMadeHere(t *testing.T) {
 func TestADriveThatDoesntAnswerHoldsUpNothing(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	o.packed(t, "99.0.1", nil)
-	answered := make(chan struct{})
+	answered, asked := make(chan struct{}), make(chan struct{}, 20)
 	free := sync.OnceFunc(func() { close(answered) })
 	old, look := ownStoreWait, lookAtStore
-	t.Cleanup(func() { free(); ownStoreWait, lookAtStore = old, look })
-	lookAtStore = func(string, time.Time) string { <-answered; return "" }
+	t.Cleanup(func() {
+		free()
+		for len(asked) > 0 { // nobody waits for those that look: they're past asking who does it
+			<-asked
+		}
+		ownStoreWait, lookAtStore = old, look
+	})
+	lookAtStore = func(string, time.Time) string { asked <- struct{}{}; <-answered; return "" }
 	ownStoreWait = 300 * time.Millisecond
 	o.ollama.check()
 	began := time.Now()
@@ -813,9 +819,9 @@ func TestADriveThatsGoneHoldsNobody(t *testing.T) {
 		t.Fatal("Chimera can't quit")
 	}
 
-	wait, there, answer := ownStoreWait, storeThere, make(chan struct{})
-	defer func() { ownStoreWait, storeThere = wait, there; close(answer) }()
-	storeThere = func(string) bool { <-answer; return false }
+	wait, there, answer, asked := ownStoreWait, storeThere, make(chan struct{}), make(chan struct{}, 1)
+	defer func() { <-asked; ownStoreWait, storeThere = wait, there; close(answer) }()
+	storeThere = func(string) bool { asked <- struct{}{}; <-answer; return false }
 	ownStoreWait = 100 * time.Millisecond
 	if got := ownStore(ollamaAppSettings{Models: "/Volumes/Away/models"}); got != "/Volumes/Away/models" {
 		t.Errorf("the folder on it: %q", got)
