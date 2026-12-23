@@ -146,7 +146,16 @@ func TestThisFolderIsTheChats(t *testing.T) {
 	if res, _, bad, asked := b.call("search_files", `{"path": "~/", "text": "sea"}`); bad || len(asked) > 0 || !strings.Contains(res, "notes.txt:1: the sea is cold") || strings.Contains(res, "other.txt") {
 		t.Errorf("a search here: %s", res)
 	}
+	if res, _, _, _ := b.call("search_files", `{"text": "sea"}`); strings.Contains(res, "only this chat's folder") {
+		t.Errorf("this folder is all there is to search: %s", res)
+	}
 	b.ts.newest = "What do I have about the sea?"
+	if res, _, _, asked := b.call("search_files", `{"text": "sea"}`); len(asked) > 0 || !strings.HasSuffix(res, "[Chimera: only this chat's folder was searched. If the answer isn't in these, call search_files next with path \"~/Documents\" and text \"sea\".]") {
+		t.Errorf("where else to look: %s", res)
+	}
+	if res, _, _, _ := b.call("search_files", `{"text": "mountain"}`); strings.Contains(res, "only this chat's folder was searched") {
+		t.Errorf("found nothing: %s", res)
+	}
 	if res, _, _, _ := b.call("search_files", `{"path": "~/", "text": "sea"}`); !strings.Contains(res, "`~/Documents` was searched") || !strings.Contains(res, "other.txt") {
 		t.Errorf("a search of everything: %s", res)
 	}

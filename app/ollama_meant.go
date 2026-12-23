@@ -52,6 +52,8 @@ func (ts *toolSet) runMeant(ctx context.Context, name string, args json.RawMessa
 	case "search_files":
 		if ts.meansHere(a.Path, false) || insteadOfHome(a.Path) != "" && ts.namesHere(ctx, a.Text) {
 			args, _ = json.Marshal(map[string]any{"text": a.Text, "regex": bool(a.Regex)})
+		} else if tidyPath(a.Path) == "" || tidyPath(a.Path) == "." {
+			more = ts.lookFurther(a.Text) // what's found here may only mention it: a letter about the lease, not the lease
 		}
 	case "organize_files":
 		asks, _ := readChanges(a.Changes)
@@ -82,7 +84,18 @@ func (ts *toolSet) runMeant(ctx context.Context, name string, args json.RawMessa
 	if bad {
 		result = ts.callInstead(ctx, name, a, result)
 	}
+	if name == "search_files" && (bad || strings.HasPrefix(result, "No line in")) {
+		more = "" // it says where to look next itself (nearest)
+	}
 	return result + more, shown, bad
+}
+
+// lookFurther is what a search of the chat's folder that found something is told with: where else to look.
+func (ts *toolSet) lookFurther(text string) string {
+	if hereAsk.MatchString(ts.newest) || insteadOfHome("~") == "" || filepath.Clean(ts.folder) == filepath.Join(homeDir(), "Documents") {
+		return ""
+	}
+	return "\n[Chimera: only this chat's folder was searched. If the answer isn't in these, call search_files next with path \"~/Documents\" and text " + asGiven(shortLine(text, 60)) + ".]"
 }
 
 // meansHere says whether a place a model wants to look through, the whole home folder or more, stands for the chat's
