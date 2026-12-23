@@ -364,3 +364,22 @@ func TestABigFileIsntWrittenOver(t *testing.T) {
 		t.Error(res)
 	}
 }
+
+// On a Mac a render with EEVEE or Workbench would abort in the sandbox, with macOS's window about it on the screen: it's
+// stopped before it begins, the script's own line is named, and Cycles works.
+func TestARenderThatNeedsTheScreenIsStoppedBeforeIt(t *testing.T) {
+	if runtime.GOOS != "darwin" || !canSandbox() {
+		t.Skip("a Mac's sandbox")
+	}
+	blender := testBlender(t)
+	b := newDeskBench(t)
+	b.a.tools.ext["blender"] = ToolInfo{ID: "blender", Have: true, Path: blender, Version: "Blender 5"}
+	res, _, bad, _ := b.call("run_script", `{"code": "import bpy\nbpy.context.scene.render.filepath = '//' + 'a.png'\nbpy.ops.render.render(write_still=True)\n"}`)
+	if !bad || !strings.Contains(res, "only Cycles works in this sandbox") || !strings.Contains(res, "line 3") {
+		t.Fatalf("with its own engine: %s", res)
+	}
+	res, _, bad, _ = b.call("run_script", `{"code": "import bpy, os\ns = bpy.context.scene\ns.render.engine = 'CYCLES'\ns.cycles.samples = 1\ns.render.resolution_x = s.render.resolution_y = 64\ns.render.filepath = os.path.join(os.getcwd(), 'a.png')\nbpy.ops.render.render(write_still=True)\n"}`)
+	if bad || !strings.Contains(res, "a.png") {
+		t.Fatalf("with Cycles: %s", res)
+	}
+}

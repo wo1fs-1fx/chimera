@@ -50,6 +50,26 @@ var importsBpy = regexp.MustCompile(`(?m)^[ \t]*(?:import[ \t]+(?:[\w.]+[ \t]*,[
 // leaves that folder out.
 const runPythonBoot = "import os, runpy, sys\np = sys.argv[1]\nsys.argv = sys.argv[1:]\nsys.path.insert(0, os.path.dirname(os.path.abspath(p)))\nrunpy.run_path(p, run_name='__main__')\n"
 
+// blenderNoScreen stops a render with anything but Cycles before it begins, saying what to do. On a Mac EEVEE and
+// Workbench make Blender sign in with the system as an app with windows; the sandbox doesn't let it (that's how a
+// program starts others), so Blender aborted there, and macOS put "Blender quit unexpectedly" on the person's screen.
+const blenderNoScreen = `
+def _chimera_no_screen(scene, *_):
+    if not scene.render.engine.startswith(("BLENDER_EEVEE", "BLENDER_WORKBENCH")):
+        return
+    import traceback
+    sys.stdout.flush()
+    print("Traceback (most recent call last):", file=sys.stderr)
+    traceback.print_stack(sys._getframe(1), file=sys.stderr)
+    print("RuntimeError: " + scene.render.engine + " can't render here: only Cycles works in this sandbox. Set bpy.context.scene.render.engine = 'CYCLES' before the render, with a few samples (bpy.context.scene.cycles.samples = 32).", file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(1)
+try:
+    bpy.app.handlers.render_init.append(bpy.app.handlers.persistent(_chimera_no_screen))
+except AttributeError:
+    pass
+`
+
 // runStamp is a copied file as it was before the run: what changed after was made by it.
 type runStamp struct {
 	size int64
@@ -162,6 +182,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		// crashes; it looks for the long tasks' script.py, so it's told this one's name),
 		// the script, then its own arguments after "--".
 		hook := strings.Replace(blenderCrashNames, `== "script.py"`, "== "+strconv.Quote(filepath.Base(script)), 1)
+		if runtime.GOOS == "darwin" {
+			hook += "\n" + blenderNoScreen
+		}
 		args = []string{"-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy, os, sys\n" + hook, "--python", script, "--"}
 		timeout = runBlenderTime
 	} else {
