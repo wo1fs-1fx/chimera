@@ -247,7 +247,7 @@ func (u *Updater) heard(snap *NetSnapshot) {
 	cfg := u.app.config()
 	u.mu.Lock()
 	u.net, u.hubCan = snap.Network.Update, contains(snap.Network.Can, canUpdate)
-	o, job, leaving := snap.Update, u.job, u.leaving
+	o, job, leaving := snap.Update.clean(), u.job, u.leaving
 	over, backs := o != nil && o.ID == u.note.Over, 0
 	if o != nil {
 		backs = u.note.Backs[o.Built]

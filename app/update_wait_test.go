@@ -597,6 +597,13 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	if st := r.status(s.a); st.State == updDownloading || u.job != nil || u.st.Order != "o2b" || !strings.Contains(u.st.Error, "went back 3 times.") {
 		t.Errorf("asked for once more: %+v", u.st)
 	}
+	long := strings.Repeat("x", 5000) // (what an order says is kept, so it's kept short)
+	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: long, Built: long}})
+	eventually(t, "it's through with one that makes no sense", func() bool {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return u.job == nil && u.st.State == updFailed && len([]rune(u.note.Over)) == 40 && len([]rune(u.st.Built)) == 40
+	})
 	u.heard(&NetSnapshot{Update: &UpdateOrder{ID: "o2c", Built: stampC}}) // a later build is another matter
 	eventually(t, "it takes up a later build's order", func() bool {
 		u.mu.Lock()

@@ -80,6 +80,14 @@ type UpdateOrder struct {
 	At    time.Time `json:"at"`
 }
 
+// clean is an order as the host sent it, with nothing in it longer than it should be: it's logged and kept.
+func (o *UpdateOrder) clean() *UpdateOrder {
+	if o == nil {
+		return nil
+	}
+	return &UpdateOrder{ID: cutWords(o.ID, 40), Built: cutWords(o.Built, 40), At: o.At}
+}
+
 // NetUpdate is the update a network's host has for its computers.
 type NetUpdate struct {
 	Version string   `json:"version"`
