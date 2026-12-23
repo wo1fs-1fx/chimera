@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -602,6 +603,50 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	NewComfyUI(r.a).clearLeft()
 	if fileExists(c.workDir()) {
 		t.Error("what a killed copy left is still there")
+	}
+}
+
+// On Windows nothing waits on its standard input: numpy asks about that pipe as it's loaded, and there it would wait for
+// good behind the read. (The job it's in ends it with Chimera there.) Anywhere else it ends once Chimera's end closes.
+func TestNothingWaitsOnComfyUIsInputOnWindows(t *testing.T) {
+	py := findPython()
+	if py == "" || runtime.GOOS == "windows" {
+		t.Skip("starts it as on Windows and as here, with this computer's Python")
+	}
+	dir := t.TempDir()
+	start, main := filepath.Join(dir, "start.py"), filepath.Join(dir, "main.py")
+	os.WriteFile(start, []byte(comfyStartPy), 0o600)
+	os.WriteFile(main, []byte("import sys, threading, time\nprint(threading.active_count(), *sys.argv[1:], flush=True)\ntime.sleep(60)\n"), 0o600)
+	for system, threads := range map[string]string{"nt": "1", "posix": "2"} {
+		cmd := exec.Command(py, "-c", "import os, runpy, sys\nos.name = sys.argv[1]\nsys.argv = sys.argv[2:]\nrunpy.run_path(sys.argv[0], run_name='__main__')", system, start, main, "--port", "7")
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		said, _ := bufio.NewReader(out).ReadString('\n')
+		if want := threads + " --port 7\n"; said != want {
+			t.Errorf("where the system is %q ComfyUI started with %q, want %q", system, said, want)
+		}
+		if system == "nt" {
+			cmd.Process.Kill()
+		}
+		in.Close()
+		ended := make(chan error, 1)
+		go func() { ended <- cmd.Wait() }()
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Error("it's still there with nobody at the other end")
+			cmd.Process.Kill()
+			<-ended
+		}
 	}
 }
 

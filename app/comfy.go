@@ -11,8 +11,8 @@ package main
 // Heads get: it reads its own folder, writes in the data folder's comfyui/run, and has no internet. After
 // the last run it lets go of its models, stays up for comfyIdle, and ends at once when something else needs
 // the memory: an engine starting, a model of Ollama's, another Head. It ends with Chimera too, however
-// Chimera ends: it holds the other end of a pipe (comfy_start.py), and where there are process groups a
-// watchdog waits beside it (exec_unix.go).
+// Chimera ends: it holds the other end of a pipe (comfy_start.py), and a watchdog waits beside it
+// (exec_unix.go); on Windows the job it's in ends it (exec_windows.go).
 //
 // What it prints is in the data folder's comfyui/comfyui.log, the last time's in comfyui-before.log.
 
