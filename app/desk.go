@@ -848,7 +848,7 @@ func (d desk) busiest(ctx context.Context) (out []string) {
 	case "darwin":
 		s, _ = d.run(ctx, "", nil, "ps", "-Aceo", "pcpu=,comm=", "-r")
 	case "linux":
-		s, _ = d.run(ctx, "", nil, "ps", "-eo", "pcpu=,comm=", "--sort=-pcpu")
+		s = procBusy(ctx)
 	case "windows":
 		s, _ = d.powershell(ctx, "", "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.Name -notin '_Total','Idle' } | Sort-Object PercentProcessorTime -Descending | Select-Object -First 8 | ForEach-Object { \"$($_.PercentProcessorTime) $($_.Name)\" }", nil)
 	}

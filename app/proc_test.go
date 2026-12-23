@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // madeUpProc puts files in /proc's place.
@@ -111,5 +113,39 @@ func TestAServerThatWasThereIsNobodysCommand(t *testing.T) {
 		t.Error("its own server, at a port that's in use outside, isn't found")
 	} else {
 		r.shows.Close()
+	}
+}
+
+// What's at work on Linux is what works now, not what has worked most since it was started.
+func TestWhatsAtWorkOnLinuxIsWhatWorksNow(t *testing.T) {
+	stat := func(pid int, name string, own, system int) string {
+		return fmt.Sprintf("%d (%s) S 1 %d %d 0 -1 4194304 2000 0 0 0 %d %d 7 8 20 0 12 0 5000 100000000 2500 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n", pid, name, pid, pid, own, system)
+	}
+	dir := madeUpProc(t, map[string]string{
+		"812/stat":     stat(812, "firefox", 900_000, 40_000), // busy all morning, and quiet now
+		"901/stat":     stat(901, "blender (1) x", 100, 10),   // a week old, and it has just begun to render
+		"902/stat":     stat(902, "blender (1) x", 100, 10),
+		"77/stat":      stat(77, "kworker/3:1", 50, 50),
+		"self/stat":    stat(1000, "chimera", 1, 1),
+		"cpuinfo":      "processor: 0\n",
+		"13/something": "",
+	})
+	was := procPause
+	t.Cleanup(func() { procPause = was })
+	procPause = func(context.Context) time.Duration {
+		for pid, words := range map[int]string{901: stat(901, "blender (1) x", 750, 60), 902: stat(902, "blender (1) x", 200, 10), 812: stat(812, "firefox", 900_002, 40_000),
+			77: stat(77, "kworker/3:1", 20, 5), 1200: stat(1200, "cc1plus", 180, 10)} { // 77 is another one by now, and 1200 a new one
+			at := filepath.Join(dir, fmt.Sprint(pid))
+			_ = os.MkdirAll(at, 0o755)
+			putFile(t, filepath.Join(at, "stat"), words)
+		}
+		return 2 * time.Second
+	}
+	if got := (desk{os: "linux"}).busiest(context.Background()); !slices.Equal(got, []string{"blender (1) x 400%", "cc1plus 95%"}) {
+		t.Errorf("at work: %q", got)
+	}
+	procDir = filepath.Join(dir, "none")
+	if got := (desk{os: "linux"}).busiest(context.Background()); len(got) > 0 {
+		t.Errorf("with nothing to read: %q", got)
 	}
 }
