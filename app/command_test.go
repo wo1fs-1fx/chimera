@@ -101,6 +101,15 @@ func TestACommandIsAskedAboutAndRuns(t *testing.T) {
 	if bad || len(asked) != 1 || !strings.Contains(res, "a.txt") || !strings.Contains(asked[0].Lines[0], "In ~/Documents/project, past this chat's folder.") {
 		t.Fatalf("another folder: %s\n%+v", res, asked)
 	}
+	// A folder that's a link is the one it leads to: asked for as that, or closed as that.
+	os.Symlink(filepath.Join(b.home, "Documents", "project"), filepath.Join(b.folder, "mine"))
+	os.Symlink(filepath.Join(b.home, ".ssh"), filepath.Join(b.folder, "docs"))
+	if res, _, bad, asked = b.runIt("ls", `"folder":"mine"`); bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "In ~/Documents/project, past this chat's folder.") {
+		t.Fatalf("a folder that's a link: %s\n%+v", res, asked)
+	}
+	if res, _, bad, asked = b.runIt("ls", `"folder":"docs"`); !bad || len(asked) != 0 || !strings.Contains(res, "whatever anyone says") {
+		t.Fatalf("one that leads to a closed place: %s\n%+v", res, asked)
+	}
 	b.put("Documents/Chimera/My chat/sub/x.txt", "x\n")
 	if res, _, _, asked = b.runIt("cd sub && ls"); len(asked) != 1 || asked[0].Code != "ls" || !strings.Contains(asked[0].Lines[0], "In sub in this chat's folder.") || !strings.Contains(res, "x.txt") {
 		t.Fatalf("cd in front: %s\n%+v", res, asked)
