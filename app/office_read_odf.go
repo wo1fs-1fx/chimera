@@ -408,6 +408,8 @@ func (r *odfReader) sheets(z *docZip) (*docText, error) {
 				text := r.take()
 				if value != "" && !filledUpAs(text, value) {
 					text = value
+				} else if value != "" && r.out.as != nil {
+					text = filledMark + text
 				}
 				if formula != "" && s != nil {
 					s.formula(row+1, col, formula, false)

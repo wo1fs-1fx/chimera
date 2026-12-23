@@ -431,6 +431,25 @@ func fileCell(s string, semis bool) madeCell {
 	return cellOf(s, semis)
 }
 
+// filledCell is a number of somebody's own sheet that's shown filled up with zeros: 05 is 5 in the format 00, and
+// 078-05-1120 is 78051120 in 000-00-0000.
+func filledCell(shown string) madeCell {
+	var digits, format strings.Builder
+	for _, r := range shown {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+			format.WriteByte('0')
+		} else {
+			format.WriteString(`\` + string(r))
+		}
+	}
+	n, err := strconv.ParseFloat(digits.String(), 64)
+	if err != nil || digits.Len() > 15 { // more than a sheet's number holds
+		return madeCell{text: shown, kind: 't'}
+	}
+	return madeCell{text: shown, kind: 'n', num: n, format: format.String()}
+}
+
 // csvRows reads CSV, with commas, tabs or semicolons, and forgives what a model leaves out: the quotes around a
 // formula with commas in it, or those inside one.
 func csvRows(text string) [][]madeCell { return csvCells(text, cellOf) }

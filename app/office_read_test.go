@@ -477,21 +477,28 @@ func TestWhatsInAZip(t *testing.T) {
 	wordsAre(t, "p.zip", buf.Bytes(), "a zip of 3 files in 2 folders, 9 KB unpacked", "- photos/a.jpg: 3 KB, Dec 3, 2026", "- photos/new/b.jpg: 3 KB, Dec 3, 2026", "- München.txt: 3 KB, Dec 3, 2026")
 }
 
+// A long table is an ordinary file, though its sheet unpacks to far more than any other document's part.
+func TestALongTableIsRead(t *testing.T) {
+	onlyGo(t)
+	rows := strings.Repeat(strings.Repeat(" ", 1<<20)+`<row/>`, docPartMax>>20+4)
+	linesAre(t, "a long sheet", "long.xlsx", oneSheet(t, rows+`<row><c><v>7</v></c></row>`, `</sst>`, ""), "--- sheet 1 of 1: A, 69 rows ---", "[rows 1 to 68 are empty]", "7")
+}
+
 // A document that's locked, broken, or packed to unpack without end says so, quickly.
 func TestDocumentsThatCantBeRead(t *testing.T) {
-	bomb := func(part string) []byte {
+	bomb := func(part string, mb int) []byte {
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
 		w, _ := z.Create(part)
 		zeros := make([]byte, 1<<20)
-		for range docPartMax>>20 + 20 {
+		for range mb {
 			w.Write(zeros)
 		}
 		z.Close()
 		return b.Bytes()
 	}
 	lies := func() []byte { // says it's small, and isn't
-		b := bomb("word/document.xml")
+		b := bomb("word/document.xml", docPartMax>>20+20)
 		i := bytes.LastIndex(b, []byte("PK\x01\x02"))
 		binary.LittleEndian.PutUint32(b[i+24:], 100)
 		return b
@@ -505,8 +512,9 @@ func TestDocumentsThatCantBeRead(t *testing.T) {
 		data []byte
 		tell string
 	}{
-		"bomb.docx":    {bomb("word/document.xml"), "can't be read: it's too big to read here"},
-		"bomb.xlsx":    {bomb("xl/workbook.xml"), "too big to read here"},
+		"bomb.docx":    {bomb("word/document.xml", docPartMax>>20+20), "can't be read: it's too big to read here"},
+		"bomb.xlsx":    {bomb("xl/workbook.xml", docPartMax>>20+20), "too big to read here"},
+		"sheet.xlsx":   {sheetFile(t, `<sheets><sheet name="A" sheetId="1" r:id="rId1"/></sheets>`, map[string]string{"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Type="http://x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`, "xl/worksheets/sheet1.xml": strings.Repeat(" ", docUnpackMax+1)}), "too big to read here"},
 		"lies.docx":    {lies(), "can't be read: it's"},
 		"list.zip":     {hugeList, "too big to read here"},
 		"cut.docx":     {wordFile(t)[:900], "can't be read: it's damaged, or not whole"},

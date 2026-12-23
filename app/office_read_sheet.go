@@ -311,8 +311,12 @@ func formatOf(code string) cellLook {
 	return cellLook{}
 }
 
-// says is a cell's number as the sheet shows it. all: a percentage with every digit it has, for one that goes into a
-// sheet again.
+// filledMark begins a cell that's a number the sheet shows filled up with zeros, for one that goes into a sheet again:
+// there it's a number too, in that format, or a column's sum would leave it out (filledCell).
+const filledMark = "\x01"
+
+// says is a cell's number as the sheet shows it. all: a percentage with every digit it has, and a number that's filled up
+// marked as one, for one that goes into a sheet again.
 func (l cellLook) says(v string, from1904, all bool) string {
 	if percent := all && l.kind == cellPercent; percent || l.zeros != "" {
 		switch n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); {
@@ -320,6 +324,9 @@ func (l cellLook) says(v string, from1904, all bool) string {
 		case percent:
 			return plainNumber(n*100) + "%"
 		case n == math.Trunc(n) && math.Abs(n) < 1e15:
+			if all && n >= 0 {
+				return filledMark + filledUp(n, l.zeros)
+			}
 			return filledUp(n, l.zeros)
 		}
 	}

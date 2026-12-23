@@ -11,6 +11,7 @@ package main
 // A pattern makes one file of each: path "~/Downloads/*.heic" with save_as "*.jpg", asked about once.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -892,9 +894,49 @@ func (c *converting) look(f place) (srcFile, error) {
 	}
 	if e := endingOf[s.x.Format]; e != "" { // the programs go by the ending
 		s.ext = e
+	} else if found == "" {
+		return s, s.asText()
 	}
 	return s, nil
 }
+
+var (
+	startsPage = regexp.MustCompile(`(?is)^\s*(?:<\?xml[^>]*>\s*|<!--.*?-->\s*)*<(?:!doctype html|html|head|meta|title|style|body|table|div)\b`)
+	mailEnding = regexp.MustCompile(`^\.(?:eml|emlx|mht|mhtml)$`)
+)
+
+// asText has a file that's text go by what it is. What banks, shops and office programs on the web give out as an .xls or
+// a .doc is often a web page with a table, or text in columns, which Excel opens as well; and a script is text.
+func (s *srcFile) asText() error {
+	head := readHead(s.full, 4096)
+	utf16 := bytes.HasPrefix(head, []byte("\xFE\xFF")) || bytes.HasPrefix(head, []byte("\xFF\xFE"))
+	if isDocument(head) || !utf16 && bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) }) {
+		return nil // or it's damaged, as its reader will say
+	}
+	start := bytes.TrimPrefix(head, []byte("\xEF\xBB\xBF"))
+	if utf16 {
+		start = utf16Text(head[2:len(head)&^1], head[0] == 0xFE)
+	}
+	page := startsPage.Match(start)
+	switch {
+	case s.kind == filePage, textEnding[s.ext] && !page:
+	case mailEnding.MatchString(s.ext):
+		return fmt.Errorf("`%s` is a mail or a page as it was sent, with all that came along in one file, which Chimera makes nothing of: read_file shows what's in it", s.name)
+	case page:
+		s.ext, s.kind = ".html", filePage
+	case bytes.Contains(start, []byte(`progid="Excel.Sheet"`)), bytes.Contains(start, []byte("<Workbook")):
+		return fmt.Errorf("`%s` is written as Excel 2003's XML, which Chimera makes nothing of: read_file shows what's in it, and the person can save it as .xlsx", s.name)
+	case bytes.Contains(start, []byte(`progid="Word.Document"`)): // which the Mac's own converter reads
+	case s.kind == fileSheet:
+		s.ext = ".csv"
+	default:
+		s.ext, s.kind = ".txt", fileWords
+	}
+	return nil
+}
+
+// textEnding are the endings of text that's read by them.
+var textEnding = map[string]bool{".md": true, ".markdown": true, ".txt": true, ".text": true, ".log": true, "": true, ".csv": true, ".tsv": true}
 
 // sized finds out how big a picture is where the beginning of its file doesn't say (a TIFF, a camera's own file), and
 // refuses one too big to work on: a small file can hold a picture that takes all of the memory.

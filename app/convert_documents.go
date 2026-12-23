@@ -41,7 +41,8 @@ const (
 // document makes a document of another kind.
 func (c *converting) document() (string, error) {
 	s := &c.src[0]
-	if len(c.src) == 1 && c.ext == firstNonEmpty(sameEnding[s.ext], s.ext) {
+	named := strings.ToLower(filepath.Ext(s.full)) // (text that's called an .xls goes by .csv here: asText)
+	if len(c.src) == 1 && c.ext == firstNonEmpty(sameEnding[named], named) {
 		return "", errors.New("nothing about it would change: give another ending")
 	}
 	if (c.from > 0 || c.till > 0) && s.kind != filePDF {
@@ -294,6 +295,10 @@ func (c *converting) markdown(i int) (string, error) {
 		if s.ext == ".md" || s.ext == ".markdown" {
 			c.picturesBeside(i, t)
 			return t, nil
+		}
+		if own := strings.ToLower(filepath.Ext(s.full)); !textEnding[own] && textFormat(own) != "plain text" { // a script, a table's JSON: as it stands
+			fence := tickFence(t)
+			return fence + "\n" + strings.TrimRight(t, "\n") + "\n" + fence + "\n", nil
 		}
 		if plainMarksRe.MatchString(t) { // written as Markdown, whatever its name says
 			return t, nil
@@ -669,7 +674,11 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 				for len(row) < cell.col {
 					row = append(row, madeCell{})
 				}
-				row = append(row, fileCell(cell.text, false))
+				if shown, ok := strings.CutPrefix(cell.text, filledMark); ok {
+					row = append(row, filledCell(shown))
+				} else {
+					row = append(row, fileCell(cell.text, false))
+				}
 			}
 			m.rows = append(m.rows, row)
 		}

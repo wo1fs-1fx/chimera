@@ -46,6 +46,23 @@ func TestNumbersFilledUpWithZeros(t *testing.T) {
 	if csv := string(b.made(`{"path": "ids.xlsx", "save_as": "ids.csv"}`, "ids.csv")); csv != strings.Join(want, ",")+"\n123456,12.5,n/a\n" {
 		t.Errorf("as CSV:\n%s", csv)
 	}
+	// In a new workbook they're numbers still, in their formats: a column's sum has them all.
+	ods := openFileOf(t, "spreadsheet", "", `<office:spreadsheet><table:table table:name="A"><table:table-row><table:table-cell office:value-type="float" office:value="5"><text:p>05</text:p></table:table-cell>`+
+		`<table:table-cell office:value-type="float" office:value="12"><text:p>12</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>`)
+	b.put(chatHome+"/ids.xlsm", string(file))
+	b.put(chatHome+"/hours.ods", string(ods))
+	for from, want := range map[string][]string{
+		"ids.xlsm":  {`<v>2139</v>`, `<v>7.805112e+07</v>`, `<v>42</v>`, `t="s"><v>0</v>`, `<v>4.025550123e+09</v>`, `formatCode="00000"`, `formatCode="000\-00\-0000"`, `formatCode="0000"`, `formatCode="\(000\)\ 000\-0000"`},
+		"hours.ods": {`<v>5</v>`, `<v>12</v>`, `formatCode="00"`},
+	} {
+		made := b.made(fmt.Sprintf(`{"path": %q, "save_as": "%s.xlsx"}`, from, from), from+".xlsx")
+		x := zipPart(t, made, "xl/worksheets/sheet1.xml") + zipPart(t, made, "xl/styles.xml")
+		for _, w := range want {
+			if !strings.Contains(x, w) {
+				t.Errorf("%s: no %s in\n%s", from, w, x)
+			}
+		}
+	}
 }
 
 // Words that a big file's cells share are all there, and a cell whose words can't be read says so.

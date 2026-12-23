@@ -711,6 +711,44 @@ func TestDocumentsAreConvertedByTheirWords(t *testing.T) {
 	}
 }
 
+// A file goes by what's in it: what banks and shops give out as an .xls is often a web page, or text in columns.
+func TestFilesThatArentWhatTheyreCalled(t *testing.T) {
+	onlyGo(t)
+	b := newDeskBench(t)
+	table := `<table border="1"><tr><th>Client</th><th>Total</th></tr><tr><td>Müller</td><td>80.00</td></tr></table>`
+	for name, words := range map[string]string{
+		"orders.xls":  "\ufeff<!-- made by a shop -->\n<html xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><head></head><body>" + table + "</body></html>",
+		"bare.xls":    table,
+		"bank.xls":    "Client\tTotal\nM\u00fcller\t80.00\n",
+		"wide.xls":    "\xff\xfeC\x00l\x00i\x00e\x00n\x00t\x00\t\x00T\x00o\x00t\x00a\x00l\x00\n\x00M\x00\xfc\x00l\x00l\x00e\x00r\x00\t\x008\x000\x00.\x000\x000\x00\n\x00",
+		"semi.xlsx":   "Client;Total\r\nM\xfcller;80.00\r\n",
+		"report.doc":  "<html><body><h1>Report</h1><p>All is well.</p></body></html>",
+		"tool.py":     "def f(x):\n    return x * 2  # <b>\n",
+		"2003.xls":    `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?><Workbook/>`,
+		"mail.eml":    "From: Alex <alex@example.com>\nSubject: Hello\n\nDear Sam\n",
+		"damaged.xls": "\x01\x02\x00\x03 no sheet",
+	} {
+		b.put(chatHome+"/"+name, words)
+	}
+	const csv = "Client,Total\nM\u00fcller,80.00\n"
+	for args, want := range map[[2]string]string{
+		{"orders.xls", "a.csv"}: csv, {"bare.xls", "b.csv"}: csv, {"bank.xls", "c.csv"}: csv, {"wide.xls", "d.csv"}: csv, {"semi.xlsx", "e.csv"}: csv,
+		{"report.doc", "f.txt"}: "Report\n\nAll is well.\n", {"report.doc", "g.md"}: "# Report\n\nAll is well.\n",
+		{"tool.py", "h.txt"}: "def f(x):\n    return x * 2  # <b>\n", {"tool.py", "i.md"}: "```\ndef f(x):\n    return x * 2  # <b>\n```\n",
+	} {
+		if got := string(b.made(fmt.Sprintf(`{"path": %q, "save_as": %q}`, args[0], args[1]), args[1])); got != want {
+			t.Errorf("%s as %s:\n%q\nwant\n%q", args[0], args[1], got, want)
+		}
+	}
+	for name, why := range map[string]string{
+		"2003.xls": "is written as Excel 2003's XML", "mail.eml": "is a mail or a page as it was sent", "damaged.xls": "can't be read: it's damaged, or not whole", "tool.py": "has no table in it",
+	} {
+		if res, _, bad, _ := b.call("convert_file", fmt.Sprintf(`{"path": %q, "save_as": "x.csv"}`, name)); !bad || !strings.Contains(res, why) {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
+}
+
 func TestAWebPagesWordsAsMarkdown(t *testing.T) {
 	for page, want := range map[string]string{
 		`<h1>Price  list &amp; more</h1><p>We <b>rent</b> <i>big</i> <code>a_b</code> 2*3*4.<br>Call us`: "# Price list & more\n\nWe **rent** *big* `a_b` 2\\*3\\*4.\\\nCall us\n",

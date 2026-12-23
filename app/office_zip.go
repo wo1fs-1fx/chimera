@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	docPartMax   = 64 << 20  // one part, unpacked
+	docPartMax   = 64 << 20  // one part, unpacked (partMost: a sheet's may be more)
 	docUnpackMax = 192 << 20 // all of a document's parts together
 	docWordsMax  = 24 << 20  // the words it gives
 	docLinesMax  = 4_000_000 // and their lines, each of which takes more memory than a short one's words
@@ -139,6 +139,15 @@ func partKey(name string) string {
 
 func (z *docZip) has(name string) bool { return z.parts[partKey(name)] != nil }
 
+// partMost is how much a part may unpack to. A long table is an ordinary file of a few megabytes, and its one sheet far
+// more than any other part.
+func partMost(name string) int64 {
+	if k := partKey(name); strings.HasPrefix(k, "xl/worksheets/") || k == "content.xml" {
+		return docUnpackMax
+	}
+	return docPartMax
+}
+
 // part unpacks one part. nil, nil: there's none of that name.
 func (z *docZip) part(name string) ([]byte, error) {
 	f := z.parts[partKey(name)]
@@ -148,7 +157,7 @@ func (z *docZip) part(name string) ([]byte, error) {
 	if err := z.ctx.Err(); err != nil {
 		return nil, err
 	}
-	b, err := unzipPart(f, min(docPartMax, z.left))
+	b, err := unzipPart(f, min(partMost(name), z.left))
 	z.left -= int64(len(b))
 	return b, err
 }
@@ -166,7 +175,10 @@ func unzipPart(f *zip.File, most int64) ([]byte, error) {
 		return nil, errDocBroken
 	}
 	defer rc.Close()
-	b, err := io.ReadAll(io.LimitReader(rc, most+1))
+	var buf bytes.Buffer
+	buf.Grow(int(min(f.UncompressedSize64, f.CompressedSize64*1100, uint64(most))) + bytes.MinRead) // (nothing packs smaller)
+	_, err = buf.ReadFrom(io.LimitReader(rc, most+1))
+	b := buf.Bytes()
 	switch {
 	case int64(len(b)) > most:
 		return nil, errDocBig
@@ -292,7 +304,7 @@ func (z *docZip) xml(name string) (*docXML, error) {
 	if b == nil || err != nil {
 		return nil, err
 	}
-	if b = docUTF8(b); len(b) > docPartMax { // letters of a byte may take three
+	if b = docUTF8(b); int64(len(b)) > partMost(name) { // letters of a byte may take three
 		return nil, errDocBig
 	}
 	return xmlDecoder(z.ctx, b), nil
