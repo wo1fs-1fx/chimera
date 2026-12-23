@@ -3,15 +3,19 @@ package main
 // How hard each computer is working (the user's ask, Dec 21 2026: show the other computers' load on
 // the Network page, "so chimera basically can read if a computer is busy or not based on that").
 //
-// A computer in a network reads its own load every loadEvery with ordinary commands: on a Mac, ioreg
-// has the GPU time each program has used so far, so the difference between two looks is what each used
-// meanwhile, and ps and vm_stat have the processor and the memory; on a PC, nvidia-smi or the AMD
-// driver's count, /proc or Windows' own calls. None of it needs an administrator, and a look takes a
-// few hundredths of a second. The heartbeat carries it to the hub, which shows every computer's to all
-// of them (DeviceView) and chooses with it: a computer busy with something that isn't the network's
-// work (elsewhereLocked) counts as slower (slowedBy), so a step goes to a free one first and to a busy
-// one when it's the only one, or much the better. Lending stays the person's own switch: nothing here
-// turns it off, and a computer on an older build, which sends no load, is chosen as before.
+// A computer in a network reads its own load: on a Mac, macOS has the GPU time each program has used
+// so far, so the difference between two looks is what each used meanwhile, and the processor's ticks
+// and the memory's pages (load_darwin.go; where it can't be asked, ioreg, ps and vm_stat are); on a PC,
+// nvidia-smi or the AMD driver's count, /proc or Windows' own calls. None of it needs an administrator.
+// The heartbeat carries it to the hub, which shows every computer's to all of them (DeviceView) and
+// chooses with it: a computer busy with something that isn't the network's work (elsewhereLocked)
+// counts as slower (slowedBy), so a step goes to a free one first and to a busy one when it's the only
+// one, or much the better. Lending stays the person's own switch: nothing here turns it off, and a
+// computer on an older build, which sends no load, is chosen as before.
+//
+// It's read every loadEvery while it matters: somebody in the network looks at its computers, a step
+// runs here, or the last reading came near loadMinds. The rest of the time a glance with each heartbeat
+// is enough to see something begin (glance), and the whole reading comes every loadRest.
 
 import (
 	"encoding/json"
@@ -29,6 +33,11 @@ import (
 const (
 	loadEvery  = 4 * time.Second
 	loadSmooth = 3 // a load shown is the last few readings' average: one reply's pauses aren't idleness
+	loadRest   = 15 * time.Second
+	loadAsleep = 30 * time.Second // the same for a card that needs a program to be asked, once it did nothing twice
+	loadGlance = 4 * time.Second  // between two glances at least
+	loadNear   = loadMinds - 15   // from here on it's watched closely
+	loadBegins = 8                // the processor with this much more to do than at the last reading: something began
 	// A computer's GPU below this isn't busy: its desktop being drawn, a video. An idle laptop's GPU runs at a slow
 	// clock, where drawing the desktop alone took up to 38 (FX4 and FX2, Dec 22 2026); a game or a render takes 80
 	// and more.
@@ -49,16 +58,56 @@ type Load struct {
 	Others int `json:"others"`         // how much of the GPU programs other than Chimera's and Ollama's use
 }
 
+// loadReading is one reading, and the time it's the average of.
+type loadReading struct {
+	Load
+	covers time.Duration
+	moment bool // its GPU's figure is of one moment, as nvidia-smi gives it, not of that time
+}
+
 // loadMeter keeps this computer's load.
 type loadMeter struct {
 	mu   sync.Mutex
-	last []Load // the newest readings
+	last []loadReading // the newest readings
 
-	gpuNS     map[int]uint64 // a Mac's programs: the GPU time each had used by gpuAt, by its process
-	gpuAt     time.Time
-	cpuBusy   uint64 // what a PC's processor had done, in ticks
-	cpuTotal  uint64
-	cpuPolled bool
+	turn   nudge // a heartbeat goes: time for a look, if one is due
+	sooner nudge // somebody looks now, or the network's word is that somebody does
+
+	// What follows is the loop's own.
+	gpuNS    map[int]uint64 // a Mac's programs: the GPU time each had used by gpuAt, by its process
+	gpuAt    time.Time
+	cpu      cpuCount // what the processor had done by the last reading, and
+	glanced  cpuCount // by the last glance
+	readAt   time.Time
+	lookedAt time.Time
+	covers   time.Duration // what read's last reading is of
+	moment   bool
+	quiet    int       // readings in a row with nothing on a card that needs a program to be asked
+	noUsers  int       // how often that program didn't say who uses the card
+	askUsers time.Time // when to ask it again after that
+}
+
+// cpuCount is what the processor has done so far, in ticks: working, and in all.
+type cpuCount struct {
+	busy, total uint64
+	known       bool
+}
+
+func readCPU() (c cpuCount) {
+	if runtime.GOOS == "darwin" {
+		c.busy, c.total, c.known = macTicks()
+	} else {
+		c.busy, c.total, c.known = cpuTicks()
+	}
+	return c
+}
+
+// since is how busy it was from then until now, 0 to 100, -1 when that can't be said.
+func (c cpuCount) since(then cpuCount) int {
+	if !c.known || !then.known || c.total <= then.total || c.busy < then.busy {
+		return -1
+	}
+	return percent(float64(c.busy-then.busy), float64(c.total-then.total))
 }
 
 // Now is the computer's load, nil while it isn't known.
@@ -68,19 +117,23 @@ func (m *loadMeter) Now() *Load {
 	if len(m.last) == 0 {
 		return nil
 	}
-	l := m.last[len(m.last)-1]
-	l.GPU = m.meanLocked(func(x Load) int { return x.GPU })
-	l.CPU = m.meanLocked(func(x Load) int { return x.CPU })
-	l.Others = m.meanLocked(func(x Load) int { return x.Others })
+	newest := m.last[len(m.last)-1]
+	l := newest.Load
+	l.GPU = m.meanLocked(newest.moment, func(x Load) int { return x.GPU })
+	l.CPU = m.meanLocked(false, func(x Load) int { return x.CPU })
+	l.Others = m.meanLocked(newest.moment, func(x Load) int { return x.Others })
 	return &l
 }
 
-func (m *loadMeter) meanLocked(of func(Load) int) int {
-	sum, n := 0, 0
-	for _, l := range m.last {
-		if v := of(l); v >= 0 {
+// meanLocked is the newest readings' average: the last few of them, whatever time they're of when each
+// is of a moment, and else no more than the time those few take when they come one after the other.
+func (m *loadMeter) meanLocked(moment bool, of func(Load) int) int {
+	sum, n, covered := 0, 0, time.Duration(0)
+	for i := len(m.last) - 1; i >= 0 && (moment || covered < loadSmooth*loadEvery); i-- {
+		if v := of(m.last[i].Load); v >= 0 {
 			sum, n = sum+v, n+1
 		}
+		covered += m.last[i].covers
 	}
 	if n == 0 {
 		return -1
@@ -88,40 +141,150 @@ func (m *loadMeter) meanLocked(of func(Load) int) int {
 	return int(math.Round(float64(sum) / float64(n)))
 }
 
+// add keeps what read gave.
 func (m *loadMeter) add(l Load) {
+	covers := m.covers
+	if covers <= 0 {
+		covers = loadEvery
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.last = append(m.last, l)
+	m.last = append(m.last, loadReading{l, covers, m.moment})
 	if len(m.last) > loadSmooth {
-		m.last = m.last[len(m.last)-loadSmooth:]
+		m.last = append([]loadReading(nil), m.last[len(m.last)-loadSmooth:]...)
 	}
 }
 
 func (m *loadMeter) forget() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.last, m.gpuNS, m.cpuPolled = nil, nil, false
+	m.last, m.gpuNS, m.cpu, m.glanced = nil, nil, cpuCount{}, cpuCount{}
+	m.readAt, m.lookedAt, m.covers, m.quiet = time.Time{}, time.Time{}, 0, 0
 }
 
-// loadLoop reads this computer's load while it's in a network: nobody asks for it otherwise.
+// near says whether the newest reading is near where a computer counts as busy with something else, or
+// there's none yet: then the next one comes soon.
+func (m *loadMeter) near() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.last) == 0 {
+		return true
+	}
+	l := m.last[len(m.last)-1]
+	return max(l.GPU, l.CPU, l.Others) >= loadNear
+}
+
+// sides says on which side of loadMinds each figure is that the hub chooses by: it hears at once when one
+// crosses.
+func (l *Load) sides() (s [4]bool) {
+	if l != nil {
+		s = [4]bool{true, l.GPU >= loadMinds, l.CPU >= loadMinds, l.Others >= loadMinds}
+	}
+	return s
+}
+
+// loadLoop reads this computer's load while it's in a network: nobody asks for it otherwise. The
+// heartbeats give it its turns; only while the load is watched closely has it a clock of its own.
 func (a *App) loadLoop() {
+	m := &a.load
+	asked := false // sooner than it's due
 	for {
+		var clock <-chan time.Time
 		if !a.config().Joined() {
-			a.load.forget()
-		} else if l, ok := a.load.read(a.sysInfo()); ok {
-			a.load.add(l)
+			m.forget()
+		} else {
+			closely := a.loadWatched() || m.near()
+			if m.lookNow(a.sysInfo(), closely, asked, time.Now()) || asked {
+				signal1(a.node.beatNow)
+			}
+			if closely = closely || m.near(); closely {
+				clock = time.After(max(loadEvery-time.Since(m.readAt), 100*time.Millisecond))
+			}
 		}
+		asked = false
 		select {
 		case <-a.quit:
 			return
-		case <-time.After(loadEvery):
+		case <-clock:
+		case <-m.turn.C():
+		case <-m.sooner.C():
+			asked = true
 		}
 	}
+}
+
+// loadWatched says whether this computer's load matters now: somebody looks at the network's computers,
+// or a step of the network's runs here.
+func (a *App) loadWatched() bool {
+	if a.watching() || a.node.beats.watched.Load() {
+		return true
+	}
+	a.node.mu.Lock()
+	defer a.node.mu.Unlock()
+	return len(a.node.running) > 0
+}
+
+// due says what the meter does with a turn it gets now: a whole reading, a glance, or nothing yet.
+func (m *loadMeter) due(closely, asked bool, now time.Time) (reading, glance bool) {
+	const slack = 300 * time.Millisecond // a turn that comes a little early counts
+	old := now.Sub(m.readAt.Add(-slack))
+	switch {
+	case asked:
+		return old >= time.Second, false
+	case closely:
+		return old >= loadEvery, false
+	case old >= loadAsleep, old >= loadRest && m.quiet < 2:
+		return true, false
+	}
+	return false, now.Sub(m.lookedAt.Add(-slack)) >= loadGlance
+}
+
+// lookNow takes a reading if one is due, or when a glance shows that something begins, and says whether
+// the hub should hear at once.
+func (m *loadMeter) lookNow(sys SysInfo, closely, asked bool, now time.Time) bool {
+	if reading, glance := m.due(closely, asked, now); !reading && !(glance && m.glance(now)) {
+		return false
+	}
+	was := m.Now().sides()
+	if l, ok := m.read(sys); ok {
+		m.add(l)
+	}
+	return m.Now().sides() != was
+}
+
+// glance says whether something may have begun since the last look: only what costs next to nothing to
+// ask, so what asks a program (nvidia-smi) waits for the processor to have more to do than a desktop's.
+func (m *loadMeter) glance(now time.Time) bool {
+	m.lookedAt = now
+	if os.Getenv("CHIMERA_SYSINFO") != "" {
+		return true // a made-up computer: its file is the whole reading
+	}
+	was := m.glanced
+	m.glanced = readCPU()
+	busy := m.glanced.since(was)
+	if busy >= loadNear {
+		return true
+	}
+	if runtime.GOOS == "darwin" {
+		return macGPUBusy() >= loadNear
+	}
+	if g, _, ok := amdLinuxLoad("/sys/class/drm"); ok {
+		return g >= loadNear
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return busy >= max(m.last[len(m.last)-1].CPU, 0)+loadBegins // there's one, or it would be read closely
 }
 
 // read takes one reading. It says false when there's nothing to tell yet: what a program or a
 // processor did is the difference between two looks.
 func (m *loadMeter) read(sys SysInfo) (Load, bool) {
+	now := time.Now()
+	m.covers, m.moment = 0, false
+	if !m.readAt.IsZero() {
+		m.covers = now.Sub(m.readAt)
+	}
+	m.readAt, m.lookedAt = now, now
 	if path := os.Getenv("CHIMERA_SYSINFO"); path != "" { // a made-up computer has the load it says, never this one's
 		b, _ := os.ReadFile(path)
 		var s struct {
@@ -132,20 +295,41 @@ func (m *loadMeter) read(sys SysInfo) (Load, bool) {
 		}
 		return *s.Load, true
 	}
-	switch runtime.GOOS {
-	case "darwin":
-		return m.readMac(sys)
-	default:
-		return m.readPC()
+	if runtime.GOOS == "darwin" {
+		return m.readMac(sys, now)
 	}
+	return m.readPC(now)
 }
 
 // ---------- a Mac ----------
 
-func (m *loadMeter) readMac(sys SysInfo) (Load, bool) {
+func (m *loadMeter) readMac(sys SysInfo, now time.Time) (Load, bool) {
+	ns, ok := macGPUTimes()
+	if !ok {
+		return m.readMacByPrograms(sys, now)
+	}
 	l := Load{GPU: -1, CPU: -1, Mem: -1, Others: -1}
-	procs := parseProcs(runOut(3*time.Second, "/bin/ps", "-Axo", "pid=,ppid=,pcpu=,comm="))
-	now, ns := time.Now(), parseGPUTimes(runOut(3*time.Second, "/usr/sbin/ioreg", "-r", "-l", "-w", "0", "-c", "AGXDeviceUserClient"))
+	cpu := readCPU()
+	l.CPU = cpu.since(m.cpu)
+	was, at := m.gpuNS, m.gpuAt
+	m.cpu, m.gpuNS, m.gpuAt = cpu, ns, now
+	switch {
+	case len(ns) > 0 && was == nil:
+		return l, false // the first look
+	case len(ns) > 0:
+		l.GPU, l.Others = gpuShares(was, ns, now.Sub(at), chimerasAmong(working(was, ns), os.Getpid(), procs()))
+	default: // a Mac whose driver doesn't say who: how busy it is now
+		l.GPU, m.moment = macGPUBusy(), true
+	}
+	l.Mem = percent(macMemUsed(), sys.RAMGB*(1<<30))
+	return l, true
+}
+
+// readMacByPrograms asks macOS's own programs, where macOS can't be asked directly (load_darwin.go).
+func (m *loadMeter) readMacByPrograms(sys SysInfo, now time.Time) (Load, bool) {
+	l := Load{GPU: -1, CPU: -1, Mem: -1, Others: -1}
+	procs := parseProcs(runOut(3*time.Second, "/bin/ps", "-Axo", "pid=,ppid=,pcpu=,ucomm="))
+	ns := parseGPUTimes(runOut(3*time.Second, "/usr/sbin/ioreg", "-r", "-l", "-w", "0", "-c", "AGXDeviceUserClient"))
 	was, at := m.gpuNS, m.gpuAt
 	m.gpuNS, m.gpuAt = ns, now
 	switch {
@@ -154,7 +338,7 @@ func (m *loadMeter) readMac(sys SysInfo) (Load, bool) {
 	case len(ns) > 0:
 		l.GPU, l.Others = gpuShares(was, ns, now.Sub(at), chimeraPIDs(procs, os.Getpid()))
 	default: // a Mac whose driver doesn't say who: how busy it is now
-		l.GPU = parseGPUBusy(runOut(3*time.Second, "/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"))
+		l.GPU, m.moment = parseGPUBusy(runOut(3*time.Second, "/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator")), true
 	}
 	if len(procs) > 0 {
 		sum := 0.0
@@ -211,11 +395,48 @@ func chimeraPIDs(ps []proc, self int) map[int]bool {
 	}
 	add(self)
 	for _, p := range ps {
-		if n := strings.ToLower(strings.TrimSuffix(p.name, ".exe")); n == "ollama" || strings.HasPrefix(n, "ollama_") {
+		if isOllama(p.name) {
 			add(p.pid)
 		}
 	}
 	return ours
+}
+
+func isOllama(name string) bool {
+	n := strings.ToLower(strings.TrimSuffix(name, ".exe"))
+	return n == "ollama" || strings.HasPrefix(n, "ollama_")
+}
+
+// chimerasAmong is chimeraPIDs for a few programs: which of pids is Chimera, Ollama or something one of
+// them started, asking (of gives a program's parent and name) only about them and those above them.
+func chimerasAmong(pids []int, self int, of func(pid int) (ppid int, name string, ok bool)) map[int]bool {
+	ours := map[int]bool{}
+	var is func(pid, deep int) bool
+	is = func(pid, deep int) bool {
+		if pid == self {
+			return true
+		}
+		if known, ok := ours[pid]; ok || pid <= 1 || deep > 64 {
+			return known
+		}
+		ppid, name, ok := of(pid)
+		ours[pid] = ok && (isOllama(name) || is(ppid, deep+1))
+		return ours[pid]
+	}
+	for _, pid := range pids {
+		ours[pid] = is(pid, 0)
+	}
+	return ours
+}
+
+// working is the programs that used the GPU between two looks.
+func working(was, now map[int]uint64) (pids []int) {
+	for pid, n := range now {
+		if n > was[pid] {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }
 
 var (
@@ -300,36 +521,60 @@ func vmStatUsed(out string) float64 {
 
 // ---------- a PC ----------
 
-func (m *loadMeter) readPC() (Load, bool) {
+func (m *loadMeter) readPC(now time.Time) (Load, bool) {
 	l := Load{GPU: -1, CPU: -1, Mem: -1, Others: -1}
-	busy, total, ok := cpuTicks()
-	was, wasTotal, polled := m.cpuBusy, m.cpuTotal, m.cpuPolled
-	m.cpuBusy, m.cpuTotal, m.cpuPolled = busy, total, ok
-	if ok && !polled {
+	was := m.cpu
+	m.cpu, m.moment = readCPU(), true
+	if m.cpu.known && !was.known {
 		return l, false // the first look
 	}
-	if ok && total > wasTotal && busy >= was {
-		l.CPU = percent(float64(busy-was), float64(total-wasTotal))
-	}
+	l.CPU = m.cpu.since(was)
 	l.Mem = memInUse()
 	if nvidiaAsleep("/sys/bus/pci/devices") {
 		l.GPU, l.Others = 0, 0
 	} else if g, ok := parseNvidia(runOut(4*time.Second, "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader,nounits")); ok {
 		l.GPU, l.VRAM, l.Temp = g.GPU, g.VRAM, g.Temp
-		if by := parseNvidiaUsers(runOut(5*time.Second, "nvidia-smi", "pmon", "-c", "1", "-s", "u")); by != nil {
-			ours := chimeraPIDs(parseProcs(runOut(3*time.Second, "ps", "-eo", "pid=,ppid=,pcpu=,comm=")), os.Getpid())
-			rest := 0
-			for pid, n := range by {
-				if !ours[pid] {
-					rest += n
-				}
-			}
-			l.Others = min(rest, 100)
-		}
+		l.Others = m.nvidiaOthers(g.GPU, now)
 	} else if g, v, ok := amdLinuxLoad("/sys/class/drm"); ok {
 		l.GPU, l.VRAM = g, v
 	}
 	return l, true
+}
+
+// nvidiaOthers is how much of an NVIDIA card programs other than Chimera's use, -1 when its driver
+// doesn't say. It asks nothing of a card that does nothing, and a driver that never says (Windows', and
+// some laptops') only every ten minutes.
+func (m *loadMeter) nvidiaOthers(gpu int, now time.Time) int {
+	if gpu == 0 {
+		m.quiet++
+		return 0
+	}
+	m.quiet = 0
+	if now.Before(m.askUsers) {
+		return -1
+	}
+	by := parseNvidiaUsers(runOut(5*time.Second, "nvidia-smi", "pmon", "-c", "1", "-s", "u"))
+	if by == nil {
+		if m.noUsers++; m.noUsers >= 3 {
+			m.askUsers = now.Add(10 * time.Minute)
+		}
+		return -1
+	}
+	m.noUsers = 0
+	var users []int
+	for pid, n := range by {
+		if n > 0 {
+			users = append(users, pid)
+		}
+	}
+	ours := chimerasAmong(users, os.Getpid(), procs())
+	rest := 0
+	for _, pid := range users {
+		if !ours[pid] {
+			rest += by[pid]
+		}
+	}
+	return min(rest, 100)
 }
 
 // nvidiaAsleep says whether a Linux laptop has put its NVIDIA card to sleep. It has nothing to do then,
@@ -446,6 +691,21 @@ func parseProcStat(out string) (busy, total uint64, ok bool) {
 		}
 	}
 	return busy, total, true
+}
+
+// parseProcPidStat reads Linux's /proc/<pid>/stat: a program's parent and its name, which may hold
+// anything, brackets and spaces too.
+func parseProcPidStat(out string) (ppid int, name string, ok bool) {
+	from, to := strings.IndexByte(out, '('), strings.LastIndexByte(out, ')')
+	if from < 0 || to < from {
+		return 0, "", false
+	}
+	f := strings.Fields(out[to+1:]) // its state, then its parent
+	if len(f) < 2 {
+		return 0, "", false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	return ppid, out[from+1 : to], err == nil
 }
 
 // parseMeminfo reads Linux's /proc/meminfo: how much of the memory programs couldn't have, -1 when
