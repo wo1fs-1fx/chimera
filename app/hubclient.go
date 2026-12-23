@@ -257,7 +257,7 @@ func (c *HubClient) Events(ctx context.Context, id string, fn func(hubEvent) boo
 		return &apiError{Status: resp.StatusCode, Msg: e.Error}
 	}
 	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64*1024), 32<<20)
+	sc.Buffer(make([]byte, 64*1024), pluginFileMax/3*4+(1<<20)) // a Head's file is one line, a third longer than the file
 	var data strings.Builder
 	for sc.Scan() {
 		line := sc.Text()

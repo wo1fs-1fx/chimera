@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -204,5 +208,33 @@ func TestAnOlderComputersWordsAreTakenAsTheyCome(t *testing.T) {
 	}
 	if got, _, _ := r.has(); got != "ha ha " {
 		t.Errorf("the hub has %q", got)
+	}
+}
+
+// The biggest file a Head may give back reaches the one who asked for it.
+func TestTheBiggestFileOfAHeadArrives(t *testing.T) {
+	made := bytes.Repeat([]byte{'x', 0, 200}, pluginFileMax/3)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, ev := range []hubEvent{{Type: "file", File: &StepFile{Name: "castle.glb", MIME: "model/gltf-binary", Bytes: len(made), Data: made}}, {Type: "done"}} {
+			b, _ := json.Marshal(ev)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+	}))
+	defer srv.Close()
+	c, err := NewHubClient(srv.URL, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	done := false
+	err = c.Events(context.Background(), "s1", func(ev hubEvent) bool {
+		if ev.File != nil {
+			got = ev.File.Data
+		}
+		done = ev.Type == "done"
+		return !done
+	})
+	if err != nil || !done || !bytes.Equal(got, made) {
+		t.Errorf("%v; done %v; %d of %d bytes", err, done, len(got), len(made))
 	}
 }
