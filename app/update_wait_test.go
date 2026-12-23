@@ -401,6 +401,7 @@ func TestTheHostWaitsForTheNetworksWork(t *testing.T) {
 	fx2 := r.app(t, stampA)
 	r.join(t, fx2, "FX2")
 	r.put(t, r.host, stampB)
+	updateQuiet = 1500 * time.Millisecond
 	r.hub.mu.Lock()
 	r.hub.steps["s1"] = &hubStep{ID: "s1", Status: "running"}
 	r.hub.mu.Unlock()
@@ -412,7 +413,6 @@ func TestTheHostWaitsForTheNetworksWork(t *testing.T) {
 		return st.State == updWaiting && st.Waiting[0] == "the network it hosts is working on 1 step"
 	})
 	// A long task's next step comes a moment after the one before.
-	updateQuiet = 1500 * time.Millisecond
 	set := func(status string) {
 		r.hub.mu.Lock()
 		r.hub.steps["s1"].Status = status

@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="cable.css">
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="ask.css">
+<link rel="stylesheet" href="updates.css">
 </head>
 <body>
 
@@ -109,6 +110,7 @@
           <button type="button" class="btn quiet more-btn" data-adv="network" aria-pressed="false" title="Advanced: the address and invite code for joining"><span data-chi="sliders"></span><span>Advanced</span></button>
         </div>
         <div id="invite" class="invite adv" hidden></div>
+        <div class="updates" id="updates" hidden></div>
         <div class="rack" id="rack"></div>
       </section>
 
@@ -492,6 +494,7 @@
         <div class="row"><span>Data folder</span><button class="btn" id="btn-open-folder">Open folder</button></div>
         <p class="fine mono" id="data-dir"></p>
         <div class="row"><span id="version"></span><button class="btn danger" id="btn-quit">Quit Chimera</button></div>
+        <p class="fine" id="upd-app" hidden></p>
       </section>
     </div>
   </section>
@@ -664,6 +667,7 @@
 <script src="app.js"></script>
 <script src="asset-tools.js"></script>
 <script src="cable.js"></script>
+<script src="updates.js"></script>
 <script src="phone.js"></script>
 <script src="window.js"></script>
 </body>

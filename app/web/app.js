@@ -164,6 +164,7 @@ function render() {
   renderBar();
   renderDeck();
   renderRack();
+  if (typeof renderUpdates === "function") renderUpdates(); // updates.js
   renderHelp();
   renderMine();
   renderModels();
@@ -407,7 +408,7 @@ function unitHTML(d, icon = chi(deviceIcon(d), "unit-ic")) {
     <div class="who"><div class="name" title="${esc(d.name)}"><span class="led ${s.led}"></span><span class="nm">${esc(d.name)}</span><span class="load" data-load="${esc(d.id)}"></span></div><div class="owner">${me ? '<span class="you">This computer</span>, ' : ""}${esc(d.owner)}</div>${typeof cableTag === "function" ? cableTag(d) : ""}</div>
     <div class="hw">${hw ? `<b title="${esc(hw.main)}">${esc(hw.main)}</b>${esc(hw.sub)}` : ""}${bestForLine(d)}</div>
     <div class="slots">${slots}</div>
-    <div class="status ${s.cls}">${esc(s.text)}${away ? `<span class="elsewhere" title="Something that isn't the network's work is using its graphics, so steps go to a free computer first, and to this one when it's the only one or much the better">${esc(away)}</span>` : ""}${d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : ""}</div>
+    <div class="status ${s.cls}">${esc(s.text)}${away ? `<span class="elsewhere" title="Something that isn't the network's work is using its graphics, so steps go to a free computer first, and to this one when it's the only one or much the better">${esc(away)}</span>` : ""}${(typeof updateSlot === "function" ? updateSlot : (_, was) => was)(d, d.app_version && S.version && d.app_version !== S.version ? `<span class="ver" title="Everyone should run the same Chimera version">Chimera ${esc(d.app_version)}</span>` : "")}</div>
   </div>`;
 }
 
@@ -1121,6 +1122,7 @@ function renderNetworkSettings() {
     html += `<p class="fine">Not in a network.</p><div class="btn-row"><button class="btn primary" data-act="host">Host a network</button><button class="btn" data-act="join">Join a network</button></div>`;
     if (h.error) html += `<p class="fine" style="color:var(--brick)">${esc(h.error)}</p>`;
   }
+  if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
   // Pool address: a hub every device joins on its own, from any network.
   html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
     <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (your Studio over Tailscale works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;

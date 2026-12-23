@@ -1,0 +1,10 @@
+/* updates.css: a newer Chimera for the network's computers (updates.js). */
+.updates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; color: var(--pewter); font-size: 13px; }
+.updates[hidden] { display: none; }
+.updates .uw { min-width: 0; overflow-wrap: anywhere; }
+.unit .status .upd .uw { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; line-height: 1.35; }
+.unit .status .upd .btn.small { min-height: 24px; padding: 2px 9px; margin-top: 4px; font-size: 12px; }
+.unit .status .upd .link.small { margin-top: 2px; }
+.unit .status .upd:is([data-state="asked"], [data-state="downloading"], [data-state="checking"], [data-state="restarting"], [data-state="updated"]) { color: var(--ice); }
+.unit .status .upd:is([data-state="failed"], [data-state="gone"]) { color: var(--brick); }
+#upd-app .btn, #upd-app .link { margin-left: 10px; }
