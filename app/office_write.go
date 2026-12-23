@@ -49,13 +49,14 @@ type madeDoc struct {
 
 // docMaker makes one document: it finds its pictures, and remembers what couldn't go in.
 type docMaker struct {
-	ctx    context.Context
-	ts     *toolSet
-	near   string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
-	pics   map[string]*docPic
-	marked bool // what it's made from is Markdown, whatever it begins with
-	n      int
-	notes  []string
+	ctx      context.Context
+	ts       *toolSet
+	near     string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
+	pics     map[string]*docPic
+	marked   bool // what it's made from is Markdown, whatever it begins with
+	untagged bool // a PDF without the tags a screen reader goes by: a long table's take ten times its room
+	n        int
+	notes    []string
 }
 
 // docPic is a picture as it goes into a document.

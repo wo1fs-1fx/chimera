@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,11 +44,32 @@ func (m *docMaker) pdfDocument(content string) (*madeDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := m.printPage(page, "", "")
+	d, err := m.printPage(page+tableFit(), "", "")
 	if err == nil {
 		d.is += holdsWords(n)
 	}
 	return d, err
+}
+
+// tableFit gives the tables of a document's page that are wider than its lines smaller letters, until they fit: on
+// paper what stands past the edge is cut off.
+func tableFit() string {
+	wide := 8.5
+	if !letterPaper() {
+		wide = 8.27
+	}
+	return fmt.Sprintf(`<script>(() => {
+  const look = document.body.style;
+  look.cssText = "max-width: none; margin: 0; padding: 0; width: %.2fin"; // as on paper
+  for (const t of document.querySelectorAll("table")) {
+    const line = document.createElement("div"), wide = (x) => x.getBoundingClientRect().width;
+    t.before(line);
+    let size = parseFloat(getComputedStyle(t).fontSize);
+    for (let k = 0; k < 9 && wide(t) > wide(line) + 0.5; k++) t.style.fontSize = (size *= wide(line) / wide(t) * 0.99) + "px";
+    line.remove();
+  }
+  look.cssText = "";
+})()</script>`, wide-2*0.9)
 }
 
 // printPage prints a page, or a page file in a folder (its path there).
@@ -58,9 +81,9 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 			return m.ctx.Err()
 		}
 		if ctx.Err() != nil {
-			return errors.New("printing it took over " + durWords(pdfPrintTime) + ", so it was stopped")
+			err = errors.New("printing it took over " + durWords(pdfPrintTime) + ", so it was stopped")
 		}
-		return err
+		return heavyOr(ctx, err)
 	}
 	if chromePath() == "" {
 		return nil, errors.New(noChromePDF + getChrome() + ". Write it as .docx or .html instead")
@@ -70,6 +93,8 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 		return nil, stopped(errors.New(why + ". Write it as .docx or .html instead"))
 	}
 	defer r.stop()
+	ctx, done := r.light(ctx)
+	defer done()
 	log, err := r.show(ctx, html, file, folder)
 	defer r.cur.Store(nil)
 	if err != nil {
@@ -85,7 +110,7 @@ await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 		wide, high = 8.27, 11.69
 	}
 	res, err := r.cc.call(ctx, "Page.printToPDF", map[string]any{"printBackground": true, "preferCSSPageSize": true, "paperWidth": wide, "paperHeight": high,
-		"marginTop": 0.5, "marginBottom": 0.5, "marginLeft": 0.5, "marginRight": 0.5, "generateTaggedPDF": true, "generateDocumentOutline": true, "transferMode": "ReturnAsStream"})
+		"marginTop": 0.5, "marginBottom": 0.5, "marginLeft": 0.5, "marginRight": 0.5, "generateTaggedPDF": !m.untagged, "generateDocumentOutline": true, "transferMode": "ReturnAsStream"})
 	var out struct {
 		Stream string `json:"stream"`
 	}
@@ -142,6 +167,57 @@ await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 		is = "a PDF of " + countOf(n, "page", "pages")
 	}
 	return &madeDoc{data: data, is: is}, nil
+}
+
+// printMemory is the most the hidden Chrome may hold for a page that's printed or drawn, all of its programs together:
+// a page from anywhere asks for as much as it likes, and a long table for more than there is. Tests set less.
+var printMemory int64 = 4 << 30
+
+type tooHeavy struct{ most int64 }
+
+func (e tooHeavy) Error() string {
+	return "the hidden Chrome took over " + humanBytes(e.most) + " of memory for it, so it was stopped: make it in smaller parts"
+}
+
+// heavyOr is why work on a page came to nothing: that it was too heavy, when it was.
+func heavyOr(ctx context.Context, err error) error {
+	var heavy tooHeavy
+	if errors.As(context.Cause(ctx), &heavy) {
+		return heavy
+	}
+	return err
+}
+
+// light watches what Chrome holds while a page is worked on, and ends it when that's too much (tooHeavy, as the
+// context's cause). Windows has no quick way to tell.
+func (r *pageRig) light(ctx context.Context) (context.Context, func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	if runtime.GOOS == "windows" {
+		return ctx, func() { end(nil) }
+	}
+	group := strconv.Itoa(r.h.cmd.Process.Pid)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(400 * time.Millisecond):
+			}
+			held := int64(0)
+			for _, l := range strings.Split(runOut(3*time.Second, "ps", "-axo", "pgid=,rss="), "\n") {
+				if f := strings.Fields(l); len(f) == 2 && f[0] == group {
+					kb, _ := strconv.ParseInt(f[1], 10, 64)
+					held += kb << 10
+				}
+			}
+			if held > printMemory {
+				end(tooHeavy{printMemory})
+				killGroup(r.h.cmd)
+				return
+			}
+		}
+	}()
+	return ctx, func() { end(nil) }
 }
 
 // show opens a page in the hidden Chrome, or a page file in a folder (its path there), and waits until it has loaded.
