@@ -372,17 +372,24 @@ func fetchHydraPart(ctx context.Context, dir string, p hydraPart, prog *dlProgre
 // pushHydra gives Ollama the parts as the one file they make.
 func pushHydra(ctx context.Context, oc *OllamaClient, dir string, off HelperOffer) error {
 	var parts []io.Reader
+	var files []*os.File
+	shut := func() {
+		for _, f := range files {
+			f.Close()
+		}
+	}
+	defer shut()
 	for _, p := range hydraRelease.Parts {
 		f, err := os.Open(filepath.Join(dir, p.Name))
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		parts = append(parts, f)
+		files, parts = append(files, f), append(parts, f)
 	}
 	sum := &hashReader{r: io.MultiReader(parts...), h: sha256.New(), left: off.Size}
 	err := oc.PushBlob(ctx, off.Digest, sum, off.Size)
 	if got, whole := sum.sum.Load().(string); whole && "sha256:"+got != off.Digest {
+		shut() // Windows removes no open file
 		hydraRelease.drop(dir)
 		return errBadDownload{"Its two files don't make Hydra 1.0 as it was published, so they were thrown away. Try again."}
 	}
