@@ -530,8 +530,8 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	c.mu.Lock()
 	run := c.run
 	c.mu.Unlock()
-	run.dog.Process.Kill() // the watchdog aside, as where there's none
-	run.pipe.Close()       // as when Chimera dies
+	run.watch.stop() // the watchdog aside, as where there's none
+	run.pipe.Close() // as when Chimera dies
 	pidGone(t, pids[0], 5*time.Second)
 
 	at := make(chan bool, 1)
