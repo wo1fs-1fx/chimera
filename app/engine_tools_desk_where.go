@@ -1049,7 +1049,7 @@ func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 		who = "the model"
 	}
 	at, base := askPath(tellPath(need.What)), askName(filepath.Base(need.What))
-	if diskTop(need.What) {
+	if diskTop(need.What) && !alone {
 		base = "the disk " + base
 	}
 	var a Ask
@@ -1169,6 +1169,17 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 	for level := []string{root}; len(level) > 0; {
 		var next []string
 		for _, dir := range level {
+			if up := filepath.Dir(dir); macAsksToo(dir) && (holdsHome(up) || !macAsksToo(up)) {
+				t := time.Now() // macOS may ask about this one: what the person takes to answer isn't the walk's time
+				if ts.opens(ctx, dir) != nil {
+					if ctx.Err() != nil {
+						return true
+					}
+					more = true
+					continue
+				}
+				until = until.Add(time.Since(t))
+			}
 			entries, _ := os.ReadDir(dir)
 			for _, e := range entries {
 				if n++; n > walkNamesMax || n%256 == 0 && (time.Now().After(until) || ctx.Err() != nil) {
@@ -1191,7 +1202,7 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 		}
 		level = next
 	}
-	return false
+	return more
 }
 
 // nearHere is what to say of a name that isn't there: the same name in a folder inside, else names like it.

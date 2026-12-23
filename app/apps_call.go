@@ -699,7 +699,7 @@ func (c *appCall) newName(p *appParam, given string) string {
 
 // inQuotes is a value of the model's in a question: on one line, cut short, in quotes.
 func inQuotes(s string, most int) string {
-	return "“" + strings.NewReplacer("“", "", "”", "").Replace(shortLine(s, most)) + "”"
+	return "“" + strings.NewReplacer("“", "", "”", "", "„", "", "‟", "", `"`, "'").Replace(shortLine(s, most)) + "”"
 }
 
 // orList is "a, b or c".
