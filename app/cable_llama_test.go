@@ -319,7 +319,7 @@ func TestGettingLlamaCppThatDoesntGoThrough(t *testing.T) {
 		t.Fatalf("two at once, by the page: %d", code)
 	}
 	a.cable.StopJob()
-	if done := waitCableJob(t, a, j.ID); done.State != "stopped" || inFolder() != archive+".incomplete" {
+	if done := waitCableJob(t, a, j.ID); done.State != "stopped" || done.Error != "Stopped. What was downloaded stays, and Get llama.cpp goes on from there." || inFolder() != archive+".incomplete" {
 		t.Fatalf("stopped: %+v, %q", done, inFolder())
 	}
 	close(h.slow)

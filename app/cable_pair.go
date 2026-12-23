@@ -826,6 +826,9 @@ func (c *CableManager) finishJob(j *CableJob, ctx context.Context, result, path 
 		j.State, j.Result, j.Path = "done", result, path
 	case ctx.Err() != nil:
 		j.State, j.Error = "stopped", "Stopped. What was copied stays, and a copy started again goes on from there."
+		if j.Kind == "release" {
+			j.Error = "Stopped. What was downloaded stays, and Get llama.cpp goes on from there."
+		}
 	default:
 		j.State, j.Error = "failed", err.Error()
 	}
