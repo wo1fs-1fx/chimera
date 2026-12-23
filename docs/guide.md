@@ -73,9 +73,10 @@ Download the file for your system from the [latest release](https://github.com/w
 </details>
 
 <details>
-<summary><b>Linux: Ollama, and keeping Chimera running</b></summary>
+<summary><b>Linux: the window, Ollama, and keeping Chimera running</b></summary>
 
-- **Ollama.** Install it with `curl -fsSL https://ollama.com/install.sh | sh`, then check it can really run a model, not just answer: `ollama run qwen3.5:9b hi` should reply. An error such as `llama-server binary not found` means the install stopped half-way (it downloads over 1.5 GB), so run the installer again.
+- **Ollama.** There's nothing to install: Chimera downloads its own when there's none. If you have it from Ollama's own installer, running as a system service, Chimera uses that one. (Check that it can really run a model, not just answer: `ollama run qwen3.5:9b hi` should reply. An error such as `llama-server binary not found` means its install stopped half-way.)
+- **A window of its own.** Chimera draws it with the system's web view, which Ubuntu's desktop comes with (the package `gir1.2-webkit2-4.1`, or the newer `gir1.2-webkit-6.0`). Without either, the window opens in Chrome, Edge or your browser, and **Settings** there names the package to install. The first time the window opens, Chimera is put among your apps.
 - **Start with the computer.** For a computer that lends all the time, run Chimera as a user service. It then starts at boot, before anyone logs in, and restarts if it stops:
 
   ```bash
@@ -107,7 +108,7 @@ Models run in [Ollama](https://ollama.com), and Chimera looks after that by itse
 - **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
 - **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it.
 
-**Settings → Lending** has the switch for it. An Ollama on another address (**Settings → Ollama's address**) is only used, never started.
+**Settings → Advanced → Ollama** has the switch for it (**Use Chimera's own Ollama**), and says which one is running. An Ollama on another address, set there too, is only used, never started.
 
 ### 2. Set up this computer
 
@@ -178,7 +179,7 @@ Six tabs run along the top.
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
-| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves; with no limit set, a reply still stops once it has filled the model's window, so a model that repeats itself can't run on for minutes), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
+| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves; with no limit set, a reply still stops once it has filled the model's window, so a model that repeats itself can't run on for minutes), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama. |
 
 **The message box in Chat:**
 
@@ -224,7 +225,7 @@ Drag the edge of your chat list or of Session to make it wider or narrower (doub
 
 **How busy each computer is.** On **Network**, a graphics card and a chip beside a computer's name show how hard its graphics and its processor are working. Each fills up as its number grows, and turns orange past 65% and red past 75%. Point at one for the rest: how much of the graphics is another program's work (a game or a Blender render, say), how full its memory is, and how hot its card runs when the card says. A computer where something other than the pool's work takes half of the graphics or more says **Busy with other work** (or **own work**: a chat there), and so does one whose processor is kept more than half busy by its own programs while no work of the pool's runs there. New work goes to a free computer first: chats with **Best available**, long tasks, and the jobs an engine hands out. The busy one still gets work when no other computer can do it, or when its model is much the bigger, so press **Disconnect** there to keep it to yourself. Computers send each other only these numbers, never which programs are open. On Windows and with AMD cards Chimera can't tell whose work the graphics are doing. A computer on an older Chimera shows no numbers.
 
-**Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether Chimera opens Ollama when you connect, and whether it connects when it starts.
+**Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether models leave memory when you disconnect, and whether Chimera connects when it starts.
 
 ## On your phone
 
@@ -321,7 +322,7 @@ Results come back into your chat with a **Save** link. Meshes download as GLB; o
 1. Open **Settings → Heads → Open heads folder** (`~/Library/Application Support/Chimera/plugins/` on a Mac, `%AppData%\Chimera\plugins\` on Windows, `~/.config/Chimera/plugins/` on Linux).
 2. Copy the Head's folder in. (Internally a Head is a *plugin*: its folder holds a `plugin.json`.)
 3. Within a minute it appears under **Settings → Heads**. If it says *Can't run here*, the note says what's missing, usually a server to start or a program to install.
-4. Leave **Let the pool use my Heads** on and press **Connect**. Ollama must be running with at least one model you lend, because a model on the Head's computer reads each job's settings out of the request. A small fast one is plenty.
+4. Leave **Let the pool use my Heads** on and press **Connect**. The computer also needs at least one model it lends, because a model there reads each job's settings out of the request. A small fast one is plenty.
 
 ### Make a Head without code
 
@@ -763,7 +764,7 @@ To use everything the host has (its engines, its Heads and the other computers' 
 
 In order, most common first:
 
-1. **Same version?** The version is beside the logo at the top left. If a computer shows an older one than you installed, open the new app once more; it replaces the old one.
+1. **Same version?** The version is beside the logo at the top left. If a computer shows an older one than you installed, open the new app once more; it replaces the old one (after asking, when the old one is in the middle of something).
 2. **macOS Local Network permission.** System Settings → Privacy & Security → **Local Network** → Chimera must be on, on every Mac. If Chimera isn't listed, quit it from Settings, open it again and say **Allow** to the prompt.
 3. **Same Wi-Fi, really?** Some routers put 2.4 GHz and 5 GHz on separate networks, or have a guest or isolated mode that stops devices talking to each other. From the other computer, open `http://<host's address>:7480/v1/ping` in a browser. The host's address is under **Settings → Network → Addresses** on the host. You should see `{"app":"chimera-hub"…}`. If that page doesn't load, it's the network, not Chimera. Try a different Wi-Fi, or join by typing the address and invite code (**Settings → Network → Join a network**).
 4. **Firewall.** See the warnings under [Setting up](#setting-up).
@@ -774,7 +775,7 @@ In order, most common first:
 <details>
 <summary><b>Chimera says Ollama isn't running</b></summary>
 
-Chimera starts an Ollama of its own when none is running, so you should see this only when that's switched off (**Settings → Lending**), when it's told to use another address, or when Ollama won't start. **Network** then says why, and has a button to try again. Two usual causes: another program is using port 11434, or the models are on an external drive that macOS is asking you about (click **Allow**). Ollama's own log is `ollama/ollama.log` in Chimera's data folder.
+Chimera starts an Ollama of its own when none is running, so you should see this only when that's switched off (**Settings → Advanced → Ollama**), when it's told to use another address, or when Ollama won't start. **Network** then says why, and has a button to try again. Two usual causes: another program is using port 11434, or the models are on an external drive that macOS is asking you about (click **Allow**). Ollama's own log is `ollama/ollama.log` in Chimera's data folder.
 
 </details>
 
@@ -790,7 +791,7 @@ Only some models see pictures: in **Models**, a model that does says *sees pictu
 
 Ollama answers but can't start a model, so this computer would only fail the steps it was sent. Chimera checks by loading your smallest model for a moment whenever Ollama starts, and again when a step fails here. The message quotes Ollama's own error. The usual causes:
 
-- **An Ollama install that stopped half-way**, such as `llama-server binary not found`: install Ollama again.
+- **An Ollama install that stopped half-way**, such as `llama-server binary not found`: install that Ollama again, or remove it and Chimera uses its own.
 - **An NVIDIA driver update waiting for a restart**: restart the computer.
 
 Lending resumes by itself within a couple of minutes of Ollama working again.
@@ -844,11 +845,12 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 **Limits today.**
 
-- Macs: Apple silicon only, macOS 13 or newer. Chimera's window is a local web page (in a Chrome or Edge app window, or your browser), not a native window.
+- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14; on 13, install Ollama's own app.
+- On Windows Chimera's window is still an app window of Edge or Chrome (or your browser), not one of its own.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.
 - Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
 - Heads: one picture per message; long tasks don't call Heads yet.
-- Chimera downloads Ollama models, Blender and its own picture and 3D tools when you ask for them (**Models → Browse**). It finds and links other tools, such as ComfyUI, but doesn't install them.
+- Chimera downloads models, Blender and its picture and 3D tools, a ComfyUI of its own among them, when you ask for them (**Models → Browse**). It finds and links other tools you have, but doesn't install them.
 - Pages built from some skills load their library from jsDelivr when they open (three.js for the 3D ones, Matter.js for the physics sandbox, ECharts for charts), so those need the internet.
 - The library stores text (code, scripts, lessons), not generated meshes or images.
 
