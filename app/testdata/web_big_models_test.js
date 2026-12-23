@@ -268,7 +268,7 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   const drawOwned = new Function("S", "$", "setHTML", "setText", "ollamaWords", `${helpers}\n${line("const plural = ")}\n${fn("renderOwned")}\nrenderOwned();`);
   const owned = (engines_say) => { const b = {}; drawOwned({ ollama: { status: "stopped" }, engines: [{ id: "fake", name: "Fake", status: "stopped" }], engines_say }, () => b, (e, x) => { e.html = x; }, () => {}, () => ""); return b.html; };
   h = owned("“<b>” in engines.json is left out: it has no command.");
-  ok(h.startsWith('<p class="blank">“&lt;b&gt;” in engines.json is left out: it has no command.</p><div class="own">') && count(h, "engines.json") === 1, h);
+  ok(h.startsWith('<p class="own-say">“&lt;b&gt;” in engines.json is left out: it has no command.</p><div class="own">') && count(h, "engines.json") === 1, h);
   ok(owned().startsWith('<div class="own">') && !owned().includes("undefined"), owned());
 
   // Where the rest of the page takes it in.
