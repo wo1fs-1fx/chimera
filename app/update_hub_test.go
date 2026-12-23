@@ -341,6 +341,8 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		{"asked, and off", &UpdateStatus{State: updAsked}, "1.3.0", stampA, "", true, false, host, "Updates when it's back", "", "cancel"},
 		{"downloading", &UpdateStatus{State: updDownloading, Done: 42, Total: 99}, "1.3.0", stampA, "", true, true, host, "Downloading 42%", "", "cancel"},
 		{"downloading, on another's page", &UpdateStatus{State: updDownloading, Done: 1, Total: 3}, "1.3.0", stampA, "", true, true, looking, "Downloading 33%", "", ""},
+		{"downloading, and off since", &UpdateStatus{State: updDownloading, Done: 42, Total: 99}, "1.3.0", stampA, "", true, false, host, "Updates when it's back", "", "cancel"},
+		{"waiting, and off since", &UpdateStatus{State: updWaiting, Waiting: []string{"a reply is being written"}}, "1.3.0", stampA, "", true, false, host, "Updates when it's back", "", "cancel"},
 		{"checking", &UpdateStatus{State: updChecking}, "1.3.0", stampA, "", true, true, host, "Checking", "", "cancel"},
 		{"waiting for one thing", &UpdateStatus{State: updWaiting, Waiting: []string{"a reply is being written"}}, "1.3.0", stampA, "", true, true, host, "Waiting: a reply is being written", "as soon as that's over", "cancel"},
 		{"waiting for three", &UpdateStatus{State: updWaiting, Waiting: []string{"a reply is being written", "b", "c"}}, "1.3.0", stampA, "", true, true, host, "Waiting: a reply is being written and 2 more", "a reply is being written; b; c.", "cancel"},
