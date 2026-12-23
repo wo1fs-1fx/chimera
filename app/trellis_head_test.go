@@ -39,7 +39,7 @@ func pythonWith(modules ...string) string {
 }
 
 // runStandInComfy starts the stand-in ComfyUI by itself, as one the person runs, with these model files (folder/name).
-func standInComfy(t *testing.T, models ...string) (url, dir string) {
+func runStandInComfy(t *testing.T, models ...string) (url, dir string) {
 	t.Helper()
 	py := findPython()
 	if py == "" || runtime.GOOS == "windows" {
@@ -128,7 +128,7 @@ func TestTheTrellisHeadsJob(t *testing.T) {
 	if py == "" {
 		t.Skip("no Python with Pillow and numpy here (CHIMERA_TEST_PYTHON names one)")
 	}
-	url, dir := standInComfy(t)
+	url, dir := runStandInComfy(t)
 	job := filepath.Join("..", "heads", "trellis-3d", "job.py")
 	if !fileExists(job) {
 		t.Skip("no heads/ here")
@@ -404,7 +404,7 @@ func TestWhatTheHeadsSayTheyNeed(t *testing.T) {
 	}
 
 	// One the person runs, with what the Head needs.
-	url, _ := standInComfy(t, files("trellis")...)
+	url, _ := runStandInComfy(t, files("trellis")...)
 	if s := probe("trellis-3d", "COMFYUI_URL="+url, "TRELLIS3D_PYTHON="+py); !s.Have || s.ComfyUI {
 		t.Errorf("on the person's own: %+v", s)
 	}
@@ -425,7 +425,7 @@ func TestWhatTheHeadsSayTheyNeed(t *testing.T) {
 			some = append(some, f)
 		}
 	}
-	url, _ = standInComfy(t, some...)
+	url, _ = runStandInComfy(t, some...)
 	scene[0] = "COMFYUI_URL=" + url
 	if s := probe("room-3d", scene...); !s.Have || s.ComfyUI {
 		t.Errorf("the scenes on the person's own, without the model that draws small things: %+v", s)

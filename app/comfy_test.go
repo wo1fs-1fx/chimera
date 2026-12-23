@@ -152,7 +152,7 @@ print(json.dumps({"ok": True, "summary": json.dumps({"client": comfy.CLIENT, "ow
 	}
 }
 
-type comfySeen struct {
+type comfySaw struct {
 	Client, Own string
 	Seen        struct {
 		Asked [][]json.RawMessage
@@ -173,10 +173,10 @@ func (r *comfyRig) ask(ctx context.Context, id, job string, told func(string)) p
 	})
 }
 
-func (r *comfyRig) mustAsk(t *testing.T, id, job string) comfySeen {
+func (r *comfyRig) mustAsk(t *testing.T, id, job string) comfySaw {
 	t.Helper()
 	res := r.ask(context.Background(), id, job, nil)
-	var s comfySeen
+	var s comfySaw
 	if !res.OK || json.Unmarshal([]byte(res.Summary), &s) != nil {
 		t.Fatalf("the Head said %+v", res)
 	}
@@ -198,7 +198,7 @@ func TestAHeadGetsChimerasOwnComfyUI(t *testing.T) {
 	var said []string
 	in, _ := json.Marshal(map[string]any{"request": `{"seconds": 0}`})
 	res := r.a.runPlugin(context.Background(), "step", "models", in, func(s string, _ float64) { said = append(said, s) })
-	var s comfySeen
+	var s comfySaw
 	if !res.OK || json.Unmarshal([]byte(res.Summary), &s) != nil {
 		t.Fatalf("the Head said %+v", res)
 	}
