@@ -460,6 +460,7 @@ func (h *Hub) pluginCandidatesLocked(viewer *hubDevice, query, accepts string, a
 		out = append(out, c)
 	}
 	rankPluginCandidates(out)
+	dustPlace(out, query, func(id string) PluginInfo { return found[id].info })
 	return out
 }
 

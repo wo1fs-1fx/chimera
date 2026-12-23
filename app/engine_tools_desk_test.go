@@ -195,13 +195,13 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 	if again, _ := json.Marshal(req2["tools"]); !bytes.Equal(first, again) || s2.Start.Note != s.Start.Note {
 		t.Fatal("the web switched off changed what an older chat sends")
 	}
-	// A chat that starts now is without the web, and one that starts Offline too.
+	// A chat that starts now is without the web. One that starts Offline has it, for when it goes online.
 	s3, req3 := ask(chatReq{Message: "hello"})
 	if n := toolNamesIn(req3); slices.Contains(n, "web_search") || slices.Contains(n, "read_url") || strings.Contains(s3.Start.Note, "web_search") {
 		t.Fatalf("with the web off: %v", n)
 	}
 	a.updateConfig(func(c *Config) { c.WebOff = false })
-	if _, off := ask(chatReq{Message: "hello", Offline: true}); slices.Contains(toolNamesIn(off), "web_search") {
+	if _, off := ask(chatReq{Message: "hello", Offline: true}); !slices.Contains(toolNamesIn(off), "web_search") {
 		t.Fatalf("a chat that starts Offline: %v", toolNamesIn(off))
 	}
 	// Calling one it hasn't got says so, and which it has.
@@ -900,6 +900,37 @@ func TestNamesAreFoundHoweverTheyreWritten(t *testing.T) {
 }
 
 // Arguments are read as they were meant; what can't be read is answered with how to give it, in plain words.
+// A server that holds a model to the order a list's fields are declared in leaves one written out of turn without
+// its name: on_ for on, "path " for path. (Dec 23 2026)
+func TestFieldsWrittenOutOfTurnKeepTheirNames(t *testing.T) {
+	for _, arg := range []string{"steps", "edits", "changes", "assets", "jobs"} {
+		if len(listFields()[arg]) < 3 {
+			t.Errorf("%s: its fields are %v", arg, listFields()[arg])
+		}
+	}
+	read := func(tool, args string) toolArgs {
+		t.Helper()
+		a, words := readArgs(tool, json.RawMessage(args))
+		if words != "" {
+			t.Fatalf("%s %s: %s", tool, args, words)
+		}
+		return a
+	}
+	same := func(what string, got json.RawMessage, want string) {
+		t.Helper()
+		if string(got) != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	same("a step", read("check_page", `{"path":"a.html","steps":[{"do":"type","text":"Alex","on_":"#name"},{"do":"click","on":"#go"}]}`).Steps,
+		`[{"do":"type","on":"#name","text":"Alex"},{"do":"click","on":"#go"}]`)
+	same("an edit", read("edit_file", `{"path":"a.txt","edits":[{"new_string":"b","old_string2":"a"}]}`).Edits, `[{"new_string":"b","old_string":"a"}]`)
+	same("a change", read("organize_files", `{"changes":[{"do":"move","to":"b/","path ":"a.txt"}]}`).Changes, `[{"do":"move","path":"a.txt","to":"b/"}]`)
+	same("a job", read("start_jobs", `{"jobs":[{"task":"Say hi.","Name_":"hi"}]}`).Jobs, `[{"name":"hi","task":"Say hi."}]`)
+	same("one that has it already", read("organize_files", `{"changes":[{"do":"move","path":"a","path2":"b","to":"c"}]}`).Changes, `[{"do":"move","path":"a","path2":"b","to":"c"}]`)
+	same("one no field is like", read("organize_files", `{"changes":[{"do": "trash", "path":"a", "why1":"old"}]}`).Changes, `[{"do": "trash", "path":"a", "why1":"old"}]`)
+}
+
 func TestArgumentsAreReadAsTheyWereMeant(t *testing.T) {
 	for _, c := range []struct {
 		tool, args string

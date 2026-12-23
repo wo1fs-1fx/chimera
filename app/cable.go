@@ -41,12 +41,13 @@ import (
 
 const (
 	pairListenPort = 7476             // the pair listener, on the cable's own address
-	pairLayersPort = 50052            // the layer server's own default port (another when it's taken)
 	pairPingEvery  = 20 * time.Second // a host tells its helper it still wants the layers
 	pairPingLapse  = 90 * time.Second // a helper whose host hasn't said so for this long lets them go
 	pairPeerEvery  = 10 * time.Second // how often the computer found at the other end is asked again
 	pairProbeEvery = 30 * time.Second // and a computer not found there
 )
+
+var pairLayersPort = 50052 // the layer server's own default port, another when it's taken (a variable, for tests)
 
 // cableSupported: pairs run on Macs with Apple silicon (llama.cpp's Metal build), where a
 // Thunderbolt Bridge joins two computers with no setup at all.
@@ -163,6 +164,7 @@ type CableManager struct {
 	progs    llamaPrograms
 	progsAt  time.Time
 	unfit    map[string]unfitLayers // device id → the layer server there that the llama-server here couldn't use (cable_llama.go)
+	noRPC    string                 // the llama-server here that was built without RPC (programKey)
 	kick     chan struct{}
 	stopping bool
 }
@@ -444,7 +446,7 @@ func (c *CableManager) askAgain() {
 		c.peers[id] = p
 	}
 	c.tried = map[string]time.Time{}
-	c.unfit = nil // a pair whose programs didn't fit may be tried again
+	c.unfit, c.noRPC = nil, "" // a pair whose programs didn't fit may be tried again
 	c.mu.Unlock()
 }
 
@@ -619,6 +621,11 @@ func (c *CableManager) caller(w http.ResponseWriter, r *http.Request) (DeviceVie
 	return DeviceView{}, false
 }
 
+// noAnswer is what a person is told when nothing answers at the other end of the cable.
+func noAnswer(p cablePeerSeen) error {
+	return fmt.Errorf("%s didn't answer over the cable. Is Chimera open there?", p.hello.Name)
+}
+
 // ask sends a request to a computer at the other end of the cable, as this computer.
 func (c *CableManager) ask(ctx context.Context, p cablePeerSeen, method, path string, body any, out any, timeout time.Duration) error {
 	var rd io.Reader
@@ -636,7 +643,7 @@ func (c *CableManager) ask(ctx context.Context, p cablePeerSeen, method, path st
 	defer cl.CloseIdleConnections()
 	resp, err := cl.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s didn't answer over the cable (%v)", p.hello.Name, err)
+		return noAnswer(p)
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

@@ -1299,6 +1299,7 @@ func TestAVMCRecordsATestsStandInBlender(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CHIMERA_TEST_BLENDER", stand)
+	_ = exec.Command(stand).Run() // macOS looks a new program over before its first run, which takes a while on a busy Mac
 	if p, v := vmcFindBlender(); p != stand || v != "5.2.2" {
 		t.Errorf("vmcFindBlender gave %q %q, want the stand-in and 5.2.2", p, v)
 	}

@@ -289,8 +289,11 @@ func TestAComputerTheHubForgotJoinsItAgain(t *testing.T) {
 	other.EnsureAutoJoin(true)
 	srv := httptest.NewServer(other.routes())
 	defer srv.Close()
-	a.updateConfig(func(c *Config) { c.HubAddress = addrOf(srv) })
+	a.updateConfig(func(c *Config) { c.HubAddress, c.HubAddrs = addrOf(srv), nil })
 	before := a.config()
+	a.node.mu.Lock()
+	a.node.lending = true
+	a.node.mu.Unlock()
 	if r.beat(t) || !a.node.hubRefused() {
 		t.Fatal("another network took this computer's token")
 	}
@@ -305,6 +308,18 @@ func TestAComputerTheHubForgotJoinsItAgain(t *testing.T) {
 	other.mu.Unlock()
 	if n != 0 {
 		t.Fatal("the other network has this computer")
+	}
+	// The page says what that hub said, not that lending goes on once it's back; its own hub is taken
+	// where it answers now.
+	if v, _, _, _ := a.node.view(true); v.State != "paused" || !strings.Contains(v.Reason, "Join again with the invite code") {
+		t.Errorf("the page says %q, %q", v.State, v.Reason)
+	}
+	a.updateConfig(func(c *Config) { c.HubAddrs = []HubAddr{{Addr: r.tsAddr, Kind: "lan"}} })
+	if !a.findHubAgain(a.config(), &said) || a.config().HubAddress != r.tsAddr || !r.beat(t) {
+		t.Fatalf("its own hub, at another address, wasn't found: %+v", a.config())
+	}
+	if v, _, _, _ := a.node.view(true); v.State != "connected" {
+		t.Errorf("with its own hub back the page says %q, %q", v.State, v.Reason)
 	}
 }
 
@@ -407,5 +422,31 @@ func TestWhichAddressesAreTailscales(t *testing.T) {
 	}
 	if got := hubVia(Config{HubAddress: "127.0.0.1:7480", Token: "t", Hosting: true}); got != "" {
 		t.Errorf("the host: %q", got)
+	}
+}
+
+// Started while the way it has kept to its hub is dead, a computer looks for another way at once, not at the watch's next
+// look: over Tailscale that was five minutes away, with its network a home address off.
+func TestADeadWayAtTheStartIsNoticedAtOnce(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(func() { a.quitOnce.Do(func() { close(a.quit) }) })
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.HubID, c.SetupDone, c.Owner, c.DeviceName = "127.0.0.1:1", "tok", "hub1", true, "Alex", "FX2"
+	})
+	select { // what the change of settings said
+	case <-a.hubWatch.C():
+	default:
+	}
+	a.node.heartbeat()
+	select {
+	case <-a.hubWatch.C():
+	default:
+		t.Error("the watch wasn't told that the hub doesn't answer")
+	}
+	a.node.heartbeat()
+	select {
+	case <-a.hubWatch.C():
+		t.Error("told again and again")
+	default:
 	}
 }

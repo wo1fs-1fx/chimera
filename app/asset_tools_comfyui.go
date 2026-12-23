@@ -120,10 +120,13 @@ var trellisSpecPC = assetToolSpec{ID: "trellis", Name: trellisSpec.Name, Head: t
 	From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 	What: trellisWhat + " A few minutes a model on a card with 16 GB.", License: comfyLicense}
 
-// comfyWhyNot says why the two rows can't be installed on this computer ("" when they can): PyTorch's builds for a Mac
-// want macOS 14.
-func (a *App) comfyWhyNot(id string) string {
-	if id != "trellis" && id != "scenes" || !strings.HasPrefix(assetPlatform, "darwin/") {
+// comfyWhyNot says why a row can't be installed on this Mac ("" when it can): PyTorch's builds, MLX's (mflux) and
+// onnxruntime's (Hunyuan3D, which the rig Head builds on) want macOS 14. One that works here already does.
+func (a *App) comfyWhyNot(s assetToolSpec) string {
+	if s.Head == "" || !strings.HasPrefix(assetPlatform, "darwin/") {
+		return ""
+	}
+	if p := a.tools.Plugin(s.Head); p != nil && p.Probe.Have {
 		return ""
 	}
 	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
@@ -177,6 +180,15 @@ func comfyCodeThere(dir string) bool {
 func comfyPackagesThere(dir string) bool {
 	b, err := os.ReadFile(pcPackagesMark(dir))
 	return err == nil && strings.TrimSpace(string(b)) == comfyLockSum() && fileExists(pcVenvPython(dir))
+}
+
+// comfyTriedMark is the file that says this ComfyUI has started here once and worked. An install stopped after its
+// packages went in, as its models came, still owes that start.
+func comfyTriedMark(dir string) string { return filepath.Join(dir, "venv", ".chimera-tried") }
+
+func comfyTried(dir string) bool {
+	b, err := os.ReadFile(comfyTriedMark(dir))
+	return err == nil && strings.TrimSpace(string(b)) == comfyTree+" "+comfyLockSum()
 }
 
 // comfyNeed is what one of the two rows would still add.
@@ -309,9 +321,10 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	if err := t.comfyModelFiles(ctx, comfyModels[id], p, r); err != nil {
 		return err
 	}
-	if !fresh || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
+	if id != "trellis" || !fresh && comfyTried(p.comfy) || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
 		return nil
 	}
+	_ = os.Remove(comfyTriedMark(p.comfy))
 	resume, err := c.pause(ctx, func(s string) { t.setPhase(r, s) })
 	if err != nil {
 		return err
@@ -326,7 +339,9 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case err == nil || strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
+	case err == nil:
+		return os.WriteFile(comfyTriedMark(p.comfy), []byte(comfyTree+" "+comfyLockSum()+"\n"), 0o644)
+	case strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
 		return nil
 	}
 	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through its packages again

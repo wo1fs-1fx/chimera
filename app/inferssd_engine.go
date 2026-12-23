@@ -272,7 +272,7 @@ func programLines() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-Axww", "-o", "pid=,command=")
-	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8") // else it spells out what isn't English: Zoë is ZoM-CM-+
+	cmd.Env = psEnv()
 	hideWindow(cmd)
 	out, _ := cmd.Output()
 	return string(out)
@@ -449,8 +449,8 @@ func ssdStem(first string) string {
 // ssdStages are the lines InferSSD writes when a start takes longer than loading the model, and what it's
 // doing then in plain words.
 var ssdStages = []struct{ line, says string }{
-	{"measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a minute or two)…"},
-	{"measuring this machine again", "Getting it ready: measuring this computer again (a minute or two)…"},
+	{"measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a few minutes)…"},
+	{"measuring this machine again", "Getting it ready: measuring this computer again (a few minutes)…"},
 	{"measuring what changed on this machine", "Getting it ready: measuring what's new on this computer (up to a minute or two)…"},
 	{"measuring this machine's CPU on the model's weight formats", "Getting it ready: measuring this computer for this kind of model, once…"},
 	{"measuring the model's decode steps with its draft head", "Getting it ready: trying how fast it writes here, once (a minute or two)…"},

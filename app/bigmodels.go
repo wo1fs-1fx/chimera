@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Where a model stands (bigModel.State). One that's to be here is getting, whether it's its turn or not and
@@ -90,6 +91,9 @@ func (m *bigModel) bytes() (n int64) {
 
 // onDisk is how much of it is on its drive, as far as was written down.
 func (m *bigModel) onDisk() (n int64) {
+	if !m.Made {
+		return 0
+	}
 	for _, f := range m.Files {
 		if f.OK || sizeIs(m.path(f), f.Size) {
 			n += f.Size
@@ -168,12 +172,21 @@ func (m *bigModel) sound() bool {
 
 // bigFileName says whether a name is one a model's file may have in its folder.
 func bigFileName(s string) bool {
-	return s != "" && len(s) <= 200 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:\x00") && strings.EqualFold(filepath.Ext(s), ".gguf")
+	return s != "" && len(s) <= 200 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:") && !strings.ContainsFunc(s, unicode.IsControl) &&
+		strings.EqualFold(filepath.Ext(s), ".gguf")
 }
 
 func (b *BigModels) saveLocked() {
 	raw, _ := json.MarshalIndent(bigSaved{Drive: b.drive, Models: b.models}, "", "  ")
-	if err := writeFileAtomic(b.path, raw); err != nil {
+	err := writeFileAtomic(b.path, raw)
+	if err == nil { // and the drive keeps it, or a crash could leave an empty file and nobody knew of the downloads
+		var f *os.File
+		if f, err = os.OpenFile(b.path, os.O_RDWR, 0); err == nil {
+			err = bigKeep(f)
+			f.Close()
+		}
+	}
+	if err != nil {
 		log.Printf("big models: big-models.json can't be written: %v", err)
 	}
 }
@@ -465,11 +478,17 @@ func (b *BigModels) add(m *bigModel, to string) error {
 }
 
 func (b *BigModels) goOn(m *bigModel) error {
-	if m.State == bigReady || m.State == bigGetting {
+	lost := m.lost() // then it begins again, in a new folder
+	if m.State == bigReady || m.State == bigGetting && !lost {
 		return nil
 	}
 	if m.Drive == "" || bigMounted(m.Drive) { // one that's away has its room looked at when it's back
 		if why := b.noRoom(m.Drive, m.bytes()-m.onDisk(), m.ID, 0); why != "" {
+			b.change(m.ID, func(m *bigModel) {
+				if m.State == bigFailed {
+					m.Why = why // its card had how much was missing then
+				}
+			})
 			return errors.New(why)
 		}
 	}
@@ -478,6 +497,7 @@ func (b *BigModels) goOn(m *bigModel) error {
 			return
 		}
 		m.State, m.Why, m.Asked = bigGetting, "", time.Now()
+		m.Made = m.Made && !lost
 		for i := range m.Files {
 			m.Files[i].Wrong = 0
 		}
@@ -572,7 +592,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 		b.stopForGood(id)
 		copies = b.app.engines.forgetEngine(id)
 	}
-	if !m.Own {
+	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
 		if m.Drive != "" && !bigMounted(m.Drive) {
 			gone.Left = bigDriveName(m.Drive)
 		} else {
@@ -684,7 +704,7 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 		}
 		path := filepath.Join(dir, f.SaveAs)
 		part := bigPartName(path)
-		for _, p := range []string{path, part, part + ".json", part + ".json.tmp", filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))} {
+		for _, p := range append(bigNotes(part), path, part, filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))) {
 			st, err := os.Lstat(p)
 			if err != nil || !st.Mode().IsRegular() {
 				continue
@@ -779,11 +799,13 @@ func (b *BigModels) erased(mounts []string) {
 			continue
 		}
 		b.mu.Lock()
-		if r := b.run; r != nil && r.id == m.ID {
-			b.mu.Unlock()
+		r := b.run
+		if x := b.findLocked(m.ID); x != nil && x.State != bigReady {
+			x.removing = true // so that its download isn't begun again
+		}
+		b.mu.Unlock()
+		if r != nil && r.id == m.ID {
 			r.end(errBigGone)
-		} else {
-			b.mu.Unlock()
 		}
 		var left string
 		mine := m.State == bigReady && b.app.engines.isBig(m.ID)
@@ -869,7 +891,7 @@ func (b *BigModels) hold(mounts []string) (release func()) {
 
 // ---------- when an engine starts (EngineManager.launch) ----------
 
-const bigMeasuring = "Getting it ready: measuring this computer and the drive (a minute or two)…"
+const bigMeasuring = "Getting it ready: measuring this computer and the drive (a few minutes)…"
 
 // stepAside ends a measuring that's under way: an engine is about to start.
 func (b *BigModels) stepAside() {

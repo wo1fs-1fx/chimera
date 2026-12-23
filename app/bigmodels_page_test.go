@@ -242,7 +242,9 @@ func (h *bigHub) lists(pages map[string]hfPage) {
 			all = all[:half]
 		}
 		out := []map[string]any{{"type": "directory", "path": "a"}, {"type": "file", "path": "README.md", "size": 12},
-			{"type": "file", "path": "../../evil.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 5}}}
+			{"type": "file", "path": "../../evil.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 5}},
+			{"type": "file", "path": "two\nlines-Q4_0.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": 6}},
+			{"type": "file", "path": "Endless-Q4_0.gguf", "lfs": map[string]any{"oid": strings.Repeat("cd", 32), "size": int64(1) << 61}}}
 		for _, f := range all {
 			out = append(out, map[string]any{"type": "file", "path": f.Path, "size": f.Size, "oid": "1234", "lfs": map[string]any{"oid": f.SHA256, "size": f.Size}})
 		}
@@ -324,7 +326,7 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 		second = append(second, f)
 	}
 	about := map[string]any{"id": kolibriPage, "gated": false, "cardData": map[string]any{"license": "apache-2.0"}}
-	h.lists(map[string]hfPage{kolibriPage: {about, files}, kolibriPage + "@v2": {nil, second}, "acme/Words": {},
+	h.lists(map[string]hfPage{kolibriPage: {about, files}, kolibriPage + "@v2": {map[string]any{"cardData": map[string]any{"license": "other", "license_name": strings.Repeat("our-own \n", 50)}}, second}, "acme/Words": {},
 		"acme/Half": {nil, files[1:2]}, "acme/Closed": {map[string]any{"gated": "manual"}, files}})
 	dir := t.TempDir()
 	a := bigApp(t, dir, ssd)
@@ -397,6 +399,9 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 	branch := look("https://huggingface.co/"+kolibriPage+"/tree/v2", "")
 	if m, err := a.bigs.planned(branch.Card.ID); err != nil || len(branch.Builds) != 1 || branch.Page != "https://huggingface.co/"+kolibriPage+"/tree/v2" || m.Files[0].Rev != second[0].Rev || len(m.Files) != 2 {
 		t.Errorf("a branch: %+v, %+v, %v", branch, m, err)
+	}
+	if l := branch.Card.Licence; !strings.HasPrefix(l, "Our own our own ") || len(l) > 60 || strings.Contains(l, "\n") {
+		t.Errorf("its licence: %q", l)
 	}
 	if again := look(branch.Page, "IQ2_S"); again.Page != branch.Page || len(again.Builds) != 1 {
 		t.Errorf("the branch again: %+v", again)
@@ -509,6 +514,74 @@ func TestWhatTheFilesOnAPageSay(t *testing.T) {
 	}
 }
 
+// The page of one that's in the list: its card is the list's own, so that nobody downloads it twice; and where only the
+// list knows how its files go together, that's what the person is told.
+func TestThePageOfOneInTheList(t *testing.T) {
+	quickLooks(t)
+	h, ssd := newBigHub(t), newFakeSSD(t, t.TempDir())
+	up := testTensor{"blk.0.ffn_up_exps.weight", 64}
+	apart := h.put("acme/Apart", "Apart-IQ3_S.gguf", ggufBytes(t, "qwen4exp", 0, 0, map[string]any{"qwen4exp.ple.layers": 2}, up), 0)
+	whole := h.put("acme/Whole", "Whole-IQ3_S.gguf", ggufBytes(t, "qwen4exp", 0, 0, nil, up), 0)
+	bigger := h.put("acme/Whole", "Whole-Q4_K_M.gguf", ggufBytes(t, "qwen4exp", 0, 0, nil, testTensor{"blk.0.ffn_up_exps.weight", 128}), 0)
+	h.lists(map[string]hfPage{"acme/Apart": {nil, []bigFileSpec{apart}}, "acme/Whole": {nil, []bigFileSpec{whole, bigger}}})
+	ssd.facts[whole.SaveAs] = ssdFacts{Kind: "qwen4exp", Name: "Whole", Context: 131072, Always: 2e9, Experts: 24e9, PerToken: 5e8}
+	ssd.facts[bigger.SaveAs] = ssd.facts[whole.SaveAs]
+	listed := func(id, name string, f bigFileSpec) bigOffer {
+		o := h.offerOf(id, name, 1, 1000, 500)
+		o.Builds[0].Files[0] = f // its eyes are from another page
+		return o
+	}
+	theseOffers(t, listed("apart-1b", "Apart 1B", apart), listed("whole-1b", "The Whole One", whole))
+	dir := t.TempDir()
+	a := bigApp(t, dir, ssd)
+	if _, err := a.bigs.Add(context.Background(), "acme/Apart", "", false); err == nil || err.Error() != "That page's model is Apart 1B, which is in the list above." {
+		t.Errorf("one whose table lies apart: %v", err)
+	}
+	card := func(build string) BigCard {
+		t.Helper()
+		got, err := a.bigs.Add(context.Background(), "acme/Whole", build, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(got.Look.Builds, func(b bigPageBuild) bool { return b.Name == build }); got.Name != got.Look.Card.Name || got.Look.Builds[i].Bytes != got.Look.Card.Bytes {
+			t.Errorf("%s: %+v", build, got.Look)
+		}
+		return got.Look.Card
+	}
+	if c := card("IQ3_S"); c != a.bigs.View().Cards[1] || c.ID != "whole-1b" || c.Name != "The Whole One" || c.Here != "" || c.Bytes != whole.Size+500 {
+		t.Errorf("the list's own: %+v", c)
+	}
+	if c := card("Q4_K_M"); c.ID != "whole" || c.Name != "Whole" || c.Bytes != bigger.Size {
+		t.Errorf("another build of it: %+v", c)
+	}
+	if err := a.bigs.Download("whole-1b", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := bigUntil(t, a, "whole-1b", "ready", isState("ready")); r.Offer != "whole-1b" || r.Bytes != whole.Size+500 {
+		t.Errorf("what came: %+v", r)
+	}
+	if c := card("IQ3_S"); c != a.bigs.View().Cards[1] || c.ID != "whole-1b" {
+		t.Errorf("once it's here: %+v", c)
+	}
+	if err := a.bigs.Download("whole", ""); err != nil { // and one that came from its page before it was in the list stays that one
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "whole", "ready", isState("ready"))
+	theseOffers(t, listed("whole-1b", "The Whole One", whole), listed("later-1b", "Later", bigger))
+	if c := card("Q4_K_M"); c.ID != "whole" || c.Name != "Whole" {
+		t.Errorf("one that's in the list by now: %+v", c)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "engines.json"), []byte(`[{"id":"mine","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/The-Whole-One/x.gguf"]}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.bigs.Remove("whole-1b"); err != nil {
+		t.Fatal(err)
+	}
+	if c := card("IQ3_S"); c.ID != "whole-1b" || c.Here != "engines.json" || c.HereAs != "Mine" {
+		t.Errorf("once it's in their engines.json: %+v", c)
+	}
+}
+
 // The card's Download gets what's on it, and that's an engine like the others: with its eyes, its thinking, its size.
 func TestAModelComesFromAPageOnHuggingFace(t *testing.T) {
 	quickLooks(t)
@@ -592,9 +665,13 @@ func TestRealPagesOnHuggingFace(t *testing.T) {
 	if err != nil || len(l.Builds) < 5 || !strings.Contains(l.Card.Name, "35B") || l.Card.Bytes < 20e9 || m.role("projector") == "" || !commitRe.MatchString(m.Files[0].Rev) {
 		t.Errorf("%+v, %v", m, err)
 	}
-	for page, want := range map[string]error{"ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF": errBigTable, "acme/there-is-no-such-page-GGUF": errBigNoPage, "meta-llama/Llama-3.1-8B-Instruct": errBigGated} {
-		if _, err := look(page); !errors.Is(err, want) {
-			t.Errorf("%s: %v, want %v", page, err, want)
+	if l, err := look("ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF:IQ3_XXS"); err != nil || l.Card.ID != "qwen3.8-flash-next" || l.Card.Fit != "comfortable" { // the list's own
+		t.Errorf("one of the list: %+v, %v", l, err)
+	}
+	for page, want := range map[string]string{"ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF": "That page's model is Qwen 4 35B, which is in the list above.",
+		"acme/there-is-no-such-page-GGUF": errBigNoPage.Error(), "meta-llama/Llama-3.1-8B-Instruct": errBigGated.Error()} {
+		if _, err := look(page); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %s", page, err, want)
 		}
 	}
 	if left := inFolder(t, os.TempDir()); len(left) != 0 {

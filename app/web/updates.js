@@ -67,7 +67,7 @@ function renderUpdates() {
   // Settings, under this build's own time.
   const own = $("#upd-app"), mine = S.updates && S.updates.mine;
   if (own) {
-    const said = !mine ? null : mine.state === "old" ? { ...mine, words: "A newer Chimera is ready." } : mine;
+    const said = !mine ? null : mine.state === "old" && mine.press ? { ...mine, words: "A newer Chimera is ready." } : mine;
     own.hidden = !said;
     setHTML(own, said ? updRowHTML(said, S.device.id, "this computer") : "");
   }
@@ -97,8 +97,7 @@ function updPress(what, id) {
 const UPD_HELD = { files: "files that aren't sent yet", "a dialog": "an open dialog", "a menu": "an open menu", "a song": "a song that's playing" };
 function updateHeld() {
   if (typeof liveInTheWay !== "function") return typeof chimeraUnsaved === "function" ? chimeraUnsaved() : "";
-  const at = document.activeElement;
-  const what = liveInTheWay() || (at && at.dataset && at.dataset.styleNote && at.value.trim() ? "words being typed" : ""); // a note on a style is kept as you leave it
+  const what = liveInTheWay();
   return UPD_HELD[what] || what;
 }
 

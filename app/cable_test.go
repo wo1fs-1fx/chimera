@@ -299,9 +299,11 @@ type cableApps struct {
 
 func newCableApps(t *testing.T, binds bool, programs func(dir string, who string)) *cableApps {
 	t.Helper()
-	was := pairPortFirst // away from the ports of engines that really run here
-	pairPortFirst = freePort(t)
-	t.Cleanup(func() { pairPortFirst = was })
+	// Away from the ports of engines that really run here, and from those the system hands out: another test's server that
+	// was given one of these answered for a stand-in that had ended.
+	was, wasLayers, ports := pairPortFirst, pairLayersPort, freePorts(t, 8)
+	pairPortFirst, pairLayersPort = ports, ports+5
+	t.Cleanup(func() { pairPortFirst, pairLayersPort = was, wasLayers })
 	t.Setenv("HOME", t.TempDir()) // no real Ollama store or llama.cpp build is read
 	t.Setenv("OLLAMA_MODELS", t.TempDir())
 	hub := helperTestHub(t)
@@ -325,7 +327,10 @@ func newCableApps(t *testing.T, binds bool, programs func(dir string, who string
 			fakeLlamaPrograms(t, filepath.Join(dir, "llama.cpp"), logPath, binds)
 		}
 		app.cable.addrsF = func() []cableAddr { return []cableAddr{{IP: "127.0.0.1", Iface: "bridge0"}} }
-		app.cable.port = freePort(t)
+		app.cable.port = ports + 6
+		if id == "b" {
+			app.cable.port++
+		}
 		t.Cleanup(app.cable.Stop)
 		t.Cleanup(app.engines.StopAll)
 		return app, logPath
@@ -386,6 +391,19 @@ func tinyModel(t *testing.T, a *App) string {
 	return p
 }
 
+// Nothing answers at the other end (Chimera was just quit there): that's said in words, not in the network's.
+func TestNoAnswerOverTheCableIsSaidInWords(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	p := cablePeerSeen{ip: "127.0.0.1", port: 1, from: "127.0.0.1", hello: pairHello{ID: "b", Name: "FX1"}}
+	const want = "FX1 didn't answer over the cable. Is Chimera open there?"
+	if err := a.cable.ask(t.Context(), p, "POST", "/pair/layers", nil, nil, time.Second); err == nil || err.Error() != want {
+		t.Errorf("asked for its memory: %v", err)
+	}
+	if _, err := programSize(t.Context(), a.cable, p, "llama-server"); err == nil || err.Error() != want {
+		t.Errorf("asked for a program: %v", err)
+	}
+}
+
 // The two computers of a pair run one model: FX2's server with FX1's layer server holding part
 // of the layers, reached over the cable straight from the cable's address when the llama-server
 // can (bindsItself), else through Chimera passing its connection on. FX1 lends none of its own
@@ -419,6 +437,9 @@ func TestACablePairRunsOneModelOnTwoComputers(t *testing.T) {
 				t.Fatalf("the same pair twice: %v", err)
 			}
 			es, ok := a.engines.Spec(spec.ID)
+			if strings.HasSuffix(es.Note, ".") { // the page goes on after it, with a full stop of its own
+				t.Errorf("its note ends in a full stop: %q", es.Note)
+			}
 			if !ok || es.Pair == nil || es.Pair.Peer != "b" || !slices.Contains(es.Command, "40,60") || !slices.Contains(es.Command, "{rpc}") {
 				t.Fatalf("its engine: %+v", es)
 			}

@@ -7,10 +7,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -24,16 +24,20 @@ var documentKinds = map[string][2]string{
 	".docm": {"a Word document with macros", ".docx"}, ".xlsm": {"an Excel file with macros", ".xlsx"}, ".pptm": {"a PowerPoint with macros", ".pptx"},
 }
 
+// headingRe is a heading in Markdown, which slides have and a key hasn't.
+var headingRe = regexp.MustCompile(`(?m)^#{1,3} +\S`)
+
 func extOf(p string) string { return strings.ToLower(path.Ext(strings.TrimSpace(filepath.ToSlash(p)))) }
 
 // falseDocument is why plain text isn't written under a document's name ("" for any other, and for the documents
 // write_file makes).
 func falseDocument(p, content string) string {
 	k, ok := documentKinds[extOf(p)]
-	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) {
+	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) ||
+		extOf(p) == ".key" && !headingRe.MatchString(content) { // a key, as programs have them, not slides
 		return ""
 	}
-	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s instead, and tell the person which it is.", p, k[0], k[1])
+	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s, and tell the person which it is.", p, k[0], k[1])
 }
 
 // documentFrom makes the document a write asks for by its name's ending. d is nil when it's a file of text like any
@@ -41,7 +45,7 @@ func falseDocument(p, content string) string {
 func (ts *toolSet) documentFrom(ctx context.Context, to writeTo, content string, adds bool) (d *madeDoc, tell, shown string, bad bool) {
 	ext := extOf(to.name)
 	kind := madeKinds[ext]
-	if kind == "" {
+	if kind == "" || ext == ".pdf" && strings.HasPrefix(content, "%PDF-") { // or it wrote a PDF's own source
 		return nil, "", "", false
 	}
 	name := "`" + to.name + "`"
@@ -59,6 +63,12 @@ func (ts *toolSet) documentFrom(ctx context.Context, to writeTo, content string,
 			return nil, "Stopped before " + name + " was written.", "Stopped writing " + name, true
 		}
 		return nil, fmt.Sprintf("%s wasn't written: %s.", name, strings.TrimSuffix(err.Error(), ".")), "Couldn't write " + name + ": " + shortLine(plainWhy(err), 100), true
+	}
+	if d.off != "" {
+		if ts.tellOnce("total " + strings.ToLower(to.name)) {
+			return nil, fmt.Sprintf("%s wasn't written yet: %s. If it's right as it is, make the same call again.", name, d.off), "Didn't write " + name + " yet: its total didn't add up", true
+		}
+		d.notes = append(d.notes, upperFirst(d.off))
 	}
 	return d, "", "", false
 }
@@ -98,10 +108,11 @@ func documentThere(rel string, size int64) string {
 		rel, humanBytes(size), strings.TrimSuffix(rel, ext), ext)
 }
 
-// documentEdit is what edit_file says of a document ("" for a file that isn't one).
-func documentEdit(rel string) string {
+// documentEdit is what edit_file says of a document ("" for a file that isn't one, as one that holds plain text
+// isn't, whatever its name).
+func documentEdit(rel string, text bool) string {
 	ext := extOf(rel)
-	if madeKinds[ext] == "" && documentKinds[ext][0] == "" {
+	if madeKinds[ext] == "" && (text || documentKinds[ext][0] == "") { // a key, a table of text named .xls: text is text
 		return ""
 	}
 	kind := madeKinds[ext]
@@ -137,5 +148,3 @@ func unwrapped(content string) string {
 	}
 	return s
 }
-
-var errWebPage = errors.New("its content is a web page: write it as Markdown, headings as # lines and points as - lines")

@@ -97,6 +97,10 @@ check(got.line === "A newer Chimera is ready.|Update" && got.press.join() === "U
 got = show(given.alone_waiting, [], { joined: false, hosting: false });
 check(got.line === "Waiting: a reply is being written|Cancel" && got.app === got.line, `alone, and waiting: ${got.line}`);
 
+// One that can't take it says why, and offers nothing: the line above, Settings and its row.
+got = show(given.cant_take, [], { joined: false, hosting: false });
+check(!got.press.length && got.app === "Can't update itself: the update holds no Chimera for its system", `one that can't: ${got.line} / ${got.app}`);
+
 // A phone looks, and presses nothing.
 got = show(given.ready, three, { phone: true });
 check(got.line === "A newer Chimera is ready." && !got.press.length && Object.values(got.row).every((r) => !r.press.length) && !got.app.includes("Update"), `on a phone: ${JSON.stringify(got)}`);
@@ -116,7 +120,7 @@ const held = (page, at = null) => new Function(...Object.keys(env), "liveInTheWa
 const now = (what) => ({ live: () => what, unsaved: () => "the message you're writing" });
 check(held(now("")) === "" && held(now(""), { dataset: {}, value: "half a message" }) === "", "what's typed in the message box isn't lost");
 check(held(now("files")) === "files that aren't sent yet" && held(now("a dialog")) === "an open dialog" && held(now("words being typed")) === "words being typed", "what can't be left for the next one is said");
-check(held(now(""), { dataset: { styleNote: "graphite" }, value: "too green" }) === "words being typed" && held(now(""), { dataset: { styleNote: "graphite" }, value: "" }) === "", "a note on a style that's being written");
+check(held(now("a message that wasn't sent")) === "a message that wasn't sent", "a message that couldn't be sent");
 check(held({ unsaved: () => "code you changed by hand" }) === "code you changed by hand" && held({}) === "", "a page that leaves nothing says what it holds");
 
 // The switch in Settings.

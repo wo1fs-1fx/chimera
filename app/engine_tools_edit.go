@@ -28,7 +28,7 @@ import (
 )
 
 func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) {
-	p := strings.TrimSpace(a.Path)
+	p, _ := sourceOf(a.Path)
 	if p == "" {
 		return "Say which file: edit_file needs its path in the chat's folder.", "Asked to change a file without saying which", true
 	}
@@ -90,8 +90,14 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if !st.Mode().IsRegular() {
 		return fmt.Sprintf("`%s` can't be changed: it's a folder or a link.", rel), "Couldn't change " + shownP, true
 	}
-	if why := documentEdit(rel); why != "" && extOf(rel) != ".rtf" {
-		return why, "Couldn't change " + shownP + ": a document, which is written again whole", true
+	document := func(text bool) (string, string, bool) {
+		why := documentEdit(rel, text)
+		return why, "Couldn't change " + shownP + ": a document, which is written again whole", why != ""
+	}
+	if madeKinds[extOf(rel)] != "" {
+		if tell, shown, bad := document(false); bad {
+			return tell, shown, true
+		}
 	}
 	if st.Size() > writeMax {
 		return fmt.Sprintf("`%s` is %s, over the %s edit_file changes.", rel, humanBytes(st.Size()), humanBytes(writeMax)), "Couldn't change " + shownP + ": too big", true
@@ -100,7 +106,11 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if err != nil {
 		return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
-	if !utf8.Valid(old) || bytes.IndexByte(old, 0) >= 0 {
+	plain := utf8.Valid(old) && bytes.IndexByte(old, 0) < 0
+	if tell, shown, bad := document(plain); bad {
+		return tell, shown, true
+	}
+	if !plain {
 		return fmt.Sprintf("`%s` isn't a text file, so edit_file can't change it.", rel), "Couldn't change " + shownP + ": not text", true
 	}
 	text := string(old)

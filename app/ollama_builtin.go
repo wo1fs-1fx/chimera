@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,10 @@ var (
 	ownDoorFresh  = 5 * time.Second        // its app tries every second: a try older than this isn't one any more
 	ownIgnoreDoor = 10 * time.Minute       // after giving way for nothing, its app is left at the door this long
 	ownIdle       = 10 * time.Second       // nothing has used it for this long: it may be stopped
+	ownStoreWait  = 5 * time.Second        // for a look into the folder of models
+	ownOthersWait = 3 * time.Minute        // Ollama's own app waits at most this long for other programs that use Chimera's
+	ownUnitFresh  = 10 * time.Second       // what its service on Linux is at is asked no more often than this
+	ownTheirsFor  = time.Minute            // an Ollama that isn't Chimera's has answered this long: it's noted
 
 	// How long it waits before it starts one again that stopped by itself or wouldn't start: by how
 	// many times that happened in the last ownEndedFor.
@@ -71,6 +76,16 @@ func ollamaPort() string {
 func usualOllama(base string) bool {
 	u, err := url.Parse(base)
 	return err == nil && u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") && u.Port() == ollamaPort()
+}
+
+// loopbackURL says whether an address is this computer's own.
+func loopbackURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // ollamaPlan is what Chimera could do about an Ollama that doesn't answer.
@@ -114,6 +129,14 @@ type builtinOllama struct {
 	gaveWay  time.Time   // when it last stopped for Ollama's own app
 	ignore   time.Time   // that app is left at the door until then
 	versions map[string]seenOllama
+	written  string // the models as they were when olderToo last looked at them
+
+	unit             string // what Ollama's service on Linux is at, as of unitAt
+	unitOn           bool   // it starts with the computer
+	unitAt           time.Time
+	left             bool      // that service is stopped: none is started by itself in its place
+	atDoor, doorSeen time.Time // since when, and when last, something else was to have the port
+	theirsSince      time.Time // since when an Ollama that isn't Chimera's has answered
 }
 
 // ollamaTurn is one start under way: finding the program, getting it ready, starting it.
@@ -218,15 +241,23 @@ var (
 func (b *builtinOllama) tend() {
 	up := b.mon.Running()
 	b.mu.Lock()
-	p, busy, quitting := b.proc, b.turn != nil, b.quitting
+	p, t, quitting := b.proc, b.turn, b.quitting
+	loading := b.getting == "download"
 	if up {
 		b.misses, b.downAt, b.gaveWay = 0, time.Time{}, time.Time{}
 	} else if b.downAt.IsZero() {
 		b.downAt = time.Now()
 	}
+	hangs := !up && p != nil && p.up && time.Since(b.downAt) > ownStartWait/3
 	b.mu.Unlock()
+	b.theirsAnswers(up && p == nil)
 	switch {
-	case quitting || busy:
+	case t != nil && loading && up && p == nil:
+		log.Printf("ollama: another Ollama answers now, so Chimera's own isn't downloaded any further")
+		t.cancel() // what it has of it is kept
+	case quitting || t != nil:
+	case hangs && ollamaIdleFor() > ownIdle: // nothing waits for it, so nothing else would have it started again (bring)
+		b.begin(false)
 	case p != nil:
 		b.mind(p)
 	case !up:
@@ -244,7 +275,7 @@ func (b *builtinOllama) missing() {
 	b.misses++
 	misses, next, gave, since := b.misses, b.next, !b.gaveWay.IsZero(), time.Since(b.downAt)
 	b.mu.Unlock()
-	if time.Now().Before(next) || plan == ollamaFetch && b.declined() {
+	if time.Now().Before(next) || plan == ollamaFetch && b.leftToThem() {
 		return
 	}
 	// One look isn't enough: an Ollama that's being restarted, or a computer that has just started
@@ -253,13 +284,41 @@ func (b *builtinOllama) missing() {
 		time.AfterFunc(ownSecondLook, b.mon.Kick)
 		return
 	}
-	// Ollama's own app is running but its server isn't: it's starting that (they may both have been
-	// opened with the computer), or starting it again, and has the port to itself for a while. The same
-	// for the system's own service on Linux, which would find the port taken and try again for ever.
-	if b.theirTurn() || !gave && since < ownAppWait && ollamaAppRuns() {
+	if b.theirTurn() || !gave && b.theirsComes(since) || b.serviceStopped() {
 		return
 	}
 	b.begin(false)
+}
+
+// theirsComes: Ollama's own app is running but its server isn't, so it's starting that (they may both have been
+// opened with the computer), or starting it again, and has the port to itself for a while. The same for the system's
+// own service on Linux, which would find the port taken and try again for ever.
+func (b *builtinOllama) theirsComes(since time.Duration) bool {
+	return since < ownAppWait && ollamaAppRuns()
+}
+
+// serviceStopped says whether this computer has Ollama as a service that starts with it and somebody has stopped: it's
+// left that way, since one started here would run as another user, with none of its models. Asked for (a chat, Connect,
+// the button) Chimera does start one.
+func (b *builtinOllama) serviceStopped() bool {
+	at, starts := b.service()
+	left := starts && at == "inactive"
+	b.mu.Lock()
+	b.left = left
+	b.mu.Unlock()
+	return left
+}
+
+// service is what Ollama's service on Linux is at, as of a few seconds ago at most ("": there's none), and whether it
+// starts with the computer.
+func (b *builtinOllama) service() (at string, starts bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if time.Since(b.unitAt) > ownUnitFresh {
+		b.unit, b.unitOn = ollamaUnit()
+		b.unitAt = time.Now()
+	}
+	return b.unit, b.unitOn
 }
 
 // theirTurn says whether Chimera's own stopped for Ollama's own app, whose server may still come up in
@@ -287,11 +346,12 @@ func (b *builtinOllama) mind(p *ownServer) {
 		return
 	}
 	b.trimLog(p)
+	b.olderToo(false)
 	if ollamaIdleFor() <= ownIdle {
 		return
 	}
 	off := !b.allowed() // switched off in Settings, or another address
-	if !off && !b.appAtTheDoor(p.started) {
+	if !off && !b.appAtTheDoor(p.started) || b.othersUse(p) {
 		return
 	}
 	// It goes, unless something has just begun to use it. What begins from here on waits until it's gone,
@@ -315,6 +375,51 @@ func (b *builtinOllama) mind(p *ownServer) {
 	b.mon.check()
 }
 
+// othersUse says whether other programs are at work with Chimera's own (an editor's assistant, "ollama pull" in a
+// terminal): they get some time to finish before it goes, and a download as long as it goes on.
+func (b *builtinOllama) othersUse(p *ownServer) bool {
+	now := time.Now()
+	b.mu.Lock()
+	if now.Sub(b.doorSeen) > time.Minute { // it's a new one that wants the port
+		b.atDoor = now
+	}
+	b.doorSeen = now
+	since := now.Sub(b.atDoor)
+	b.mu.Unlock()
+	if portClients(ollamaPort(), p.cmd.Process.Pid) == 0 {
+		return false
+	}
+	dir := b.storeInUse()
+	loading, _ := inTime(ownStoreWait, func() bool { return pullUnderWay(dir, now) })
+	return loading || since < ownOthersWait
+}
+
+// olderToo writes down the models made while Chimera's own runs for older Ollamas as well (keepForOlder): after each
+// change in what's there, and before it stops (last).
+func (b *builtinOllama) olderToo(last bool) {
+	var now strings.Builder
+	for _, m := range b.mon.State().Models {
+		fmt.Fprintln(&now, m.Name, m.Digest)
+	}
+	b.mu.Lock()
+	same := b.written == now.String()
+	b.mu.Unlock()
+	if (same || now.Len() == 0) && !last {
+		return
+	}
+	dir := b.storeInUse()
+	n, ok := inTime(ownStoreWait, func() int { return keepForOlder(dir) })
+	if !ok {
+		return // again at the next look
+	}
+	if n > 0 {
+		log.Printf("ollama: wrote down %s for older Ollamas too, which would delete what they don't know of", countOf(n, "model", "models"))
+	}
+	b.mu.Lock()
+	b.written = now.String()
+	b.mu.Unlock()
+}
+
 // downFor is how long no Ollama has answered: 0 while one does.
 func (b *builtinOllama) downFor() time.Duration {
 	b.mu.Lock()
@@ -332,6 +437,7 @@ func (b *builtinOllama) downFor() time.Duration {
 func (b *builtinOllama) begin(byHand bool) *ollamaTurn {
 	if byHand {
 		_ = os.Remove(b.declinedFile())
+		_ = os.Remove(b.theirsFile())
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -410,7 +516,8 @@ func (b *builtinOllama) bring(ctx context.Context, fetching *bool) error {
 	if b.answers(ctx, 2*time.Second) {
 		return nil
 	}
-	for b.theirTurn() { // something needs one just as the port was given to Ollama's own app
+	// Something needs one just as Ollama's own app starts its own, or was given the port.
+	for began := time.Now(); b.theirTurn() || b.theirsComes(max(time.Since(began), b.downFor())); {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -464,7 +571,7 @@ func (b *builtinOllama) bring(ctx context.Context, fetching *bool) error {
 		}
 	}
 	err := b.run(ctx, rt)
-	if err != nil && ctx.Err() == nil && !rt.Own {
+	if err != nil && ctx.Err() == nil && !rt.Own && !errors.As(err, new(errOllamaPort)) && !errors.As(err, new(errOllamaSlow)) {
 		b.mu.Lock()
 		b.skip = rt.words()
 		b.mu.Unlock()
@@ -527,13 +634,14 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	}
 	// The port has to be free. One that's open and doesn't answer may be an Ollama that's busy
 	// starting, so it gets a moment; anything else there is said plainly.
-	addr := "127.0.0.1:" + ollamaPort()
+	addr, began := "127.0.0.1:"+ollamaPort(), time.Now()
 	for i := 0; portOpen(addr); i++ {
 		if b.answers(ctx, 2*time.Second) {
 			return nil
 		}
-		if i == 4 {
-			return errPortTaken()
+		// Ollama's own opens its port first and answers once it has seen to the graphics chip, up to 30 seconds later.
+		if i >= 4 && (time.Since(began) > ownStartWait || !ollamaAppRuns()) {
+			return errPortTaken
 		}
 		select {
 		case <-time.After(ownSecondLook):
@@ -554,6 +662,10 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	cmd.Args[0] = ollamaExeName // an installed one too: Ollama's own app stops others by their name
 	cmd.Dir = rt.Dir
 	cmd.Env = b.env()
+	if err := ctx.Err(); err != nil { // called off meanwhile
+		logf.Close()
+		return err
+	}
 	cmd.Stdout, cmd.Stderr = logf, logf
 	newProcessGroup(cmd)
 	hideWindow(cmd)
@@ -586,7 +698,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 		}
 		why := ollamaEndWords(logPath, p.cmd.ProcessState)
 		if strings.Contains(why, "address already in use") || strings.Contains(why, "Only one usage of each socket address") {
-			return errPortTaken()
+			return errPortTaken
 		}
 		return errors.New(firstOf(why, "it ended at once"))
 	default:
@@ -595,12 +707,21 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("it wasn't ready after %s%s", ownStartWait, driveWords(b.storeInUse()))
+	return errOllamaSlow{fmt.Sprintf("it wasn't ready after %s%s", ownStartWait, driveWords(b.storeInUse()))}
 }
 
-func errPortTaken() error {
-	return fmt.Errorf("another program on this computer is using port %s, which is Ollama's", ollamaPort())
+// Why a start failed that says nothing of the program that was started.
+type (
+	errOllamaPort struct{}
+	errOllamaSlow struct{ words string }
+)
+
+var errPortTaken = errOllamaPort{}
+
+func (errOllamaPort) Error() string {
+	return "another program on this computer is using port " + ollamaPort() + ", which is Ollama's"
 }
+func (e errOllamaSlow) Error() string { return e.words }
 
 // words names it, for the log: "Chimera's own Ollama 0.40.21", "the installed Ollama 0.41.0".
 func (rt ollamaRuntime) words() string {
@@ -695,9 +816,12 @@ func (b *builtinOllama) follow(p *ownServer) {
 // ends within a moment of being asked.
 func (b *builtinOllama) stopServer(p *ownServer, why string) {
 	b.mu.Lock()
-	first := !p.asked
+	first, up := !p.asked, p.up
 	p.asked = true
 	b.mu.Unlock()
+	if first && up {
+		b.olderToo(true)
+	}
 	if first {
 		log.Printf("ollama: stopping %s: %s", p.rt.words(), why)
 		if !endTree(p.cmd) {
@@ -740,7 +864,10 @@ func (b *builtinOllama) stop() {
 	b.mu.Unlock()
 	if t != nil {
 		t.cancel()
-		<-t.done
+		select {
+		case <-t.done:
+		case <-time.After(ownStopWait): // it's held up by something nobody can call off: it goes with Chimera
+		}
 	}
 	b.mu.Lock()
 	p := b.proc
@@ -811,14 +938,22 @@ func (b *builtinOllama) want(ctx context.Context, byHand bool) error {
 	case ollamaNone:
 		return errOllamaOff
 	case ollamaFetch:
-		if !byHand && b.declined() {
-			return fmt.Errorf("Ollama isn't on this computer yet, and its download was stopped. Get it from Network (%s)", decimalBytes(b.pins.Releases[b.system].Size))
+		size := decimalBytes(b.pins.Releases[b.system].Size)
+		switch {
+		case byHand:
+		case b.declined():
+			return fmt.Errorf("Ollama isn't on this computer yet, and its download was stopped. Get it from Network (%s)", size)
+		case b.leftToThem():
+			return fmt.Errorf("The Ollama that Chimera uses on this computer doesn't answer. Start it, or get Chimera's own from Network (%s)", size)
 		}
 	}
 	t := b.begin(byHand)
 	for {
 		select {
 		case <-t.done:
+			if t.err != nil && b.mon.Running() { // another came meanwhile
+				return nil
+			}
 			return t.err
 		case <-ctx.Done():
 			return ctx.Err()
@@ -835,6 +970,36 @@ func (b *builtinOllama) declinedFile() string { return filepath.Join(b.root, "do
 // declined says whether the person stopped the download: then it isn't started again by itself.
 func (b *builtinOllama) declined() bool { return fileExists(b.declinedFile()) }
 
+func (b *builtinOllama) theirsFile() string { return filepath.Join(b.root, "another-answers") }
+
+// theirsAnswers notes, once one has answered for a while, that this computer has an Ollama Chimera can't see installed
+// (in Docker, say): when that one is away for a moment, none is downloaded in its place.
+func (b *builtinOllama) theirsAnswers(now bool) {
+	b.mu.Lock()
+	since := b.theirsSince
+	switch {
+	case !now:
+		b.theirsSince = time.Time{}
+	case since.IsZero():
+		b.theirsSince = time.Now()
+	case time.Since(since) > ownTheirsFor:
+		b.theirsSince = time.Now().Add(1000 * time.Hour) // once is enough
+	}
+	b.mu.Unlock()
+	if !now || since.IsZero() || time.Since(since) <= ownTheirsFor {
+		return
+	}
+	if _, ok := b.pins.Releases[b.system]; !ok || !usualOllama(b.mon.Client().Base) || fileExists(b.theirsFile()) || b.anyInstalled() {
+		return
+	}
+	if os.MkdirAll(b.root, 0o755) == nil {
+		_ = os.WriteFile(b.theirsFile(), []byte("Another Ollama than Chimera's own has answered on this computer: Chimera's own isn't downloaded by itself.\n"), 0o644)
+	}
+}
+
+// leftToThem says whether Chimera's own is downloaded only when somebody asks for it.
+func (b *builtinOllama) leftToThem() bool { return b.declined() || fileExists(b.theirsFile()) }
+
 // stopGetting stops the download, until the person asks for it again. What it has so far is kept.
 func (b *builtinOllama) stopGetting() bool {
 	b.mu.Lock()
@@ -842,7 +1007,7 @@ func (b *builtinOllama) stopGetting() bool {
 	going := t != nil && b.getting == "download"
 	soon := t == nil && b.plan == ollamaFetch // the page shows it already (describe)
 	b.mu.Unlock()
-	if !going && (!soon || b.declined()) {
+	if !going && (!soon || b.leftToThem()) {
 		return false
 	}
 	_ = os.MkdirAll(b.root, 0o755)
@@ -890,13 +1055,13 @@ func (b *builtinOllama) describe(st *OllamaState) {
 	case st.Status == "checking":
 	case b.plan == ollamaRun:
 		st.Status, st.Installed, st.CanStart, st.Error = "stopped", true, true, b.why
-		if b.why == "" || time.Until(b.next) <= ownWaits[0] { // it's started in a moment
+		if !b.left && (b.why == "" || time.Until(b.next) <= ownWaits[0]) { // it's started in a moment
 			st.Status, st.Error = "starting", ""
 		}
 	case b.plan == ollamaFetch:
 		size := b.pins.Releases[b.system].Size
 		st.Status, st.GetBytes, st.Error = "missing", size, b.why
-		if b.why == "" && !b.declined() {
+		if b.why == "" && !b.leftToThem() {
 			st.Status, st.Getting = "installing", &ollamaGetting{What: "download", Total: size}
 		}
 	}
@@ -950,9 +1115,18 @@ func (b *builtinOllama) env() []string {
 			env = append(env, "OLLAMA_CONTEXT_LENGTH="+strconv.Itoa(n))
 		}
 	}
-	if !own["OLLAMA_NOPRUNE"] && !storeKeeps(b.storeInUse()) {
-		log.Printf("ollama: some files in the model store belong to no model this Ollama can read, so it's started without tidying up")
-		env = append(env, "OLLAMA_NOPRUNE=1")
+	if !own["OLLAMA_NOPRUNE"] {
+		// macOS holds whoever looks into a folder on an external drive until its question is answered, and a network
+		// drive that's gone never answers: the server is started all the same, and what it waits for is said.
+		dir := b.storeInUse()
+		why, known := inTime(ownStoreWait, func() string { return lookAtStore(dir, time.Now()) })
+		if !known {
+			why = "it can't be looked into now"
+		}
+		if why != "" {
+			log.Printf("ollama: its folder of models isn't tidied at this start: %s", why)
+			env = append(env, "OLLAMA_NOPRUNE=1")
+		}
 	}
 	return append(env, "OLLAMA_HOST=127.0.0.1:"+ollamaPort()) // this computer only
 }
@@ -1028,10 +1202,14 @@ func readOllamaAppSettings() (s ollamaAppSettings) {
 	if !fileExists(db) {
 		return s
 	}
-	var rows []ollamaAppSettings
-	out := runOut(3*time.Second, "/usr/bin/sqlite3", "-readonly", "-json", db, "SELECT models, context_length FROM settings LIMIT 1")
-	if json.Unmarshal([]byte(out), &rows) == nil && len(rows) == 1 {
-		s = rows[0]
+	// Without the two files its app leaves beside it (when it was closed properly, or put back from a backup) it can only
+	// be read as one that nobody changes.
+	for _, at := range []string{db, "file:" + (&url.URL{Path: db}).EscapedPath() + "?immutable=1"} {
+		var rows []ollamaAppSettings
+		out := runOut(3*time.Second, "/usr/bin/sqlite3", "-readonly", "-json", at, "SELECT models, context_length FROM settings LIMIT 1")
+		if json.Unmarshal([]byte(out), &rows) == nil && len(rows) == 1 {
+			return rows[0]
+		}
 	}
 	return s
 }
@@ -1052,12 +1230,20 @@ func ollamaAppFolder() string {
 // The app writes down the number of each server it starts, and starts one every second while the
 // port is taken; or once, when it's set to be reachable from the network, since its address is then
 // another than Chimera's.
+//
+// On Linux the system's own service, refused its port, is started again every 3 seconds: "activating" meanwhile.
 func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 	b.mu.Lock()
 	ignore := b.ignore
 	b.mu.Unlock()
+	if time.Now().Before(ignore) {
+		return false
+	}
+	if at, _ := b.service(); at == "activating" {
+		return true
+	}
 	dir := ollamaAppFolder()
-	if dir == "" || time.Now().Before(ignore) {
+	if dir == "" {
 		return false
 	}
 	file := filepath.Join(dir, "ollama.pid")
@@ -1076,6 +1262,22 @@ func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 	return err == nil && pid > 1 && strings.HasSuffix(runOut(2*time.Second, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid)), "/ollama")
 }
 
+// ollamaUnit asks Linux what the service that Ollama's installer makes is at (active, inactive, activating…), and
+// whether it starts with the computer. "" where there's no such service: nothing is started to ask then (tests stand in
+// their own answer).
+var ollamaUnit = func() (at string, starts bool) {
+	if runtime.GOOS != "linux" || ollamaPort() != "11434" || !slices.ContainsFunc(ollamaUnitFiles, fileExists) {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "ollama").Output()
+	wanted, _ := filepath.Glob("/etc/systemd/system/*.wants/ollama.service")
+	return strings.TrimSpace(string(out)), len(wanted) > 0
+}
+
+var ollamaUnitFiles = []string{"/etc/systemd/system/ollama.service", "/usr/lib/systemd/system/ollama.service", "/lib/systemd/system/ollama.service"}
+
 // ollamaAppRuns says whether Ollama's own app is running, or on Linux the service its installer makes,
 // also while that's still starting (tests stand in their own answer). It never comes to a test's port.
 var ollamaAppRuns = func() bool {
@@ -1086,10 +1288,8 @@ var ollamaAppRuns = func() bool {
 	case "darwin":
 		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
 	case "linux":
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		out, _ := exec.CommandContext(ctx, "systemctl", "is-active", "ollama").Output()
-		return strings.HasPrefix(string(out), "activ") // active, activating
+		at, _ := ollamaUnit()
+		return slices.Contains([]string{"active", "activating", "reloading", "refreshing", "deactivating"}, at) // the last: it may be started again
 	case "windows":
 		return strings.Contains(strings.ToLower(runOut(5*time.Second, windowsTool("tasklist"), "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
 	}

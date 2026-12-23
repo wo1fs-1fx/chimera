@@ -1175,7 +1175,7 @@ func TestSkillsGoOnlyWhenCalled(t *testing.T) {
 		t.Fatalf("the note:\n%s", note)
 	}
 	spec, _ := a.engines.Spec("fake")
-	kit := a.startKit(spec.context(), false, false)
+	kit := a.startKit(spec.context(), false)
 	if v := engineView(t, a, "fake"); v.NoteTokens != estimateTokens(spec.noteFor(kit, true, a.deskFacts(), a.skillIndexFor(toolSetVersion), ""))+roomLineTokens+kit.tokens() {
 		t.Fatalf("a new chat's note is counted as %d tokens", v.NoteTokens)
 	}

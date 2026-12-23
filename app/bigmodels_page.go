@@ -52,11 +52,12 @@ type bigPageBuild struct {
 }
 
 const (
-	bigLookTime  = 3 * time.Minute  // for looking at a page
-	bigLookMost  = 5                // builds of it that are read to find the best
-	bigLookKeeps = 6 * time.Hour    // how long its card's Download works
-	bigHeadStep  = int64(1 << 20)   // a file's beginning is fetched so much at first, and doubled while it isn't all there
-	bigHeadMost  = int64(128 << 20) // no model's list is longer
+	bigLookTime  = 3 * time.Minute // for looking at a page
+	bigLookMost  = 5               // builds of it that are read to find the best
+	bigLookKeeps = 6 * time.Hour   // how long its card's Download works
+	bigHeadStep  = int64(1 << 20)  // a file's beginning is fetched so much at first, and doubled while it isn't all there
+	bigHeadMost  = int64(64 << 20) // no model's list is longer: the ones known take up to 20 MB
+	bigFileMost  = int64(1 << 42)  // nor any file: 4 TB
 )
 
 var (
@@ -125,7 +126,7 @@ func hfAnswer(ctx context.Context, address string, into any) (next string, err e
 		wait := time.Duration(2+3*try) * time.Second
 		res, err := bigAsk(ctx, address, span{}, true)
 		if err == nil {
-			body, rerr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+			body, rerr := io.ReadAll(io.LimitReader(res.Body, 16<<20)) // a page of a list is under one
 			res.Body.Close()
 			switch code := res.StatusCode; {
 			case code == http.StatusOK && rerr == nil:
@@ -195,7 +196,7 @@ func readPage(ctx context.Context, p bigPage) (files []bigFileSpec, licence stri
 		return nil, "", errBigNoHF
 	}
 	next := hfBase + "/api/models/" + p.Repo + "/tree/" + about.SHA + "?recursive=true"
-	for n := 0; next != "" && n < 50; n++ {
+	for n := 0; next != "" && n < 20; n++ { // a thousand files each
 		var list []struct {
 			Type string `json:"type"`
 			Path string `json:"path"`
@@ -209,7 +210,7 @@ func readPage(ctx context.Context, p bigPage) (files []bigFileSpec, licence stri
 		}
 		for _, f := range list {
 			name := path.Base(f.Path)
-			if f.Type != "file" || !bigFileName(name) || f.LFS.Size <= 0 || !sumRe.MatchString(f.LFS.SHA) || !cleanHFPath(f.Path) {
+			if f.Type != "file" || !bigFileName(name) || f.LFS.Size <= 0 || f.LFS.Size > bigFileMost || !sumRe.MatchString(f.LFS.SHA) || !cleanHFPath(f.Path) {
 				continue
 			}
 			files = append(files, bigFileSpec{Repo: p.Repo, Rev: about.SHA, Path: f.Path, Size: f.LFS.Size, SHA256: f.LFS.SHA, Role: "model", SaveAs: name})
@@ -229,7 +230,7 @@ func cleanHFPath(p string) bool {
 
 // licenceWords are a page's word for a licence as people know it: "apache-2.0" is Apache 2.0.
 func licenceWords(s string) string {
-	switch s = strings.TrimSpace(s); strings.ToLower(s) {
+	switch s = bigLabel(s); strings.ToLower(s) {
 	case "", "other", "unknown":
 		return ""
 	case "mit":
@@ -415,11 +416,11 @@ func pickOf(all []bigPageBuild, speed func(i int) float64) int {
 
 // lookAt looks at a page: which build does best here, or the one the person picked, and how it would do.
 func (b *BigModels) lookAt(ctx context.Context, p bigPage) (bigLooked, error) {
-	ctx, cancel := context.WithTimeout(ctx, bigLookTime)
-	defer cancel()
-	if err := b.app.ssd.Ready(ctx, func(string) {}); err != nil {
+	if err := b.app.ssd.Ready(ctx, func(string) {}); err != nil { // on Windows it's downloaded first
 		return bigLooked{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, bigLookTime)
+	defer cancel()
 	files, licence, err := readPage(ctx, p)
 	if err != nil {
 		return bigLooked{}, err
@@ -491,9 +492,20 @@ func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigP
 	if fit.State != "too_big" {
 		c.TokS = fit.Tokens
 	}
+	listed := ""
+	for _, o := range bigOffers() {
+		if o.buildFor(sys.RAMGB).Files[0].SHA256 == m.Files[0].SHA256 {
+			listed = o.ID
+		}
+	}
 	for _, o := range b.all() {
 		if o.Files[0].SHA256 != "" && o.Files[0].SHA256 == m.Files[0].SHA256 { // its row says how it stands
-			c.ID, c.Name = o.ID, o.Name
+			c.ID, c.Name, listed = o.ID, o.Name, o.Offer
+		}
+	}
+	for _, l := range b.View().Cards {
+		if l.ID == listed { // the list knows more of it than the page, and its Download gets the same
+			c = l
 		}
 	}
 	if c.ID == "" {
@@ -518,7 +530,9 @@ func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigP
 	}
 	builds := slices.Clone(all)
 	for i := range builds { // what goes beside this one goes beside the others too
-		builds[i].Bytes += m.bytes() - pick.Bytes
+		if builds[i].Bytes += m.bytes() - pick.Bytes; builds[i].Name == pick.Name {
+			builds[i].Bytes = c.Bytes
+		}
 	}
 	return bigLooked{Card: c, Page: page, Build: pick.Name, Builds: builds}, nil
 }
@@ -644,9 +658,9 @@ func hollows(ctx context.Context, parts []bigFileSpec, dir string) error {
 
 // hollow makes a file at to that stands in for one on a page: its beginning is the real one, the rest is a hole.
 func hollow(ctx context.Context, f bigFileSpec, to string, long bool) error {
-	step := bigHeadStep / 4
+	step, most := bigHeadStep/4, bigHeadMost/4
 	if long { // the first part has the model's words in it, some megabytes of them
-		step = bigHeadStep
+		step, most = bigHeadStep, bigHeadMost
 	}
 	var head []byte
 	for {
@@ -661,7 +675,7 @@ func hollow(ctx context.Context, f bigFileSpec, to string, long bool) error {
 			head = head[:n]
 			break
 		}
-		if !errors.Is(err, errBigShort) || upTo == f.Size || int64(len(head)) >= bigHeadMost {
+		if !errors.Is(err, errBigShort) || upTo == f.Size || int64(len(head)) >= most {
 			return errBigCutOff
 		}
 		step = min(int64(len(head)), 16<<20)

@@ -37,7 +37,7 @@ attached files Chimera adds after them):
             what they gave
   anything  a short answer with a table and a Python block
 Usage: fake_engine.py --port N [--log FILE] [--start-delay S]"""
-import argparse, base64, html, json, os, re, sys, time
+import argparse, base64, html, json, os, re, signal, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ap = argparse.ArgumentParser()
@@ -329,4 +329,7 @@ class H(BaseHTTPRequestHandler):
                     f.write(json.dumps({"cancelled_after": n_out}) + "\n")
 
 
+# Chimera stops an engine with Ctrl-C. Python would clean up first, and with a reply still being written that can
+# end in an abort, which macOS shows as "Python quit unexpectedly".
+signal.signal(signal.SIGINT, lambda *_: os._exit(0))
 ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()

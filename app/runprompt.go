@@ -114,7 +114,20 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 				if stepID != nil {
 					stepID(id)
 				}
-				return a.followStep(ctx, c, id, emit)
+				final := a.followStep(ctx, c, id, emit)
+				if final.Error != stepLost || !req.TaskWork && !req.NotHere {
+					return final
+				}
+				_ = rest(ctx, backAfter) // Chimera tries such a one again itself: once the computers are back too
+				if !req.TaskWork || req.again {
+					return final
+				}
+				if ctx.Err() != nil {
+					return genEvent{Type: "cancelled"}
+				}
+				req.again = true // a long task would end with its combine lost, and its steps' work with it
+				emit(genEvent{Type: "requeued", Reason: "The network's host was started again"})
+				return a.runPrompt(ctx, req, emit, stepID)
 			}
 			ok, why := fallbackWorthy(serr, req)
 			if !ok || req.Target != "" {
@@ -159,6 +172,13 @@ func (a *App) callOffSteps() {
 	wg.Wait()
 	log.Printf("Called off %s on other computers, as Chimera quits or leaves the network", countOf(len(ids), "step", "steps"))
 }
+
+// stepLost is said of a step the hub doesn't know any more: what it has given out goes when it's started again,
+// and what's done goes ten minutes later.
+const stepLost = "This was lost on the way: your network's host was started again, or this computer was asleep for a while. Ask again."
+
+// backAfter is how long a network's computers may take to find a hub that was started again.
+var backAfter = 15 * time.Second
 
 func (a *App) followStep(ctx context.Context, c *HubClient, id string, emit func(genEvent)) genEvent {
 	a.stepsMu.Lock()
@@ -213,6 +233,10 @@ func (a *App) followStep(ctx context.Context, c *HubClient, id string, emit func
 		if final.Type != "" {
 			return final
 		}
+		var ae *apiError
+		if errors.As(lastErr, &ae) && ae.Status == 404 && ctx.Err() == nil {
+			return genEvent{Type: "error", Error: stepLost}
+		}
 		time.Sleep(time.Duration(attempt+1) * time.Second)
 	}
 	msg := "Lost the connection to the hub while waiting for the reply."
@@ -245,13 +269,17 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 			off, before = before+", and Ollama isn't running on this computer either.", before+". "
 		}
 		if errors.Is(err, errOllamaOff) {
-			return genEvent{Type: "error", Error: off}
+			return genEvent{Type: "error", Error: strings.TrimSpace(off + " " + a.pickEngine(req))}
 		}
 		return genEvent{Type: "error", Error: before + sentence(err.Error())}
 	}
 	m, ok := a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
+	// Right after launch the hardware check may not be done, and until it is every model looks too big.
+	for i := 0; !ok && i < 40 && a.sysInfo().OS == "" && rest(ctx, 250*time.Millisecond) == nil; i++ {
+		m, ok = a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
+	}
 	if !ok {
-		return genEvent{Type: "error", Error: "This computer has no chat model that fits. Download one in Models."}
+		return genEvent{Type: "error", Error: "This computer has no chat model that fits. " + firstOf(a.pickEngine(req), "Download one in Models.")}
 	}
 	cfg := a.config()
 	if note != "" {
@@ -279,6 +307,7 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	}
 	if !m.Loaded {
 		a.comfy.GiveWay(ctx, roomFor(m.SizeBytes), nil) // Chimera's own ComfyUI, idle since its last model, may hold the memory (comfy.go)
+		a.engines.roomForOllama(ctx, m.Name, func(s string) { emit(genEvent{Type: "status", Reason: s}) })
 	}
 	stats, err := a.ollama.Client().ChatStreamTurn(ctx, m.Name, req.Messages, turn, func(c, t string) {
 		emit(genEvent{Type: "delta", Content: c, Thinking: t})
@@ -292,6 +321,20 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	a.perf.Record(m.Name, stats)
 	return genEvent{Type: "done", Tokens: stats.EvalCount, PromptTokens: stats.PromptEvalCount, TokPerSec: stats.TokPerSec(), Free: true, Local: true,
 		DoneReason: stats.DoneReason}
+}
+
+// pickEngine points somebody whose chat found nothing in Ollama at a model of this computer's outside it, a big model
+// they have just downloaded, say: Best available doesn't take those ("" when there's none, or it isn't a chat of theirs).
+func (a *App) pickEngine(req submitReq) string {
+	if req.Model != "" || !req.NoShift {
+		return ""
+	}
+	for _, e := range a.engines.Views() {
+		if e.Status != "missing" {
+			return "Pick " + e.Name + " under the message box: it doesn't need Ollama."
+		}
+	}
+	return ""
 }
 
 func historyTokens(msgs []ChatMessage) int {

@@ -3,11 +3,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // driveFull says whether a write failed because the drive has no room left.
@@ -44,9 +46,11 @@ func onDrive(st os.FileInfo) int64 {
 }
 
 // noBackup keeps a folder out of Time Machine: a model can be downloaded again, and each would be copied whole.
-// A variable, for tests.
+// Just after a restart macOS takes ten seconds and more over it, so no download waits for it. A variable, for tests.
 var noBackup = func(dir string) {
-	if out, err := exec.Command("/usr/bin/tmutil", "addexclusion", dir).CombinedOutput(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "/usr/bin/tmutil", "addexclusion", dir).CombinedOutput(); err != nil {
 		log.Printf("big models: %s stays in Time Machine's backups: %v %s", dir, err, out)
 	}
 }

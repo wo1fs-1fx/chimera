@@ -18,10 +18,18 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     private var tries = 0
     private var retry: DispatchWorkItem?
 
+    private var ending = ""                // why the page's process was just ended from here
+    private var ends: [TimeInterval] = []  // when it ended by itself, in the last minute
+    private var plain: NSView?             // what stands in the page's place when it keeps ending
+    private var hint: NSTextField?         // under the spinner: what a start waits for
+    private var silent = false             // the page doesn't answer
+    private var leaving = false            // Chimera is quitting
+    private var question: NSAlert?         // "Chimera's page isn't answering"
+
     init() {
         page = PageHost.webView(PageHost.configuration())
         let frame = NSRect(x: 0, y: 0, width: 1340, height: 900)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = QuietWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Chimera"
         window.titleVisibility = .hidden
@@ -55,19 +63,40 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(note)
 
         window.center()
-        if !AppInfo.isACopy { window.setFrameAutosaveName("Chimera") }  // where it was last, if it was open before
+        if !AppInfo.isACopy { MainWindow.putBack(window) }
 
         host.window = window
+        host.view = page
         page.navigationDelegate = host
         page.uiDelegate = host
         page.pageZoom = Zoom.kept
         host.loaded = { [weak self] in self?.showPage() }
         host.failed = { [weak self] in self?.loadFailed($0) }
-        host.crashed = { [weak self] in self?.reloadAfterCrash() }
+        host.crashed = { [weak self] in self?.pageEnded() }
+        host.answers = { [weak self] in self?.pageAnswers($0) }
+        host.unstoppable = { [weak self] in self?.startOver("stopped") }
+        host.bringBack = { [weak self] in
+            self?.window?.makeKeyAndOrderFront(nil)
+            self?.isShown(true)
+        }
         Downloads.said = { [weak self] words, file in self?.note.say(words, file: file) }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// A key that nobody took: without the Mac's alert (QuietWindow).
+    override func noResponder(for selector: Selector) { if selector != #selector(NSResponder.keyDown(with:)) { super.noResponder(for: selector) } }
+
+    /// Where it was last, if it was open before. With two displays macOS would put it on the one where the person types,
+    /// wherever it had been: it goes to its own place as long as a display is there.
+    private static func putBack(_ window: NSWindow) {
+        let kept = (UserDefaults.standard.string(forKey: "NSWindow Frame Chimera") ?? "").split(separator: " ").compactMap { Double($0) }
+        window.setFrameAutosaveName("Chimera")
+        guard kept.count >= 4 else { return }
+        let was = NSRect(x: kept[0], y: kept[1], width: kept[2], height: kept[3])
+        let titleBar = NSPoint(x: was.midX, y: was.maxY - 14)
+        if NSScreen.screens.contains(where: { $0.frame.contains(titleBar) }) { window.setFrame(was, display: false) }
+    }
 
     // MARK: The page
 
@@ -76,22 +105,44 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         let url = Local.page(port)
         host.port = port
         if address == url && drawn { return }
+        // One that didn't answer when Chimera was last closed: whatever kept it busy would do so again.
+        if address == nil { introduce(PageWaits.take()) }
         address = url
         tries = 0
+        for v in [plain, hint] { v?.removeFromSuperview() }
+        (plain, hint) = (nil, nil)
         waitForPage()
         page.load(URLRequest(url: url))
+    }
+
+    /// Chimera's program can't start yet: another copy is still closing. The window opens with a word about it.
+    func waits() {
+        guard !drawn, hint == nil, let content = window?.contentView else { return }
+        let words = NSTextField(labelWithString: "Another copy of Chimera is still closing. This one opens as soon as it has.")
+        words.font = .systemFont(ofSize: 12.5)
+        words.textColor = .secondaryLabelColor
+        words.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(words)
+        NSLayoutConstraint.activate([words.centerXAnchor.constraint(equalTo: content.centerXAnchor), words.topAnchor.constraint(equalTo: content.centerYAnchor, constant: 22)])
+        hint = words
+        wait.startAnimation(nil)
+        present()
     }
 
     /// Loads it again: after ⌘R, and when the page asked for it.
     func reload() {
         guard let address else { return }
+        if plain != nil { return tryAgain() }
+        introduce("")
         page.load(URLRequest(url: address))
     }
+
+    private func introduce(_ held: String) { PageHost.introduce(page.configuration.userContentController, held: held) }
 
     private func waitForPage() {
         guard !drawn else { return }
         // A page that comes at once needs no spinner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { MainActor.assumeIsolated { if !self.drawn { self.wait.startAnimation(nil) } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { MainActor.assumeIsolated { if !self.drawn && self.plain == nil { self.wait.startAnimation(nil) } } }
     }
 
     private func showPage() {
@@ -112,7 +163,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     /// Chimera's program may be starting again: the page is asked for once more in a moment.
     private func loadFailed(_ error: Error) {
-        guard let address, tries < 120 else { return }
+        guard let address, tries < 120, plain == nil else { return }
         if tries == 0 { Log.note("the page didn't load: \(error.localizedDescription)") }
         tries += 1
         retry?.cancel()
@@ -121,12 +172,105 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    private func reloadAfterCrash() {
+    // MARK: A page that ends, or doesn't answer
+
+    /// The page's process ended: a page in a chat may have used up its memory. Chimera's is loaded again, and pages in
+    /// chats wait for a click then, or it would end again. When it does so all the same, it isn't loaded for ever.
+    private func pageEnded() {
+        let why = ending.isEmpty ? "ended" : ending
+        ending = ""
+        pageAnswers(true)
+        host.dropDialogs()
         drawn = false
         page.alphaValue = 0
-        waitForPage()
-        reload()
+        let now = ProcessInfo.processInfo.systemUptime
+        if why == "ended" { ends = ends.filter { now - $0 < 60 } + [now] }
+        guard ends.count <= 3 else { return giveUp() }
+        startAgain(why)
     }
+
+    private func startAgain(_ why: String) {
+        introduce(why)
+        waitForPage()
+        if let address { page.load(URLRequest(url: address)) }
+    }
+
+    /// Ends a page that doesn't answer, or a page in a chat that can't be stopped alone, and loads Chimera's again.
+    func startOver(_ why: String) {
+        guard ending.isEmpty, address != nil else { return }
+        Log.note("the page is ended and loaded again (\(why))")
+        ending = why
+        PageHost.end(page)
+        // WebKit says when it has ended. Nobody says so when there was nothing left to end.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { if self.ending == why { self.pageEnded() } } }
+    }
+
+    /// WebKit tells that the page has left a click or a key without an answer for 3 seconds, and when it answers again. It
+    /// may only be busy for a moment, so a little later the person is asked.
+    private func pageAnswers(_ yes: Bool) {
+        if leaving || yes == !silent { return }
+        silent = !yes
+        PageWaits.mark(silent)
+        if yes {
+            if let question { question.window.sheetParent?.endSheet(question.window, returnCode: .cancel) }
+        } else {
+            Log.note("the page doesn't answer")
+            askToStop(in: 3)
+        }
+    }
+
+    private func askToStop(in seconds: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { MainActor.assumeIsolated { self.askToStop() } }
+    }
+
+    private func askToStop() {
+        // A game that fills the screen has a window of WebKit's own: the question goes there, over it.
+        guard silent, question == nil, let window = page.window, window.isVisible else { return }
+        if window.attachedSheet != nil { return askToStop(in: 3) }
+        let alert = NSAlert()
+        alert.window.preventsApplicationTerminationWhenModal = false
+        alert.messageText = "Chimera's window isn't answering"
+        alert.informativeText = "A page in this chat may be keeping it busy. Chimera can stop it and open its window again. A message you haven't sent yet would be lost."
+        alert.addButton(withTitle: "Stop It")
+        alert.addButton(withTitle: "Wait")
+        question = alert
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard let self else { return }
+            self.question = nil
+            if answer == .alertFirstButtonReturn { self.startOver("stuck") } else if self.silent { self.askToStop(in: 30) }
+        }
+    }
+
+    /// It ended again and again: a few words of the window's own, and a button, in its place.
+    private func giveUp() {
+        Log.note("the page ended \(ends.count) times in a minute, so it isn't loaded again by itself")
+        wait.stopAnimation(nil)
+        guard plain == nil, let content = window?.contentView else { return }
+        plain = Plain.put("Chimera's page keeps stopping", "It was opened again three times in a minute and stopped each time. Chimera itself goes on with its work. Something very big in the chat that's open may be the reason.",
+                          in: content, button: "Try Again", self, #selector(tryAgain))
+    }
+
+    @objc func tryAgain() {
+        plain?.removeFromSuperview()
+        plain = nil
+        ends = []
+        startAgain("ended")
+    }
+
+    /// Chimera may be about to quit. A page that doesn't answer now, or that keeps asking, would do the same when it's
+    /// opened again: pages in chats wait for a click then.
+    func mayLeave(silent: Bool = false) {
+        if silent || self.silent || !(host.question ?? "").isEmpty { PageWaits.mark(true) }
+    }
+
+    /// It quits. (WebKit says that a page answers again as the screen is taken from it, whatever the page does.)
+    func leaves() {
+        mayLeave()
+        leaving = true
+    }
+
+    /// Whether a window is this one, the one WebKit made for a game that fills the screen, or a sheet on either.
+    func has(_ other: NSWindow) -> Bool { [window, page.window].contains { $0 != nil && ($0 === other || $0 === other.sheetParent) } }
 
     /// Runs something in the page ("" when it can't).
     func run(_ script: String, then: ((Any?) -> Void)? = nil) {
@@ -135,11 +279,12 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     /// What in the page would be lost now, in words ("" for nothing): code changed by hand and not saved, a
     /// 3D model being edited. For an update it's what the window that opens after it wouldn't have
-    /// (web/updates.js), and a page that doesn't answer may hold something.
-    func unsaved(update: Bool = false, _ then: @escaping (String) -> Void) {
-        guard drawn else { return then("") }
+    /// (web/updates.js). Nil when the page doesn't answer.
+    func unsaved(update: Bool = false, _ then: @escaping (String?) -> Void) {
+        guard address != nil, plain == nil else { return then("") }
+        if !(host.question ?? "").isEmpty { return then(nil) }  // it waits for the answer to a page in a chat
         var answered = false
-        let answer = { (words: String) in
+        let answer = { (words: String?) in
             if !answered { answered = true; then(words) }
         }
         run("""
@@ -150,15 +295,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
               if (typeof codeDrafts !== "undefined" && codeDrafts.size > 0) return "code you changed by hand";
             } catch (e) {} return ""; })()
             """) { answer($0 as? String ?? "") }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { answer(update ? "a page that doesn't answer" : "") } }  // a page that hangs doesn't keep Chimera open
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { answer(nil) } }  // a page that hangs doesn't keep Chimera open
     }
 
     // MARK: The window
 
     /// Shows the window. After an update it comes back as it was: behind what the person is busy with, or
-    /// filling the screen.
+    /// filling the screen. While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
     func present(behind: Bool = false, full: Bool = false) {
         guard let window else { return }
+        waitForPage()
         if window.isMiniaturized { window.deminiaturize(nil) }
         if behind {
             window.orderFront(nil)
@@ -167,7 +313,14 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
         }
         if full && !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
-        visible?(true)
+        isShown(true)
+    }
+
+    /// What plays in the page stops while the window is put away, as it does when a browser's is closed, and goes on
+    /// when it's back.
+    func isShown(_ yes: Bool) {
+        page.setAllMediaPlaybackSuspended(!yes)
+        visible?(yes)
     }
 
     /// Makes Chimera the app in front.
@@ -179,24 +332,43 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender.styleMask.contains(.fullScreen) {
-            // Out of full screen first: a window put away in it leaves an empty black space behind.
-            awayAfterFullScreen = true
-            sender.toggleFullScreen(nil)
-            return false
+        putAway {
+            self.isShown(false)
+            self.stopIfStuck()
         }
-        sender.orderOut(nil)
-        visible?(false)
         return false
     }
 
-    private var awayAfterFullScreen = false
+    /// Nobody could stop a page that hangs in a window that's put away, and it would keep a core of the processor busy for
+    /// good (a browser's page ends with its window).
+    private func stopIfStuck() {
+        guard address != nil, plain == nil, host.question == nil else { return }
+        var answered = false
+        run("1") { _ in answered = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { MainActor.assumeIsolated { if !answered && self.window?.isVisible == false { self.startOver("stuck") } } }
+    }
+
+    private var gone: (() -> Void)?  // the window is on its way out of full screen, and off the screen after it
+
+    /// Takes the window off the screen: out of full screen first, since one put away in it leaves an empty black space
+    /// behind. A part of a page that fills the screen (a game) goes back into it.
+    func putAway(then: @escaping () -> Void = {}) {
+        page.closeAllMediaPresentations(completionHandler: nil)  // nil: WebKit would keep a closure without holding it, and call it when it's gone
+        guard let window else { return then() }
+        guard window.styleMask.contains(.fullScreen) else {
+            window.orderOut(nil)
+            return then()
+        }
+        let first = gone == nil
+        gone = then
+        if first { window.toggleFullScreen(nil) }
+    }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        guard awayAfterFullScreen else { return }
-        awayAfterFullScreen = false
+        guard let gone else { return }
+        self.gone = nil
         window?.orderOut(nil)
-        visible?(false)
+        gone()
     }
 
     // MARK: Zoom, find, print
@@ -212,6 +384,49 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         let op = page.printOperation(with: info)
         op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
         op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+}
+
+/// A page that didn't answer is remembered until the next start, in a file beside the window's log: opened on the same
+/// chat, it would be kept busy again at once.
+enum PageWaits {
+    private static let file = AppInfo.dataFolder.appendingPathComponent("window-waits")
+
+    static func mark(_ on: Bool) {
+        if on { try? Data("stuck\n".utf8).write(to: file) } else { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Why pages in chats wait for a click this time ("" when they don't), once.
+    static func take() -> String {
+        guard FileManager.default.fileExists(atPath: file.path) else { return "" }
+        mark(false)
+        return "stuck"
+    }
+}
+
+/// A few words of a window's own in its page's place, and a button.
+@MainActor
+enum Plain {
+    static func put(_ title: String, _ words: String, in content: NSView, button: String?, _ target: AnyObject, _ action: Selector) -> NSView {
+        let title = NSTextField(labelWithString: title)
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let words = NSTextField(wrappingLabelWithString: words)
+        words.alignment = .center
+        words.textColor = .secondaryLabelColor
+        words.preferredMaxLayoutWidth = 420
+        let stack = NSStackView(views: [title, words])
+        if let button {
+            let b = NSButton(title: button, target: target, action: action)
+            b.keyEquivalent = "\r"
+            stack.addArrangedSubview(b)
+        }
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+                                     stack.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40)])
+        return stack
     }
 }
 

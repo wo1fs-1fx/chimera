@@ -44,7 +44,7 @@ type ssdProgram interface {
 	Ready(ctx context.Context, say func(string)) error
 	// Facts reads a model's file. An error is in words for the person: "InferSSD doesn't know this kind of model yet (x)."
 	Facts(ctx context.Context, first string) (ssdFacts, error)
-	// Measure has it learn how fast this computer and that drive are, once: a minute or two, with nothing else at work.
+	// Measure has it learn how fast this computer and that drive are, once: a few minutes, with nothing else at work.
 	Measure(ctx context.Context, first string, say func(string)) error
 	// DriveSpeed is what it measured there, in GB a second (0: it hasn't).
 	DriveSpeed(first string) float64

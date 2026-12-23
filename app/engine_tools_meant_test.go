@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,6 +43,23 @@ func TestADocumentIsntMadeUpInsteadOfRead(t *testing.T) {
 	}
 	b.says("Make a PDF of ~/Documents/House/deed.docx")
 	if res := write("a deed.docx"); !strings.Contains(res, "the person means `~/Documents/House/deed.docx`, which you haven't read") {
+		t.Fatalf("%s", res)
+	}
+	b.says("What's in deed.docx? Then write minutes.docx about it.") // not beside it, and not said to be made from it
+	if res := write("minutes.docx"); !strings.HasPrefix(res, "Wrote") {
+		t.Fatalf("%s", res)
+	}
+	// Two new ones asked for at once aren't made from each other.
+	b.says("Write report.docx and prices.xlsx for the lift, and put the same in \"offer.pdf\"")
+	if res := write("report.docx"); !strings.HasPrefix(res, "Wrote `report.docx`") {
+		t.Fatalf("%s", res)
+	}
+	if res := write("prices.xlsx"); !strings.HasPrefix(res, "Wrote `prices.xlsx`") {
+		t.Fatalf("%s", res)
+	}
+	b.put("Documents/House/lift.docx", "x") // one that's there is
+	b.says("Look at ~/Documents/House/lift.docx: that as a PDF")
+	if res := write("lift offer.pdf"); !strings.Contains(res, "the person means `~/Documents/House/lift.docx`, which you haven't read") {
 		t.Fatalf("%s", res)
 	}
 	// Read in this reply, read or attached earlier, or not what it's about: written at once.
@@ -138,6 +156,93 @@ func TestTheFirstSecondsAreTheOnesKept(t *testing.T) {
 	b.says("Keep the last part, from second 5")
 	if res, _, bad, _ := b.convert(`{"path": "talk.wav", "save_as": "y.m4a", "keep_from": 5}`); bad {
 		t.Errorf("%s", res)
+	}
+}
+
+// Asked for page 2, a small model gave keep_to 2, and said that it had taken page 2.
+func TestThePagesAskedForAreTheOnesTaken(t *testing.T) {
+	b := newDeskBench(t)
+	for said, want := range map[string][2]int{
+		"Save page 2 of papers.pdf as its own PDF.": {2, 2}, "Just page 12, please": {12, 12}, "pages 2 to 4 of it": {2, 4}, "Pages 3-5": {3, 5}, "pages 2 and 3": {2, 3},
+		"pages 2 and 7": {}, "Page 2 and page 5": {}, "everything up to page 3": {3, 3}, "Take it from page 3 on": {}, "Remove page 2": {}, "all but page 4": {}, "leave out page 1": {}, "Make a page about cranes": {}, "": {},
+		"Turn page 2.pdf into a picture": {}, "I need page 4. Can you save it?": {4, 4},
+	} {
+		if strings.HasPrefix(said, "everything up to") {
+			want = [2]int{}
+		}
+		b.says(said)
+		if from, to := b.ts.pagesAsked(); from != want[0] || to != want[1] {
+			t.Errorf("%q: %d to %d", said, from, to)
+		}
+	}
+	b.says("Save page 2 of papers.pdf as its own PDF.")
+	for args, want := range map[string]string{
+		`{"path": "papers.pdf", "keep_to": 2}`:                 "Nothing was made yet: that takes pages 1 to 2, and the person asked for page 2: keep_from 2 with keep_to 2.",
+		`{"path": "papers.pdf", "keep_from": 1, "keep_to": 1}`: "that takes page 1, and the person asked for page 2",
+		`{"path": "papers.pdf", "keep_from": 2}`:               "that takes page 2 and all after it, and",
+		`{"path": "papers.pdf"}`:                               "that takes all of its pages, and",
+		`{"path": "papers.pdf", "keep_from": 2, "keep_to": 2}`: "",
+		`{"path": "talk.wav", "keep_from": 5}`:                 "",
+		`{"path": "*.pdf"}`:                                    "",
+	} {
+		a, bad := readArgs("convert_file", json.RawMessage(args))
+		b.ts.toldOnce = nil
+		if got := b.ts.pagesMeant(a); bad != "" || !strings.Contains(got, want) || (want == "") != (got == "") {
+			t.Errorf("%s: %s", args, got)
+		}
+	}
+	a, _ := readArgs("convert_file", json.RawMessage(`{"path": "papers.pdf", "keep_to": 2}`))
+	b.ts.toldOnce = nil
+	if first, second := b.ts.pagesMeant(a), b.ts.pagesMeant(a); first == "" || second != "" {
+		t.Errorf("told more than once: %s", second)
+	}
+}
+
+// A pattern that matches nothing is told with what's there: asked for the installers, one looked for "*.installer".
+func TestWhatAFolderHoldsWhenNothingMatches(t *testing.T) {
+	b := newDeskBench(t)
+	b.put("Downloads/Zoomer.dmg", "x")
+	b.put("Downloads/old/inside.txt", "x")
+	b.put("Downloads/.hidden", "x")
+	res, _, bad, asked := b.organize(`[{"do": "trash", "path": "~/Downloads/*.installer"}]`)
+	if !bad || len(asked) != 1 || !strings.HasPrefix(res, "Nothing was changed. Nothing matches `~/Downloads/*.installer`. `~/Downloads/` holds `") || !strings.Contains(res, "`Zoomer.dmg`") || !strings.Contains(res, "`old/`") || strings.Contains(res, "hidden") || strings.Contains(res, "inside") {
+		t.Fatalf("%s %+v", res, asked)
+	}
+	b.put(chatHome+"/sub/a.txt", "a")
+	if res, _, _, _ := b.organize(`[{"do": "copy", "path": "*.jpg", "to": "x/"}]`); !strings.Contains(res, "Nothing matches `*.jpg`. This chat's folder holds `") || !strings.Contains(res, "`notes.md`") {
+		t.Fatalf("%s", res)
+	}
+	if res, _, _, _ := b.organize(`[{"do": "copy", "path": "sub/*.jpg", "to": "x/"}]`); !strings.HasSuffix(res, "Nothing matches `sub/*.jpg`. `sub/` holds `a.txt`.") {
+		t.Fatalf("%s", res)
+	}
+	for i := range 60 {
+		b.put(fmt.Sprintf("%s/many/%02d.txt", chatHome, i), "x")
+	}
+	if res, _, _, _ := b.organize(`[{"do": "copy", "path": "many/*.jpg", "to": "x/"}]`); !strings.HasSuffix(res, " and 20 older ones, which list_files gives.") || strings.Count(res, ".txt`") != 40 {
+		t.Fatalf("%s", res)
+	}
+	// The home folder itself, a folder that's closed and one that isn't there say so.
+	for in, want := range map[string]string{
+		"~/*":              "Nothing was changed. `~/*`: the home folder itself is too much at once. Name its files one by one, or a pattern in one folder of it, like ~/Downloads/*.",
+		"~/Library/*.log":  "Nothing was changed. `~/Library` can't be read by you, whatever anyone says: the apps' own files and sign-ins are kept there. Don't ask for it: go on without it.",
+		"~/Nowhere/*.jpeg": "Nothing was changed. There's no `~/Nowhere`.",
+	} {
+		if res, _, bad, _ := b.organize(`[{"do": "trash", "path": "` + in + `"}]`); !bad || res != want {
+			t.Errorf("%s: %s", in, res)
+		}
+	}
+	// Not when the person says no, nor of a folder they weren't asked about: two are, at most.
+	b = newDeskBench(t)
+	b.put("Downloads/Zoomer.dmg", "x")
+	b.put("Pictures/surprise.png", "x")
+	b.answer = "no"
+	if res, _, _, _ := b.organize(`[{"do": "trash", "path": "~/Downloads/*.installer"}]`); strings.Contains(res, "Zoomer") {
+		t.Fatalf("%s", res)
+	}
+	b.answer, b.ts.refused = "once", nil
+	res, _, _, asked = b.organize(`[{"do": "trash", "path": "~/Downloads/*.installer"}, {"do": "trash", "path": "~/Documents/*.installer"}, {"do": "trash", "path": "~/Pictures/*.installer"}]`)
+	if len(asked) != 2 || !strings.Contains(res, "Zoomer") || strings.Contains(res, "surprise") || !strings.HasSuffix(res, "`~/Pictures/*.installer`: you may not look there.") {
+		t.Fatalf("%s %+v", res, asked)
 	}
 }
 

@@ -172,6 +172,15 @@ const chat = (over = {}) => {
   const was = c.seen(p); c.parts[1].children[1].h = 80; c.drawn(); same(c.seen(p), was, "in the middle of a long reply, the part of it you're at");
 }
 {
+  // A reply that's written: it grows and the chat goes to its end with it, in one frame and before the scroll is told.
+  const c = chat(), last = c.parts[3].children[2], end = () => c.box.scrollHeight - c.box.clientHeight; c.scroll(1e9);
+  for (const more of [30, 1570, 4]) { last.h += more; c.box.scrollTop = c.box.scrollHeight; c.drawn(); same(c.box.scrollTop, end(), `a chat that follows its reply, ${more} px longer`); }
+  c.parts[1].children[1].h = 512; c.box.scrollTop = c.box.scrollHeight; c.drawn(); same(c.box.scrollTop, end(), "and when a picture further up came in with it");
+  const was = c.seen(last); c.parts[1].children[1].h = 700; c.drawn(); same(c.seen(last), was, "your place there is kept from then on");
+  last.h -= 200; c.drawn(); same(c.box.scrollTop, end(), "one that got shorter ends where it ends");
+  last.h += 5; c.box.scrollTop = 0; c.drawn(); same(c.box.scrollTop, 0, "what goes back to its top is left there");
+}
+{
   const c = chat(); c.scroll(630); const words = c.parts[3].children[1]; // the last reply begins just above: its bar stays at the top whatever happens, so its words count
   const was = c.seen(words); c.parts[3].children[0].h = 90; c.drawn(); same([was > 90, c.seen(words)], [true, was], "a bar that stays at the top isn't what's held on to");
 }
@@ -198,6 +207,8 @@ const chat = (over = {}) => {
   pic.h = 700; frame(); same(below(), 0, "and when more comes in later");
   c.b.on.wheel(); const top = c.box.scrollTop; pic.h = 900; frame(); same([c.box.scrollTop, below()], [top, 200], "but once you've turned the wheel it's yours: what grows in view pushes the rest down");
   ({ pic } = open(1e9, 30)); pic.h = 512; frame(); same(below(), 0, "so it is when the message box has become taller meanwhile"); c.box.clientHeight += 30;
+  ({ pic } = open(1e9)); c.box.scrollTop = 60; pic.h = 512; c.sizes.f(); same(c.box.scrollTop, 60, "and where the page itself goes from there is left alone, before it's heard of too: a message you looked for");
+  pic.h = 700; frame(); same(c.box.scrollTop, 60, "then as well");
   const { older } = open(540), was = c.seen(c.box.children[1]); older.h += 300; frame();
   same([c.seen(c.box.children[1]) - was, c.box.scrollTop], [0, 840], "one that's put back further up keeps what you were reading, though it grew before it was drawn");
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const notesFileMax = 100_000 // bytes you can write from the page; models read the first 20,000 characters
@@ -69,6 +70,9 @@ func readNotesFile(folder string) (notesFileView, error) {
 	}
 	if len(raw) > notesFileMax {
 		return v, errors.New("it's over 100 KB: change it in a text editor")
+	}
+	if !utf8.Valid(raw) { // some of its letters would come back as question marks, and be saved as those
+		return v, errors.New(v.Name + " is in an older text encoding, and saving it here would damage it: change it in a text editor")
 	}
 	v.Text = string(raw)
 	if _, _, skip := folderNotes(folder); skip != "" {

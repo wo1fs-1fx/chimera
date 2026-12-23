@@ -23,6 +23,7 @@
 <link rel="stylesheet" href="going.css">
 <link rel="stylesheet" href="updates.css">
 <link rel="stylesheet" href="big-models.css">
+<link rel="stylesheet" href="bring.css">
 <link rel="stylesheet" href="webkit.css">
 <script src="webkit.js"></script>
 </head>
@@ -166,9 +167,10 @@
           <input id="pull-name" class="field" placeholder="e.g. mistral-small3.2:24b" spellcheck="false">
           <button class="btn" type="submit" id="pull-btn">Download</button>
         </div>
+        <div id="pull-now"></div>
       </form>
       <div id="bigs-wrap" hidden>
-        <div class="section-head spaced"><h2 class="section-title">Big models, run from your SSD</h2><span class="section-note">They can be bigger than this computer's memory, since they're read from the drive as they write: slower than Ollama's models, and able to do more<span id="bigs-brings">. Chimera brings the program that runs them</span></span></div>
+        <div class="section-head spaced"><h2 class="section-title">Big models, run from your SSD</h2><span class="section-note">They can be bigger than this computer's memory, since they're read from the drive as they write: slower than Ollama's models, and able to do more<span id="bigs-brings">. Chimera brings InferSSD, the program that runs them</span></span></div>
         <p class="big-why" id="bigs-why" hidden></p>
         <div class="catalog" id="bigs"></div>
         <form class="pull" id="big-form" autocomplete="off">
@@ -686,6 +688,7 @@
 <script src="ask.js"></script>
 <script src="files.js"></script>
 <script src="live.js"></script>
+<script src="held.js"></script>
 <script src="app.js"></script>
 <script src="unsaved.js"></script>
 <script src="tools.js"></script>
@@ -698,5 +701,6 @@
 <script src="allowed.js"></script>
 <script src="going.js"></script>
 <script src="apps.js"></script>
+<script src="bring.js"></script>
 </body>
 </html>

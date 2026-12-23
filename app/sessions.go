@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -56,6 +58,7 @@ type SessionMessage struct {
 	Attached   []AttachedFile `json:"attached,omitempty"`
 	AttachedIn string         `json:"attached_in,omitempty"`
 	FilesNote  string         `json:"files_note,omitempty"`
+	NoPics     bool           `json:"no_pics,omitempty"` // its pictures were switched off: no model is shown them, or told what they show
 
 	PromptTokens int     `json:"prompt_tokens,omitempty"`
 	ThinkLevel   string  `json:"think_level,omitempty"` // the thinking asked of an engine
@@ -283,6 +286,22 @@ func (s *SessionStore) Save(sess *Session) error {
 	return nil
 }
 
+// refusedWords is why something asked of a chat wasn't done. When the chat couldn't be written (a full disk) that's Go's
+// own error, which names a call and a path: said in words here.
+func refusedWords(err error) string {
+	if notWritten(err) {
+		return "This chat couldn't be saved: " + osWords(err) + "."
+	}
+	return err.Error()
+}
+
+// notWritten is whether a chat's change was turned away by the disk, not by Chimera.
+func notWritten(err error) bool {
+	var pe *fs.PathError
+	var le *os.LinkError
+	return errors.As(err, &pe) || errors.As(err, &le)
+}
+
 // marshalChat is a chat's file: indented, with <, > and & written as they are. A tool
 // call's arguments are kept as raw JSON, and Go's usual escaping wrote those three
 // as six-character escapes (backslash, u, 003c and the like), so later turns sent
@@ -354,8 +373,10 @@ func (s *SessionStore) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
 	err := os.Remove(s.path(id))
+	if err == nil || errors.Is(err, os.ErrNotExist) { // a chat that has to stay keeps its pictures
+		_ = os.RemoveAll(filepath.Join(s.dir, "files", id))
+	}
 	if err == nil {
 		s.wroteLocked(id+".json", false)
 	}
@@ -490,7 +511,8 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 			}
 			low := strings.ToLower(m.Content)
 			if i := strings.Index(low, q); i >= 0 {
-				hit, snippet = true, snippetAround(m.Content, i, len(q))
+				from := beforeLower(m.Content, i)
+				hit, snippet = true, snippetAround(m.Content, from, beforeLower(m.Content, i+len(q))-from)
 			}
 		}
 		if hit {
@@ -501,6 +523,19 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
 	return out
+}
+
+// beforeLower is where byte at of strings.ToLower(text) stands in text itself: a few letters (İ, Ⱥ,
+// the Kelvin sign) take more bytes or fewer in lower case.
+func beforeLower(text string, at int) int {
+	n := 0
+	for i, r := range text {
+		if n >= at {
+			return i
+		}
+		n += utf8.RuneLen(unicode.ToLower(r))
+	}
+	return len(text)
 }
 
 // snippetAround is a short piece of text around a match at byte i (of n bytes).

@@ -43,11 +43,14 @@ type Node struct {
 	lastBeat time.Time
 	downAt   time.Time // the first heartbeat of the run that hasn't reached the hub; zero when it answers
 	refused  bool      // the hub answered that it doesn't know this computer's token (401)
+	unknown  bool      // and it isn't this computer's network any more (findHubAgain): only its person can join it
 
 	lending      bool
 	draining     bool
 	connecting   bool
-	autoHelped   bool // we connected this device to help the owner's long task
+	autoHelped   bool      // we connected this device to help the owner's long task
+	taskAt       time.Time // when the hub last said that its owner has a long task
+	handsOff     bool      // the person switched lending by hand since: that task doesn't switch it on again
 	pausedReason string
 	lendErr      string
 	running      map[string]*runningStep
@@ -336,7 +339,7 @@ func (n *Node) heartbeat() {
 		n.mu.Lock()
 		changed := n.hubOK || n.snap != nil || n.hubErr != ""
 		n.hubOK, n.snap, n.hubErr = false, nil, ""
-		n.downAt, n.refused = time.Time{}, false
+		n.downAt, n.refused, n.unknown = time.Time{}, false, false
 		n.mu.Unlock()
 		if changed {
 			n.app.notify()
@@ -396,6 +399,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	if err != nil {
 		var ae *apiError
 		n.refused = errors.As(err, &ae) && ae.Status == 401
+		n.unknown = n.unknown && n.refused
 		if n.refused {
 			n.hubErr = ae.Msg
 		} else {
@@ -404,10 +408,11 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		n.hubOK = false
 		if n.downAt.IsZero() {
 			n.downAt = time.Now()
+			n.app.hubWatch.give() // also when it was never reached since the start
 		}
 	} else {
 		n.hubOK, n.hubErr = true, ""
-		n.downAt, n.refused = time.Time{}, false
+		n.downAt, n.refused, n.unknown = time.Time{}, false, false
 		n.snap = snap
 		n.lastBeat = time.Now()
 		if netChanged(cfg, snap.Network) {
@@ -433,6 +438,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	changed := n.hubOK != wasOK || n.hubErr != wasErr || n.snap != wasSnap
 	if n.hubOK != wasOK {
 		n.app.hubWatch.give()
+		signal1(n.wake) // the lending loop, which waits longer and longer for a hub that doesn't answer
 	}
 	n.mu.Unlock()
 	if err == nil {
@@ -482,6 +488,18 @@ func (n *Node) hubReached() bool {
 	return n.hubOK
 }
 
+// hubStrange keeps that the hub that answered so isn't this computer's any more (it was set up afresh, say):
+// the page then says what the hub said, rather than that lending goes on once it's back.
+func (n *Node) hubStrange() {
+	n.mu.Lock()
+	changed := n.refused && !n.unknown
+	n.unknown = n.refused
+	n.mu.Unlock()
+	if changed {
+		n.app.notify()
+	}
+}
+
 // hubRefused says the hub answered the last heartbeat that it doesn't know this computer.
 func (n *Node) hubRefused() bool {
 	n.mu.Lock()
@@ -489,18 +507,27 @@ func (n *Node) hubRefused() bool {
 	return n.refused
 }
 
+// taskOver is how long after a long task's last step the task counts as over: between two steps it may
+// check what it has for a while.
+var taskOver = 3 * time.Minute
+
 // autoHelp connects this device to pitch in while its owner has a long task
 // running, and stands it down again afterwards (only devices it pulled in).
 func (n *Node) autoHelp(cfg Config, ownerBusy bool) {
+	n.mu.Lock()
+	if ownerBusy {
+		n.taskAt = time.Now()
+	} else if time.Since(n.taskAt) > taskOver {
+		n.handsOff = false
+	}
+	lending, draining, connecting := n.lending, n.draining, n.connecting
+	helped, handsOff := n.autoHelped, n.handsOff
+	n.mu.Unlock()
 	if !cfg.AutoHelp || n.app.updates.holding() {
 		return
 	}
-	n.mu.Lock()
-	lending, draining, connecting := n.lending, n.draining, n.connecting
-	helped := n.autoHelped
-	n.mu.Unlock()
 	switch {
-	case ownerBusy && !lending && !connecting && n.app.ollama.Running():
+	case ownerBusy && !lending && !connecting && !handsOff && n.app.ollama.Running() && (len(n.sharedModels()) > 0 || n.lendsEngines()):
 		n.mu.Lock()
 		n.autoHelped = true
 		n.mu.Unlock()
@@ -531,10 +558,12 @@ func (n *Node) Lending() (lending, draining bool) {
 }
 
 // byHand notes that the person switched lending on or off: Chimera's own tries to start it
-// (lendAtStart) stop there.
+// (lendAtStart) stop there, and a long task of theirs that's running leaves it as they had it (autoHelp).
 func (n *Node) byHand() {
 	n.mu.Lock()
 	n.handled++
+	n.autoHelped = false
+	n.handsOff = time.Since(n.taskAt) < taskOver
 	n.mu.Unlock()
 }
 
@@ -608,9 +637,9 @@ func (n *Node) Connect() error {
 	}
 	if len(n.sharedModels()) == 0 && !engines {
 		if len(n.app.ollama.State().Models) == 0 {
-			return fail("Ollama has no models yet. Pull one under This device, then Connect.")
+			return fail("Ollama has no models yet. Download one under Models, then Connect.")
 		}
-		return fail("None of your models are shared. Turn one on under This device (or raise your size limit).")
+		return fail("None of your models are shared. Turn one on under This computer (or raise your size limit).")
 	}
 
 	n.mu.Lock()
@@ -763,6 +792,10 @@ func (n *Node) lendLoop() {
 			n.waitChange() // pace.go
 			continue
 		}
+		if !n.app.ollama.CanRun() && !n.lendsEngines() { // it answers but can't run models: the hub knows, and gives no work
+			n.waitChange()
+			continue
+		}
 		if len(n.lentModels()) == 0 {
 			n.setPaused(n.nothingToLend())
 			n.waitChange()
@@ -782,7 +815,9 @@ func (n *Node) lendLoop() {
 		n.mu.Lock()
 		n.pollCancel = cancel
 		n.mu.Unlock()
+		asked := time.Now()
 		a, err := c.Poll(ctx, 25)
+		calledOff := errors.Is(ctx.Err(), context.Canceled) // by a pause or Disconnect; after the next line it always says so
 		cancel()
 		n.mu.Lock()
 		n.pollCancel = nil
@@ -797,7 +832,7 @@ func (n *Node) lendLoop() {
 			continue
 		}
 		if err != nil {
-			if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
+			if calledOff {
 				continue
 			}
 			var ae *apiError
@@ -810,9 +845,14 @@ func (n *Node) lendLoop() {
 			}
 			continue
 		}
+		if backoff > time.Second { // it answers again: a hub that was started again hasn't heard what's lent here
+			signal1(n.beatNow)
+		}
 		backoff = time.Second
 		if a != nil {
 			n.runStep(c, a)
+		} else if time.Since(asked) < time.Second {
+			n.waitWake(time.Second) // an older hub that has no use for this computer yet says so at once
 		}
 	}
 }
@@ -852,7 +892,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		label = "a library test run"
 	}
 	if a.Kind == "run_plugin" {
-		label = "the " + a.Plugin + " plugin"
+		label = "the " + a.Plugin + " Head"
 	}
 	// A chat on a lent engine is that engine's from now: it has the GPU, so no more
 	// of Ollama's steps come (lentModels), and it starts once those running finish.
@@ -907,10 +947,8 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 				}
 			}
 			out.add(res.JSON(), "")
-			out.post()
-			fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
-			defer fc()
-			_ = c.Complete(fctx, a.StepID, ChatStats{})
+			out.last()
+			_ = c.handIn(a.StepID, ChatStats{}, nil)
 			log.Printf("Library test run finished: %s", res.Summary)
 			return
 		}
@@ -980,9 +1018,9 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			out.post()
+			out.last()
 			n.app.perf.Record(a.Model, stats)
-			if cerr := c.Complete(fctx, a.StepID, stats); cerr != nil {
+			if cerr := c.handIn(a.StepID, stats, nil); cerr != nil {
 				log.Printf("step %s: reporting completion: %v", a.StepID, cerr)
 			}
 			log.Printf("Finished a step for %s: %d tokens at %.1f tok/s", a.Requester, stats.EvalCount, stats.TokPerSec())
@@ -1012,7 +1050,8 @@ type relay struct {
 
 	mu                sync.Mutex
 	content, thinking strings.Builder
-	status, sent      string // the line now, and the last one the hub got
+	status, sent      string    // the line now, and the last one the hub got
+	said              saidSoFar // the words it got
 }
 
 func (r *relay) add(content, thinking string) {
@@ -1038,7 +1077,8 @@ func (r *relay) waiting() bool {
 // post sends it, and says whether the requester asked to stop.
 func (r *relay) post() bool {
 	r.mu.Lock()
-	p := progressReq{Content: r.content.String(), Thinking: r.thinking.String()}
+	said := r.said
+	p := progressReq{Content: strings.ToValidUTF8(r.content.String(), "\uFFFD"), Thinking: strings.ToValidUTF8(r.thinking.String(), "\uFFFD"), At: &said} // (counted as they arrive)
 	if r.status != r.sent {
 		p.Status = r.status
 	}
@@ -1058,6 +1098,8 @@ func (r *relay) post() bool {
 		r.thinking.WriteString(p.Thinking + restT)
 		return false
 	}
+	r.said.Content += len(p.Content)
+	r.said.Thinking += len(p.Thinking)
 	if p.Status != "" {
 		r.sent = p.Status
 	}
@@ -1134,7 +1176,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 	defer fc()
 	switch {
 	case final.Type == "done":
-		out.post()
+		out.last()
 		stats := ChatStats{EvalCount: final.Tokens, PromptEvalCount: final.PromptTokens, DoneReason: final.DoneReason, TotalDuration: int64(time.Since(start))}
 		switch {
 		case final.TokPerSec > 0:
@@ -1142,7 +1184,7 @@ func (n *Node) runEngineStep(ctx context.Context, cancel context.CancelFunc, c *
 		case !firstAt.IsZero():
 			stats.EvalDuration = int64(time.Since(firstAt)) // a server that doesn't time itself
 		}
-		if err := c.Complete(fctx, a.StepID, stats); err != nil {
+		if err := c.handIn(a.StepID, stats, nil); err != nil {
 			log.Printf("step %s: reporting completion: %v", a.StepID, err)
 		}
 		log.Printf("Finished a step for %s on %s: %d tokens at %.1f tok/s", a.Requester, rs.Model, stats.EvalCount, stats.TokPerSec())
@@ -1230,7 +1272,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 		}
 	}
 	var smu sync.Mutex
-	status, frac, dirty := "Starting the "+a.Plugin+" plugin", 0.0, true
+	status, frac, dirty := "Starting the "+a.Plugin+" Head", 0.0, true
 	post := func() {
 		smu.Lock()
 		msg, f := status, frac
@@ -1330,13 +1372,13 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 	switch {
 	case res.OK:
 		if res.Summary == "" {
-			res.Summary = fmt.Sprintf("The %s plugin made %s.", a.Plugin, plural(len(res.Files), "file"))
+			res.Summary = fmt.Sprintf("The %s Head made %s.", a.Plugin, plural(len(res.Files), "file"))
 		}
 		pctx, pc := context.WithTimeout(context.Background(), 8*time.Second)
 		_, _ = c.Progress(pctx, a.StepID, res.Summary, "")
 		pc()
 		stats := ChatStats{TotalDuration: int64((res.Seconds + took.Seconds()) * 1e9)} // the options are part of the job
-		if err := c.CompleteWithFiles(fctx, a.StepID, stats, res.Files); err != nil {
+		if err := c.handIn(a.StepID, stats, res.Files); err != nil {
 			log.Printf("step %s: reporting the plugin's result: %v", a.StepID, err)
 			return
 		}
@@ -1388,6 +1430,8 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		v.State = "draining"
 	case n.lending && !ollamaUp && len(lent) == 0:
 		v.State, v.Reason = "paused", "Ollama stopped. Lending resumes when it's back."
+	case n.lending && !n.hubOK && n.unknown:
+		v.State, v.Reason = "paused", n.hubErr
 	case n.lending && !n.hubOK && !n.lastBeat.IsZero():
 		v.State, v.Reason = "paused", "Can't reach the network's host right now. Lending resumes when it's back."
 	case n.lending && n.pausedReason != "":

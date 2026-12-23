@@ -60,6 +60,8 @@ func (ts *toolSet) newestAsk() string {
 var (
 	askedFileRe = regexp.MustCompile(`(?i)[~/\pL\pN][^\s"'“”‘’<>|,;]*\.(?:docx?|docm|xlsx?|xlsm|pptx?|pdf|md|markdown|txt|csv|tsv|rtf|odt|ods|odp|html?|epub)\b`)
 	askWordRe   = regexp.MustCompile(`[\pL\pN_-]+`)
+	// The words before a name that's to be made from: "a PDF of lease.docx", "turn my old lease.docx".
+	madeFromRe = regexp.MustCompile("(?i)\\b(?:of|from|read|open|use|using|convert|turn|translate|summari[sz]e|edit|update|change|fix|correct|finish)\\s+(?:(?:my|the|this|that|our|old|file|document|called|named)\\s+){0,3}[\"'“‘`]?$")
 )
 
 // sawSome keeps that the model has read in a file.
@@ -132,8 +134,10 @@ func (ts *toolSet) notRead(to writeTo) string {
 	if from == "" {
 		why = "the person means `%s`, which you haven't read"
 		if asked := ts.newestAsk(); asked != "" {
-			for _, n := range askedFileRe.FindAllString(asked, 20) {
-				look(n, n)
+			for _, at := range askedFileRe.FindAllStringIndex(asked, 20) { // one they want made isn't there yet
+				if n := asked[at[0]:at[1]]; ts.isThere(n) || madeFromRe.MatchString(asked[max(at[0]-60, 0):at[0]]) {
+					look(n, n)
+				}
 			}
 			words := askWordRe.FindAllString(strings.ToLower(asked), 2000)
 			for _, e := range es { // "turn my notes into a PDF"
@@ -152,6 +156,16 @@ func (ts *toolSet) notRead(to writeTo) string {
 		how = fmt.Sprintf(" To make it a %s as it is, call convert_file with path %q and save_as %q.", ext, from, to.name)
 	}
 	return fmt.Sprintf("`%s` wasn't written yet: "+why+".%s To write something of your own from it, call read_file first.", to.name, from, how)
+}
+
+// isThere says whether there's a file by a name the person wrote, in the chat's folder or by its whole path.
+func (ts *toolSet) isThere(name string) bool {
+	rel, out := ts.leads(name)
+	if out == "" && ts.folder != "" {
+		out = filepath.Join(ts.folder, filepath.FromSlash(rel))
+	}
+	_, err := os.Stat(out)
+	return err == nil
 }
 
 // ---------- undo ----------
@@ -237,16 +251,58 @@ func (ts *toolSet) firstMeant(a toolArgs) string {
 	return fmt.Sprintf("Nothing was made yet: keep_from %v %s. To keep only the first %s %s, call this with keep_to %v and no keep_from. If the person wants the rest, call it again as it is.", from, starts, m[1], m[2], from)
 }
 
-var pageAskedRe = regexp.MustCompile(`(?i)\bpage (\d{1,4})\b`)
+// ---------- a PDF's pages ----------
 
-// pageAsked is the page the person's newest message names, else 2: the one an example is given with.
-func (ts *toolSet) pageAsked() int {
-	if m := pageAskedRe.FindStringSubmatch(ts.newestAsk()); m != nil {
-		if n, _ := strconv.Atoi(m[1]); n > 0 {
-			return n
-		}
+var (
+	onePageRe  = regexp.MustCompile(`(?i)\bpage (\d{1,4})\b(\.[a-z]\w*)?`) // not of "page 2.pdf", a file
+	somePageRe = regexp.MustCompile(`(?i)\bpages (\d{1,4}) ?(to|through|until|till|and|-|–|—) ?(\d{1,4})\b`)
+	notPageRe  = regexp.MustCompile(`(?i)\b(?:to|until|till|through|from|after|before|since|without|except|but|not|or|remove|delete|drop|cut|skip|take|leave) (?:the |just |only |out )*pages? \d`)
+)
+
+// pagesAsked are the pages the person's newest message names, the first and the last. Zeros when it names none, or
+// more than one stretch, or what to leave out.
+func (ts *toolSet) pagesAsked() (from, to int) {
+	asked := ts.newestAsk()
+	if notPageRe.MatchString(asked) {
+		return 0, 0
 	}
-	return 2
+	some, one := somePageRe.FindAllStringSubmatch(asked, -1), onePageRe.FindAllStringSubmatch(asked, -1)
+	switch {
+	case len(some) == 1 && len(one) == 0:
+		from, _ = strconv.Atoi(some[0][1])
+		to, _ = strconv.Atoi(some[0][3])
+		if from < 1 || to < from || strings.EqualFold(some[0][2], "and") && to != from+1 {
+			return 0, 0
+		}
+	case len(one) == 1 && len(some) == 0 && one[0][2] == "":
+		from, _ = strconv.Atoi(one[0][1])
+		to = from
+	}
+	return from, to
+}
+
+// pagesMeant is what a model is told that takes other pages of a PDF than the ones asked for.
+func (ts *toolSet) pagesMeant(a toolArgs) string {
+	if convertKinds[extOf(a.Path)] != filePDF || strings.Contains(a.Path, "*") {
+		return ""
+	}
+	from, to := ts.pagesAsked()
+	if from == 0 || max(int(a.KeepFrom), 1) == from && int(a.KeepTo) == to || !ts.tellOnce("pages") {
+		return ""
+	}
+	want, gave := fmt.Sprintf("page %d", from), "all of its pages"
+	if to > from {
+		want = fmt.Sprintf("pages %d to %d", from, to)
+	}
+	switch first, last := max(int(a.KeepFrom), 1), int(a.KeepTo); {
+	case last == first:
+		gave = fmt.Sprintf("page %d", first)
+	case last > 0:
+		gave = fmt.Sprintf("pages %d to %d", first, last)
+	case first > 1:
+		gave = fmt.Sprintf("page %d and all after it", first)
+	}
+	return fmt.Sprintf("Nothing was made yet: that takes %s, and the person asked for %s: keep_from %d with keep_to %d. If it's what they mean, make the same call again.", gave, want, from, to)
 }
 
 // ---------- a script that wants a module for documents ----------

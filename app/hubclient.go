@@ -178,11 +178,6 @@ func (c *HubClient) Report(ctx context.Context, id string, p progressReq) (bool,
 	return out.Cancel, err
 }
 
-func (c *HubClient) Complete(ctx context.Context, id string, stats ChatStats) error {
-	_, err := c.call(ctx, "POST", "/v1/steps/"+id+"/complete", completeReq{Stats: stats}, nil)
-	return err
-}
-
 // Status reports what a plugin step is doing; the answer says whether the
 // requester wants it stopped.
 func (c *HubClient) Status(ctx context.Context, id, status string, fraction float64) (bool, error) {
@@ -200,12 +195,6 @@ func (c *HubClient) Note(ctx context.Context, id, note string) (bool, error) {
 	}
 	_, err := c.call(ctx, "POST", "/v1/steps/"+id+"/progress", progressReq{Note: note}, &out)
 	return out.Cancel, err
-}
-
-// CompleteWithFiles finishes a plugin step with what it made.
-func (c *HubClient) CompleteWithFiles(ctx context.Context, id string, stats ChatStats, files []StepFile) error {
-	_, err := c.call(ctx, "POST", "/v1/steps/"+id+"/complete", completeReq{Stats: stats, Files: files}, nil)
-	return err
 }
 
 // Plugins asks the hub which plugins could handle a request, best first, among

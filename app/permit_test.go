@@ -58,6 +58,56 @@ func answerIt(t *testing.T, a *App, body string, phone bool) (int, string) {
 	return w.Code, w.Body.String()
 }
 
+// A page from before there were questions (1.2.0's, left open while Chimera was brought up to date) says that one
+// waits, and goes back to what the reply is doing once it's answered.
+func TestAnOlderPageSaysAQuestionWaits(t *testing.T) {
+	_, gen, p := askingReply(t)
+	doing := "Reading ~/Downloads/list.txt…"
+	gen.emit(genEvent{Type: "status", Reason: doing})
+	shown := func(evs []genEvent) (s string) { // that page's status line
+		for _, ev := range evs {
+			if ev.Type == "status" {
+				s = ev.Reason
+			}
+		}
+		return s
+	}
+	_, ch := gen.Subscribe()
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.permit(context.Background(), Grant{Kind: "read", What: "/Users/alex/Downloads"}, Ask{Title: "Let Fake Flash look in Downloads?"})
+		done <- err
+	}()
+	var got []genEvent
+	for len(got) == 0 || got[len(got)-1].Type != "ask" {
+		got = append(got, <-ch)
+	}
+	past, late := gen.Subscribe()
+	gen.Unsubscribe(late)
+	for what, evs := range map[string][]genEvent{"left open": got, "opened now": past} {
+		if s := shown(evs); !strings.HasPrefix(s, "Waiting for your answer") {
+			t.Errorf("a page %s says %q", what, s)
+		}
+	}
+	for _, ev := range append(got, past...) { // a page that shows the question knows which status to pass over
+		if ev.Type == "status" && (ev.Ask != nil) != (ev.Reason != doing) {
+			t.Errorf("%q is about a question: %v", ev.Reason, ev.Ask != nil)
+		}
+	}
+	if err := gen.answer(got[len(got)-1].Ask.ID, AskAnswer{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for got = nil; len(got) == 0 || got[len(got)-1].Type != "ask"; {
+		got = append(got, <-ch)
+	}
+	if s := shown(got); s != doing {
+		t.Errorf("once it's answered it says %q", s)
+	}
+}
+
 func TestAModelAsksBeforeItLeavesItsFolder(t *testing.T) {
 	a, gen, p := askingReply(t)
 	_, ch := gen.Subscribe()
@@ -148,8 +198,12 @@ func TestAModelAsksBeforeItLeavesItsFolder(t *testing.T) {
 	change := Grant{Kind: "change", What: "/Users/alex/Pictures"}
 	put(change)
 	q = nextAsk(t, ch)
+	since := toldParts(a)
 	answerIt(t, a, `{"ask":"`+q.ID+`","yes":true,"for":"always"}`, false)
 	said("always")
+	if k, _ := since(); len(k) != 1 || k[0] != revGrants {
+		t.Errorf("a window that shows what's allowed hears %q", k)
+	}
 	again := &permits{app: &App{grants: NewGrantStore(a.dataDir)}}
 	if !again.allowed(Grant{Kind: "read", What: "/Users/alex/Pictures/2019"}) || again.allowed(Grant{Kind: "run", What: "/Users/alex/Pictures"}) {
 		t.Fatal("allowed for every chat: it isn't there after a restart, or covers something else")

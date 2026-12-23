@@ -84,6 +84,9 @@
       }
     };
     const sizes = new ResizeObserver(() => {
+      const now = box.scrollTop, was = cut < 0 ? y : cut, up = now < was && now + box.clientHeight < box.scrollHeight - 1;
+      if (now > was || up) el = null; // the page itself went there just now, as a chat follows the reply being written: that's your place
+      if (up) end = false;
       if (end) box.scrollTop = box.scrollHeight;
       else if (el && shown(el)) {
         const r = el.getBoundingClientRect(), by = r.top - edge() - at;

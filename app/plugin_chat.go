@@ -61,11 +61,7 @@ func (g *GenManager) runPlugin(gen *generation, req chatReq, text string, img *S
 	final := g.app.runPluginChat(ctx, gen, req, text, img, data, picked)
 	gen.emit(final)
 	g.saveResult(gen)
-	time.AfterFunc(2*time.Minute, func() {
-		g.mu.Lock()
-		delete(g.gens, gen.id)
-		g.mu.Unlock()
-	})
+	g.forgetLater(gen)
 }
 
 func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, text string, img *SessionFile, data []byte, picked *pluginChoice) genEvent {
@@ -153,7 +149,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		c, err := a.node.client()
 		if err == nil {
 			sreq := submitReq{Kind: "run_plugin", Plugin: choice.ID, Input: input, Target: req.Target, Private: req.Private,
-				Purpose: "Plugin: " + choice.Name}
+				Purpose: "Head: " + choice.Name}
 			sctx, sc := context.WithTimeout(ctx, 30*time.Second)
 			id, serr := c.Submit(sctx, sreq)
 			sc()
@@ -646,6 +642,9 @@ func pluginCandidatesFrom(ps []PluginInfo, text, mime string) []PluginCandidate 
 			Devices: 1, Relevance: rel, Score: pluginPriorStars, match: match})
 	}
 	rankPluginCandidates(out)
+	dustPlace(out, text, func(id string) PluginInfo {
+		return ps[slices.IndexFunc(ps, func(p PluginInfo) bool { return p.ID == id })]
+	})
 	return out
 }
 

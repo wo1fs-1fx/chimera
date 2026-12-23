@@ -119,6 +119,11 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 	if err != nil {
 		return "Nothing was saved: " + err.Error() + ".", "Not downloaded: " + err.Error(), true
 	}
+	if !f.runs { // under the name it's saved as it may be a script, whatever its server called it
+		if kind, mimeType, runs := whatItIs(path.Base(rel), f.mime, f.head); runs {
+			f.kind, f.mime, f.runs = kind, mimeType, true
+		}
+	}
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
 		return "This chat's folder can't be used: " + osWords(err) + ".", "Couldn't download: the chat's folder can't be used", true

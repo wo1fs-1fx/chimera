@@ -581,7 +581,7 @@ func TestWhyAComputerCantRunBigModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.dir(), ".ok"), []byte("another\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if why := p.WhyNot(); why != "This Chimera came without it" {
+	if why := p.WhyNot(); why != "This Chimera came without InferSSD, the program that runs them" {
 		t.Errorf("with neither: %q", why)
 	}
 	if err := p.Ready(context.Background(), nil); err == nil || err.Error() != "This Chimera came without the program that runs big models (InferSSD)" {
@@ -674,7 +674,7 @@ func TestABigModelStartsAnswersAndStops(t *testing.T) {
 	want := []string{
 		"Getting it ready: unpacking the program that runs it, once…",
 		"Making room: unloading Ollama's idle models…",
-		"Getting it ready: measuring this computer, once (a minute or two)…",
+		"Getting it ready: measuring this computer, once (a few minutes)…",
 		"Getting it ready: trying how fast it writes here, once (a minute or two)…",
 	}
 	at := 0
@@ -760,6 +760,10 @@ func TestABigModelSeesPictures(t *testing.T) {
 // two models never share one.
 func TestABigModelTakesAPortNothingElseHas(t *testing.T) {
 	a, p := ssdApp(t)
+	free, beside := freeMemoryNow, freeBesideEngineNow // room for both, whatever this computer is doing
+	freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
+	freeBesideEngineNow = freeMemoryNow
+	defer func() { freeMemoryNow, freeBesideEngineNow = free, beside }()
 	other, _ := engineApp(t, nil) // a healthy server of another kind
 	if err := other.engines.Start(context.Background(), "fake", nil); err != nil {
 		t.Fatal(err)
@@ -874,8 +878,8 @@ func TestWhatABigModelsStartIsBusyWith(t *testing.T) {
 	text := ""
 	for _, c := range [][2]string{
 		{"Starting API at http://127.0.0.1:8120/v1", ""},
-		{"inferssd launch: measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a minute or two)…"},
-		{"inferssd launch: CPU probe: ggml compute and DRAM read with 1,2,4 threads", "Getting it ready: measuring this computer, once (a minute or two)…"},
+		{"inferssd launch: measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a few minutes)…"},
+		{"inferssd launch: CPU probe: ggml compute and DRAM read with 1,2,4 threads", "Getting it ready: measuring this computer, once (a few minutes)…"},
 		{"inferssd launch: measuring the model's decode steps with its draft head; later launches reuse the measurement", "Getting it ready: trying how fast it writes here, once (a minute or two)…"},
 		{`{"settings": "/x/settings.ssd", "telemetry": ""}`, ""},
 		{"load: something else", ""},
@@ -1109,13 +1113,22 @@ func TestAStartWaitsForWhatIsLeftOfTheLastRun(t *testing.T) {
 	server := []string{filepath.Join(p.dir(), "bin", ssdServerName), "-m", "x", "--ssd-settings", filepath.Join(p.runHome("m"), "state", "runs", "0a1b", "settings.ssd")}
 	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
 
+	const waiting = "Waiting for what's left of its last run to end…"
 	left := leaveBehind(t, lock, server...)
-	time.AfterFunc(2*time.Second, func() { _ = left.Process.Kill() })
-	s := newTalk()
+	s, gone := newTalk(), left.Process
+	go func() { // it ends by itself once it's waited for
+		for range 400 {
+			if slices.Contains(s.lines(), waiting) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = gone.Kill()
+	}()
 	if final := talk(context.Background(), a, "m", "hello", "", s); final.Type != "done" {
 		t.Fatalf("%+v", final)
 	}
-	if !slices.Contains(s.lines(), "Waiting for what's left of its last run to end…") {
+	if !slices.Contains(s.lines(), waiting) {
 		t.Errorf("%q", s.lines())
 	}
 	a.engines.Stop("m")
@@ -1312,7 +1325,10 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	if l := profiles()[3]; l != "profile --show --json --model "+p.program() {
 		t.Errorf("asked with %q", l)
 	}
-	soon(t, "its answer", func() bool { return p.DriveSpeed(first) == 13.5 })
+	soon(t, "its answer", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.asking) == 0 })
+	if n := p.DriveSpeed(first); n != 13.5 {
+		t.Errorf("then %.1f GB a second", n)
+	}
 
 	// The page asks for folders too, and for ones that aren't there yet. The program would go through all of a
 	// folder it's given, a whole drive if that's what it is, so it's given a file there instead.

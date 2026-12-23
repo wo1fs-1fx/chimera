@@ -46,6 +46,8 @@ var (
 	bigQuietAfter  = 10 * time.Second // nothing came for so long: the page says that it waits
 	bigNoFor       = 10 * time.Minute // how long a page has to say no (it's gone, sign in) before it counts: pages have bad minutes
 	bigBuffer      = int64(1 << 20)   // what a connection gathers before it's written: whole pages, past the file cache
+	bigKeep        = (*os.File).Sync  // has the drive keep what was written to a file
+	bigWrite       = (*os.File).WriteAt
 )
 
 // bigClient fetches the models. It speaks HTTP/1.1 on purpose (that's what the empty map says): with HTTP/2 the
@@ -165,6 +167,7 @@ type bigLine struct {
 	turnN int       // the try the count stands at: eight connections that break together are one
 	last  time.Time // when a byte last came
 	no    time.Time // since when the page's answer is no
+	busy  int       // connections that write down what came: they don't listen meanwhile
 	woke  chan struct{}
 
 	came  atomic.Int64 // bytes that came, for the speed
@@ -267,10 +270,14 @@ func (l *bigLine) bad(n int, err error) (no bool) {
 	return false
 }
 
-// again has everyone ask at once: this computer has just woken up.
-func (l *bigLine) again() {
+// again has everyone ask at once: this computer has just woken up. Only what's left of a pause that the server asked for
+// still holds.
+func (l *bigLine) again(slept time.Duration) {
 	l.mu.Lock()
-	l.fails, l.until, l.pause, l.why, l.last, l.no = 0, time.Time{}, time.Time{}, "", time.Now(), time.Time{}
+	l.until, l.pause, l.last, l.no = time.Time{}, l.pause.Add(-slept), time.Now(), time.Time{}
+	if time.Until(l.pause) <= 0 {
+		l.fails, l.why = 0, ""
+	}
 	l.turnN++
 	close(l.woke)
 	l.woke = make(chan struct{})
@@ -280,6 +287,14 @@ func (l *bigLine) again() {
 // begin: a file is next. Until its first bytes come the page doesn't say that it waits.
 func (l *bigLine) begin() {
 	l.mu.Lock()
+	l.last = time.Now()
+	l.mu.Unlock()
+}
+
+// writing: a connection begins to write down what came (1), or has done so (-1).
+func (l *bigLine) writing(n int) {
+	l.mu.Lock()
+	l.busy += n
 	l.last = time.Now()
 	l.mu.Unlock()
 }
@@ -303,7 +318,7 @@ func (l *bigLine) state() (rate float64, why string, until time.Time) {
 		}
 		return 0, l.why, l.until
 	}
-	if time.Since(l.last) > bigQuietAfter {
+	if l.busy == 0 && time.Since(l.last) > bigQuietAfter {
 		return 0, "net", time.Time{}
 	}
 	if l.seenN == 0 {
@@ -342,7 +357,7 @@ var rateLimitRe = regexp.MustCompile(`;\s*t=(\d{1,5})(?:\D|$)`)
 // bigGet is one file on its way.
 type bigGet struct {
 	url   string
-	part  string // where it's put together: its name with .incomplete (what's missing of it is in part + ".json")
+	part  string // where it's put together: its name with .incomplete (what's missing of it is in its notes, bigNotes)
 	size  int64
 	sum   string
 	line  *bigLine
@@ -362,10 +377,11 @@ type bigGet struct {
 
 // bigConn is a connection as watch looks at it.
 type bigConn struct {
-	stop  context.CancelCauseFunc
-	last  time.Time // when a byte last came (guarded by bigGet.mu)
-	since time.Time // and how many since then
-	got   int64
+	stop   context.CancelCauseFunc
+	last   time.Time // when a byte last came (guarded by bigGet.mu)
+	since  time.Time // and how many since then
+	got    int64
+	writes bool // it writes down what it has
 }
 
 // bigPartFile is what's written down of a file that isn't whole yet.
@@ -387,22 +403,53 @@ func bigPartHas(dst string, size int64, sum string) int64 {
 	return size - readBigPart(part, size, sum, st.Size()).size()
 }
 
-// readBigPart is what's missing of the file at part, holding that many bytes: all of it when nothing says.
+// bigNotes are where it's written down what's missing of the file at part: the note, and the next one until it has the
+// note's name.
+func bigNotes(part string) []string { return []string{part + ".json", part + ".json.tmp"} }
+
+// readBigPart is what's missing of the file at part, holding that many bytes: all of it when nothing says. A crash, or a
+// drive that's pulled out, may leave one of its notes torn. Whatever is whole was right when it was written, and there's
+// only ever less missing, so the one with the least counts.
 func readBigPart(part string, size int64, sum string, holds int64) spans {
-	var p bigPartFile
-	all := spans{{0, size}}
-	b, err := os.ReadFile(part + ".json")
-	if err != nil || json.Unmarshal(b, &p) != nil || p.Size != size || !strings.EqualFold(p.SHA256, sum) || len(p.Missing) > 1000 {
-		return all
+	missing := spans{{0, size}}
+	for _, note := range bigNotes(part) {
+		if l, ok := readBigNote(note, size, sum); ok && l.size() < missing.size() {
+			missing = l
+		}
 	}
-	out := spans{}
+	return missing.with(span{min(holds, size), size}) // what the file is too short to hold isn't there, whatever is written down
+}
+
+func readBigNote(path string, size int64, sum string) (missing spans, ok bool) {
+	var p bigPartFile
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &p) != nil || p.Size != size || !strings.EqualFold(p.SHA256, sum) || len(p.Missing) > 1000 {
+		return nil, false
+	}
 	for _, s := range p.Missing {
 		if s.From < 0 || s.To > size || s.size() == 0 {
-			return all
+			return nil, false
 		}
-		out = out.with(s)
+		missing = missing.with(s)
 	}
-	return out.with(span{min(holds, size), size}) // what the file is too short to hold isn't there, whatever the list says
+	return missing, true
+}
+
+// writeBigNote writes a note and waits until the drive has it: one that got no further than its name would be empty after
+// a crash.
+func writeBigNote(path string, b []byte) error {
+	_ = os.Remove(path)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = bigKeep(f)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // fetch gets what's missing of the file and leaves it whole in part. It ends when it has it, when ctx does,
@@ -471,11 +518,11 @@ func (g *bigGet) save() error {
 	b, _ := json.Marshal(bigPartFile{Size: g.size, SHA256: g.sum, Missing: g.missing})
 	g.dirty = false
 	g.mu.Unlock()
-	err := g.f.Sync()
+	err := bigKeep(g.f)
 	if err == nil { // the folder isn't made: on a drive that's gone it would be made on the computer's own
-		tmp := g.part + ".json.tmp"
-		if err = os.WriteFile(tmp, b, 0o644); err == nil {
-			err = os.Rename(tmp, g.part+".json")
+		note := bigNotes(g.part)
+		if err = writeBigNote(note[1], b); err == nil {
+			err = os.Rename(note[1], note[0])
 		}
 	}
 	if err != nil {
@@ -630,7 +677,7 @@ func (g *bigGet) ask(ctx context.Context, n int, buf []byte, heard func()) (int6
 		room := min(bigBuffer-at%bigBuffer, s.To-at)
 		k, err := io.ReadFull(r, buf[:room])
 		if k > 0 {
-			if werr := g.write(buf[:k], at); werr != nil {
+			if werr := g.write(n, buf[:k], at); werr != nil {
 				return r.got, werr
 			}
 			at += int64(k)
@@ -684,7 +731,7 @@ func (g *bigGet) streamed(ctx context.Context, buf []byte, heard func()) (int64,
 		need := g.missing.size() != g.missing.without(span{at, to}).size()
 		g.mu.Unlock()
 		if need {
-			if werr := g.write(buf[:k], at); werr != nil {
+			if werr := g.write(0, buf[:k], at); werr != nil {
 				return r.got, werr
 			}
 			g.wrote(-1, at, to)
@@ -703,11 +750,26 @@ func (g *bigGet) streamed(ctx context.Context, buf []byte, heard func()) (int64,
 	return r.got, nil
 }
 
-func (g *bigGet) write(b []byte, at int64) error {
-	if _, err := g.f.WriteAt(b, at); err != nil {
+// write puts what connection n brought on the drive. A drive may take its time over it: one whose format can't have gaps in
+// a file (exFAT) fills those first. That isn't held against the line, nor against the connection.
+func (g *bigGet) write(n int, b []byte, at int64) error {
+	began := time.Now()
+	g.writing(n, 1, 0)
+	_, err := bigWrite(g.f, b, at)
+	g.writing(n, -1, time.Since(began))
+	if err != nil {
 		return g.driveTrouble(err)
 	}
 	return nil
+}
+
+func (g *bigGet) writing(n, more int, took time.Duration) {
+	g.line.writing(more)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c := g.conns[n]; c != nil {
+		c.writes, c.last, c.since = more > 0, time.Now(), c.since.Add(took)
+	}
 }
 
 // wrote notes that a stretch is on the drive (connection n's, -1: nobody's).
@@ -855,6 +917,10 @@ func bigAnswerOK(res *http.Response, asked string, s span, whole bool, size int6
 	return errBigPage{"Hugging Face said " + res.Status + "."}
 }
 
+// bigSlept is how long this computer slept between two looks at the time: the clock Go counts with stood still, the one
+// on the wall didn't. (A variable, for tests.)
+var bigSlept = func(last, now time.Time) time.Duration { return now.Round(0).Sub(last.Round(0)) - now.Sub(last) }
+
 // watch looks at the connections once a second while a file is fetched: one that brings nothing, or far less
 // than the others, is asked again; all are when this computer has slept; and what's missing is written down now
 // and then.
@@ -869,9 +935,9 @@ func (g *bigGet) watch(ctx context.Context) {
 		case <-tick.C:
 		}
 		now := time.Now()
-		if slept := now.Round(0).Sub(last.Round(0)) - now.Sub(last); slept > 20*time.Second { // its clock stood still, the one on the wall didn't
+		if slept := bigSlept(last, now); slept > 20*time.Second {
 			log.Printf("big models: this computer slept for %s; asking again", slept.Round(time.Second))
-			g.line.again()
+			g.line.again(slept)
 			g.stopConns(errBigAwake)
 		}
 		last = now
@@ -904,6 +970,9 @@ func (g *bigGet) lookAtConns(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for n, c := range g.conns {
+		if c.writes {
+			continue
+		}
 		on := now.Sub(c.since)
 		if now.Sub(c.last) > dlStall {
 			c.stop(errBigStalled)

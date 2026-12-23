@@ -19,22 +19,24 @@ const LIVE_LEFT = "chimera-live-left", LIVE_FOR = "chimera-live-for"; // session
 const live = {
   // The stream: resting for a window nobody can see; ok once it has said something; heard, when it last did;
   // lost, since when there's none, and tries to get one; bye, why Chimera said it quits; hidden, since when.
-  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0,
+  // place: what lets go of the connection it may keep while it rests.
+  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0, place: null,
   retry: 0, watch: 0, gone: 0, sleep: 0, drawn: 0, drawing: false, day: "",
   // The counts as heard last, and which run of Chimera they're from.
   boot: "", n: {},
-  // What changed and isn't asked for yet; what's being asked for; when each was last; when to look again.
+  // What changed and isn't asked for yet; what's being asked for; when each was last; when to look again. Counted
+  // with performance.now(), as pressed and over below: the computer's clock may be put back.
   due: new Set(), asking: new Set(), asked: {}, timer: 0, at: 0,
   // The open chat: which one the page shows, one being opened, what its next look waits for, a reply to follow
-  // anew, a chat whose reply this window only followed, and one said to be deleted; the list: which answer is
+  // anew, how often its end was waited for, a chat whose reply this window only followed, and one said to be deleted; the list: which answer is
   // the newest.
-  shown: "", opening: "", wait: null, again: false, theirs: "", told: "", listAsk: 0, listGot: 0,
+  shown: "", opening: "", wait: null, again: false, ends: 0, theirs: "", told: "", listAsk: 0, listGot: 0,
   // A newer Chimera: its build, one this page couldn't be opened again for, when a key or the mouse was last
   // used, when the window was left, and what the page before this one left.
   newer: "", tried: "", turn: 0, touched: 0, left: 0, leaving: false, back: null, given: null,
   // loads: numbers that came while the Network page didn't show; what the mouse is at: a chat being dragged, the
   // computer's own file dialog, a button held down, and when it last moved over a list; late, a draw that waits.
-  loads: false, dragging: false, picking: false, pressed: 0, over: 0, late: 0,
+  loads: false, dragging: false, picking: false, pressed: 0, over: -Infinity, late: 0,
 };
 const liveRemote = () => document.documentElement.classList.contains("remote"); // a phone (phone.js)
 
@@ -54,16 +56,19 @@ function connectStream() {
   for (const [ev, on] of [["click", true], ["change", false], ["cancel", false]]) { // the computer's own file dialog is up
     document.addEventListener(ev, (e) => { if (e.target.matches && e.target.matches('input[type="file"]')) live.picking = on; }, true);
   }
-  addEventListener("pointerdown", () => { live.pressed = Date.now(); }, true);
+  addEventListener("pointerdown", () => { live.pressed = performance.now(); }, true);
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { live.pressed = 0; }, true);
-  for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
+  for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = performance.now(); }, { passive: true });
+  addEventListener("focus", () => { if (liveStranded()) liveMark("open"); }); // a reply this window only said was being written
   live.day = new Date().toDateString();
+  if (navigator.locks) liveHold("chimera-window", { mode: "shared" }); // counted as long as it's open
   liveConnect();
   if (document.hidden) liveSight();
 }
 
 function liveConnect(rest = false) {
   clearTimeout(live.retry);
+  if (!rest && live.place) { live.place.abort(); live.place = null; }
   if (live.es) live.es.close();
   const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1`);
   Object.assign(live, { es, resting: rest, ok: false, heard: Date.now() });
@@ -85,6 +90,7 @@ function liveUp() {
   Object.assign(live, { ok: true, lost: 0, tries: 0, bye: "" });
   clearTimeout(live.gone);
   $("#gone").hidden = true;
+  if (live.due.size) liveSoon(0); // what changed while the window was hidden, or its connection away
 }
 // No connection: it's tried again quickly at first, since Chimera may only be starting again, then ever more
 // seldom. Refused rather than gone, from a phone: it may not be paired any more.
@@ -93,6 +99,8 @@ function liveLost(refused = false) {
   live.ok = false;
   live.lost = live.lost || Date.now();
   live.tries++;
+  live.again = true; // the stream of a reply it follows may have died too, without a word
+  live.due.add("open");
   if (refused && liveRemote()) {
     fetch("/api/phone/me", { cache: "no-store" }).then((r) => r.json()).then((me) => { if (me && me.paired === false) location.replace("/pair"); }).catch(() => {});
   }
@@ -138,26 +146,70 @@ function liveSight() {
   const away = live.hidden ? Date.now() - live.hidden : 0;
   live.hidden = 0;
   if (live.resting || !live.es || away >= LIVE.rest || Date.now() - live.heard >= LIVE.quiet) { // a phone's timers sleep with it
+    for (const k of ["list", "skills", "styles"]) liveMark(k); // the folders weren't looked at meanwhile, if no other window was (revs.go)
     live.lost = live.tries = 0;
     liveConnect();
   } else { liveSoon(0); liveLoadsSeen(); }
   liveToday();
 }
-function liveRest() {
+async function liveRest() {
   if (!document.hidden) return;
   clearTimeout(live.watch);
   clearTimeout(live.gone);
-  if (!liveRemote()) { live.tries = 0; liveConnect(true); return; }
+  if (chat.stream && chat.stream.placed) liveLetGo(chat.stream);
+  if (!liveRemote() && await liveRestPlace()) { live.tries = 0; liveConnect(true); return; }
+  if (!document.hidden) return; // seen again meanwhile
   clearTimeout(live.retry);
   if (live.es) live.es.close();
   Object.assign(live, { es: null, ok: false, resting: true });
 }
 
+// ---------- several windows of one browser ----------
+// A browser has six connections to one address, for all its windows together. Each window takes one for the stream
+// above and another while it follows a reply, so with three of them on a chat nothing else got through until the reply
+// had ended, Stop neither. The browser's own locks count its windows and give out the places: with three windows or
+// more only one follows a reply, the one you're at, and the others have it once it's done; and of the hidden ones two
+// keep a connection. (A phone's page has no such locks: it's alone in its browser.)
+const liveCrowd = async () => {
+  try { return (await navigator.locks.query()).held.filter((l) => l.name === "chimera-window").length; } catch { return 1; }
+};
+// liveHold takes a lock, till the signal is aborted: false when another window has it. gone: another window took it.
+function liveHold(name, how, signal = new AbortController().signal, gone = () => {}) {
+  return new Promise((ok) => {
+    navigator.locks.request(name, how, (lock) => {
+      ok(!!lock);
+      return lock && !signal.aborted ? new Promise((done) => signal.addEventListener("abort", done)) : null;
+    }).catch(() => { ok(false); gone(); });
+  });
+}
+// liveMayFollow: whether a window follows a reply now.
+async function liveMayFollow(ctl) {
+  if (await liveCrowd() < 3) return true;
+  const how = document.hasFocus() ? { steal: true } : { ifAvailable: true };
+  return (ctl.placed = await liveHold("chimera-reply", how, ctl.signal, () => liveLetGo(ctl)));
+}
+// This window leaves the reply it follows to another one. It goes on saying that it's being written.
+function liveLetGo(ctl, says = "Being written… Click into this window to follow it.") {
+  const busy = chat.busy;
+  if (chat.stream !== ctl || !busy) return; // it has ended, or its chat was left
+  if (busy.id === "starting") { setTimeout(() => liveLetGo(ctl, says), 300); return; } // its message isn't there yet
+  detachStream();
+  chat.busy = busy; // Stop is there for it all the same
+  setBusy(true);
+  ctl.reply.on({ type: "status", reason: says });
+}
+async function liveRestPlace() {
+  if (!navigator.locks) return true;
+  const place = live.place = new AbortController();
+  for (const n of [1, 2]) if (await liveHold(`chimera-rest-${n}`, { ifAvailable: true }, place.signal)) return live.place === place;
+  return false;
+}
+
 // A button that's drawn again between press and release loses its click, so what comes by itself waits for the
 // release (a moment at most: a browser doesn't always tell of one, on a scroll bar say).
-const livePressed = () => !!live.pressed && Date.now() - live.pressed < 1500;
+const livePressed = () => !!live.pressed && performance.now() - live.pressed < 1500;
 // Nor do a list's rows move while the mouse is on its way to one of them.
-const liveOver = () => Date.now() - live.over < 600;
+const liveOver = () => performance.now() - live.over < 600;
 
 // ---------- the state ----------
 function liveState(st) {
@@ -220,8 +272,11 @@ const LIVE_ASK = {
   library: { on: () => view === "library", held: liveOver, ask: () => liveLibrary(), gap: 700 },
   phones: { on: () => view === "settings" && !liveRemote(), ask: () => loadPhone(), gap: 700 },
   notes: { on: () => view === "chat", ask: () => liveNotes(), gap: 700 },
+  grants: { on: () => view === "settings", ask: () => loadAllowed(), gap: 700 }, // allowed.js
+  apps: { on: () => view === "settings" || (view === "chat" && rail.open && !!myApps.list), held: () => myApps.busy, ask: () => loadApps(), gap: 700 }, // apps.js
+  undos: { on: () => view === "chat", ask: () => loadUndos(), gap: 700 }, // files.js
 };
-const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"] };
+const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"], grants: ["grants"], apps: ["apps"], undos: ["undos"] };
 
 // The counts: which kinds moved since they were heard last. With another run of Chimera, or the first time,
 // anything may have.
@@ -258,11 +313,11 @@ function liveMark(k) {
 }
 // liveLater asks again after ms, for one that couldn't be had.
 function liveLater(k, ms) {
-  live.asked[k] = Date.now() + ms - LIVE_ASK[k].gap;
+  live.asked[k] = performance.now() + ms - LIVE_ASK[k].gap;
   liveMark(k);
 }
 function liveSoon(ms = LIVE.gather) {
-  const at = Date.now() + ms;
+  const at = performance.now() + ms;
   if (live.at && live.at <= at) return;
   clearTimeout(live.timer);
   live.at = at;
@@ -278,11 +333,11 @@ function liveFlush() {
     const a = LIVE_ASK[k];
     if (live.asking.has(k) || !a.on()) continue;
     if (a.held && a.held()) { next(500); continue; }
-    const wait = (live.asked[k] || 0) + a.gap - Date.now();
+    const wait = (live.asked[k] ?? -Infinity) + a.gap - performance.now();
     if (wait > 0) { next(wait); continue; }
     live.due.delete(k);
     live.asking.add(k);
-    live.asked[k] = Date.now();
+    live.asked[k] = performance.now();
     const held = livePageHeld();
     Promise.resolve().then(a.ask).then(held).catch((e) => console.warn(`${k}:`, e)).finally(() => { live.asking.delete(k); if (live.due.has(k)) liveSoon(); });
   }
@@ -290,7 +345,7 @@ function liveFlush() {
 }
 // A page was opened (setView), and has just asked for all it shows: what else is due on it comes now.
 function liveEntered(v) {
-  for (const k of { chat: ["list"], library: ["library", "skills", "shelf", "styles", "docs"] }[v] || []) { live.due.delete(k); live.asked[k] = Date.now(); }
+  for (const k of { chat: ["list"], library: ["library", "skills", "shelf", "styles", "docs"] }[v] || []) { live.due.delete(k); live.asked[k] = performance.now(); }
   liveLoadsSeen();
   if (live.due.size) liveSoon(0);
 }
@@ -406,7 +461,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
   }
   if (!sess || liveSending() || streamSeq !== seq) { liveLater("open", lost ? 1500 : 500); return; }
   if (live.shown !== sid) { openSession(sid); return; } // it couldn't be opened a moment ago: the page still shows the one before
-  if (chat.stream && live.again) detachStream();
+  if (chat.stream ? live.again : chat.busy) detachStream(); // busy without one: another window follows the reply (liveLetGo)
   live.again = false;
 
   const box = $("#messages"), msgs = sess.messages || [], following = chat.stream && chat.busy ? chat.busy.id : "";
@@ -416,8 +471,9 @@ async function syncOpenChat(sid = chat.current, again = false) {
     mine = all.find((el) => idOf(el._m) === following) || all.filter((el) => el._m && el._m.status === "pending").pop();
     upto = msgs.findIndex((m) => idOf(m) === following);
     if (!mine) return;
-    if (upto < 0) { liveLater("open", 700); return; } // it has just ended: once its stream has too
+    if (upto < 0) { live.again = ++live.ends > 6; liveLater("open", 700); return; } // it has just ended: once its stream has too, or without it when that has died
   }
+  live.ends = 0;
   const have = (mine ? all.slice(0, all.indexOf(mine)) : all).filter((el) => !liveUnsaved(el));
   const typed = () => $$(".change-form textarea", box).some((t) => t.value.trim());
   if (have.length !== upto && typed()) { live.wait = typed; liveMark("open"); return; } // Change it's box goes with a newer page: once it's sent or closed
@@ -437,6 +493,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
     const r = liveTake(el, m, i);
     if (r === "held") held.push(el); else if (r) changed++;
   }
+  if (added) liveArrived(all, msgs.slice(have.length, upto));
   if (mine) mine.dataset.index = upto;
   chat.count = msgs.length;
   const had = chat.sess || {}, looks = (v) => `${!!(v && v.on)} ${(v && v.round) || 0} ${(v && v.subject) || ""}`;
@@ -481,6 +538,17 @@ function liveUnsaved(el) {
   const saved = (m) => !!(m && (m.at || m.gen_id || m.task_id)), next = el.nextElementSibling;
   if (saved(el._m)) return false;
   return !(el._m && el._m.role === "user" && next && saved(next._m));
+}
+
+// One this page thought unsent got there after all (the connection broke before Chimera's answer came): it's among the
+// chat's new ones, so what was kept of it goes.
+function liveArrived(all, came) {
+  for (const el of all) {
+    const m = el._m, said = el.nextElementSibling;
+    if (!m || m.role !== "user" || !el.isConnected || !liveUnsaved(el) || liveWriting(el) || !came.some((x) => x.role === "user" && x.content === m.content)) continue;
+    if (said && liveUnsaved(said)) said.remove();
+    el.remove();
+  }
 }
 
 // liveDiff is what shows of a message as it's saved now (m) that the page doesn't have (was): "new", another
@@ -621,11 +689,14 @@ function liveInTheWay() {
   const seen = (q) => { const e = $(q); return !!e && !e.hidden; };
   if (chat.uploadCtl || chat.files.length || live.picking) return "files";
   if (chat.busy && chat.busy.id === "starting") return "a message on its way";
+  if ($$("#messages > .msg.user").some(liveUnsaved)) return "a message that wasn't sent"; // its words are on this page alone
+  if (live.newer && live.newer < liveHere() && ($("#prompt").value.trim() || chimeraUnsaved())) return "words being typed"; // the page of a Chimera from before puts nothing back
   if ($("#messages .edit-form") || $(".rename") || $$(".rate-note input").some((n) => n.value.trim())) return "words being typed";
+  const at = document.activeElement, d = (at && at.dataset) || {}; // saved as you leave its box, and not put back: a note on a style, a setting
+  if (d.styleNote ? at.value.trim() : d.setting && S && /^(text|number)$/.test(at.type) && at.value !== String(S.settings[d.setting] ?? "")) return "words being typed";
   if (edit3d || $$(".overlay").some((o) => !o.hidden && o.id !== "gone")) return "a dialog";
   if (seen("#head-maker") || seen("#lib-add")) return "a form";
   if (document.fullscreenElement || $(".pseudo-full")) return "a page with the whole screen";
-  if (dl.active || dl.queue.length) return "a download"; // the page itself asks Ollama for them, one after another
   if ($("#menu") || live.dragging) return "a menu";
   if ($$("audio, video[controls]").some((v) => !v.paused)) return "a song";
   return "";

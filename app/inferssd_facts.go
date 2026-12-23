@@ -465,7 +465,7 @@ func (p *InferSSD) Measure(ctx context.Context, first string, say func(string)) 
 	if on == "" {
 		on = p.program()
 	}
-	say("Getting it ready: measuring this computer, once (a minute or two)…")
+	say("Getting it ready: measuring this computer, once (a few minutes)…")
 	cmd := exec.Command(p.program(), "profile", "--model", on)
 	cmd.Dir, cmd.Env = p.home(), engineEnv(p.env("")...)
 	var said bytes.Buffer

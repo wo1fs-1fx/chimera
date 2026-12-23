@@ -33,12 +33,24 @@ func runOut(timeout time.Duration, name string, args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	if filepath.Base(name) == "ps" {
+		cmd.Env = psEnv()
+	}
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// psEnv is what ps is run with. An app opened from the Dock or as a service has no language set, and ps then spells
+// out every letter that isn't English: Zoë is ZoM-CM-+, and no path with one is ever found.
+func psEnv() []string {
+	if runtime.GOOS == "linux" {
+		return append(os.Environ(), "LC_ALL=C.UTF-8")
+	}
+	return append(os.Environ(), "LC_ALL=en_US.UTF-8")
 }
 
 func detectSysInfo() SysInfo {

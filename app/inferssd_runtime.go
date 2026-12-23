@@ -294,7 +294,7 @@ func (e errSSDCant) Error() string {
 	return "This computer can't run big models: " + lowerFirst(e.why)
 }
 
-const ssdNotHere = "This Chimera came without it"
+const ssdNotHere = "This Chimera came without InferSSD, the program that runs them"
 
 // Ready puts the program in its place when it isn't there yet, and checks it.
 func (p *InferSSD) Ready(ctx context.Context, say func(string)) error {
@@ -389,7 +389,7 @@ func (p *InferSSD) ready(ctx context.Context) bool {
 	}
 	files, err := p.filesIn(p.dir())
 	if err == nil {
-		err = checkPinned(ctx, p.dir(), files)
+		err = checkPinned(ctx, p.dir(), files, true)
 	}
 	if err != nil {
 		if ctx.Err() == nil {
@@ -457,7 +457,7 @@ func (p *InferSSD) unpack(ctx context.Context) error {
 		}
 		files, err := p.filesIn(tmp)
 		if err == nil {
-			err = checkPinned(ctx, tmp, files)
+			err = checkPinned(ctx, tmp, files, false)
 		}
 		if err != nil {
 			return fmt.Errorf("what came with Chimera isn't whole: %w", err)

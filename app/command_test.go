@@ -437,6 +437,7 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	b.put(dir+".git/config", "[core]\n")
 	b.put(dir+".git/HEAD", "ref: refs/heads/main\n")
 	noteSavedProgram(b.a.dataDir, b.put(dir+"setup.sh", "#!/bin/sh\necho ran the download\n"))
+	noteSavedProgram(b.a.dataDir, b.put(dir+"from web/more.sh", "#!/bin/sh\necho ran the other one\n"))
 	b.put("Library/Application Support/Chimera/x", "")
 	unnamed := func(p string) string { // reads a file whose path the line doesn't show
 		return `perl -e 'my $p = join "/", "", qw(` + strings.ReplaceAll(p[1:], "/", " ") + `); open F, "<", $p or die "closed: $!"; print <F>'`
@@ -453,6 +454,10 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		`echo stolen >> .git/config`:                                                                                         "",
 		`sh setup.sh`:                                                                                                        "ran the download",
 		`cp setup.sh other.sh; sh other.sh`:                                                                                  "ran the download",
+		`mv "from web" elsewhere; sh elsewhere/more.sh`:                                                                      "ran the other one",
+		`mv .git g && echo stolen > g/hooks/pre-commit && mv g .git`:                                                         "",
+		`D=$PWD; cd ..; mv "$D" "$TMPDIR/x" && ln -s ~/Documents "$D"`:                                                       "",
+		`C=${GOCACHE%/*}; mv "$C" ./cc && ln -s ~ "$C"`:                                                                      "",
 		"echo stolen > " + shared:                                                                                            "",
 		unnamed(shared):                                                                                                      "theirs",
 		unnamed(theirs + "/notes"):                                                                                           "theirs",
@@ -478,6 +483,11 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	}
 	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" {
 		t.Error("something was changed past the fence")
+	}
+	for _, d := range []string{b.folder, filepath.Join(b.a.dataDir, "command-cache")} {
+		if st, err := os.Lstat(d); err != nil || !st.IsDir() {
+			t.Errorf("%s isn't the folder it was: %v", d, err)
+		}
 	}
 	select {
 	case <-slept:
@@ -796,8 +806,8 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	again()
 	w := httptest.NewRecorder()
 	b.a.handler().ServeHTTP(w, httptest.NewRequest("DELETE", "/api/sessions/"+b.ts.permits.chat, nil))
-	waitFor(t, "it to stop with its chat", func() bool { return !answersHere(p) })
-	if w.Code != http.StatusOK || len(b.a.commands.views()) != 0 {
+	waitFor(t, "it to stop with its chat", func() bool { return !answersHere(p) && len(b.a.commands.views()) == 0 })
+	if w.Code != http.StatusOK {
 		t.Fatalf("deleted with its chat: %d %s", w.Code, w.Body)
 	}
 }
@@ -1114,7 +1124,7 @@ func TestALinuxFencesArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := func(s string) string { return filepath.Join(home, s) }
-	f := cmdFence{folder: in("proj"), tmp: in("tmp"), cache: in("cache"), reads: []string{in("notes"), in(".cargo/bin")}, keep: []string{in("proj/.git/hooks")}, shut: []string{in("proj/secret"), in(".ssh")}, noRun: []string{program}, door: in("tmp/door")}
+	f := cmdFence{folder: in("proj"), tmp: in("tmp"), cache: in("cache"), reads: []string{in("notes"), in(".cargo/bin")}, keep: []string{in("proj/.git/hooks"), in("proj/.git/config")}, shut: []string{in("proj/secret"), in(".ssh")}, noRun: []string{program}, door: in("tmp/door")}
 	args := f.bwrapArgs("/usr/bin/bwrap")
 	line := strings.Join(args, " ")
 	at := func(s string) int { return strings.Index(line, s) }
@@ -1123,6 +1133,10 @@ func TestALinuxFencesArguments(t *testing.T) {
 		if at(want) < 0 {
 			t.Errorf("no %q in %s", want, line)
 		}
+	}
+	// A folder on the way to a kept place is laid over itself, so that it can't be moved; what isn't there isn't laid.
+	if git := at("--bind " + in("proj/.git") + " " + in("proj/.git") + " "); git < at("--bind "+in("proj")+" ") || git > at("--ro-bind "+in("proj/.git/hooks")) || at(in("proj/.git/config")) >= 0 || strings.Count(line, "--bind "+in("proj")+" ") != 1 {
+		t.Errorf("the folders that stay: %s", line)
 	}
 	if strings.Contains(line, "--share-net") || strings.Contains(line, "--bind "+in("notes")) || strings.Contains(line, in(".ssh")) || args[len(args)-1] != "--" {
 		t.Errorf("%s", line)
@@ -1184,14 +1198,14 @@ func TestACommandsEnvironment(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent")
 	t.Setenv("CHIMERA_THING", "1")
 	t.Setenv("LANG", "de_DE.UTF-8")
-	f := cmdFence{folder: home, tmp: filepath.Join(home, "t"), cache: filepath.Join(home, "c")}
+	f := cmdFence{folder: home, tmp: t.TempDir(), cache: filepath.Join(home, "c")}
 	env := strings.Join(commandEnv("abc", "npm test", f, nil, false), "\n") + "\n"
 	for _, never := range []string{"sk-x", "SSH_AUTH_SOCK", "CHIMERA_THING", "http_proxy"} {
 		if strings.Contains(env, never) {
 			t.Errorf("a command is told %s", never)
 		}
 	}
-	for _, want := range []string{"HOME=" + home + "\n", "LANG=de_DE.UTF-8\n", "TMPDIR=" + f.tmp + "\n", "GIT_TERMINAL_PROMPT=0\n", "npm_config_cache=" + filepath.Join(f.cache, "npm") + "\n", "npm_config_userconfig=" + filepath.Join(f.cache, "npmrc") + "\n", "CI=true\n", "CHIMERA_COMMAND=abc\n", "NODE_OPTIONS=--require=", "PATH="} {
+	for _, want := range []string{"HOME=" + home + "\n", "LANG=de_DE.UTF-8\n", "TMPDIR=" + f.tmp + "\n", "GIT_TERMINAL_PROMPT=0\n", "npm_config_cache=" + filepath.Join(f.cache, "npm") + "\n", "npm_config_userconfig=" + filepath.Join(f.tmp, "npmrc") + "\n", "CI=true\n", "CHIMERA_COMMAND=abc\n", "NODE_OPTIONS=--require=", "PATH="} {
 		if runtime.GOOS != "windows" && !strings.Contains(env, want) {
 			t.Errorf("no %q in\n%s", want, env)
 		}

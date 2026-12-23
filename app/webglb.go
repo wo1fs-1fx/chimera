@@ -158,7 +158,7 @@ func placeWeb(folder, rel, src string, made webMade) error {
 		return fmt.Errorf("couldn't put %s in the chat's folder: %v", rel, err)
 	}
 	b, _ := json.MarshalIndent(made, "", " ")
-	return os.WriteFile(filepath.Join(root, filepath.FromSlash(webRecord(rel))), b, 0o644)
+	return writeSaved(filepath.Join(root, filepath.FromSlash(webRecord(rel))), b, 0o644)
 }
 
 // webWords says what a web GLB is, for what the model is told: what it was made from,

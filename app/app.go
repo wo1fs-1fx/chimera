@@ -59,6 +59,7 @@ type App struct {
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
 	bigs          *BigModels     // those models: here, or on their way (bigmodels.go)
+	pulls         *modelPulls    // models on their way into Ollama (pulls.go)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
@@ -143,6 +144,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.ssd = NewInferSSD(a, dataDir)
 	a.cable = NewCableManager(a, dataDir)
 	a.bigs = NewBigModels(a, dataDir)
+	a.pulls = &modelPulls{app: a}
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
@@ -198,6 +200,7 @@ func (a *App) Start() {
 	if a.holdsFolder {
 		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
 		a.ssdStart()            // and what one that was killed left of a big model's run (inferssd_engine.go)
+		a.comfy.clearLeft()     // and of a 3D model it was making: the picture (comfy.go)
 	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
@@ -448,6 +451,7 @@ func (a *App) Shutdown() {
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	a.stopHydra()          // and Hydra 1.0's download: the same (helper_github.go)
 	a.bigs.StopAll()       // a big model's download goes on from where it is next time
+	a.pulls.StopAll()      // so does one into Ollama
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
 		// What's typed in a window that closes with it (update_window.go).
@@ -458,6 +462,8 @@ func (a *App) Shutdown() {
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
 		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
 		a.ollama.builtin.stop,
+		// An install puts away what it was in the middle of (asset_tools.go).
+		a.assetTools.waitStopped,
 		a.stopChromes,     // the hidden ones that check pages
 		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
 		a.stopAllCommands, // servers models left running
@@ -660,11 +666,35 @@ func (a *App) startHostingWith(elected bool) error {
 	local := fmt.Sprintf("127.0.0.1:%d", h.Port())
 	if cfg.HubAddress != local || !cfg.Joined() {
 		if err := a.joinNetwork(local, h.Invite(), cfg.Owner, cfg.DeviceName); err != nil {
+			if !hubAnswers(local) { // it listens, but another program has the port at this address
+				log.Printf("hub: this computer can't reach its own network at %s: %v", local, err)
+				return fmt.Errorf("another program on this computer uses port %d too, so nobody can reach a network hosted here. Close it, then try again", h.Port())
+			}
 			return err
 		}
 	}
 	a.notify()
 	return nil
+}
+
+// inOwnNetwork says whether the network this computer is in is the one it hosts.
+func (a *App) inOwnNetwork() bool {
+	a.hubMu.Lock()
+	h := a.hub
+	a.hubMu.Unlock()
+	return h != nil && h.HubID() == a.config().HubID
+}
+
+// hubAnswers says whether a Chimera's hub answers at an address.
+func hubAnswers(address string) bool {
+	c, err := NewHubClient(address, "")
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, err = c.Ping(ctx)
+	return err == nil
 }
 
 func (a *App) stopHosting() {

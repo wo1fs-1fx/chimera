@@ -208,10 +208,11 @@ func (ts *toolSet) toolWords() string {
 var newChatSet = toolSetVersion
 
 // startKit is what a chat that starts now with an engine gets: window is the most its window can be here, sees
-// whether it's shown pictures, offline whether the chat starts Offline.
-func (a *App) startKit(window int, sees, offline bool) toolKit {
+// whether it's shown pictures. One begun Offline gets the web's and the other computers' tools too, since it may go
+// online later: until then they say why they don't.
+func (a *App) startKit(window int, sees bool) toolKit {
 	a.apps.lookSoon(500 * time.Millisecond) // an app put in or taken away a moment ago (apps.go)
-	return a.kitWith(a.deskCan(offline), smallWindow(window), sees)
+	return a.kitWith(a.deskCan(false), smallWindow(window), sees)
 }
 
 // smallWindow says whether a window is one the full wording would mostly fill (0: not known).

@@ -533,10 +533,10 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	name := a.config().DeviceName
 	p := a.tools.Plugin(id)
 	if p == nil || !p.Probe.Have || p.Err != "" {
-		return pluginRunResult{Error: "The " + id + " plugin can't run on " + name + ".", Retryable: true}
+		return pluginRunResult{Error: "The " + id + " Head can't run on " + name + ".", Retryable: true}
 	}
 	if len(input) > pluginInputMax {
-		return pluginRunResult{Error: "The input is too large for a plugin."}
+		return pluginRunResult{Error: "The input is too large for a Head."}
 	}
 	input, why := childSafeInput(input, drawsOrFilms(p.Manifest.Produces)) // pictures_children.go
 	if why != "" {
@@ -568,9 +568,10 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return pluginRunResult{Error: why, Retryable: true, Cancelled: ctx.Err() != nil}
 	}
 	defer comfy.done()
+	a.dustRoom(ctx, id) // asset_tools_dust.go
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {
-		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " plugin.", Retryable: true}
+		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " Head.", Retryable: true}
 	}
 	if err := os.MkdirAll(filepath.Join(a.dataDir, "plugin-runs"), 0o700); err != nil {
 		return pluginRunResult{Error: err.Error(), Retryable: true}
@@ -587,6 +588,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			return pluginRunResult{Error: err.Error(), Retryable: true}
 		}
 	}
+	outIs := resolved(out)
 	entry := filepath.Join(p.Dir, p.Manifest.Entry)
 	args := append(append(append([]string{}, lead...), entry), out)
 	reads := append([]string{p.Dir}, pluginReadPaths(id, p.Probe.Sandbox.Read, a.dataDir, p.Dir)...)
@@ -604,7 +606,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if p.Manifest.Network != "" {
 		nw.Local, nw.Deny = true, a.ownPorts()
 		if port, err = takeHeadPort(nw.Deny); err != nil {
-			return pluginRunResult{Error: "Couldn't find a free port for the " + id + " plugin: " + err.Error(), Retryable: true}
+			return pluginRunResult{Error: "Couldn't find a free port for the " + id + " Head: " + err.Error(), Retryable: true}
 		}
 		defer releaseHeadPort(port)
 		if p.Manifest.Network == "local-ports" {
@@ -648,7 +650,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	hideWindow(cmd)
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return pluginRunResult{Error: "Couldn't start the plugin: " + err.Error(), Retryable: true}
+		return pluginRunResult{Error: "Couldn't start the Head: " + err.Error(), Retryable: true}
 	}
 	watch := startWatchdog(cmd, "") // it can't outlive Chimera
 	mem, served := watchMemory(cmd), comfy.watchMemory()
@@ -691,7 +693,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		res.Cancelled, res.Error = true, "cancelled"
 		return res
 	case cctx.Err() == context.DeadlineExceeded:
-		res.Error, res.Retryable = fmt.Sprintf("The %s plugin timed out after %ds.", id, p.Manifest.TimeoutS), true
+		res.Error, res.Retryable = fmt.Sprintf("The %s Head timed out after %ds.", id, p.Manifest.TimeoutS), true
 		return res
 	}
 	if werr != nil && sandboxDidNotStart(errTail.String()) {
@@ -708,7 +710,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if jerr != nil || !po.OK || werr != nil {
 		msg := strings.TrimSpace(po.Error)
 		if msg == "" {
-			msg = fmt.Sprintf("The %s plugin stopped (exit code %d). %s", id, code, strings.TrimSpace(tail(errTail.String(), 300)))
+			msg = fmt.Sprintf("The %s Head stopped (exit code %d). %s", id, code, strings.TrimSpace(tail(errTail.String(), 300)))
 		}
 		res.Error = msg
 		res.Retryable = po.Retryable || code == 3 || (jerr != nil && code != 2)
@@ -716,7 +718,10 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return res
 	}
 	res.Summary = strings.TrimSpace(po.Summary)
-	files, ferr := collectPluginFiles(out, po)
+	files, ferr := []StepFile(nil), errors.New("the plugin put something else in the place of its output folder")
+	if resolved(out) == outIs { // with a link there, Chimera would take files the plugin itself may not read
+		files, ferr = collectPluginFiles(out, po)
+	}
 	if ferr != nil {
 		res.Error = ferr.Error()
 		return res
@@ -756,25 +761,28 @@ func collectPluginFiles(out string, po pluginOutput) ([]StepFile, error) {
 	for _, rel := range names {
 		p := filepath.Join(out, filepath.Clean("/" + rel)[1:])
 		if !insideDir(out, p) {
-			return nil, fmt.Errorf("the plugin listed a file outside its output folder: %s", rel)
+			return nil, fmt.Errorf("the Head listed a file outside its output folder: %s", rel)
 		}
 		// Chimera reads these files outside the sandbox: a symlinked folder in the output
 		// must not carry a file from somewhere the plugin itself was not allowed to read.
 		rp, err := filepath.EvalSymlinks(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("the Head didn't write %s", rel)
+		}
 		if err != nil || !insideDir(realOut, rp) {
-			return nil, fmt.Errorf("the plugin listed a file outside its output folder: %s", rel)
+			return nil, fmt.Errorf("the Head listed a file outside its output folder: %s", rel)
 		}
 		p = rp
 		fi, err := os.Lstat(p)
 		if err != nil || !fi.Mode().IsRegular() {
-			return nil, fmt.Errorf("the plugin didn't write %s", rel)
+			return nil, fmt.Errorf("the Head didn't write %s", rel)
 		}
 		if fi.Size() > pluginFileMax {
 			return nil, fmt.Errorf("%s is larger than %d MB", rel, pluginFileMax>>20)
 		}
 		total += int(fi.Size())
 		if total > pluginFilesMax {
-			return nil, fmt.Errorf("the plugin's files are larger than %d MB together", pluginFilesMax>>20)
+			return nil, fmt.Errorf("the Head's files are larger than %d MB together", pluginFilesMax>>20)
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {

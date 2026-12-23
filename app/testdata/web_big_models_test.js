@@ -20,10 +20,10 @@ const helpers = [line("const esc = "), line("const gb = "), line("const fmtGB = 
   line("const engineLED = "), block("const FIT = {"), line("const fitOf = "), line("const MONTHS = "), line("const NEW_DAYS = "), line("const newMark = "),
   ...["listWords", "releasedDate", "releasedMonth", "releasedDay", "releasedNew", "releasedLine", "releasedHTML"].map(fn)].join("\n");
 
-const els = {}, toasts = [], calls = [], asked = [], dialogs = [];
+const els = {}, toasts = [], calls = [], asked = [], dialogs = [], shown = [];
 let answer = true, reply = {}, drives = 0;
 const hears = {}; // what the page does on an event: "click", "#big-path input"
-const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", textContent: "", addEventListener: (ev, f) => { hears[`${q} ${ev}`] = f; }, focus: () => {}, classList: { toggle: () => {} } });
+const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", textContent: "", addEventListener: (ev, f) => { hears[`${q} ${ev}`] = f; }, focus: () => {}, scrollIntoView: () => { shown.push([q, els[q].hidden]); }, classList: { toggle: () => {} } });
 const env = {
   $: el, $$: () => [], document: { addEventListener: (ev, f) => { hears[ev] = f; } }, confirm: (words) => { asked.push(words); return answer; },
   setHTML: (e, h) => { e.html = h; }, setText: (e, w) => { e.textContent = String(w); }, setProp: (e, n, v) => { e[n] = v; },
@@ -79,6 +79,9 @@ h = draw(real.theirs);
 const theirs = cards(h).find((c) => c.includes("Here already"));
 ok(theirs && theirs.includes("Qwen 3.8 Flash Next") && !theirs.includes("<button") && theirs.includes("in engines.json: My &lt;b&gt;quick&lt;/b&gt; one."), `one they set up themselves: ${theirs}`);
 
+h = page.bigCard({ ...real.mac24.cards[0], here: "yours", here_as: "Mine & <1>" });
+ok(h.includes('title="It\'s under On this computer, as Mine &amp; &lt;1&gt;."') && h.includes("Here already") && !h.includes("<button"), `one they have from elsewhere: ${h}`);
+
 // ---------- a download, on its card and under On this computer ----------
 const base = { id: "qwen4-35b", name: "Qwen 4 35B", offer: "qwen4-35b", bytes: 38200000000 };
 const at = (r) => { const row = { ...base, ...r }; const html = draw(real.mac24, [row]); return { row, card: cards(html).find((c) => c.includes("Qwen 4 35B")), own: page.bigOwnedRest().join(""), line: page.bigLine(row) }; };
@@ -96,7 +99,7 @@ v = at({ state: "drive", done: 7000000000, drive: "Fast One", away: true, say: "
 ok(v.line === "Waiting for Fast One: plug it in and this goes on." && v.own.includes("waiting for its drive · on Fast One"), `its drive is away: ${v.own}`);
 v = at({ state: "checking", done: 20000000000, of: 38200000000 });
 ok(v.line === "Checking what came: 20.0 GB of 38.2 GB" && page.bigPct(v.row) === 52, "being checked");
-v = at({ state: "readying", say: "Getting it ready: measuring this computer and the drive (a minute or two)…" });
+v = at({ state: "readying", say: "Getting it ready: measuring this computer and the drive (a few minutes)…" });
 ok(v.card.includes("Skip this") && v.own.includes("Skip this") && page.bigPct(v.row) === 100, "being measured for");
 v = at({ state: "stopped", done: 31400000000 });
 eq(v.line, "Stopped at 31.4 GB of 38.2 GB. Go on picks it up from there.", "stopped");
@@ -193,6 +196,7 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   reply = () => { meanwhile = [els["#big-said"].textContent, els["#big-add"].disabled, els["#big-look"].html]; return { name: l.card.name, look: l }; };
   await page.bigAdd("  https://huggingface.co/acme/Kolibri-90B-GGUF ");
   eq([calls[0], meanwhile, els["#big-add"].disabled, els["#big-said"].textContent, toasts.length], [["POST", "/api/big-models/add", { path: "https://huggingface.co/acme/Kolibri-90B-GGUF", build: "", anyway: false }], ["Looking at the page, and at how its model would do here…", true, ""], false, "", 0], "a look at a page");
+  eq(shown, [["#big-look", false]], "its card is brought into sight: the form is at the end of the page");
   h = els["#big-look"].html;
   ok(!els["#big-look"].hidden && words(h).startsWith("Kolibri &lt;90B&gt; Takes 42 GB on your drive. Apache &lt;2&gt; Build IQ2_S, 26 GB IQ3_S, 39 GB Q8 &lt;b&gt;, 188 GB 42 GB Fits well about 19 tokens/s here acme/Kolibri-90B-GGUF Download"), `its card: ${words(h)}`);
   ok(h.includes('<option value="IQ3_S" selected>') && count(h, " selected") === 1 && h.includes('data-big="get" data-big-id="kolibri-90b"') && !h.includes("<b>\"") && !h.includes(" disabled"), `the one that does best is picked: ${h}`);

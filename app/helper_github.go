@@ -22,6 +22,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -431,13 +432,17 @@ func ofOllama(err error) error {
 func hydraWords(err error) string {
 	var bad errBadDownload
 	var ne net.Error
+	noWay := errors.As(err, new(*url.Error)) || errors.As(err, new(*net.OpError)) || errors.Is(err, io.ErrUnexpectedEOF) // (net.Error would be a permission denied, too)
 	switch {
 	case errors.As(err, &bad):
 		return bad.msg
 	case errors.As(err, new(errOllamaSaid)):
+		if errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF) { // it said nothing: it went away
+			return "Ollama stopped while it was taking it in. Try again once Ollama runs: what was downloaded is still here."
+		}
 	case errors.Is(err, syscall.ENOSPC):
 		return "The disk is full. Make some room and try again: it goes on from what it has."
-	case errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF):
+	case noWay:
 		return "GitHub can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has."
 	}
 	return sentence(err.Error())
@@ -445,13 +450,20 @@ func hydraWords(err error) string {
 
 // goesOnLater is what stops with Chimera and goes on from there another time. The quit question names it like
 // the rest; an update doesn't wait for it, since nothing is lost.
-func (a *App) goesOnLater() []workItem {
-	a.helper.mu.Lock()
-	defer a.helper.mu.Unlock()
-	if a.helper.get == nil || a.helper.get.state != "running" {
-		return nil
+func (a *App) goesOnLater() (out []workItem) {
+	coming := func(name string) {
+		out = append(out, workItem{What: name + " is being downloaded (what has come is kept for next time)"})
 	}
-	return []workItem{{What: "Hydra 1.0 is being downloaded (what has come is kept for next time)"}}
+	a.helper.mu.Lock()
+	hydra := a.helper.get != nil && a.helper.get.state == "running"
+	a.helper.mu.Unlock()
+	if hydra {
+		coming("Hydra 1.0")
+	}
+	if name := a.bigs.coming(); name != "" {
+		coming(name)
+	}
+	return out
 }
 
 func (a *App) hydraRoutes(mux *http.ServeMux) {

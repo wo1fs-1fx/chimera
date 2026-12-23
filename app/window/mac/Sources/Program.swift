@@ -98,14 +98,19 @@ final class Program {
         p.standardOutput = fromIt
         p.standardError = FileHandle.nullDevice  // its log is chimera.log; a crash's reason goes there too
 
-        Lines(fromIt.fileHandleForReading) { line in
+        // Its last words and its end come from two queues, in any order on a busy Mac: the end waits until everything it
+        // said was heard. (Something it started may still hold the pipe open: half a second is enough then.)
+        let last = LastWords()
+        Lines(fromIt.fileHandleForReading, over: {
+            DispatchQueue.main.async { MainActor.assumeIsolated { last.wereHeard() } }
+        }) { line in
             guard let said = Said(line: line) else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.heard(said, turn: mine) } }
         }.start()
         p.terminationHandler = { p in
             let how = p.terminationReason == .exit ? "status \(p.terminationStatus)" : "signal \(p.terminationStatus)"
             let clean = p.terminationReason == .exit && p.terminationStatus == 0
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.ended(turn: mine, clean: clean, how: how) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { last.then { self.ended(turn: mine, clean: clean, how: how) } } }
         }
         do {
             try p.run()
@@ -134,6 +139,14 @@ final class Program {
         tell("quit")
     }
 
+    /// Ends it at once: it was asked to quit long ago. What it runs (engines, Ollama) ends with it (exec_unix.go's
+    /// watchdog).
+    func end() {
+        guard let process, process.isRunning else { return }
+        Log.note("Chimera's program didn't quit, so it's ended (pid \(process.processIdentifier))")
+        kill(process.processIdentifier, SIGKILL)
+    }
+
     /// It ended for good and isn't started again.
     func leaveStopped() {
         stopped = true
@@ -141,15 +154,20 @@ final class Program {
     }
 
     /// Starts it afresh after it was left stopped ("Try Again").
-    func tryAgain() {
+    func tryAgain(again: Bool = true) {
         stopped = false
         restarts.forget()
-        start(again: true)
+        if process != nil {  // the one that said why it couldn't start is still on its way out
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated { if !self.stopped { self.tryAgain(again: again) } } }
+            return
+        }
+        start(again: again)
     }
 
     private func heard(_ said: Said, turn mine: Int) {
         guard mine == turn else { return }
         if said.type == "quitting" { quitting = said.why ?? "asked" }
+        if said.type == "stuck" { quitting = "stuck" }  // it says why it can't start, and ends
         if said.type != "busy" { Log.note("Chimera's program: \(said.type) \(said.why ?? said.text ?? said.port.map { "port \($0)" } ?? "")") }
         delegate?.program(self, said: said)
     }
@@ -181,14 +199,35 @@ final class Program {
     }
 }
 
-/// Reads a pipe on a background queue and hands over each whole line.
+/// Holds back what's to be done at a program's end until its last words were heard.
+@MainActor
+private final class LastWords {
+    private var heard = false
+    private var end: (() -> Void)?
+
+    func wereHeard() {
+        heard = true
+        end?()
+        end = nil
+    }
+
+    func then(_ do: @escaping () -> Void) {
+        if heard { return `do`() }
+        end = `do`
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self.wereHeard() } }
+    }
+}
+
+/// Reads a pipe on a background queue and hands over each whole line, and says when it's over.
 final class Lines: @unchecked Sendable {
     private let handle: FileHandle
+    private let over: @Sendable () -> Void
     private let each: @Sendable (String) -> Void
     private var rest = Data()  // only touched by the handler, which runs one call at a time
 
-    init(_ handle: FileHandle, _ each: @escaping @Sendable (String) -> Void) {
+    init(_ handle: FileHandle, over: @escaping @Sendable () -> Void = {}, _ each: @escaping @Sendable (String) -> Void) {
         self.handle = handle
+        self.over = over
         self.each = each
     }
 
@@ -197,6 +236,7 @@ final class Lines: @unchecked Sendable {
             let data = h.availableData
             if data.isEmpty {
                 h.readabilityHandler = nil
+                over()
                 return
             }
             rest.append(data)

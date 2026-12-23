@@ -32,8 +32,8 @@ type BigCard struct {
 	Fit         string `json:"fit"` // as the other cards have it: comfortable, slow, too_big, unknown; unsupported with a WhyNot
 	// TokS is what it writes here in tokens a second, as the other cards say it: as it has, once it has answered here.
 	TokS float64 `json:"tok_s,omitempty"`
-	// Here: how it's here already: "engines.json" (the person set it up themselves) or "yours" (a file of theirs that
-	// Chimera runs). One with a row of its own (BigRow.Offer) says there how it stands.
+	// Here: how it's here already: "engines.json" (the person set it up themselves) or "yours" (a file of theirs, or
+	// one from another page). One with a row of its own (BigRow.Offer) says there how it stands.
 	Here   string `json:"here,omitempty"`
 	HereAs string `json:"here_as,omitempty"` // the name it has there
 }
@@ -167,8 +167,9 @@ func (b *BigModels) Rows() []BigRow {
 	b.mu.Unlock()
 	for _, m := range b.all() {
 		r := BigRow{ID: m.ID, Name: m.Name, Offer: m.Offer, Page: m.Page, State: m.State, Bytes: m.bytes(), Done: m.Have, Say: m.Why, Own: m.Own}
+		lost := m.lost()
 		if m.Drive != "" {
-			r.Drive, r.Away = bigDriveName(m.Drive), !m.there()
+			r.Drive, r.Away = bigDriveName(m.Drive), !lost && !m.there()
 		}
 		switch {
 		case m.State == bigReady:
@@ -179,6 +180,8 @@ func (b *BigModels) Rows() []BigRow {
 		case m.State != bigGetting:
 		case run != nil && run.id == m.ID:
 			run.row(&r)
+		case lost: // it's plugged in: waiting for it would be for ever
+			r.State, r.Done, r.Say = bigFailed, 0, fmt.Sprintf("Its folder isn't on %s any more. Press Go on to download it again from the start.", r.Drive)
 		case r.Away || b.isHeld(m.Drive):
 			r.State, r.Say = "drive", fmt.Sprintf("Waiting for %s: plug it in and this goes on.", r.Drive)
 		default:
