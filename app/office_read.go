@@ -248,17 +248,15 @@ func (z *docZip) bookWords(ctx context.Context) (*docText, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		words := docWord(webText(strings.ToValidUTF8(string(b), "")))
-		if words == "" {
+		words, all := wordsOfPage(strings.ToValidUTF8(string(b), ""))
+		if len(words) == 0 {
 			continue
 		}
 		out.section(fmt.Sprintf("part %d", i+1), fmt.Sprintf("part %d of %d", i+1, len(order)))
-		for _, l := range strings.Split(words, "\n") {
-			if l != "" {
-				out.add(l)
-			}
+		for _, l := range words {
+			out.add(l)
 		}
-		if out.full {
+		if out.full = out.full || !all; out.full {
 			break
 		}
 	}

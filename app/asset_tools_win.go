@@ -73,6 +73,7 @@ var assetToolSpecsPC = []assetToolSpec{
 	rigSpec,
 	scenesSpec,
 	blenderSpec,
+	chimera3dSpec,
 	rembgSpec, // the background remover, as on a Mac
 }
 

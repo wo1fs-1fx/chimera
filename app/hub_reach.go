@@ -266,8 +266,14 @@ func (a *App) findHubAgain(cfg Config, said *bool) bool {
 				return true
 			}
 			log.Printf("Couldn't join %s again at %s: %v", cfg.NetworkName, cfg.HubAddress, err)
+			return false
 		}
-		return false
+		a.node.hubStrange()
+		if cfg.HubID == "" {
+			a.sayKeeping(cfg, said)
+			return false
+		}
+		// Another network's hub answers there now. Its own may have moved, and is looked for below.
 	}
 	if cfg.HubID == "" {
 		// In the network since before hubs said their id, and not heard from it since: the

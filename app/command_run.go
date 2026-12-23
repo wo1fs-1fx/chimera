@@ -44,13 +44,16 @@ type cmdRun struct {
 	exited chan struct{} // the shell has ended
 	silent chan struct{} // nothing it started holds its output any more
 	exit   int           // its exit status, once exited is closed
+	tooBig bool          // it was ended for the memory it took (once exited is closed)
 	ended  time.Time
 
 	port    int         // where it serves, on this computer (0: it doesn't)
 	shows   closer      // Linux: the listener that shows a server inside the fence
 	watch   *childWatch // ends it with Chimera
+	mem     *hog        // ends it when it fills the memory up (runaway.go)
 	outside func()      // Linux: the ports outside it may reach
 
+	grace    time.Duration // what it gets when it's asked to stop
 	stopOnce sync.Once
 	stopped  chan struct{} // everything of it is gone
 }
@@ -60,7 +63,7 @@ type closer interface{ Close() error }
 // startCommand starts line in the fence's folder. online gives it the internet, through a way out of its own. The
 // fence's temporary folder and doors are made here, and go when the command is stopped or ends.
 func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, error) {
-	r := &cmdRun{id: randomID(8), out: &cmdOutput{last: time.Now()}, fenced: fenced, wide: wide, tests: testRun.MatchString(line), exited: make(chan struct{}), silent: make(chan struct{}), stopped: make(chan struct{}), exit: -1}
+	r := &cmdRun{id: randomID(8), grace: commandGrace, out: &cmdOutput{last: time.Now()}, fenced: fenced, wide: wide, tests: testRun.MatchString(line), exited: make(chan struct{}), silent: make(chan struct{}), stopped: make(chan struct{}), exit: -1}
 	ok := false
 	defer func() {
 		if !ok {
@@ -73,7 +76,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 	}
 	f.tmp = resolved(tmp)
 	r.fence = f
-	if err := os.MkdirAll(f.cache, 0o700); err != nil {
+	if err := ownFolder(f.cache); err != nil {
 		return nil, err
 	}
 	argv := commandShell(line)
@@ -127,7 +130,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		return nil, err
 	}
 	ok = true
-	r.watch = startWatchdog(cmd, "")
+	r.watch, r.mem = startWatchdog(cmd, ""), watchMemory(cmd)
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {
@@ -145,7 +148,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		if s := cmd.ProcessState; s != nil {
 			r.exit = s.ExitCode()
 		}
-		r.ended = time.Now()
+		r.ended, r.tooBig = time.Now(), r.mem.stop()
 		close(r.exited)
 	}()
 	return r, nil
@@ -176,7 +179,7 @@ func (r *cmdRun) stop() {
 				killTree(r.cmd) // with what it started, while it's known whose that is
 			}
 			_ = terminateGroup(r.cmd)
-			for until := time.Now().Add(commandGrace); time.Now().Before(until) && groupThere(r.cmd); {
+			for until := time.Now().Add(r.grace); time.Now().Before(until) && groupThere(r.cmd); {
 				time.Sleep(20 * time.Millisecond)
 			}
 			killTree(r.cmd)
@@ -218,6 +221,7 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 	defer t.Stop()
 	exited := r.exited
 	var gone time.Time // the shell ended, and something it started in the background goes on
+	var up time.Time   // it answers since then
 	for {
 		select {
 		case <-ctx.Done():
@@ -247,7 +251,10 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 				r.stop()
 				return cmdWide
 			}
-			if r.out.quiet() >= commandQuiet && !r.tests {
+			if up.IsZero() {
+				up = time.Now()
+			}
+			if !r.tests && (r.out.quiet() >= commandQuiet || time.Since(up) >= 5*commandQuiet) { // some print all the time
 				return cmdLeft
 			}
 		}
@@ -492,7 +499,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 	} {
 		set(k, in(name))
 	}
-	if own := cacheFile(f.cache, "npmrc", ""); own != "" { // the person's own holds their sign-ins, and stays closed
+	if own := commandFile(f.tmp, "npmrc", ""); own != "" { // the person's own holds their sign-ins, and stays closed
 		set("npm_config_userconfig", own)
 	}
 	if mods := filepath.Join(home, "go", "pkg", "mod", "cache", "download"); home != "" && isDir(mods) { // what they have of Go's modules is used without the internet
@@ -519,7 +526,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 	node := ""
 	if !wide {
 		set("HOST", "127.0.0.1")
-		if hook := cacheFile(f.cache, "this-computer-only.cjs", nodeHereOnly); hook != "" && !strings.ContainsAny(hook, " \"\\") {
+		if hook := commandFile(f.tmp, "this-computer-only.cjs", nodeHereOnly); hook != "" && !strings.ContainsAny(hook, " \"\\") {
 			node = "--require=" + hook
 		} else if hook != "" {
 			node = "--require=" + strconv.Quote(hook)
@@ -565,19 +572,32 @@ net.Server.prototype.listen = function (...a) {
 };
 `
 
-// cacheFile keeps a small file of Chimera's own in the cache, as it should be.
-func cacheFile(cache, name, text string) string {
-	p := filepath.Join(cache, name)
-	if b, err := os.ReadFile(p); err == nil && string(b) == text {
-		return p
-	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
+// commandFile puts a small file of Chimera's own in the command's temporary folder, which is new and still empty: never in
+// the caches, where an earlier command could have left a link for Chimera to write through ("": it couldn't).
+func commandFile(tmp, name, text string) string {
+	if tmp == "" {
 		return ""
 	}
-	if err := writeFileAtomic(p, []byte(text)); err != nil {
+	p := filepath.Join(tmp, name)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return ""
+	}
+	_, err = f.WriteString(text)
+	if e := f.Close(); err != nil || e != nil {
 		return ""
 	}
 	return p
+}
+
+// ownFolder makes a folder of Chimera's own, where there may be none, or a link that isn't Chimera's.
+func ownFolder(dir string) error {
+	if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(dir, 0o700)
 }
 
 func isDir(p string) bool {

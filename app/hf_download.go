@@ -15,15 +15,18 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -33,8 +36,12 @@ import (
 // hfBase is Hugging Face's address (tests stand in their own).
 var hfBase = "https://huggingface.co"
 
-// dlStall is how long a download may go without a byte before it's asked again.
-var dlStall = 60 * time.Second
+// dlStall is how long a download may go without a byte before it's asked again, and dlQuiet how long before its speed
+// isn't told any more.
+var (
+	dlStall = 60 * time.Second
+	dlQuiet = 8 * time.Second
+)
 
 var dlClient = func() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -193,6 +200,9 @@ func (p *dlProgress) get() (done, total int64, rate float64) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if time.Since(p.at) > dlQuiet {
+		return min(p.done, p.total), p.total, 0 // nothing comes now, so how fast it came says nothing
+	}
 	return min(p.done, p.total), p.total, p.rate
 }
 
@@ -202,6 +212,31 @@ type errBadDownload struct{ msg string }
 
 func (e errBadDownload) Error() string { return e.msg }
 
+// uvNoWay is what uv, which fetches Python and its packages by itself, says when it couldn't reach them.
+var uvNoWay = regexp.MustCompile(`(?i)error sending request|dns error|tcp connect error|connection (?:reset|closed)|timed out|network timeout|error decoding response body`)
+
+// fetchWords is what a person is told when a download failed for want of the internet, or of room ("" for any other
+// error, which says it itself): Get "https://...": dial tcp: lookup ... means nothing to most people.
+func fetchWords(err error) string {
+	var ue *url.Error
+	var oe *net.OpError // (net.Error would be a permission denied, too)
+	s, from := err.Error(), "What it downloads from"
+	switch {
+	case driveFull(err), strings.Contains(s, "No space left on device"), strings.Contains(s, "not enough space on the disk"): // and as uv says it, on a Mac or Linux and on Windows
+		return "The disk is full. Make some room and try again: it goes on from what it has."
+	case errors.As(err, new(*tls.CertificateVerificationError)): // something answers (or the clock is wrong)
+		return ""
+	case errors.As(err, &ue):
+		if u, bad := url.Parse(ue.URL); bad == nil && u.Hostname() != "" {
+			from = siteName(u.Hostname())
+		}
+	case errors.As(err, &oe), errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(s, ": uv ") && uvNoWay.MatchString(s):
+	default:
+		return ""
+	}
+	return from + " can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has."
+}
+
 // fetchChecked downloads rawURL to dst through dst+".incomplete", going on from what that
 // holds, retrying a dropped or stalled connection a few times, then checks it against
 // sum (gitBlob: a git blob hash, else a SHA-256; "" checks only the size) before giving
@@ -209,23 +244,8 @@ func (e errBadDownload) Error() string { return e.msg }
 func fetchChecked(ctx context.Context, rawURL, dst string, size int64, sum string, gitBlob bool, prog *dlProgress) error {
 	part := dst + ".incomplete"
 	counted := int64(0)
-	for try := 0; ; try++ {
-		err := fetchOnce(ctx, rawURL, part, size, &counted, prog)
-		if err == nil {
-			break
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		var bad errBadDownload
-		if errors.As(err, &bad) || try >= 5 {
-			return err
-		}
-		select {
-		case <-time.After(time.Duration(1<<try) * time.Second):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if err := tryAgain(ctx, &counted, func() error { return fetchOnce(ctx, rawURL, part, size, &counted, prog) }); err != nil {
+		return err
 	}
 	if err := checkSum(part, size, sum, gitBlob); err != nil {
 		_ = os.Remove(part)
@@ -233,6 +253,37 @@ func fetchChecked(ctx context.Context, rawURL, dst string, size int64, sum strin
 		return err
 	}
 	return os.Rename(part, dst)
+}
+
+// dlAgain is how long a download waits before it's asked again the first time, then twice as long each time (a
+// variable for tests).
+var dlAgain = time.Second
+
+// tryAgain asks once, and five times more when the connection drops or stalls. A download that has come on since (got
+// counts its bytes) gets all its tries again: a long one drops more often than that on some lines.
+func tryAgain(ctx context.Context, got *int64, once func() error) error {
+	last := int64(0)
+	for try := 0; ; try++ {
+		err := once()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if *got >= last+1<<20 {
+			try, last = 0, *got
+		}
+		var bad errBadDownload
+		if errors.As(err, &bad) || driveFull(err) || try >= 5 {
+			return err
+		}
+		select {
+		case <-time.After(dlAgain << try):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // fetchOnce asks once for what part still lacks and adds it on.

@@ -340,6 +340,15 @@ func TestTheWindowOnLinuxListens(t *testing.T) {
 	if s := <-picked; s != `{"path":"/home/alex/Manuals"}` {
 		t.Error(s)
 	}
+	// And the same dialog for a model's file.
+	go func() { picked <- postAsWindow(t, srv.URL, "/api/pick-file", `{}`) }()
+	if m = l.next(t); m.Type != "pick" || !m.File || !strings.Contains(m.Text, ".gguf") {
+		t.Fatalf("%+v", m)
+	}
+	postAsWindow(t, srv.URL, "/api/window/answer", fmt.Sprintf(`{"id":%d,"path":"/home/alex/a model.gguf"}`, m.ID))
+	if s := <-picked; s != `{"path":"/home/alex/a model.gguf"}` {
+		t.Error(s)
+	}
 	// So does Show the data folder: a service has no desktop to open it on.
 	go func() { picked <- postAsWindow(t, srv.URL, "/api/open-folder", `{}`) }()
 	if m = l.next(t); m.Type != "open" || m.Path != a.dataDir {

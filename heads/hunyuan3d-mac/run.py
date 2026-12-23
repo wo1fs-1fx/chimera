@@ -2,7 +2,8 @@
 """Hunyuan3D textured-model Head for Chimera, for Macs: one picture in, a textured GLB out.
 
 It runs the Hunyuan3D 2.1 Mac/MPS port (github.com/VladimirTalyzin/hunyuan3d-2.1-mac), which
-scripts/chimera-studio-install.sh puts in ~/chimera-tools/hunyuan3d-2.1-mac. No server: each job
+Chimera installs in ~/chimera-tools/hunyuan3d-2.1-mac (Models → Browse → Picture and 3D tools;
+scripts/chimera-studio-install.sh adds its texturing). No server: each job
 starts the port's own Python on job.py, which cuts the object out (rembg), builds the shape, frees
 that model, paints a PBR texture ("Safe" preset: 6 views at 256 px, the only one MPS can run) and
 renders a turntable preview. This file is the part Chimera runs; it needs the standard library only.
@@ -15,6 +16,7 @@ import base64, json, os, queue, random, re, shutil, subprocess, sys, threading, 
 
 HOME = os.path.expanduser("~")
 PORT = os.path.expanduser(os.environ.get("HUNYUAN3D_MAC_DIR") or "~/chimera-tools/hunyuan3d-2.1-mac")
+INSTALL = "Models → Browse → Picture and 3D tools → Install, in Chimera"
 PY = os.path.join(PORT, "venv", "bin", "python")
 WEIGHTS = os.path.join(PORT, "weights", "Hunyuan3D-2.1")
 PAINT = os.path.join(PORT, "Hunyuan3D-2.1", "hy3dpaint")
@@ -67,13 +69,13 @@ def texture_missing():
 def probe():
     missing = []
     if not os.path.isfile(os.path.join(PORT, "paint.py")):
-        missing.append("the Hunyuan3D 2.1 Mac port isn't at %s: run scripts/chimera-studio-install.sh from the Chimera folder, or set HUNYUAN3D_MAC_DIR" % PORT)
+        missing.append("the Hunyuan3D 2.1 Mac port isn't at %s: %s" % (PORT, INSTALL))
     elif not os.path.exists(PY):
-        missing.append("the port has no venv at %s: re-run its install.sh" % os.path.dirname(os.path.dirname(PY)))
+        missing.append("its Python isn't at %s: %s" % (os.path.dirname(os.path.dirname(PY)), INSTALL))
     elif not os.path.isfile(os.path.join(WEIGHTS, "hunyuan3d-dit-v2-1", "model.fp16.ckpt")):
-        missing.append("the shape weights (hunyuan3d-dit-v2-1) aren't downloaded: re-run the port's install.sh")
+        missing.append("the shape model (hunyuan3d-dit-v2-1) isn't downloaded: " + INSTALL)
     if not os.path.isfile(os.path.join(U2NET, "u2net.onnx")):
-        missing.append("rembg's background model isn't downloaded: run %s -c \"from rembg import new_session; new_session('u2net')\"" % PY)
+        missing.append("rembg's background model isn't downloaded: " + INSTALL)
     reads = [PORT, os.path.realpath(PORT), DINO, U2NET]
     if os.path.exists(PY):
         reads += link_dirs(PY)

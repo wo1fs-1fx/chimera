@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +138,31 @@ func TestARemindersLife(t *testing.T) {
 	}
 	if err := a.reminderList().add(reminder{ID: "over", At: time.Now().Add(time.Hour)}); err == nil || len(a.reminderList().all()) != remindersMax {
 		t.Errorf("one too many: %v", err)
+	}
+}
+
+// One that's set while none is waiting, or for sooner than the next, comes when it's due.
+func TestAReminderSetNowComesInTime(t *testing.T) {
+	newDeskBench(t)
+	calls := deskPrograms(t, "darwin", map[string]string{"osascript": ""})
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	over := make(chan struct{})
+	go func() { a.remindLoop(); close(over) }()
+	t.Cleanup(func() { close(a.quit); <-over })
+	for _, text := range []string{"The first", "Before the next"} {
+		time.Sleep(100 * time.Millisecond) // it's waiting by now, for nothing or for the one in an hour
+		if err := a.reminderList().add(reminder{ID: randomID(4), Text: text, At: time.Now().Add(100 * time.Millisecond)}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "it to show", func() bool {
+			return !slices.ContainsFunc(a.reminderList().all(), func(r reminder) bool { return r.Text == text })
+		})
+		if got := calls(); len(got) != 1 || !strings.Contains(got[0], "["+text+"]") {
+			t.Errorf("shown: %q", got)
+		}
+		if err := a.reminderList().add(reminder{ID: randomID(4), Text: "Later", At: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

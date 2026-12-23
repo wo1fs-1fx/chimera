@@ -125,6 +125,7 @@ type generation struct {
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
 	kept       bool         // finished, and in its chat (saveResult)
+	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
@@ -206,6 +207,8 @@ type chatReq struct {
 	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
 	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
+
+	unanswered bool // with Regenerate: the reply was stopped before it had a word, maybe before its message was looked up
 }
 
 type chatImage struct {
@@ -253,7 +256,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		anyFile := isEngine || (!pictures || len(req.Attachments) > ollamaPicturesMax) && g.takesFiles(req)
 		switch {
 		case !anyFile && !pictures:
-			return nil, errors.New("pictures go with a message to any model; other files go to this computer's own models (like DeepSeek): pick one in Model")
+			return nil, errors.New("pictures go with a message to any model; other files go to a model on this computer that can read them: pick one in Model")
 		case !anyFile && len(req.Attachments) > ollamaPicturesMax:
 			return nil, fmt.Errorf("send up to %d pictures with one message", ollamaPicturesMax)
 		case len(req.Images) > 0:
@@ -317,6 +320,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.ToolsOn = req.ToolsOn
 	}
 	for _, m := range sess.Messages {
+		if gen := g.Get(m.GenID); m.Status == "pending" && gen != nil {
+			gen.mu.Lock()
+			why := gen.unsaved
+			gen.mu.Unlock()
+			if why != nil { // it's written, but not in the chat yet: the disk is full
+				return nil, why
+			}
+		}
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
 			return nil, errors.New("a reply is still being written in this chat")
 		}
@@ -327,8 +338,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	switch {
 	case req.Regenerate:
 		// Write the last reply again: drop it, then answer the message before it once more.
+		req.unanswered = true
 		if i := len(sess.Messages) - 1; i >= 0 && sess.Messages[i].Role == "assistant" {
 			last := sess.Messages[i]
+			req.unanswered = last.Content == "" && last.Thinking == "" && len(last.Rounds) == 0
 			if last.Task != nil || last.TaskID != "" {
 				return nil, errors.New("a long task's result can't be written again from here: start the task again")
 			}
@@ -529,6 +542,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
 			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
+				if run.Assets == nil {
+					gen.addNote("That skill builds from models Chimera makes on request, which this chat can't ask for: start a new chat for it, or pick an Ollama model.")
+				}
 				words := noModelsLine
 				if !run.Short {
 					words = engineAssetsWords(g.app, run.Assets, sess.Folder)
@@ -710,8 +726,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
-	// take it first (runPicturesOrHead).
-	if !isEngine && len(req.Attachments) > 0 {
+	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
+	// Head the last time has it readied now: no model was shown it, or told what it shows.
+	onePicture := len(user.Attached) == 1 && pictureFile(user.Attached[0].Path)
+	fromHead := (req.Regenerate || req.EditAt != nil) && onePicture && user.Attached[0].Seen.Sum == "" && user.Attached[0].Shows == ""
+	if !isEngine && (len(req.Attachments) > 0 || fromHead) {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
@@ -729,7 +748,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0 && pictureFile(user.Attached[0].Path):
+	case onePicture && req.Model == "" && len(called) == 0:
 		go func() {
 			giveWay()
 			compactFirst()
@@ -848,12 +867,21 @@ func (g *GenManager) compactFirst(gen *generation, req chatReq, history []ChatMe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 	defer cancel()
+	gen.mu.Lock()
+	gen.cancelFn = cancel // Stop stops the summary too: a model may take a minute or more over it
+	if gen.cancelled {
+		cancel()
+	}
+	gen.mu.Unlock()
 	var c *Compaction
 	var err error
 	for _, keep := range by.keeps() {
-		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil {
+		if c, err = g.app.compactChatWith(ctx, gen.sessionID, keep, by); err == nil || ctx.Err() != nil {
 			break
 		}
+	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return history // stopped: the reply ends as it starts, and the chat stays whole
 	}
 	if err != nil {
 		if auto {
@@ -1017,9 +1045,16 @@ func modelWrote(msgs []SessionMessage) map[string]string {
 	return out
 }
 
-// forgetLater drops a finished reply from the ones a window can still follow.
+// forgetLater drops a finished reply from the ones a window can still follow, once it's in its chat.
 func (g *GenManager) forgetLater(gen *generation) {
 	time.AfterFunc(2*time.Minute, func() {
+		gen.mu.Lock()
+		kept := gen.kept
+		gen.mu.Unlock()
+		if !kept {
+			g.forgetLater(gen)
+			return
+		}
 		g.mu.Lock()
 		delete(g.gens, gen.id)
 		g.mu.Unlock()
@@ -1637,9 +1672,14 @@ func (g *GenManager) startNext(gen *generation, final genEvent, next *followUp) 
 	go g.run(next.gen, next.req, history)
 }
 
-// saveResult writes a finished reply into its chat; then are added after it.
+// saveAgainIn is how long a finished reply whose chat couldn't be written waits before it's tried again.
+var saveAgainIn = 5 * time.Second
+
+// saveResult writes a finished reply into its chat; then are added after it. When the chat can't be written (a full
+// disk) it's tried again until it can: a window has the reply from gen meanwhile, and quitting asks first (writing).
 func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	gen.mu.Lock()
+	again := gen.unsaved != nil
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
@@ -1701,7 +1741,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			default:
 				m.Status, m.Error = "error", final.Error
 			}
-			g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
+			if !again {
+				g.vmcSnapAfterReply(s, i) // a chat with a visual memory pictures what the reply changed (vmc_chat.go)
+			}
 			if jobs {
 				m.JobsReply = gen.id // written again, it takes its jobs with it (dropJobs)
 			}
@@ -1709,11 +1751,16 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 		}
 		s.Messages = append(s.Messages, then...)
 	})
-	if err != nil {
+	if err != nil && !again {
 		log.Printf("saving chat %s: %v", gen.sessionID, err)
 	}
 	gen.mu.Lock()
-	gen.kept = true
+	gen.unsaved = nil
+	if notWritten(err) && !errors.Is(err, os.ErrNotExist) {
+		gen.unsaved = err
+		time.AfterFunc(saveAgainIn, func() { g.saveResult(gen, then...) })
+	}
+	gen.kept = gen.unsaved == nil
 	gen.mu.Unlock()
 	g.app.notify()
 }

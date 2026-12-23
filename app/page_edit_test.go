@@ -2845,8 +2845,9 @@ func TestChangeItSitsUnderThePageAChangeGoesInto(t *testing.T) {
 }
 
 // timeLineRe is the date and time line every message of a chat with a start is sent with
-// (timeLine, chat_notes.go), wherever it is: these tests compare what's sent without it.
-var timeLineRe = regexp.MustCompile(`\n\n\[Chimera: on the person's computer it's [^\n]*\]`)
+// (timeLine, chat_notes.go), wherever it is, in a message or in a request's JSON: these tests compare what's
+// sent without it, or they'd fail whenever the minute turns while they run.
+var timeLineRe = regexp.MustCompile(`(?:\n\n|\\n\\n)\[Chimera: on the person's computer it's [^\]\n]*\]`)
 
 func noTimeLine(s string) string { return timeLineRe.ReplaceAllString(s, "") }
 

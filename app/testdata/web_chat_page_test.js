@@ -1,0 +1,80 @@
+// Run by chat_page_test.go with Node. The chat page (web/app.js) where words could be lost or things jump: an edited
+// message sent while another reply is being written, Ask it to fix that with a message half typed, Session the first time
+// the chat is opened, and a long message of one line. The page's own code runs here on stand-ins.
+"use strict";
+const fs = require("fs"), path = require("path");
+const web = path.join(__dirname, "..", "web"), read = (f) => fs.readFileSync(path.join(web, f), "utf8"), app = read("app.js");
+const fn = (name) => {
+  const at = app.search(new RegExp(`^(async )?function ${name}\\(`, "m")), end = app.indexOf("\n}\n", at);
+  if (at < 0 || end < at) throw new Error(`app.js has moved: no ${name}`);
+  return app.slice(at, end + 3);
+};
+const line = (start) => { const l = app.split("\n").find((x) => x.startsWith(start)); if (!l) throw new Error(`app.js has moved: no ${start}`); return l; };
+let fails = 0, checks = 0;
+const same = (got, want, what) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
+// Runs code of the page: any name it uses that known hasn't is a function that counts its calls.
+function run(code, known, calls = []) {
+  const env = new Proxy(known, { has: (t, k) => typeof k === "string", get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : k in globalThis ? globalThis[k] : (...a) => { calls.push([k, ...a]); }) });
+  return new Function("env", `with (env) { ${code} }`)(env);
+}
+
+// ---------- a message changed, and sent while another reply is being written ----------
+{
+  const on = {}, ta = { value: "", style: {}, scrollHeight: 40, focus() {}, addEventListener() {} }, box = [];
+  const form = { addEventListener: (k, f) => { on[k] = f; }, remove() { this.gone = true; } };
+  const msg = (m, i) => ({ _m: m, dataset: { index: String(i) }, classList: { contains: () => false, add() {}, remove() {} }, insertBefore() {}, get nextSibling() { return box[box.indexOf(this) + 1] || null; }, remove() { box.splice(box.indexOf(this), 1); }, replaceWith(x) { box.splice(box.indexOf(this), 1, x); } });
+  const chat = { busy: null, current: "c1", count: 4, sess: null }, said = [], posted = [];
+  const find = { ".bubble": { hidden: false }, textarea: ta, "#messages": { appendChild: (x) => box.push(x) }, "[data-edit-cancel]": { addEventListener() {} } };
+  const known = { chat, $: (q) => find[q], document: { createElement: () => form }, messageEl: msg, toast: (words) => said.push(words), chatBody: (b) => b, postReply: (url, body) => posted.push(body), needsModel: () => false, liveMessage: () => ({}) };
+  box.push(msg({ role: "user", content: "first" }, 0), msg({ role: "assistant", content: "one" }, 1), msg({ role: "user", content: "second" }, 2), msg({ role: "assistant", status: "pending", content: "tw" }, 3));
+  run(`${fn("editMessage")}; return editMessage;`, known)(box[0]);
+  ta.value = "first, changed";
+  chat.busy = { kind: "gen", id: "g1" };
+  on.submit({ preventDefault() {} });
+  same([box.map((x) => x._m.content), posted, !!form.gone, ta.value], [["first", "one", "second", "tw"], [], false, "first, changed"], "while a reply is written nothing goes, and the box stays with what's typed in it");
+  same(said, ["A reply is being written here. Send it once that's done."], "and it says why");
+  chat.busy = null;
+  on.submit({ preventDefault() {} });
+  same([box.map((x) => x._m.content), posted], [["first, changed", ""], [{ message: "first, changed", edit_at: 0 }]], "once it's done it's sent, in place of what came after it");
+}
+
+// ---------- Ask it to fix that, with a message half typed ----------
+{
+  const p = { value: "", dispatchEvent() {}, focus() {} }, el = { _m: { page_check: { played: "pressed keys", problems: ["script error: x is not defined"] } } };
+  const act = run(`${fn("msgAction")}; return msgAction;`, { $: () => p, fixAsk: () => "Fix that." });
+  const fix = "The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (pressed keys) and found:\n- script error: x is not defined\n\nFix that.";
+  const press = (typed) => { p.value = typed; act({ closest: () => el, dataset: { msgAct: "fixpage" } }); return p.value; };
+  same(press(""), fix, "an empty box gets its words");
+  same(press("  and make the sky green\n"), `${fix}\n\nand make the sky green`, "what you had typed goes with them");
+  same([press(fix), press(`${fix}\n\nand make the sky green`)], [fix, `${fix}\n\nand make the sky green`], "pressed twice, it says it once");
+}
+
+// ---------- a long message of one line ----------
+{
+  const all = run(`${line("const allLines = ")}\nreturn allLines;`, { fmtNum: (n) => n.toLocaleString("en-US") });
+  same([all(1), all(2), all(1200)], ["Show all", "Show all 2 lines", "Show all 1,200 lines"], "the button under a long message");
+  same(app.split("${allLines(").length + app.split(": allLines(").length, 4, "as it's drawn, and as it's folded again");
+}
+
+// ---------- Session, the first time the chat is opened ----------
+{
+  const timers = [], calls = [], el = { value: "", closest: () => ({}) };
+  const rail = { open: true, timer: 0 }, drawn = () => calls.splice(0).filter((c) => c[0] === "railModel").length;
+  const known = { rail, S: { network: {}, settings: {}, device: {} }, view: "chat", chat: { files: [] }, awake: () => true, $: () => el, ollamaModels: () => [], offline: () => false, chatModelWait: "", chatModelSeq: 0, netMode: "hydra", engineFor: () => null, ollamaThinkLevels: () => [], pickedOllama: () => null,
+    localStorage: { getItem: () => null }, setTimeout: (f) => timers.push(f), clearTimeout: () => { timers.length = 0; } };
+  const page = run(`${fn("railSoon")} ${fn("renderRail")} ${fn("refreshPickers")} return { refreshPickers };`, known, calls);
+  const later = () => { for (const f of timers.splice(0)) f(); return drawn(); };
+  known.view = "network"; page.refreshPickers(); same([drawn(), later()], [0, 0], "while another page shows it isn't drawn");
+  known.view = "chat"; page.refreshPickers(); same(drawn(), 1, "the chat opened: it's there at once, not a moment after its bare headings");
+  same(later(), 0, "and drawn once");
+  page.refreshPickers(); page.refreshPickers(); same([drawn(), later()], [0, 1], "news after that is gathered, as before");
+}
+
+// ---------- a reply selected by hand ----------
+{
+  const none = (css, prop) => new RegExp(`\\.code-head, \\.code-more, \\.preview-bar[^{}]*\\{[^}]*${prop}: none`).test(css);
+  same([none(read("app.css"), "user-select"), none(read("webkit.css"), "-webkit-user-select")], [true, true], "a code block's buttons aren't among its words, in WebKit either");
+}
+
+console.log(`${checks - fails} of ${checks} checks passed`);
+if (fails) process.exit(1);

@@ -26,7 +26,7 @@ Chimera is a free app for Mac, Windows and Linux. It runs AI models on your own 
 - **Share tools.** An image maker, a tool that turns a picture into a 3D model, or Blender on one computer works for everyone. Chimera calls these **Heads**.
 - **Make games, apps and websites** from tested starting points, and play them right in the chat.
 - **Let a model work on your computer.** It can read a folder you name, make a spreadsheet, sort your downloads or run a script, and asks you before it touches anything outside its chat's own folder.
-- **Bring your own big model** that runs outside Ollama and hand it your files, or run one too big for a single Mac on two joined by a cable.
+- **Run a model bigger than your memory.** One click gets one, and Chimera reads it from the SSD while it writes. Or run one across two Macs joined by a cable.
 
 > [!IMPORTANT]
 > **Only use it on networks and with people you trust.** Pools aren't encrypted, so the host can read every message, and Chimera joins an open pool it finds on your Wi-Fi by itself.

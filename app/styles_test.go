@@ -159,8 +159,8 @@ func TestStyleRoutes(t *testing.T) {
 	}
 }
 
-// A style's grade as it's given on the page (testdata/web_styles_test.js, with Node).
-func TestAStarGoesWithTheNoteJustTyped(t *testing.T) {
+// Closing a style open large as its note is being typed (testdata/web_styles_test.js, with Node).
+func TestClosingAStyleSavesTheNoteBeingTyped(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("no Node to run the page's code with")

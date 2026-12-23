@@ -374,39 +374,48 @@ func TestChimeraUsesTheNewestBlender(t *testing.T) {
 	count := filepath.Join(t.TempDir(), "asked")
 	own := filepath.Join(ownDir, "blender")
 	os.WriteFile(own, []byte("#!/bin/sh\necho x >> '"+count+"'\necho 'Blender 5.3.0'\n"), 0o755)
-	if p, v := findBlender(); p != own || v != "Blender 5.3.0" {
+	look := func() (p, v string) { // a stand-in slow to start on a busy computer is asked again, as Chimera does (tools_pace.go)
+		for range 3 {
+			silent := saidNothing.Load()
+			if p, v = findBlender(); saidNothing.Load() == silent {
+				break
+			}
+		}
+		return p, v
+	}
+	if p, v := look(); p != own || v != "Blender 5.3.0" {
 		t.Fatalf("found %s (%s), want Chimera's own 5.3.0", p, v)
 	}
-	findBlender()
+	look()
 	if b, _ := os.ReadFile(count); strings.Count(string(b), "x") != 1 {
 		t.Errorf("asked its version %d times", strings.Count(string(b), "x"))
 	}
 	os.Remove(own)
-	if p, v := findBlender(); p != filepath.Join(mine, "Contents", "MacOS", "Blender") || v != "Blender 5.2.5" {
+	if p, v := look(); p != filepath.Join(mine, "Contents", "MacOS", "Blender") || v != "Blender 5.2.5" {
 		t.Errorf("without it: %s (%s)", p, v)
 	}
 	// one on the PATH that says nothing loses to those that say
 	bin := t.TempDir()
 	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	if _, v := findBlender(); v != "Blender 5.2.5" {
+	if _, v := look(); v != "Blender 5.2.5" {
 		t.Errorf("a Blender that says nothing won: %s", v)
 	}
 	// one on the PATH that's too old loses too; one of 5.0 or newer is used, newer ones or not
 	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\necho 'Blender 4.2.3 LTS'\n"), 0o755)
-	if _, v := findBlender(); v != "Blender 5.2.5" {
+	if _, v := look(); v != "Blender 5.2.5" {
 		t.Errorf("a PATH Blender too old for Chimera won: %s", v)
 	}
 	os.Remove(filepath.Join(bin, "blender"))
 	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\necho 'Blender 5.0.1'\n"), 0o755)
-	if p, v := findBlender(); p != filepath.Join(bin, "blender") || v != "Blender 5.0.1" {
+	if p, v := look(); p != filepath.Join(bin, "blender") || v != "Blender 5.0.1" {
 		t.Errorf("the PATH's Blender 5.0.1 lost: %s (%s)", p, v)
 	}
 	os.Remove(filepath.Join(bin, "blender"))
 	os.WriteFile(filepath.Join(bin, "blender"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	os.RemoveAll(filepath.Join(home, "Applications"))
 	os.RemoveAll(systemApplications)
-	if p, v := findBlender(); p != filepath.Join(bin, "blender") || v != "Blender" {
+	if p, v := look(); p != filepath.Join(bin, "blender") || v != "Blender" {
 		t.Errorf("alone, it's used anyway: %s (%s)", p, v)
 	}
 }
@@ -455,7 +464,7 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 			t.Errorf("%s on a Linux PC: %+v", v.ID, v)
 		}
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender chimera3d rembg" {
 		t.Errorf("the rows: %v", ids)
 	}
 	for _, id := range []string{"zimage", "hunyuan3d"} {

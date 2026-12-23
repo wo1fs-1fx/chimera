@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -576,4 +577,107 @@ func TestTheEnginePickedHereGetsTheRoom(t *testing.T) {
 	if s := engineStatus(a, "one"); s != "stopped" {
 		t.Fatalf("after two's Start button one is %s", s)
 	}
+}
+
+// So does a model in Ollama that's picked here: Ollama loads it whatever else is up, so an engine that a chat here
+// left idle, holding up to half of a Mac's memory for its idle minutes, stops when the model has no room beside it.
+func TestAnOllamaModelPickedHereGetsTheRoom(t *testing.T) {
+	a, _, o := cardApp(t)
+	mac := SysInfo{OS: "macOS", Chip: "Apple M4 Pro", RAMGB: 24, Cores: 12}
+	on := func(sys SysInfo) { a.sysMu.Lock(); a.sys = sys; a.sysMu.Unlock() }
+	free, known, was := int64(0), true, freeMemoryNow
+	freeMemoryNow = func() (int64, bool) { return free, known }
+	t.Cleanup(func() { freeMemoryNow = was })
+	const words, stopped = "echo hi", "Stopping Engine One, which is idle, so qwen3:14b has room…"
+	routes := map[string]func(emit func(genEvent)) genEvent{
+		"its own chat": func(emit func(genEvent)) genEvent {
+			return a.runLocalPrompt(context.Background(), submitReq{Model: "qwen3:14b", Messages: []ChatMessage{{Role: "user", Content: words}}, NoShift: true}, "", emit)
+		},
+		"with tools": func(emit func(genEvent)) genEvent {
+			return a.engines.Run(context.Background(), "ollama:qwen3:14b", []ChatMessage{{Role: "user", Content: words}}, "off", emit)
+		},
+	}
+	loaded := func(yes bool) {
+		a.ollama.mu.Lock()
+		defer a.ollama.mu.Unlock()
+		for i := range a.ollama.state.Models {
+			a.ollama.state.Models[i].Loaded = yes
+		}
+	}
+	for _, c := range []struct {
+		what   string
+		sys    SysInfo
+		free   int64
+		known  bool
+		loaded bool
+		stops  bool
+	}{
+		{"no room beside it", mac, 10 << 30, true, false, true},
+		{"room beside it", mac, 20 << 30, true, false, false},
+		{"free memory can't be told", mac, 0, false, false, false},
+		{"it's loaded already", mac, 10 << 30, true, true, false},
+		{"a graphics card has its own rules", roomySys, 10 << 30, true, false, false},
+	} {
+		for route, ask := range routes {
+			on(mac)
+			if ev := a.engines.Run(context.Background(), "one", []ChatMessage{{Role: "user", Content: words}}, "off", func(genEvent) {}); ev.Type != "done" {
+				t.Fatalf("%s: the engine's own chat: %+v", c.what, ev)
+			}
+			on(c.sys)
+			free, known = c.free, c.known
+			loaded(c.loaded)
+			var mu sync.Mutex
+			var said []string
+			ev := ask(func(ev genEvent) {
+				if ev.Type == "status" {
+					mu.Lock()
+					said = append(said, ev.Reason)
+					mu.Unlock()
+				}
+			})
+			want := map[bool]string{true: "stopped", false: "ready"}[c.stops]
+			if got := engineStatus(a, "one"); ev.Type != "done" || got != want || slices.Contains(said, stopped) != c.stops {
+				t.Errorf("%s, %s: %s %q; the engine is %s, want %s; said %q", c.what, route, ev.Type, ev.Error, got, want, said)
+			}
+		}
+	}
+	if last, _ := o.sent(); last["model"] != "qwen3:14b" {
+		t.Fatalf("Ollama was asked %v", last["model"])
+	}
+
+	// One at work goes on, for another program too: no answer is cut off.
+	on(mac)
+	free, known = 10<<30, true
+	loaded(false)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[{"is_processing":true}]`)) }))
+	defer other.Close()
+	a.engines.Run(context.Background(), "one", []ChatMessage{{Role: "user", Content: words}}, "off", func(genEvent) {})
+	port := func(p int) int {
+		a.engines.mu.Lock()
+		defer a.engines.mu.Unlock()
+		e := a.engines.engines["one"]
+		was := e.spec.Port
+		e.spec.Port = p
+		return was
+	}
+	its := port(other.Listener.Addr().(*net.TCPAddr).Port)
+	if ev := routes["its own chat"](func(genEvent) {}); ev.Type != "done" || engineStatus(a, "one") != "ready" {
+		t.Errorf("beside one another program uses: %+v; it's %s", ev, engineStatus(a, "one"))
+	}
+	port(its)
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan genEvent, 1)
+	go func() {
+		first <- a.engines.Run(ctx, "one", []ChatMessage{{Role: "user", Content: "slow please"}}, "off", func(genEvent) {})
+	}()
+	for end := time.Now().Add(20 * time.Second); !engineView(t, a, "one").Busy; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the reply never began")
+		}
+	}
+	if ev := routes["its own chat"](func(genEvent) {}); ev.Type != "done" || !engineView(t, a, "one").Busy {
+		t.Errorf("beside one at work: %+v; it's %s", ev, engineStatus(a, "one"))
+	}
+	cancel()
+	<-first
 }

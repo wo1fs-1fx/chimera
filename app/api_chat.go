@@ -116,7 +116,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		defer a.underWay("a chat is being made shorter")()
 		if _, err := a.gens.compactNow(r.Context(), r.PathValue("id"), keep); err != nil {
-			writeErr(w, 409, err.Error())
+			writeErr(w, 409, refusedWords(err))
 			return
 		}
 		sess, err := a.sessions.Get(r.PathValue("id"))
@@ -129,7 +129,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{id}/compact", func(w http.ResponseWriter, r *http.Request) {
 		sess, err := a.sessions.Update(r.PathValue("id"), func(s *Session) { s.Compact = nil })
 		if err != nil {
-			writeErr(w, 404, "no such chat")
+			writeNotKept(w, err)
 			return
 		}
 		writeJSON(w, 200, a.sessionView(sess))
@@ -156,7 +156,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 		})
 		if err != nil {
-			writeErr(w, 404, "no such chat")
+			writeNotKept(w, err)
 			return
 		}
 		writeJSON(w, 200, a.sessionView(sess))
@@ -226,8 +226,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				}
 			}
 		})
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			writeErr(w, 404, "no such chat")
+			return
+		} else if err != nil { // it's there, but couldn't be written: a full disk
+			writeErr(w, 500, refusedWords(err))
 			return
 		}
 		writeJSON(w, 200, summaryOf(sess))
@@ -241,10 +244,17 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			return
 		}
 		n := 0
+		var why error
 		for _, id := range req.IDs {
-			if a.deleteChat(id) == nil {
+			if err := a.deleteChat(id); err == nil {
 				n++
+			} else if !errors.Is(err, os.ErrNotExist) {
+				why = err
 			}
+		}
+		if n == 0 && why != nil {
+			writeErr(w, 500, "Couldn't delete that: "+osWords(why)+".")
+			return
 		}
 		writeJSON(w, 200, map[string]int{"deleted": n})
 	})
@@ -436,6 +446,15 @@ func (a *App) deleteChat(id string) error {
 	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
 	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
 	return a.sessions.Delete(id)
+}
+
+// writeNotKept answers a change to a chat that didn't take: the chat couldn't be written, or there's no such chat.
+func writeNotKept(w http.ResponseWriter, err error) {
+	if notWritten(err) && !errors.Is(err, os.ErrNotExist) {
+		writeErr(w, 500, refusedWords(err))
+		return
+	}
+	writeErr(w, 404, "no such chat")
 }
 
 // pageName checks a page's file name for a chat's folder.

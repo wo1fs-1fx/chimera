@@ -583,20 +583,31 @@ func TestAMacWithNoPythonUsesTheOneAnInstallFetched(t *testing.T) {
 	}
 }
 
-// PyTorch's builds for a Mac want macOS 14: on an older one the rows say so rather than fail at the download.
+// The Python packages of the picture and 3D tools want macOS 14 on a Mac: on an older one their rows say so rather than
+// fail at the download, but for one that works there already.
 func TestTheComfyRowsWantMacOS14(t *testing.T) {
 	r := newInstallRig(t)
-	for version, ok := range map[string]bool{"13.6.1": false, "14.0": true, "26.2": true, "": true} {
+	on := func(version string) {
 		r.app.sysMu.Lock()
 		r.app.sys.OSVersion = version
 		r.app.sysMu.Unlock()
-		for _, id := range []string{"trellis", "scenes"} {
+	}
+	for version, ok := range map[string]bool{"13.6.1": false, "14.0": true, "26.2": true, "": true} {
+		on(version)
+		for _, id := range []string{"zimage", "hunyuan3d", "trellis", "rig", "scenes"} {
 			if v := r.view(id); (v.State != "unsupported") != ok || !ok && !strings.Contains(v.Note, "macOS 14 or newer, and this Mac has macOS "+version) {
 				t.Errorf("%s on macOS %q: %+v", id, version, v)
 			}
 		}
-		if v := r.view("hunyuan3d"); v.State == "unsupported" {
-			t.Errorf("Hunyuan3D on macOS %q: %+v", version, v)
+		if v := r.view("rembg"); v.State == "unsupported" { // one file, and no program with it
+			t.Errorf("the background remover on macOS %q: %+v", version, v)
 		}
+	}
+	if v := r.installed(t, "zimage"); v.State != "ready" {
+		t.Fatalf("Z-Image: %+v", v)
+	}
+	on("13.6.1")
+	if v := r.view("zimage"); v.State != "ready" {
+		t.Errorf("one that works, on macOS 13: %+v", v)
 	}
 }

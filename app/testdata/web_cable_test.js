@@ -1,7 +1,8 @@
 // Run by cable_test.go with Node. Two computers joined by a Thunderbolt cable, running one model
 // as one (web/cable.js): the Network page draws them together, in the place of the first of them,
-// the share each holds is suggested from the memory each has for models, and a computer's cable
-// shows beside its name when it isn't in a pair.
+// the share each holds is suggested from the memory each has for models, a computer's cable
+// shows beside its name when it isn't in a pair, and Cable pairs gets llama.cpp with one click and
+// says what to do when the two have different versions of it.
 "use strict";
 const fs = require("fs"), path = require("path");
 const src = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8") + fs.readFileSync(path.join(__dirname, "..", "web", "cable.js"), "utf8"); // icons.js: the pixel icons
@@ -108,4 +109,76 @@ ok(lib.cableTag(fx1) === "", "one in a pair says so on the pair's band");
 // Names are escaped.
 ok(!lib.splitBarHTML("<b>x</b>", "y", 50, 50, 0).includes("<b>"), "a name with markup");
 
-console.log(`${checks} checks passed`);
+// Cable pairs: llama.cpp with one click (cable_llama.go).
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const cut = (re) => { const m = app.match(re); if (!m) throw new Error(`app.js has no ${re}`); return m[0]; };
+const { fmtDisk, fmtRate, fmtDur } = new Function(`${cut(/\nconst fmtDisk = .*/)}${cut(/\nconst fmtRate = .*/)}${cut(/\nfunction fmtDur\(s\) \{[\s\S]*?\n\}/)}\nreturn { fmtDisk, fmtRate, fmtDur };`)();
+const S = { cable_job: null }, boxes = {}, asked = [], toasts = [];
+let view = {}, refuse = "";
+const box = (id) => (boxes[id] = boxes[id] || { html: "", hidden: false });
+const api = async (method, route) => {
+  asked.push(`${method} ${route}`);
+  if (method === "POST" && refuse) throw new Error(refuse);
+  return view;
+};
+const panel = new Function("esc", "document", "S", "setHTML", "fmtDisk", "fmtRate", "fmtDur", "api", "toast", src +
+  "\nreturn { cableLinksHTML, cableProgramsHTML, renderCableJob, cableAction };")(esc, { addEventListener() {}, getElementById: box }, S,
+  (el, h) => { el.html = h; }, fmtDisk, fmtRate, fmtDur, api, (words) => toasts.push(words));
+const button = (h, kind) => (h.match(new RegExp(`<button[^>]*data-cab="${kind}"[^>]*>[^<]*</button>`)) || [""])[0];
+const text = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replace(/ ([.:,])/g, "$1");
+
+// Nothing here: the button, and what it brings.
+const note = "Get llama.cpp brings llama.cpp's own build for Macs from GitHub (MIT licence, 46 MB here) into Chimera's own folder. Press it on both Macs: they need the same version.";
+const V = (programs, peer) => ({ me: "FX2", links: [{ ip: "169.254.1.1" }], pairs: [], lend_memory: false, programs: programs || {}, peers: peer ? [{ id: "b", name: "FX1", lends_memory: true, ...peer }] : [] });
+html = panel.cableProgramsHTML(V({ get: "Get llama.cpp (18 MB)", get_note: note }));
+ok(button(html, "get-llama") === '<button class="btn small" data-cab="get-llama" >Get llama.cpp (18 MB)</button>' && button(html, "programs").includes("Use a folder…"), "the buttons: " + html);
+ok(text(html).includes(`on the other. ${text(esc(note))}`), "what it brings: " + text(html));
+html = panel.cableProgramsHTML(V({ server: "/x/llama-server", layers: "/x/ggml-rpc-server", binds: true }));
+ok(button(html, "get-llama") === "" && button(html, "programs") !== "", "with both here there's no button: " + html);
+
+// What the computer at the other end needs, and what this one does.
+const both = { server: "/x/llama-server", layers: "/x/ggml-rpc-server", binds: true };
+const needs = (programs, peer) => text(panel.cableLinksHTML(V(programs, peer)));
+ok(needs(both, { layers: false, llama: { gets: "b13642" } }).includes("It doesn't have llama.cpp's layer server: in Chimera on FX1, press Get llama.cpp in Models → Advanced → Cable pairs."), "FX1 without a layer server: " + needs(both, { layers: false, llama: { gets: "b13642" } }));
+ok(needs(both, { layers: false }).includes("It doesn't have llama.cpp's layer server: put this Chimera on FX1 too, then press Get llama.cpp in Cable pairs there."), "FX1 with an older Chimera: " + needs(both, { layers: false }));
+ok(needs({ ...both, servers: true }, { layers: false, llama: { gets: "b13642" } }).includes("Cable pairs gets it from FX2."), "one that FX2 can send goes on being offered");
+html = panel.cableLinksHTML(V({}, { layers: true, server: true, llama: { gets: "b13642", server: "b13642", layers: "b13642" } }));
+ok(text(html).includes("This computer doesn't have llama.cpp's llama-server, so it can't run a pair: press Get llama.cpp below.") && button(html, "get-programs") === "" && button(html, "setup").includes("disabled"), "FX1's own can't be sent: " + html);
+for (const llama of [{ gets: "b13642", sends: true }, undefined]) {
+  html = panel.cableLinksHTML(V({}, { layers: true, server: true, llama }));
+  ok(button(html, "get-programs").includes("Get it from FX1"), "one that can be sent is still offered over the cable: " + html);
+}
+
+// Two versions: what to do, on the other computer's card, as Chimera words it, with the name in it escaped.
+const differs = "The two Macs have different versions of llama.cpp. Press Get llama.cpp on <b>FX1</b> too.";
+html = panel.cableLinksHTML(V(both, { layers: true, differs }));
+ok(html.includes(`<li class="no">${esc(differs)}</li>`), "what to do about two versions: " + html);
+
+// Pressed: Chimera is asked for it, and the panel looked at again; a refusal is said.
+(async () => {
+  view = { supported: true, ...V({ get: "Get llama.cpp (18 MB)", get_note: note }) };
+  await panel.cableAction({ dataset: { cab: "get-llama" } });
+  ok(asked.join(", ") === "POST /api/cable/get-llama, GET /api/cable" && button(box("cable").html, "get-llama") !== "", "pressing it: " + asked);
+  refuse = "llama.cpp needs about 2.0 GB free on this Mac, and it has 1.5 GB. Make some room and try again.";
+  await panel.cableAction({ dataset: { cab: "get-llama" } });
+  ok(toasts.length === 1 && toasts[0] === refuse, "no room: " + toasts);
+
+  // On its way: how far it is, in what an internet connection does, and nothing else to press meanwhile.
+  S.cable_job = { id: 1, kind: "release", title: "Getting llama.cpp from GitHub", state: "running", line: "downloading it", done: 9e6, total: 17904610, rate: 2.4e6 };
+  panel.renderCableJob();
+  html = box("cable-job").html;
+  ok(html.includes("9 MB of 18 MB at 2 MB/s · about 4 s to go · downloading it") && html.includes("width:50%") && button(html, "stop") !== "", "downloading: " + html);
+  ok(button(panel.cableProgramsHTML(view), "get-llama").includes("disabled") && button(panel.cableLinksHTML(V(both, { layers: true })), "setup").includes("disabled"), "one thing at a time");
+  S.cable_job = { ...S.cable_job, line: "Starting it once to check it…", done: 0, total: 0, rate: 0 };
+  panel.renderCableJob();
+  html = box("cable-job").html;
+  ok(html.includes("Starting it once to check it…") && !html.includes("pull-bar"), "checking it: " + html);
+  S.cable_job = { id: 2, kind: "model", title: "Copying Big", state: "running", line: "Big.gguf", done: 3e9, total: 6e9, rate: 1.5e9 };
+  panel.renderCableJob();
+  ok(box("cable-job").html.includes("3 GB of 6 GB at 1.5 GB/s · about 2 s to go · Big.gguf"), "a copy over the cable is worded as before: " + box("cable-job").html);
+  S.cable_job = { id: 1, kind: "release", title: "Getting llama.cpp from GitHub", state: "failed", error: "It couldn't be downloaded: <x>" };
+  panel.renderCableJob();
+  ok(box("cable-job").html.includes('<div class="drv-line err">It couldn&#39;t be downloaded: &lt;x&gt;</div>'), "a failure says why: " + box("cable-job").html);
+
+  console.log(`${checks} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

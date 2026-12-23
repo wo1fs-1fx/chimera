@@ -244,8 +244,22 @@ func publicIP(ip net.IP) bool {
 			return false
 		}
 	}
-	return true
+	return !onOurNet(ip)
 }
+
+// onOurNet says whether an address is this computer's own or on a network it's part of. With IPv6 every device at home
+// has an address of the whole internet's, so only the computer's own networks tell them from the rest.
+func onOurNet(ip net.IP) bool {
+	addrs, _ := ourAddresses()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+var ourAddresses = net.InterfaceAddrs // (tests stand in others)
 
 var nonPublicNets = func() []*net.IPNet {
 	var out []*net.IPNet

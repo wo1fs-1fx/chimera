@@ -24,6 +24,7 @@ func (a *App) appsRoutes(mux *http.ServeMux) {
 			writeErr(w, 404, err.Error())
 			return
 		}
+		a.changed(revApps)
 		writeJSON(w, 200, map[string]any{"apps": a.apps.View()})
 	})
 }

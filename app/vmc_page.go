@@ -727,7 +727,7 @@ type vmcPageBrowser struct {
 func vmcPageBrowse(ctx context.Context, state string, rig VMCRig) (*vmcPageBrowser, error) {
 	chrome := chromePath()
 	if chrome == "" {
-		return nil, errors.New("a page is pictured in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer")
+		return nil, errors.New("a page is pictured in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer" + getChrome())
 	}
 	subject := path.Clean(strings.ReplaceAll(rig.Subject, "\\", "/"))
 	root, err := filepath.EvalSymlinks(filepath.Join(state, filepath.FromSlash(path.Dir(subject))))

@@ -8,6 +8,9 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +22,7 @@ type wordStyle struct {
 	list  string // the list it's in, by number
 	level int
 	based string
+	code  bool
 }
 
 // wordNumbers is a kind of list: for each level whether it counts, and from where.
@@ -35,7 +39,40 @@ type wordPara struct {
 	head  int
 	list  string
 	level int
-	set   bool // it says itself which list it's in, or that it's in none
+	set   bool    // it says itself which list it's in, or that it's in none
+	runs  []mdRun // its words with their looks, for a document that's converted
+}
+
+// take adds words to a paragraph, with their looks when those are wanted.
+func (r *wordReader) take(p *wordPara, words string, link []string) {
+	p.text.WriteString(words)
+	if r.out.as != nil {
+		run := r.look
+		run.text = words
+		if k := len(link) - 1; k >= 0 {
+			run.link = link[k]
+		}
+		p.runs = append(p.runs, run)
+	}
+}
+
+// drawn puts a picture of the document beside the one that's made, and names it.
+func (r *wordReader) drawn(p *wordPara, id string) {
+	as, l := r.out.as, r.rels[id]
+	if as == nil || as.dir == "" || l.To == "" || l.Out || as.pics >= docPicsMax {
+		return
+	}
+	b, err := r.z.part(l.To)
+	ext := strings.ToLower(path.Ext(l.To))
+	if err != nil || len(b) == 0 || ext == ".emf" || ext == ".wmf" {
+		return
+	}
+	as.pics++
+	name := fmt.Sprintf("picture%d%s", as.pics, map[bool]string{true: ext}[len(ext) < 6 && convertKinds[ext] == filePicture])
+	if os.WriteFile(filepath.Join(as.dir, name), b, 0o600) == nil {
+		p.runs = append(p.runs, mdRun{pic: name, text: r.alt})
+	}
+	r.alt = ""
 }
 
 type wordReader struct {
@@ -46,10 +83,13 @@ type wordReader struct {
 	count  map[string]int // how far each list has counted, by list and level
 	rels   map[string]docRel
 	out    *docLines
+	look   mdRun  // how the words being read look, when that's wanted
+	alt    string // what the picture being read shows
+	points bool   // the last thing written was a list's point
 }
 
 func (z *docZip) wordWords(ctx context.Context, main string) (*docText, error) {
-	r := &wordReader{ctx: ctx, z: z, out: &docLines{}, count: map[string]int{}, rels: z.rels(main)}
+	r := &wordReader{ctx: ctx, z: z, out: &docLines{as: readAsFrom(ctx)}, count: map[string]int{}, rels: z.rels(main)}
 	if d, _ := z.xml(firstNonEmpty(relOf(r.rels, "styles"), "word/styles.xml")); d != nil {
 		r.readStyles(d)
 	}
@@ -67,6 +107,7 @@ func (z *docZip) wordWords(ctx context.Context, main string) (*docText, error) {
 		return nil, err
 	}
 	words := len(r.out.lines)
+	r.out.as = nil // what stands beside the words comes as words
 	for _, x := range [][3]string{{"footnotes", "footnote", "footnotes"}, {"endnotes", "endnote", "endnotes"}, {"comments", "comment", "comments"}} {
 		r.notes(relOf(r.rels, x[0]), x[1], x[2])
 	}
@@ -103,6 +144,7 @@ func (r *wordReader) readStyles(d *xml.Decoder) {
 				} else if rest, ok := strings.CutPrefix(n, "heading "); ok && s.head == 0 {
 					s.head, _ = strconv.Atoi(rest)
 				}
+				s.code = n == "code" || strings.HasSuffix(n, " code") || strings.HasPrefix(n, "code ") || n == "html preformatted" || n == "macro text"
 			case "basedOn":
 				s.based = attr(e, "val")
 			case "outlineLvl":
@@ -194,6 +236,7 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 		text  bool        // in a run's words
 		link  []string    // the address of the link being read
 		at    []int       // and where its words start
+		first bool        // the next row is a table's first, which whole Markdown marks
 	)
 	for n := 0; ; n++ {
 		if n%4096 == 0 && r.ctx.Err() != nil {
@@ -223,6 +266,32 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 				} else if err := skipElement(d); err != nil {
 					return xmlEnd(err)
 				}
+			case "tbl":
+				first = r.out.as != nil && len(cells) == 0
+			case "r":
+				r.look = mdRun{}
+			case "b", "i", "strike":
+				if v := attr(e, "val"); r.out.as != nil && v != "0" && v != "false" {
+					switch e.Name.Local {
+					case "b":
+						r.look.bold = true
+					case "i":
+						r.look.italic = true
+					default:
+						r.look.struck = true
+					}
+				}
+			case "rStyle":
+				switch strings.ToLower(attr(e, "val")) {
+				case "strong":
+					r.look.bold = true
+				case "emphasis":
+					r.look.italic = true
+				}
+			case "blip":
+				if p != nil {
+					r.drawn(p, relAttr(e, "embed"))
+				}
 			case "tr":
 				if len(cells) < 40 {
 					cells = append(cells, []string{})
@@ -237,23 +306,25 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 				text = true
 			case "tab", "ptab":
 				if p != nil && attr(e, "val") == "" { // a tab stop in a style has one
-					p.text.WriteByte('\t')
+					r.take(p, "\t", link)
 				}
 			case "br", "cr":
 				if p != nil && attr(e, "type") != "page" && attr(e, "type") != "column" {
 					p.text.WriteByte('\n')
+					p.runs = append(p.runs, mdRun{brk: true})
 				}
 			case "noBreakHyphen":
 				if p != nil {
-					p.text.WriteByte('-')
+					r.take(p, "-", link)
 				}
 			case "footnoteReference", "endnoteReference":
 				if p != nil {
-					fmt.Fprintf(&p.text, "[%s %s]", map[bool]string{true: "note", false: "endnote"}[e.Name.Local[0] == 'f'], attr(e, "id"))
+					r.take(p, fmt.Sprintf("[%s %s]", map[bool]string{true: "note", false: "endnote"}[e.Name.Local[0] == 'f'], attr(e, "id")), link)
 				}
 			case "docPr":
 				if d := strings.TrimSpace(attr(e, "descr")); d != "" && p != nil {
 					p.text.WriteString("[picture: " + shortLine(docWord(d), 200) + "]")
+					r.alt = docWord(d)
 				}
 			case "pStyle":
 				if p != nil {
@@ -278,7 +349,7 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 			}
 		case xml.CharData:
 			if text && p != nil && p.text.Len() < docWordsMax {
-				p.text.Write(e)
+				r.take(p, string(e), link)
 			}
 		case xml.EndElement:
 			switch e.Name.Local {
@@ -318,7 +389,14 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 						continue
 					}
 					if strings.Trim(line, "| ") != "" {
+						if first {
+							r.out.add("")
+						}
 						r.out.add(line)
+						if first {
+							r.out.add("|" + strings.Repeat(" --- |", len(row)))
+							first = false
+						}
 					}
 				}
 			case until:
@@ -342,6 +420,9 @@ func linkTo(l docRel) string {
 // para puts a finished paragraph on its line, or into its table's cell.
 func (r *wordReader) para(p *wordPara, cell *string) {
 	s := strings.TrimSpace(docWord(p.text.String()))
+	if r.out.as != nil {
+		s = docWord(runsMarkdown(p.runs))
+	}
 	if s == "" {
 		return
 	}
@@ -350,6 +431,16 @@ func (r *wordReader) para(p *wordPara, cell *string) {
 		return
 	}
 	st := r.styles[p.style]
+	if r.out.as != nil && st.code { // as it stands, its spaces too
+		words := docWord(p.text.String())
+		f := tickFence(words)
+		r.out.add("")
+		for _, l := range append(append([]string{f}, strings.Split(words, "\n")...), f) {
+			r.out.add(l)
+		}
+		r.points = false
+		return
+	}
 	if p.head == 0 {
 		p.head = st.head
 	}
@@ -362,6 +453,12 @@ func (r *wordReader) para(p *wordPara, cell *string) {
 	p.level = min(p.level, 8)
 	switch {
 	case p.head > 0:
+		if r.out.as != nil { // it's bold as it is
+			for i := range p.runs {
+				p.runs[i].bold = false
+			}
+			s = docWord(runsMarkdown(p.runs))
+		}
 		s = strings.Repeat("#", min(p.head, 6)) + " " + strings.Join(strings.Fields(s), " ")
 	case p.list != "" && p.list != "0":
 		l := r.lists[p.list][p.level]
@@ -378,9 +475,30 @@ func (r *wordReader) para(p *wordPara, cell *string) {
 			delete(r.count, p.list+"/"+strconv.Itoa(deeper))
 		}
 		s = strings.Repeat("  ", p.level) + mark + strings.ReplaceAll(s, "\n", " ")
+		if r.out.as != nil {
+			if !r.points {
+				r.out.add("")
+			}
+			r.points = true
+			r.out.add(strings.Repeat("  ", p.level) + s) // four spaces a level: a numbered list needs three
+			return
+		}
+	case r.out.as != nil:
+		if s = startEscaped(s); strings.HasPrefix(s, "- ") && !strings.Contains(s, "\n") { // a list whose marks were typed
+			if !r.points {
+				r.out.add("")
+			}
+			r.points = true
+			r.out.add(s)
+			return
+		}
 	default:
 		s = listed(s, 0)
 	}
+	if r.out.as != nil {
+		r.out.add("")
+	}
+	r.points = false
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimRight(l, " \t"); l != "" {
 			r.out.add(l)

@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 )
@@ -49,5 +51,19 @@ func TestANewAppsFoldersAreOpenToAll(t *testing.T) {
 	})
 	if seen != 9 {
 		t.Errorf("it holds %d files and folders", seen)
+	}
+}
+
+// Some network drives know no locks. Chimera works on one all the same, and doesn't fall over as it lets go.
+func TestADiskThatKnowsNoLocks(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a pipe stands in for one here, and only a Mac's knows no locks")
+	}
+	dir := t.TempDir()
+	if err := errors.Join(os.Mkdir(filepath.Join(dir, "updates"), 0o755), syscall.Mkfifo(finishLock(dir), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if !finisherGone(dir, 0) {
+		t.Error("it would wait for a finisher that isn't there")
 	}
 }

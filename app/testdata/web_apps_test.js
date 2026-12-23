@@ -10,9 +10,9 @@ const app = fs.readFileSync(path.join(web, "app.js"), "utf8");
 const words = /function listWords\(items\) \{[\s\S]*?\n\}/.exec(app)[0];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const box = { hidden: true, html: "" }, sent = [], said = [];
-let change = null, rail = 0, fail = null, answer = { apps: [] };
+let phone = false, change = null, rail = 0, fail = null, answer = { apps: [] };
 const ctx = vm.createContext({ esc, view: "settings", Date, encodeURIComponent, toast: (m) => said.push(m), $: (q) => (q === "#settings-apps" ? box : null), setHTML: (el, h) => { el.html = h; }, railSoon: () => { rail++; },
-  api: async (method, p, body) => { sent.push([method, p, body]); if (fail) throw new Error(fail); return answer; }, document: { addEventListener: (what, f) => { if (what === "change") change = f; } } });
+  api: async (method, p, body) => { sent.push([method, p, body]); if (fail) throw new Error(fail); return answer; }, document: { documentElement: { classList: { contains: () => phone } }, addEventListener: (what, f) => { if (what === "change") change = f; } } });
 vm.runInContext(words + "\n" + fs.readFileSync(path.join(web, "apps.js"), "utf8") + "\nthis.myApps = myApps; this.renderAppsSettings = renderAppsSettings; this.appWords = appWords;", ctx);
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const node = { id: "chimeranode", name: "chimeraNODE", what: "spreadsheets as boards", version: "0.1.0", where: "~/Applications/chimeraNODE.app", on: true, known: true, free: ["help"], asks: ["read", "create"], each: ["mail"], fenced: true, open: true };
@@ -33,6 +33,12 @@ const paint = { id: "paint_box", name: "Paint <Box>", what: "paints", where: "/A
   check("an app Chimera doesn't know says so, and that it isn't fenced", rows[1].includes("Paint &lt;Box&gt;") && !rows[1].includes("<Box>") && rows[1].includes("Its printer isn&#39;t there.") && rows[1].includes("Chimera doesn&#39;t know this app")
     && rows[1].includes("it can reach whatever you can") && !rows[0].includes("doesn&#39;t know"), rows[1]);
   check("Session is drawn again once they're known", rail > 0);
+  check("their switches work", !/ disabled/.test(box.html) && !/on the Mac/.test(box.html), box.html);
+  phone = true;
+  ctx.renderAppsSettings();
+  await settle();
+  check("on a phone they only say how they stand, and where they're turned", (box.html.match(/data-app="[^>]* disabled>/g) || []).length === 2 && /switched on and off on the Mac\./.test(box.html), box.html);
+  phone = false;
   ctx.renderAppsSettings();
   await settle();
   check("not asked for with every state", sent.length === 2);

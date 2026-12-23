@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,11 +54,16 @@ func (t *ToolScanner) Kick() {
 
 func (t *ToolScanner) loop() {
 	for {
+		silent := saidNothing.Load()
 		t.scan()
+		rest := t.rest() // tools_pace.go
+		if saidNothing.Load() != silent {
+			rest = askAgainIn
+		}
 		select {
 		case <-t.app.quit:
 			return
-		case <-time.After(t.rest()): // tools_pace.go
+		case <-time.After(rest):
 		case <-t.kick:
 		}
 	}
@@ -244,16 +251,22 @@ func (t *ToolScanner) List() []ToolInfo {
 		ollamaModel("coding", "Coding models", "Coding", isCoder, ""),
 		ollamaModel("embeddings", "Embeddings (search)", "Embeddings", func(m ModelInfo) bool { return m.HasCap("embedding") }, ""),
 	}
+	heads, lend := t.PluginInfos(), t.app.config().LendPlugins
+	byHead := func(ti *ToolInfo, makes func(PluginInfo) bool) { // a Head of this computer may make them (asset_tools.go)
+		if i := slices.IndexFunc(heads, func(p PluginInfo) bool { return p.Have && makes(p) }); i >= 0 && !ti.Have {
+			ti.Have, ti.Via, ti.Note, ti.GetURL, ti.Lendable = true, heads[i].Name, "", "", lend && !heads[i].NotLent
+		}
+	}
 	img := ollamaModel("image_gen", "Image generation", "Images", func(m ModelInfo) bool { return m.HasCap("image") }, "")
 	if !img.Have && comfy.Have && strings.Contains(comfy.Note, "images") {
 		img.Have, img.Via = true, "ComfyUI"
 	}
+	byHead(&img, func(p PluginInfo) bool { return slices.Contains(p.TaskKinds, "image-generation") })
 	if !img.Have {
 		if isMac {
-			img.Note = "Download x/z-image-turbo (13 GB) in Models, or run ComfyUI."
+			img.Note = "Get Z-Image Turbo in Models → Browse, or run ComfyUI with an image model."
 		} else {
-			img.Note = "Run ComfyUI with an image model. Ollama's image models are Mac-only for now."
-			img.GetURL = "https://www.comfy.org/download"
+			img.Note = "Get Z-Image Turbo in Models → Browse (for NVIDIA cards), or run ComfyUI with an image model."
 		}
 	}
 	out = append(out, img)
@@ -264,6 +277,10 @@ func (t *ToolScanner) List() []ToolInfo {
 		} else {
 			ti.Note = "Needs ComfyUI with " + word + " nodes, running on this computer."
 			ti.GetURL = "https://www.comfy.org/download"
+			if id == "mesh_gen" { // it has a row of its own (asset_tools.go)
+				ti.Note, ti.GetURL = "Get Hunyuan3D in Models → Browse, or run ComfyUI with 3D nodes.", ""
+				byHead(&ti, func(p PluginInfo) bool { return meshHead(p) || texturedHead(p) })
+			}
 		}
 		return ti
 	}
@@ -282,8 +299,7 @@ func (t *ToolScanner) List() []ToolInfo {
 	blender := ext["blender"]
 	blender.ID, blender.Name, blender.Label, blender.Lendable = "blender", "Blender", "Blender", true
 	if !blender.Have {
-		blender.GetURL = "https://www.blender.org/download/"
-		blender.Note = "Install Blender to let Chimera test and build Blender scripts here."
+		blender.Note = "Get Blender in Models → Browse, so Chimera can test and build Blender scripts here."
 	}
 	out = append(out, blender)
 	cu := ToolInfo{ID: "computer_use", Name: "Computer use", Lendable: false,
@@ -298,8 +314,7 @@ func (t *ToolScanner) List() []ToolInfo {
 			out = append(out, ti)
 		}
 	}
-	lend := t.app.config().LendPlugins
-	for _, p := range t.PluginInfos() {
+	for _, p := range heads {
 		ti := ToolInfo{ID: "plugin:" + p.ID, Name: p.Name, Label: "Head", Have: p.Have, Lendable: lend && !p.NotLent, Note: p.Summary}
 		if p.Version != "" {
 			ti.Via = "Head " + p.Version
@@ -373,10 +388,14 @@ func findBlender() (path, version string) {
 		if app := launcherTarget(p); app != "" {
 			p = app // a launcher script (Homebrew's): use the app it starts
 		}
-		if v := blenderVersionOf(p); v != "" && blenderAtLeast(v, blenderOldest) {
+		v := blenderVersionOf(p)
+		if v != "" && blenderAtLeast(v, blenderOldest) {
 			return p, "Blender " + v
 		}
-		cands = append([]string{p}, cands...)
+		if fileExists(p) { // not asked twice: a slow one takes its 8 seconds each time
+			path, version = p, v
+			cands = slices.DeleteFunc(cands, func(c string) bool { return c == p })
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range cands {
@@ -404,7 +423,10 @@ type blenderSeenAt struct {
 	version string
 }
 
-var blenderSeen sync.Map // a Blender's path → its version, while the program is the same file
+var (
+	blenderSeen   sync.Map // a Blender's path → its version, while the program is the same file
+	blenderSilent sync.Map // a Blender's path → how often it said nothing (an *atomic.Int32)
+)
 
 // blenderVersionOf is a Blender's version ("5.2.2"; "" when it doesn't say): an app's own
 // Info.plist on a Mac, else what --version prints, asked once per program.
@@ -424,9 +446,14 @@ func blenderVersionOf(p string) string {
 		}
 	}
 	m := blenderVersion.FindStringSubmatch(runOut(8*time.Second, p, "--version"))
-	if m == nil {
-		return "" // asked again at the next look: it may only have been slow to start
+	if m == nil { // asked again at the next look, soon for the first two: it may only have been slow to start
+		n, _ := blenderSilent.LoadOrStore(p, new(atomic.Int32))
+		if n.(*atomic.Int32).Add(1) < 3 {
+			saidNothing.Add(1)
+		}
+		return ""
 	}
+	blenderSilent.Delete(p)
 	blenderSeen.Store(p, blenderSeenAt{fi.ModTime(), fi.Size(), m[1]})
 	return m[1]
 }

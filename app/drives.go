@@ -1165,6 +1165,7 @@ func (d *DriveManager) MakeStripe(ctx context.Context, name string, picks []driv
 		log.Printf("drives: diskutil %s", strings.Join(args, " "))
 		err := driveDo(dctx, func(l string) { c.say(l) }, args...)
 		d.app.engines.DropCopiesUnder(mounts) // whatever was on those drives is gone
+		d.app.bigsOf().erased(mounts)
 		if err != nil {
 			return "", fmt.Errorf("macOS couldn't make the stripe: %v", err)
 		}
@@ -1294,6 +1295,11 @@ func (d *DriveManager) CopyModel(ctx context.Context, engineID, mount string) (*
 	files, total, err := modelFiles(em.Path)
 	if err != nil {
 		return nil, err
+	}
+	for _, f := range d.app.bigsOf().besides(em.Path) { // a big model's projector and draft head go with it
+		if st, err := os.Stat(f); err == nil {
+			files, total = append(files, f), total+st.Size()
+		}
 	}
 	isDir := false
 	if st, err := os.Stat(em.Path); err == nil && st.IsDir() {
@@ -1691,6 +1697,7 @@ func (d *DriveManager) Eject(ctx context.Context, stripe, drive, key string, sto
 	return d.begin("eject", "Ejecting "+name, false, func(_ context.Context, c *jobCtl) (string, error) {
 		dctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		defer d.app.bigsOf().hold(mounted(vols))() // a big model on its way there waits until it's back
 		for _, disk := range disks {
 			c.say("Ejecting " + disk + "…")
 			if err := driveDo(dctx, func(l string) { c.say(l) }, "eject", disk); err != nil {
@@ -1760,6 +1767,7 @@ func (d *DriveManager) Split(ctx context.Context, stripe, key string, stop bool)
 		c.say("Deleting the stripe…")
 		err := driveDo(dctx, func(l string) { c.say(l) }, "appleRAID", "delete", uuid)
 		d.app.engines.DropCopiesUnder(mounts)
+		d.app.bigsOf().erased(mounts)
 		if err != nil {
 			return "", fmt.Errorf("macOS couldn't take %s apart: %v", name, err)
 		}

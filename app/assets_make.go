@@ -235,6 +235,9 @@ func (a *App) runHeadStep(ctx context.Context, m assetMaker, head string, input 
 	case "cancelled":
 		return nil, "", context.Canceled
 	}
+	if final.Error == stepLost { // it's tried again: once the computers are back too
+		_ = rest(ctx, backAfter)
+	}
 	return nil, "", errors.New(firstNonEmpty(final.Error, "the step failed"))
 }
 

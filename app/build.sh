@@ -8,6 +8,8 @@
 #   SIGN=<identity> signs the Mac app with a certificate from the keychain instead of ad hoc
 #   OLLAMA=no       leaves Chimera's own Ollama out of the Mac app (packaging/ollama.sh makes it: a
 #                   191 MB download the first time)
+#   INFERSSD=no     leaves out InferSSD, which runs models bigger than the memory (packaging/inferssd.sh
+#                   makes it: a 28 MB download the first time)
 #   UPDATE_KEY=<file> makes an update of the builds too, signed with this key: update/, and the same as one
 #                   file, Chimera-update.zip. chimera --add-update <either> puts it on a computer, and its
 #                   network gets it from there. (chimera --update-key make <file> makes the key, once.)
@@ -45,12 +47,14 @@ if wants mac; then
   CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build "${FLAGS[@]}" -o "$APPDIR/MacOS/chimera" .
   # The window (window/mac): the program that opens, which starts the one above. Built off a Mac there's
   # none, and Chimera opens in Chrome, Edge or the browser as it did before 1.3.0.
-  PROGRAM=chimera NODOCK=true
+  PROGRAM=chimera NODOCK=true READER=
   if command -v xcrun >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1; then
     PROGRAM=ChimeraApp NODOCK=false
     xcrun swiftc -swift-version 5 -O -whole-module-optimization ${SWIFT_FLAGS:-} -target arm64-apple-macos13.0 \
       -framework AppKit -framework WebKit -framework UserNotifications -framework Vision -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
     xcrun strip -x "$APPDIR/MacOS/$PROGRAM"
+    # Its PDF reader, compiled here: a Mac without Apple's command line tools couldn't (pdf_read.go).
+    READER=$(packaging/pdfread.sh "$OUT/Chimera.app")
   else
     echo "No swiftc here: this Mac app opens in a browser window, not in one of its own."
   fi
@@ -67,11 +71,22 @@ if wants mac; then
   else
     NO_OLLAMA="since packaging/ollama.sh couldn't make it (above)"
   fi
+  # InferSSD, for the models bigger than a computer's memory (inferssd_runtime.go unpacks it), in the same way.
+  if [ "${INFERSSD:-}" = no ]; then
+    NO_INFERSSD="as asked (INFERSSD=no)"
+  elif PACK=$(packaging/inferssd.sh); then
+    cp "$PACK" "$APPDIR/Resources/"
+    mkdir "$APPDIR/Resources/inferssd-licenses"
+    /usr/bin/tar -xJf - -C "$APPDIR/Resources/inferssd-licenses" --strip-components 1 licenses < "$PACK"
+  else
+    NO_INFERSSD="since packaging/inferssd.sh couldn't make it (above)"
+  fi
   chmod +x "$APPDIR/MacOS/"*
   # Sign the programs, then the whole bundle (ad hoc unless SIGN names a certificate). Without this,
   # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
   if command -v codesign >/dev/null 2>&1; then
     [ "$PROGRAM" = chimera ] || codesign --force -s "$SIGN" -i local.chimera.program "$APPDIR/MacOS/chimera"
+    [ -z "$READER" ] || codesign --force -s "$SIGN" -i local.chimera.pdfread "$READER"
     codesign --force -s "$SIGN" "$OUT/Chimera.app"
   else
     python3 packaging/sign_macos.py "$OUT/Chimera.app"
@@ -111,4 +126,8 @@ ls -la "$OUT"
 if [ -n "${NO_OLLAMA:-}" ]; then
   echo
   echo "The Mac app is without Ollama of its own, $NO_OLLAMA. It works, with an Ollama installed on the Mac."
+fi
+if [ -n "${NO_INFERSSD:-}" ]; then
+  echo
+  echo "The Mac app is without InferSSD, $NO_INFERSSD. It works, but not with models bigger than the memory."
 fi

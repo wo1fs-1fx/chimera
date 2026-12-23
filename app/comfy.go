@@ -225,6 +225,14 @@ func (u *comfyUse) explain(res *pluginRunResult) {
 	}
 }
 
+// watchMemory watches it for as long as a Head's run uses it.
+func (u *comfyUse) watchMemory() *hog {
+	if u == nil {
+		return nil
+	}
+	return watchMemory(u.r.cmd)
+}
+
 // use has it up for a run, starting it if need be. say is told what's going on.
 func (c *ComfyUI) use(ctx context.Context, say func(string)) (*comfyUse, error) {
 	c.mu.Lock()
@@ -309,6 +317,9 @@ func waitComfy(ctx context.Context, r *comfyRun, say func(string)) error {
 
 // workDir is what it writes in: pictures it's given, what it makes, its own notes.
 func (c *ComfyUI) workDir() string { return filepath.Join(c.app.dataDir, "comfyui", "run") }
+
+// clearLeft removes what a copy of Chimera that was ended in the middle of a model left there (Start).
+func (c *ComfyUI) clearLeft() { _ = os.RemoveAll(c.workDir()) }
 
 // launchLocked starts it (with c.mu held).
 func (c *ComfyUI) launchLocked(open bool) (*comfyRun, error) {
@@ -414,6 +425,7 @@ func comfyEnv(work string, open bool) []string {
 	env := []string{"HOME=" + filepath.Join(work, "home"), "LANG=en_US.UTF-8", "TMPDIR=" + temp, "TEMP=" + temp, "TMP=" + temp,
 		"PYTHONNOUSERSITE=1", "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HUB_DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1",
 		"PYTORCH_ENABLE_MPS_FALLBACK=1"} // the few operations Apple's GPU lacks run on the processor
+	env = append(env, torchLimits...)
 	if !open {
 		env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	}

@@ -125,7 +125,8 @@ func isPageSetting(k string) bool {
 }
 
 func (a *App) pageSettingsRoutes(mux *http.ServeMux) {
-	s := newPageSettings(a.dataDir, os.ReadFile)
+	s := newPageSettings(a.dataDir, a.pageSettingsReader()) // picks.go
+	mux.HandleFunc("POST /api/page-settings/bring", a.bringPicks(s))
 	mux.HandleFunc("GET /api/page-settings", func(w http.ResponseWriter, r *http.Request) {
 		kept, ok := s.all()
 		if !ok {
@@ -143,7 +144,7 @@ func (a *App) pageSettingsRoutes(mux *http.ServeMux) {
 			writeErr(w, 400, "bad request")
 			return
 		}
-		if err := s.change(req.Settings, req.OnlyNew); err != nil {
+		if err := s.take(r, req.Settings, req.OnlyNew); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
