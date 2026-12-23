@@ -38,7 +38,11 @@ func (ts *toolSet) pageWords(pl place, size int64) *docText {
 	if err != nil {
 		return nil
 	}
-	t, n := &docText{what: "a web page's words", lines: wordsOfPage(page)}, 0
+	lines, all := wordsOfPage(page)
+	if !all {
+		return nil
+	}
+	t, n := &docText{what: "a web page's words", lines: lines}, 0
 	for _, l := range t.lines {
 		n += len(l)
 	}
@@ -48,8 +52,9 @@ func (ts *toolSet) pageWords(pl place, size int64) *docText {
 	return t
 }
 
-// wordsOfPage is what a page says, a line each: headings with their #, points with their marks, a table's rows.
-func wordsOfPage(page string) (out []string) {
+// wordsOfPage is what a page says, a line each: headings with their #, points with their marks, a table's rows. all:
+// it wasn't too much to read whole.
+func wordsOfPage(page string) (out []string, all bool) {
 	words := func(runs []mdRun, end string) string {
 		var b strings.Builder
 		for _, r := range runs {
@@ -71,7 +76,8 @@ func wordsOfPage(page string) (out []string) {
 			out = append(out, strings.Split(before+s, "\n")...)
 		}
 	}
-	for _, p := range parseMarkdown(htmlMarkdown(docWord(page))) {
+	md, all := pageMarkdown(docWord(page))
+	for _, p := range parseMarkdown(md) {
 		switch p.kind {
 		case mdHeading:
 			add(strings.Repeat("#", max(p.level, 1))+" ", words(p.runs, " "))
@@ -99,5 +105,5 @@ func wordsOfPage(page string) (out []string) {
 			add(strings.Repeat("> ", p.quote), words(p.runs, "\n"))
 		}
 	}
-	return out
+	return out, all
 }

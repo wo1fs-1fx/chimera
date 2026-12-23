@@ -15,15 +15,27 @@ import (
 
 const htmlPageMax = 24 << 20 // the biggest page read
 
-// htmlMarkdown is a page as Markdown.
+// htmlToksMax is how many tags, and stretches of words between them, are read of a page: each takes far more memory
+// than its letters. Tests set less.
+var htmlToksMax = 2_000_000
+
+// htmlMarkdown is a page as Markdown, as much of it as is read.
 func htmlMarkdown(page string) string {
-	if len(page) > htmlPageMax {
+	md, _ := pageMarkdown(page)
+	return md
+}
+
+// pageMarkdown is a page as Markdown. all: it wasn't too much to read whole.
+func pageMarkdown(page string) (md string, all bool) {
+	all = len(page) <= htmlPageMax
+	if !all {
 		page = page[:htmlPageMax]
 	}
 	h := &htmlReader{toks: htmlTokens(dropHidden(page))}
+	all = all && len(h.toks) < htmlToksMax
 	h.layouts()
 	h.read()
-	return strings.TrimSpace(h.out.String()) + "\n"
+	return strings.TrimSpace(h.out.String()) + "\n", all
 }
 
 // htmlTok is a stretch of a page: words, or a tag.
@@ -50,6 +62,9 @@ func htmlTokens(s string) (out []htmlTok) {
 	from := 0 // the words not given yet start here
 	gt := -1  // the next >: where there's none for long, no < is a tag's
 	for i := 0; i < len(s); {
+		if len(out) >= htmlToksMax {
+			return out[:htmlToksMax]
+		}
 		lt := strings.IndexByte(s[i:], '<')
 		if lt < 0 {
 			break
@@ -209,6 +224,9 @@ func (h *htmlReader) read() {
 			continue
 		}
 		h.tag(t)
+	}
+	for len(h.tables) > 0 { // one nobody closed
+		h.tag(htmlTok{name: "table", end: true})
 	}
 	h.flush()
 }

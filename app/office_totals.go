@@ -50,7 +50,11 @@ func (x madeCell) amount() (n float64, format string, ok bool) {
 }
 
 // totalOff finds the total of a table that doesn't add up, nil when there's none or it can't be known.
-func totalOff(rows [][]madeCell) *offTotal {
+func totalOff(all [][]madeCell) *offTotal {
+	rows := make([][]madeCell, len(all)) // their first hundred columns: each is gone through from the total up
+	for i, r := range all {
+		rows[i] = r[:min(len(r), 100)]
+	}
 	at, one, alone := -1, madeCell{}, false // its row, and its number when that's in the cell with its name
 	for r, row := range rows {
 		var full []madeCell

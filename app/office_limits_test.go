@@ -26,9 +26,11 @@ func TestNothingRunsAway(t *testing.T) {
 		{"comments never ended", md, few("<!--a", 4*mb)},
 		{"links never ended", md, few("[a](", mb) + ")"},
 		{"pictures never ended", md, few("![a](data:", 8*mb)},
-		{"stars with no partner", md, few("a* ", 3*mb)},
+		{"stars with no partner", md, few("a* ", mb)},
+		{"signs with nothing to them", md, few(" ~~ a", 4*mb)},
 		{"signs that aren't tags", page, few("<a", 8*mb)},
 		{"brackets, and a link", page, few("[", 3*mb) + " a](b"},
+		{"a total under very many columns", func(s string) { tablesOff(s) }, few("a|", 200_000) + "\n" + few("-|", 200_000) + "\n" + few("1|\n", 900_000) + "Total|" + few("1|", 200_000)},
 		{"code of nothing but its marks", page, "<code>" + few("`", 2*mb) + "</code>"},
 	} {
 		done := make(chan bool)
@@ -50,6 +52,26 @@ func TestWhatAFileMayRepeat(t *testing.T) {
 	if md := htmlMarkdown(deep + strings.Repeat("</ul>", 2995) + "<li>b" + strings.Repeat("</ul>", 5) + "<p>c"); len(md) > 3*len(deep) || !strings.Contains(md, "\n        - b\n") || !strings.HasSuffix(md, "\nc\n") {
 		t.Fatalf("%d letters of %d: …%q", len(md), len(deep), md[max(len(md)-80, 0):])
 	}
+	// A page of nothing but tags is read only so far, and that's said.
+	toks := htmlToksMax
+	defer func() { htmlToksMax = toks }()
+	htmlToksMax = 1000
+	if md, all := pageMarkdown(strings.Repeat("a<br>", 490)); !all || len(md) < 900 {
+		t.Fatalf("%v, %d letters", all, len(md))
+	}
+	if md, all := pageMarkdown(strings.Repeat("a<br>", 5000)); all || len(md) > 5000 {
+		t.Fatalf("%v, %d letters", all, len(md))
+	}
+	b := newDeskBench(t)
+	b.put(chatHome+"/tags.html", "<p>words</p>"+strings.Repeat("a<br>", 5000))
+	if res, _, bad, _ := b.call("convert_file", `{"path": "tags.html", "save_as": "tags.docx"}`); !bad || !strings.Contains(res, "`tags.html` holds more than can be worked on here") {
+		t.Fatalf("%s", res)
+	}
+	b.put("Documents/tags.html", "<p>"+strings.Repeat("words ", 200)+"</p>"+strings.Repeat("a <i class='b1 b2 b3 b4'></i><br>", 5000))
+	if res, _, _, _ := b.call("read_file", `{"path": "~/Documents/tags.html"}`); strings.Contains(res, "a web page's words") || !strings.Contains(res, "<i class=") {
+		t.Fatalf("%.300s", res)
+	}
+	htmlToksMax = toks
 	// Links in links are only words past the fourth, and bold that never ends stops joining lines.
 	if p := parseMarkdown(strings.Repeat("[", 6) + "a" + strings.Repeat("](x)", 6)); len(p) != 1 || plainRuns(p[0].runs) != "[[a](x)](x)" || p[0].runs[0].link != "x" {
 		t.Fatalf("%+v", p)
@@ -110,12 +132,12 @@ func TestWhatAFileMayRepeat(t *testing.T) {
 		}
 	}
 	// Words joined to themselves row by row: Excel's error, not gigabytes.
-	var b strings.Builder
-	b.WriteString("Words\nabcdefghij\n")
+	var joined strings.Builder
+	joined.WriteString("Words\nabcdefghij\n")
 	for i := 2; i < 12; i++ {
-		fmt.Fprintf(&b, "=A%d&A%d&A%d\n", i, i, i)
+		fmt.Fprintf(&joined, "=A%d&A%d&A%d\n", i, i, i)
 	}
-	sheets, _ := sheetsIn(b.String())
+	sheets, _ := sheetsIn(joined.String())
 	workOut(sheets)
 	for i, want := range map[int]string{8: "", 9: "#VALUE!", 11: "#VALUE!"} { // 10 letters, 7 times over: 21,870
 		if x := sheets[0].rows[i][0].result; want == "" && len(x.text) != 21_870 || want != "" && (x.kind != 'e' || x.text != want) {

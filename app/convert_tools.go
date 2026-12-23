@@ -102,6 +102,7 @@ func (c *converting) program(most time.Duration, each func(string), name string,
 	cmd.WaitDelay = 5 * time.Second
 	defer killGroup(cmd)
 	var out, said bytes.Buffer
+	heard := func() {} // waits for the last of its lines
 	if each == nil {
 		cmd.Stdout = &capWriter{w: &out, left: 256 << 20}
 		cmd.Stderr = &capWriter{w: &said, left: 64 << 10}
@@ -123,9 +124,10 @@ func (c *converting) program(most time.Duration, each func(string), name string,
 			_, _ = io.Copy(io.Discard, r)
 		}()
 		cmd.Stdout, cmd.Stderr = w, w
-		defer func() { w.Close(); <-done }()
+		heard = func() { w.Close(); <-done }
 	}
 	err := cmd.Run()
+	heard()
 	switch {
 	case c.ctx.Err() != nil:
 		return nil, c.ctx.Err()
