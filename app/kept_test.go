@@ -58,3 +58,18 @@ func TestAComputerStaysItselfWhenItsFilesAreSpoilt(t *testing.T) {
 		t.Errorf("another version's: %+v", c)
 	}
 }
+
+func TestAFilesWordsAreOnTheDriveBeforeItsName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.json")
+	must(t, writeFileAtomic(path, []byte("before")))
+	handed := false
+	must(t, writeFileFirst(path, []byte("after"), func(f *os.File) error {
+		words, _ := os.ReadFile(f.Name())
+		there, _ := os.ReadFile(path)
+		handed = f.Name() != path && string(words) == "after" && string(there) == "before"
+		return nil
+	}))
+	if b, _ := os.ReadFile(path); !handed || string(b) != "after" {
+		t.Fatalf("handed to the drive first: %v; the file: %q", handed, b)
+	}
+}

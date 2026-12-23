@@ -133,6 +133,12 @@ func readJSON(r *http.Request, v any, limit int64) error {
 // writeFileAtomic writes a file whole: beside its place first, then into it in one step. The one beside it is always a
 // new file, never one that's there: in a chat's folder that could be a link a command left, to be written through.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileFirst(path, data, vmcSyncSoon)
+}
+
+// writeFileFirst hands the words to the drive before they get the file's name. When the power goes or the system
+// crashes, that name may be on the drive before the words are, and a chat was then an empty file.
+func writeFileFirst(path string, data []byte, toDrive func(*os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -145,6 +151,9 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
+	if err == nil {
+		_ = toDrive(f)
+	}
 	if e := f.Close(); err == nil {
 		err = e
 	}
