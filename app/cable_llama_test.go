@@ -167,7 +167,7 @@ func TestLlamaCppForPairsComesWithOneClick(t *testing.T) {
 
 	for _, x := range []*App{a, b} {
 		var j CableJob
-		if code := cableAsk(t, x, "POST", "/api/cable/get-llama", nil, &j); code != 200 || j.Kind != "programs" || j.Title != "Getting llama.cpp from GitHub" {
+		if code := cableAsk(t, x, "POST", "/api/cable/get-llama", nil, &j); code != 200 || j.Kind != "release" || j.Title != "Getting llama.cpp from GitHub" {
 			t.Fatalf("Get llama.cpp: %d %+v", code, j)
 		}
 		if done := waitCableJob(t, x, j.ID); done.State != "done" || done.Result != "llama.cpp is here now, in Chimera's own folder." {
@@ -275,6 +275,9 @@ func TestGettingLlamaCppThatDoesntGoThrough(t *testing.T) {
 	if _, err := a.cable.GetLlama(); err == nil {
 		t.Fatal("two at once")
 	}
+	if w := a.workNow().words(); !slices.Equal(w, []string{"llama.cpp is being installed"}) {
+		t.Fatalf("what's under way: %q", w)
+	}
 	if code := cableAsk(t, a, "POST", "/api/cable/get-llama", nil, nil); code != 409 {
 		t.Fatalf("two at once, by the page: %d", code)
 	}
@@ -319,10 +322,12 @@ func TestGettingLlamaCppThatDoesntGoThrough(t *testing.T) {
 	}
 }
 
-// What came over the cable, or is in the folder the person picked, goes on being used beside Chimera's own copy; programs
-// that only lie around don't take its place; and it takes theirs once the person asked for that.
+// What came over the cable, is in the folder the person picked, or was built in ~/chimera-tools goes on being used beside
+// Chimera's own copy; programs that only lie around don't take its place; and it takes theirs once the person asked for that.
 func TestWhichLlamaCppAPairUses(t *testing.T) {
-	data, elsewhere, picked := t.TempDir(), t.TempDir(), t.TempDir()
+	data, elsewhere, picked, home := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CHIMERA_LLAMA_CPP", "")
 	put := func(dir string, names ...string) {
 		t.Helper()
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -371,6 +376,21 @@ func TestWhichLlamaCppAPairUses(t *testing.T) {
 	check("both in the picked folder", picked, false, theirs, theirs)
 	os.Remove(theirs.Layers)
 	check("one in the picked folder", picked, false, of(theirs.Server, ""), of(theirs.Server, mine.Layers))
+
+	// Builds of the person's own that pairs run with today.
+	built := filepath.Join(home, "chimera-tools", "llama.cpp-abc", "build-rpc", "bin")
+	put(built, server)
+	check("a llama-server built in ~/chimera-tools", "", false, of(filepath.Join(built, server), homebrew.Layers), of(filepath.Join(built, server), mine.Layers))
+	put(built, layers)
+	whole := of(filepath.Join(built, server), filepath.Join(built, layers))
+	check("both built in ~/chimera-tools", "", false, whole, whole)
+	check("both built there, and asked for", "", true, whole, mine)
+	os.RemoveAll(filepath.Join(home, "chimera-tools"))
+	named := t.TempDir()
+	put(named, server, layers)
+	t.Setenv("CHIMERA_LLAMA_CPP", named)
+	whole = of(filepath.Join(named, server), filepath.Join(named, layers))
+	check("CHIMERA_LLAMA_CPP's", "", false, whole, whole)
 
 	// Another Chimera's release goes on being used until this one's is there.
 	if r := ownRelease(data, mine.Server); r != llamaRelease {
@@ -423,8 +443,15 @@ func TestAPickedFolderIsUsedAfterChimerasOwnLlamaCpp(t *testing.T) {
 }
 
 // Two Macs whose llama.cpp don't speak the same version: the pair stops before it loads all of the model on one, both Macs
-// say what to press, it isn't offered or started again meanwhile, and pressing it on both makes the pair run.
+// say what to press, it isn't offered or started again meanwhile, and pressing it on both, whichever is first, makes the
+// pair run.
 func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
+	for _, first := range []string{"FX1", "FX2"} {
+		t.Run(first+" first", func(t *testing.T) { twoVersionsOfLlamaCpp(t, first) })
+	}
+}
+
+func twoVersionsOfLlamaCpp(t *testing.T, first string) {
 	logs := t.TempDir()
 	newLog := filepath.Join(logs, "new.jsonl")
 	serveLlama(t, llamaScript("fake-llama", newLog), llamaScript("fake-layers", newLog))
@@ -449,6 +476,7 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 		}
 		return v.Peers[0].Differs, v.Programs.Get
 	}
+	pair := func() PairView { return a.cable.View(ctx).Pairs[0].View }
 	lent := func() bool {
 		return slices.ContainsFunc(a.engines.Lent(), func(m ModelInfo) bool { return m.Name == spec.ID })
 	}
@@ -458,8 +486,8 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 	run := func() genEvent {
 		return a.engines.Run(ctx, spec.ID, []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {})
 	}
-	const both = "The two Macs have different versions of llama.cpp. Press Get llama.cpp on both."
-	if final := run(); final.Type != "error" || !strings.HasSuffix(final.Error, both+" It's in Models → Advanced → Cable pairs.") {
+	const both = llamaDifferent + "Press Get llama.cpp on both."
+	if final := run(); final.Type != "error" || final.Error != both+" It's in Models → Advanced → Cable pairs." {
 		t.Fatalf("the first try: %+v", final)
 	}
 	ca.hear(t)
@@ -471,6 +499,9 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 	}
 	if ok, why := a.cable.helperReady("b"); ok || why != both || lent() {
 		t.Fatalf("the pair: ready %v (%q), offered to the network %v", ok, why, lent())
+	}
+	if p := pair(); p.State != "error" || !strings.HasPrefix(p.Why, both) {
+		t.Fatalf("its card: %+v", p)
 	}
 	starts := func() (n int) {
 		for _, l := range readLines(t, filepath.Join(b.dataDir, "programs.jsonl")) {
@@ -485,7 +516,7 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 		t.Fatalf("the second try: %+v, layer servers started %d then %d", final, before, starts())
 	}
 
-	// FX1 first, then FX2: each says what's left to do.
+	// One of them first: each says what's left to do, and the pair's card too.
 	get := func(x *App) {
 		t.Helper()
 		j, err := x.cable.GetLlama()
@@ -497,18 +528,31 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 		}
 		ca.hear(t)
 	}
-	get(b)
-	if d, offer := differs(a); d != "The two Macs have different versions of llama.cpp. Press Get llama.cpp here too." || offer != button {
-		t.Fatalf("FX2, once FX1 has it: %q, offers %q", d, offer)
+	one, other := a, b
+	if first == "FX1" {
+		one, other = b, a
 	}
-	if d, offer := differs(b); d != "The two Macs have different versions of llama.cpp. Press Get llama.cpp on FX2 too." || offer != "" {
-		t.Fatalf("FX1, once it has it: %q, offers %q", d, offer)
+	get(one)
+	const here = llamaDifferent + "Press Get llama.cpp here too."
+	there := llamaDifferent + "Press Get llama.cpp on " + other.config().DeviceName + " too."
+	if d, offer := differs(other); d != here || offer != button {
+		t.Fatalf("%s, once %s has it: %q, offers %q", other.config().DeviceName, first, d, offer)
 	}
-	get(a)
+	if d, offer := differs(one); d != there || offer != "" {
+		t.Fatalf("%s, once it has it: %q, offers %q", first, d, offer)
+	}
+	onFX2, _ := differs(a)
+	if p := pair(); p.State != "stopped" || p.Why != onFX2 || lent() {
+		t.Fatalf("the pair's card, once %s has it: %+v (offered to the network %v), and FX1's says %q", first, p, lent(), onFX2)
+	}
+	get(other)
 	for _, x := range []*App{a, b} {
 		if d, offer := differs(x); d != "" || offer != "" {
 			t.Fatalf("%s, once both have it: %q, offers %q", x.config().DeviceName, d, offer)
 		}
+	}
+	if p := pair(); p.State != "stopped" || p.Why != "" || !lent() {
+		t.Fatalf("the pair's card, once both have it: %+v (offered to the network %v)", p, lent())
 	}
 	if final := run(); final.Type != "done" {
 		t.Fatalf("the pair now: %+v", final)
@@ -516,6 +560,234 @@ func TestTwoVersionsOfLlamaCppSayWhatToPress(t *testing.T) {
 	if es, _ := a.engines.Spec(spec.ID); ownRelease(a.dataDir, es.Command[0]) != llamaRelease {
 		t.Fatalf("it ran %s", es.Command[0])
 	}
+	a.cable.mu.Lock()
+	kept := len(a.cable.unfit)
+	a.cable.mu.Unlock()
+	if kept != 0 {
+		t.Fatal("what didn't fit is still kept")
+	}
+}
+
+// FX2 has Chimera's own llama.cpp already and FX1 an older one: pressing Get llama.cpp on FX1 is enough. The pair runs then,
+// whether FX2 has heard of it yet or not, and what its last start said is gone once FX2 has.
+func TestGetLlamaCppOnOneMacIsEnoughWhenTheOtherHasIt(t *testing.T) {
+	for _, heard := range []bool{true, false} {
+		t.Run(fmt.Sprintf("heard=%v", heard), func(t *testing.T) {
+			logs := t.TempDir()
+			newLog, old := filepath.Join(logs, "new.jsonl"), filepath.Join(logs, "old")
+			if err := os.WriteFile(old, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			serveLlama(t, llamaScript("fake-llama", newLog, fmt.Sprintf("if [ -e %q ]; then echo 'E RPC server version mismatch: 11.0.0'; exec %q -test.run='^TestFakeCablePrograms$' -- fake-llama-alone %q \"$@\"; fi",
+				old, os.Args[0], filepath.Join(logs, "x"))), llamaScript("fake-layers", newLog))
+			ca := newCableApps(t, false, func(dir, who string) {
+				if who == "b" {
+					fakeLlamaPrograms(t, filepath.Join(dir, "llama.cpp"), filepath.Join(dir, "programs.jsonl"), false)
+				}
+			})
+			a, b := ca.a, ca.b
+			ctx := context.Background()
+			get := func(x *App) {
+				t.Helper()
+				j, err := x.cable.GetLlama()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if done := waitCableJob(t, x, j.ID); done.State != "done" {
+					t.Fatalf("getting it: %+v", done)
+				}
+			}
+			get(a)
+			b.cable.setLend(true)
+			ca.meet(t)
+			spec, err := a.cable.AddPair(ctx, pairRequest{Model: tinyModel(t, a), Peer: "b", Share: 40})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func() genEvent {
+				return a.engines.Run(ctx, spec.ID, []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {})
+			}
+			pair := func() PairView {
+				t.Helper()
+				v := a.cable.View(ctx)
+				if len(v.Pairs) != 1 || len(v.Peers) != 1 {
+					t.Fatalf("FX2's panel: %+v", v)
+				}
+				if v.Pairs[0].View.Why != "" && v.Peers[0].Differs == "" {
+					t.Fatalf("the pair says %q, and FX1's card nothing", v.Pairs[0].View.Why)
+				}
+				return v.Pairs[0].View
+			}
+			lent := func() bool {
+				return slices.ContainsFunc(a.engines.Lent(), func(m ModelInfo) bool { return m.Name == spec.ID })
+			}
+			const there = "The two Macs have different versions of llama.cpp. Press Get llama.cpp on FX1 too."
+			if final := run(); final.Type != "error" || final.Error != there+" It's in Models → Advanced → Cable pairs." {
+				t.Fatalf("the first try: %+v", final)
+			}
+			ca.hear(t)
+			if v := a.cable.View(ctx); v.Peers[0].Differs != there || v.Programs.Get != "" {
+				t.Fatalf("FX2 says %q and offers %q", v.Peers[0].Differs, v.Programs.Get)
+			}
+			if v := b.cable.View(ctx); v.Peers[0].Differs != "The two Macs have different versions of llama.cpp. Press Get llama.cpp here too." || v.Programs.Get != "Get llama.cpp ("+gbWords(llamaSize)+")" {
+				t.Fatalf("FX1 says %q and offers %q", v.Peers[0].Differs, v.Programs.Get)
+			}
+			if p := pair(); p.State != "error" || !strings.HasPrefix(p.Why, there) || lent() {
+				t.Fatalf("the pair: %+v, offered to the network %v", p, lent())
+			}
+
+			get(b)
+			os.Remove(old)
+			if heard {
+				ca.hear(t)
+				if p := pair(); p.State != "stopped" || p.Why != "" || !lent() {
+					t.Fatalf("the pair, once FX1 has it: %+v, offered to the network %v", p, lent())
+				}
+				if v := b.cable.View(ctx); v.Peers[0].Differs != "" || v.Programs.Get != "" {
+					t.Fatalf("FX1 still says %q and offers %q", v.Peers[0].Differs, v.Programs.Get)
+				}
+			}
+			if final := run(); final.Type != "done" {
+				t.Fatalf("the pair now: %+v", final)
+			}
+		})
+	}
+}
+
+// The llama.cpp another Chimera got here goes once this Chimera's own is in place: not before, not while a pair may be
+// running with it (then at the next start), and nothing else goes with it.
+func TestAnOlderLlamaCppOfChimerasGoesOnceTheNewerIsThere(t *testing.T) {
+	works := llamaScript("fake-llama", filepath.Join(t.TempDir(), "x"))
+	serveLlama(t, works, works)
+	t.Setenv("HOME", t.TempDir())
+	data := t.TempDir()
+	start := func() *App {
+		a := NewApp(data, 0, 0, "http://127.0.0.1:1")
+		a.cable.addrsF = func() []cableAddr { return nil }
+		a.cable.Start()
+		t.Cleanup(a.cable.Stop)
+		return a
+	}
+	in := filepath.Join(data, "llama.cpp")
+	put := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range []string{"llama-server", "ggml-rpc-server"} {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte(works), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	there := func() string {
+		var names []string
+		entries, _ := os.ReadDir(in)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return strings.Join(names, " ")
+	}
+	put(filepath.Join(in, "b12000"))
+	put(filepath.Join(in, "my-build"))
+	a := start()
+	if there() != "b12000 my-build" || ownRelease(data, a.cable.programs().Server) != "b12000" {
+		t.Fatalf("with no newer one: %q, used: %+v", there(), a.cable.programs())
+	}
+	get := func(a *App) {
+		t.Helper()
+		j, err := a.cable.GetLlama()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done := waitCableJob(t, a, j.ID); done.State != "done" {
+			t.Fatalf("getting it: %+v", done)
+		}
+	}
+	link := &hostLink{c: a.cable, id: "x", stop: make(chan struct{})}
+	a.cable.mu.Lock()
+	a.cable.hosting["x"] = link // a pair's server runs
+	a.cable.mu.Unlock()
+	get(a)
+	if there() != "b12000 "+llamaRelease+" my-build" {
+		t.Fatalf("while a pair runs: %q", there())
+	}
+	a.cable.mu.Lock()
+	delete(a.cable.hosting, "x")
+	a.cable.mu.Unlock()
+	a.cable.Stop()
+	if start(); there() != llamaRelease+" my-build" {
+		t.Fatalf("at the next start: %q", there())
+	}
+
+	// And at once when no pair runs.
+	os.RemoveAll(filepath.Join(in, llamaRelease))
+	put(filepath.Join(in, "b12000"))
+	if get(start()); there() != llamaRelease+" my-build" {
+		t.Fatalf("with no pair running: %q", there())
+	}
+}
+
+// What didn't fit is about the two programs that were tried: with another build of the person's own in the place of
+// either, the pair is tried again.
+func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
+	if !cableSupported() {
+		t.Skip("cable pairs run on Macs with Apple silicon")
+	}
+	ca := newCableApps(t, false, nil)
+	a, b := ca.a, ca.b
+	b.cable.setLend(true)
+	ca.meet(t)
+	fail := func() {
+		t.Helper()
+		spec := EngineSpec{ID: "x", Command: []string{a.cable.programs().Server}, Pair: &PairLink{Peer: "b", PeerName: "FX1"}}
+		if why := a.cable.heardMismatch(spec, "E RPC server version mismatch: 12.0.0"); why == "" {
+			t.Fatal("it didn't hear")
+		}
+		ca.hear(t)
+		if ok, _ := a.cable.helperReady("b"); ok || b.cable.View(context.Background()).Peers[0].Differs == "" {
+			t.Fatal("it isn't kept, or FX1 doesn't hear of it")
+		}
+	}
+	pick := func(x *App) {
+		t.Helper()
+		dir := t.TempDir()
+		fakeLlamaPrograms(t, dir, filepath.Join(dir, "log"), false)
+		if err := os.RemoveAll(filepath.Join(x.dataDir, "llama.cpp")); err != nil {
+			t.Fatal(err)
+		}
+		if code := cableAsk(t, x, "POST", "/api/cable/programs", map[string]string{"folder": dir}, nil); code != 200 {
+			t.Fatalf("picking a folder: %d", code)
+		}
+		ca.hear(t)
+	}
+	fits := func(what string) {
+		t.Helper()
+		if ok, why := a.cable.helperReady("b"); !ok {
+			t.Fatalf("%s: %q", what, why)
+		}
+		if d := b.cable.View(context.Background()).Peers[0].Differs; d != "" {
+			t.Fatalf("%s: FX1 says %q", what, d)
+		}
+	}
+	fail()
+	pick(a)
+	fits("another llama-server on FX2")
+
+	// FX1 had Chimera's own, and goes back to a build of the person's.
+	works := llamaScript("fake-llama", filepath.Join(t.TempDir(), "x"))
+	serveLlama(t, works, works)
+	j, err := b.cable.GetLlama()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitCableJob(t, b, j.ID); done.State != "done" {
+		t.Fatalf("%+v", done)
+	}
+	ca.hear(t)
+	fail()
+	pick(b)
+	fits("another layer server on FX1")
 }
 
 // "Check again" has a pair whose programs didn't fit tried again: someone may have changed them by hand.
@@ -541,7 +813,7 @@ func TestCheckAgainForgetsThatTwoLlamaCppsDidntFit(t *testing.T) {
 		if ok, _ := a.cable.helperReady("b"); ok {
 			t.Fatalf("%q: still ready", line)
 		}
-		if a.cable.hello().Llama.Unfit != "b" {
+		if a.cable.hello().Llama.Unfit != "b:" {
 			t.Fatalf("it doesn't tell FX1: %+v", a.cable.hello().Llama)
 		}
 		cableAsk(t, a, "GET", "/api/cable?fresh=1", nil, nil)

@@ -158,7 +158,8 @@ function renderCableJob() {
     if (j.total) {
       const pct = Math.min(100, Math.floor((100 * j.done) / j.total));
       const left = j.rate > 0 ? ` · about ${fmtDur((j.total - j.done) / j.rate)} to go` : "";
-      line = `${fmtDisk(j.done)} of ${fmtDisk(j.total)}${j.rate ? ` at ${fmtRate(j.rate)}` : ""}${left} · ${esc(j.line || "")}`;
+      const rate = j.kind === "release" ? `${fmtDisk(j.rate)}/s` : fmtRate(j.rate); // from the internet, not over the cable
+      line = `${fmtDisk(j.done)} of ${fmtDisk(j.total)}${j.rate ? ` at ${rate}` : ""}${left} · ${esc(j.line || "")}`;
       bar = `<span class="pull-bar"><span style="width:${pct}%"></span></span>`;
     }
     setHTML(box, `<div class="drv-job"><div class="drv-head"><span class="chi-led" data-state="busy"></span><span class="cab-ico">${CAB_TRANSFER}</span><span class="drv-name">${esc(j.title)}</span><span class="drv-acts"><button class="btn small quiet" data-cab="stop">Stop</button></span></div>

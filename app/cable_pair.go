@@ -170,8 +170,9 @@ func (c *CableManager) startHelper(ctx context.Context, spec EngineSpec, say fun
 	if !ok {
 		return "", nil, nil, fmt.Errorf("%s isn't at the other end of a cable now: check the cable, and that Chimera is open on %s", pl.PeerName, pl.PeerName)
 	}
-	if why := c.llamaDiffers(p.hello, true); why != "" {
-		return "", nil, nil, errors.New(why + llamaWhere)
+	p, differs := c.fitsNow(p) // cable_llama.go
+	if differs != "" {
+		return "", nil, nil, errors.New(differs + llamaWhere)
 	}
 	say(fmt.Sprintf("Asking %s to hold %d%% of the layers…", p.hello.Name, pl.Share))
 	var got struct {
@@ -772,7 +773,7 @@ func (c *CableManager) serveProgram(w http.ResponseWriter, r *http.Request, name
 // CableJob is what a pair setup is copying over the cable: a model, or llama.cpp's programs.
 type CableJob struct {
 	ID     int     `json:"id"`
-	Kind   string  `json:"kind"` // "model" or "programs"
+	Kind   string  `json:"kind"` // "model", "programs", or "release" (llama.cpp's own build, from GitHub: cable_llama.go)
 	Title  string  `json:"title"`
 	State  string  `json:"state"` // running, done, failed, stopped
 	Done   int64   `json:"done"`

@@ -108,7 +108,7 @@ func (a *App) inTheWay() []workItem {
 		out = append(out, workItem{What: "a drive job is running: " + j.Title, Never: !j.CanStop})
 	}
 	if j := a.cable.Job(); j != nil && j.State == "running" {
-		add("something is being copied over the cable: " + j.Title)
+		add(j.underWay())
 	}
 	if a.comfy.working() > 0 {
 		add("a 3D model is being made")

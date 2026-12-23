@@ -162,7 +162,7 @@ type CableManager struct {
 	jobStop  context.CancelFunc
 	progs    llamaPrograms
 	progsAt  time.Time
-	unfit    map[string]string // device id → the llama-server here that couldn't use its layer server (cable_llama.go)
+	unfit    map[string]unfitLayers // device id → the layer server there that the llama-server here couldn't use (cable_llama.go)
 	kick     chan struct{}
 	stopping bool
 }
@@ -223,6 +223,7 @@ func (c *CableManager) Start() {
 	if c.addrsF == nil {
 		return
 	}
+	c.dropOldLlamas() // cable_llama.go
 	go c.loop()
 }
 
@@ -263,6 +264,9 @@ func (c *CableManager) tick() {
 		changed = true
 	}
 	if c.watchLayers(addrs) {
+		changed = true
+	}
+	if c.llamaMovedOn() { // cable_llama.go
 		changed = true
 	}
 	if changed {
@@ -919,6 +923,12 @@ func (c *CableManager) forgetPrograms() {
 // (what a pair got from the computer at the other end), a folder the person picked, CHIMERA_LLAMA_CPP,
 // builds in ~/chimera-tools, then the command path and Homebrew's.
 func llamaFolders(dataDir, picked string) []string {
+	dirs := append(placedLlamas(dataDir, picked), filepath.SplitList(os.Getenv("PATH"))...)
+	return append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+}
+
+// placedLlamas are those of them where a llama.cpp was put for pairs.
+func placedLlamas(dataDir, picked string) []string {
 	dirs := []string{filepath.Join(dataDir, "llama.cpp")}
 	if picked != "" {
 		dirs = append(dirs, picked, filepath.Join(picked, "bin"), filepath.Join(picked, "build", "bin"))
@@ -933,8 +943,7 @@ func llamaFolders(dataDir, picked string) []string {
 		sort.Slice(builds, func(i, j int) bool { return modTime(builds[i]).After(modTime(builds[j])) })
 		dirs = append(dirs, builds...)
 	}
-	dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
-	return append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
+	return dirs
 }
 
 func modTime(p string) time.Time {

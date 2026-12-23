@@ -5,9 +5,10 @@ package main
 // one of the two Macs send its own over the cable. llama.cpp's own build for Macs with Apple silicon holds both, so each
 // Chimera names one release of it, by its size and SHA-256, and gets it when the person asks ("Get llama.cpp").
 //
-//   - It goes in a folder of its own, <data>/llama.cpp/<release>. What came from the other Mac over the cable, and what
-//     the person picked with "Use a folder…", goes on being used before it, program by program: it may be the only build
-//     that fits the other Mac's. Chimera's own takes their place once the person has asked for it to (cableSaved.OwnLlama).
+//   - It goes in a folder of its own, <data>/llama.cpp/<release>. What was put here for pairs before (it came from the
+//     other Mac over the cable, the person picked its folder, or built it in ~/chimera-tools) goes on being used, program
+//     by program: it may be the only build that fits the other Mac's. Chimera's own takes their place once the person has
+//     asked for it to (cableSaved.OwnLlama).
 //   - The two Macs' programs have to speak the same version of llama.cpp's protocol, which its releases change now and
 //     then. llama.cpp says so in one line and goes on with the whole model on one Mac, which wouldn't hold it, so such a
 //     pair isn't started, and both Macs say what to do (llamaDiffers).
@@ -53,7 +54,13 @@ type llamaHello struct {
 	Layers string `json:"layers,omitempty"` // and its layer server
 	Speaks string `json:"speaks,omitempty"` // the version of the protocol that release speaks
 	Sends  bool   `json:"sends,omitempty"`  // its programs can be sent over the cable (selfContained)
-	Unfit  string `json:"unfit,omitempty"`  // device ids of the computers whose layer server its llama-server couldn't use
+	Unfit  string `json:"unfit,omitempty"`  // the computers whose layer server its llama-server couldn't use, each "<device id>:<the release that was from>"
+}
+
+// unfitLayers is a layer server that the llama-server here couldn't use.
+type unfitLayers struct {
+	server string // the llama-server (programKey)
+	layers string // the release the layer server was from ("" when it wasn't Chimera's own there)
 }
 
 // ---------- which programs are used ----------
@@ -90,9 +97,9 @@ func ownLlama(dataDir string) (llamaPrograms, string) {
 	return best, release
 }
 
-// withOwnLlama is the programs to use, found being the ones there without Chimera's own. What came over the cable or is in
-// the folder the person picked stays in use, and Chimera's own gives the rest; it gives both when the person asked for
-// that (own). Programs that only lie around here (Homebrew's, say) don't take its place.
+// withOwnLlama is the programs to use, found being the ones there without Chimera's own. What was put here for pairs
+// (placedLlamas) stays in use, and Chimera's own gives the rest; it gives both when the person asked for that (own).
+// Programs that only lie on the command path don't take its place: Homebrew's llama-server can't run pairs.
 func withOwnLlama(dataDir, picked string, own bool, found llamaPrograms) llamaPrograms {
 	mine, release := ownLlama(dataDir)
 	if release == "" {
@@ -101,10 +108,7 @@ func withOwnLlama(dataDir, picked string, own bool, found llamaPrograms) llamaPr
 	if own {
 		return mine
 	}
-	first := []string{filepath.Join(dataDir, "llama.cpp")}
-	if picked != "" {
-		first = append(first, picked, filepath.Join(picked, "bin"), filepath.Join(picked, "build", "bin"))
-	}
+	first := placedLlamas(dataDir, picked)
 	if d := filepath.Dir(found.Server); found.Server != "" && found.Layers != "" && d == filepath.Dir(found.Layers) && slices.Contains(first, d) {
 		return found // both from one build
 	}
@@ -202,18 +206,28 @@ func (c *CableManager) llamaSays(pr llamaPrograms) llamaHello {
 	if h.Speaks = llamaSpeaks[h.Server]; h.Speaks == "" {
 		h.Speaks = llamaSpeaks[h.Layers]
 	}
-	server := programKey(pr.Server)
-	var ids []string
+	var unfit []string
 	c.mu.Lock()
-	for id, k := range c.unfit {
-		if k == server && server != "" {
-			ids = append(ids, id)
+	for id, u := range c.unfit {
+		// Get llama.cpp pressed here since doesn't make it fit a layer server that isn't Chimera's own: it's to be pressed there too.
+		if pr.Server != "" && u.server == programKey(pr.Server) || h.Server != "" && u.layers == "" {
+			unfit = append(unfit, id+":"+u.layers)
 		}
 	}
 	c.mu.Unlock()
-	slices.Sort(ids)
-	h.Unfit = strings.Join(ids, " ")
+	slices.Sort(unfit)
+	h.Unfit = strings.Join(unfit, " ")
 	return h
+}
+
+// cantUse says whether h's llama-server can't use the layer server of the computer id, which is from the release layers
+// now ("" when it isn't Chimera's own): it's the one it couldn't use, or Get llama.cpp was pressed there since, and not
+// where h is from. With Chimera's own at both ends, the versions they speak decide.
+func (h llamaHello) cantUse(id, layers string) bool {
+	return slices.ContainsFunc(strings.Fields(h.Unfit), func(u string) bool {
+		then, about := strings.CutPrefix(u, id+":")
+		return about && (layers == then || layers != "" && h.Server == "")
+	})
 }
 
 // llamaDiffers is what makes this Mac's llama.cpp and the one at the other end the same ("" when they fit, or when nothing
@@ -228,7 +242,7 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 		return h.Speaks
 	}
 	t := theirs.Llama
-	if pr.Server != "" && theirs.Layers && (slices.Contains(strings.Fields(mine.Unfit), theirs.ID) || !llamaFits(speaks(mine, mine.Server), speaks(t, t.Layers))) {
+	if pr.Server != "" && theirs.Layers && (mine.cantUse(theirs.ID, t.Layers) || !llamaFits(speaks(mine, mine.Server), speaks(t, t.Layers))) {
 		return llamaWords(mine.Server == llamaRelease, t.Layers != "" && t.Layers == t.Gets, theirs)
 	}
 	if asHost {
@@ -237,7 +251,7 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 	c.mu.Lock()
 	lends := c.st.LendMemory
 	c.mu.Unlock()
-	if lends && pr.Layers != "" && theirs.Server && (slices.Contains(strings.Fields(t.Unfit), c.app.config().DeviceID) || !llamaFits(speaks(t, t.Server), speaks(mine, mine.Layers))) {
+	if lends && pr.Layers != "" && theirs.Server && (t.cantUse(c.app.config().DeviceID, mine.Layers) || !llamaFits(speaks(t, t.Server), speaks(mine, mine.Layers))) {
 		return llamaWords(mine.Layers == llamaRelease, t.Server != "" && t.Server == t.Gets, theirs)
 	}
 	return ""
@@ -268,8 +282,9 @@ const llamaWhere = " It's in Models → Advanced → Cable pairs."
 var llamaMismatchRe = regexp.MustCompile(`(?i)rpc.*version mismatch|rpc hello exchange|rpc handshake failed`)
 
 // heardMismatch is told what a pair's server said as it couldn't reach its helper's layers. When it's that the two don't
-// speak the same version, that's kept for this llama-server and the computer at the other end until there's another one
-// here or "Check again" is pressed, and what to do about it comes back ("" for any other trouble).
+// speak the same version, that's kept until Get llama.cpp was pressed where it's needed, the person put another
+// llama-server or layer server there, or "Check again" is pressed, and what to do about it comes back ("" for any other
+// trouble).
 func (c *CableManager) heardMismatch(spec EngineSpec, line string) string {
 	if spec.Pair == nil || len(spec.Command) == 0 || !llamaMismatchRe.MatchString(line) {
 		return ""
@@ -280,13 +295,71 @@ func (c *CableManager) heardMismatch(spec EngineSpec, line string) string {
 	}
 	c.mu.Lock()
 	if c.unfit == nil {
-		c.unfit = map[string]string{}
+		c.unfit = map[string]unfitLayers{}
 	}
-	c.unfit[spec.Pair.Peer] = programKey(spec.Command[0])
+	c.unfit[spec.Pair.Peer] = unfitLayers{programKey(spec.Command[0]), theirs.Llama.Layers}
 	c.mu.Unlock()
 	log.Printf("cable: this computer's llama.cpp and %s's don't fit: %s", theirs.Name, line)
 	c.Kick()
 	return llamaWords(ownRelease(c.app.dataDir, spec.Command[0]) == llamaRelease, theirs.Llama.Layers != "" && theirs.Llama.Layers == theirs.Llama.Gets, theirs) + llamaWhere
+}
+
+// fitsNow is what the computer at the other end says of itself, with what to do when its llama.cpp and this Mac's don't
+// fit ("" when they do). It's asked anew before a pair is refused: Get llama.cpp may just have been pressed there.
+func (c *CableManager) fitsNow(p cablePeerSeen) (cablePeerSeen, string) {
+	if c.llamaDiffers(p.hello, true) == "" {
+		return p, ""
+	}
+	if h, err := c.askHello(p.from, p.ip, p.port); err == nil && h.ID == p.hello.ID {
+		p.hello, p.at = h, time.Now()
+		c.mu.Lock()
+		if _, there := c.peers[h.ID]; there {
+			c.peers[h.ID] = p
+		}
+		c.mu.Unlock()
+	}
+	return p, c.llamaDiffers(p.hello, true)
+}
+
+// llamaMovedOn lets go of what was kept about two that didn't fit once that's over, and of what a pair's last start said
+// of it once something else is left to do, or nothing: its card says what is. It says whether any pair's changed.
+func (c *CableManager) llamaMovedOn() bool {
+	c.mu.Lock()
+	kept, pairs := len(c.unfit), slices.Clone(c.st.Pairs)
+	c.mu.Unlock()
+	if kept > 0 {
+		mine := c.llamaSays(c.programs())
+		c.mu.Lock()
+		for id := range c.unfit {
+			if p, ok := c.peers[id]; ok && !mine.cantUse(id, p.hello.Llama.Layers) {
+				delete(c.unfit, id)
+			}
+		}
+		c.mu.Unlock()
+	}
+	any := false
+	for _, pair := range pairs {
+		p, ok := c.peer(pair.Peer)
+		if !ok || c.app.engines == nil {
+			continue
+		}
+		if state, why := c.app.engines.StatusOf(pair.ID); state == "error" && strings.HasPrefix(why, llamaDifferent) && why != c.llamaDiffers(p.hello, true)+llamaWhere {
+			any = c.app.engines.forgetError(pair.ID, why) || any
+		}
+	}
+	return any
+}
+
+// forgetError has an engine that's in error with these words be stopped, as if it hadn't been tried.
+func (m *EngineManager) forgetError(id, why string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.engines[id]
+	if e == nil || e.status != "error" || e.err != why {
+		return false
+	}
+	e.status, e.err = "stopped", ""
+	return true
 }
 
 // llamaView adds to the page's view what each computer at the other end needs, and the words on the button that gets
@@ -341,7 +414,7 @@ func (c *CableManager) GetLlama() (*CableJob, error) {
 			return nil, fmt.Errorf("llama.cpp needs about %s free on %s, and it has %s. Make some room and try again.", gbWords(need), assetWhere(), gbWords(free))
 		}
 	}
-	j, ctx, err := c.beginJob("programs", "Getting llama.cpp from GitHub", 0)
+	j, ctx, err := c.beginJob("release", "Getting llama.cpp from GitHub", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -458,8 +531,12 @@ func llamaStarts(ctx context.Context, dir string) error {
 	return nil
 }
 
-// dropOldLlamas removes the releases that the one in place takes the place of, unless a pair may be running with one now.
+// dropOldLlamas removes the releases that the one in place takes the place of, unless a pair may be running with one now:
+// at the next start of Chimera, then.
 func (c *CableManager) dropOldLlamas() {
+	if _, release := ownLlama(c.app.dataDir); release != llamaRelease {
+		return
+	}
 	c.mu.Lock()
 	inUse := c.layers.running() || len(c.hosting) > 0
 	c.mu.Unlock()
@@ -474,6 +551,14 @@ func (c *CableManager) dropOldLlamas() {
 			}
 		}
 	}
+}
+
+// underWay is what a job is doing, for the list of what's under way (work.go).
+func (j *CableJob) underWay() string {
+	if j.Kind == "release" {
+		return "llama.cpp is being installed"
+	}
+	return "something is being copied over the cable: " + j.Title
 }
 
 func (c *CableManager) llamaRoutes(mux *http.ServeMux) {
