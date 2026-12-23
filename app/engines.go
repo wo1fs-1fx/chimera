@@ -433,6 +433,7 @@ type engine struct {
 	readyIn   time.Duration
 	readyAt   time.Time
 	lastUsed  time.Time
+	mute      int // how often in a row it didn't say whether another program uses it (engine_busy.go)
 	busy      int
 	lent      int           // how many of busy are other computers' steps (engine_giveway.go)
 	lentAt    time.Time     // when one of those last used it
@@ -3210,6 +3211,9 @@ func (m *EngineManager) idleLoop() {
 		}
 		m.mu.Unlock()
 		for _, id := range stop {
+			if m.inUse(id) { // engine_busy.go
+				continue
+			}
 			log.Printf("engines: %s has been idle a while; stopping it to free memory", id)
 			m.Stop(id)
 		}

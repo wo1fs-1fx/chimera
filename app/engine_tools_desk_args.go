@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode"
 )
@@ -138,11 +139,67 @@ func readArgs(tool string, raw json.RawMessage) (a toolArgs, words string) {
 		if argKinds[k] == "" || blankArg(k, v) {
 			continue // no such argument, or one filled in with nothing
 		}
+		v = meantFields(v, listFields()[k])
 		if why := setArg(&a, k, v); why != "" {
 			return a, fmt.Sprintf("Not run: its arguments couldn't be read: %s %s. Give them as %s.", k, why, argsExample(tool))
 		}
 	}
 	return a, ""
+}
+
+// listFields are the fields of what each argument that's a list of things holds, as the tools' own definitions
+// give them: check_page's steps, edit_file's edits, organize_files' changes, make_assets' assets, start_jobs' jobs.
+var listFields = sync.OnceValue(func() map[string][]string {
+	var defs []struct {
+		Function struct {
+			Parameters struct {
+				Properties map[string]struct {
+					Items struct {
+						Properties map[string]json.RawMessage `json:"properties"`
+					} `json:"items"`
+				} `json:"properties"`
+			} `json:"parameters"`
+		} `json:"function"`
+	}
+	_ = json.Unmarshal(toolDefsOf(toolSetVersion, true), &defs)
+	out := map[string][]string{}
+	for _, d := range defs {
+		for arg, p := range d.Function.Parameters.Properties {
+			if len(p.Items.Properties) > 0 {
+				out[arg] = argKeys(p.Items.Properties)
+			}
+		}
+	}
+	return out
+})
+
+// meantFields gives the things in a list their fields' own names back. llama.cpp's servers hold a model to the
+// order the fields are declared in: one it writes out of turn can't have its own name any more and comes as on_,
+// text2 or "to " (measured with Qwen4 on Chimera's own cable pair, Dec 2026). They were dropped without a word.
+func meantFields(v json.RawMessage, fields []string) json.RawMessage {
+	var list []map[string]json.RawMessage
+	if len(fields) == 0 || json.Unmarshal(v, &list) != nil {
+		return v
+	}
+	mended := false
+	for _, it := range list {
+		for _, k := range argKeys(it) {
+			n := strings.TrimRight(strings.ToLower(strings.TrimSpace(k)), "_ 0123456789")
+			if !slices.Contains(fields, k) && slices.Contains(fields, n) && it[n] == nil {
+				it[n] = it[k]
+				delete(it, k)
+				mended = true
+			}
+		}
+	}
+	if !mended {
+		return v
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return v
+	}
+	return b
 }
 
 // blankArg says whether an argument was filled in with nothing: "", null, or 0 for a number.
