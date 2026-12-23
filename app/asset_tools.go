@@ -39,6 +39,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -855,8 +856,19 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	if spec.Head == "" {
 		return nil
 	}
-	t.setPhase(r, "Checking that "+spec.Name+" runs here")
 	dir, err := t.app.installBuiltinHead(spec.Head)
+	if errors.Is(err, errHeadAtWork) { // an older one of Chimera's
+		t.setPhase(r, "Waiting for the job its Head is at now")
+	}
+	for errors.Is(err, errHeadAtWork) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		dir, err = t.app.installBuiltinHead(spec.Head)
+	}
+	t.setPhase(r, "Checking that "+spec.Name+" runs here")
 	if err != nil {
 		return fmt.Errorf("its Head couldn't be added: %w", err)
 	}
@@ -1339,7 +1351,13 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 		switch {
 		case have == want:
 		case (rec[id] != "" && have == rec[id] || slices.Contains(handedOut[id], have)) && resolved(filepath.Dir(dst)) == resolved(plugins):
-			if err := writeBuiltinHead(id, dst); err != nil {
+			in := headFolder(dst)
+			if !in.TryLock() {
+				return "", errHeadAtWork
+			}
+			err := writeBuiltinHead(id, dst)
+			in.Unlock()
+			if err != nil {
 				return "", err
 			}
 			log.Printf("asset tools: brought Chimera's own %s Head up to date", id)
@@ -1354,23 +1372,49 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 	return dst, nil
 }
 
+// errHeadAtWork is why a Head's folder stays as it is for now.
+var errHeadAtWork = errors.New("it's in the middle of a job")
+
+// headFolder is the lock on a Head's folder. Each run of the Head holds it for reading (runPlugin), and what replaces the
+// folder takes it for writing: a run that has begun finds the same files to its end.
+func headFolder(dir string) *sync.RWMutex {
+	m, _ := headFolders.LoadOrStore(resolved(dir), new(sync.RWMutex))
+	return m.(*sync.RWMutex)
+}
+
+var headFolders sync.Map // a Head's folder → its lock
+
 // UpdateHeads brings the Heads Chimera installed, unchanged since, up to date with the ones
-// it carries now (at start, and before an install).
+// it carries now (at start). One that's at work gets its turn once it's done.
 func (t *AssetTools) UpdateHeads() {
 	if t == nil {
 		return
 	}
+	t.updateHeads(slices.Sorted(maps.Keys(t.app.builtinHeadsRecord())))
+}
+
+func (t *AssetTools) updateHeads(ids []string) {
 	a := t.app
-	for id := range a.builtinHeadsRecord() {
-		if fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json")) {
-			if dir, err := a.installBuiltinHead(id); err == nil && a.tools != nil {
-				if p := a.tools.Plugin(id); p != nil && p.Dir == dir {
-					_, _ = a.tools.refreshPlugin(dir)
-				}
+	var atWork []string
+	for _, id := range ids {
+		if !fileExists(filepath.Join(a.dataDir, "plugins", id, "plugin.json")) {
+			continue
+		}
+		dir, err := a.installBuiltinHead(id)
+		if errors.Is(err, errHeadAtWork) {
+			atWork = append(atWork, id)
+		} else if err == nil && a.tools != nil {
+			if p := a.tools.Plugin(id); p != nil && p.Dir == dir {
+				_, _ = a.tools.refreshPlugin(dir)
 			}
 		}
 	}
+	if len(atWork) > 0 {
+		time.AfterFunc(headAgain, func() { t.updateHeads(atWork) })
+	}
 }
+
+var headAgain = 30 * time.Second // a test makes it shorter
 
 // headExtras are files a Head gets from another of Chimera's Heads when it's installed: the rig
 // Head builds its shapes with this computer's 3D Head's own scripts, copied into its shape3d/,
@@ -1421,7 +1465,7 @@ func writeBuiltinHead(id, dst string) error {
 	if err != nil {
 		return err
 	}
-	tmp := dst + ".partial"
+	tmp := hiddenBeside(dst, "new")
 	_ = os.RemoveAll(tmp)
 	for name, b := range files {
 		to := filepath.Join(tmp, filepath.FromSlash(name))
@@ -1432,9 +1476,8 @@ func writeBuiltinHead(id, dst string) error {
 			break
 		}
 	}
-	if err == nil {
-		_ = os.RemoveAll(dst) // the copy it replaces, or a folder of that name without a plugin.json
-		err = os.Rename(tmp, dst)
+	if err == nil { // for the copy it replaces, or a folder of that name without a plugin.json
+		err = putFolder(tmp, dst)
 	}
 	if err != nil {
 		_ = os.RemoveAll(tmp)
@@ -1454,8 +1497,7 @@ func (a *App) builtinHeadsRecord() map[string]string {
 
 func (a *App) saveBuiltinHeadsRecord(rec map[string]string) {
 	b, _ := json.MarshalIndent(rec, "", " ")
-	_ = os.MkdirAll(filepath.Join(a.dataDir, "plugins"), 0o755)
-	_ = os.WriteFile(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json"), b, 0o644)
+	_ = writeFileAtomic(filepath.Join(a.dataDir, "plugins", ".chimera-heads.json"), b)
 }
 
 // embeddedHeadSum and dirHeadSum hash a Head's files (their paths and bytes; hidden files

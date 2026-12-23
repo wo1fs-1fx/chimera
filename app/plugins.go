@@ -540,6 +540,9 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if len(input) > pluginInputMax {
 		return pluginRunResult{Error: "The input is too large for a Head."}
 	}
+	inUse := headFolder(p.Dir)
+	inUse.RLock() // a newer copy waits for it (UpdateHeads)
+	defer inUse.RUnlock()
 	input, why := childSafeInput(input, drawsOrFilms(p.Manifest.Produces)) // pictures_children.go
 	if why != "" {
 		return pluginRunResult{Error: why}
