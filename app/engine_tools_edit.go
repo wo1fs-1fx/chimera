@@ -238,7 +238,7 @@ func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeT
 	shownP = "`" + rel + "`"
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
-		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP, true
+		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP + ": the chat's folder isn't there any more", true
 	}
 	dst, err := saveTarget(root, rel, false)
 	if err == nil && ts.set >= toolSetDesk {
