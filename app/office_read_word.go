@@ -484,7 +484,14 @@ func (r *wordReader) para(p *wordPara, cell *string) {
 			return
 		}
 	case r.out.as != nil:
-		s = startEscaped(s)
+		if s = startEscaped(s); strings.HasPrefix(s, "- ") && !strings.Contains(s, "\n") { // a list whose marks were typed
+			if !r.points {
+				r.out.add("")
+			}
+			r.points = true
+			r.out.add(s)
+			return
+		}
 	default:
 		s = listed(s, 0)
 	}

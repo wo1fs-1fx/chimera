@@ -209,9 +209,11 @@ func TestMakingAWordFile(t *testing.T) {
 	for _, words := range []string{"```markdown\n# Hi\n\n- a\n- b\n```", `# Hi\n\n- a\n- b`} {
 		wordsAre(t, "hi.docx", madeOf(t, ".docx", words, "").data, "a Word file's words", "# Hi", "- a", "- b")
 	}
-	if _, err := (&docMaker{ctx: context.Background()}).makeDocument(".docx", "<!DOCTYPE html><html><body>Hi</body></html>"); !errors.Is(err, errWebPage) {
-		t.Errorf("a web page: %v", err)
+	// Written as a web page, or a part of one, it's what that says.
+	for _, words := range []string{"<!DOCTYPE html><html><head><title>x</title></head><body><h1>Hi</h1><ul><li>a</li><li>b</li></ul></body></html>", "<h1>Hi</h1>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"} {
+		wordsAre(t, "hi.docx", madeOf(t, ".docx", words, "").data, "a Word file's words", "# Hi", "- a", "- b")
 	}
+	wordsAre(t, "t.xlsx", madeOf(t, ".xlsx", "<table><tr><th>What</th><th>Cost</th></tr><tr><td>Fuel</td><td>$45.20</td></tr></table>", "").data, "an Excel file of 1 sheet, each row a line of CSV", "--- sheet 1 of 1: Sheet1, 2 rows, columns A to B ---", "What,Cost", "Fuel,45.2")
 }
 
 // An Excel file made from CSV or Markdown: numbers are numbers, dates dates, part numbers as written, and what the
@@ -362,6 +364,7 @@ func TestMakingAPowerPoint(t *testing.T) {
 		"# Slide 1: Garden\nBy Alex\n\n# Slide 2: Goals\n- a\n\n# Slide 3\n## Money\n- b\n": "# Garden|By Alex|# Goals|- a|# Money|- b",
 		"# Title\n\n- the only words\n":                                                     "# Title|- the only words",
 		"# Slide 7: what a slide is\n\n- a\n":                                               "# Slide 7: what a slide is|- a",
+		"# Garden\nBy Alex\n\n# Slide 1: Goals\n- a\n\n# Slide 2: Money\n- b\n":             "# Garden|By Alex|# Goals|- a|# Money|- b",
 		"# Deck\n\n# Goals\n\n## Soon\n- a\n\n## Later\n- b\n\n# Money\n\n## In\n- c\n":     "# Deck|# Goals|Soon|- a|Later|- b|# Money|In|- c",
 	} {
 		d := madeOf(t, ".pptx", in, "")

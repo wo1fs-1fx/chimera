@@ -29,7 +29,7 @@ const (
 // What stops a document from being read, as the model is told after "it's".
 var (
 	errDocLocked = errors.New("locked with a password")
-	errDocBroken = errors.New("damaged, or not whole: what's in it doesn't read as one")
+	errDocBroken = errors.New("damaged, or not whole")
 	errDocBig    = errors.New("too big to read here: what's packed in it unpacks to far more than a document holds")
 )
 
@@ -330,6 +330,7 @@ type readAs struct {
 	pics   int
 	sheets []cellSheet
 	cells  int
+	words  int  // bytes of what's in them
 	exact  bool // sheets had formulas, and came as their results
 }
 

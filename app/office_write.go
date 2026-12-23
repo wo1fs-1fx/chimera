@@ -44,6 +44,7 @@ type madeDoc struct {
 	data  []byte
 	is    string   // "a Word document with 3 headings and a table"
 	notes []string // what the model should know: a picture that isn't in it, what a formula gives
+	off   string   // a total in it that doesn't add up (office_totals.go)
 }
 
 // docMaker makes one document: it finds its pictures, and remembers what couldn't go in.
@@ -419,8 +420,8 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 		}
 	}()
 	content = unwrapped(content)
-	if wholePageRe.MatchString(content) && ext != ".pdf" {
-		return nil, errWebPage
+	if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
+		content = htmlMarkdown(content) // written as a web page: what it says, in the document that's wanted
 	}
 	switch ext {
 	case ".docx":
@@ -438,5 +439,8 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 		return nil, err
 	}
 	d.notes = append(d.notes, m.notes...)
+	if ext != ".xlsx" && !wholePageRe.MatchString(content) {
+		d.off = tablesOff(content)
+	}
 	return d, nil
 }

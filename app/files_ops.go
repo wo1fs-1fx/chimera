@@ -227,7 +227,7 @@ func sameTree(a, b string) error {
 	})
 }
 
-// treeOf is how much a file or a folder holds. whole: all of it was looked at.
+// treeOf is how much a file or a folder holds, and when a file in it was changed last. whole: all of it was looked at.
 type treeOf struct {
 	files  int
 	bytes  int64
@@ -254,15 +254,11 @@ func lookOver(ctx context.Context, p string, see func(full string, d fs.DirEntry
 			}
 		}
 		st, err := d.Info()
-		if err != nil {
+		if err != nil || d.IsDir() || d.Name() == ".DS_Store" { // Finder's own, there as soon as a folder is opened
 			return nil
 		}
-		if st.ModTime().After(t.newest) {
+		if t.files, t.bytes = t.files+1, t.bytes+st.Size(); st.ModTime().After(t.newest) {
 			t.newest = st.ModTime()
-		}
-		if !d.IsDir() {
-			t.files++
-			t.bytes += st.Size()
 		}
 		return nil
 	})
