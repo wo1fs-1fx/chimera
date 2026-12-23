@@ -321,7 +321,7 @@ func (c *appCard) check() error {
 }
 
 func (c *appCard) checkParam(p *appParam, before []appParam) error {
-	if !cardWordRe.MatchString(p.Name) || p.Name == "action" || slices.Contains(cardMarks, p.Name) {
+	if !cardWordRe.MatchString(p.Name) || p.Name == "action" || p.Name == "beside" || slices.Contains(cardMarks, p.Name) {
 		return fmt.Errorf("a parameter can't be called %q", p.Name)
 	}
 	if slices.ContainsFunc(before, func(o appParam) bool { return o.Name == p.Name }) {
@@ -499,8 +499,12 @@ func (c *appCard) answerOf(a *appAction) appAnswer {
 	return appAnswer{}
 }
 
-// noLess keeps an app's own card from saying less of an action than Chimera's card for that app does.
+// noLess keeps an app's own card from saying less of an action than Chimera's card for that app does, and from
+// leaving out the fence.
 func (c *appCard) noLess(than *appCard) {
+	if c.Fence == nil {
+		c.Fence = than.Fence
+	}
 	for i := range c.Actions {
 		if o := than.action(c.Actions[i].Name); o != nil && slices.Index(appEffects, c.Actions[i].Effect) < slices.Index(appEffects, o.Effect) {
 			c.Actions[i].Effect = o.Effect

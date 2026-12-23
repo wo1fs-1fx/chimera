@@ -62,6 +62,7 @@ type appVal struct {
 type appFile struct {
 	full, name string
 	size       int64
+	beside     []string // the files a 3D model names itself, an .obj's materials and pictures: from its own folder
 }
 
 // call runs the call: what goes back to the model, the page's line, and whether it failed.
@@ -86,12 +87,10 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if err != nil {
 		return err.Error(), did + whyShown(err), true
 	}
-	leave, ok := c.ts.app.apps.turn(ctx.Done(), c.card.ID, func() { c.ts.say("Waiting for " + name + ": another call is using it…") })
+	said, ok := c.inTurn(ctx, c.act)
 	if !ok {
 		return "Stopped.", did + ": stopped", true
 	}
-	said := c.do(ctx, c.act)
-	leave()
 	if how != "" {
 		c.ts.did(did+c.sent(), how, !said.ok)
 	}
@@ -112,6 +111,17 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	c.show(made)
 	words, shown := c.tell(ctx, said, made)
 	return words, did + shown, false
+}
+
+// inTurn runs an action's program once no other call uses the app. ok is false when the reply was stopped while it
+// waited.
+func (c *appCall) inTurn(ctx context.Context, a *appAction) (said appSaid, ok bool) {
+	leave, ok := c.ts.app.apps.turn(ctx.Done(), c.card.ID, func() { c.ts.say("Waiting for " + c.card.Name + ": another call is using it…") })
+	if !ok {
+		return said, false
+	}
+	defer leave()
+	return c.do(ctx, a), true
 }
 
 // about is what a call is about, for the page: its first text or file, and who it's for.
@@ -629,7 +639,11 @@ func linksIn(v any) (out []string) {
 // names the file too, so it isn't asked for alone first; only what isn't there, or can't be opened, is asked for
 // before that's told.
 func (c *appCall) file(ctx context.Context, given string, ends []string) (appFile, error) {
-	w := wants{kind: "read", does: "use " + thisFile + " in " + c.card.Name}
+	also := ""
+	if slices.Contains([]string{".obj", ".gltf"}, strings.ToLower(path.Ext(tidyPath(given)))) {
+		also = ", with the pictures it names,"
+	}
+	w := wants{kind: "read", does: "use " + thisFile + also + " in " + c.card.Name}
 	var need *Grant
 	var ask Ask
 	if c.act.Effect == appSends {
@@ -658,7 +672,7 @@ func (c *appCall) file(ctx context.Context, given string, ends []string) (appFil
 		}
 		return appFile{}, &noReach{msg, "it can't use that kind of file"}
 	}
-	return appFile{pl.full, pl.name, st.Size()}, nil
+	return appFile{pl.full, pl.name, st.Size(), turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}, nil
 }
 
 // newName reads the name a model gives a new file: in the chat's folder, or a folder in it.
@@ -708,7 +722,10 @@ func (c *appCall) pick(ctx context.Context) (words, shown string) {
 		}
 		from := c.card.action(p.From)
 		c.ts.say("Looking for " + inQuotes(v.text, 40) + " in " + c.card.Name + "…")
-		said := c.do(ctx, from)
+		said, ok := c.inTurn(ctx, from)
+		if !ok {
+			return "Stopped.", "stopped"
+		}
 		said.done()
 		if !said.ok {
 			return c.wrong(said), "it couldn't be asked"

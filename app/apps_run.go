@@ -30,6 +30,7 @@ const (
 	appSeconds    = 120                   // a call's time, when its card doesn't say
 	appSecondsMax = 3600                  // and the most a card may give it
 	appOutMax     = 4 << 20               // bytes of what a program prints that are read
+	appNoteMax    = 600                   // bytes of a note of its, or of what to do next
 	appFilesOut   = 40                    // files it may make
 	appShowMax    = 64 << 20              // a file that's also shown on the reply
 	appShows      = 4                     // and how many are: of more, none
@@ -195,15 +196,29 @@ func (r *appRun) run(ctx context.Context) appSaid {
 		return appSaid{say: "its fence couldn't be started on this computer."}
 	}
 	said := ans.read(stdout.Bytes(), errs.tail(), cmd.ProcessState.ExitCode())
-	said.say, said.next = r.tidy(said.say), r.tidy(said.next)
+	plain := func(s string) string { return breakTurnCodes(r.tidy(s)) } // (a chat's own codes among its words)
+	said.say, said.next = fitSay(plain(said.say), c.ts.resultMax()), truncate(plain(said.next), appNoteMax)
 	for i := range said.notes {
-		said.notes[i] = r.tidy(said.notes[i])
+		said.notes[i] = truncate(plain(said.notes[i]), appNoteMax)
 	}
 	log.Printf("app %s, %s: %.1fs, exit %d, ok %v", c.card.ID, r.a.Name, time.Since(start).Seconds(), cmd.ProcessState.ExitCode(), said.ok)
 	if app.config().UnsandboxedHeads && c.card.Fence != nil && !canSandbox() {
 		log.Printf("app %s ran without a fence: this computer has none, and its owner chose to run Heads so", c.card.ID)
 	}
 	return said
+}
+
+// fitSay keeps an app's words to what a call may give back, less what Chimera says after them: the files it made,
+// its notes and what to do next.
+func fitSay(s string, most int) string {
+	if most = max(most-2500, 1500); len(s) <= most {
+		return s
+	}
+	cut := s[:most]
+	if i := strings.LastIndex(cut, "\n"); i > most/2 {
+		cut = cut[:i]
+	}
+	return strings.ToValidUTF8(cut, "") + fmt.Sprintf("\n[Chimera: cut here, at about %s characters. Ask for less at a time.]", fmtNum(len(cut)))
 }
 
 // say puts what the program does on the reply's status line.
@@ -420,8 +435,12 @@ func (r *appRun) send() (b []byte, why string) {
 			m["new"] = r.newFile()
 		}
 		for k, v := range r.c.vals {
-			if r.a.takes(k) {
-				m[k] = v.json
+			if !r.a.takes(k) {
+				continue
+			}
+			m[k] = v.json
+			if len(v.files) == 1 && len(v.files[0].beside) > 0 {
+				m["beside"] = v.files[0].beside
 			}
 		}
 		b, err := json.Marshal(m)
@@ -657,7 +676,7 @@ func (ans appAnswer) read(out []byte, errs string, exit int) appSaid {
 		return appSaid{say: s}
 	}
 	if ans.Kind == "text" {
-		words := doneLines(cleanNoteText(capTail(string(out), 12_000), false))
+		words := cleanNoteText(capTail(string(out), 12_000), false)
 		if exit != 0 {
 			if e := cleanNoteText(capTail(errs, 1500), false); e != "" {
 				words = strings.TrimSpace(words + "\n" + e)
@@ -666,7 +685,7 @@ func (ans appAnswer) read(out []byte, errs string, exit int) appSaid {
 				return lost()
 			}
 		}
-		return appSaid{ok: exit == 0, say: words}
+		return appSaid{ok: exit == 0, say: doneLines(words)}
 	}
 	if ans.Each != "" {
 		var rows []map[string]any
@@ -778,7 +797,7 @@ func filesIn(out string) (files []string, err error) {
 	return files, err
 }
 
-// bring moves what a run made into the chat's folder, which a chat with none gets now.
+// bring puts what a run made in the chat's folder, which a chat with none gets now.
 func (c *appCall) bring(said appSaid) (made []appMade, err error) {
 	ts := c.ts
 	if ts.folder == "" {
@@ -852,7 +871,8 @@ func (c *appCall) names(root string, files []string) (out []string) {
 	return out
 }
 
-// putNew moves a file into the chat's folder under its name, numbered when something there has it.
+// putNew puts a file in the chat's folder under its name, numbered when something there has it. It's copied: what a
+// program left may be another name of a file it was given.
 func putNew(root, rel, from string) (string, error) {
 	for range 20 { // another file may take the name in between
 		name := freeAssetPath(root, rel, nil)
@@ -867,34 +887,33 @@ func putNew(root, rel, from string) (string, error) {
 		if err != nil {
 			return "", errors.New(osWords(err))
 		}
-		if err = os.Rename(from, dst); err != nil { // another disk, or Windows, where the open file stands in the way
-			err = copyInto(place, from)
-		}
+		err = copyInto(place, from)
 		if e := place.Close(); err == nil {
 			err = e
-		}
-		if st, e := os.Lstat(dst); err == nil && (e != nil || !st.Mode().IsRegular()) {
-			err = errors.New("it isn't a file any more")
 		}
 		if err != nil {
 			_ = os.Remove(dst)
 			return "", errors.New(osWords(err))
 		}
-		_ = os.Chmod(dst, 0o644)
 		return name, nil
 	}
 	return "", errors.New("no name was free for it")
 }
 
 func copyInto(to *os.File, from string) error {
-	if st, err := os.Lstat(from); err != nil || !st.Mode().IsRegular() {
-		return errors.New("it isn't a file any more")
+	gone := errors.New("it isn't a file any more")
+	was, err := os.Lstat(from)
+	if err != nil || !was.Mode().IsRegular() {
+		return gone
 	}
 	in, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	if is, err := in.Stat(); err != nil || !os.SameFile(was, is) {
+		return gone
+	}
 	_, err = io.Copy(to, in)
 	return err
 }

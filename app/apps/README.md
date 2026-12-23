@@ -11,8 +11,10 @@ folder, and tells the model what came of it.
 Chimera comes with cards for its own family (the folders beside this file). Yours can come from two places:
 
 - **inside your app**, as `Contents/Resources/chimera-card.json`. For one of the apps here, your card then takes the
-  place of Chimera's, so you can change it with your app. It can't say less of what an action does than Chimera's.
-- **in the person's data folder**, as `apps/<id>/card.json` (on a Mac in `~/Library/Application Support/Chimera`).
+  place of Chimera's, so you can change it with your app. It can't say less of what an action does than Chimera's, and
+  a fence it leaves out is Chimera's.
+- **in the person's data folder**, as `apps/<id>/card.json` (on a Mac in `~/Library/Application Support/Chimera`), for
+  an app that isn't one of these.
 
 A card runs programs, so one for any other app counts only once the person has switched that app on, in Settings,
 **Apps your models may use**.
@@ -120,6 +122,9 @@ your own beside the card:
 ```json
 {"action": "tint", "picture": "/a/beach.png", "colour": "orange", "app": "...", "out": "...", "new": "...", "keep": "..."}
 ```
+
+With a 3D model come the files it names itself, an .obj's materials and pictures: the program may read them where they
+are, and `beside` in that object holds their paths, from the model's folder.
 
 ### What it answers
 

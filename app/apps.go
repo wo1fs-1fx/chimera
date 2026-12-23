@@ -496,7 +496,7 @@ func plistNames(app string, ids []string) bool {
 	return slices.ContainsFunc(ids, func(id string) bool { return id != "" && strings.Contains(string(b), id) })
 }
 
-var appVersionRe = regexp.MustCompile(`(?i)version\W{0,12}(\d+\.\d+(?:\.\d+)*)`)
+var appVersionRe = regexp.MustCompile(`(?i)version[\W_]{0,12}(\d+\.\d+(?:\.\d+)*)`)
 
 // appVersion is an app's version, from its Info.plist or the file its card names, without starting it ("": it
 // doesn't say, or it can't be looked at without macOS asking).
