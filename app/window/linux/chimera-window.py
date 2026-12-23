@@ -57,18 +57,6 @@ UNSAVED = """(() => { try {
   if (typeof codeDrafts !== "undefined" && codeDrafts.size > 0) return "code you changed by hand";
 } catch (e) {} return ""; })()"""
 
-# Where the page is, for the one of a newer Chimera that takes its place: "" when somebody would miss something in
-# it. (#gone is the page's own word that Chimera isn't there.)
-PLACE = """(() => { try {
-  if (%s) return "";
-  const p = document.querySelector("#prompt"), on = document.activeElement, box = document.querySelector("#messages");
-  if (p.value.trim() || chat.files.length) return "";
-  if (on && on !== p && /^(TEXTAREA|INPUT)$/.test(on.tagName) && !/checkbox|radio|range|button|file/.test(on.type) && on.value) return "";
-  if ([...document.querySelectorAll(".overlay")].some((o) => o.id !== "gone" && o.getClientRects().length)) return "";
-  const end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  return JSON.stringify(view === "chat" && chat.current ? { chat: chat.current, top: end ? -1 : box.scrollTop } : {});
-} catch (e) {} return ""; })()""" % UNSAVED
-
 # What runs in Chimera's own page before its scripts do. A page in a chat never has it: that one is in a
 # frame, or in a window of its own, with an origin of its own.
 PAGE_SCRIPT = """(() => {
@@ -76,14 +64,6 @@ PAGE_SCRIPT = """(() => {
   const mark = __MARK__;
   // The page asks this rather than guess from what the web view can do (app.js's inApp).
   window.chimeraApp = Object.freeze({ kind: "linux", version: __VERSION__ });
-  // In the place of an older Chimera's page: the chat that was open there, where it was (PLACE).
-  const back = __BACK__;
-  if (back.chat) addEventListener("DOMContentLoaded", async () => {
-    try {
-      await openSession(back.chat);
-      if (back.top >= 0) setTimeout(() => { document.querySelector("#messages").scrollTop = back.top; }, 100);
-    } catch (e) {}
-  });
   // Its questions carry a mark no other page knows, so another page's words are never taken for Chimera's.
   for (const kind of ["alert", "confirm", "prompt"]) {
     const ask = window[kind].bind(window);
@@ -1146,8 +1126,6 @@ class MainWindow(PageWindow):
         self.drawn = False
         self.tries = 0
         self.address = ""
-        self.old = False  # the page is an older Chimera's than the one that runs
-        self.back = {}  # where the next page starts
         self.folder_at = -10  # when the page last asked for a folder
         self.dragged = []  # the files and folders that are dragged over the page
         self.handed = ([], 0)  # files that were dropped, for the page to ask for, and since when
@@ -1201,33 +1179,11 @@ class MainWindow(PageWindow):
         self.wait_for_page()
         self.reload_now()
 
-    def renew(self, first=True):
-        """Another build of Chimera runs now. Its page takes this one's place: at once when nobody would miss
-        anything in it, else as soon as that's so and its person is elsewhere."""
-        if self.gone or first and self.old or not first and not self.old:
-            return  # (it's waiting already, or was loaded again meanwhile)
-        self.old = True
-
-        def answer(place):
-            if self.gone or not self.old:
-                return
-            if place:
-                self.back = json.loads(place)
-                return self.reload_now()
-            if first:
-                self.say("Chimera was updated. Reload to see it.", "Reload", self.reload)
-            Later(self.kit, 30000, lambda: self.renew(False))
-
-        if not first and self.win.is_active():
-            answer("")
-        else:
-            self.run(PLACE, answer)
-
     def dress_page(self):
         """What Chimera's page finds in this window (PAGE_SCRIPT), from its next load on."""
         words = PAGE_SCRIPT
         for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version),
-                            ("__BOXED__", self.kit.boxed), ("__BACK__", self.back)):
+                            ("__BOXED__", self.kit.boxed)):
             words = words.replace(name, json.dumps(value))
         self.scripts.remove_all_scripts()
         self.scripts.add_script(self.kit.own_script(words))
@@ -1238,9 +1194,6 @@ class MainWindow(PageWindow):
 
     def loaded(self):
         self.tries = 0
-        if self.back:
-            self.back = {}
-            self.dress_page()  # only that one starts there
         if self.drawn:
             return
         self.drawn = True
@@ -1265,7 +1218,6 @@ class MainWindow(PageWindow):
         pass
 
     def reload_now(self):
-        self.old = False
         self.dress_page()
         self.view.load_uri(self.address)
 
@@ -1608,10 +1560,9 @@ class App:
             self.build, self.version, self.port = build, build[0], said["port"]
             self.started_by_it = said.get("pid") == os.getppid()
             if self.main is not None:
-                there = self.main.drawn and self.main.address
+                if updated:  # its page loads itself again when nobody would miss anything (web/live.js), and finds the new version
+                    self.main.dress_page()
                 self.main.load(self.port)
-                if updated and there == self.main.address:
-                    self.main.renew()
         elif kind == "show":
             self.show(str(said.get("token") or ""))
             self.answer(said)

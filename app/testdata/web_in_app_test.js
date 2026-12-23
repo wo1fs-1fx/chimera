@@ -26,7 +26,7 @@ const browser = page(undefined), mac = page({ kind: "mac", version: "1.3.0" }), 
 same(browser.left, ["Open in its own window", "Uses Chrome or Edge when installed, otherwise your browser.", "Show in the DockAdd to Dock",
   "Installs Chimera as its own app with the Chimera icon in the Dock, in its own window with no browser tabs.", "Data folderOpen folder", "Quit Chimera"], "Settings in a browser");
 same(mac.left, ["Data folderOpen folder", "Quit Chimera"], "Settings in Chimera's own window");
-same(linux.left, mac.left, "on Linux too");
+same(linux.left, [...browser.left.slice(0, 2), ...mac.left], "on Linux, where the window can be switched off (window.js has the words under it)");
 same(browser.gone, ["Chimera isn't running", "Open the Chimera app again, then this window will reconnect."], "Chimera gone, in a browser");
 same(mac.gone, ["Chimera is starting again", "It stopped for a moment. This window goes on by itself as soon as it's back."], "in the Mac's window, which starts it again");
 same(linux.gone, browser.gone, "a Linux window doesn't");

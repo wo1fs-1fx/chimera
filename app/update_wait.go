@@ -357,7 +357,8 @@ func (u *Updater) doorway(next http.Handler) http.Handler {
 			u.words.heardOut(next, w, r)
 			return
 		}
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || strings.HasPrefix(r.URL.Path, "/api/updates/") || r.URL.Path == "/api/quit" || r.URL.Path == "/api/show" {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || strings.HasPrefix(r.URL.Path, "/api/updates/") || r.URL.Path == "/api/quit" || r.URL.Path == "/api/show" ||
+			strings.HasPrefix(r.URL.Path, "/api/window/") { // (the Linux window's answers, linux_window.go)
 			next.ServeHTTP(w, r)
 			return
 		}

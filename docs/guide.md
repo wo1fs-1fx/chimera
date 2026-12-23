@@ -76,7 +76,7 @@ Download the file for your system from the [latest release](https://github.com/w
 <summary><b>Linux: the window, Ollama, and keeping Chimera running</b></summary>
 
 - **Ollama.** There's nothing to install: Chimera downloads its own when there's none. If you have it from Ollama's own installer, running as a system service, Chimera uses that one. (Check that it can really run a model, not just answer: `ollama run qwen3.5:9b hi` should reply. An error such as `llama-server binary not found` means its install stopped half-way.)
-- **A window of its own.** Chimera draws it with the system's web view, which Ubuntu's desktop comes with (the package `gir1.2-webkit2-4.1`, or the newer `gir1.2-webkit-6.0`). Without either, the window opens in Chrome, Edge or your browser, and **Settings** there names the package to install. The first time the window opens, Chimera is put among your apps.
+- **A window of its own.** Chimera draws it with the system's web view, which Ubuntu's desktop comes with (the package `gir1.2-webkit2-4.1`, or the newer `gir1.2-webkit-6.0`). Without either, the window opens in Chrome, Edge or your browser, and **Settings** there names the package to install. The first time the window opens, Chimera is put among your apps. To play MP4 videos in it, run `sudo apt install gstreamer1.0-libav`. If the window ever stays blank (a graphics driver can do that), its menu has **Open in the Browser**, and **Settings → App → Open in its own window** switches to your browser for good.
 - **Start with the computer.** For a computer that lends all the time, run Chimera as a user service. It then starts at boot, before anyone logs in, and restarts if it stops:
 
   ```bash

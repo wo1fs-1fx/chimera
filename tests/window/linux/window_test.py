@@ -990,8 +990,9 @@ def an_update_or_a_restart_leaves_the_window_open(s):
 
 
 @test
-def after_an_update_the_new_page_comes(s):
-    """On the same port, as an update leaves it: the page there is still the older Chimera's."""
+def an_update_leaves_the_page_to_itself(s):
+    """On the same port, as an update leaves it. The page loads itself again when nobody would miss anything in it
+    (web/live.js); the window sees to it that what's loaded then knows its version."""
     def comes(version, built):
         s.chimera.version, s.chimera.built = version, built
         s.chimera.lines[-1]["over"] = True
@@ -1000,47 +1001,21 @@ def after_an_update_the_new_page_comes(s):
         yield s.there
         m, v, c = s.main, s.view, s.chimera
         script = lambda: m.scripts.scripts[0].words
+        assert '"1.3.0"' in script()
         # Chimera was only started again: the page finds it by itself.
         comes("1.3.0", "Dec 22, 9:38 PM")
         yield lambda: len(c.lines) == 2 and s.app.build
         yield s.gi.waited(0.05)
-        assert v.loads == 1 and "const back = {};" in script()
-        # A newer one, and nothing here that somebody would miss: its page comes, with the chat that was open.
-        v.answers["scrollTop"] = '{"chat": "aabb", "top": 120}'
-        comes("1.3.0", "Dec 23, 8:00 AM")
-        yield lambda: v.ended == 2
-        assert 'const back = {"chat": "aabb", "top": 120};' in v.found
-        yield lambda: "const back = {};" in script()  # only that one starts there
-        # Someone is writing. It waits, says so, and the button asks before anything is lost.
-        v.answers["scrollTop"] = ""
+        assert v.loads == 1 and '"1.3.0"' in script()
+        # A newer one: the same page is still there, and nothing is said of it here.
         comes("1.4.0", "Dec 24, 8:00 AM")
-        yield lambda: m.note_box.seen()
-        assert m.note_words.words == "Chimera was updated. Reload to see it." and m.note_button._values["label"] == "Reload" and v.loads == 2
-        v.answers["chimeraUnsaved"] = "the message you're writing"
-        m.note_button.emit("clicked")
-        yield lambda: s.gi.dialogs
-        assert s.gi.dialogs[0].says() == ("Reload the page?", "You'd lose the message you're writing.")
-        s.gi.dialogs[0].press("Cancel")
-        # Sent. It comes once its person is elsewhere, not under their eyes.
-        v.answers["scrollTop"], v.answers["chimeraUnsaved"] = "{}", ""
-        s.gi.state["active"].add(m.win)
-        looked = len(v.ran)
-        yield s.gi.waited(1.5)
-        assert v.loads == 2 and len(v.ran) == looked
-        s.gi.state["active"].clear()
-        yield lambda: v.ended == 3
-        assert '"1.4.0"' in v.found and "const back = {};" in v.found and s.app.version == "1.4.0"
+        yield lambda: '"1.4.0"' in script()
         yield s.gi.waited(1)
-        assert v.loads == 3 and not m.cover.seen()
-        # Reloaded by hand meanwhile: it's the new one.
-        v.answers["scrollTop"] = ""
-        comes("1.5.0", "Dec 25, 8:00 AM")
-        yield lambda: m.note_box.seen()
+        assert v.loads == 1 and s.app.version == "1.4.0" and not m.note_box.seen() and not m.cover.seen() and not s.gi.dialogs
+        # Loaded again, by hand here: it's the new one's.
         s.gi.press(m.win, "<Control>r")
-        yield lambda: v.ended == 4
-        v.answers["scrollTop"] = "{}"
-        yield s.gi.waited(1.5)
-        assert v.loads == 4
+        yield lambda: v.ended == 2
+        assert '"1.4.0"' in v.found and v.loads == 2
         m.win.close()
     s.open(steps())
     assert s.code == 0

@@ -10113,9 +10113,9 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- install to Dock (PWA) ----------
 let deferredInstall = null;
-if (inApp) { // it is the app: there's no browser to pick for it, and nothing to add to the Dock
+if (inApp) { // it is the app: nothing to add to the Dock, and on a Mac no browser to pick for it (on Linux its window can be switched off, window.js)
   const row = $('[data-setting="app_window"]').closest(".row");
-  for (const el of [row, row.nextElementSibling, $("#dock-row"), $("#dock-hint")]) el.remove();
+  for (const el of [...(inApp.kind === "linux" ? [] : [row, row.nextElementSibling]), $("#dock-row"), $("#dock-hint")]) el.remove();
 }
 if (inApp && inApp.kind === "mac") { // it starts Chimera's program itself, and again should it stop
   $("#gone .dialog-title").textContent = "Chimera is starting again";
