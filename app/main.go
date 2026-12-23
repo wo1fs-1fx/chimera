@@ -175,6 +175,8 @@ func main() {
 		}
 	}
 
+	takeUpUpdate(dir, line != nil)
+
 	// Only one Chimera per data folder (instance.go). If an older build is running on it, ask it to
 	// quit and take its place: Chimera lives in the background, so otherwise an update never takes
 	// effect and opening the new app would just bring up the old one's window. Same or newer: show it.
