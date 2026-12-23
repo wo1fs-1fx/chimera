@@ -170,6 +170,9 @@ func (a *App) Start() {
 	// go into the heads folder before the first look for Heads.
 	installBuiltinHeads(a.dataDir)
 	go a.tools.loop()
+	if a.holdsFolder {
+		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
+	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
@@ -418,12 +421,13 @@ func (a *App) Shutdown() {
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		a.stopChromes,     // the hidden ones that check pages
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()
 	}
 	wg.Wait()
-	time.Sleep(300 * time.Millisecond)
+	a.node.waitGivenBack(2 * time.Second)
 	a.hubMu.Lock()
 	if a.hub != nil {
 		a.hub.Stop()

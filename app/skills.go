@@ -971,6 +971,9 @@ func (s *SkillStore) runCheck(name string) *SkillCheck {
 		return nil
 	}
 	c := s.testDir(sk.Dir)
+	if s.app != nil && s.app.vmcChatQuitting() {
+		return nil // its Chrome was stopped with Chimera: it's tested at the next start
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Keep it only if the skill didn't change while it was tested.

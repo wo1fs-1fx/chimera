@@ -956,7 +956,12 @@ func (t *AssetTools) uvRun(ctx context.Context, uv string, args ...string) error
 	newProcessGroup(cmd)
 	cmd.Cancel = func() error { return terminateGroup(cmd) }
 	cmd.WaitDelay = 10 * time.Second
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		watch := startWatchdog(cmd, "") // it can't outlive Chimera
+		err = cmd.Wait()
+		watch.stop()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

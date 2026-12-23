@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"syscall"
+	"time"
 )
 
 func hideWindow(cmd *exec.Cmd) {}
@@ -52,30 +54,64 @@ func interruptGroup(cmd *exec.Cmd) error {
 	return nil
 }
 
-// startWatchdog starts a small shell, in a process group of its own, that waits
-// for its standard input to close and then stops process group pgid (Ctrl-C,
-// then a kill if it's still there 10 s later). This app holds the other end of that pipe, so a
-// server it started can't outlive it, even if the app crashes or is killed.
-// Kill the returned command first when stopping the server yourself.
-func startWatchdog(pgid int) (*exec.Cmd, *os.File) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, nil
-	}
-	cmd := exec.Command("/bin/sh", "-c", `trap '' INT HUP
+// childWatch is a small shell, in a process group of its own, that waits for its standard input to close
+// and then stops a program's process group (Ctrl-C, then a kill if it's still there 10 s later), and
+// removes the folder that was for it alone. Chimera holds the other end of that pipe, so what it started
+// can't outlive it, even if Chimera crashes or is killed.
+type childWatch struct {
+	once sync.Once
+	sh   *exec.Cmd
+	pipe *os.File
+}
+
+const watchScript = `trap '' INT HUP
 read _
-kill -s INT -- -"$1" 2>/dev/null || exit 0
+if kill -s INT -- -"$1" 2>/dev/null; then
 i=0
 while [ $i -lt 20 ] && kill -0 -- -"$1" 2>/dev/null; do sleep 0.5; i=$((i+1)); done
-kill -s KILL -- -"$1" 2>/dev/null`, "chimera-watch", strconv.Itoa(pgid))
-	cmd.Stdin = r
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		r.Close()
-		w.Close()
-		return nil, nil
+kill -s KILL -- -"$1" 2>/dev/null
+fi
+[ -n "$2" ] && rm -rf -- "$2"`
+
+// startWatchdog watches over cmd, which has just been started with newProcessGroup; drop is the folder
+// that's for it alone ("" for none). Call the watchdog off (stop) before stopping cmd yourself.
+func startWatchdog(cmd *exec.Cmd, drop string) *childWatch {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil
 	}
+	sh := exec.Command("/bin/sh", "-c", watchScript, "chimera-watch", strconv.Itoa(cmd.Process.Pid), drop)
+	sh.Stdin = r
+	sh.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	err = sh.Start()
 	r.Close()
-	go func() { _ = cmd.Wait() }()
-	return cmd, w
+	if err != nil {
+		w.Close()
+		return nil
+	}
+	go func() { _ = sh.Wait() }()
+	return &childWatch{sh: sh, pipe: w}
+}
+
+// stop calls the watchdog off: its program has ended or is being stopped here, and that program's
+// number may come to belong to another. Again, or on none, it does nothing.
+func (w *childWatch) stop() {
+	if w == nil {
+		return
+	}
+	w.once.Do(func() {
+		_ = w.sh.Process.Kill()
+		w.pipe.Close()
+	})
+}
+
+// ownFile says whether a file is this person's.
+func ownFile(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
+}
+
+// runningCommands is every running program's command line.
+func runningCommands() string {
+	return runOut(10*time.Second, "ps", "-Axww", "-o", "command=")
 }
