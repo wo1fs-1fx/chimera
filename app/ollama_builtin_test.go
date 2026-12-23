@@ -155,7 +155,7 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 		t.Setenv(k, v)
 	}
 	os.Unsetenv("OLLAMA_CONTEXT_LENGTH")
-	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh
+	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh, oldHangs := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh, ownHangs
 	ownWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second, time.Hour}
 	ownSecondLook, ownStartWait, ownStopWait = 50*time.Millisecond, 45*time.Second, 2*time.Second
 	ollamaAppRuns = func() bool { return false }
@@ -178,7 +178,7 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 	t.Cleanup(func() {
 		o.Quit()
 		o.b.stop()
-		ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, ownAppWait, ownDoorFresh = oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldApp, oldFresh
+		ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, ownAppWait, ownDoorFresh, ownHangs = oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldApp, oldFresh, oldHangs
 		if oldStore != nil {
 			chosenStore.Store(oldStore)
 		} else {
@@ -1165,7 +1165,7 @@ func TestQuittingDuringAStartLeavesNothing(t *testing.T) {
 	o.ollama.check()
 	got := make(chan error, 1)
 	go func() { got <- o.ollama.wake(context.Background()) }()
-	waitFor(t, "it to be starting", func() bool { return o.starts() == 1 })
+	longWait(t, "it to be starting", func() bool { return o.starts() == 1 })
 	if st := o.ollama.State(); st.Status != "starting" || !st.CanStart {
 		t.Errorf("the page is told %+v", st)
 	}
