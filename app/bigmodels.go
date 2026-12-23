@@ -122,6 +122,7 @@ type BigModels struct {
 	look   *time.Timer // set while one waits for its drive
 	held   map[string]int
 	looks  map[string]bigLook // pages somebody has just looked at (bigmodels_add.go)
+	cant   map[string]bool    // drives this computer couldn't be measured with, by their mount points: not tried at every start
 }
 
 // bigSaved is big-models.json.
@@ -131,7 +132,7 @@ type bigSaved struct {
 }
 
 func NewBigModels(app *App, dataDir string) *BigModels {
-	b := &BigModels{app: app, path: filepath.Join(dataDir, "big-models.json"), held: map[string]int{}, looks: map[string]bigLook{}}
+	b := &BigModels{app: app, path: filepath.Join(dataDir, "big-models.json"), held: map[string]int{}, looks: map[string]bigLook{}, cant: map[string]bool{}}
 	raw, err := os.ReadFile(b.path)
 	if err != nil {
 		return b
@@ -793,12 +794,19 @@ func (b *BigModels) programReady(ctx context.Context, say func(string)) error {
 // measureFirst has InferSSD learn how fast this computer and the model's drive are, before the first start from
 // there, when that wasn't done as the model came. It starts without, if it has to.
 func (b *BigModels) measureFirst(ctx context.Context, first string, say func(string)) {
-	if b.app.ssd.DriveSpeed(first) > 0 || ctx.Err() != nil {
+	drive := bigMountOf(first)
+	b.mu.Lock()
+	cant := b.cant[drive]
+	b.mu.Unlock()
+	if cant || b.app.ssd.DriveSpeed(first) > 0 || ctx.Err() != nil {
 		return
 	}
 	say(bigMeasuring)
 	if err := b.app.ssd.Measure(ctx, first, func(string) {}); err != nil && ctx.Err() == nil {
 		log.Printf("big models: this computer couldn't be measured for %s, which starts without: %v", first, err)
+		b.mu.Lock()
+		b.cant[drive] = true
+		b.mu.Unlock()
 	}
 }
 

@@ -5,6 +5,7 @@ package main
 // the row the page has for it (bigmodels_view.go).
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -591,6 +592,6 @@ func (b *BigModels) getReady(ctx context.Context, r *bigRun) {
 		}
 	}()
 	if err := b.app.ssd.Measure(ctx, m.first(), func(string) {}); err != nil {
-		log.Printf("big models: this computer isn't measured yet (%v): the first message does it", errors.Join(err, context.Cause(ctx)))
+		log.Printf("big models: this computer isn't measured yet (%v): the first message does it", cmp.Or(context.Cause(ctx), err))
 	}
 }

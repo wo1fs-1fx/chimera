@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -28,7 +30,9 @@ type fakeSSD struct {
 	readied  int
 	measured []string      // the files it measured for
 	takes    time.Duration // how long a measuring takes
-	speed    float64       // what it has measured, in GB a second (0: nothing yet)
+	fails    error         // and what comes of it
+	tried    int
+	speed    float64 // what it has measured, in GB a second (0: nothing yet)
 	forgot   []string
 	facts    map[string]ssdFacts // by a file's name
 }
@@ -62,9 +66,10 @@ func (s *fakeSSD) Facts(_ context.Context, first string) (ssdFacts, error) {
 
 func (s *fakeSSD) Measure(ctx context.Context, first string, say func(string)) error {
 	s.mu.Lock()
-	takes := s.takes
+	s.tried++
+	takes, fails := s.takes, s.fails
 	s.mu.Unlock()
-	if err := rest(ctx, takes); err != nil {
+	if err := cmp.Or(rest(ctx, takes), fails); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -1101,4 +1106,84 @@ func TestSkippingTheMeasuring(t *testing.T) {
 	if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); !r.Engine {
 		t.Errorf("%+v", r)
 	}
+	// It can't be measured: it starts without, and the next start doesn't try again.
+	ssd.mu.Lock()
+	ssd.takes, ssd.fails, ssd.tried = 0, errors.New("made up"), 0
+	ssd.mu.Unlock()
+	for range 2 {
+		if err := a.engines.Start(context.Background(), "made-up-35b", nil); err != nil {
+			t.Fatal(err)
+		}
+		a.engines.Stop("made-up-35b")
+	}
+	if ssd.tried != 1 {
+		t.Errorf("measured %d times", ssd.tried)
+	}
+}
+
+// For real, on a small disk image that runs full in the middle (CHIMERA_TEST_DISK=1).
+func TestABigDownloadOnAFullDrive(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_DISK") != "1" {
+		t.Skip("set CHIMERA_TEST_DISK=1 to try it on a disk image")
+	}
+	quickBig(t)
+	dir, h := t.TempDir(), newBigHub(t)
+	mount, image := filepath.Join(dir, "Small One"), filepath.Join(dir, "small.dmg")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
+			t.Fatalf("hdiutil %q: %v\n%s", args, err, out)
+		}
+	}
+	run("create", "-size", "120m", "-fs", "HFS+", "-volname", "Small One", image)
+	run("attach", image, "-nobrowse", "-noautoopen", "-mountpoint", mount)
+	t.Cleanup(func() { run("detach", mount, "-force") })
+	real := bigMounted
+	asDrive(t, mount)
+	bigMounted = real // this one is a drive
+	if !bigMounted(mount) {
+		t.Fatal("it doesn't count as a drive")
+	}
+	big, more := h.offerOf("first-1b", "First 1B", 600, 24_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 610, 60_000_000, 90_000)
+	theseOffers(t, big, more)
+	h.slow.Store(int64(2 * time.Millisecond))
+	a := bigApp(t, filepath.Join(dir, "data"), newFakeSSD(t, t.TempDir()))
+	if err := a.bigs.Download("second-2b", mount); err == nil || !strings.HasPrefix(err.Error(), "Small One hasn't room for it: it needs ") {
+		t.Errorf("a model bigger than the drive: %v", err)
+	}
+	if err := a.bigs.Download("first-1b", mount); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
+	filler := filepath.Join(mount, "something else")
+	f, err := os.Create(filler) // somebody fills the drive meanwhile
+	for err == nil {
+		_, err = f.Write(make([]byte, 1<<20))
+	}
+	f.Close()
+	if !driveFull(err) {
+		t.Fatal(err)
+	}
+	r := bigUntil(t, a, "first-1b", "stopped by the full drive", isState("failed"))
+	if !regexp.MustCompile(`^Small One is full: it needs [0-9.]+ [GM]B more\. Make some room, then press Go on\.$`).MatchString(r.Say) {
+		t.Errorf("it says %q", r.Say)
+	}
+	if err := a.bigs.Download("first-1b", ""); err == nil {
+		t.Error("it went on without room")
+	}
+	if err := os.Remove(filler); err != nil {
+		t.Fatal(err)
+	}
+	h.slow.Store(0)
+	h.sent.Store(0)
+	if err := a.bigs.Download("first-1b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	hasAll(t, h, big, filepath.Join(mount, "First 1B"))
+	if n := h.sent.Load(); n >= 24_090_000 {
+		t.Errorf("it began again: %d bytes", n)
+	}
+	a.bigs.StopAll()
+	a.engines.StopAll()
 }
