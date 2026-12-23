@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 const (
@@ -538,6 +540,9 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if len(input) > pluginInputMax {
 		return pluginRunResult{Error: "The input is too large for a Head."}
 	}
+	inUse := headFolder(p.Dir)
+	inUse.RLock() // a newer copy waits for it (UpdateHeads)
+	defer inUse.RUnlock()
 	input, why := childSafeInput(input, drawsOrFilms(p.Manifest.Produces)) // pictures_children.go
 	if why != "" {
 		return pluginRunResult{Error: why}
@@ -636,7 +641,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		cmd.Env = append(cmd.Env, "CHIMERA_PORT="+strconv.Itoa(port))
 	}
 	cmd.Env = append(append(cmd.Env, a.ollamaFor(p.Manifest)...), comfy.env()...)
-	cmd.Stdin = bytes.NewReader(input)
+	cmd.Stdin = bytes.NewReader(asciiJSON(input))
 	var stdout limitedBuffer
 	stdout.max = pluginOutMax
 	cmd.Stdout = &stdout
@@ -729,6 +734,27 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	res.OK, res.Files = true, files
 	log.Printf("plugin %s finished in %.1fs (%s)", id, res.Seconds, how)
 	return res
+}
+
+// asciiJSON is JSON with every character outside ASCII written as its number. On Windows a Head's Python reads its job
+// in the PC's own code page: an accent would come out as other letters, or end the read. Written so, it's the same in any.
+func asciiJSON(b []byte) []byte {
+	var out []byte
+	for {
+		i := bytes.IndexFunc(b, func(r rune) bool { return r >= utf8.RuneSelf })
+		if i < 0 {
+			if out == nil {
+				return b
+			}
+			return append(out, b...)
+		}
+		out = append(out, b[:i]...)
+		r, n := utf8.DecodeRune(b[i:])
+		for _, u := range utf16.Encode([]rune{r}) {
+			out = fmt.Appendf(out, `\u%04x`, u)
+		}
+		b = b[i+n:]
+	}
 }
 
 // collectPluginFiles reads the files a plugin listed (or everything it wrote

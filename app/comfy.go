@@ -10,9 +10,10 @@ package main
 // Chimera's) gets it started for its run, on a free port of this computer only, in the same sandbox the
 // Heads get: it reads its own folder, writes in the data folder's comfyui/run, and has no internet. After
 // the last run it lets go of its models, stays up for comfyIdle, and ends at once when something else needs
-// the memory: an engine starting, a model of Ollama's, another Head. It ends with Chimera too, however
-// Chimera ends: it holds the other end of a pipe (comfy_start.py), and where there are process groups a
-// watchdog waits beside it (exec_unix.go).
+// the memory: an engine starting, a model of Ollama's, another Head. On a Mac with little memory it ends with
+// the last run. It ends with Chimera too, however Chimera ends: it holds the other end of a pipe
+// (comfy_start.py), and a watchdog waits beside it (exec_unix.go); on Windows the job it's in ends it
+// (exec_windows.go).
 //
 // What it prints is in the data folder's comfyui/comfyui.log, the last time's in comfyui-before.log.
 
@@ -606,26 +607,47 @@ func (r *comfyRun) jobs(ctx context.Context, client string) (running, waiting []
 	return mine(q.Running), mine(q.Pending), nil
 }
 
-// release counts one run off it. The last one leaves it to end by itself in comfyIdle.
+// release counts one run off it. The last one leaves it to end by itself in comfyIdle, or ends it where memory is short.
 func (c *ComfyUI) release() {
+	short := c.short()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.users--; c.users > 0 || c.run == nil {
+		c.mu.Unlock()
 		return
 	}
 	r := c.run
 	if !r.up { // called off as it started: nobody waits for it
 		r.halted = true
+		c.mu.Unlock()
 		go r.kill()
 		return
 	}
 	for _, d := range []string{"input", "output", "temp"} { // the pictures and models of the runs that are over
 		emptyDir(filepath.Join(c.workDir(), d))
 	}
-	go func() { // and the gigabytes it holds: its models are read again in a few seconds
-		_ = r.ask(context.Background(), "POST", "/free", map[string]any{"unload_models": true, "free_memory": true}, nil)
-	}()
-	c.idle = time.AfterFunc(comfyIdle, func() { c.stopIf(r, "it had nothing to do for "+comfyIdle.String()) })
+	if !short {
+		go func() { // and the gigabytes it holds: its models are read again in a few seconds
+			_ = r.ask(context.Background(), "POST", "/free", map[string]any{"unload_models": true, "free_memory": true}, nil)
+		}()
+		c.idle = time.AfterFunc(comfyIdle, func() { c.stopIf(r, "it had nothing to do for "+comfyIdle.String()) })
+	}
+	c.mu.Unlock()
+	if short { // a gigabyte or two it would keep, for which the next model could be refused; ended, it gives back all at once
+		c.stopIf(r, "it's done, and memory is short here")
+	}
+}
+
+// short says whether this computer has less memory for it than a Head may want (headRoom), counting what it holds itself.
+// On a graphics card of its own it fits itself in.
+func (c *ComfyUI) short() bool {
+	c.mu.Lock()
+	r := c.run
+	c.mu.Unlock()
+	if r == nil || c.app.separateGPU() {
+		return false
+	}
+	free, known := freeMemoryNow()
+	return known && free+groupHolds(r.cmd.Process.Pid) < headRoom
 }
 
 // emptyDir removes what a folder holds, and keeps the folder.

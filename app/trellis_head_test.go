@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -42,17 +45,30 @@ func pythonWith(modules ...string) string {
 // runStandInComfy starts the stand-in ComfyUI by itself, as one the person runs, with these model files (folder/name).
 func runStandInComfy(t *testing.T, models ...string) (url, dir string) {
 	t.Helper()
+	return runToldComfy(t, nil, models...)
+}
+
+// runToldComfy is runStandInComfy with things it's told to do (testdata/fake_comfyui_main.py).
+func runToldComfy(t *testing.T, told map[string]any, models ...string) (url, dir string) {
+	t.Helper()
 	py := findPython()
 	if py == "" || runtime.GOOS == "windows" {
 		t.Skip("needs Python for the stand-in ComfyUI")
 	}
 	dir = t.TempDir()
+	main, err := os.ReadFile(filepath.Join("testdata", "fake_comfyui_main.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(told)
+	os.WriteFile(filepath.Join(dir, "main.py"), main, 0o644)
+	os.WriteFile(filepath.Join(dir, "standin.json"), b, 0o644)
 	for _, m := range models {
 		p := filepath.Join(dir, "models", filepath.FromSlash(m))
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, []byte("made up"), 0o644)
 	}
-	args := []string{filepath.Join("testdata", "fake_comfyui_main.py"), "--listen", "127.0.0.1", "--port", strconv.Itoa(freePort(t)), "--whitelist-custom-nodes", comfyNode}
+	args := []string{filepath.Join(dir, "main.py"), "--listen", "127.0.0.1", "--port", strconv.Itoa(freePort(t)), "--whitelist-custom-nodes", comfyNode}
 	for _, d := range []string{"input", "output", "temp", "user"} {
 		os.MkdirAll(filepath.Join(dir, "run", d), 0o755)
 		args = append(args, "--"+d+"-directory", filepath.Join(dir, "run", d))
@@ -413,6 +429,206 @@ func TestTheTrellisHeadsJob(t *testing.T) {
 	}
 }
 
+// onAMadeUpMac has a copy of the TRELLIS.2 Head read what macOS says of its memory from the stand-in ComfyUI's account.
+// wait is how many seconds it gives memory to come free.
+func onAMadeUpMac(t *testing.T, head string, wait int) {
+	t.Helper()
+	job, err := os.ReadFile(filepath.Join(head, "job.py"))
+	if err != nil || bytes.Count(job, []byte("\nWAIT = 20 ")) != 1 {
+		t.Fatalf("the Head's job isn't as it was: %v", err)
+	}
+	os.WriteFile(filepath.Join(head, "the_job.py"), bytes.Replace(job, []byte("\nWAIT = 20 "), fmt.Appendf(nil, "\nWAIT = %d ", wait), 1), 0o644)
+	os.WriteFile(filepath.Join(head, "job.py"), []byte(`
+import os, runpy, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import comfy
+real = subprocess.run
+def run(cmd, **how):
+    if cmd[0] != "/usr/bin/vm_stat":
+        return real(cmd, **how)
+    pages = comfy.get_json("/memory")["free"] * 1e9 / 16384
+    return subprocess.CompletedProcess(cmd, 0, "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: %d.\nPages active: 99999999.\n" % pages, "")
+subprocess.run = run
+runpy.run_path(os.path.join(sys.path[0], "the_job.py"), run_name="__main__")
+`), 0o644)
+}
+
+// trellisOnAMac is an app with Chimera's own TRELLIS.2 Head and the stand-in ComfyUI, on a Mac that has gb of memory for
+// them: a model takes 16, all but 2 of it comes back within a second of its being asked, and those 2 only once it ends.
+func trellisOnAMac(t *testing.T, gb float64) *comfyRig {
+	t.Helper()
+	py := pythonWith("PIL", "numpy")
+	if py == "" || exec.Command(resolved(py), "-E", "-s", "-c", "import PIL, numpy").Run() != nil {
+		t.Skip("no Python with Pillow and numpy here (CHIMERA_TEST_PYTHON names one)")
+	}
+	r := comfyApp(t, map[string]any{"memory": map[string]any{"mac": gb, "model": 16, "keeps": 2, "back": 1}})
+	os.Remove(filepath.Join(r.dir, "venv", "bin", "python"))
+	os.Symlink(resolved(py), filepath.Join(r.dir, "venv", "bin", "python"))
+	for _, m := range comfyModels["trellis"] {
+		p := m.at(filepath.Join(r.dir, "models"))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("made up"), 0o644)
+	}
+	dir, err := r.a.installBuiltinHead("trellis-3d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onAMadeUpMac(t, dir, 20)
+	memory := func() (m struct{ Holds, Free float64 }) {
+		m.Free = gb
+		if port := r.a.comfy.port(); port > 0 {
+			if resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/memory", port)); err == nil {
+				defer resp.Body.Close()
+				json.NewDecoder(resp.Body).Decode(&m)
+			}
+		}
+		return m
+	}
+	freeMemoryNow = func() (int64, bool) { return int64(memory().Free * 1e9), true } // (comfyApp puts it back)
+	was := groupHolds
+	groupHolds = func(int) int64 { return int64(memory().Holds * 1e9) }
+	t.Cleanup(func() { groupHolds = was })
+	r.a.tools.scan()
+	if p := r.a.tools.Plugin("trellis-3d"); p == nil || !p.Probe.Have || !p.Probe.ComfyUI {
+		t.Fatalf("the Head isn't ready: %+v", p)
+	}
+	return r
+}
+
+// A game's props are made one right after another on a Mac with little memory: none is refused for what the one before it
+// still holds, or for what ComfyUI keeps for itself after it. Where there's plenty ComfyUI stays up from one to the next.
+func TestAGamesPropsAreAllMadeOnASmallMac(t *testing.T) {
+	for _, c := range []struct {
+		mac    string
+		gb     float64
+		starts int
+	}{{"16 GB", 11, 3}, {"24 GB", 19, 3}, {"64 GB", 56, 1}} {
+		t.Run(c.mac, func(t *testing.T) {
+			r := trellisOnAMac(t, c.gb)
+			run := &assetRun{
+				makers: []assetMaker{{Name: "this Mac", Mesh: "trellis-3d"}, {Device: "d2", Name: "another computer", Image: "pictures"}},
+				run: func(ctx context.Context, m assetMaker, head string, input []byte, progress func(string, float64)) ([]StepFile, string, error) {
+					if head == "pictures" {
+						return []StepFile{{Name: "p.png", MIME: "image/png", Data: propPicture(t)}}, "", nil
+					}
+					return r.a.runHeadStep(ctx, m, head, input, progress)
+				},
+				finish: func(ctx context.Context, mesh, photo []byte, job finishJob, line func(string)) ([]byte, finishFacts, error) {
+					return mesh, finishFacts{Size: [3]float64{1, 1, 1}, Triangles: 12, Outline: 1}, nil
+				},
+			}
+			for _, j := range run.Make(context.Background(), []assetAsk{{Name: "crate", Kind: kindObject, Size: 1}, {Name: "barrel", Kind: kindObject, Size: 1}, {Name: "lamp", Kind: kindObject, Size: 1}}) {
+				if j.err != nil || len(j.made.Data) == 0 {
+					t.Errorf("the %s wasn't made: %v", j.made.Name, j.err)
+				}
+			}
+			if pids, _ := r.started(t); len(pids) != c.starts {
+				t.Errorf("ComfyUI was started %d times, not %d", len(pids), c.starts)
+			}
+			if left, _ := os.ReadDir(filepath.Join(r.a.comfy.workDir(), "input")); len(left) > 0 {
+				t.Errorf("a run's pictures stayed: %v", left)
+			}
+		})
+	}
+}
+
+// Too little memory free isn't the last word at once: what a model held comes back over some seconds, so the Head asks
+// ComfyUI for it (one the person runs keeps its models until it's asked) and looks again for a while. When it's really
+// too little it says so, as before. Behind another job it doesn't wait, and Stop ends the waiting.
+func TestTheTrellisHeadWaitsForMemoryToComeBack(t *testing.T) {
+	py := pythonWith("PIL", "numpy")
+	if py == "" || runtime.GOOS != "darwin" {
+		t.Skip("no Python with Pillow and numpy here (CHIMERA_TEST_PYTHON names one), or no Mac")
+	}
+	picture := base64.StdEncoding.EncodeToString(propPicture(t))
+	type ran struct {
+		OK, Retryable bool
+		Error         string
+		Said          string
+		Took          time.Duration
+	}
+	// start is the Head on a Mac with gb of memory for ComfyUI, one of the person's own.
+	start := func(url string, wait int) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+		t.Helper()
+		head := filepath.Join(t.TempDir(), "head")
+		if err := os.CopyFS(head, os.DirFS(filepath.Join("builtin-heads", "trellis-3d"))); err != nil {
+			t.Fatal(err)
+		}
+		onAMadeUpMac(t, head, wait)
+		cmd := exec.Command(py, filepath.Join(head, "job.py"), t.TempDir())
+		cmd.Env = append(os.Environ(), "COMFYUI_URL="+url, "PYTHONDONTWRITEBYTECODE=1")
+		cmd.Stdin = strings.NewReader(`{"request": "turn this into a 3d model", "image": {"name": "crate.png", "data_base64": "` + picture + `"}}`)
+		var o, e bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &o, &e
+		return cmd, &o, &e
+	}
+	run := func(url string, wait int) (r ran) {
+		t.Helper()
+		cmd, o, e := start(url, wait)
+		begun := time.Now()
+		_ = cmd.Run()
+		if err := json.Unmarshal(lastJSONLine(o.Bytes()), &r); err != nil {
+			t.Fatalf("it printed %q\n%s", o, e)
+		}
+		r.Said, r.Took = e.String(), time.Since(begun)
+		return r
+	}
+	mac := func(gb float64) string {
+		t.Helper()
+		url, _ := runToldComfy(t, map[string]any{"memory": map[string]any{"mac": gb, "model": 16, "keeps": 2, "back": 1.5}})
+		return url
+	}
+	const waiting = "Waiting for enough memory to come free"
+
+	url := mac(19)
+	if r := run(url, 20); !r.OK || strings.Contains(r.Said, waiting) {
+		t.Errorf("the first model: %+v", r)
+	}
+	if r := run(url, 20); !r.OK || strings.Count(r.Said, waiting) != 1 {
+		t.Errorf("the second, right after it: %+v", r)
+	}
+
+	url = mac(9)
+	r := run(url, 1)
+	if r.OK || !r.Retryable || r.Error != "There's only 8 GB of memory free here, too little for TRELLIS.2, which wants about 16. Close other big programs, or wait for big models to stop, and ask again." {
+		t.Errorf("really too little: %+v", r)
+	}
+	if r.Took < time.Second || r.Took > 10*time.Second {
+		t.Errorf("it gave up after %s, not after its second", r.Took)
+	}
+	for _, a := range seenAt(t, url) {
+		if string(a[0]) == `"/prompt"` {
+			t.Error("a model was begun with too little memory")
+		}
+	}
+
+	resp, err := http.Post(url+"/prompt", "application/json", strings.NewReader(`{"client_id": "somebody else", "prompt": {"a": {"class_type": "TestJob", "inputs": {"seconds": 4}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if r := run(url, 20); !r.OK || strings.Contains(r.Said, waiting) {
+		t.Errorf("behind somebody else's job: %+v", r)
+	}
+
+	cmd, o, _ := start(mac(9), 60)
+	cmd.Stderr = nil
+	said, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(said).ReadString('\n')
+	begun := time.Now()
+	cmd.Process.Signal(syscall.SIGTERM)
+	cmd.Wait()
+	if took := time.Since(begun); !strings.Contains(line, waiting) || took > 5*time.Second || o.Len() > 0 {
+		t.Errorf("stopped as it waited (%q) it took %s and printed %q", line, took, o)
+	}
+}
+
 // What a Head that works through ComfyUI says when it's asked whether it can run: on Chimera's own, by what's on the
 // disk; else on one the person runs, by what that says it has; else what's missing, and where to get it.
 func TestWhatTheHeadsSayTheyNeed(t *testing.T) {
@@ -507,6 +723,49 @@ func TestWhatTheHeadsSayTheyNeed(t *testing.T) {
 	scene[0] = "COMFYUI_URL=" + url
 	if s := probe("room-3d", scene...); !s.Have || s.ComfyUI {
 		t.Errorf("the scenes on the person's own, without the model that draws small things: %+v", s)
+	}
+}
+
+// On Windows, which can't put one program in another's place, a Head goes on as a second one beside the first. It's told
+// by name that the first one's input and output are its own: started without a window, it would have others, and wait
+// for its job for good. (Here a child has them either way, so what's asked for is looked at.)
+func TestAHeadHandsItsJobOnOnWindows(t *testing.T) {
+	py := findPython()
+	if py == "" || runtime.GOOS == "windows" {
+		t.Skip("does as on Windows with this computer's Python")
+	}
+	next := filepath.Join(t.TempDir(), "next.py")
+	os.WriteFile(next, []byte(`
+import json, os, sys
+print(json.dumps({"job": json.load(sys.stdin), "to": sys.argv[1:], "env": os.environ["MADE_UP"]}), flush=True)
+sys.stderr.write("on its way\n")
+sys.exit(3)
+`), 0o600)
+	for _, head := range []string{"trellis-3d", "room-3d"} {
+		cmd := exec.Command(py, "-B", "-c", `
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import comfy
+call, asked = subprocess.call, {}
+def started(cmd, **how):
+    asked.update(how)
+    return call(cmd, **how)
+subprocess.call, os.name = started, "nt"
+try:
+    comfy.hand_over(sys.executable, sys.argv[2], ["the folder"], dict(os.environ, MADE_UP="yes"))
+finally:
+    print([asked.get(k) is getattr(sys, k) for k in ("stdin", "stdout", "stderr")])
+`, filepath.Join("builtin-heads", head), next)
+		cmd.Stdin = strings.NewReader(`{"request": "a toy"}`)
+		var o, e bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &o, &e
+		err := cmd.Run()
+		if want := `{"job": {"request": "a toy"}, "to": ["the folder"], "env": "yes"}` + "\n[True, True, True]\n"; o.String() != want || e.String() != "on its way\n" {
+			t.Errorf("%s: it printed %q and %q, want %q", head, &o, &e, want)
+		}
+		if cmd.ProcessState.ExitCode() != 3 {
+			t.Errorf("%s: how the second one ended was lost: %v", head, err)
+		}
 	}
 }
 

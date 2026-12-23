@@ -10,6 +10,9 @@ What it's told to do is in standin.json beside it:
   "gives"   a file: the picture SaveImage gives back, when it's there
   "with"    a Python file beside it that makes them up: picture(workflow, folder of inputs, words) a PNG and
             sound(workflow, folder of inputs) a WAV (None: the usual one)
+  "takes"   {"words": w, "seconds": n}: a job with these words in its workflow takes so long, unless it's stopped
+  "memory"  {"mac", "model", "keeps", "back"}: GB there are for it, that a job takes, that it never gives back after one,
+            and the seconds it takes to give back the rest once it's asked (/free). GET /memory says what it holds, and what's free
 A song is a made-up tune in the tempo and of the length it was asked for: a silent one when its style says "silent", or
 "silent once" and its seed is even.
 A job's workflow is ComfyUI's; a node of class TestJob says how it goes: {"seconds", "stuck" (it ignores a stop),
@@ -150,6 +153,16 @@ def wav(seconds, bpm, seed, silent):
     return b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 192000, 4, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm
 
 
+MEMORY = dict({"mac": 64, "model": 0, "keeps": 0, "back": 0}, **TOLD.get("memory", {}))
+HOLDS = {"gb": 0.5 if "memory" in TOLD else 0, "until": 0}  # (as it starts: PyTorch)
+
+
+def holds():
+    if HOLDS["until"] and time.time() >= HOLDS["until"]:
+        HOLDS.update(gb=MEMORY["keeps"], until=0)
+    return HOLDS["gb"]
+
+
 LOCK = threading.Condition()
 WAITING, RUNNING, HISTORY, STOP, SEEN = [], [], {}, set(), []
 SOCKETS = {}
@@ -218,9 +231,18 @@ def tell(client, kind, data):
             pass
 
 
+def whole(path):
+    """Whether a picture isn't cut off (a PNG has its end; of another kind it only isn't empty)."""
+    with open(path, "rb") as f:
+        b = f.read()
+    return b.endswith(b"IEND\xaeB`\x82") if b.startswith(b"\x89PNG") else len(b) > 0
+
+
 def work(number, pid, wf, extra):
     """Goes through a job's nodes. What it can't do is an error, as in ComfyUI."""
     out = {}
+    if "takes" in TOLD and TOLD["takes"]["words"] in json.dumps(wf):
+        wf = dict({"takes": {"class_type": "TestJob", "inputs": {"seconds": TOLD["takes"]["seconds"]}}}, **wf)
     for node, d in wf.items():
         kind, inputs = d["class_type"], d.get("inputs", {})
         tell(extra.get("client_id"), "executing", {"node": node, "prompt_id": pid})
@@ -239,6 +261,8 @@ def work(number, pid, wf, extra):
             p = os.path.join(args.input_directory, inputs["image"])
             if not os.path.isfile(p):
                 return out, ["execution_error", {"node_type": kind, "exception_message": "Invalid image file: " + inputs["image"]}]
+            if not whole(p):
+                return out, ["execution_error", {"node_type": kind, "exception_message": "cannot identify image file '%s'" % p}]
         elif kind.endswith("KSampler") or kind == "KSampler":
             for i in range(1, 4):
                 tell(extra.get("client_id"), "progress", {"node": node, "value": i, "max": 3, "prompt_id": pid})
@@ -263,12 +287,17 @@ def work(number, pid, wf, extra):
         elif kind == "SaveImage" and TOLD.get("gives") and os.path.isfile(TOLD["gives"]):
             with open(TOLD["gives"], "rb") as f:
                 out[node] = {"images": [save(inputs["filename_prefix"], ".png", f.read())]}
+        elif kind == "Save3DAdvanced":
+            out[node] = {"3d": [save(inputs["filename_prefix"], ".glb", box(True))]}
+        elif kind == "PreviewAny":
+            out[node] = {"text": ["48.5"]}
         elif kind == "SaveImage":
             if "colours" in node or "normals" in node:  # the preview's four views
                 tone = (128, 128, 255) if "normals" in node else (180, 120, 60)
                 pics = [png(64, 64, lambda x, y: tone if 16 < x < 48 and 8 < y < 60 else (0, 0, 0)) for _ in range(4)]
-            else:  # a mask: a disc in the middle
-                pics = [png(96, 96, lambda x, y: (255,) * 3 if math.hypot(x - 48, y - 48) < 30 else (0,) * 3)]
+            else:  # a mask: a disc in the middle (of a workflow whose nodes have numbers for names a picture, each its own)
+                tone = tuple(hashlib.sha1(json.dumps(wf).encode()).digest()[:3]) if node.isdigit() else (255,) * 3
+                pics = [png(96, 96, lambda x, y: tone if math.hypot(x - 48, y - 48) < 30 else (0,) * 3)]
             out[node] = {"images": [save(inputs["filename_prefix"], ".png", p) for p in pics]}
     return out, None
 
@@ -281,6 +310,7 @@ def worker():
                 LOCK.wait()
             job = WAITING.pop(0)
             RUNNING.append(job)
+            HOLDS.update(gb=MEMORY["model"], until=0)
         out, error = work(*job)
         pid = job[1]
         with LOCK:
@@ -346,6 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join({"output": args.output_directory, "input": args.input_directory}[q.get("type", "output")], q.get("subfolder", ""), q["filename"])
             with open(p, "rb") as f:
                 self.send(f.read(), kind="application/octet-stream")
+        elif u.path == "/memory":
+            with LOCK:
+                self.send({"holds": holds(), "free": MEMORY["mac"] - holds()})
         elif u.path == "/seen":
             with LOCK:
                 self.send({"asked": SEEN, "argv": sys.argv, "env": dict(os.environ), "pid": os.getpid(), "cwd": os.getcwd(),
@@ -387,6 +420,9 @@ class Handler(BaseHTTPRequestHandler):
                 STOP.add(body.get("prompt_id"))
             self.send(b"")
         elif self.path == "/free":
+            with LOCK:
+                if holds() > MEMORY["keeps"] and not HOLDS["until"]:
+                    HOLDS["until"] = time.time() + MEMORY["back"]
             self.send(b"")
         else:
             self.send({}, 404)
