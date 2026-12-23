@@ -246,6 +246,12 @@ def the_page(start, base, url, work, bundle, old):
     a.js("const l = document.createElement('a'); l.href = '/icon-192.png'; l.target = '_blank'; document.body.append(l); l.click(); l.remove()")
     two = wait('a second window', lambda: (lambda w: w if len(w.get('windows', [])) == 2 else None)(a.ask('windows')))
     check("Chimera's own open in a window beside it", two is not None, a.ask('windows'))
+    a.outside.clear()
+    got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
+        try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
+        return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 3000))])""")
+    check('a game that takes hold of the mouse is let (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.outside[:] = ['https://example.com/a?b=1']
     a.js("location.href = 'https://example.com/away'")
     time.sleep(.4)
     check('the page never leaves', (a.js('return location.href') or '').startswith(f'http://127.0.0.1:{base}/') and len(a.outside) == 1, a.outside)

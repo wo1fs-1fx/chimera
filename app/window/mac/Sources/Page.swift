@@ -138,6 +138,19 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler(.deny)
     }
 
+    /// A game that looks around with the mouse takes hold of it on a click, as it does in a browser, and Esc
+    /// gives it back. (WebKit asks its app for this under a name it keeps for itself; an app that doesn't
+    /// answer to it has no such games.)
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func mayHoldTheMouse(_ webView: WKWebView, completionHandler: @escaping (Bool) -> Void) {
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "the mouse"])  // it's someone's, who is working on this Mac
+        completionHandler(false)
+        #else
+        completionHandler(webView.window?.isKeyWindow ?? false)
+        #endif
+    }
+
     // MARK: Files to pick
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
