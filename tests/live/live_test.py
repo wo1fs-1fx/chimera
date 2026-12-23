@@ -692,7 +692,7 @@ def part_unsent(c, a, b, phone):
     b.keeps("the message once", MSGS + ".length === 4", MSGS + ".map((x) => x.textContent.slice(0, 40))")
     # Both write the last reply again at once: one of them does, and both show that.
     for w in (a, b):
-        w.chat("older00009")
+        w.chat("older00005")
     for w in (a, b):
         w.eval("%s.at(-1).querySelector('[data-msg-act=regen]').click()" % MSGS)
     for w in (a, b):
