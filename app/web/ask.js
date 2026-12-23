@@ -14,6 +14,9 @@ function asksChanged() {
   renderSessions();
 }
 
+// runnerLine is the status line of a reply being written. What its tool is about to do hasn't begun while it asks you.
+const runnerLine = (m) => (m._ask ? "Waiting for your answer…" : m._runner || "Sending…");
+
 function askHTML(a, onPhone) {
   const lines = (a.lines || []).map((l) => `<li>${esc(l)}</li>`).join("");
   const ticks = (a.ticks || []).map((t) => `<label class="check"><input type="checkbox" data-ask-tick="${esc(t.id)}" ${t.on ? "checked" : ""}> <span>${esc(t.label)}</span></label>`).join("");
@@ -53,7 +56,7 @@ function fillAsk(el, m) {
     try {
       await api("POST", `/api/chat/${gen}/answer`, { ask: id, yes: said !== "no", for: said === "chat" || said === "always" ? said : "", ticks });
     } catch (err) {
-      toast(err.message);
+      toast(err.message, true);
       if (box._id === id) for (const x of buttons) x.disabled = false;
     }
   };

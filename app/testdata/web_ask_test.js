@@ -6,7 +6,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ctx = vm.createContext({ esc, S: { asks: [{ session: "s1", gen: "g", title: "t" }] }, $: () => null, $$: () => [], document: { documentElement: { classList: { contains: () => false } } } });
-vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.askHTML = askHTML; this.askedIn = askedIn; this.fillAsk = fillAsk;", ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.askHTML = askHTML; this.askedIn = askedIn; this.fillAsk = fillAsk; this.runnerLine = runnerLine;", ctx);
 
 const ask = { id: "a1", title: "Let <b>it</b> look?", code: "ls \"x\" <y>", lines: ["one <i>", "two"], why: "I \"need\" <it>", yes: "Allow once", chat: "reading Downloads", always: "reading Downloads",
   ticks: [{ id: "net\"", label: "Let it use the <internet>", on: true }] };
@@ -20,6 +20,8 @@ check("one asked each time has two", (once.match(/data-ask=/g) || []).length ===
 check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);
 check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show them all</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
+check("its status line doesn't say it's doing it already", ctx.runnerLine({ _ask: ask, _runner: "Running rm -r x…" }) === "Waiting for your answer…");
+check("and does once it's answered", ctx.runnerLine({ _ask: null, _runner: "Running rm -r x…" }) === "Running rm -r x…" && ctx.runnerLine({}) === "Sending…");
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
 
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.

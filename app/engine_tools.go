@@ -881,12 +881,12 @@ func toolStatus(name string, args json.RawMessage, vision string) string {
 	case "organize_files":
 		return "Sorting files…"
 	case "convert_file":
-		return "Making " + shortLine(a.SaveAs, 60) + "…"
+		return "Making " + strings.TrimSuffix(shortLine(a.SaveAs, 60), "…") + "…"
 	case "run_command":
 		if a.Stop != "" {
 			return "Stopping a command…"
 		}
-		return "Running " + shortLine(a.Command, 60) + "…"
+		return "Running " + strings.TrimSuffix(shortLine(a.Command, 60), "…") + "…"
 	case "computer":
 		return computerStatus(strings.ToLower(strings.TrimSpace(a.Do)))
 	case "download_file":
