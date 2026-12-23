@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -139,6 +140,9 @@ func readKept(path string, v any) {
 		return
 	}
 	if err := json.Unmarshal(b, v); err != nil {
+		if was, e := os.ReadFile(path + ".unreadable"); e == nil && bytes.Equal(was, b) {
+			return // kept already: some lists are read again and again
+		}
 		log.Printf("%s can't be read, so a copy is kept as %s.unreadable: %v", path, filepath.Base(path), err)
 		_ = os.WriteFile(path+".unreadable", b, 0o600)
 	}

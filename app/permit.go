@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -235,9 +234,7 @@ type GrantStore struct {
 
 func NewGrantStore(dataDir string) *GrantStore {
 	s := &GrantStore{path: filepath.Join(dataDir, "grants.json")}
-	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, &s.list)
-	}
+	readKept(s.path, &s.list)
 	return s
 }
 

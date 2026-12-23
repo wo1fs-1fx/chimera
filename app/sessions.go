@@ -595,9 +595,7 @@ func (s *SessionStore) groupsPath() string { return filepath.Join(s.dir, "groups
 
 func (s *SessionStore) groupsLocked() []ChatGroup {
 	var gs []ChatGroup
-	if b, err := os.ReadFile(s.groupsPath()); err == nil {
-		_ = json.Unmarshal(b, &gs)
-	}
+	readKept(s.groupsPath(), &gs)
 	if gs == nil {
 		gs = []ChatGroup{}
 	}

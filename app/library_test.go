@@ -118,7 +118,29 @@ func TestAListThatCantBeReadIsKept(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"skills.json":  func() { NewSkillStore(a, data).saveLocked() },
+		"skills.json": func() { NewSkillStore(a, data).saveLocked() },
+		"memory.json": func() {
+			if _, _, err := NewMemoryStore(data).Add("scenes are in metres", "person", true); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"sessions/groups.json": func() {
+			if _, err := NewSessionStore(data).AddGroup("Tests"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"grants.json": func() {
+			if err := NewGrantStore(data).Add(Grant{Kind: "folder", What: "/x"}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"engine-settings.json": func() {
+			write("engines.json", []byte(`[{"id":"one","name":"One","command":["/usr/bin/false"],"port":30999,"context":8192}]`))
+			yes := true
+			if _, err := NewEngineManager(a, data).SetLend("one", &yes, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"library.json": func() { loadLibrary(filepath.Join(data, "library.json")).save() },
 		"edit3d/originals/index.json": func() { // what Put back gives
 			if err := (&Edit3D{dir: filepath.Join(data, "edit3d")}).keepOriginal("shelf:crate-1", "crate.glb", []byte("glb"), nil); err != nil {

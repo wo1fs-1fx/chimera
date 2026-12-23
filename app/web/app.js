@@ -8344,8 +8344,9 @@ function renderShelf() {
   }
   setHTML(grid, shelf.items.map((it) => {
     const img = `/api/shelf/${encodeURIComponent(it.id)}/file${it.thumb ? "?thumb=1" : ""}`;
+    const drawn = it.thumb || !/\.glb$/i.test(it.file || ""); // a model without a picture of it has nothing to show here
     const size = it.size && !["character", "ground", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
-    return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
+    return `<figure class="shelf-card">${drawn ? `<img src="${img}" alt="" loading="lazy">` : `<div class="no-pic">No picture of it</div>`}
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
       <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dShown() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;

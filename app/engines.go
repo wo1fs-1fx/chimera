@@ -576,8 +576,9 @@ func (m *EngineManager) reloadLocked() {
 	}
 	m.loaded, m.modTime, m.setsTime, m.pairsVer, m.bigsVer = true, modTime, setsTime, pv, bv
 	m.settings = map[string]engineSetting{}
-	if b, err := os.ReadFile(m.sets); err == nil {
-		_ = json.Unmarshal(b, &m.settings)
+	readKept(m.sets, &m.settings)
+	if m.settings == nil { // the file said null
+		m.settings = map[string]engineSetting{}
 	}
 	specs := append([]EngineSpec(nil), m.fileSpecs...)
 	if m.app != nil && m.app.cable != nil {
