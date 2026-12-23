@@ -13,8 +13,9 @@ function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed 
   }
   class HTMLMediaElement { canPlayType(t) { return /mp4|webm/.test(t) ? "probably" : ""; } }
   class DataTransferItem { webkitGetAsEntry() { return { isFile: true }; } }
+  class Element { constructor(box) { this.box = box; } closest(what) { return what === this.box ? this : null; } }
   const w = {
-    origin, location: { pathname: path }, HTMLInputElement, HTMLMediaElement, DataTransferItem, JSON, Object,
+    origin, location: { pathname: path }, HTMLInputElement, HTMLMediaElement, DataTransferItem, Element, JSON, Object,
     alert(...a) { asked.push(["alert", ...a]); },
     confirm(...a) { asked.push(["confirm", ...a]); return true; },
     prompt(...a) { asked.push(["prompt", ...a]); return "typed"; },
@@ -58,20 +59,31 @@ folder.files = [{ name: "c" }, { name: "d" }];
 p.fire("change", folder);
 assert(!("webkitRelativePath" in folder.files[0]), "once");
 
-// What's dropped, in a sandbox that shows the page no files: each as it is, and a folder through the window.
-const drop = (...names) => { const d = { files: names.map((name) => ({ name })), items: names.map(() => ({ kind: "file" })) }; p.fire("drop", {}, { dataTransfer: d }); return d; };
+// What's dropped on the message box, in a sandbox that shows the page no files: the window's to give, when it says it can.
+function drop(where = "#composer", types = ["Files", "text/uri-list"]) {
+  const d = { types, get files() { throw new Error("nobody should touch these"); }, get items() { throw new Error("nor these"); } };
+  p.said.length = 0;
+  p.fire("drop", new p.w.Element(where), { dataTransfer: d });
+  return p.said.join() || "left to the page";
+}
 assert.strictEqual(new p.w.DataTransferItem().webkitGetAsEntry(), null);
-p.said.length = 0;
-assert.strictEqual(drop("one.txt").files.length, 1);
-p.w.chimeraDragged("guess", ["site"]);
-assert.strictEqual(drop("site").files.length, 1, "only the window says what's a folder");
-p.w.chimeraDragged("secret:", ["site", "one.txt"]);
-assert.strictEqual(drop("other.txt").files.length, 1, "something else was dropped");
-p.fire("drop", {}, { dataTransfer: null });
-assert.deepStrictEqual(p.said, []);
-let d = drop("site", "one.txt");
-assert.deepStrictEqual([d.files.length, d.items.length, p.said], [0, 0, ["secret:dropped"]]);
-assert.strictEqual(drop("site", "one.txt").files.length, 2, "once");
+assert.strictEqual(drop(), "left to the page", "the window hasn't said a thing");
+p.w.chimeraDragged("guess", true);
+assert.strictEqual(drop(), "left to the page", "only the window says so");
+p.w.chimeraDragged("secret:", true);
+assert.strictEqual(drop("#chat-tree"), "left to the page", "not on the message box");
+assert.strictEqual(drop("#composer", ["text/plain"]), "left to the page", "no files");
+p.fire("drop", new p.w.Element("#composer"), { dataTransfer: null });
+p.fire("drop", {}, { dataTransfer: { types: ["Files"] } });
+assert.strictEqual(drop(), "secret:dropped");
+assert.strictEqual(drop(), "left to the page", "once");
+p.w.chimeraDragged("secret:", true);
+const d = { types: ["Files"], files: [1, 2], items: [1, 2] };
+p.fire("drop", new p.w.Element("#composer"), { dataTransfer: d });
+assert.deepStrictEqual([d.files.length, d.items.length, d.types.length], [0, 0, 1], "the page finds nothing in it: the files come from the window");
+p.w.chimeraDragged("secret:", true);
+p.w.chimeraDragged("secret:", false);
+assert.strictEqual(drop(), "left to the page", "something else is dragged");
 p = page({ boxed: false });
 assert.deepStrictEqual([new p.w.DataTransferItem().webkitGetAsEntry(), p.w.chimeraDragged, p.heard.filter((h) => h.type === "drop")], [{ isFile: true }, undefined, []]);
 

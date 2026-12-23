@@ -652,56 +652,76 @@ def a_folder_is_picked_with_the_desktops_dialog(s):
 @test
 def dropped_files_and_folders_reach_the_page(s):
     """The page's process is in a sandbox that shows it no files: the window looks into a folder for it."""
-    top = os.path.join(s.folder, "a site")
+    top, empty = os.path.join(s.folder, "a 50% site"), os.path.join(s.folder, "empty")
     os.makedirs(os.path.join(top, "img"))
-    one = os.path.join(s.folder, "one.txt")
-    for path in (os.path.join(top, "index.html"), os.path.join(top, "img", "a.png"), one):
+    os.makedirs(empty)
+    one, link = os.path.join(s.folder, "one.txt"), os.path.join(s.folder, "link.txt")
+    for path in (os.path.join(top, "index.html"), os.path.join(top, "img", "a.png"), os.path.join(top, ".hidden"), one):
         open(path, "w").close()
+    os.symlink(one, link)
+    os.symlink(one, os.path.join(top, "link.txt"))
 
     def drag(paths):
         """Something comes over the page, from the desktop's file manager."""
         if s.gtk == "3":
             data = s.gi.space("Gtk").SelectionData()
             data._calls["get_uris"]  # (it's there)
-            data.get_uris = lambda: ["file://" + p.replace(" ", "%20") for p in paths or []]
+            data.get_uris = lambda: ["file://" + p.replace("%", "%25").replace(" ", "%20") if p else "http://[no address" for p in paths or []]
             s.view.emit("drag-data-received", None, 5, 5, data, 0, 0)
         else:
             c = s.gi.of_class("DropControllerMotion")[-1]
             assert c in s.view.controllers
             c.drop = s.gi.space("Gdk").Drop()
-            c.drop.paths = paths
+            c.drop.paths = paths and [p or None for p in paths]
             c.emit("enter", 5.0, 5.0)
 
     def told():
-        return [json.loads("[%s]" % w[len("chimeraDragged("):-1]) for w in s.view.ran if w.startswith("chimeraDragged(")]
+        """What the page last heard of it: whether the window knows the files."""
+        words = [w for w in s.view.ran if w.startswith("chimeraDragged(")]
+        assert all(w.startswith("chimeraDragged(%s, " % json.dumps(s.app.mark)) for w in words)
+        return bool(words) and words[-1].endswith(" true)")
+
+    def drop(paths, want):
+        """They're dropped on the message box: the page, which heard that the window knows them, asks for them."""
+        drag(paths)
+        yield told
+        before = len(s.view.ran)
+        s.main.scripts.hears(s.app.mark + "dropped")
+        yield lambda: any("folder-attach" in w for w in s.view.ran[before:])
+        s.main.scripts.hears(s.app.mark + "folder")  # the click it makes there
+        r = s.view.picks()
+        yield lambda: r.files is not None
+        places = next(w for w in s.view.ran[before:] if w.startswith("chimeraFolderPlaces("))
+        assert list(zip(r.files, json.loads("[%s]" % places[len("chimeraFolderPlaces("):-1])[1])) == want and not s.gi.dialogs, (r.files, places)
 
     def steps():
         yield s.there
         if s.gtk == "3":  # with GTK 4 there's always a sandbox
             assert ("return;" in s.main.scripts.scripts[0].words) and "if (!true) return;" in s.main.scripts.scripts[0].words
-        drag([one])
-        yield lambda: told() == [[s.app.mark, []]]  # files alone: the page takes them as they are
-        drag([top + "/", one])
-        yield lambda: len(told()) == 2
-        assert told()[1] == [s.app.mark, ["a site", "one.txt"]]
-        drag(None)  # some text, meanwhile
-        s.main.scripts.hears(s.app.mark + "dropped")
-        yield lambda: any("folder-attach" in w for w in s.view.ran)
-        s.main.scripts.hears(s.app.mark + "folder")  # the click it makes
-        r = s.view.picks()
-        yield lambda: r.files is not None
-        assert r.files == [os.path.join(top, "index.html"), os.path.join(top, "img", "a.png"), one] and not s.gi.dialogs
-        places = next(w for w in s.view.ran if w.startswith("chimeraFolderPlaces("))
-        assert json.loads("[%s]" % places[len("chimeraFolderPlaces("):-1])[1] == ["a site/index.html", "a site/img/a.png", "one.txt"]
+        inside = [(os.path.join(top, "index.html"), "a 50% site/index.html"), (os.path.join(top, "img", "a.png"), "a 50% site/img/a.png")]
+        yield from drop([top + "/", one], inside + [(one, "one.txt")])
+        yield from drop([one, link], [(one, "one.txt"), (link, "link.txt")])
         # The next folder is picked as ever, and a word that comes late or from another page does nothing.
         s.main.scripts.hears(s.app.mark + "dropped")
         s.main.scripts.hears("dropped")
         s.main.scripts.hears(s.app.mark + "folder")
         assert s.view.picks().taken and len(s.gi.dialogs) == 1
         s.gi.dialogs[0].choose(None)
-        drag([os.path.join(s.folder, "gone"), ""])
-        yield lambda: len(told()) == 3
-        assert told()[2] == [s.app.mark, []]
+        # What isn't on this disk, or has a name that's no text, the page takes as it can.
+        for odd in ("", os.path.join(s.folder, "\udcff")):
+            drag([one])
+            yield told
+            drag([top, odd])
+            yield lambda: not told()
+        if s.gtk == "4":  # some words, or nothing at all
+            drag([one])
+            yield told
+            drag(None)
+            yield lambda: not told()
+        drag([empty])
+        yield told
+        s.main.scripts.hears(s.app.mark + "dropped")
+        yield lambda: s.main.note_words.get_text() == "That folder has no files in it."
         s.main.win.close()
     s.open(steps())
 
@@ -1087,6 +1107,11 @@ def it_says_why_it_cannot_run(s):
     e = dict(os.environ, PYTHONPATH=os.path.join(HERE, "standin"), PYTHONDONTWRITEBYTECODE="1")
     p = subprocess.run([sys.executable, "-c", code, PROGRAM, *where(s)], capture_output=True, text=True, env=e, timeout=20)
     assert json.loads(p.stdout) == {"type": "cannot", "why": "there's no display"} and p.returncode == 3
+    # A WebKitGTK from before the window's calls.
+    code = "import sys, gi; w = gi.API['WebKit2-4.1']['WebView']; w['do'] = w['do'].replace('evaluate_javascript', 'run_javascript'); sys.argv = sys.argv[1:]; " \
+        "import runpy; runpy.run_path(sys.argv[0], run_name='__main__')"
+    p = subprocess.run([sys.executable, "-c", code, PROGRAM, *where(s)], capture_output=True, text=True, env=e, timeout=20)
+    assert json.loads(p.stdout) == {"type": "cannot", "why": "WebKitGTK 2.52.3 is too old"} and p.returncode == 3, (p.stdout, p.stderr)
     # A fault in the program itself is in its log, and the one that opened it hears that it ended.
     code = "import sys, gi; gi.WebViewDoes.do_load_uri = None; gi.WebViewDoes.do_set_background_color = lambda *a: 1 / 0; sys.argv = sys.argv[1:]; import runpy; runpy.run_path(sys.argv[0], run_name='__main__')"
     p = subprocess.run([sys.executable, "-c", code, PROGRAM, *where(s)], capture_output=True, text=True, env=e, timeout=20)

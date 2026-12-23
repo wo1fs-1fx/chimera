@@ -257,6 +257,16 @@ def wait(seconds):
     return (lambda: time.monotonic() > end, seconds + 5)
 
 
+def comes(name, right, seconds=8):
+    """Asks the page something until the answer is right, or it's been long enough: the last answer."""
+    end = time.monotonic() + seconds
+    while True:
+        answer = yield name
+        if right(answer) or time.monotonic() > end:
+            return answer
+        yield wait(0.2)
+
+
 def first(app, saw, note, folder, elsewhere):
     """The first time it opens: everything a page and a person do."""
     kit, main = app.kit, app.main
@@ -283,15 +293,14 @@ def first(app, saw, note, folder, elsewhere):
     saw["press"] += [(0, None), (1, None), (0, "Another name")]
     yield "ask"
     yield (lambda: len(saw["asked"]) == 3, 8)
-    yield wait(1)
-    answers = yield "answers"
+    answers = yield from comes("answers", lambda a: a != "null")
     heads = [a[0] for a in saw["asked"]]
     note("the page's questions are this desktop's dialogs", answers == '[true,false,"Another name"]' and heads == ["Delete this chat?", "Again?", "A new name:"]
          and all(a[3] for a in saw["asked"]), "%s %s" % (answers, heads))
     saw["asked"].clear()
     yield "chat asks"
     yield lambda: saw["asked"]
-    yield wait(1)
+    yield wait(1)  # until it's answered: the page stands still
     chat = yield "chat"
     note("a page in a chat isn't taken for Chimera", chat == "undefined undefined" and saw["asked"] and saw["asked"][0][0] == "A page in this chat says:",
          "%s %s" % (chat, saw["asked"][:1]))
@@ -302,7 +311,7 @@ def first(app, saw, note, folder, elsewhere):
     page_file = yield lambda: os.path.exists(os.path.join(there, "a chat.md"))
     yield "file"
     chimera_file = yield lambda: os.path.exists(os.path.join(there, "report.pdf"))
-    yield wait(0.4)
+    yield lambda: main.note_words.get_text() == "Saved report.pdf"
     says = main.note_words.get_text()
     note("downloads arrive, and the title bar says so", page_file and chimera_file and says == "Saved report.pdf",
          "%s; %r" % (sorted(os.listdir(there)), says))
@@ -314,8 +323,7 @@ def first(app, saw, note, folder, elsewhere):
         with open(os.path.join(folder, "a site", name), "w") as f:
             f.write(words)
     main.hand_over([(os.path.join(folder, "a site", name), "a site/" + name) for name, _ in site])
-    yield wait(1.5)
-    picked = yield "picked"
+    picked = yield from comes("picked", bool)
     note("the page can read a folder's files", picked == json.dumps([["a site/" + name, len(words), words] for name, words in site], separators=(",", ":")), picked[:300])
 
     # Links and windows.
@@ -340,8 +348,7 @@ def first(app, saw, note, folder, elsewhere):
     before = int((yield "width"))
     act("zoom-in")
     act("zoom-in")
-    yield wait(0.5)
-    after = int((yield "width"))
+    after = int((yield from comes("width", lambda w: int(w) < before)))
     note("zoom", after < before, "%d wide, then %d" % (before, after))
     found = []
     main.search.connect("found-text", lambda *rest: found.append(True))

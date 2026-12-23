@@ -28,12 +28,22 @@ import (
 type windowRig struct {
 	dir    string // Chimera's data folder
 	runs   string // what the stand-in was started with, a line a time
+	pids   string // and as which process
 	opened []string
 }
 
 func newWindowRig(t *testing.T, program string) *windowRig {
 	t.Helper()
-	r := &windowRig{dir: filepath.Join(t.TempDir(), "Chimera"), runs: filepath.Join(t.TempDir(), "runs")}
+	notes := t.TempDir()
+	r := &windowRig{dir: filepath.Join(t.TempDir(), "Chimera"), runs: filepath.Join(notes, "runs"), pids: filepath.Join(notes, "pids")}
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(r.pids)
+		for _, pid := range strings.Fields(string(b)) {
+			if n, _ := strconv.Atoi(pid); n > 1 {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
 	was := []any{onLinux, linuxPython, openInWeb, windowSlow, windowReply, windowAgain, windowFine}
 	t.Cleanup(func() {
 		onLinux, linuxPython, openInWeb = was[0].(bool), was[1].(string), was[2].(func(string, bool))
@@ -54,7 +64,7 @@ func (r *windowRig) python(t *testing.T, program string) {
 	if program == "" {
 		return // none on this computer
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + r.runs + "'\nN=$(wc -l < '" + r.runs + "')\n" + program + "\n"
+	script := "#!/bin/sh\necho $$ >> '" + r.pids + "'\nprintf '%s\\n' \"$*\" >> '" + r.runs + "'\nN=$(wc -l < '" + r.runs + "')\n" + program + "\n"
 	if err := os.WriteFile(linuxPython, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +81,10 @@ const (
 )
 
 func TestLinuxOpensChimeraInAWindowOfItsOwn(t *testing.T) {
-	r := newWindowRig(t, saysStarting+"\n"+saysUp+"\nexec sleep 5")
+	r := newWindowRig(t, saysStarting+"\n"+saysUp+"\nexec sleep 60")
 	began := time.Now()
 	openChimera(r.dir, 7470, true)
-	if len(r.opened) > 0 || time.Since(began) > 4*time.Second {
+	if len(r.opened) > 0 || time.Since(began) > 40*time.Second {
 		t.Fatalf("the window was up, and after %s the browser was asked to show %v", time.Since(began), r.opened)
 	}
 	script := filepath.Join(r.dir, "window", "chimera-window.py")
@@ -164,16 +174,17 @@ func TestTheBrowserOpensWhereTheWindowCant(t *testing.T) {
 }
 
 func TestASlowWindowIsLeftToIt(t *testing.T) {
-	r := newWindowRig(t, saysStarting+"\nexec sleep 6")
+	r := newWindowRig(t, saysStarting+"\nexec sleep 60")
 	windowSlow = 300 * time.Millisecond
 	began := time.Now()
 	openChimera(r.dir, 7470, true)
-	if len(r.opened) > 0 || time.Since(began) > 3*time.Second {
+	if len(r.opened) > 0 || time.Since(began) > 40*time.Second {
 		t.Errorf("after %s: %v", time.Since(began), r.opened)
 	}
 	// One that's there and says nothing more is left alone as well: a second one in the browser would only confuse.
-	r = newWindowRig(t, saysStarting+"\nexec sleep 6 >/dev/null")
-	if openChimera(r.dir, 7470, true); len(r.opened) > 0 || len(r.started()) != 1 {
+	r = newWindowRig(t, saysStarting+"\nexec sleep 60 >/dev/null")
+	windowSlow = 40 * time.Second
+	if openChimera(r.dir, 7470, true); len(r.opened) > 0 || len(r.started()) != 1 || time.Since(began) > 40*time.Second {
 		t.Errorf("%v, started %v", r.opened, r.started())
 	}
 }

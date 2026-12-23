@@ -30,13 +30,13 @@ import sys
 import threading
 import time
 import traceback
-import urllib.parse
 import warnings
 
 NAME = "chimera"  # what the desktop knows it by: chimera.desktop, and the window's app id or class
 HOST = "127.0.0.1"
 GRAPHITE = "#1b1e21"  # the page's background (app.css's --graphite) and its header's, for the window around
 HEADER = "#1d2024"  # it: no white flash, and a title bar that belongs to the page
+SILVER = "#dadde0"  # its text
 GUIDE = "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md"
 OUTSIDE = ("http", "https", "mailto", "tel")  # what may be handed to the browser and the mail program
 
@@ -90,16 +90,17 @@ PAGE_SCRIPT = """(() => {
   }, true);
   Object.defineProperty(window, "chimeraFolderPlaces", { value: (key, list) => { if (key === mark) places = list; } });
   if (!__BOXED__) return;
-  // This page's process is in a sandbox that shows it nothing of the person's files. One that's dropped here is
-  // handed over as it is: looking behind it (webkitGetAsEntry) would only fail. A folder it can't open at all: the
-  // window, which knows what's being dragged (chimeraDragged), hands over the files in it, as for a picked one.
+  // This page's process is in a sandbox that shows it nothing of the person's files: it can't look into a folder
+  // that's dropped on it. The window can, and says when it knows what's being dragged (chimeraDragged): what's
+  // dropped on the message box then comes from it, as the files of a picked folder do. Anything else is taken as
+  // it is, without a look behind it (webkitGetAsEntry), which could only fail.
   DataTransferItem.prototype.webkitGetAsEntry = () => null;
-  let dragged = [];
-  Object.defineProperty(window, "chimeraDragged", { value: (key, names) => { if (key === mark) dragged = names; } });
+  let known = false;
+  Object.defineProperty(window, "chimeraDragged", { value: (key, yes) => { if (key === mark) known = yes; } });
   addEventListener("drop", (e) => {
-    const d = e.dataTransfer, names = d ? [...d.files].map((f) => f.name) : [];
-    if (!dragged.length || names.join("/") !== dragged.join("/")) return;
-    dragged = [];
+    const d = e.dataTransfer;
+    if (!known || !d || ![...d.types].includes("Files") || !(e.target instanceof Element && e.target.closest("#composer"))) return;
+    known = false;
     kept = d;
     for (const what of ["files", "items"]) Object.defineProperty(d, what, { value: [] });
     tell("dropped");
@@ -110,10 +111,11 @@ STYLE = """
 window.chimera { background-color: %(graphite)s; }
 .chimera-cover { background-color: %(graphite)s; }
 headerbar.chimera-bar { background: %(header)s; border: none; box-shadow: none; min-height: 34px; padding: 0 6px; }
+headerbar.chimera-bar, headerbar.chimera-bar button, box.chimera-find, box.chimera-find button { color: %(silver)s; }
 headerbar.chimera-bar label.chimera-note { font-size: 90%%; opacity: 0.8; }
 box.chimera-find { background: %(header)s; padding: 4px 12px 6px 12px; }
 box.chimera-find label { font-size: 90%%; opacity: 0.8; }
-""" % {"graphite": GRAPHITE, "header": HEADER}
+""" % {"graphite": GRAPHITE, "header": HEADER, "silver": SILVER}
 
 
 # ---------- what it can run with ----------
@@ -285,6 +287,15 @@ def free_name(name, folder, taken=()):
     return path
 
 
+def in_words(path):
+    """Whether a path is text, as WebKitGTK wants them: a name on this disk may be any bytes."""
+    try:
+        path.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def files_in(folder, most=2001):
     """The files in a folder and in the folders in it, each with its place ("site/img/a.png"): no hidden
     ones, no links."""
@@ -294,11 +305,7 @@ def files_in(folder, most=2001):
         folders[:] = sorted(d for d in folders if not d.startswith("."))
         for n in sorted(names):
             path = os.path.join(where, n)
-            try:
-                path.encode("utf-8")
-            except UnicodeEncodeError:
-                continue
-            if n.startswith(".") or os.path.islink(path) or not os.path.isfile(path):
+            if n.startswith(".") or not in_words(path) or os.path.islink(path) or not os.path.isfile(path):
                 continue
             out.append((path, os.path.join(top, os.path.relpath(path, folder))))
             if len(out) >= most:
@@ -532,9 +539,11 @@ class Kit:
         d.show()
 
     def on_dragged(self, view, hear):
-        """hear(paths) gets the files and folders that are dragged over a page, before they're dropped on it."""
+        """hear(paths) gets the files and folders that are dragged over a page, before they're dropped on it: "" for
+        what isn't on this disk."""
         if self.four:
             def entered(c, x, y):
+                hear([])
                 drop = c.get_drop()
                 if drop is not None:
                     drop.read_value_async(self.Gdk.FileList, self.GLib.PRIORITY_DEFAULT, None, read)
@@ -550,9 +559,9 @@ class Kit:
             view.add_controller(c)
         else:
             def received(view, context, x, y, data, *rest):
-                places = [urllib.parse.urlsplit(u) for u in data.get_uris() or []]
-                if places:
-                    hear([urllib.parse.unquote(p.path) if p.scheme == "file" else "" for p in places])
+                paths = [self.Gio.File.new_for_uri(u).get_path() or "" for u in data.get_uris() or []]
+                if paths:
+                    hear(paths)
             view.connect("drag-data-received", received)
 
     # WebKitGTK.
@@ -1082,7 +1091,7 @@ class MainWindow(PageWindow):
         self.tries = 0
         self.address = ""
         self.folder_at = -10  # when the page last asked for a folder
-        self.dragged = []  # what's dragged over the page, when a folder is among it
+        self.dragged = []  # the files and folders that are dragged over the page
         self.handed = ([], 0)  # files that were dropped, for the page to ask for, and since when
         kept = app.kept
         self.size = (int(kept.number("width", 380, 16000, 1340)), int(kept.number("height", 420, 16000, 900)))
@@ -1251,13 +1260,12 @@ class MainWindow(PageWindow):
         return False
 
     def dragging(self, paths):
-        """Something is dragged over the page. With a folder in it, the page is told the names: it can't open one."""
-        self.dragged = paths if all(paths) and any(os.path.isdir(p) for p in paths) else []
-        names = [os.path.basename(p.rstrip("/")) for p in self.dragged]
-        self.run("chimeraDragged(%s, %s)" % (json.dumps(self.app.mark), json.dumps(names)))
+        """Files or folders are dragged over the page, which hears whether they'll come from here (PAGE_SCRIPT)."""
+        self.dragged = paths if all(p and in_words(p) for p in paths) else []
+        self.run("chimeraDragged(%s, %s)" % (json.dumps(self.app.mark), json.dumps(bool(self.dragged))))
 
     def hand_over(self, files):
-        """What was dropped with a folder in it goes to the page as a picked folder does: through its own button."""
+        """What was dropped on the message box goes to the page as a picked folder does: through its own button."""
         self.handed = (files, time.monotonic())
         if files:
             self.run("document.getElementById('folder-attach').click()")
@@ -1374,6 +1382,9 @@ class App:
         kit = self.kit
         if kit.display() is None:
             self.tell({"type": "cannot", "why": "there's no display"})
+            return 3
+        if not hasattr(kit.WebKit.WebView, "evaluate_javascript"):
+            self.tell({"type": "cannot", "why": "WebKitGTK %s is too old" % kit.whole})
             return 3
         self.log.note("Chimera's window started (pid %d, WebKitGTK %s, GTK %s%s%s)" % (
             os.getpid(), kit.whole, "4" if kit.four else "3", "" if self.boxed else ", no sandbox",
