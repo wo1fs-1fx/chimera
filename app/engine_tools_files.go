@@ -827,6 +827,9 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 			return p.placeOf(ctx, filepath.Join(filepath.Dir(from), stem), true)
 		}
 		given := p.homeOrBeside(a, s, tidyPath(a.to))
+		if p.atTop(given) {
+			return p.at(ctx, given+"/"+stem, true)
+		}
 		if full, name, out, err = p.at(ctx, given, true); err != nil {
 			return
 		}
@@ -865,6 +868,13 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		return
 	}
 	given = p.homeOrBeside(a, s, given)
+	if a.do != "rename" && p.atTop(given) {
+		base := filepath.Base(from)
+		if a.do == "zip" {
+			base = strings.TrimSuffix(base, filepath.Ext(base)) + ".zip"
+		}
+		return p.at(ctx, given+"/"+base, true)
+	}
 	if a.do == "zip" && !into && archiveKind(given) != ".zip" {
 		if f, _, _, err := p.at(ctx, given, true); err != nil || !p.isDir(f) {
 			given += ".zip"
@@ -889,6 +899,13 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		}
 	}
 	return
+}
+
+// atTop says whether something is to go to a disk's top or right into the home folder ("onto the stick"). Neither
+// is given whole, so it's its own place there that's asked about.
+func (p *filePlan) atTop(given string) bool {
+	full := fullPath(given)
+	return full != "" && (diskTop(full) || foldPath(full) == foldPath(homeDir())) && p.isDir(full)
 }
 
 // homeOrBeside reads a place given without its whole path for a thing that's past the chat's folder. What's there
@@ -1159,11 +1176,25 @@ func (p *filePlan) room() string {
 		disks[i].need += s.bytes
 	}
 	for _, d := range disks {
-		if free := diskFreeBytes(d.at); free > 0 && d.need > free-diskKeep {
-			return fmt.Sprintf("there isn't room for it, with %s free on that disk.", humanBytes(free))
+		if most, free := mayTake(d.at); free > 0 && d.need > most {
+			why := fmt.Sprintf("there isn't room for it, with %s free on that disk", humanBytes(free))
+			if d.need <= free {
+				why += fmt.Sprintf(": the last %s stays free, so that the computer goes on working", humanBytes(diskKeep))
+			}
+			return why + "."
 		}
 	}
 	return ""
+}
+
+// mayTake is how much may be put on the disk a place is on, and what's free there. This computer's own keeps some
+// of that free; another one, a stick say, is the person's to fill.
+func mayTake(at string) (most, free int64) {
+	free = diskFreeBytes(at)
+	if otherDevice(homeDir(), at) {
+		return free, free
+	}
+	return max(free-diskKeep, 0), free
 }
 
 // ---------- the question ----------
@@ -1623,16 +1654,16 @@ func archiveTop(full string) (top string) {
 
 // unzip takes an archive out into a hidden folder beside its place first, so half an archive never shows.
 func (p *filePlan) unzip(ctx context.Context, s *fileStep) error {
-	free := diskFreeBytes(filepath.Dir(s.to))
+	most, free := mayTake(filepath.Dir(s.to))
 	if free <= 0 {
-		free = 1 << 40
+		most = 1 << 40
 	}
 	part := partName(s.to)
 	if err := os.Mkdir(part, 0o755); err != nil {
 		return err
 	}
 	defer os.RemoveAll(part)
-	u, err := unpackInto(ctx, s.from, part, max(free-diskKeep, 0), func(name string) string {
+	u, err := unpackInto(ctx, s.from, part, most, func(name string) string {
 		if p.ts.notesFileRefused(name) != "" {
 			return "agents would read it as your notes"
 		}
