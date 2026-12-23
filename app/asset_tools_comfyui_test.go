@@ -37,6 +37,9 @@ func newComfyInstall(t *testing.T) *installRig {
 	for row, ms := range old {
 		for i, m := range ms {
 			b := filler(40_000+1000*i, byte(len(row)*16+i))
+			if same := r.host.files[m.Repo+"/"+m.Rev+"/"+m.Path]; same != nil { // two rows bring it
+				b = same
+			}
 			r.host.files[m.Repo+"/"+m.Rev+"/"+m.Path] = b
 			m.Size, m.SHA256 = int64(len(b)), sha256Hex(b)
 			comfyModels[row] = append(comfyModels[row], m)

@@ -1,7 +1,14 @@
-"""Writes the table of ComfyUI nodes the tests hold the Heads' workflows to, out of ComfyUI's source as text (Python's own
-parser: nothing of it is imported or run).  table.py <ComfyUI folder> <version> <out.json> <node type>..."""
+"""Writes the table of ComfyUI nodes that the tests hold the picture-edit and songs Heads' workflows to
+(comfyui-nodes-<version>.json), out of ComfyUI's source as text: Python's own parser reads it, and nothing of it is imported
+or run. Again when Chimera installs another ComfyUI (comfyCommit in asset_tools_comfyui.go), or a workflow uses another node:
+
+  python3 comfyui_nodes.py <a ComfyUI folder at that commit> <its version> <that commit> comfyui-nodes-<version>.json
+"""
 import ast, json, os, re, sys
-root, version, out, want = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+HERE = os.path.dirname(os.path.abspath(__file__))
+root, version, commit, out = sys.argv[1:5]
+want = sorted({n["class_type"] for h in ("picture-edit", "songs") for f in os.listdir(os.path.join(HERE, "..", "builtin-heads", h, "workflows"))
+               for n in json.load(open(os.path.join(HERE, "..", "builtin-heads", h, "workflows", f), encoding="utf-8")).values()})
 
 
 def value(node, names):
@@ -141,6 +148,6 @@ for path in files:
 missing = [w for w in want if w not in table]
 assert not missing, missing
 with open(out, "w") as f:
-    f.write('{\n  "_": "What ComfyUI %s takes at each node the songs and picture-edit Heads use, read out of its source (the file and line in \\"from\\"): the names, kinds, limits and choices of its inputs, and what comes out. testdata/fake_comfyui_main.py refuses a workflow that isn\'t so, as ComfyUI does (validate_inputs in execution.py).",\n' % version)
+    f.write('{\n  "_": "What ComfyUI %s (commit %s) takes at each node the songs and picture-edit Heads use, read out of its source by comfyui_nodes.py (the file and line in \\"from\\"): the names, kinds, limits and choices of its inputs, and what comes out. testdata/fake_comfyui_main.py refuses a workflow that isn\'t so, as ComfyUI does (validate_inputs in execution.py).",\n' % (version, commit))
     f.write(",\n".join("  %s: %s" % (json.dumps(k), json.dumps(table[k], ensure_ascii=False)) for k in sorted(table)) + "\n}\n")
 print(len(table), "nodes")

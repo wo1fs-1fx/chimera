@@ -15,10 +15,11 @@ TRIM = re.compile(r"\b(?:trim|cut|crop|remove|drop|skip|chop|take)\b(?: off| out
 MORE = re.compile(r"\b" + _N + r"[ -]*(?P<unit>seconds?|secs?|s|minutes?|mins?) (?P<way>longer|shorter|more|less)\b|\badd (?:another )?(?P<n2>\d+)\s*(?P<unit2>seconds?|secs?|s|minutes?|mins?)\b", re.I)
 LONGER = re.compile(r"\b(?:longer|extend(?:ed)?|lengthen)\b", re.I)
 SHORTER = re.compile(r"\b(?:shorter|shorten|cut it down|trim(?: it)?|cut it short)\b", re.I)
-SPEED = re.compile(r"\b(?P<pc>\d{1,3}) ?(?:%|percent) (?P<way>faster|slower)\b|\b(?P<way2>speed|slow)(?: it| the song| this)? (?:up|down) (?:by )?(?P<pc2>\d{1,3}) ?(?:%|percent)|\b(?P<twice>twice as fast|double[- ]time)\b|\b(?P<half>half (?:the )?speed|half as fast|half[- ]time)\b|\b(?P<up>faster|quicker|speed(?:ed)?(?: it| the song| this)? up|sped up|pick up the (?:pace|tempo)|more up-?tempo)\b|\b(?P<down>slower|slow(?:ed)?(?: it| the song| this)? down|slowed)\b", re.I)
+SPEED = re.compile(r"\b(?P<pc>\d{1,3}) ?(?:%|percent) (?P<way>faster|slower)\b|\b(?P<way2>speed|slow)(?: it| the song| this)? (?:up|down) (?:by )?(?P<pc2>\d{1,3}) ?(?:%|percent)|\b(?P<twice>twice as fast|double[- ]time)\b|\b(?P<times>\d(?:[.,]\d+)?|two|three|four) times (?:as fast|faster|the speed)\b|\b(?P<half>half (?:the )?speed|half as fast|half[- ]time)\b|\b(?P<up>faster|quicker|speed(?:ed)?(?: it| the song| this)? up|sped up|pick up the (?:pace|tempo)|more up-?tempo)\b|\b(?P<down>slower|slow(?:ed)?(?: it| the song| this)? down|slowed)\b", re.I)
 PITCH = re.compile(r"\b(?:(?P<way>up|down)\s+(?:by )?" + _N + r"?\s*(?P<unit>semi-?tones?|half[- ]steps?|whole[- ]steps?|(?:whole )?tones?|octaves?)|" + _N.replace("?P<n>", "?P<n3>") + r"\s*(?P<unit3>semi-?tones?|half[- ]steps?|whole[- ]steps?|tones?|octaves?) (?P<way3>higher|lower|up|down)|"
                    r"(?:pitch|transpose)(?: it| the song| this)? (?P<way4>up|down)|(?P<way5>higher|lower) (?:pitch|key))\b", re.I)
 LOUD = re.compile(r"^\W*(?:(?:can|could) you )?(?:please )?(?:make|turn) (?:it|the song|this|the volume) (?:a (?:bit|little) |much |way )?(?P<way>louder|quieter|softer|up|down)\b\W*(?:please)?\W*$", re.I)
+LOOP = re.compile(r"\b(?:make|turn|have|let|can|could) (?:it|this|the song|that) (?:into )?(?:a )?(?:seamless(?:ly)? |perfect(?:ly)? |endless(?:ly)? )?loop(?:s|able|ing)?\b|\b(?:seamless|perfect|endless)(?:ly)? loop(?:s|ed|ing)?\b|^\W*loop (?:it|this|the song)\b", re.I)
 AGAIN = re.compile(r"\b(?:again|another (?:one|version|take|try|go|attempt|song like (?:it|that))|(?:a |one )?different (?:one|version|take|melody|tune)|new (?:version|take|melody|tune)|try again|one more|re-?roll|regenerate(?: it)?|redo it|remake it)\b", re.I)
 WORDS = re.compile(r"\b(?:(?:new|other|different|better|change the|rewrite the|replace the|swap the) (?:lyrics|words|text)|(?:lyrics|words) (?:to be |should be |that are )?about|sing(?:s|ing)? about|(?:make|have) (?:it|the (?:song|lyrics|words)) (?:be )?about|instead of (?:singing|the (?:words|lyrics)))\b", re.I)
 _FILL = set("""a an the it its this that these those song songs music track tune version one and or but also then now just please pls can could would you u i me my we us make made making turn turned do does have has get give let want need like to be is of in on at for with as so too very more less much bit little
@@ -64,7 +65,7 @@ def steps_to(was, to):
 
 def read(words, was):
     """What the words ask of a song. was: {"seconds", "bpm", "key", "sung" (None: nobody knows)}. What comes back holds
-    only what's asked: part (one part of it alone), trim [from, to], seconds, speed, semitones, key, gain (dB), fade {in, out},
+    only what's asked: part (one part of it alone), loop, trim [from, to], seconds, speed, semitones, key, gain (dB), fade {in, out},
     sung, again, lyrics (their own words), about (new words), style (True: something else about how it sounds)."""
     out, own = {}, ""
     own, words = w.own_lyrics(words)
@@ -87,6 +88,8 @@ def read(words, was):
         n = _secs(m.group("n"), m.group("unit"))
         out["trim"] = [n, length] if m.group("which").lower() == "first" else [0, length - n]
         took(m)
+    if LOOP.search(left):
+        return {"loop": True}
     if PART.search(left):
         return {"part": True}
     m = MORE.search(left)
@@ -117,6 +120,8 @@ def read(words, was):
         if m.group("pc") or m.group("pc2"):
             up = (m.group("way") or m.group("way2")).lower() in ("faster", "speed")
             out["speed"] = 1 + (1 if up else -1) * float(m.group("pc") or m.group("pc2")) / 100
+        elif m.group("times"):
+            out["speed"] = w._num(m.group("times"))
         elif m.group("twice") or m.group("half"):
             out["speed"] = 2.0 if m.group("twice") else 0.5
         elif m.group("up"):

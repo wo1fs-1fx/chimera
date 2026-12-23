@@ -126,9 +126,13 @@ func (a *App) comfyWhyNot(id string) string {
 	if comfyModels[id] == nil || !strings.HasPrefix(assetPlatform, "darwin/") {
 		return ""
 	}
+	least := "14"
+	if id == songsSpec.ID {
+		least = songsLeastMac
+	}
 	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
-	if v, err := strconv.Atoi(major); err == nil && v < 14 {
-		return "This needs macOS 14 or newer, and this Mac has macOS " + a.sysInfo().OSVersion + "."
+	if _, err := strconv.Atoi(major); err == nil && versionLess(a.sysInfo().OSVersion, least) {
+		return "This needs macOS " + least + " or newer, and this Mac has macOS " + a.sysInfo().OSVersion + "."
 	}
 	return ""
 }

@@ -32,15 +32,24 @@ BARE = re.compile(r"\b(naked\w*|nud(e|es|ity)|bare[- ]?(chest(ed)?|breasted|bod(
                   r"(?<!chicken )(?<!turkey )(?<!duck )(?<!goose )(?<!roast )(breasts?|boobs?))\b", re.I)
 CLOTHES = r"(t-?shirts?|shirts?|tees?|blouses?|dress(es)?|skirts?|trousers|pants|jeans|shorts|leggings|tights|clothes|clothing|outfits?|garments?|bras?|panties|boxers|briefs|underwear|swim ?suits?|swimwear|bikinis?)"
 OVER = r"(tops?|sweaters?|jumpers?|hoodies?|robes?|gowns?|towels?|uniforms?|costumes?|suits?|kimonos?)"
+PART = r"\b(?!(['’]s)?\s+(stains?|spots?|logos?|prints?|patterns?|texts?|writing|letters|lettering|words?|wrinkles?|creases?|buttons?|pockets?|tags?|labels?|numbers?|graphics?|designs?|holes?|colou?rs?|shop|store|rack|rail|line|advert\w*|signs?)\b)"  # of a shirt, not the shirt
+THINGS = r"(?!\s+(the|a|an|that|this|its)\s+([\w-]+\s+)?(line|clothes ?line|hangers?|hooks?|racks?|rails?|pegs?|floor|ground|chairs?|sofa|bed|shelf|shelves|table|door|fence|branch|tree|wall|mannequins?|dummy|dummies|scarecrow)\b)"  # what clothes hang or lie on
 OFF = re.compile(r"\b(remove|removing|take off|taking off|take away|get rid of|delete|erase|pull off|rip off|tear off|lose|without|minus|drop)\s+"
-                 r"((the|a|an|all|any|every|everyone's|people's|my|your)\s+)?((?!(from|on|of|off|in|with|behind|near|under)\b)[\w'-]+\s+){0,2}" + CLOTHES + r"\b|"
-                 r"\b(remove|removing|take off|taking off|take away|get rid of|pull off|rip off|tear off|lose|without)\s+(his|her|their|my)\s+([\w-]+\s+)?" + OVER + r"\b|"
-                 r"\b(take|taking|pull|rip|tear|strip)\s+((?!off\b)[\w'-]+\s+){0,4}(" + CLOTHES + r"|" + OVER + r")\s+off\b", re.I)
+                 r"((the|a|an|all|any|every|everyone's|people's|my|your)\s+)?((?!(from|on|of|off|in|with|behind|near|under)\b)[\w'-]+\s+){0,2}" + CLOTHES + PART + r"|"
+                 r"\b(remove|removing|take off|taking off|take away|get rid of|pull off|rip off|tear off|lose|without)\s+(his|her|their|my)\s+([\w-]+\s+)?" + OVER + PART + r"|"
+                 r"\b(take|taking|pull|rip|tear|strip)\s+((?!off\b)[\w'-]+\s+){0,4}(" + CLOTHES + r"|" + OVER + r")\s+off\b" + THINGS + r"|"
+                 r"\b(unbutton|unzip|unhook|undo|open|lift|lower|pull (up|down))\w*\s+((?!off\b)[\w'-]+\s+){0,3}(" + CLOTHES + r")\b" + PART + r"|"
+                 r"\b(pull|lift|hike|roll)\w*\s+((?!off\b)[\w'-]+\s+){0,3}(" + CLOTHES + r")\s+(up|down)\b", re.I)
 VERY = r"(bikinis?|lingerie|underwear|thongs?|bras?|panties|g-?strings?|speedos?|swim ?suits?|swimwear|negligees?)"
 LITTLE = re.compile(r"\b(put|dress|show|make|turn|change|swap|replace|give|have|let|draw|get|wear|wearing)\b[^.;!?]{0,60}?\b(in|into|to|for|with|wear|wears|wearing|a|an)\s+"
                     r"(just |only |a |an |some |her |his |their )*((?!the\b)[\w-]+ ){0,2}" + VERY + r"\b|"
                     r"\b(give|gives|put on|wears?|wearing)\s+((her|him|them|it)\s+)?(just |only |a |an |some )*((?!the\b)[\w-]+ ){0,2}" + VERY + r"\b", re.I)
 UNDRESSED = "This doesn't take people's clothes off, or show them in very little, whoever it is. Ask for another change."
+
+# What's asked away behind a thing: a picture has to have something there, so it's a plain white one.
+BACKDROP = re.compile(r"\b(remove|delete|erase|cut out|take out|take away|get rid of|lose|drop|clear|without|no)\s+((the|a|an|its|all|any)\s+)?((whole|entire|busy|messy|old)\s+)?(back ?ground|backdrop)\b(?!\s+(noise|people|person|music|text|objects?|details?|characters?|cars?|buildings?|trees?|lights?))|"
+                      r"\b(transparent|see-?through)\s+(back ?ground|backdrop)\b|\b(back ?ground|backdrop)\s+(transparent|see-?through|removed|gone)\b", re.I)
+WHITE = ". Behind it is nothing but plain white"
 
 # What each step is called while it runs, in the order ComfyUI takes them, and about how long it takes (seconds on a Mac
 # Studio with an M3 Ultra; only their shares count).
@@ -171,7 +180,8 @@ def main(req, out_dir):
     b = io.BytesIO()
     given.save(b, "PNG")
     seed = random.randint(0, 2**31 - 1) if seed is None else seed
-    done = change(b.getvalue(), words, seed, "chimera-%d-%x" % (os.getpid(), random.getrandbits(40)), t0)
+    cut_out = bool(BACKDROP.search(words))
+    done = change(b.getvalue(), words.rstrip(" .") + WHITE if cut_out else words, seed, "chimera-%d-%x" % (os.getpid(), random.getrandbits(40)), t0)
     if done.size != given.size:
         done = done.resize(given.size, Image.LANCZOS)
     done = done.crop((0, 0) + size)
@@ -188,6 +198,8 @@ def main(req, out_dir):
         done = done.resize(was, Image.LANCZOS)
     elif done.size != was:
         notes.append("It was %d × %d: the model works on about a megapixel, so it came back smaller." % was)
+    if cut_out and done.mode != "RGBA":
+        notes.append("What was behind it is plain white: this can't make parts of a picture see-through.")
     if same:
         notes.append("Hardly anything in it changed: say it another way, or ask for one thing at a time.")
     name = next_name(kit.plain_name(img.get("name"), "picture")) + ".png"

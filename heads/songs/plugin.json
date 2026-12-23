@@ -5,8 +5,8 @@
   "version": "0.1.0",
   "summary": "Makes a song or a piece of music from words, sung or instrumental, up to five minutes, as an MP3, and new versions of a song: another style, other words, faster or slower, shorter or longer, another key. ACE-Step 1.5, on this computer's GPU.",
   "when_to_use": "Someone asks to make, compose, generate, sing or write a song, music, a track, a beat, a tune, a melody, a rap, a jingle, a theme or a soundtrack; or to change a song it made (another style, other lyrics, singing, instrumental, faster, slower, shorter, longer, another take).",
-  "when_not_to_use": "Playlists, recommendations, poems, stories, videos, speech, questions about music. (Redoing one part of a song and leaving the rest as it is, such as its chorus, isn't something it can do.)",
-  "tags": ["song", "music", "track", "beat", "tune", "melody", "instrumental", "singing", "vocals", "lyrics", "rap", "soundtrack", "jingle", "theme", "lofi", "remix", "mp3", "compose", "ace-step"],
+  "when_not_to_use": "Playlists, songs to recommend, poems, stories, speech, questions about music. (Videos are for a video Head, and redoing one part of a song and leaving the rest as it is, such as its chorus, isn't something it can do.)",
+  "tags": ["song", "music", "track", "beat", "tune", "melody", "instrumental", "singing", "vocals", "lyrics", "rap", "soundtrack", "jingle", "theme", "ballad", "lullaby", "anthem", "lofi", "hip hop", "techno", "dubstep", "synthwave", "jazz", "orchestral", "bpm", "remix", "mp3", "compose", "ace-step"],
   "task_kinds": ["music-generation"],
 
   "accepts": ["audio/mpeg", "audio/wav", "audio/flac", "audio/ogg", "audio/mp4", "audio/aiff"],

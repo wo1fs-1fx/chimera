@@ -21,9 +21,9 @@ import (
 	"strings"
 )
 
-// Neither row is in the app until a real run has shown that it works: .claude/real-app-work/tools/try-songs-and-pictures.py
-// makes one, through the row's own button, and measures what comes out. Then its line here becomes true, and nothing else
-// has to change. Until then there's no row, no button, no install, and the Head isn't written anywhere.
+// Neither row is in the app until a real run has shown that it works: installed through its own button in a copy of
+// Chimera, its examples run one at a time, and what comes out looked at and measured. Then its line here becomes true, and
+// nothing else has to change. Until then there's no row, no button and no install, and its Head isn't written anywhere.
 const (
 	editTried  = false
 	songsTried = false
@@ -55,6 +55,11 @@ func rowsShown(all []assetToolSpec) []assetToolSpec {
 func comfyHeads() []string {
 	return slices.DeleteFunc([]string{"trellis-3d", "room-3d", editSpec.Head, songsSpec.Head}, headOff)
 }
+
+// songsLeastMac is the oldest macOS songs are made on: PyTorch refuses the last steps from what ACE-Step makes to sound
+// (transposed convolutions over more than 65,536 samples) on a Mac older than that (PyTorch 2.15,
+// aten/src/ATen/native/mps/operations/Convolution.mm, mps_convolution_backward_input).
+const songsLeastMac = "15.1"
 
 const (
 	comfyACE   = "Comfy-Org/ACE-Step-1.5"

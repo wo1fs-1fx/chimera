@@ -87,10 +87,15 @@ def _reply(model, system, user, schema, thinks, seed, was_up):
     for think in ([False, "low", None] if thinks else [None]):  # one can't stop thinking, another takes no such word
         b = dict(body, think=think) if think is not None else body
         try:
-            return json.loads(_ask("/api/chat", b, timeout=420)["message"]["content"])
+            said = _ask("/api/chat", b, timeout=420)["message"]["content"]
         except urllib.error.HTTPError as e:
             if e.code != 400 or think is None:
                 raise
+            continue
+        try:
+            return json.loads(said)
+        except ValueError:
+            return {}  # cut off, or no JSON at all: it's asked once more
     return {}
 
 

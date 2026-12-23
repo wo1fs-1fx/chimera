@@ -3,10 +3,10 @@
   "id": "picture-edit",
   "name": "FLUX.2 klein picture changes",
   "version": "0.1.0",
-  "summary": "Changes a picture the way the words ask and keeps the rest of it: another style, another time of day or weather, something added, removed, replaced, moved or in another colour. FLUX.2 klein 4B, on this computer's GPU.",
+  "summary": "Changes a picture the way the words ask and keeps the rest of it: another style, another time of day or weather, brighter or darker, something added, removed, replaced, moved or in another colour. FLUX.2 klein 4B, on this computer's GPU.",
   "when_to_use": "Someone asks to change a picture: add, remove, replace, recolour or restyle something in it (\"make it night\", \"remove the lamp\", \"add a goblin driving it\", \"make the car blue\", \"turn it into a watercolour\", \"give him a hat\", \"change the background\").",
   "when_not_to_use": "3D models, meshes, videos, questions about a picture, upscaling. (Pictures from words alone go to a Head that draws.)",
-  "tags": ["edit", "change", "add", "remove", "replace", "erase", "recolour", "recolor", "colour", "color", "restyle", "style", "painting", "watercolour", "watercolor", "drawing", "sketch", "cartoon", "photo", "background", "night", "winter", "snow", "retouch", "flux", "klein"],
+  "tags": ["edit", "change", "add", "remove", "replace", "erase", "recolour", "recolor", "colour", "color", "restyle", "style", "new look", "painting", "watercolour", "watercolor", "oil painting", "pencil drawing", "sketch", "cartoon", "comic", "anime", "pixel art", "photo", "background", "text", "sky", "night", "sunset", "winter", "snow", "rain", "hair", "hat", "wear", "retouch", "flux", "klein"],
   "task_kinds": ["image-editing"],
 
   "accepts": ["image/png", "image/jpeg", "image/webp"],

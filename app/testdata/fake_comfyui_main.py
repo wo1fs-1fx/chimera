@@ -8,7 +8,8 @@ What it's told to do is in standin.json beside it:
   "strict"  it refuses a workflow that ComfyUI 0.47.2 would refuse, by the table of its nodes beside it
             (comfyui-nodes-0.47.2.json), and one with a node or an input that isn't in there (STANDIN_STRICT=1 does the same)
   "gives"   a file: the picture SaveImage gives back, when it's there
-  "sound"   "silent" or "silent once": what SaveAudio gives back, instead of a made-up tune as long as was asked for
+A song is a made-up tune in the tempo and of the length it was asked for: a silent one when its style says "silent", or
+"silent once" and its seed is even.
 A job's workflow is ComfyUI's; a node of class TestJob says how it goes: {"seconds", "stuck" (it ignores a stop),
 "fail" (words), "die" (words, and all of it ends)}. What it was asked and what it was started with is at GET /seen.
 """
@@ -245,9 +246,8 @@ def work(number, pid, wf, extra):
                     SEEN.append(["words", f.read()])
         elif kind == "SaveAudio":
             get = lambda c: next(d["inputs"] for d in wf.values() if d["class_type"] == c)
-            t, silent = get("TextEncodeAceStepAudio1.5"), TOLD.get("sound") == "silent" or TOLD.get("sound") == "silent once"
-            if TOLD.get("sound") == "silent once":
-                TOLD["sound"] = ""
+            t = get("TextEncodeAceStepAudio1.5")
+            silent = "silent" in t["tags"] and ("silent once" not in t["tags"] or t["seed"] % 2 == 0)
             out[node] = {"audio": [save(inputs["filename_prefix"], ".flac", wav(get("EmptyAceStep1.5LatentAudio")["seconds"], t["bpm"], t["seed"], silent))]}
         elif kind == "SaveImage" and TOLD.get("gives") and os.path.isfile(TOLD["gives"]):
             with open(TOLD["gives"], "rb") as f:

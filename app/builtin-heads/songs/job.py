@@ -27,6 +27,8 @@ SAD = {"sad", "dark", "melancholic", "melancholy", "moody", "haunting", "eerie",
 NOBODY = "It's in that style, said in general words: no artist's voice, no real song's tune and none of its words are copied."
 ONE_PART = ("This can't change one part of a song and leave the rest as it is: ACE-Step in ComfyUI plays the whole song again. Ask for a new version of all of it "
             "(“as jazz”, “sing about the sea instead”, “another take”), or have it cut shorter, played faster or slower, or in another key.")
+LOOP = ("This can't make a song that goes round without a gap: it has a beginning and an end. A game or a page can play it again and again, "
+        "and it can be cut shorter here, or fade out at its end.")
 WHAT = "Say what the song should be like: a style, a mood, what it's about, how long: “a sad piano ballad about the sea, two minutes”."
 WHAT_ELSE = "Say what should be different in it: another style (“as jazz”), other words, faster or slower, shorter or longer, another key, or another take."
 
@@ -222,6 +224,8 @@ def changed_song(text, img, seed, t0):
     ask = changes.read(text, {"seconds": length, "bpm": song["bpm"], "key": song["key"] if made else None, "sung": song["sung"] if made else None})
     if ask.get("part"):
         raise kit.Sorry(ONE_PART)
+    if ask.get("loop"):
+        raise kit.Sorry(LOOP)
     if not ask:
         raise kit.Sorry(WHAT_ELSE)
     notes, did, named = [], [], False
@@ -308,13 +312,14 @@ def changed_song(text, img, seed, t0):
 # ---------- the reply ----------
 
 def reply(song, x, notes, did, took, name, showed):
-    """What the person reads: what it is, who wrote its words, and the words."""
+    """What the person reads: what it is, and its words with who wrote them. (A change that keeps a song's words doesn't
+    show them again.)"""
     head = "**%s**%s: %s long, %d BPM in %s" % (re.sub(r"[*_`\[\]<>]", "", song["title"]), " (%s)" % ", ".join(did) if did else "", pretty(sound.seconds(x)), song["bpm"], song["key"])
     head += ". ACE-Step 1.5 made it in %s (seed %d)." % (took, song["seed"]) if showed else "."
     out = [" ".join([head] + notes)]
-    if showed and song["lyrics"]:
+    if showed and song["lyrics"] and song["by"]:
         by = song["by"]
-        out.append("It sings your words." if by == "you" else "%s wrote its words:" % by if by else "Its words:")
+        out.append("It sings your words." if by == "you" else "%s wrote its words:" % by)
         if by != "you":
             out.append("\n".join("> " + (re.sub(r"([\\`*_<>])", r"\\\1", line) + "  " if line.strip() else "") for line in song["lyrics"].splitlines()))
     return "\n\n".join(out)

@@ -773,7 +773,9 @@ func TestAssetToolRoutes(t *testing.T) {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
 	for _, v := range list {
-		ids = append(ids, v.ID)
+		if v.ID != "edit" && v.ID != "songs" { // those two stay out until they've been tried (asset_tools_songs_test.go)
+			ids = append(ids, v.ID)
+		}
 	}
 	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender chimera3d rembg" {
 		t.Fatalf("list: %v", ids)
@@ -790,7 +792,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 8 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != len(list) {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }
