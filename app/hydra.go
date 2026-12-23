@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -1264,7 +1265,21 @@ func (t *TaskManager) finish(run *taskRun) {
 	}
 	run.subs = map[chan taskEvent]struct{}{}
 	run.mu.Unlock()
-	t.save(run, true)
+	t.keep(run, false)
+}
+
+// keep writes a finished task into its chat. When the chat can't be written (a full disk) it's tried again until it can,
+// as a reply is (saveResult in chat.go): a window has it meanwhile, and quitting asks first.
+func (t *TaskManager) keep(run *taskRun, again bool) {
+	err := t.save(run, true)
+	if err != nil && !again {
+		log.Printf("saving task %s: %v", run.id, err)
+	}
+	if notWritten(err) && !errors.Is(err, os.ErrNotExist) {
+		t.app.notify()
+		time.AfterFunc(saveAgainIn, func() { t.keep(run, true) })
+		return
+	}
 	run.mu.Lock()
 	run.kept = true
 	run.mu.Unlock()
@@ -1276,8 +1291,8 @@ func (t *TaskManager) finish(run *taskRun) {
 	})
 }
 
-// save writes the task into its chat message.
-func (t *TaskManager) save(run *taskRun, final bool) {
+// save writes the task into its chat message. A finished one's trouble is keep's to tell of.
+func (t *TaskManager) save(run *taskRun, final bool) error {
 	run.mu.Lock()
 	rec := run.snapshot()
 	content := run.final.String()
@@ -1342,7 +1357,8 @@ func (t *TaskManager) save(run *taskRun, final bool) {
 			}
 		}
 	})
-	if err != nil {
+	if err != nil && !final {
 		log.Printf("saving task %s: %v", run.id, err)
 	}
+	return err
 }
