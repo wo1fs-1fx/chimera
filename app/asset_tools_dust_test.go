@@ -555,7 +555,26 @@ func TestDustsPins(t *testing.T) {
 		}
 	}
 	if os.Getenv("CHIMERA_TEST_NET") != "1" {
-		t.Skip("looks at pages on Hugging Face; CHIMERA_TEST_NET=1 runs it")
+		t.Skip("looks at pages on Hugging Face and asks GitHub for sizes; CHIMERA_TEST_NET=1 runs it")
+	}
+	// Every address answers, with the size it should have (a HEAD, so nothing is downloaded).
+	head := func(url string, size int64) {
+		resp, err := http.Head(url)
+		if err != nil {
+			t.Errorf("%s: %v", url, err)
+			return
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || size > 0 && resp.ContentLength != size {
+			t.Errorf("%s says %d, %d bytes, want %d", url, resp.StatusCode, resp.ContentLength, size)
+		}
+	}
+	head(githubBase+dustArchivePath, llamaSize)
+	head(codeloadBase+"/"+sand3dRepo+"/tar.gz/"+sand3dCommit, 0) // GitHub doesn't say how big it is before it's made
+	for _, m := range dustModels {
+		for _, f := range m.files.Files {
+			head(m.files.url(f), f.Size)
+		}
 	}
 	for _, m := range dustModels {
 		for _, f := range m.files.Files {

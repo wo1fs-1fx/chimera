@@ -210,14 +210,14 @@ func TestRealBlenderBuildsWhatDustWrites(t *testing.T) {
 	// in the air is written again too; one that isn't Python is.
 	b.program("tractor_wont", "tractor_apart", "tractor")
 	res := a.runPlugin(context.Background(), "s", dustHead, dustAsk("a red toy tractor"), nil)
-	for _, want := range []string{"Dust wrote it 3 times (try 1 didn't build (ValueError: fillet: 6 on the edges 'top' of 'hood'", "its line 33", "try 2 came out in 3 pieces that don't touch", "the model here is from try 3."} {
+	for _, want := range []string{"Dust wrote it 3 times (try 1 didn't build (ValueError: fillet: 6 on the edges 'top' of 'hood'", ", on its line 33); try 2 came out in 3 pieces that don't touch", "the model here is from try 3."} {
 		if !res.OK || !strings.Contains(res.Summary, want) {
 			t.Errorf("it doesn't say %q: %+v", want, res.Summary+res.Error)
 		}
 	}
 	b.program("import sand3d as s3d\n\ndef stool(:\n    pass\n", "import sys\nsys.exit(0)\n", "import sand3d as s3d\nx = 1\n")
 	res = a.runPlugin(context.Background(), "s", dustHead, dustAsk("a stool"), nil)
-	for _, want := range []string{"try 1 didn't build (SyntaxError: ", "try 2 didn't build (SystemExit: 0 (its line 2: sys.exit(0)))", "try 3 didn't build (the program built nothing to see (no mesh with any vertices))"} {
+	for _, want := range []string{"try 1 didn't build (SyntaxError: ", "try 2 didn't build (SystemExit: 0, on its line 2)", "try 3 didn't build (the program built nothing to see (no mesh with any vertices))"} {
 		if res.OK || !strings.Contains(res.Error, want) {
 			t.Errorf("it doesn't say %q: %+v", want, res.Error)
 		}

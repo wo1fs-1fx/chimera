@@ -565,6 +565,15 @@ def build(program, work, name, cache, span, k, built=None):
     return facts, None, stage
 
 
+def in_short(why, most=150):
+    """Why a program didn't build, for a reply: what Python said, cut at a word when it's long, and the line it's about
+    (build.py puts that line's own words after it, which would make a reply hard to read)."""
+    said, line = re.match(r"(.*?)(?: \(its line (\d+)(?:: .*)?\))?$", " ".join(why.split())).groups()
+    if len(said) > most:
+        said = said[:most].rsplit(" ", 1)[0].rstrip(" ,;:([—-") + "…"
+    return said + (", on its line " + line if line else "")
+
+
 # A request for several things, whose pieces needn't touch ("a set of three bowls").
 SEVERAL = re.compile(r"\b(?:set|pair|collection|group|kit|stack|pile|row|couple) of\b|\b(?:two|three|four|five|six|seven|eight|nine|ten|\d+) (?:separate |loose |matching )?\w+s\b", re.I)
 
@@ -654,7 +663,7 @@ def run(req, out_dir):
                 server.stop()  # whatever comes of it, nothing more is written
             facts, why, stage = build(program, work, name, cache, (top - 0.12 / tries, top), k, enough)
             if why is not None:
-                tried.append((k, "didn't build (%s)" % why[:240] if not why.startswith("it took") else why[3:]))
+                tried.append((k, "didn't build (%s)" % in_short(why) if not why.startswith("it took") else why[3:]))
                 continue
             n = facts.get("pieces") or 1
             if best is None or n < best[0]:
