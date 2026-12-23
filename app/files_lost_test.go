@@ -125,7 +125,7 @@ func TestNothingIsLostAndAllOfItComesBack(t *testing.T) {
 					t.Fatalf("%s is lost\n%s\n%s", p, asked, res)
 				}
 			}
-			if b.a.undos().newest(b.ts.permits.chat).ID == "" {
+			if b.newest().ID == "" {
 				if d := treesDiffer(before, after); len(d) > 0 {
 					t.Fatalf("no undo is kept, and %q\n%s\n%s", d, asked, res)
 				}

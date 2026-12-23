@@ -77,11 +77,11 @@ func (a *App) handleSaveFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"folder": folder, "made": made, "results": saveChatFiles(folder, req.Files, req.Dry)})
+	writeJSON(w, 200, map[string]any{"folder": folder, "made": made, "results": a.saveChatFiles(folder, req.Files, req.Dry)})
 }
 
 // saveChatFiles saves files into folder (or, dry, says what saving would do).
-func saveChatFiles(folder string, files []saveFile, dry bool) []saveResult {
+func (a *App) saveChatFiles(folder string, files []saveFile, dry bool) []saveResult {
 	out := make([]saveResult, len(files))
 	root := ""
 	if folder != "" {
@@ -171,7 +171,7 @@ func saveChatFiles(folder string, files []saveFile, dry bool) []saveResult {
 		case exists && !f.Replace:
 			res.Status, res.Reason = "skipped", "a different file has that name"
 		default:
-			if err := writeReal(dst, []byte(content), mode); err != nil {
+			if err := a.savedOver(dst, func() error { return writeReal(dst, []byte(content), mode) }); err != nil {
 				res.Status, res.Reason = "failed", err.Error()
 			} else {
 				res.Status, res.Runs = "saved", mode&0o111 != 0
@@ -282,6 +282,8 @@ func writeReal(dst string, data []byte, mode os.FileMode) error {
 	return in.save(filepath.Base(dst), data, mode)
 }
 
+var staysWithIt = inItsPlace // tests play a system that has nothing of the kind
+
 func (h *heldFolder) save(name string, data []byte, mode os.FileMode) error {
 	tmp := ".chimera-save-" + randomID(6)
 	f, err := h.create(tmp, 0o600)
@@ -292,6 +294,11 @@ func (h *heldFolder) save(name string, data []byte, mode os.FileMode) error {
 	if e := f.Chmod(mode); err == nil && runtime.GOOS != "windows" { // it takes the file's name with its mode
 		err = e
 	}
+	var access []byte
+	if was, e := h.open(name); e == nil { // to its person it's the same file as before
+		access = staysWithIt(was, f)
+		was.Close()
+	}
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -300,8 +307,15 @@ func (h *heldFolder) save(name string, data []byte, mode os.FileMode) error {
 	}
 	if err != nil {
 		_ = h.remove(tmp)
+		return err
 	}
-	return err
+	if access != nil {
+		if now, e := h.open(name); e == nil {
+			setAccess(now, access)
+			now.Close()
+		}
+	}
+	return nil
 }
 
 func lineCount(b []byte) int {

@@ -752,7 +752,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 		t.Fatal("it isn't unzipped")
 	}
 	late := time.Now().Add(time.Minute)
-	for _, f := range []string{"site copy/.DS_Store", "site copy/in/.DS_Store", "Out/.DS_Store", "Out/site/.DS_Store"} {
+	for _, f := range []string{"site copy/.DS_Store", "site copy/in/.DS_Store", "site copy/in/._.DS_Store", "Out/.DS_Store", "Out/._.DS_Store", "Out/site/.DS_Store"} { // (a stick keeps one beside it)
 		p := b.put(chat+f, "Finder's")
 		for _, d := range []string{p, filepath.Dir(p)} {
 			if err := os.Chtimes(d, late, late); err != nil {
@@ -760,7 +760,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 			}
 		}
 	}
-	unzipped := b.a.undos().newest(b.ts.permits.chat).ID
+	unzipped := b.newest().ID
 	if u, err := b.a.undos().undo(context.Background(), unzipped); err != nil || u.Back != 1 || len(u.Not) != 0 {
 		t.Fatalf("the unzip: %+v %v", u, err)
 	}
@@ -776,7 +776,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 	}
 	srv := httptest.NewServer(b.a.handler())
 	defer srv.Close()
-	req, _ := http.NewRequest("POST", srv.URL+"/api/files-undo", strings.NewReader(`{"id": "`+b.a.undos().newest(b.ts.permits.chat).ID+`"}`))
+	req, _ := http.NewRequest("POST", srv.URL+"/api/files-undo", strings.NewReader(`{"id": "`+b.newest().ID+`"}`))
 	req.Header.Set("X-Chimera", "1")
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)

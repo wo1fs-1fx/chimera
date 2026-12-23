@@ -1015,14 +1015,15 @@ func resolved(p string) string {
 }
 
 // toolHome is the folder a program's own files live in (its .app bundle, or
-// the prefix above bin/), which may sit in a home folder.
+// the prefix above bin/), which may sit in a home folder. Of /bin itself it's
+// that: the whole disk is no program's.
 func toolHome(name string) string {
 	dir := filepath.Dir(resolved(name))
 	if i := strings.Index(dir, ".app/"); i >= 0 {
 		return dir[:i+4]
 	}
-	if filepath.Base(dir) == "bin" {
-		return filepath.Dir(dir)
+	if up := filepath.Dir(dir); filepath.Base(dir) == "bin" && up != filepath.Dir(up) {
+		return up
 	}
 	return dir
 }

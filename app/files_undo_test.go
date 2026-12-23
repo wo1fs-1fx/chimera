@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,6 +22,12 @@ func (b *deskBench) undoNow(id string) undone {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	return u
+}
+
+// newest is the chat's change that an undo is for.
+func (b *deskBench) newest() fileUndo {
+	u, _ := b.a.undos().newest(context.Background(), b.ts.permits.chat)
 	return u
 }
 
@@ -67,7 +75,7 @@ func TestUndoIsForTheFileItself(t *testing.T) {
 	b.put(chat+"invoice.pdf", "from the shop")
 	b.organize(`[{"do": "trash", "path": "invoice.pdf"}]`)
 	id := b.ts.lastUndo
-	at := b.a.undos().newest(b.ts.permits.chat).Steps[0].To
+	at := b.newest().Steps[0].To
 	os.Remove(at)
 	if err := os.WriteFile(at, []byte("a lawyer's"), 0o644); err != nil {
 		t.Fatal(err)
@@ -112,6 +120,97 @@ func TestUndoKnowsAFileSavedAsANewOne(t *testing.T) {
 	}
 	if u := b.undoNow(b.ts.lastUndo); u.Back != 1 || b.read(chatHome+"/letter.txt") != "dear Alex," {
 		t.Errorf("%s; it was made %v, and this one %v", u.words(), made, bornAt(st))
+	}
+}
+
+// savedAnew are the ways Chimera saves new words in a file that's there ("some words" at first).
+func (b *deskBench) savedAnew() map[string]func(rel string) {
+	tool := func(name string, args map[string]any) func(string) {
+		return func(rel string) {
+			args["path"] = rel
+			j, _ := json.Marshal(args)
+			b.call(name, string(j))
+		}
+	}
+	return map[string]func(string){
+		"write_file, replace": tool("write_file", map[string]any{"content": "all new\n", "mode": "replace"}),
+		"write_file, append":  tool("write_file", map[string]any{"content": "more\n", "mode": "append"}),
+		"edit_file":           tool("edit_file", map[string]any{"old_string": "some", "new_string": "SOME"}),
+		"edit_file, several":  tool("edit_file", map[string]any{"edits": []map[string]string{{"old_string": "some", "new_string": "SOME"}, {"old_string": "words", "new_string": "WORDS"}}}),
+		"Save files": func(rel string) {
+			b.a.saveChatFiles(b.folder, []saveFile{{Path: rel, Content: "from a reply\n", Replace: true}}, false)
+		},
+	}
+}
+
+// A file Chimera saved anew after it was sorted is still that file, and goes back with its new words; on a system that
+// doesn't say when a file was made too.
+func TestUndoKnowsAFileChimeraSavedAnew(t *testing.T) {
+	defer func(was func(was, now *os.File) []byte) { staysWithIt = was }(staysWithIt)
+	for _, says := range []bool{true, false} {
+		if !says {
+			staysWithIt = func(_, _ *os.File) []byte { return nil }
+		}
+		for how := range newDeskBench(t).savedAnew() {
+			b := newDeskBench(t)
+			b.put(chatHome+"/a.txt", "some words\n")
+			b.put(chatHome+"/b.txt", "other words\n")
+			b.organize(`[{"do": "move", "path": "*.txt", "to": "sorted/"}]`)
+			id := b.ts.lastUndo
+			b.savedAnew()[how]("sorted/a.txt")
+			now := b.read(chatHome + "/sorted/a.txt")
+			if u := b.undoNow(id); now == "some words\n" || u.words() != "Put back 2 things." || b.read(chatHome+"/a.txt") != now {
+				t.Errorf("%s (the system says when a file was made: %v): it held %q; %s", how, says, now, u.words())
+			}
+			b.have(chatHome, "a.txt", "b.txt", "notes.md")
+		}
+	}
+
+	// Sorted twice, and written on by its person too: each change goes back.
+	b := newDeskBench(t)
+	at := func(p string) string { return filepath.Join(b.folder, filepath.FromSlash(p)) }
+	b.put(chatHome+"/a.txt", "some words\n")
+	b.organize(`[{"do": "move", "path": "a.txt", "to": "one/"}]`)
+	first := b.ts.lastUndo
+	b.organize(`[{"do": "move", "path": "one/a.txt", "to": "two/"}]`)
+	second := b.ts.lastUndo
+	b.savedAnew()["edit_file"]("two/a.txt")
+	f, _ := os.OpenFile(at("two/a.txt"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("mine\n")
+	f.Close()
+	b.savedAnew()["write_file, append"]("two/a.txt")
+	for _, id := range []string{second, first} {
+		if u := b.undoNow(id); u.Back != 1 || len(u.Not) > 0 {
+			t.Errorf("sorted twice: %s", u.words())
+		}
+	}
+	if got := b.read(chatHome + "/a.txt"); got != "SOME words\nmine\nmore\n" {
+		t.Errorf("sorted twice: %q", got)
+	}
+
+	// Another file that has its name by then isn't it, nor one on another disk that has its number there.
+	b = newDeskBench(t)
+	b.put(chatHome+"/a.txt", "some words\n")
+	b.organize(`[{"do": "move", "path": "a.txt", "to": "sorted/"}]`)
+	id := b.ts.lastUndo
+	os.Rename(at("sorted/a.txt"), at("sorted/mine.txt"))
+	b.put(chatHome+"/sorted/a.txt", "some words of another\n")
+	st, err := os.Lstat(at("sorted/a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := fileNote{Size: 5, Time: time.Now(), No: numberOnDisk(st)}
+	if err := b.a.undos().keep(fileUndo{ID: "stick", Steps: []doneStep{{Do: "move", From: at("x.jpg"), To: "/Volumes/STICK/x.jpg", Is: &away}}}); err != nil {
+		t.Fatal(err)
+	}
+	b.savedAnew()["edit_file"]("sorted/a.txt")
+	if u := b.undoNow(id); u.Back != 0 || !strings.Contains(u.words(), "a.txt (something else has its name now)") || b.read(chatHome+"/sorted/a.txt") != "SOME words of another\n" {
+		t.Errorf("another one that's edited: %s", u.words())
+	}
+	var list []fileUndo
+	readKept(b.a.undos().path, &list)
+	if is := list[len(list)-1].Steps[0].Is; is.Size != 5 || is.No != away.No {
+		t.Errorf("one on another disk: %+v", is)
 	}
 }
 
@@ -239,6 +338,87 @@ func TestUndoSaysWhichChangeItIs(t *testing.T) {
 	}
 }
 
+// What's left of a change, a file the person has deleted since say, doesn't keep the one before it from being undone. They
+// may mean the later one, so they're asked; and when that can go back after all, it comes first.
+func TestAnUndoGoesOnToTheChangeBefore(t *testing.T) {
+	const undo = `[{"do": "undo"}]`
+	bench := func() *deskBench {
+		b := newDeskBench(t)
+		for _, n := range []string{"x.csv", "a.txt", "b.txt"} {
+			b.put(chatHome+"/"+n, n)
+		}
+		b.organize(`[{"do": "move", "path": "x.csv", "to": "tables/"}]`)
+		b.organize(`[{"do": "move", "path": "*.txt", "to": "sorted/"}]`)
+		return b
+	}
+	b := bench()
+	os.Remove(filepath.Join(b.folder, "sorted", "a.txt"))
+	if res, _, bad, asked := b.organize(undo); bad || len(asked) != 0 || res != "Undone: moved 2. Put back 1 thing. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+		t.Fatalf("the last: %s %+v", res, asked)
+	}
+	b.answer = "no"
+	res, shown, bad, asked := b.organize(undo)
+	if !bad || len(asked) != 1 || asked[0].Title != "Undo an earlier change to your files?" || !strings.HasPrefix(asked[0].Lines[0], "Moved 1, today at ") || asked[0].Lines[1] != "Changed after that: moved 2 (what's left of that can't go back now). That stays as it is." ||
+		!strings.HasSuffix(res, " What was changed last is something else (moved 2), and nothing more of that can go back now.") || shown != "Didn't undo an earlier change: you said no" {
+		t.Fatalf("a no: %s | %s | %+v", res, shown, asked)
+	}
+	b.have(chatHome, "tables/x.csv", "b.txt", "notes.md")
+	b.answer, b.ts.refused = "once", nil
+	if res, shown, bad, asked = b.organize(undo); bad || len(asked) != 1 || shown != "Undid an earlier change: put back 1 thing." || res != "Undone: moved 1. Put back 1 thing. What's left of a later change (moved 2) stays as it is: none of it can go back now." {
+		t.Fatalf("a yes: %s | %s | %+v", res, shown, asked)
+	}
+	b.have(chatHome, "x.csv", "b.txt", "notes.md")
+	// With none before it the last one is tried again, and says why.
+	if res, _, bad, asked = b.organize(undo); !bad || len(asked) != 0 || res != "Nothing was put back. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+		t.Fatalf("again: %s %+v", res, asked)
+	}
+
+	// Asked for both at once, nobody has to say so twice.
+	b = bench()
+	os.Remove(filepath.Join(b.folder, "sorted", "a.txt"))
+	b.says("Undo the last two changes please")
+	if res, _, bad, asked = b.organize(`[{"do": "undo"}, {"do": "undo"}, {"do": "undo"}]`); bad || len(asked) != 0 || !strings.Contains(res, "Undone: moved 1. Put back 1 thing.") || !strings.HasSuffix(res, " There's nothing more to undo in this chat.") {
+		t.Fatalf("two: %s %+v", res, asked)
+	}
+	b.have(chatHome, "x.csv", "b.txt", "notes.md")
+
+	// Once what stood in its way is gone the later change is the one, and nothing is asked about the one before. To see
+	// whether it can go back changes nothing.
+	for _, c := range []struct {
+		change   string
+		way, out func(at func(string) string) error
+	}{
+		{`{"do": "move", "path": "a.txt", "to": "sorted/"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
+		{`{"do": "trash", "path": "a.txt"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
+		{`{"do": "copy", "path": "a.txt", "to": "c.txt"}`, func(at func(string) string) error { return os.Rename(at("c.txt"), at("d.txt")) }, func(at func(string) string) error { return os.Rename(at("d.txt"), at("c.txt")) }},
+		{`{"do": "new_folder", "path": "Out"}, {"do": "move", "path": "a.txt", "to": "Out/"}`, func(at func(string) string) error { return os.Rename(at("Out"), at("Away")) }, func(at func(string) string) error { // back again, with nothing in it but what a look in the Finder leaves
+			return errors.Join(os.Rename(at("Away/a.txt"), at("a.txt")), os.Rename(at("Away"), at("Out")), os.WriteFile(at("Out/.DS_Store"), []byte("Finder's"), 0o644))
+		}},
+	} {
+		b = bench()
+		b.organize(undo)
+		b.organize("[" + c.change + "]")
+		id, at := b.ts.lastUndo, func(p string) string { return filepath.Join(b.folder, p) }
+		if err := c.way(at); err != nil {
+			t.Fatal(err)
+		}
+		if u := b.undoNow(id); u.Back != 0 || !b.undoOpen(id) || b.newest().ID == id {
+			t.Fatalf("%s: %s, open %v", c.change, u.words(), b.undoOpen(id))
+		}
+		if err := c.out(at); err != nil {
+			t.Fatal(err)
+		}
+		was := fmt.Sprint(treeNow(b.home))
+		if b.newest().ID != id || fmt.Sprint(treeNow(b.home)) != was {
+			t.Errorf("%s: another one is the last, or something changed", c.change)
+		}
+		if res, _, bad, asked = b.organize(undo); bad || len(asked) != 0 || !strings.Contains(res, "Put back 1 thing.") {
+			t.Errorf("%s: %s %+v", c.change, res, asked)
+		}
+		b.have(chatHome, "a.txt", "b.txt", "notes.md", "tables/x.csv")
+	}
+}
+
 // What replies that go had changed is kept from the first on that can still be put back, less what's undone already.
 func TestWhatIsLeftToUndo(t *testing.T) {
 	b := newDeskBench(t)
@@ -325,7 +505,7 @@ func TestAReplyCutOffKeepsTheUndoOfItsCall(t *testing.T) {
 	kept := -1
 	b.ts.status = func(s string) {
 		if strings.HasPrefix(s, "Change 3 of 3") {
-			kept = len(b.a.undos().newest(b.ts.permits.chat).Steps)
+			kept = len(b.newest().Steps)
 		}
 	}
 	b.organize(`[{"do": "copy", "path": "a.txt", "to": "b.txt"}, {"do": "copy", "path": "a.txt", "to": "c.txt"}, {"do": "copy", "path": "a.txt", "to": "d.txt"}]`)

@@ -771,7 +771,7 @@ func (m *bigModel) deleteFiles(dir string) (freed int64, left bool) {
 	}
 	if rest, err := os.ReadDir(dir); err == nil {
 		for _, e := range rest {
-			if e.Name() != ".DS_Store" && e.Name() != "._.DS_Store" {
+			if !findersOwn(e.Name()) {
 				return freed, left
 			}
 		}

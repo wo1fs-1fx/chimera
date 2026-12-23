@@ -28,7 +28,7 @@ func TestSavedFilesKeepTheirPathsInsideTheChatsFolder(t *testing.T) {
 }
 
 func TestSavingAMessagesFilesIntoItsFolder(t *testing.T) {
-	root := t.TempDir()
+	root, a := t.TempDir(), &App{dataDir: t.TempDir()}
 	folder := filepath.Join(root, "chat")
 	os.MkdirAll(folder, 0o755)
 	read := func(p string) string { b, _ := os.ReadFile(filepath.Join(folder, p)); return string(b) }
@@ -48,13 +48,13 @@ func TestSavingAMessagesFilesIntoItsFolder(t *testing.T) {
 	}
 
 	// A dry run says what saving would do, and writes nothing.
-	if got := statuses(saveChatFiles(folder, files, true)); got != "new new new new" {
+	if got := statuses(a.saveChatFiles(folder, files, true)); got != "new new new new" {
 		t.Fatalf("dry run: %s", got)
 	}
 	if entries, _ := os.ReadDir(folder); len(entries) != 0 {
 		t.Fatalf("a dry run wrote %d things", len(entries))
 	}
-	if got := statuses(saveChatFiles(folder, files, false)); got != "saved saved saved saved" {
+	if got := statuses(a.saveChatFiles(folder, files, false)); got != "saved saved saved saved" {
 		t.Fatalf("save: %s", got)
 	}
 	if read("src/main.js") != "main()\n" || read("Start Game.command") != "#!/bin/bash\n" {
@@ -68,34 +68,34 @@ func TestSavingAMessagesFilesIntoItsFolder(t *testing.T) {
 	}
 
 	// The same again; a different file there is replaced only when asked.
-	if got := statuses(saveChatFiles(folder, files, true)); got != "same same same same" {
+	if got := statuses(a.saveChatFiles(folder, files, true)); got != "same same same same" {
 		t.Fatalf("again: %s", got)
 	}
 	changed := []saveFile{{Path: "src/main.js", Content: "main(2)\n"}}
-	if r := saveChatFiles(folder, changed, true)[0]; r.Status != "changed" || r.Lines != 1 {
+	if r := a.saveChatFiles(folder, changed, true)[0]; r.Status != "changed" || r.Lines != 1 {
 		t.Fatalf("changed, dry: %+v", r)
 	}
-	if r := saveChatFiles(folder, changed, false)[0]; r.Status != "skipped" || read("src/main.js") != "main()\n" {
+	if r := a.saveChatFiles(folder, changed, false)[0]; r.Status != "skipped" || read("src/main.js") != "main()\n" {
 		t.Fatalf("replaced without being asked: %+v", r)
 	}
 	changed[0].Replace = true
-	if r := saveChatFiles(folder, changed, false)[0]; r.Status != "saved" || read("src/main.js") != "main(2)\n" {
+	if r := a.saveChatFiles(folder, changed, false)[0]; r.Status != "saved" || read("src/main.js") != "main(2)\n" {
 		t.Fatalf("not replaced when asked: %+v", r)
 	}
 	// A replaced script may still run; one asked to run with the same bytes is let run.
-	if r := saveChatFiles(folder, []saveFile{{Path: "Start Game.command", Content: "#!/bin/bash\necho 2\n", Replace: true}}, false)[0]; r.Status != "saved" || mode("Start Game.command") != 0o755 {
+	if r := a.saveChatFiles(folder, []saveFile{{Path: "Start Game.command", Content: "#!/bin/bash\necho 2\n", Replace: true}}, false)[0]; r.Status != "saved" || mode("Start Game.command") != 0o755 {
 		t.Fatalf("replaced script: %+v %v", r, mode("Start Game.command"))
 	}
 	// A Windows batch file gets Windows' line ends, and is the same after that.
 	bat := []saveFile{{Path: "Start Game.bat", Content: "@echo off\npause\n"}}
-	if r := saveChatFiles(folder, bat, false)[0]; r.Status != "saved" || read("Start Game.bat") != "@echo off\r\npause\r\n" {
+	if r := a.saveChatFiles(folder, bat, false)[0]; r.Status != "saved" || read("Start Game.bat") != "@echo off\r\npause\r\n" {
 		t.Fatalf("bat: %+v %q", r, read("Start Game.bat"))
 	}
-	if r := saveChatFiles(folder, bat, true)[0]; r.Status != "same" {
+	if r := a.saveChatFiles(folder, bat, true)[0]; r.Status != "same" {
 		t.Fatalf("bat again: %+v", r)
 	}
 	os.WriteFile(filepath.Join(folder, "go.sh"), []byte("echo\n"), 0o644)
-	if r := saveChatFiles(folder, []saveFile{{Path: "go.sh", Content: "echo\n", Run: true}}, false)[0]; r.Status != "same" || !r.Runs || mode("go.sh") != 0o755 {
+	if r := a.saveChatFiles(folder, []saveFile{{Path: "go.sh", Content: "echo\n", Run: true}}, false)[0]; r.Status != "same" || !r.Runs || mode("go.sh") != 0o755 {
 		t.Fatalf("let run: %+v %v", r, mode("go.sh"))
 	}
 
@@ -109,7 +109,7 @@ func TestSavingAMessagesFilesIntoItsFolder(t *testing.T) {
 	bad := []saveFile{{Path: "out/x.js"}, {Path: "out/deeper/x.js"}, {Path: "link.txt"}, {Path: "index.html/x.js"}, {Path: "dir.js"},
 		{Path: "a/B.js"}, {Path: "a/b.js"}, {Path: ".env"}, {Path: "../x.js"}}
 	for _, dry := range []bool{true, false} {
-		got := saveChatFiles(folder, bad, dry)
+		got := a.saveChatFiles(folder, bad, dry)
 		for i, r := range got {
 			if want := "refused"; (i == 5) != (r.Status != want) { // a/B.js is fine; its twin a/b.js isn't
 				t.Errorf("dry %v, %s: %+v", dry, bad[i].Path, r)
@@ -121,7 +121,7 @@ func TestSavingAMessagesFilesIntoItsFolder(t *testing.T) {
 	}
 
 	// A chat with no folder yet: a dry run calls everything new.
-	if got := statuses(saveChatFiles("", files, true)); got != "new new new new" {
+	if got := statuses(a.saveChatFiles("", files, true)); got != "new new new new" {
 		t.Fatalf("no folder: %s", got)
 	}
 }

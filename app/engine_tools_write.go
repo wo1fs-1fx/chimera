@@ -197,7 +197,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	// A new file is 0644; a replaced one keeps its own mode. Nothing is made runnable.
 	to.dst = dst
-	if err := to.save(data, perm, exists); err != nil {
+	if err := ts.save(to, data, perm, exists); err != nil {
 		return fmt.Sprintf("`%s` couldn't be written: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP + ": " + osWords(err), true
 	}
 	ts.left(to.file, data)
@@ -294,11 +294,13 @@ type writeTo struct {
 }
 
 // save puts data in the file; there says it was there before.
-func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
-	if to.past && there {
-		return writeOver(to.dst, data)
-	}
-	return writeReal(to.dst, data, mode)
+func (ts *toolSet) save(to writeTo, data []byte, mode os.FileMode, there bool) error {
+	return ts.app.savedOver(to.dst, func() error {
+		if to.past && there {
+			return writeOver(to.dst, data)
+		}
+		return writeReal(to.dst, data, mode)
+	})
 }
 
 // writeTarget is where write_file writes: in the chat's folder by Save files' rules, or past it (outside, its

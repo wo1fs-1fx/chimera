@@ -21,7 +21,9 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -35,6 +37,44 @@ const (
 	partSuffix  = ".chimera-part"
 	copyStretch = 32 << 20
 )
+
+// findersOwn says whether a name is of what the Finder leaves in every folder it has shown, or what a stick keeps beside
+// that.
+func findersOwn(name string) bool { return name == ".DS_Store" || name == "._.DS_Store" }
+
+// besideAnother says whether a file in the folder is a part of the one it's named after: a stick (FAT, ExFAT) has no room
+// for a file's marks, so macOS keeps them there as ._ and its name, reads and writes them as that file's own, and takes
+// them along. A file of its person's may have such a name too; it doesn't begin as those do (AppleDouble).
+func (h *heldFolder) besideAnother(name string) bool {
+	of, ok := strings.CutPrefix(name, "._")
+	if !ok || !h.there(of) || !marksBeside(h.dir) {
+		return false
+	}
+	f, err := h.open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var head [4]byte
+	_, err = io.ReadFull(f, head[:])
+	return err == nil && string(head[:]) == "\x00\x05\x16\x07"
+}
+
+// empty says whether nothing but the Finder's own is in the folder. clear takes that away, so that the folder can go.
+func (h *heldFolder) empty(clear bool) (bool, error) {
+	names, err := h.names()
+	if err != nil || slices.ContainsFunc(names, func(n string) bool { return !findersOwn(n) }) {
+		return false, err
+	}
+	for _, n := range names {
+		if clear && err == nil {
+			if err = h.remove(n); errors.Is(err, fs.ErrNotExist) { // the one beside it has gone with it
+				err = nil
+			}
+		}
+	}
+	return true, err
+}
 
 // partName is the hidden name a thing has beside its place until it's whole.
 func partName(name string) string {
@@ -126,11 +166,11 @@ var errSavedMeanwhile = errors.New("it was changed while it was being copied: tr
 // stillAs says whether a thing is as it was when it was copied, and can be taken away whole.
 func (h *heldFolder) stillAs(name string, was map[string]fileNote) error {
 	n, locked := 0, ""
-	err := h.each(name, func(_ *heldFolder, name, rel string, st fs.FileInfo) error {
+	err := h.each(name, func(in *heldFolder, name, rel string, st fs.FileInfo) error {
 		if isLocked(st) && locked == "" {
 			locked = firstNonEmpty(rel, "it")
 		}
-		if name == ".DS_Store" { // the Finder's own, there as soon as a folder is opened
+		if findersOwn(name) || in.besideAnother(name) { // there as soon as a folder is opened, or changed as a file is
 			return nil
 		}
 		if w, ok := was[rel]; !ok || !w.same(st) {
@@ -182,7 +222,7 @@ func copyTo(ctx context.Context, in *heldFolder, name string, out *heldFolder, a
 	if err != nil {
 		return err
 	}
-	if name != ".DS_Store" {
+	if !findersOwn(name) {
 		was[rel] = in.noteOf(st)
 	}
 	switch {
@@ -210,6 +250,13 @@ func copyTo(ctx context.Context, in *heldFolder, name string, out *heldFolder, a
 	if err != nil {
 		return err
 	}
+	// What's a part of a file comes with it. One that lies in a folder of the Mac's by itself goes first: a stick takes the
+	// name for its file's marks as soon as that one is there.
+	names = slices.DeleteFunc(names, from.besideAnother)
+	slices.SortStableFunc(names, func(a, b string) int {
+		first := map[bool]int{true: 0, false: 1}
+		return first[strings.HasPrefix(a, "._")] - first[strings.HasPrefix(b, "._")]
+	})
 	for _, n := range names {
 		if err := copyTo(ctx, from, n, to, n, pathIn(rel, n), was); err != nil {
 			return err
@@ -256,7 +303,7 @@ func copyOne(ctx context.Context, in *heldFolder, name string, out *heldFolder, 
 	if !n.same(now) || is.Size() != st.Size() {
 		return errSavedMeanwhile
 	}
-	if name != ".DS_Store" {
+	if !findersOwn(name) {
 		was[rel] = n
 	}
 	return nil
@@ -299,6 +346,7 @@ type treeOf struct {
 // lookOver adds up what a file or a folder holds. see may be nil; it's shown each thing, and says why to stop.
 func lookOver(ctx context.Context, p string, see func(full string, d fs.DirEntry) error) (t treeOf, err error) {
 	until, n := time.Now().Add(treeTime), 0
+	beside := sync.OnceValue(func() bool { return marksBeside(p) })
 	t.whole = true
 	err = walkDir(p, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -315,8 +363,11 @@ func lookOver(ctx context.Context, p string, see func(full string, d fs.DirEntry
 			}
 		}
 		st, err := d.Info()
-		if err != nil || d.IsDir() || d.Name() == ".DS_Store" { // Finder's own, there as soon as a folder is opened
+		if err != nil || d.IsDir() || findersOwn(d.Name()) { // there as soon as a folder is opened
 			return nil
+		}
+		if of, ok := strings.CutPrefix(d.Name(), "._"); ok && beside() && fileOrDir(filepath.Join(filepath.Dir(full), of)) {
+			return nil // a part of that one (besideAnother), and changed as soon as it's opened
 		}
 		if t.files, t.bytes = t.files+1, t.bytes+st.Size(); st.ModTime().After(t.newest) {
 			t.newest = st.ModTime()
@@ -391,7 +442,7 @@ func zipInto(ctx context.Context, things []zipThing, to string, leave func(full 
 			switch {
 			case ctx.Err() != nil:
 				return ctx.Err()
-			case name == ".DS_Store" || strings.HasSuffix(name, partSuffix):
+			case findersOwn(name) || in.besideAnother(name) || strings.HasSuffix(name, partSuffix):
 				return nil
 			case st.IsDir() && leave(in.at(name), nil):
 				return fs.SkipDir

@@ -1963,6 +1963,50 @@ func TestAModelComesWithWhatItNames(t *testing.T) {
 	}
 }
 
+// An app in a Mac's fence reads the file the call named where that is, and nothing that a link put in its place meanwhile
+// leads to.
+func TestAnAppsFenceGoesByWhereAFileIs(t *testing.T) {
+	needsAppFence(t)
+	if runtime.GOOS != "darwin" {
+		t.Skip("elsewhere the app gets a copy")
+	}
+	b := newPaintBench(t, paintCard)
+	h, _, _ := b.a.apps.get("paint_box")
+	c := &appCall{ts: b.ts, h: h, card: h.card, act: h.card.action("tint"), vals: map[string]appVal{}}
+	b.put(".ssh/config", "a key's place")
+	car := []string{b.put(chatHome+"/car.obj", "mtllib car.mtl\n"), b.put(chatHome+"/car.mtl", "newmtl red\n")}
+	f, err := c.file(context.Background(), "car.obj", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.vals["picture"] = appVal{files: []appFile{f}}
+	reads := func(p string) string {
+		argv, drop, ok := (&appRun{c: c, a: c.act, dir: b.keep, keep: b.keep}).fenced("/bin/cat", []string{p})
+		defer drop()
+		if !ok {
+			t.Fatal("no fence")
+		}
+		argv[2] = strings.Replace(argv[2], `(subpath "/Users")`, `(subpath "/Users") (subpath `+sbplQuote(b.home)+`)`, 1) // the made-up home is closed as the real one is
+		out, _ := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		return string(out)
+	}
+	for _, p := range car {
+		was := b.read(chatHome + "/" + filepath.Base(p))
+		if got := reads(p); got != was {
+			t.Errorf("%s: %q", filepath.Base(p), got)
+		}
+		if err := errors.Join(os.Remove(p), os.Symlink("../../../.ssh/config", p)); err != nil {
+			t.Fatal(err)
+		}
+		if got := reads(p); !strings.Contains(got, "Operation not permitted") {
+			t.Errorf("a link in %s's place: %q", filepath.Base(p), got)
+		}
+	}
+	if got := reads(filepath.Join(b.home, ".ssh", "config")); !strings.Contains(got, "Operation not permitted") {
+		t.Errorf("a file nobody named: %q", got)
+	}
+}
+
 // Chimera3D's card, with the Chimera3D that's here.
 func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	needsAppFence(t)
