@@ -104,6 +104,8 @@ type OllamaState struct {
 	CanStart bool           `json:"can_start,omitempty"`
 	Getting  *ollamaGetting `json:"getting,omitempty"`
 	GetBytes int64          `json:"get_bytes,omitempty"`
+	// Known: the models it had when it was last seen, while Chimera's own is coming up (ollama_known.go).
+	Known []ModelInfo `json:"known,omitempty"`
 }
 
 type showInfo struct {
@@ -213,6 +215,9 @@ type OllamaMonitor struct {
 	upAt         time.Time // when it was last seen to start answering; zero while it doesn't
 	kick         chan struct{}
 
+	known      []ModelInfo // the models it had when it was last seen (ollama_known.go)
+	knownSaved []byte      // as they're saved
+
 	builtin *builtinOllama // Chimera's own Ollama, started when none answers (ollama_builtin.go)
 	looking sync.Mutex     // one look at a time, so an older one never has the last word
 	opening sync.Mutex     // one installed Ollama opened at a time
@@ -246,6 +251,7 @@ func NewOllamaMonitor(app *App, url string) *OllamaMonitor {
 		kick:   make(chan struct{}, 1),
 	}
 	m.builtin = newBuiltinOllama(app, m)
+	m.loadKnown()
 	return m
 }
 
@@ -259,8 +265,12 @@ func (m *OllamaMonitor) State() OllamaState {
 	m.mu.Lock()
 	s := m.state
 	s.Models = append([]ModelInfo(nil), m.state.Models...)
+	known := m.known
 	m.mu.Unlock()
 	m.builtin.describe(&s)
+	if s.CanStart {
+		s.Known = append([]ModelInfo(nil), known...)
+	}
 	return s
 }
 
@@ -625,6 +635,7 @@ func (m *OllamaMonitor) check() {
 	m.startingTill = time.Time{}
 	changed := prev.Status != "running" || prev.Version != ver || prev.Error != m.state.Error || !sameModels(prev.Models, models)
 	m.mu.Unlock()
+	m.remember(models)
 	if changed {
 		m.app.notify()
 	}

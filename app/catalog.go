@@ -226,7 +226,7 @@ func (a *App) catalogFor() ([]CatalogItem, map[string]string) {
 	bw := memoryBandwidth(sys)
 	cfg := a.config()
 	installed := map[string]ModelInfo{}
-	for _, m := range a.annotate(a.ollama.State().Models) {
+	for _, m := range a.annotate(a.ollama.Offered()) {
 		installed[normModel(m.Name)] = m
 	}
 	// Who in the network has what (and whether versions match).

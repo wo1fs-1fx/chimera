@@ -121,7 +121,7 @@ if scene.get("slow"):
     time.sleep(60)
 if scene.get("crash") or scene.get("crash_once") and job.get("try") == 1:
     sys.stdout.flush()
-    os.kill(os.getpid(), signal.SIGSEGV)
+    os.kill(os.getpid(), signal.SIGALRM)  # by a signal, but one macOS doesn't tell the person about ("Python quit unexpectedly")
 os.makedirs(job["out"], exist_ok=True)
 parts = scene.get("parts", [{"name": "Box"}])
 colours = [(8 + 8 * i, 128, 248 - 8 * i) for i in range(len(parts))]
