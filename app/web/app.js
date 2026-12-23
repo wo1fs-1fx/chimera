@@ -157,6 +157,7 @@ function render() {
   drawn = true;
   renderSetupGate();
   if (view !== "models" && typeof assetToolsEnded === "function") assetToolsEnded(); // an install that ended says so wherever you are
+  hydraEnded();
   libraryStatsChanged();
   asksChanged(); // a chat waits for your answer (ask.js)
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
@@ -760,20 +761,54 @@ function renderFitPanel() {
     </div>`);
 }
 
-// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy.
+// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy. Where there's
+// none that has it, it comes from Chimera's page on GitHub: this computer's own download, which every window shows
+// (helper_github.go).
 function helperPick() {
   const h = S.helper;
   if (!h) return "";
+  const g = h.get || {};
+  let mid = `<span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span>`, why = "";
   const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
   const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
   else if (dl.progress.helper) act = `<span class="dl" data-dl="helper"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
   else if (h.installing) act = `<span class="fine" title="${inApp ? "Started from your phone, or before this page was loaded again" : "Started from another window, or before this page was reloaded"}">Getting it from the host…</span>`;
-  else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
-  else act = `<span class="fine" title="Its host needs Chimera ${esc(S.version)} and Hydra 1.0 in its Ollama">${S.network.joined ? "Host doesn't have it" : "Join a network"}</span>`;
+  else if (g.state === "running") {
+    dl.progress.hydra = hydraFigures(g);
+    mid = `<span class="dl pget" data-dl="hydra"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
+    act = `<button class="btn small" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
+  } else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
+  else {
+    const all = gb(g.total / 1e9), failed = g.state === "failed";
+    const others = S.hosting.enabled ? " The other computers in your network can then copy it from this one." : S.network.joined ? " Your network's host doesn't have it: once it does, the other computers can copy it from there." : "";
+    const tip = `Downloads it from Chimera's page on GitHub (${all})${g.done ? `, from where it was: ${dlSize(g.done)} of it is here` : ""}. It needs ${gb(g.need_gb)} free while it's set up.${others}`;
+    mid = g.done ? `<span class="pget">${dlSize(g.done)} of ${all}</span>` : `<span class="pdate"></span><span class="psize">${all}</span>`;
+    act = `<button class="btn small" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
+    if (failed) why = `<span class="fine warn perr">${esc(g.error)}</span>`;
+  }
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span><span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span><span class="pact">${act}</span></div>`;
+  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
+}
+
+function hydraFigures(g) {
+  if (g.doing !== "download") return g.doing === "setup" ? { pct: 100, text: "Setting it up…" } : { pct: 0, text: ollamaWords() || "Starting…" };
+  const pct = Math.floor((100 * (g.done || 0)) / g.total);
+  return { pct, text: `${pct}% of ${gb(g.total / 1e9)}` };
+}
+
+async function hydraAsk(what) { // "get" or "stop"
+  try { await api("POST", `/api/helper/${what}`); } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+}
+
+// Its download has ended: said wherever you are.
+let hydraGoing = false;
+function hydraEnded() {
+  const h = S.helper || {}, g = h.get || {};
+  if (hydraGoing && h.installed) toast("Hydra 1.0 is set up on this computer");
+  else if (hydraGoing && g.state === "failed") toast(`Hydra 1.0: ${g.error}`, true);
+  hydraGoing = g.state === "running";
 }
 
 async function getHelper() {
@@ -9593,6 +9628,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.oRm !== undefined) { hm.options.splice(Number(t.dataset.oRm), 1); renderHMOptions(); return; }
   switch (t.dataset.act) {
     case "get-helper": getHelper(); return;
+    case "get-hydra": hydraAsk("get"); return;
+    case "stop-hydra": hydraAsk("stop"); return;
     case "open-ollama":
       t.disabled = true;
       try { const r = await api("POST", "/api/ollama/start"); if (!r.getting) toast("Ollama is running"); } catch (err) { toast(err.message, true); }

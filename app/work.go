@@ -44,7 +44,7 @@ func (v workView) words() []string {
 }
 
 func (a *App) workNow() workView {
-	return workView{Items: a.inTheWay(), Lending: a.lendingWish(), Serves: a.hubServes(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
+	return workView{Items: append(a.inTheWay(), a.goesOnLater()...), Lending: a.lendingWish(), Serves: a.hubServes(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
 }
 
 // lendingWish is whether this computer lends as far as its person is concerned.
