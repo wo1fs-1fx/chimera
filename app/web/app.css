@@ -162,19 +162,30 @@ div.spaced:empty { height: 28px; }
 .mark-switch[data-state="busy"] .lit { opacity: 1; }
 .mark-switch[data-state="connected"] .ring,
 .mark-switch[data-state="busy"] .ring { border-color: rgba(147,212,238,.75); box-shadow: 0 0 16px rgba(147,212,238,.28), inset 0 0 10px rgba(147,212,238,.12); }
-.mark-switch[data-state="busy"] .ring { animation: breathe 2.4s ease-in-out infinite; }
+/* The ring breathes by fading shadows of its own in and out, which the graphics card does alone: a shadow that
+   changes is drawn again for every frame. Busy, one over the resting glow takes it from 16 to 26 px (alpha .28 to
+   .42) and back; finishing up, the ring's amber one and an ice one take turns. */
+.mark-switch .ring::before, .mark-switch:is([data-state="busy"], [data-state="draining"]) .ring::after {
+  content: ""; position: absolute; inset: -2px; border: 2px solid transparent; border-radius: 50%;
+}
+.mark-switch .ring::before { transition: box-shadow .5s ease; }
+.mark-switch:is([data-state="busy"], [data-state="draining"]) .ring::after { opacity: 0; animation: breathe 2.4s ease-in-out infinite; }
+.mark-switch[data-state="busy"] .ring::after { box-shadow: 0 0 15px 16px rgba(147,212,238,.083), inset 0 0 11px 7.5px rgba(147,212,238,.035); }
 
 .mark-switch[data-state="draining"] .tri-top   { transform: translate(0, -20px); }
 .mark-switch[data-state="draining"] .tri-left  { transform: translate(-19px, 6px); }
 .mark-switch[data-state="draining"] .tri-right { transform: translate(19px, 6px); }
 .mark-switch[data-state="draining"] .lit { opacity: .7; }
-.mark-switch[data-state="draining"] .ring { border-color: rgba(226,176,98,.8); box-shadow: 0 0 14px rgba(226,176,98,.22); animation: breathe 1.6s ease-in-out infinite; }
+.mark-switch[data-state="draining"] .ring { border-color: rgba(226,176,98,.8); }
+.mark-switch[data-state="draining"] .ring::before { box-shadow: 0 0 14px rgba(226,176,98,.22); animation: breathe-out 1.6s ease-in-out infinite; }
+.mark-switch[data-state="draining"] .ring::after { box-shadow: 0 0 26px rgba(147,212,238,.42), inset 0 0 14px rgba(147,212,238,.18); animation-duration: 1.6s; }
 
 .mark-switch[data-state="paused"] .lit { opacity: .55; }
 .mark-switch[data-state="paused"] .ring { border-color: rgba(226,176,98,.7); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes breathe { 50% { box-shadow: 0 0 26px rgba(147,212,238,.42), inset 0 0 14px rgba(147,212,238,.18); } }
+@keyframes breathe { 50% { opacity: 1; } }
+@keyframes breathe-out { 50% { opacity: 0; } }
 
 /* ---------- buttons, fields ---------- */
 .btn {
@@ -1457,6 +1468,8 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* A page nobody can see (awake.js): whatever moves stands still, and goes on from there. */
+.asleep, .asleep *, .asleep *::before, .asleep *::after { animation-play-state: paused !important; }
 
 /* a settings note that warns */
 .fine.warn { color: var(--amber); }

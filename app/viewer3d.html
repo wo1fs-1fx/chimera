@@ -30,12 +30,15 @@ let renderer, scene, camera, controls, mixer, current, clock;
 // A frame is drawn only when something changes: the model arrives, the camera turns, pans or
 // zooms, the page changes size, or a clip plays. Drawn at every refresh of the screen, a room
 // that never moved kept FX4's GPU about 45% busy at 360 Hz, time its pool models needed (Dec 8).
+// And none while nobody can see it (scrolled away, or the window covered), once the model has been
+// drawn: the chat says when (chimera-3d-awake), and a clip goes on from where it was.
 let asked = false; // a frame is on its way
 let moving = false; // a clip moved in the last frame, so the next one goes on from there
+let awake = true, once = false; // whether it can be seen; the model has been drawn
 const played = new Set(); // the clips' actions
 
 function redraw() {
-  if (asked) return;
+  if (asked || (once && !awake)) return;
   asked = true;
   requestAnimationFrame(draw);
 }
@@ -46,6 +49,7 @@ function draw() {
   if (mixer) mixer.update(moving ? dt : 0); // no time passes for the clips while nothing moves, so one started after a pause starts at its start
   controls.update(); // with damping on, the camera eases on after a drag, and its "change" asks for the next frame
   renderer.render(scene, camera);
+  if (mixer) once = true;
   moving = [...played].some((a) => a.isRunning());
   if (moving) redraw();
 }
@@ -134,7 +138,13 @@ function show(data) {
 
 let started = false;
 addEventListener("message", (e) => {
-  if (e.source !== parent || !e.data || e.data.type !== "model" || started) return;
+  if (e.source !== parent || !e.data) return;
+  if (e.data.type === "chimera-3d-awake") {
+    awake = e.data.on !== false;
+    if (awake && clock) { clock.getDelta(); redraw(); } // the time nobody saw doesn't count
+    return;
+  }
+  if (e.data.type !== "model" || started) return;
   started = true; // one model a page: a second one would stack a second renderer
   try { start(); show(e.data.data); } catch (err) { say({ type: "chimera-3d-error", message: String(err.message || err) }); }
 });

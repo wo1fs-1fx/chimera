@@ -8,6 +8,7 @@
  *   logo3d.setState('connecting');   // disconnected | connecting | connected | busy | draining | paused
  *   logo3d.play('logo_intro');       // any clip once (returns a Promise), e.g. a splash; { loop: true } to loop it
  *   ChimeraLogo3D.mount(el, { state: null }).play('logo_spin_loop', { loop: true });   // a loader anywhere
+ *   logo3d.sleep(true);              // nobody can see it: nothing plays until sleep(false) (awake.js says when)
  *
  * Every clip has the same framing: the square is the 172 px switch button and the logo sits exactly where the app's
  * SVG draws it, so the element just fills the button (position: absolute; inset: 0).
@@ -86,6 +87,7 @@
     this.z = 1;
     this.token = 0;
     this.busy = false;
+    this.asleep = !!opt.asleep;                 // it starts where nobody can see it
     this.state = POSE[opt.state] ? opt.state : 'disconnected';
     this.pose = POSE[this.state];
     var blank = opt.state === null;             // { state: null }: start empty (a splash or a loader, not the switch)
@@ -157,6 +159,7 @@
       if (e.requestVideoFrameCallback) e.requestVideoFrameCallback(reveal);
       else e.addEventListener('playing', reveal, { once: true });
       setTimeout(reveal, 400);                 // never leave a layer hidden if no frame callback comes
+      if (this.asleep) { reveal(); return; }   // its first frame, until it wakes
       var p = e.play();
       if (p && p.catch) p.catch(function () { reveal(); });
     } else {
@@ -166,10 +169,29 @@
     }
   };
 
-  Player.prototype._rest = function (fade) {
-    var st = this.state;
-    if (this.reduced || !REST[st]) this._show(STILL[st], fade);
-    else this._show(REST[st], fade);
+  // what the state shows once it's reached: its loop, or its still
+  Player.prototype._loop = function () {
+    return this.reduced || !REST[this.state] ? STILL[this.state] : REST[this.state];
+  };
+  Player.prototype._rest = function (fade) { this._show(this._loop(), fade); };
+
+  // Asleep, nothing plays: the clip on top stops at the frame it's at, and a state set meanwhile is only kept.
+  // Awake again, the clip goes on from that frame, or the state set meanwhile shows its loop at once.
+  Player.prototype.sleep = function (on) {
+    on = !!on;
+    if (on === this.asleep || this.gone) return this;
+    this.asleep = on;
+    var e = this.top, k;
+    if (on) {
+      for (k in this.layers) if (this.layers[k].pause && !this.layers[k].paused) this.layers[k].pause();
+    } else if (this._late) {
+      this._late = false;
+      this._rest(0);
+    } else if (e && e.play && e.paused && !e.ended) {
+      var p = e.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    return this;
   };
 
   Player.prototype._go = function () {
@@ -190,6 +212,13 @@
 
   Player.prototype.setState = function (st) {
     if (!POSE[st]) return this;
+    if (this.asleep) {                         // nobody sees the change: its loop shows when it wakes
+      this.state = st; this.pose = POSE[st];
+      this.busy = false; this._playing = null; this._fromTransition = false;
+      this._late = !this.top || this.top !== this.layers[this._loop()];
+      if (this._late) this.token++;            // a change it was in the middle of ends here
+      return this;
+    }
     if (st === this.state && !this.busy && this.top && this.top !== this._playing) return this;
     this.state = st;
     this._playing = null;
@@ -210,6 +239,7 @@
   };
 
   Player.prototype.destroy = function () {
+    this.gone = true;
     for (var k in this.layers) {
       var e = this.layers[k];
       if (e.pause) { e.pause(); e.removeAttribute('src'); try { e.load(); } catch (_) {} }

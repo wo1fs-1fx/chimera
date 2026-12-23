@@ -178,11 +178,12 @@ function scrDraw(cv, { grid, size: [w, h] }) {
   }
 }
 
-// playScreens draws a panel's screens at once and keeps the page's going while there are any.
+// playScreens draws a panel's screens at once and keeps the page's going while there are any and the chat can be
+// seen. app.js calls it as a panel is drawn, and as the chat is seen again.
+const scrSeen = () => !document.hidden && (typeof view === "undefined" || view === "chat");
 function playScreens() {
-  if (!drawScreens() || scrTimer || scrStill()) return;
+  if (!scrSeen() || !drawScreens() || scrTimer || scrStill()) return;
   scrTimer = setInterval(() => {
-    if (document.hidden) return;
-    if (!drawScreens()) { clearInterval(scrTimer); scrTimer = 0; }
+    if (!scrSeen() || !drawScreens()) { clearInterval(scrTimer); scrTimer = 0; }
   }, 50);
 }
