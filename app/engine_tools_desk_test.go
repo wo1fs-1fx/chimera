@@ -757,6 +757,34 @@ func TestAToolMayAskOnceForManyPaths(t *testing.T) {
 	}
 }
 
+// Another disk may be looked through once the person says so, by that name; to change, it's asked for a folder or
+// a file at a time.
+func TestAWholeDiskIsntGivenToChange(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac's disks are in one folder, which a test can stand in for")
+	}
+	b := newDeskBench(t)
+	was := macDisks
+	macDisks = filepath.Join(b.home, "mounts")
+	t.Cleanup(func() { macDisks = was })
+	b.put("mounts/USB/letters/dear.txt", "dear Alex\n")
+	b.put("mounts/USB/list.txt", "eggs\n")
+	res, _, bad, asked := b.call("search_files", `{"path": "~/mounts/USB", "text": "alex"}`)
+	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash look in the disk USB?" || !strings.Contains(res, "dear Alex") {
+		t.Fatalf("looked through: %+v, %s", asked, res)
+	}
+	var need Grant
+	gather := func(n Grant, _ Ask) (string, error) { need = n; return "yes, once", nil }
+	if _, err := b.ts.reach(context.Background(), "~/mounts/USB", wants{kind: "change", dir: true, ask: gather}); err == nil || !strings.Contains(err.Error(), "is a whole disk") || need.Kind != "" {
+		t.Fatalf("a whole disk to change: %v, %+v", err, need)
+	}
+	for p, want := range map[string]string{"~/mounts/USB/letters": "letters", "~/mounts/USB/list.txt": "list.txt"} { // a folder of it, or a file at its top alone
+		if _, err := b.ts.reach(context.Background(), p, wants{kind: "change", dir: true, ask: gather}); err != nil || need.What != filepath.Join(macDisks, "USB", want) {
+			t.Fatalf("%s: %v, %+v", p, err, need)
+		}
+	}
+}
+
 // In a chat that has read the web, a page may have steered the model: a yes for every chat isn't enough there,
 // it's asked in that chat, and no "always" is offered.
 func TestAChatThatReadTheWebAsksAgain(t *testing.T) {
@@ -941,8 +969,10 @@ func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
 		}
 	}
 	old := &toolSet{app: b.a, folder: b.folder, set: toolSetSite}
-	if _, _, bad := toolCall(t, old, "write_file", `{"path": "letter.docx", "content": "Dear Alex,"}`); !bad {
-		t.Error("an older chat made a false Word file")
+	for _, name := range []string{"letter.docx", "`letter.docx`", "'letter.docx'"} { // its quotes come off before it's written
+		if _, _, bad := toolCall(t, old, "write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`); !bad {
+			t.Errorf("an older chat made a false Word file from %s", name)
+		}
 	}
 	if _, _, bad, _ := b.call("write_file", `{"path": "letter.html", "content": "<p>Dear Alex,</p>"}`); bad {
 		t.Error("a page")
