@@ -80,6 +80,19 @@ func TestHowOftenTheHubIsTold(t *testing.T) {
 	}
 }
 
+// settled has a computer and its hub know all of each other, with no heartbeat asked for.
+func settled(n *Node) {
+	for range 3 {
+		n.heartbeat()
+	}
+	for _, c := range []chan struct{}{n.beatNow, n.stirred} {
+		select {
+		case <-c:
+		default:
+		}
+	}
+}
+
 // A heartbeat that gets no answer is followed by the next at once: the hub has to hear from this computer
 // before it takes it for off.
 func TestALostHeartbeatIsMadeUpForAtOnce(t *testing.T) {
@@ -88,9 +101,7 @@ func TestALostHeartbeatIsMadeUpForAtOnce(t *testing.T) {
 	if err := a.joinNetwork(addrOf(r.srv), r.hub.Invite(), "Sam", "Laptop"); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
-		a.node.heartbeat()
-	}
+	settled(a.node)
 	var mu sync.Mutex
 	var came []time.Time
 	lost := func(h http.Handler) http.Handler {
@@ -125,18 +136,7 @@ func TestWhatsNewHereIsToldAtOnce(t *testing.T) {
 	old := beatEvery
 	beatEvery = time.Hour
 	t.Cleanup(func() { beatEvery = old })
-	settle := func() {
-		for range 3 {
-			r.beat(t)
-		}
-		for _, c := range []chan struct{}{n.beatNow, n.stirred} {
-			select {
-			case <-c:
-			default:
-			}
-		}
-	}
-	settle()
+	settled(n)
 	told := make(chan bool, 1)
 	go func() { told <- n.waitBeat(time.Now()) }()
 	r.app.notify() // the page has something new: nothing the hub doesn't know
@@ -151,7 +151,7 @@ func TestWhatsNewHereIsToldAtOnce(t *testing.T) {
 	case <-time.After(20 * beatGather):
 		t.Fatal("its new name waits for the next heartbeat")
 	}
-	settle()
+	settled(n)
 	r.hub.mu.Lock()
 	defer r.hub.mu.Unlock()
 	if got := r.hub.st.Devices[r.app.config().DeviceID].Name; got != "The one in the attic" {
