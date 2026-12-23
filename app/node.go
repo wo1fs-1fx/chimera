@@ -372,13 +372,14 @@ func (n *Node) says(cfg Config) heartbeatReq {
 		RunTests:      cfg.RunTests && canSandbox(),
 		LendPlugins:   cfg.LendPlugins,
 	}
+	lending := n.lending && !n.draining
 	n.mu.Unlock()
 	hb.Models = n.lentModels()
 	hb.Profile = n.lentProfile()
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
 	hb.updateBeat = n.app.updates.beat()
-	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter()
+	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter() || lending && ost.Status == "starting" // Ollama is on its way back
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -978,12 +979,13 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			}
 			return a.Model + " isn't shared on " + n.app.config().DeviceName
 		}
-		if why := notOffered(); why != "" {
+		if why := notOffered(); why != "" && (n.app.ollama.Running() || len(n.modelKeepers()) > 0) {
 			handBack(why)
 			return
 		}
 
 		stopRelay, relayDone := n.relayUntil(out, rs, cancel)
+		off := n.app.ollama.wakeFor(ctx, out.say) // it may have stopped as the step was on its way: one is started, as for a chat here
 		// An engine another computer's step left idle stops first (engine_giveway.go). It counts as
 		// an Ollama step meanwhile, so an engine that starts now waits for it (waitGPUWork).
 		need := n.ollamaRoom(a.Model)
@@ -992,6 +994,9 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			n.app.comfyLetGo(ctx, out.say)
 		}
 		if why := notOffered(); why != "" && ctx.Err() == nil { // someone here took the GPU as it stopped
+			if off != nil {
+				why = n.app.config().DeviceName + ": " + offWords(off, "Ollama isn't running")
+			}
 			close(stopRelay)
 			<-relayDone
 			handBack(why)
