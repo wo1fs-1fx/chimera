@@ -4934,8 +4934,9 @@ function startRename(id) {
     done = true;
     const title = input.value.trim();
     if (save && title && title !== s.title) {
-      try { await api("PATCH", `/api/sessions/${id}`, { title }); } catch (e) { toast(e.message, true); }
+      try { await api("PATCH", `/api/sessions/${id}`, { title }); $(".chat-name", open).textContent = title; } catch (e) { toast(e.message, true); }
     }
+    if (input.isConnected) input.replaceWith(open); // with nothing changed the list isn't drawn again, and while the box is there it waits
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });

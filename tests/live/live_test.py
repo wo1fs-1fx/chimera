@@ -460,6 +460,26 @@ def part_list(c, a, b, phone):
     b.key("Enter")
     a.sees("the title once it's typed", ROW % "knots00001" + ".textContent.includes('The best knot')")
     b.sees("what changed meanwhile", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # The box closed with nothing changed goes, and the list goes on.
+    for how in ("Escape", "a click elsewhere"):
+        b.eval("startRename('knots00001')")
+        b.key("Escape") if how == "Escape" else b.click("#prompt")
+        b.sees("the title as it was, after %s" % how, "!$('.rename') && %s.textContent.includes('The best knot')" % (ROW % "knots00001"))
+        c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye " + how})
+        b.sees("another name after it", ROW % "bread00001" + ".textContent.includes('Rye %s')" % how)
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye loaf"})
+    b.sees("that name again", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # Another chat begins to wait for an answer while a title is typed.
+    b.eval("startRename('knots00001')")
+    b.eval("$('.rename').select()")
+    b.type("The bes")
+    b.eval("S = livePatch(S, { set: { asks: [{ session: 'moons00001', gen: 'g1', id: 'q1', title: 'May it?' }] } }); render()")
+    time.sleep(0.3)
+    b.keeps("the title half typed under a question in another chat", "($('.rename') || {}).value === 'The bes' && document.activeElement === $('.rename')", "document.activeElement.outerHTML.slice(0, 80)")
+    check("and it isn't saved", c.api("GET", "/api/sessions/knots00001")["title"] == "The best knot", c.api("GET", "/api/sessions/knots00001")["title"])
+    b.key("Escape")
+    b.sees("the light of the chat that waits", ROW % "moons00001" + ".querySelector('.led.amber')")
+    b.eval("S = livePatch(S, { gone: ['asks'] }); render()")
     # The rows stay put while the mouse is on its way to one, and a button that's pressed goes on being there.
     x, y = b.at(ROW_SEL % "knots00001")
     for i in range(12):
