@@ -204,6 +204,16 @@ func TestWhatAFolderHoldsWhenNothingMatches(t *testing.T) {
 	if res, _, _, _ := b.organize(`[{"do": "copy", "path": "many/*.jpg", "to": "x/"}]`); !strings.HasSuffix(res, " and 20 older ones, which list_files gives.") || strings.Count(res, ".txt`") != 40 {
 		t.Fatalf("%s", res)
 	}
+	// The home folder itself, a folder that's closed and one that isn't there say so.
+	for in, want := range map[string]string{
+		"~/*":              "Nothing was changed. `~/*`: the home folder itself is too much at once. Name its files one by one, or a pattern in one folder of it, like ~/Downloads/*.",
+		"~/Library/*.log":  "Nothing was changed. `~/Library` can't be read by you, whatever anyone says: the apps' own files and sign-ins are kept there. Don't ask for it: go on without it.",
+		"~/Nowhere/*.jpeg": "Nothing was changed. There's no `~/Nowhere`.",
+	} {
+		if res, _, bad, _ := b.organize(`[{"do": "trash", "path": "` + in + `"}]`); !bad || res != want {
+			t.Errorf("%s: %s", in, res)
+		}
+	}
 	// Not when the person says no, nor of a folder they weren't asked about: two are, at most.
 	b = newDeskBench(t)
 	b.put("Downloads/Zoomer.dmg", "x")

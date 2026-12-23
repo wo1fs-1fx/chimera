@@ -541,7 +541,7 @@ func (ts *toolSet) convertOne(ctx context.Context, j convertJob, a toolArgs, how
 		if ctx.Err() != nil {
 			return "Stopped: nothing was made.", "Stopped before `" + shortLine(j.as, 80) + "` was made", true
 		}
-		return fmt.Sprintf("`%s` wasn't made: %s", j.as, asSentence(err.Error())), "Couldn't make `" + shortLine(j.as, 80) + "`: " + shortLine(strings.TrimSuffix(err.Error(), "."), 100), true
+		return fmt.Sprintf("`%s` wasn't made: %s", j.as, sentence(strings.TrimSpace(err.Error()))), "Couldn't make `" + shortLine(j.as, 80) + "`: " + shortLine(strings.TrimSuffix(err.Error(), "."), 100), true
 	}
 	where := " in this chat's folder"
 	if j.out {

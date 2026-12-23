@@ -1262,6 +1262,9 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		} else {
 			facts[i] = factsByName(files[i].Path)
 		}
+		if pl.outside && facts[i].Kind == "picture" { // what a web page can't show of it, over and over, in a folder of photos
+			facts[i].Warn = ""
+		}
 	}
 	where := shownPath(rel, true)
 	if rel == "" {
@@ -1415,7 +1418,8 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
-	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "read " + thisFile})
+	at, code := sourceOf(a.Path)
+	pl, err := ts.reach(ctx, at, wants{kind: "read", does: "read " + thisFile})
 	full, rel := pl.full, pl.name
 	if err != nil {
 		return err.Error(), "Couldn't read " + shownPath(rel, false) + whyShown(err), true
@@ -1443,7 +1447,13 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	var src io.Reader
 	var doc *docText // a document's words, or what's in a zip (office_read.go)
 	head := readHead(full, 8<<10)
+	var page *docText // what a saved web page says (page_words.go)
+	if !code {
+		page = ts.pageWords(pl, st.Size())
+	}
 	switch {
+	case page != nil:
+		doc, src, format = page, strings.NewReader(strings.Join(page.lines, "\n")), page.what
 	case x.Format == "PDF": // its words, page by page (pdf_read.go)
 		return ts.readPDF(ctx, full, rel, start, want)
 	case isDocument(head) && x.Kind != "3d":
@@ -1532,6 +1542,9 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.%s]", countOf(n-last, "line", "lines"), why, last+1, ts.onlyWords(pl, st.Size()))
 	} else if doc != nil && doc.cut {
 		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
+	}
+	if page != nil {
+		out += fmt.Sprintf("[Chimera: this is what the page says. Its code is `%s%s`, for read_file too.]", viewSource, rel)
 	}
 	out += ts.countWithScript(pl, rel, format)
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
@@ -1836,7 +1849,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			msg += " But it's in names: " + namesToo(names, moreNames) + "."
 		}
 		if big > 0 {
-			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
+			msg += " " + tooBigToSearch(big)
 		}
 		msg += pdfsNotSearched(pdfs, "") + docs.words() + awayNotSearched(away)
 		if stopped != "" {
@@ -1873,7 +1886,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		out += "\n[Chimera: the search " + stopped + ". Search a folder or a file inside, or for more words, to narrow it.]"
 	}
 	if big > 0 {
-		out += fmt.Sprintf("\n[Chimera: %s over %s weren't searched.]", countOf(big, "file", "files"), humanBytes(textMax))
+		out += "\n[Chimera: " + tooBigToSearch(big) + "]"
 	}
 	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
 		out += n
@@ -1885,6 +1898,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		out += "\n[Chimera:" + n + "]"
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
+}
+
+func tooBigToSearch(n int) string {
+	return fmt.Sprintf("%s over %s %s searched.", countOf(n, "file", "files"), humanBytes(textMax), map[bool]string{true: "wasn't", false: "weren't"}[n == 1])
 }
 
 // around is a long line cut to about n characters around where its match is.

@@ -236,6 +236,9 @@ func workOut(sheets []madeSheet) []string {
 		}
 		out = append(out, s+". Check them, and write the file again")
 	}
+	if w := b.wordsSummed(); w != "" {
+		out = append(out, w)
+	}
 	if len(good) > 0 { // the last ones are the totals
 		s := "Its " + countOf(n, "formula", "formulas") + " worked out: "
 		if n == 1 {

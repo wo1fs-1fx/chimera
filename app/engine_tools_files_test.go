@@ -352,6 +352,13 @@ func TestWhereAChangeGoes(t *testing.T) {
 	if b.have(chat+"Pictures", "c.jpg"); b.read(chat+"C.jpg") != "c" {
 		t.Error("a new name without an ending keeps the old one")
 	}
+	// A pattern sees what the changes before it do.
+	b.put(chat+"day/1.txt", "1")
+	b.put(chat+"day/2.txt", "2")
+	do(`[{"do": "move", "path": "day/1.txt", "to": "kept/"}, {"do": "copy", "path": "day/*.txt", "to": "two/"}, {"do": "zip", "path": "kept/*.txt", "to": "kept.zip"}]`)
+	if b.have(chat+"two", "2.txt"); b.read(chat+"kept.zip") == "" {
+		t.Error("a pattern over what a change before it moved")
+	}
 	// Room is looked at first.
 	p := &filePlan{oneAsk: oneAsk{ts: b.ts}, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
 	if why := p.room(); !strings.HasPrefix(why, "there isn't room for it, with ") {

@@ -432,14 +432,11 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 	for _, a := range asks {
 		one := []fileAsk{a}
 		if a.do != "folder" && strings.ContainsAny(path.Base(tidyPath(a.path)), "*?") {
-			if many, in, look, ok := p.matching(ctx, a); ok {
+			if many, none, ok := p.matching(ctx, a); ok {
 				if one = many; len(many) == 0 {
 					p.asked++
-					why := fmt.Sprintf("Nothing matches `%s`.", shortLine(a.path, 100))
-					if strings.ContainsAny(path.Dir(tidyPath(a.path)), "*?") {
-						why += " A pattern works in one folder: only its last part may have a *."
-					}
-					p.left = append(p.left, &notDone{name: a.path, why: why, look: look, in: in})
+					none.name = a.path
+					p.left = append(p.left, none)
 				}
 				uses[tidyPath(a.to)] += len(many)
 				p.listed = true
@@ -472,19 +469,32 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 }
 
 // matching are the files a pattern names, "~/Downloads/*.jpg": those in that folder, not the hidden ones, nor the
-// folder they go to. in is the folder, and look too when it's past the chat's.
-func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, in, look string, ok bool) {
+// folder they go to. none is why, when there are none.
+func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, none *notDone, ok bool) {
 	given := tidyPath(a.path)
 	dir, pattern := path.Split(given)
 	if full, _, _, err := p.at(ctx, given, false); err == nil && p.isThere(full) {
-		return nil, "", "", false // a file whose name has a star in it
+		return nil, nil, false // a file whose name has a star in it
 	}
-	full, _, away, err := p.at(ctx, firstNonEmpty(strings.TrimSuffix(dir, "/"), "."), false)
+	none = &notDone{why: fmt.Sprintf("Nothing matches `%s`.", shortLine(a.path, 100))}
+	if strings.ContainsAny(dir, "*?") {
+		none.why += " A pattern works in one folder: only its last part may have a *."
+	}
+	in := firstNonEmpty(strings.TrimSuffix(dir, "/"), ".")
+	full, name, away, err := p.at(ctx, in, false)
+	if err == nil && !p.isThere(full) && !strings.ContainsAny(in, "*?") {
+		err = p.missing(full, name, away)
+	}
 	if err != nil {
-		return nil, "", "", false
+		if _, out := p.ts.leads(in); out != "" && holdsHome(out) {
+			none.why = fmt.Sprintf("`%s`: the home folder itself is too much at once. Name its files one by one, or a pattern in one folder of it, like ~/Downloads/%s.", shortLine(a.path, 100), pattern)
+		} else if !errors.As(err, &none) {
+			none.why = err.Error()
+		}
+		return nil, none, true
 	}
-	if away {
-		look = full
+	if none.in = full; away {
+		none.look = full
 	}
 	goal := ""
 	if a.to != "" {
@@ -493,16 +503,28 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, in, 
 		}
 	}
 	if away && p.ts.opens(ctx, full) != nil {
-		return nil, "", look, true
+		none.in = ""
+		return nil, none, true
 	}
 	es, _ := os.ReadDir(full)
+	var names []string // what's in it once the changes before this one are made
 	for _, e := range es {
-		one := filepath.Join(full, e.Name())
-		if strings.HasPrefix(e.Name(), ".") || goal != "" && inDir(foldPath(one), goal) {
+		if len(p.steps) == 0 || p.isThere(filepath.Join(full, e.Name())) {
+			names = append(names, e.Name())
+		}
+	}
+	for _, s := range p.steps {
+		if n := filepath.Base(s.to); s.to != "" && foldPath(filepath.Dir(s.to)) == foldPath(full) && !slices.Contains(names, n) && p.isThere(s.to) {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		one := filepath.Join(full, n)
+		if strings.HasPrefix(n, ".") || goal != "" && inDir(foldPath(one), goal) {
 			continue
 		}
 		for _, pat := range braced(pattern) {
-			if m, err := path.Match(strings.ToLower(pat), strings.ToLower(e.Name())); err == nil && m {
+			if m, err := path.Match(strings.ToLower(pat), strings.ToLower(n)); err == nil && m {
 				out = append(out, fileAsk{do: a.do, path: one, to: a.to, found: true})
 				break
 			}
@@ -513,7 +535,7 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, in, 
 			out[i].to = path.Join(dir, "Archive.zip")
 		}
 	}
-	return out, full, look, true
+	return out, none, true
 }
 
 // namesIn is what a folder holds, for a model whose pattern matched nothing there: asked for the installers, one

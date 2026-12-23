@@ -48,7 +48,7 @@ var (
 	sheetNamedRe = regexp.MustCompile(`(?i)^\[?sheet(?: \d+)?:\s*(.+?)\]?$`)
 	sheetNoteRe  = regexp.MustCompile(`^\[(?:rows? \d+.*(?:is|are) empty|\d+ formulas?:.*)\]$`)
 	numberRe     = regexp.MustCompile(`^([-+−]?)\s*([$€£¥₹]?)\s*([-+−]?)(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d{1,3})?\s*(%|[€£¥₹]|kr|zł)?$`)
-	commaNumRe   = regexp.MustCompile(`^([-+−]?)\s*(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\s*(€|%)?$`)
+	commaNumRe   = regexp.MustCompile(`^([-+−]?\s*[$€£¥₹]?)\s*(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\s*([€%]|kr|zł)?$`)
 	isoDateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?)?$`)
 	slashDateRe  = regexp.MustCompile(`^(\d{1,2})([/.])(\d{1,2})[/.](\d{4})$`)
 	clockRe      = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
@@ -620,6 +620,7 @@ func (m *docMaker) sheetDocument(content string) (*madeDoc, error) {
 	if len(sheets) == 0 {
 		return nil, errors.New("there are no rows in it: write its content as CSV, the headings on the first line")
 	}
+	commaNumbers(sheets)
 	if left {
 		m.note("The words beside its tables aren't in it: a sheet holds only rows. A line \"# Name\" over a table names its sheet")
 	}

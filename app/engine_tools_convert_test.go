@@ -157,18 +157,18 @@ func TestPicturesAreConvertedWithNothingButGo(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"path": "plain.png", "save_as": "x.heic"}`:                                       "No .heic from a picture on this computer. What works here: .jpg, .png, .gif, .ico, .icns, .pdf.",
 		`{"path": "plain.png", "save_as": "x.mp3"}`:                                        "No .mp3 from a picture on this computer. What works here: .jpg,",
-		`{"path": "plain.png", "save_as": "x.png"}`:                                        "`x.png` wasn't made: Nothing about it would change: give a width for a smaller one, or another ending.",
+		`{"path": "plain.png", "save_as": "x.png"}`:                                        "`x.png` wasn't made: nothing about it would change: give a width for a smaller one, or another ending.",
 		`{"path": "plain.png", "save_as": "x.xyz"}`:                                        "No .xyz from a picture on this computer.",
 		`{"path": "plain.png", "save_as": "x"}`:                                            "save_as needs the new file's whole name with its ending, which says the format: `x/plain.pdf`, say.",
 		`{"path": "gone.png", "save_as": "x.jpg"}`:                                         "There's no `gone.png` in this chat's folder.",
 		`{"path": ".", "save_as": "x.jpg"}`:                                                "path has to be a file",
 		`{"path": "plain.png"}`:                                                            `Say the file to start from and the new one's name, like {"path": "photo.heic", "save_as": "photo.jpg"}.`,
 		`{"path": "plain.png", "save_as": ".x.jpg"}`:                                       "hidden",
-		`{"path": "plain.png", "save_as": "x.jpg", "width": 99999}`:                        "A width is from 1 to 16,384 pixels",
-		`{"path": "plain.png", "join": ["logo.png"], "save_as": "x.jpg"}`:                  "Several pictures go into one .pdf, a page each, or one .gif, which shows them in turn; `*.jpg` as save_as makes one of each.",
+		`{"path": "plain.png", "save_as": "x.jpg", "width": 99999}`:                        "a width is from 1 to 16,384 pixels",
+		`{"path": "plain.png", "join": ["logo.png"], "save_as": "x.jpg"}`:                  "several pictures go into one .pdf, a page each, or one .gif, which shows them in turn; `*.jpg` as save_as makes one of each.",
 		`{"path": "plain.png", "save_as": "x.jpg", "keep_from": 5, "keep_to": 2}`:          "keep_to (2) has to come after keep_from (5)",
 		`{"path": "notes.md", "save_as": "notes.pdf"}`:                                     "No .pdf from a document on this computer (there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with). What works here: ",
-		`{"path": "plain.png", "join": ["notes.md"], "save_as": "x.gif"}`:                  "These can't be joined into one .gif file.",
+		`{"path": "plain.png", "join": ["notes.md"], "save_as": "x.gif"}`:                  "these can't be joined into one .gif file.",
 		`{"path": "a photo of my dog.pages", "save_as": "dog.pdf"}`:                        "There's no `a photo of my dog.pages`",
 		`{"path": "plain.png", "save_as": "CLAUDE.md.pdf/../CLAUDE.md", "width": 10}`:      "",
 		`{"path": "plain.png", "save_as": "` + strings.Repeat("very long ", 40) + `.jpg"}`: "",
@@ -440,9 +440,9 @@ func TestSoundAndVideoOnAMac(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"path": "tone.wav", "save_as": "x.mp3"}`:                                 "No .mp3 from a sound on this computer (that needs ffmpeg, which isn't installed). What works here: .m4a, .wav, .flac, .aiff, .aac, .caf, .m4r.",
 		`{"path": "tone.wav", "save_as": "x.m4a", "keep_from": 60}`:                "`tone.wav` is only 0:06 long, so there's nothing after 1:00",
-		`{"path": "tone.wav", "save_as": "x.wav"}`:                                 "Nothing about it would change",
+		`{"path": "tone.wav", "save_as": "x.wav"}`:                                 "nothing about it would change",
 		`{"path": "clip.mov", "save_as": "x.m4a"}`:                                 "`clip.mov` has no sound in it",
-		`{"path": "clip.mov", "join": ["clip.mov"], "save_as": "x.mp4"}`:           "Joining videos needs ffmpeg, which isn't installed on this computer",
+		`{"path": "clip.mov", "join": ["clip.mov"], "save_as": "x.mp4"}`:           "joining videos needs ffmpeg, which isn't installed on this computer",
 		`{"path": "clip.mov", "save_as": "x.webm"}`:                                "No .webm from a video on this computer (that needs ffmpeg",
 		`{"path": "tone.wav", "join": ["notes.md"], "save_as": "x.m4a"}`:           "`notes.md` has no sound to put with it",
 		`{"path": "broken.mov", "save_as": "x.mp4"}`:                               "`broken.mov`",
@@ -599,6 +599,7 @@ printf 'ID3\003\000\000\000\000\000\000made' > "$last"
 
 func TestStoppingAConversion(t *testing.T) {
 	fakePrograms(t, map[string]string{"ffmpeg": "while :; do :; done\n"})
+	t.Setenv("TMPDIR", t.TempDir()) // its own: others' tests may run beside this one
 	b := newDeskBench(t)
 	b.put(chatHome+"/song.wav", string(testWave(8000, 1, 8000, 0)))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -610,11 +611,7 @@ func TestStoppingAConversion(t *testing.T) {
 	}
 	b.have(chatHome, "notes.md", "song.wav")
 	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "chimera-make-*")); len(left) > 0 {
-		for _, l := range left { // others' tests may run beside this one
-			if st, err := os.Stat(l); err == nil && st.ModTime().After(at) {
-				t.Fatalf("it left %s", l)
-			}
-		}
+		t.Fatalf("it left %s", left)
 	}
 }
 
@@ -692,6 +689,17 @@ func TestDocumentsAreConvertedByTheirWords(t *testing.T) {
 	}
 	if x := zipPart(t, b.made(`{"path": "two.md", "save_as": "two.pptx"}`, "two.pptx"), "ppt/slides/slide2.xml"); !strings.Contains(x, "Costs") {
 		t.Fatal("no second slide")
+	}
+	// A list whose marks were typed by hand is a list, and a book's chapters have only their own titles.
+	b.put(chatHome+"/typed.docx", string(zipOf(t, map[string]string{"word/document.xml": `<w:p><w:r><w:t>Terms</w:t></w:r></w:p><w:p><w:r><w:tab/><w:t>•</w:t><w:tab/><w:t>Rent</w:t></w:r></w:p><w:p><w:r><w:tab/><w:t>•</w:t><w:tab/><w:t>Keys</w:t></w:r></w:p><w:p><w:r><w:t>• Lamp</w:t></w:r></w:p>`})))
+	if got := string(b.made(`{"path": "typed.docx", "save_as": "typed.md"}`, "typed.md")); got != "Terms\n\n- Rent\n- Keys\n- Lamp\n" {
+		t.Fatalf("typed by hand: %q", got)
+	}
+	page := `<html><body><h1>%s</h1><p>Words.</p></body></html>`
+	b.put(chatHome+"/book.epub", string(zipOf(t, map[string]string{"mimetype": "application/epub+zip", "META-INF/container.xml": `<container><rootfiles><rootfile full-path="b.opf"/></rootfiles></container>`,
+		"b.opf": `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`, "a.xhtml": fmt.Sprintf(page, "One"), "b.xhtml": fmt.Sprintf(page, "Two")})))
+	if got := string(b.made(`{"path": "book.epub", "save_as": "book.md"}`, "book.md")); got != "# One\n\nWords.\n\n# Two\n\nWords.\n" {
+		t.Fatalf("a book: %q", got)
 	}
 	b.put(chatHome+"/locked.docx", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"+strings.Repeat("\x00", 600))
 	if res, _, bad, _ := b.convert(`{"path": "locked.docx", "save_as": "x.txt"}`); !bad || !strings.Contains(res, "`locked.docx` can't be read: it's damaged") {
@@ -785,7 +793,7 @@ func TestDocumentsOnAMac(t *testing.T) {
 		`{"path": "report.pdf", "save_as": "x.pdf", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
 		`{"path": "report.pdf", "save_as": "x.png", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
 		`{"path": "report.pdf", "save_as": "x.txt", "keep_from": 9}`: "`report.pdf` has 2 pages, so there's no page 9",
-		`{"path": "report.pdf", "save_as": "x.pdf"}`:                 "Nothing about it would change: for some of its pages give keep_from and keep_to, counted from 1, so page 2 alone is keep_from 2 with keep_to 2.",
+		`{"path": "report.pdf", "save_as": "x.pdf"}`:                 "nothing about it would change: for some of its pages give keep_from and keep_to, counted from 1, so page 2 alone is keep_from 2 with keep_to 2.",
 		`{"path": "bad.pdf", "save_as": "x.png"}`:                    "`bad.pdf` can't be read as a PDF: it may be damaged",
 	} {
 		b.put(chatHome+"/bad.pdf", "%PDF-1.4\nnothing\n%%EOF\n")

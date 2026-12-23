@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -33,7 +32,7 @@ func falseDocument(p, content string) string {
 	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) {
 		return ""
 	}
-	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s instead, and tell the person which it is.", p, k[0], k[1])
+	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s, and tell the person which it is.", p, k[0], k[1])
 }
 
 // documentFrom makes the document a write asks for by its name's ending. d is nil when it's a file of text like any
@@ -143,5 +142,3 @@ func unwrapped(content string) string {
 	}
 	return s
 }
-
-var errWebPage = errors.New("its content is a web page: write it as Markdown, headings as # lines and points as - lines")

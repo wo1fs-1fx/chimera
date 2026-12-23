@@ -229,8 +229,8 @@ func TestOpenDocumentFilesWords(t *testing.T) {
 func TestABooksAndAnRTFsWords(t *testing.T) {
 	wordsAre(t, "b.epub", zipOf(t, map[string]string{"mimetype": "application/epub+zip", "META-INF/container.xml": `<container><rootfiles><rootfile full-path="OEBPS/c.opf"/></rootfiles></container>`,
 		"OEBPS/c.opf":          `<package><manifest><item id="b" href="two.xhtml" media-type="application/xhtml+xml"/><item id="a" href="part%20one.xhtml" media-type="application/xhtml+xml"/><item id="s" href="s.css" media-type="text/css"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
-		"OEBPS/part one.xhtml": `<html><head><style>p{}</style></head><body><h1>One</h1><p>It was &#8220;dark&#8221;.</p></body></html>`, "OEBPS/two.xhtml": `<html><body><p>Then light.</p></body></html>`}),
-		"a book (EPUB) of 2 parts", "--- part 1 of 2 ---", "# One", "It was “dark”.", "--- part 2 of 2 ---", "Then light.")
+		"OEBPS/part one.xhtml": `<html><head><style>p{}</style></head><body><h1>One</h1><p>It was &#8220;dark&#8221;.</p></body></html>`, "OEBPS/two.xhtml": `<html><head><title/></head><body><a id="x"/><p>Then <a href="one.xhtml">light</a>.</p><ul><li>1 onion</li><li>stock</li></ul><table><tr><th>What</th><th/></tr><tr><td>Salt</td><td>2 g</td></tr></table></body></html>`}),
+		"a book (EPUB) of 2 parts", "--- part 1 of 2 ---", "# One", "It was “dark”.", "--- part 2 of 2 ---", "Then light.", "- 1 onion", "- stock", "| What |  |", "| Salt | 2 g |")
 	wordsAre(t, "a.rtf", []byte(`{\rtf1\ansi\ansicpg1252\uc1{\fonttbl{\f0 Times;}}{\colortbl;\red0;}{\*\generator Word;}{\info{\title no}}{\header no}\pard\outlinelevel0 Terms\par`+"\n"+
 		`\pard The \b rent\b0  is \'80900 \u8212 ?due\~soon \{1\}\line next\par{\pict\bin4 }}}}}\par{\listtext\'95\tab}\ls1 One\par{\field{\*\fldinst HYPERLINK "x"}{\fldrslt a link}}\par`+
 		`\trowd\pard\intbl a\cell b\par c\cell\row\pard \u-10179 ?\u-8704 ?\par}`),
@@ -590,7 +590,7 @@ func TestReadFileReadsDocuments(t *testing.T) {
 	if res != "`deck.pptx` (a PowerPoint of 2 slides, 9 lines), lines 3 to 4:\n- Lifts\n  - 45 & 60 ft\n[Chimera: 5 lines more after these; read on with start_line 5.]" {
 		t.Fatalf("a stretch of a PowerPoint: %q", res)
 	}
-	if res, shown, bad, _ := b.call("read_file", `{"path": "broken.xlsx"}`); !bad || res != "`broken.xlsx` can't be read: it's damaged, or not whole: what's in it doesn't read as one." || shown != "Couldn't read `broken.xlsx`: it's damaged" {
+	if res, shown, bad, _ := b.call("read_file", `{"path": "broken.xlsx"}`); !bad || res != "`broken.xlsx` can't be read: it's damaged, or not whole." || shown != "Couldn't read `broken.xlsx`: it's damaged" {
 		t.Fatalf("a broken one: %q (%s)", res, shown)
 	}
 	if res, _, bad, _ := b.call("read_file", `{"path": "really.xls"}`); bad || !strings.Contains(res, "Jan,3") {

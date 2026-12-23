@@ -23,6 +23,7 @@ const (
 )
 
 var (
+	pagePartRe  = regexp.MustCompile(`(?is)^\s*<(?:h[1-6]|p|div|table|ul|ol|section|article|main|body)\b[^<>]*>.*</`)
 	wholePageRe = regexp.MustCompile(`(?is)^\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html)\b`)
 	pdfPageRe   = regexp.MustCompile(`/Type\s*/Page\b`)
 )

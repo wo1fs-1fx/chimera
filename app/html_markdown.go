@@ -647,12 +647,14 @@ func escapedWords(s string) string {
 	return b.String()
 }
 
-// startEscaped is a paragraph whose first letters don't read as a heading, a list or a quote.
+// startEscaped is a paragraph whose first letters don't read as a heading, a list or a quote, but for a bullet's.
 func startEscaped(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
 		if m := mdNumRe.FindStringSubmatchIndex(l); m != nil {
 			lines[i] = l[:m[3]] + `\` + l[m[3]:]
+		} else if p, ok := strings.CutPrefix(l, "•"); ok && strings.TrimLeft(p, " \t") != p { // a point typed by hand
+			lines[i] = "- " + strings.TrimLeft(p, " \t")
 		} else if mdStartRe.MatchString(l) {
 			lines[i] = `\` + l
 		}

@@ -420,8 +420,8 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 		}
 	}()
 	content = unwrapped(content)
-	if wholePageRe.MatchString(content) && ext != ".pdf" {
-		return nil, errWebPage
+	if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
+		content = htmlMarkdown(content) // written as a web page: what it says, in the document that's wanted
 	}
 	switch ext {
 	case ".docx":
