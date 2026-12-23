@@ -379,6 +379,12 @@ func (a *App) deskFacts() string {
 	if commandOS == "windows" {
 		facts += " Commands run in Windows PowerShell 5.1, which has no && or ||, no VAR=x in front of a command, and no ls -la or rm -rf: put ; between commands and use PowerShell's own options."
 	}
+	if !readsPDFs() {
+		facts += " Chimera reads PDFs on a Mac only: no tool here gets a PDF's words."
+		if drawsPDF() {
+			facts += " convert_file makes a picture of one of its pages, for look_at."
+		}
+	}
 	if a != nil && a.canRunScripts() && (canGetScriptPython() || a.ownScriptPython() != "") {
 		facts += " run_script's Python has " + scriptHas() + "."
 	}

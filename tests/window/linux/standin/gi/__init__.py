@@ -843,6 +843,7 @@ class WebViewDoes(WidgetDoes):
     def begin(self):
         super().begin()
         self._values.setdefault("zoom-level", 1.0)
+        self._values.setdefault("is-web-process-responsive", True)
         beside = self._values.get("related-view")
         if beside is not None:
             for prop in ("web-context", "network-session"):
@@ -850,6 +851,7 @@ class WebViewDoes(WidgetDoes):
                     self._values.setdefault(prop, beside._values.get(prop))
         self.finds = space(web()).FindController()
         self.gone, self.loads, self.ended, self.ran, self.answers = False, 0, 0, [], {"": None}
+        self.ended_by = []  # how its process has ended
         self.loaded = None  # the address of the page that shows
         self.found = ""  # the window's own scripts, as that page found them
 
@@ -876,6 +878,8 @@ class WebViewDoes(WidgetDoes):
 
     def go(self, uri, main=True, clicked=False, gesture=None):
         """The page, or a page in it, goes somewhere (a person's click: clicked)."""
+        if self.answers.get("") is HANGS:
+            return  # a process that hangs never hears of it
         self.loads += 1
         load = self.loads
         if main:
@@ -948,8 +952,8 @@ class WebViewDoes(WidgetDoes):
     def do_evaluate_javascript(self, script, length, world, source, cancellable, done, *data):
         assert length == -1 and isinstance(script, str)
         self.ran.append(script)
-        value = next((v for k, v in self.answers.items() if k and k in script), None)
-        if os.environ.get("STANDIN_PAGE"):
+        value = HANGS if self.answers.get("") is HANGS else next((v for k, v in self.answers.items() if k and k in script), "yes" if script == "'yes'" else None)
+        if value is not HANGS and os.environ.get("STANDIN_PAGE"):
             value = importlib.import_module(os.environ["STANDIN_PAGE"]).run(self, script)
         if value is not HANGS:
             idle_add(lambda: done(self, value, *data) and False)
@@ -974,14 +978,31 @@ class WebViewDoes(WidgetDoes):
         r.taken = self.emit("run-file-chooser", r) is True
         return r
 
-    def crash(self):
-        self.emit("web-process-terminated", space(web()).WebProcessTerminationReason.CRASHED)
+    def crash(self, why="CRASHED"):
+        """The page's process ends."""
+        self.answers = {k: v for k, v in self.answers.items() if v is not HANGS}
+        self.ended_by.append(why)
+        self.emit("web-process-terminated", getattr(space(web()).WebProcessTerminationReason, why))
 
     def do_terminate_web_process(self):
-        idle_add(self.crash)
+        self.answers = {k: v for k, v in self.answers.items() if v is not HANGS}
+        if ends_in is None:
+            self.crash("TERMINATED_BY_API")
+        elif ends_in >= 0:
+            timeout_add(ends_in, self.crash, "TERMINATED_BY_API")
+
+    def hangs(self):
+        """The page leaves a click without an answer for 3 seconds: a loop in it never ends."""
+        self.answers[""] = HANGS
+        self._set("is-web-process-responsive", False)
+
+    def answers_again(self):
+        self.answers = {"": None}
+        self._set("is-web-process-responsive", True)
 
 
 HANGS = object()  # an answer that never comes
+ends_in = 0  # ms until it's told that a process was ended (None: before the call that ends it comes back; -1: never)
 
 
 def web():

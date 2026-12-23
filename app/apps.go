@@ -572,7 +572,7 @@ var nodePlaces = func() []string {
 	if runtime.GOOS == "windows" {
 		return []string{filepath.Join(os.Getenv("ProgramFiles"), "nodejs", "node.exe"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "nodejs", "node.exe")}
 	}
-	out := []string{"/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", filepath.Join(homeDir(), ".local", "bin", "node"), "/snap/bin/node"}
+	out := []string{"/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", filepath.Join(homeDir(), ".local", "bin", "node"), inSnap["node"]}
 	own, _ := filepath.Glob(filepath.Join(homeDir(), ".nvm", "versions", "node", "*", "bin", "node"))
 	slices.Reverse(own)
 	return append(out, own...)

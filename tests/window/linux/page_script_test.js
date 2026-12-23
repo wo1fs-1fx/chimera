@@ -1,9 +1,10 @@
-// Runs what Chimera's window for Linux puts into Chimera's own page (chimera-window.py's PAGE_SCRIPT, on standard
-// input) in made-up pages: Chimera's own, a chat's, a page in the page. window_test.py starts it.
+// Runs what Chimera's window for Linux puts into Chimera's own page and into the pages in it (chimera-window.py's
+// PAGE_SCRIPT and FRAME_SCRIPT, on standard input) in made-up pages: Chimera's own, a chat's, a page in the page.
+// window_test.py starts it.
 "use strict";
 const assert = require("assert");
 const vm = require("vm");
-const script = require("fs").readFileSync(0, "utf8");
+const { page: script, frame } = JSON.parse(require("fs").readFileSync(0, "utf8"));
 
 function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed = true } = {}) {
   const heard = [], said = [], asked = [];
@@ -30,7 +31,7 @@ function page({ origin = "http://127.0.0.1:7470", path = "/", top = true, boxed 
 
 // Chimera's own page.
 let p = page();
-assert.deepStrictEqual({ ...p.w.chimeraApp }, { kind: "linux", version: "1.3.0" });
+assert.deepStrictEqual({ ...p.w.chimeraApp }, { kind: "linux", version: "1.3.0", held: "stuck" });
 assert(Object.isFrozen(p.w.chimeraApp));
 p.w.alert("Saved."); p.w.alert(); p.w.alert(7);
 assert.strictEqual(p.w.confirm("Delete it?"), true);
@@ -94,3 +95,24 @@ for (const other of [{ origin: "null" }, { top: false }, { path: "/preview/abc/"
   assert.strictEqual(p.w.chimeraApp, undefined, JSON.stringify(other));
   assert.deepStrictEqual([p.asked, p.heard.length, p.w.chimeraFolderPlaces, p.w.chimeraDragged], [[["alert", "Saved."]], 0, undefined, undefined]);
 }
+
+// The words of a page in the page say which one asks, before its own words, whatever those are.
+function inside(href, top = false) {
+  const asked = [], ask = (kind, gives) => (...a) => { asked.push([kind, ...a]); return gives; };
+  const w = { location: { href }, alert: ask("alert"), confirm: ask("confirm", true), prompt: ask("prompt", "typed") };
+  w.window = w;
+  w.top = top ? w : {};
+  vm.runInNewContext(frame, w);
+  return { w, asked };
+}
+const there = "http://127.0.0.1:7470/preview/abc/";
+p = inside(there);
+p.w.alert("Hello.\nThere."); p.w.alert(); p.w.alert(undefined); p.w.alert(7);
+assert.strictEqual(p.w.confirm("Again?"), true);
+assert.strictEqual(p.w.prompt("A number:", "7"), "typed");
+assert.throws(() => p.w.alert(Symbol("x")), "as it does without the window");
+assert.deepStrictEqual(p.asked, [["alert", "tag@" + there + "\nHello.\nThere."], ["alert", "tag@" + there + "\n"], ["alert", "tag@" + there + "\nundefined"], ["alert", "tag@" + there + "\n7"],
+  ["confirm", "tag@" + there + "\nAgain?"], ["prompt", "tag@" + there + "\nA number:", "7"]]);
+p = inside("http://127.0.0.1:7470/", true);
+p.w.alert("Saved.");
+assert.deepStrictEqual(p.asked, [["alert", "Saved."]], "Chimera's own page has its own way");

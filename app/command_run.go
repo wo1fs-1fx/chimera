@@ -276,10 +276,10 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 }
 
 // serves is the first of these ports that answers and is this command's own: not one in use before it began, nor
-// one of Chimera's.
+// one of Chimera's. (In a network of its own, behind a door, none of those are.)
 func (r *cmdRun) serves(ports []int) int {
 	for _, p := range ports {
-		if slices.Contains(r.fence.closed, p) || slices.Contains(r.fence.open, p) || p == r.fence.proxy {
+		if r.fence.door == "" && slices.Contains(r.fence.closed, p) || slices.Contains(r.fence.open, p) || p == r.fence.proxy {
 			continue
 		}
 		if r.fence.door == "" {
@@ -484,7 +484,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 	for k, v := range map[string]string{
 		"SHELL": "/bin/sh", "TERM": "dumb", "NO_COLOR": "1", "CLICOLOR": "0", "PAGER": "cat", "GIT_PAGER": "cat", "MANPAGER": "cat", "LESS": "-FRX",
 		"EDITOR": "true", "VISUAL": "true", "GIT_EDITOR": "true", "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -oBatchMode=yes", "BROWSER": "none",
-		"PYTHONUNBUFFERED": "1", "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "DEBIAN_FRONTEND": "noninteractive",
+		"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "DEBIAN_FRONTEND": "noninteractive",
 		"npm_config_fund": "false", "npm_config_audit": "false", "npm_config_update_notifier": "false", "npm_config_progress": "false",
 		"HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "NEXT_TELEMETRY_DISABLED": "1", "ASTRO_TELEMETRY_DISABLED": "1",
 		"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DO_NOT_TRACK": "1",

@@ -34,11 +34,17 @@ const swarm = 1500
 
 // fewer keeps a command from filling the computer with programs.
 func fewer(argv []string) []string {
-	n := len(strings.Fields(runOut(3*time.Second, "ps", "-U", strconv.Itoa(os.Getuid()), "-o", "pid=")))
+	me, most := strconv.Itoa(os.Getuid()), swarm
+	count := []string{"-U", me, "-o", "pid="}
+	if commandOS == "linux" { // its limit is on their threads, of which a program has a few
+		count, most = []string{"-L", "-U", me, "-o", "lwp="}, 3*swarm
+	}
+	n := len(strings.Fields(runOut(3*time.Second, "ps", count...)))
 	if n == 0 {
 		return argv
 	}
-	return append([]string{"/bin/sh", "-c", "ulimit -u " + strconv.Itoa(n+swarm) + " 2>/dev/null; exec \"$@\"", "chimera-command"}, argv...)
+	limit := strconv.Itoa(n + most) // (-p is what dash calls it, which is sh on Ubuntu)
+	return append([]string{"/bin/sh", "-c", "ulimit -u " + limit + " 2>/dev/null || ulimit -p " + limit + " 2>/dev/null; exec \"$@\"", "chimera-command"}, argv...)
 }
 
 // stopStrays stops what a command started that left its group. It's known by the command's name in its environment. A

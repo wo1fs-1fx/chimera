@@ -122,6 +122,7 @@ class Set:
         self.downloads = os.path.join(self.folder, "Downloads")
         os.makedirs(os.path.join(self.data, "window"))
         self.cw = load_program()
+        self.cw.ONE_OUT = 0  # tests click faster than people
         import gi
         self.gi = gi
         gi.special["downloads"] = self.downloads
@@ -232,10 +233,12 @@ def the_page_knows_the_window_and_no_other_page_does(s):
         yield s.there
         scripts = s.main.scripts.scripts
         W = s.W()
-        assert len(scripts) == 1 and scripts[0].frames == W.UserContentInjectedFrames.TOP_FRAME and scripts[0].when == W.UserScriptInjectionTime.START
+        assert [x.frames for x in scripts] == [W.UserContentInjectedFrames.TOP_FRAME, W.UserContentInjectedFrames.ALL_FRAMES]
+        assert all(x.when == W.UserScriptInjectionTime.START and "__" not in x.words for x in scripts)
         words = scripts[0].words
-        assert 'kind: "linux", version: "1.3.0"' in words and '"http://127.0.0.1:%d"' % s.chimera.port in words
-        assert s.app.mark in words and len(s.app.mark) > 32 and "__" not in re.sub(r"__proto__", "", words)
+        assert 'kind: "linux", version: "1.3.0", held: ""' in words and '"http://127.0.0.1:%d"' % s.chimera.port in words
+        assert s.app.mark in words and len(s.app.mark) > 32
+        assert s.app.tag in scripts[1].words and s.app.mark not in scripts[1].words and "chimeraApp" not in scripts[1].words, "what every page in it finds"
         second = s.view.opens(s.chimera.page + "picture")
         assert second._values["user-content-manager"].scripts == [] and s.app.windows[1].scripts.names == []
         assert second._values["related-view"] is s.view
@@ -558,6 +561,286 @@ def a_page_that_hangs_does_not_keep_the_window(s):
         s.main.win.close()
     s.open(steps())
     assert s.code == 0 and s.said[-1] == {"type": "up"}, "whoever opened it isn't left waiting"
+
+
+@test
+def one_click_opens_one_window_or_one_address(s):
+    """A page in a chat has a button that opens fifty tabs in the person's browser."""
+    s.cw.ONE_OUT = 1
+
+    def steps():
+        yield s.there
+        v, out = s.view, s.outside()
+        for i in range(50):
+            assert v.opens("https://example.com/?%d" % i) is None
+        for i in range(5):  # and mail to write, in a frame, and "Open Link in New Window"
+            v.go("mailto:alex%d@example.com" % i, main=False, clicked=True)
+            v.opens("https://example.com/menu%d" % i, False, menu=True)
+        yield lambda: out
+        yield s.gi.waited(0.2)
+        assert out == ["https://example.com/?0"], out
+        assert v.opens(s.chimera.page + "preview/a/") is None and len(s.app.windows) == 1, "nor its own windows"
+        yield s.gi.waited(1)
+        assert v.opens(s.chimera.page + "preview/a/") is not None and v.opens(s.chimera.page + "preview/b/") is None
+        yield s.gi.waited(1)
+        v.opens("https://example.com/later")
+        yield lambda: len(out) == 2
+        assert out[1] == "https://example.com/later" and len(s.app.windows) == 2
+        s.app.end("the test is over")
+    s.open(steps())
+
+
+# ---------- a page that doesn't let go ----------
+
+
+@test
+def a_page_that_asks_on_can_be_stopped(s):
+    def steps():
+        yield s.there
+        v, dialogs, tag = s.view, s.gi.dialogs, s.app.tag
+        said, stop = "A page in this chat says:", "Stop This Page"
+        game = tag + s.chimera.page + "preview/abc/\n"
+
+        def buttons():
+            return [b for b, _ in dialogs[0].buttons]
+        # The first question is like any other. From the second in a row on there's a way out, which Esc isn't.
+        v.asks("prompt", game + "Guess my number")
+        assert dialogs[0].says() == (said, "Guess my number") and buttons() == ["Cancel", "OK"], buttons()
+        dialogs[0].press("OK")
+        d = v.asks("prompt", game + "Guess my number")
+        assert buttons() == [stop, "Cancel", "OK"] and dialogs[0].usual == 0
+        dialogs[0].response(s.gi.space("Gtk").ResponseType.DELETE_EVENT)
+        assert d.closed and d.text is None and not v.ran, "Esc only cancels"
+        d = v.asks("alert", game + "Wrong!")
+        assert buttons() == [stop, "OK"]
+        # Another page's question, or Chimera's own, is a first one again; and so is one after a while.
+        dialogs[0].press("OK")
+        v.asks("alert", tag + s.chimera.page + "preview/other/\nHi")
+        assert buttons() == ["OK"]
+        dialogs[0].press("OK")
+        for _ in range(3):
+            v.asks("confirm", s.app.mark + "Delete it?")
+            assert buttons() == ["Cancel", "OK"], "nothing to stop in Chimera's own"
+            dialogs[0].press("Cancel")
+        v.asks("alert", game + "Hi")
+        dialogs[0].press("OK")
+        page, times, last = s.main.insists
+        s.main.insists = (page, times, last - 31)
+        v.asks("alert", game + "Hi")
+        assert buttons() == ["OK"]
+        dialogs[0].press("OK")
+        # Stopped: its frame goes, its questions get their answers unseen, and the others may ask.
+        v.answers["stopPage"] = "true"
+        d = v.asks("confirm", game + "Again?")
+        dialogs[0].press(stop)
+        assert d.closed and not d.confirmed and not dialogs
+        yield lambda: v.ran
+        assert v.ran == ["String(typeof stopPage === 'function' && stopPage(%s))" % json.dumps(s.chimera.page + "preview/abc/")]
+        d = v.asks("confirm", game + "Again?")
+        assert not dialogs and not d.closed, "not too fast"
+        yield lambda: d.closed
+        assert not d.confirmed
+        v.asks("alert", tag + s.chimera.page + "preview/other/\nHi")
+        dialogs[0].press("OK")
+        yield s.gi.waited(0.1)
+        assert v.loads == 1 and s.main.drawn and not v.ended_by, "Chimera's page stays"
+        s.main.win.close()
+    s.open(steps())
+    assert "a page in a chat was stopped by the person" in s.log() and not os.path.exists(os.path.join(s.data, "window-waits"))
+
+
+@test
+def a_page_that_cannot_be_stopped_alone_goes_with_its_process(s):
+    """One that asks in a loop lets nothing else run; and one that has got around the window's script has no name."""
+    def steps():
+        yield s.there
+        v, dialogs = s.view, s.gi.dialogs
+        for words in (s.app.tag + s.chimera.page + "preview/abc/\nAgain?", "Again?"):
+            for ends_in in (0, None, 10000, -1):  # told at once, when the window has stopped waiting for it, or never
+                s.gi.ends_in = ends_in
+                loads = v.loads
+                v.answers[""] = s.gi.HANGS
+                v.asks("alert", words)
+                dialogs[0].press("OK")
+                v.asks("alert", words)
+                dialogs[0].press("Stop This Page")
+                d = v.asks("alert", words)
+                yield lambda: v.loads > loads and s.main.drawn and (v.ended_by or ends_in == -1)
+                yield s.gi.waited(0.05)
+                assert 'held: "stopped"' in v.found and v.ended_by == ["TERMINATED_BY_API"] * (ends_in != -1)
+                v.ended_by.clear()
+                assert v.loads == loads + 1 and not s.app.crashes, "it's nobody's fault but the page's"
+                v.asks("alert", words)
+                assert dialogs, "a page of that name may ask again"
+                dialogs[0].press("OK")
+                s.main.insists = ("", 0, 0)
+        # In a window of its own it's the window that goes.
+        second = v.opens(s.chimera.page + "preview/abc/")
+        yield lambda: second.loaded
+        for _ in range(2):
+            d = second.asks("prompt", "Guess")
+            dialogs[0].press("Stop This Page" if len(dialogs[0].buttons) == 3 else "Cancel")
+            assert d.closed
+        assert len(s.app.windows) == 1 and s.main.drawn and not v.ended_by
+        s.main.win.close()
+    s.open(steps())
+
+
+@test
+def a_question_goes_with_its_page(s):
+    def steps():
+        yield s.there
+        d = s.view.asks("prompt", s.app.tag + "about:srcdoc\nYour name?")
+        assert s.gi.dialogs and not d.closed
+        s.view.crash()
+        assert d.closed and d.text is None and not s.gi.dialogs, "nobody waits for the answer any more"
+        yield lambda: s.view.loads == 2 and s.main.drawn
+        s.app.end("the test is over")
+    s.open(steps())
+
+
+@test
+def a_page_that_hangs_can_be_stopped(s):
+    waits = os.path.join(s.data, "window-waits")
+
+    def steps():
+        yield s.there
+        v, dialogs = s.view, s.gi.dialogs
+        # Busy for a moment: nobody is asked.
+        v.hangs()
+        assert os.path.exists(waits) and not dialogs
+        v.answers_again()
+        yield s.gi.waited(0.15)
+        assert not dialogs and not os.path.exists(waits)
+        # For longer: the person is, until it answers again by itself.
+        v.hangs()
+        yield lambda: dialogs
+        assert dialogs[0].says() == ("Chimera's window isn't answering", "A page in this chat may be keeping it busy. Chimera can stop it and open its window again. A message you haven't sent yet would be lost.")
+        assert [b for b, _ in dialogs[0].buttons] == ["Wait", "Stop It"]
+        v.answers_again()
+        assert not dialogs and v.loads == 1
+        # Wait: asked again after half a minute.
+        v.hangs()
+        yield lambda: dialogs
+        dialogs[0].press("Wait")
+        assert not dialogs
+        yield lambda: dialogs
+        dialogs[0].press("Stop It")
+        yield lambda: v.loads == 2 and s.main.drawn
+        assert v.ended_by == ["TERMINATED_BY_API"] and 'held: "stuck"' in v.found and not s.app.crashes and not os.path.exists(waits)
+        # WebKitGTK may still say that the ended one doesn't answer. The page is asked itself then.
+        assert v._values["is-web-process-responsive"] is False
+        yield s.gi.waited(0.5)
+        assert not dialogs and s.main.drawn
+        v.answers[""] = s.gi.HANGS
+        yield lambda: dialogs
+        assert dialogs[0].says()[0] == "Chimera's window isn't answering"
+        v.answers[""] = None
+        yield lambda: not dialogs
+        # Loaded again by hand they run again.
+        v.answers_again()
+        s.gi.press(s.main.win, "<Control>r")
+        yield lambda: v.ended == 3
+        assert 'held: ""' in v.found
+        s.main.win.close()
+    s.open(steps())
+    assert s.log().count("the page doesn't answer") == 4
+
+
+@test
+def reloading_a_page_that_hangs_ends_it_first(s):
+    def steps():
+        yield s.there
+        v = s.view
+        v.answers[""] = s.gi.HANGS  # and WebKitGTK hasn't noticed yet
+        s.gi.press(s.main.win, "<Control>r")
+        yield lambda: v.loads == 2 and s.main.drawn
+        assert v.ended_by == ["TERMINATED_BY_API"] and 'held: "stuck"' in v.found
+        # The same in a second window, which only Chimera's own address comes back to.
+        second = v.opens(s.chimera.page + "preview/abc/")
+        w = s.app.windows[1]
+        yield lambda: second.loaded and w.shows
+        s.gi.press(w.win, "<Control>r")
+        yield lambda: second.ended == 2
+        assert not second.ended_by
+        second.answers[""] = s.gi.HANGS
+        s.gi.press(w.win, "<Control>r")
+        yield lambda: second.ended == 3
+        assert second.ended_by == ["TERMINATED_BY_API"] and not w.cover.seen(), "the person asked for it"
+        v.crash("TERMINATED_BY_API")  # Chimera's own page can share that process
+        yield lambda: v.loads == 3 and s.main.drawn
+        assert 'held: "ended"' in v.found
+        s.app.end("the test is over")
+    s.open(steps())
+
+
+@test
+def a_page_that_hung_waits_for_a_click_when_the_window_is_opened_again(s):
+    waits = os.path.join(s.data, "window-waits")
+
+    def closed(hang):
+        def steps():
+            yield s.there
+            assert 'held: ""' in s.view.found
+            hang()
+            s.main.win.close()
+        return steps()
+
+    def opened(held):
+        def steps():
+            yield s.there
+            assert 'held: "%s"' % held in s.view.found, s.view.found[:900]
+            s.main.win.close()
+        return steps()
+
+    def loop():
+        s.view.answers[""] = s.gi.HANGS
+
+    def asks():
+        s.view.asks("alert", s.app.tag + "about:srcdoc\nAgain?")
+        s.gi.dialogs.clear()
+    for hang in (loop, lambda: s.view.hangs(), asks):
+        s.open(closed(hang))
+        assert s.code == 0
+        s.open(opened("stuck"))
+        s.open(opened(""))
+        assert not os.path.exists(waits), "once"
+    # One of Chimera's own questions is no reason, and neither is what somebody wrote into that file.
+    s.open(closed(lambda: (s.view.asks("alert", s.app.mark + "Saved."), s.gi.dialogs.clear())))
+    assert not os.path.exists(waits)
+    with open(waits, "w") as f:
+        f.write('"; alert(1); "')
+    s.open(opened(""))
+
+
+@test
+def a_second_window_whose_page_stops_asks_first(s):
+    def steps():
+        yield s.there
+        v = s.view
+        page, picture, made = v.opens(s.chimera.page + "preview/abc/"), v.opens(s.chimera.page + "picture.png"), v.opens("about:blank")
+        yield lambda: page.loaded and picture.loaded and made.loaded and all(w.shows for w in s.app.windows[1:3])
+        of = {w.view: w for w in s.app.windows}
+        for view in (page, picture, made):
+            view.crash()
+        # The picture is there again. The page from a chat may be why, so it waits.
+        yield lambda: picture.ended == 2
+        assert not of[picture].cover.seen() and page.loads == 1
+        assert [x.get_text() for x in of[page].told_words] == ["This page stopped", "It may have used too much memory, or kept Chimera's window from answering."]
+        assert of[page].cover.seen() and of[page].told.seen() and of[page].told_button.seen() and of[page].told_button._values["label"] == "Open It Again"
+        assert of[made].told.seen() and not of[made].told_button.seen(), "nothing to load again"
+        of[page].told_button.emit("clicked")
+        yield lambda: page.ended == 2
+        assert not of[page].cover.seen()
+        # A picture that ends twice in a minute isn't loaded for ever.
+        picture.crash()
+        yield s.gi.waited(0.05)
+        assert picture.loads == 2 and of[picture].told.seen()
+        s.gi.press(of[picture].win, "<Control>r")
+        yield lambda: picture.ended == 3
+        assert not of[picture].cover.seen() and s.main.drawn and not s.app.crashes
+        s.app.end("the test is over")
+    s.open(steps())
 
 
 # ---------- files ----------
@@ -986,7 +1269,7 @@ def an_update_or_a_restart_leaves_the_window_open(s):
         yield lambda: new.lines and s.view.loaded == new.page and s.main.drawn
         assert not s.main.win.gone and s.app.port == new.port and not s.main.cover.seen()
         words = s.main.scripts.scripts[0].words
-        assert len(s.main.scripts.scripts) == 1 and '"1.4.0"' in words and '"http://127.0.0.1:%d"' % new.port in words and mark in words
+        assert len(s.main.scripts.scripts) == 2 and '"1.4.0"' in words and '"http://127.0.0.1:%d"' % new.port in words and mark in words
         assert s.app.is_ours(new.page) and not s.app.is_ours(old.page)
         # And one that ends without a word, and says afterwards that its person quit it.
         s.running(pid=4712, ended="asked")
@@ -1042,12 +1325,8 @@ def a_page_that_stops_is_loaded_again(s):
         s.view.crash()
         assert s.main.cover.seen()
         yield lambda: s.main.drawn and not s.main.cover.seen()
-        assert s.view.loads == 2
-        s.view.crash()  # the same moment: its process had more than one page
-        assert len(s.app.crashes) == 1
-        yield lambda: s.main.drawn
+        assert s.view.loads == 2 and 'held: "ended"' in s.view.found, "pages in chats wait for a click then"
         for _ in range(2):
-            s.app.crashes = [t - 2 for t in s.app.crashes]
             s.cw.os.execv = lambda program, how: ran.append((program, how, s.app.kept.all["careful"]))
             s.view.crash()
             yield lambda: s.main.drawn or ran
@@ -1061,6 +1340,43 @@ def a_page_that_stops_is_loaded_again(s):
     assert ran[0] == (1, 1), "whoever opened the window still hears it"
     program, how, careful = ran[1]
     assert careful == 1 and program == sys.executable and how[1:3] == ["-I", PROGRAM] and how[-2:] == ["--careful", "1"] and "--port" in how
+    assert s.cw.Waits(os.path.join(s.data, "window-waits")).take() == "ended", "pages in chats wait for a click in that one, too"
+
+
+@test
+def a_page_that_fills_the_memory_does_not_cost_the_graphics_card(s):
+    """Ends of the page's process make the window careful only when nothing but Chimera's own page was there."""
+    s.cw.os.execv = lambda *rest: ran.append(rest)
+    ran = []
+
+    def steps():
+        yield s.there
+        v, dialogs = s.view, s.gi.dialogs
+
+        def ends(why, chat, second=False):
+            """Four in a row, each with a chat's page there or not, up to the words for the person."""
+            def four():
+                for i in range(4):
+                    if chat:
+                        v.go(s.chimera.page + "preview/abc/", main=False)
+                        yield lambda: s.main.others
+                    v.crash(why)
+                    yield lambda: s.main.drawn or dialogs
+                    assert bool(dialogs) == (i == 3), i
+            yield from four()
+            assert dialogs[0].says() == ("Chimera's page keeps stopping", "It was opened again three times in a minute and stopped each time. Chimera itself goes on with its work. Something very big in the chat that's open may be the reason.")
+            dialogs[0].press("Try Again")
+            yield lambda: s.main.drawn
+            assert 'held: "ended"' in v.found and not ran and not s.app.crashes
+        yield from ends("CRASHED", True)
+        yield from ends("EXCEEDED_MEMORY_LIMIT", False)
+        # A page in a window of its own shares the process.
+        second = v.opens(s.chimera.page + "preview/abc/")
+        yield lambda: second.loaded
+        yield from ends("CRASHED", False)
+        s.app.end("the test is over")
+    s.open(steps())
+    assert "careful" not in s.app.kept.all and s.app.level == 0
 
 
 @test
@@ -1069,10 +1385,9 @@ def it_ends_with_the_browser_when_nothing_helps(s):
         yield s.there
         assert s.view._values["settings"]._values["hardware-acceleration-policy"] == s.W().HardwareAccelerationPolicy.NEVER
         if s.gtk == "3":
-            assert s.view._values["web-context"].sandbox is False
+            assert s.view._values["web-context"].sandbox is True, "the graphics are given up, the pages' sandbox isn't"
         for button in ("Try Again", "Open in the Browser"):
             for _ in range(3):
-                s.app.crashes = [t - 2 for t in s.app.crashes]
                 s.view.crash()
                 yield lambda: s.main.drawn or s.gi.dialogs
             head, rest = s.gi.dialogs[0].says()
@@ -1250,14 +1565,15 @@ def words_and_names_are_cut_right(s):
 
 @test
 def the_script_in_the_page_does_its_part(s):
-    """PAGE_SCRIPT runs in Node, with what it touches of a page made up."""
+    """PAGE_SCRIPT and FRAME_SCRIPT run in Node, with what they touch of a page made up."""
     node = shutil.which("node") or next((p for p in ("/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node") if os.path.exists(p)), None)
     if node is None:
         print("(no Node here: the page's script wasn't run)")
         return
     words = s.cw.PAGE_SCRIPT
-    for name, value in (("__ORIGIN__", "http://127.0.0.1:7470"), ("__MARK__", "secret:"), ("__VERSION__", "1.3.0")):
+    for name, value in (("__ORIGIN__", "http://127.0.0.1:7470"), ("__MARK__", "secret:"), ("__VERSION__", "1.3.0"), ("__HELD__", "stuck")):
         words = words.replace(name, json.dumps(value))
+    words = json.dumps({"page": words, "frame": s.cw.FRAME_SCRIPT.replace("__TAG__", json.dumps("tag@"))})
     subprocess.run([node, os.path.join(HERE, "page_script_test.js")], input=words, text=True, check=True, timeout=20)
 
 

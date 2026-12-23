@@ -478,3 +478,42 @@ func TestToolSetEight(t *testing.T) {
 		}
 	}
 }
+
+// Chimera reads PDFs on a Mac only. Elsewhere nobody is asked whether one may be read, or made into another file, only to
+// hear that afterwards, and a model is told so from the start.
+func TestAPDFThatCantBeReadIsntAskedFor(t *testing.T) {
+	onlyGo(t)
+	b := newDeskBench(t)
+	b.answer = "once"
+	b.put("Downloads/lease.pdf", "%PDF-1.4\n%%EOF\n")
+	b.put("Documents/Chimera/My chat/spec.pdf", "%PDF-1.4\n%%EOF\n")
+	was := readsPDFs
+	t.Cleanup(func() { readsPDFs = was })
+	readsPDFs = func() bool { return false }
+	for _, call := range [][3]string{
+		{"read_file", `{"path":"~/Downloads/lease.pdf"}`, "Chimera reads PDFs on a Mac only, so its words can't be read here"},
+		{"read_file", `{"path":" ~/Downloads/lease.PDF "}`, "Chimera reads PDFs on a Mac only"},
+		{"read_file", `{"path":"spec.pdf"}`, "Chimera reads PDFs on a Mac only"},
+		{"look_at", `{"path":"~/Downloads/lease.pdf","question":"What is it?"}`, "Chimera draws a PDF's pages on a Mac only"},
+		{"search_files", `{"path":"~/Downloads/lease.pdf","text":"rent"}`, "Chimera reads PDFs on a Mac only"},
+		{"convert_file", `{"path":"~/Downloads/lease.pdf","save_as":"lease.docx"}`, "A PDF can't be made into another file on this computer (Chimera reads PDFs on a Mac only)."},
+		{"convert_file", `{"path":"~/Downloads/lease.pdf","save_as":"lease.txt"}`, "Chimera reads PDFs on a Mac only"},
+		{"convert_file", `{"path":"~/Downloads/lease.pdf","save_as":"lease.html"}`, "Chimera reads PDFs on a Mac only"},
+	} {
+		if res, _, bad, asked := b.call(call[0], call[1]); !bad || len(asked) > 0 || !strings.Contains(res, call[2]) {
+			t.Errorf("%s %s: asked %d times: %s", call[0], call[1], len(asked), res)
+		}
+	}
+	if f := b.a.deskFacts(); !strings.Contains(f, " Chimera reads PDFs on a Mac only: no tool here gets a PDF's words.") || strings.Contains(f, "makes a picture of one") {
+		t.Errorf("the model is told: %s", f)
+	}
+	// What draws a page can still make a picture of it.
+	convertProgram = func(name string) string { return map[string]string{"pdftoppm": "/usr/bin/pdftoppm"}[name] }
+	if f := b.a.deskFacts(); !strings.Contains(f, "convert_file makes a picture of one of its pages, for look_at.") || convertWay(filePDF, ".png") == nil || convertWay(filePDF, ".md") != nil {
+		t.Errorf("with something that draws pages: %s", f)
+	}
+	readsPDFs = func() bool { return true }
+	if f := b.a.deskFacts(); strings.Contains(f, "PDF") || convertWay(filePDF, ".md") == nil {
+		t.Errorf("on a Mac: %s", f)
+	}
+}

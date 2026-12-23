@@ -1458,6 +1458,9 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
 	at, code := sourceOf(a.Path)
+	if noPDFHere(at) {
+		return ts.readPDF(ctx, "", at, 0, 0)
+	}
 	pl, err := ts.reach(ctx, at, wants{kind: "read", does: "read " + thisFile})
 	full, rel := pl.full, pl.name
 	if err != nil {
@@ -1685,6 +1688,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	} else {
 		low := strings.ToLower(text)
 		match = func(l string) int { return strings.Index(strings.ToLower(l), low) }
+	}
+	if noPDFHere(a.Path) {
+		return pdfCant(strings.TrimSpace(a.Path), errPDFMacOnly), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)) + ": PDFs are read on a Mac only", true
 	}
 	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "search it for " + inQuotes(text, 60), dir: true})
 	full, rel := pl.full, pl.name
@@ -1989,6 +1995,9 @@ const lookAtSystem = "You look at a picture for someone who can't see it, and an
 func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) {
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which picture: look_at needs its path in the chat's folder.", "Asked to look at a picture without saying which", true
+	}
+	if noPDFHere(a.Path) {
+		return ts.lookPDF(ctx, "", strings.TrimSpace(a.Path), a)
 	}
 	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "look at " + thisFile})
 	full, rel := pl.full, pl.name

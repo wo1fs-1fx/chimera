@@ -449,6 +449,7 @@ func convertWay(kind, ext string) func(*converting) (string, error) {
 		if chrome && (kind == filePage || drawsPDF()) && kind != fileSound {
 			return (*converting).pagePicture
 		}
+	case kind == filePDF && !readsPDFs(): // the rest is made from its words
 	case kind == filePDF || kind == fileSheet || kind == fileSlides || kind == filePage || kind == fileWords:
 		switch ext {
 		case ".txt", ".md", ".html", ".docx":
@@ -488,7 +489,9 @@ func cantBecome(kind, ext string) error {
 	why := ""
 	switch to := convertKinds[ext]; {
 	case (to == fileSound || to == fileVideo) && (kind == fileSound || kind == fileVideo) && !(kind == fileSound && to == fileVideo):
-		why = " (that needs ffmpeg, which isn't installed)"
+		why = " (that needs " + needsFFmpeg("") + ")"
+	case kind == filePDF && !readsPDFs():
+		why = " (Chimera reads PDFs on a Mac only)"
 	case ext == ".pdf" && kind != filePicture:
 		why = " (" + noChromePDF + ")"
 	}
@@ -944,6 +947,9 @@ func (c *converting) plain(err error) error {
 	var pe *programErr
 	if errors.As(err, &pe) {
 		log.Printf("convert_file: %s from %s: %v", c.ext, c.src[0].ext, pe)
+		if pe.notStarted() {
+			return fmt.Errorf("%s couldn't be started on this computer, so nothing was made. The file itself may be fine", map[bool]string{true: "LibreOffice", false: pe.name}[pe.name == "soffice"])
+		}
 		if len(c.src) > 1 {
 			return errors.New("one of the files couldn't be read: it may be damaged, or of a kind this computer doesn't know")
 		}
@@ -975,7 +981,7 @@ func (c *converting) joining(way func(*converting) (string, error)) (func(*conve
 		return way, nil
 	case same && kind == fileVideo && convertKinds[c.ext] == fileVideo:
 		if !canUse("ffmpeg") {
-			return nil, errors.New("joining videos needs ffmpeg, which isn't installed on this computer")
+			return nil, errors.New("joining videos needs " + needsFFmpeg(" on this computer"))
 		}
 		return way, nil
 	case same && kind == filePDF && c.ext == ".pdf":

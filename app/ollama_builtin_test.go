@@ -1916,7 +1916,12 @@ func TestItsLogIsKeptShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	p := &ownServer{log: f}
+	held, err := os.Open(o.b.logPath()) // one it can't be cut through, as the server's own on Windows
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	p := &ownServer{log: held}
 	fmt.Fprint(f, strings.Repeat("[GIN] | 200 | GET /api/version\n", 100))
 	o.b.trimLog(p)
 	if st, _ := f.Stat(); st.Size() != 3100 {

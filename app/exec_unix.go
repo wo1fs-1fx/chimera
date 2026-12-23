@@ -64,11 +64,12 @@ type childWatch struct {
 	pipe *os.File
 }
 
+// (kill -0 -- -5 is no kill to dash, which is sh on Ubuntu.)
 const watchScript = `trap '' INT HUP
 read _
 if kill -s INT -- -"$1" 2>/dev/null; then
 i=0
-while [ $i -lt 20 ] && kill -0 -- -"$1" 2>/dev/null; do sleep 0.5; i=$((i+1)); done
+while [ $i -lt 20 ] && kill -s 0 -- -"$1" 2>/dev/null; do sleep 0.5; i=$((i+1)); done
 kill -s KILL -- -"$1" 2>/dev/null
 fi
 [ -n "$2" ] && rm -rf -- "$2"`
@@ -111,14 +112,14 @@ func ownFile(fi os.FileInfo) bool {
 	return ok && int(st.Uid) == os.Getuid()
 }
 
-// runningCommands is every running program's command line.
+// runningCommands is every running program's command line. (Linux's ps knows no x beside an A.)
 func runningCommands() string {
-	return runOut(10*time.Second, "ps", "-Axww", "-o", "command=")
+	return runOut(10*time.Second, "ps", "-axww", "-o", "command=")
 }
 
 // programTable is every running program, one a line: its number, its parent's, its group's and its command line.
 func programTable() string {
-	return runOut(10*time.Second, "ps", "-Axww", "-o", "pid=,ppid=,pgid=,command=")
+	return runOut(10*time.Second, "ps", "-axww", "-o", "pid=,ppid=,pgid=,command=")
 }
 
 // endLeftChromes ends the hidden Chromes that nobody looks after any more (leftChromes) and removes their profiles.

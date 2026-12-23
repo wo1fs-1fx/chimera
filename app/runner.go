@@ -999,18 +999,26 @@ func linuxSandbox(name string, args []string, dir string, rw ...string) ([]strin
 // too: it holds the session's message bus, which can start other programs.
 func bwrapScriptArgs(bwrap, name string, args []string, dir string, rw ...string) []string {
 	argv := []string{bwrap, "--unshare-all", "--die-with-parent", "--new-session",
-		"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-		"--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/tmp", "--tmpfs", "/run"}
+		"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"}
+	empty := []string{"/home", "/root", "/tmp", "/run"}
 	for _, d := range []string{"/var/tmp", "/mnt", "/media"} { // other disks are the person's too
 		if isDir(d) {
-			argv = append(argv, "--tmpfs", d)
+			empty = append(empty, d)
 		}
 	}
 	if home := realHome(); home != "" && home != "/home" && home != "/root" {
-		argv = append(argv, "--tmpfs", home)
+		empty = append(empty, home)
 	}
-	if d := linuxToolBind(name); d != "" {
-		argv = append(argv, "--ro-bind", d, d)
+	for _, d := range empty {
+		argv = append(argv, "--tmpfs", d)
+	}
+	own := linuxToolBind(name)
+	if own != "" {
+		argv = append(argv, "--ro-bind", own, own)
+	}
+	links, _ := programLinks(name, empty, []string{own}, nil, nil)
+	for _, l := range links {
+		argv = append(argv, "--symlink", l[0], l[1])
 	}
 	argv = append(argv, "--bind", dir, dir)
 	for _, d := range rw {
