@@ -1069,6 +1069,14 @@ func (ts *toolSet) sawPast() { ts.pastSeen, ts.pastNow = true, true }
 // from the web, or a file from outside the chat's folder, may have steered it.
 func (ts *toolSet) holdsPages() bool { return ts.webRead() || ts.pastBefore || ts.pastSeen }
 
+// hasRead is what that goes by, for the person: web, or files.
+func (ts *toolSet) hasRead(web string) string {
+	if ts.webRead() {
+		return web
+	}
+	return "files from outside its folder"
+}
+
 // noMax is how many times a person says no in one reply before its tools stop asking.
 const noMax = 3
 
