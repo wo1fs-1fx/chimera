@@ -345,11 +345,13 @@ class Window(cdp.Chrome):
 
     def write(self, sel, text):
         """Clicks into a box and types there; again when the page was still being laid out under the mouse."""
-        for _ in range(5):
+        for _ in range(60):
             self.click(sel)
             if self.eval("document.activeElement === document.querySelector(%s)" % json.dumps(sel)):
                 break
             time.sleep(0.1)
+        else:
+            raise AssertionError("%s couldn't get into %s" % (self.name, sel))
         self.type(text)
 
     def key(self, key, code=0, **more):
