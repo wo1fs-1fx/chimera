@@ -41,12 +41,13 @@ import (
 
 const (
 	pairListenPort = 7476             // the pair listener, on the cable's own address
-	pairLayersPort = 50052            // the layer server's own default port (another when it's taken)
 	pairPingEvery  = 20 * time.Second // a host tells its helper it still wants the layers
 	pairPingLapse  = 90 * time.Second // a helper whose host hasn't said so for this long lets them go
 	pairPeerEvery  = 10 * time.Second // how often the computer found at the other end is asked again
 	pairProbeEvery = 30 * time.Second // and a computer not found there
 )
+
+var pairLayersPort = 50052 // the layer server's own default port, another when it's taken (a variable, for tests)
 
 // cableSupported: pairs run on Macs with Apple silicon (llama.cpp's Metal build), where a
 // Thunderbolt Bridge joins two computers with no setup at all.
@@ -163,6 +164,7 @@ type CableManager struct {
 	progs    llamaPrograms
 	progsAt  time.Time
 	unfit    map[string]unfitLayers // device id → the layer server there that the llama-server here couldn't use (cable_llama.go)
+	noRPC    string                 // the llama-server here that was built without RPC (programKey)
 	kick     chan struct{}
 	stopping bool
 }
@@ -444,7 +446,7 @@ func (c *CableManager) askAgain() {
 		c.peers[id] = p
 	}
 	c.tried = map[string]time.Time{}
-	c.unfit = nil // a pair whose programs didn't fit may be tried again
+	c.unfit, c.noRPC = nil, "" // a pair whose programs didn't fit may be tried again
 	c.mu.Unlock()
 }
 

@@ -48,6 +48,9 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		}
 		return ""
 	}
+	if st != nil && st.State == updFailed && ready != nil && stampTime(st.Built).Before(ready.builtTime()) {
+		st = nil // that was an earlier update
+	}
 	if st != nil && st.State != "" {
 		row = updateRow{State: st.State, Words: updateWords(st, online)}
 		switch st.State {
@@ -57,6 +60,10 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 				row.Tip = "It waits for this: " + strings.Join(st.Waiting, "; ") + "."
 			} else if st.State == updWaiting {
 				row.Tip = "It updates by itself as soon as that's over."
+			}
+			if host && !mine && strings.HasPrefix(st.Order, pressedHere) { // it's not the host's to take back
+				row.Press = ""
+				row.Tip = strings.TrimSpace(row.Tip + " Update was pressed on that computer itself, and Cancel is there too.")
 			}
 			return row, true
 		case updRestarting, updUpdated:
@@ -79,7 +86,7 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 	}
 	row = updateRow{State: updOld, Words: "An older build"}
 	if built != "" {
-		row.Tip = "It runs the Chimera built " + built + "."
+		row.Tip = "It runs the Chimera built " + madeAtWords(built) + "."
 	}
 	if version != "" && version != ready.Version {
 		row.Words = "Chimera " + version
@@ -104,6 +111,14 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 }
 
 const updatesOffThere = "updates from the network are switched off there"
+
+// madeAtWords is when a build was made, the way the page says it (builtWhen in app.js).
+func madeAtWords(stamp string) string {
+	if t := stampTime(stamp); !t.IsZero() {
+		return t.Local().Format("Jan 2, 2006, 03:04 PM")
+	}
+	return stamp
+}
 
 // updateWords is how an update goes, in a few words.
 func updateWords(st *UpdateStatus, online bool) string {
@@ -193,7 +208,7 @@ func (u *Updater) view(snap *NetSnapshot) UpdatesView {
 	v.Mine = mine(true)
 
 	older := v.Mine != nil && v.Mine.State != updUpdated
-	if v.Mine != nil && v.Mine.Press == "update" {
+	if v.Mine != nil && (v.Mine.Press == "update" || v.Mine.Press == "again") {
 		v.All++
 	}
 	if snap != nil {

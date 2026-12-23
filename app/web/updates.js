@@ -67,7 +67,7 @@ function renderUpdates() {
   // Settings, under this build's own time.
   const own = $("#upd-app"), mine = S.updates && S.updates.mine;
   if (own) {
-    const said = !mine ? null : mine.state === "old" ? { ...mine, words: "A newer Chimera is ready." } : mine;
+    const said = !mine ? null : mine.state === "old" && mine.press ? { ...mine, words: "A newer Chimera is ready." } : mine;
     own.hidden = !said;
     setHTML(own, said ? updRowHTML(said, S.device.id, "this computer") : "");
   }

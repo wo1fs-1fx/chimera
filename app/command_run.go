@@ -76,7 +76,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 	}
 	f.tmp = resolved(tmp)
 	r.fence = f
-	if err := os.MkdirAll(f.cache, 0o700); err != nil {
+	if err := ownFolder(f.cache); err != nil {
 		return nil, err
 	}
 	argv := commandShell(line)
@@ -499,7 +499,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 	} {
 		set(k, in(name))
 	}
-	if own := cacheFile(f.cache, "npmrc", ""); own != "" { // the person's own holds their sign-ins, and stays closed
+	if own := commandFile(f.tmp, "npmrc", ""); own != "" { // the person's own holds their sign-ins, and stays closed
 		set("npm_config_userconfig", own)
 	}
 	if mods := filepath.Join(home, "go", "pkg", "mod", "cache", "download"); home != "" && isDir(mods) { // what they have of Go's modules is used without the internet
@@ -526,7 +526,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 	node := ""
 	if !wide {
 		set("HOST", "127.0.0.1")
-		if hook := cacheFile(f.cache, "this-computer-only.cjs", nodeHereOnly); hook != "" && !strings.ContainsAny(hook, " \"\\") {
+		if hook := commandFile(f.tmp, "this-computer-only.cjs", nodeHereOnly); hook != "" && !strings.ContainsAny(hook, " \"\\") {
 			node = "--require=" + hook
 		} else if hook != "" {
 			node = "--require=" + strconv.Quote(hook)
@@ -572,19 +572,32 @@ net.Server.prototype.listen = function (...a) {
 };
 `
 
-// cacheFile keeps a small file of Chimera's own in the cache, as it should be.
-func cacheFile(cache, name, text string) string {
-	p := filepath.Join(cache, name)
-	if b, err := os.ReadFile(p); err == nil && string(b) == text {
-		return p
-	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
+// commandFile puts a small file of Chimera's own in the command's temporary folder, which is new and still empty: never in
+// the caches, where an earlier command could have left a link for Chimera to write through ("": it couldn't).
+func commandFile(tmp, name, text string) string {
+	if tmp == "" {
 		return ""
 	}
-	if err := writeFileAtomic(p, []byte(text)); err != nil {
+	p := filepath.Join(tmp, name)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return ""
+	}
+	_, err = f.WriteString(text)
+	if e := f.Close(); err != nil || e != nil {
 		return ""
 	}
 	return p
+}
+
+// ownFolder makes a folder of Chimera's own, where there may be none, or a link that isn't Chimera's.
+func ownFolder(dir string) error {
+	if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(dir, 0o700)
 }
 
 func isDir(p string) bool {

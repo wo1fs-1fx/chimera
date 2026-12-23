@@ -267,10 +267,14 @@ func (l *bigLine) bad(n int, err error) (no bool) {
 	return false
 }
 
-// again has everyone ask at once: this computer has just woken up.
-func (l *bigLine) again() {
+// again has everyone ask at once: this computer has just woken up. Only what's left of a pause that the server asked for
+// still holds.
+func (l *bigLine) again(slept time.Duration) {
 	l.mu.Lock()
-	l.fails, l.until, l.pause, l.why, l.last, l.no = 0, time.Time{}, time.Time{}, "", time.Now(), time.Time{}
+	l.until, l.pause, l.last, l.no = time.Time{}, l.pause.Add(-slept), time.Now(), time.Time{}
+	if time.Until(l.pause) <= 0 {
+		l.fails, l.why = 0, ""
+	}
 	l.turnN++
 	close(l.woke)
 	l.woke = make(chan struct{})
@@ -855,6 +859,10 @@ func bigAnswerOK(res *http.Response, asked string, s span, whole bool, size int6
 	return errBigPage{"Hugging Face said " + res.Status + "."}
 }
 
+// bigSlept is how long this computer slept between two looks at the time: the clock Go counts with stood still, the one
+// on the wall didn't. (A variable, for tests.)
+var bigSlept = func(last, now time.Time) time.Duration { return now.Round(0).Sub(last.Round(0)) - now.Sub(last) }
+
 // watch looks at the connections once a second while a file is fetched: one that brings nothing, or far less
 // than the others, is asked again; all are when this computer has slept; and what's missing is written down now
 // and then.
@@ -869,9 +877,9 @@ func (g *bigGet) watch(ctx context.Context) {
 		case <-tick.C:
 		}
 		now := time.Now()
-		if slept := now.Round(0).Sub(last.Round(0)) - now.Sub(last); slept > 20*time.Second { // its clock stood still, the one on the wall didn't
+		if slept := bigSlept(last, now); slept > 20*time.Second {
 			log.Printf("big models: this computer slept for %s; asking again", slept.Round(time.Second))
-			g.line.again()
+			g.line.again(slept)
 			g.stopConns(errBigAwake)
 		}
 		last = now

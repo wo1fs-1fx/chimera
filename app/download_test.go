@@ -448,6 +448,10 @@ func TestWhatAFileIs(t *testing.T) {
 func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	b := newDeskBench(t)
 	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.URL.Path != "/tool.py" {
+			io.WriteString(w, "echo "+r.URL.Path+"\n")
+			return
+		}
 		io.WriteString(w, "print('from the web')\n")
 	})
 	if res, _, bad, _ := b.fetchIt(site.URL + "/tool.py"); bad || !strings.Contains(res, "a script (Python)") {
@@ -455,6 +459,13 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("run_script", `{"path":"tool.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
 		t.Errorf("run_script: %s", res)
+	}
+	// Whatever its server calls it, it's one when it's saved as one.
+	if res, _, bad, asked := b.fetchIt(site.URL+"/words.txt", "set-up.sh"); bad || !strings.Contains(res, "a file that can run") || len(asked) != 1 || asked[0].Chat != "" || !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "set-up.sh")) {
+		t.Errorf("text saved as a script: %s\n%+v", res, asked)
+	}
+	if res, _, bad, _ := b.fetchIt(site.URL + "/plain.txt"); bad || strings.Contains(res, "can run") || isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "plain.txt")) {
+		t.Errorf("text: %s", res)
 	}
 	if res, _, bad, _ := b.call("read_file", `{"path":"tool.py"}`); bad || !strings.Contains(res, "from the web") {
 		t.Errorf("read_file: %s", res)

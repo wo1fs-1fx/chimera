@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Where a model stands (bigModel.State). One that's to be here is getting, whether it's its turn or not and
@@ -171,7 +172,8 @@ func (m *bigModel) sound() bool {
 
 // bigFileName says whether a name is one a model's file may have in its folder.
 func bigFileName(s string) bool {
-	return s != "" && len(s) <= 200 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:\x00") && strings.EqualFold(filepath.Ext(s), ".gguf")
+	return s != "" && len(s) <= 200 && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/\\:") && !strings.ContainsFunc(s, unicode.IsControl) &&
+		strings.EqualFold(filepath.Ext(s), ".gguf")
 }
 
 func (b *BigModels) saveLocked() {
@@ -872,7 +874,7 @@ func (b *BigModels) hold(mounts []string) (release func()) {
 
 // ---------- when an engine starts (EngineManager.launch) ----------
 
-const bigMeasuring = "Getting it ready: measuring this computer and the drive (a minute or two)…"
+const bigMeasuring = "Getting it ready: measuring this computer and the drive (a few minutes)…"
 
 // stepAside ends a measuring that's under way: an engine is about to start.
 func (b *BigModels) stepAside() {

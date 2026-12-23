@@ -11,7 +11,8 @@ package main
 //     asked for it to (cableSaved.OwnLlama).
 //   - The two Macs' programs have to speak the same version of llama.cpp's protocol, which its releases change now and
 //     then. llama.cpp says so in one line and goes on with the whole model on one Mac, which wouldn't hold it, so such a
-//     pair isn't started, and both Macs say what to do (llamaDiffers).
+//     pair isn't started, and both Macs say what to do (llamaDiffers). So it is with a llama-server that somebody built
+//     without RPC, as it's built unless asked for: it can't run pairs at all (cantRunPairs).
 
 import (
 	"context"
@@ -99,7 +100,7 @@ func ownLlama(dataDir string) (llamaPrograms, string) {
 
 // withOwnLlama is the programs to use, found being the ones there without Chimera's own. What was put here for pairs
 // (placedLlamas) stays in use, and Chimera's own gives the rest; it gives both when the person asked for that (own).
-// Programs that only lie on the command path don't take its place: Homebrew's llama-server can't run pairs.
+// Programs that only lie on the command path (Homebrew's, say) don't take its place: nobody put them there for pairs.
 func withOwnLlama(dataDir, picked string, own bool, found llamaPrograms) llamaPrograms {
 	mine, release := ownLlama(dataDir)
 	if release == "" {
@@ -242,6 +243,9 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 		}
 		return h.Speaks
 	}
+	if theirs.Layers && c.builtWithoutRPC(pr.Server) {
+		return c.llamaNoRPC()
+	}
 	t, me := theirs.Llama, ""
 	if asHost {
 		me = c.app.config().DeviceName
@@ -261,7 +265,15 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 	return ""
 }
 
-const llamaDifferent = "The two Macs have different versions of llama.cpp. "
+const (
+	llamaDifferent = "The two Macs have different versions of llama.cpp. "
+	llamaCant      = "The llama-server on " // begins what llamaNoRPC says
+)
+
+// aboutLlama says whether words are ones of these, that Get llama.cpp does something about.
+func aboutLlama(why string) bool {
+	return strings.HasPrefix(why, llamaDifferent) || strings.HasPrefix(why, llamaCant)
+}
 
 // llamaWords says so, and what to press where: here and there say whether that Mac's own Chimera has got it the newest it
 // gives already. me is this Mac's name ("" for words that this Mac's own page shows).
@@ -310,6 +322,38 @@ func (c *CableManager) heardMismatch(spec EngineSpec, line string) string {
 	return llamaWords(ownRelease(c.app.dataDir, spec.Command[0]) == llamaRelease, theirs.Llama.Layers != "" && theirs.Llama.Layers == theirs.Llama.Gets, theirs, c.app.config().DeviceName) + llamaWhere
 }
 
+var llamaNoRPCRe = regexp.MustCompile(`(?i)rpc not supported in this build|invalid argument: --rpc`)
+
+// cantRunPairs is asked why a pair's server ended as it started. When its llama-server was built without RPC, that's kept
+// until there's another one here or "Check again" is pressed, and what to do about it comes back ("" for any other
+// trouble).
+func (c *CableManager) cantRunPairs(spec EngineSpec, logPath string) string {
+	if spec.Pair == nil || len(spec.Command) == 0 {
+		return ""
+	}
+	if lines, _ := logTail(logPath); !slices.ContainsFunc(lines, llamaNoRPCRe.MatchString) {
+		return ""
+	}
+	c.mu.Lock()
+	c.noRPC = programKey(spec.Command[0])
+	c.mu.Unlock()
+	log.Printf("cable: %s was built without RPC, so it can't run pairs", spec.Command[0])
+	c.Kick()
+	return c.llamaNoRPC() + llamaWhere
+}
+
+func (c *CableManager) builtWithoutRPC(server string) bool {
+	c.mu.Lock()
+	k := c.noRPC
+	c.mu.Unlock()
+	return k != "" && k == programKey(server)
+}
+
+func (c *CableManager) llamaNoRPC() string {
+	name := c.app.config().DeviceName
+	return llamaCant + name + " was built without RPC, which pairs need. Press Get llama.cpp on " + name + "."
+}
+
 // fitsNow is what the computer at the other end says of itself, with what to do when its llama.cpp and this Mac's don't
 // fit ("" when they do). It's asked anew before a pair is refused: Get llama.cpp may just have been pressed there.
 func (c *CableManager) fitsNow(p cablePeerSeen) (cablePeerSeen, string) {
@@ -349,7 +393,7 @@ func (c *CableManager) llamaMovedOn() bool {
 		if !ok || c.app.engines == nil {
 			continue
 		}
-		if state, why := c.app.engines.StatusOf(pair.ID); state == "error" && strings.HasPrefix(why, llamaDifferent) && why != c.llamaDiffers(p.hello, true)+llamaWhere {
+		if state, why := c.app.engines.StatusOf(pair.ID); state == "error" && aboutLlama(why) && why != c.llamaDiffers(p.hello, true)+llamaWhere {
 			any = c.app.engines.forgetError(pair.ID, why) || any
 		}
 	}
@@ -377,7 +421,7 @@ func (c *CableManager) llamaView(v *CableView) {
 		differs = differs || v.Peers[i].Differs != ""
 	}
 	for _, p := range v.Pairs {
-		differs = differs || strings.HasPrefix(p.View.Why, llamaDifferent)
+		differs = differs || aboutLlama(p.View.Why)
 	}
 	pr := v.Programs.llamaPrograms
 	missing := pr.Server == "" || pr.Layers == ""

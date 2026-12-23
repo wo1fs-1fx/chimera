@@ -587,6 +587,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			return pluginRunResult{Error: err.Error(), Retryable: true}
 		}
 	}
+	outIs := resolved(out)
 	entry := filepath.Join(p.Dir, p.Manifest.Entry)
 	args := append(append(append([]string{}, lead...), entry), out)
 	reads := append([]string{p.Dir}, pluginReadPaths(id, p.Probe.Sandbox.Read, a.dataDir, p.Dir)...)
@@ -716,7 +717,10 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return res
 	}
 	res.Summary = strings.TrimSpace(po.Summary)
-	files, ferr := collectPluginFiles(out, po)
+	files, ferr := []StepFile(nil), errors.New("the plugin put something else in the place of its output folder")
+	if resolved(out) == outIs { // with a link there, Chimera would take files the plugin itself may not read
+		files, ferr = collectPluginFiles(out, po)
+	}
 	if ferr != nil {
 		res.Error = ferr.Error()
 		return res

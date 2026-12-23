@@ -742,11 +742,11 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 	a, b := ca.a, ca.b
 	b.cable.setLend(true)
 	ca.meet(t)
-	fail := func() {
+	fail := func(todo string) {
 		t.Helper()
 		spec := EngineSpec{ID: "x", Command: []string{a.cable.programs().Server}, Pair: &PairLink{Peer: "b", PeerName: "FX1"}}
-		if why := a.cable.heardMismatch(spec, "E RPC server version mismatch: 12.0.0"); why == "" {
-			t.Fatal("it didn't hear")
+		if why := a.cable.heardMismatch(spec, "E RPC server version mismatch: 12.0.0"); why != llamaDifferent+todo+llamaWhere {
+			t.Fatalf("what the chat says: %q", why)
 		}
 		ca.hear(t)
 		if ok, _ := a.cable.helperReady("b"); ok || b.cable.View(context.Background()).Peers[0].Differs == "" {
@@ -774,7 +774,7 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 			t.Fatalf("%s: FX1 says %q", what, d)
 		}
 	}
-	fail()
+	fail("Press Get llama.cpp on both.")
 	pick(a)
 	fits("another llama-server on FX2")
 
@@ -789,9 +789,86 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 		t.Fatalf("%+v", done)
 	}
 	ca.hear(t)
-	fail()
+	fail("Press Get llama.cpp on FX2 too.") // by name: the chat may be another computer's
 	pick(b)
 	fits("another layer server on FX1")
+}
+
+// A llama-server that somebody built without RPC, as llama.cpp is built unless asked for, ends with a word on its usage: what
+// to press is said instead, and pressing it has the pair run, though the folder it's in was picked by the person.
+func TestALlamaServerBuiltWithoutRPCSaysWhatToPress(t *testing.T) {
+	newLog := filepath.Join(t.TempDir(), "new.jsonl")
+	serveLlama(t, llamaScript("fake-llama", newLog), llamaScript("fake-layers", newLog))
+	var mine string
+	ca := newCableApps(t, false, func(dir, who string) {
+		at := filepath.Join(dir, "llama.cpp")
+		fakeLlamaPrograms(t, at, filepath.Join(dir, "programs.jsonl"), false)
+		if who == "a" { // FX2: only a llama-server
+			mine = filepath.Join(at, "llama-server")
+			os.Remove(filepath.Join(at, "ggml-rpc-server"))
+			if err := os.WriteFile(mine, []byte("#!/bin/sh\nprintf 'error while handling argument \"--rpc\": RPC not supported in this build\\n\\nusage:\\n--rpc SERVERS\\n\\nto show complete usage, run with -h\\n' >&2\nexit 1\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	a, b := ca.a, ca.b
+	ctx := context.Background()
+	b.cable.setLend(true)
+	ca.meet(t)
+	spec, err := a.cable.AddPair(ctx, pairRequest{Model: tinyModel(t, a), Peer: "b", Share: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() genEvent {
+		return a.engines.Run(ctx, spec.ID, []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {})
+	}
+	const todo = "The llama-server on FX2 was built without RPC, which pairs need. Press Get llama.cpp on FX2."
+	if final := run(); final.Type != "error" || final.Error != todo+llamaWhere {
+		t.Fatalf("the first try: %+v", final)
+	}
+	ca.hear(t)
+	v := a.cable.View(ctx)
+	if v.Peers[0].Differs != todo || v.Programs.Get == "" || !strings.HasPrefix(v.Pairs[0].View.Why, todo) {
+		t.Fatalf("FX2 says %q, its pair %+v, and it offers %q", v.Peers[0].Differs, v.Pairs[0].View, v.Programs.Get)
+	}
+	if ok, why := a.cable.helperReady("b"); ok || why != todo {
+		t.Fatalf("still offered: %q", why)
+	}
+	if d := b.cable.View(ctx).Peers[0].Differs; d != "" {
+		t.Fatalf("there's nothing to do on FX1, and it says %q", d)
+	}
+	starts := func() int { return len(readLines(t, filepath.Join(b.dataDir, "programs.jsonl"))) }
+	before := starts()
+	if final := run(); final.Error != todo+llamaWhere || starts() != before {
+		t.Fatalf("the second try: %+v, FX1's layer server started %d then %d", final, before, starts())
+	}
+
+	j, err := a.cable.GetLlama()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitCableJob(t, a, j.ID); done.State != "done" {
+		t.Fatalf("getting it: %+v", done)
+	}
+	ca.hear(t)
+	if v = a.cable.View(ctx); v.Programs.Server == mine || v.Peers[0].Differs != "" || v.Pairs[0].View.State != "stopped" || v.Pairs[0].View.Why != "" {
+		t.Fatalf("once it's here: %+v, %q, %+v", v.Programs, v.Peers[0].Differs, v.Pairs[0].View)
+	}
+	if final := run(); final.Type != "done" {
+		t.Fatalf("the pair now: %+v", final)
+	}
+
+	// The words of an older one, and those of any other trouble.
+	log := filepath.Join(t.TempDir(), "x.log")
+	es := EngineSpec{ID: "x", Command: []string{mine}, Pair: &PairLink{Peer: "b", PeerName: "FX1"}}
+	for text, want := range map[string]string{"error: invalid argument: --rpc\n": todo + llamaWhere, "error: failed to load model\n": ""} {
+		if err := os.WriteFile(log, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.cable.cantRunPairs(es, log); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
 }
 
 // "Check again" has a pair whose programs didn't fit tried again: someone may have changed them by hand.
@@ -811,6 +888,13 @@ func TestCheckAgainForgetsThatTwoLlamaCppsDidntFit(t *testing.T) {
 	ca.b.cable.setLend(true)
 	ca.meet(t)
 	for _, line := range []string{"E RPC server version mismatch: 12.0.0", "E RPC hello exchange with the server failed", "E RPC handshake failed for 127.0.0.1:50052"} {
+		log := filepath.Join(t.TempDir(), "x.log")
+		if err := os.WriteFile(log, []byte("llama_model_load: x\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := pairStartTrouble(log); got != line { // so its server is stopped before it loads all of the model here
+			t.Fatalf("%q in its log: read as %q", line, got)
+		}
 		if why := a.cable.heardMismatch(spec, line); !strings.HasPrefix(why, llamaDifferent) {
 			t.Fatalf("%q: %q", line, why)
 		}
@@ -825,6 +909,21 @@ func TestCheckAgainForgetsThatTwoLlamaCppsDidntFit(t *testing.T) {
 		if ok, why := a.cable.helperReady("b"); !ok {
 			t.Fatalf("%q: after Check again: %q", line, why)
 		}
+	}
+	log := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(log, []byte("error: invalid argument: --rpc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if why := a.cable.cantRunPairs(spec, log); why == "" {
+		t.Fatal("one built without RPC isn't known by its words")
+	}
+	if ok, _ := a.cable.helperReady("b"); ok {
+		t.Fatal("still ready with a llama-server that can't run pairs")
+	}
+	cableAsk(t, a, "GET", "/api/cable?fresh=1", nil, nil)
+	ca.meet(t)
+	if ok, why := a.cable.helperReady("b"); !ok {
+		t.Fatalf("one built without RPC, after Check again: %q", why)
 	}
 }
 

@@ -11,6 +11,7 @@
 #big-look .cname b { white-space: normal; overflow-wrap: anywhere; }
 .big-builds { width: fit-content; max-width: 100%; margin-top: 8px; }
 .big-builds select { min-width: 0; max-width: 100%; }
+.rail .engine-line { overflow-wrap: anywhere; } /* what's wrong with one may name a long path */
 .own.big .pull-bar { display: block; margin-top: 6px; max-width: 420px; }
 .own.big .own-main .sub { overflow-wrap: anywhere; }
 #big-form { margin-top: 18px; }

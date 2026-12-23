@@ -1,0 +1,8 @@
+/* bring.css: the line that offers to bring your picks from the browser Chimera opened in before (bring.js). */
+#bring {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; padding: 8px 8px 8px 16px;
+  border: 1px solid #3c434a; border-radius: 10px; background: #2b3035; font-size: 13.5px;
+}
+#bring > span:first-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#bring > .icon-btn { margin-left: auto; width: 30px; min-height: 28px; }
+main:has(> #bring) .chat { height: calc(100vh - 60px - 68px - 64px); } /* the chat ends where the window does */

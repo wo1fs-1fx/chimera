@@ -97,6 +97,10 @@ check(got.line === "A newer Chimera is ready.|Update" && got.press.join() === "U
 got = show(given.alone_waiting, [], { joined: false, hosting: false });
 check(got.line === "Waiting: a reply is being written|Cancel" && got.app === got.line, `alone, and waiting: ${got.line}`);
 
+// One that can't take it says why, and offers nothing: the line above, Settings and its row.
+got = show(given.cant_take, [], { joined: false, hosting: false });
+check(!got.press.length && got.app === "Can't update itself: the update holds no Chimera for its system", `one that can't: ${got.line} / ${got.app}`);
+
 // A phone looks, and presses nothing.
 got = show(given.ready, three, { phone: true });
 check(got.line === "A newer Chimera is ready." && !got.press.length && Object.values(got.row).every((r) => !r.press.length) && !got.app.includes("Update"), `on a phone: ${JSON.stringify(got)}`);

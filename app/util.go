@@ -130,15 +130,31 @@ func readJSON(r *http.Request, v any, limit int64) error {
 	return nil
 }
 
+// writeFileAtomic writes a file whole: beside its place first, then into it in one step. The one beside it is always a
+// new file, never one that's there: in a chat's folder that could be a link a command left, to be written through.
 func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if st, err := os.Lstat(tmp); err == nil && !st.IsDir() {
+		_ = os.Remove(tmp)
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(data)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 func fileExists(p string) bool {

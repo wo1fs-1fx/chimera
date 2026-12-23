@@ -293,7 +293,7 @@ func (b *BigModels) place(ctx context.Context, r *bigRun) error {
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return placeErr(err)
 		}
-		go noBackup(root) // macOS can take ten seconds over it: nothing waits for that
+		go noBackup(root)
 	}
 	for n := 1; ; n++ {
 		dir := filepath.Join(root, bigFolderName(m.Name))

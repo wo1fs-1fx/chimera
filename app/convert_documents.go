@@ -263,7 +263,7 @@ func (c *converting) markdown(i int) (string, error) {
 	if slices.ContainsFunc(t.lines, func(l string) bool { return strings.Contains(l, "[picture") }) {
 		c.note("The pictures in it didn't come along")
 	}
-	return linesMarkdown(t, s.kind), nil
+	return linesMarkdown(t), nil
 }
 
 var pdfPointRe = regexp.MustCompile(`^\s*[•●▪◦‣∙·■□]\s+(.+)$`)
@@ -326,7 +326,7 @@ func wordMarkdown(t *docText) string {
 
 // linesMarkdown makes a reader's lines Markdown: a blank line between paragraphs, and a line under a table's first
 // row.
-func linesMarkdown(t *docText, kind string) string {
+func linesMarkdown(t *docText) string {
 	heads := map[int]string{}
 	for _, m := range t.marks {
 		heads[m.line] = m.name
@@ -338,7 +338,7 @@ func linesMarkdown(t *docText, kind string) string {
 			if i+1 < len(t.lines) {
 				next = t.lines[i+1]
 			}
-			if kind == fileSlides && strings.HasPrefix(next, "# ") {
+			if strings.HasPrefix(next, "# ") { // it has a title of its own: a slide, a book's chapter
 				out = append(out, "")
 				continue
 			}
@@ -540,7 +540,9 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		if c.plainCells(rows) && c.ext == ".xlsx" {
 			c.note("Cells that start with = stayed words, as they were in the file")
 		}
-		return []madeSheet{{name: name, rows: rows, head: headed(rows)}}, nil
+		one := []madeSheet{{name: name, rows: rows, head: headed(rows)}}
+		commaNumbers(one)
+		return one, nil
 	}
 	if s.kind != fileSheet {
 		md, err := c.markdown(i)
@@ -569,8 +571,11 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		}
 		m := madeSheet{name: sh.name}
 		for _, r := range sh.rows {
-			for len(m.rows) < min(r.n, sheetRowsMax)-1 {
-				m.rows = append(m.rows, nil)
+			if gap := min(r.n, sheetRowsMax) - 1 - len(m.rows); gap > 0 {
+				if n += gap; n > 2*sheetCellsMax {
+					return nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
+				}
+				m.rows = append(m.rows, make([][]madeCell, gap)...)
 			}
 			var row []madeCell
 			for _, cell := range r.cells {
@@ -675,7 +680,11 @@ func sheetsMarkdown(sheets []madeSheet, named bool) string {
 				continue
 			}
 			b.WriteString("|")
-			for k := range wide {
+			full := wide
+			if wide > mdPad && !first { // one cell far to the right doesn't fill up every row
+				full = len(r)
+			}
+			for k := range full {
 				t := ""
 				if k < len(r) {
 					t = strings.ReplaceAll(escapedWords(strings.Join(strings.Fields(r[k].text), " ")), "|", `\|`)
@@ -974,7 +983,11 @@ func (c *converting) asPDF(i int) (string, error) {
 		return "", err
 	}
 	if !text {
-		c.note("It holds the words and tables, not how it looked: LibreOffice would keep that, and isn't on this computer")
+		if s.ext == ".epub" {
+			c.note("It holds the book's words and tables, not how its pages looked")
+		} else {
+			c.note("It holds the words and tables, not how it looked: LibreOffice would keep that, and isn't on this computer")
+		}
 	}
 	page, _, err := m.markdownPage(md)
 	if err != nil {
@@ -985,6 +998,9 @@ func (c *converting) asPDF(i int) (string, error) {
 
 // pdfPagesIn counts a PDF's pages the quick way (0 when they can't be counted so).
 func pdfPagesIn(full string) int {
+	if st, err := os.Stat(full); err != nil || st.Size() > 256<<20 {
+		return 0
+	}
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return 0
@@ -1283,7 +1299,10 @@ func (c *converting) rangeNote(from, to, all int) {
 func (c *converting) pdfPages() (string, error) {
 	from, to := c.pageRange()
 	if len(c.src) == 1 && from == 1 && to == 0 {
-		one := c.ts.pageAsked()
+		one, _ := c.ts.pagesAsked()
+		if one == 0 {
+			one = 2
+		}
 		return "", fmt.Errorf("nothing about it would change: for some of its pages give keep_from and keep_to, counted from 1, so page %d alone is keep_from %d with keep_to %d. join puts more files after it", one, one, one)
 	}
 	var ins []string

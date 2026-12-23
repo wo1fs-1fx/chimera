@@ -21,6 +21,8 @@ const (
 	sheetColsMax  = 16_384    // XFD, the last column there is
 	sheetRowsMax  = 1_048_576 // and the last row
 	sheetCellsMax = 3_000_000 // cells of a file that's converted
+	sheetWordsMax = 64 << 20  // and their words: a file keeps the same ones once for all its cells
+	sheetLineMax  = 1 << 20   // a row's line for a model
 )
 
 // sheetCell is a cell with something in it: its column from 0, and what it says.
@@ -64,7 +66,10 @@ func (s *sheetOut) row(n int, cells []sheetCell) {
 	if as := s.out.as; as != nil {
 		k := len(as.sheets) - 1
 		as.sheets[k].rows = append(as.sheets[k].rows, cellRow{n, slices.Clone(cells)})
-		if as.cells += len(cells); as.cells > sheetCellsMax {
+		for _, c := range cells {
+			as.words += len(c.text)
+		}
+		if as.cells += len(cells); as.cells > sheetCellsMax || as.words > sheetWordsMax {
 			s.out.full = true
 		}
 		return
@@ -91,6 +96,9 @@ func (s *sheetOut) row(n int, cells []sheetCell) {
 		}
 		if i == len(cells)-1 {
 			s.cols = max(s.cols, c.col+1)
+		} else if b.Len() > sheetLineMax {
+			b.WriteString(" [the rest of this row is left out]")
+			break
 		}
 	}
 	s.out.add(b.String())

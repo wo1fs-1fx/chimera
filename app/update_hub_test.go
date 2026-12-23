@@ -168,6 +168,40 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	}
 }
 
+// A new build that came up, and then stopped by itself again and again: the computer goes back to the one before,
+// and the host's row says so and why, not that it's updated, or just an older build.
+func TestTheHostHearsWhenANewBuildGoesBackLater(t *testing.T) {
+	h := helperTestHub(t)
+	d := lender("dev1", "FX2", "Alex")
+	d.Upd, d.lastSeen = nil, time.Now()
+	h.st.Devices["dev1"] = d
+	h.heardUpdateLocked(d, says(stampA, nil))
+	if n, err := h.OrderUpdate(updateOf(stampB), nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	order := d.orderLocked().ID
+	shows := func(state, why string) {
+		t.Helper()
+		var v DeviceView
+		d.updateViewLocked(&v, time.Now())
+		if v.Update == nil || v.Update.State != state || v.Update.Error != why {
+			t.Errorf("its row says %+v, want %s %q", v.Update, state, why)
+		}
+	}
+	h.heardUpdateLocked(d, says(stampA, &UpdateStatus{Order: order, Built: stampB, State: updRestarting}))
+	over := says(stampB, nil)
+	over.UpdateOver = order
+	h.heardUpdateLocked(d, over)
+	shows(updUpdated, "")
+	const why = "The new build stopped by itself again and again."
+	h.heardUpdateLocked(d, says(stampA, &UpdateStatus{Order: order, Built: stampB, State: updFailed, Error: why}))
+	shows(updFailed, why)
+	if n, _ := h.OrderUpdate(updateOf(stampB), []string{"dev1"}); n != 1 || d.orderLocked().ID == order {
+		t.Error("it can't be tried again")
+	}
+	shows(updAsked, "")
+}
+
 func TestWhatAnUpdateIsWaitingForOutlivesTheHost(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "hub.json")
 	h := NewHub(file, 0)
@@ -194,6 +228,15 @@ func TestWhatAnUpdateIsWaitingForOutlivesTheHost(t *testing.T) {
 	}
 	if h.updatesGoing() != 0 {
 		t.Error("the host waits for a computer that's asleep")
+	}
+	// But it may be in the middle of fetching it: nobody knows until everyone has had the time to say.
+	h.SetUpdates("host", newUpdateStore(t.TempDir()), nil, nil, nil)
+	if h.updatesGoing() != 1 {
+		t.Error("restarted in the middle of Update all, the host goes before the others")
+	}
+	h.upd.since = time.Now().Add(-offlineAfter)
+	if h.updatesGoing() != 0 {
+		t.Error("the host goes on waiting for a computer that's asleep")
 	}
 
 	// Nobody waits for it for ever.
@@ -283,7 +326,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		page                int
 		words, tip, presses string
 	}{
-		{"an older version", nil, "1.3.0", stampA, "", true, true, host, "Chimera 1.3.0", "It runs the Chimera built " + stampA + ".", "update"},
+		{"an older version", nil, "1.3.0", stampA, "", true, true, host, "Chimera 1.3.0", "It runs the Chimera built " + madeAtWords(stampA) + ".", "update"},
 		{"an older build of the same", nil, "1.3.1", stampA, "", true, true, host, "An older build", "", "update"},
 		{"its own page", nil, "1.3.1", stampA, "", true, true, mine, "An older build", "", "update"},
 		{"another computer's page", nil, "1.3.0", stampA, "", true, true, looking, "Chimera 1.3.0", "", ""},
@@ -307,6 +350,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		{"failed", failed("no room."), "1.3.0", stampA, "", true, true, host, "Failed: no room", "Its update failed: no room. It runs the build it had.", "again"},
 		{"failed, on another's page", failed("no room."), "1.3.0", stampA, "", true, true, looking, "Failed: no room", "", ""},
 		{"failed, and since then put on by hand", failed("no room."), "1.3.1", stampB, "", true, true, host, "", "", ""},
+		{"failed, and a newer one has come since", &UpdateStatus{Built: "2026-12-20T09:00:00Z", State: updFailed, Error: "x"}, "1.3.1", stampA, "", true, true, host, "An older build", "It runs the Chimera built", "update"},
 		{"declined", &UpdateStatus{Built: stampB, State: updDeclined}, "1.3.0", stampA, updatesOffThere, true, true, host, "Takes no updates from the network", "", ""},
 		{"off there, on its own page", nil, "1.3.0", stampA, updatesOffThere, true, true, mine, "Chimera 1.3.0", "", "update"},
 		{"off there", nil, "1.3.0", stampA, updatesOffThere, true, true, host, "Takes no updates from the network", "switched off there, in its Settings.", ""},
@@ -366,6 +410,24 @@ func TestWhenAllRunTheSameThereIsNothingToSee(t *testing.T) {
 	}
 }
 
+func TestUpdateAllIsForTheHostThatFailedToo(t *testing.T) {
+	r := newUpdateRig(t)
+	fx2 := r.app(t, stampA)
+	r.join(t, fx2, "FX2")
+	r.put(t, r.host, stampB)
+	for _, a := range []*App{r.host, fx2} {
+		a.updates.over(updateJob{order: pressedHere + "1", built: stampB, hand: true}, UpdateStatus{State: updFailed, Error: "x."})
+	}
+	r.beat(fx2)
+	r.beat(r.host)
+	r.host.node.mu.Lock()
+	v := r.host.updates.view(r.host.node.snap)
+	r.host.node.mu.Unlock()
+	if v.All != 2 || v.Mine == nil || v.Mine.Press != "again" || v.Rows[fx2.config().DeviceID].Press != "again" {
+		t.Errorf("both failed: %+v", v)
+	}
+}
+
 func TestAnUpdateHeldByAnOlderHost(t *testing.T) {
 	// The host has the update; FX2 is only a member: its page shows its own row with a button, the
 	// others' without, and can't order any.
@@ -422,6 +484,7 @@ func TestThePageShowsWhichComputersNeedAnUpdate(t *testing.T) {
 	}
 	mine, member := older(true, true, true), older(true, true, false)
 	reply := row(&UpdateStatus{State: updWaiting, Waiting: []string{"a reply is being written"}}, "1.3.0", stampA, true, true, true, false)
+	cant, _ := updateRowOf(nil, "1.3.0", stampA, "the update holds no Chimera for its system", true, true, true, false, &ready)
 	new := &updateReady{Version: "1.3.1", Built: stampB}
 	pageAgrees(t, "web_updates_test.js", map[string]UpdatesView{
 		"nothing":  {On: true, Takes: true},
@@ -438,5 +501,6 @@ func TestThePageShowsWhichComputersNeedAnUpdate(t *testing.T) {
 		"member":        {On: true, Takes: true, Ready: new, Mine: &member, Rows: map[string]updateRow{"me": member, "a": older(true, false, false)}},
 		"alone":         {On: true, Takes: true, Ready: new, Mine: &member},
 		"alone_waiting": {On: true, Takes: true, Ready: new, Mine: &reply},
+		"cant_take":     {On: true, Takes: true, Ready: new, Mine: &cant},
 	})
 }

@@ -218,9 +218,9 @@ func TestOneClickGetsABigModel(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "engines.json"), own, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	kept, busy := make(chan string, 9), make(chan struct{})
-	defer close(busy)
-	noBackup = func(d string) { kept <- d; <-busy } // macOS takes its time over it: the download doesn't wait
+	kept, held := make(chan string, 9), make(chan struct{})
+	noBackup = func(d string) { kept <- d; <-held } // macOS takes its time over this just after a restart
+	defer close(held)
 	ssd := newFakeSSD(t, t.TempDir())
 	a := bigApp(t, dir, ssd)
 	if v := a.bigs.View(); v.WhyNot != "" || len(v.Cards) != 1 || v.Cards[0].Here != "" || v.Cards[0].Fit != "comfortable" || v.Cards[0].Bytes != 1_190_000 ||
@@ -239,8 +239,8 @@ func TestOneClickGetsABigModel(t *testing.T) {
 	if len(ssd.measured) != 1 || ssd.measured[0] != filepath.Join(folder, "made-up-35b-00001-of-00002.gguf") {
 		t.Errorf("measured for %q", ssd.measured)
 	}
-	if d := <-kept; d != filepath.Join(dir, "models") || len(kept) != 0 {
-		t.Errorf("kept out of the backups: %q, and %d more", d, len(kept))
+	if d := <-kept; d != filepath.Join(dir, "models") || len(kept) > 0 {
+		t.Errorf("kept out of the backups: %s and %d more", d, len(kept))
 	}
 	spec, ok := a.engines.Spec("made-up-35b")
 	if !ok || !spec.Installed || spec.Port < bigFirstPort || spec.Context != 32768 || spec.MaxContext != 131072 || spec.ParamsB != 35 || spec.DefaultThinking != "low" ||

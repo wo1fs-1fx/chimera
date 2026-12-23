@@ -88,9 +88,7 @@ func TestAPersonGetsABigModel(t *testing.T) {
 		t.Errorf("it asked %q", q)
 	}
 	p.until(card("first-1b")+" .big-line", regexp.MustCompile(`^[0-9.]+ MB of 3 MB( at [0-9.]+ [KM]B/s, about a minute to go)?$`))
-	if w := p.eval(`document.querySelector("#bigs .big .pull-bar span").getBoundingClientRect().width`); w == "0" {
-		t.Error("its bar stands still")
-	}
+	p.untilTrue(`document.querySelector("#bigs .big .pull-bar span").getBoundingClientRect().width > 0`, "its bar moves")
 
 	// Stop keeps what came; Go on picks it up, also from the list of what's here.
 	p.press(card("first-1b") + ` [data-big="stop"]`)

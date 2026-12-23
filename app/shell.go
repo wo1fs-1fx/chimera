@@ -30,12 +30,13 @@ import (
 type shellSays struct {
 	// Type: "ready" (the interface answers on Port), "other" (another copy runs on this data folder:
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
-	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
+	// answers it, and it's asked again until it's free), "waiting" (for a copy that's still ending, or doesn't
+	// answer: hangs.go), "show" (come forward), "pick" (a folder, with
 	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
 	// "asking" (Count chats wait for the person's answer, Text is the first question), "updating" (may an
 	// update close the window? update_window.go), "desk" (something of this Mac's for the computer tool: Why
 	// says what, and "did" with ID answers it: desk.go), "quitting" (Why), or "stuck" (Text says why it can't
-	// start).
+	// start, PID which copy doesn't answer and may be ended: hangs.go).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
