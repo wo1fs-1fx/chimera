@@ -45,6 +45,7 @@ var (
 	ownAppWait    = 20 * time.Second       // how long Ollama's own app gets to have its server up (again)
 	ownDoorFresh  = 5 * time.Second        // its app tries every second: a try older than this isn't one any more
 	ownIgnoreDoor = 10 * time.Minute       // after giving way for nothing, its app is left at the door this long
+	ownIdle       = 10 * time.Second       // nothing has used it for this long: it may be stopped
 
 	// How long it waits before it starts one again that stopped by itself or wouldn't start: by how
 	// many times that happened in the last ownEndedFor.
@@ -241,7 +242,7 @@ func (b *builtinOllama) missing() {
 	}
 	b.mu.Lock()
 	b.misses++
-	misses, next, gaveWay, since := b.misses, b.next, b.gaveWay, time.Since(b.downAt)
+	misses, next, gave, since := b.misses, b.next, !b.gaveWay.IsZero(), time.Since(b.downAt)
 	b.mu.Unlock()
 	if time.Now().Before(next) || plan == ollamaFetch && b.declined() {
 		return
@@ -255,19 +256,29 @@ func (b *builtinOllama) missing() {
 	// Ollama's own app is running but its server isn't: it's starting that (they may both have been
 	// opened with the computer), or starting it again, and has the port to itself for a while. The same
 	// for the system's own service on Linux, which would find the port taken and try again for ever.
-	if !gaveWay.IsZero() {
-		since = time.Since(gaveWay)
-	}
-	if since < ownAppWait && ollamaAppRuns() {
+	if b.theirTurn() || !gave && since < ownAppWait && ollamaAppRuns() {
 		return
 	}
-	if !gaveWay.IsZero() { // it never came
-		b.mu.Lock()
-		b.gaveWay, b.ignore = time.Time{}, time.Now().Add(ownIgnoreDoor)
-		b.mu.Unlock()
-		log.Printf("ollama: Ollama's own app didn't come up, so Chimera starts its own again")
-	}
 	b.begin(false)
+}
+
+// theirTurn says whether Chimera's own stopped for Ollama's own app, whose server may still come up in
+// a moment. When it hasn't come after a while, that app is left at the door.
+func (b *builtinOllama) theirTurn() bool {
+	b.mu.Lock()
+	gaveWay := b.gaveWay
+	b.mu.Unlock()
+	if gaveWay.IsZero() {
+		return false
+	}
+	if time.Since(gaveWay) < ownAppWait && ollamaAppRuns() {
+		return true
+	}
+	b.mu.Lock()
+	b.gaveWay, b.ignore = time.Time{}, time.Now().Add(ownIgnoreDoor)
+	b.mu.Unlock()
+	log.Printf("ollama: Ollama's own app didn't come up, so Chimera starts its own again")
+	return false
 }
 
 // mind looks after the server Chimera started.
@@ -276,13 +287,23 @@ func (b *builtinOllama) mind(p *ownServer) {
 		return
 	}
 	b.trimLog(p)
-	idle := ollamaIdleFor() > 10*time.Second
-	switch {
-	case !b.allowed(): // switched off in Settings, or another address: it goes once nothing uses it
-		if idle {
-			b.stopServer(p, "it was switched off in Settings, or another address was set")
-		}
-	case idle && b.appAtTheDoor(p.started):
+	if ollamaIdleFor() <= ownIdle {
+		return
+	}
+	off := !b.allowed() // switched off in Settings, or another address
+	if !off && !b.appAtTheDoor(p.started) {
+		return
+	}
+	// It goes, unless something has just begun to use it. What begins from here on waits until it's gone,
+	// and has one started again or goes on with the app's: nothing is asked of a server on its way out.
+	ollamaUse.gate.Lock()
+	defer ollamaUse.gate.Unlock()
+	if ollamaIdleFor() <= ownIdle {
+		return
+	}
+	if off {
+		b.stopServer(p, "it was switched off in Settings, or another address was set")
+	} else {
 		b.mu.Lock()
 		b.gaveWay = time.Now()
 		b.mu.Unlock()
@@ -291,6 +312,7 @@ func (b *builtinOllama) mind(p *ownServer) {
 			time.AfterFunc(d, b.mon.Kick)
 		}
 	}
+	b.mon.check()
 }
 
 // downFor is how long no Ollama has answered: 0 while one does.
@@ -387,6 +409,16 @@ func (b *builtinOllama) endedLocked(why string) {
 func (b *builtinOllama) bring(ctx context.Context, fetching *bool) error {
 	if b.answers(ctx, 2*time.Second) {
 		return nil
+	}
+	for b.theirTurn() { // something needs one just as the port was given to Ollama's own app
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(ownSecondLook):
+		}
+		if b.answers(ctx, 2*time.Second) {
+			return nil
+		}
 	}
 	b.mu.Lock()
 	p, doubt := b.proc, b.doubt
@@ -1100,8 +1132,16 @@ func (b *builtinOllama) trimLog(p *ownServer) {
 // ollamaUse counts the requests this Chimera has with Ollama that do something: replies, pictures
 // looked at, numbers for documents, downloads. Asking what's there or how it is doesn't count.
 var ollamaUse struct {
+	gate sync.RWMutex // held while one that nothing uses is stopped: what would use it waits for that
 	now  atomic.Int64
 	last atomic.Int64 // when one last began or ended, in Unix nanoseconds
+}
+
+// ollamaWanted says that something is about to use Ollama, which isn't idle from here on.
+func ollamaWanted() {
+	ollamaUse.gate.RLock()
+	defer ollamaUse.gate.RUnlock()
+	ollamaUse.last.Store(time.Now().UnixNano())
 }
 
 // ollamaIdleFor is how long nothing here has used Ollama: 0 while something does.
@@ -1124,8 +1164,10 @@ func (t countedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	case "/api/version", "/api/tags", "/api/ps", "/api/show":
 		return t.rt.RoundTrip(req)
 	}
+	ollamaUse.gate.RLock()
 	ollamaUse.last.Store(time.Now().UnixNano())
 	ollamaUse.now.Add(1)
+	ollamaUse.gate.RUnlock()
 	var once sync.Once
 	over := func() {
 		once.Do(func() {

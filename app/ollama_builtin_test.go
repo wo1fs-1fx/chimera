@@ -33,7 +33,7 @@ import (
 // TestFakeOllamaProgram is no test: it's the stand-in Ollama these tests start, this same program run
 // by a small script called chimera-ollama. OLLAMA_FAKE_DIR is where it writes down each start (starts),
 // what it was started with (env) and the number of a program it started itself, as Ollama starts one
-// for each model (child). OLLAMA_FAKE_DO has it do something else: die at once, or start slowly.
+// for each model (child). OLLAMA_FAKE_DO has it do something else: die at once, start or stop slowly.
 func TestFakeOllamaProgram(t *testing.T) {
 	dir := os.Getenv("OLLAMA_FAKE_DIR")
 	if dir == "" || os.Getenv("OLLAMA_FAKE_RUN") == "" {
@@ -67,6 +67,9 @@ func TestFakeOllamaProgram(t *testing.T) {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		if os.Getenv("OLLAMA_FAKE_DO") == "lingers" {
+			time.Sleep(700 * time.Millisecond)
+		}
 		_ = child.Process.Kill()
 		os.Exit(0)
 	}()
@@ -535,9 +538,12 @@ func TestSwitchedOffItStopsOnceNothingUsesIt(t *testing.T) {
 	go o.ollama.loop()
 	longWait(t, "Chimera's own Ollama", o.ours)
 	server, _ := o.lastPID(t)
+	ollamaUse.last.Store(time.Now().Add(-time.Minute).UnixNano())
 	ev := o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "slowly please"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(ev genEvent) {
-		if ev.Type == "assigned" {
+		if ev.Type == "assigned" { // just before its request goes out, so nothing has used Ollama yet
 			o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+			o.ollama.check()
+			o.b.tend()
 		}
 		o.ollama.Kick()
 	})
@@ -893,29 +899,7 @@ func TestOllamasOwnAppGetsThePort(t *testing.T) {
 	// The app is opened in the middle of a reply: the reply is finished first.
 	var appOpen, came atomic.Bool
 	appOpen.Store(true)
-	ollamaAppRuns = func() bool { return appOpen.Load() }
-	stopApp := make(chan struct{})
-	defer close(stopApp)
-	srv := make(chan *http.Server, 1)
-	go func() {
-		for {
-			select {
-			case <-stopApp:
-				return
-			case <-time.After(100 * time.Millisecond):
-			}
-			if !appOpen.Load() || came.Load() {
-				continue
-			}
-			_ = os.WriteFile(pid, []byte("99999999"), 0o644)
-			if ln, err := net.Listen("tcp", "127.0.0.1:"+o.port); err == nil {
-				s := &http.Server{Handler: fakeOllamaAnswers("0.50.0", "theirs:8b")}
-				came.Store(true)
-				srv <- s
-				go s.Serve(ln)
-			}
-		}
-	}()
+	srv := standInApp(t, o, &appOpen, &came, "theirs:8b")
 	ev := o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "slowly please"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(genEvent) {
 		o.ollama.Kick()
 	})
@@ -956,6 +940,89 @@ func TestOllamasOwnAppGetsThePort(t *testing.T) {
 	if o.starts() != 3 || !o.ours() {
 		t.Fatal("it goes back and forth")
 	}
+}
+
+// standInApp is Ollama's own app from when it's opened: it tries the port again and again, and once that
+// is free it has its server up a moment later.
+func standInApp(t *testing.T, o *ownOllamaApp, open, came *atomic.Bool, model string) chan *http.Server {
+	ollamaAppRuns = func() bool { return open.Load() }
+	pid := filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "Ollama", "ollama.pid")
+	_ = os.MkdirAll(filepath.Dir(pid), 0o755)
+	stop, over := make(chan struct{}), make(chan struct{})
+	srv := make(chan *http.Server, 1)
+	go func() {
+		defer close(over)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			if !open.Load() || came.Load() {
+				continue
+			}
+			_ = os.WriteFile(pid, []byte("99999999"), 0o644)
+			ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+			if err != nil {
+				continue
+			}
+			ln.Close() // the port is free: its server is started
+			time.Sleep(250 * time.Millisecond)
+			if ln, err = net.Listen("tcp", "127.0.0.1:"+o.port); err != nil {
+				continue
+			}
+			s := &http.Server{Handler: fakeOllamaAnswers("0.50.0", model)}
+			came.Store(true)
+			srv <- s
+			go s.Serve(ln)
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-over })
+	return srv
+}
+
+// A reply that begins in the very moment Chimera's own stops isn't asked of a server on its way out. It
+// waits until that's gone, and goes to the one that has the port then; when none is to come, it says so.
+func TestAReplyThatBeginsAsOllamaStopsIsntCutOff(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the app's folder is a Mac's here")
+	}
+	start := func(t *testing.T) *ownOllamaApp {
+		o := newOwnOllamaApp(t)
+		o.packed(t, "99.0.1", nil)
+		t.Setenv("OLLAMA_FAKE_DO", "lingers")
+		go o.ollama.loop()
+		longWait(t, "Chimera's own Ollama", o.ours)
+		return o
+	}
+	ask := func(t *testing.T, o *ownOllamaApp) genEvent {
+		ollamaUse.last.Store(time.Now().Add(-time.Minute).UnixNano())
+		longWait(t, "it to be told to stop", func() bool {
+			o.ollama.Kick()
+			o.b.mu.Lock()
+			defer o.b.mu.Unlock()
+			return o.b.proc == nil || o.b.proc.asked
+		})
+		return o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(genEvent) {})
+	}
+	t.Run("for Ollama's own app", func(t *testing.T) {
+		o := start(t)
+		var open, came atomic.Bool
+		open.Store(true)
+		srv := standInApp(t, o, &open, &came, "tiny:1b")
+		ev := ask(t, o)
+		if st := o.ollama.State(); ev.Type != "done" || st.Ours || st.Version != "0.50.0" || o.starts() != 1 {
+			t.Fatalf("%+v\n%+v, %d starts of Chimera's own", ev, st, o.starts())
+		}
+		(<-srv).Close()
+	})
+	t.Run("switched off", func(t *testing.T) {
+		o := start(t)
+		o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+		if ev := ask(t, o); ev.Type != "error" || ev.Error != "Ollama isn't running on this computer, and you're not in a network yet." || o.starts() != 1 {
+			t.Fatalf("%+v, %d starts", ev, o.starts())
+		}
+	})
 }
 
 func TestAPackedCopyThatIsntRightIsRefused(t *testing.T) {

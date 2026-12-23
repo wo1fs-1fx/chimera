@@ -687,6 +687,7 @@ func (m *OllamaMonitor) Start(wait time.Duration, byHand bool) error {
 // Its error is errOllamaOff where Chimera isn't to start one, and the caller says that in its own
 // words; else it's a sentence that says why there's none.
 func (m *OllamaMonitor) wake(ctx context.Context) error {
+	ollamaWanted()
 	if m.Running() {
 		return nil
 	}
@@ -699,6 +700,7 @@ func (m *OllamaMonitor) wake(ctx context.Context) error {
 
 // wakeFor is wake for a reply, whose page says meanwhile what it waits for.
 func (m *OllamaMonitor) wakeFor(ctx context.Context, say func(string)) error {
+	ollamaWanted()
 	if m.Running() {
 		return nil
 	}

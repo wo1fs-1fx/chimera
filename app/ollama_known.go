@@ -86,6 +86,7 @@ func (m *OllamaMonitor) Offered() []ModelInfo {
 // when Chimera isn't to start one, when that has to be downloaded first, or when its last start failed.
 func (m *OllamaMonitor) soon(ctx context.Context, say func(string)) {
 	b := m.builtin
+	ollamaWanted()
 	if m.Running() || !b.allowed() || b.look() != ollamaRun || b.failed() {
 		return
 	}
