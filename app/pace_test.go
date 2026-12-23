@@ -184,6 +184,7 @@ func TestThePageHearsOnlyOfWhatChangedInTheNetwork(t *testing.T) {
 	default:
 		t.Error("the network has another name, and the page isn't told")
 	}
+	waitFor(t, "the name kept with the membership", func() bool { return r.app.config().NetworkName == "Acme" }) // (its folder goes with the test)
 }
 
 // staleHubWatch rests while there's nothing for it to do, and never longer than until its next job.
