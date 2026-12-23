@@ -581,7 +581,7 @@ func TestWhyAComputerCantRunBigModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p.dir(), ".ok"), []byte("another\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if why := p.WhyNot(); why != "This Chimera came without it" {
+	if why := p.WhyNot(); why != "This Chimera came without InferSSD, the program that runs them" {
 		t.Errorf("with neither: %q", why)
 	}
 	if err := p.Ready(context.Background(), nil); err == nil || err.Error() != "This Chimera came without the program that runs big models (InferSSD)" {
