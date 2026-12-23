@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -281,6 +282,17 @@ func (s *SessionStore) Save(sess *Session) error {
 	}
 	s.wroteLocked(sess.ID+".json", false)
 	return nil
+}
+
+// refusedWords is why something asked of a chat wasn't done. When the chat couldn't be written (a full disk) that's Go's
+// own error, which names a call and a path: said in words here.
+func refusedWords(err error) string {
+	var pe *fs.PathError
+	var le *os.LinkError
+	if errors.As(err, &pe) || errors.As(err, &le) {
+		return "This chat couldn't be saved: " + osWords(err) + "."
+	}
+	return err.Error()
 }
 
 // marshalChat is a chat's file: indented, with <, > and & written as they are. A tool

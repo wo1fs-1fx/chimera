@@ -395,7 +395,7 @@ func (a *App) handleTask(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := a.tasks.Start(req)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		writeErr(w, 409, refusedWords(err))
 		return
 	}
 	a.streamTask(w, r, run)
