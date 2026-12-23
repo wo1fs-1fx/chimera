@@ -104,6 +104,9 @@ type OllamaState struct {
 	CanStart bool           `json:"can_start,omitempty"`
 	Getting  *ollamaGetting `json:"getting,omitempty"`
 	GetBytes int64          `json:"get_bytes,omitempty"`
+	// Away: the folder of models set in Ollama's own app, which wasn't there when Chimera's own was started: that uses
+	// the usual one.
+	Away string `json:"away,omitempty"`
 	// Known: the models it had when it was last seen, while Chimera's own is coming up (ollama_known.go).
 	Known []ModelInfo `json:"known,omitempty"`
 }
@@ -683,12 +686,26 @@ func (m *OllamaMonitor) Start(wait time.Duration, byHand bool) error {
 	return err
 }
 
+// there says whether an Ollama answers now. The last look is up to 10 seconds old: one that was closed since, or hangs,
+// would only fail what's asked of it, when Chimera can start its own.
+func (m *OllamaMonitor) there() bool {
+	if !m.Running() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := m.Client().Version(ctx); err != nil {
+		m.check()
+	}
+	return m.Running()
+}
+
 // wake has an Ollama answer for something that needs one now: a chat, a download, a model removed.
 // Its error is errOllamaOff where Chimera isn't to start one, and the caller says that in its own
 // words; else it's a sentence that says why there's none.
 func (m *OllamaMonitor) wake(ctx context.Context) error {
 	ollamaWanted()
-	if m.Running() {
+	if m.there() {
 		return nil
 	}
 	err := m.builtin.want(ctx, false)
@@ -701,7 +718,7 @@ func (m *OllamaMonitor) wake(ctx context.Context) error {
 // wakeFor is wake for a reply, whose page says meanwhile what it waits for.
 func (m *OllamaMonitor) wakeFor(ctx context.Context, say func(string)) error {
 	ollamaWanted()
-	if m.Running() {
+	if m.there() {
 		return nil
 	}
 	if m.builtin.allowed() {

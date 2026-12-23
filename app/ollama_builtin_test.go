@@ -1560,7 +1560,7 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	gh.wrong = true
 	go o.ollama.loop()
 	longWait(t, "the page to say why", func() bool {
-		return strings.HasPrefix(o.ollama.State().Error, "Chimera couldn't download Ollama: it came out different")
+		return o.ollama.State().Error == "Chimera couldn't download Ollama: it came out different from the published file, so it was thrown away"
 	})
 	if left, _ := os.ReadDir(filepath.Join(o.dataDir, "ollama")); len(left) != 0 {
 		t.Errorf("the wrong file is kept: %v", left)
@@ -1569,6 +1569,19 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	gh.wrong = false
 	gh.mu.Unlock()
 	longWait(t, "it to be tried again", o.ours)
+}
+
+func TestADownloadWithNoInternetIsSaidPlainly(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.release(t, "linux-amd64").srv.Close()
+	again := dlAgain
+	dlAgain = time.Millisecond
+	defer func() { dlAgain = again }()
+	go o.ollama.loop()
+	longWait(t, "the page to say why", func() bool { return o.ollama.State().Error != "" })
+	if why := o.ollama.State().Error; why != "Chimera couldn't download Ollama. 127.0.0.1 can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has" {
+		t.Errorf("it says %q", why)
+	}
 }
 
 func TestADownloadNeedsRoom(t *testing.T) {

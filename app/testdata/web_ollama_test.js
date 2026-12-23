@@ -30,7 +30,7 @@ const env = {
 };
 const names = ["ollamaWords", "renderOllama", "renderSetupGate", "queuePull", "downloadButton", "renderOwned"];
 const which = app.match(/^  const o = S\.ollama;\n  setText\(\$\("#ollama-which"\), .*;$/m)[0]; // Settings' line, a part of renderSettings
-const lib = new Function(...Object.keys(env), [writes, `function renderWhich() {\n${which}\n}`, line("dlSize"), line("ollamaReady"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, renderWhich, ${names.join(", ")} };`)(...Object.values(env));
+const lib = new Function(...Object.keys(env), [writes, `function renderWhich() {\n${which}\n}`, line("dlSize"), line("ollamaReady"), line("ollamaAway"), line("OLLAMA_STOP"), line("OLLAMA_GET"), ...names.map(fn)].join("\n") + `\nreturn { dlSize, ollamaReady, renderWhich, ${names.join(", ")} };`)(...Object.values(env));
 const words = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 const show = (o) => {
   S.ollama = { models: [], ...o };
@@ -49,6 +49,8 @@ ok(p.box === "Starting Ollama…" && p.act === "" && p.card === "Starting Ollama
 p = show({ status: "running", version: "0.40.21", ours: true, models: [] });
 ok(p.box === "Running, version 0.40.21 No models downloaded yet" && p.which === "Running now: version 0.40.21, started by Chimera." && lib.ollamaWords() === "", `running: ${JSON.stringify(p)}`);
 ok(p.card === "Ollama is running with 0 models.", p.card);
+p = show({ status: "running", version: "0.40.21", ours: true, away: "/Volumes/Big <1>/models" });
+ok(p.box.endsWith("The folder your models are in isn&#39;t there now (/Volumes/Big &lt;1&gt;/models). They&#39;re back once its drive is plugged in.") && p.list === p.box.slice(p.box.indexOf("The folder")), `their drive isn't there: ${JSON.stringify(p)}`);
 p = show({ status: "running", version: "0.12.3" });
 ok(p.which === "Running now: version 0.12.3, started outside Chimera.", p.which);
 

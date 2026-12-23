@@ -284,6 +284,8 @@ function ollamaWords() {
 const dlSize = (n) => n >= 999.5e6 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // Whether something that needs Ollama can go ahead: it's up, or Chimera starts it for that.
 const ollamaReady = () => !!S && (S.ollama.status === "running" || !!S.ollama.can_start && S.ollama.status !== "installing");
+// The folder the models are in, set in Ollama's own app, isn't there: its drive isn't plugged in.
+const ollamaAway = (o) => o.away ? `The folder your models are in isn't there now (${o.away}). They're back once its drive is plugged in.` : "";
 // Its download's Stop, and the button that has it downloaded after all.
 const OLLAMA_STOP = `<button class="btn small" data-act="stop-ollama-download">Stop</button>`;
 const OLLAMA_GET = `<button class="btn primary small" data-act="open-ollama">Get Ollama</button>`;
@@ -294,7 +296,7 @@ function renderOllama() {
   switch (o.status) {
     case "running":
       status = `<span class="led ice"></span><span>Running, version ${esc(o.version || "?")}</span>`;
-      sub = o.models.length ? `${plural(o.models.length, "model")} downloaded` : "No models downloaded yet";
+      sub = ollamaAway(o) || (o.models.length ? `${plural(o.models.length, "model")} downloaded` : "No models downloaded yet");
       break;
     case "starting":
       status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
@@ -708,7 +710,7 @@ function renderOwned() {
       const busy = removing.has(m.name);
       rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span></div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
     }
-    if (!ms.length) rows.push(`<p class="blank">No Ollama models yet. Find one in Browse.</p>`);
+    if (o.away || !ms.length) rows.push(`<p class="blank">${esc(ollamaAway(o)) || "No Ollama models yet. Find one in Browse."}</p>`);
     note = `${plural(ms.length, "Ollama model")}, ${fmtGB(ms.reduce((n, m) => n + (m.size || 0), 0))} on disk`;
   }
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
