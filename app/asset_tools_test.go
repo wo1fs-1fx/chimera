@@ -1047,14 +1047,23 @@ func TestTheRoomOnADiskIsToldAsItsShown(t *testing.T) {
 			t.Errorf("%d after %d: told %d, want %d", c.free, c.last, got, c.want)
 		}
 	}
+	t.Setenv("HOME", t.TempDir()) // where nothing is installed, so every tool says how much room there is
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
-	a.assetTools.freeShown = freeSpace(homeDir()) - 5e5 // as it was a moment ago
-	if a.assetTools.freeShown < 1e9 {
+	was := freeSpace(homeDir()) - 5e5 // as it was a moment ago
+	if was < 1e9 {
 		t.Skip("no room here to tell of")
 	}
-	was := a.assetTools.freeShown
-	a.assetTools.Views()
-	if a.assetTools.freeShown != was {
-		t.Errorf("half a megabyte more is told: %d, then %d", was, a.assetTools.freeShown)
+	a.assetTools.freeShown = was
+	told := 0
+	for _, v := range a.assetTools.Views() {
+		if v.FreeGB == 0 {
+			continue // it can't be installed here
+		}
+		if told++; v.FreeGB != float64(was)/1e9 {
+			t.Errorf("half a megabyte more is told: %s has %v GB, a moment ago %v", v.ID, v.FreeGB, float64(was)/1e9)
+		}
+	}
+	if told == 0 {
+		t.Skip("no tool can be installed here")
 	}
 }

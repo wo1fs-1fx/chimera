@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +33,156 @@ func TestAComputerNoticesThatItSleptOrMoved(t *testing.T) {
 	}
 	if !look(now.Add(time.Hour)) || look(now.Add(time.Hour+10*time.Second)) {
 		t.Error("an hour without a look: it slept")
+	}
+}
+
+// How often the hub hears from a computer: as it always did while somebody looks or something runs, less
+// at rest and while the hub is gone.
+func TestHowOftenTheHubIsTold(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	n := a.node
+	check := func(what string, want time.Duration) {
+		t.Helper()
+		if got := n.beatPace(); got != want {
+			t.Errorf("%s: every %s, want %s", what, got, want)
+		}
+	}
+	down := func(ago time.Duration) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.downAt = time.Time{}
+		if ago > 0 {
+			n.downAt = time.Now().Add(-ago)
+		}
+	}
+	check("in no network", beatOut)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token = "192.0.2.7:7480", "secret" })
+	n.beats.watched.Store(true)
+	check("somebody looks somewhere in the network", 3*time.Second)
+	n.beats.watched.Store(false)
+	check("nobody looks", 5*time.Second)
+	ch := a.subscribe()
+	check("a window is open here", 3*time.Second)
+	a.unsubscribe(ch)
+	n.mu.Lock()
+	n.running["s"] = &runningStep{}
+	n.mu.Unlock()
+	check("a step runs here", 3*time.Second)
+	n.mu.Lock()
+	delete(n.running, "s")
+	n.mu.Unlock()
+	down(10 * time.Second)
+	check("the hub hasn't answered for ten seconds", 3*time.Second)
+	down(time.Hour)
+	check("nor for an hour", 10*time.Second)
+	if beatRest()+2*beatShortWait >= offlineAfter {
+		t.Errorf("two heartbeats lost at rest (every %s) and the hub takes a computer for off (after %s)", beatRest(), offlineAfter)
+	}
+}
+
+// A heartbeat that gets no answer is followed by the next at once: the hub has to hear from this computer
+// before it takes it for off.
+func TestALostHeartbeatIsMadeUpForAtOnce(t *testing.T) {
+	r := newBeatRig(t)
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	if err := a.joinNetwork(addrOf(r.srv), r.hub.Invite(), "Sam", "Laptop"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		a.node.heartbeat()
+	}
+	var mu sync.Mutex
+	var came []time.Time
+	lost := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			mu.Lock()
+			came = append(came, time.Now())
+			first := len(came) == 1
+			mu.Unlock()
+			if first {
+				<-q.Context().Done() // it gets lost: no answer ever comes
+				return
+			}
+			h.ServeHTTP(w, q)
+		})
+	}
+	r.wrap.Store(&lost)
+	done := make(chan struct{})
+	go func() { defer close(done); a.node.membershipLoop() }()
+	waitWithin(t, "the next heartbeat", 4*beatShortWait, func() bool { mu.Lock(); defer mu.Unlock(); return len(came) > 1 })
+	a.quitOnce.Do(func() { close(a.quit) })
+	<-done
+	if gap := came[1].Sub(came[0]); gap > beatShortWait+beatEvery/2 {
+		t.Errorf("the next one came after %s", gap)
+	}
+}
+
+// What changes here is told at once, however long the next heartbeat would take; and a change that's
+// nothing to the network doesn't bring it forward.
+func TestWhatsNewHereIsToldAtOnce(t *testing.T) {
+	r := newReachRig(t)
+	n := r.app.node
+	old := beatEvery
+	beatEvery = time.Hour
+	t.Cleanup(func() { beatEvery = old })
+	settle := func() {
+		for range 3 {
+			r.beat(t)
+		}
+		for _, c := range []chan struct{}{n.beatNow, n.stirred} {
+			select {
+			case <-c:
+			default:
+			}
+		}
+	}
+	settle()
+	told := make(chan bool, 1)
+	go func() { told <- n.waitBeat(time.Now()) }()
+	r.app.notify() // the page has something new: nothing the hub doesn't know
+	select {
+	case <-told:
+		t.Fatal("the hub is told of nothing")
+	case <-time.After(3 * beatGather):
+	}
+	r.app.updateConfig(func(c *Config) { c.DeviceName = "The one in the attic" })
+	select {
+	case <-told:
+	case <-time.After(20 * beatGather):
+		t.Fatal("its new name waits for the next heartbeat")
+	}
+	settle()
+	r.hub.mu.Lock()
+	defer r.hub.mu.Unlock()
+	if got := r.hub.st.Devices[r.app.config().DeviceID].Name; got != "The one in the attic" {
+		t.Errorf("the hub knows it as %q", got)
+	}
+}
+
+// An open page is told of a heartbeat only when the network changed.
+func TestThePageHearsOnlyOfWhatChangedInTheNetwork(t *testing.T) {
+	r := newReachRig(t)
+	for range 3 {
+		r.beat(t)
+	}
+	ch := r.app.subscribe()
+	defer r.app.unsubscribe(ch)
+	for range 5 {
+		r.beat(t)
+	}
+	select {
+	case <-ch:
+		t.Error("it's told of heartbeats that changed nothing")
+	default:
+	}
+	r.hub.mu.Lock()
+	r.hub.st.Name = "Acme"
+	r.hub.mu.Unlock()
+	r.beat(t)
+	select {
+	case <-ch:
+	default:
+		t.Error("the network has another name, and the page isn't told")
 	}
 }
 
@@ -153,6 +305,13 @@ func TestAnOpenHostLooksAgainWhenItHearsAnother(t *testing.T) {
 	}
 	if time.Since(h.rest.since) < time.Minute {
 		t.Error("a probe has it look often again: two hosts would keep each other at it")
+	}
+	if got := h.rest.mergeWait(); got != 5*time.Minute {
+		t.Errorf("an hour after it started it looks every %s", got)
+	}
+	h.rest.since = time.Now().Add(-time.Minute)
+	if got := h.rest.mergeWait(); got != 20*time.Second {
+		t.Errorf("a minute after it started it looks every %s", got)
 	}
 	h.rest.moved.Store(true)
 	h.rest.lookOut.give()

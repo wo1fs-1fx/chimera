@@ -58,6 +58,7 @@ func TestOnlyLeftBehindProfilesAreRemoved(t *testing.T) {
 	gone := []string{make("chimera-chrome-101", old, "Default/Cookies", "Local State"), make("chimera-chrome-102", old)}
 	kept := []string{
 		make("chimera-chrome-201", now, "Default/Cookies"),   // one that has just been used
+		make("chimera-chrome-208", now),                      // one another copy is about to start a Chrome with
 		make("chimera-chrome-202", old, "Default/Cookies"),   // one a Chrome still runs with
 		make("chimera-chrome-203", old, "My novel/one.txt"),  // not a Chrome's
 		make("chimera-chrome-mine", old, "Default/Cookies"),  // not named by Chimera

@@ -35,14 +35,15 @@ const (
 	// beatGather is how long what changes here is gathered before the hub is told.
 	beatGather = 500 * time.Millisecond
 	// beatShortWait is how long the hub has to answer one that says only what changed: less than a whole
-	// one's six seconds, so that one lost on the way is made up for as soon as it was at the faster pace.
+	// one's six seconds, so that after one lost on the way at rest there's time for two more before the hub
+	// takes this computer for off.
 	beatShortWait = 4 * time.Second
 )
 
 // beatRest is the heartbeat's pace (beatEvery, 3 s, while it matters; hub_reach.go) while nobody looks
 // at any Chimera in the network, nothing runs here, and the hub is one that says so: 5 s. Two in a row
-// may still get lost before the hub takes this computer for off (offlineAfter), and anything new here is
-// told at once (stirred).
+// may still get lost before the hub takes this computer for off (offlineAfter; beatShortWait), and
+// anything new here is told at once (stirred).
 func beatRest() time.Duration { return beatEvery * 5 / 3 }
 
 // beatAway is its pace once the hub has been gone for a while: 10 s.
@@ -67,11 +68,12 @@ func (a *App) looked() {
 	}
 }
 
-// waitBeat waits until the hub should hear from this computer again: after beatPace, at once when
-// asked (beatNow), and when something here changed that it hasn't heard. False: Chimera quits.
-func (n *Node) waitBeat() bool {
+// waitBeat waits until the hub should hear from this computer again: beatPace after the last heartbeat
+// began (so one that got no answer is made up for at once), at once when asked (beatNow), and when
+// something here changed that the hub hasn't heard. False: Chimera quits.
+func (n *Node) waitBeat(last time.Time) bool {
 	defer n.app.lookAround(&n.around)
-	t := time.NewTimer(n.beatPace())
+	t := time.NewTimer(n.beatPace() - time.Since(last))
 	defer t.Stop()
 	for {
 		select {
@@ -289,17 +291,11 @@ func (h *Hub) monitorPaceLocked() time.Duration {
 // for five minutes, then every five minutes. It looks at once when this computer slept or came to another
 // network, and when another one is heard looking, as a host does that has just come. False: the hub stopped.
 func (h *Hub) waitMerge() bool {
-	r, wait := &h.rest, mergeEvery
-	switch {
-	case r.since.IsZero():
-		r.since, wait = time.Now(), mergeFirst
-	case time.Since(r.since) > mergeQuick:
-		wait = mergeRest
-	}
+	r := &h.rest
 	select {
 	case <-h.stop:
 		return false
-	case <-time.After(wait):
+	case <-time.After(r.mergeWait()):
 	case <-r.lookOut.C():
 	}
 	if r.moved.Swap(false) {
@@ -307,6 +303,18 @@ func (h *Hub) waitMerge() bool {
 	}
 	r.looked.Store(time.Now().UnixNano())
 	return true
+}
+
+// mergeWait is how long until its next look when nothing brings it forward.
+func (r *hubRest) mergeWait() time.Duration {
+	switch {
+	case r.since.IsZero():
+		r.since = time.Now()
+		return mergeFirst
+	case time.Since(r.since) > mergeQuick:
+		return mergeRest
+	}
+	return mergeEvery
 }
 
 // heardProbe is told of each "who's there?" that comes in. This host's own come back to it too, and two

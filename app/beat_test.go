@@ -444,6 +444,12 @@ func TestTheTimeSinceAComputerWentGoesOnByItself(t *testing.T) {
 	if s := r.last(); s.down > 60 {
 		t.Errorf("it was told again: %d bytes", s.down)
 	}
+	r.hub.mu.Lock()
+	r.hub.st.Devices["b"].lastSeen = r.hub.st.Devices["b"].lastSeen.Add(-2 * time.Second) // and two more
+	r.hub.mu.Unlock()
+	if a.beat(t) != net || r.last().down > 60 {
+		t.Errorf("two seconds more were told: %s", r.last().path)
+	}
 	a.beats.off["b"] = a.beats.off["b"].Add(-3 * time.Minute) // three minutes later
 	if d := a.beat(t).Devices[1]; d.LastSeenSec < 279 || d.LastSeenSec > 285 {
 		t.Errorf("three minutes later it was seen %d s ago", d.LastSeenSec)
