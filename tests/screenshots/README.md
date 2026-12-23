@@ -13,7 +13,7 @@ It takes under a minute. It needs Python 3 (standard library only), Chrome (set 
 
 1. Starts four copies of the app, each with its own data folder, its own `HOME` and its own fake Ollama (`fake_ollama_shots.py`). Three are a pool called Friends: Maya's MacBook hosts it, Leo's Gaming PC and Priya's Mac mini join, and all three lend. The fourth is a fresh computer for the first-run card.
 2. Drives the real interface in headless Chrome over the DevTools protocol (`cdp.py`, no Playwright): opens each tab, sends a chat to another computer, starts a long task, and waits for it to finish.
-3. Saves the six PNGs, then stops everything, the workers before the host. It does that after an error or Ctrl-C too.
+3. Saves the seven PNGs, then stops everything, the workers before the host. It does that after an error or Ctrl-C too.
 
 Everything on screen is invented: names, hardware, models, replies and the bakery plan. Three things the real app would show are replaced first, and the pictures should still be looked at before they're committed:
 

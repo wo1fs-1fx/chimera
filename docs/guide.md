@@ -317,6 +317,12 @@ A long task needs several computers to be worth it. This is for one computer, or
 
 Remus reads a reply twice at most, and a change that breaks what worked is taken back. A panel under the reply shows whose turn it is. When they're done, **What they found and changed** in it lists every point and what became of it, and **Go back to the first version** swaps the reply for the one Romulus wrote first (press it again to have the changed one).
 
+<p align="center">
+  <img src="screenshots/twins.png" width="760" alt="A reply with the Romulus and Remus panel under it: Remus, on another computer, found two faults in a function, and Romulus put both right">
+  <br>
+  <sub>Two computers: a laptop's model wrote the function, and the gaming PC's read it. Remus found two faults, and Romulus put both right.</sub>
+</p>
+
 - **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer, since the reply has to be read and thought about.
 - **With two computers** connected, Remus sits on the other one if it's lending a model that thinks, that isn't a small one beside Romulus's, and that isn't at work already. So each computer holds one model. When the other computer wrote the reply, Remus is a model of this one, if one here is up to it.
 - **Offline** keeps both on this computer.

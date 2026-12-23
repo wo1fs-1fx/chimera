@@ -82,7 +82,53 @@ PIECES = {
     "s4": "Welcome to Maple Street Bakery. We bake everything on the premises, every morning.\n\nOpen Tuesday to Saturday, 7 am to 4 pm, and Sunday, 8 am to 1 pm. Closed Monday.\n12 Maple Street, 555-0142.",
 }
 
+# Romulus & Remus (app/twins.go): the function one writes, what the other finds in it, and what the first puts right.
+AVERAGE = """Here it is:
+
+```js
+// The average of a list of numbers, ready to show.
+function average(list) {
+  let sum = 0;
+  for (const n of list) {
+    sum += n;
+  }
+  return sum / list.length;
+}
+
+function round(n, places) {
+  const by = 10 ** places;
+  return Math.round(n * by) / by;
+}
+
+function report(list) {
+  return `The average is ${round(average(list), 2)}.`;
+}
+
+module.exports = { average, round, report };
+```
+
+`report([4, 7, 10])` gives "The average is 7."."""
+FOUND = [{"code": "return sum / list.length;", "happens": "For an empty list it reports \"The average is NaN.\"", "fix": "Give 0 for an empty list."},
+         {"code": "const by = 10 ** places;", "happens": "Called without places, round gives NaN.", "fix": "Take 0 places when none are given."}]
+FIXED = """An empty list gives 0 now, and round takes 0 places when none are given.
+
+<<<<<<< FIND
+  return sum / list.length;
+=======
+  return list.length ? sum / list.length : 0;
+>>>>>>> END
+
+<<<<<<< FIND
+function round(n, places) {
+=======
+function round(n, places = 0) {
+>>>>>>> END"""
+
 CHATS = [
+    (("these were found before",), "[]"),
+    (("as its tester",), json.dumps(FOUND)),
+    (("has gone over your work",), FIXED),
+    (("average", "javascript"), AVERAGE),
     (("cpu", "gpu"), "A CPU has a few powerful cores that work through tasks one after another very quickly, which makes it good at general-purpose work. A GPU has thousands of smaller cores that do many simple calculations at the same time, which is why it is so much faster at graphics and at running AI models."),
     (("names", "bakery"), "Here are five ideas:\n\n1. **Maple Street Bakery**, plain and friendly\n2. **The Daily Crumb**, for a place with regulars\n3. **Rise & Shine Bread Co.**, for early mornings\n4. **Golden Hour Bakehouse**, warm and a little bit fancy\n5. **Flour & Folk**, community first\n\nIf you tell me the neighbourhood and what you bake best, I can narrow it down."),
     (("heat pump",), "A heat pump moves heat instead of making it. A refrigerant circulates between two coils: it picks up heat where it is cooler, gets compressed so it becomes hot, and gives that heat up where you want it. Because it only moves heat that already exists, it can deliver three or four units of warmth for every unit of electricity it uses. Run in reverse, the same machine cools a room."),

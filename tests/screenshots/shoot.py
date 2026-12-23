@@ -13,6 +13,7 @@ A, D = "http://127.0.0.1:18470/", "http://127.0.0.1:18473/"
 W, SCALE = 1100, 1.5  # css pixels wide, and the pixel density of the saved PNGs
 READY = "document.readyState === 'complete' && document.querySelector('#state-word') && document.querySelector('#state-word').textContent.length > 0"
 GOAL = "Build a one-page website for a neighbourhood bakery: a header with its name, a menu with six items and prices, and the opening hours."
+FUNCTION = "Write a JavaScript function that reports the average of a list of numbers."
 QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please."
 
 SCRUB = r"""(() => {
@@ -57,7 +58,7 @@ def type_and_send(c, text, long_task=False, device=None):
 
 
 def run(out):
-    """Take the six screenshots into the folder `out`."""
+    """Take the seven screenshots into the folder `out`."""
     global OUT
     OUT = os.path.abspath(out)
     os.makedirs(OUT, exist_ok=True)
@@ -102,7 +103,22 @@ def run(out):
         c.shot(os.path.join(OUT, "chat.png"))
         print("chat ok")
 
-        # 4. a long task, as a person would start it
+        # 4. Romulus & Remus: this computer's model writes, the other's reads it, and what they did is opened
+        twins = "(() => { const t = document.querySelector('#chk-twins'); if (t.checked !== %s) t.click(); })()"
+        c.eval(twins % "true")
+        c.resize(W, 1020)
+        type_and_send(c, FUNCTION, device="Maya's MacBook")
+        c.until("!!document.querySelector('#messages .twins') && !!document.querySelector('#messages .thumb')", 90, "the two to be done")
+        c.eval("document.querySelector('.twins .tw-more').open = true")
+        time.sleep(1)
+        c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = m.scrollHeight; })()")
+        time.sleep(0.6)
+        print("the two:", c.eval("document.querySelector('.twins').innerText").replace("\n", " | ")[:300])
+        c.shot(os.path.join(OUT, "twins.png"))
+        c.eval(twins % "false")
+        print("twins ok")
+
+        # 5. a long task, as a person would start it
         c.resize(W, 820)
         type_and_send(c, GOAL, long_task=True)
         mid = ("(() => { const t = document.querySelector('#messages').innerText; return t.includes('Working') && (t.match(/\\bOn \\S/g) || []).length >= 3 && t.includes('tokens'); })()")
@@ -122,7 +138,7 @@ def run(out):
         c.shot(os.path.join(OUT, "long-task-done.png"))
         print("long task (done) ok")
 
-        # 5. the first-run card, on a fresh computer (its prefilled computer name is replaced)
+        # 6. the first-run card, on a fresh computer (its prefilled computer name is replaced)
         c.resize(W, 800)
         c.goto(D, ready=READY)
         c.until("!document.querySelector('#setup').hidden", 20, "the setup card")
