@@ -4,7 +4,7 @@ Everything Chimera does. New here? Start with [Get started](../README.md#get-sta
 
 [How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
-Chimera is an app for macOS, Windows and Linux that links computers running [Ollama](https://ollama.com) into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera runs in the background and shows its window in Chrome, Edge or your browser.
+Chimera is an app for macOS, Windows and Linux that runs AI models on your own computer and links computers into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera works in the background, whether its window is open or not.
 
 ## How it works
 
@@ -19,7 +19,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
                            └────────────────────┘
 ```
 
-- Every computer runs Chimera next to Ollama. Ollama stays private on that computer; only Chimera talks to the network.
+- On every computer Chimera has [Ollama](https://ollama.com) run the models: its own, which comes with it, or yours if you have it. Ollama stays private on that computer; only Chimera talks to the network.
 - One computer hosts the pool's **hub**. It matches each step to a computer and keeps the credits and the library. Any computer can host, and if nobody does, one volunteers itself, so the pool always exists.
 - Other computers only ever dial out. Nobody but the host opens a port.
 - Chimera works out what each computer can run (its memory, the biggest model that fits, how long a prompt it can take, which tools such as Blender are installed) and only sends a step where it fits. A step that stalls, or whose computer goes away, is retried on another one.
@@ -49,7 +49,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
 ### What you need
 
 - **A computer.** A Mac with Apple silicon (macOS 13 or newer), a 64-bit Windows PC, or a 64-bit Linux PC. There is no Intel Mac build yet.
-- **[Ollama](https://ollama.com/download)**, installed and open. Chimera needs it running before a computer can connect.
+- **Nothing else to install.** Ollama, which runs the models, is inside the Mac app (it needs macOS 14 or newer), and Chimera downloads it by itself on Windows and Linux when there's none. If you have Ollama already, Chimera uses it as it is, with the models you have: see [Ollama, inside Chimera](#ollama-inside-chimera).
 - **A GPU**, or an Apple-silicon Mac, for decent speed. Chimera suggests models that fit each computer's memory with room to spare.
 - **Optional:** [Blender](https://www.blender.org) for the script checks and the 3D features, and a vision model: `qwen3.8` for the picture check, `qwen3.8` or a Qwen 4 that sees pictures for picture descriptions. You don't need either to chat.
 
@@ -90,7 +90,24 @@ Download the file for your system from the [latest release](https://github.com/w
 
 </details>
 
-Chimera runs in the background. Its window opens as an app window in Chrome or Edge if you have one, otherwise in your browser. **Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**. (On a Mac it has no Dock icon; **Settings → App → Add to Dock** adds one in Chrome or Edge.)
+**Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**, or **⌘Q** on a Mac. When something would be cut off, such as a reply being written, it says what and asks first.
+
+- **On a Mac** Chimera has a window of its own, with a Dock icon and menus. The Dock icon shows a number when a chat waits for your answer.
+- **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
+- **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
+
+Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload.
+
+#### Ollama, inside Chimera
+
+Models run in [Ollama](https://ollama.com), and Chimera looks after that by itself:
+
+- **An Ollama that's already running is used as it is.** Chimera never stops it or changes it.
+- **When none is running, Chimera starts its own,** and stops it again when you quit Chimera. On a Mac it's inside the app (about 50 MB, unpacked to about 480 MB the first time). On Windows and Linux, a computer without any Ollama gets it as a download of about 1.7 GB; **Stop** ends that, and it goes on from where it was when you start it again.
+- **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
+- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it.
+
+**Settings → Lending** has the switch for it. An Ollama on another address (**Settings → Ollama's address**) is only used, never started.
 
 ### 2. Set up this computer
 
@@ -757,7 +774,7 @@ In order, most common first:
 <details>
 <summary><b>Chimera says Ollama isn't running</b></summary>
 
-Chimera needs Ollama open before a computer can connect. The **Network** tab shows Ollama's status and can open it for you. **Settings → Lending → Open Ollama when I connect** does it automatically.
+Chimera starts an Ollama of its own when none is running, so you should see this only when that's switched off (**Settings → Lending**), when it's told to use another address, or when Ollama won't start. **Network** then says why, and has a button to try again. Two usual causes: another program is using port 11434, or the models are on an external drive that macOS is asking you about (click **Allow**). Ollama's own log is `ollama/ollama.log` in Chimera's data folder.
 
 </details>
 
@@ -818,7 +835,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 **Heads and the sandbox.**
 
 - A Head runs in a sandbox where Chimera can make one: macOS's `sandbox-exec`, or `bubblewrap` on Linux. It gets no network, your home folder hidden except its own folders, and writes only to a throwaway folder and its cache.
-- A Head that declares `"network": "localhost"` may talk to servers on your own computer, such as ComfyUI. **Known issue on macOS:** the sandbox rule for this doesn't yet stop such a Head from also reaching the internet and your local network. A fix has been tested but isn't in the app. On Linux a localhost Head gets the normal network. Only install localhost Heads you trust.
+- A Head that declares `"network": "localhost"` may talk to servers on your own computer, such as ComfyUI. On a Mac that's all it reaches: no internet and nothing else on your network. On Linux a localhost Head gets the normal network, so only install ones you trust there.
 - **Windows** has no sandbox Chimera trusts, so Heads are off there by default. **Settings → Heads → Run Heads without a sandbox on this computer** turns them on; then a Head runs with your normal permissions, so only install Heads you trust.
 
 **Phones.** With **Use Chimera from my phone** on, Chimera listens on port 7477 on every address of the computer, and only phones you paired with a code get past the pairing page. A paired phone can do what you can in Chimera's window, except what only works at the computer (quitting, the Finder, drives, making pairing codes). The traffic is plain http, so keep it to your own Wi-Fi. It's off by default, and off closes the port.
