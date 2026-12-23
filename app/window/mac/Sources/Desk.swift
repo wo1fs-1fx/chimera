@@ -140,18 +140,16 @@ final class Desk: NSObject, UNUserNotificationCenterDelegate {
 
     /// Reads them on this Mac alone, line by line from the top.
     private func words(_ id: Int, in file: String) {
-        let request = VNRecognizeTextRequest { request, _ in
-            let lines = (request.results as? [VNRecognizedTextObservation] ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let text = String(lines.joined(separator: "\n").prefix(20_000))
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.did(id, ["ok": true, "text": text]) } }
-        }
-        request.recognitionLevel = .accurate
-        request.automaticallyDetectsLanguage = true
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                try VNImageRequestHandler(url: URL(fileURLWithPath: file)).perform([request])
-            } catch {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.did(id, ["why": "it couldn't be read"]) } }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.automaticallyDetectsLanguage = true
+            var text: String?
+            if (try? VNImageRequestHandler(url: URL(fileURLWithPath: file)).perform([request])) != nil {
+                text = String((request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n").prefix(20_000))
+            }
+            DispatchQueue.main.async { [text] in
+                MainActor.assumeIsolated { self.did(id, text.map { ["ok": true, "text": $0] } ?? ["why": "it couldn't be read"]) }
             }
         }
     }
