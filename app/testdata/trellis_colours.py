@@ -87,10 +87,16 @@ def after(glb, im, out):
     return {"changed": bring is not None, "colours": base_colours(done)}
 
 
+def shown(bring):
+    """The preview's colour for a side of the teal that faces the camera."""
+    flat, normal = Image.new("RGB", (64, 64), wrong["teal"]), Image.new("RGB", (64, 64), (128, 128, 255))
+    return list(job.preview([job.png(flat)], [job.png(normal)], True, bring).getpixel((32, 32)))
+
+
 wrong = {k: drifted(c) for k, c in COLOURS.items()}
 im, out = picture(TOY, 34, 17)
 print(json.dumps({
-    "should": COLOURS, "were": wrong,
+    "should": COLOURS, "were": wrong, "shown": shown(job.to_picture(model(TOY, wrong), im, out)),
     "drifted": after(model(TOY, wrong), im, out),
     "behind": after(model(TOY, wrong), *picture(TOY, -142, 25)),
     "right already": after(model(TOY, COLOURS), im, out),

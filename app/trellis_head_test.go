@@ -149,6 +149,7 @@ func TestTheTrellisHeadBringsItsColoursToThePictures(t *testing.T) {
 		SomethingElse   out  `json:"something else"`
 		NothingInIt     bool `json:"nothing in it"`
 		NotAModel       bool `json:"not a model"`
+		Shown           [3]float64
 	}
 	if err := json.Unmarshal(o, &r); err != nil {
 		t.Fatalf("%v: %s", err, o)
@@ -166,6 +167,9 @@ func TestTheTrellisHeadBringsItsColoursToThePictures(t *testing.T) {
 				t.Errorf("%s, pictured %s: %v, still %.0f degrees off %v", name, side, got.Colours[name], now, r.Should[name])
 			}
 		}
+	}
+	if off(r.Shown, r.Should["teal"]) > 12 {
+		t.Errorf("the preview still shows the teal as %v", r.Shown)
 	}
 	for side, got := range map[string]out{"from the front": r.Drifted, "from behind": r.Behind} {
 		for _, grey := range []string{"grey", "iron"} { // from the front the iron can't be seen: the teal it's like must not tint it
