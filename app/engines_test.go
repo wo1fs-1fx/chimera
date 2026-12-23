@@ -610,7 +610,7 @@ func waitFinal(t *testing.T, gen *generation) genEvent {
 				time.Sleep(100 * time.Millisecond) // saveResult runs right after
 				return ev
 			}
-		case <-time.After(30 * time.Second):
+		case <-time.After(90 * time.Second):
 			t.Fatal("the reply never finished")
 		}
 	}

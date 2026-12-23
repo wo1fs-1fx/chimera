@@ -760,6 +760,44 @@ func TestAnOllamaThatWasJustClosedIsMissedAtOnce(t *testing.T) {
 	}
 }
 
+// Somebody else's Ollama that takes long to say its version is asked all the same, rather than given up for closed. And
+// where Chimera's own is switched off, a message goes without another look.
+func TestASlowOllamaThatIsntChimerasIsStillAsked(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slow atomic.Bool
+	var looks atomic.Int32
+	answers := fakeOllamaAnswers("0.41.0", "tiny:1b")
+	theirs := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			if looks.Add(1); slow.Load() {
+				<-r.Context().Done()
+				return
+			}
+		}
+		answers.ServeHTTP(w, r)
+	})}
+	go theirs.Serve(ln)
+	defer theirs.Close()
+	o.ollama.check()
+	slow.Store(true)
+	ask := func() genEvent {
+		return o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(genEvent) {})
+	}
+	if ev := ask(); ev.Type != "done" || !o.running() || o.starts() != 0 {
+		t.Fatalf("theirs is slow: %+v, %+v, %d starts", ev, o.ollama.State(), o.starts())
+	}
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+	n := looks.Load()
+	if ev := ask(); ev.Type != "done" || looks.Load() != n {
+		t.Errorf("switched off: %+v, %d looks", ev, looks.Load()-n)
+	}
+}
+
 // Another address is set that nothing answers at, while other programs still use Chimera's own: it's left to them for
 // a while and then stopped, not taken for one that hangs.
 func TestOneWhoseAddressWasLeftIsntStartedAgain(t *testing.T) {

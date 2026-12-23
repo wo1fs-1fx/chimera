@@ -221,7 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         RunLoop.main.perform(inModes: [.common]) {
             MainActor.assumeIsolated {
                 MainWindow.comeForward()
-                let answer = alert.runModal()
+                var answer = alert.runModal()
+                // ⌘Q pressed once more takes it off the screen without an answer: it's asked again.
+                while answer.rawValue < NSApplication.ModalResponse.alertFirstButtonReturn.rawValue, !self.quitting { answer = alert.runModal() }
                 then(alert.buttons[safe: answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue]?.title ?? "")
             }
         }
@@ -372,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         alert.informativeText = lines.joined(separator: "\n\n")
         let never = question != "Quit Chimera?"
         if !never { alert.addButton(withTitle: "Quit") }
-        if own { alert.addButton(withTitle: "Close the Window Only") }
+        if own, main.window?.isVisible == true { alert.addButton(withTitle: "Close the Window Only") }
         alert.addButton(withTitle: "Cancel")
         alert.showsSuppressionButton = plain
         alert.suppressionButton?.title = "Don't ask when nothing is being worked on"

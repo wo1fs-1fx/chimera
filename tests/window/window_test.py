@@ -357,8 +357,14 @@ def in_the_middle(start, base, url, work, bundle, old):
     c.ask('menu Chimera > Quit Chimera')
     d = c.dialog()
     check('in the middle of a reply it asks', any('a reply is being written in “write on and on”' in w for w in d['words']) and sorted(d['buttons']) == ['Cancel', 'Close the Window Only', 'Quit'], d)
-    c.ask('press Cancel')
-    check('and Cancel keeps it', c.p.poll() is None and get(base, '/api/work')['items'])
+    c.ask('menu Chimera > Quit Chimera')
+    time.sleep(.6)
+    check('asked for once more, the question stays', c.ask('dialog').get('words') == d['words'], c.ask('dialog'))
+    c.ask('press Cancel'); c.ask('close'); c.ask('menu Chimera > Quit Chimera')
+    d = c.dialog()
+    check("with the window closed it doesn't offer to close it", sorted(d['buttons']) == ['Cancel', 'Quit'] and not c.ask('windows')['shown'], d)
+    c.ask('press Cancel'); c.ask('reopen')
+    check('and Cancel keeps it', c.p.poll() is None and get(base, '/api/work')['items'] and not c.ask('dialog').get('open'))
     # Its program is too busy to say what it's in the middle of (a Mac short of memory): it's asked all the same.
     pid = c.run()['pid']
     os.kill(pid, signal.SIGSTOP)
