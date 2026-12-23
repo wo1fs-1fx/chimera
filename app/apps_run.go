@@ -31,7 +31,7 @@ const (
 	appSecondsMax = 3600                  // and the most a card may give it
 	appOutMax     = 4 << 20               // bytes of what a program prints that are read
 	appFilesOut   = 40                    // files it may make
-	appShowMax    = 100 << 20             // a file that's also shown on the reply
+	appShowMax    = 64 << 20              // a file that's also shown on the reply
 	appShows      = 4                     // and how many are: of more, none
 	appLooks      = "looks"               // in out/ and in the chat's folder: pictures made to look at, not results
 	appSayGap     = 80 * time.Millisecond // between two words on the status line
@@ -152,10 +152,9 @@ func (r *appRun) run(ctx context.Context) appSaid {
 	if ans.Kind == "text" && ans.Each == "" { // a sentence as it goes along is for the person too
 		cmd.Stdout = io.MultiWriter(stdout, &appProgress{say: func(l string, _ float64) { errs.heard(); r.say(l, -1) }, all: true})
 	}
-	newProcessGroup(cmd)
+	newProcessGroup(cmd)                                     // (on Windows, with no window of its own)
 	cmd.Cancel = func() error { return terminateGroup(cmd) } // so it can put things away itself
 	cmd.WaitDelay = 5 * time.Second
-	hideWindow(cmd)
 	r.say("", -1)
 	defer r.line.end()
 	start := time.Now()
@@ -275,8 +274,9 @@ func (r *appRun) program() (prog, why string) {
 			return "", fmt.Sprintf("it needs Node.js %d or newer, and there's none here. The person can get it from nodejs.org.", max(r.c.card.Node, 1))
 		}
 	case "{python}":
-		if r.c.ts.app.tools != nil {
-			prog = r.c.ts.app.tools.Path("python")
+		if t := r.c.ts.app.tools; t != nil {
+			t.refreshPython() // when none was found yet
+			prog = t.Path("python")
 		}
 		if prog == "" {
 			return "", "it needs Python 3, and there's none here."
@@ -870,12 +870,8 @@ func putNew(root, rel, from string) (string, error) {
 		if err != nil {
 			return "", errors.New(osWords(err))
 		}
-		if err = os.Rename(from, dst); err != nil { // another disk
-			var in *os.File
-			if in, err = os.Open(from); err == nil {
-				_, err = io.Copy(place, in)
-				_ = in.Close()
-			}
+		if err = os.Rename(from, dst); err != nil { // another disk, or Windows, where the open file stands in the way
+			err = copyInto(place, from)
 		}
 		if e := place.Close(); err == nil {
 			err = e
@@ -891,6 +887,19 @@ func putNew(root, rel, from string) (string, error) {
 		return name, nil
 	}
 	return "", errors.New("no name was free for it")
+}
+
+func copyInto(to *os.File, from string) error {
+	if st, err := os.Lstat(from); err != nil || !st.Mode().IsRegular() {
+		return errors.New("it isn't a file any more")
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	_, err = io.Copy(to, in)
+	return err
 }
 
 // shownKind says whether the page shows a file of this kind itself.
@@ -929,9 +938,13 @@ func (c *appCall) show(made []appMade) {
 func (c *appCall) wrong(said appSaid) string {
 	s := c.card.Name + " didn't do it: " + strings.TrimSpace(said.say)
 	for _, n := range []string{said.next, c.act.Fix} {
-		if n != "" {
-			s += map[bool]string{true: " ", false: ". "}[strings.ContainsAny(s[len(s)-1:], ".!?")] + n
+		if n == "" {
+			continue
 		}
+		if !strings.ContainsAny(s[len(s)-1:], ".!?") {
+			s += "."
+		}
+		s += " " + n
 	}
 	return s + c.unread()
 }
@@ -1000,7 +1013,6 @@ func (c *appCall) tell(ctx context.Context, said appSaid, made []appMade) (words
 		}
 	}
 	b.WriteString(c.unread())
-	c.show(made)
 	return b.String(), shown
 }
 

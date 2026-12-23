@@ -109,6 +109,7 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if c.act.New != "" && len(made) == 0 {
 		return name + " said it was done, but it made no file. " + said.say, did + ": it made no file", true
 	}
+	c.show(made)
 	words, shown := c.tell(ctx, said, made)
 	return words, did + shown, false
 }
