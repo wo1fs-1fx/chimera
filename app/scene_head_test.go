@@ -138,7 +138,9 @@ func TestAStoppedSceneGoesOnFromWhatItMade(t *testing.T) {
 			if resp, err := http.Get(comfy + "/seen"); err != nil || json.NewDecoder(resp.Body).Decode(&s) != nil || s.PID < 2 {
 				t.Fatalf("the stand-in doesn't say which program it is: %v", err)
 			}
-			syscall.Kill(s.PID, syscall.SIGKILL)
+			if p, err := os.FindProcess(s.PID); err != nil || p.Kill() != nil {
+				t.Fatalf("the stand-in couldn't be ended: %v", err)
+			}
 		}},
 	} {
 		t.Run(c.how, func(t *testing.T) {

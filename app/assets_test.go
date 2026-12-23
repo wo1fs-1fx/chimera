@@ -334,6 +334,7 @@ func TestAssetWorkIsSharedAmongComputers(t *testing.T) {
 	}
 	angled := true
 	var looked []string
+	var looks sync.Mutex // two of this computer's lanes may look at once
 	run := &assetRun{
 		run: f.run,
 		makers: []assetMaker{
@@ -342,6 +343,8 @@ func TestAssetWorkIsSharedAmongComputers(t *testing.T) {
 		},
 		pose: f.png,
 		look: func(ctx context.Context, kind string, cut []byte) (assetSeen, bool) {
+			looks.Lock()
+			defer looks.Unlock()
 			looked = append(looked, kind)
 			if kind == kindVehicle && angled {
 				angled = false
