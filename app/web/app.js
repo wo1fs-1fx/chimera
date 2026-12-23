@@ -318,8 +318,8 @@ function renderOllama() {
         break;
       }
       status = `<span class="led brick"></span><span>Not installed</span>`;
-      sub = S.settings.auto_start_ollama ? "Install Ollama, open it once, then come back." : "Install Ollama, or switch on Chimera's own in Settings (Advanced).";
-      buttons = `<a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
+      sub = o.error ? `${o.error}.` : S.settings.auto_start_ollama ? "Install Ollama, open it once, then come back." : "Install Ollama, or switch on Chimera's own in Settings (Advanced).";
+      buttons = o.error ? "" : `<a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
       break;
     default:
       status = `<span class="led off"></span><span>Checking…</span>`;
@@ -1385,6 +1385,7 @@ function renderSetupGate() {
   else if (o.status === "running") line = `<span class="led ice"></span><span>Ollama is running with ${plural(o.models.length, "model")}.</span>`;
   else if (ollamaWords()) line = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>${o.getting && o.getting.what === "download" ? OLLAMA_STOP : ""}`;
   else if (o.status === "missing" && o.get_bytes) line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : `Chimera runs your models with Ollama, and can get it for you: ${dlSize(o.get_bytes)}, once.`}</span>${OLLAMA_GET}`;
+  else if (o.status === "missing" && o.error) line = `<span class="led brick"></span><span>${esc(o.error)}.</span>`; // this Mac is too old for it
   else if (o.status === "missing") line = `<span class="led brick"></span><span>Ollama isn't installed. You'll need it to lend your GPU.</span><a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
   else line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : "Ollama isn't running. You'll need it to lend your GPU."}</span><button class="btn small" data-act="open-ollama">${o.can_start ? "Start" : "Open"} Ollama</button>`;
   setHTML($("#su-ollama"), line);

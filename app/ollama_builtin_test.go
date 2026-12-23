@@ -1615,6 +1615,20 @@ func TestWhyConnectWaitedGoesOnceOllamaIsHere(t *testing.T) {
 	}
 }
 
+// A Mac from before macOS 14 isn't sent to ollama.com for an Ollama that doesn't open there.
+func TestAMacTooOldForOllamaIsToldSo(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	macOSAtLeast(1) // it has been asked for now
+	was := macOSMajor
+	defer func() { macOSMajor = was }()
+	for major, want := range map[int]string{13: "Ollama needs macOS 14 or newer, and this Mac has macOS 13", 14: "", 26: ""} {
+		o.b.system, macOSMajor = "darwin-arm64", major
+		if o.ollama.check(); o.ollama.State().Status != "missing" || o.ollama.State().Error != want {
+			t.Errorf("macOS %d: %+v", major, o.ollama.State())
+		}
+	}
+}
+
 func TestADownloadNeedsRoom(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	gh := o.release(t, "linux-amd64")

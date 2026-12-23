@@ -1066,6 +1066,9 @@ func (b *builtinOllama) runs() bool {
 // describe adds to the state what Chimera is doing about Ollama itself.
 func (b *builtinOllama) describe(st *OllamaState) {
 	g := b.gettingNow()
+	if st.Status == "missing" && strings.HasPrefix(b.system, "darwin") && !macOSAtLeast(14) { // the one on ollama.com doesn't open there either
+		st.Error = fmt.Sprintf("Ollama needs macOS 14 or newer, and this Mac has macOS %d", macOSMajor)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if st.Status == "running" {
