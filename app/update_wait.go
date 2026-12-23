@@ -284,15 +284,20 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 	u.mu.Unlock()
 	u.show(job, UpdateStatus{State: updRestarting})
 	u.lastWord()
-	log.Printf("updates: quitting for the Chimera built %s", plan.To)
-	if err := os.WriteFile(plan.in("go"), nil, 0o600); err != nil {
+	err = os.WriteFile(plan.in("go"), nil, 0o600)
+	if err == nil && !plan.takenOver() {
+		err = errors.New("the new build couldn't take over: what puts it in place has gone")
+	}
+	if err != nil {
 		u.mu.Lock()
 		u.leaving = false
 		u.mu.Unlock()
 		_ = os.Remove(plan.file)
+		_ = os.Remove(plan.in("go"))
 		u.open()
 		return "", err
 	}
+	log.Printf("updates: quitting for the Chimera built %s", plan.To)
 	if plan.How != runsAsUnit { // the finisher has systemd stop that one
 		u.quit(plan)
 	}
@@ -480,10 +485,8 @@ func (u *Updater) settle() {
 				_ = os.Remove(planPath(data))
 			}
 		}
-		u.sweepStages("")
 		return
 	}
-	u.sweepStages(plan.ID)
 	job := updateJob{order: plan.Order, built: plan.To}
 	switch {
 	case plan.To == u.stamp:
@@ -537,20 +540,23 @@ func (u *Updater) tidy(plan *swapPlan, after time.Duration) {
 				break
 			}
 		}
-		if p, err := readSwapPlan(plan.file); err == nil && p.ID != plan.ID {
-			return // a later update's
-		}
 		plan.clear()
-		_ = os.Remove(resultPath(plan.Data))
+		if r := readSwapResult(plan.Data); r != nil && r.ID == plan.ID {
+			_ = os.Remove(resultPath(plan.Data))
+		}
 	}()
 }
 
-// sweepStages clears away what updates of this data folder left beside the app, but for one: a finisher
-// that was ended can't do that itself.
-func (u *Updater) sweepStages(but string) {
+// sweepStages clears away what earlier updates of this data folder left beside the app, but for the last one's:
+// a finisher that was ended can't do that itself.
+func (u *Updater) sweepStages() {
 	own := u.runs()
 	if own.Place == "" || own.Why != "" {
 		return
+	}
+	but := ""
+	if p, err := readSwapPlan(planPath(realDir(u.app.dataDir))); err == nil {
+		but = p.ID
 	}
 	dir := filepath.Dir(own.Place)
 	entries, _ := os.ReadDir(dir)

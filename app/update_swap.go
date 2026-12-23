@@ -192,12 +192,14 @@ func (p *swapPlan) to(step string) error {
 }
 
 // clear takes the stage folder and the plan away. The folder has to be one of ours, whatever the plan
-// says.
+// says; and the plan that's written down may be a later update's by now.
 func (p *swapPlan) clear() {
 	if id, _ := stageMark(p.Stage); p.stageOK() && id == p.ID {
 		_ = os.RemoveAll(p.Stage)
 	}
-	_ = os.Remove(p.file)
+	if now, err := readSwapPlan(p.file); err != nil || now.ID == p.ID {
+		_ = os.Remove(p.file)
+	}
 }
 
 // stageMark is what's written in a stage folder: the plan's id, and whose Chimera made it (dataMark).
@@ -379,6 +381,10 @@ func runFinishUpdate(file string, second bool) int {
 // finish takes the plan's steps from where it stands.
 func (p *swapPlan) finish() {
 	unlock, ok := lockFolder(finishLock(p.Data))
+	for i := 0; !ok && i < 40; i++ { // (one that only looks whether there's a finisher holds it for a moment)
+		time.Sleep(50 * time.Millisecond)
+		unlock, ok = lockFolder(finishLock(p.Data))
+	}
 	if !ok {
 		return // another one is at it
 	}
@@ -390,6 +396,7 @@ func (p *swapPlan) finish() {
 			if !p.waitGo() {
 				return // Chimera went on instead, or is gone: it clears this away itself
 			}
+			_ = os.Remove(p.in("up")) // Chimera quits once it's gone
 			next = stepStop
 		case stepStop:
 			next = stepPlace
@@ -457,6 +464,26 @@ func (p *swapPlan) waitGo() bool {
 		}
 	}
 	return false
+}
+
+// takenOver waits, in the Chimera that's about to quit, until the finisher has heard that: it takes its "up" away
+// and writes down that it goes on (one of the two will do: a disk can be full). False when there's no finisher any
+// more: then Chimera stays, since nobody would bring it back.
+func (p *swapPlan) takenOver() bool {
+	var gone time.Time
+	for ; ; time.Sleep(20 * time.Millisecond) {
+		if now, err := readSwapPlan(p.file); !fileExists(p.in("up")) || err == nil && now.ID == p.ID && now.Step != stepReady {
+			return true
+		}
+		switch {
+		case !finisherGone(p.Data, 0):
+			gone = time.Time{}
+		case gone.IsZero():
+			gone = time.Now()
+		case time.Since(gone) > 2*time.Second: // (its first part starts the second again much sooner)
+			return false
+		}
+	}
 }
 
 // waitStopped waits for the old Chimera to end, and its window with it. It stops its engines on the way,
