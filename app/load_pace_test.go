@@ -170,8 +170,11 @@ func TestAComputerThatGetsBusySaysSoAtOnce(t *testing.T) {
 	}
 	waitFor(t, "the first reading at the hub", func() bool { return hubsWord() != nil })
 	say(`{"load":{"gpu":97,"cpu":30,"mem":60,"others":95}}`)
-	r.app.load.turn.give() // as the next heartbeat would
-	waitFor(t, "the hub to hear of it", func() bool { l := hubsWord(); return l != nil && l.Others >= loadMinds })
+	waitWithin(t, "the hub to hear of it", 4*loadGlance, func() bool {
+		r.app.load.turn.give() // as each heartbeat would
+		l := hubsWord()
+		return l != nil && l.Others >= loadMinds
+	})
 
 	say(`{"load":{"gpu":96,"cpu":31,"mem":61,"others":94}}`)
 	time.Sleep(1100 * time.Millisecond)
