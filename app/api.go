@@ -628,7 +628,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 	gen, err := a.gens.Start(req)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		writeErr(w, 409, refusedWords(err))
 		return
 	}
 	a.streamGen(w, r, gen)

@@ -2373,17 +2373,25 @@ async function refreshAttached(sid, idx, el) {
 // opts.edit offers Edit on its code blocks; opts.original is the reply as the model
 // wrote it, when you've changed its code.
 let mdPics = null; // the reply md() is drawing: its pictures (picOpts), for mdInline
+let mdCode = { n: 0, live: false }; // and the code blocks among its words so far (mdFence)
 function md(src, opts = {}) {
   const was = opts.edit && opts.original ? messageParts(opts.original).filter(isCodePart) : null;
   let n = 0;
-  const before = mdPics;
+  const before = mdPics, parts = [];
   mdPics = opts.pics || null; // a reply's pictures, drawn where its words ask for them
+  mdCode = { n: 0, live: !!opts.live };
+  // Two fences messageParts takes for the start of a block open none, and all up to the next was shown as code:
+  // code on a line of its own (```npm install```), and the end of a block begun beside a list's marker (- ```js).
+  // They're drawn with the words around them (mdBlocks).
+  for (const p of messageParts(src, opts.live)) {
+    const k = isCodePart(p) ? n++ : -1, last = parts[parts.length - 1], among = last && last.words !== undefined;
+    const words = k < 0 ? p.text : p.raw && (!FENCE_RE.test(p.raw) || (among && begunInList(last.words) && /^\s*[`~]+\s*(\n|$)/.test(p.raw))) ? p.raw : undefined;
+    if (words === undefined) parts.push({ p, k });
+    else if (among) last.words += "\n" + words;
+    else parts.push({ words });
+  }
   try {
-    return messageParts(src, opts.live).map((p) => {
-      if (!isCodePart(p)) return mdBlocks(p.text);
-      const k = n++;
-      return codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined);
-    }).join("");
+    return parts.map(({ p, k, words }) => (words !== undefined ? mdBlocks(words) : codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined))).join("");
   } finally { mdPics = before; }
 }
 const isCodePart = (p) => p.code !== undefined;
@@ -2440,9 +2448,12 @@ function withCodeBlock(src, n, code) {
   const block = `${head}\n${code.split("\n").map((l) => (l ? pad + l : l)).join("\n")}\n${tail}`;
   return parts.map((q, j) => (j === i ? block : isCodePart(q) ? q.raw : q.text)).join("\n");
 }
+// A link written out in a sentence: its address ends before the sentence's own marks (a full stop, a quote, the
+// stars of bold words) and before a bracket it didn't open.
+const MD_URL = /^https?:\/\/(?:[^\s"()<>*\u0000-\u0002]|\([^\s"()<>*\u0000-\u0002]*\))*(?:[^\s"()<>*\u0000-\u0002.,;:!?'\]_~]|\([^\s"()<>*\u0000-\u0002]*\))/;
 function mdInline(t) {
-  const codes = [], pics = [];
-  t = String(t).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  const codes = [], pics = [], links = [];
+  t = String(t).replace(/(^|[^`])(`+)(?!`)([^\n]*?[^`\n])\2(?!`)/g, (_, b, q, c) => { codes.push(q[1] ? c.replace(/^ (.+) $/, "$1") : c); return `${b}\u0000${codes.length - 1}\u0000`; });
   t = esc(t);
   mdInline.layout = "";
   if (mdPics) {
@@ -2457,11 +2468,17 @@ function mdInline(t) {
       mdInline.layout = !rest ? "row" : /^\s*\u0001\d+\u0001/.test(t) ? "lead" : "in";
     }
   }
-  t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  t = t.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?'"])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  t = t.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
-  t = t.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  // A link's address waits aside while bold and italics are read: a * or _ in it is neither.
+  const link = (url, words) => `\u0002${links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}`) - 1}\u0002`;
+  t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)(?:[^\s()]|\([^\s()]*\))+|(?:https?:|mailto:)[^)\s]+)\)|(^|[\s(*])(https?:\/\/[^\s<]+)/g, (all, words, to, b, rest) => {
+    if (words) return `${link(to, "")}${words}</a>`;
+    const said = unesc(rest), url = (MD_URL.exec(said) || [""])[0];
+    return url ? `${b}${link(esc(url), esc(url))}</a>${esc(said.slice(url.length))}` : all;
+  });
+  t = t.replace(/\*\*(?!\*)([^*\n]+|[^\s*](?:[^*\n]|\*(?!\*))*?[^\s*])\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
+  t = t.replace(/(^|[^*\w])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\s](?:[^_\n]*[^_\s])?)_(?!\w)/g, "$1<em>$2</em>"); // (2 * 3 * 4 has none)
   t = t.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  t = t.replace(/\u0002(\d+)\u0002/g, (_, k) => links[+k] || "");
   if (pics.length) {
     const layout = mdInline.layout;
     t = t.replace(/\u0001(\d+)\u0001/g, (_, k) => {
@@ -2510,8 +2527,30 @@ function mdPicture(altEsc, link) {
 }
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const LIST_MARK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?=(?:`{3,}(?!.*`)|~{3,})\s*[\w+#.-]*\s*$)/; // a list's marker with a block of code beginning beside it: "- ```js", not "- ``` opens a block"
+const FENCE_RE = /^(\s*)(`{3,}(?!.*`)|~{3,})\s*([\w+#.-]*)/;
+// A code block among a message's words, where messageParts takes none: deeper in a list, beside a list's marker, or
+// in a quote. It's drawn like the reply's own, to copy and download; Edit and previews are for those. at is its first
+// line, whose end it gives.
+function mdFence(lines, i, at = lines[i]) {
+  const [, lead, fence, lang] = at.match(FENCE_RE), ends = new RegExp(`^\\s*\\${fence[0]}{${fence.length},}\\s*$`);
+  let end = i + 1;
+  while (end < lines.length && !ends.test(lines[end])) end++;
+  const closed = end < lines.length;
+  if (!closed && !mdCode.live) for (end = i + 1; end < lines.length && (!lines[end].trim() || lines[end].search(/\S/) >= lead.length); end++); // cut off: as far as its lines go
+  const code = lines.slice(i + 1, end).map((l) => l.replace(new RegExp(`^\\s{0,${lead.length}}`), "")).join("\n");
+  return { html: codeBlock(code, lang.toLowerCase(), -(++mdCode.n), closed, { live: mdCode.live, among: true }), end: closed ? end : end - 1 };
+}
+// Whether words end inside a code block begun beside a list's marker.
+function begunInList(words) {
+  for (const l of words.split("\n").reverse()) {
+    if (/^\s*(`{3,}|~{3,})\s*$/.test(l)) return false;
+    if (LIST_MARK.test(l)) return true;
+  }
+  return false;
+}
 function mdBlocks(text) {
-  const lines = text.split("\n");
+  const lines = text.split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn
   let out = "", para = [];
   const flushPara = () => {
     if (!para.length) return;
@@ -2523,6 +2562,7 @@ function mdBlocks(text) {
     const line = lines[i];
     let m;
     if (!line.trim()) { flushPara(); continue; }
+    if (FENCE_RE.test(line)) { flushPara(); const b = mdFence(lines, i); out += b.html; i = b.end; continue; }
     if ((m = line.match(/^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/))) { flushPara(); const h = Math.min(6, m[1].length + 2); out += `<h${h}>${mdInline(m[2])}</h${h}>`; continue; }
     if (/^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); out += "<hr>"; continue; }
     if (/^ {0,3}>/.test(line)) {
@@ -2545,7 +2585,13 @@ function mdBlocks(text) {
     if (LIST_RE.test(line)) {
       flushPara();
       const items = [];
-      for (; i < lines.length && (LIST_RE.test(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i]))); i++) items.push(lines[i]);
+      for (; i < lines.length && (LIST_RE.test(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i]))); i++) {
+        const mark = (LIST_MARK.exec(lines[i]) || [""])[0], rest = lines[i].slice(mark.length);
+        if (!FENCE_RE.test(rest)) { items.push(lines[i]); continue; }
+        const b = mdFence(lines, i, " ".repeat(mark.length) + rest);
+        items.push(`${mark || "  "}\u0003${blocks.push(b.html) - 1}\u0003`);
+        i = b.end;
+      }
       i--;
       out += mdList(items);
       continue;
@@ -2553,7 +2599,7 @@ function mdBlocks(text) {
     para.push(line);
   }
   flushPara();
-  return out;
+  return blocks.length ? out.replace(/\u0003(\d+)\u0003/g, (_, k) => blocks[+k] || "") : out;
 }
 function mdList(lines) {
   const items = [];
@@ -2578,7 +2624,7 @@ function mdList(lines) {
     let t = it.text, box = "";
     const tm = t.match(/^\[([ xX])\]\s+(.*)$/);
     if (tm) { box = `<span class="task-box${tm[1] !== " " ? " on" : ""}" role="img" aria-label="${tm[1] !== " " ? "done" : "not done"}"></span>`; t = tm[2]; }
-    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : ""].filter(Boolean).join(" ");
+    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : "", t[0] === "\u0003" ? "code-first" : ""].filter(Boolean).join(" ");
     html += `<li${cls ? ` class="${cls}"` : ""}>${box}${h}`;
   }
   while (stack.length) html += `</li></${stack.pop().tag}>`;
@@ -2588,11 +2634,12 @@ function mdTable(rows, sep) {
   const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").replace(/\\\|/g, "\0").split("|").map((c) => c.trim().replaceAll("\0", "|")); // (no lookbehind: WebKit before 16.4 won't load a script with one)
   const align = cells(sep).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : ""));
   const al = (k) => (align[k] ? ` style="text-align:${align[k]}"` : "");
+  const cell = (c) => mdInline(c.replace(/`[^`]*`|<br\s*\/?>/gi, (x) => (x[0] === "`" || x === c ? x : "\n"))).replace(/\n/g, "<br>"); // <br> is how a cell has two lines
   const head = cells(rows[0]);
-  let h = `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => `<th${al(k)}>${mdInline(c)}</th>`).join("")}</tr></thead><tbody>`;
+  let h = `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => `<th${al(k)}>${cell(c)}</th>`).join("")}</tr></thead><tbody>`;
   for (const r of rows.slice(1)) {
     const cs = cells(r);
-    h += `<tr>${head.map((_, k) => `<td${al(k)}>${mdInline(cs[k] || "")}</td>`).join("")}</tr>`;
+    h += `<tr>${head.map((_, k) => `<td${al(k)}>${cell(cs[k] || "")}</td>`).join("")}</tr>`;
   }
   return h + "</tbody></table></div>";
 }
@@ -2602,7 +2649,7 @@ const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", 
 const isPageCode = (lang, code) => lang === "html" || lang === "htm" || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code));
 const isSVGCode = (lang, code) => lang === "svg" || (lang === "xml" && /^\s*<svg[\s>]/i.test(code)) || (!lang && /^\s*<svg[\s>]/i.test(code));
 function codeBlock(code, lang, n, closed, opts, was) {
-  if (lang === "chimera-characters") { // a request for characters (characters.go), read as a list
+  if (lang === "chimera-characters" && !opts.among) { // a request for characters (characters.go), read as a list
     let list = null;
     try { const j = JSON.parse(code); list = Array.isArray(j) ? j : j.characters; } catch { /* still being written, or not a list: shown as code */ }
     if (Array.isArray(list) && list.length && list.every((c) => c && (c.look || c.description))) {
@@ -2613,7 +2660,7 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
   // A finished page or drawing can be shown; a whole page is shown straight away.
   // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
-  const preview = closed && !opts.live && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
+  const preview = closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
   const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
@@ -2663,7 +2710,8 @@ function slug(s) { return String(s || "chimera").toLowerCase().replace(/[^a-z0-9
 function codeFileName(block) {
   const lang = block.dataset.lang, ext = CODE_EXT[lang] || (isPageCode(lang, codeText(block)) ? "html" : "txt");
   const title = (chat.sess && chat.sess.title) || "chimera";
-  return `${slug(title)}-${Number(block.dataset.code) + 1}.${ext}`;
+  const n = Number(block.dataset.code);
+  return `${slug(title)}-${n < 0 ? -n : n + 1}.${ext}`; // (one among the words is counted on its own, mdFence)
 }
 const pageHTML = (block) => {
   const code = codeText(block);
@@ -2681,7 +2729,7 @@ function bundledPage(block) {
   const msg = block.closest(".msg"), joined = [];
   if (!msg || !/<script[^>]*\bsrc=|<link[^>]*\bstylesheet/i.test(html)) return { html, joined };
   const labelled = fileBlocks((msg._m && msg._m.content) || "");
-  const blocks = $$(".code", msg).filter((b) => b !== block).map((b) => {
+  const blocks = $$(".code", msg).filter((b) => b !== block && !(b.dataset.code < 0)).map((b) => {
     const code = codeText(b), lang = (b.dataset.lang || "").toLowerCase();
     const hit = labelled.find((f) => f.content.trim() === code.trim());
     const first = /^\s*(?:\/\/|\/\*|#|<!--)\s*([\w./-]+\.(?:m?js|css))\b/i.exec(code.split("\n", 1)[0]);
@@ -3211,7 +3259,7 @@ function messageEl(m, idx) {
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
-      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">Show all ${fmtNum(lines)} lines</button>`);
+      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">${allLines(lines)}</button>`);
     }
     return el;
   }
@@ -3225,6 +3273,7 @@ function messageEl(m, idx) {
   return el;
 }
 
+const allLines = (n) => (n > 1 ? `Show all ${fmtNum(n)} lines` : "Show all"); // a long message's button; one paragraph is one line
 function setNote(el, text) {
   const n = $(".note", el);
   n.hidden = !text;
@@ -4358,7 +4407,7 @@ function painter(el, m, fill) {
 // A reply's blocks are drawn anew while it's written: one you opened (Show all) or
 // scrolled stays as you left it, and one scrolled to its end follows the newest lines.
 function heldCode(body) {
-  return $$(":scope > .code", body).map((b) => {
+  return $$(".code", body).map((b) => {
     const pre = $(":scope > pre", b);
     if (!pre) return null;
     const end = pre.scrollTop > 0 && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
@@ -4367,7 +4416,7 @@ function heldCode(body) {
 }
 function holdCode(body, held) {
   for (const h of held) {
-    const b = $(`:scope > .code[data-code="${h.n}"]`, body), pre = b && $(":scope > pre", b);
+    const b = $(`.code[data-code="${h.n}"]`, body), pre = b && $(":scope > pre", b);
     if (!pre) continue;
     if (h.open) { b.classList.add("open"); const more = $(":scope > .code-more", b); if (more) more.textContent = "Show less"; }
     pre.scrollTop = h.end ? pre.scrollHeight : h.top;
@@ -5785,6 +5834,7 @@ function editMessage(el) {
   ta.addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
     if (!text || needsModel()) return;
     let n = el.nextSibling;
@@ -7025,16 +7075,17 @@ async function msgAction(t) {
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
-      const pc = el._m.page_check || {}, p = $("#prompt");
+      const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
       p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
+      if (typed) p.value = typed.startsWith(p.value) ? typed : `${p.value}\n\n${typed}`; // what you had typed goes with it
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;
     }
     case "unfold": {
       const b = $(".bubble", el), open = b.classList.toggle("folded") === false;
-      t.textContent = open ? "Show less" : `Show all ${fmtNum((el._m.content || "").split("\n").length)} lines`;
+      t.textContent = open ? "Show less" : allLines((el._m.content || "").split("\n").length);
       break;
     }
   }
@@ -8158,7 +8209,7 @@ function refreshPickers() {
   renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
-  railSoon(true);
+  if (rail.chat) railSoon(true); else renderRail(false); // the first time at once: Session's bare headings would jump as they fill
 }
 
 // Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
