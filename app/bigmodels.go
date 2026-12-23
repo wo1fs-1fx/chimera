@@ -924,8 +924,8 @@ func (m *EngineManager) takeCopy(id string) (copy string) {
 	return copy
 }
 
-// hold keeps downloads off the drives mounted there, while they're ejected: the one under way ends first, so that
-// no file of it is open. It goes on by itself when they're back, or when release is called and they still are there.
+// hold keeps downloads off the drives mounted there, while they're ejected or erased: the one under way ends first, so
+// that no file of it is open. It goes on by itself when they're back, or when release is called and they still are there.
 func (b *BigModels) hold(mounts []string) (release func()) {
 	if b == nil || len(mounts) == 0 {
 		return func() {}
@@ -942,7 +942,7 @@ func (b *BigModels) hold(mounts []string) (release func()) {
 	onIt := m != nil && slices.Contains(mounts, m.Drive)
 	b.mu.Unlock()
 	if onIt {
-		log.Printf("big models: %s's download waits while its drive is ejected", r.id)
+		log.Printf("big models: %s's download waits while its drive is ejected or erased", r.id)
 		r.end(errBigGone)
 	}
 	return sync.OnceFunc(func() {

@@ -1163,7 +1163,7 @@ func (d *DriveManager) MakeStripe(ctx context.Context, name string, picks []driv
 		defer cancel()
 		args := append([]string{"appleRAID", "create", "stripe", name, "APFS"}, ids...)
 		log.Printf("drives: diskutil %s", strings.Join(args, " "))
-		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
+		defer d.app.bigsOf().hold(mounts)() // a big model on its way there stops writing first
 		err := driveDo(dctx, func(l string) { c.say(l) }, args...)
 		if err != nil { // it may have erased some of them, or none
 			mounts = volumeMounts(d.changed(picked))
@@ -1792,7 +1792,7 @@ func (d *DriveManager) Split(ctx context.Context, stripe, key string, stop bool)
 		dctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		c.say("Deleting the stripe…")
-		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
+		defer d.app.bigsOf().hold(mounts)() // a big model on its way there stops writing first
 		err := driveDo(dctx, func(l string) { c.say(l) }, "appleRAID", "delete", uuid)
 		if err == nil || len(d.changed(members)) > 0 { // or it's as it was, with everything on it
 			d.app.engines.DropCopiesUnder(mounts)
