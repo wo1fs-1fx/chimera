@@ -104,15 +104,6 @@ func (o bigOffer) buildFor(ramGB float64) bigBuild {
 	return o.Builds[0]
 }
 
-func (o bigOffer) build(name string) (bigBuild, bool) {
-	for _, b := range o.Builds {
-		if b.Build == name {
-			return b, true
-		}
-	}
-	return bigBuild{}, false
-}
-
 func (t bigTraits) size() bigSize {
 	s := bigSize{Always: t.AlwaysGB, Experts: t.ExpertsGB, Token: t.TokenGB, Of: t.Experts, Use: t.Uses}
 	if t.Experts > 0 {

@@ -345,6 +345,19 @@ func (m *EngineManager) setUpAs(same []string) string {
 	return ""
 }
 
+// copiesOn are the names of the drives with a copy of an engine's model that Chimera made.
+func (m *EngineManager) copiesOn(id string) (out []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	for _, p := range m.settings[id].Copies {
+		if name := bigDriveName(bigMountOf(p)); !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func sameModel(name string, same []string) bool {
 	name = lettersOf(name)
 	return slices.ContainsFunc(same, func(s string) bool { return strings.Contains(name, s) })

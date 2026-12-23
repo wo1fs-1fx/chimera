@@ -24,11 +24,14 @@ type BigCard struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	About       string `json:"about"` // whole sentences: what it's good for, what it takes and how fast it is here
+	Repo        string `json:"repo"`  // where its files are on Hugging Face
 	Bytes       int64  `json:"bytes"`
 	Released    string `json:"released"`
 	Licence     string `json:"licence"`
 	LicenceNote string `json:"licence_note,omitempty"`
-	Fit         string `json:"fit"` // as the other cards have it: comfortable, slow, too_big, unknown
+	Fit         string `json:"fit"` // as the other cards have it: comfortable, slow, too_big, unknown; unsupported with a WhyNot
+	// TokS is what it writes here in tokens a second, as the other cards say it: as it has, once it has answered here.
+	TokS float64 `json:"tok_s,omitempty"`
 	// Here: how it's here already: "engines.json" (the person set it up themselves) or "yours" (a file of theirs that
 	// Chimera runs). One with a row of its own (BigRow.Offer) says there how it stands.
 	Here   string `json:"here,omitempty"`
@@ -52,8 +55,10 @@ type BigRow struct {
 	Say   string  `json:"say,omitempty"`  // what it waits for, or why it can't go on: whole sentences
 	After string  `json:"after,omitempty"`
 	Drive string  `json:"drive,omitempty"` // the name of the drive it's on ("": this computer's own)
-	Away  bool    `json:"away,omitempty"`  // that isn't plugged in
-	Own   bool    `json:"own,omitempty"`   // the person's own file: it stays when it's taken off Chimera
+	// Copies are the names of the drives with a copy of it that Chimera made (drives.go): they go with it.
+	Copies []string `json:"copies,omitempty"`
+	Away   bool     `json:"away,omitempty"` // that isn't plugged in
+	Own    bool     `json:"own,omitempty"`  // the person's own file: it stays when it's taken off Chimera
 	// Engine: it's among the engines, whose row it shares. One that's ready and isn't is one this computer can't run
 	// (any more), or whose id the person gave to an engine of their own.
 	Engine bool `json:"engine,omitempty"`
@@ -66,21 +71,30 @@ func (b *BigModels) View() BigModelsView {
 	}
 	v := BigModelsView{WhyNot: b.whyNot(), Cards: []BigCard{}}
 	sys := b.app.sysInfo()
-	all := b.all()
+	all, own := b.all(), b.driveSpeed("", sys)
 	for _, o := range bigOffers() {
-		build := o.buildFor(sys.RAMGB)
+		build, drive := o.buildFor(sys.RAMGB), own
 		for _, m := range all {
 			if m.Offer == o.ID { // as it's here
-				build.bigTraits = m.bigTraits
-				build.Files = nil
+				build.bigTraits, build.Files = m.bigTraits, nil
 				for _, f := range m.Files {
 					build.Files = append(build.Files, f.bigFileSpec)
 				}
+				if m.Drive != "" {
+					drive = b.driveSpeed(m.Dir, sys)
+				}
 			}
 		}
-		fit := b.fitFor(build.bigTraits, "", sys)
-		c := BigCard{ID: o.ID, Name: o.Name, Released: o.Released, Licence: o.Licence, LicenceNote: o.LicenceNote, Bytes: build.bytes(), Fit: fit.State}
-		c.About = o.About + " " + b.takes(build.bytes(), fit, b.spoke(o.ID), sys)
+		fit, spoke := bigFitOf(build.size(), bigBudget(sys), drive), b.spoke(o.ID)
+		c := BigCard{ID: o.ID, Name: o.Name, Repo: build.Files[0].Repo, Released: o.Released, Licence: o.Licence, LicenceNote: o.LicenceNote, Bytes: build.bytes(), Fit: fit.State}
+		if v.WhyNot != "" {
+			c.About, c.Fit = o.About, "unsupported"
+		} else {
+			c.About = o.About + " " + b.takes(build.bytes(), fit, spoke, sys)
+			if c.TokS = cmp.Or(spoke, fit.Tokens); fit.State == "too_big" && spoke == 0 {
+				c.TokS = 0
+			}
+		}
 		if as := b.app.engines.setUpAs(o.Same); as != "" {
 			c.Here, c.HereAs = "engines.json", as
 		}
@@ -91,14 +105,9 @@ func (b *BigModels) View() BigModelsView {
 		}
 		v.Cards = append(v.Cards, c)
 	}
-	order := map[string]int{"comfortable": 0, "unknown": 0, "slow": 1, "too_big": 2}
+	order := map[string]int{"slow": 1, "too_big": 2} // the others first, in the list's own order
 	slices.SortStableFunc(v.Cards, func(x, y BigCard) int { return cmp.Compare(order[x.Fit], order[y.Fit]) })
 	return v
-}
-
-// fitFor is how a model would do here, read from the drive that has path ("": this computer's own).
-func (b *BigModels) fitFor(t bigTraits, path string, sys SysInfo) bigFit {
-	return bigFitOf(t.size(), bigBudget(sys), b.driveSpeed(path, sys))
 }
 
 // driveSpeed is how fast the drive with path reads, in GB a second: as InferSSD measured it, else as it was tested on
@@ -164,7 +173,9 @@ func (b *BigModels) Rows() []BigRow {
 		switch {
 		case m.State == bigReady:
 			r.Done = 0
-			r.Engine = can && b.app.engines.isBig(m.ID)
+			if r.Engine = can && b.app.engines.isBig(m.ID); r.Engine {
+				r.Copies = b.app.engines.copiesOn(m.ID)
+			}
 		case m.State != bigGetting:
 		case run != nil && run.id == m.ID:
 			run.row(&r)
@@ -212,7 +223,7 @@ func (r *bigRun) row(v *BigRow) {
 	case why == "net":
 		v.Say = "Waiting for the internet…"
 	case why == "slow" && time.Until(until) > 20*time.Second:
-		v.Say = "Hugging Face asked for a pause. It goes on at " + until.Format("15:04") + "."
+		v.Say = "Hugging Face asked for a pause. It goes on at " + until.Format("3:04 PM") + "."
 	case why != "":
 		v.Say = "Waiting for Hugging Face…"
 	case rate > 0:

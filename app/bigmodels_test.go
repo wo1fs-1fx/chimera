@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -324,7 +325,7 @@ func TestBigModelsComeOneAfterTheOther(t *testing.T) {
 		t.Fatalf("stopped: %+v", r)
 	}
 	bigUntil(t, a, "second-2b", "ready", isState("ready"))
-	if r2 := bigRow(a, "first-1b"); r2 != r {
+	if r2 := bigRow(a, "first-1b"); !reflect.DeepEqual(r2, r) {
 		t.Errorf("one that was stopped went on: %+v", r2)
 	}
 	h.sent.Store(0)

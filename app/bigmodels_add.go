@@ -66,7 +66,7 @@ func (b *BigModels) AddFile(ctx context.Context, path string, anyway bool) (bigA
 		return bigAdded{}, noExperts(m.bytes())
 	}
 	sys := b.app.sysInfo()
-	if fit := b.fitFor(m.bigTraits, first, sys); fit.State == "too_big" && !anyway {
+	if fit := bigFitOf(m.size(), bigBudget(sys), b.driveSpeed(first, sys)); fit.State == "too_big" && !anyway {
 		return bigAdded{Name: m.Name, Ask: tooSlowAsk(m.Name, fit)}, nil
 	}
 	m.ID = b.idFor(m.Name)

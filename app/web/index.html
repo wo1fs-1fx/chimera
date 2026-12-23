@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="ask.css">
 <link rel="stylesheet" href="going.css">
 <link rel="stylesheet" href="updates.css">
+<link rel="stylesheet" href="big-models.css">
 <link rel="stylesheet" href="webkit.css">
 <script src="webkit.js"></script>
 </head>
@@ -145,7 +146,7 @@
       <div class="section-head"><h2 class="section-title">On this computer</h2><span class="section-note" id="owned-note"></span></div>
       <div class="owned" id="owned"></div>
       <div id="asset-tools-mine"></div>
-      <p class="fine">Remove takes a model off this computer for good and frees its space; you can download it again from Browse. Engines like DeepSeek live outside Ollama, in engines.json.</p>
+      <p class="fine">Remove takes a model off this computer for good and frees its space; you can download it again from Browse. Engines you set up yourself are in engines.json: take them out there.</p>
     </div>
 
     <div class="mtab" id="mtab-browse" hidden>
@@ -166,9 +167,19 @@
           <button class="btn" type="submit" id="pull-btn">Download</button>
         </div>
       </form>
-      <div id="builds-wrap" hidden>
-        <div class="section-head spaced"><h2 class="section-title">For an engine</h2><span class="section-note">Builds that run in llama.cpp or ds4 instead of Ollama, judged by the memory they use. You set them up by hand for now, in engines.json</span></div>
-        <div class="catalog" id="builds"></div>
+      <div id="bigs-wrap" hidden>
+        <div class="section-head spaced"><h2 class="section-title">Big models, run from your SSD</h2><span class="section-note">They can be bigger than this computer's memory, since they're read from the drive as they write: slower than Ollama's models, and able to do more. Chimera brings the program that runs them</span></div>
+        <p class="big-why" id="bigs-why" hidden></p>
+        <div class="catalog" id="bigs"></div>
+        <form class="pull" id="big-form" autocomplete="off">
+          <label for="big-path" class="pull-label">Have a model file (GGUF)? Use it where it is</label>
+          <div class="pull-row">
+            <input id="big-path" class="field" placeholder="e.g. /Volumes/Fast/Models/a-model.gguf" spellcheck="false">
+            <button class="btn" type="button" id="big-pick">Choose a file…</button>
+            <button class="btn" type="submit" id="big-add">Add</button>
+          </div>
+          <p class="fine" id="big-said" role="status" hidden></p>
+        </form>
       </div>
     </div>
 
@@ -676,6 +687,7 @@
 <script src="unsaved.js"></script>
 <script src="tools.js"></script>
 <script src="asset-tools.js"></script>
+<script src="big-models.js"></script>
 <script src="window.js"></script>
 <script src="cable.js"></script>
 <script src="updates.js"></script>
