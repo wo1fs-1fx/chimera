@@ -443,6 +443,7 @@ type EngineManager struct {
 	logs string
 	sets string // engine-settings.json: what the chat's Context slider set
 
+	turned    nudge // one has started or stopped (idleLoop)
 	mu        sync.Mutex
 	specs     []EngineSpec
 	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
@@ -2141,6 +2142,7 @@ func (m *EngineManager) finishStart(e *engine, c startClaim, status func(string)
 // network hears at once what this computer lends now, since an engine that runs
 // has the GPU (node.go).
 func (m *EngineManager) changed() {
+	m.turned.give() // idleLoop has another one to watch
 	m.app.notify()
 	if m.app.node != nil {
 		m.app.node.interruptPoll()
@@ -3096,13 +3098,12 @@ var stopAllWait = 25 * time.Second
 
 // idleLoop stops servers nobody has used for a while: they hold a lot of memory.
 func (m *EngineManager) idleLoop() {
-	t := time.NewTicker(30 * time.Second)
-	defer t.Stop()
 	for {
 		select {
 		case <-m.app.quit:
 			return
-		case <-t.C:
+		case <-m.turned.C():
+		case <-time.After(m.untilIdle()): // pace.go
 		}
 		m.mu.Lock()
 		var stop []string

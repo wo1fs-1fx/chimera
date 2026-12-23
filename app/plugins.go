@@ -126,6 +126,7 @@ type installedPlugin struct {
 	// wasn't answering, or not yet checked, or it stopped or started answering meanwhile;
 	// probeNow), so a probe that failed may have failed only for want of it.
 	noOllama bool
+	fails    int // how many probes in a row said it can't run here
 }
 
 // failedWithoutOllama says whether the Head's last probe said it can't run here while
@@ -293,7 +294,9 @@ func (t *ToolScanner) interpreter(m PluginManifest) (string, []string) {
 	return "", nil
 }
 
-func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
+// scanPlugins finds the plugins here and asks those whose turn it is whether they can run; with came,
+// something one may have waited for is here now, so those that couldn't are asked too.
+func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 	found := map[string]*installedPlugin{}
 	sandbox := canSandbox()
 	for _, dir := range pluginDirs(t.app.dataDir) {
@@ -314,11 +317,17 @@ func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
 		// itself, the first probes run before it answers, and a Head that needs it
 		// (room-3d asks it for a vision model) would wait up to 10 minutes for the next.
 		awaited := old != nil && old.failedWithoutOllama() && t.ollamaAnswering()
-		if old != nil && old.Dir == dir && old.modTime.Equal(mod) && time.Since(old.probedAt) < pluginProbeEvery && !awaited {
-			p.Probe, p.Err, p.probedAt, p.noOllama = old.Probe, old.Err, old.probedAt, old.noOllama
+		same := old != nil && old.Dir == dir && old.modTime.Equal(mod)
+		if same && time.Since(old.probedAt) < t.probeKept(old) && !awaited && (old.Probe.Have || !came) {
+			p.Probe, p.Err, p.probedAt, p.noOllama, p.fails = old.Probe, old.Err, old.probedAt, old.noOllama, old.fails
 		} else {
 			t.probeNow(p)
+			if same && !p.Probe.Have {
+				p.fails += old.fails
+			}
 			switch {
+			case same && p.Err == old.Err && p.Probe.Have == old.Probe.Have && slices.Equal(p.Probe.Missing, old.Probe.Missing):
+				// said already
 			case p.Err != "":
 				log.Printf("plugins: %s: %s", m.ID, p.Err)
 			case !p.Probe.Have:
@@ -343,6 +352,9 @@ func (t *ToolScanner) probeNow(p *installedPlugin) {
 	p.probedAt = time.Now()
 	after := t.ollamaUpSince()
 	p.noOllama = before.IsZero() || !after.Equal(before)
+	if !p.Probe.Have {
+		p.fails = 1
+	}
 }
 
 func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {

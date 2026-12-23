@@ -129,6 +129,9 @@ type SkillStore struct {
 	checking map[string]bool
 	queued   map[string]bool
 	queue    chan string
+	tried    string                  // of those that couldn't be tested, the one tried again first, and
+	waiting  []string                // the others (skills_due.go)
+	test     func(string) SkillCheck // stands in for checkSkillDir in tests
 }
 
 func NewSkillStore(app *App, dataDir string) *SkillStore {
@@ -943,11 +946,7 @@ func (s *SkillStore) queueLocked(name string) {
 func (s *SkillStore) checkLoop(startDelay time.Duration) {
 	go func() {
 		time.Sleep(startDelay)
-		for _, sk := range s.List() {
-			if sk.Problem == "" && (sk.Check == nil || sk.Check.Hash != sk.Hash || sk.Check.Status == "untested") {
-				s.QueueCheck(sk.Name)
-			}
-		}
+		s.queueDue() // skills_due.go
 	}()
 	for name := range s.queue {
 		s.mu.Lock()
@@ -958,7 +957,7 @@ func (s *SkillStore) checkLoop(startDelay time.Duration) {
 		if s.app != nil {
 			s.app.notify()
 		}
-		s.runCheck(name)
+		s.wentThrough(name, s.runCheck(name))
 		s.mu.Lock()
 		delete(s.checking, name)
 		s.mu.Unlock()
@@ -975,11 +974,7 @@ func (s *SkillStore) runCheck(name string) *SkillCheck {
 	if !ok || sk.Problem != "" {
 		return nil
 	}
-	var previews *previewStore
-	if s.app != nil {
-		previews = &s.app.previews
-	}
-	c := checkSkillDir(previews, sk.Dir)
+	c := s.testDir(sk.Dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Keep it only if the skill didn't change while it was tested.

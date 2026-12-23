@@ -59,6 +59,8 @@ type Node struct {
 	wake    chan struct{}
 	beatNow chan struct{}
 	stirred chan struct{} // something here changed: the hub may want to hear it (pace.go)
+	paused  nudge         // and so may the lending loop, while it's paused
+	around  surroundings  // this computer's addresses, as its heartbeats last saw them
 	beats   beats         // what it told the hub last, and what it was told (beat.go)
 }
 
@@ -427,6 +429,9 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		}
 	}
 	changed := n.hubOK != wasOK || n.hubErr != wasErr || n.snap != wasSnap
+	if n.hubOK != wasOK {
+		n.app.hubWatch.give()
+	}
 	n.mu.Unlock()
 	if err == nil {
 		n.app.updates.heard(snap)
@@ -751,12 +756,12 @@ func (n *Node) lendLoop() {
 		}
 		if !n.app.ollama.Running() && !n.lendsEngines() {
 			n.setPaused("Ollama stopped. Lending resumes when it's back.")
-			n.waitWake(2 * time.Second)
+			n.waitChange() // pace.go
 			continue
 		}
 		if len(n.lentModels()) == 0 {
 			n.setPaused(n.nothingToLend())
-			n.waitWake(2 * time.Second)
+			n.waitChange()
 			continue
 		}
 		n.setPaused("")
@@ -766,7 +771,7 @@ func (n *Node) lendLoop() {
 		}
 		c, err := n.client()
 		if err != nil {
-			n.waitWake(2 * time.Second)
+			n.waitChange()
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)

@@ -103,6 +103,7 @@ func (h *Hub) discoveryLoop(conn net.PacketConn) {
 		if string(buf[:n]) != discoProbe {
 			continue
 		}
+		h.heardProbe() // pace.go
 		h.mu.Lock()
 		st := h.standingLocked()
 		reply := discoReply{
