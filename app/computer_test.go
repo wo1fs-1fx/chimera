@@ -174,6 +174,9 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if res, _, bad, asked = b.comp("open", "file:///C:/Users/a%20b.pdf"); bad || !slices.Equal(calls(), []string{"open [" + b.folder + "/C:/Users/a b.pdf]"}) {
 		t.Fatalf("a file on C: %s", res)
 	}
+	if _, shown, _, _ := b.comp("open", "file:///C:/none.pdf"); !strings.HasPrefix(shown, "Couldn't open `C:/none.pdf`") {
+		t.Errorf("one that isn't there: %s", shown)
+	}
 	b.ts.openings--
 	// A name that reads as a web address is the app when that's here, and the page when it isn't.
 	os.MkdirAll(filepath.Join(apps, "draw.io.app"), 0o755)
