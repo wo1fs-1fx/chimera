@@ -475,6 +475,7 @@ def part_list(c, a, b, phone):
     b.keeps("its rows still though their answer has come", ROW % "bread00001" + ".textContent.includes('Rye rolls')")
     b.eval("window.fetch = window.__fetch; 0")
     b.sees("that name too, once it rests", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    x, y = b.at(ROW_SEL % "knots00001")  # at midnight "Yesterday" comes in above it
     for i in range(3):
         b.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + i % 2})
     c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye rolls"})
