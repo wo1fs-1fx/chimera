@@ -154,6 +154,16 @@ func waitIndexed(t *testing.T, a *App) *DocJob {
 
 const kxDoc = "# Kubota KX033-4\n\nA compact excavator for tight sites.\n\n## Bucket\n\nThe standard bucket is 450 mm wide and holds 0.09 m³. Part number 6911-6603-0 fits the quick hitch.\n\n## Engine\n\nA 24.8 hp diesel, three cylinders, Stage V.\n"
 
+// wordFileOf is a Word file with these paragraphs.
+func wordFileOf(paragraphs ...string) string {
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	f, _ := zw.Create("word/document.xml")
+	fmt.Fprintf(f, `<w:document><w:body><w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p></w:body></w:document>`, strings.Join(paragraphs, `</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">`))
+	zw.Close()
+	return b.String()
+}
+
 // Files are read by their kind and cut into passages under their headings, with their lines.
 func TestDocsReadAndCutIntoPassages(t *testing.T) {
 	ps := docPassages("/x/kx.md", "docs/kx.md", docPage{Text: kxDoc})
@@ -190,12 +200,7 @@ func TestDocsReadAndCutIntoPassages(t *testing.T) {
 	}
 	dir := t.TempDir()
 	// A Word file, and text that isn't text.
-	var docx bytes.Buffer
-	zw := zip.NewWriter(&docx)
-	f, _ := zw.Create("word/document.xml")
-	f.Write([]byte(`<w:document><w:body><w:p><w:r><w:t>Hire rates for the KX033</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Delivery is free within 20 miles.</w:t></w:r></w:p></w:body></w:document>`))
-	zw.Close()
-	writeFiles(t, dir, map[string]string{"rates.docx": docx.String(), "blob.txt": "abc\x00def", "pic.png": "x", "notes.weird": "x"})
+	writeFiles(t, dir, map[string]string{"rates.docx": wordFileOf("Hire rates for the KX033", "Delivery is free within 20 miles."), "blob.txt": "abc\x00def", "pic.png": "x", "notes.weird": "x"})
 	if pg, err := readDocFile(context.Background(), filepath.Join(dir, "rates.docx"), dir); err != nil || !strings.Contains(pg[0].Text, "Delivery is free within 20 miles.") {
 		t.Fatalf("Word: %v %v", pg, err)
 	}
@@ -316,6 +321,30 @@ func TestDocsIndexAndSearch(t *testing.T) {
 	if len(hits) != 1 || !strings.Contains(hits[0].Text, "eight hours") {
 		t.Fatalf("after the change: %+v", hits)
 	}
+	// A Word file read by an older Chimera is read anew, though it's the same file; the others aren't.
+	writeFiles(t, dir, map[string]string{"rates.docx": wordFileOf("The digger's rate is 180 a day.")})
+	_ = a.docs.Index(c.ID)
+	waitIndexed(t, a)
+	list := filepath.Join(a.dataDir, "docs", c.ID, "files.json")
+	b, err := os.ReadFile(list)
+	if err != nil || strings.Count(string(b), `"read":1`) != 1 {
+		t.Fatalf("how it was read isn't kept: %v %s", err, b)
+	}
+	n := o.embeds()
+	_ = a.docs.Index(c.ID)
+	waitIndexed(t, a)
+	if o.embeds() != n {
+		t.Errorf("read again though nothing changed")
+	}
+	if err := os.WriteFile(list, []byte(strings.Replace(string(b), `,"read":1`, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.docs.Index(c.ID)
+	waitIndexed(t, a)
+	if o.embeds() != n+1 || !strings.Contains(o.embedded[n], "180 a day") {
+		t.Errorf("one an older Chimera read: %d read anew", o.embeds()-n)
+	}
+
 	// While one is being indexed, another isn't started.
 	a.docs.mu.Lock()
 	a.docs.job.Ended = time.Time{}

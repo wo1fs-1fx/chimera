@@ -51,6 +51,10 @@ Chimera stops being a page in Chrome. It opens in **its own window**, brings Oll
   - A computer that had just begun to lend could wait up to 25 seconds for its first job.
   - On a Windows PC, picture and 3D tools got accents and other letters garbled.
   - On Linux, an app, a file or a page Chimera opened was closed again when its service was restarted. And where `bubblewrap` is installed but can't start, as on Ubuntu 24.04, Heads and checks failed without saying why: now Chimera says what's wrong and what helps.
+  - Copying an engine's model to another drive replaced a different file of the same name there without a word. When macOS couldn't make or take apart a stripe, the copies on its drives were forgotten though nothing had been erased.
+  - A mistake in `engines.json` was only in the log. **Models → On this computer** says so now, with the line to look at. And saving that file at just the wrong moment could end Chimera.
+  - A switch whose change didn't get through (a full disk, a phone's line that dropped) went on showing what hadn't been saved, and a new chat's first message that was refused was gone after a look at another page.
+  - A folder's notes file that Chimera couldn't read showed as empty, and **Save** wrote over it.
   - **Best available**, an Offline chat or one of Chimera's own jobs could pick a cloud model in Ollama's list, which runs on ollama.com. Now one is used only when you pick it by name.
 
 What came before that, since 1.2.0:

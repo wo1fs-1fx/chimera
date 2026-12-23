@@ -88,6 +88,15 @@ func docKind(path string) (kind, why string) {
 	return "", "not a kind of file Docs reads"
 }
 
+// docReading says which way a file is read now: one that was indexed when Chimera read its kind another way is read
+// anew by Index again, though it hasn't changed.
+func docReading(path string) int {
+	if kind, _ := docKind(path); kind == "word" {
+		return 1 // with its clause numbers and tables (1.3.0)
+	}
+	return 0
+}
+
 // readDocFile reads a file's text, a PDF page by page.
 func readDocFile(ctx context.Context, path, dataDir string) ([]docPage, error) {
 	kind, why := docKind(path)

@@ -72,6 +72,7 @@ type docFileRec struct {
 	Mod   int64 `json:"mod"`
 	First int   `json:"first"` // its passages' place in the index
 	Count int   `json:"count"`
+	Read  int   `json:"read,omitempty"` // which way it was read (docReading)
 }
 
 // DocJob is the indexing under way, if any (one at a time).
@@ -493,7 +494,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		if err != nil && !kept[f.path] {
 			continue
 		}
-		if old, ok := oldFiles[f.path]; ok && old.First+old.Count <= len(oldPass) && (kept[f.path] || sameModel && old.Size == st.Size() && old.Mod == st.ModTime().UnixNano()) {
+		if old, ok := oldFiles[f.path]; ok && old.First+old.Count <= len(oldPass) && (kept[f.path] || sameModel && old.Size == st.Size() && old.Mod == st.ModTime().UnixNano() && old.Read == docReading(f.path)) {
 			first := len(pass)
 			for k := old.First; k < old.First+old.Count; k++ {
 				p := oldPass[k]
@@ -506,7 +507,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 					todo = append(todo, len(pass)-1)
 				}
 			}
-			recs[f.path] = docFileRec{Size: old.Size, Mod: old.Mod, First: first, Count: len(pass) - first}
+			recs[f.path] = docFileRec{Size: old.Size, Mod: old.Mod, First: first, Count: len(pass) - first, Read: old.Read}
 			continue
 		}
 		if err != nil { // kept, but its passages aren't there
@@ -538,7 +539,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 				}
 			}
 		}
-		recs[f.path] = docFileRec{Size: st.Size(), Mod: st.ModTime().UnixNano(), First: first, Count: len(pass) - first}
+		recs[f.path] = docFileRec{Size: st.Size(), Mod: st.ModTime().UnixNano(), First: first, Count: len(pass) - first, Read: docReading(f.path)}
 	}
 	// Vectors: the kept ones were copied in order; the new ones go in their places.
 	note := ""
