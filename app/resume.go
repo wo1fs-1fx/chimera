@@ -23,6 +23,7 @@ type resumeState struct {
 	From    string    `json:"from,omitempty"` // the build before it, by name
 	Lending bool      `json:"lending"`
 	Hidden  bool      `json:"hidden,omitempty"` // its window was put away
+	Behind  bool      `json:"behind,omitempty"` // it was open, but the person was busy with something else
 }
 
 func resumePath(dir string) string { return filepath.Join(dir, "resume.json") }
