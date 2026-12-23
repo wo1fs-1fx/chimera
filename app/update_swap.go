@@ -408,7 +408,7 @@ func (p *swapPlan) finish() error {
 		case stepStart:
 			next = stepProve
 			if err := p.bringUp(p.To, p.pace.Up); err != nil {
-				p.Why, next = err.Error(), stepBack
+				p.Why, next = "the new build "+err.Error(), stepBack
 			} else {
 				log.Printf("the new Chimera (built %s) is up", p.To)
 				p.result(true)
@@ -416,7 +416,7 @@ func (p *swapPlan) finish() error {
 		case stepProve:
 			next = stepDone
 			if why := p.prove(); why != "" {
-				p.Why, next = why, stepBack
+				p.Why, next = "the new build "+why, stepBack
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)
@@ -429,9 +429,9 @@ func (p *swapPlan) finish() error {
 		case stepReturn:
 			p.result(false)
 			if err := p.bringUp(p.From, p.pace.Up); err != nil {
-				log.Printf("the Chimera built %s: %v", p.From, err)
+				log.Printf("the Chimera built %s %v", p.From, err)
 			} else {
-				log.Printf("the Chimera built %s is back", p.From)
+				log.Print("a Chimera runs again")
 			}
 			next = stepDone
 		default:
@@ -512,9 +512,14 @@ func (p *swapPlan) locked(do func() error) error {
 }
 
 // bringUp starts the Chimera that's in place now, the way it ran, and waits until the build made at
-// stamp answers.
+// stamp answers. Its error goes on from "the new build".
 func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
-	if c, ok := findRunning(p.Data, p.Port); ok && c.Built == stamp && !c.Ending {
+	up := func() bool {
+		c, ok := findRunning(p.Data, p.Port)
+		// (Going back, whatever else somebody has put in its place is as good.)
+		return ok && !c.Ending && (c.Built == stamp || stamp == p.From && c.Built != p.To)
+	}
+	if up() {
 		return nil // an earlier try started it, or somebody did
 	}
 	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
@@ -522,13 +527,13 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 	if p.Child == 0 || !pidAlive(p.Child) {
 		var err error
 		if ended, err = p.start(); err != nil {
-			return fmt.Errorf("it couldn't be started: %w", err)
+			return fmt.Errorf("couldn't be started: %w", err)
 		}
 		_ = p.save() // (which process it is)
 	}
 	var over time.Time
 	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
-		if c, ok := findRunning(p.Data, p.Port); ok && c.Built == stamp && !c.Ending {
+		if up() {
 			return nil
 		}
 		select {
@@ -537,10 +542,10 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 		default:
 		}
 		if !over.IsZero() && time.Since(over) > 3*time.Second {
-			return errors.New("it stopped as soon as it was started")
+			return errors.New("stopped as soon as it was started")
 		}
 	}
-	return fmt.Errorf("it didn't answer within %s", fmtSecs(most.Seconds()))
+	return fmt.Errorf("didn't answer within %s", fmtSecs(most.Seconds()))
 }
 
 // start starts Chimera: ended closes when the program does, for one that's started from here.
@@ -606,7 +611,7 @@ func (p *swapPlan) prove() string {
 		if ok {
 			if seen != 0 && c.PID != seen {
 				if falls++; falls >= 3 {
-					return "it stopped by itself again and again"
+					return "stopped by itself again and again"
 				}
 			}
 			seen, last = c.PID, time.Now()
@@ -616,7 +621,7 @@ func (p *swapPlan) prove() string {
 			return ""
 		}
 		if time.Since(last) > p.pace.Away {
-			return "it stopped by itself soon after it was started"
+			return "stopped by itself soon after it was started"
 		}
 	}
 	return ""
@@ -658,7 +663,7 @@ func (p *swapPlan) stopNew() {
 func (p *swapPlan) result(ok bool) {
 	r := swapResult{ID: p.ID, Order: p.Order, From: p.From, To: p.To, OK: ok, At: time.Now()}
 	if !ok {
-		r.Why = firstOf(p.Why, "the new one didn't come up")
+		r.Why = firstOf(p.Why, "the new build didn't come up")
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err == nil {

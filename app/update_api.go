@@ -67,7 +67,7 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 			return row, false
 		}
 		if st.State == updFailed {
-			row.Tip = "Its update failed: " + sentence(firstOf(st.Error, "it didn't say why")) + " It goes on with the build it had."
+			row.Tip = "Its update failed: " + sentence(firstOf(st.Error, "it didn't say why")) + " It runs the build it had."
 		}
 		if ready != nil && stampTime(built).Before(ready.builtTime()) && (no == "" || mine) {
 			row.Press = press("again")

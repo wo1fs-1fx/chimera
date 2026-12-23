@@ -487,6 +487,7 @@ func (u *Updater) Send(ids []string, all bool) (asked int, err error) {
 		u.mu.Unlock()
 		u.hostTurn(h) // at once when nobody else is to go first
 	}
+	signal1(u.app.node.beatNow) // its answer is what the page shows
 	u.app.notify()
 	return asked, err
 }
@@ -507,6 +508,7 @@ func (u *Updater) Cancel(ids []string) {
 		u.mu.Unlock()
 		u.callOff()
 	}
+	signal1(u.app.node.beatNow)
 	u.app.notify()
 }
 

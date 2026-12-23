@@ -497,9 +497,9 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	clean("well", s)
 
 	// It didn't, and the old one is back.
-	s = start(stampA, "o2", &swapResult{Why: "it didn't answer within 1 min 30 s"})
+	s = start(stampA, "o2", &swapResult{Why: "the new build didn't answer within 1 min 30 s"})
 	s.u.Start()
-	if st := r.status(s.a); st.State != updFailed || st.Built != stampB || st.Order != "o2" || st.Error != "went back to the build before: it didn't answer within 1 min 30 s." {
+	if st := r.status(s.a); st.State != updFailed || st.Built != stampB || st.Order != "o2" || st.Error != "the new build didn't answer within 1 min 30 s." {
 		t.Errorf("after it went back: %+v", st)
 	}
 	clean("back", s)
