@@ -87,6 +87,15 @@ func (s *AppStore) Start() {
 	s.started = true
 	s.mu.Unlock()
 	s.lookSoon(0)
+	go func() { // what a call left when Chimera was ended in the middle of it
+		runs := filepath.Join(s.app.dataDir, "app-runs")
+		left, _ := os.ReadDir(runs)
+		for _, d := range left {
+			if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
+				_ = os.RemoveAll(filepath.Join(runs, d.Name()))
+			}
+		}
+	}()
 }
 
 // lookSoon has the apps looked for again in the background, when the last look is a while ago. A chat that starts

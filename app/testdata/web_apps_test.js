@@ -15,7 +15,7 @@ const ctx = vm.createContext({ esc, view: "settings", Date, encodeURIComponent, 
   api: async (method, p, body) => { sent.push([method, p, body]); if (fail) throw new Error(fail); return answer; }, document: { addEventListener: (what, f) => { if (what === "change") change = f; } } });
 vm.runInContext(words + "\n" + fs.readFileSync(path.join(web, "apps.js"), "utf8") + "\nthis.myApps = myApps; this.renderAppsSettings = renderAppsSettings; this.appWords = appWords;", ctx);
 const settle = () => new Promise((r) => setTimeout(r, 5));
-const node = { id: "chimeranode", name: "chimeraNODE", what: "spreadsheets as boards", version: "0.1.0", where: "~/Applications/chimeraNODE.app", on: true, known: true, free: ["help"], asks: ["read", "create"], each: ["mail"], fenced: true };
+const node = { id: "chimeranode", name: "chimeraNODE", what: "spreadsheets as boards", version: "0.1.0", where: "~/Applications/chimeraNODE.app", on: true, known: true, free: ["help"], asks: ["read", "create"], each: ["mail"], fenced: true, open: true };
 const paint = { id: "paint_box", name: "Paint <Box>", what: "paints", where: "/Applications/Paint Box.app", on: false, free: ["tint"], why: "Its printer isn't there." };
 
 (async () => {
@@ -29,7 +29,7 @@ const paint = { id: "paint_box", name: "Paint <Box>", what: "paints", where: "/A
   await settle();
   const rows = box.html.split("<li").slice(1);
   check("a row and a switch for each", !box.hidden && rows.length === 2 && /data-app="chimeranode"[^>]* checked>/.test(rows[0]) && /data-app="paint_box"/.test(rows[1]) && !/ checked>/.test(rows[1]), box.html);
-  check("what it does without asking, and what it asks for", rows[0].includes("Spreadsheets as boards. It can: help; read and create, asking you first; mail, asking you every time.") && rows[0].includes("0.1.0"), rows[0]);
+  check("what it does without asking, and what it asks for", rows[0].includes("Spreadsheets as boards. It can: help; read and create, asking you first; mail, asking you every time.") && rows[0].includes("<small>0.1.0, open now</small>") && !rows[1].includes("<small>"), rows[0]);
   check("an app Chimera doesn't know says so, and that it isn't fenced", rows[1].includes("Paint &lt;Box&gt;") && !rows[1].includes("<Box>") && rows[1].includes("Its printer isn&#39;t there.") && rows[1].includes("Chimera doesn&#39;t know this app")
     && rows[1].includes("it can reach whatever you can") && !rows[0].includes("doesn&#39;t know"), rows[1]);
   check("Session is drawn again once they're known", rail > 0);

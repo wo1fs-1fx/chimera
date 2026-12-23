@@ -30,7 +30,7 @@ function appRow(a) {
   if (a.why) lines.push(a.why);
   if (!a.known) lines.push(`Chimera doesn't know this app: a card of its own says what a model may do with it (${a.where}).${a.fenced ? "" : " It isn't held in a fence: it can reach whatever you can."}`);
   else if (a.odd) lines.push(`It's at ${a.where}, where apps aren't usually kept: switch it on if it's the one you use.`);
-  return `<li class="mem-row"><span class="grow">${esc(a.name)}${a.version ? ` <small>${esc(a.version)}</small>` : ""}${lines.map((l) => `<span class="detail">${esc(l)}</span>`).join("")}</span>`
+  return `<li class="mem-row"><span class="grow">${esc(a.name)}${a.version || a.open ? ` <small>${esc([a.version, a.open ? "open now" : ""].filter(Boolean).join(", "))}</small>` : ""}${lines.map((l) => `<span class="detail">${esc(l)}</span>`).join("")}</span>`
     + `<input type="checkbox" data-app="${esc(a.id)}" aria-label="Let models use ${esc(a.name)}"${a.on ? " checked" : ""}></li>`;
 }
 

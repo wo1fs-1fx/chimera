@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -797,6 +798,36 @@ func TestAnAppAsksByWhatItDoes(t *testing.T) {
 	}
 }
 
+// A file from past the chat's folder is asked for like any other, and what's closed stays closed.
+func TestAnAppGetsOnlyFilesTheModelMayRead(t *testing.T) {
+	needsFence(t)
+	b := newPaintBench(t, paintCard)
+	_, shown, bad, asked := b.call("paint_box", `{"action": "tint", "picture": "~/Downloads/photo.png"}`)
+	if bad || len(asked) != 1 || !strings.Contains(fmt.Sprint(asked[0].Lines), "use photo.png in Paint Box") || !strings.Contains(shown, "made `photo-tinted.png`") {
+		t.Errorf("asked %+v, %s", asked, shown)
+	}
+	b.answer = "no"
+	_ = os.Remove(filepath.Join(b.keep, "got.json"))
+	b.put("Pictures/other.png", "x")
+	if res, _, bad, asked := b.call("paint_box", `{"action": "tint", "picture": "~/Pictures/other.png"}`); !bad || len(asked) != 1 || !strings.Contains(res, "The person said no") {
+		t.Errorf("a no: %q", res)
+	}
+	b.put(".ssh/key.png", "x")
+	for _, call := range []string{`{"action": "tint", "picture": "~/.ssh/key.png"}`, `{"action": "hang", "album": "a", "layers": [{"file": "~/.ssh/id_rsa"}]}`, `{"action": "print", "to": "Hall", "pictures": ["~/.ssh/id_rsa"]}`} {
+		if res, _, bad, asked := b.call("paint_box", call); !bad || len(asked) != 0 || !strings.Contains(res, "closed") && !strings.Contains(res, "keys") {
+			t.Errorf("%s: %q, asked %d", call, res, len(asked))
+		}
+	}
+	if fileExists(filepath.Join(b.keep, "got.json")) {
+		t.Error("the program was started")
+	}
+	// With nobody to ask, what needs a yes isn't done.
+	b.ts.permits = nil
+	if res, _, bad, _ := b.call("paint_box", `{"action": "albums"}`); !bad || !strings.Contains(res, "nobody") {
+		t.Errorf("nobody there: %q", res)
+	}
+}
+
 // Who is meant is found in the app's own list, by its key: the one in the question is the one that gets it.
 func TestTheOneAskedAboutIsTheOneTheAppGets(t *testing.T) {
 	needsFence(t)
@@ -1125,6 +1156,28 @@ func TestAnAppsCallStops(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if alive() {
 		t.Error("what it started goes on after its time")
+	}
+}
+
+func TestTheStatusLineKeepsUpWithAProgram(t *testing.T) {
+	var mu sync.Mutex
+	var said []string
+	say := func(s string) { mu.Lock(); defer mu.Unlock(); said = append(said, s) }
+	var l statusLine
+	l.next("a", say)
+	l.next("a", say)
+	for i := range 1000 {
+		l.next(fmt.Sprint(i), say)
+	}
+	time.Sleep(3 * appSayGap)
+	l.next("done", say)
+	l.next("late", say)
+	l.end()
+	time.Sleep(2 * appSayGap)
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(said) != "[a 999 done]" {
+		t.Errorf("said %v", said)
 	}
 }
 

@@ -27,13 +27,14 @@ import (
 )
 
 const (
-	appSeconds    = 120       // a call's time, when its card doesn't say
-	appSecondsMax = 3600      // and the most a card may give it
-	appOutMax     = 4 << 20   // bytes of what a program prints that are read
-	appFilesOut   = 40        // files it may make
-	appShowMax    = 100 << 20 // a file that's also shown on the reply
-	appShows      = 4         // and how many are: of more, none
-	appLooks      = "looks"   // in out/ and in the chat's folder: pictures made to look at, not results
+	appSeconds    = 120                   // a call's time, when its card doesn't say
+	appSecondsMax = 3600                  // and the most a card may give it
+	appOutMax     = 4 << 20               // bytes of what a program prints that are read
+	appFilesOut   = 40                    // files it may make
+	appShowMax    = 100 << 20             // a file that's also shown on the reply
+	appShows      = 4                     // and how many are: of more, none
+	appLooks      = "looks"               // in out/ and in the chat's folder: pictures made to look at, not results
+	appSayGap     = 80 * time.Millisecond // between two words on the status line
 )
 
 // appSaid is what came of a run.
@@ -100,8 +101,7 @@ func (c *appCall) do(ctx context.Context, a *appAction) appSaid {
 type appRun struct {
 	c    *appCall
 	a    *appAction
-	mu   sync.Mutex
-	told string // the status line as it is
+	line statusLine
 	dir  string // the run's own folder
 	out  string // where what it makes goes
 	tmp  string
@@ -157,6 +157,7 @@ func (r *appRun) run(ctx context.Context) appSaid {
 	cmd.WaitDelay = 5 * time.Second
 	hideWindow(cmd)
 	r.say("", -1)
+	defer r.line.end()
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		return appSaid{say: "it couldn't be started: " + osWords(err) + "."}
@@ -218,12 +219,50 @@ func (r *appRun) say(words string, done float64) {
 	if done >= 0 && done <= 1 {
 		s += fmt.Sprintf(" %.0f%%", done*100)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if s != r.told {
-		r.told = s
-		r.c.ts.say(s + "…")
+	r.line.next(s+"…", r.c.ts.say)
+}
+
+// statusLine passes a program's words on to the reply's status line, however fast they come: never the same twice,
+// only the newest of those that come too close, and none once it's over.
+type statusLine struct {
+	mu        sync.Mutex
+	told, new string
+	at        time.Time
+	waits     bool
+	over      bool
+}
+
+func (l *statusLine) next(s string, say func(string)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.new = s
+	if l.waits {
+		return
 	}
+	if d := appSayGap - time.Since(l.at); d > 0 {
+		l.waits = true
+		time.AfterFunc(d, func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.waits = false
+			l.put(say)
+		})
+		return
+	}
+	l.put(say)
+}
+
+func (l *statusLine) put(say func(string)) {
+	if !l.over && l.new != l.told {
+		l.told, l.at = l.new, time.Now()
+		say(l.new)
+	}
+}
+
+func (l *statusLine) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.over = true
 }
 
 // ---------- what's started ----------

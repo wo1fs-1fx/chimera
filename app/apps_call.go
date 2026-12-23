@@ -758,7 +758,7 @@ func (c *appCall) pick(ctx context.Context) (words, shown string) {
 func rowWord(r map[string]any, k string) string {
 	switch v := r[k].(type) {
 	case string:
-		return cleanNoteText(v, true)
+		return shortLine(cleanNoteText(v, true), 200)
 	case nil:
 		return ""
 	default:

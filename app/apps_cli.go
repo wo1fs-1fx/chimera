@@ -25,9 +25,17 @@ func unknownField(b []byte) error {
 }
 
 func runTryAppCLI(dataDir, which string, args []string) int {
-	a := NewApp(dataDir, 0, 0, "http://127.0.0.1:1")
+	// Of the person's own Chimera only their cards are read. This one has a folder of its own, kept from one try to
+	// the next, as what an app keeps is.
+	own := filepath.Join(os.TempDir(), "chimera-try-app")
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	a := NewApp(own, 0, 0, "http://127.0.0.1:1")
 	a.tools.refreshPython()
-	s := a.apps
+	s := NewAppStore(a, dataDir)
+	a.apps = s
 	if fi, err := os.Stat(which); err == nil && fi.IsDir() {
 		file := filepath.Join(which, "card.json")
 		if !fileExists(file) {
