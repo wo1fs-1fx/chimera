@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,17 +19,19 @@ import (
 // What a line starts in the background (a server, and then a question to it) goes on when the line has ended, or
 // doesn't: in this computer's fence, in Linux's, and on a Linux computer without one.
 
-// The tests' own program stands in for Chimera's inside a stand-in fence (linuxRoom), where there may be no /proc.
+// The tests' own program is Chimera's inside a fence. In a stand-in for one (linuxRoom) the group's first program isn't
+// number 1, and there may be no /proc: ps tells there.
 func init() {
 	if len(os.Args) < 2 || os.Args[1] != "--in-fence" {
 		return
 	}
-	me, group := strconv.Itoa(os.Getpid()), strconv.Itoa(syscall.Getpgrp())
-	fenceGoesOn = func() bool {
-		return slices.ContainsFunc(strings.Split(runOut(5*time.Second, "ps", "-ax", "-o", "pid=,ppid=,pgid="), "\n"), func(l string) bool {
-			f := strings.Fields(l)
-			return len(f) == 3 && f[2] == group && f[0] != group && f[0] != me && f[1] != me
-		})
+	if me, group := strconv.Itoa(os.Getpid()), strconv.Itoa(syscall.Getpgrp()); group != "1" {
+		fenceGoesOn = func() bool {
+			return slices.ContainsFunc(strings.Split(runOut(5*time.Second, "ps", "-ax", "-o", "pid=,ppid=,pgid="), "\n"), func(l string) bool {
+				f := strings.Fields(l)
+				return len(f) == 3 && f[2] == group && f[0] != group && f[0] != me && f[1] != me
+			})
+		}
 	}
 	os.Exit(runInFence(os.Args[2:]))
 }
@@ -158,17 +161,28 @@ func TestAServerThatLeftIsFoundOnLinux(t *testing.T) {
 	dir := madeUpProc(t, nil)
 	p := aPort(t)
 	leaves := func(says string) string {
-		return fmt.Sprintf(`perl -MPOSIX -MIO::Socket::INET -e '$|=1; my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>%d,Listen=>5,ReuseAddr=>1) or die "no socket: $!"; exit if fork; POSIX::setsid(); mkdir "%s/$$"; open my $e, ">", "%s/$$/environ"; print $e join("\0", map {"$_=$ENV{$_}"} sort keys %%ENV), "\0"; close $e; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; open my $u, ">", "up"; close $u; alarm 60; sleep 1 while 1'; while [ ! -e up ]; do sleep 0.05; done; rm up; echo %s`, p, dir, dir, says)
+		return fmt.Sprintf(`perl -MPOSIX -MIO::Socket::INET -e '$|=1; my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>%d,Listen=>5,ReuseAddr=>1) or die "no socket: $!"; exit if fork; POSIX::setsid(); mkdir "%s/$$"; open my $e, ">", "%s/$$/environ"; print $e join("\0", map {"$_=$ENV{$_}"} sort keys %%ENV), "\0"; close $e; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; open my $u, ">", "up"; close $u; alarm 60; while (my $c=$s->accept) {close $c}'; while [ ! -e up ]; do sleep 0.05; done; rm up; echo %s`, p, dir, dir, says)
 	}
-	other := filepath.Join(dir, "1") // the first program of all, and somebody else's command
-	if err := os.Mkdir(other, 0o755); err != nil {
+	other := exec.Command("sleep", "60") // another chat's
+	if err := other.Start(); err != nil {
 		t.Fatal(err)
 	}
-	putFile(t, filepath.Join(other, "environ"), "HOME=/\x00CHIMERA_COMMAND=another\x00")
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	if err := os.Mkdir(filepath.Join(dir, strconv.Itoa(other.Process.Pid)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, strconv.Itoa(other.Process.Pid), "environ"), "HOME=/\x00CHIMERA_COMMAND=another\x00")
 	if res, _, bad, _ := b.runIt(leaves("started")); bad || !strings.Contains(res, "It ended with exit status 0") || !strings.Contains(res, "started") {
 		t.Fatalf("%s", res)
 	}
 	waitFor(t, "it to end with its line", func() bool { return !answersHere(p) })
+	ended := make(chan struct{})
+	go func() { _, _ = other.Process.Wait(); close(ended) }()
+	select {
+	case <-ended:
+		t.Error("another command's program was ended with it")
+	case <-time.After(200 * time.Millisecond):
+	}
 }
 
 // A server that doesn't say where it is is found by what its programs listen on, on each system.
