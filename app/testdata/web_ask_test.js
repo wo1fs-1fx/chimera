@@ -19,7 +19,7 @@ const once = ctx.askHTML({ id: "a2", title: "Send it?", yes: "Send it" }, false)
 check("one asked each time has two", (once.match(/data-ask=/g) || []).length === 2 && once.includes(">Send it</button>"), once);
 check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);
-check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show all 2</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
+check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show them all</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
 
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.

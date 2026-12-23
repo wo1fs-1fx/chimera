@@ -550,9 +550,17 @@ func picTo(p string) string {
 
 // tidyRuns joins runs that look alike and makes each stretch of space one.
 func tidyRuns(runs []mdRun) (out []mdRun) {
+	var last strings.Builder // the words of out's last run, while more may come
+	end := func() {
+		if last.Len() > 0 {
+			out[len(out)-1].text = last.String()
+			last.Reset()
+		}
+	}
 	space := true // before the first word
 	for _, r := range runs {
 		if r.brk {
+			end()
 			if n := len(out); n > 0 && !out[n-1].brk {
 				out[n-1].text = strings.TrimRight(out[n-1].text, " ")
 				out = append(out, r)
@@ -561,6 +569,7 @@ func tidyRuns(runs []mdRun) (out []mdRun) {
 			continue
 		}
 		if r.pic != "" {
+			end()
 			out, space = append(out, r), false
 			continue
 		}
@@ -580,16 +589,18 @@ func tidyRuns(runs []mdRun) (out []mdRun) {
 			continue
 		}
 		if n := len(out); n > 0 && !out[n-1].brk && out[n-1].pic == "" {
-			p := &out[n-1]
-			same := *p
+			same := out[n-1]
 			same.text = r.text
-			if same == r || strings.TrimSpace(r.text) == "" && p.link == "" && !p.code {
-				p.text += r.text
+			if same == r || strings.TrimSpace(r.text) == "" && same.link == "" && !same.code {
+				last.WriteString(r.text)
 				continue
 			}
 		}
+		end()
 		out = append(out, r)
+		last.WriteString(r.text)
 	}
+	end()
 	for n := len(out); n > 0 && out[n-1].brk; n-- {
 		out = out[:n-1]
 	}

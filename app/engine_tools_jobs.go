@@ -800,7 +800,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 			} else {
 				files[low] = true
 			}
-			j.walk, j.held = ts.set >= toolSetSite && isPageFile(j.SaveAs), ts.webBefore || ts.webSeen
+			j.walk, j.held = ts.set >= toolSetSite && isPageFile(j.SaveAs), ts.holdsPages()
 		}
 		jobs = append(jobs, j)
 	}
@@ -1028,6 +1028,11 @@ func (ts *toolSet) jobTarget(j *remoteJob, p string) error {
 	dst, err := saveTarget(root, rel, false)
 	if err != nil {
 		return err
+	}
+	if ts.set >= toolSetDesk {
+		if why := ts.closedHere(dst); why != "" {
+			return errors.New(why)
+		}
 	}
 	if other := caseTwin(dst); other != "" {
 		return fmt.Errorf("there's `%s` beside it, whose name differs only in capitals", other)

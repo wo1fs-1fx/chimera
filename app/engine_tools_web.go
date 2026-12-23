@@ -46,7 +46,7 @@ func webLinksIn(msgs []ChatMessage) map[string]bool {
 		}
 		for _, r := range m.toolRounds() {
 			for _, c := range r.Calls {
-				if (c.Name == "web_search" || c.Name == "read_url") && !c.Error {
+				if (c.Name == "web_search" || c.Name == "read_url" || c.Name == "computer" && strings.HasPrefix(c.Result, pastedWords)) && !c.Error {
 					add(c.Result)
 				}
 			}

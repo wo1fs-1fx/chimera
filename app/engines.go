@@ -113,6 +113,9 @@ type EngineSpec struct {
 	// as a pair's server starts (launch), for that start alone.
 	Env     []string `json:"-"`
 	pairEnd func()
+
+	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
+	Ollama *ollamaChatRun `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -356,6 +359,10 @@ func (s EngineSpec) thinkingOn(level string) bool {
 
 // thinkingFields turns a thinking level into the request's fields.
 func (s EngineSpec) thinkingFields(level string, body map[string]any) {
+	if s.Ollama != nil {
+		s.Ollama.think(level, body)
+		return
+	}
 	if len(s.Thinking) == 0 {
 		return
 	}
@@ -389,8 +396,7 @@ type engine struct {
 	external  bool
 	modelPath string
 	cmd       *exec.Cmd
-	watch     *exec.Cmd // kills the server if Chimera dies first
-	watchPipe *os.File  // its end of the watchdog's pipe
+	watch     *childWatch // stops the server if Chimera dies first
 	exited    chan struct{}
 	settled   chan struct{} // closed once the server's exit has been recorded (after exited)
 	readyIn   time.Duration
@@ -443,6 +449,7 @@ type EngineManager struct {
 	logs string
 	sets string // engine-settings.json: what the chat's Context slider set
 
+	turned    nudge // one has started or stopped (idleLoop)
 	mu        sync.Mutex
 	specs     []EngineSpec
 	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
@@ -469,6 +476,9 @@ type EngineManager struct {
 	rereadAt map[string]time.Time
 	// turns: one reply at a time on each server, and on the versions of one model (turnLocked).
 	turns map[string]chan struct{}
+	// ollama is the models in Ollama that chats with tools use, apart from the engines, by the ids they have
+	// as one (ollama_tools.go).
+	ollama map[string]*engine
 }
 
 // blindStart is why a start's projector didn't work (EngineManager.blind). unread: its file
@@ -616,6 +626,9 @@ func (m *EngineManager) Ports() map[int]bool {
 }
 
 func (m *EngineManager) getLocked(id string) (*engine, bool) {
+	if name, ok := ollamaEngineModel(id); ok {
+		return m.ollamaLocked(name)
+	}
 	m.reloadLocked()
 	for _, s := range m.specs {
 		if s.ID != id {
@@ -1348,6 +1361,8 @@ func (m *EngineManager) Sees(id string) (bool, string) {
 	adopted := e.status == "ready" && e.external && e.starting == nil && !e.callingOff
 	m.mu.Unlock()
 	switch {
+	case spec.Ollama != nil:
+		return spec.Ollama.Sees, ""
 	case spec.Vision == "":
 		return false, ""
 	case !spec.toolsOn():
@@ -1781,6 +1796,9 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // here, and what it can't start beside stops, once it has written what it's writing (inItsWay). It
 // ends early, with ctx's error, if ctx does.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
+	if _, ok := ollamaEngineModel(id); ok {
+		return nil // Ollama finds its own room, as for its other chats
+	}
 	name := m.Name(id)
 	for _, oid := range m.idleLeft(id, lent && m.app.separateGPU()) {
 		if status != nil {
@@ -2146,6 +2164,7 @@ func (m *EngineManager) finishStart(e *engine, c startClaim, status func(string)
 // network hears at once what this computer lends now, since an engine that runs
 // has the GPU (node.go).
 func (m *EngineManager) changed() {
+	m.turned.give() // idleLoop has another one to watch
 	m.app.notify()
 	if m.app.node != nil {
 		m.app.node.interruptPoll()
@@ -2297,6 +2316,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		}
 		m.app.comfyLetGo(ctx, say) // ComfyUI may hold the card since its last picture (gpu_letgo.go)
 	}
+	m.app.comfy.LetGo(say) // Chimera's own, up and idle: an engine takes what memory there is (comfy.go)
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)
@@ -2563,11 +2583,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		return false, fmt.Errorf("couldn't start %s: %v", spec.Name, err)
 	}
 	exited, settled := make(chan struct{}), make(chan struct{})
-	watch, pipe := startWatchdog(cmd.Process.Pid)
+	watch := startWatchdog(cmd, "")
 	// Recorded before anything waits for it, so a server that exits at once (another engine
 	// holding InferSSD's device lock, say) is still seen to have ended.
 	m.mu.Lock()
-	e.cmd, e.exited, e.settled, e.watch, e.watchPipe, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, pipe, false, model, spec.context()
+	e.cmd, e.exited, e.settled, e.watch, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, false, model, spec.context()
 	e.proj, e.sees, e.seesWhy, e.asked = proj, false, projWhy, "" // it sees once it says so (GET /props, below)
 	m.mu.Unlock()
 	go func() {
@@ -2613,10 +2633,8 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			if !starting { // a start that ends says how it went itself (finishStart, or launch's start again without its projector)
 				e.typed = false // a server that ended isn't a start from typing any more
 			}
-			if e.watch != nil && e.watch.Process != nil {
-				_ = e.watch.Process.Kill()
-			}
-			e.watch, e.watchPipe = nil, nil
+			e.watch.stop()
+			e.watch = nil
 		}
 		m.mu.Unlock()
 		if key != "" {
@@ -2641,9 +2659,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		m.mu.Unlock()
 		if own {
 			m.app.notify()
-			if w != nil && w.Process != nil {
-				_ = w.Process.Kill() // so it can't later signal a group whose number was reused
-			}
+			w.stop() // so it can't later signal a group whose number was reused
 			_ = interruptGroup(cmd)
 			select {
 			case <-exited:
@@ -3048,9 +3064,7 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Unlock()
 	m.changed()
 	if !already { // another stop under way has signalled it: a second Ctrl-C cuts InferSSD's stop short
-		if watch != nil && watch.Process != nil {
-			_ = watch.Process.Kill() // so it can't later signal a group whose number was reused
-		}
+		watch.stop()            // so it can't later signal a group whose number was reused
 		_ = interruptGroup(cmd) // a server shuts down cleanly on Ctrl-C
 		select {
 		case <-exited:
@@ -3101,13 +3115,12 @@ var stopAllWait = 25 * time.Second
 
 // idleLoop stops servers nobody has used for a while: they hold a lot of memory.
 func (m *EngineManager) idleLoop() {
-	t := time.NewTicker(30 * time.Second)
-	defer t.Stop()
 	for {
 		select {
 		case <-m.app.quit:
 			return
-		case <-t.C:
+		case <-m.turned.C():
+		case <-time.After(m.untilIdle()): // pace.go
 		}
 		m.mu.Lock()
 		var stop []string
@@ -3195,12 +3208,18 @@ type engineRun struct {
 	// ReadWeb: the chat had something from the web before this reply (readTheWeb), so
 	// check_page keeps pages to their own folder and code libraries (web_guard.go).
 	ReadWeb bool
+	// ReadPast: it had something from past its folder (readPast): the same for pages.
+	ReadPast bool
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
+	// Newest is their newest message alone, for what a model in Ollama says it did (ollama_slips.go).
+	Newest string
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
+	// NoWeb: the chat is kept off the web (Session.NoWeb), for a model in Ollama with tools.
+	NoWeb bool
 	// For another computer's step (node.go): Lent words what it says without this
 	// computer's folders, MaxTokens caps the reply, thinking included (the asker's
 	// longest reply; 0: as the engine allows), and Sampling goes with each request
@@ -3666,7 +3685,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if run.Lent {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window.", spec.Name, fmtK(window))}
 		}
-		if spec.Grows {
+		if spec.Grows || spec.Ollama != nil {
 			return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, the biggest this model has here. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(window))}
 		}
 		return genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window. Raise Context under the message box, or start a new chat.", spec.Name, fmtK(window))}
@@ -3716,7 +3735,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1)}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3802,7 +3821,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		predSecs float64
 		pickUps  int  // times it filled its room while still thinking and went on (pickup.go)
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
+		carry    = carryOnNote
 	)
+	loop := newOllamaLoop(spec, run.Newest) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
@@ -3814,14 +3835,17 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if pickUps > 0 {
 			addNote(pickUpNote(pickUps))
 		}
-		if carried {
-			addNote(carryOnNote)
+		if carried && carry != "" {
+			addNote(carry)
+		}
+		for _, s := range loop.notes(part, run.MaxTokens, written) {
+			addNote(s)
 		}
 		final.Tokens = written
 		if predSecs > 0 {
 			final.TokPerSec = round2(float64(predN) / predSecs)
 			if m.app.perf != nil { // its speed here, which a lent engine is weighed by (node.go)
-				m.app.perf.Record(enginePrefix+id, ChatStats{EvalCount: predN, EvalDuration: int64(predSecs * 1e9)})
+				m.app.perf.Record(spec.perfKey(), ChatStats{EvalCount: predN, EvalDuration: int64(predSecs * 1e9)})
 			}
 		}
 		final.ThinkSecs = part.thinkSecs
@@ -3850,7 +3874,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		return grew, nil
 	}
 	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
-	runCall := func(c engineCall, told bool) (ToolCall, bool) {
+	runCall := func(ctx context.Context, c engineCall, told bool) (ToolCall, bool) {
+		if call, same := loop.again(c); same { // made before, with nothing changed since
+			return call, ctx.Err() == nil
+		}
 		vision := ""
 		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
 			if vm, ok := m.app.describeModel(); ok {
@@ -3862,7 +3889,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		t0 := time.Now()
 		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
-		result, shown, bad := ts.run(rctx, c.name, c.args)
+		result, shown, bad := ts.run(ctx, c.name, c.args)
 		ts.room = max(ts.room-estimateTokens(result), 1)
 		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
 			if ts.lastSaved == nil {
@@ -3870,8 +3897,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			ts.lastSaved[p] = sum
 		}
-		return ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Undo: ts.lastUndo}, rctx.Err() == nil
+		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow, Undo: ts.lastUndo}
+		loop.did(call)
+		return call, ctx.Err() == nil
 	}
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {
@@ -3880,20 +3909,47 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if spec.ModelName != "" {
 			body["model"] = spec.ModelName
 		}
-		if tools {
+		if tools && !loop.over() {
 			body["tools"] = toolDefs
 		}
 		for k, v := range run.Sampling {
 			body[k] = v
 		}
 		spec.thinkingFields(run.Thinking, body)
-		early := &earlyCalls{run: func(c engineCall) (ToolCall, bool) { return runCall(c, false) }}
+		early := &earlyCalls{}
+		ectx, callOff := context.WithCancel(rctx)
+		early.run = func(c engineCall) (ToolCall, bool) { return runCall(ectx, c, false) }
 		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit, early.complete)
+		if failed != nil { // a question still open is over with it: a yes would come too late
+			callOff()
+		}
 		ran := early.wait() // calls that handed work over, run while it wrote the rest (engine_early.go)
+		callOff()
 		if len(ran) > 0 && (failed != nil || rctx.Err() != nil) {
 			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}}) // done all the same
 			if failed == nil {
 				return finish(enginePart{})
+			}
+		}
+		if part.tooLong && rctx.Err() == nil && loop.mayCut(len(rounds)) {
+			// Ollama counted more in the window than Chimera had: it goes once more with less in it, the
+			// earlier replies' and rounds' results and thinking taken out and the newest results cut.
+			small, a := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
+			cut, b := cutNewest(rounds)
+			smallExtra, c := compactRounds(cut, pics)
+			if saved := a + b + c; saved > 0 {
+				msgs, rounds, extra = small, cut, smallExtra
+				send := msgs
+				if note != "" {
+					send = withModelNote(msgs, note, line)
+				}
+				base = engineMessages(send, tools, pics)
+				sentEst -= saved
+				madeRoom++
+				roomSaved += saved
+				loop.forget()
+				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
+				continue
 			}
 		}
 		if failed != nil {
@@ -3914,30 +3970,57 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if round == 0 {
 			final.WaitSecs = part.waitSecs
 		}
-		if len(part.calls) == 0 || !tools || rctx.Err() != nil {
+		if len(part.calls) == 0 || !tools || loop.over() || rctx.Err() != nil {
 			// It stopped after its thinking with no call and no answer (Dec 21 2026: Qwen3.8 Flash Next
 			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
-			if tools && !run.Lent && !carried && rctx.Err() == nil && part.finish != "length" &&
-				strings.TrimSpace(part.content) == "" && strings.TrimSpace(part.thinking) != "" {
+			thought := strings.TrimSpace(part.thinking) != ""
+			// Or, in Ollama, it said it can't look, without trying, or that it changed what it didn't (ollama_slips.go).
+			cant, claim := loop.saidItCant(part.content), ""
+			if loop != nil && !loop.claimed {
+				claim = loop.claimsMore(part.content)
+			}
+			if tools && !run.Lent && (!carried || claim != "") && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
+				(cant || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
 				line, now := carryOnLine(part.thinking), part.prompt
+				switch {
+				case claim != "":
+					line, loop.claimed = loop.claimLine(claim, kit.list()), true
+				case cant:
+					line, carry = cantLine(kit.list()), ""
+				case !thought: // a small model's reply can come back with nothing in it at all
+					line, carry = emptyLine(kit.list()), emptyNote
+				}
 				if now <= 0 {
 					now = sentEst
 				}
 				if left := min(budget-written, window-now-512-estimateTokens(line)); left >= 1024 {
-					rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: line}
-					carried = true
+					rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: line}
+					carried = carried || claim == ""
 					emit(genEvent{Type: "round", Round: &rec})
 					extra = append(extra, roundMessagesWith(rec, pics)...)
 					rounds = append(rounds, rec)
 					sentEst = now + roundTokensWith(rec, pics)
 					maxTok = left
+					if claim != "" {
+						status("It says something was changed, and nothing was: having it do it…")
+						continue
+					}
+					if cant {
+						status("It said it can't look: telling it that it can…")
+						continue
+					}
+					if !thought {
+						status("Its reply came back empty: asking it once more…")
+						continue
+					}
 					status("It stopped after its thinking, with nothing done: asking it to carry on…")
 					continue
 				}
 			}
 			// It filled the room it had while still thinking: it sums up what it had worked
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
-			if pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" {
+			if pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" ||
+				loop != nil && run.MaxTokens > 0 && written >= run.MaxTokens-16 { // the longest reply set in Settings stopped it: the person's to raise
 				return finish(part)
 			}
 			now := part.prompt // what was sent, as its server counts it
@@ -3992,7 +4075,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.room = max(ts.room-estimateTokens(c.Result), 1)
 		}
 		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
-			call, ok := runCall(c, true)
+			call, ok := runCall(rctx, c, true)
 			if !ok {
 				break // Stop: the calls that finished are kept with the round
 			}
@@ -4046,14 +4129,28 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				sentEst -= saved
 				madeRoom++
 				roomSaved += saved
+				loop.forget()
 				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
 				maxTok = min(budget-written, window-used-512)
 			}
 		}
 		if maxTok < 1024 {
 			// After the reply's other notes (its pictures', say), not in their place.
-			addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on.", spec.Name))
+			if loop != nil && run.MaxTokens > 0 && window-used-512 >= 1024 {
+				addNote(fmt.Sprintf("%s reached the longest reply set in Settings (%s tokens, thinking included) before it answered. Ask it to go on, or allow a longer reply in Settings.", spec.Name, fmtK(run.MaxTokens)))
+			} else {
+				addNote(fmt.Sprintf("%s ran out of room before it answered: its tool calls filled the room this reply had. %s, or ask it to go on.", spec.Name, spec.moreRoom()))
+			}
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
+		}
+		// A model in Ollama that's going in circles is asked for its last word, without tools (ollama_slips.go).
+		if line := loop.after(); line != "" {
+			rec := ToolRound{PickUp: line}
+			emit(genEvent{Type: "round", Round: &rec})
+			extra = append(extra, roundMessagesWith(rec, pics)...)
+			rounds = append(rounds, rec)
+			sentEst += roundTokensWith(rec, pics)
+			reading = "It's going in circles: having it answer with what it has…"
 		}
 		phased(readPhase, reading)
 	}
@@ -4095,6 +4192,7 @@ type enginePart struct {
 	predN               int
 	tokPerSec           float64
 	waitSecs, thinkSecs float64
+	tooLong             bool // Ollama refused the chat: it doesn't fit the window (askOllama)
 }
 
 type engineCall struct {
@@ -4108,6 +4206,9 @@ type engineCall struct {
 // adopted says the reply began on a server started outside Chimera. complete is told of each call as the
 // next one begins, which is when it has been written to its end.
 func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
+	if spec.Ollama != nil {
+		return m.askOllama(ctx, spec, body, status, emit)
+	}
 	var part enginePart
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))

@@ -97,12 +97,15 @@ type UIState struct {
 	Network  NetworkView   `json:"network"`
 	Hosting  HostingView   `json:"hosting"`
 	Settings SettingsView  `json:"settings"`
-	Asks     []askRow      `json:"asks,omitempty"` // chats whose model waits for the person's answer (permit.go)
+	Asks     []askRow      `json:"asks,omitempty"`     // chats whose model waits for the person's answer (permit.go)
+	Commands []commandView `json:"commands,omitempty"` // servers models left running (command_left.go)
 	DataDir  string        `json:"data_dir"`
 	Profile  DeviceProfile `json:"profile"`
 	Catalog  CatalogView   `json:"catalog"`
 	Help     []HelpItem    `json:"help"`
 	Helper   HelperView    `json:"helper"` // Hydra 1.0, the helper model (helper_share.go)
+	// Reminders are the computer tool's to come, and any the system couldn't show (reminders.go).
+	Reminders []reminderView `json:"reminders,omitempty"`
 	// MadeHeads are the Heads installed here that the Head maker made (it can open them again).
 	MadeHeads []string `json:"made_heads"`
 	// Engines are this computer's own models outside Ollama (engines.go): only its own chats use them.
@@ -123,10 +126,14 @@ type UIState struct {
 	// ChatNoteTokens: what Chimera's own system message to an Ollama chat (or one on another
 	// computer's model) takes before your notes: the page's context breakdown.
 	ChatNoteTokens int `json:"chat_note_tokens"`
+	// OllamaTools: the tools a new chat with a model in Ollama here would get, with them on (ollama_tools_chat.go).
+	OllamaTools *OllamaToolsView `json:"ollama_tools,omitempty"`
 	// Assets: what can be made for games now, and how much is on the shelf (assets.go).
 	Assets AssetsView `json:"assets"`
 	// Edit3D: whether a chat's 3D models can be edited by hand here, in Chimera3D Studio (edit3d.go).
 	Edit3D Edit3DView `json:"edit3d"`
+	// Updates: a newer Chimera than some computer here runs, and how it goes (update_api.go).
+	Updates UpdatesView `json:"updates"`
 }
 
 // AssetsView is what Chimera can make for a game, and which computers would make it.
@@ -174,6 +181,8 @@ func (a *App) buildState() UIState {
 		},
 		DataDir:    a.dataDir,
 		Asks:       a.gens.asking(),
+		Commands:   a.commands.views(),
+		Reminders:  a.reminderList().views(time.Now()),
 		Profile:    a.profile(),
 		Help:       []HelpItem{},
 		MadeHeads:  a.tools.MadeHeads(),
@@ -190,7 +199,8 @@ func (a *App) buildState() UIState {
 		s.MemoryEntries, s.NotesTokens = len(mem), notesTokens(ChatNotes{Memory: mem})
 	}
 	s.ChatNoteTokens = estimateTokens(chatSystemNoteFor(&ChatStart{}, a.webOn())) + 64
-	s.Ollama.Models = a.annotate(s.Ollama.Models)
+	s.Ollama.Models, s.Ollama.Known = a.annotate(s.Ollama.Models), a.annotate(s.Ollama.Known)
+	s.OllamaTools = a.ollamaToolsView(s.Ollama.Models)
 	_, noTurn := a.turntableBlender()
 	picture, mesh, character, computers := assetAbilities(a.assetMakers(pluginScope{}))
 	s.Assets = AssetsView{Picture: picture, Mesh: mesh && noTurn == "", Character: character, Computers: computers, Shelf: len(a.shelf.List())}
@@ -238,6 +248,7 @@ func (a *App) buildState() UIState {
 		}
 	}
 	s.Helper = a.helperView(s.Ollama.Models, snap, cfg.Joined())
+	s.Updates = a.updates.view(snap)
 	return s
 }
 

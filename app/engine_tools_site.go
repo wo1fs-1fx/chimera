@@ -59,7 +59,7 @@ func (ts *toolSet) checkSite(ctx context.Context, a toolArgs) (string, string, b
 	if len(pages) == 0 {
 		return "There's no .html page in the chat's folder to walk through.", couldnt + ": there are none", true
 	}
-	s := walkSite(ctx, ts.folder, pages, ts.webBefore || ts.webSeen, ts.say)
+	s := walkSite(ctx, ts.folder, pages, ts.holdsPages(), ts.say)
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped walking through the pages", true
 	}

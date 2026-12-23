@@ -196,8 +196,10 @@ def the_page(start, base, url, work, bundle, old):
     check('its program runs behind it, with the line', run.get('shell') == 'mac' and run.get('port') == base and alive(run.get('pid', 0)), run)
     check('the page knows the app it is in', a.js('return chimeraApp.kind') == 'mac')
     check('it names itself as Safari does, and Chimera', a.js("return /Version\\/[\\d.]+ Safari\\/605.1.15 Chimera\\//.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)") is True)
-    v = a.js("await new Promise(r => setTimeout(r, 900)); const v = [...document.querySelectorAll('video')]; return [v.length, v.filter(x => !x.paused && x.currentTime > 0).length, ChimeraLogo3D.pickFormat(), document.hidden]")
-    check('the logo moves, or waits while something covers the window', isinstance(v, list) and v[2] == 'hevc' and (v[1] >= 1 or v[3]), v)
+    moves = """const v = [...document.querySelectorAll('video')]; return [v.length, v.filter(x => !x.paused && x.currentTime > 0).length, ChimeraLogo3D.pickFormat(), document.hidden]"""
+    fine = lambda v: v if isinstance(v, list) and v[2] == 'hevc' and (v[1] >= 1 or v[3]) else None
+    v = wait('the logo', lambda: fine(a.js(moves)), 4) or a.js(moves)
+    check('the logo moves, or waits while something covers the window', fine(v) is not None, v)
     w = a.ask('windows')
     check('one window, with a Dock icon', len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 0, w)
 
@@ -246,6 +248,17 @@ def the_page(start, base, url, work, bundle, old):
     a.js("const l = document.createElement('a'); l.href = '/icon-192.png'; l.target = '_blank'; document.body.append(l); l.click(); l.remove()")
     two = wait('a second window', lambda: (lambda w: w if len(w.get('windows', [])) == 2 else None)(a.ask('windows')))
     check("Chimera's own open in a window beside it", two is not None, a.ask('windows'))
+    got = a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts'; f.allow = PAGE_MAY;
+        f.src = (await api('POST', '/api/preview', { html: '<!doctype html><title>A game</title><script>parent.postMessage(document.fullscreenEnabled, "*")<\\/script>' })).url;
+        const said = new Promise(r => addEventListener('message', (e) => { if (e.source === f.contentWindow) r(e.data); }));
+        document.body.append(f); const v = await Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 5000))]); f.remove(); return v""")
+    check("a game's own full-screen button works", got is True, got)
+    a.outside.clear()
+    a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-modals'; f.srcdoc = '<p>A page</p><script>addEventListener("message", () => print())<\\/script>';
+        document.body.append(f); window.f = f; await new Promise(r => f.onload = r); f.contentWindow.postMessage('go', '*')""")
+    check("a page's Print button works (a test build prints nothing)", wait('it', lambda: a.outside == ['the printer']) is True, a.outside)
+    a.js('window.f.remove()')
+    a.outside[:] = ['https://example.com/a?b=1']
     a.js("location.href = 'https://example.com/away'")
     time.sleep(.4)
     check('the page never leaves', (a.js('return location.href') or '').startswith(f'http://127.0.0.1:{base}/') and len(a.outside) == 1, a.outside)
@@ -270,7 +283,7 @@ def the_page(start, base, url, work, bundle, old):
     a.ask('reopen')
     check('the Dock brings it back', wait('it back', lambda: a.ask('windows')['shown']) is True and wait('the program told', lambda: not get(base, '/api/work').get('hidden')) is True)
     a.js('window.before = 1')
-    os.kill(a.ask('page-process')['value'], signal.SIGKILL)
+    os.kill(a.ask('processes')['page'], signal.SIGKILL)
     check('a page that crashes comes back', wait('it back', lambda: a.js("return typeof S !== 'undefined' && S && S.version ? String(window.before) : ''") == 'undefined', 15) is True)
 
     print_('A program that stops by itself')
@@ -347,6 +360,29 @@ def an_older_one(start, base, url, work, bundle, old):
     check('told to end, it ends', f.ended() == 0 and f.run().get('ended') == 'asked', f.run())
 
 
+def the_mouse(start, base, url, work, bundle, old):
+    """By itself, once the others have ended: WebKit asks its app for the mouse only for the window in front, and a
+    quiet window is that on some runs and not on others. When it never is, nothing was tried."""
+    print_('A game that looks around with the mouse')
+    a = start('mouse', base + 50)
+    a.ready()
+    got = ''
+    for _ in range(5):
+        a.ask('seen on')
+        time.sleep(.3)
+        got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
+            try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
+            return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 1500))])""")
+        if a.outside or got != 'no':
+            break
+        a.ask('seen off')
+    if got == 'no' and not a.outside:
+        print_("  --   it takes hold of the mouse: not tried, this quiet window wasn't in front")
+    else:
+        check('it takes hold of the mouse (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.kill()
+
+
 def main():
     app, old = os.path.abspath(sys.argv[1]), (os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None)
     work = tempfile.mkdtemp(prefix='chimera-window-')
@@ -369,13 +405,21 @@ def main():
         except Exception:
             check(part.__name__ + ' ran to its end', False, traceback.format_exc())
 
-    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else [])
+    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else []) + [the_mouse]
     if os.environ.get('PARTS'):
         parts = [p for p in parts if p.__name__ in os.environ['PARTS'].split(',')]
     threads = [threading.Thread(target=one, args=(p,), name=p.__name__) for p in parts]
+    alone = [t for t in threads if t.name == 'the_mouse']
     try:
-        for t in threads: t.start()
-        for t in threads: t.join()
+        for t in threads:
+            if t not in alone: t.start()
+        for t in threads:
+            if t not in alone: t.join()
+        for t in alone:
+            for a in apps:
+                if a.p.poll() is None: a.kill()
+            t.start()
+            t.join()
     finally:
         for a in apps:
             if a.p.poll() is None: a.kill()

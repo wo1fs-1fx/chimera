@@ -30,9 +30,10 @@ import (
 )
 
 const (
-	writeMax        = 2 << 20 // bytes one write may hold
-	writesMax       = 200     // writes in one reply
-	writeHistoryMax = 400     // versions kept for one folder; the oldest go first
+	writeMax        = 2 << 20   // bytes one write may hold
+	writeOldMax     = 256 << 20 // and the biggest file one may replace or add to
+	writesMax       = 200       // writes in one reply
+	writeHistoryMax = 400       // versions kept for one folder; the oldest go first
 )
 
 func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool) {
@@ -109,6 +110,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		if !st.Mode().IsRegular() {
 			return fmt.Sprintf("`%s` can't be written: there's a folder or a link by that name.", rel), "Couldn't write " + shownP, true
 		}
+		if st.Size() > writeOldMax { // its old version is kept first, and read for it
+			return fmt.Sprintf("`%s` is there and holds %s, too much for Chimera to keep its old version, so it wasn't changed. Use another name.", rel, humanBytes(st.Size())), "Didn't write " + shownP + ": too big a file is there", true
+		}
 		if old, err = os.ReadFile(dst); err != nil {
 			return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP, true
 		}
@@ -149,7 +153,14 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		data = doc.data
 	}
 	if mode == "append" && exists {
-		data = append(append([]byte(nil), old...), data...)
+		if ts.set >= toolSetDesk {
+			data = []byte(onItsOwnLine(old, content))
+		}
+		if ts.set >= toolSetDesk && givesAllOfIt(old, content) { // the whole file again, with something more: not twice
+			mode, data = "replace", []byte(content)
+		} else {
+			data = append(append([]byte(nil), old...), data...)
+		}
 	}
 	if exists && string(old) == string(data) {
 		ts.left(to.file, data)
@@ -282,7 +293,7 @@ func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
 func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + askName(filepath.Base(outside)), make: true})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + thisFile, make: true})
 		if err != nil {
 			return to, err.Error(), "Couldn't write `" + pl.name + "`" + whyShown(err), true
 		}

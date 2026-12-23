@@ -176,11 +176,11 @@ func (c *capWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// macConvertProfile is the fence a Mac's converters run in: a script's (macScriptProfile), and room for the
-// temporary files sips makes of its own.
+// macConvertProfile is the fence a Mac's converters run in: a script's (macScriptProfile), and the temporary files
+// sips makes of its own, which it names ".109AECA6-083E-4AA2-AD48-5BFCEC725307-g9Oo".
 func macConvertProfile(tool, dir string) string {
 	return macScriptProfile(tool, dir) + `
-(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/[^/]*$"))`
+(allow file-read* file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/T/[.]?[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+-[0-9A-F]+(-[A-Za-z0-9]+)?$"))`
 }
 
 // in is the i-th file it's made from, as the programs get it: a copy in their folder, which takes no room or time

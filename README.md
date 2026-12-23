@@ -2,7 +2,7 @@
   <img src="chimera_icon.png" width="110" alt="Chimera: three metal triangles on dark grey">
 </p>
 
-<h1 align="center">Chimera 1.2.0</h1>
+<h1 align="center">Chimera 1.3.0</h1>
 
 <p align="center">
   <b>Split the task, not the model.</b><br>
@@ -18,13 +18,14 @@
 
 ## What it does
 
-Chimera is a free app for Mac, Windows and Linux. It links computers running [Ollama](https://ollama.com) into one shared **pool**, like a render farm for AI.
+Chimera is a free app for Mac, Windows and Linux. It runs AI models on your own computer, and links computers into one shared **pool**, like a render farm for AI.
 
 - **Lend** your computer when you like, and earn credits.
 - **Ask** a question in Chat. The best model the pool has free answers it.
 - **Split big jobs.** A long task runs its steps on several computers at once, then combines them.
-- **Share tools.** An image maker or Blender on one computer works for everyone. Chimera calls these **Heads**.
+- **Share tools.** An image maker, a tool that turns a picture into a 3D model, or Blender on one computer works for everyone. Chimera calls these **Heads**.
 - **Make games, apps and websites** from tested starting points, and play them right in the chat.
+- **Let a model work on your computer.** It can read a folder you name, make a spreadsheet, sort your downloads or run a script, and asks you before it touches anything outside its chat's own folder.
 - **Bring your own big model** that runs outside Ollama and hand it your files, or run one too big for a single Mac on two joined by a cable.
 
 > [!IMPORTANT]
@@ -36,7 +37,7 @@ Chimera is a free app for Mac, Windows and Linux. It links computers running [Ol
 
 ## Get started
 
-You need [Ollama](https://ollama.com/download) installed and open.
+Chimera is the only thing to download. [Ollama](https://ollama.com), which runs most of its models, is inside the Mac app, and Chimera fetches it by itself on Windows and Linux. If you have Ollama already, Chimera uses yours, with the models you have.
 
 **1. Download** the file for your computer from the [latest release](https://github.com/wo1fs-1fx/chimera/releases/latest).
 
@@ -58,7 +59,9 @@ You need [Ollama](https://ollama.com/download) installed and open.
 
 **6. Add more computers.** Repeat on each one. On the same Wi-Fi they find each other. Press **Connect** on **Network** to lend.
 
-Chimera keeps running after you close its window. **Settings → Quit Chimera** stops it.
+Chimera keeps running after you close its window, so it goes on lending. **Settings → Quit Chimera** stops it (on a Mac, **⌘Q** does too).
+
+Built a newer Chimera, or changed it? Put it on one computer, and **Network** offers it to your others: one click updates them ([how](docs/guide.md#updating)).
 
 ## Long tasks
 
@@ -87,4 +90,4 @@ cd app
 go test ./...
 ```
 
-It's one Go program using only the standard library, with a plain HTML, CSS and JavaScript interface. It's meant to be copied and changed: start with [app/README.md](app/README.md).
+It's one Go program using only the standard library, with a plain HTML, CSS and JavaScript interface, and a small window program around it on a Mac and on Linux. It's meant to be copied and changed: start with [app/README.md](app/README.md).

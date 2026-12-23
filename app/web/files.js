@@ -11,7 +11,7 @@ function undosHTML(calls) {
   return calls.map((c) => {
     const undone = undoState.undone.has(c.undo);
     if (!undone && !undoState.open.has(c.undo)) return ""; // it can't be undone any more
-    return `<div class="file-card">${chi("folder")}<span class="file-name">${toolLineHTML(c.shown || "Changed files")}`
+    return `<div class="file-card${undone ? " done" : ""}">${chi("folder")}<span class="file-name">${toolLineHTML(c.shown || "Changed files")}`
       + (undone ? `<span class="file-size"> · ${esc(undoState.words[c.undo] || "undone")}</span></span></div>`
         : `</span><button type="button" class="btn small quiet" data-undo="${esc(c.undo)}" title="Puts back what hasn't been changed since">Undo</button></div>`);
   }).join("");

@@ -57,12 +57,22 @@ type App struct {
 	styles        *StyleStore    // the style lab's rounds and grades (styles.go)
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
+	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
+	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
+	comfy         *ComfyUI       // Chimera's own ComfyUI, for the Heads that make 3D models through it (comfy.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
+	hubWatch      nudge          // tells staleHubWatch that the network, or the way to it, changed (pace.go)
+	hubMoved      atomic.Bool    // this computer slept or is on another network: the hub is looked for at once
+	commands      commandStore   // commands models left running: servers (command_left.go)
+	scriptPy      scriptPython   // Chimera's own Python for scripts (script_python.go)
+	reminders     reminderStore  // the computer tool's reminders (reminders.go)
+	askPics       askPictures    // pictures in open questions (ask_picture.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
+	apps          *AppStore      // the person's other apps a model may use as tools (apps.go)
 
 	muxOnce sync.Once
 	mux     *http.ServeMux // the interface's routes, shared by the local and phone listeners
@@ -75,10 +85,13 @@ type App struct {
 
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
+	revs  revs     // what changed of all that a window asks for by itself (revs.go)
+	live  liveFeed // and the state, in the parts that changed (live.go)
 
 	// This process as the one that runs here (instance.go, shell.go, resume.go, work.go).
 	holdsFolder  bool         // it holds the data folder's lock and writes running.json (main does; tests don't)
 	shell        *shellLine   // the window program that started it, if one did
+	own          ownWindow    // the one on Linux, which runs beside it (linux_window.go)
 	resume       *resumeState // what the copy it took the place of was doing
 	runMu        sync.Mutex
 	runNote      runFile      // running.json as last written
@@ -115,9 +128,11 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.ollama = NewOllamaMonitor(a, url)
 	a.node = NewNode(a)
 	a.sessions = NewSessionStore(dataDir)
+	a.sessions.revs = &a.revs
 	a.gens = NewGenManager(a)
 	a.charactersTurn = make(chan struct{}, 1)
 	a.shelf = newShelf(dataDir)
+	a.shelf.revs = &a.revs
 	a.tasks = NewTaskManager(a)
 	a.perf = NewPerfStore(dataDir)
 	a.jobPace = NewJobPaceStore(dataDir)
@@ -128,11 +143,15 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.memory = NewMemoryStore(dataDir)
 	a.skills = NewSkillStore(a, dataDir)
 	a.styles = NewStyleStore(dataDir)
+	a.styles.revs = &a.revs
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
+	a.comfy = NewComfyUI(a)
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
 	a.grants = NewGrantStore(dataDir)
+	a.updates = NewUpdater(a)
+	a.apps = NewAppStore(a, dataDir)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -171,9 +190,13 @@ func (a *App) Start() {
 	// go into the heads folder before the first look for Heads.
 	installBuiltinHeads(a.dataDir)
 	go a.tools.loop()
+	if a.holdsFolder {
+		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
+	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
+	a.apps.Start() // the person's other apps, for the tools a chat starts with (apps.go)
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
 	a.skills.installBuiltins()
@@ -181,6 +204,9 @@ func (a *App) Start() {
 	// The Heads the picture and 3D installs put in, brought up to date once the first scan
 	// has found Python (asset_tools.go).
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
+	go a.updates.Start()
+	time.AfterFunc(time.Minute, a.tidyCommandCache)
+	go a.remindLoop()
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()
@@ -302,10 +328,7 @@ func (a *App) ensureOwner() {
 // rather than two. Closed hosts (invite code required) are left alone, in both
 // directions. It stops when this hub stops.
 func (a *App) mergeLoop(h *Hub) {
-	delay := 3 * time.Second
-	for {
-		time.Sleep(delay)
-		delay = 20 * time.Second
+	for h.waitMerge() { // pace.go
 		a.hubMu.Lock()
 		cur := a.hub
 		a.hubMu.Unlock()
@@ -363,22 +386,20 @@ func pickMergeTarget(me hostStanding, nets []DiscoveredNet) *DiscoveredNet {
 // never where a device rests. In a network it doesn't host, it moves to the hub's Tailscale
 // address when both computers have Tailscale (preferTailscale), and when the hub hasn't
 // answered for a while it looks for it at its other addresses, the pool address and on
-// this Wi-Fi, again every half-minute (findHubAgain, hub_reach.go): it never leaves the
+// this Wi-Fi, again every half-minute, later every two (findHubAgain, hub_reach.go): it never leaves the
 // network or hosts one of its own for that. A device that's neither in a network nor
 // hosting (its launch-time attempt failed, or the person left one) retries autoPool every
 // half-minute.
 func (a *App) staleHubWatch() {
 	var lastFix, lastLook, lastTailscale time.Time
-	said := false // "can't reach it, staying in it" logged since it was last reached
-	for {
-		select {
-		case <-a.quit:
-			return
-		case <-time.After(watchTick):
+	said := false                                                    // "can't reach it, staying in it" logged since it was last reached
+	for a.waitWatch(a.watchRest(lastFix, lastLook, lastTailscale)) { // pace.go
+		if a.hubMoved.Swap(false) {
+			lastLook, lastTailscale = time.Time{}, time.Time{}
 		}
 		cfg := a.config()
 		if !cfg.Joined() && !cfg.Hosting {
-			if time.Since(lastFix) >= 30*time.Second {
+			if time.Since(lastFix) >= autoPoolEvery {
 				lastFix = time.Now()
 				go a.autoPool() // bounded, and a no-op if one is already running
 			}
@@ -396,7 +417,7 @@ func (a *App) staleHubWatch() {
 			}
 			continue
 		}
-		if down < hubLookAfter || time.Since(lastLook) < hubLookEvery {
+		if down < hubLookAfter || time.Since(lastLook) < lookPace(down) {
 			continue
 		}
 		lastLook = time.Now()
@@ -420,16 +441,23 @@ func (a *App) Shutdown() {
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
+		// What's typed in a window that closes with it (update_window.go).
+		a.updates.lastWords,
 		a.phones.stop,
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
+		a.ollama.builtin.stop,
+		a.stopChromes,     // the hidden ones that check pages
+		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
+		a.stopAllCommands, // servers models left running
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()
 	}
 	wg.Wait()
-	time.Sleep(300 * time.Millisecond)
+	a.node.waitGivenBack(2 * time.Second)
 	a.hubMu.Lock()
 	if a.hub != nil {
 		a.hub.Stop()
@@ -445,7 +473,7 @@ func (a *App) Quit() { a.QuitFor("asked") }
 // QuitFor quits Chimera and says why: asked, newer, update, signal or alone (running.json's Ended).
 func (a *App) QuitFor(why string) {
 	a.quitOnce.Do(func() {
-		a.quitWhy = why
+		a.quitWhy = a.updates.endsFor(why)
 		close(a.quit)
 	})
 }
@@ -467,6 +495,7 @@ func (a *App) updateConfig(fn func(*Config)) Config {
 	if err != nil {
 		log.Printf("saving settings: %v", err)
 	}
+	a.hubWatch.give()
 	a.notify()
 	return c
 }
@@ -480,6 +509,15 @@ func (a *App) sysInfo() SysInfo {
 // ---------- change notifications for the interface ----------
 
 func (a *App) notify() {
+	if a.node != nil {
+		signal1(a.node.stirred) // the network may want to hear it (pace.go)
+		a.node.paused.give()
+	}
+	a.notifyPages()
+}
+
+// notifyPages tells the open pages alone: what the network just said isn't news to it.
+func (a *App) notifyPages() {
 	a.subMu.Lock()
 	defer a.subMu.Unlock()
 	for ch := range a.subs {
@@ -495,6 +533,8 @@ func (a *App) subscribe() chan struct{} {
 	a.subMu.Lock()
 	a.subs[ch] = struct{}{}
 	a.subMu.Unlock()
+	a.looked()      // pace.go
+	a.ollama.Kick() // it may not have been looked at for a while (nextLook)
 	return ch
 }
 
@@ -589,6 +629,7 @@ func (a *App) startHostingWith(elected bool) error {
 		h.EnsureAutoJoin(cfg.AutoJoin)
 		h.SetElected(elected)
 		h.SetHelperSource(a.sharedHelper) // hand out this computer's Hydra 1.0
+		h.SetUpdates(cfg.DeviceID, a.updates.store, a.updates.ready, a.updates.mayTake, a.updates.Look)
 		if err := h.Start(); err != nil {
 			a.hubErr = err.Error()
 			a.hubMu.Unlock()

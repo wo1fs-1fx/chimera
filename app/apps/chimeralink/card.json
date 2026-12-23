@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "chimeralink",
+  "name": "ChimeraLink",
+  "what": "sends files or text to other computers near this one",
+  "find": {
+    "mac": {"bundle": ["engineering.chimera.link"], "paths": ["{applications}/ChimeraLink.app"]},
+    "linux": {"paths": ["~/.local/bin/chimeralink"]},
+    "windows": {"paths": ["$LOCALAPPDATA/Programs/ChimeraLink/ChimeraLink.exe"]}
+  },
+  "program": {"mac": "{app}/Contents/MacOS/chimeralink-core", "linux": "{app}", "windows": "{app}"},
+  "home": "person",
+  "answer": {"kind": "text"},
+  "seconds": 240,
+  "params": [
+    {"name": "to", "type": "pick", "from": "computers", "what": "A computer's name.", "also": ["computer", "device", "recipient", "target"]},
+    {"name": "files", "type": "files"},
+    {"name": "text", "type": "words", "also": ["message", "content"]}
+  ],
+  "actions": [
+    {"name": "computers", "what": "those that can be sent to now", "effect": "tells", "also": ["devices", "list", "list_computers"], "run": ["devices", "--json"],
+      "answer": {
+        "each": "{name} ({platform}): {receive}",
+        "words": {
+          "platform": {"macos": "Mac", "linux": "Linux", "windows": "Windows", "other": "computer"},
+          "receive": {"everyone": "asks there first", "trusted": "only takes from computers it trusts", "off": "isn't receiving"}
+        },
+        "none": "No other computer with ChimeraLink is near now. The person may have to open it there.",
+        "key": "id", "by": ["name", "short_id"], "shown": "{name} ({platform}, {short_id})"
+      }},
+    {"name": "send", "what": "files or text to one of them; the person says yes first", "effect": "sends", "needs": ["to"], "one_of": ["files", "text"],
+      "ask": "send {files} {text} to {to}", "yes": "Send it",
+      "run": ["send", "--to", "{to}", {"if": "files", "args": ["{files}"]}, {"if": "text", "args": ["--text", "-"]}],
+      "send": "{text}", "seconds": 240}
+  ]
+}

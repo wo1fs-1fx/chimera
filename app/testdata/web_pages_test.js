@@ -67,6 +67,11 @@ check(!readsWeb(reply([call("write_file", { path: "a.html" })])) && !readsWeb(nu
 const chat = [{ role: "user" }, reply([call("write_file", { path: "a.html" }, { file: "a.html" })]), hits("web"), reply([]), { role: "user" }, reply([call("write_file", { path: "b.html" }, { file: "b.html" })])];
 markHeldPages(chat);
 same(chat.map((x) => !!x._held), [false, false, true, true, true, true], "held from the message that read the web on");
+const files = [{ role: "user" }, reply([call("read_file", { path: "~/x.txt" }, { past: true })]), { role: "user" }, reply([call("write_file", { path: "d.html" }, { file: "d.html" })]), hits("web")];
+markHeldPages(files);
+same(files.map((x) => x._held), ["", "files", "files", "files", "web"], "held after a file from outside the chat's folder, and why");
+h = pagesHTML(files[3], files[3]._held);
+check(h.includes("this chat has read files from outside its folder, so it's shown when you ask") && !h.includes("read the web"), "it says it was a file");
 const engine = [{ role: "user" }, reply([call("web_search", { query: "x" }), call("write_file", { path: "c.html" }, { file: "c.html" })])];
 markHeldPages(engine);
 same(engine.map((x) => !!x._held), [false, true], "a reply that searched itself is held");

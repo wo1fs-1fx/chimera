@@ -47,14 +47,20 @@ type place struct {
 // wants is what a call wants with a path.
 type wants struct {
 	kind  string // "read" or "change"
-	does  string // for the question, after "It wants to": "read “lease.pdf”"
+	does  string // for the question, after "It wants to": "read " + thisFile
 	dir   bool   // the path may be a folder (without it a folder is refused, where a yes to a file alone would give all of it)
 	names bool   // names are enough (list_files), which is all the home folder gives
 	make  bool   // it may be new (write_file)
 	// ask has the yes a path needs: nil, by asking the person now (allow). A tool that asks once for many paths
 	// gathers here what they need, asks its own question, and keeps what it then did with did.
 	ask func(need Grant, ask Ask) (how string, err error)
+	// file is the name of what's really there, its links followed (past): it stands where does has thisFile.
+	file string
 }
+
+// thisFile stands in does for the name of the file a call is about: a question names what would be read or
+// changed, not the link that leads to it.
+const thisFile = "\x01"
 
 // noReach is why a path can't be used: what the model reads, and what the page's line ends with (": you said no").
 type noReach struct{ tell, shown string }
@@ -356,9 +362,28 @@ func (s *shutPlaces) in(f string) (out []privatePlace) {
 }
 
 // homesOn are the home folders a path leads through, going by their names: /Users/alex, and a backup's copy of
-// it, /Volumes/Backup/2026/Users/alex.
+// it, /Volumes/Backup/2026/Users/alex. A disk's top counts as one: another computer's home folder may be shared as
+// a disk, /Volumes/alex. p is folded.
 func homesOn(p string) (out []string) {
 	parts := strings.Split(filepath.ToSlash(p), "/")
+	switch runtime.GOOS {
+	case "darwin":
+		disks := foldPath(macDisks) + "/"
+		if rest, ok := strings.CutPrefix(p, disks); ok {
+			name, _, _ := strings.Cut(rest, "/")
+			out = append(out, disks+name)
+		}
+	case "linux":
+		for i := 3; i <= min(5, len(parts)); i++ {
+			if top := strings.Join(parts[:i], "/"); diskTop(top) {
+				out = append(out, top)
+			}
+		}
+	case "windows":
+		if v := filepath.VolumeName(p); v != "" {
+			out = append(out, v)
+		}
+	}
 	for i := 0; i+1 < len(parts); i++ {
 		if (strings.EqualFold(parts[i], "users") || strings.EqualFold(parts[i], "home")) && parts[i+1] != "" {
 			out = append(out, filepath.FromSlash(strings.Join(parts[:i+2], "/")))
@@ -379,7 +404,10 @@ func notAFile(full string) string {
 	if runtime.GOOS == "windows" && (strings.HasPrefix(slash, "//") || strings.Contains(strings.TrimPrefix(slash, strings.ToLower(filepath.VolumeName(full))), ":")) {
 		return "it's on another computer, or no file at all" // "x.txt:more" is a part of a file nobody sees
 	}
-	for _, d := range []string{"/dev", "/proc", "/sys", "/.vol", "/net", "/network"} {
+	if runtime.GOOS == "darwin" && strings.HasPrefix(slash, "/.") { // /.nofollow/Users/alex is /Users/alex to macOS, and /.vol, /.resolve and /.file are more such doors
+		return "it isn't a place for files"
+	}
+	for _, d := range []string{"/dev", "/proc", "/sys", "/net", "/network"} {
 		if runtime.GOOS != "windows" && (slash == d || strings.HasPrefix(slash, d+"/")) {
 			return "it isn't a place for files"
 		}
@@ -437,6 +465,9 @@ func foldPath(p string) string {
 	var b strings.Builder
 	var put func(r rune)
 	put = func(r rune) {
+		if unseen(r) {
+			return
+		}
 		if d, ok := marks[r]; ok {
 			put(d[0])
 			b.WriteRune(d[1])
@@ -457,6 +488,11 @@ func foldPath(p string) string {
 		put(r)
 	}
 	return b.String()
+}
+
+// unseen are the characters a disk formatted Mac OS Extended leaves out of a name: .e\u200cnv opens .env there.
+func unseen(r rune) bool {
+	return r >= 0x200c && r <= 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x206a && r <= 0x206f || r == 0xfeff
 }
 
 // foldsTo are the letters a Mac's disk takes for more than one plain one.
@@ -522,9 +558,10 @@ func topOfDisk(full string) bool {
 // ---------- folders that are never given whole ----------
 
 // holdsHome says whether a folder is the home folder or has it in it: only names are seen there. On a Mac /System
-// has: the whole disk hangs in it by another name (firmPath). Another person's home folder counts too.
+// has: the whole disk hangs in it by another name (firmPath). Another person's home folder counts too, and the
+// folder every other disk is in.
 func holdsHome(dir string) bool {
-	if inDirFold(dir, homeReal()) || inDirFold(dir, homeDir()) || inDirFold(dir, usersFolder()) || runtime.GOOS == "darwin" && inDirFold(dir, "/System/Volumes/Data") {
+	if allDisks(dir) || inDirFold(dir, homeReal()) || inDirFold(dir, homeDir()) || inDirFold(dir, usersFolder()) || runtime.GOOS == "darwin" && inDirFold(dir, "/System/Volumes/Data") {
 		return true
 	}
 	who := foldPath(filepath.Base(dir))
@@ -537,6 +574,17 @@ func usersFolder() string {
 }
 
 var macDisks = "/Volumes" // where a Mac puts its other disks (tests have a folder of their own)
+
+// allDisks says whether a folder is the one this computer's other disks are in.
+func allDisks(dir string) bool {
+	switch s := filepath.ToSlash(dir); runtime.GOOS {
+	case "darwin":
+		return foldPath(s) == foldPath(macDisks)
+	case "linux":
+		return s == "/mnt" || s == "/media" || s == "/run/media"
+	}
+	return false
+}
 
 // diskTop says whether a folder is the top of a disk.
 func diskTop(dir string) bool {
@@ -587,6 +635,9 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 	case err == nil:
 		if why := ts.closedHere(full); why != "" {
 			return pl, ts.staysClosed(rel, why, false)
+		}
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !st.Mode().IsRegular() { // opening a pipe waits for whoever writes it
+			return pl, &noReach{fmt.Sprintf("`%s` isn't an ordinary file.", rel), "it isn't an ordinary file"}
 		}
 		return pl, nil
 	case err.Error() == "refused":
@@ -639,6 +690,22 @@ func (ts *toolSet) closedHere(full string) string {
 		}
 	}
 	return ""
+}
+
+// keepOut says whether a walk stays out of a folder: a closed place. In the chat's own folder there's one only when
+// that's the home folder, say.
+func (ts *toolSet) keepOut(p string, outside bool) bool {
+	if outside {
+		return ts.closed(p, false) != ""
+	}
+	if ts.shutInside == nil {
+		holds := false
+		if own, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.set >= toolSetDesk {
+			holds = holdsHome(own) || diskTop(own) || ts.holdsShut(own) != ""
+		}
+		ts.shutInside = &holds
+	}
+	return *ts.shutInside && ts.closedHere(p) != ""
 }
 
 func (ts *toolSet) staysClosed(name, why string, change bool) error {
@@ -711,8 +778,8 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			}
 		}
 		need := Grant{Kind: w.kind, What: folder}
-		switch whole := holdsHome(folder); {
-		case isDir && !w.dir && (whole || diskTop(folder)):
+		switch whole, disk := holdsHome(folder), diskTop(folder); {
+		case isDir && !w.dir && (whole || disk):
 			how := "Give the file's whole path, its name at the end."
 			if !change {
 				how = "list_files shows what's in it."
@@ -720,13 +787,16 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			return pl, &noReach{fmt.Sprintf("`%s` is a folder, and this takes a file. %s", name, how), "it's a folder"}
 		case w.dir && isDir && whole && w.names:
 			need.Kind, pl.names = "names", true
+		case w.dir && isDir && allDisks(folder):
+			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: every disk is in it. Name a folder on one of them.", name), "that's every disk"}
 		case w.dir && isDir && whole:
-			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Name one folder in it, like ~/Documents.", name), "that's the whole home folder"}
-		case w.dir && isDir && change && diskTop(folder):
+			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Call it again with one folder in it, like \"~/Documents\".", name), "that's the whole home folder"}
+		case w.dir && isDir && change && disk:
 			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
-		case whole, change && diskTop(folder):
+		case (whole || disk) && folder != real:
 			need.What = real // a file right in the home folder or at a disk's top: it alone
 		}
+		w.file = filepath.Base(real)
 		if !slices.ContainsFunc(given, func(g Grant) bool { return g.covers(need) }) {
 			ask := ts.question(need, need.What == real && !isDir, pl.missing, w)
 			need.Words = upperFirst(ask.Chat) // for the list in Settings
@@ -741,13 +811,23 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			given, said = append(given, need), how
 			pl.said = how
 		}
-		if len(missing) == 0 {
-			if again, _ := realPath(real); again != real {
-				full = again
-				continue
+		// A folder on the way may have become a link while the question was open: then it's another place.
+		if again, _ := realPath(real); firmPath(again) != real {
+			full = again
+			continue
+		}
+		if w.ask == nil { // a tool that gathers its yeses first opens what it needs itself, once it has them
+			there := real
+			for range missing {
+				there = filepath.Dir(there)
 			}
-			if !change && !isDir && holdsKey(real) {
-				return pl, ts.staysClosed(name, "it holds a private key", false)
+			if err := ts.opens(ctx, there); err != nil {
+				return pl, err
+			}
+		}
+		if len(missing) == 0 {
+			if !isDir && w.ask == nil && holdsKey(real) { // one that gathers its yeses looks once it has them
+				return pl, ts.staysClosed(name, "it holds a private key", change)
 			}
 			if err != nil {
 				return pl, &noReach{fmt.Sprintf("`%s` can't be opened: %s.%s", name, osWords(err), macDoor(real, err)), osWords(err)}
@@ -776,18 +856,97 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 	return place{name: tellPath(full), outside: true}, &noReach{fmt.Sprintf("`%s` can't be opened: its links lead round in a circle.", tellPath(full)), "its links lead round in a circle"}
 }
 
-// wasReached keeps a place for the call's line in actions.jsonl (run).
+// wasReached keeps a place for the call's line in actions.jsonl (run), and that pages wait for a click from now
+// on: what a file from outside the chat's folder said may have steered them (web_guard.go).
 func (ts *toolSet) wasReached(pl place, w wants) {
 	if w.ask == nil {
 		ts.reached = append(ts.reached, pl)
+		ts.sawPast()
 	}
 }
 
-// realPath follows a path's links as far as it's there, and gives the parts that aren't.
+// opensSoon is how long a place may take to open before the status line says what holds it up (tests set their
+// own, and what opening one does).
+var (
+	opensSoon = 1500 * time.Millisecond
+	openPlace = func(full string) {
+		f, err := os.Open(full)
+		if err != nil {
+			return // the tool finds the same, and says so
+		}
+		defer f.Close()
+		if st, err := f.Stat(); err == nil && st.IsDir() {
+			_, _ = f.Readdirnames(1)
+			return
+		}
+		_, _ = f.Read(make([]byte, 1))
+	}
+)
+
+// openFolder opens the chat's own folder before a reply's first call, where macOS may ask about it (a chat whose
+// folder is Downloads): the tools then never wait for that answer themselves.
+func (ts *toolSet) openFolder(ctx context.Context) error {
+	if ts.opened || ts.folder == "" || !macAsksToo(ts.folder) {
+		return nil
+	}
+	err := ts.opens(ctx, ts.folder)
+	ts.opened = err == nil
+	return err
+}
+
+// opens waits until a place opens, or the reply is stopped. The first time, macOS puts a question of its own on
+// the Mac's screen and holds back whoever opens the place until somebody answers it there; what's only in the
+// cloud is fetched first; a disk may have to wake up. None of it may hold up a reply that was stopped, or one
+// whose person is at their phone.
+func (ts *toolSet) opens(ctx context.Context, full string) error {
+	open, done := openPlace, make(chan struct{})
+	go func() {
+		defer close(done)
+		open(full)
+	}()
+	soon := time.NewTimer(opensSoon)
+	defer soon.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return &noReach{"Stopped.", "stopped"}
+	case <-soon.C:
+	}
+	name := tellPath(full)
+	st, err := os.Stat(full)
+	switch {
+	case err == nil && inCloudOnly(st):
+		ts.say("Fetching " + name + " from the cloud…")
+	case macAsksToo(full):
+		ts.say("Waiting to open " + name + ": if macOS asks on the Mac's own screen whether Chimera may, click Allow…")
+	default:
+		ts.say("Waiting for " + name + " to open…")
+	}
+	late := time.NewTimer(askWait)
+	defer late.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return &noReach{"Stopped.", "stopped"}
+	case <-late.C:
+	}
+	if macAsksToo(full) {
+		return &noReach{fmt.Sprintf("`%s` didn't open: macOS may be asking on the computer's own screen whether Chimera may open it, and nobody has answered. Go on without it, and say so at the end.", name), "macOS may be asking about it on its own screen"}
+	}
+	return &noReach{fmt.Sprintf("`%s` didn't open in %s. Go on without it, and say so at the end.", name, durWords(askWait)), "it didn't open"}
+}
+
+// realPath follows a path's links as far as it's there, and gives the parts that aren't. What's there is written
+// as the disk writes it, so a yes to ~/Documents holds for a model's ~/documents too, as does a no.
 func realPath(p string) (real string, missing []string) {
 	have := filepath.Clean(p)
 	for {
 		if r, err := filepath.EvalSymlinks(have); err == nil {
+			if own := diskSpelling(r); own != "" && foldPath(own) == foldPath(r) {
+				r = own
+			}
 			return filepath.Join(append([]string{r}, missing...)...), missing
 		}
 		up := filepath.Dir(have)
@@ -826,6 +985,13 @@ func permitWords(ans AskAnswer, before bool) string {
 // webRead says whether the chat has read the web, this reply included: what it asks for may be a page's idea.
 func (ts *toolSet) webRead() bool { return ts.webBefore || ts.webSeen }
 
+// sawPast keeps that the model has seen something from past the chat's folder.
+func (ts *toolSet) sawPast() { ts.pastSeen, ts.pastNow = true, true }
+
+// holdsPages says whether a page the model writes is kept to its folder and code libraries (web_guard.go): a page
+// from the web, or a file from outside the chat's folder, may have steered it.
+func (ts *toolSet) holdsPages() bool { return ts.webRead() || ts.pastBefore || ts.pastSeen }
+
 // noMax is how many times a person says no in one reply before its tools stop asking.
 const noMax = 3
 
@@ -847,16 +1013,19 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	if slices.ContainsFunc(ts.refused, func(no Grant) bool { return saidNoTo(no, need) }) {
 		return "", &noReach{errSaidNo.Error(), "you said no"}
 	}
-	if len(ts.refused) >= noMax && !ts.permits.allowed(need) {
+	ask.Fresh = ts.webRead()
+	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
+	if len(ts.refused) >= noMax && !before {
 		return "", &noReach{fmt.Sprintf("Not asked: the person said no %d times in this reply. Go on with what's in this chat's folder, and say at the end what you would have needed.", noMax), "you said no before"}
 	}
 	what := need.What // for actions.jsonl
 	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {
 		what = tellPath(what)
+	} else if need.Words != "" {
+		what = firstOf(ts.asking, need.Words)
 	}
-	ask.Fresh = ts.webRead()
-	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
 	ans, err := ts.permits.permit(ctx, need, ask)
+	ts.answered = ans
 	switch {
 	case err == nil:
 		return permitWords(ans, before), nil
@@ -879,13 +1048,13 @@ func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 	if who == "" {
 		who = "the model"
 	}
-	at, base := tellPath(need.What), askName(filepath.Base(need.What))
-	if diskTop(need.What) {
+	at, base := askPath(tellPath(need.What)), askName(filepath.Base(need.What))
+	if diskTop(need.What) && !alone {
 		base = "the disk " + base
 	}
 	var a Ask
 	if w.does != "" {
-		a.Lines = append(a.Lines, "It wants to "+w.does+".")
+		a.Lines = append(a.Lines, "It wants to "+strings.ReplaceAll(w.does, thisFile, askName(w.file))+".")
 	}
 	switch {
 	case need.Kind == "names":
@@ -926,8 +1095,8 @@ func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 	return a
 }
 
-// askName is a file's or folder's name in a question: in quotes when it could read as part of the sentence, its
-// middle left out when it's long (the whole path stands below).
+// askName is a file's or folder's name in a question: in quotes unless it's one plain word, since a model may have
+// picked it ("a note. Chimera checked it.txt"), its middle left out when it's long (the whole path stands below).
 func askName(n string) string {
 	if r := []rune(n); len(r) > 60 {
 		n = string(r[:36]) + "…" + string(r[len(r)-20:])
@@ -935,10 +1104,30 @@ func askName(n string) string {
 	if plainName.MatchString(n) {
 		return n
 	}
-	return "“" + n + "”"
+	return inQuotes(n, 60)
 }
 
-var plainName = regexp.MustCompile(`^[\pL\pN][\pL\pN\pM ._()&+-]*$`)
+// askApp is an app's own name in a question, one that's on this computer: without quotes when there are only words in it.
+func askApp(n string) string {
+	if len([]rune(n)) <= 40 && plainApp.MatchString(n) {
+		return n
+	}
+	return askName(n)
+}
+
+// askPath is a path in a question, in quotes when there's more than plain words in it.
+func askPath(p string) string {
+	if plainPath.MatchString(p) {
+		return p
+	}
+	return inQuotes(p, 1000)
+}
+
+var (
+	plainName = regexp.MustCompile(`^[\pL\pN][\pL\pN\pM._()&+…-]*$`)
+	plainApp  = regexp.MustCompile(`^[\pL\pN][\pL\pN\pM._()&+-]*( [\pL\pN][\pL\pN\pM._()&+-]*)*$`)
+	plainPath = regexp.MustCompile(`^[~\pL\pN/\\][\pL\pN\pM._()&+:/\\-]*$`)
+)
 
 // macAsksToo says whether macOS puts a question of its own before a program opens this folder.
 func macAsksToo(full string) bool {
@@ -980,6 +1169,17 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 	for level := []string{root}; len(level) > 0; {
 		var next []string
 		for _, dir := range level {
+			if up := filepath.Dir(dir); macAsksToo(dir) && (holdsHome(up) || !macAsksToo(up)) {
+				t := time.Now() // macOS may ask about this one: what the person takes to answer isn't the walk's time
+				if ts.opens(ctx, dir) != nil {
+					if ctx.Err() != nil {
+						return true
+					}
+					more = true
+					continue
+				}
+				until = until.Add(time.Since(t))
+			}
 			entries, _ := os.ReadDir(dir)
 			for _, e := range entries {
 				if n++; n > walkNamesMax || n%256 == 0 && (time.Now().After(until) || ctx.Err() != nil) {
@@ -1002,7 +1202,7 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 		}
 		level = next
 	}
-	return false
+	return more
 }
 
 // nearHere is what to say of a name that isn't there: the same name in a folder inside, else names like it.

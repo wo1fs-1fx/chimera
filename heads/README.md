@@ -63,6 +63,8 @@ ComfyUI for the pool.
 | `hunyuan3d-mesh/` | A 3D mesh (GLB/OBJ) from one picture via Hunyuan3D 2's API server, optionally textured. For Nvidia PCs | `python api_server.py --port 8080` from the Hunyuan3D-2 repo (`--enable_tex` for textures) | picture |
 | `zimage-win/` | Pictures from words, or a new version of an attached picture, with **Z-Image Turbo** run by diffusers on a Windows or Linux PC's NVIDIA card. No server: each job starts the tool's own Python and exits | In Chimera on that PC: Models → Browse → Picture and 3D tools → Install (a Python with PyTorch for CUDA, the 33 GB model, the Head), then on Windows Settings → Advanced → Heads → Run Heads without a sandbox (on Linux, `sudo apt install bubblewrap` sandboxes it instead, with the card passed in) | words or picture |
 | `hunyuan3d-win/` | An untextured 3D model (GLB) from one picture with Hunyuan3D 2.1's shape model on a Windows or Linux PC's NVIDIA card. No server: each job starts the tool's own Python and exits | In Chimera on that PC: Models → Browse → Picture and 3D tools → Install (Tencent's code, a Python with PyTorch for CUDA, the 8 GB shape model, rembg's model, the Head), then Run Heads without a sandbox on Windows, or bubblewrap on Linux | picture |
+| `trellis-3d/` | A **textured** 3D model (GLB: colours, metal, roughness and bumps, 20,000 triangles) of the object in one picture, with **TRELLIS.2** through ComfyUI, its colours brought to the picture's, plus four views of it | In Chimera: Models → Browse → Picture and 3D tools → 3D models with textures → Install: a ComfyUI of Chimera's own, started for a job and stopped after, and 9 GB of models (on a Mac with macOS 14 or newer, or a Windows or Linux PC with an NVIDIA card). Or your own ComfyUI on port 8188 with the same models (see its README) | picture |
+| `room-3d/` | What a picture shows (a room, a street, a landscape) as a 3D scene (GLB): each thing in it a textured model of its own, put where the picture has it, with renders of it. A long job (see its README) | In Chimera: Models → Browse → Picture and 3D tools → 3D scenes from a picture → Install (29 GB more; it installs the row above and Blender first), and a model in Ollama that reads pictures. Or your own ComfyUI on port 8188 with its models | picture |
 | `dust-3d/` | A 3D model (GLB) of an object from words or one picture: **Dust 9B** (Sandflow) writes it as a Sand3D program of named parts in real sizes, and Blender builds it, with a preview. The program comes back too, to change a number and build again. Not for creatures, animals or people (see its README) | Dust as GGUF files (made with llama.cpp's `convert_hf_to_gguf.py`), llama.cpp's `llama-server` built with Metal, Sand3D 1.7 and Blender 4.5 or newer, on a Mac; about 20 GB of free memory while it runs | words or picture |
 | *(not in this folder)* `perspective-shadow/` | Studio shadows for pictures of machines (Perspective in Blender) — its source isn't in this repository | Blender 5 + Perspective | picture |
 
@@ -156,6 +158,7 @@ The entry script's contract:
 | stdin | one JSON object: `{"image": {"name", "data_base64"}, "options": {…}, "request": "the words", "return": "files"}` — `image` is **absent** for a words-only request |
 | `argv[1]` / `CHIMERA_OUT` | the output folder; write results there |
 | `CHIMERA_PORT` | with `network`: a free port on this computer for this run alone, for a server the Head starts |
+| `CHIMERA_COMFYUI` | the folder of Chimera's own ComfyUI, when it's installed (its models are in `models/`, its Python in `venv/`), for the probe to look into. A Head whose probe then answers `"comfyui": true` gets that ComfyUI started for each of its runs, at the address in `COMFYUI_URL`, and stopped once nothing needs it |
 | stdout | the last JSON line: `{"ok": true, "summary": "…", "files": [{"path": "a.png"}]}` or `{"ok": false, "error": "…", "retryable": true}` |
 | stderr | progress, one JSON line each: `{"event": "progress", "fraction": 0.4, "message": "…"}` (send one at least every 20 s during long work) |
 | exit | 0 done, 1 failed, 2 bad input, 3 not installed on this computer |
@@ -181,7 +184,7 @@ when the Head is installed on it: then it's the person's own Head.
 
 - **Image → image** in ComfyUI (upscale, inpaint, style transfer): add `"accepts": ["image/*"]` and
   `"optional_input": true`, upload the picture with `POST /upload/image`, and use a LoadImage node.
-- **TRELLIS / other image-to-3D** servers: same shape as `hunyuan3d-mesh`.
+- **Other image-to-3D** servers: same shape as `hunyuan3d-mesh`. Through ComfyUI: `trellis-3d` and its `comfy.py`.
 - **Video**: Wan / CogVideo in ComfyUI, `produces: ["video/mp4"]` (videos play in the chat).
 - **Audio**: music or speech generation (ACE-Step, a TTS server) — `produces: ["audio/*"]` (a WAV sniffs as `audio/wave`).
 - **Blender**: anything a headless `blender -b --python` can do; `CHIMERA_BLENDER` has the path.

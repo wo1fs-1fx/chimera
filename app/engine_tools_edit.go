@@ -50,6 +50,10 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 		return bad, "Couldn't read the changes to " + shownP, true
 	}
 	if len(many) == 0 && a.OldString == "" {
+		if ts.set >= toolSetDesk && a.NewString != "" {
+			return "Nothing was changed: old_string is empty. To add this at the end of the file, call write_file with mode append and only what's new as its content. To change something, give as old_string the text that's there now.",
+				"Couldn't change " + shownP + ": nothing to find", true
+		}
 		return "Say what to change: old_string is the text to find in the file, exactly as it is there. To write a whole file, use write_file.",
 			"Couldn't change " + shownP + ": nothing to find", true
 	}
@@ -189,7 +193,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + askName(filepath.Base(outside))})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + thisFile})
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
 		}

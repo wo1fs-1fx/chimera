@@ -533,7 +533,7 @@ check(ctx.vmcBriefSent(since, chat.sess.compact) && !ctx.vmcBriefSent(old, chat.
 // a brief's words and pictures, unless an earlier compaction dropped it; in an Ollama chat its pictures at
 // their tokens (they went only to a model that takes them), in an engine's chat only while it sees.
 let seesNow = false;
-const cmp = new Function("$$", "chat", "railSess", "S", "chatSees", '"use strict";\n' + line("const PICS_LINE_TOKENS = ")
+const cmp = new Function("$$", "chat", "railSess", "S", "chatSees", '"use strict";\n' + line("const PICS_LINE_TOKENS = ") + "\n" + line("const argsLen = ")
   + part("// ---- what the brief takes of the window (vmc_chat_brief.go) ----", "// ---- a round, opened ----") + fn("function spanTokens(") + "\nreturn { spanTokens };")(
   (s) => (s === "#messages .msg" ? msgEls : []), chat, () => chat.sess, { engines: [{ id: "flash" }] }, () => seesNow);
 const u = (content, at, more = {}) => ({ role: "user", content, at, ...more });

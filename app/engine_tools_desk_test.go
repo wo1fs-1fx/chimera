@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -142,7 +143,7 @@ func TestToolSetThirteen(t *testing.T) {
 		"short definitions":          {sha(string(deskShortDefs)), "8d1ef4bec346c03f60015936f2ab50ce0806f0f29e279d7efbbcee03dae64140"},
 		"full note":                  {sha(notes["full"]), "35bc496a8766263e3fe9cffdd0bb76991ae70bba9f74ff4659b3c38aefa268de"},
 		"seeing note":                {sha(notes["seeing"]), "c4cdac86656c6ec27d87357035dc9f207567925836be945d9e3a9680bc8f4cdf"},
-		"short note":                 {sha(notes["short"]), "9ee49269bbcb24ed81f4a376eee03cd77a9c4492c322b2f3e005d335a63bae29"},
+		"short note":                 {sha(notes["short"]), "062041865a1888ccdc241d82d67cbb0036c701c79697fec6c97f93b305e9f35b"},
 		"full definitions, by a kit": {sha(string(toolKit{set: toolSetDesk}.defs())), sha(string(engineToolDefsDesk))},
 	} {
 		if c[0] != c[1] {
@@ -176,8 +177,15 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 		t.Fatalf("a new chat has %v, its start keeps %v", names, s.Start.ToolNames)
 	}
 	// Not in a network, no skills, and nothing that isn't built: none of those is offered or told of.
-	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "run_command", "computer", "download_file"} {
-		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || strings.Contains(s.Start.Note, "computer opens files") {
+	built := map[string]bool{"organize_files": organizeFilesReady, "convert_file": convertFileReady, "run_command": runCommandReady, "computer": computerReady, "download_file": downloadFileReady}
+	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "organize_files", "convert_file", "run_command", "computer", "download_file"} {
+		if built[n] {
+			if !slices.Contains(names, n) || !strings.Contains(s.Start.Note, n) {
+				t.Errorf("%s is built, and the chat hasn't got it (or its note says nothing of it)", n)
+			}
+			continue
+		}
+		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || n == "computer" && strings.Contains(s.Start.Note, "computer opens files") {
 			t.Errorf("%s can't work here, and the chat has it (or its note says so)", n)
 		}
 	}
@@ -227,7 +235,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files and the web.") {
+	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)
@@ -276,6 +284,9 @@ type deskBench struct {
 	folder string
 	asks   []Ask
 	answer string // "once", "chat", "always" or "no"
+	ticks  map[string]bool
+	during func(Ask)  // what happens while a question is open
+	hold   sync.Mutex // held while a test does something under an open question (whenAsked)
 }
 
 func newDeskBench(t *testing.T) *deskBench {
@@ -313,8 +324,13 @@ func newDeskBench(t *testing.T) *deskBench {
 				if ev.Type != "ask" || ev.Ask == nil {
 					continue
 				}
+				b.hold.Lock()
+				b.hold.Unlock()
 				b.asks = append(b.asks, *ev.Ask)
-				ans := AskAnswer{Yes: b.answer != "no"}
+				if b.during != nil {
+					b.during(*ev.Ask)
+				}
+				ans := AskAnswer{Yes: b.answer != "no", Ticks: b.ticks}
 				if b.answer == "chat" || b.answer == "always" {
 					ans.For = b.answer
 				}
@@ -939,7 +955,7 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	if n := estimateTokens(res); bad || n > 2100 || n < 1500 || !strings.Contains(res, "(stopped there to keep it short); read on with start_line ") || strings.Contains(res, "2,000 of") {
 		t.Fatalf("%d tokens of 8,000 left: (%s) …%s", n, shown, res[len(res)-200:])
 	}
-	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.Contains(res, "your window is filling up. Ask for less at a time.") {
+	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.HasPrefix(res, "200 matches for \"hello\" in 1 file, the first ") || !strings.HasSuffix(res, "to narrow it.]") {
 		t.Fatalf("a search gave %d characters: …%s", len(res), res[len(res)-150:])
 	}
 	ts.room = 100_000

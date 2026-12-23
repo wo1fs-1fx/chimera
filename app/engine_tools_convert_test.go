@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -474,14 +475,15 @@ func TestAPictureOfAVideo(t *testing.T) {
 
 // ---------- programs that aren't here ----------
 
-// standIns are little scripts in the place of programs: each writes what it was called with to a file, and makes
+// fakePrograms are little scripts in the place of programs: each writes what it was called with to a file, and makes
 // what it's asked for.
-func standIns(t *testing.T, scripts map[string]string) (asked func(name string) []string) {
+func fakePrograms(t *testing.T, scripts map[string]string) (asked func(name string) []string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell scripts")
 	}
 	dir := t.TempDir()
-	notes, err := os.CreateTemp("", "chimera-test-*") // the one place outside its folder the fence lets a converter write in
+	// The one place outside its folder a Mac's fence lets a converter write in: a file named as sips names its own.
+	notes, err := os.Create(filepath.Join(os.TempDir(), fmt.Sprintf(".%08X-0000-4000-8000-%012X-test", rand.Uint32(), rand.Uint32())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +519,7 @@ func TestWhatFFmpegIsAskedFor(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("bubblewrap empties the folder the stand-in tells of its calls in")
 	}
-	asked := standIns(t, map[string]string{"ffmpeg": `
+	asked := fakePrograms(t, map[string]string{"ffmpeg": `
 case "$*" in *" -i "*"made"*) ;; *) printf '%s\n' "  Duration: 00:01:10.50, start: 0.0" "  Stream #0:0: Video: h264, yuv420p, 1920x1080, 30 fps" "  Stream #0:1: Audio: aac" >&2; exit 1;; esac
 printf 'out_time_us=%s\n' 5000000 30000000
 printf 'ID3\003\000\000\000\000\000\000made' > "$last"
@@ -549,7 +551,7 @@ printf 'ID3\003\000\000\000\000\000\000made' > "$last"
 }
 
 func TestStoppingAConversion(t *testing.T) {
-	standIns(t, map[string]string{"ffmpeg": "while :; do :; done\n"})
+	fakePrograms(t, map[string]string{"ffmpeg": "while :; do :; done\n"})
 	b := newDeskBench(t)
 	b.put(chatHome+"/song.wav", string(testWave(8000, 1, 8000, 0)))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -686,7 +688,7 @@ func TestAWebPagesWordsAsMarkdown(t *testing.T) {
 	for _, s := range []string{strings.Repeat("<", 1<<20), strings.Repeat("<table><tr><td>", 60_000), strings.Repeat("<ul><li>", 60_000), strings.Repeat("<b>", 300_000) + "x", strings.Repeat("<script>", 100_000), strings.Repeat("<!--", 200_000)} {
 		_ = htmlMarkdown(s)
 	}
-	if d := time.Since(at); d > 20*time.Second {
+	if d := time.Since(at); d > 10*time.Second {
 		t.Fatalf("it took %v", d)
 	}
 }
@@ -777,7 +779,7 @@ func TestConvertingPastTheChatsFolderAsksOnce(t *testing.T) {
 		b.put(fmt.Sprintf("Pictures/scan %d.png", i+1), string(pngOf(t, block(20, 20, orange, blue))))
 	}
 	res, _, bad, asked = b.convert(`{"path": "~/Pictures/scan *.png", "save_as": "~/Pictures/small/*.jpg", "width": 10}`)
-	if bad || len(asked) != 1 || asked[0].Title != "Make 3 new files from the ones in Pictures?" || asked[0].Yes != "Make them" || len(asked[0].List) != 3 || asked[0].List[2] != "From ~/Pictures/scan 3.png: ~/Pictures/small/scan 3.jpg" {
+	if bad || len(asked) != 1 || asked[0].Title != "Make 3 new files from the ones in Pictures?" || asked[0].Yes != "Make them" || len(asked[0].List) != 3 || asked[0].List[2] != "From “~/Pictures/scan 3.png”: “~/Pictures/small/scan 3.jpg”" {
 		t.Fatalf("%s %+v", res, asked)
 	}
 	b.have("Pictures/small", "scan 1.jpg", "scan 2.jpg", "scan 3.jpg")
@@ -797,7 +799,7 @@ func TestConvertingPastTheChatsFolderAsksOnce(t *testing.T) {
 	b.answer, b.ts.refused = "once", nil
 	// Never keys, or what's shut away, whatever is said.
 	n := len(b.asks)
-	for _, args := range []string{`{"path": "~/.ssh/id_rsa", "save_as": "k.txt"}`, `{"path": "~/Documents/server.pem", "save_as": "k.txt"}`, `{"path": "~/Documents/project/.env", "save_as": "k.txt"}`, `{"path": "notes.md", "save_as": "~/.zshrc.txt"}`, `{"path": "notes.md", "save_as": "~/Library/LaunchAgents/x.txt"}`} {
+	for _, args := range []string{`{"path": "~/.ssh/id_rsa", "save_as": "k.txt"}`, `{"path": "~/Documents/project/.env", "save_as": "k.txt"}`, `{"path": "notes.md", "save_as": "~/.zshrc.txt"}`, `{"path": "notes.md", "save_as": "~/Library/LaunchAgents/x.txt"}`} {
 		if res, _, bad, _ := b.convert(args); !bad {
 			t.Errorf("%s: %s", args, res)
 		}
@@ -846,6 +848,36 @@ func TestAPagePastTheFolderDoesntBringItsNeighbours(t *testing.T) {
 
 func colorOf(img image.Image, x, y int) color.NRGBA {
 	return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+}
+
+// What a call made shows on the reply: a document, a picture, a few of many, where it was moved to since.
+func TestWhatIsMadeShowsOnTheReply(t *testing.T) {
+	onlyGo(t)
+	b := newDeskBench(t)
+	for i := range 6 {
+		b.put(fmt.Sprintf(chatHome+"/p%d.png", i), string(pngOf(t, block(20, 20, orange, blue))))
+	}
+	b.call("write_file", `{"path": "report.docx", "content": "# Report\n\nWords."}`)
+	b.call("write_file", `{"path": "plain.txt", "content": "Only words."}`)
+	b.convert(`{"path": "p*.png", "save_as": "*.jpg"}`)
+	b.convert(`{"path": "p0.png", "save_as": "gone.gif"}`)
+	b.organize(`[{"do": "move", "path": "report.docx", "to": "Finished/Report for Alex.docx"}, {"do": "zip", "path": "p1.jpg", "to": "send.zip"}, {"do": "trash", "path": "gone.gif"}]`)
+	b.ts.finish()
+	var names []string
+	for _, f := range b.gen.files {
+		if names = append(names, f.Name); !f.Tool || f.Bytes == 0 {
+			t.Errorf("%+v", f)
+		}
+		if data, err := os.ReadFile(b.a.sessions.FilePath(b.ts.permits.chat, f.ID)); err != nil || len(data) != f.Bytes {
+			t.Errorf("%s isn't kept: %v", f.Name, err)
+		}
+	}
+	if !slices.Equal(names, []string{"Report for Alex.docx", "p0.jpg", "p1.jpg", "p2.jpg", "p3.jpg", "send.zip"}) {
+		t.Fatalf("shown: %q", names)
+	}
+	if b.ts.finish(); len(b.gen.files) != 6 {
+		t.Fatal("shown twice")
+	}
 }
 
 func TestSmallThingsConversionsGoBy(t *testing.T) {

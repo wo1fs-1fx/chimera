@@ -28,9 +28,10 @@ import (
 var convertFileReady = true
 
 const (
-	convertMany = 200         // files one pattern may make
-	joinMax     = 200         // files joined into one
-	pictureMost = 300_000_000 // pixels
+	convertMany  = 200         // files one pattern may make
+	joinMax      = 200         // files joined into one
+	convertShown = 4           // of what one call makes, on the reply: the rest is in its folder
+	pictureMost  = 300_000_000 // pixels
 )
 
 // What a file is, as conversions go.
@@ -127,6 +128,7 @@ type convertJob struct {
 	as   string // the new file as it was asked for
 	to   place  // its place, when that's past the chat's folder
 	out  bool
+	show int // how many of the files it makes show on the reply
 }
 
 func (ts *toolSet) convertFile(ctx context.Context, a toolArgs) (string, string, bool) {
@@ -206,6 +208,7 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		if err != nil {
 			return nil, err
 		}
+		j.show = convertShown
 		return []convertJob{j}, nil
 	}
 	if len(from) > convertMany {
@@ -217,6 +220,9 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		j, err := ts.convertPlace(ctx, o, []place{pl}, path.Join(path.Dir(as), strings.ReplaceAll(path.Base(as), "*", strings.TrimSuffix(base, filepath.Ext(base)))))
 		if err != nil {
 			return nil, err
+		}
+		if len(out) < convertShown {
+			j.show = 1
 		}
 		out = append(out, j)
 	}
@@ -231,6 +237,11 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 	if err != nil {
 		w.ask, w.does = nil, "make new files from what's in it"
 		if in, err = ts.reach(ctx, firstNonEmpty(strings.TrimSuffix(dir, "/"), "."), w); err != nil {
+			return nil, err
+		}
+	}
+	if in.outside {
+		if err := ts.opens(ctx, in.full); err != nil {
 			return nil, err
 		}
 	}
@@ -315,7 +326,8 @@ func (ts *toolSet) convertPlace(ctx context.Context, o *oneAsk, from []place, as
 		return j, &noReach{fmt.Sprintf("`%s` is a %s file, which only %s reads. The person can save it from there for others: File, Export To, %s.", from[0].name, app[0], app[0], app[1]), "only " + app[0] + " reads it"}
 	}
 	if kind == "" {
-		if kind = kindByLook(from[0].full); kind == "" && o.ts.canTell(from[0]) {
+		if !ts.canTell(from[0]) { // it's opened once the person has said yes (look)
+		} else if kind = kindByLook(from[0].full); kind == "" {
 			return j, fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of.", from[0].name)
 		}
 	}
@@ -475,19 +487,19 @@ func (ts *toolSet) convertQuestion(jobs []convertJob) Ask {
 	j := jobs[0]
 	name := func(j convertJob) string {
 		if j.out {
-			return j.to.name
+			return askPath(j.to.name)
 		}
-		return j.as + " in this chat's folder"
+		return askPath(j.as) + " in this chat's folder"
 	}
 	if len(jobs) > 1 {
 		a := Ask{Title: fmt.Sprintf("Make %d new files from the ones in %s?", len(jobs), askName(filepath.Base(filepath.Dir(j.from[0].full)))), Yes: "Make them"}
 		for _, j := range jobs {
-			a.List = append(a.List, "From "+j.from[0].name+": "+name(j))
+			a.List = append(a.List, "From "+askPath(j.from[0].name)+": "+name(j))
 		}
-		a.Lines = []string{fmt.Sprintf("The first: %s, from %s.", name(j), j.from[0].name), "The files they're made from stay as they are, and nothing is written over."}
+		a.Lines = []string{fmt.Sprintf("The first: %s, from %s.", name(j), askPath(j.from[0].name)), "The files they're made from stay as they are, and nothing is written over."}
 		return a
 	}
-	from := j.from[0].name
+	from := askPath(j.from[0].name)
 	base := askName(filepath.Base(j.from[0].full))
 	into := "The new file: " + name(j) + "."
 	if k := strings.ToLower(filepath.Ext(j.from[0].full)); convertKinds[convertEnding(j.as)] == filePicture && convertKinds[k] != filePicture && convertKinds[k] != fileVideo && convertKinds[k] != filePage {
@@ -499,7 +511,7 @@ func (ts *toolSet) convertQuestion(jobs []convertJob) Ask {
 	a := Ask{Title: fmt.Sprintf("Make %s from %s?", askName(path.Base(j.as)), base), Yes: "Make it", Lines: []string{"It reads " + from + ".", into, "What it's made from stays as it is, and nothing is written over."}}
 	if len(j.from) > 1 {
 		for _, f := range j.from {
-			a.List = append(a.List, f.name)
+			a.List = append(a.List, askPath(f.name))
 		}
 	}
 	return a
@@ -671,7 +683,7 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 			n := fmt.Sprintf("-%d%s", c.page+i, path.Ext(name))
 			to, called = strings.TrimSuffix(dst, path.Ext(name))+n, strings.TrimSuffix(name, path.Ext(name))+n
 		}
-		free, err := freeName(to, func(p string) bool { _, e := os.Lstat(p); return e == nil })
+		free, err := unusedName(to, func(p string) bool { _, e := os.Lstat(p); return e == nil })
 		if err != nil {
 			return m, err
 		}
@@ -691,7 +703,9 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 			key = free
 		}
 		ts.leftFile(key, free)
-		ts.forThem(free)
+		if j.show > i {
+			ts.forThem(free)
+		}
 		m.names = append(m.names, called)
 	}
 	m.is, m.notes = c.is, c.notes
@@ -744,8 +758,14 @@ func (c *converting) look(f place) (srcFile, error) {
 	if err != nil {
 		return srcFile{}, fmt.Errorf("`%s`: %s", f.name, osWords(err))
 	}
+	if real, _ := realPath(f.full); foldPath(real) != foldPath(f.full) {
+		return srcFile{}, fmt.Errorf("`%s` leads somewhere else now", f.name)
+	}
 	if st.Size() == 0 {
 		return srcFile{}, fmt.Errorf("`%s` is empty", f.name)
+	}
+	if f.outside && holdsKey(f.full) {
+		return srcFile{}, c.ts.staysClosed(f.name, holdsPrivateKey, false)
 	}
 	if inCloudOnly(st) {
 		c.say("fetching %s from the cloud…", shortLine(filepath.Base(f.full), 40))

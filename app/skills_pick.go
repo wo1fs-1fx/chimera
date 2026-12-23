@@ -589,7 +589,7 @@ func (a *App) chatModel(req chatReq) (ModelInfo, string, bool) {
 		return ModelInfo{}, "", false
 	}
 	if req.Here {
-		for _, m := range a.annotate(a.ollama.State().Models) {
+		for _, m := range a.annotate(a.ollama.Offered()) {
 			if normModel(m.Name) == normModel(req.Model) {
 				return m, "", true
 			}

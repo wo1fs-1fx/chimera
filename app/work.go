@@ -76,6 +76,9 @@ func (a *App) inTheWay() []workItem {
 	for _, id := range vmcChatsBusy() {
 		add("the visual memory is being updated" + a.inChat(titles, id))
 	}
+	for _, l := range a.commandsGoing() {
+		add("a command is left running" + a.inChat(titles, l.chat) + ": " + shortLine(l.line, 60))
+	}
 	if len(a.charactersTurn) > 0 {
 		add("models and pictures are being made for a chat")
 	}
@@ -107,6 +110,9 @@ func (a *App) inTheWay() []workItem {
 	if j := a.cable.Job(); j != nil && j.State == "running" {
 		add("something is being copied over the cable: " + j.Title)
 	}
+	if a.comfy.working() > 0 {
+		add("a 3D model is being made")
+	}
 	for _, name := range a.assetTools.installing() {
 		add(name + " is being installed")
 	}
@@ -116,7 +122,11 @@ func (a *App) inTheWay() []workItem {
 	if n := a.edit3d.View().Open; n > 0 {
 		add("a 3D model is open for editing")
 	}
-	return append(out, a.underWayNow()...)
+	out = append(out, a.underWayNow()...)
+	if len(out) == 0 && chromesAtWork() > 0 { // what they're for is named above, all but a skill's test
+		add("a page is being checked")
+	}
+	return out
 }
 
 // inChat is `in "<the chat's title>"`, or nothing for a chat that can't be read.

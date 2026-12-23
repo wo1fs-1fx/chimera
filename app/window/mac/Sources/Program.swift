@@ -10,6 +10,8 @@ struct Said: Decodable {
     var name: String?
     var shell: String?
     var hidden: Bool?
+    var behind: Bool?
+    var full: Bool?
     var work: [String]?
     var why: String?
     var text: String?
@@ -89,6 +91,8 @@ final class Program {
         for fd in [toIt.fileHandleForWriting.fileDescriptor, fromIt.fileHandleForReading.fileDescriptor] {
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         }
+        // Words to a program that has just gone are an error then, not a signal that ends this app.
+        _ = fcntl(toIt.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         p.standardInput = toIt
         p.standardOutput = fromIt
         p.standardError = FileHandle.nullDevice  // its log is chimera.log; a crash's reason goes there too
@@ -116,11 +120,9 @@ final class Program {
         Log.note("started Chimera's program (pid \(p.processIdentifier))\(again ? ", again" : "")")
     }
 
-    /// Tells the program something: quit, replace, leave, shown, hidden, picked.
+    /// Tells the program something: quit, replace, leave, shown, hidden, picked, updating, did.
     func tell(_ words: String) {
         guard let input, isRunning else { return }
-        // A program that has just gone breaks the pipe: that's an error here, not the end of this app
-        // (SIGPIPE is ignored, AppDelegate).
         try? input.write(contentsOf: Data((words + "\n").utf8))
     }
 

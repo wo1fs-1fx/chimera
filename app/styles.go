@@ -75,8 +75,9 @@ const (
 var styleIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 type StyleStore struct {
-	dir string
-	mu  sync.Mutex
+	dir  string
+	mu   sync.Mutex
+	revs *revs // tells the open windows (revs.go)
 }
 
 func NewStyleStore(dataDir string) *StyleStore {
@@ -174,6 +175,7 @@ func (s *StyleStore) load() styleGrades {
 
 func (s *StyleStore) save(g styleGrades) error {
 	b, _ := json.MarshalIndent(g, "", " ")
+	s.revs.bump(revStyles)
 	return writeFileAtomic(filepath.Join(s.dir, "grades.json"), b)
 }
 

@@ -448,6 +448,8 @@ def make(job, objs, info, seed, span):
             shutil.copyfile(cached, job.path("meshes", o["id"] + ".glb"))
             made.append(o)
             job.times[o["id"]] = round(time.time() - t, 1)
+        except comfy.Gone:  # ComfyUI ended: none of the others would work out either
+            raise
         except Exception as e:  # one object failing doesn't stop the room
             failed.append("%s (%s)" % (o["name"], str(e)[:120]))
             progress(b, "The %s didn't work out: %s" % (o["name"], str(e)[:100]))
@@ -648,6 +650,9 @@ def main():
         comfy.free()
         print(json.dumps({"ok": False, "error": str(e), "retryable": False}))
         return 1
+    except comfy.Gone as e:
+        print(json.dumps({"ok": False, "error": "%s. Ask again: what's made so far is kept, and it goes on from there." % e, "retryable": True}))
+        return 3
     except urllib.error.URLError as e:
         comfy.free()
         print(json.dumps({"ok": False, "error": "Couldn't reach ComfyUI or Ollama: %s" % e, "retryable": True}))

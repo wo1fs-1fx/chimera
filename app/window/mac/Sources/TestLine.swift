@@ -23,6 +23,14 @@ enum TestLine {
         }
     }
 
+    /// While someone works on this Mac (CHIMERA_TEST_QUIET), a test's windows are there but never seen: behind the
+    /// desktop picture, on whatever screenful they're looking at.
+    static func outOfSight(_ window: NSWindow) {
+        guard ProcessInfo.processInfo.environment["CHIMERA_TEST_QUIET"] != nil else { return }
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior.insert([.canJoinAllSpaces, .stationary, .ignoresCycle])
+    }
+
     /// Every button and line of text in a dialog.
     private static func read(_ view: NSView?, _ buttons: inout [NSButton], _ words: inout [String]) {
         guard let view, !view.isHidden else { return }
@@ -105,8 +113,17 @@ enum TestLine {
         case "reopen":
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             answer(["ok": true])
-        case "page-process":  // its pid, for the test to stop
-            answer(["value": main.page.value(forKey: "_webProcessIdentifier") ?? 0])
+        case "processes":  // the pids of what WebKit runs for the page
+            answer(["page": main.page.value(forKey: "_webProcessIdentifier") ?? 0, "gpu": main.page.value(forKey: "_gpuProcessIdentifier") ?? 0,
+                    "network": main.page.configuration.websiteDataStore.value(forKey: "_networkProcessIdentifier") ?? 0])
+        case "seen":  // the page counts as seen though other windows cover this one ("on"), or as it really is ("off")
+            let set = Selector(("_setWindowOcclusionDetectionEnabled:"))
+            if let m = main.page.method(for: set) {
+                unsafeBitCast(m, to: (@convention(c) (NSObject, Selector, Bool) -> Void).self)(main.page, set, rest != "on")
+            }
+            main.page.isHidden = true  // WebKit looks again
+            main.page.isHidden = false
+            answer(["ok": true])
         default:
             answer(["error": "no such word: \(word)"])
         }

@@ -366,6 +366,9 @@ func (a *App) roomBesideEngines(size int64) (bool, string) {
 		return false, name + " is starting, and its cache is about to take the memory that's free"
 	}
 	free, known := freeBesideEngineNow()
+	if ok, _ := roomBeside(size, free, known); !ok && a.comfy.LetGo(nil) { // Chimera's own ComfyUI held some, idle (comfy.go)
+		free, known = freeBesideEngineNow()
+	}
 	return roomBeside(size, free, known)
 }
 
@@ -376,6 +379,9 @@ func (a *App) roomToLoad(size int64) (bool, string) {
 		return a.roomBesideEngines(size)
 	}
 	free, known := freeMemoryNow()
+	if ok, _ := roomBeside(size, free, known); !ok && a.comfy.LetGo(nil) {
+		free, known = freeMemoryNow()
+	}
 	return roomBeside(size, free, known)
 }
 

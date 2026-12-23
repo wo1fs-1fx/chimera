@@ -1,7 +1,7 @@
 package main
 
 // The line between Chimera's program and the window it's shown in. On a Mac the app that opens is
-// a small window program (shell/mac: a real window, the menus, the Dock icon); it starts this
+// a small window program (window/mac: a real window, the menus, the Dock icon); it starts this
 // program with --shell mac and holds both ends of its standard input and output. This program
 // writes lines that start with "CHIMERA " and go on as JSON (shellSays); the window program writes
 // single words (shellWords). The line also ties their lives together: when the window program ends
@@ -32,8 +32,10 @@ type shellSays struct {
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
 	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
 	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
-	// "asking" (Count chats wait for the person's answer, Text is the first question), "quitting" (Why), or
-	// "stuck" (Text says why it can't start).
+	// "asking" (Count chats wait for the person's answer, Text is the first question), "updating" (may an
+	// update close the window? update_window.go), "desk" (something of this Mac's for the computer tool: Why
+	// says what, and "did" with ID answers it: desk.go), "quitting" (Why), or "stuck" (Text says why it can't
+	// start).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
@@ -42,6 +44,8 @@ type shellSays struct {
 	Name    string   `json:"name,omitempty"`
 	Shell   string   `json:"shell,omitempty"` // the other copy has a window program of its own
 	Hidden  bool     `json:"hidden,omitempty"`
+	Behind  bool     `json:"behind,omitempty"` // "ready" after an update: the window opens, but doesn't come forward
+	Full    bool     `json:"full,omitempty"`   // or it fills the screen, as it did
 	Work    []string `json:"work,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
@@ -58,6 +62,8 @@ type shellLine struct {
 	isHidden bool // its window is put away
 	picks    map[int]chan string
 	pickNext int
+	updating chan string          // who waits for its answer to "updating"
+	did      map[int]chan deskDid // what askDesk waits for, numbered with the picks
 
 	quitAsked chan struct{} // closed when it asks this program to quit
 	lost      chan struct{} // closed when it ends without a word
@@ -117,6 +123,10 @@ func (s *shellLine) listen(in io.Reader) {
 				}
 				s.mu.Unlock()
 			}
+		case "updating":
+			s.heardUpdating(rest)
+		case "did":
+			s.heardDesk(rest)
 		}
 	}
 	s.mu.Lock()
@@ -124,6 +134,10 @@ func (s *shellLine) listen(in io.Reader) {
 	for id, ch := range s.picks {
 		ch <- ""
 		delete(s.picks, id)
+	}
+	for id, ch := range s.did {
+		close(ch)
+		delete(s.did, id)
 	}
 	s.mu.Unlock()
 	if !asked {

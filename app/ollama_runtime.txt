@@ -1,0 +1,42 @@
+# The Ollama that Chimera brings along: which one, where it comes from, and what's in it.
+# ollama_builtin.go reads this (it's built into Chimera), and so does packaging/ollama.sh, which
+# makes the file the Mac app carries.
+#
+# To move to a newer Ollama: change the version and the release lines (the sizes and SHA-256 are on
+# its release page), run packaging/ollama.sh --list, and put what it prints in place of the "mac"
+# lines. Raise it on purpose, never "the latest": a newer Ollama can change how models behave.
+
+version 0.40.21
+
+# release <system> <file> <bytes> <sha256>: Ollama's own files on GitHub.
+release darwin-arm64 ollama-darwin.tgz 191122583 f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac
+release linux-amd64 ollama-linux-amd64.tar.zst 1678084821 cd138f8e33433ad7d5c227859e7dc04f6333e69fb1ad1729da5d972602064d7b
+release windows-amd64 ollama-windows-amd64.zip 1742541101 fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130
+
+# mac <sha256> <bytes> <mode> <path>: everything in the Mac's file, and nothing else.
+mac ec33f283ad913b2023c513a9f88f88157b593e49fe807ea5238321eaefa597cd 38311376 755 chimera-ollama
+mac 4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b 1075 644 licenses/CPP_HTTPLIB_LICENSE
+mac 3e8f6bc39276a586d60c8c5aaece2ff989262181cf2b3d2a128db58f97a9300c 11345 644 licenses/DLPACK_LICENSE
+mac 07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8 1431 644 licenses/FMT_LICENSE
+mac 3d4141fbdef53a211326be2e0278e1b9959b4d848bcf727dd230636a3523c00c 163159 644 licenses/GO_LICENSE
+mac 86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14 1076 644 licenses/JSON_LICENSE.MIT
+mac 94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d 1078 644 licenses/LLAMA_CPP_LICENSE
+mac eb17b411e39c75c4ac40916d66e39287ee9723b8bbe54daf020fc27acf670c11 7257 644 licenses/LLAMA_CPP_VENDORS_LICENSE
+mac f4e92c7fe2aa066e294c0da9d08683dc9fb741ee6e6debbfad99a0c96e07c1f2 11344 644 licenses/METAL_CPP_LICENSE.txt
+mac 44326a4ea062241ae6fc26ee2ec90bdc81af7eb7b9d3966181b733fa69d42057 1067 644 licenses/MLX_C_LICENSE
+mac ccfab7ccb2ea306f71531c8ca77bb55507606cd90768b1e32b8b52ab5b48cf01 1066 644 licenses/MLX_LICENSE
+mac 5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226 1058 644 licenses/OLLAMA_LICENSE
+mac 52a7da16781b4b899382c9ddfcf059235cdee73e2f45cfd7402c2ae9a2e9d28d 1414 644 licenses/PICOJSON_LICENSE
+mac c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 11357 644 licenses/XGRAMMAR_LICENSE
+mac 769c6907073c65801bfcfe3ce1c0e80bf0ae4e124e2769d4f026c038ad583c0f 54 644 licenses/XGRAMMAR_NOTICE
+mac 05c34a232001e4cd4051dca3020f8edae271dccec2671e343f14875c53368330 12828608 755 llama-quantize
+mac 427dd8fee40158b1fe75707b04ee591592d17050e731676fea69e004c16d6b1c 21874208 755 llama-server
+mac 669ba73ec4a7467ec60aa8793e211b1268e3b3f69254ab942e7e76169e9c275b 21725568 755 mlx_metal_v3/libmlx.dylib
+mac 18ae59d0ee6c8585166b7627661cf61abf0aeddbe23246d5edbe01ac22057122 1037568 755 mlx_metal_v3/libmlxc.dylib
+mac ef4bca74971e7eecb5fb81e3b0a1c4ab5632e76b38f48e741d87a0ecf93c8b52 2489232 755 mlx_metal_v3/libollama_xgrammar.dylib
+mac a08600ebd47bb5e9a67cc16128cc59626af63bde73efbbac6be6c8e0ed06df2a 153343024 644 mlx_metal_v3/mlx.metallib
+mac 243a6b7510885fb2a12e82a496f095f3e939eebbac3938c45068a9a0bc0a624a 2520240 755 mlx_metal_v4/libjaccl.dylib
+mac 2747ccaf4c22ea331631e7cd07a9a5d784596b842c658a652b4ceab7a2d5526e 21809760 755 mlx_metal_v4/libmlx.dylib
+mac 8542661a05b3ab2806da796e31db1582b8b4640fe9eddc8924aa8a05e2331958 1037456 755 mlx_metal_v4/libmlxc.dylib
+mac af167d817758f5498e28ef51881abd4842db6a7471f0338be405d9e7108cbe54 2489552 755 mlx_metal_v4/libollama_xgrammar.dylib
+mac 3e8eb0ce14b28713477012d099af31bcfb4ebe1de7a8599e122cbc1a94f3fad1 225665488 644 mlx_metal_v4/mlx.metallib

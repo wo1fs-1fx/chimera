@@ -145,7 +145,7 @@ func TestSortingFilesPastTheChatsFolderAsksOnce(t *testing.T) {
 	b.have("Downloads/2026", "pic 3.jpg")
 	q := asked[0]
 	if q.Title != "Change 32 things in Downloads?" || q.Lines[0] != "Move 30, rename 1 and put 1 in the Trash." || !slices.Contains(q.Lines, "One name is taken, so that one gets a 2 at its end.") || !slices.Contains(q.Lines, "Nothing is written over, and you can undo it afterwards.") ||
-		len(q.List) != 32 || !slices.Contains(q.List, "Move ~/Downloads/pic 3.jpg to ~/Downloads/2026/pic 3 2.jpg") || q.List[31] != "Put ~/Downloads/setup.dmg in the Trash" || q.Yes != "Do it" || q.Chat != "" || q.Always != "" {
+		len(q.List) != 32 || !slices.Contains(q.List, "Move “~/Downloads/pic 3.jpg” to “~/Downloads/2026/pic 3 2.jpg”") || q.List[31] != "Put ~/Downloads/setup.dmg in the Trash" || q.Yes != "Do it" || q.Chat != "" || q.Always != "" {
 		t.Fatalf("the question: %+v", q)
 	}
 	b.answer = "once"
@@ -618,7 +618,7 @@ func TestSortingStopsAtTheFirstTrouble(t *testing.T) {
 		t.Fatalf("%s | %s", res, shown)
 	}
 	b.have("Documents/Chimera/My chat", "notes.md", "shut/b.txt", "c.txt", "x/a.txt")
-	if u, err := b.a.undos().undo(context.Background(), b.ts.lastUndo); err != nil || u.Back != 2 || b.read(chat+"a.txt") != "a" {
+	if u, err := b.a.undos().undo(context.Background(), b.ts.lastUndo); err != nil || u.Back != 1 || b.read(chat+"a.txt") != "a" { // the folder made for it isn't counted
 		t.Fatalf("%+v %v", u, err)
 	}
 	// Stopped by the person: nothing more is done, and no part is left.

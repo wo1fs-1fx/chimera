@@ -6,7 +6,14 @@
 #   OUT=<folder>    builds there instead of ../dist
 #   ONLY=mac        builds one system's (mac, windows or linux) and makes no zips
 #   SIGN=<identity> signs the Mac app with a certificate from the keychain instead of ad hoc
+#   OLLAMA=no       leaves Chimera's own Ollama out of the Mac app (packaging/ollama.sh makes it: a
+#                   191 MB download the first time)
+#   UPDATE_KEY=<file> makes an update of the builds too, signed with this key: update/, and the same as one
+#                   file, Chimera-update.zip. chimera --add-update <either> puts it on a computer, and its
+#                   network gets it from there. (chimera --update-key make <file> makes the key, once.)
 set -euo pipefail
+UPDATE_KEY=${UPDATE_KEY:-}
+[ -z "$UPDATE_KEY" ] || UPDATE_KEY=$(cd "$(dirname "$UPDATE_KEY")" && pwd)/$(basename "$UPDATE_KEY")
 cd "$(dirname "$0")"
 VERSION=$(grep -E '^const Version' main.go | sed -E 's/.*"(.*)".*/\1/')
 OUT=${OUT:-../dist}
@@ -16,7 +23,17 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 # Each build says when it was made, beside the logo (build_stamp.go).
 STAMP=${STAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
-FLAGS=(-trimpath -ldflags "-s -w -X main.buildStamp=$STAMP")
+LD="-s -w -X main.buildStamp=$STAMP"
+rm -rf "${OUT:?}/update" "$OUT/Chimera-update.zip" # (an earlier build's)
+UPDATE_OF=()
+if [ -n "$UPDATE_KEY" ]; then
+  # A build takes updates signed with the keys it knows (update_keys.go): these know this one.
+  TOOL=$(mktemp -d)
+  trap 'rm -rf "$TOOL"' EXIT
+  go build -o "$TOOL/chimera" .
+  LD="$LD -X main.updateKeyExtra=$("$TOOL/chimera" --update-key public "$UPDATE_KEY")"
+fi
+FLAGS=(-trimpath -ldflags "$LD")
 wants() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 
 echo "Building Chimera $VERSION ($STAMP)"
@@ -32,13 +49,24 @@ if wants mac; then
   if command -v xcrun >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1; then
     PROGRAM=ChimeraApp NODOCK=false
     xcrun swiftc -swift-version 5 -O -whole-module-optimization ${SWIFT_FLAGS:-} -target arm64-apple-macos13.0 \
-      -framework AppKit -framework WebKit -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
+      -framework AppKit -framework WebKit -framework UserNotifications -framework Vision -o "$APPDIR/MacOS/$PROGRAM" window/mac/Sources/*.swift
     xcrun strip -x "$APPDIR/MacOS/$PROGRAM"
   else
     echo "No swiftc here: this Mac app opens in a browser window, not in one of its own."
   fi
   sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILT__/$STAMP/" -e "s/__PROGRAM__/$PROGRAM/" -e "s/__NODOCK__/$NODOCK/" packaging/Info.plist > "$APPDIR/Info.plist"
   cp packaging/chimera.icns "$APPDIR/Resources/chimera.icns"
+  # Ollama, so nobody has to get it themselves (ollama_builtin.go unpacks it): one file, and its
+  # licences as plain files beside it. Without it Chimera uses an Ollama that's installed.
+  if [ "${OLLAMA:-}" = no ]; then
+    NO_OLLAMA="as asked (OLLAMA=no)"
+  elif PACK=$(packaging/ollama.sh); then
+    cp "$PACK" "$APPDIR/Resources/"
+    mkdir "$APPDIR/Resources/ollama-licenses"
+    /usr/bin/tar -xJf - -C "$APPDIR/Resources/ollama-licenses" --strip-components 1 licenses < "$PACK"
+  else
+    NO_OLLAMA="since packaging/ollama.sh couldn't make it (above)"
+  fi
   chmod +x "$APPDIR/MacOS/"*
   # Sign the programs, then the whole bundle (ad hoc unless SIGN names a certificate). Without this,
   # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
@@ -48,19 +76,26 @@ if wants mac; then
   else
     python3 packaging/sign_macos.py "$OUT/Chimera.app"
   fi
+  UPDATE_OF+=("darwin/arm64=$OUT/Chimera.app")
 fi
 
 if wants windows; then
   # No console window; the icon comes from rsrc_windows_amd64.syso.
   rm -rf "${OUT:?}/windows"
   mkdir -p "$OUT/windows"
-  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui -X main.buildStamp=$STAMP" -o "$OUT/windows/Chimera.exe" .
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LD -H windowsgui" -o "$OUT/windows/Chimera.exe" .
+  UPDATE_OF+=("windows/amd64=$OUT/windows/Chimera.exe")
 fi
 
 if wants linux; then
   rm -rf "${OUT:?}/linux"
   mkdir -p "$OUT/linux"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build "${FLAGS[@]}" -o "$OUT/linux/chimera" .
+  UPDATE_OF+=("linux/amd64=$OUT/linux/chimera")
+fi
+
+if [ -n "$UPDATE_KEY" ]; then
+  "$TOOL/chimera" --make-update "$UPDATE_KEY" "$STAMP" "$OUT/update" "$OUT/Chimera-update.zip" "${UPDATE_OF[@]}"
 fi
 
 # Zips to send to friends
@@ -73,3 +108,7 @@ if [ -z "$ONLY" ]; then
 fi
 echo "Done:"
 ls -la "$OUT"
+if [ -n "${NO_OLLAMA:-}" ]; then
+  echo
+  echo "The Mac app is without Ollama of its own, $NO_OLLAMA. It works, with an Ollama installed on the Mac."
+fi

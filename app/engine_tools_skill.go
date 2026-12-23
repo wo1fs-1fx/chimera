@@ -64,7 +64,7 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 				fmt.Fprintf(&b, "- %s (%s)\n", f.Path, humanBytes(f.Bytes))
 			}
 		}
-		b.WriteString("Read a template with read_skill and its file, and build from it: it runs as it is. " + skillPlanLine)
+		b.WriteString("Read a template with read_skill and its file, and build from it: it runs as it is. " + ts.planLine())
 		if w := ts.putBeside(sk); w != "" { // duo.js beside the page (skills_beside.go)
 			b.WriteString("\n\n" + w)
 		}
@@ -88,7 +88,7 @@ func (ts *toolSet) readSkill(a toolArgs) (string, string, bool) {
 	lines := strings.Count(text, "\n") + 1
 	head := fmt.Sprintf("`%s` from the skill %s (%s, %s), as it was tested.", file, name, countOf(lines, "line", "lines"), humanBytes(int64(len(text))))
 	if strings.HasPrefix(file, "templates/") {
-		head += " Build from it: keep what works and change what you're asked to. " + skillPlanLine
+		head += " Build from it: keep what works and change what you're asked to. " + ts.planLine()
 		if w := ts.putBeside(sk); w != "" {
 			head += " " + w
 		}

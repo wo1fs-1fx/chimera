@@ -288,11 +288,7 @@ func chromePath() string {
 			}
 		}
 	case "windows":
-		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
-			if d := os.Getenv(env); d != "" {
-				tries = append(tries, filepath.Join(d, "Google", "Chrome", "Application", "chrome.exe"))
-			}
-		}
+		tries = windowsChromes(os.Getenv)
 	}
 	for _, p := range tries {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -302,17 +298,30 @@ func chromePath() string {
 	return ""
 }
 
+// windowsChromes is where a Chrome is on Windows, and after it Edge, which every Windows has.
+func windowsChromes(env func(string) string) (tries []string) {
+	for _, app := range [][]string{{"Google", "Chrome", "Application", "chrome.exe"}, {"Microsoft", "Edge", "Application", "msedge.exe"}} {
+		for _, in := range []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"} {
+			if d := env(in); d != "" {
+				tries = append(tries, filepath.Join(append([]string{d}, app...)...))
+			}
+		}
+	}
+	return tries
+}
+
 // headless is a running headless Chrome: its process (in a group of its own, so
 // stopping it stops its helpers too) and its fresh profile, both gone after stop.
-// A watchdog (startWatchdog, exec_unix.go) stops the group if Chimera dies first,
-// killed in the middle of a skill's test, say, which once left a Chrome running.
+// A watchdog stops the group and removes the profile if Chimera dies first, killed in
+// the middle of a skill's test, say, which once left a Chrome running; and Chimera
+// stops those still running as it quits (chromes.go).
 type headless struct {
 	cmd     *exec.Cmd
 	profile string
 	port    int
 	exited  chan struct{} // closed once Chrome's main process has ended
-	watch   *exec.Cmd     // the watchdog (nil where there's none, on Windows)
-	pipe    *os.File      // its end of the watchdog's pipe: closing it, or Chimera ending, stops Chrome
+	watch   *childWatch
+	stopped sync.Once
 }
 
 // startHeadless starts Chrome headless, with a profile of its own (none of the
@@ -333,14 +342,12 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	newProcessGroup(cmd)
 	hideWindow(cmd)
-	if err := cmd.Start(); err != nil {
+	h := &headless{cmd: cmd, profile: profile, exited: make(chan struct{})}
+	if err := h.start(ctx); err != nil { // chromes.go
 		os.RemoveAll(profile)
 		return nil, err
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	watch, pipe := startWatchdog(cmd.Process.Pid)
-	h := &headless{cmd: cmd, profile: profile, exited: exited, watch: watch, pipe: pipe}
+	exited := h.exited
 	file := filepath.Join(profile, "DevToolsActivePort")
 	for {
 		if b, err := os.ReadFile(file); err == nil {
@@ -353,7 +360,7 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 		}
 		select {
 		case <-exited:
-			os.RemoveAll(profile)
+			h.stop()
 			return nil, errors.New("Chrome stopped as it started")
 		case <-ctx.Done():
 			h.stop()
@@ -391,17 +398,15 @@ func (h *headless) pageSocket(ctx context.Context) (string, error) {
 	}
 }
 
-// stop ends Chrome and everything it started, and removes its profile.
+// stop ends Chrome and everything it started, and removes its profile. A second call waits for the first.
 func (h *headless) stop() {
-	if h == nil || h.cmd == nil {
-		return
+	if h != nil {
+		h.stopped.Do(h.end)
 	}
-	if h.watch != nil && h.watch.Process != nil {
-		_ = h.watch.Process.Kill() // stopped here: the watchdog isn't needed
-	}
-	if h.pipe != nil {
-		h.pipe.Close()
-	}
+}
+
+func (h *headless) end() {
+	defer chromeEnded(h)
 	_ = terminateGroup(h.cmd)
 	select {
 	case <-h.exited:
@@ -412,5 +417,4 @@ func (h *headless) stop() {
 	case <-h.exited:
 	case <-time.After(2 * time.Second):
 	}
-	os.RemoveAll(h.profile)
 }

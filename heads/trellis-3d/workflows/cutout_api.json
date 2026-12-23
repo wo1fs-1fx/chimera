@@ -1,0 +1,8 @@
+{
+ "_chimera": {"name": "Cut the object out (BiRefNet)", "about": "A picture in, its object's mask out, as a picture.", "models": ["Comfy-Org/BiRefNet: background_removal/birefnet"]},
+ "picture": {"class_type": "LoadImage", "inputs": {"image": "{{image}}"}},
+ "remover": {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": "birefnet.safetensors"}},
+ "cut": {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["remover", 0], "image": ["picture", 0]}},
+ "mask": {"class_type": "MaskToImage", "inputs": {"mask": ["cut", 0]}},
+ "save": {"class_type": "SaveImage", "inputs": {"images": ["mask", 0], "filename_prefix": "{{prefix}}"}}
+}

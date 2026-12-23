@@ -161,6 +161,7 @@ func (pm *PhoneManager) saveLocked() {
 		log.Printf("phones: saving: %v", err)
 	}
 	pm.dirty = false
+	pm.app.changed(revPhones)
 }
 
 // sync starts or stops the listener to match the settings.
@@ -172,6 +173,7 @@ func (pm *PhoneManager) sync() {
 	}
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
+	defer pm.app.changed(revPhones)
 	if !cfg.PhoneOn {
 		if pm.srv != nil {
 			_ = pm.srv.Close()
@@ -336,11 +338,17 @@ func phoneSameOrigin(r *http.Request) bool {
 // phoneRefused says why a paired phone can't do this, or "".
 func phoneRefused(r *http.Request) string {
 	p := r.URL.Path
+	if p == "/api/window" || strings.HasPrefix(p, "/api/window/") { // linux_window.go
+		return "That's for Chimera's window on the computer itself."
+	}
 	if strings.HasPrefix(p, "/v1/") {
 		return "Not here."
 	}
 	if strings.HasPrefix(p, "/api/phone") && p != "/api/phone/forget" {
 		return "Phones are paired from the Mac: Chimera → Settings → Your phone."
+	}
+	if p == "/api/page-settings" {
+		return "A phone keeps its own page's settings."
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return ""
@@ -354,8 +362,14 @@ func phoneRefused(r *http.Request) string {
 		return "That opens a window on the Mac: do it there."
 	case strings.HasPrefix(p, "/api/drives/"):
 		return "Drives are set up on the Mac itself."
+	case strings.HasPrefix(p, "/api/updates/"):
+		return "Chimera is updated from the computer itself."
+	case strings.HasPrefix(p, "/api/live/"):
+		return "That's for Chimera's own window on the Mac."
 	case strings.HasPrefix(p, "/api/edit3d/"):
 		return "Models are edited in Chimera's window on the Mac: Chimera3D Studio runs there."
+	case strings.HasPrefix(p, "/api/apps/"):
+		return "Which apps models may use is set on the Mac itself: Chimera → Settings."
 	}
 	return ""
 }
@@ -400,6 +414,7 @@ func (pm *PhoneManager) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		pm.mu.Unlock()
+		pm.app.changed(revPhones) // the tries the code has left
 		writeErr(w, http.StatusForbidden, why)
 		return
 	}
@@ -472,6 +487,7 @@ func (pm *PhoneManager) newCode() {
 	pm.mu.Lock()
 	pm.pair = &phonePairing{code: digits, key: randomID(16), until: time.Now().Add(phoneCodeLife)}
 	pm.mu.Unlock()
+	pm.app.changed(revPhones)
 }
 
 func phoneClip(s string, n int) string {

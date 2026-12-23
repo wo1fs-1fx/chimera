@@ -561,8 +561,26 @@ func heldOK(u, base string) bool {
 }
 
 // heldWhy is what a held page that tried to reach elsewhere is told.
-func heldWhy(hosts []string) string {
-	return fmt.Sprintf("this chat has read pages from the web, so pages played or checked now reach only their own folder and code libraries (jsDelivr, unpkg, cdnjs and the like), not %s", strings.Join(hosts, ", "))
+func heldWhy(hosts []string, web, past bool) string {
+	read := "pages from the web"
+	if past && !web {
+		read = "files from outside its folder"
+	}
+	return fmt.Sprintf("this chat has read %s, so pages played or checked now reach only their own folder and code libraries (jsDelivr, unpkg, cdnjs and the like), not %s", read, strings.Join(hosts, ", "))
+}
+
+// readPast says whether a chat has had anything from past its folder, through its model's tools.
+func readPast(msgs []SessionMessage) bool {
+	for _, m := range msgs {
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				if c.Past {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // readTheWeb says whether a chat has had anything from the web: results with one of its
@@ -576,7 +594,10 @@ func readTheWeb(msgs []SessionMessage) bool {
 		}
 		for _, r := range m.Rounds {
 			for _, c := range r.Calls {
-				if (c.Name == "web_search" || c.Name == "read_url") && !c.Error {
+				if (c.Name == "web_search" || c.Name == "read_url" || c.Name == "download_file") && !c.Error {
+					return true
+				}
+				if c.Name == "run_command" && strings.Contains(c.Result[:min(len(c.Result), 600)], commandOnline) {
 					return true
 				}
 			}

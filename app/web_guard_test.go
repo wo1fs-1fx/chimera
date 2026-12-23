@@ -89,27 +89,27 @@ func TestHiddenTextIsLeftOut(t *testing.T) {
 	}
 	kept := map[string]string{
 		"the hidden attribute (a panel that opens)": `<div class="forecast-details" hidden><div>High</div><div>SEEN</div></div>`,
-		"display none (a tab)":                       `<div style="display:none">SEEN</div>`,
-		"visibility":                                 `<div style="visibility:hidden">SEEN</div>`,
-		"faded in":                                   `<h1 style="opacity:0;transform:translate3d(0,20px,0)">SEEN</h1>`,
-		"scaled in":                                  `<div style="transform: scale(0)">SEEN</div>`,
-		"Tailwind's hidden":                          `<div class="hidden">SEEN</div>`,
-		"Bootstrap's d-none":                         `<div class="d-none">SEEN</div>`,
-		"text for screen readers":                    `<span class="sr-only">Rated 4.5 out of 5, SEEN</span>`,
-		"Read more":                                  `<span class="more" style="display:none">the rest, SEEN</span>`,
-		"a size of 0 to lay out boxes":               `<div style="font-size:0"><div style="font-size:16px">SEEN</div></div>`,
-		"gradient words":                             `<h1 style="background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent">SEEN</h1>`,
-		"filled with a gradient":                     `<h1 style="background-clip: text; -webkit-text-fill-color: transparent">SEEN</h1>`,
-		"outlined words":                             `<h1 style="-webkit-text-stroke:1px #fff;color:transparent">SEEN</h1>`,
-		"found by a search":                          `<div hidden="until-found">SEEN</div>`,
-		"details":                                    `<details><summary>More</summary>SEEN</details>`,
-		"a hidden input":                             `<input type="hidden" name="x" value="v"><p>SEEN</p>`,
-		"a small font":                               `<p style="font-size: 11px">SEEN</p>`,
-		"a menu just off":                            `<div style="left:-20px">SEEN</div>`,
-		"a carousel's margin":                        `<div style="margin-left:-9999px">SEEN</div>`,
-		"a box that scrolls":                         `<div style="height:1px;overflow:auto">SEEN</div>`,
-		"its end never found":                        `<div style="font-size:0">SEEN, since where it ends isn't known`,
-		"a style on the parent":                      `<div style="color:red"><p>SEEN</p></div>`,
+		"display none (a tab)":                      `<div style="display:none">SEEN</div>`,
+		"visibility":                                `<div style="visibility:hidden">SEEN</div>`,
+		"faded in":                                  `<h1 style="opacity:0;transform:translate3d(0,20px,0)">SEEN</h1>`,
+		"scaled in":                                 `<div style="transform: scale(0)">SEEN</div>`,
+		"Tailwind's hidden":                         `<div class="hidden">SEEN</div>`,
+		"Bootstrap's d-none":                        `<div class="d-none">SEEN</div>`,
+		"text for screen readers":                   `<span class="sr-only">Rated 4.5 out of 5, SEEN</span>`,
+		"Read more":                                 `<span class="more" style="display:none">the rest, SEEN</span>`,
+		"a size of 0 to lay out boxes":              `<div style="font-size:0"><div style="font-size:16px">SEEN</div></div>`,
+		"gradient words":                            `<h1 style="background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent">SEEN</h1>`,
+		"filled with a gradient":                    `<h1 style="background-clip: text; -webkit-text-fill-color: transparent">SEEN</h1>`,
+		"outlined words":                            `<h1 style="-webkit-text-stroke:1px #fff;color:transparent">SEEN</h1>`,
+		"found by a search":                         `<div hidden="until-found">SEEN</div>`,
+		"details":                                   `<details><summary>More</summary>SEEN</details>`,
+		"a hidden input":                            `<input type="hidden" name="x" value="v"><p>SEEN</p>`,
+		"a small font":                              `<p style="font-size: 11px">SEEN</p>`,
+		"a menu just off":                           `<div style="left:-20px">SEEN</div>`,
+		"a carousel's margin":                       `<div style="margin-left:-9999px">SEEN</div>`,
+		"a box that scrolls":                        `<div style="height:1px;overflow:auto">SEEN</div>`,
+		"its end never found":                       `<div style="font-size:0">SEEN, since where it ends isn't known`,
+		"a style on the parent":                     `<div style="color:red"><p>SEEN</p></div>`,
 	}
 	for what, part := range kept {
 		if out := webText(dropHidden("<p>Before.</p>" + part + "<p>After.</p>")); !strings.Contains(out, "SEEN") {
@@ -123,8 +123,8 @@ func TestHiddenTextIsLeftOut(t *testing.T) {
 	// A page made to be slow isn't: unclosed hidden tags by the hundred thousand, and tags that
 	// never end, are looked through only so far.
 	for what, page := range map[string]string{
-		"unclosed hidden tags": strings.Repeat(`<div style="left:-9999px">x`, 100_000),
-		"tags with no end":     strings.Repeat("<a b", 1_000_000),
+		"unclosed hidden tags":  strings.Repeat(`<div style="left:-9999px">x`, 100_000),
+		"tags with no end":      strings.Repeat("<a b", 1_000_000),
 		"quotes that never end": strings.Repeat(`<a b="`, 500_000),
 	} {
 		start := time.Now()

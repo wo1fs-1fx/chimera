@@ -70,6 +70,7 @@ class Chrome:
         shutil.rmtree(self.profile, ignore_errors=True)
         self.proc = subprocess.Popen([CHROME, "--headless=new", "--remote-debugging-port=%d" % port, "--user-data-dir=" + self.profile,
                                       "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
+                                      "--use-mock-keychain", "--password-store=basic",  # no keychain question on the person's screen
                                       "--disable-features=Translate", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         url = None

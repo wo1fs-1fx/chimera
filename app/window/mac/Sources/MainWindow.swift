@@ -31,6 +31,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
+        #if CHIMERA_TESTS
+        TestLine.outOfSight(window)
+        #endif
         window.contentMinSize = NSSize(width: 380, height: 420)
         window.delegate = self
 
@@ -124,8 +127,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     /// What in the page would be lost now, in words ("" for nothing): code changed by hand and not saved, a
-    /// 3D model being edited.
-    func unsaved(_ then: @escaping (String) -> Void) {
+    /// 3D model being edited. For an update it's what the window that opens after it wouldn't have
+    /// (web/updates.js), and a page that doesn't answer may hold something.
+    func unsaved(update: Bool = false, _ then: @escaping (String) -> Void) {
         guard drawn else { return then("") }
         var answered = false
         let answer = { (words: String) in
@@ -133,21 +137,29 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         }
         run("""
             (() => { try {
+              if (\(update) && typeof updateHeld === "function") return updateHeld();
               if (typeof chimeraUnsaved === "function") return chimeraUnsaved();
               if (typeof edit3d !== "undefined" && edit3d && edit3d.dirty) return "your changes to a 3D model";
               if (typeof codeDrafts !== "undefined" && codeDrafts.size > 0) return "code you changed by hand";
             } catch (e) {} return ""; })()
             """) { answer($0 as? String ?? "") }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { answer("") } }  // a page that hangs doesn't keep Chimera open
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { answer(update ? "a page that doesn't answer" : "") } }  // a page that hangs doesn't keep Chimera open
     }
 
     // MARK: The window
 
-    func present() {
+    /// Shows the window. After an update it comes back as it was: behind what the person is busy with, or
+    /// filling the screen.
+    func present(behind: Bool = false, full: Bool = false) {
         guard let window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        MainWindow.comeForward()
-        window.makeKeyAndOrderFront(nil)
+        if behind {
+            window.orderFront(nil)
+        } else {
+            MainWindow.comeForward()
+            window.makeKeyAndOrderFront(nil)
+        }
+        if full && !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         visible?(true)
     }
 

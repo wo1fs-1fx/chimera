@@ -173,7 +173,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			Docs    *[]string `json:"docs"`     // the collections it answers from (docs_chat.go); [] for none
 			Web     *bool     `json:"web"`      // its messages searched for on the web when they need it (web_chat.go), or not
 			// Auto compact: after how many of your messages it's compacted; 0 off (Session.CompactEvery)
-			CompactEvery *int `json:"compact_every"`
+			CompactEvery *int  `json:"compact_every"`
+			ToolsOn      *bool `json:"tools_on"` // tools for a model in Ollama here, or not (Session.ToolsOn)
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -218,6 +219,11 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			}
 			if req.CompactEvery != nil {
 				s.CompactEvery = compactEveryOK(*req.CompactEvery)
+			}
+			if req.ToolsOn != nil {
+				if s.ToolsOn = *req.ToolsOn; !s.ToolsOn {
+					s.Start.dropTools()
+				}
 			}
 		})
 		if err != nil {
@@ -270,14 +276,10 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		openFolder(target) // `open` shows a folder in the Finder and opens a page in the browser
+		a.openFolder(target) // `open` shows a folder in the Finder and opens a page in the browser
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/pick-folder", func(w http.ResponseWriter, r *http.Request) {
-		if runtime.GOOS != "darwin" {
-			writeErr(w, 501, "Type the folder's path instead.")
-			return
-		}
 		var req struct {
 			For string `json:"for"`
 		}
@@ -297,8 +299,12 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		if path, ok := a.shell.pickFolder(ctx, prompt); ok { // on Chimera's own window
+		if path, ok := a.pickInWindow(ctx, prompt); ok { // on Chimera's own window
 			writeJSON(w, 200, map[string]string{"path": strings.TrimRight(path, "/")})
+			return
+		}
+		if runtime.GOOS != "darwin" {
+			writeErr(w, 501, "Type the folder's path instead.")
 			return
 		}
 		out, err := exec.CommandContext(ctx, "osascript", "-e",
@@ -427,7 +433,8 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
-	go a.gens.forgetJobs(id) // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
 	return a.sessions.Delete(id)
 }
 

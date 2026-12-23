@@ -137,6 +137,7 @@ func (a *App) handleNotesFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
+	a.changed(revNotes)
 	writeJSON(w, 200, v)
 }
 

@@ -35,7 +35,8 @@ let railList = [], drawn = 0, isOffline = false;
 const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
   toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
-const code = ['"use strict";', icons, "let S = null;",
+const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n"); // awake.js's, that write only what's new
+const code = ['"use strict";', writes, icons, "let S = null;",
   line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
   line("const FOLDER_ICON = "), line("const EYE_ICON = "), line("const CHI_COMPACT = "), part("const FILE_KINDS = ", "// Whether what's attached can go"), line("const ctxWordK = "), line("const ctxNum = "), fn("function fmtDur("), fn("function listWords("),
   line("const ATTACH_MAX = "), line("const isPicFile = "), line("const extOf = "), line("const SKILL_ICON = "),

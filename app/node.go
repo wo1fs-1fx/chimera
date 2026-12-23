@@ -58,6 +58,11 @@ type Node struct {
 
 	wake    chan struct{}
 	beatNow chan struct{}
+	stirred chan struct{} // something here changed: the hub may want to hear it (pace.go)
+	paused  nudge         // and so may the lending loop, while it's paused
+	freeing int           // models let go after lending, under way (quitting.go)
+	around  surroundings  // this computer's addresses, as its heartbeats last saw them
+	beats   beats         // what it told the hub last, and what it was told (beat.go)
 }
 
 func NewNode(app *App) *Node {
@@ -67,6 +72,7 @@ func NewNode(app *App) *Node {
 		usedModels: map[string]bool{},
 		wake:       make(chan struct{}, 1),
 		beatNow:    make(chan struct{}, 1),
+		stirred:    make(chan struct{}, 1),
 	}
 }
 
@@ -88,15 +94,12 @@ func (n *Node) client() (*HubClient, error) {
 // ---------- membership ----------
 
 func (n *Node) membershipLoop() {
-	t := time.NewTicker(beatEvery)
-	defer t.Stop()
 	for {
+		start := time.Now()
 		n.heartbeat()
-		select {
-		case <-n.app.quit:
+		n.app.load.turn.give()  // time to look how hard this computer works (load.go)
+		if !n.waitBeat(start) { // pace.go
 			return
-		case <-t.C:
-		case <-n.beatNow:
 		}
 	}
 }
@@ -344,6 +347,11 @@ func (n *Node) heartbeat() {
 	if err != nil {
 		return
 	}
+	n.tell(cfg, c, n.says(cfg))
+}
+
+// says is what this computer tells the hub of itself.
+func (n *Node) says(cfg Config) heartbeatReq {
 	ost := n.app.ollama.State()
 	sys := n.app.sysInfo()
 	n.mu.Lock()
@@ -366,14 +374,25 @@ func (n *Node) heartbeat() {
 	hb.Profile = n.lentProfile()
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
+	hb.updateBeat = n.app.updates.beat()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
+	return hb
+}
+
+// tell sends a heartbeat, and keeps the network as the hub answers it is.
+func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
+	watched := n.beats.watched.Load()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	snap, err := c.Heartbeat(ctx, hb)
+	snap, err := n.beats.exchange(ctx, c, hb, n.app.watching())
 	cancel()
+	if !watched && n.beats.watched.Load() {
+		n.app.load.sooner.give() // somebody looks at the network's computers from now on
+	}
 
 	n.mu.Lock()
+	wasOK, wasErr, wasSnap := n.hubOK, n.hubErr, n.snap
 	if err != nil {
 		var ae *apiError
 		n.refused = errors.As(err, &ae) && ae.Status == 401
@@ -389,7 +408,7 @@ func (n *Node) heartbeat() {
 	} else {
 		n.hubOK, n.hubErr = true, ""
 		n.downAt, n.refused = time.Time{}, false
-		n.snap = &snap
+		n.snap = snap
 		n.lastBeat = time.Now()
 		if netChanged(cfg, snap.Network) {
 			// The network's name, and its hub's id and addresses (hub_reach.go), kept with the
@@ -411,11 +430,18 @@ func (n *Node) heartbeat() {
 			})
 		}
 	}
+	changed := n.hubOK != wasOK || n.hubErr != wasErr || n.snap != wasSnap
+	if n.hubOK != wasOK {
+		n.app.hubWatch.give()
+	}
 	n.mu.Unlock()
 	if err == nil {
+		n.app.updates.heard(snap)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
-	n.app.notify()
+	if changed {
+		n.app.notifyPages()
+	}
 }
 
 // netChanged says a heartbeat's view of the network differs from what this computer keeps:
@@ -466,7 +492,7 @@ func (n *Node) hubRefused() bool {
 // autoHelp connects this device to pitch in while its owner has a long task
 // running, and stands it down again afterwards (only devices it pulled in).
 func (n *Node) autoHelp(cfg Config, ownerBusy bool) {
-	if !cfg.AutoHelp {
+	if !cfg.AutoHelp || n.app.updates.holding() {
 		return
 	}
 	n.mu.Lock()
@@ -562,15 +588,17 @@ func (n *Node) Connect() error {
 				return fail("Ollama isn't running. Open Ollama first, then Connect.")
 			}
 		default:
-			if err := n.app.ollama.Start(30 * time.Second); err != nil {
+			if err := n.app.ollama.Start(30*time.Second, false); err != nil {
 				if !engines {
 					return fail(err.Error())
 				}
 				break
 			}
-			time.Sleep(1200 * time.Millisecond) // let the model list load
-			n.app.ollama.Refresh()
-			time.Sleep(800 * time.Millisecond)
+			if len(n.app.ollama.State().Models) == 0 {
+				time.Sleep(1200 * time.Millisecond) // let the model list load
+				n.app.ollama.Refresh()
+				time.Sleep(800 * time.Millisecond)
+			}
 		}
 	}
 	// Right after launch the hardware check (system_profiler on a Mac) may not
@@ -635,7 +663,7 @@ func (n *Node) Disconnect(mode string) {
 	n.app.notify()
 	signal1(n.beatNow)
 	signal1(n.wake)
-	go n.freeMemory()
+	n.freeSoon() // quitting.go
 }
 
 func (n *Node) finishDrain() {
@@ -651,7 +679,7 @@ func (n *Node) finishDrain() {
 	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)
-	go n.freeMemory()
+	n.freeSoon()
 }
 
 func (n *Node) freeMemory() {
@@ -732,12 +760,12 @@ func (n *Node) lendLoop() {
 		}
 		if !n.app.ollama.Running() && !n.lendsEngines() {
 			n.setPaused("Ollama stopped. Lending resumes when it's back.")
-			n.waitWake(2 * time.Second)
+			n.waitChange() // pace.go
 			continue
 		}
 		if len(n.lentModels()) == 0 {
 			n.setPaused(n.nothingToLend())
-			n.waitWake(2 * time.Second)
+			n.waitChange()
 			continue
 		}
 		n.setPaused("")
@@ -747,7 +775,7 @@ func (n *Node) lendLoop() {
 		}
 		c, err := n.client()
 		if err != nil {
-			n.waitWake(2 * time.Second)
+			n.waitChange()
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -1254,7 +1282,7 @@ func (n *Node) runPluginStep(ctx context.Context, cancel context.CancelFunc, c *
 	starting := status
 	if p := n.app.tools.Plugin(a.Plugin); p != nil && p.needsRoom() {
 		// An engine another computer's step left idle stops before a model here reads the options.
-		n.app.engines.GiveWay(ctx, headRoom, func(msg string) {
+		n.app.engines.GiveWay(keepComfy(ctx, p), headRoom, func(msg string) {
 			smu.Lock()
 			status, dirty = msg, true
 			smu.Unlock()

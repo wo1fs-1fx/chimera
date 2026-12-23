@@ -218,8 +218,8 @@ func compactAsks(sess *Session, from, upto int) string {
 // Studio), else the fastest of 7B or more that fits; never the helper or an engine. With an
 // engine running, a model that isn't loaded must have room beside it (look_at's rule).
 func (a *App) compactModel() (ModelInfo, error) {
-	if !a.ollama.Running() {
-		return ModelInfo{}, errors.New("compacting needs Ollama running on this computer: one of its models writes the summary")
+	if err := a.ollama.wake(context.Background()); err != nil {
+		return ModelInfo{}, errors.New(offWords(err, "compacting needs Ollama running on this computer: one of its models writes the summary"))
 	}
 	// Right after launch the hardware check may not be done, and until it is every model
 	// looks too big (as Connect waits for it, node.go).
@@ -511,7 +511,7 @@ func (a *App) compactPick(sess *Session, by compactBy) (int, error) {
 	if by.reply != "" {
 		least++ // the message being answered always goes as it is
 	}
-	if st := sess.Start; st == nil || st.Engine == "" {
+	if st := sess.Start; st == nil || st.Engine == "" || st.inOllama() {
 		least++
 	}
 	all, err := a.compactPartOf(sess, least, by)

@@ -52,8 +52,8 @@ func (o *oneAsk) allowed(g Grant) bool {
 	return o.ts.permits.allowedHere(g) || !o.ts.webRead() && o.ts.permits.allowed(g)
 }
 
-// open are the needs no yes covers yet. The error is a no that was said in this reply already.
-func (o *oneAsk) open() (open []Grant, err error) {
+// unsaid are the needs no yes covers yet. The error is a no that was said in this reply already.
+func (o *oneAsk) unsaid() (open []Grant, err error) {
 	for _, g := range o.needs {
 		if slices.ContainsFunc(o.ts.refused, func(no Grant) bool { return saidNoTo(no, g) }) {
 			return nil, &noReach{errSaidNo.Error(), "you said no"}
@@ -68,12 +68,12 @@ func (o *oneAsk) open() (open []Grant, err error) {
 // put asks the question, unless yeses given before cover everything, and says how it was allowed. A yes for longer
 // than once is offered when it's about one folder. each: it's asked every time, whatever was allowed.
 func (o *oneAsk) put(ctx context.Context, a Ask, each bool) (how string, err error) {
-	open, err := o.open()
+	open, err := o.unsaid()
 	if err != nil {
 		return "", err
 	}
 	if len(open) == 0 && !each {
-		return "allowed before", nil
+		return "allowed before", o.open(ctx)
 	}
 	need := Grant{What: shortLine(strings.Join(slices.Concat([]string{a.Title}, a.Lines, a.List), " "), 400)} // of no kind: asked each time
 	if len(open) == 1 && !each {
@@ -90,5 +90,29 @@ func (o *oneAsk) put(ctx context.Context, a Ask, each bool) (how string, err err
 	if slices.ContainsFunc(o.needs, func(g Grant) bool { return macAsksToo(g.What) }) {
 		a.Lines = append(a.Lines, "macOS may ask you as well, whether Chimera may open that folder.")
 	}
-	return o.ts.allow(ctx, need, a)
+	if how, err = o.ts.allow(ctx, need, a); err != nil {
+		return how, err
+	}
+	return how, o.open(ctx)
+}
+
+// open opens the places the person has said yes to, before anything is done there: macOS asks about some of them
+// itself, and the reply says what it waits for meanwhile.
+func (o *oneAsk) open(ctx context.Context) error {
+	if len(o.needs) > 0 {
+		o.ts.sawPast()
+	}
+	for _, g := range o.needs {
+		there := g.What
+		for up := filepath.Dir(there); up != there; up = filepath.Dir(there) { // of what isn't there yet, the folder it goes in
+			if _, err := os.Lstat(there); err == nil {
+				break
+			}
+			there = up
+		}
+		if err := o.ts.opens(ctx, there); err != nil {
+			return err
+		}
+	}
+	return nil
 }

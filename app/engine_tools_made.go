@@ -42,7 +42,7 @@ func (ts *toolSet) showMade() {
 			continue
 		}
 		f, err := p.app.sessions.SaveFile(p.chat, filepath.Base(full), madeMIME(full), data)
-		if err == nil {
+		if f.Tool = true; err == nil {
 			p.gen.emit(genEvent{Type: "file", File: &f})
 		}
 	}
