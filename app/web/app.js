@@ -118,6 +118,7 @@ function setView(v) {
   if (v === "chat") enterChat();
   if (v === "library") { loadLibrary(); loadSkills(); loadShelf(); loadStyles(); loadDocs(); }
   if (v === "models" && S) renderModels();
+  if (v === "settings" && typeof loadAllowed === "function") loadAllowed(); // allowed.js
   drivePoll(v === "models" && modelsTab === "advanced");
   if (typeof cablePoll === "function") cablePoll(v === "models" && modelsTab === "advanced"); // Cable pairs (cable.js)
   switch3dAwake(v === "network");
