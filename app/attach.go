@@ -447,7 +447,7 @@ func describeAttachmentsWith(folder string, files []AttachedFile, textBudget int
 	facts := attachFacts(folder, files)
 	if ex.Tools {
 		for i := range facts {
-			facts[i] = pdfToolFacts(facts[i])
+			facts[i] = documentToolFacts(pdfToolFacts(facts[i]), files[i].Path) // what read_file gives (office_read.go)
 		}
 	}
 	order := attachOrder(files)

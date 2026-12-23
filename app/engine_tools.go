@@ -84,6 +84,8 @@ type ToolCall struct {
 	Saved map[string]string `json:"saved,omitempty"`
 	// Past: it reached a place past the chat's folder, so pages written from then on wait for a click (web_guard.go).
 	Past bool `json:"past,omitempty"`
+	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
+	Undo string `json:"undo,omitempty"`
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -447,6 +449,8 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
+	lastUndo  string   // how the call just run is undone (ToolCall.Undo)
+	made      []string // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	// outside: the engine was started outside Chimera (a server already on its port, which
 	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
 	outside bool
@@ -685,7 +689,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow = name, nil, false
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
@@ -2101,6 +2105,7 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 
 // finish lets go of a vision model the reply loaded, unless something else uses it now.
 func (ts *toolSet) finish() {
+	ts.showMade()
 	if ts == nil || ts.looker == "" || ts.app.ollama == nil || ts.app.ollamaBusy(ts.looker) {
 		return
 	}

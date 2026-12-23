@@ -230,6 +230,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.permitRoutes(mux)
 	a.commandRoutes(mux)
 	a.appsRoutes(mux)
+	a.filesRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

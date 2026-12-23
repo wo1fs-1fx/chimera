@@ -681,3 +681,21 @@ func TestDocumentsAreKeptAWhile(t *testing.T) {
 		t.Fatalf("%d kept, %d bytes after its time", len(s.kept), s.size)
 	}
 }
+
+// An engine with tools is told, of a document attached for it, that read_file gives its words; one without hears
+// what it always did.
+func TestAttachedDocumentsAreSaidToBeReadable(t *testing.T) {
+	dir := t.TempDir()
+	book := madeOf(t, ".xlsx", "a,b\n1,2\n", "").data
+	deck := madeOf(t, ".pptx", "# One\n", "").data
+	os.WriteFile(filepath.Join(dir, "sales.xlsx"), book, 0o644)
+	os.WriteFile(filepath.Join(dir, "deck.pptx"), deck, 0o644)
+	files := []AttachedFile{{Path: "sales.xlsx", Bytes: int64(len(book))}, {Path: "deck.pptx", Bytes: int64(len(deck))}}
+	_, note := describeAttachmentsWith(dir, files, 4000, noteExtras{Tools: true})
+	if !strings.Contains(note, "read_file gives its rows") || !strings.Contains(note, "read_file gives its words, slide by slide") || strings.Contains(note, "aren't read here") {
+		t.Errorf("with tools: %s", note)
+	}
+	if _, note = describeAttachmentsWith(dir, files, 4000, noteExtras{}); !strings.Contains(note, "aren't read here") || strings.Contains(note, "read_file") {
+		t.Errorf("without: %s", note)
+	}
+}
