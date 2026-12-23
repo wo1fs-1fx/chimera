@@ -194,8 +194,9 @@ func main() {
 		var shown struct {
 			Shown bool `json:"shown"`
 		}
-		if localCall(ctx, other.Port, http.MethodPost, "/api/show", nil, &shown) != nil || !shown.Shown {
-			openURL(fmt.Sprintf("http://127.0.0.1:%d/", other.Port), loadConfig(dir).AppWindow)
+		click := map[string]string{"token": clickToken()}
+		if localCall(ctx, other.Port, http.MethodPost, "/api/show", click, &shown) != nil || !shown.Shown {
+			openChimera(dir, other.Port, loadConfig(dir).AppWindow)
 		}
 		return
 	}
@@ -227,6 +228,7 @@ func main() {
 	log.Printf("Interface ready at %s", url)
 	app.noteRunning()
 	go app.followShell()
+	go app.putDesktopEntry(false) // on Linux: its entry among the apps (linux_desktop.go)
 	switch {
 	case line != nil:
 		ready := shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords()}
@@ -237,7 +239,7 @@ func main() {
 	case !*noOpen && (resume == nil || resume.Why != "update"): // after an update the window it had is still there
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			openURL(url, app.config().AppWindow)
+			openChimera(dir, port, app.config().AppWindow)
 		}()
 	}
 

@@ -191,6 +191,9 @@ func TestPairingAPhone(t *testing.T) {
 		{"POST", "/api/drives/eject", "Drives"},
 		{"POST", "/api/updates/send", "updated from the computer itself"},
 		{"POST", "/api/updates/install", "updated from the computer itself"},
+		{"GET", "/api/window", "on the computer itself"},
+		{"GET", "/api/window/line", "on the computer itself"},
+		{"POST", "/api/window/answer", "on the computer itself"},
 		{"GET", "/api/phone", "paired from the Mac"}, // it holds the code
 		{"POST", "/api/phone/code", "paired from the Mac"},
 		{"DELETE", "/api/phone/devices/x", "paired from the Mac"},

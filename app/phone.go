@@ -344,6 +344,9 @@ func phoneRefused(r *http.Request) string {
 	if strings.HasPrefix(p, "/api/phone") && p != "/api/phone/forget" {
 		return "Phones are paired from the Mac: Chimera → Settings → Your phone."
 	}
+	if p == "/api/window" || strings.HasPrefix(p, "/api/window/") { // linux_window.go
+		return "That's for Chimera's window on the computer itself."
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return ""
 	}
