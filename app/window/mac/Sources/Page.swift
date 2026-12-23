@@ -313,6 +313,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
+        #if CHIMERA_TESTS
+        TestLine.outOfSight(window)
+        #endif
         window.contentMinSize = NSSize(width: 320, height: 240)
         window.title = "Chimera"
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760))

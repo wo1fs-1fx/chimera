@@ -53,7 +53,7 @@ if name.startswith("gpucrash") and opt.get("gpu"):
     say("info", json.dumps({"faces": 12, "size": [1, 1, 1], "device": "GPU (stand-in)", "format": "webp"}))
     open(os.path.join(os.environ.get("TMPDIR", "."), "blender.crash.txt"), "w").write("# Blender 5.2.2\nccl::MetalKernelPipeline::compile() + 3772\n")
     sys.stdout.flush()
-    os.kill(os.getpid(), signal.SIGSEGV)
+    os.kill(os.getpid(), signal.SIGALRM)  # by a signal, but one macOS doesn't tell the person about ("Python quit unexpectedly")
 if name.endswith(".obj"):
     for line in open(model):
         if line.startswith("mtllib "):

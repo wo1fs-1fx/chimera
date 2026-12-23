@@ -31,6 +31,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
+        #if CHIMERA_TESTS
+        TestLine.outOfSight(window)
+        #endif
         window.contentMinSize = NSSize(width: 380, height: 420)
         window.delegate = self
 

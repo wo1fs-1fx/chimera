@@ -583,7 +583,7 @@ func TestWhyAnOllamaEndedIsReadFromItsLog(t *testing.T) {
 		_ = cmd.Run()
 		return cmd.ProcessState
 	}
-	killed, crashed, failed := ended("kill -9 $$"), ended("kill -ABRT $$"), ended("exit 1")
+	killed, crashed, failed := ended("kill -9 $$"), ended("kill -ALRM $$"), ended("exit 1")
 	for _, c := range []struct {
 		log  string
 		end  *os.ProcessState
@@ -593,7 +593,7 @@ func TestWhyAnOllamaEndedIsReadFromItsLog(t *testing.T) {
 		{"", nil, ""},
 		{work, killed, "something else on this computer ended it"},
 		{work + models, killed, "something else on this computer ended it"},
-		{work + models, crashed, "it crashed (abort trap)"},
+		{work + models, crashed, "it crashed (alarm clock)"},
 		{work + "Error: listen tcp 127.0.0.1:11434: bind: address already in use\n", failed, "listen tcp 127.0.0.1:11434: bind: address already in use"},
 		{work + "panic: runtime error: index out of range [3] with length 3\n" + trace, failed, "panic: runtime error: index out of range [3] with length 3"},
 		{work + `time=2026-12-22T21:09:08.044-06:00 level=ERROR source=serve.go:7 msg="can't use the model store" error="open \"/Volumes/Models\": permission denied"` + "\n", failed,
