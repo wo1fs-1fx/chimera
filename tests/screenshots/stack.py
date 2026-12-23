@@ -25,7 +25,7 @@ MAC_M4PRO = {"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Appl
              "load": {"gpu": 8, "cpu": 6, "mem": 49, "others": 8}}
 DEVICES = [
     dict(key="A", owner="Maya", name="Maya's MacBook", ui=18470, ollama=18434, step_seconds=5,
-         sysinfo={"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16, "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}},
+         sysinfo={"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16, "laptop": True, "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}},
          models=[("qwen3:32b", True), ("gpt-oss:20b", False), ("hydra:1.0", False), ("llama3.2:3b", False)]),
     dict(key="B", owner="Leo", name="Gaming PC", ui=18471, ollama=18435, step_seconds=3,
          sysinfo={"os": "Windows", "os_version": "Windows 11 Pro", "arch": "amd64", "chip": "Intel(R) Core(TM) i9-13900K", "ram_gb": 64, "cores": 24,
