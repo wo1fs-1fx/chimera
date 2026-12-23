@@ -271,7 +271,7 @@ func (p *InferSSD) leftOf(id string) (pids []int, guards int) {
 func programLines() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-Axww", "-o", "pid=,command=")
+	cmd := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=,command=")
 	cmd.Env = psEnv()
 	hideWindow(cmd)
 	out, _ := cmd.Output()

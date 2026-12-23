@@ -3,9 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -62,4 +66,74 @@ func TestAWatchdogEndsWhatChimeraStarted(t *testing.T) {
 	}
 	killGroup(cmd)
 	<-over
+}
+
+// shells are the ones sh may be: bash on a Mac, dash on Ubuntu.
+func shells() (out []string) {
+	for _, sh := range []string{"/bin/sh", "/bin/dash", "/bin/bash"} {
+		if fileExists(sh) {
+			out = append(out, sh)
+		}
+	}
+	return out
+}
+
+// A program that has something to save before it ends gets the time for it, whatever shell the watchdog is.
+func TestAWatchdogLetsAProgramFinish(t *testing.T) {
+	for _, sh := range shells() {
+		saved := filepath.Join(t.TempDir(), "saved")
+		cmd := exec.Command("/bin/sh", "-c", `trap 'sleep 1; echo x > "$1"; exit 0' INT; echo ready; while :; do sleep 0.1; done`, "x", saved)
+		newProcessGroup(cmd)
+		says, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = bufio.NewReader(says).ReadString('\n')
+		w := exec.Command(sh, "-c", watchScript, "chimera-watch", strconv.Itoa(cmd.Process.Pid), "") // its input is at its end: Chimera is gone
+		newProcessGroup(w)
+		if out, err := w.CombinedOutput(); err != nil && len(out) > 0 {
+			t.Errorf("%s: %v: %s", sh, err, out)
+		}
+		if _ = cmd.Wait(); !fileExists(saved) || !groupGone(cmd.Process.Pid) {
+			t.Errorf("with %s it was killed before it had saved", sh)
+		}
+	}
+}
+
+// The programs that run are listed on Linux too, whose ps refuses options a Mac's takes.
+func TestTheRunningProgramsAreListedOnLinuxToo(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte("#!/bin/sh\ncase \"$1\" in -*A*x*|-*x*A*) echo 'error: unsupported option (BSD syntax)' >&2; exit 1 ;; esac\nexec /bin/ps \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	me := strconv.Itoa(os.Getpid())
+	for what, got := range map[string]string{"with their groups": programTable(), "their command lines": runningCommands(), "for InferSSD": programLines()} {
+		if !strings.Contains(got, filepath.Base(os.Args[0])) || what != "their command lines" && !regexp.MustCompile(`(?m)^\s*`+me+`\s`).MatchString(got) {
+			t.Errorf("%s: this one isn't among %d", what, strings.Count(got, "\n"))
+		}
+	}
+}
+
+// Linux counts the threads of a person's programs, not the programs, and dash has a name of its own for the limit.
+func TestACommandsProgramsAreHeldToALimitOnLinux(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte("#!/bin/sh\n[ \"$1 $2 $4 $5\" = '-L -U -o lwp=' ] || exit 1\ni=0; while [ $i -lt 700 ]; do echo \"  $i\"; i=$((i+1)); done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	shellOf(t, "linux")
+	argv := fewer([]string{"/bin/bash", "-c", "ulimit -u"})
+	if len(argv) < 6 || argv[0] != "/bin/sh" {
+		t.Fatalf("no limit: %q", argv)
+	}
+	want := strconv.Itoa(700 + 3*swarm)
+	for _, sh := range shells() {
+		if out, err := exec.Command(sh, argv[1:]...).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("with %s: %s, %v; it should be %s", sh, out, err, want)
+		}
+	}
 }
