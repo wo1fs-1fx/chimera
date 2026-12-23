@@ -1277,7 +1277,8 @@ func TestTheOrderOfBigModels(t *testing.T) {
 	bigUntil(t, a, "first-1b", "ready", isState("ready"))
 }
 
-// What was set for one of that id before is gone when one comes; what the person set for an engine of their own stays.
+// What was set for one of that id before is gone when one comes. What the person set for an engine of their own is kept
+// under its plain id, and neither touched nor used for one of Chimera's, whether that engine is still in engines.json or not.
 func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
 	for _, own := range []bool{false, true} {
 		quickBig(t)
@@ -1285,13 +1286,21 @@ func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
 		o := h.offerOf("made-up-35b", "Made Up 35B", 430, 300_000, 90_000)
 		o.Same = []string{"somethingelse"}
 		theseOffers(t, o)
-		files := map[string]string{"engine-settings.json": `{"made-up-35b":{"context":8192,"limit":40960,"lend":true}}`}
+		files := map[string]string{"engine-settings.json": `{"big:made-up-35b":{"context":16384,"limit":40960,"lend":true},"made-up-35b":{"context":8192,"limit":49152,"lend":true}}`}
 		if own {
 			files["engines.json"] = `[{"id":"made-up-35b","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/mine.gguf"],"context":32768}]`
 		}
 		for name, text := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 				t.Fatal(err)
+			}
+		}
+		kept := func(when string) {
+			t.Helper()
+			var set map[string]engineSetting
+			readKept(filepath.Join(dir, "engine-settings.json"), &set)
+			if mine := set["made-up-35b"]; len(set) != 1 || mine.Context != 8192 || mine.Limit != 49152 || mine.Lend == nil || !*mine.Lend {
+				t.Errorf("their own has that id (%t), and %s this is set: %+v", own, when, set)
 			}
 		}
 		a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
@@ -1301,15 +1310,79 @@ func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
 		if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); r.Engine == own {
 			t.Errorf("their own has that id (%t): %+v", own, r)
 		}
-		if v := engineView(t, a, "made-up-35b"); (v.Context == 8192) != own || v.Lend != own || v.Limit == 40960 {
+		if v := engineView(t, a, "made-up-35b"); (v.Context == 8192) != own || v.Context == 16384 || v.Lend != own || v.Limit == 40960 || v.Limit == 49152 {
 			t.Errorf("their own has that id (%t), and it's set to %d and %d, shared: %t", own, v.Context, v.Limit, v.Lend)
 		}
+		kept("once Chimera's is here")
 		if _, err := a.bigs.Remove("made-up-35b"); err != nil {
 			t.Fatal(err)
 		}
-		if b, _ := os.ReadFile(filepath.Join(dir, "engine-settings.json")); strings.Contains(string(b), "8192") != own {
-			t.Errorf("their own has that id (%t); set, once Chimera's is removed: %s", own, b)
+		kept("once Chimera's is removed")
+	}
+}
+
+// An engine that the person writes into engines.json with the id of a model that's here is theirs: it loads the file they
+// wrote, with nothing that was set for Chimera's. Remove takes Chimera's off with its copies and settings all the same, and
+// its server when that's still up under the id; theirs goes on.
+func TestTheirEngineWithABigModelsID(t *testing.T) {
+	for _, theirsRuns := range []bool{false, true} {
+		quickBig(t)
+		h, dir := newBigHub(t), t.TempDir()
+		theseOffers(t, h.offerOf("second-2b", "Second 2B", 435, 300_000, 90_000))
+		ssd := newFakeSSD(t, t.TempDir())
+		a := bigApp(t, dir, ssd)
+		if err := a.bigs.Download("second-2b", ""); err != nil {
+			t.Fatal(err)
 		}
+		bigUntil(t, a, "second-2b", "ready", isState("ready"))
+		folder := filepath.Join(dir, "models", "Second 2B")
+		copied, mine := filepath.Join(t.TempDir(), "Second 2B"), filepath.Join(t.TempDir(), "Second-2B-Q8.gguf")
+		if err := errors.Join(os.CopyFS(copied, os.DirFS(folder)), a.engines.AddCopy("second-2b", filepath.Join(copied, "second-2b-00001-of-00001.gguf")), os.WriteFile(mine, []byte("GGUF, a build of my own"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		yes := true
+		if _, err := a.engines.SetLend("second-2b", &yes, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.engines.Start(context.Background(), "second-2b", nil); err != nil {
+			t.Fatal(err)
+		}
+		chimeras, _ := a.engines.Spec("second-2b")
+		port := freePort(t)
+		list, _ := json.Marshal([]map[string]any{{"id": "second-2b", "name": "Mine", "command": append(slices.Clone(chimeras.Command), "{model}"), "port": port, "model_paths": []string{mine}, "context": 32768}})
+		time.Sleep(20 * time.Millisecond) // so that the file's time is another one
+		if err := os.WriteFile(filepath.Join(dir, "engines.json"), list, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := a.engines.Spec("second-2b")
+		if loads, _ := s.modelPath(); s.Name != "Mine" || loads != mine || s.Lend || s.context() != 32768 {
+			t.Errorf("theirs, %s, loads %s with %d tokens, shared: %t", s.Name, loads, s.context(), s.Lend)
+		}
+		if _, err := a.engines.SetContext("second-2b", 8192); err != nil {
+			t.Fatal(err)
+		}
+		if theirsRuns {
+			a.engines.Stop("second-2b")
+			if err := a.engines.Start(context.Background(), "second-2b", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.perf.Record(enginePrefix+"second-2b", ChatStats{EvalCount: 200, EvalDuration: 10e9})
+		if gone, err := a.bigs.Remove("second-2b"); err != nil || gone.Freed < 2*390_000 || gone.Left != "" || fileExists(folder) || fileExists(copied) {
+			t.Errorf("%+v, %v; its copy is there: %t", gone, err, fileExists(copied))
+		}
+		if portBusy(chimeras.Port) || portBusy(port) != theirsRuns {
+			t.Errorf("theirs ran (%t). Now Chimera's runs: %t, theirs: %t", theirsRuns, portBusy(chimeras.Port), portBusy(port))
+		}
+		var set map[string]engineSetting
+		readKept(filepath.Join(dir, "engine-settings.json"), &set)
+		if len(set) != 1 || set["second-2b"].Context != 8192 || a.perf.Get(enginePrefix+"second-2b").Runs != 1 {
+			t.Errorf("what's kept of theirs: %+v, and %+v", set, a.perf.Get(enginePrefix+"second-2b"))
+		}
+		if !slices.Equal(ssd.forgot, []string{filepath.Join(folder, "second-2b-00001-of-00001.gguf")}) || !fileExists(mine) {
+			t.Errorf("forgot %q; their file is there: %t", ssd.forgot, fileExists(mine))
+		}
+		a.engines.StopAll()
 	}
 }
 
@@ -1805,12 +1878,24 @@ func TestABigModelsCopyHasItsOwnFolder(t *testing.T) {
 	if names := inFolder(t, there); !slices.Equal(names, []string{"Foo-35B-Q4.gguf", "mmproj-F16.gguf"}) {
 		t.Errorf("copied: %q beside %q", names, inFolder(t, t7))
 	}
-	if err := os.Remove(filepath.Join(there, "Foo-35B-Q4.gguf")); err != nil { // and once more, where what's left of it is
+	// Once more, where what's left of it is. The person gives an engine of theirs its id meanwhile: it isn't that one's copy.
+	theirEngine := func(id string) {
+		if err := os.WriteFile(filepath.Join(dir, "engines.json"), []byte(`[{"id":"`+id+`","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":[`+strconv.Quote(filepath.Join(home, "Foo-35B-Q4.gguf"))+`]}]`), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(there, "Foo-35B-Q4.gguf")); err != nil {
 		t.Fatal(err)
 	}
+	copyHook = func(string, *copyItem) { theirEngine(got.ID) }
+	t.Cleanup(func() { copyHook = nil })
 	copied(got.ID)
+	copyHook = nil
 	if names := inFolder(t, t7); !slices.Equal(names, []string{"Foo 35B", "Foo 35B 3", "Qwen"}) {
 		t.Errorf("copied again: %q", names)
+	}
+	if s, _ := a.engines.Spec(got.ID); s.Name != "Mine" || len(s.Copies) != 0 {
+		t.Errorf("theirs has a copy: %+v", s)
 	}
 	if gone, err := a.bigs.Remove(got.ID); err != nil || gone.Left != "" || gone.Freed == 0 {
 		t.Errorf("%+v, %v", gone, err)
@@ -1822,9 +1907,7 @@ func TestABigModelsCopyHasItsOwnFolder(t *testing.T) {
 	}
 
 	// An engine of their own whose file has such a name takes its own file, and nothing that lies beside it.
-	if err := os.WriteFile(filepath.Join(dir, "engines.json"), []byte(`[{"id":"mine","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":[`+strconv.Quote(filepath.Join(home, "Foo-35B-Q4.gguf"))+`]}]`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	theirEngine("mine")
 	copied("mine")
 	if names := inFolder(t, filepath.Join(t7, "Qwen")); !slices.Equal(names, []string{"Bar-30B-Q4.gguf", "Foo-35B-Q4.gguf", "mmproj-F16.gguf"}) {
 		t.Errorf("their own engine's copy: %q", names)

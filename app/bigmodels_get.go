@@ -204,9 +204,7 @@ func (b *BigModels) settle(r *bigRun, err error) {
 	m := b.find(r.id)
 	port := 0
 	if m != nil && err == nil {
-		if !b.app.engines.hasOwn(m.ID) {
-			b.app.engines.forgetEngine(m.ID) // what was set for one that was here before
-		}
+		b.app.engines.forgetEngine(m.ID) // what was set for one that was here before
 		port = b.freePort(m.ID)
 	}
 	why, have := "", int64(-1)

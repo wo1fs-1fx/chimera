@@ -330,14 +330,6 @@ func (m *EngineManager) isBig(id string) bool {
 	return ok && e.spec.Installed
 }
 
-// hasOwn says whether engines.json has an engine of that id.
-func (m *EngineManager) hasOwn(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.reloadLocked()
-	return slices.ContainsFunc(m.fileSpecs, func(s EngineSpec) bool { return s.ID == id })
-}
-
 // setUpAs is the engine in engines.json that is an offer's model already, by its name, id or files' names ("" when
 // none is). Only names are held against each other: no drive is asked.
 func (m *EngineManager) setUpAs(same []string) string {
@@ -587,12 +579,16 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	}
 	m = b.find(id)
 	gone := bigGone{Name: m.Name, Own: m.Own}
-	var copies []string
-	mine := m.State == bigReady && b.app.engines.isBig(id) // not when the person gave an engine of their own that id since
-	if mine {
-		b.stopForGood(id)
-		copies = b.app.engines.forgetEngine(id)
+	copies := b.app.engines.copiesOf(id)
+	goes := slices.Clone(copies)
+	if !m.Own {
+		goes = append(goes, m.first())
 	}
+	// The person may have given an engine of their own that id since: theirs goes on, unless it's still Chimera's server.
+	if m.State == bigReady && (b.app.engines.isBig(id) || slices.Contains(goes, b.app.engines.RunningFrom()[id])) {
+		b.stopForGood(id)
+	}
+	b.app.engines.forgetEngine(id)
 	var left []string
 	from := func(dir, drive string) {
 		if drive == "" || bigMounted(drive) {
@@ -614,7 +610,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 		}
 	}
 	gone.Left = strings.Join(left, " and ")
-	if b.app.ssd != nil && mine {
+	if b.app.ssd != nil && m.State == bigReady {
 		b.app.ssd.Forget(m.first())
 	}
 	b.mu.Lock()
@@ -741,22 +737,23 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 	return freed
 }
 
-// forgetEngine clears what a person had set for an engine (its window, who may use it, the copies of its model on
-// other drives, which it gives back) and how fast it was here: the next one of that name is another.
-func (m *EngineManager) forgetEngine(id string) (copies []string) {
+// forgetEngine clears what a person had set for a big model (its window, who may use it, the copies of it on other
+// drives) and how fast it was here: the next one of that name is another. Nothing of an engine of theirs with that id
+// goes.
+func (m *EngineManager) forgetEngine(id string) {
 	m.mu.Lock()
 	m.reloadLocked()
-	if set, ok := m.settings[bigKey(id)]; ok {
-		copies = slices.Clone(set.Copies)
+	if _, ok := m.settings[bigKey(id)]; ok {
 		if err := m.changeSettingLocked(bigKey(id), func(s *engineSetting) { *s = engineSetting{} }); err != nil {
 			log.Printf("engines: %s's settings couldn't be cleared: %v", id, err)
 		}
 	}
+	e, ok := m.getLocked(id)
+	theirs := ok && !e.spec.Installed
 	m.mu.Unlock()
-	if m.app.perf != nil {
+	if m.app.perf != nil && !theirs {
 		m.app.perf.forget(enginePrefix + id)
 	}
-	return copies
 }
 
 // forget drops what's known of a model's speed.
