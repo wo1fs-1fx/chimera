@@ -151,6 +151,24 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         #endif
     }
 
+    /// A Print button in a page (a portfolio in a chat, say): the frame it's in, with the Mac's own dialog.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func prints(_ webView: WKWebView, frame: NSObject, firstPage: CGSize, completionHandler: @escaping () -> Void) {
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "the printer"])
+        #else
+        let make = Selector(("_printOperationWithPrintInfo:forFrame:"))
+        let info = NSPrintInfo.shared
+        info.horizontalPagination = .fit
+        if let window = webView.window, window.attachedSheet == nil, webView.responds(to: make),
+           let op = webView.perform(make, with: info, with: frame)?.takeUnretainedValue() as? NSPrintOperation {
+            op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
+            op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        }
+        #endif
+        completionHandler()
+    }
+
     // MARK: Files to pick
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,

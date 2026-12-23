@@ -251,6 +251,11 @@ def the_page(start, base, url, work, bundle, old):
         try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
         return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 3000))])""")
     check('a game that takes hold of the mouse is let (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.outside.clear()
+    a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-modals'; f.srcdoc = '<p>A page</p><script>addEventListener("message", () => print())<\\/script>';
+        document.body.append(f); window.f = f; await new Promise(r => f.onload = r); f.contentWindow.postMessage('go', '*')""")
+    check("a page's Print button works (a test build prints nothing)", wait('it', lambda: a.outside == ['the printer']) is True, a.outside)
+    a.js('window.f.remove()')
     a.outside[:] = ['https://example.com/a?b=1']
     a.js("location.href = 'https://example.com/away'")
     time.sleep(.4)
