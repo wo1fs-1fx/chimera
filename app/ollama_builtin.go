@@ -1381,7 +1381,7 @@ func (b *builtinOllama) trimLog(p *ownServer) {
 		return
 	}
 	if os.WriteFile(b.logPath()+".1", tail[:n], 0o644) == nil {
-		_ = p.log.Truncate(0)
+		_ = os.Truncate(b.logPath(), 0) // (not through p.log: Windows lets one that only appends cut nothing)
 	}
 }
 
