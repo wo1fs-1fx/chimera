@@ -413,10 +413,11 @@ def main():
     wait("it's offered", lambda: host.updates().get("ready", {}).get("built") == CUT)
     host.post("/api/updates/send", {"devices": [fx5.id]})
     if at_step(fx5, CUT, ("start",)):
-        for pid, cmd in ours():
-            if fx5.home in cmd:
-                try: os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError: pass
+        for _ in range(4):  # (all at once, as far as that goes: one may just have started another)
+            for pid, cmd in ours():
+                if fx5.home in cmd:
+                    try: os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError: pass
     check("it's in its place, and nothing of FX5 runs", sha(fx5.program) != sha(PROGRAMS["new"]) and not [c for _, c in ours() if fx5.home in c], [c for _, c in ours() if fx5.home in c])
     fx5.start()
     check("opened again, FX5 goes back by itself", fx5.built() == NEW and sha(fx5.program) == sha(PROGRAMS["new"]), (fx5.built(), fx5.plan()))
