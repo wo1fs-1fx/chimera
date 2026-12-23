@@ -836,6 +836,59 @@ func TestOnlyTheLastStartsKeepTheirLogs(t *testing.T) {
 	}
 }
 
+// An update from another computer doesn't bring what both builds have the same: the packed program is taken from
+// the Chimera that runs there (update_run.go).
+func TestAnUpdateDoesntSendInferSSDAgain(t *testing.T) {
+	r := newUpdateRig(t)
+	updateHere = "darwin/arm64" // newUpdateRig puts it back
+	pins, err := readSSDPins(ssdRuntimeList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := "Contents/Resources/" + pins.packName()
+	files := map[string]string{"Contents/Info.plist": "<plist/>", pack: strings.Repeat("packed ", 400_000), "Contents/Resources/inferssd-licenses/LICENSE": "do as you like"}
+	app := filepath.Join(t.TempDir(), "Chimera.app")
+	put := func(name, text string) {
+		file := filepath.Join(app, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeScript(t, file, text)
+	}
+	for name, text := range files {
+		put(name, text)
+	}
+	put("Contents/MacOS/chimera", scriptChimera("1.3.0", stampA))
+	files["Contents/MacOS/chimera"] = scriptChimera("1.3.1", stampB)
+	var all [][]byte
+	for _, text := range files {
+		all = append(all, []byte(text))
+	}
+	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: macApp(files)}), all...)
+	if _, err := r.host.updates.store.add(from, r.host.updates.version, r.host.updates.stamp); err != nil {
+		t.Fatal(err)
+	}
+	fx2 := r.app(t, stampA)
+	fx2.updates.runs = func() ownPlace {
+		return ownPlace{Place: app, Program: "Contents/MacOS/chimera", How: runsPlain}
+	}
+	defer fx2.underWay("a model is being downloaded")() // it goes no further than that (nor could it: nobody signed this one)
+	r.join(t, fx2, "FX2")
+	if n, err := r.host.updates.Send([]string{fx2.config().DeviceID}, false); n != 1 || err != nil {
+		t.Fatalf("asked %d: %v", n, err)
+	}
+	r.beat(fx2)
+	var got *updatePackage
+	eventually(t, "FX2 to have it", func() bool { got = fx2.updates.store.madeAt(stampB); return got != nil && got.have[updateHere] })
+	program, packed := sumOf([]byte(files["Contents/MacOS/chimera"])), sumOf([]byte(files[pack]))
+	if n, own := r.seen.count("GET /v1/update/files/"), r.seen.count("GET /v1/update/files/"+program); n != 1 || own != 1 {
+		t.Errorf("it asked for %d files, its new program %d times", n, own)
+	}
+	if fileSum(got.blob(packed)) != packed {
+		t.Error("the packed program isn't in the update it has")
+	}
+}
+
 // ---------- what's left of a run ----------
 
 // leaveBehind starts a program that looks like one InferSSD left: its command line as given, holding a lock,
