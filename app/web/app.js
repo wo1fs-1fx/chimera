@@ -5742,7 +5742,7 @@ async function send(opts = {}) {
   const text = own ? ta.value.trim() : opts.text;
   const files = own ? chat.files.slice() : [];
   if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
-    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
@@ -10250,8 +10250,11 @@ $("#attachments").addEventListener("change", (e) => {
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });
 $("#prompt").addEventListener("paste", (e) => {
-  const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
+  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
+  // A spreadsheet's cells come with a picture of themselves: they're pasted as their words. (A picture copied from a page has no words but its address.)
+  const words = [...(had.types || [])].includes("text/html") ? had.getData("text/plain").trim() : "";
+  if (words && !/^[a-z][a-z\d+.-]*:\S+$/i.test(words)) return;
   e.preventDefault();
   takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });

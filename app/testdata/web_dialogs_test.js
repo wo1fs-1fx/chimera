@@ -72,6 +72,14 @@ function dialog(name, given) {
       ["/signal ", "/signal a page for Maple Farm", "/signal /canvas-game a page for  Maple Farm"], "Use in a new chat keeps what was typed, and takes the place of the look picked before");
   }
 
+  // ---------- "remember that ..." is kept, not sent: the box is empty again, and nothing it called stands under it ----------
+  {
+    const ta = { value: "remember that I want the /signal look" }, drawn = [];
+    const names = { $: () => ta, chat: { files: [], busy: null }, rememberFromChat: async () => true, autosize() {}, composeCalls() { drawn.push(ta.value); }, attachFits: () => { throw new Error("it was sent"); } };
+    await new Function(...Object.keys(names), `async ${fn("function send(opts")} return send;`)(...Object.values(names))();
+    same([ta.value, drawn], ["", [""]], "after it was saved to the memory");
+  }
+
   // ---------- the style lab: a note left for a star, and two parts clicked, before the first of them is saved ----------
   {
     const on = {}, styles = { round: "round-3", grades: { "round-3/acid": { stars: 2 } } };
