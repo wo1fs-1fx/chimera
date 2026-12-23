@@ -7,6 +7,6 @@
   "empty": {"class_type": "EmptyAceStep1.5LatentAudio", "inputs": {"seconds": "{{seconds}}", "batch_size": 1}},
   "song": {"class_type": "KSampler", "inputs": {"model": ["paced", 0], "positive": ["words", 0], "negative": ["nothing", 0], "latent_image": ["empty", 0], "seed": "{{seed}}",
     "steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
-  "sound": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["song", 0], "vae": ["model", 2]}},
-  "saved": {"class_type": "SaveAudioMP3", "inputs": {"audio": ["sound", 0], "filename_prefix": "{{prefix}}", "quality": "V0"}}
+  "sound": {"class_type": "VAEDecodeAudioTiled", "inputs": {"samples": ["song", 0], "vae": ["model", 2], "tile_size": 512, "overlap": 64}},
+  "saved": {"class_type": "SaveAudio", "inputs": {"audio": ["sound", 0], "filename_prefix": "{{prefix}}"}}
 }

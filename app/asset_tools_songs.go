@@ -11,6 +11,51 @@ package main
 //
 // Each stands alone: it brings ComfyUI itself, with its Python, when no other row has yet, and none of the 3D models.
 
+import (
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Neither row is in the app until a real run has shown that it works: .claude/real-app-work/tools/try-songs-and-pictures.py
+// makes one, through the row's own button, and measures what comes out. Then its line here becomes true, and nothing else
+// has to change. Until then there's no row, no button, no install, and the Head isn't written anywhere.
+const (
+	editTried  = false
+	songsTried = false
+)
+
+// untried, when it's anything, has both rows show before that: in tests, and in the copy of Chimera the real run builds
+// for itself (go build -ldflags "-X main.untried=show").
+var untried string
+
+// rowOff says whether a row on the Models page stays out of the app for now.
+func rowOff(id string) bool {
+	return untried == "" && (id == editSpec.ID && !editTried || id == songsSpec.ID && !songsTried)
+}
+
+// headOff says whether a Head Chimera carries stays out with its row.
+func headOff(id string) bool {
+	return id == editSpec.Head && rowOff(editSpec.ID) || id == songsSpec.Head && rowOff(songsSpec.ID)
+}
+
+// rowsShown is a list of rows without the ones that stay out.
+func rowsShown(all []assetToolSpec) []assetToolSpec {
+	if !slices.ContainsFunc(all, func(s assetToolSpec) bool { return rowOff(s.ID) }) {
+		return all
+	}
+	return slices.DeleteFunc(slices.Clone(all), func(s assetToolSpec) bool { return rowOff(s.ID) })
+}
+
+// comfyHeads are the Heads whose nodes an install looks for in the ComfyUI it has just put there.
+func comfyHeads() []string {
+	return slices.DeleteFunc([]string{"trellis-3d", "room-3d", editSpec.Head, songsSpec.Head}, headOff)
+}
+
 const (
 	comfyACE   = "Comfy-Org/ACE-Step-1.5"
 	comfyACEAt = "371bb1680f8c88d8c1083f6ffb6330d3d55bff76"
@@ -28,18 +73,22 @@ func init() {
 }
 
 const (
-	editWhat    = "Changes a picture the way you ask: another style, night for day, something added, taken out or in another colour."
+	editWhat = "Changes a picture the way you ask and keeps the rest of it: night for day, another style, something added, taken out or in another colour. " +
+		"FLUX.2 klein 4B does it, in a ComfyUI of Chimera's own that starts for a picture and stops after: there's nothing to open or keep running."
 	editLicense = "FLUX.2 klein 4B and the Qwen3 4B that reads your words are under the Apache 2.0 licence, ComfyUI under the GPL 3.0."
 
-	songsWhat    = "Makes a song from your words, sung or instrumental, as an MP3 that plays in the chat."
+	songsWhat = "Makes a song from your words, sung or instrumental, as an MP3 that plays in the chat, and new versions of it: another style, faster, longer, with other words. " +
+		"ACE-Step 1.5 makes it, in a ComfyUI of Chimera's own that starts for a song and stops after. A model in Ollama writes the words it sings; with none there, send your own, or it's instrumental."
 	songsLicense = "ACE-Step 1.5 is under the MIT licence, ComfyUI under the GPL 3.0."
 )
 
 var (
 	editSpec = assetToolSpec{ID: "edit", Name: "Changing a picture", Head: "picture-edit", SizeGB: 17,
-		From: "Hugging Face, GitHub and the Python package index", What: editWhat, License: editLicense}
+		From: "Hugging Face, GitHub and the Python package index",
+		What: editWhat + " About a minute a picture on a Mac Studio, and it wants about 16 GB of memory free while it works.", License: editLicense}
 	songsSpec = assetToolSpec{ID: "songs", Name: "Songs", Head: "songs", SizeGB: 11,
-		From: "Hugging Face, GitHub and the Python package index", What: songsWhat, License: songsLicense}
+		From: "Hugging Face, GitHub and the Python package index",
+		What: songsWhat + " It wants about 16 GB of memory free while it works.", License: songsLicense}
 
 	// The same on a PC, where PyTorch for CUDA takes more room.
 	editSpecPC = assetToolSpec{ID: "edit", Name: editSpec.Name, Head: editSpec.Head, SizeGB: 23,
@@ -47,3 +96,77 @@ var (
 	songsSpecPC = assetToolSpec{ID: "songs", Name: songsSpec.Name, Head: songsSpec.Head, SizeGB: 17,
 		From: "Hugging Face, GitHub, PyTorch's site and the Python package index", What: songsWhat, License: songsLicense}
 )
+
+// ollamaPort is the port of the Ollama Chimera uses, for a Head that works through ComfyUI, may reach named ports of this
+// computer alone, and asks Ollama too (it reads OLLAMA_HOST): the songs Head has a model there write its lyrics.
+func (a *App) ollamaPort(m PluginManifest) []int {
+	if a.ollama == nil || !slices.Contains(m.Env, "OLLAMA_HOST") {
+		return nil
+	}
+	u, err := url.Parse(a.ollama.Client().Base)
+	if err != nil {
+		return nil
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil
+	}
+	if port, err := strconv.Atoi(u.Port()); err == nil && port > 0 {
+		return []int{port}
+	}
+	return nil
+}
+
+// ---------- what the shared ComfyUI does for them ----------
+
+// comfyWords is the folder of its output where ComfyUI keeps the words of a picture's change as its model reads them, for
+// the job after the one that read them: so the model that reads words and the one that draws, 8 GB each, are never both in
+// memory. comfyPathsFor writes the file that tells it to look there, and gives the option that names it.
+const comfyWords = "words"
+
+func comfyPathsFor(work string) ([]string, error) {
+	if rowOff(editSpec.ID) {
+		return nil, nil
+	}
+	if err := os.MkdirAll(filepath.Join(work, "output", comfyWords), 0o700); err != nil {
+		return nil, err
+	}
+	file := filepath.Join(work, "paths.yaml")
+	return []string{"--extra-model-paths-config", file}, os.WriteFile(file, []byte("chimera:\n  embeddings: output/"+comfyWords+"\n"), 0o600)
+}
+
+// comfyMakes is what a Head makes with ComfyUI, for the sentences that speak of it.
+func comfyMakes(m PluginManifest) string {
+	is := func(kind string) bool {
+		return slices.ContainsFunc(m.Produces, func(t string) bool { return strings.HasPrefix(t, kind) })
+	}
+	switch {
+	case is("model/"):
+		return "3D model"
+	case is("audio/"):
+		return "song"
+	case is("image/"):
+		return "picture"
+	}
+	return "3D model"
+}
+
+// comfySays has a sentence about ComfyUI starting name what this Head makes: it speaks of a 3D model.
+func comfySays(m PluginManifest, s string) string {
+	if what := comfyMakes(m); what != "3D model" {
+		return strings.Replace(s, "which makes the model", "which makes the "+what, 1)
+	}
+	return s
+}
+
+// comfyMaking is what's being made with ComfyUI now.
+func (a *App) comfyMaking() string {
+	if a.tools != nil {
+		running := a.runningGPUHeads()
+		for _, p := range a.tools.installed() {
+			if p.Probe.ComfyUI && slices.Contains(running, p.Manifest.Name) {
+				return comfyMakes(p.Manifest)
+			}
+		}
+	}
+	return "3D model"
+}

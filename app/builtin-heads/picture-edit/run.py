@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Picture changes for Chimera: a picture and an instruction in ("make it night", "remove the lamp"), the changed picture
-out, made with FLUX.2 klein 4B through Chimera's own ComfyUI.
+"""Changing a picture, a Head for Chimera: a picture and what should be different in it ("make it night", "remove the
+lamp") in, the changed picture out, made with FLUX.2 klein 4B through Chimera's own ComfyUI.
 
 This file is what Chimera runs; it needs the standard library only. --probe says whether it can run here: Chimera installs
 its own ComfyUI and the model from Models → Browse → Picture and 3D tools → Changing a picture, and starts it only for a
@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import comfy  # noqa: E402  (standard library only)
 
-WORKFLOWS = [os.path.join(HERE, "workflows", "edit_api.json")]
+WORKFLOWS = [os.path.join(HERE, "workflows", w) for w in ("words_api.json", "edit_api.json")]
 
 
 def probe():

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Songs for Chimera (being written).
-out, made with FLUX.2 klein 4B through Chimera's own ComfyUI.
+"""Songs, a Head for Chimera: words to a song, sung or instrumental, and words after a song to a new version of it, made
+with ACE-Step 1.5 through Chimera's own ComfyUI.
 
 This file is what Chimera runs; it needs the standard library only. --probe says whether it can run here: Chimera installs
-its own ComfyUI and the model from Models → Browse → Picture and 3D tools → Changing a picture, and starts it only for a
-run. A run goes on as job.py on that ComfyUI's own Python, which has Pillow and numpy.
+its own ComfyUI and the model from Models → Browse → Picture and 3D tools → Songs, and starts it only for a run. A run
+goes on as job.py on that ComfyUI's own Python, which has PyAV and numpy.
 
-Environment: CHIMERA_COMFYUI and COMFYUI_URL, which Chimera sets.
+Environment: CHIMERA_COMFYUI, COMFYUI_URL and OLLAMA_HOST, which Chimera sets.
 """
 import json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import comfy  # noqa: E402  (standard library only)
-comfy.FOLDERS["CheckpointLoaderSimple"] = "checkpoints"
 
-WORKFLOWS = [os.path.join(HERE, "workflows", "song_api.json")]
+comfy.FOLDERS["CheckpointLoaderSimple"] = "checkpoints"  # where that loader looks
+WORKFLOWS = [os.path.join(HERE, "workflows", w) for w in ("song_api.json", "cover_api.json")]
 
 
 def probe():
@@ -23,7 +23,6 @@ def probe():
     missing = comfy.missing_in(mine, WORKFLOWS) if mine else ["ComfyUI isn't installed: " + comfy.INSTALL]
     if missing:
         return {"have": False, "caps": [], "missing": missing, "comfyui": False, "sandbox": {"read": []}}
-    # "image-edit" puts it before the Heads that can only draw when words ask for a change to a picture
     return {"have": True, "caps": ["song-generation"], "missing": [], "comfyui": True,
             "sandbox": {"read": sorted(set([mine] + comfy.link_dirs(comfy.venv_python(mine))))}}
 

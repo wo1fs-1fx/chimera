@@ -185,12 +185,13 @@ func assetWhere() string {
 	return "this PC"
 }
 
-// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go).
+// toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go), without the rows that stay out of
+// the app for now (asset_tools_songs.go).
 func toolSpecs() []assetToolSpec {
 	if assetOnPC() {
-		return assetToolSpecsPC
+		return rowsShown(assetToolSpecsPC)
 	}
-	return assetToolSpecs
+	return rowsShown(assetToolSpecs)
 }
 
 func assetToolSpecOf(id string) (assetToolSpec, bool) {
@@ -1215,7 +1216,7 @@ func (a *App) ownHead(id string) bool {
 // changed since (as Chimera's own skills are kept up to date, skills.go). Any other Head of
 // that ID, the person's own copy or one they changed, stays as it is.
 func (a *App) installBuiltinHead(id string) (string, error) {
-	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil {
+	if _, err := fs.Stat(builtinHeads, "builtin-heads/"+id+"/plugin.json"); err != nil || headOff(id) {
 		return "", fmt.Errorf("Chimera has no Head called %s", id)
 	}
 	plugins := filepath.Join(a.dataDir, "plugins")

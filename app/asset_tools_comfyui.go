@@ -185,7 +185,7 @@ func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 	if id == "scenes" && a.ownHead("room-3d") {
 		return n // the person's own, on a ComfyUI of theirs: nothing here is for it
 	}
-	if id != "scenes" { // which build on the first row
+	if id != "scenes" { // that one builds on the first row
 		if !comfyCodeThere(p.comfy) {
 			n.parts, n.room = append(n.parts, "ComfyUI"), n.room+60_000_000
 		}
@@ -318,7 +318,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	}
 	defer resume()
 	t.setPhase(r, "Starting ComfyUI once to check it (the first start can take a few minutes)")
-	nodes := comfyClasses("trellis-3d", "room-3d", "picture-edit", "songs")
+	nodes := comfyClasses(comfyHeads()...)
 	if !assetOnPC() {
 		nodes = append(nodes, "ChimeraMPSConv3dFix")
 	}

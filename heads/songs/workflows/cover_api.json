@@ -1,0 +1,21 @@
+{
+  "model": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "ace_step_1.5_turbo_aio.safetensors"}},
+  "was": {"class_type": "LoadAudio", "inputs": {"audio": "{{sound}}"}},
+  "piece0": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["was", 0], "start_index": 0.0, "duration": 31.0}},
+  "seen0": {"class_type": "VAEEncodeAudio", "inputs": {"audio": ["piece0", 0], "vae": ["model", 2]}},
+  "part0": {"class_type": "LatentCut", "inputs": {"samples": ["seen0", 0], "dim": "x", "index": 0, "amount": 750}},
+  "joined1": {"class_type": "LatentConcat", "inputs": {"samples1": ["part0", 0], "samples2": ["part1", 0], "dim": "x"}},
+  "piece1": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["was", 0], "start_index": 29.0, "duration": 32.0}},
+  "seen1": {"class_type": "VAEEncodeAudio", "inputs": {"audio": ["piece1", 0], "vae": ["model", 2]}},
+  "part1": {"class_type": "LatentCut", "inputs": {"samples": ["seen1", 0], "dim": "x", "index": 25, "amount": 750}},
+  "words": {"class_type": "TextEncodeAceStepAudio1.5", "inputs": {"clip": ["model", 1], "tags": "{{tags}}", "lyrics": "{{lyrics}}", "seed": "{{seed}}", "bpm": "{{bpm}}", "duration": "{{seconds}}",
+    "timesignature": "{{beats}}", "language": "{{language}}", "keyscale": "{{key}}", "generate_audio_codes": false, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0, "min_p": 0.0}},
+  "after": {"class_type": "ReferenceTimbreAudio", "inputs": {"conditioning": ["words", 0], "latent": ["joined1", 0]}},
+  "nothing": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["after", 0]}},
+  "paced": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["model", 0], "shift": 3.0}},
+  "empty": {"class_type": "EmptyAceStep1.5LatentAudio", "inputs": {"seconds": "{{seconds}}", "batch_size": 1}},
+  "song": {"class_type": "KSampler", "inputs": {"model": ["paced", 0], "positive": ["after", 0], "negative": ["nothing", 0], "latent_image": ["empty", 0], "seed": "{{seed}}",
+    "steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+  "sound": {"class_type": "VAEDecodeAudioTiled", "inputs": {"samples": ["song", 0], "vae": ["model", 2], "tile_size": 512, "overlap": 64}},
+  "saved": {"class_type": "SaveAudio", "inputs": {"audio": ["sound", 0], "filename_prefix": "{{prefix}}"}}
+}
