@@ -28,7 +28,7 @@ A tested one-file page: `templates/code-viewer.html`, five files in tabs and a d
 - The script's regexes are regex literals, not strings: one backslash each (`/\/\/.*/`, `/\s+/`); doubled, they break or match something else.
 - Code goes through `esc()` before it's HTML, and a token over several lines is cut at each line's end so every line closes its own tags.
 - The box typed in is a transparent textarea over the coloured `<pre>`, with the same font, padding and `white-space: pre`: change one, change both, or the caret drifts off the text.
-- Run makes a fresh `<iframe sandbox="allow-scripts">` from `srcdoc`: no `allow-same-origin`, so the code can't reach the page or its storage. `prelude()` goes first on one line, so an error's line is the code's (no `//` comments in it); its `onerror` returns true and `onunhandledrejection` calls `preventDefault()`, so errors show on the page, not in the page's console. An endless loop still freezes the tab.
+- Run makes a fresh `<iframe sandbox="allow-scripts">` from `srcdoc`: no `allow-same-origin`, so the code can't reach the page or its storage. `prelude()` goes first on one line (no `//` comments in it), then the code as a script of its own from a `data:` address, so an error comes with its words and the code's own line (of a frame's inline script Safari only says "Script error."); its `onerror` returns true and `onunhandledrejection` calls `preventDefault()`, so errors show on the page, not in the page's console. An endless loop still freezes the tab.
 - An `onclick` that returns `false` cancels the click; `navigator.clipboard` may be refused in a sandbox, and Copy says so.
 - The diff's table is lines × lines numbers: fine up to a few thousand lines.
 

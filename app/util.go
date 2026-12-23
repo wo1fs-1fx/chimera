@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -128,6 +129,19 @@ func readJSON(r *http.Request, v any, limit int64) error {
 		return err
 	}
 	return nil
+}
+
+// readKept reads one of Chimera's own lists into v. Of one that's there but can't be read, say cut short as the computer
+// went down, a copy is kept beside it as <name>.unreadable: the next save writes over the list.
+func readKept(path string, v any) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		log.Printf("%s can't be read, so a copy is kept as %s.unreadable: %v", path, filepath.Base(path), err)
+		_ = os.WriteFile(path+".unreadable", b, 0o600)
+	}
 }
 
 // writeFileAtomic writes a file whole: beside its place first, then into it in one step. The one beside it is always a

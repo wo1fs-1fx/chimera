@@ -121,9 +121,7 @@ var docIDRe = regexp.MustCompile(`^[a-f0-9]{10}$`)
 
 func NewDocStore(a *App, dataDir string) *DocStore {
 	d := &DocStore{app: a, dir: filepath.Join(dataDir, "docs"), loaded: map[string]*docIndex{}, rerankOn: true}
-	if b, err := os.ReadFile(filepath.Join(d.dir, "collections.json")); err == nil {
-		_ = json.Unmarshal(b, &d.cols)
-	}
+	readKept(filepath.Join(d.dir, "collections.json"), &d.cols)
 	return d
 }
 
@@ -205,6 +203,10 @@ func (d *DocStore) Add(name string, sources []string) (DocCollection, error) {
 	}
 	c := DocCollection{ID: randomID(5), Name: name, Sources: src, Created: time.Now().UTC()}
 	d.mu.Lock()
+	if err := d.busyLocked(); err != nil { // nothing's made then: asked for again, it would be there twice
+		d.mu.Unlock()
+		return DocCollection{}, err
+	}
 	d.cols = append(d.cols, c)
 	err = d.saveLocked()
 	d.mu.Unlock()
@@ -225,6 +227,12 @@ func (d *DocStore) Edit(id string, name *string, sources []string) (DocCollectio
 		}
 	}
 	d.mu.Lock()
+	if src != nil {
+		if err := d.busyLocked(); err != nil { // the folder isn't added: it would be listed and never read
+			d.mu.Unlock()
+			return DocCollection{}, err
+		}
+	}
 	var out DocCollection
 	found := false
 	for i := range d.cols {
@@ -235,6 +243,9 @@ func (d *DocStore) Edit(id string, name *string, sources []string) (DocCollectio
 		if name != nil {
 			if n := strings.Join(strings.Fields(*name), " "); n != "" {
 				d.cols[i].Name = n
+				if d.job != nil && d.job.ID == id {
+					d.job.Name = n
+				}
 			}
 		}
 		if src != nil {
@@ -329,6 +340,14 @@ func (d *DocStore) setJob(f func(j *DocJob)) {
 	}
 }
 
+// busyLocked says which collection is being indexed: one at a time.
+func (d *DocStore) busyLocked() error {
+	if d.job != nil && d.job.Ended.IsZero() {
+		return fmt.Errorf("%s is being indexed: wait for it, or stop it", d.job.Name)
+	}
+	return nil
+}
+
 // docTellEvery is how often the open windows hear how far an indexing is.
 const docTellEvery = 700 * time.Millisecond
 
@@ -340,10 +359,9 @@ func (d *DocStore) Index(id string) error {
 		return errors.New("there's no such collection")
 	}
 	d.mu.Lock()
-	if d.job != nil && d.job.Ended.IsZero() {
-		name := d.job.Name
+	if err := d.busyLocked(); err != nil {
 		d.mu.Unlock()
-		return fmt.Errorf("%s is being indexed: wait for it, or stop it", name)
+		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.job = &DocJob{ID: id, Name: c.Name, Phase: "reading", Started: time.Now().UTC(), cancel: cancel}

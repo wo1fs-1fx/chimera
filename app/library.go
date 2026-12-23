@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -114,9 +114,7 @@ type library struct {
 
 func loadLibrary(path string) *library {
 	l := &library{path: path, Entries: map[string]*LibEntry{}, rev: time.Now().Unix()}
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, l)
-	}
+	readKept(path, l)
 	if l.Entries == nil {
 		l.Entries = map[string]*LibEntry{}
 	}
@@ -411,9 +409,11 @@ func (h *Hub) handleLibReview(w http.ResponseWriter, r *http.Request, d *hubDevi
 	now := time.Now()
 	switch req.Action {
 	case "approve":
+		h.forgetChecksLocked(e.ID)
 		e.Status, e.Flag, e.Waiting = "verified", "", ""
 		e.Checks = append(e.Checks, LibCheck{At: now, Kind: "review", Device: d.Owner + " (host)", Verdict: "pass", Detail: firstNonEmpty(req.Note, "Approved by the host.")})
 	case "flag":
+		h.forgetChecksLocked(e.ID)
 		e.Status, e.Flag = "flagged", firstNonEmpty(req.Note, "Flagged by the host.")
 	case "delete":
 		delete(h.lib.Entries, e.ID)
@@ -421,6 +421,7 @@ func (h *Hub) handleLibReview(w http.ResponseWriter, r *http.Request, d *hubDevi
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	case "recheck":
+		h.forgetChecksLocked(e.ID)
 		e.Status, e.Flag, e.Waiting = "unverified", "", ""
 		if e.Kind == "plugin" { // a plugin proves itself by running for someone, not by review
 			e.Waiting = "its next run for someone"
@@ -434,6 +435,16 @@ func (h *Hub) handleLibReview(w http.ResponseWriter, r *http.Request, d *hubDevi
 	e.Updated = now
 	h.lib.dirty = true
 	writeJSON(w, 200, e)
+}
+
+// forgetChecksLocked lets go of an entry's checks, the one under way too: the host has decided on it, and a check
+// that began before that doesn't get to say otherwise afterwards.
+func (h *Hub) forgetChecksLocked(id string) {
+	for _, j := range append([]*libJob(nil), h.lib.Jobs...) {
+		if j.EntryID == id {
+			h.dropJobLocked(j)
+		}
+	}
 }
 
 func (h *Hub) handleLibUsed(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -796,7 +807,7 @@ func (h *Hub) findDuplicateLocked(kind, title, content string) *LibEntry {
 
 func (h *Hub) reviewDoneLocked(j *libJob, st *hubStep) {
 	e := h.lib.Entries[j.EntryID]
-	if e == nil {
+	if e == nil || !slices.Contains(h.lib.Jobs, j) { // gone, or decided on by the host meanwhile
 		h.dropJobLocked(j)
 		return
 	}
@@ -842,7 +853,7 @@ func (h *Hub) reviewDoneLocked(j *libJob, st *hubStep) {
 
 func (h *Hub) runDoneLocked(j *libJob, st *hubStep) {
 	e := h.lib.Entries[j.EntryID]
-	if e == nil {
+	if e == nil || !slices.Contains(h.lib.Jobs, j) { // gone, or decided on by the host meanwhile
 		h.dropJobLocked(j)
 		return
 	}

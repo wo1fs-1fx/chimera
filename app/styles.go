@@ -164,9 +164,7 @@ func (s *StyleStore) Page(round, id string) ([]byte, error) {
 
 func (s *StyleStore) load() styleGrades {
 	var g styleGrades
-	if b, err := os.ReadFile(filepath.Join(s.dir, "grades.json")); err == nil {
-		_ = json.Unmarshal(b, &g)
-	}
+	readKept(filepath.Join(s.dir, "grades.json"), &g)
 	if g.Grades == nil {
 		g.Grades = map[string]StyleGrade{}
 	}

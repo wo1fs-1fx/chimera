@@ -184,6 +184,7 @@ func (l *VMCLedger) vmcBriefData() (*vmcBriefData, error) {
 		}
 	}
 	d.rounds = append(d.rounds, d.cur)
+	d.cur.Broken = vmcStillSettled(d.cur.Broken, d.settled)
 	facts, _ := l.Facts(n)
 	d.facts = vmcShownFacts(facts)
 	if cur.Base >= 0 && cur.Base != n {

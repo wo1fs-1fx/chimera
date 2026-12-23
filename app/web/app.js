@@ -1640,7 +1640,7 @@ let edit3d = null; // the model open in the editor: { id, box, studio, name, cha
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
 const edit3dShown = () => edit3dOK() || (typeof canGetEdit === "function" && canGetEdit()); // with no Chimera3D yet, Edit leads to its Install (asset-tools.js)
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
-  if (edit3d && !closeEdit3D()) return;
+  if (edit3d && !closeEdit3D(true)) return;
   if (!edit3dOK()) { getEdit(); return; }
   const box = document.createElement("div");
   box.className = "overlay edit3d-view";
@@ -1657,13 +1657,19 @@ async function openEdit3D(what) { // what: { chat, file } a reply's model, { cha
   const me = edit3d;
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-e3]");
-    if (b && b.dataset.e3 === "close") closeEdit3D();
+    if (b && b.dataset.e3 === "close") closeEdit3D(true);
     else if (b && b.dataset.e3 === "putback") putBackEdit3D();
     else if (b && b.dataset.e3 === "force") edit3dSaved(b.dataset.path || "", true);
   });
   let r;
-  try { r = await api("POST", "/api/edit3d/open", what); }
-  catch (e) {
+  try {
+    r = await api("POST", "/api/edit3d/open", what);
+    if (r.unsaved) { // in another window: the Studio shows one model at a time
+      if (edit3d !== me) return;
+      if (!confirm(`${r.unsaved} is being edited in another window, with changes that aren't saved. Open this one instead? The changes to ${r.unsaved} are lost.`)) { closeEdit3D(); return; }
+      r = await api("POST", "/api/edit3d/open", { ...what, force: true });
+    }
+  } catch (e) {
     if (edit3d !== me) return;
     $(".dialog-title", box).textContent = "Couldn't open it";
     $(".e3-frame", box).innerHTML = `<p class="err">${esc(e.message)}</p>`;
@@ -1774,11 +1780,12 @@ async function putBackEdit3D() {
   } catch (e) { edit3dStatus(e.message, true); }
   finally { me.busy = false; }
 }
-// Closing asks first when the editor holds changes not saved there.
-function closeEdit3D() {
+// Closing it from the page asks first when the editor holds changes not saved there. As Chimera quits, its window
+// closes it with a bare closeEdit3D(): the person was asked about those changes then, and nobody waits for more.
+function closeEdit3D(ask) {
   const me = edit3d;
   if (!me) return true;
-  if (me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
+  if (ask && me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
   if (me.id) api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/close`).catch(() => {});
   me.box.remove();
   edit3d = null;
@@ -1791,11 +1798,14 @@ window.addEventListener("message", (e) => {
   if (!f || e.source !== f.contentWindow) return;
   if (d.type === "ready" || d.type === "changed") {
     edit3d.dirty = !!(d.doc && d.doc.dirty);
-    if (d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    const file = d.doc && (d.doc.source || d.doc.scene), other = !!file && !file.includes(edit3d.id); // (this edit's copies are in a folder of that name)
+    if (other) edit3dStatus(`The editor shows ${d.doc.name} now: another window opened it, or its own Open. To go on with ${edit3d.name}, press Done and open it again.`, true);
+    else if (edit3d.other || d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    edit3d.other = other;
   } else if (d.type === "saved") edit3dSaved(typeof d.path === "string" ? d.path : "");
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(); }
+  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(true); }
 });
 window.addEventListener("beforeunload", (e) => { if (edit3d && edit3d.dirty) { e.preventDefault(); e.returnValue = ""; } });
 // The window going (closed, reloaded) closes its edit, so the Studio stops once no edit is open.
@@ -6488,7 +6498,7 @@ function fillVMC(el, m) {
   if (vmcIsOn(sid) && m.status !== "pending") {
     const st = vmcState(sid), n = vmcInt(m.vmc_round || (m._vmc && m._vmc.round));
     if (n && !st && !vmc.loading && !(vmc.sid === sid && vmc.err)) loadVMC(sid); // drawn once it's read: never another ledger's picture meanwhile
-    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) : m._vmc)) {
+    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) && (vmcRoundIn(st, n) || m._vmc) : m._vmc)) { // a round it doesn't have (a new one is being begun) says nothing
       if (vmcShownBefore(el, n, st)) html = vmcSameHTML(n);
       else {
         const r = vmcRoundFor(st, n, m._vmc);
@@ -6517,7 +6527,7 @@ function vmcReplyEnded(el, m, type) {
   if (sid && chat.vmcPendingFor === sid) { chat.vmcPendingFor = ""; vmcSwitch(sid, true); return; }
   if (!vmcEnds(type) || !sid || !vmcIsOn(sid) || vmcInt(m.vmc_round)) return;
   const st = vmcState(sid);
-  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
+  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, gen: m.gen_id, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
   fillVMC(el, m);
   vmcPoll(sid);
 }
@@ -6535,14 +6545,18 @@ function vmcEvent(el, m, ev) {
 function vmcStream(sid) {
   if (vmc.stream && vmc.stream.sid === sid) return vmc.stream;
   vmcStreamStop();
-  const s = { sid, ctl: new AbortController(), ok: true, wake: null };
+  const s = { sid, ctl: new AbortController(), ok: true, wake: null, missed: false };
   vmc.stream = s;
-  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); };
+  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); else s.missed = true; }; // one that comes while the page reads isn't lost
   (async () => {
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/vmc/events`, { signal: s.ctl.signal });
       if (!res.ok) throw new Error(String(res.status));
-      await readSSE(res, (ev) => { if (ev && (ev.type === "vmc" || ev.type === "snapping")) wake(); });
+      await readSSE(res, (ev) => {
+        if (!ev || (ev.type !== "vmc" && ev.type !== "snapping")) return;
+        if (ev.type === "vmc") for (const f of vmc.follow.values()) if (f.gen && f.gen === ev.gen_id) f.saw = true; // that reply's snap is over, whatever came of it: nothing changed, say
+        wake();
+      });
     } catch { /* stopped, or Chimera can't be reached: asked every few seconds instead */ }
     s.ok = false;
     wake();
@@ -6559,6 +6573,7 @@ function vmcStreamStop() {
 function vmcNext(sid, ms) {
   const s = vmc.stream && vmc.stream.sid === sid && vmc.stream.ok ? vmc.stream : null;
   if (!s) return vmcSleep(ms);
+  if (s.missed) { s.missed = false; return Promise.resolve(); }
   return new Promise((resolve) => {
     let t = 0;
     const done = () => { clearTimeout(t); if (s.wake === done) s.wake = null; resolve(); };
@@ -6637,7 +6652,7 @@ async function vmcSet(sid, body, said) {
     vmcTake(sid, await api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc`, body));
     if (said) toast(said);
     if (body.on) vmcRefreshSess(sid);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); $("#rail-vmc")._html = ""; } // drawn again as it stands: a switch that was refused goes back
   vmc.busy = false; railSoon();
 }
 function vmcSwitch(sid, on) {
@@ -6686,7 +6701,13 @@ function vmcPickTarget(sid, view) {
   document.body.appendChild(input);
   input.click();
 }
-// Settle a part by hand: a picker of the newest round's parts.
+// Settle a part by hand: a picker of the newest round's parts, the list written again with those that match
+// what's typed (WebKit, which draws Chimera's own window, goes on showing a list's hidden choices).
+function vmcPartOptions(parts, find, was) {
+  const q = String(find || "").trim().toLowerCase(), hits = parts.filter((p) => p.toLowerCase().includes(q));
+  const sel = Math.max(0, hits.indexOf(was));
+  return hits.map((p, i) => `<option value="${esc(p)}"${i === sel ? " selected" : ""}>${esc(p)}</option>`).join("");
+}
 function openVMCSettle(sid) {
   const st = vmcState(sid);
   if (!st) return;
@@ -6698,7 +6719,7 @@ function openVMCSettle(sid) {
     <h2 class="dialog-title" id="vs-title">Settle a part</h2>
     <p>A settled part stays as it is now: a later round that changes it without being asked is caught, and the model is asked to put it back. Unsettle it to free it again.</p>
     <input class="field vs-find" type="search" placeholder="Find a part" aria-label="Find a part" autocomplete="off" spellcheck="false">
-    <select class="field vs-list" size="8" aria-label="Parts">${parts.map((p, i) => `<option value="${esc(p)}"${i ? "" : " selected"}>${esc(p)}</option>`).join("")}</select>
+    <select class="field vs-list" size="8" aria-label="Parts">${vmcPartOptions(parts)}</select>
     <input class="field vs-why" maxlength="300" placeholder="Why (optional)" aria-label="Why">
     <div class="sf-buttons"><button type="button" class="btn quiet" data-vs="cancel">Cancel</button><button type="button" class="btn primary" data-vs="go">Settle it</button></div></div>`;
   document.body.appendChild(box);
@@ -6706,12 +6727,7 @@ function openVMCSettle(sid) {
   const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
   const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener("keydown", key, true);
-  find.addEventListener("input", () => {
-    const q = find.value.trim().toLowerCase();
-    let first = null;
-    for (const o of list.options) { o.hidden = !!q && !o.value.toLowerCase().includes(q); if (!o.hidden && !first) first = o; }
-    if (list.selectedOptions[0] && list.selectedOptions[0].hidden && first) first.selected = true;
-  });
+  find.addEventListener("input", () => { list.innerHTML = vmcPartOptions(parts, find.value, list.value); });
   const go = () => {
     const part = list.value;
     if (!part) return;
@@ -8536,6 +8552,8 @@ function styleKey(e) {
 }
 function closeStyleDlg() {
   if (!styleDlg) return;
+  const at = document.activeElement;
+  if (at && styleDlg.box.contains(at)) at.blur(); // a note being typed is saved: WebKit says nothing of a change in a box that's taken away
   styleDlg.box.remove();
   styleDlg = null;
   document.removeEventListener("keydown", styleKey, true);
@@ -8989,11 +9007,9 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
-    const was = (skillFile(d.cur) || {}).text;
+    const text = () => (skillFile(d.cur) || {}).text, was = text();
     if (!Object.keys(d.edits).length) d.files = r.files || [];
-    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
-    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
-    drawSkillDialog(true);
+    drawSkillDialog(text() === was); // (changed in another window: shown as it is now, or saving from here would undo that)
   } catch { /* removed meanwhile */ }
 }
 function skillFile(p) { return (skillDlg.files || []).find((f) => f.path === p); }
@@ -9077,6 +9093,7 @@ async function skillAction(act, el) {
     case "save":
       try {
         await api("PUT", `/api/skills/${name}`, { files: d.edits });
+        for (const f of d.files) if (d.edits[f.path] !== undefined) f.text = d.edits[f.path];
         d.edits = {};
         toast(`Saved. Chimera tests ${d.name} again now.`);
         await refreshSkillDialog();
