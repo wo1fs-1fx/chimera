@@ -79,35 +79,42 @@ func placeOf(exe string, app bool) ownPlace {
 // show asks systemctl about a unit. One that only runs somewhere in another program's service, a
 // terminal's say, is a plain program.
 func (p *ownPlace) service(cgroup string, pid int, show func(user bool, unit string) string) {
+	unit, user := serviceIn(cgroup)
+	if unit == "" {
+		return
+	}
+	main, file := "", ""
+	for _, l := range strings.Split(show(user, unit), "\n") {
+		switch k, v, _ := strings.Cut(strings.TrimSpace(l), "="); k {
+		case "MainPID":
+			main = v
+		case "FragmentPath":
+			file = v
+		}
+	}
+	switch {
+	case main != strconv.Itoa(pid):
+	case !user:
+		p.Why = "it runs as a service of the whole computer (" + unit + ")"
+	case file == "" || strings.Contains(file, "/transient/"):
+		p.Scope = true
+	default:
+		p.How, p.Unit = runsAsUnit, unit
+	}
+}
+
+// serviceIn is the systemd service that a program is in, from its /proc/<pid>/cgroup ("": none), and whether
+// it's one of a person's own.
+func serviceIn(cgroup string) (unit string, user bool) {
 	for _, line := range strings.Split(cgroup, "\n") {
 		parts := strings.SplitN(line, ":", 3)
 		if len(parts) != 3 || parts[0] != "0" && parts[1] != "name=systemd" {
 			continue
 		}
 		names := strings.Split(strings.Trim(parts[2], "/"), "/")
-		unit := names[len(names)-1]
-		if !strings.HasSuffix(unit, ".service") || strings.HasPrefix(unit, "-") {
-			continue
+		if unit := names[len(names)-1]; strings.HasSuffix(unit, ".service") && !strings.HasPrefix(unit, "-") {
+			return unit, slices.ContainsFunc(names[:len(names)-1], func(n string) bool { return strings.HasPrefix(n, "user@") })
 		}
-		user := slices.ContainsFunc(names[:len(names)-1], func(n string) bool { return strings.HasPrefix(n, "user@") })
-		main, file := "", ""
-		for _, l := range strings.Split(show(user, unit), "\n") {
-			switch k, v, _ := strings.Cut(strings.TrimSpace(l), "="); k {
-			case "MainPID":
-				main = v
-			case "FragmentPath":
-				file = v
-			}
-		}
-		switch {
-		case main != strconv.Itoa(pid):
-		case !user:
-			p.Why = "it runs as a service of the whole computer (" + unit + ")"
-		case file == "" || strings.Contains(file, "/transient/"):
-			p.Scope = true
-		default:
-			p.How, p.Unit = runsAsUnit, unit
-		}
-		return
 	}
+	return "", false
 }

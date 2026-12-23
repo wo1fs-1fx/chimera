@@ -21,7 +21,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -1151,9 +1150,9 @@ func (a *App) docRoutes(mux *http.ServeMux) {
 		if runtime.GOOS != "darwin" {
 			a.openFolder(filepath.Dir(in.Path))
 		} else if in.Reveal {
-			_ = exec.Command("open", "-R", in.Path).Start()
+			_ = letGo("open", "-R", in.Path)
 		} else {
-			_ = exec.Command("open", in.Path).Start()
+			_ = letGo("open", in.Path)
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
