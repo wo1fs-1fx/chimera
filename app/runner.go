@@ -38,6 +38,7 @@ type runResult struct {
 	// Only for this computer, never sent to the hub.
 	Stderr   string `json:"-"` // the end of what it printed as errors, paths hidden
 	TimedOut bool   `json:"-"`
+	TooBig   bool   `json:"-"` // stopped for the memory it took
 	NotRun   bool   `json:"-"` // refused, no program, or it couldn't start
 	Look     []byte `json:"-"` // a render of the scene it built, to look at (PNG)
 }
@@ -553,10 +554,13 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	}
 	var name string
 	var args []string
+	own := false // run in the Python Chimera brought for scripts
 	timeout := 30 * time.Second
 	switch kind {
 	case "run_python":
-		name = a.tools.Path("python")
+		var py ToolInfo
+		py, own = a.checkPython()
+		name = py.Path
 		args = []string{"-I", path}
 	case "run_blender":
 		name = a.tools.Path("blender")
@@ -576,6 +580,9 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 		return runResult{NotRun: true, Summary: "This computer doesn't have the program needed for this test."}
 	}
 	argv, how, ok := sandboxed(name, args, dir)
+	if ok && own { // it's in Chimera's data folder, which the sandbox hides with the rest of the home folder
+		argv, ok = sandboxedReading([]string{a.scriptPythonDir()}, name, args, dir)
+	}
 	if !ok {
 		// No real sandbox here: never run an untrusted script unprotected.
 		return runResult{Skipped: true, Summary: "This computer can't safely sandbox a test run, so it didn't run it."}
@@ -594,6 +601,9 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := watchedCommand(cctx, argv, dir, alive, keep)
+	if own { // as run_script starts it: charts go into files, and the list of fonts is made already
+		cmd.Env = append(append(cmd.Env, "MPLBACKEND=Agg"), a.ownPythonEnv(filepath.Join(dir, ".chimera"))...)
+	}
 	both, errOut := &tailBuffer{max: 4000}, &tailBuffer{max: 19000} // room for the names line on top of a traceback
 	if stopAtRender {
 		both.max = 12000 // a check's scene line has to fit whole, or what came before it goes with it
@@ -601,7 +611,7 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	start := time.Now()
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd) // anything it left behind
 	out := both.String()
 
@@ -617,6 +627,10 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	}
 	res := runResult{Seconds: round1(time.Since(start).Seconds()), Output: hidePaths(out, dir), Stderr: hidePaths(errOut.String(), dir)}
 	switch {
+	case err == errTooBig:
+		res.Summary = "Stopped: it took more memory than this computer has."
+		res.ExitCode = -1
+		res.TooBig = true
 	case cctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
 		res.Summary = fmt.Sprintf("Timed out after %s.", timeout)
 		res.ExitCode = -1
@@ -694,7 +708,7 @@ func renderLook(ctx context.Context, blender, dir string) []byte {
 	cctx, cancel := context.WithTimeout(ctx, lookRenderTime)
 	defer cancel()
 	cmd := watchedCommand(cctx, append([]string{"/bin/sh", "-c", watchdog, "chimera-check"}, argv...), dir, alive, keep)
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	if err != nil {
 		return nil

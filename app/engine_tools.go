@@ -450,6 +450,7 @@ type toolSet struct {
 	jobs      *engineJobs
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
 	// outside: the engine was started outside Chimera (a server already on its port, which
@@ -489,9 +490,9 @@ type toolSet struct {
 	downloads, messages, reminded int
 	openings                      int // things computer opened in this reply
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go);
-	// newest is the person's newest message then, and undid that this reply undid something (ollama_meant.go).
-	noWeb, inOllama, undid bool
-	newest                 string
+	// newest is the person's newest message then (ollama_meant.go).
+	noWeb, inOllama bool
+	newest          string
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -507,6 +508,10 @@ type toolSet struct {
 	opened     bool  // the chat's folder was opened in this reply (openFolder)
 	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
 	readFull   map[string]string
+	// For what the person meant (engine_tools_meant.go): the chat, once it's been looked at; the files read in in
+	// this reply, by their names; and what has been told once.
+	chat            *Session
+	sawIn, toldOnce map[string]bool
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture
@@ -1423,6 +1428,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if st.IsDir() {
 		return fmt.Sprintf("%s is a folder: list it with list_files.", shownPath(rel, true)), "Couldn't read " + shownPath(rel, true) + ": it's a folder", true
 	}
+	ts.sawSome(pl)
 	x := quickFacts(full, rel, st.Size())
 	start, want := int(a.StartLine), int(a.MaxLines)
 	if start < 1 {

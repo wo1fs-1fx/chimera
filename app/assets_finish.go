@@ -98,13 +98,15 @@ func finishProp(ctx context.Context, blender string, mesh, photo []byte, job fin
 		}
 	}})
 	cmd.Stderr = tail
-	err = cmd.Run()
+	err = runWatched(cmd)
 	killGroup(cmd)
 	switch {
 	case ctx.Err() != nil:
 		return nil, facts, ctx.Err()
 	case cctx.Err() == context.DeadlineExceeded:
 		return nil, facts, fmt.Errorf("it wasn't finished after %s", assetFinishTime)
+	case err == errTooBig:
+		return nil, facts, err
 	case err != nil:
 		out := hidePaths(tail.String(), run)
 		if sandboxDidNotStart(out) {

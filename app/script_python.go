@@ -528,9 +528,9 @@ func (ts *toolSet) scriptHints(src, out string, failed bool, program string) str
 	}
 	if g := noModule.FindStringSubmatch(out); failed && g != nil && program != "" {
 		if program == ts.app.ownScriptPython() {
-			hints = append(hints, "Beside Python's own modules this Python has "+scriptHas()+", and nothing more can be installed for run_script: do it with those.")
+			hints = append(hints, "Beside Python's own modules this Python has "+scriptHas()+", and nothing more can be installed for run_script: do it with those."+ts.documentHint(g[1]))
 		} else {
-			hints = append(hints, "That isn't installed for this Python, and run_script can't install it: do it with what comes with Python.")
+			hints = append(hints, "That isn't installed for this Python, and run_script can't install it: do it with what comes with Python."+ts.documentHint(g[1]))
 		}
 	}
 	return strings.Join(hints, " ")

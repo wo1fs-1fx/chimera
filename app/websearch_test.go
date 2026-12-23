@@ -192,6 +192,22 @@ func TestAddressesAreCheckedWhenChimeraConnects(t *testing.T) {
 			t.Errorf("%s public: %v", ip, got)
 		}
 	}
+	// At home a neighbour may have an address of the whole internet's: this computer's own networks tell.
+	was := ourAddresses
+	ourAddresses = func() ([]net.Addr, error) {
+		var out []net.Addr
+		for _, s := range []string{"192.168.1.20/24", "2001:4860:7:123::20/64", "2001:4860:7:500::9/128"} {
+			ip, n, _ := net.ParseCIDR(s)
+			out = append(out, &net.IPNet{IP: ip, Mask: n.Mask})
+		}
+		return out, nil
+	}
+	for ip, want := range map[string]bool{"2001:4860:7:123::20": false, "2001:4860:7:123::1": false, "2001:4860:7:500::9": false, "2001:4860:7:500::10": true, "2001:4860:7:124::1": true, "8.8.8.8": true} {
+		if got := publicIP(net.ParseIP(ip)); got != want {
+			t.Errorf("%s public, beside this computer: %v", ip, got)
+		}
+	}
+	ourAddresses = was
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "local") }))
 	defer srv.Close()
 	webLoopbackOK = false

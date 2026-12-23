@@ -3,8 +3,8 @@
 mflux (MLX on the GPU). With a picture attached it reworks that picture instead (mflux's
 image-to-image), keeping as much of its layout as "keep" says.
 
-mflux is installed with  uv tool install mflux  and the model with
-  hf download Tongyi-MAI/Z-Image-Turbo
+Chimera installs mflux and the model: Models → Browse → Picture and 3D tools. By hand that's
+  uv tool install mflux  and  hf download Tongyi-MAI/Z-Image-Turbo
 No server and no network: each job runs mflux once and exits. Needs the standard library only.
 
 Environment: MFLUX_BIN (default ~/.local/bin/mflux-generate-z-image-turbo), HF_HUB_CACHE
@@ -13,6 +13,7 @@ import base64, json, math, os, random, re, shutil, struct, subprocess, sys, thre
 
 HOME = os.path.expanduser("~")
 MODEL_REPO = "models--Tongyi-MAI--Z-Image-Turbo"
+INSTALL = "Models → Browse → Picture and 3D tools → Install, in Chimera"
 SHAPES = {"square": (1024, 1024), "landscape": (1344, 768), "portrait": (832, 1216), "wide": (1536, 640), "tall": (768, 1344)}
 TQDM = re.compile(r"(\d+)/(\d+) \[")
 OOM = ("out of memory", "failed to allocate", "unable to allocate", "metal::malloc", "insufficient memory")
@@ -103,7 +104,7 @@ def interpreter(script):
 def model_missing(root):
     """Why the downloaded model isn't usable yet, or "" when every file mflux needs is there."""
     if not os.path.isdir(root):
-        return "the model isn't downloaded: run  hf download Tongyi-MAI/Z-Image-Turbo"
+        return "the model isn't downloaded: " + INSTALL
     blobs = os.path.join(root, "blobs")
     if os.path.isdir(blobs) and any(n.endswith(".incomplete") for n in os.listdir(blobs)):
         return "the model is still downloading (or its download stopped part-way: run it again)"
@@ -157,7 +158,7 @@ def probe():
     missing, reads = [], []
     exe = binary()
     if not os.path.isfile(exe):
-        missing.append("mflux isn't installed: run  uv tool install mflux  (looked for %s)" % exe)
+        missing.append("mflux isn't installed (looked for %s): %s" % (exe, INSTALL))
     else:
         real = os.path.realpath(exe)
         py = interpreter(real)

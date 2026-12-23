@@ -5,7 +5,8 @@ package main
 // Ollama keeps for hydra:1.0 and streams it to computers in its network that
 // ask; each of those pushes the file into its own Ollama (/api/blobs) and makes
 // the model there with the host's template, parameters and licence
-// (/api/create). Nothing is downloaded from the internet.
+// (/api/create). Nothing is downloaded from the internet: only a computer whose
+// network's host hasn't got it does that, from Chimera's release (helper_github.go).
 
 import (
 	"context"
@@ -67,6 +68,8 @@ type helperShare struct {
 	retryAt time.Time // after a failed build
 
 	installing bool // this computer is getting the helper from its host
+
+	get *hydraGet // or from its release on GitHub, now or lately (helper_github.go)
 }
 
 // sharedHelper is the helper model this computer can hand out as a host, or
@@ -402,7 +405,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 func (a *App) installHelper(ctx context.Context, progress func(status string, done, total int64)) error {
 	s := &a.helper
 	s.mu.Lock()
-	if s.installing {
+	if s.installing || s.get != nil && s.get.state == "running" {
 		s.mu.Unlock()
 		return errors.New("Hydra 1.0 is already being set up on this computer.")
 	}
@@ -502,6 +505,11 @@ func (a *App) installHelper(ctx context.Context, progress func(status string, do
 		progress("Copying from the host", size, size)
 	}
 	progress("Setting it up in Ollama", off.Size, off.Size)
+	return a.makeHelper(ctx, oc, off, func(st string) { progress(st, off.Size, off.Size) })
+}
+
+// makeHelper has Ollama make the model of the file it was given, as the offer says.
+func (a *App) makeHelper(ctx context.Context, oc *OllamaClient, off HelperOffer, say func(string)) error {
 	req := map[string]any{"model": off.Model, "files": map[string]string{"hydra-1.0.gguf": off.Digest}}
 	if off.Template != "" {
 		req["template"] = off.Template
@@ -515,10 +523,11 @@ func (a *App) installHelper(ctx context.Context, progress func(status string, do
 	if off.System != "" {
 		req["system"] = off.System
 	}
-	if err := oc.Create(ctx, req, func(st string) { progress(st, off.Size, off.Size) }); err != nil {
+	if err := oc.Create(ctx, req, say); err != nil {
 		return err
 	}
 	log.Printf("helper: %s is set up on this computer", off.Model)
+	hydraRelease.drop(a.hydraDir()) // what a download of it left
 	a.ollama.Refresh()
 	signal1(a.node.beatNow)
 	return nil
@@ -562,6 +571,8 @@ type HelperView struct {
 	Sharing    bool     `json:"sharing"`    // this computer is the host handing it out
 	Installing bool     `json:"installing"` // getting it from the host right now
 	Devices    []string `json:"devices"`    // computers in the network that lend it
+
+	Get *HelperGet `json:"get,omitempty"` // while it isn't here: its download from its release (helper_github.go)
 }
 
 func (a *App) helperView(models []ModelInfo, snap *NetSnapshot, joined bool) HelperView {
@@ -574,6 +585,9 @@ func (a *App) helperView(models []ModelInfo, snap *NetSnapshot, joined bool) Hel
 	a.helper.mu.Lock()
 	v.Installing = a.helper.installing
 	a.helper.mu.Unlock()
+	if !v.Installed {
+		v.Get = a.helperGetView()
+	}
 	if snap != nil && joined {
 		if snap.Network.Helper != nil {
 			v.Offered = true

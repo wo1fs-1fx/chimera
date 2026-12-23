@@ -58,6 +58,7 @@ type App struct {
 	docs          *DocStore      // the person's documents, indexed for chats to answer from (docs.go)
 	assetTools    *AssetTools    // installs of the picture and 3D tools game assets use (asset_tools.go)
 	ssd           ssdProgram     // InferSSD inside Chimera, for models bigger than the memory (ssd_program.go; nil: this build has none)
+	bigs          *BigModels     // those models: here, or on their way (bigmodels.go)
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
@@ -119,6 +120,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 		quit:           make(chan struct{}),
 	}
 	a.cfg = loadConfig(dataDir)
+	keepOwnChromeIn(dataDir) // asset_tools_chrome.go
 	if hubPort != 0 {
 		a.cfg.HostPort = hubPort
 	}
@@ -138,7 +140,9 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.perf = NewPerfStore(dataDir)
 	a.jobPace = NewJobPaceStore(dataDir)
 	a.tools = NewToolScanner(a)
+	a.ssd = NewInferSSD(a, dataDir)
 	a.cable = NewCableManager(a, dataDir)
+	a.bigs = NewBigModels(a, dataDir)
 	a.engines = NewEngineManager(a, dataDir)
 	a.drives = NewDriveManager(a, dataDir)
 	a.memory = NewMemoryStore(dataDir)
@@ -193,10 +197,12 @@ func (a *App) Start() {
 	go a.tools.loop()
 	if a.holdsFolder {
 		go a.sweepChromesSoon() // what older copies' hidden Chromes left behind (chromes.go)
+		a.ssdStart()            // and what one that was killed left of a big model's run (inferssd_engine.go)
 	}
 	a.phones.sync() // Settings → Your phone: the listener for paired phones, if it's on
 	a.cable.Start() // a Thunderbolt cable to another computer: its listener, and the computer at the other end
 	go a.engines.idleLoop()
+	a.bigs.Start() // big models whose download wasn't done go on
 	a.apps.Start() // the person's other apps, for the tools a chat starts with (apps.go)
 	// Chimera's own skills into the skills folder, then each skill not tested as it is
 	// now tested in a hidden Chrome, a little after start (skills.go, skills_check.go).
@@ -440,6 +446,8 @@ func (a *App) Shutdown() {
 	a.node.Disconnect("now")
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
+	a.stopHydra()          // and Hydra 1.0's download: the same (helper_github.go)
+	a.bigs.StopAll()       // a big model's download goes on from where it is next time
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
 		// What's typed in a window that closes with it (update_window.go).

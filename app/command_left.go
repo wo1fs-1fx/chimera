@@ -94,6 +94,7 @@ func (a *App) keepCommand(chat, line, folder string, run *cmdRun) *leftCommand {
 	l := &leftCommand{id: run.id, n: s.given[chat], chat: chat, line: line, folder: folder, run: run, used: time.Now()}
 	s.list = append(s.list, l)
 	s.mu.Unlock()
+	run.mem.stop() // it may run for hours: no looking every second for that long
 	go a.watchCommand(l, commandIdle, commandGone)
 	a.notify()
 	return l

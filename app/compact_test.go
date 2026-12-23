@@ -194,7 +194,8 @@ func TestChatModelsHearThatPagesPlayHere(t *testing.T) {
 		strings.Index(sent[0].Content, chatPagesNote) > strings.Index(sent[0].Content, "- I like orange") {
 		t.Fatalf("a new chat went as %+v", sent)
 	}
-	if !strings.Contains(chatPagesNote, "one self-contained HTML file") || !strings.Contains(chatPagesNote, "Python doesn't run here") {
+	if !strings.Contains(chatPagesNote, "one self-contained HTML file") || !strings.Contains(chatPagesNote, "Python doesn't run here") ||
+		strings.Index(chatPagesNote, "Answer in words") < 0 || strings.Index(chatPagesNote, "Answer in words") > strings.Index(chatPagesNote, "HTML") {
 		t.Fatal("the note lost what it's for")
 	}
 	id := oldChat(t, a, "qwen3:14b")

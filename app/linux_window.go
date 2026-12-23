@@ -216,6 +216,7 @@ type ownWindowSays struct {
 	Built   string `json:"built,omitempty"`
 	Token   string `json:"token,omitempty"`
 	Text    string `json:"text,omitempty"`
+	File    bool   `json:"file,omitempty"` // "pick": a file, not a folder
 	Path    string `json:"path,omitempty"`
 	Why     string `json:"why,omitempty"`
 }
@@ -305,6 +306,14 @@ func (a *App) pickInWindow(ctx context.Context, what string) (path string, ok bo
 		return path, true
 	}
 	return a.own.ask(ctx, ownWindowSays{Type: "pick", Text: what})
+}
+
+// pickFileInWindow is pickInWindow for a file.
+func (a *App) pickFileInWindow(ctx context.Context, what string) (path string, ok bool) {
+	if path, ok = a.shell.pick(ctx, what, true); ok {
+		return path, true
+	}
+	return a.own.ask(ctx, ownWindowSays{Type: "pick", Text: what, File: true})
 }
 
 // openFolder opens a folder (or a page in one) in the desktop's own programs: through Chimera's own window when

@@ -225,16 +225,17 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 		}
 	}
 
+	b.call("organize_files", `{"changes": [{"do": "new_folder", "path": "kept"}]}`) // it could be undone too
 	res, _, bad, _ := b.call("organize_files", `{"changes": [{"do": "move", "path": "recipe.txt", "to": "old/"}]}`)
 	if bad || b.read(chat+"old/recipe.txt") == "" {
 		t.Fatalf("a move: %s", res)
 	}
 	b.ts.newest = "Undo that please"
-	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); !bad || !strings.HasSuffix(res, `call organize_files now with changes [{"do": "undo"}].`) || b.read(chat+"old/recipe.txt") == "" {
-		t.Errorf("something else for an undo: %s", res)
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "trash", "path": "old/recipe.txt"}]}`); bad || !strings.HasPrefix(res, "The person asked to undo the last change, so Chimera did that") || b.read(chat+"recipe.txt") == "" {
+		t.Errorf("something else for an undo: %s", res) // it's undone instead (undoMeant, engine_tools_meant.go)
 	}
-	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "undo"}]}`); bad || b.read(chat+"recipe.txt") == "" {
-		t.Errorf("the undo: %s", res)
+	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "undo"}]}`); bad || !strings.HasPrefix(res, "It's undone already") || !fileExists(filepath.Join(b.folder, "kept")) {
+		t.Errorf("asking for the same undo itself took back the change before too: %s", res)
 	}
 	if res, _, bad, _ = b.call("organize_files", `{"changes": [{"do": "rename", "path": "recipe.txt", "to": "soup.txt"}]}`); bad || b.read(chat+"soup.txt") == "" {
 		t.Errorf("another change after it: %s", res)
@@ -243,5 +244,40 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 		if undoAsk.MatchString(said) != want {
 			t.Errorf("%q asks for an undo: %v", said, !want)
 		}
+	}
+}
+
+// The message a reply answers reaches its tools: in a whole reply too "this folder" is the chat's, with no question
+// asked, and something else isn't done for an undo.
+func TestTheMessageReachesTheTools(t *testing.T) {
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"soup.txt": "Lentils.\n"})
+	o.next(callsTool("list_files", `{"path": "~"}`), toolsSay("There's soup.txt."))
+	_, reply := send(chatReq{Message: "What's in this folder?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+	if len(reply.Rounds) != 1 || len(reply.Rounds[0].Calls) != 1 || reply.Rounds[0].Calls[0].Error || !strings.Contains(reply.Rounds[0].Calls[0].Result, "soup.txt") {
+		t.Errorf("the reply: %s", mustJSON(reply))
+	}
+
+	o.next(callsTool("organize_files", `{"changes": [{"do": "rename", "path": "soup.txt", "to": "stew.txt"}]}`), toolsSay("It's stew.txt now."))
+	sess, _ := send(chatReq{Message: "Rename soup.txt to stew.txt", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+	o.next(callsTool("organize_files", `{"changes": [{"do": "rename", "path": "stew.txt", "to": "old soup.txt"}]}`), callsTool("organize_files", `{"changes": [{"do": "undo"}]}`), toolsSay("It's soup.txt again."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "Undo that", Model: "tiny:4b", Here: true})
+	if files, _ := filepath.Glob(filepath.Join(folder, "*")); len(files) != 1 || filepath.Base(files[0]) != "soup.txt" || len(reply.Rounds) != 2 || reply.Rounds[0].Calls[0].Error ||
+		reply.Rounds[1].Calls[0].Error || !strings.HasPrefix(reply.Rounds[1].Calls[0].Result, "It's undone already, by your call before this one: Undone: renamed 1.") {
+		t.Errorf("after the undo: %v, %s", files, mustJSON(reply))
+	}
+}
+
+// A test copy of the app, or a trial with a real model, keeps out of the Trash of whoever's computer it runs on.
+func TestATestCopyKeepsOutOfTheTrash(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CHIMERA_TEST_QUIET", "1")
+	p := filepath.Join(home, "recipe.txt")
+	os.WriteFile(p, []byte("lentils"), 0o644)
+	to, err := systemTrash(t.Context(), p)
+	if b, _ := os.ReadFile(to); err != nil || !inDir(home, to) || string(b) != "lentils" {
+		t.Errorf("it went to %q: %v", to, err)
 	}
 }

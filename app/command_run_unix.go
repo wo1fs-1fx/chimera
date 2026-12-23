@@ -41,9 +41,10 @@ func fewer(argv []string) []string {
 	return append([]string{"/bin/sh", "-c", "ulimit -u " + strconv.Itoa(n+swarm) + " 2>/dev/null; exec \"$@\"", "chimera-command"}, argv...)
 }
 
-// stopStrays stops what a command started that left its group. It's known by the command's name in its environment.
-// The system's own programs hide theirs: one of those counts when it was left alone (its parent is gone) in the
-// command's folder while the command ran. On Linux nothing can have left: a command there has programs of its own.
+// stopStrays stops what a command started that left its group. It's known by the command's name in its environment. A
+// program can be given another one, and the system's own hide theirs: such a one counts when it was left alone (its
+// parent is gone) in the command's folder while the command ran, and it came from Chimera, as macOS counts it. On Linux
+// nothing can have left: a command there has programs of its own.
 func stopStrays(r *cmdRun) {
 	if runtime.GOOS != "darwin" || r.began.IsZero() {
 		return
@@ -59,7 +60,7 @@ func stopStrays(r *cmdRun) {
 		}
 		if !strings.Contains(l, "CHIMERA_COMMAND="+r.id) {
 			at, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[2:7], " "), time.Local)
-			if f[1] != "1" || err != nil || at.Before(r.began.Add(-time.Second)) || !systemsOwn(pid, r.fence.folder, r.fence.tmp) {
+			if f[1] != "1" || err != nil || at.Before(r.began.Add(-time.Second)) || strings.Contains(l, "CHIMERA_COMMAND=") || !leftIn(pid, r.fence.folder, r.fence.tmp) {
 				continue
 			}
 		}
@@ -67,9 +68,14 @@ func stopStrays(r *cmdRun) {
 	}
 }
 
-// systemsOwn says whether a program is one of the Mac's own, running in one of dirs.
-func systemsOwn(pid int, dirs ...string) bool {
-	in, own, what := false, false, ""
+// leftIn says whether a program runs in one of dirs and came from Chimera. Where macOS doesn't say what a program came
+// from, it has to be one of the Mac's own: others would have shown whose they are.
+func leftIn(pid int, dirs ...string) bool {
+	its, ours := appNumber(pid), appNumber(os.Getpid())
+	if its != ours {
+		return false
+	}
+	in, own, what := false, its != 0, ""
 	for _, l := range strings.Split(runOut(2*time.Second, "/usr/sbin/lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd,txt", "-Ffn"), "\n") {
 		if l == "" {
 			continue

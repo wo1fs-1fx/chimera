@@ -184,6 +184,7 @@ func TestPairingAPhone(t *testing.T) {
 	for _, c := range []struct{ method, path, says string }{
 		{"POST", "/api/quit", "Quit Chimera on the Mac"},
 		{"POST", "/api/pick-folder", "folder dialog"},
+		{"POST", "/api/pick-file", "file dialog"},
 		{"POST", "/api/open-folder", "opens a window on the Mac"},
 		{"POST", "/api/docs/open", "opens a window on the Mac"},
 		{"POST", "/api/show", "opens a window on the Mac"},

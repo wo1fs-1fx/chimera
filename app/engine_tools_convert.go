@@ -141,8 +141,14 @@ func (ts *toolSet) convertFile(ctx context.Context, a toolArgs) (string, string,
 		return `Say the file to start from and the new one's name, like {"path": "photo.heic", "save_as": "photo.jpg"}.`, "Asked to convert a file without saying which", true
 	}
 	shown := "Couldn't make `" + shortLine(as, 80) + "`"
+	if k := convertKinds[extOf(given)]; a.Page > 0 && a.KeepFrom == 0 && a.KeepTo == 0 && k != fileSound && k != fileVideo { // "page": 2, as look_at has it
+		a.KeepFrom, a.KeepTo = flexFloat(a.Page), flexFloat(a.Page)
+	}
 	if a.KeepTo > 0 && a.KeepTo < a.KeepFrom || a.KeepFrom < 0 || a.KeepTo < 0 {
 		return fmt.Sprintf("keep_to (%v) has to come after keep_from (%v): both are counted from its start.", a.KeepTo, a.KeepFrom), shown, true
+	}
+	if why := ts.firstMeant(a); why != "" {
+		return why, shown + " yet: it had the wrong end of what to keep", true
 	}
 	o := &oneAsk{ts: ts}
 	jobs, err := ts.convertJobs(ctx, o, given, as, joins)

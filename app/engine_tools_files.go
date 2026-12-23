@@ -61,7 +61,15 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 		return bad, "Asked to sort files without saying how", true
 	}
 	if len(asks) == 1 && asks[0].do == "undo" {
+		ts.tellOnce("undo")
+		if was := ts.undoneFor; was != "" { // or the change before that one would go too
+			ts.undoneFor = ""
+			return "It's undone already, by your call before this one: " + was, "It was undone already", false
+		}
 		return ts.undoLast(ctx)
+	}
+	if res, shown, bad, ok := ts.undoMeant(ctx, asks); ok {
+		return res, shown, bad
 	}
 	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
 	ts.say("Looking at what's there…")
@@ -154,6 +162,8 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 			return nil, fmt.Sprintf("Change %d: %q isn't something organize_files does, so nothing was changed. %s", i+1, shortLine(said, 40), changesHow)
 		case len(paths) == 0 && do == "folder" && to != "":
 			paths, to = []string{to}, ""
+		case len(paths) == 1 && do == "folder" && to != "":
+			paths, to = []string{folderMeant(paths[0], to)}, ""
 		case len(paths) == 0:
 			return nil, fmt.Sprintf("Change %d has no path, so nothing was changed. %s", i+1, changesHow)
 		case to == "" && (do == "move" || do == "copy" || do == "rename"):
@@ -169,6 +179,24 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 		return nil, "There are no changes in the list. " + changesHow
 	}
 	return out, ""
+}
+
+// folderMeant is the new folder of a change that names two places: {"path": "~/Downloads", "to": "Pictures"} is a
+// Pictures in Downloads.
+func folderMeant(p, to string) string {
+	a, b := strings.TrimSuffix(tidyPath(p), "/"), strings.TrimSuffix(tidyPath(to), "/")
+	whole := func(s string) bool { return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") }
+	switch {
+	case a == "" || a == "." || strings.HasPrefix(b, a+"/") || path.Base(a) == path.Base(b) && len(b) > len(a):
+		return b
+	case b == "" || b == "." || strings.HasPrefix(a, b+"/") || path.Base(a) == path.Base(b):
+		return a
+	case whole(b) && !whole(a):
+		return b + "/" + a
+	case whole(a) && !whole(b) || strings.HasSuffix(p, "/"):
+		return a + "/" + b
+	}
+	return a
 }
 
 // braced writes out a pattern's {jpg,png}, once.
@@ -614,6 +642,9 @@ func (p *filePlan) renumber(s *fileStep) error {
 // isSo counts a thing that's already as it's asked to be.
 func (p *filePlan) isSo(full string, out bool) {
 	p.inPlace++
+	if out && (p.allowed(Grant{Kind: "names", What: full}) || foldPath(filepath.Dir(full)) == foldPath(homeReal()) && slices.ContainsFunc(homeFolders, func(n string) bool { return strings.EqualFold(n, filepath.Base(full)) })) {
+		return // it may look in there, or it's one everybody has
+	}
 	if l := lookFor(full, out); l != "" && !slices.Contains(p.looks, l) {
 		p.looks = append(p.looks, l)
 	}
@@ -1323,7 +1354,14 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		if done != nil {
 			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
+			ts.undoneFor = "" // the next undo is for this
 			ts.moved(s)
+			switch s.do { // a program from the web stays one under another name, in the Trash and out of a zip
+			case "move", "copy", "trash":
+				movedSaved(ts.app.dataDir, s.from, done.To)
+			case "unzip":
+				unpackedSaved(ts.app.dataDir, s.to)
+			}
 		}
 		if len(u.Steps)%25 == 1 {
 			keep(p.steps[:at])

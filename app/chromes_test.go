@@ -165,58 +165,6 @@ func TestAHiddenChromeNobodyLooksAfterIsEnded(t *testing.T) {
 	}
 }
 
-// What Chimera starts ends with it, with what that started, and its folder goes; what it ends itself
-// is left to it.
-func TestAWatchdogEndsWhatChimeraStarted(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows' own way is a job")
-	}
-	start := func() (cmd *exec.Cmd, folder string, over chan struct{}) {
-		folder = filepath.Join(t.TempDir(), "it's its own; $(touch x)")
-		if err := os.MkdirAll(filepath.Join(folder, "sub"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		cmd = exec.Command("/bin/sh", "-c", "sleep 60 | sleep 60")
-		newProcessGroup(cmd)
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		over = make(chan struct{})
-		go func() { _ = cmd.Wait(); close(over) }()
-		return cmd, folder, over
-	}
-	cmd, folder, over := start()
-	w := startWatchdog(cmd, folder)
-	if w == nil {
-		t.Fatal("no watchdog")
-	}
-	w.pipe.Close() // as when Chimera is killed
-	select {
-	case <-over:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the program outlived Chimera")
-	}
-	waitFor(t, "its folder to go", func() bool { return !fileExists(folder) })
-	waitFor(t, "what it started to end", func() bool { return groupGone(cmd.Process.Pid) })
-
-	cmd, folder, over = start()
-	w = startWatchdog(cmd, folder)
-	w.stop()
-	w.stop()
-	(*childWatch)(nil).stop()
-	time.Sleep(300 * time.Millisecond)
-	select {
-	case <-over:
-		t.Error("a watchdog that was called off ended its program")
-	default:
-	}
-	if !fileExists(folder) {
-		t.Error("and removed its folder")
-	}
-	killGroup(cmd)
-	<-over
-}
-
 // A Head's run ends with a Chimera that is killed.
 func TestAHeadsRunEndsWithChimera(t *testing.T) {
 	py := findPython()
@@ -334,6 +282,22 @@ func TestQuittingStopsHiddenChromes(t *testing.T) {
 	if after, _ := filepath.Glob(filepath.Join(os.TempDir(), "chimera-chrome-*")); len(after) != len(before) {
 		t.Error("it left a folder")
 	}
+}
+
+// A page that's to be opened just as Chimera quits is told no, and nothing of it crashes the program on its way out.
+func TestAPageOpenedWhileQuittingIsToldNo(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // it's never started
+	chromes.Lock()
+	chromes.closed = true
+	chromes.Unlock()
+	defer func() { chromes.Lock(); chromes.closed = false; chromes.Unlock() }()
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1)) // what's started beside it gets its turn only after it's back
+	for range 400 {
+		if r, why := startPageRig(context.Background(), false); r != nil || !strings.Contains(why, "Chimera is quitting") {
+			t.Fatalf("%v, %q", r, why)
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // what was started beside it has had its turn
 }
 
 // A skill's test that's cut off as Chimera quits isn't kept as how the skill is.

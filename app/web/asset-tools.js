@@ -28,6 +28,7 @@ function renderAssetTools() {
 
 // assetToolsEnded says when an install has ended, whichever view shows (render in app.js calls it for the others).
 function assetToolsEnded() {
+  toolPlaces();
   for (const t of (typeof S !== "undefined" && S && S.asset_tools) || []) {
     if (atoolSeen[t.id] === "running" && t.state === "ready") toast(`${t.name} is installed and ready`);
     if (atoolSeen[t.id] === "running" && t.state === "allow") toast(`${t.name} is installed: it runs once you allow Heads in Settings`);
@@ -42,8 +43,9 @@ function atoolRow(t, compact) {
   let state = "", line = "", bar = "", act = "";
   switch (t.state) {
     case "ready":
-      state = compact ? (t.id === "blender" ? "Ready" : "Picture and 3D tool · ready") : "Ready";
+      state = compact ? (["blender", "chrome"].includes(t.id) ? "Ready" : "Picture and 3D tool · ready") : "Ready";
       line = esc(t.note || ""); // Blender's: which one Chimera uses
+      if (t.needs) act = btn("data-atool-install", "Update", false); // an older one of Chimera's, which works until then
       break;
     case "checking": // Chimera just started and hasn't looked at its Head yet
       state = "Checking…";
@@ -90,7 +92,7 @@ function atoolRow(t, compact) {
       act = btn("data-atool-install", t.needs ? "Install" : "Check again", !t.needs);
   }
   if (compact) {
-    return `<div class="own atool"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)}</span>${t.state === "ready" && !line ? "" : `<div class="atool-line">${line}</div>${t.state === "ready" ? "" : bar}`}</div><span class="own-size">${t.state === "ready" ? `about ${atoolSize(t.size_gb)}` : ""}</span><span class="own-act">${act}</span></div>`;
+    return `<div class="own atool" data-atool="${esc(t.id)}"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)}</span>${t.state === "ready" && !line ? "" : `<div class="atool-line">${line}</div>${t.state === "ready" ? "" : bar}`}</div><span class="own-size">${t.state === "ready" ? `about ${atoolSize(t.size_gb)}` : ""}</span><span class="own-act">${act}</span></div>`;
   }
   let room = "";
   if (!["ready", "running", "waiting", "unsupported"].includes(t.state) && t.need_gb > 0) {
@@ -98,8 +100,56 @@ function atoolRow(t, compact) {
     const has = t.free_gb > 0 ? `; ${esc(t.where || "this computer")} has ${atoolGB(t.free_gb * 1e9)} free` : ""; // 0: not known here
     room = `<div class="atool-room${short ? " warn" : ""}">Takes about ${atoolGB(t.need_gb * 1e9)} of space here${has}.</div>`;
   }
-  return `<div class="own atool"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)} · ${esc(t.what)}</span>${line ? `<div class="atool-line">${line}</div>` : ""}${bar}${room}${t.license ? `<div class="atool-fine">${esc(t.license)}</div>` : ""}</div><span class="own-size">about ${atoolSize(t.size_gb)}</span><span class="own-act">${act}</span></div>`;
+  return `<div class="own atool" data-atool="${esc(t.id)}"><span class="led ${led}"></span><div class="own-main"><b>${esc(t.name)}</b><span class="sub">${esc(state)} · ${esc(t.what)}</span>${line ? `<div class="atool-line">${line}</div>` : ""}${bar}${room}${t.license ? `<div class="atool-fine">${esc(t.license)}</div>` : ""}</div><span class="own-size">about ${atoolSize(t.size_gb)}</span><span class="own-act">${act}</span></div>`;
 }
+
+// ---------- from elsewhere on the page ----------
+
+const atoolOf = (id) => ((typeof S !== "undefined" && S && S.asset_tools) || []).find((t) => t.id === id);
+
+// showTool goes to a tool's row, for what can't work without it.
+function showTool(id, why) {
+  setModelsTab("browse");
+  setView("models");
+  renderAssetTools();
+  const row = document.querySelector(`#asset-tools [data-atool="${id}"]`);
+  if (row) row.scrollIntoView({ block: "center" });
+  toast(why);
+}
+
+// Edit on a 3D model, where there's no Chimera3D yet: the button is there as it would be with one, and leads to its row.
+const canGetEdit = () => !document.documentElement.classList.contains("remote") && !!atoolOf("chimera3d") && atoolOf("chimera3d").state !== "unsupported";
+function getEdit() {
+  const t = atoolOf("chimera3d") || {};
+  showTool("chimera3d", t.needs ? `Edit opens Chimera3D Studio, which isn't on ${t.where || "this computer"} yet. Install is on its row here.`
+    : "Edit opens Chimera3D Studio, which can't run here yet. Its row here says why.");
+}
+
+// toolPlace is a place in someone else's words that need a tool: its Install, how far that is, and nothing once it's there
+// (or where there's no such row). toolPlaces keeps them as the state is.
+const toolPlace = (id) => `<span class="atool-here" data-atool-here="${esc(id)}">${toolHere(id)}</span>`;
+function toolHere(id) {
+  const t = atoolOf(id) || {}, j = t.job || {};
+  const size = (String(t.needs || "").match(/\(([\d.]+ [MG]B)/) || [])[1]; // of its download, as its row says it
+  const get = (words) => `<button type="button" class="btn small" data-atool-install="${esc(id)}">${words}${size ? ` (${esc(size)})` : ""}</button>`;
+  switch (t.state) {
+    case "missing": case "stopped": return t.needs ? get("Get one") : "";
+    case "failed": return `<span class="err">${esc(t.note || "It didn't finish.")}</span> ${get("Try again")}`;
+    case "waiting": return "Getting one: it starts when the other install is done.";
+    case "running": return `Getting one${j.total > 0 ? `: ${atoolGB(j.done)} of ${atoolGB(j.total)}` : "…"}`;
+    case "ready": return id === "chrome" ? "There's one now." : ""; // the words before it were true when they were written
+  }
+  return "";
+}
+// noBrowser goes after words that say there's no Chrome here: its Install on a Mac, and on Linux, where Chimera has none
+// to give, what to do.
+function noBrowser(words = "there's no Chrome (or Chromium, or Edge)") {
+  if (!/there's no Chrome \(or Chromium, or Edge\)/.test(words)) return "";
+  if (atoolOf("chrome")) return ` ${toolPlace("chrome")}`;
+  return S && S.device && (S.device.info || {}).os === "Linux" && !words.includes("google.com/chrome")
+    ? ' Install Google Chrome (<a href="https://www.google.com/chrome/" target="_blank" rel="noopener">google.com/chrome</a>), and Chimera uses it.' : "";
+}
+function toolPlaces() { for (const el of document.querySelectorAll("[data-atool-here]")) setHTML(el, toolHere(el.dataset.atoolHere)); }
 
 document.addEventListener("click", async (e) => {
   const go = e.target && e.target.closest && e.target.closest("[data-atool-settings]");
@@ -116,7 +166,7 @@ document.addEventListener("click", async (e) => {
   const id = install ? b.dataset.atoolInstall : b.dataset.atoolStop;
   const t = ((S && S.asset_tools) || []).find((x) => x.id === id);
   const has = t && t.free_gb > 0 ? ` (${t.where || "this computer"} has ${atoolGB(t.free_gb * 1e9)} free)` : "";
-  if (install && t && t.needs && !confirm(`Install ${t.name}? It adds ${t.needs}, about ${atoolGB(t.need_gb * 1e9)} of space in your home folder${has}, downloaded from ${t.from || "the internet"}. You can keep using Chimera meanwhile.`)) return;
+  if (install && t && t.needs && !confirm(`${t.state === "ready" ? `Update ${t.name}? It gets` : `Install ${t.name}? It adds`} ${t.needs}, about ${atoolGB(t.need_gb * 1e9)} of space in your home folder${has}, downloaded from ${t.from || "the internet"}. You can keep using Chimera meanwhile.`)) return;
   b.disabled = true;
   try {
     await api("POST", `/api/asset-tools/${encodeURIComponent(id)}/${install ? "install" : "stop"}`);

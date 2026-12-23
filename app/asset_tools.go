@@ -124,6 +124,15 @@ type assetToolSpec struct {
 	SizeGB                        float64  // about what it takes once installed
 	Deps                          []string // tools it builds on, installed first when they aren't ready
 	Anywhere                      bool     // needs no graphics card: offered wherever there's a build of it
+
+	// WhyNot is, for an Anywhere tool, why there's none for this computer ("": there is).
+	WhyNot func() string
+	// Offered is whether its row shows at all (nil: always).
+	Offered func(a *App) bool
+	// Now is whether a tool without a Head is ready, and what its row says of it, for one that tells by more than what
+	// its install would still add. One that's ready and still needs something is an older one, which Update brings up
+	// to date.
+	Now func(a *App) (ready bool, note string)
 }
 
 var assetToolSpecs = []assetToolSpec{
@@ -139,7 +148,9 @@ var assetToolSpecs = []assetToolSpec{
 	scenesSpec,
 	songsSpec,
 	blenderSpec,
+	chimera3dSpec,
 	rembgSpec,
+	chromeSpec,
 }
 
 // rigSpec is rigged characters: the rig Head and its open template, which Chimera carries, on
@@ -223,8 +234,11 @@ func (a *App) assetToolsWhyNot() string {
 
 // assetToolWhyNot says why one tool can't be installed here ("" when it can).
 func (a *App) assetToolWhyNot(s assetToolSpec) string {
-	if s.Anywhere {
-		return blenderUnsupported()
+	if s.Anywhere { // each says for itself where there's none of it
+		if s.WhyNot == nil {
+			return ""
+		}
+		return s.WhyNot()
 	}
 	if why := a.assetToolsWhyNot(); why != "" {
 		return why
@@ -312,6 +326,10 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	switch id {
 	case "blender":
 		return a.blenderNeed(p)
+	case "chimera3d":
+		return a.c3dNeed(p)
+	case "chrome":
+		return ownChromeNeed()
 	case "trellis", "scenes", "edit", "songs":
 		return a.comfyNeed(id, p)
 	case "zimage":
@@ -436,7 +454,9 @@ func (t *AssetTools) Views() []AssetToolView {
 	specs := toolSpecs()
 	out := make([]AssetToolView, 0, len(specs))
 	for _, s := range specs {
-		out = append(out, t.view(s, p, free))
+		if s.Offered == nil || s.Offered(t.app) {
+			out = append(out, t.view(s, p, free))
+		}
 	}
 	return out
 }
@@ -470,19 +490,22 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 	}
 	need := t.needs(s, p)
 	ready := head != nil && head.Err == "" && head.Probe.Have
-	own := s.Head != "" && t.app.ownHead(s.Head)
+	own, said := s.Head != "" && t.app.ownHead(s.Head), ""
 	switch {
 	case s.ID == "blender":
 		_, _, ready = t.app.blenderNow()
+	case s.Now != nil:
+		ready, said = s.Now(t.app)
 	case s.Head == "": // nothing to probe: what's on disk says
 		ready = len(need.parts) == 0
 	}
+	older := ready && s.Now != nil && len(need.parts) > 0 // it works, and there's a newer one
 	v.Job = t.jobView(s.ID)
 	switch {
 	case v.Job != nil && (v.Job.State == "running" || v.Job.State == "waiting"):
 		v.State = v.Job.State
-	case ready:
-		v.State = "ready"
+	case ready && !(older && v.Job != nil && v.Job.State == "failed"):
+		v.State, v.Note = "ready", said
 	case v.Job != nil && v.Job.State == "failed":
 		v.State, v.Note = "failed", v.Job.Error
 	case v.Job != nil && v.Job.State == "stopped":
@@ -498,7 +521,7 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 	if ready && s.ID == "blender" {
 		v.Note = t.app.blenderNote() // which Blender it is
 	}
-	if !ready {
+	if !ready || older {
 		if len(need.parts) > 0 {
 			v.Needs = andList(need.parts)
 		}
@@ -506,6 +529,8 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 			switch {
 			case s.ID == "blender":
 				v.Note = t.app.blenderNote()
+			case s.Now != nil:
+				v.Note = said
 			case own && head != nil && len(need.parts) == 0:
 				v.Note = "Your own " + s.Head + " Head is installed here, which Chimera leaves as it is. It says: " + pluginNote(head)
 			case head != nil && len(need.parts) == 0:
@@ -734,6 +759,10 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installHunyuan(ctx, p, r)
 	case id == "blender":
 		err = t.installBlender(ctx, p, r)
+	case id == "chimera3d":
+		err = t.installChimera3D(ctx, p, r)
+	case id == "chrome":
+		err = t.installOwnChrome(ctx, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
 	case id == "trellis" || id == "edit" || id == "songs":

@@ -435,7 +435,7 @@ func runPoolProfilesCLI(args []string) int {
 		}
 		p50, p95, p99, max := tr.stats()
 		for _, v := range mbps {
-			note := fmt.Sprintf("the Studio's Wi-Fi to %s as recorded (%.1f h): one-way p50 %.1f, p95 %.1f, p99 %.1f, max %.0f ms; %.0f Mb/s assumed",
+			note := fmt.Sprintf("the Wi-Fi to %s as recorded (%.1f h): one-way p50 %.1f, p95 %.1f, p99 %.1f, max %.0f ms; %.0f Mb/s assumed",
 				who, tr.dur/3600, p50, p95, p99, max, v)
 			name := fmt.Sprintf("%s-wifi-%g", strings.ToLower(who), v)
 			m[name] = poolProfile{Kind: "trace", Trace: f, Mbps: v, LossMs: 200, Note: note}
