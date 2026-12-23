@@ -330,7 +330,7 @@ def steps(ids, old):
     yield 'edit the first message', lambda s: s.chat('hello, but better', session_id=ids['grouped'], edit_at=0, **here)
     yield 'change the page', lambda s: s.chat('make the title bigger', session_id=ids['page'], edits=True, **here)
     yield 'another model, mid-chat', lambda s: s.chat('now you', session_id=ids['ollama'], model='ponder:9b', here=True, thinking='low')
-    yield 'an engine, mid-chat', lambda s: s.chat('now you', session_id=ids['ollama'], model='engine:plain-1')
+    yield 'NEW TOOLS: an engine, mid-chat', lambda s: s.chat('now you', session_id=ids['ollama'], model='engine:plain-1')
     yield 'compact', lambda s: s.post(f"/api/sessions/{ids['long']}/compact", {}) and 'done'
     yield 'go on: just compacted', go('long', here)
     yield 'not compacted after all', lambda s: s.call('DELETE', f"/api/sessions/{ids['long']}/compact")[0] == 200 and s.chat('go on with it', session_id=ids['long'], **here)
