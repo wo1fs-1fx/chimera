@@ -383,8 +383,15 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		_ = json.Unmarshal(b, &oldFiles)
 	}
 	oldPass, oldVecs, oldDims, _ := loadDocIndexFiles(dir)
+	var off error // why no Ollama answers: then what it has isn't known
 	if d.app.ollama != nil {
-		_ = d.app.ollama.wake(ctx) // without it the passages would lose their numbers
+		off = d.app.ollama.wake(ctx)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if off != nil && c.Model != "" { // the passages would lose their numbers
+		return errors.New(offWords(off, "Ollama isn't running.") + " What was indexed before is kept: index it again once Ollama is there")
 	}
 	model := d.embedModel()
 	sameModel := c.Model == "" || model == c.Model // vectors from another model can't be mixed
@@ -564,6 +571,9 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 	} else if model == "" {
 		vecs, dims = nil, 0
 		note = "Searched by words only: there's no embedding model in Ollama here. Get qwen3-embedding:0.6b on the Models page to search by meaning too, then index it again."
+		if off != nil {
+			note = offWords(off, "Ollama isn't running.") + " So it's searched by words only: index it again once Ollama is there, to search by meaning too."
+		}
 	}
 	d.setJob(func(j *DocJob) { j.Phase, j.File = "saving", "" })
 	if err := saveDocIndexFiles(dir, pass, vecs); err != nil {

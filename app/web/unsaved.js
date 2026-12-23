@@ -10,6 +10,7 @@ function chimeraUnsaved() {
   if (edit3d && edit3d.dirty) lost.push(`your changes to the 3D model ${edit3d.name}`);
   if (codeDrafts.size) lost.push("code you changed by hand");
   if (skillDlg && Object.keys(skillDlg.edits).length) lost.push(`your changes to the skill ${skillDlg.name}`);
+  if ($$("#messages > .msg.user").some((el) => liveUnsaved(el) && ((el._m || {}).content || "").length >= 120)) lost.push("a message that wasn't sent");
   for (const ta of $$("textarea")) {
     if (ta.matches(".ce-input, .sk-edit") || typedIn.get(ta) !== ta.value || ta.value.trim().length < 120) continue; // a few words are soon typed again
     const shut = ta.closest("[hidden]");

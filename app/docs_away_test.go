@@ -127,6 +127,40 @@ func TestACollectionKeepsWhatIsOnAnUnpluggedDrive(t *testing.T) {
 	}
 }
 
+// Index again while Ollama isn't running leaves a collection its numbers, and says why; a new one is searched by words.
+func TestACollectionKeepsItsNumbersWhileOllamaIsOff(t *testing.T) {
+	o := newDocsOllama(t)
+	a := docsApp(t, o)
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"kx033.md": kxDoc})
+	c, err := a.docs.Add("Machines", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
+	was, _ := a.docs.Get(c.ID)
+	o.srv.Close()
+	a.ollama.check()
+	if err := a.docs.Index(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	job := waitIndexed(t, a)
+	if job.Phase != "failed" || job.Error != "Ollama isn't running. What was indexed before is kept: index it again once Ollama is there" {
+		t.Fatalf("the job: %+v", job)
+	}
+	if got, _ := a.docs.Get(c.ID); got.Model != was.Model || got.Model == "" || got.Dims != was.Dims || got.Passages != 3 || got.Note != "" {
+		t.Fatalf("%+v, was %+v", got, was)
+	}
+	n, err := a.docs.Add("New", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIndexed(t, a)
+	if got, _ := a.docs.Get(n.ID); got.Passages != 3 || !strings.HasPrefix(got.Note, "Ollama isn't running. So it's searched by words only") {
+		t.Fatalf("a new one: %+v", got)
+	}
+}
+
 // A folder and one inside it, both picked: each file is read once, whichever came first.
 func TestAFolderInsideAnotherIsReadOnce(t *testing.T) {
 	o := newDocsOllama(t)

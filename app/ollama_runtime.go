@@ -198,6 +198,9 @@ func (b *builtinOllama) ownReady(deep bool) (ollamaRuntime, bool) {
 			return rt, false
 		}
 	}
+	if st, err := os.Stat(rt.Exe); deep && !strings.HasPrefix(b.system, "windows") && err == nil && st.Mode()&0o100 == 0 {
+		return rt, false // a backup that was put back may drop that: it's downloaded again
+	}
 	return rt, sizeIsMore(rt.Exe)
 }
 

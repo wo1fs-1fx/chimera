@@ -136,6 +136,7 @@ class Copy:
             os.makedirs(d)
         self.write("config.json", {"owner": "Alex", "device_name": "Test Mac", "setup_done": True, "auto_start_ollama": False, "web_off": True,
                                    "phone_port": self.port + 2, "app_window": False})
+        self.write("page-settings.json", {"settings": {}})  # else the line that offers to bring a browser's picks (bring.js) comes in over the page a second or two after it opens
         self.write("grants.json", [{"kind": "run", "what": w, "words": "Run %s commands" % w, "at": "2026-12-01T10:00:00Z"} for w in ("python3", "node")])
         day = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - n * 86400))
         long = "\n\n".join("Paragraph %d of a long answer, with enough words in it to take up a line or two of the window it's shown in." % i for i in range(1, 9))
@@ -459,6 +460,26 @@ def part_list(c, a, b, phone):
     b.key("Enter")
     a.sees("the title once it's typed", ROW % "knots00001" + ".textContent.includes('The best knot')")
     b.sees("what changed meanwhile", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # The box closed with nothing changed goes, and the list goes on.
+    for how in ("Escape", "a click elsewhere"):
+        b.eval("startRename('knots00001')")
+        b.key("Escape") if how == "Escape" else b.click("#prompt")
+        b.sees("the title as it was, after %s" % how, "!$('.rename') && %s.textContent.includes('The best knot')" % (ROW % "knots00001"))
+        c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye " + how})
+        b.sees("another name after it", ROW % "bread00001" + ".textContent.includes('Rye %s')" % how)
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye loaf"})
+    b.sees("that name again", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # Another chat begins to wait for an answer while a title is typed.
+    b.eval("startRename('knots00001')")
+    b.eval("$('.rename').select()")
+    b.type("The bes")
+    b.eval("S = livePatch(S, { set: { asks: [{ session: 'moons00001', gen: 'g1', id: 'q1', title: 'May it?' }] } }); render()")
+    time.sleep(0.3)
+    b.keeps("the title half typed under a question in another chat", "($('.rename') || {}).value === 'The bes' && document.activeElement === $('.rename')", "document.activeElement.outerHTML.slice(0, 80)")
+    check("and it isn't saved", c.api("GET", "/api/sessions/knots00001")["title"] == "The best knot", c.api("GET", "/api/sessions/knots00001")["title"])
+    b.key("Escape")
+    b.sees("the light of the chat that waits", ROW % "moons00001" + ".querySelector('.led.amber')")
+    b.eval("S = livePatch(S, { gone: ['asks'] }); render()")
     # The rows stay put while the mouse is on its way to one, and a button that's pressed goes on being there.
     x, y = b.at(ROW_SEL % "knots00001")
     for i in range(12):
@@ -701,6 +722,49 @@ def part_unsent(c, a, b, phone):
         w.sees("one reply, written again", "!chat.busy && %s.length === 2 && /A short answer/.test(%s)" % (MSGS, SAYS), 6, MSGS + ".map((x) => x.textContent.slice(0, 40))")
 
 
+def part_crowd(c, a, b, phone):
+    """Four windows of one browser on a chat. It has six connections for all of them, one to each window: with a reply
+    followed in each as well, nothing else would get through until it had ended."""
+    ws = [a, b] + [Window(a.browser, n, "http://127.0.0.1:%d/" % c.port) for n in ("C", "D")]
+
+    def front(w):  # hidden, each of them would say that it has the focus
+        for x in ws:
+            x.eval("window.__front = %s; document.hasFocus = () => window.__front; dispatchEvent(new Event(window.__front ? 'focus' : 'blur'))" % json.dumps(x is w))
+    following = lambda: [w.name for w in ws if w.eval("!!chat.stream")]
+    try:
+        for w in ws[2:]:
+            w.until("!!S && !!chat.current", 15)
+        for w in ws:
+            w.chat("older00012")
+        front(a)
+        a.say("Say it slowly 90")
+        for w in ws:
+            w.sees("that a reply is being written", "%s.length === 4 && chat.busy && $('#btn-send').title === 'Stop'" % MSGS, more="[%s.length, chat.busy]" % MSGS)
+        a.soon("/word5/.test(%s)" % SAYS)
+        check("the window at the front follows it, and no other", following() == ["A"], following())
+        front(b)
+        b.sees("it too once it's at the front", "/word9/.test(%s)" % SAYS)
+        check("and then no other does", following() == ["B"], following())
+        got = [w.eval("Promise.race([fetch('/api/ping').then((r) => r.status), new Promise((ok) => setTimeout(ok, 3000, 'nothing in 3 s'))])", True) for w in ws]
+        check("everything else gets through meanwhile", got == [200] * 4, got)
+        t = time.time()
+        ws[3].eval("$('#btn-send').click()")
+        ws[3].sees("the reply it stopped", "!chat.busy && !/and done/.test(%s) && /Stopped/.test(%s.at(-1).textContent)" % (SAYS, MSGS))
+        check("Stop works in each of them, at once", time.time() - t < 2, time.time() - t)
+        for w in ws[:3]:
+            w.sees("that it was stopped", "!chat.busy && /Stopped/.test(%s.at(-1).textContent) && !/Being written/.test(%s.at(-1).textContent)" % (MSGS, MSGS), more="%s.at(-1).textContent.slice(-200)" % MSGS)
+        b.say("Once more, slowly 9")
+        for w in ws:
+            w.sees("one written to its end", "%s.length === 6 && !chat.busy && /and done/.test(%s)" % (MSGS, SAYS), 5, SAYS)
+        for w in ws[2:]:
+            check("%s had no page errors" % w.name, not w.errors, w.errors[:3])
+    finally:
+        for w in ws[2:]:
+            a.browser.call("Target.closeTarget", {"targetId": w.target})
+        for w in (a, b):
+            w.eval("delete document.hasFocus; 0")
+
+
 def part_deleted(c, a, b, phone):
     b.open("chat")
     c.chat("gone000001", "Soon gone", [("user", "Hello"), ("assistant", "Hi.")], "2026-12-20T10:00:00Z")
@@ -926,6 +990,18 @@ def part_phone(c, a, b, phone):
     p.sees("the reply's end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
     p.keeps("to the end of the chat", "$('#messages').scrollHeight - $('#messages').scrollTop - $('#messages').clientHeight < 5")
     check("a phone's page holds one connection of its own", p.eval("!!live.es && live.ok"))
+    # Its Wi-Fi drops for a moment: Chimera is there again, and the stream of the reply has died without a word.
+    p.eval("""(() => { const f = window.fetch; window.__n = window.__dead = 0;
+      window.fetch = async (u, o) => { const r = await f(u, o); if (!/\\/stream$/.test(String(u)) || !r.body) return r;
+        const mine = ++window.__n, gone = () => window.__dead >= mine;
+        return new Response(r.body.pipeThrough(new TransformStream({ transform(x, c) { if (!gone()) c.enqueue(x); }, flush() { return gone() ? new Promise(() => {}) : undefined; } })), { status: r.status, headers: r.headers }); }; })()""")
+    a.say("Say it slowly 40")
+    p.sees("another message sent on the computer", MSGS + ".length === 6 && chat.busy && /word3/.test(%s)" % SAYS)
+    p.eval("window.__dead = window.__n; liveLost()")
+    n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
+    p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
+    p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    p.goto("about:blank")  # it's put away: from here on it doesn't listen either
 
 
 def part_rest(c, a, b, phone):
@@ -949,6 +1025,35 @@ def part_rest(c, a, b, phone):
     b.sees("the chat as it is now", "%s.length === %d && /One more/.test(%s)" % (MSGS, n + 2, SAYS), more="[%s.length, live.ok, live.resting]" % MSGS)
     b.sees("the list as it is now", ROW % "knots00001" + ".textContent.includes('Knots and bends')")
     b.sees("the settings as they are now", "S.settings.max_model_gb === 14")
+    # A reply that ends while it's hidden and still listens, before it rests.
+    n += 2
+    b.eval("LIVE.rest = 2500")
+    a.say("Tell me slowly 12")
+    b.sees("the reply begin", "%s.length === %d && chat.busy" % (MSGS, n + 2))
+    b.hide()
+    a.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 6)
+    b.soon("live.resting && live.ok", 5)
+    b.show()
+    b.sees("the reply whole, and that it's done", "!chat.busy && /and done/.test(%s) && !%s.querySelector('.led.pulse')" % (SAYS, ROW % "bread00001"), more="[!!chat.busy, [...live.due], %s]" % SAYS)
+    # Put into the folders while no window is looked at.
+    for w in (a, b):
+        w.eval("LIVE.rest = 300")
+        w.hide()
+    for w in (a, b):
+        w.soon("live.resting && live.ok", 4)
+    time.sleep(0.5)
+    c.chat("while00001", "Put in meanwhile", [("user", "Hi"), ("assistant", "Hello.")], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    shutil.copytree(os.path.join(c.data, "skills", "calculator"), os.path.join(c.data, "skills", "abacus"))
+    with open(os.path.join(c.data, "skills", "abacus", "SKILL.md")) as f:
+        words = f.read()
+    with open(os.path.join(c.data, "skills", "abacus", "SKILL.md"), "w") as f:
+        f.write(words.replace("name: calculator", "name: abacus"))
+    b.show()
+    b.sees("a chat put into the folder while nobody looked", ROW % "while00001")
+    a.open("library")
+    a.show()
+    a.sees("and a skill", "$$('#view-library .skill-card').some((x) => x.textContent.includes('abacus'))", 5, "$$('#view-library .skill-card').length")
+    a.open("chat")
 
 
 def part_again(c, a, b, phone, one):
@@ -1007,8 +1112,16 @@ def part_newer(c, a, b, phone, one, two):
     mac.chat("older00003")
     mac.write("#prompt", "words for the next window")
     mac.eval("$('#prompt').setSelectionRange(6, 9)")
+    # And one sends its message a moment too late: only its page has the words.
+    late = Window(b.browser, "The late window", home, b.browser.call("Target.createBrowserContext")["browserContextId"])
+    late.until("!!S")
+    late.chat("older00004")
+    late.eval("LIVE.calm = 700; window.__old = 1")
+    late.write("#prompt", "Sent a moment too late")
     c.quit("update")
     b.browser.call("Target.closeTarget", {"targetId": mac.target})
+    late.key("Enter")
+    late.sees("that it wasn't sent", "/Lost the connection/.test(%s.at(-1).textContent)" % MSGS, 6, MSGS + ".at(-1).textContent")
     time.sleep(1.2)
     c.start(two)
     mac = Window(b.browser, "The Mac's new window", home, b.browser.call("Target.createBrowserContext")["browserContextId"], before=app)
@@ -1036,13 +1149,17 @@ def part_newer(c, a, b, phone, one, two):
     a.keeps("the way down it had", "!$('#to-bottom').hidden")
     a.keeps("quiet about it", "!sessionStorage.getItem('test-gone')")
     check("nothing asked whether to leave the page", "beforeunload" not in a.asked)
+    late.sees("that there's a newer one", "live.newer === '2026-12-02T10:00:00Z'", 6)
+    late.keeps("its page, with the message that wasn't sent", "window.__old === 1 && %s.at(-2).textContent.includes('Sent a moment too late') && liveInTheWay() === \"a message that wasn't sent\"" % MSGS, "[window.__old, liveInTheWay(), %s.length]" % MSGS)
+    late.eval("%s.at(-1).querySelector('[data-msg-act=regen]').click()" % MSGS)
+    late.sees("the newer page once it's sent", "!window.__old && !!S && chat.current === 'older00004' && /answer to: Sent a moment/.test(%s)" % SAYS, 9, "[window.__old, liveInTheWay(), liveCalm(), %s]" % SAYS)
     b.sees("that there's a newer one", "live.newer === '2026-12-02T10:00:00Z'", 6)
     b.keeps("the title half typed", "window.__old === 1 && $('.rename').value === 'Half'")
     b.type(" hitch")
     b.key("Enter")
     b.sees("the newer page once it's saved", "!window.__old && !!S && %s && %s.textContent.includes('Half hitch')" % ((ROW % "knots00001",) * 2), 8, "[window.__old, liveInTheWay(), liveCalm()]")
     b.sees("the chat it had open", "chat.current === 'knots00001'")
-    for w in (lib, mac):
+    for w in (lib, mac, late):
         check("%s had no page errors" % w.name, not w.errors, w.errors[:3])
     check("once only", a.eval("sessionStorage.getItem('chimera-live-for') === '2026-12-02T10:00:00Z' && !live.newer"))
 
@@ -1082,7 +1199,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):
