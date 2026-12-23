@@ -865,76 +865,144 @@ var callOpeners = []struct {
 // callClosers are marks left behind once a call is taken out of the words.
 var callClosers = regexp.MustCompile(`</?tool_calls?>|<\|?/?tool_calls?\|?>|<\|tool_calls?(?:_section)?_(?:begin|end)\|>|<\|tool_call_argument_begin\|>|\[/?TOOL_CALLS?\]|</function(?:_calls)?>|<function_calls>|<\|(?:call|eom_id|eot_id|python_tag)\|>|<\|"\|>`)
 
+// writtenCall is a call found in a reply's words, from at to end.
+type writtenCall struct {
+	at, end int
+	made    []engineCall
+	known   bool // the chat has the tools it calls
+	fenced  bool // it stands in a code block
+}
+
+// callsIn finds what's written with a call's marks, in its order. names are the chat's tools.
+func callsIn(words string, names []string) (out []writtenCall) {
+	var all []writtenCall
+	for _, o := range callOpeners {
+		for _, m := range o.re.FindAllStringSubmatchIndex(words, -1) {
+			sub := make([]string, len(m)/2)
+			for i := range sub {
+				if m[2*i] >= 0 {
+					sub[i] = words[m[2*i]:m[2*i+1]]
+				}
+			}
+			from := m[1]
+			if l := sub[len(sub)-1]; l == "{" || l == "[" { // the arguments, or the whole call, begin with the last thing matched
+				from--
+			}
+			made, n := o.read(words[from:], sub)
+			if len(made) == 0 {
+				continue
+			}
+			c := writtenCall{at: m[0], end: from + n, made: made, known: true}
+			for i := range made {
+				made[i].name = toolNamed(made[i].name, names)
+				c.known = c.known && slices.Contains(names, made[i].name)
+			}
+			all = append(all, c)
+		}
+	}
+	slices.SortStableFunc(all, func(a, b writtenCall) int { return a.at - b.at })
+	from, fences := 0, 0
+	for _, c := range all {
+		if c.at < from { // in the arguments of the one before
+			continue
+		}
+		fences += strings.Count(words[from:c.at], "```")
+		c.fenced, from = fences%2 == 1, c.end
+		out = append(out, c)
+	}
+	return out
+}
+
 // writtenCalls finds the calls a model wrote into its words instead of making, and gives them with the words that are
 // left. names are the chat's tools. A call is one when it's written with a call's marks, or when it's the last thing
 // in a reply with no other code block (writtenLast); not when quoted says the chat already holds that text, since a
-// model may show what it read in a file or on a page.
-func writtenCalls(words string, names []string, quoted func(string) bool) ([]engineCall, string) {
-	if !strings.ContainsAny(words, "{<(") && !strings.Contains(words, "Action Input:") {
+// model may show what it read in a file or on a page. Nor is an example one, which it may show to somebody who asks
+// what calls look like (asked is their newest message): then it would be done instead of shown.
+func writtenCalls(words string, names []string, quoted func(string) bool, asked string) ([]engineCall, string) {
+	if !strings.ContainsAny(words, "{<(") && !strings.Contains(words, "Action Input:") || wantsCallsShown(asked) {
 		return nil, words
+	}
+	held := callHeld.MatchString(askText(asked))
+	example := func(before, piece string, made []engineCall) bool {
+		return quoted != nil && quoted(piece) || saysLikeThis(before) ||
+			held && slices.ContainsFunc(made, func(c engineCall) bool { return changesThings(c.name, c.args) })
 	}
 	var calls []engineCall
-	rest := words
-	for range 20 {
-		at, end := -1, 0
-		var found []engineCall
-		for _, o := range callOpeners {
-			for _, m := range o.re.FindAllStringSubmatchIndex(rest, -1) {
-				if at >= 0 && m[0] >= at {
-					break
-				}
-				sub := make([]string, len(m)/2)
-				for i := range sub {
-					if m[2*i] >= 0 {
-						sub[i] = rest[m[2*i]:m[2*i+1]]
-					}
-				}
-				from := m[1]
-				if l := sub[len(sub)-1]; l == "{" || l == "[" { // the arguments, or the whole call, begin with the last thing matched
-					from--
-				}
-				made, n := o.read(rest[from:], sub)
-				if len(made) == 0 {
-					continue
-				}
-				known := true
-				for i := range made {
-					made[i].name = toolNamed(made[i].name, names)
-					known = known && slices.Contains(names, made[i].name)
-				}
-				if !known && (insideFence(rest, m[0]) || strings.TrimSpace(callClosers.ReplaceAllString(rest[from+n:], "")) != "") {
-					continue // a tool there isn't, in an example or in the middle of the words
-				}
-				if quoted != nil && quoted(rest[m[0]:from+n]) {
-					continue
-				}
-				at, end, found = m[0], from+n, made
-				break
-			}
-		}
-		if at < 0 {
+	var left strings.Builder
+	from, shown, found := 0, false, callsIn(words, names)
+	for i, c := range found {
+		if len(calls) >= 20 {
 			break
 		}
-		calls = append(calls, found...)
-		rest = rest[:at] + rest[end:]
+		switch {
+		case !c.known && (c.fenced || strings.TrimSpace(callClosers.ReplaceAllString(words[c.end:], "")) != ""):
+			continue // a tool there isn't, in an example or in the middle of the words
+		case c.fenced && (shown || wordsAfter(words, found[i:])):
+			shown = true // it speaks of the call it shows, and of the others then
+			continue
+		case example(words[:c.at], words[c.at:c.end], c.made):
+			continue
+		}
+		calls = append(calls, c.made...)
+		left.WriteString(words[from:c.at])
+		from = c.end
+	}
+	if len(found) == 0 {
+		if call, before, piece, ok := writtenLast(words, names); ok && !example(before, piece, []engineCall{call}) {
+			return []engineCall{call}, before
+		}
 	}
 	if len(calls) == 0 {
-		if call, left, piece, ok := writtenLast(words, names); ok && (quoted == nil || !quoted(piece)) {
-			return []engineCall{call}, left
-		}
 		return nil, words
 	}
-	rest = emptyFences.ReplaceAllString(callClosers.ReplaceAllString(rest, ""), "")
-	return calls, strings.TrimSpace(rest)
+	left.WriteString(words[from:])
+	return calls, strings.TrimSpace(emptyFences.ReplaceAllString(callClosers.ReplaceAllString(left.String(), ""), ""))
+}
+
+// wordsAfter says whether words follow the first of these calls, and not only more calls and the marks around them.
+func wordsAfter(words string, found []writtenCall) bool {
+	for i, c := range found {
+		to := len(words)
+		if i+1 < len(found) {
+			to = found[i+1].at
+		}
+		if strings.TrimSpace(fenceMarks.ReplaceAllString(callClosers.ReplaceAllString(words[c.end:to], ""), "")) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+var fenceMarks = regexp.MustCompile("(?m)^[ \t]*```[\\w-]*[ \t]*$")
+
+var (
+	// callTalk is a message that speaks of tool calls, and callShown asks for one to be shown. callIn is one about the
+	// calls in the person's own code.
+	callTalk  = regexp.MustCompile(`\b(?:tool|function)[- ]?(?:calls?|calling|use)\b|<tool_call|\bcall(?:s|ing)?\b[^.?!\n]{0,20}\b[a-z]+_[a-z_]+\b|\b[a-z]+_[a-z_]+ (?:tool|call|function)\b|\b(?:arguments?|parameters?|json|xml|syntax|schema|format|examples?|samples?)\b[^.?!\n]{0,30}\b[a-z]+_[a-z_]+\b`)
+	callShown = regexp.MustCompile(`\b(?:examples?|samples?|looks? like|syntax|format|schema|json|xml|template|document|guide|tutorial|explain|describe|show (?:me|us|one|an?)|write out|spell out|written)\b|\b(?:what|how|which)\b[^.?!\n]*\?`)
+	callIn    = regexp.MustCompile(`\b[\w-]+\.[a-z]\w{0,4}\b|\bin (?:my|this|the|our|that) (?:\w+ )?(?:code|file|script|project|folder|repo|app|page|program|module|class)\b`)
+	// callHeld: they say not to run it.
+	callHeld = regexp.MustCompile(`\b(?:don'?t|do not|never|without|rather than|instead of) (?:actually |really |yet )?(?:run(?:ning)?|call(?:ing)?|execut(?:e|ing)|invok(?:e|ing)|perform(?:ing)?|do(?:ing)?)(?: (?:it|that|this|them|one|anything|any of (?:it|them)|(?:the|any) (?:calls?|tools?|commands?|scripts?))\b|\W*$|[.,;!?])`)
+	// likeThis is what a model says before an example. When it speaks of itself it's about to do it.
+	likeThis = regexp.MustCompile(`(?i)\b(?:for (?:example|instance)|e\.g\.|an? (?:\w+ )?(?:example|sample)|examples?|(?:would|could|might|should|can) look|looks? (?:something )?like|you(?:['’]d| would| could| can) (?:write|call|send|use|say))\b[^\n.!?]*[:.,]?\s*$`)
+	itsOwn   = regexp.MustCompile(`(?i)\b(?:I(?:['’]ll| will|['’]m| am| need| should| have| can|['’]d)|let me|let['’]s)\b`)
+)
+
+// wantsCallsShown says whether the person asks what a call looks like.
+func wantsCallsShown(asked string) bool {
+	s := askText(asked)
+	return callTalk.MatchString(s) && callShown.MatchString(s) && !callIn.MatchString(s)
+}
+
+// saysLikeThis says whether the words before a call end in saying that it's an example.
+func saysLikeThis(before string) bool {
+	before = strings.TrimSpace(fenceMarks.ReplaceAllString(before, ""))
+	line := before[strings.LastIndex(before, "\n")+1:]
+	return likeThis.MatchString(line) && !itsOwn.MatchString(line)
 }
 
 // emptyFences is a code block with nothing left in it.
 var emptyFences = regexp.MustCompile("(?m)^[ \t]*```[\\w]*[ \t]*\\n\\s*```[ \t]*$")
-
-// insideFence says whether a place in the words is inside a code block.
-func insideFence(s string, at int) bool {
-	return strings.Count(s[:at], "```")%2 == 1
-}
 
 // readJSONCalls reads {"name": …, "arguments": {…}}, or a list of those.
 func readJSONCalls(rest string, _ []string) ([]engineCall, int) {

@@ -3919,6 +3919,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		carry    = carryOnNote
 	)
 	loop := newOllamaLoop(spec, run.Newest, kit.list()...) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	if spec.Ollama != nil {
+		r := *spec.Ollama
+		r.Asked, spec.Ollama = run.Newest, &r
+	}
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
