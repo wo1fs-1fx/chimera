@@ -170,6 +170,23 @@ const chat = (over = {}) => {
   const moved = c.parts[0]; c.kids.f([{ addedNodes: [], removedNodes: [moved] }]); same(c.sizes.of.has(moved), true, "but one that's only been moved is");
 }
 {
+  // Another chat: drawn anew, put at its end, and its picture is there before the next frame (what waits for one goes first, then the sizes).
+  const c = chat(), frame = () => { c.b.frames.splice(0).forEach((f) => f()); c.sizes.f(); }, below = () => c.box.scrollHeight - c.box.clientHeight - c.box.scrollTop;
+  const open = (y, taller = 0) => {
+    const pic = new Part("its picture", 0), older = new Part("an older reply", 400), parts = [older, new Part("a question", 300), new Part("a reply", [new Part("its words", 200), pic, new Part("its last words", 300)])];
+    c.box.children.forEach((n) => { n.parentNode = null; }); c.box.children = parts; parts.forEach((n) => { n.parentNode = c.box; });
+    c.box.scrollTop = y; c.box.scrollTop; c.box.clientHeight -= taller; c.kids.f([{ addedNodes: parts, removedNodes: [] }]); c.box.on.scroll();
+    return { pic, older };
+  };
+  c.scroll(300);
+  let { pic } = open(1e9); pic.h = 512; frame(); same(below(), 0, "a chat opened at its end is still there with its picture");
+  pic.h = 700; frame(); same(below(), 0, "and when more comes in later");
+  c.b.on.wheel(); const top = c.box.scrollTop; pic.h = 900; frame(); same([c.box.scrollTop, below()], [top, 200], "but once you've turned the wheel it's yours: what grows in view pushes the rest down");
+  ({ pic } = open(1e9, 30)); pic.h = 512; frame(); same(below(), 0, "so it is when the message box has become taller meanwhile"); c.box.clientHeight += 30;
+  const { older } = open(540), was = c.seen(c.box.children[1]); older.h += 300; frame();
+  same([c.seen(c.box.children[1]) - was, c.box.scrollTop], [0, 840], "one that's put back further up keeps what you were reading, though it grew before it was drawn");
+}
+{
   // The page: sections one at a time. You're 700 px down one, look at a short one, and come back.
   const long = new Part("Library", [new Part("styles", 600), new Part("skills", 1400)]), short = new Part("Activity", [new Part("a line", 520)], { hidden: true });
   const page = new Box([long, short], 500, 0), none = new Box([], 10, 0), b = browser(AGENTS.window, "127.0.0.1", { boxes: { page, main: page, "#messages": none, "#chat-tree": none, ".rail-body": none } });
