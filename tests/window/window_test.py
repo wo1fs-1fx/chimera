@@ -252,10 +252,15 @@ def the_page(start, base, url, work, bundle, old):
         document.body.append(f); const v = await Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 5000))]); f.remove(); return v""")
     check("a game's own full-screen button works", got is True, got)
     a.outside.clear()
-    got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
-        try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
-        return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 3000))])""")
-    check('a game that takes hold of the mouse is let (a test build says no)', got == 'no' and a.outside == ['the mouse'], (got, a.outside))
+    a.ask('seen on')
+    if a.js('return document.hidden'):  # on another desktop, or the screen is off: WebKit gives the mouse only to a page that shows
+        print_('  --   a game that takes hold of the mouse: not tried, nobody could see this window now')
+    else:
+        got = a.js("""const said = new Promise(r => document.addEventListener('pointerlockerror', () => r('no'), { once: true }));
+            try { const p = document.body.requestPointerLock(); if (p) p.catch(() => {}); } catch (e) { return String(e); }
+            return Promise.race([said, new Promise(r => setTimeout(() => r('nothing'), 3000))])""")
+        check('a game that takes hold of the mouse is let (a test build says no)', got == 'no' and wait('it', lambda: a.outside == ['the mouse']) is True, (got, a.outside))
+    a.ask('seen off')
     a.outside.clear()
     a.js("""const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-modals'; f.srcdoc = '<p>A page</p><script>addEventListener("message", () => print())<\\/script>';
         document.body.append(f); window.f = f; await new Promise(r => f.onload = r); f.contentWindow.postMessage('go', '*')""")
