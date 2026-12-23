@@ -214,6 +214,87 @@ func TestUndoKnowsAFileChimeraSavedAnew(t *testing.T) {
 	}
 }
 
+// Something big takes its time to go back to its disk. Meanwhile other chats change what they like, the page has its list,
+// and nobody undoes the same change once more.
+func TestASlowUndoHoldsNobodyUp(t *testing.T) {
+	held := putInTrash
+	defer func() { putInTrash = held }()
+	defer func(was func(was, now *os.File) []byte) { staysWithIt = was }(staysWithIt)
+	staysWithIt = func(_, _ *os.File) []byte { return nil } // a system that doesn't say when a file was made
+	b := newDeskBench(t)
+	slowly := func(id string, meanwhile func()) (u undone) {
+		t.Helper()
+		begun, goOn, done, ended := make(chan bool, 1), make(chan bool), make(chan bool), make(chan bool)
+		putInTrash = func(ctx context.Context, full string) (string, error) {
+			begun <- true
+			<-goOn
+			return held(ctx, full)
+		}
+		go func() {
+			defer close(done)
+			u, _ = b.a.undos().undo(context.Background(), id)
+		}()
+		<-begun
+		go func() {
+			defer close(ended)
+			meanwhile()
+		}()
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Error("it waits for the undo")
+		}
+		close(goOn)
+		<-ended
+		<-done
+		return u
+	}
+	list := func() (out map[string][]string) {
+		w := httptest.NewRecorder()
+		b.a.handler().ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/api/files-undo", nil))
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return out
+	}
+	b.put(chatHome+"/a.txt", "some words\n")
+	b.put(chatHome+"/b.txt", "b")
+	b.organize(`[{"do": "move", "path": "a.txt", "to": "In/"}, {"do": "copy", "path": "b.txt", "to": "In/"}]`)
+	id, other := b.ts.lastUndo, ""
+	b.put(chatHome+"/a.txt", "in its way")
+	u := slowly(id, func() {
+		if l := list(); !slices.Equal(l["now"], []string{id}) || !slices.Equal(l["open"], []string{id}) || len(l["undone"]) != 0 {
+			t.Errorf("the page's list: %q", l)
+		}
+		if _, err := b.a.undos().undo(context.Background(), id); err == nil || err.Error() != "That's being undone right now." {
+			t.Errorf("once more: %v", err)
+		}
+		b.organize(`[{"do": "rename", "path": "b.txt", "to": "c.txt"}]`)
+		other = b.ts.lastUndo
+		b.savedAnew()["edit_file"]("In/a.txt")
+	})
+	if u.Back != 1 || !strings.HasSuffix(u.words(), "; ~/Documents/Chimera/My chat/a.txt (something has its old name now).") {
+		t.Errorf("%s", u.words())
+	}
+	if l := list(); !slices.Equal(l["open"], []string{id, other}) || len(l["now"])+len(l["undone"]) != 0 || b.newest().ID != other {
+		t.Errorf("then: %q", l)
+	}
+	os.Remove(filepath.Join(b.folder, "a.txt"))
+	if u := b.undoNow(id); u.words() != "Put back 1 thing." || b.read(chatHome+"/a.txt") != "SOME words\n" {
+		t.Errorf("one that was saved anew meanwhile: %s", u.words())
+	}
+	b.have(chatHome, "a.txt", "c.txt", "notes.md")
+
+	// So many others have come by its end that it isn't kept any more.
+	b.organize(`[{"do": "copy", "path": "a.txt", "to": "d.txt"}]`)
+	id = b.ts.lastUndo
+	if u := slowly(id, func() {
+		for range undoKept {
+			b.a.undos().keep(fileUndo{ID: randomID(8), Steps: []doneStep{{Do: "folder"}}})
+		}
+	}); u.words() != "Put back 1 thing." || slices.Contains(list()["open"], id) {
+		t.Errorf("with twenty after it: %s, %q", u.words(), list())
+	}
+}
+
 // As long as something can still be put back, Undo stays: what stood in the way may go.
 func TestUndoStaysWhileSomethingIsLeft(t *testing.T) {
 	const chat = chatHome + "/"

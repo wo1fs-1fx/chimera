@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,7 +55,8 @@ type fileUndo struct {
 // undoStore is the file they're kept in.
 type undoStore struct{ path string }
 
-var undoMu sync.Mutex // one at a time reads, writes and undoes them
+var undoMu sync.Mutex           // one at a time reads and writes them
+var undoing = map[string]bool{} // those being undone now, by their ids; undoMu guards it
 
 func (a *App) undos() *undoStore { return &undoStore{filepath.Join(a.dataDir, "file-undo.json")} }
 
@@ -160,6 +162,13 @@ func (s *undoStore) untold(chat *Session) (out []fileChange) {
 	return out
 }
 
+// now are those being undone at this moment.
+func (s *undoStore) now() []string {
+	undoMu.Lock()
+	defer undoMu.Unlock()
+	return slices.Sorted(maps.Keys(undoing))
+}
+
 // state is what the page asks: which can still be undone, and which are.
 func (s *undoStore) state() (open, gone []string) {
 	undoMu.Lock()
@@ -207,24 +216,40 @@ func (u undone) words() string {
 	return out + "."
 }
 
-// undo puts back what one call did.
+// undo puts back what one call did. Something big takes its time to go back to its disk: meanwhile the list is free for
+// what other chats change, and for the page.
 func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
-	undoMu.Lock()
-	defer undoMu.Unlock()
-	list := s.loadLocked()
-	i := slices.IndexFunc(list, func(x fileUndo) bool { return x.ID == id })
-	if i < 0 {
-		return undone{}, fmt.Errorf("That can't be undone any more: Chimera keeps the last %d.", undoKept)
+	is := func(x fileUndo) bool { return x.ID == id }
+	begin := func() ([]doneStep, error) {
+		undoMu.Lock()
+		defer undoMu.Unlock()
+		list := s.loadLocked()
+		switch i := slices.IndexFunc(list, is); {
+		case i < 0:
+			return nil, fmt.Errorf("That can't be undone any more: Chimera keeps the last %d.", undoKept)
+		case !list[i].Gone.IsZero():
+			return nil, errors.New("That's undone already.")
+		case undoing[id]:
+			return nil, errors.New("That's being undone right now.")
+		default:
+			undoing[id] = true
+			return list[i].Steps, nil
+		}
 	}
-	if !list[i].Gone.IsZero() {
-		return undone{}, errors.New("That's undone already.")
+	steps, err := begin()
+	if err != nil {
+		return undone{}, err
 	}
+	defer func() {
+		undoMu.Lock()
+		defer undoMu.Unlock()
+		delete(undoing, id)
+	}()
 	var out undone
-	var later []doneStep // what may be put back another time
-	steps := list[i].Steps
+	var later []int // what may be put back another time
 	for k := len(steps) - 1; k >= 0; k-- {
 		if ctx.Err() != nil { // stopped: the rest can go on from here
-			later = append(later, steps[k])
+			later = append(later, k)
 			continue
 		}
 		back, err := undoStep(ctx, filepath.Dir(s.path), steps[k], false)
@@ -233,14 +258,14 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 		}
 		if err == nil {
 			// The folder something may still go back from is there again by then, perhaps, and goes with it.
-			if d := steps[k]; d.Do == "folder" && slices.ContainsFunc(later, func(x doneStep) bool { return inDir(d.To, x.To) }) {
-				later = append(later, d)
+			if d := steps[k]; d.Do == "folder" && slices.ContainsFunc(later, func(n int) bool { return inDir(d.To, steps[n].To) }) {
+				later = append(later, k)
 			}
 			continue
 		}
 		var never forGood
 		if !errors.As(err, &never) {
-			later = append(later, steps[k])
+			later = append(later, k)
 		}
 		if ctx.Err() == nil {
 			out.Not = append(out.Not, fmt.Sprintf("%s (%s)", tellPath(firstNonEmpty(steps[k].From, steps[k].To)), err))
@@ -249,8 +274,22 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 	out.Stopped = ctx.Err() != nil && len(later) > 0
 	slices.Reverse(out.Not)
 	slices.Reverse(later)
-	if slices.ContainsFunc(later, func(d doneStep) bool { return !d.Way }) { // a folder on the way alone is nothing to put back
-		list[i].Steps, list[i].Tried = later, time.Now()
+
+	undoMu.Lock()
+	defer undoMu.Unlock()
+	list := s.loadLocked() // as it is by now: others are in it, and a file of this one may have been saved anew (savedAnew)
+	i := slices.IndexFunc(list, is)
+	if i < 0 {
+		return out, nil // so many have come meanwhile
+	}
+	var left []doneStep
+	for _, k := range later {
+		if k < len(list[i].Steps) {
+			left = append(left, list[i].Steps[k])
+		}
+	}
+	if slices.ContainsFunc(left, func(d doneStep) bool { return !d.Way }) { // a folder on the way alone is nothing to put back
+		list[i].Steps, list[i].Tried = left, time.Now()
 	} else {
 		list[i].Gone = time.Now()
 	}
@@ -453,7 +492,7 @@ func plainly(err error) error {
 func (a *App) filesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/files-undo", func(w http.ResponseWriter, r *http.Request) {
 		open, gone := a.undos().state()
-		writeJSON(w, 200, map[string][]string{"open": open, "undone": gone})
+		writeJSON(w, 200, map[string][]string{"open": open, "undone": gone, "now": a.undos().now()})
 	})
 	mux.HandleFunc("POST /api/files-undo", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
