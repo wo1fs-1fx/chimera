@@ -357,14 +357,21 @@ def main():
 
 
 def cut(step):
-    """Ends both parts of the finisher at once when it's at a step."""
-    if mac.plan().get("step") != step:
+    """Ends both parts of the finisher at once when it's at a step. A step may take a few hundredths of a second, so
+    they're looked up beforehand and the plan is read without a pause."""
+    if not mac.plan().get("step"):
         return False
-    for pid, _, cmd in ours():
-        if "--finish-update" in cmd:
-            try: os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError: pass
-    return True
+    both = [pid for pid, _, cmd in ours() if "--finish-update" in cmd]
+    if len(both) < 2:
+        return False
+    end = time.time() + 40
+    while time.time() < end:
+        if mac.plan().get("step") == step:
+            for pid in both:
+                try: os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+            return mac.plan().get("step") == step
+    return False
 
 
 if __name__ == "__main__":
