@@ -119,9 +119,6 @@ func (a *App) calledJob(sess *Session, text string, req chatReq, called []Skill)
 				continue
 			}
 		}
-		if _, engine := engineID(req.Model); engine && sk.Assets {
-			j.notes = append(j.notes, fmt.Sprintf("/%s builds from models Chimera makes on request, which an engine can't ask for yet: pick an Ollama model for that.", sk.Name))
-		}
 		if sk.Style {
 			j.style = &sk
 		} else {

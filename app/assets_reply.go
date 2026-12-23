@@ -270,7 +270,7 @@ func (g *GenManager) assetsFor(ctx context.Context, gen *generation, req chatReq
 		gen.addNote(madeNote(names, reused, where, time.Since(t0), made))
 	}
 	for _, f := range failed {
-		gen.addNote(f + ".")
+		gen.addNote(strings.TrimSuffix(f, ".") + ".")
 	}
 	if ctx.Err() != nil || len(made) == 0 {
 		return nil, true

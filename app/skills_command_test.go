@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // /names as the server reads them (callsIn in app.js reads them the same way): a word of
@@ -253,6 +254,26 @@ func TestAnEngineCallingAModelSkillIsToldToCallMakeAssets(t *testing.T) {
 		if !strings.Contains(last, want) || !strings.Contains(s.Messages[0].SkillLine, want) {
 			t.Errorf("the engine wasn't told %q", want)
 		}
+	}
+	// The person hears that it can't be asked for only where it can't: in a chat from before make_assets.
+	if n := s.Messages[1].Note; strings.Contains(n, "can't ask") {
+		t.Errorf("a chat with make_assets: %q", n)
+	}
+	spec, _ := a.engines.Spec("fake")
+	at := time.Now().Add(-time.Hour)
+	older := &Session{ID: randomID(6), Title: "Set four", Created: at,
+		Start:    &ChatStart{Version: noteVersion, At: at, Engine: "fake", Note: spec.modelNoteFor(toolSetEdit, ""), Tools: toolSetEdit, ToolsSince: at},
+		Messages: []SessionMessage{{Role: "user", Content: "first", At: at}, {Role: "assistant", Content: "an answer", Model: "Fake Flash", At: at.Add(time.Minute)}}}
+	if err := a.sessions.Save(older); err != nil {
+		t.Fatal(err)
+	}
+	g0, err := a.gens.Start(chatReq{SessionID: older.ID, Message: "/yard a knight against skeletons", Model: "engine:fake", Thinking: "off", Detail: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g0)
+	if o, _ := a.sessions.Get(older.ID); !strings.Contains(o.Messages[3].Note, "this chat can't ask for: start a new chat for it, or pick an Ollama model.") || !strings.Contains(o.Messages[2].SkillLine, "so build the models in code") {
+		t.Errorf("a chat from before make_assets: %q\n%s", o.Messages[3].Note, o.Messages[2].SkillLine)
 	}
 	// A skill that makes nothing comes without them.
 	g2, err := a.gens.Start(chatReq{Message: "/platformer a fox game", Model: "engine:fake", Thinking: "off", Detail: "high"})

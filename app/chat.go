@@ -529,6 +529,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
 			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
+				if run.Assets == nil {
+					gen.addNote("That skill builds from models Chimera makes on request, which this chat can't ask for: start a new chat for it, or pick an Ollama model.")
+				}
 				words := noModelsLine
 				if !run.Short {
 					words = engineAssetsWords(g.app, run.Assets, sess.Folder)
