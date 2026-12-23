@@ -1544,6 +1544,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
 				folder, held = s.Folder, readTheWeb(s.Messages) // a chat that read the web: played off the internet (web_guard.go)
 			}
+			held = held || readTheWeb([]SessionMessage{{Rounds: gen.Rounds()}}) // or this reply did, with its tools
 			gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
 			pc := playPage(ctx, page, folder, held)
 			if fenceInPage(content, page) && pc.Why == "" {

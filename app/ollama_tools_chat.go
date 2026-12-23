@@ -138,6 +138,16 @@ func (ts *toolSet) offTheWeb(name string) (string, string, bool) {
 		"Answer with what you have, and say what you would need the web for.", "Didn't use " + name + ": this chat is kept off the web", true
 }
 
+// roomToLook says whether the vision model may be loaded for look_at now, and why not. It takes none of an engine's
+// memory. A model in Ollama, whose reply waits for the look anyway, gives way by itself when both don't fit, as it
+// does when Chimera has pictures described before a reply.
+func (ts *toolSet) roomToLook(size int64) (bool, string) {
+	if ts.inOllama && !ts.app.engines.AnyRunning() {
+		return true, ""
+	}
+	return ts.app.roomBesideEngines(size)
+}
+
 // deskPicturesLine tells a model with tools how its reply shows a picture of something (web_pictures.go): the short
 // wording of chatPicturesNote.
 const deskPicturesLine = "To show the person a picture of a film, a book, an animal, a place or a thing, start a line with ![its name](picture): Chimera finds the picture itself, so give no link."
