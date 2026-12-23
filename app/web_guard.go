@@ -116,7 +116,7 @@ func dropHidden(page string) string {
 			c := closeOf(page, end, name)
 			if c > 0 && hiddenTag(attrs) == hidesText {
 				inner := page[end:c] // what it holds, without its own end tag
-				if k := strings.LastIndex(strings.ToLower(inner), "</"+name); k >= 0 && strings.HasSuffix(inner, ">") {
+				if k := strings.LastIndex(inner, "</"); k >= 0 && tagIs(inner[k:], "</", name) {
 					inner = inner[:k]
 				}
 				if !onlyText(inner) {
