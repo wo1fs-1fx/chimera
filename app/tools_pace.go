@@ -70,7 +70,7 @@ func (t *ToolScanner) probeKept(p *installedPlugin) time.Duration {
 // looks as well.
 func programSays(timeout time.Duration, p string, args ...string) string {
 	key := strings.Join(append([]string{p}, args...), "\x00")
-	file := fileMark(p)
+	file := fileFace(p)
 	saidMu.Lock()
 	was, ok := said[key]
 	saidMu.Unlock()
@@ -101,8 +101,8 @@ var (
 	said   = map[string]programSaid{}
 )
 
-// fileMark tells a file from another in its place: where it really is, its size and its time.
-func fileMark(p string) string {
+// fileFace tells a file from another in its place: where it really is, its size and its time.
+func fileFace(p string) string {
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return ""
@@ -120,7 +120,7 @@ func fileMark(p string) string {
 func developerTools() bool {
 	at, _ := os.Readlink("/var/db/xcode_select_link")
 	for _, p := range []string{"/Library/Developer/CommandLineTools", "/Applications/Xcode.app"} {
-		at += "|" + fileMark(p)
+		at += "|" + fileFace(p)
 	}
 	devToolsMu.Lock()
 	defer devToolsMu.Unlock()
