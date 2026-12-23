@@ -130,10 +130,11 @@ func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
 
 // lentHold is how lending was before an update stopped it.
 type lentHold struct {
-	on    bool // it's stopped for an update
-	lent  bool // and it was on before
-	hand  int  // how often it had been switched by hand then (Node.handLent)
-	later time.Time
+	on    bool      // it's stopped for an update
+	lent  bool      // and it was on before
+	hand  int       // how often it had been switched by hand then (Node.handLent)
+	later time.Time // its person wants it on: not before this
+	soon  bool      // it's being switched on again just now
 }
 
 // windDown stops lending after what this computer is working on. True when its person has switched it on
@@ -150,7 +151,7 @@ func (u *Updater) windDown() (again bool) {
 		return true
 	}
 	if !u.lending.on {
-		u.lending = lentHold{on: true, lent: u.app.lendingWish() && !helping, hand: n.handLent()}
+		u.lending = lentHold{on: true, lent: (u.app.lendingWish() || u.lending.soon) && !helping, hand: n.handLent()}
 		// (What a newer copy that's opened by hand meanwhile is told: work.go's lendingWish.)
 		u.app.aloneLending.Store(u.lending.lent)
 	} else if n.handLent() != u.lending.hand && lending && !draining {
@@ -175,16 +176,23 @@ func (u *Updater) takeUp() {
 		u.mu.Unlock()
 		return
 	}
-	u.lending = lentHold{later: was.later}
+	again := was.lent && n.handLent() == was.hand
+	u.lending = lentHold{later: was.later, soon: again}
 	u.mu.Unlock()
 	u.app.aloneLending.Store(false)
-	if was.lent && n.handLent() == was.hand {
-		go func() {
-			if err := n.Connect(); err != nil {
-				log.Printf("updates: lending again: %v", err)
-			}
-		}()
+	if !again {
+		return
 	}
+	u.work.Add(1)
+	go func() {
+		defer u.work.Done()
+		if err := n.Connect(); err != nil {
+			log.Printf("updates: lending again: %v", err)
+		}
+		u.mu.Lock()
+		u.lending.soon = false
+		u.mu.Unlock()
+	}()
 }
 
 // holding says that lending is off for an update that's about to restart Chimera: nothing switches it on

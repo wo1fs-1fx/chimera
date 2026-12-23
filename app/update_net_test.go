@@ -21,6 +21,17 @@ import (
 	"time"
 )
 
+// eventually waits for something that takes a while when this computer is busy with other things: macOS
+// alone looks at a new program for a second or more before it starts.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("waited 30 s for %s", what)
+		}
+	}
+}
+
 // updateRig is a network of one host and the computers a test adds. Nobody's Chimera is replaced in it: a
 // computer that would quit says so in quit.
 type updateRig struct {
@@ -80,6 +91,7 @@ func (r *updateRig) serveUpdates(h *Hub) {
 func (r *updateRig) app(t *testing.T, stamp string) *App {
 	t.Helper()
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.cfg.AutoStartOllama = false // nothing here opens the Ollama of whoever runs the tests
 	u := a.updates
 	t.Cleanup(func() { a.QuitFor("test"); u.callOff(); u.work.Wait() })
 	u.version, u.stamp, u.store.keys = "1.3.0", stamp, onlyKey(r.key)
@@ -187,7 +199,7 @@ func TestAComputerGetsItsUpdateFromTheNetworksHost(t *testing.T) {
 	if row := r.row(r.host, fx2); row.State != updAsked || row.Words != "Starting" || row.Press != "cancel" {
 		t.Errorf("just asked: %+v", row)
 	}
-	waitFor(t, "FX2 has it and waits", func() bool { r.beat(fx2); return r.status(fx2).State == updWaiting })
+	eventually(t, "FX2 has it and waits", func() bool { r.beat(fx2); return r.status(fx2).State == updWaiting })
 	if p := fx2.updates.store.madeAt(stampB); p == nil || !p.have[updateHere] || fileSum(p.blob(sumOf(prog))) != sumOf(prog) {
 		t.Fatalf("what it got: %+v", p)
 	} else if p.from == "" {
@@ -208,7 +220,7 @@ func TestAComputerGetsItsUpdateFromTheNetworksHost(t *testing.T) {
 	// Called off: nothing is left of it, and the update stays for the next time.
 	r.host.updates.Cancel([]string{fx2.config().DeviceID})
 	r.beat(fx2)
-	waitFor(t, "FX2 lets go", func() bool { return r.status(fx2).State == "" })
+	eventually(t, "FX2 lets go", func() bool { return r.status(fx2).State == "" })
 	if row := r.row(r.host, fx2); row.State != updOld {
 		t.Errorf("called off, and the host still shows what it said before: %+v", row)
 	}
@@ -216,7 +228,7 @@ func TestAComputerGetsItsUpdateFromTheNetworksHost(t *testing.T) {
 	if row := r.row(r.host, fx2); row.State != updOld || row.Press != "update" {
 		t.Errorf("after calling it off: %+v", row)
 	}
-	waitFor(t, "nothing beside the program", func() bool {
+	eventually(t, "nothing beside the program", func() bool {
 		left, _ := filepath.Glob(filepath.Join(filepath.Dir(fx2.updates.runs().Place), ".Chimera-update-*"))
 		return len(left) == 0
 	})
@@ -224,7 +236,7 @@ func TestAComputerGetsItsUpdateFromTheNetworksHost(t *testing.T) {
 		t.Fatal("it can't be asked again")
 	}
 	r.beat(fx2)
-	waitFor(t, "FX2 waits again", func() bool { return r.status(fx2).State == updWaiting })
+	eventually(t, "FX2 waits again", func() bool { return r.status(fx2).State == updWaiting })
 	if n := r.seen.count("GET /v1/update/files/"); n != 1 {
 		t.Errorf("it fetched the file again (%d)", n)
 	}
@@ -272,7 +284,7 @@ func TestADownloadGoesOnWhereItStopped(t *testing.T) {
 	r.between.Store(&stop)
 	r.host.updates.Send([]string{fx2.config().DeviceID}, false)
 	r.beat(fx2)
-	waitFor(t, "FX2 has it", func() bool { return r.status(fx2).State == updWaiting })
+	eventually(t, "FX2 has it", func() bool { return r.status(fx2).State == updWaiting })
 	mu.Lock()
 	defer mu.Unlock()
 	if want := " bytes=1048576- bytes=1048576- bytes=2097152- bytes=2097152-"; strings.Join(ranges, " ") != want {
@@ -329,7 +341,7 @@ func TestAFileChangedOnTheWayIsNeverUsed(t *testing.T) {
 	r.between.Store(&change)
 	r.host.updates.Send([]string{fx2.config().DeviceID}, false)
 	r.beat(fx2)
-	waitFor(t, "FX2 gives up", func() bool { return r.status(fx2).State == updFailed })
+	eventually(t, "FX2 gives up", func() bool { return r.status(fx2).State == updFailed })
 	if st := r.status(fx2); !strings.Contains(st.Error, "isn't the one that was signed") || n != 3 {
 		t.Errorf("after %d tries: %+v", n, st)
 	}
@@ -354,7 +366,7 @@ func TestAFileChangedOnTheWayIsNeverUsed(t *testing.T) {
 		t.Fatalf("again: %d %v", n, err)
 	}
 	r.beat(fx2)
-	waitFor(t, "FX2 has it", func() bool { return r.status(fx2).State == updWaiting })
+	eventually(t, "FX2 has it", func() bool { return r.status(fx2).State == updWaiting })
 }
 
 // What a hub that isn't to be trusted could send.
@@ -383,7 +395,7 @@ func TestAComputerTakesNothingItShouldnt(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		r.beat(fx2)
-		waitFor(t, name, func() bool { return r.status(fx2).State == updFailed })
+		eventually(t, name, func() bool { return r.status(fx2).State == updFailed })
 		if st := r.status(fx2); !strings.Contains(st.Error, says) {
 			t.Errorf("%s: %q, want %q", name, st.Error, says)
 		}
@@ -441,7 +453,7 @@ func TestTheNewBuildIsTriedBeforeAnythingStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.beat(fx2)
-		waitFor(t, says, func() bool { st := r.status(fx2); return st.State == updFailed && st.Built == stamp })
+		eventually(t, says, func() bool { st := r.status(fx2); return st.State == updFailed && st.Built == stamp })
 		if st := r.status(fx2); !strings.Contains(st.Error, says) {
 			t.Errorf("%q, want %q", st.Error, says)
 		}
@@ -501,7 +513,7 @@ func TestWhatAComputerSaysOfWhyItCant(t *testing.T) {
 		}
 	}
 	say("nokey", func(a *App) { a.updates.store.keys = func() []ed25519.PublicKey { return nil } }, "Can't update itself: it was built without an update key", "without an update key.")
-	say("nostamp", func(a *App) { a.updates.stamp = "" }, "", "")
+	say("nostamp", func(a *App) { a.updates.stamp = "" }, "Can't update itself: it doesn't say when it was built", "when it was built.")
 	say("off", func(a *App) { a.updateConfig(func(c *Config) { c.UpdatesOff = true }) }, "Can't update itself: updates from the network are switched off there", "switched off")
 	say("locked", func(a *App) {
 		a.updates.runs = func() ownPlace { return ownPlace{Place: "/x", Why: "/usr/local/bin can't be written to"} }
@@ -516,7 +528,7 @@ func TestSwitchingUpdatesOffDeclinesTheHostsOrder(t *testing.T) {
 	r.put(t, r.host, stampB)
 	r.host.updates.Send([]string{fx2.config().DeviceID}, false)
 	r.beat(fx2)
-	waitFor(t, "FX2 waits", func() bool { return r.status(fx2).State == updWaiting })
+	eventually(t, "FX2 waits", func() bool { return r.status(fx2).State == updWaiting })
 	h := fx2.routes()
 	call := func(path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -540,9 +552,9 @@ func TestSwitchingUpdatesOffDeclinesTheHostsOrder(t *testing.T) {
 	if w := call("/api/updates/install", `{}`); w.Code != 200 {
 		t.Errorf("pressed here: %d %s", w.Code, w.Body)
 	}
-	waitFor(t, "it waits again", func() bool { return r.status(fx2).State == updWaiting })
+	eventually(t, "it waits again", func() bool { return r.status(fx2).State == updWaiting })
 	call("/api/updates/cancel", fmt.Sprintf(`{"devices":[%q]}`, fx2.config().DeviceID))
-	waitFor(t, "it's called off", func() bool { return r.status(fx2).State == "" })
+	eventually(t, "it's called off", func() bool { return r.status(fx2).State == "" })
 	if w := call("/api/updates/take", `{"on":true}`); w.Code != 200 || fx2.config().UpdatesOff {
 		t.Error("the switch, on again")
 	}
@@ -562,7 +574,7 @@ func TestAnUpdatePutOnAnotherComputerComesToTheHost(t *testing.T) {
 	r.between.Store(&slow)
 	prog := r.put(t, fx2, stampB)
 	r.beat(fx2) // it hears that the host has none
-	waitFor(t, "the host has it", func() bool { return r.host.updates.store.madeAt(stampB) != nil })
+	eventually(t, "the host has it", func() bool { return r.host.updates.store.madeAt(stampB) != nil })
 	p := r.host.updates.store.madeAt(stampB)
 	if !p.whole() || p.from != "FX2" || fileSum(p.blob(sumOf(prog))) != sumOf(prog) {
 		t.Fatalf("what came: %+v", p)

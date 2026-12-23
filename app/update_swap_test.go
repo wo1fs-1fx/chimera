@@ -153,7 +153,7 @@ func (r *swapRig) runs(stamp string) {
 		r.t.Fatal(err)
 	}
 	go func() { _ = cmd.Wait() }()
-	waitFor(r.t, "the Chimera built "+stamp, func() bool { return r.running() == stamp })
+	eventually(r.t, "the Chimera built "+stamp, func() bool { return r.running() == stamp })
 	r.PID = cmd.Process.Pid
 }
 
@@ -174,7 +174,7 @@ func (r *swapRig) goes() {
 	r.done = make(chan error, 1)
 	go func() { r.done <- r.finish() }()
 	if r.Step == stepReady {
-		waitFor(r.t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
+		eventually(r.t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 		if err := os.WriteFile(r.in("go"), nil, 0o600); err != nil {
 			r.t.Fatal(err)
 		}
@@ -234,8 +234,8 @@ func TestTheNewBuildTakesTheOldOnesPlace(t *testing.T) {
 			r := newSwapRig(t, app, playChimera(t, "good", stampA), playChimera(t, "good", stampB))
 			r.runs(stampA)
 			r.goes()
-			waitFor(t, "the new one", func() bool { return r.running() == stampB })
-			waitFor(t, "its result", func() bool { return readSwapResult(r.Data) != nil })
+			eventually(t, "the new one", func() bool { return r.running() == stampB })
+			eventually(t, "its result", func() bool { return readSwapResult(r.Data) != nil })
 			if res := readSwapResult(r.Data); !res.OK || res.ID != r.ID || res.To != stampB || res.Order != "o1" {
 				t.Errorf("the result while it's watched: %+v", res)
 			}
@@ -399,7 +399,7 @@ func TestTheFinisherDoesNothingUntilItsTold(t *testing.T) {
 	}
 	r.done = make(chan error, 1)
 	go func() { r.done <- r.finish() }()
-	waitFor(t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
+	eventually(t, "the finisher to be there", func() bool { return fileExists(r.in("up")) })
 	if finisherGone(r.Data, 0) {
 		t.Error("nobody would know that it's there")
 	}
