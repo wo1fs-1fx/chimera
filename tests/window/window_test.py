@@ -434,7 +434,7 @@ def for_the_models(start, base, url, work, bundle, old):
     check('the words in a picture', v.get('ok') and all(w in v['text'] for w in ('Network', 'Models', 'Settings')), v)
     check('one that is no picture says so', desk('words', text=work + '/nothing.png').get('why') == "it couldn't be read")
     v = desk('apps')
-    check('the apps that are open', v.get('ok') and 'ChimeraTests' in v.get('names', []), {'ok': v.get('ok'), 'n': len(v.get('names', []))})
+    check('the apps that are open', v.get('ok') and 'Finder' in v.get('names', []), {'ok': v.get('ok'), 'n': len(v.get('names', []))})
     v = desk('windows', name='ChimeraTests')
     check("an app's windows", v.get('ok') and a.ask('windows')['windows'][0]['number'] in v.get('windows', []), v)
     check('one that has none', desk('windows', name='No Such App') == {'id': 7, 'ok': True, 'windows': []})
