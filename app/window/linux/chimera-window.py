@@ -1,0 +1,1616 @@
+#!/usr/bin/python3 -I
+"""Chimera's window on Linux: a small GTK program that shows the page Chimera's own program serves, in a
+window of its own (WebKitGTK), with storage of its own.
+
+Everything Chimera does is in that program and its page. What's here is what a page can't be: the window,
+its keys and its menu, dialogs, downloads, second windows, and coming forward when Chimera is opened
+again. window/mac is the same for a Mac, with one difference: here Chimera's program runs by itself (as a
+systemd service, or as the program someone started), so a window comes and goes and Chimera goes on.
+
+linux_window.go writes this file into Chimera's data folder and starts it. It needs nothing but Ubuntu's
+own packages, one of two sets: GTK 4 with WebKitGTK 6.0 (gir1.2-webkit-6.0), or GTK 3 with WebKitGTK 4.1
+(gir1.2-webkit2-4.1, which Ubuntu 26.04's desktop comes with).
+
+    chimera-window.py --check                       says whether it can run here, as JSON
+    chimera-window.py --port 7470 --data <folder>   opens the window
+
+To the program that started it, it says how it's going, a line of JSON at a time: "starting", "up" (the
+page has been on the screen for a moment), "other" (another window on this folder came forward instead) or
+"cannot" (why). Its log is window.log in the data folder."""
+
+import argparse
+import fcntl
+import http.client
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import warnings
+
+NAME = "chimera"  # what the desktop knows it by: chimera.desktop, and the window's app id or class
+HOST = "127.0.0.1"
+GRAPHITE = "#1b1e21"  # the page's background (app.css's --graphite) and its header's, for the window around
+HEADER = "#1d2024"  # it: no white flash, and a title bar that belongs to the page
+GUIDE = "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md"
+OUTSIDE = ("http", "https", "mailto", "tel")  # what may be handed to the browser and the mail program
+
+# The packages it can run with, the first ones first: WebKitGTK's name and version, and GTK's.
+SETS = (("WebKit", "6.0", "4.0"), ("WebKit2", "4.1", "3.0"))
+
+# How careful it is, from one try to the next. Some graphics drivers can't do what WebKitGTK asks of them,
+# and the window (or the page in it) then ends as soon as it draws.
+PLAIN, NO_SHARING, NO_CARD = range(3)
+
+READY_AFTER = 2500  # ms on the screen before it counts as up
+NOTE_FOR = 8000  # ms a line in the title bar stays
+ZOOMS = (0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3)
+
+UNSAVED = """(() => { try {
+  if (typeof chimeraUnsaved === "function") return chimeraUnsaved();
+  if (typeof edit3d !== "undefined" && edit3d && edit3d.dirty) return "your changes to a 3D model";
+  if (typeof codeDrafts !== "undefined" && codeDrafts.size > 0) return "code you changed by hand";
+} catch (e) {} return ""; })()"""
+
+# What runs in Chimera's own page before its scripts do. A page in a chat never has it: that one is in a
+# frame, or in a window of its own, with an origin of its own.
+PAGE_SCRIPT = """(() => {
+  if (window !== window.top || window.origin !== __ORIGIN__ || location.pathname !== "/") return;
+  const mark = __MARK__;
+  // The page asks this rather than guess from what the web view can do (app.js's inApp).
+  window.chimeraApp = Object.freeze({ kind: "linux", version: __VERSION__ });
+  // Its questions carry a mark no other page knows, so another page's words are never taken for Chimera's.
+  for (const kind of ["alert", "confirm", "prompt"]) {
+    const ask = window[kind].bind(window);
+    window[kind] = (words = "", ...rest) => ask(mark + words, ...rest);
+  }
+  // The logo's clips for Safari have see-through parts, which come out black here: the page draws its flat
+  // logo instead, as it does wherever they can't play.
+  const can = HTMLMediaElement.prototype.canPlayType;
+  HTMLMediaElement.prototype.canPlayType = function (type) { return /hvc1|hev1/i.test(type) ? "" : can.call(this, type); };
+  // WebKitGTK's file dialog picks files, never a folder: the window is told when a folder is meant, and
+  // hands over the files in it, whose places in the folder are put on them here.
+  let places = null, kept = null;
+  addEventListener("click", (e) => {
+    const t = e.target;
+    if (t instanceof HTMLInputElement && t.type === "file" && t.hasAttribute("webkitdirectory")) window.webkit.messageHandlers.chimera.postMessage(mark + "folder");
+  }, true);
+  addEventListener("change", (e) => {
+    const t = e.target;
+    if (!places || !(t instanceof HTMLInputElement) || t.type !== "file" || t.files.length !== places.length) return;
+    kept = [...t.files];
+    kept.forEach((f, i) => Object.defineProperty(f, "webkitRelativePath", { value: places[i] }));
+    places = null;
+  }, true);
+  Object.defineProperty(window, "chimeraFolderPlaces", { value: (key, list) => { if (key === mark) places = list; } });
+})();"""
+
+STYLE = """
+window.chimera { background-color: %(graphite)s; }
+.chimera-cover { background-color: %(graphite)s; }
+headerbar.chimera-bar { background: %(header)s; border: none; box-shadow: none; min-height: 34px; padding: 0 6px; }
+headerbar.chimera-bar label.chimera-note { font-size: 90%%; opacity: 0.8; }
+box.chimera-find { background: %(header)s; padding: 4px 12px 6px 12px; }
+box.chimera-find label { font-size: 90%%; opacity: 0.8; }
+""" % {"graphite": GRAPHITE, "header": HEADER}
+
+
+# ---------- what it can run with ----------
+
+
+def choose():
+    """The set of packages the window runs with here, and whether its pages get a sandbox of their own: None,
+    with the packages that are missing, when there's no set."""
+    try:
+        import gi
+    except ImportError:
+        return None, False, ["python3-gi", "gir1.2-webkit-6.0"]
+    boxed = None
+    for kit, version, gtk in SETS:
+        try:
+            gi.require_version(kit, version)
+        except ValueError:
+            continue
+        if boxed is None:
+            boxed = sandbox_works()
+        if version == "6.0" and not boxed:
+            continue  # it shows no page without one
+        try:
+            gi.require_version("Gtk", gtk)
+            gi.require_version("Gdk", gtk)
+        except ValueError:
+            continue
+        return (kit, version, gtk), boxed, []
+    return None, False, ["gir1.2-webkit-6.0"]
+
+
+def sandbox_works():
+    """Whether WebKitGTK can put its pages in a sandbox here (it makes one with bubblewrap)."""
+    bwrap = "/usr/bin/bwrap"
+    if not os.path.exists(bwrap) or not os.path.exists("/usr/bin/xdg-dbus-proxy"):
+        return False
+    try:
+        quiet = subprocess.DEVNULL
+        done = subprocess.run([bwrap, "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc",
+                               "--dev", "/dev", "/usr/bin/true"], stdin=quiet, stdout=quiet, stderr=quiet, timeout=5)
+        return done.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def check():
+    """What --check prints."""
+    kit, boxed, needs = choose()
+    if kit is None:
+        return {"ok": False, "needs": needs}
+    return {"ok": True, "webkit": kit[1], "gtk": kit[2], "sandbox": boxed}
+
+
+# ---------- small things ----------
+
+
+class Log:
+    """window.log in the data folder: when the window started, what Chimera told it, why something failed.
+    Only ever a few lines a day."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def note(self, words):
+        try:
+            if os.path.getsize(self.path) > 1 << 20:
+                os.replace(self.path, self.path + ".1")
+        except OSError:
+            pass
+        try:
+            with open(self.path, "a", encoding="utf-8", errors="replace") as f:
+                f.write(time.strftime("%Y/%m/%d %H:%M:%S ") + words + "\n")
+        except OSError:
+            pass
+
+
+class Kept:
+    """What the window remembers for next time, window.json: its size, the page's zoom, how careful to be."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.all = json.load(f)
+        except (OSError, ValueError):
+            self.all = {}
+        if not isinstance(self.all, dict):
+            self.all = {}
+
+    def number(self, key, least, most, otherwise):
+        n = self.all.get(key)
+        fits = isinstance(n, (int, float)) and not isinstance(n, bool) and least <= n <= most
+        return n if fits else otherwise
+
+    def set(self, **new):
+        if all(self.all.get(k) == v for k, v in new.items()):
+            return
+        self.all.update(new)
+        try:
+            with open(self.path + ".new", "w", encoding="utf-8") as f:
+                json.dump(self.all, f, indent=2)
+            os.replace(self.path + ".new", self.path)
+        except OSError:
+            pass
+
+
+def running(data):
+    """The Chimera on this data folder, from the running.json it keeps: its port and pid, and why it ended."""
+    try:
+        with open(os.path.join(data, "running.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        return r if isinstance(r, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ask_chimera(port, path, body=None, timeout=5):
+    """Asks the running Chimera something, as its page does: its answer, or None."""
+    c = http.client.HTTPConnection(HOST, port, timeout=timeout)
+    try:
+        c.request("POST", path, json.dumps(body or {}), {"X-Chimera": "1", "Content-Type": "application/json"})
+        r = c.getresponse()
+        words = r.read(1 << 20)
+        return json.loads(words) if r.status == 200 else None
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        c.close()
+
+
+def click_token():
+    """The desktop's word that this start is someone's click: a window may come forward with it."""
+    return os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID") or ""
+
+
+def split(words):
+    """The first sentence or line of some words, and the rest: a dialog says the first in bold."""
+    cut = words.find("\n")
+    for end in ("? ", ". ", "! ", ": "):
+        at = words.find(end)
+        if at > 0 and (cut < 0 or at + len(end) < cut):
+            cut = at + len(end)
+    if cut < 0 or cut > 160:
+        return words, ""
+    return words[:cut].strip(), words[cut:].strip()
+
+
+def brief(words, most=1500, lines=24):
+    """Words that fit in a dialog on any screen."""
+    words = words.strip()
+    short = "\n".join(words[:most].split("\n")[:lines])
+    return short if short == words else short.rstrip() + " …"
+
+
+def free_name(name, folder):
+    """Where a download goes: a name that isn't taken there ("report.pdf", then "report 2.pdf"), and that
+    can't lead anywhere else."""
+    name = "".join("-" if c == "/" else c for c in name if c >= " " and c != "\x7f").strip(". ") or "download"
+    stem, ext = os.path.splitext(name)
+    if len(ext.encode("utf-8", "replace")) > 40:
+        stem, ext = name, ""
+    while len(stem.encode("utf-8", "replace")) > 180:
+        stem = stem[:-1]
+    path = os.path.join(folder, stem + ext)
+    n = 2
+    while os.path.lexists(path):
+        path = os.path.join(folder, "%s %d%s" % (stem, n, ext))
+        n += 1
+    return path
+
+
+def files_in(folder, most=2001):
+    """The files in a folder and in the folders in it, each with its place ("site/img/a.png"): no hidden
+    ones, no links."""
+    top = os.path.basename(folder.rstrip("/")) or "folder"
+    out = []
+    for where, folders, names in os.walk(folder):
+        folders[:] = sorted(d for d in folders if not d.startswith("."))
+        for n in sorted(names):
+            path = os.path.join(where, n)
+            try:
+                path.encode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            if n.startswith(".") or os.path.islink(path) or not os.path.isfile(path):
+                continue
+            out.append((path, os.path.join(top, os.path.relpath(path, folder))))
+            if len(out) >= most:
+                return out
+    return out
+
+
+def in_background(work, *args):
+    threading.Thread(target=work, args=args, daemon=True).start()
+
+
+# ---------- GTK 3 and 4, WebKitGTK 4.1 and 6.0 ----------
+
+
+class Kit:
+    """GTK and WebKitGTK as they are here: every place where the two sets of packages differ is in this
+    class."""
+
+    def __init__(self, chosen):
+        name, self.version, gtk = chosen
+        self.four = gtk == "4.0"
+        from gi.repository import GLib
+        # Before GTK starts. It's what ties the window to chimera.desktop, and so to Chimera's icon.
+        GLib.set_prgname(NAME)
+        GLib.set_application_name("Chimera")
+        from gi.repository import Gdk, Gio, Gtk, Pango
+        if name == "WebKit":
+            from gi.repository import WebKit
+        else:
+            from gi.repository import WebKit2 as WebKit
+            Gdk.set_program_class(NAME)
+        self.GLib, self.Gdk, self.Gio, self.Gtk, self.Pango, self.WebKit = GLib, Gdk, Gio, Gtk, Pango, WebKit
+        self.whole = "%d.%d.%d" % (WebKit.get_major_version(), WebKit.get_minor_version(), WebKit.get_micro_version())
+        self.native = None  # a file dialog that's open: nothing else holds on to it
+
+    def display(self):
+        return self.Gdk.Display.get_default()
+
+    def dress(self):
+        """Dark, as Chimera is, with its colours around the page."""
+        Gtk = self.Gtk
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+        Gtk.Window.set_default_icon_name(NAME)
+        css = Gtk.CssProvider()
+        if hasattr(css, "load_from_string"):
+            css.load_from_string(STYLE)
+        else:
+            css.load_from_data(STYLE.encode())
+        if self.four:
+            Gtk.StyleContext.add_provider_for_display(self.display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        else:
+            Gtk.StyleContext.add_provider_for_screen(self.Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    # The parts of a window.
+
+    def put(self, parent, child):
+        """Makes child what's in parent: a window, a button, an overlay."""
+        if self.four:
+            parent.set_child(child)
+        else:
+            parent.add(child)
+
+    def into(self, box, child, grow=False):
+        """Adds child at the end of a box; one that grows takes the room that's left."""
+        if self.four:
+            across = box.get_orientation() == self.Gtk.Orientation.HORIZONTAL
+            child.set_hexpand(grow or not across)
+            child.set_vexpand(grow and not across)
+            box.append(child)
+        else:
+            box.pack_start(child, grow, grow, 0)
+
+    def box(self, across=False, space=0):
+        way = self.Gtk.Orientation.HORIZONTAL if across else self.Gtk.Orientation.VERTICAL
+        return self.Gtk.Box.new(way, space)
+
+    def style(self, widget, name):
+        if self.four:
+            widget.add_css_class(name)
+        else:
+            widget.get_style_context().add_class(name)
+
+    def built(self, widget):
+        """GTK 3 shows nothing that isn't asked for; GTK 4 shows everything."""
+        if not self.four:
+            widget.show_all()
+
+    def icon(self, name, tip, do):
+        Gtk = self.Gtk
+        b = Gtk.Button.new_from_icon_name(name) if self.four else Gtk.Button.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+        b.set_tooltip_text(tip)
+        self.style(b, "flat")
+        b.connect("clicked", lambda *rest: do())
+        return b
+
+    def menu_button(self, menu, tip):
+        b = self.Gtk.MenuButton()
+        if self.four:
+            b.set_icon_name("open-menu-symbolic")
+        else:
+            b.add(self.Gtk.Image.new_from_icon_name("open-menu-symbolic", self.Gtk.IconSize.BUTTON))
+        b.set_menu_model(menu)
+        b.set_tooltip_text(tip)
+        self.style(b, "flat")
+        return b
+
+    def bar(self, titled):
+        """The title bar: the window's buttons, and its title if it has one to show."""
+        bar = self.Gtk.HeaderBar()
+        self.style(bar, "chimera-bar")
+        if self.four:
+            bar.set_show_title_buttons(True)
+            if not titled:
+                bar.set_title_widget(self.box())
+        else:
+            bar.set_show_close_button(True)
+            if not titled:
+                bar.set_custom_title(self.box())
+        return bar
+
+    def name(self, win, bar, words):
+        win.set_title(words)
+        if not self.four:
+            bar.set_title(words)
+
+    def keys(self, widget, press):
+        """press(key, shift) hears the keys pressed in a widget before it does, and takes the ones it returns
+        True for."""
+        SHIFT = self.Gdk.ModifierType.SHIFT_MASK
+        if self.four:
+            c = self.Gtk.EventControllerKey.new()
+            c.set_propagation_phase(self.Gtk.PropagationPhase.CAPTURE)
+            c.connect("key-pressed", lambda c, key, code, state: press(key, bool(state & SHIFT)))
+            widget.add_controller(c)
+        else:
+            widget.connect("key-press-event", lambda w, e: press(e.keyval, bool(e.state & SHIFT)))
+
+    # A window's state.
+
+    def on_close(self, win, asked):
+        """asked() hears that the window should close, and closes it itself."""
+        def stop(*rest):
+            asked()
+            return True
+        win.connect("close-request" if self.four else "delete-event", stop)
+
+    def is_full(self, win):
+        if self.four:
+            return win.is_fullscreen()
+        inside = win.get_window()
+        return inside is not None and bool(inside.get_state() & self.Gdk.WindowState.FULLSCREEN)
+
+    def on_size(self, win, keep):
+        """keep(width, height) hears the window's own size: not a maximized one's, or full screen's."""
+        def said(*rest):
+            if self.four:
+                keep(*win.get_default_size())
+            elif not win.is_maximized() and not self.is_full(win):
+                keep(*win.get_size())
+            return False
+        if self.four:
+            win.connect("notify::default-width", said)
+            win.connect("notify::default-height", said)
+        else:
+            win.connect("configure-event", said)
+
+    # Dialogs.
+
+    def ask(self, parent, head, rest, buttons, then, typed=None):
+        """Asks something on a window. then(which, words) gets the button that was pressed, by its place in
+        buttons (Esc is the last), and what was typed when typed is what a field starts with."""
+        Gtk = self.Gtk
+        d = Gtk.MessageDialog(transient_for=parent, modal=True, destroy_with_parent=True,
+                              message_type=Gtk.MessageType.OTHER, buttons=Gtk.ButtonsType.NONE,
+                              text=head, secondary_text=rest or None)
+        for i in reversed(range(len(buttons))):  # the one that goes on is at the end, as everywhere on this desktop
+            d.add_button(buttons[i], i)
+        field = None
+        if typed is not None:
+            field = Gtk.Entry()
+            field.set_text(typed)
+            field.set_activates_default(True)
+            area = d.get_message_area()
+            if self.four:
+                area.append(field)
+            else:
+                area.pack_start(field, False, False, 0)
+                field.show()
+        d.set_default_response(0)
+        answered = []
+
+        def answer(dialog, which):
+            if answered:
+                return
+            answered.append(which)
+            words = field.get_text() if field is not None else ""
+            dialog.destroy()
+            then(which if 0 <= which < len(buttons) else len(buttons) - 1, words)
+
+        d.connect("response", answer)
+        d.present()
+        if field is not None:
+            field.grab_focus()
+        return d
+
+    def folder(self, parent, words, then):
+        """The desktop's own dialog for a folder: then(path), "" when it's cancelled."""
+        Gtk = self.Gtk
+        d = Gtk.FileChooserNative.new(words, parent, Gtk.FileChooserAction.SELECT_FOLDER, "Choose", "Cancel")
+        d.set_modal(True)
+
+        def answer(dialog, which):
+            f = dialog.get_file() if which == Gtk.ResponseType.ACCEPT else None
+            self.native = None
+            dialog.destroy()
+            then((f.get_path() or "") if f is not None else "")
+
+        d.connect("response", answer)
+        self.native = d
+        d.show()
+
+    # WebKitGTK.
+
+    def start_web(self, data, boxed, level, inspect, version, on_download):
+        """What every page here shares: storage in the data folder, a sandbox, the settings."""
+        WebKit = self.WebKit
+        keep, cache = os.path.join(data, "window", "web"), os.path.join(data, "window", "cache")
+        self.session = None
+        if self.four:
+            self.context = WebKit.WebContext()
+            self.session = WebKit.NetworkSession.new(keep, cache)
+            self.session.connect("download-started", on_download)
+        else:
+            store = WebKit.WebsiteDataManager(base_data_directory=keep, base_cache_directory=cache)
+            self.context = WebKit.WebContext.new_with_website_data_manager(store)
+            self.context.set_sandbox_enabled(boxed and level < NO_CARD)
+            self.context.connect("download-started", on_download)
+        spell = [n for n in self.GLib.get_language_names() if len(n) == 5 and n[2] == "_"]
+        if spell:
+            self.context.set_spell_checking_languages(spell)
+            self.context.set_spell_checking_enabled(True)
+        s = WebKit.Settings()
+        s.set_user_agent_with_application_details("Chimera", version)
+        s.set_enable_developer_extras(inspect)
+        if level >= NO_CARD:
+            s.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
+        self.settings = s
+
+    def web_view(self, scripts, beside=None):
+        """A web view: Chimera's own page's, or one for a window that page opens (beside it)."""
+        about = {"settings": self.settings, "user_content_manager": scripts}
+        if beside is not None:
+            about["related_view"] = beside
+        elif self.four:
+            about.update(web_context=self.context, network_session=self.session)
+        else:
+            about["web_context"] = self.context
+        v = self.WebKit.WebView(**about)
+        behind = self.Gdk.RGBA()
+        behind.parse(GRAPHITE)
+        v.set_background_color(behind)
+        return v
+
+    def own_script(self, words):
+        W = self.WebKit
+        return W.UserScript.new(words, W.UserContentInjectedFrames.TOP_FRAME, W.UserScriptInjectionTime.START, None, None)
+
+    def on_word(self, scripts, hear):
+        """hear(words) gets what the page says through window.webkit.messageHandlers.chimera."""
+        def said(manager, value, *rest):
+            value = value if self.four else value.get_js_value()
+            hear(value.to_string() if value.is_string() else "")
+        scripts.connect("script-message-received::chimera", said)
+        if self.four:
+            scripts.register_script_message_handler("chimera", None)
+        else:
+            scripts.register_script_message_handler("chimera")
+
+    def download_to(self, download, path):
+        download.set_destination(path if self.four else self.GLib.filename_to_uri(path, None))
+
+
+# ---------- a window with a page in it ----------
+
+
+class PageWindow:
+    """A window with a page in it. By itself it's one that Chimera's page opened beside its own: a picture, a
+    chat's page. MainWindow is Chimera's."""
+
+    size, least = (1100, 760), (320, 240)
+    titled = True
+
+    def __init__(self, app, view, scripts):
+        self.app, self.kit, self.view, self.scripts = app, app.kit, view, scripts
+        self.clicked = ("", 0)  # the last link that was clicked and when: a page may go somewhere by itself, too
+        self.gone = False
+        self.asking = False
+        self.printing = None
+        self.away = None
+        kit, Gtk = self.kit, self.kit.Gtk
+
+        self.win = Gtk.ApplicationWindow(application=app.application)
+        kit.style(self.win, "chimera")
+        self.win.set_default_size(*self.size)
+        self.bar = kit.bar(self.titled)
+        kit.name(self.win, self.bar, "Chimera")
+        self.win.set_titlebar(self.bar)
+        self.build_menu()
+        self.build_note()
+
+        whole = kit.box()
+        whole.set_size_request(*self.least)
+        kit.into(whole, self.build_find())
+        over = Gtk.Overlay()
+        kit.put(over, view)
+        self.cover = kit.box()
+        kit.style(self.cover, "chimera-cover")
+        self.wait = Gtk.Spinner()
+        self.wait.set_halign(Gtk.Align.CENTER)
+        self.wait.set_valign(Gtk.Align.CENTER)
+        kit.into(self.cover, self.wait, True)
+        over.add_overlay(self.cover)
+        kit.into(whole, over, True)
+        kit.put(self.win, whole)
+        kit.built(whole)
+        kit.built(self.bar)
+        for hidden in (self.finder, self.note_box, self.cover):
+            hidden.set_visible(False)
+
+        for name, do in self.actions():
+            a = kit.Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda a, p, do=do: do())
+            self.win.add_action(a)
+        kit.on_close(self.win, self.close)
+
+        view.connect("decide-policy", self.decide)
+        view.connect("create", self.create)
+        view.connect("close", lambda *rest: self.page_closes())
+        view.connect("script-dialog", self.dialog)
+        view.connect("run-file-chooser", self.pick_files)
+        view.connect("permission-request", self.permit)
+        view.connect("context-menu", self.context_menu)
+        view.connect("load-changed", self.load_changed)
+        view.connect("load-failed", self.load_failed)
+        view.connect("web-process-terminated", self.crashed)
+        view.connect("enter-fullscreen", self.page_full)
+        view.connect("notify::title", lambda *rest: self.name_it())
+
+    def actions(self):
+        return (("find", self.find), ("find-next", self.look), ("find-before", lambda: self.look(back=True)),
+                ("print", self.print_page), ("reload", self.reload), ("full", self.full), ("close", self.close),
+                ("zoom-in", lambda: self.zoom(1)), ("zoom-out", lambda: self.zoom(-1)), ("zoom-none", lambda: self.zoom(0)))
+
+    def present(self):
+        if not self.gone:
+            self.win.present()
+
+    def name_it(self):
+        words = self.view.get_title() or (self.view.get_uri() or "").rstrip("/").rsplit("/", 1)[-1]
+        self.kit.name(self.win, self.bar, words[:200] or "Chimera")
+
+    # Where the page may go.
+
+    def may_show(self, uri):
+        return not uri or self.app.is_ours(uri) or uri.startswith(("about:", "blob:"))
+
+    def decide(self, view, decision, kind):
+        W = self.kit.WebKit
+        kinds = W.PolicyDecisionType
+        if kind == kinds.RESPONSE:
+            return self.decide_answer(decision)
+        action = decision.get_navigation_action()
+        uri = action.get_request().get_uri() or ""
+        clicked = action.is_user_gesture()
+        if kind == kinds.NEW_WINDOW_ACTION:
+            if self.may_show(uri):
+                return False  # create makes the window
+            decision.ignore()
+            if clicked:
+                self.app.outside(uri)
+            return True
+        # In the page, or in a page in the page: which of the two isn't said until the answer comes.
+        if self.may_show(uri) or uri.split(":", 1)[0].lower() in ("http", "https", "data"):
+            if clicked and action.get_navigation_type() == W.NavigationType.LINK_CLICKED:
+                self.clicked = (uri, time.monotonic())
+            return False
+        decision.ignore()
+        if clicked:
+            self.app.outside(uri)
+        return True
+
+    def decide_answer(self, decision):
+        whole = decision.is_main_frame_main_resource()
+        uri = decision.get_request().get_uri() or ""
+        if whole and not self.may_show(uri):
+            decision.ignore()  # this window never leaves Chimera
+            link, at = self.clicked
+            if link and not self.may_show(link) and time.monotonic() - at < 30:
+                self.app.outside(link)
+            self.clicked = ("", 0)
+            return True
+        if whole and not decision.is_mime_type_supported():
+            decision.download()
+            return True
+        return False  # an attachment is downloaded, everything else shown
+
+    def create(self, view, action):
+        """The page opens a window. (One for somewhere else was sent to the browser by decide.)"""
+        return self.app.open_beside(view)
+
+    def permit(self, view, request):
+        """What a page may ask for: to hold the mouse in a game, and nothing else."""
+        if isinstance(request, self.kit.WebKit.PointerLockPermissionRequest):
+            request.allow()
+        else:
+            request.deny()
+        return True
+
+    def context_menu(self, view, menu, *rest):
+        """WebKitGTK's own menu, without the ways to other pages and its Reload, which asks nothing first."""
+        A = self.kit.WebKit.ContextMenuAction
+        for item in menu.get_items():
+            if item.get_stock_action() in (A.GO_BACK, A.GO_FORWARD, A.STOP, A.RELOAD):
+                menu.remove(item)
+        while menu.get_n_items() and menu.first().is_separator():
+            menu.remove(menu.first())
+        return menu.get_n_items() == 0  # True: there's nothing to show
+
+    # Loading.
+
+    def load_changed(self, view, event):
+        E = self.kit.WebKit.LoadEvent
+        if event == E.STARTED:
+            self.failed = False
+        elif event == E.COMMITTED and not self.may_show(view.get_uri() or ""):
+            view.stop_loading()
+            self.strayed()
+        elif event == E.FINISHED and not self.failed:
+            self.loaded()
+
+    failed = False
+
+    def load_failed(self, view, event, uri, error):
+        self.failed = True
+        if error.code not in (102, 302):  # (stopped by the rules above or a download, or another load in its place)
+            self.not_loaded(error.message)
+        return True  # and none of WebKit's own error pages
+
+    def loaded(self):
+        pass
+
+    def not_loaded(self, why):
+        pass
+
+    def strayed(self):
+        self.leave()
+
+    def page_closes(self):
+        self.leave()
+
+    def crashed(self, view, reason):
+        self.app.log.note("a page's process ended (%s)" % reason)
+        if self.app.crashed():
+            self.reload_now()
+
+    # What's asked.
+
+    def dialog(self, view, dialog):
+        """The page's alert, confirm and prompt, as this desktop's own dialogs. A page in a chat is said to be
+        one, so that its words aren't taken for Chimera's."""
+        T = self.kit.WebKit.ScriptDialogType
+        kind = dialog.get_dialog_type()
+        if kind == T.BEFORE_UNLOAD_CONFIRM:
+            dialog.confirm_set_confirmed(True)  # asked already (unsaved), in words that say what's lost
+            return True
+        words = dialog.get_message() or ""
+        if words.startswith(self.app.mark):
+            head, rest = split(brief(words[len(self.app.mark):], 4000, 40))
+        else:
+            head, rest = "A page in this chat says:", brief(words)
+        kept = dialog.ref()  # the page waits until it's closed, long after this returns
+
+        def answer(which, typed):
+            if kind == T.CONFIRM:
+                kept.confirm_set_confirmed(which == 0)
+            elif kind == T.PROMPT and which == 0:
+                kept.prompt_set_text(typed)
+            kept.close()
+
+        typed = (dialog.prompt_get_default_text() or "") if kind == T.PROMPT else None
+        self.kit.ask(self.win, head, rest, ["OK"] if kind == T.ALERT else ["OK", "Cancel"], answer, typed)
+        return True
+
+    def pick_files(self, view, request):
+        return False  # WebKitGTK shows the desktop's dialog itself
+
+    def unsaved(self, then):
+        then("")
+
+    def close(self):
+        """Closes the window, unless something in the page would be lost and the person would rather not."""
+        self.ask_first("Close the window?", "Close", self.leave)
+
+    def ask_first(self, question, yes, go):
+        if self.asking:
+            return
+        self.asking = True
+
+        def answer(lost):
+            if self.gone:
+                return
+            if not lost:
+                self.asking = False
+                return go()
+
+            def answered(which, typed):
+                self.asking = False
+                if which == 0:
+                    go()
+
+            self.present()
+            self.kit.ask(self.win, question, "You'd lose %s." % lost, [yes, "Cancel"], answered)
+
+        self.unsaved(answer)
+
+    def leave(self):
+        if not self.gone:
+            self.gone = True
+            self.let_go()
+
+    def let_go(self):
+        if self in self.app.windows:
+            self.win.destroy()
+            self.app.closed(self)
+
+    # Zoom, find, print, reload, full screen.
+
+    def zoom(self, step):
+        now = self.view.get_zoom_level()
+        level = 1
+        if step > 0:
+            level = next((z for z in ZOOMS if z > now + 0.01), ZOOMS[-1])
+        elif step < 0:
+            level = next((z for z in reversed(ZOOMS) if z < now - 0.01), ZOOMS[0])
+        self.view.set_zoom_level(level)
+        return level
+
+    def build_find(self):
+        """A line under the title bar that finds words in the page."""
+        kit, Gtk = self.kit, self.kit.Gtk
+        self.finder = kit.box(True, 6)
+        kit.style(self.finder, "chimera-find")
+        self.not_found = Gtk.Label.new("")
+        self.not_found.set_xalign(1)
+        self.words = Gtk.SearchEntry()
+        self.words.set_placeholder_text("Find in this page")
+        self.words.set_size_request(260, -1)
+        done = Gtk.Button.new_with_label("Done")
+        done.connect("clicked", lambda *rest: self.find_no_more())
+        kit.into(self.finder, self.not_found, True)
+        kit.into(self.finder, self.words)
+        kit.into(self.finder, kit.icon("go-up-symbolic", "The one before", lambda: self.look(back=True)))
+        kit.into(self.finder, kit.icon("go-down-symbolic", "The next one", self.look))
+        kit.into(self.finder, done)
+        self.words.connect("search-changed", lambda *rest: self.look())
+        self.words.connect("activate", lambda *rest: self.look())
+        self.words.connect("next-match", lambda *rest: self.look())
+        self.words.connect("previous-match", lambda *rest: self.look(back=True))
+        self.words.connect("stop-search", lambda *rest: self.find_no_more())
+        kit.keys(self.words, self.find_key)
+        self.looked = ""  # what the page was last searched for
+        self.search = self.view.get_find_controller()
+        self.search.connect("found-text", lambda *rest: self.not_found.set_text(""))
+        self.search.connect("failed-to-find-text", lambda *rest: self.not_found.set_text("Not found"))
+        return self.finder
+
+    def find_key(self, key, shift):
+        if shift and key in (self.kit.Gdk.KEY_Return, self.kit.Gdk.KEY_KP_Enter):
+            self.look(back=True)
+            return True
+        return False
+
+    def find(self):
+        self.finder.set_visible(True)
+        self.words.grab_focus()
+        self.words.select_region(0, -1)
+
+    def find_no_more(self):
+        self.finder.set_visible(False)
+        self.look()
+        self.view.grab_focus()
+
+    def look(self, back=False):
+        words = self.words.get_text() if self.finder.get_visible() else ""
+        if not words:
+            self.not_found.set_text("")
+            if self.looked:
+                self.search.search_finish()
+            self.looked = ""
+            return
+        O = self.kit.WebKit.FindOptions
+        how = O.CASE_INSENSITIVE | O.WRAP_AROUND
+        if words != self.looked:
+            self.looked = words
+            self.search.search(words, int(how | O.BACKWARDS if back else how), 1000)
+        elif back:
+            self.search.search_previous()
+        else:
+            self.search.search_next()
+
+    def print_page(self):
+        self.printing = self.kit.WebKit.PrintOperation.new(self.view)
+        self.printing.run_dialog(self.win)
+
+    def reload(self):
+        self.ask_first("Reload the page?", "Reload", self.reload_now)
+
+    def reload_now(self):
+        self.view.reload()
+
+    def full(self):
+        if self.kit.is_full(self.win):
+            self.win.unfullscreen()
+        else:
+            self.win.fullscreen()
+
+    def page_full(self, *rest):
+        self.finder.set_visible(False)  # a page's own full screen has the whole screen
+        return False
+
+    # The title bar: a menu in Chimera's own window, and a few words for a moment.
+
+    def build_menu(self):
+        pass
+
+    def build_note(self):
+        kit, Gtk = self.kit, self.kit.Gtk
+        self.note_box = kit.box(True, 8)
+        self.note_words = Gtk.Label.new("")
+        kit.style(self.note_words, "chimera-note")
+        self.note_words.set_ellipsize(kit.Pango.EllipsizeMode.MIDDLE)
+        self.note_words.set_max_width_chars(56)
+        self.note_show = Gtk.Button.new_with_label("Show in Files")
+        kit.style(self.note_show, "flat")
+        self.note_show.connect("clicked", lambda *rest: self.show_file())
+        self.note_file = ""
+        kit.into(self.note_box, self.note_words)
+        kit.into(self.note_box, self.note_show)
+        self.bar.pack_end(self.note_box)
+
+    def say(self, words, file=""):
+        """Says something at the end of the title bar, with a button that shows the file it's about."""
+        self.note_words.set_text(words)
+        self.note_words.set_tooltip_text(file or words)
+        self.note_file = file
+        self.note_show.set_visible(bool(file))
+        self.note_box.set_visible(True)
+        if self.away is not None:
+            self.away.off()
+        self.away = Later(self.kit, NOTE_FOR, lambda: self.gone or self.note_box.set_visible(False))
+
+    def show_file(self):
+        self.note_box.set_visible(False)
+        if self.note_file:
+            self.app.show_file(self.note_file)
+
+
+class Later:
+    """Something to do in a moment, that can still be called off."""
+
+    def __init__(self, kit, ms, do):
+        self.do = do
+        kit.GLib.timeout_add(ms, self.now)
+
+    def now(self):
+        do, self.do = self.do, None
+        if do is not None:
+            do()
+        return False
+
+    def off(self):
+        self.do = None
+
+
+# ---------- Chimera's own window ----------
+
+MENU = (
+    (("New Chat", "win.new-chat"), ("Settings", "win.view-6")),
+    (("Find…", "win.find"), ("Print…", "win.print")),
+    (("Zoom In", "win.zoom-in"), ("Zoom Out", "win.zoom-out"), ("Actual Size", "win.zoom-none")),
+    (("Reload", "win.reload"), ("Full Screen", "win.full")),
+    (("Chimera Guide", "win.guide"), ("Show Chimera's Log", "win.log")),
+)
+
+VIEWS = ("network", "models", "chat", "library", "activity", "settings")
+
+# (Ctrl+S, Ctrl+K, Ctrl+Enter and Esc aren't here: the page has its own uses for them.)
+KEYS = {
+    "win.new-chat": ("<Control>n",),
+    "win.find": ("<Control>f",),
+    "win.find-next": ("<Control>g",),
+    "win.find-before": ("<Control><Shift>g",),
+    "win.print": ("<Control>p",),
+    "win.reload": ("<Control>r", "F5"),
+    "win.zoom-in": ("<Control>plus", "<Control>equal", "<Control>KP_Add"),
+    "win.zoom-out": ("<Control>minus", "<Control>KP_Subtract"),
+    "win.zoom-none": ("<Control>0", "<Control>KP_0"),
+    "win.full": ("F11",),
+    "win.close": ("<Control>w", "<Control>q"),
+    "win.view-1": ("<Control>1",),
+    "win.view-2": ("<Control>2",),
+    "win.view-3": ("<Control>3",),
+    "win.view-4": ("<Control>4",),
+    "win.view-5": ("<Control>5",),
+    "win.view-6": ("<Control>comma", "<Control>6"),
+}
+
+
+class MainWindow(PageWindow):
+    """Chimera's window: its page, under a title bar in its header's colour."""
+
+    size, least = (1340, 900), (380, 420)
+    titled = False
+
+    def __init__(self, app):
+        kit = app.kit
+        self.drawn = False
+        self.tries = 0
+        self.address = ""
+        self.folder_at = -10
+        kept = app.kept
+        self.size = (int(kept.number("width", 380, 16000, 1340)), int(kept.number("height", 420, 16000, 900)))
+        scripts = kit.WebKit.UserContentManager()
+        super().__init__(app, kit.web_view(scripts), scripts)
+        kit.on_word(scripts, self.word)
+        self.view.set_zoom_level(kept.number("zoom", 0.5, 3, 1))
+        if kept.all.get("maximized") is True:
+            self.win.maximize()
+        kit.on_size(self.win, self.sized)
+        self.cover.set_visible(True)
+
+    def build_menu(self):
+        Gio = self.kit.Gio
+        menu = Gio.Menu()
+        for part in MENU:
+            section = Gio.Menu()
+            for words, action in part:
+                section.append(words, action)
+            menu.append_section(None, section)
+        self.bar.pack_end(self.kit.menu_button(menu, "Menu"))
+
+    def actions(self):
+        def go(view):
+            return lambda: self.run("if (typeof setView === 'function') setView('%s')" % view)
+        new = "if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }"
+        return super().actions() + (("new-chat", lambda: self.run(new)), ("guide", lambda: self.app.outside(GUIDE)),
+                                    ("log", self.app.show_log)) + tuple(("view-%d" % (i + 1), go(v)) for i, v in enumerate(VIEWS))
+
+    def sized(self, width, height):
+        if width >= self.least[0] and height >= self.least[1]:
+            self.size = (width, height)
+
+    def name_it(self):
+        pass  # it's Chimera, whatever its page is called
+
+    # The page.
+
+    def load(self, port):
+        """Shows the page on a port. One that's there already stays: it picks its stream up again by itself."""
+        address = "http://%s:%d/" % (HOST, port)
+        if address == self.address and (self.drawn or self.tries == 0):
+            return
+        self.address = address
+        self.tries = 0
+        self.dress_page()
+        self.wait_for_page()
+        self.view.load_uri(address)
+
+    def dress_page(self):
+        """What Chimera's page finds in this window (PAGE_SCRIPT), from its next load on."""
+        words = PAGE_SCRIPT
+        for name, value in (("__ORIGIN__", self.address.rstrip("/")), ("__MARK__", self.app.mark), ("__VERSION__", self.app.version)):
+            words = words.replace(name, json.dumps(value))
+        self.scripts.remove_all_scripts()
+        self.scripts.add_script(self.kit.own_script(words))
+
+    def wait_for_page(self):
+        self.cover.set_visible(True)
+        Later(self.kit, 1200, lambda: None if self.drawn or self.gone else self.wait.start())  # one that comes at once needs none
+
+    def loaded(self):
+        self.tries = 0
+        if self.drawn:
+            return
+        self.drawn = True
+        self.wait.stop()
+        self.cover.set_visible(False)
+        self.view.grab_focus()
+        Later(self.kit, READY_AFTER, self.app.up)
+
+    def not_loaded(self, why):
+        """Chimera may be starting again: the page is asked for once more in a moment."""
+        if self.tries == 0:
+            self.app.log.note("the page didn't load: %s" % why)
+        self.tries += 1
+        address = self.address
+        Later(self.kit, 500 if self.tries < 120 else 5000,
+              lambda: self.view.load_uri(address) if not self.gone and address == self.address else None)
+
+    def strayed(self):
+        self.reload_now()
+
+    def page_closes(self):
+        pass
+
+    def reload_now(self):
+        self.view.load_uri(self.address)
+
+    def crashed(self, view, reason):
+        self.drawn = False
+        self.wait_for_page()
+        super().crashed(view, reason)
+
+    def run(self, script, then=None):
+        """Runs something in the page; then(words) gets what it gives back, "" when it can't."""
+        GLib = self.kit.GLib
+
+        def done(view, result, *rest):
+            words = ""
+            try:
+                value = view.evaluate_javascript_finish(result)
+                words = value.to_string() if value is not None and value.is_string() else ""
+            except GLib.Error:
+                pass
+            if then is not None:
+                then(words)
+
+        self.view.evaluate_javascript(script, -1, None, None, None, done)
+
+    def unsaved(self, then):
+        """What in the page would be lost now, in words ("" for nothing): code changed by hand and not saved,
+        a 3D model being edited."""
+        if not self.drawn:
+            return then("")
+        answered = []
+
+        def answer(words):
+            if not answered:
+                answered.append(words)
+                then(words)
+
+        self.run(UNSAVED, answer)
+        Later(self.kit, 2000, lambda: answer(""))  # a page that hangs doesn't keep the window open
+
+    # Files to pick.
+
+    def word(self, words):
+        if words == self.app.mark + "folder":
+            self.folder_at = time.monotonic()
+
+    def pick_files(self, view, request):
+        if time.monotonic() - self.folder_at > 3:
+            return False
+        self.folder_at = -10
+
+        def picked(folder):
+            if folder:
+                in_background(lambda: self.kit.GLib.idle_add(take, files_in(folder)))
+            else:
+                request.cancel()
+
+        def take(files):
+            if not files:
+                request.cancel()
+                self.say("That folder has no files in it.")
+                return False
+            places = "chimeraFolderPlaces(%s, %s)" % (json.dumps(self.app.mark), json.dumps([place for _, place in files]))
+            self.run(places, lambda words: request.select_files([path for path, _ in files]))
+            return False
+
+        self.kit.folder(self.win, "Choose a folder", picked)
+        return True
+
+    # The window.
+
+    def zoom(self, step):
+        self.app.kept.set(zoom=super().zoom(step))
+
+    def keep(self):
+        self.app.kept.set(width=self.size[0], height=self.size[1], maximized=self.win.is_maximized())
+
+    def leave(self):
+        """Puts the window away at once, and lets go of it when the page has closed what it had open."""
+        if self.gone:
+            return
+        self.gone = True
+        self.keep()
+        self.app.main = None
+        if not self.drawn:
+            return self.let_go()
+        self.win.set_visible(False)
+        self.run("if (typeof closeEdit3D === 'function') closeEdit3D()", lambda words: self.let_go())
+        Later(self.kit, 400, self.let_go)
+
+
+# ---------- the line to Chimera ----------
+
+
+class Line(threading.Thread):
+    """Listens to the running Chimera (GET /api/window/line, a JSON object a line): that this window should
+    come forward, that the page wants a folder, that Chimera quits. When the line breaks it's taken up again
+    as soon as a Chimera runs on the same data folder, on whatever port."""
+
+    def __init__(self, app):
+        super().__init__(daemon=True)
+        self.app = app
+        self.pid = 0
+
+    def run(self):
+        port, tries = self.app.port, 0
+        while not self.app.over:
+            if self.listen(port):
+                tries = 0
+            r = running(self.app.data)
+            if self.pid and r.get("pid") == self.pid and r.get("ended") == "asked":
+                self.hear({"type": "quitting", "why": "asked"})  # it went before it could say so
+            if isinstance(r.get("port"), int) and not r.get("ended"):
+                port = r["port"]
+            tries += 1
+            time.sleep(0.5 if tries < 40 else 3)
+
+    def hear(self, said):
+        self.app.kit.GLib.idle_add(self.app.heard, said)
+
+    def listen(self, port):
+        """Listens until the line breaks: whether there was one."""
+        c = http.client.HTTPConnection(HOST, port, timeout=45)
+        heard = False
+        try:
+            c.request("GET", "/api/window/line", headers={"X-Chimera": "1"})
+            r = c.getresponse()
+            while r.status == 200:
+                words = r.readline(1 << 16)
+                if not words:
+                    break
+                said = json.loads(words)
+                if not isinstance(said, dict):
+                    break
+                if said.get("type") == "hello":
+                    self.pid = said.get("pid") or 0
+                    said["port"] = port
+                heard = True
+                if said.get("type") != "still":
+                    self.hear(said)
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        finally:
+            c.close()
+        return heard
+
+
+# ---------- the whole ----------
+
+
+class App:
+    """Holds the parts together: the windows, the line to Chimera, downloads, and the end."""
+
+    def __init__(self, args, chosen, boxed, say):
+        self.data, self.port, self.version = args.data, args.port, args.version
+        self.folder = os.path.join(args.data, "window")
+        self.log = Log(os.path.join(args.data, "window.log"))
+        self.kept = Kept(os.path.join(self.folder, "window.json"))
+        self.boxed, self.tell = boxed, say
+        self.mark = secrets.token_hex(16) + ":"
+        self.windows, self.main = [], None
+        self.downloads = {}
+        self.crashes = []
+        self.said_up = self.over = False
+        self.broken = ""
+        self.kit = Kit(chosen)
+        # Once it had to be careful, it is from the start, until there's another WebKitGTK.
+        self.with_ = "%s %s" % (self.kit.version, self.kit.whole)
+        kept = self.kept.number("careful", PLAIN, NO_CARD, PLAIN) if self.kept.all.get("careful_with") == self.with_ else PLAIN
+        self.level = args.careful if args.careful is not None else int(kept)
+        if self.level >= NO_SHARING:
+            os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+
+    def run(self):
+        kit = self.kit
+        if kit.display() is None:
+            self.tell({"type": "cannot", "why": "there's no display"})
+            return 3
+        self.log.note("Chimera's window started (pid %d, WebKitGTK %s, GTK %s%s%s)" % (
+            os.getpid(), kit.whole, "4" if kit.four else "3", "" if self.boxed else ", no sandbox",
+            ", careful %d" % self.level if self.level else ""))
+        self.tell({"type": "starting", "careful": self.level})
+        kit.dress()
+        inspect = os.environ.get("CHIMERA_WINDOW_INSPECT", "") not in ("", "0")
+        kit.start_web(self.data, self.boxed, self.level, inspect, self.version, self.download_started)
+        self.application = kit.Gtk.Application(application_id=None, flags=kit.Gio.ApplicationFlags.NON_UNIQUE)
+        self.application.connect("activate", self.start)
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, lambda n, frame: kit.GLib.idle_add(self.end, "signal %d" % n))
+        self.application.run([])
+        self.log.note("Chimera's window ended" + (": " + self.broken if self.broken else ""))
+        return 5 if self.broken else 0
+
+    def start(self, *rest):
+        if self.windows:
+            return
+        try:
+            self.application.hold()  # it ends when end() says so, not between two windows
+            for action, keys in KEYS.items():
+                self.application.set_accels_for_action(action, list(keys))
+            self.show("")
+        except Exception:
+            self.broken = traceback.format_exc()
+            self.application.quit()
+            return
+        Line(self).start()
+
+    # The windows.
+
+    def show(self, token):
+        """Brings Chimera's window forward, or opens it again when only a second one is left."""
+        if self.main is None:
+            self.main = MainWindow(self)
+            self.windows.append(self.main)
+            self.main.load(self.port)
+        if token:
+            self.main.win.set_startup_id(token)
+        self.main.present()
+
+    def open_beside(self, view):
+        """The window for a page that a page opens."""
+        scripts = self.kit.WebKit.UserContentManager()
+        w = PageWindow(self, self.kit.web_view(scripts, view), scripts)
+        self.windows.append(w)
+        w.view.connect("ready-to-show", lambda *rest: w.present())
+        return w.view
+
+    def closed(self, window):
+        self.windows.remove(window)
+        self.end_if_done()
+
+    def end_if_done(self):
+        if not self.windows and not self.downloads:
+            Later(self.kit, 200, self.end_now)  # WebKitGTK puts away what the page kept
+
+    def end_now(self):
+        if self.windows and not self.over:
+            return  # opened again meanwhile
+        self.over = True
+        self.up()
+        self.application.quit()
+
+    def end(self, why):
+        """Closes everything without a question: Chimera was quit, or the computer is being shut down."""
+        if not self.over:
+            self.log.note("closing (%s)" % why)
+            self.over = True
+            for w in list(self.windows):
+                w.leave()
+            Later(self.kit, 300, self.end_now)
+        return False
+
+    def up(self):
+        """The window has been there for a moment: whoever opened it can go."""
+        if not self.said_up:
+            self.said_up = True
+            if self.level:
+                self.kept.set(careful=self.level, careful_with=self.with_)
+            elif "careful" in self.kept.all:
+                self.kept.set(careful=PLAIN, careful_with=self.with_)
+            self.tell({"type": "up"})
+
+    def crashed(self):
+        """A page's process ended: whether to load the page again. When it keeps ending, the window starts
+        itself again more carefully, and in the end offers the browser."""
+        now = time.monotonic()
+        if self.crashes and now - self.crashes[-1] < 1:
+            return True  # the same process, in another window
+        self.crashes = [t for t in self.crashes if now - t < 60] + [now]
+        if len(self.crashes) < 3:
+            return True
+        self.crashes = []
+        if self.level < NO_CARD:
+            self.again(self.level + 1)
+            return False
+
+        def answered(which, typed):
+            if which == 0:
+                self.outside("http://%s:%d/" % (HOST, self.port))
+                self.end("the page keeps stopping")
+            elif self.main is not None:
+                self.main.reload_now()
+
+        if self.main is not None:
+            self.kit.ask(self.main.win, "Chimera's page keeps stopping in this window", "Its graphics may not work with this computer's driver. "
+                         "Chimera itself goes on, and works in your browser too.", ["Open in the Browser", "Try Again"], answered)
+        return False
+
+    def again(self, level):
+        self.log.note("the page keeps stopping: starting the window again, more carefully (%d)" % level)
+        if self.main is not None:
+            self.main.keep()
+        self.kept.set(careful=level, careful_with=self.with_)
+        os.environ.pop("XDG_ACTIVATION_TOKEN", None)
+        os.environ.pop("DESKTOP_STARTUP_ID", None)
+        os.dup2(self.tell.out, 1)  # whoever opened it still listens
+        os.execv(sys.executable, [sys.executable, "-I", os.path.abspath(__file__), "--data", self.data, "--port", str(self.port),
+                                  "--version", self.version, "--careful", str(level)])
+
+    # What Chimera says.
+
+    def heard(self, said):
+        if self.over:
+            return False
+        kind = said.get("type")
+        if kind == "hello":
+            version = said.get("version")
+            if isinstance(version, str) and version and version != self.version:
+                self.version = version[:40]
+                if self.main is not None:
+                    self.main.dress_page()  # an update: the page loads itself again
+            self.port = said["port"]
+            if self.main is not None:
+                self.main.load(self.port)
+        elif kind == "show":
+            self.show(str(said.get("token") or ""))
+        elif kind == "pick":
+            self.pick(said.get("id"), str(said.get("text") or "Choose a folder"))
+        elif kind == "quitting" and said.get("why") == "asked":
+            self.end("Chimera was quit")  # one that's updated or started again comes back, and the window waits for it
+        return False
+
+    def pick(self, number, words):
+        """The page's "Pick a folder…", asked through Chimera: the desktop's own dialog, on the window."""
+        def answer(path):
+            in_background(ask_chimera, self.port, "/api/window/picked", {"id": number, "path": path})
+        if self.kit.native is not None:
+            return answer("")
+        self.show("")
+        self.kit.folder(self.main.win, words, answer)
+
+    # Outside Chimera.
+
+    def is_ours(self, uri):
+        """Whether an address is Chimera's own."""
+        for host in (HOST, "localhost"):
+            start = "http://%s:%d" % (host, self.port)
+            if uri == start or uri.lower().startswith((start + "/", start + "?", start + "#")):
+                return True
+        return False
+
+    def outside(self, uri):
+        """Opens an address where it belongs: the web in the person's browser, mail in their mail program."""
+        if uri.split(":", 1)[0].lower() not in OUTSIDE:
+            return
+        Gio, GLib = self.kit.Gio, self.kit.GLib
+
+        def done(source, result, *rest):
+            try:
+                Gio.AppInfo.launch_default_for_uri_finish(result)
+            except GLib.Error as e:
+                self.log.note("couldn't open an address (%s); trying xdg-open" % e.message)
+                self.xdg_open(uri)
+
+        Gio.AppInfo.launch_default_for_uri_async(uri, self.kit.display().get_app_launch_context(), None, done)
+
+    def xdg_open(self, what):
+        quiet = subprocess.DEVNULL
+        try:
+            subprocess.Popen(["xdg-open", what], stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+        except OSError as e:
+            self.log.note("xdg-open: %s" % e)
+
+    def show_log(self):
+        self.xdg_open(os.path.join(self.data, "chimera.log"))
+
+    def show_file(self, path):
+        """Shows a file in the desktop's own file manager, picked out in its folder."""
+        Gio, GLib = self.kit.Gio, self.kit.GLib
+        name, where = "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1"
+
+        def done(bus, result, *rest):
+            try:
+                bus.call_finish(result)
+            except GLib.Error:
+                self.xdg_open(os.path.dirname(path))
+
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            what = GLib.Variant("(ass)", ([GLib.filename_to_uri(path, None)], ""))
+            bus.call(name, where, name, "ShowItems", what, None, Gio.DBusCallFlags.NONE, 5000, None, done)
+        except GLib.Error:
+            self.xdg_open(os.path.dirname(path))
+
+    # Downloads: they go to the Downloads folder, and the title bar says so for a moment.
+
+    def download_started(self, source, download):
+        self.downloads[download] = ""
+        download.connect("decide-destination", self.download_where)
+        download.connect("failed", self.download_failed)
+        download.connect("finished", self.download_finished)
+
+    def download_where(self, download, name):
+        folder = self.kit.GLib.get_user_special_dir(self.kit.GLib.UserDirectory.DIRECTORY_DOWNLOAD) or os.path.expanduser("~/Downloads")
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            pass  # it fails, and says why
+        path = free_name(name or "", folder)
+        self.downloads[download] = path
+        self.kit.download_to(download, path)
+        return True
+
+    def download_failed(self, download, error):
+        path = self.downloads.get(download)
+        self.downloads[download] = None
+        if error.code != 400:  # (400: it was called off)
+            self.log.note("a download failed: %s" % error.message)
+            self.say("%s couldn't be saved: %s" % (os.path.basename(path or "") or "The file", error.message))
+
+    def download_finished(self, download):
+        path = self.downloads.pop(download, None)
+        if path:
+            self.say("Saved %s" % os.path.basename(path), path)
+        self.end_if_done()
+
+    def say(self, words, file=""):
+        window = self.main or (self.windows[-1] if self.windows else None)
+        if window is not None:
+            window.say(words, file)
+
+
+# ---------- the start ----------
+
+
+def one_window(folder):
+    """The window's place in the data folder: held for as long as it's open. None when another has it."""
+    f = os.open(os.path.join(folder, "window.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        os.close(f)
+        return None
+
+
+def take_place(port, data, tries=12):
+    """The window's place in the data folder, or None and whether the window that has it came forward: Chimera
+    asks it to, once it has found its way there. One that's just closing makes room."""
+    for _ in range(tries):
+        place = one_window(os.path.join(data, "window"))
+        if place is not None:
+            return place, False
+        said = ask_chimera(running(data).get("port") or port, "/api/show", {"token": click_token()})
+        if isinstance(said, dict) and said.get("shown") is True:
+            return None, True
+        time.sleep(0.4)
+    return None, False
+
+
+def quiet_output(folder):
+    """Hands back a way to talk to the program that started this one, and keeps standard output and error away
+    from it: the web's processes inherit those, and outlive that program. What GTK and WebKit complain about goes
+    to errors.log."""
+    out = os.dup(1)
+    path = os.path.join(folder, "errors.log")
+    try:
+        if os.path.getsize(path) > 1 << 20:
+            os.remove(path)
+    except OSError:
+        pass
+    nothing = os.open(os.devnull, os.O_RDWR)
+    try:
+        errors = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        errors = nothing
+    os.dup2(nothing, 0)
+    os.dup2(nothing, 1)
+    os.dup2(errors, 2)
+
+    def say(what):
+        try:
+            os.write(out, json.dumps(what).encode() + b"\n")
+        except OSError:
+            pass  # it has gone: nobody needs to hear this any more
+    say.out = out
+    return say
+
+
+def main():
+    p = argparse.ArgumentParser(description="Chimera's window. Chimera opens it by itself.")
+    p.add_argument("--check", action="store_true", help="say whether the window can run here, as JSON")
+    p.add_argument("--port", type=int, default=7470, help="where Chimera's page is, on this computer")
+    p.add_argument("--data", default="", help="Chimera's data folder")
+    p.add_argument("--version", default="", help="Chimera's version")
+    p.add_argument("--careful", type=int, choices=range(NO_CARD + 1), help="how much of the graphics driver to go without")
+    args = p.parse_args()
+    if args.check:
+        print(json.dumps(check()))
+        return 0
+    if not args.data:
+        p.error("--data is missing")
+    args.data = os.path.abspath(args.data)
+    folder = os.path.join(args.data, "window")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    say = quiet_output(folder)
+    log = Log(os.path.join(args.data, "window.log"))
+    warnings.simplefilter("ignore")  # GTK 4 calls the dialogs both sets have old
+    sys.excepthook = lambda *what: log.note("something went wrong in the window: " + "".join(traceback.format_exception(*what)))
+
+    place, shown = take_place(args.port, args.data)
+    if shown:
+        say({"type": "other"})
+        return 0
+    if place is None:
+        say({"type": "cannot", "why": "another window has it open and doesn't answer"})
+        return 4
+    chosen, boxed, needs = choose()
+    if chosen is None:
+        say({"type": "cannot", "why": "missing " + " ".join(needs), "needs": needs})
+        return 3
+    return App(args, chosen, boxed, say).run()
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # at once: taking WebKitGTK apart piece by piece only gives it a chance to stumble
