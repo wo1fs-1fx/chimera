@@ -363,7 +363,7 @@ A model on this computer can do more than answer. It can find the lease among yo
 
 **Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.
 
-On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about.
+On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about. On a Mac a command can't read your files outside its folder, but it can see which programs run and what they were started with. So think twice before you tick the internet for one if you keep keys in your terminal's settings (`export OPENAI_API_KEY=…`).
 
 ## Your own big model and files
 
