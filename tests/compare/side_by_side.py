@@ -345,7 +345,7 @@ def steps(ids, old):
     yield 'new: best available', lambda s: s.chat('hello, whoever is there')
     yield 'new: best available, offline', lambda s: s.chat('hello, whoever is here', offline=True)
     yield 'new: search asked for, none to be had', lambda s: s.chat('search the web for the price of tea', **here)
-    yield 'new: a skill by name', lambda s: s.chat('/kanban-board for my garden', model='ponder:9b', here=True)
+    yield 'new: a skill by name', lambda s: s.chat('/quiz-app about gardens', model='ponder:9b', here=True)
     yield 'new: a style and a skill', lambda s: s.chat('/acid /landing-page for a bakery', **here)
     yield 'new: a picture', lambda s: s.chat('what is this', model='ponder:9b', here=True, attachments=[s.upload(PICTURE)])
     yield 'new: compacts by itself', lambda s: s.chat('hello', compact_every=1, **here)
