@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -231,9 +232,10 @@ type SessionStore struct {
 }
 
 type cachedSummary struct {
-	mod  time.Time
-	size int64
-	sum  SessionSummary
+	mod     time.Time
+	size    int64
+	sum     SessionSummary
+	spoiled bool // the file can't be read as a chat: said in the log once, and left as it is
 }
 
 func NewSessionStore(dataDir string) *SessionStore {
@@ -464,7 +466,9 @@ func (s *SessionStore) List() []SessionSummary {
 		name := e.Name()
 		seen[name] = true
 		if c, ok := s.cache[name]; ok && c.mod.Equal(info.ModTime()) && c.size == info.Size() {
-			out = append(out, c.sum)
+			if !c.spoiled {
+				out = append(out, c.sum)
+			}
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(s.dir, name))
@@ -472,7 +476,9 @@ func (s *SessionStore) List() []SessionSummary {
 			continue
 		}
 		var sess Session
-		if json.Unmarshal(b, &sess) != nil {
+		if err := json.Unmarshal(b, &sess); err != nil {
+			log.Printf("sessions/%s can't be read, so its chat isn't in the list; the file is left as it is: %v", name, err)
+			s.cache[name] = cachedSummary{mod: info.ModTime(), size: info.Size(), spoiled: true}
 			continue
 		}
 		sum := summaryOf(&sess)
