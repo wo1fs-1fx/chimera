@@ -222,7 +222,7 @@ func TestJudgeReadsRealBlenderErrors(t *testing.T) {
 		{"arguments after --", blenderRun(1, tb(6, "src, dst = args", "ValueError: not enough values to unpack (expected 2, got 0)")), goal, "unsure", "command-line arguments",
 			"import bpy, sys\nargv = sys.argv\nargs = argv[argv.index('--') + 1:]\nx = 1\ny = 2\nsrc, dst = args\n"},
 		{"an import call over several lines", blenderRun(1, tb(7, "bpy.ops.wm.ply_import(", "RuntimeError: Error: PLY Importer: f_230: Invalid PLY header.")), goal, "unsure", "reads or writes files",
-			"import bpy\nx = 1\ny = 2\nz = 3\nw = 4\nv = 5\nbpy.ops.wm.ply_import(\n    filepath='/Users/fx/scan.ply',\n)\n"},
+			"import bpy\nx = 1\ny = 2\nz = 3\nw = 4\nv = 5\nbpy.ops.wm.ply_import(\n    filepath='/Users/alex/scan.ply',\n)\n"},
 		{"a handled error, then exit 1 for another reason", blenderRun(1, tb(16, "total = float(rows)", "TypeError: float() argument must be a string or a real number, not 'list'")+"ERROR couldn't upload the total\n"), goal, "unsure", "it went on from", ""},
 		{"the goal names 5.0, checked on 5.2", blenderRun(1, realRadians), "A studio for Blender 5.0", "unsure", "the task is for Blender 5.0", ""},
 		{"the goal says Blender v4.2", blenderRun(1, realRadians), "a studio script (Blender v4.2 LTS)", "unsure", "the task is for Blender 4", ""},
