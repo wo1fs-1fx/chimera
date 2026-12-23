@@ -140,7 +140,7 @@ type pageRig struct {
 func startPageRig(ctx context.Context, held bool, switches ...string) (r *pageRig, why string) {
 	chrome := chromePath()
 	if chrome == "" {
-		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in"
+		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in" + getChrome()
 	}
 	r = &pageRig{pa: &App{}, held: held}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

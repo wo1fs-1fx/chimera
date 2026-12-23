@@ -201,8 +201,12 @@ func TestHydrasDownloadGoesOnFromWhereItWasStopped(t *testing.T) {
 	}
 	half := int64(1 << 20)
 	hydraUntil(t, a, "half of its first file here", func(v HelperView) bool { return v.Get != nil && v.Get.Doing == "download" && v.Get.Done == half })
-	if e := hydraPress(t, a, "get"); e != "Hydra 1.0 is already being set up on this computer." {
+	const already = "Hydra 1.0 is already being set up on this computer."
+	if e := hydraPress(t, a, "get"); e != already {
 		t.Errorf("a second click: %q", e)
+	}
+	if err := a.installHelper(context.Background(), func(string, int64, int64) {}); err == nil || err.Error() != already {
+		t.Errorf("copied from the host meanwhile: %v", err)
 	}
 	// Quitting names it, and an update doesn't wait for it.
 	if w := a.workNow().words(); !slices.Equal(w, []string{"Hydra 1.0 is being downloaded (what has come is kept for next time)"}) || len(a.inTheWay()) != 0 {
@@ -221,6 +225,11 @@ func TestHydrasDownloadGoesOnFromWhereItWasStopped(t *testing.T) {
 	if v := b.buildState().Helper; v.Get == nil || v.Get.State != "" || v.Get.Done != half {
 		t.Fatalf("opened again: %+v %+v", v, v.Get)
 	}
+	b.helper.installing = true // a copy from the host is under way
+	if e := hydraPress(t, b, "get"); e != already {
+		t.Errorf("downloaded while it's copied from the host: %q", e)
+	}
+	b.helper.installing = false
 	gh.set(func() { gh.hold, gh.asked = nil, nil })
 	if e := hydraPress(t, b, "get"); e != "" {
 		t.Fatal(e)

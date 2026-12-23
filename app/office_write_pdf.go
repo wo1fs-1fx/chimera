@@ -59,7 +59,7 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 		return err
 	}
 	if chromePath() == "" {
-		return nil, errors.New(noChromePDF + ". Write it as .docx or .html instead")
+		return nil, errors.New(noChromePDF + getChrome() + ". Write it as .docx or .html instead")
 	}
 	r, why := startPageRig(ctx, true)
 	if why != "" {

@@ -120,7 +120,7 @@ func (a *App) turntableBlender() (string, string) {
 	p := a.tools.Path("blender")
 	switch {
 	case p == "":
-		return "", "Blender isn't installed on this computer"
+		return "", "Blender isn't installed on this computer (Models → Browse has it)"
 	case !canSandbox():
 		return "", "this computer can't run Blender in a sandbox"
 	}

@@ -252,8 +252,7 @@ func (t *ToolScanner) List() []ToolInfo {
 		if isMac {
 			img.Note = "Download x/z-image-turbo (13 GB) in Models, or run ComfyUI."
 		} else {
-			img.Note = "Run ComfyUI with an image model. Ollama's image models are Mac-only for now."
-			img.GetURL = "https://www.comfy.org/download"
+			img.Note = "Get Z-Image Turbo in Models → Browse (for NVIDIA cards), or run ComfyUI with an image model."
 		}
 	}
 	out = append(out, img)
@@ -264,6 +263,9 @@ func (t *ToolScanner) List() []ToolInfo {
 		} else {
 			ti.Note = "Needs ComfyUI with " + word + " nodes, running on this computer."
 			ti.GetURL = "https://www.comfy.org/download"
+			if id == "mesh_gen" { // it has a row of its own (asset_tools.go)
+				ti.Note, ti.GetURL = "Get Hunyuan3D in Models → Browse, or run ComfyUI with 3D nodes.", ""
+			}
 		}
 		return ti
 	}
@@ -282,8 +284,7 @@ func (t *ToolScanner) List() []ToolInfo {
 	blender := ext["blender"]
 	blender.ID, blender.Name, blender.Label, blender.Lendable = "blender", "Blender", "Blender", true
 	if !blender.Have {
-		blender.GetURL = "https://www.blender.org/download/"
-		blender.Note = "Install Blender to let Chimera test and build Blender scripts here."
+		blender.Note = "Get Blender in Models → Browse, so Chimera can test and build Blender scripts here."
 	}
 	out = append(out, blender)
 	cu := ToolInfo{ID: "computer_use", Name: "Computer use", Lendable: false,
