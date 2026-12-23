@@ -1804,7 +1804,7 @@ window.addEventListener("pagehide", () => {
   try { fetch(`/api/edit3d/${encodeURIComponent(edit3d.id)}/close`, { method: "POST", keepalive: true, headers: { "X-Chimera": "1" } }); } catch { /* the window is going anyway */ }
 });
 
-const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`;
+const fmtBytes = (n) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} byte${n === 1 ? "" : "s"}`;
 const isPicFile = (f) => /^image\/(png|jpeg|webp|gif|avif|svg\+xml)$/.test(f.type);
 const attachEngine = () => engineFor($("#sel-model").value) || (typeof toolsEngine === "function" ? toolsEngine() : null); // or a model in Ollama with its tools (tools.js)
 const extOf = (p) => { const m = /\.([a-z0-9]{1,5})$/i.exec(p); return m ? m[1].toUpperCase() : "FILE"; };
@@ -3211,7 +3211,7 @@ function metaText(m) {
   if (m.device) {
     bits.push((m.local ? `Ran here with ${m.model}` : `Ran on ${deviceLabel(m.device, m.owner)} with ${m.model}`) + (m.think_level ? ` (thinking: ${m.think_level})` : ""));
   }
-  if (m.tokens && !told) bits.push(`${fmtNum(m.tokens)} tokens${m.tok_s ? ` at ${m.tok_s} per second` : ""}`);
+  if (m.tokens && !told) bits.push(`${fmtNum(m.tokens)} token${m.tokens === 1 ? "" : "s"}${m.tok_s ? ` at ${m.tok_s} per second` : ""}`);
   else if (m.tokens && m.tok_s) bits.push(`${m.tok_s} tokens per second`);
   // It made room (engine_compact.go): sent without earlier thinking and tool results, which the chat keeps.
   if (m.left_out) bits.push(`Sent ${m.prompt_tokens ? `${ctxNum(m.prompt_tokens)} tokens, ` : ""}without ${ctxNum(m.left_out)} of earlier thinking and tool results`);
@@ -3320,7 +3320,7 @@ function runWords(m) {
   const calls = toolCalls(m), did = calls ? plural(calls, "action") : "", rounds = m.rounds || [];
   const secs = rounds.reduce((n, r) => n + (r.think_s || 0), m.think_s || 0);
   const thinking = rounds.reduce((n, r) => n + (r.thinking || "").length, (m.thinking || "").length);
-  const tokens = m.tokens ? `${fmtNum(m.tokens)} tokens in total` : thinking ? `about ${fmtNum(Math.round(thinking / 4))} tokens of thinking` : "";
+  const tokens = m.tokens ? `${fmtNum(m.tokens)} token${m.tokens === 1 ? "" : "s"} in total` : thinking ? `about ${fmtNum(Math.round(thinking / 4))} tokens of thinking` : "";
   const title = secs >= 1 ? `Thought for ${fmtDur(secs)}` : did || "What it did";
   return { title, facts: [tokens, title === did ? "" : did].filter(Boolean).join(" · ") };
 }
@@ -7451,15 +7451,15 @@ function renderContext(e, preview) {
   const tooBig = !preview && used + 512 + room > most;
   const lo = tooBig && tools ? chatLeftOut(sees) : { thinking: 0, calls: 0, pictures: 0, all: 0 };
   if (e.ollama) { lo.all -= lo.thinking; lo.thinking = 0; }
-  const sends = used - lo.all, sums = tooBig && sends + 512 + room > most;
+  const sends = used - lo.all, sums = tooBig && sends + 512 + room > most && sumsAlone();
   const fit = lad ? ladderFit(lad, Math.min(sends, most) + 512 + room) : null;
   const win = fit ? fit.window : ctx, top = lad ? Math.max(win, most) : ctx;
   const shows = sends; // what the bar and the ring count: what the next message sends, a summary to come aside
   const left = win - shows - 512;
   const pct = Math.min(100, Math.round((100 * shows) / win));
   let cls = "", warn = "";
-  if (sums) { cls = "tight"; warn = `<span class="warn">Even without its earlier thinking and tool results, this chat (about ${ctxNum(sends)} as it's sent) leaves too little of ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here, for thinking and the answer: before your next message, Chimera sums up its middle. The messages stay here, and Undo brings them back.${lad || e.ollama ? "" : " Or raise Context."}</span>`; }
-  else if (preview && top - used - 512 < 1024) { cls = "full"; warn = `<span class="err">Too long for a ${ctxWordK(ctx)} window.</span>`; }
+  if (sums) { cls = "tight"; warn = `<span class="warn">Even without its earlier thinking and tool results, this chat (about ${ctxNum(sends)} as it's sent) leaves too little of ${ctxWordK(top)}, the most ${lad ? "this model" : esc(e.name)} holds here, for thinking and the answer: before your next message, Chimera sums up its middle. The messages stay here, and Undo brings them back.${lad || e.ollama ? "" : " Or give it a bigger window below."}</span>`; }
+  else if (top - sends - 512 < 1024) { cls = "full"; warn = `<span class="err">${preview ? "Too" : "This chat is too"} long for a window of ${ctxWordK(top)}.</span>`; }
   else if (left < 32768 && win >= top && ["high", "xhigh", "max"].includes(level)) { cls = "tight"; warn = `<span class="warn">On ${level === "max" ? "Max" : level === "xhigh" ? "xhigh" : "High"}, thinking alone can take tens of thousands of tokens.</span>`; }
   const shown = !drafted ? "" : drafted === 1 ? ` (the picture it'll be shown is counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens)` : ` (the ${drafted} pictures it'll be shown are counted, at up to ${ctxNum(e.picture_tokens || 0)} tokens each)`;
   const files = chat.files && chat.files.length ? `, plus notes on the files you attach${shown}` : "";
@@ -7613,6 +7613,15 @@ function compactPlan(k) {
   const c = chat.sess && chat.sess.compact, from = c && c.upto <= upto ? c.upto : 1;
   if (from >= upto) return { from, upto, tokens: 0, done: true };
   return { from, upto, tokens: spanTokens(els, from, upto, true) };
+}
+// sumsAlone says whether there's something for Chimera to sum up by itself before your next message, once a chat no
+// longer fits (compact.go's compactable): 2,000 tokens or more after its first message, without the replies' work, but
+// for results that go whole. A shorter chat goes as it is.
+function sumsAlone() {
+  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0);
+  if (!plan || plan.done) return false;
+  const whole = els.slice(1).flatMap((el) => el._m.rounds || []).flatMap((r) => r.calls || []).filter((c) => !c.error && STAYS_WHOLE.includes(c.name));
+  return spanTokens(els, 1, plan.upto, false) + whole.reduce((n, c) => n + Math.floor((c.result || "").length / 3), 0) >= 2 * COMPACT_LEAST;
 }
 // compactPick is what pressing Compact sums up (compact.go's compactPick, which decides): all but the newest two
 // exchanges, or one, while they're small beside the rest. Another model's chat always keeps its newest one: the

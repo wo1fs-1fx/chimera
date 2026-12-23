@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -485,6 +486,8 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		Chat *Session `json:"chat"`
 		Upto int      `json:"upto"` // 0: nothing worth summing up
 	}
+	jobs := chat(engine, 60)
+	jobs.Messages[1].Rounds[0].Calls[0] = ToolCall{ID: "c1", Name: "job_results", Args: json.RawMessage(`{}`), Result: words(9000)}
 	cases := []pick{
 		{"an engine's chat with two short exchanges at its end", chat(engine, 20000, 9000, 900, 800), 4},
 		{"its newest two too long to stay beside the rest", chat(engine, 9000, 5000, 5000, 3000), 6},
@@ -499,9 +502,11 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"a long one since it was compacted", with(chat(engine, 20000, 9000, 30000), &Compaction{Upto: 4, Len: 4}), 6},
 		{"a short one since it was compacted", with(chat(engine, 20000, 9000, 300), &Compaction{Upto: 4, Len: 4}), 0},
 		{"a run after each time it was compacted: what's summed up stays so", with(chat(engine, 20000, 9000, 5000), &Compaction{Upto: 4, Len: 4}), 6},
+		{"compacted to its end", with(chat(nil, 9000, 9000, 900), &Compaction{Upto: 6, Len: 6}), 0},
 		{"its newest two over 4,000 tokens, and small beside a long chat", chat(engine, 20000, 20000, 3000, 3000), 4},
 		{"its newest two under 4,000 tokens, though over a quarter of a short chat", chat(engine, 5000, 1500, 1500), 2},
 		{"next to nothing before its newest one", chat(engine, 300, 3000), 4},
+		{"jobs' answers, which go whole", jobs, 2},
 	}
 	for _, c := range cases {
 		upto := 0
@@ -535,7 +540,29 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 	if _, err := a.compactPick(cases[9].Chat, compactBy{asked: true, manual: true}); err == nil || !strings.Contains(err.Error(), "nothing new to sum up since it was last compacted") {
 		t.Errorf("pressed again at once: %v", err)
 	}
-	pageAgrees(t, "web_compact_test.js", cases)
+	// Whether Chimera sums anything up by itself before the next message, once a chat no longer fits: not an
+	// engine's few words with much work behind them, whose work is left out of what's sent first.
+	type told struct {
+		pick
+		Alone bool `json:"alone"`
+	}
+	var tells []told
+	for _, c := range cases {
+		next := *c.Chat
+		next.ID = a.sessions.New().ID
+		if next.Messages[len(next.Messages)-1].Status != "pending" {
+			next.Messages = append(slices.Clone(next.Messages), SessionMessage{Role: "user", Content: "And now?"}, SessionMessage{Role: "assistant", Status: "pending", GenID: "g1"})
+		}
+		if err := a.sessions.Save(&next); err != nil {
+			t.Fatal(err)
+		}
+		alone := a.compactable(next.ID, "g1") == nil
+		if want := (next.Start == nil || next.Start.Engine == "") && next.Compact == nil || c.Chat == jobs; alone != want {
+			t.Errorf("%s: something to sum up by itself: %v, want %v", c.What, alone, want)
+		}
+		tells = append(tells, told{c, alone})
+	}
+	pageAgrees(t, "web_compact_test.js", tells)
 }
 
 // Compacting by hand up to a place that's given sums up however little has come since the last summary, so long
