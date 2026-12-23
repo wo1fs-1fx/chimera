@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,17 @@ func savedPageOf(mark string) string {
 	}
 	b.WriteString("<table><tr><th>Name</th><th>Price</th></tr><tr><td>D1</td><td>$250</td></tr></table><ol><li>Start it</li><li>Lift<ul><li>slowly</li></ul></li></ol><img src=\"a.png\" alt=\"A digger\"><script>more()</script></body></html>\n")
 	return b.String()
+}
+
+// Browsers don't mind a table nobody closed.
+func TestATableNobodyClosed(t *testing.T) {
+	lines, all := wordsOfPage("<h1>Lifts</h1><table><tr><th>What<th>Cost<tr><td>Fuel<td>45<tr><td>Parts<td>130")
+	if want := []string{"# Lifts", "| What | Cost |", "| Fuel | 45 |", "| Parts | 130 |"}; !all || !slices.Equal(lines, want) {
+		t.Fatalf("%q", lines)
+	}
+	if lines, _ := wordsOfPage("<table><tr><td><h1>Lifts</h1><table><tr><td>a<td>1<tr><td>b<td>2"); !slices.Equal(lines, []string{"# Lifts", "| a | 1 |", "| b | 2 |"}) {
+		t.Fatalf("one in another: %q", lines)
+	}
 }
 
 // Asked what a page saved from a browser says, a model gets what it says, and its code when it asks for that.

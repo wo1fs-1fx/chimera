@@ -248,7 +248,7 @@ func (z *docZip) bookWords(ctx context.Context) (*docText, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		words := wordsOfPage(strings.ToValidUTF8(string(b), ""))
+		words, all := wordsOfPage(strings.ToValidUTF8(string(b), ""))
 		if len(words) == 0 {
 			continue
 		}
@@ -256,7 +256,7 @@ func (z *docZip) bookWords(ctx context.Context) (*docText, error) {
 		for _, l := range words {
 			out.add(l)
 		}
-		if out.full {
+		if out.full = out.full || !all; out.full {
 			break
 		}
 	}

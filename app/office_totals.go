@@ -80,8 +80,9 @@ func totalOff(rows [][]madeCell) *offTotal {
 	if at < 0 {
 		return nil
 	}
+	const most = 100 // columns looked at
 	if !alone {
-		for c, x := range rows[at] {
+		for c, x := range rows[at][:min(len(rows[at]), most)] {
 			if _, _, ok := x.amount(); !ok || x.kind == 'f' && !sumRe.MatchString(x.text) {
 				continue
 			}
@@ -96,7 +97,7 @@ func totalOff(rows [][]madeCell) *offTotal {
 		wide = max(wide, len(row))
 	}
 	var last *offTotal
-	for c := range wide {
+	for c := range min(wide, most) {
 		o, right := offBy(rows[:at], c, one)
 		if right {
 			return nil

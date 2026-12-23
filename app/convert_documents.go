@@ -216,7 +216,10 @@ func (c *converting) markdown(i int) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		md := htmlMarkdown(page)
+		md, all := pageMarkdown(page)
+		if !all {
+			return "", fmt.Errorf("`%s` holds more than can be worked on here", s.name)
+		}
 		if strings.TrimSpace(md) == "" {
 			return "", fmt.Errorf("`%s` has no words in it: a page that writes itself with a script shows them only in a browser, and .pdf prints it as it looks", s.name)
 		}
