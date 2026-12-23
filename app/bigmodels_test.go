@@ -1996,7 +1996,7 @@ func TestABigModelsCopyHasItsOwnFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.bigs.hold([]string{t7})() // the other one waits for its drive, and has no folder yet
+	a.bigs.hold([]string{t7}) // the other one waits for its drive, and has no folder yet
 	if err := a.bigs.Download("next", t7); err != nil {
 		t.Fatal(err)
 	}
