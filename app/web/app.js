@@ -9974,7 +9974,7 @@ document.addEventListener("mousedown", (e) => { const m = $("#menu"); if (m && !
 window.addEventListener("resize", closeMenu);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("#menu")) { closeMenu(); e.stopPropagation(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && view === "chat") { e.preventDefault(); $("#chat-search").focus(); $("#chat-search").select(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && view === "chat") { e.preventDefault(); if (!listShown()) setListShown(true); $("#chat-search").focus(); $("#chat-search").select(); }
 }, true);
 
 function togglePick(id) {

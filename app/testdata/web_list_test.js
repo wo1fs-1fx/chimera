@@ -64,6 +64,17 @@ function list() {
     await p.pick("Move up");
     same([p.chat.groups.map((g) => g.name), p.said], [["Work", "Home", "Trips"], ["Chimera isn't answering."]], "one that couldn't be moved says why");
   }
+
+  // ---------- Cmd-K with the list hidden: a box that isn't shown can't be typed in ----------
+  {
+    const line = app.split("\n").find((l) => l.includes('=== "k" && view === "chat"')), did = [];
+    if (!line) throw new Error("app.js has moved: no Cmd-K");
+    let shown = false;
+    const names = { e: { metaKey: true, key: "k", preventDefault() {} }, view: "chat", listShown: () => shown, setListShown: (on) => { shown = on; did.push("shown"); }, $: () => ({ focus: () => did.push(shown ? "typing" : "nothing"), select() {} }) };
+    const press = () => new Function(...Object.keys(names), line)(...Object.values(names));
+    press(); press();
+    same(did, ["shown", "typing", "typing"], "the list comes, and its search box is typed in");
+  }
   console.log(`${checks - fails}/${checks} list checks passed`);
   process.exit(fails ? 1 : 0);
 })();

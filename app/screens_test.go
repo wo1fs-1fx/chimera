@@ -77,6 +77,12 @@ func TestTheFoldersNotesFileFromSession(t *testing.T) {
 		t.Fatalf("the link's target changed: %q", got)
 	}
 
+	// One saved by an older editor isn't given to be changed: its é would be lost.
+	os.WriteFile(filepath.Join(other, "AGENTS.md"), []byte("Caf\xe9 Acme"), 0o600)
+	if code, b = notesCall(t, srv, "GET", p2, nil); code != 409 || !strings.Contains(string(b), "AGENTS.md is in an older text encoding") {
+		t.Fatalf("a file that isn't UTF-8: %d %s", code, b)
+	}
+
 	if code, _ = notesCall(t, srv, "PUT", path, map[string]string{"text": strings.Repeat("x", notesFileMax+1)}); code != 409 {
 		t.Fatalf("over 100 KB: %d", code)
 	}
