@@ -3949,6 +3949,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				continue
 			}
 		}
+		if part.badCall && rctx.Err() == nil && loop.mayRepeat() { // a call Ollama couldn't read: asked for again (ollama_slips.go)
+			rec := ToolRound{Thinking: part.thinking, Text: part.content, PickUp: badCallLine()}
+			emit(genEvent{Type: "round", Round: &rec})
+			extra = append(extra, roundMessagesWith(rec, pics)...)
+			rounds = append(rounds, rec)
+			sentEst += roundTokensWith(rec, pics)
+			status("Its call to one of its tools couldn't be read: asking for it again…")
+			continue
+		}
 		if failed != nil {
 			return *failed
 		}
@@ -4190,6 +4199,7 @@ type enginePart struct {
 	tokPerSec           float64
 	waitSecs, thinkSecs float64
 	tooLong             bool // Ollama refused the chat: it doesn't fit the window (askOllama)
+	badCall             bool // Ollama couldn't read the call it wrote (askOllama)
 }
 
 type engineCall struct {

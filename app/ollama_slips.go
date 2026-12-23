@@ -44,6 +44,7 @@ type ollamaLoop struct {
 	saw     int    // calls that went well and showed it something
 	file    string // the file it read last
 	claimed bool   // it was asked to do what it said it did
+	unread  int    // calls Ollama couldn't read that it was asked for again
 }
 
 type pastCall struct {
@@ -235,6 +236,37 @@ func emptyLine(names []string) string {
 	return emptyMark + ": if you called something, it isn't one of your tools. They are " + andList(names) + ". Call one of those, or answer the person in words.]"
 }
 
+// ---------- a call Ollama can't read ----------
+
+// badCallSay is Ollama giving up on a reply whose call it couldn't read: Gemma 4 12B wrote text:\"insurance<|"|>, and
+// all the person got was "repair failed to produce valid JSON arguments".
+var badCallSay = regexp.MustCompile(`(?i)invalid arguments in call to tool|(?:error|failed|failure) (?:to )?pars(?:e|ing)\b.{0,40}\btool[ _]call|tool[ _]call parsing failed|repair failed to produce`)
+
+func saysBadCall(s string) bool { return badCallSay.MatchString(s) }
+
+func badCallWords(spec EngineSpec) string {
+	return spec.Name + " wrote a call to one of its tools that couldn't be read. Write again, or pick another model."
+}
+
+const (
+	badCallMark = "[Chimera: your last call couldn't be read"
+	badCallMost = 2 // how many times a reply is asked for such a call again
+)
+
+// badCallLine asks for the call again.
+func badCallLine() string {
+	return badCallMark + ", so nothing was done: what you gave it wasn't valid JSON. Make that call again, with plain text in quotes.]"
+}
+
+// mayRepeat says whether a reply may be asked for a call that couldn't be read once more.
+func (l *ollamaLoop) mayRepeat() bool {
+	if l == nil || l.over() || l.unread >= badCallMost {
+		return false
+	}
+	l.unread++
+	return true
+}
+
 // ---------- a reply that says it can't look ----------
 
 // cantMark begins the line that tells a model it can look, after it said it can't without trying. The page knows it
@@ -280,7 +312,7 @@ var (
 
 	// Asked to change something, and having looked at the person's files, a reply is held to looser words: "I found
 	// your list and ticked off milk". claimMay is a sentence that tells of no such thing.
-	claimAsked = regexp.MustCompile(`(?i)\b(?:tick|(?:check|cross) off|add|append|insert|fix|correct|rename|change|update|delete|remove|move|copy|edit|replace|save|sort|mark|tidy|clean|rewrite)\b`)
+	claimAsked = regexp.MustCompile(`(?i)\b(?:tick|(?:check|cross) off|put|jot|undo|add|append|insert|fix|correct|rename|change|update|delete|remove|move|copy|edit|replace|save|sort|mark|tidy|clean|rewrite)\b`)
 	claimLoose = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?\b.*?|(?:is|are|was|were|(?:has|have) been)\s+(?:now\s+)?(?:successfully\s+)?)\b(ticked|(?:checked|crossed) off|marked|renamed|moved|deleted|removed|saved|created|updated|edited|changed|added|replaced|corrected|fixed|rewrote|rewritten|copied)\b`)
 	claimCode  = regexp.MustCompile("(?s)```.*?(?:```|$)")
 	claimMay   = regexp.MustCompile(`(?i)\b(?:not|never|nothing|unable|would|could|should|can|cannot|will|if|once|before|unless)\b|n['’]t\b|['’]ll\b`)
@@ -376,6 +408,56 @@ func onItsOwnLine(old []byte, content string) string {
 func givesAllOfIt(old []byte, content string) bool {
 	was, now := strings.TrimSpace(strings.ReplaceAll(string(old), "\r\n", "\n")), strings.TrimSpace(strings.ReplaceAll(content, "\r\n", "\n"))
 	return strings.Contains(was, "\n") && strings.HasPrefix(now, was+"\n")
+}
+
+// indentSpan is where the lines of find stand in text, once, with other spaces in front of them than find gives, and put
+// with its lines moved as the file's are: small models put a space in front of a list's lines.
+func indentSpan(text, find, put string) (span [2]int, moved string, ok bool) {
+	want := strings.Split(strings.Trim(find, "\r\n"), "\n")
+	lines := strings.SplitAfter(text, "\n")
+	bare := func(l string) string { return strings.TrimSpace(l) }
+	if bare(want[0]) == "" {
+		return span, "", false
+	}
+	at := 0
+	for i := 0; i+len(want) <= len(lines); i++ {
+		if n := len(want); slices.EqualFunc(lines[i:i+n], want, func(a, b string) bool { return bare(a) == bare(b) }) {
+			if ok {
+				return span, "", false // twice
+			}
+			got := make([]string, n)
+			for k, l := range lines[i : i+n] {
+				got[k] = strings.TrimRight(l, "\r\n")
+			}
+			size := len(strings.Join(lines[i:i+n], ""))
+			span, ok = [2]int{at, at + size - (len(lines[i+n-1]) - len(got[n-1]))}, true
+			end := "\n"
+			if strings.Contains(text, "\r\n") {
+				end = "\r\n"
+			}
+			for k := range want {
+				want[k] = strings.TrimRight(want[k], "\r")
+			}
+			moved = strings.Join(reindented(strings.Split(strings.ReplaceAll(strings.Trim(put, "\r\n"), "\r\n", "\n"), "\n"), want, got), end)
+		}
+		at += len(lines[i])
+	}
+	return span, moved, ok
+}
+
+// readsNow is how the lines an edit changed read now, so a model sees what it did and what it left: told only that a
+// line was changed, Qwen3 4B said it had ticked off milk and eggs where it had ticked off milk.
+func readsNow(text string, from, until int) string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	from, until = max(from-2, 1), min(until+1, len(lines))
+	if from > until || until-from > 14 {
+		return ""
+	}
+	now := strings.Join(lines[from-1:until], "\n")
+	if len(now) > 1500 {
+		return ""
+	}
+	return fmt.Sprintf("\nLines %d to %d read now:\n```\n%s\n```", from, until, now)
 }
 
 // countWithScript is a line after a table in the chat's folder that has a script open it for sums and counts: a small

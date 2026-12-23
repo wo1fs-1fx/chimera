@@ -113,6 +113,11 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if len(spans) == 0 {
 		spans, loose = looseSpans(text, find), true
 	}
+	if len(spans) == 0 && ts.inOllama { // or with other spaces in front of its lines (ollama_slips.go)
+		if s, p, ok := indentSpan(text, find, put); ok {
+			spans, put, loose = [][2]int{s}, p, false
+		}
+	}
 	if len(spans) == 0 {
 		if near := nearLines(text, find); near != "" {
 			return fmt.Sprintf("old_string isn't in `%s`. %s", rel, near), "Couldn't change " + shownP + ": what to change isn't there", true
@@ -181,6 +186,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 		out += " (old_string matched once the spaces at the ends of its lines were left out.)"
 	}
 	out += ts.keptWords(kept)
+	if ts.inOllama && len(spans) == 1 && put != "" {
+		out += readsNow(newText, from, until)
+	}
 	return out, fmt.Sprintf("Changed %s (%s)", shownP, places), false
 }
 

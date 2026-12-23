@@ -415,6 +415,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		{"Tick off milk and eggs on my shopping list.", "I've found your shopping list and updated it. Here's what I did:", "updated"},
 		{"Tick off milk and eggs on my shopping list.", "I located your list at `~/Documents/Home/shopping.md` and ticked off both milk and eggs.", "ticked"},
 		{"Fix the typos in my letter", "The three typos are now corrected.", "corrected"},
+		{"Put what I need for the soup on my shopping list.", "I've added the ingredients for the lentil soup to your shopping list: 200g red lentils, 1 onion.", "added"},
 		{"Add stamps to my list", "I've added stamps to your list. Here it is:\n\n```\nmilk\nstamps\n```", "added"},
 		{"Add stamps to my list", "Here's how it would look:\n\n```\nI added stamps\n```\nShall I save it?", ""},
 		{"Add stamps to my list", "Your list already has stamps on it.", ""},
@@ -539,5 +540,78 @@ func TestWhatSmallModelsLeaveOut(t *testing.T) {
 		if res, _, _, _ := b.call("read_file", `{"path": "`+p+`"}`); strings.Contains(res, "run_script") {
 			t.Errorf("%s: %s", p, res)
 		}
+	}
+}
+
+// An edit whose lines have other spaces in front than the file's is made with the file's, and a small model is shown
+// how what it changed reads now.
+func TestAnEditWithOtherSpacesInFront(t *testing.T) {
+	list := "# Shopping\n\n- [ ] milk\n- [ ] eggs\n- [ ] bread\n"
+	for _, c := range []struct{ text, find, put, want string }{
+		{list, " - [ ] milk\n - [ ] eggs", " - [x] milk\n - [x] eggs", "# Shopping\n\n- [x] milk\n- [x] eggs\n- [ ] bread\n"},
+		{list, "\n  - [ ] eggs\n", "  - [x] eggs\n  - [ ] tea\n", "# Shopping\n\n- [ ] milk\n- [x] eggs\n- [ ] tea\n- [ ] bread\n"},
+		{"def f():\n    if x:\n        go()\n    return\n", "if x:\n    go()", "if x and y:\n    go()\n    stop()", "def f():\n    if x and y:\n        go()\n        stop()\n    return\n"},
+		{"a\r\n  b\r\nc", "b", "d\ne", "a\r\n  d\r\n  e\r\nc"},
+		{"- a\n- b\n  - a\n", " - a", " - c", ""},    // twice
+		{list, " - [ ] jam", " - [x] jam", ""},       // not there
+		{list, "  \n - [ ] milk", " - [x] milk", ""}, // begins with an empty line
+	} {
+		s, put, ok := indentSpan(c.text, c.find, c.put)
+		if ok != (c.want != "") {
+			t.Errorf("%q in %q: %v", c.find, c.text, ok)
+		} else if ok && c.text[:s[0]]+put+c.text[s[1]:] != c.want {
+			t.Errorf("%q in %q gave %q", c.find, c.text, c.text[:s[0]]+put+c.text[s[1]:])
+		}
+	}
+	b := newDeskBench(t)
+	b.put("Documents/Chimera/My chat/shopping.md", list)
+	change := `{"path": "shopping.md", "old_string": " - [ ] milk\n - [ ] eggs", "new_string": " - [x] milk\n - [ ] eggs"}`
+	if res, _, bad, _ := b.call("edit_file", change); !bad || !strings.Contains(res, "old_string isn't in `shopping.md`") {
+		t.Fatalf("an engine's: %s", res)
+	}
+	b.ts.inOllama = true
+	res, _, bad, _ := b.call("edit_file", change)
+	if bad || b.read("Documents/Chimera/My chat/shopping.md") != strings.Replace(list, "[ ] milk", "[x] milk", 1) || !strings.HasSuffix(res, "\nLines 1 to 5 read now:\n```\n# Shopping\n\n- [x] milk\n- [ ] eggs\n- [ ] bread\n```") {
+		t.Errorf("a small model's: %s\n%q", res, b.read("Documents/Chimera/My chat/shopping.md"))
+	}
+	if got := readsNow(strings.Repeat("a line\n", 40), 2, 30); got != "" {
+		t.Errorf("a long change is shown: %s", got)
+	}
+}
+
+// A call Ollama can't read ends no reply: it's asked for again, twice at most, and then the reply says so in words.
+func TestACallOllamaCantReadIsAskedForAgain(t *testing.T) {
+	for words, want := range map[string]bool{
+		"invalid arguments in call to tool \"search_files\": invalid character '\\\\' looking for beginning of value\nrepair failed to produce valid JSON arguments": true,
+		"error parsing tool call: raw='{\"path\": \"a', err=unexpected end of JSON input":                                                                            true,
+		"failed to parse tool call":         true,
+		"model requires more system memory": false,
+		"this model doesn't support tools":  false,
+		"parsing the request failed":        false,
+	} {
+		if got := saysBadCall(words); got != want {
+			t.Errorf("%v for %q", got, words)
+		}
+	}
+	unread := toolsReply{status: 500, err: `invalid arguments in call to tool "search_files": invalid character 'x' looking for beginning of value`}
+	halfway := toolsReply{lines: []map[string]any{{"message": map[string]any{"role": "assistant", "content": "Let me look."}, "done": false}, {"error": "error parsing tool call: raw='{', err=unexpected end of JSON input"}}}
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"notes.md": "Insurance renews on 14 February.\n"})
+	ask := chatReq{Message: "When does my insurance renew?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
+	o.next(unread, halfway, callsTool("search_files", `{"text": "insurance"}`), says("On 14 February."))
+	_, reply := send(ask)
+	reqs, _, left := o.got()
+	if left != 0 || reply.Content != "On 14 February." || reply.Status != "" || reply.Error != "" || len(reply.Rounds) != 3 || !strings.HasPrefix(reply.Rounds[0].PickUp, badCallMark) || reply.Rounds[1].Text != "Let me look." {
+		t.Fatalf("%d left: %s", left, mustJSON(reply))
+	}
+	m := msgsOf(reqs[1])
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != badCallLine() {
+		t.Errorf("how it was asked for: %s", mustJSON(m[len(m)-1]))
+	}
+	o.next(unread, unread, unread, says("not asked for"))
+	_, reply = send(ask)
+	if _, _, left = o.got(); left != 1 || reply.Error != "tiny:4b wrote a call to one of its tools that couldn't be read. Write again, or pick another model." {
+		t.Errorf("%d left: %s", left, mustJSON(reply))
 	}
 }
