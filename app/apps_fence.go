@@ -65,15 +65,17 @@ func (r *appRun) macRules(net string) string {
 	case "open":
 		b.WriteString("\n(allow network*)")
 	case "this computer":
-		// Reaching out and being reached are ruled apart: "local ip" alone would let it out to the internet too.
-		b.WriteString("\n(allow network-outbound (remote ip \"localhost:*\"))\n(allow network-bind (local ip \"localhost:*\"))\n(allow network-inbound (local ip \"localhost:*\"))")
+		b.WriteString("\n(allow network* (remote ip \"localhost:*\"))\n(allow network* (local ip \"localhost:*\"))")
 	}
 	if net == "open" || net == "this computer" {
-		b.WriteString("\n(deny network-outbound")
+		b.WriteString("\n(deny network*")
 		for _, p := range r.c.ts.app.ownPorts() { // Chimera's own interface and hub, whatever else
-			fmt.Fprintf(&b, " (remote ip \"localhost:%d\")", p)
+			fmt.Fprintf(&b, " (remote ip \"localhost:%d\") (local ip \"localhost:%d\")", p, p)
 		}
 		b.WriteString(")")
+	}
+	if net == "this computer" { // the two above let it out to the internet too: "local" is this end of any connection
+		b.WriteString("\n(deny network-outbound (require-not (remote ip \"localhost:*\")))")
 	}
 	if r.a.Effect != appOpens {
 		b.WriteString("\n(deny appleevent-send)\n(deny process-exec* (literal \"/usr/bin/open\") (literal \"/usr/bin/osascript\") (literal \"/usr/bin/pbcopy\") (literal \"/usr/bin/pbpaste\") (literal \"/usr/sbin/screencapture\") (literal \"/usr/bin/security\"))" +

@@ -38,7 +38,6 @@ type appCard struct {
 	Name    string             `json:"name"`    // the app's, as people know it
 	What    string             `json:"what"`    // what it is, in a few words
 	Own     string             `json:"own"`     // what of the person's work it keeps: "boards"
-	Get     string             `json:"get"`     // how a person gets it
 	Find    map[string]appFind `json:"find"`    // by system: mac, linux, windows
 	Version string             `json:"version"` // a file its version stands in, when it has no Info.plist
 	Program bySystem           `json:"program"` // what Chimera starts
@@ -237,7 +236,7 @@ func (c *appCard) check() error {
 		return fmt.Errorf("%q is the name of one of Chimera's own tools", c.ID)
 	}
 	c.Name, c.What = cleanNoteText(c.Name, true), cleanNoteText(c.What, true)
-	c.Own, c.Get = cleanNoteText(c.Own, true), cleanNoteText(c.Get, true)
+	c.Own = cleanNoteText(c.Own, true)
 	if c.Name == "" || len([]rune(c.Name)) > 40 {
 		return errors.New(`"name" has to be the app's name, up to 40 characters`)
 	}
@@ -298,7 +297,7 @@ func (c *appCard) check() error {
 		}
 	}
 	for _, n := range c.Needs {
-		if err := c.marksOK("needs", n.Path, nil); err != nil {
+		if err := c.marksOK("needs", n.Path, nil, false); err != nil {
 			return err
 		}
 		for _, a := range n.For {
@@ -311,7 +310,7 @@ func (c *appCard) check() error {
 		if !envNameRe.MatchString(k) {
 			return fmt.Errorf("%q can't be the name of a setting in env", k)
 		}
-		if err := c.marksOK("env", v, nil); err != nil {
+		if err := c.marksOK("env", v, nil, false); err != nil {
 			return err
 		}
 	}
@@ -377,11 +376,11 @@ func (c *appCard) checkAction(a *appAction, before []appAction) error {
 		return fmt.Errorf(`the action %q makes a "new" file: a name with its ending, like "{board}.png"`, a.Name)
 	}
 	for _, arg := range c.runOf(a) {
-		if arg.If != "" && !a.takes(strings.TrimPrefix(arg.If, "!")) {
+		if arg.If != "" && !c.given(strings.TrimPrefix(arg.If, "!"), a, a.Run == nil) {
 			return fmt.Errorf("the action %q has an argument if %q, which it doesn't take", a.Name, arg.If)
 		}
 		for _, s := range append(slices.Clone(arg.Args), arg.Text) {
-			if err := c.marksOK("run", s, a); err != nil {
+			if err := c.marksOK("run", s, a, a.Run == nil); err != nil {
 				return err
 			}
 		}
@@ -391,7 +390,7 @@ func (c *appCard) checkAction(a *appAction, before []appAction) error {
 		if err := json.Unmarshal(send, &v); err != nil {
 			return fmt.Errorf("what the action %q sends isn't JSON", a.Name)
 		}
-		if err := c.checkSend(v, a); err != nil {
+		if err := c.checkSend(v, a, len(a.Send) == 0); err != nil {
 			return err
 		}
 	}
@@ -402,13 +401,13 @@ func (c *appCard) checkAction(a *appAction, before []appAction) error {
 }
 
 // checkSend looks through what an action sends for names there aren't.
-func (c *appCard) checkSend(v any, a *appAction) error {
+func (c *appCard) checkSend(v any, a *appAction, shared bool) error {
 	switch x := v.(type) {
 	case string:
-		return c.marksOK("send", x, a)
+		return c.marksOK("send", x, a, shared)
 	case []any:
 		for _, e := range x {
-			if err := c.checkSend(e, a); err != nil {
+			if err := c.checkSend(e, a, shared); err != nil {
 				return err
 			}
 		}
@@ -416,12 +415,12 @@ func (c *appCard) checkSend(v any, a *appAction) error {
 		for k, e := range x {
 			if k == "if" {
 				s, _ := e.(string)
-				if !a.takes(strings.TrimPrefix(s, "!")) {
+				if !c.given(strings.TrimPrefix(s, "!"), a, shared) {
 					return fmt.Errorf("the action %q sends something if %q, which it doesn't take", a.Name, s)
 				}
 				continue
 			}
-			if err := c.checkSend(e, a); err != nil {
+			if err := c.checkSend(e, a, shared); err != nil {
 				return err
 			}
 		}
@@ -429,14 +428,20 @@ func (c *appCard) checkSend(v any, a *appAction) error {
 	return nil
 }
 
+// given says whether an action can be given a parameter where the card names it: one it takes, or, in a "run" or
+// "send" the card's actions share, one another of them takes (which this one never gets, so it's left out).
+func (c *appCard) given(name string, a *appAction, shared bool) bool {
+	return a != nil && (a.takes(name) || shared && c.param(name) != nil)
+}
+
 // marksOK says whether every {name} in a text is one of the action's parameters or a mark of Chimera's, and that no
 // parameter is a part of a path: a name like "../x" would lead out of the folder it's put after.
-func (c *appCard) marksOK(where, s string, a *appAction) error {
+func (c *appCard) marksOK(where, s string, a *appAction, shared bool) error {
 	for _, m := range cardMarkRe.FindAllStringSubmatch(s, -1) {
-		if a != nil && a.takes(m[2]) && m[0] != s && strings.ContainsAny(s, `/\`) && !strings.Contains(s, "://") {
+		if c.given(m[2], a, shared) && m[0] != s && strings.ContainsAny(s, `/\`) && !strings.Contains(s, "://") {
 			return fmt.Errorf("the action %q puts %s in a path in its %q: {new} is the path for a new file", a.Name, m[0], where)
 		}
-		if m[1] == "" && (slices.Contains(cardMarks, m[2]) || a != nil && a.takes(m[2])) {
+		if m[1] == "" && (slices.Contains(cardMarks, m[2]) || c.given(m[2], a, shared)) {
 			continue
 		}
 		if a != nil {

@@ -72,7 +72,8 @@ near 500 bytes. It also names a field of the card that Chimera doesn't know, whi
 | `seconds` | How long a call may take (120) |
 | `params`, `actions` | Below |
 
-`run`, `send`, `answer` and `seconds` may stand in an action too, for that one.
+`run`, `send`, `answer` and `seconds` may stand in an action too, for that one. In the card's own, what names a
+parameter an action doesn't take is left out for that action.
 
 ### Parameters
 

@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -50,6 +51,7 @@ type appCall struct {
 // appVal is a parameter's value.
 type appVal struct {
 	text  string    // as an argument, or in a file's name
+	name  string    // pick: what it's called in the app's list
 	json  any       // as the app gets it in JSON
 	files []appFile // file, files, and those named in a list
 	shown string    // in a question: “Trip to Lisbon”, 5 cards, lease.pdf
@@ -79,6 +81,7 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if words, shown := c.pick(ctx); words != "" {
 		return words, did + ": " + shown, true
 	}
+	did = name + ", " + c.act.Name + c.about() // the one of a list by its own name now
 	how, err := c.permit(ctx)
 	if err != nil {
 		return err.Error(), did + whyShown(err), true
@@ -90,7 +93,7 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	said := c.do(ctx, c.act)
 	leave()
 	if how != "" {
-		c.ts.did(did, how, !said.ok)
+		c.ts.did(did+c.sent(), how, !said.ok)
 	}
 	if !said.ok {
 		return c.wrong(said), did + ": it didn't work", true
@@ -110,25 +113,48 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	return words, did + shown, false
 }
 
-// about is what a call is about, for the page: its first text or file.
+// about is what a call is about, for the page: its first text or file, and who it's for.
 func (c *appCall) about() string {
+	what, to := "", ""
 	for _, p := range c.card.Params {
-		if v, ok := c.vals[p.Name]; ok && c.act.takes(p.Name) {
-			switch {
-			case len(v.files) == 1:
-				return " `" + v.files[0].name + "`"
-			case len(v.files) > 1:
-				return " " + countOf(len(v.files), "file", "files")
-			case p.Type == "text" || p.Type == "pick":
-				said := " `" + strings.ReplaceAll(shortLine(v.text, 60), "`", "'") + "`"
-				if p.Name == "to" {
-					said = " to" + said
-				}
-				return said
+		v, ok := c.vals[p.Name]
+		if !ok || !c.act.takes(p.Name) {
+			continue
+		}
+		said := ""
+		switch {
+		case len(v.files) == 1:
+			said = " `" + v.files[0].name + "`"
+		case len(v.files) > 1:
+			said = " " + countOf(len(v.files), "file", "files")
+		case p.Type == "text" || p.Type == "pick":
+			said = v.text
+			if v.name != "" {
+				said = v.name
 			}
+			said = " `" + strings.ReplaceAll(shortLine(said, 60), "`", "'") + "`"
+		}
+		if p.Name == "to" {
+			to = " to" + said
+		} else if what == "" {
+			what = said
 		}
 	}
-	return ""
+	return what + to
+}
+
+// sent are the files a call sent somewhere, for the list of what was done (engine_tools_desk_log.go).
+func (c *appCall) sent() string {
+	var names []string
+	for _, p := range c.card.Params {
+		for _, f := range c.vals[p.Name].files {
+			names = append(names, f.name)
+		}
+	}
+	if c.act.Effect != appSends || len(names) < 2 {
+		return ""
+	}
+	return " (" + strings.Join(names, ", ") + ")"
 }
 
 // ---------- what the model asks for ----------
@@ -343,7 +369,7 @@ func snake(k string) string {
 // word more (read_board).
 func (c *appCard) actionLike(s string) *appAction {
 	n := strings.Trim(snake(strings.Trim(s, "`\"' .")), "_")
-	n = strings.TrimPrefix(strings.TrimPrefix(n, strings.ReplaceAll(c.ID, "-", "_")), "_")
+	n = strings.TrimLeft(strings.TrimPrefix(n, strings.ReplaceAll(c.ID, "-", "_")), "_.:/")
 	if n == "" || len(n) > 60 {
 		return nil
 	}
@@ -723,7 +749,7 @@ func (c *appCall) pick(ctx context.Context) (words, shown string) {
 			return fmt.Sprintf("Nothing was done: %s gives no way to name %q.", c.card.Name, shortLine(v.text, 40)), "it couldn't be named"
 		}
 		name := rowWord(hit[0], ans.By[0])
-		c.vals[p.Name] = appVal{text: key, json: key, shown: inQuotes(name, 60), more: cleanNoteText(ans.line(ans.Shown, hit[0]), true)}
+		c.vals[p.Name] = appVal{text: key, name: name, json: key, shown: inQuotes(name, 60), more: cleanNoteText(ans.line(ans.Shown, hit[0]), true)}
 	}
 	return "", ""
 }
@@ -829,8 +855,9 @@ func (c *appCall) permit(ctx context.Context) (how string, err error) {
 		if ts.webRead() {
 			ask.Lines = append(ask.Lines, "This chat has read pages from the web, which can hold words meant to steer a model: send it only if you asked for that.")
 		}
-		// No kind: it's asked every time. A no is for exactly this.
-		return ts.allow(ctx, Grant{What: ask.Title + "\n" + strings.Join(ask.Lines, "\n") + "\n" + ask.Code}, ask)
+		// No kind: it's asked every time. A no is for exactly this, which the sum stands for.
+		sum := sha256.Sum256([]byte(ask.Title + "\n" + strings.Join(ask.Lines, "\n") + "\n" + ask.Code))
+		return ts.allow(ctx, Grant{What: fmt.Sprintf("%s, %s%s%s, %x", card.Name, a.Name, c.about(), c.sent(), sum[:4])}, ask)
 	}
 	ask.Lines = append(ask.Lines, c.asideLines()...)
 	ask.Chat = card.Name + ": " + a.What + ", without asking again"

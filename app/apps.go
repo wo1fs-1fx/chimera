@@ -454,7 +454,11 @@ func globPlain(p string) string {
 // folders a model's own tools may have put it in.
 func neverApp(p, dataDir string) bool {
 	home := homeReal()
-	for _, d := range []string{"/private/tmp", "/tmp", "/private/var", "/var", filepath.Join(home, "Downloads"), filepath.Join(home, "Library"), filepath.Join(home, "Documents", "Chimera"), filepath.Join(home, "Chimera"), dataDir} {
+	never := []string{"/private/tmp", "/tmp", "/private/var", "/var", dataDir}
+	if inDirFold(home, p) {
+		never = []string{filepath.Join(home, "Downloads"), filepath.Join(home, "Library"), filepath.Join(home, "Documents", "Chimera"), filepath.Join(home, "Chimera"), dataDir}
+	}
+	for _, d := range never {
 		if d != "" && inDirFold(d, p) {
 			return true
 		}
