@@ -46,7 +46,7 @@ type bigLooked struct {
 // bigPageBuild is one build of the model on a page: its parts, the first one first.
 type bigPageBuild struct {
 	Name  string `json:"name"`
-	Bytes int64  `json:"bytes"`
+	Bytes int64  `json:"bytes"` // of its parts, and on the page of all it takes
 	stem  string
 	files []bigFileSpec
 }
@@ -516,7 +516,11 @@ func (b *BigModels) looked(p bigPage, m *bigModel, pick bigPageBuild, all []bigP
 	if p.Rev != "" {
 		page = "https://huggingface.co/" + p.Repo + "/tree/" + url.PathEscape(p.Rev)
 	}
-	return bigLooked{Card: c, Page: page, Build: pick.Name, Builds: all}, nil
+	builds := slices.Clone(all)
+	for i := range builds { // what goes beside this one goes beside the others too
+		builds[i].Bytes += m.bytes() - pick.Bytes
+	}
+	return bigLooked{Card: c, Page: page, Build: pick.Name, Builds: builds}, nil
 }
 
 // lookedAnother says whether a page somebody has looked at gave that id to another model: a card's Download goes by it.

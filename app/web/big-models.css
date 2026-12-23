@@ -6,6 +6,11 @@
 .cat .cname .cmeta.big-line { color: var(--pewter); font-size: 12.5px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .own .big-line, .own .big-said { color: var(--pewter); font-size: 12.5px; line-height: 1.5; margin-top: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .big-line .err { color: var(--brick); }
+/* One from a page on Hugging Face, under the form: its name may be long, and there's a choice of builds */
+#big-look { margin-top: 12px; }
+#big-look .cname b { white-space: normal; overflow-wrap: anywhere; }
+.big-builds { width: fit-content; max-width: 100%; margin-top: 8px; }
+.big-builds select { min-width: 0; max-width: 100%; }
 .own.big .pull-bar { display: block; margin-top: 6px; max-width: 420px; }
 .own.big .own-main .sub { overflow-wrap: anywhere; }
 #big-form { margin-top: 18px; }

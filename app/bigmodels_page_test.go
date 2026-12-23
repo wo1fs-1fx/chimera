@@ -342,7 +342,7 @@ func TestALookAtAPageOnHuggingFace(t *testing.T) {
 	for _, b := range l.Builds {
 		names = append(names, fmt.Sprintf("%s %d", b.Name, b.Bytes/1e9))
 	}
-	if l.Build != "IQ3_S" || !slices.Equal(names, []string{"IQ2_S 26", "IQ3_S 39", "Q4_K_M 94", "Q8_0 188"}) || l.Page != kolibriPage {
+	if l.Build != "IQ3_S" || !slices.Equal(names, []string{"IQ2_S 28", "IQ3_S 41", "Q4_K_M 96", "Q8_0 190"}) || l.Page != kolibriPage {
 		t.Errorf("%s of %q on %s", l.Build, names, l.Page)
 	}
 	if c := l.Card; c.ID != "kolibri-90b" || c.Name != "Kolibri 90B" || c.Fit != "comfortable" || c.Licence != "Apache 2.0" || c.Repo != kolibriPage || c.Bytes != 39e9+9e8+2e9 ||

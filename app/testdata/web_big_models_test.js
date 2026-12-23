@@ -22,15 +22,16 @@ const helpers = [line("const esc = "), line("const gb = "), line("const fmtGB = 
 
 const els = {}, toasts = [], calls = [], asked = [], dialogs = [];
 let answer = true, reply = {}, drives = 0;
-const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", textContent: "", addEventListener: () => {}, focus: () => {}, classList: { toggle: () => {} } });
+const hears = {}; // what the page does on an event: "click", "#big-path input"
+const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", textContent: "", addEventListener: (ev, f) => { hears[`${q} ${ev}`] = f; }, focus: () => {}, classList: { toggle: () => {} } });
 const env = {
-  $: el, $$: () => [], document: { addEventListener: () => {} }, confirm: (words) => { asked.push(words); return answer; },
+  $: el, $$: () => [], document: { addEventListener: (ev, f) => { hears[ev] = f; } }, confirm: (words) => { asked.push(words); return answer; },
   setHTML: (e, h) => { e.html = h; }, setText: (e, w) => { e.textContent = String(w); }, setProp: (e, n, v) => { e[n] = v; },
   toast: (m, bad) => toasts.push([m, !!bad]), renderModels: () => {}, loadDrives: () => { drives++; }, driveDialog: (html, ok) => dialogs.push([html, ok]),
   api: async (method, url, body) => { calls.push([method, url, body]); return typeof reply === "function" ? reply(method, url) : reply; },
 };
 const page = new Function(...Object.keys(env), `let S = null;\n${helpers}\n${web("big-models.js")}
-return { setS: (v) => { S = v; }, renderBigModels, bigCard, bigOwned, bigOwnedRest, bigModelsEnded, bigLine, bigLeft, bigRate, bigGB, bigPct, bigGet, bigRemove, bigClick, bigCopyBtn };`)(...Object.values(env));
+return { setS: (v) => { S = v; }, look: () => bigLook, renderBigModels, bigCard, bigOwned, bigOwnedRest, bigModelsEnded, bigLine, bigLeft, bigRate, bigGB, bigPct, bigGet, bigRemove, bigClick, bigCopyBtn, bigAdd, bigIsPage };`)(...Object.values(env));
 
 let fails = 0, checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) { fails++; console.log("FAIL:", what); } };
@@ -173,6 +174,62 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   eq((await remove({ state: "stopped", done: 5000000000 }, [], { name: "Qwen 4 35B", freed: 5000000000 }))[0], "Remove Qwen 4 35B? The 5.0 GB that came is deleted.", "half a download");
   answer = false;
   eq((await remove({ state: "stopped" }, [], {})).slice(1), [undefined, undefined], "no: nothing happens");
+
+  // A model's page on Hugging Face: its card under the form, with a choice of its builds.
+  for (const [s, want] of [["https://huggingface.co/a/b", true], ["hf.co/a/b:Q4", true], ["acme/Kolibri-90B-GGUF", true], ["/Volumes/Fast/a.gguf", false], ["~/a.gguf", false], ["models/a.gguf", false], ["C:\\Models\\a.gguf", false], ["./a/b", false]]) eq(page.bigIsPage(s), want, `a page: ${s}`);
+  const l = { page: "acme/Kolibri-90B-GGUF", build: "IQ3_S", builds: [{ name: "IQ2_S", bytes: 26e9 }, { name: "IQ3_S", bytes: 39e9 }, { name: "Q8 <b>", bytes: 188e9 }],
+    card: { id: "kolibri-90b", name: "Kolibri <90B>", about: "Takes 42 GB on your drive.", repo: "acme/Kolibri-90B-GGUF", bytes: 41900000000, licence: "Apache <2>", fit: "comfortable", tok_s: 18.6 } };
+  const state = (rows) => page.setS({ big_models: real.mac24, big_rows: rows || [], engines: [], device: { info: { os: "macOS" } } });
+  const drawn = () => { page.renderBigModels(); return els["#big-look"].html; };
+  state(); calls.length = toasts.length = asked.length = 0;
+  ok(drawn() === "" && els["#big-look"].hidden, "nothing under the form at first");
+  let meanwhile;
+  reply = () => { meanwhile = [els["#big-said"].textContent, els["#big-add"].disabled, els["#big-look"].html]; return { name: l.card.name, look: l }; };
+  await page.bigAdd("  https://huggingface.co/acme/Kolibri-90B-GGUF ");
+  eq([calls[0], meanwhile, els["#big-add"].disabled, els["#big-said"].textContent, toasts.length], [["POST", "/api/big-models/add", { path: "https://huggingface.co/acme/Kolibri-90B-GGUF", build: "", anyway: false }], ["Looking at the page, and at how its model would do here…", true, ""], false, "", 0], "a look at a page");
+  h = els["#big-look"].html;
+  ok(!els["#big-look"].hidden && words(h).startsWith("Kolibri &lt;90B&gt; Takes 42 GB on your drive. Apache &lt;2&gt; Build IQ2_S, 26 GB IQ3_S, 39 GB Q8 &lt;b&gt;, 188 GB 42 GB Fits well about 19 tokens/s here acme/Kolibri-90B-GGUF Download"), `its card: ${words(h)}`);
+  ok(h.includes('<option value="IQ3_S" selected>') && count(h, " selected") === 1 && h.includes('data-big="get" data-big-id="kolibri-90b"') && !h.includes("<b>\"") && !h.includes(" disabled"), `the one that does best is picked: ${h}`);
+  eq(els["#bigs"].html, draw(real.mac24), "the four stay as they are");
+  // Another build of it, picked there.
+  reply = () => { meanwhile = els["#big-look"].html; return { look: { ...l, build: "IQ2_S", card: { ...l.card, id: "kolibri-90b-2" } } }; };
+  calls.length = 0;
+  hears.change({ target: { closest: (q) => (q === "[data-big-build]" ? { value: "IQ2_S" } : null) } });
+  await new Promise((go) => setTimeout(go, 0));
+  eq(calls, [["POST", "/api/big-models/add", { path: "acme/Kolibri-90B-GGUF", build: "IQ2_S", anyway: false }]], "looked at too");
+  ok(meanwhile.includes("data-big-build disabled") && meanwhile.includes('<option value="IQ2_S" selected>') && els["#big-look"].html.includes('data-big-id="kolibri-90b-2"') && els["#big-look"].html.includes('<option value="IQ2_S" selected>'), `it shows what's looked at meanwhile, and then its card: ${meanwhile}`);
+  // One that can't be looked at says so, and the card of the last one stays, with its build.
+  reply = () => { throw new Error("Hugging Face can't be reached just now. Try again in a while."); };
+  await page.bigAdd("acme/Kolibri-90B-GGUF", false, "Q8 <b>");
+  ok(els["#big-said"].textContent.startsWith("Hugging Face can't be reached") && els["#big-look"].html.includes('<option value="IQ2_S" selected>') && !els["#big-look"].html.includes("disabled"), "what went wrong is said");
+  // Its Download asks under its own name; on its way its card shows how far it is, without the choice; here, it's Installed.
+  reply = (m) => (m === "GET" ? { need: 41900000000, places: [{ to: "", name: "This computer's drive", free: 158000000000, last: true }] } : {});
+  calls.length = asked.length = 0; answer = true;
+  await page.bigClick("get", "kolibri-90b-2");
+  ok(asked[0].startsWith("Download Kolibri <90B>? It takes 41.9 GB ") && calls[1][1] === "/api/big-models/kolibri-90b-2/download", `asked: ${asked[0]}`);
+  const theirs2 = { id: "kolibri-90b-2", name: "Kolibri <90B>", page: "acme/Kolibri-90B-GGUF", bytes: 41900000000 };
+  state([{ ...theirs2, state: "getting", done: 4e9 }]);
+  ok(drawn().includes('data-big="stop"') && drawn().includes('data-big-of="kolibri-90b-2"') && !drawn().includes("data-big-build"), `on its way: ${drawn()}`);
+  state([{ ...theirs2, state: "ready", engine: true }]);
+  ok(drawn().includes("Installed") && drawn().includes("data-big-build"), "it's here, and another build can still be looked at");
+  reply = { name: "Kolibri <90B>", freed: 41900000000 }; asked.length = 0;
+  await page.bigClick("remove", "kolibri-90b-2");
+  eq(asked[0], "Remove Kolibri <90B> from this computer? Its 41.9 GB on disk is freed for good. You can download it again from its page, huggingface.co/acme/Kolibri-90B-GGUF.", "where one from a page can be had again");
+  // Where it can't run it isn't shown, and an emptied field puts it away.
+  page.setS({ big_models: real.cant, big_rows: [], engines: [], device: {} });
+  ok(drawn() === "" && els["#big-look"].hidden, "not on a computer that can't run it");
+  state(); el("#big-path").value = "x"; hears["#big-path input"]();
+  ok(drawn() !== "", "typing on leaves it");
+  el("#big-path").value = " "; hears["#big-path input"]();
+  ok(drawn() === "" && page.look() === null, "an empty field puts it away");
+  // One build on a page is no choice; a file they have says it's here, and a question comes first when it's slow.
+  reply = { look: { ...l, builds: l.builds.slice(0, 1) } };
+  await page.bigAdd("acme/Kolibri-90B-GGUF");
+  ok(els["#big-look"].html.includes("Kolibri") && !els["#big-look"].html.includes("data-big-build"), "one build is no choice");
+  calls.length = asked.length = toasts.length = 0; answer = true; el("#big-path").value = "/Volumes/Fast/a.gguf";
+  reply = () => (calls.length === 1 ? { name: "A", ask: "A would write only about a word a second here. Use it anyway?" } : { id: "a", name: "A" });
+  await page.bigAdd("/Volumes/Fast/a.gguf");
+  eq([calls.map((c) => c[2].anyway), asked, toasts.map((t) => t[0]), el("#big-path").value, els["#big-look"].hidden], [[false, true], ["A would write only about a word a second here. Use it anyway?"], ["A is here. Pick it in a chat, and it starts with your first message."], "", true], "a file of theirs");
 
   // Moved: "Remove this copy" in Drives, once it's on more than one drive.
   const D = { stripes: [{ volumes: [{ models: [{ engine: "qwen4-35b" }] }] }], drives: [], internal: { volumes: [{ models: [{ engine: "qwen4-35b" }, { engine: "mine" }] }] } };

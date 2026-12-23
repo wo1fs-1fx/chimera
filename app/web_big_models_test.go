@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,6 +157,81 @@ func TestAPersonGetsABigModel(t *testing.T) {
 	p.until("#toast", regexp.MustCompile(`^Kolibri 90B is here\.`))
 	p.press(`[data-mtab="mine"]`)
 	p.until("#owned", regexp.MustCompile(`Kolibri 90B\s*Your file, run from this computer's drive`))
+	if errs := p.errors(); errs != "" {
+		t.Errorf("the page's own errors: %s", errs)
+	}
+}
+
+// And with a model's page on Hugging Face: its card comes under the form, another build can be picked, and Download gets
+// the one on the card.
+func TestAPersonAddsAModelFromItsPage(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	quickLooks(t)
+	t.Setenv("HOME", t.TempDir())
+	h, dir, ssd := newBigHub(t), t.TempDir(), newFakeSSD(t, t.TempDir())
+	theseOffers(t, h.offerOf("first-1b", "First 1B", 300, 300_000, 90_000))
+	var quick, slow []bigFileSpec
+	for i := range 2 {
+		quick = append(quick, h.put(kolibriPage, fmt.Sprintf("Kolibri-90B-IQ2_S-%05d-of-00002.gguf", i+1), ggufBytes(t, "qwen4exp", i, 2, nil, testTensor{"blk.0.ffn_up_exps.weight", 100_000}), 0))
+		slow = append(slow, h.put(kolibriPage, fmt.Sprintf("Kolibri-90B-Q4_K_M-%05d-of-00002.gguf", i+1), ggufBytes(t, "qwen4exp", i, 2, nil, testTensor{"blk.0.ffn_up_exps.weight", 200_000}), 0))
+	}
+	h.lists(map[string]hfPage{kolibriPage: {map[string]any{"cardData": map[string]any{"license": "apache-2.0"}}, slices.Concat(quick, slow)}})
+	ssd.facts[quick[0].SaveAs] = ssdFacts{Kind: "qwen4exp", Name: "Kolibri 90B", Context: 131072, Always: 2e9, Experts: 24e9, PerToken: 5e8, Thinking: []string{"off", "high"}}
+	ssd.facts[slow[0].SaveAs] = ssdFacts{Kind: "qwen4exp", Name: "Kolibri 90B", Context: 131072, Always: 4e9, Experts: 90e9, PerToken: 45e8, Thinking: []string{"off", "high"}}
+	a := bigApp(t, dir, ssd)
+	srv := httptest.NewServer(a.routes())
+	defer func() { srv.CloseClientConnections(); srv.Close() }()
+	p := openPage(t, srv.URL)
+	p.eval(`document.querySelector("#setup").hidden = true`)
+	p.press(`.modes [data-view="models"]`)
+	p.press(`[data-mtab="browse"]`)
+
+	p.press("#big-path")
+	p.write("huggingface.co/acme/Not-There")
+	p.key("Enter")
+	p.until("#big-said", regexp.MustCompile(`^There's no such page on Hugging Face, or it wants you to sign in first\.$`))
+	p.eval(`document.querySelector("#big-path").select()`)
+	p.write("https://huggingface.co/" + kolibriPage)
+	p.until("#big-said", regexp.MustCompile(`^$`))
+	p.press("#big-add")
+	p.until("#big-look .cname", regexp.MustCompile(`(?s)^Kolibri 90B\s+Takes 1 MB on your drive and up to 12 GB of memory while it runs, and writes about 23 words a second here\.\s+Apache 2\.0\s+Build`))
+	pick := func(build string) {
+		p.eval(`(()=>{const s=document.querySelector("[data-big-build]");s.value="` + build + `";s.dispatchEvent(new Event("change",{bubbles:true}))})()`)
+	}
+	if got := p.eval(`[...document.querySelectorAll("[data-big-build] option")].map((o) => o.value + (o.selected ? "*" : "")).join(" ")`); got != "IQ2_S* Q4_K_M" {
+		t.Errorf("its builds: %q", got)
+	}
+	pick("Q4_K_M")
+	p.until("#big-look .cfit", regexp.MustCompile(`^Slow here\s+fine for work you leave running$`))
+	pick("IQ2_S")
+	p.until("#big-look .cfit", regexp.MustCompile(`^Fits well`))
+	h.slow.Store(int64(5 * time.Millisecond))
+	p.press(`#big-look [data-big="get"]`)
+	if q := p.asked(); !strings.HasPrefix(q, "Download Kolibri 90B? It takes ") {
+		t.Errorf("it asked %q", q)
+	}
+	p.until("#big-look .big-line", regexp.MustCompile(`\S`))
+	h.slow.Store(0)
+	p.until("#toast", regexp.MustCompile(`^Kolibri 90B is here\.`))
+	p.until("#big-look .have", regexp.MustCompile(`^Installed$`))
+	hasAll(t, h, bigOffer{Builds: []bigBuild{{Files: quick}}}, filepath.Join(dir, "models", "Kolibri 90B"))
+	p.press(`[data-mtab="mine"]`)
+	p.press(`#owned [data-big="remove"]`)
+	if q := p.asked(); !strings.HasSuffix(q, " is freed for good. You can download it again from its page, huggingface.co/"+kolibriPage+".") {
+		t.Errorf("it asked %q", q)
+	}
+	p.until("#toast", regexp.MustCompile(`^Removed Kolibri 90B`))
+	// On a phone's width nothing sticks out.
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 800, "deviceScaleFactor": 2, "mobile": false})
+	p.press(`[data-mtab="browse"]`)
+	p.press(`#big-look [data-big="get"]`) // the card is still there, and it can come again
+	p.asked()
+	if over := p.eval(`document.documentElement.scrollWidth - innerWidth`); over != "0" {
+		t.Errorf("%s pixels stick out", over)
+	}
+	p.until("#toast", regexp.MustCompile(`^Kolibri 90B is here\.`))
 	if errs := p.errors(); errs != "" {
 		t.Errorf("the page's own errors: %s", errs)
 	}

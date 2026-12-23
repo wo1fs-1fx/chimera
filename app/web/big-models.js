@@ -1,10 +1,13 @@
 // big-models.js: models bigger than the computer's memory, which InferSSD runs from the drive (bigmodels.go): their
 // cards at the end of Models → Browse, a row for each one here or on its way under On this computer, the question
-// where one should go, Remove, and the form for a model file the person has. Loaded after app.js, whose helpers it
-// uses (S, api, esc, setHTML, toast, fitOf and the rest); renderModels and renderOwned draw it with the page.
+// where one should go, Remove, and the form for a model file the person has or a model's page on Hugging Face. Loaded
+// after app.js, whose helpers it uses (S, api, esc, setHTML, toast, fitOf and the rest); renderModels and renderOwned
+// draw it with the page.
 
 const bigSeen = {}; // id → the state last seen, to say when a download has ended
 const bigAt = new Set(); // ids a click is being answered for
+let bigLook = null; // the page on Hugging Face somebody looked at last: {card, page, build, builds}
+let bigPicking = ""; // the build of it that's being looked at now
 
 const bigRows = () => (S && S.big_rows) || [];
 const bigRow = (id) => bigRows().find((r) => r.id === id);
@@ -83,10 +86,24 @@ function renderBigModels() {
   setHTML(box, cards.map((c) => bigCard(c, bigRows().find((r) => r.offer === c.id), !!why)).join(""));
   setProp($("#big-form"), "hidden", !!why);
   bigPaint(box);
+  renderBigLook();
   bigModelsEnded();
 }
+// The card of a model on a page they gave, under the form.
+function renderBigLook() {
+  const box = $("#big-look"), l = bigCant() ? null : bigLook, r = l && bigRow(l.card.id);
+  setProp(box, "hidden", !l);
+  setHTML(box, l ? bigCard(l.card, r, false, r && r.state !== "ready" ? "" : bigBuilds(l)) : "");
+  bigPaint(box);
+}
+// Which of the page's builds: the one that does best here, until they pick another.
+function bigBuilds(l) {
+  if (l.builds.length < 2) return "";
+  const at = bigPicking || l.build, tip = "Builds are the same model, packed smaller or bigger. Smaller ones write faster, bigger ones keep more of it.";
+  return `<label class="sel big-builds" title="${tip}">Build <select data-big-build${bigPicking ? " disabled" : ""}>${l.builds.map((b) => `<option value="${esc(b.name)}"${b.name === at ? " selected" : ""}>${esc(b.name)}, ${gb(b.bytes / 1e9)}</option>`).join("")}</select></label>`;
+}
 
-function bigCard(c, r, cant) {
+function bigCard(c, r, cant, more) {
   const f = c.fit === "slow" ? { word: "Slow here", led: "amber" } : fitOf(c.fit);
   const speed = c.tok_s ? `about ${c.tok_s >= 9.95 ? Math.round(c.tok_s) : +c.tok_s.toFixed(1)} tokens/s here` : "";
   const small = c.fit === "slow" ? "fine for work you leave running" : speed;
@@ -102,7 +119,7 @@ function bigCard(c, r, cant) {
   const note = c.licence_note ? `<p class="cmeta lic">${esc(c.licence_note)}</p>` : "";
   const line = coming && !cant ? `<p class="cmeta big-line"${bigComing(r) ? ` title="${esc(bigTip())}"` : ""}></p>` : "";
   return `<div class="cat big${dim ? " dim" : ""}"${coming ? ` data-big-of="${esc(r.id)}"` : ""}>
-      <div class="cname"><b>${esc(c.name)}</b>${newMark(c)}<p>${esc(c.about)}</p>${releasedHTML({ released: c.released, license: c.licence })}${note}${line}</div>
+      <div class="cname"><b>${esc(c.name)}</b>${newMark(c)}<p>${esc(c.about)}</p>${releasedHTML({ released: c.released, license: c.licence })}${note}${more || ""}${line}</div>
       <div class="csize" title="What it takes on the drive">${gb(c.bytes / 1e9)}</div>
       <div class="cfit">${cant ? "" : `<span class="led ${f.led}"></span>${esc(f.word)}${small ? `<small>${esc(small)}</small>` : ""}`}</div>
       <div class="cnet"><a href="https://huggingface.co/${esc(c.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(c.repo)}</a></div>
@@ -183,12 +200,12 @@ function bigAsk(id, name, p) {
 async function bigRemove(id) {
   const r = bigRow(id), e = ((S && S.engines) || []).find((x) => x.id === id);
   if (!r) return;
-  const more = [];
+  const more = [], again = `You can download it again from ${r.page ? `its page, huggingface.co/${r.page}` : "Browse"}.`;
   let ask;
   if (r.own) ask = `Take ${r.name} off Chimera? Its file stays where it is.`;
   else if (r.state === "ready") {
-    ask = `Remove ${r.name} from this computer? Its ${bigGB(r.bytes)} on ${r.away ? r.drive : "disk"} is freed for good. You can download it again from Browse.`;
-    if (r.away) ask = `Remove ${r.name} from this computer? ${r.drive} isn't plugged in, so its ${bigGB(r.bytes)} there stays until you delete it. You can download it again from Browse.`;
+    ask = `Remove ${r.name} from this computer? Its ${bigGB(r.bytes)} on ${r.away ? r.drive : "disk"} is freed for good. ${again}`;
+    if (r.away) ask = `Remove ${r.name} from this computer? ${r.drive} isn't plugged in, so its ${bigGB(r.bytes)} there stays until you delete it. ${again}`;
   } else ask = r.done > 0 ? `Remove ${r.name}? The ${bigGB(r.done)} that came is deleted.` : `Remove ${r.name}? Nothing of it is here yet.`;
   if (r.engine && e && (e.status === "ready" || e.status === "starting")) more.push("It's running now, so it's stopped first.");
   if (r.copies && r.copies.length) more.push(`Its ${r.copies.length === 1 ? "copy" : "copies"} on ${listWords(r.copies)} ${r.copies.length === 1 ? "goes" : "go"} too.`);
@@ -219,7 +236,7 @@ async function bigClick(act, id, name) {
   bigAt.add(id);
   if (S) renderModels(); // its buttons rest meanwhile
   try {
-    if (act === "get") await bigGet(id, name || ((((S && S.big_models) || {}).cards || []).find((c) => c.id === id) || {}).name || "it");
+    if (act === "get") await bigGet(id, name || ([...(((S && S.big_models) || {}).cards || []), bigLook ? bigLook.card : {}].find((c) => c.id === id) || {}).name || "it");
     else if (act === "stop") await bigPost(id, "stop");
     else if (act === "on") await bigPost(id, "download", { to: "" });
     else if (act === "remove") await bigRemove(id);
@@ -233,34 +250,48 @@ document.addEventListener("click", (e) => {
   if (b) bigClick(b.dataset.big, b.dataset.bigId, b.dataset.bigAt);
 });
 
-// ---------- "Have a model file (GGUF)? Use it where it is" ----------
+// ---------- "Have a model file (GGUF)? Use it where it is", or its page on Hugging Face ----------
 function bigSay(words, bad) {
   const p = $("#big-said");
   setText(p, words);
   p.classList.toggle("err", !!bad);
   p.hidden = !words;
 }
-async function bigAdd(path, anyway) {
+// Whether what's in the field looks like a page rather than a file, for the words meanwhile: Chimera decides (bigPageOf).
+const bigIsPage = (s) => /^(https?:\/\/|(www\.)?(huggingface\.co|hf\.co)\/)/i.test(s) || (/^[\w.-]+\/[^/\\\s]+$/.test(s) && !/^\.|\.gguf$/i.test(s));
+async function bigAdd(path, anyway, build) {
   path = String(path || "").trim();
   if (!path) { bigSay(""); $("#big-path").focus(); return; }
-  const parts = ["#big-path", "#big-pick", "#big-add"].map((q) => $(q));
+  const parts = ["#big-path", "#big-pick", "#big-add"].map((q) => $(q)), page = bigIsPage(path);
   if (parts[2].disabled) return;
   parts.forEach((x) => (x.disabled = true));
-  bigSay("Looking at the file…");
-  const long = setTimeout(() => bigSay(bigMac() ? "Looking at the file. If macOS asks whether Chimera may use that drive, click Allow." : "Still looking at the file…"), 2500);
+  bigPicking = build || "";
+  renderBigLook(); // its choice rests meanwhile
+  bigSay(page ? "Looking at the page, and at how its model would do here…" : "Looking at the file…");
+  const long = setTimeout(() => bigSay(page ? "Still looking: the lists at the beginning of its files take a moment…" : bigMac() ? "Looking at the file. If macOS asks whether Chimera may use that drive, click Allow." : "Still looking at the file…"), page ? 6000 : 2500);
   let ask = "";
   try {
-    const got = await api("POST", "/api/big-models/add", { path, anyway: !!anyway });
+    const got = await api("POST", "/api/big-models/add", { path, build: build || "", anyway: !!anyway });
     ask = got.ask || "";
     bigSay("");
-    if (!ask) { $("#big-path").value = ""; toast(`${got.name} is here. Pick it in a chat, and it starts with your first message.`); }
+    if (got.look) bigLook = got.look;
+    else if (!ask) { bigLook = null; $("#big-path").value = ""; toast(`${got.name} is here. Pick it in a chat, and it starts with your first message.`); }
   } catch (err) { bigSay(err.message, true); }
   clearTimeout(long);
   parts.forEach((x) => (x.disabled = false));
+  bigPicking = "";
+  renderBigLook();
   if (ask && confirm(ask)) await bigAdd(path, true);
 }
 $("#big-form").addEventListener("submit", (e) => { e.preventDefault(); bigAdd($("#big-path").value); });
-$("#big-path").addEventListener("input", () => bigSay(""));
+$("#big-path").addEventListener("input", () => {
+  bigSay("");
+  if (!$("#big-path").value.trim()) { bigLook = null; renderBigLook(); } // the field emptied puts the page away too
+});
+document.addEventListener("change", (e) => {
+  const s = e.target && e.target.closest && e.target.closest("[data-big-build]");
+  if (s && bigLook) bigAdd(bigLook.page, false, s.value);
+});
 $("#big-pick").addEventListener("click", async () => {
   const b = $("#big-pick");
   b.disabled = true;
