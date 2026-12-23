@@ -107,6 +107,7 @@ type library struct {
 	// Finished plugin steps that can still be rated, once each, by whoever asked for them.
 	PluginRuns map[string]*pluginRun `json:"plugin_runs,omitempty"`
 	dirty      bool
+	unsaved    unsaved
 	lastIdle   time.Time
 	rev        int64 // LibraryStats.Rev: starts at the clock, so a host that starts again goes on above its last
 }
@@ -134,10 +135,10 @@ func (l *library) save() {
 		return
 	}
 	if err := writeFileAtomic(l.path, b); err != nil {
-		log.Printf("library: saving: %v", err)
+		l.unsaved.log("library: saving: %v", err)
 		return
 	}
-	l.dirty = false
+	l.dirty, l.unsaved = false, unsaved{}
 	l.rev++
 }
 

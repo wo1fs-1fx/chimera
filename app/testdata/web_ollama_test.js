@@ -20,12 +20,12 @@ let checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) throw new Error(what); };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const els = {}, toasts = [], dl = { queue: [], active: null, progress: {} };
+const els = {}, toasts = [], dl = { progress: {}, on: new Map() };
 const S = { ollama: { status: "running", models: [] }, settings: { setup_done: true, auto_start_ollama: true }, network: { joined: true }, hosting: { enabled: false }, engines: [] };
 let pulls = 0;
 const env = {
   S, esc, dl, $: (q) => (els[q] = els[q] || { html: "", textContent: "" }), setHTML: (el, h) => { el.html = h; }, toast: (t, bad) => toasts.push([t, !!bad]),
-  plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, normModel: (s) => s, render: () => {}, runPulls: () => { pulls++; }, openSetup: () => {}, setupStep: "closed",
+  plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, normModel: (s) => s, render: () => {}, api: (how, to) => { if (to === "/api/ollama/pull") pulls++; return Promise.resolve({ ok: true }); }, chi: () => "", openSetup: () => {}, setupStep: "closed",
   fmtGB: (n) => `${(n / 1e9).toFixed(1)} GB`, isHelper: () => false, canChat: () => true, removing: new Set(), engineLED: () => "off", ctxWordK: String,
 };
 const names = ["ollamaWords", "renderOllama", "renderSetupGate", "queuePull", "downloadButton", "renderOwned"];

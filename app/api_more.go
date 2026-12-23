@@ -172,7 +172,7 @@ func (a *App) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		offline = m.Offline
 	})
 	if err != nil {
-		writeErr(w, 404, "no such chat")
+		writeNotKept(w, err)
 		return
 	}
 	if bad != "" {
@@ -395,7 +395,7 @@ func (a *App) handleTask(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := a.tasks.Start(req)
 	if err != nil {
-		writeErr(w, 409, err.Error())
+		writeErr(w, 409, refusedWords(err))
 		return
 	}
 	a.streamTask(w, r, run)

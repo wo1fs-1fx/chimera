@@ -20,7 +20,7 @@ const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   ollamaThinkLevels: (m) => (m.caps.includes("thinking") ? ["off", "low"] : []), sessFields: (s) => s, loadSessFields: async (id) => { sent.push(["LOAD", id]); },
   renderCalls: () => { drawn++; }, refreshPickers: () => {},
   S: { settings: { web_search: { on: true } }, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "hf.co/x/eyes:12b", caps: ["tools", "vision", "thinking"], think_default: "low" }, { name: "plain<b>:30b", caps: [] }] },
-    ollama_tools: { set: 13, names: ["list_files", "read_file"], tokens: 900, note_tokens: 1500, see_names: ["list_files", "look_at"], see_tokens: 1000, see_note_tokens: 1700, best: "hf.co/x/eyes:12b",
+    ollama_tools: { set: 13, names: ["list_files", "read_file", "run_script", "web_search"], tokens: 900, note_tokens: 1500, see_names: ["list_files", "look_at", "run_script", "web_search"], see_tokens: 1000, see_note_tokens: 1700, best: "hf.co/x/eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "hf.co/x/eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nObject.assign(this, { toolsHint, chatTools, toolsModel, toolsEngine, toolsSwitchHTML, setTools, toolsHintHTML, toolsFilesNeed });", ctx);
 const pick = (v) => { els["#sel-model"].value = v; };
@@ -37,6 +37,12 @@ const box = () => ctx.toolsSwitchHTML();
   web = false;
   check("nothing to look up with the web off", box().includes("in this chat's folder and run small scripts. Anywhere"));
   web = true;
+  const names = ctx.S.ollama_tools.names;
+  ctx.S.ollama_tools.names = [...names, "organize_files", "run_command", "computer"];
+  check("what it does by itself, and what it asks about", box().includes("tiny:4b can then read, write, move and delete files in this chat's folder, run small scripts and look things up. It asks you before it goes to other folders, runs commands, opens apps or reads your screen or clipboard. Small models"), box());
+  ctx.S.ollama_tools.names = ["read_file", "write_file"];
+  check("with little to do it with", box().includes("can then read and write files in this chat's folder. Anywhere else on this computer it asks you first."), box());
+  ctx.S.ollama_tools.names = names;
   pick("");
   check("Best available names the one it uses", box().includes("Best available, eyes:12b here, can then read") && !box().includes("Small models"));
   pick("here:plain<b>:30b");
@@ -59,7 +65,7 @@ const box = () => ctx.toolsSwitchHTML();
   await fire("doc:change", { target: { closest: (q) => (q === "[data-tools-on]" ? {} : null), checked: true } });
   const e = ctx.toolsEngine();
   check("on: it counts as an engine with its tools and window", ctx.chatTools() && kept.get("chimera.tools") === "1" && !sent.length && e && e.id === "ollama:tiny:4b" && e.context === 65536 && e.tool_set === 13
-    && e.tool_names.join() === "list_files,read_file" && e.note_tokens === 1500 && !e.sees && e.ollama, JSON.stringify(e));
+    && e.tool_names.join() === "list_files,read_file,run_script,web_search" && e.note_tokens === 1500 && !e.sees && e.ollama, JSON.stringify(e));
   check("and says so", box().includes(" checked") && box().includes("tiny:4b can use the tools below. A page or a game you ask for still comes in the reply. Small models"));
   pick("here:hf.co/x/eyes:12b");
   const s = ctx.toolsEngine();

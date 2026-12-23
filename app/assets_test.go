@@ -707,6 +707,18 @@ func TestAModelAsksForAssetsAndBuildsWithThem(t *testing.T) {
 		t.Error(err)
 	}
 
+	// One that can't be made is said with the tool's own words, which end as a sentence does.
+	mu.Lock()
+	again = "```chimera-assets\n[{\"name\":\"crate\",\"kind\":\"object\",\"look\":\"a crate\"}]\n```"
+	mu.Unlock()
+	a.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		return nil, "", errors.New("The shape came out empty.")
+	}
+	run(chatReq{SessionID: sess.ID, Message: "add a crate", Model: "qwen3:14b", Here: true, Detail: "low"})
+	if s4, _ := a.sessions.Get(sess.ID); len(s4.Messages) != 10 || !strings.HasSuffix(s4.Messages[9].Note, `"crate" couldn't be made: The shape came out empty.`) {
+		t.Fatalf("a tool that failed: %d %q", len(s4.Messages), s4.Messages[len(s4.Messages)-1].Note)
+	}
+
 	// Detail Off: the skill isn't given, and a request does nothing.
 	a.assetSteps = nil
 	mu.Lock()

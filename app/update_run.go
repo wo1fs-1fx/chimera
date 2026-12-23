@@ -31,12 +31,12 @@ import (
 )
 
 var (
-	updateLook    = 5 * time.Second  // how often it looks whether this computer is free, while it isn't
-	updateQuiet   = 8 * time.Second  // how long a network's host has to have had no work before it goes
-	updateAgain   = 5 * time.Second  // after a connection broke
-	updateLost    = 5 * time.Minute  // how long the host may be out of reach before it's left until its next word
-	updateUpWait  = 30 * time.Second // for the finisher to say it's there
-	updateTryMost = 60 * time.Second // for the new build to say which one it is
+	updateLook    = 5 * time.Second // how often it looks whether this computer is free, while it isn't
+	updateQuiet   = 8 * time.Second // how long a network's host has to have had no work before it goes
+	updateAgain   = 5 * time.Second // after a connection broke
+	updateLost    = 5 * time.Minute // how long the host may be out of reach before it's left until its next word
+	updateUpWait  = 2 * time.Minute // for the finisher to say it's there: macOS looks a new program over first, and has a queue for that
+	updateTryMost = 2 * time.Minute // for the new build to say which one it is (likewise)
 )
 
 // How often one order's swap is begun, when something other than the new build cuts it off; and how often a
@@ -269,6 +269,13 @@ func (u *Updater) heard(snap *NetSnapshot) {
 			log.Printf("updates: the host called it off")
 			u.callOff()
 		}
+		u.mu.Lock()
+		if u.job != nil && !strings.HasPrefix(u.job.order, pressedHere) { // its person pressed it too: it goes on as their own
+			u.job.order = pressedHere + randomID(4)
+			u.st.Order = u.job.order
+			signal1(u.app.node.beatNow)
+		}
+		u.mu.Unlock()
 	case job != nil && job.hand && job.built == o.Built: // its person pressed it too: it's the same one
 		u.mu.Lock()
 		if u.job == job {
@@ -280,7 +287,7 @@ func (u *Updater) heard(snap *NetSnapshot) {
 		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updDeclined})
 	case backs >= updateTries: // whoever asks: every try restarts this computer's Chimera twice
 		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updFailed,
-			Error: fmt.Sprintf("that build went back %d times. To try it once more, press Update on the computer itself.", backs)})
+			Error: fmt.Sprintf("it went back %d times. Try again on the computer itself.", backs)})
 	default:
 		if job != nil {
 			u.callOff() // a later order takes its place
@@ -535,6 +542,9 @@ func (u *Updater) Cancel(ids []string) {
 		u.note.HostTurn = ""
 		if u.job == nil {
 			u.st, u.note.Status = UpdateStatus{}, nil
+		} else if !u.leaving && !strings.HasPrefix(u.job.order, pressedHere) {
+			u.note.Over = u.job.order // the host asked for it: its next word would begin it again
+			delete(u.note.Tries, u.job.order)
 		}
 		u.keepNoteLocked()
 		u.mu.Unlock()
@@ -844,6 +854,8 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 			}
 		case errors.Is(err, syscall.ENOSPC):
 			return errors.New("the disk is full")
+		case onDisk(err):
+			return err
 		case errors.As(err, &ae) && ae.Status == 429:
 			since, wait = time.Time{}, updateAgain
 		case errors.As(err, &ae) && ae.Status != 401 && ae.Status < 500:
@@ -862,6 +874,13 @@ func (u *Updater) persist(ctx context.Context, moved func() int64, do func() err
 		}
 		wait = min(2*wait, 30*time.Second)
 	}
+}
+
+// onDisk says that an error came from this computer's own disk: trying the network again doesn't help there.
+func onDisk(err error) bool {
+	var file *fs.PathError
+	var rename *os.LinkError
+	return errors.As(err, &file) || errors.As(err, &rename)
 }
 
 // stage puts the new build together beside the one that runs, and tries it.
@@ -1015,6 +1034,10 @@ func unpackFile(p *updatePackage, f updateFile, to string) error {
 	}
 	defer r.Close()
 	if err := writeChecked(to, r, f.Size, f.SHA256, mode); err != nil {
+		if errors.Is(err, errWrongFile) { // the disk has spoilt it since it came: the next try gets it anew
+			r.Close()
+			_ = os.Remove(p.blob(f.SHA256))
+		}
 		return err
 	}
 	return os.Chmod(to, mode)

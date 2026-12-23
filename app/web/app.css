@@ -251,7 +251,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .chi.unit-ic, .unit .who, .unit .hw, .unit .slots { align-self: start; }
 .unit .name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 15.5px; font-weight: 560; font-stretch: 108%; }
 .unit .name .nm { min-width: 0; max-width: calc(100% - 19px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.unit .owner { color: var(--pewter); font-size: 12.5px; }
+.unit .owner { color: var(--pewter); font-size: 12.5px; overflow-wrap: anywhere; }
 .unit .owner .you { color: var(--ice); }
 .unit .hw { color: var(--pewter); font-size: 12.5px; line-height: 1.35; min-width: 0; }
 .unit .hw b { color: var(--silver); font-weight: 500; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -445,6 +445,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body > :first-child { margin-top: 0; }
 .msg .body p { margin: 0 0 .75em; max-width: var(--read); }
 .msg .body p:last-child { margin-bottom: 0; }
+.msg .body :is(p, h3, h4, h5, h6, th, td), .msg.user .bubble, .edit-form textarea, #prompt { unicode-bidi: plaintext; } /* Arabic and Hebrew run from the right, each paragraph as it starts; not a list's items, whose marks Safari loses then */
 .msg .body h3, .msg .body h4, .msg .body h5, .msg .body h6 { margin: 1.1em 0 .45em; font-stretch: 110%; line-height: 1.3; }
 .msg .body h3 { font-size: 17px; }
 .msg .body h4 { font-size: 15.5px; }
@@ -453,6 +454,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .msg .body li { margin: .15em 0; }
 .msg .body li > ul, .msg .body li > ol { margin: .2em 0; }
 .msg .body li.task-item { list-style: none; margin-left: -1.3em; }
+.msg .body li.code-first > .code:first-child { display: inline-block; width: 100%; vertical-align: top; } /* its mark beside the block: Safari gives a block alone none */
 /* Pictures a reply asked for (web_pictures.go): Chimera's copies, found on the web. */
 .msg .body .pic { display: inline-flex; flex-direction: column; gap: 5px; vertical-align: top; margin: 4px 12px 6px 0; max-width: 260px; }
 .msg .body .pic-img { display: block; line-height: 0; }
@@ -490,6 +492,7 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 
 .code { margin: 0 0 .9em; border: 1px solid var(--edge-soft); border-radius: 10px; background: var(--well); overflow: hidden; }
 .code-head { display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 12px; border-bottom: 1px solid var(--edge-soft); background: #191c1f; font-size: 12px; }
+.code-head, .code-more, .preview-bar { user-select: none; } /* a reply selected by hand: its words and its code, not the buttons over it */
 .code-lang { color: var(--silver); font-family: var(--mono); font-size: 11.5px; }
 .code-lines { color: var(--lead); }
 .code-tools { margin-left: auto; display: flex; gap: 2px; align-items: center; }
@@ -1000,6 +1003,8 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .model3d.shown .model3d-wait { display: none; }
 .model3d.failed iframe { visibility: hidden; }
 .model3d.failed .model3d-wait img { display: none; }
+.model3d-wait.asks { pointer-events: auto; } /* it waits for a click (held.js) */
+.model3d-wait.asks > :not(button) { display: none; }
 .files figure.model3d:fullscreen { display: flex; flex-direction: column; width: 100%; background: #202327; }
 .model3d:fullscreen .model3d-stage { flex: 1; height: auto; border: 0; border-radius: 0; }
 .model3d:fullscreen figcaption { margin: 0; padding: 8px 12px; }
@@ -1223,6 +1228,8 @@ label.sf-main, .sf-run { cursor: pointer; }
 .pick .psize { color: var(--pewter); font-size: 12.5px; text-align: right; }
 .pick .pdate { color: var(--lead); font-size: 12px; text-align: right; white-space: nowrap; }
 .pick .pact { text-align: right; }
+.pick .pget { grid-column: 3 / span 2; justify-self: end; color: var(--pewter); font-size: 12px; white-space: nowrap; } /* Hydra 1.0's download */
+.pick .perr { grid-column: 2 / -1; margin: 0; max-width: none; }
 .pick.none { background: transparent; }
 .pick.none .pname { color: var(--lead); font-weight: 400; white-space: normal; grid-column: 2 / -1; }
 .have { color: var(--ice); font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
@@ -1245,7 +1252,6 @@ label.sf-main, .sf-run { cursor: pointer; }
 .cat .cnet a { color: var(--pewter); overflow-wrap: anywhere; }
 .cat .cnet a:hover { color: var(--silver); }
 .cat .cnet span { display: block; }
-.cat.build .cact .fine { display: block; margin: 0; text-wrap: balance; }
 .cat .csize { color: var(--pewter); font-size: 12.5px; text-align: right; }
 .cat .cfit { font-size: 12.5px; display: grid; grid-template-columns: 9px auto; column-gap: 8px; align-items: center; }
 .cat .cfit small { grid-column: 2; color: var(--lead); font-size: 11.5px; }
@@ -1254,6 +1260,10 @@ label.sf-main, .sf-run { cursor: pointer; }
 .cat .cact { text-align: right; }
 .dl { display: inline-grid; gap: 4px; justify-items: end; font-size: 11.5px; color: var(--pewter); min-width: 96px; }
 .dl .pull-bar { width: 96px; }
+.dl-line { display: inline-flex; align-items: center; gap: 6px; }
+.dl-stop { display: inline-flex; padding: 2px; margin: -2px; border: 0; background: none; color: var(--lead); font-size: 11px; cursor: pointer; }
+.dl-stop:hover, .dl-stop:focus-visible { color: var(--silver); }
+.pull-one { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; color: var(--pewter); font-size: 13px; }
 
 .installed { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 6px; }
 .installed.engines { grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); }
@@ -1441,6 +1451,8 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
   .pick .psize { display: none; }
   .pick .role, .pick .pact { grid-row: 1 / span 2; }
   .pick .pdate { grid-column: 2; grid-row: 2; text-align: left; font-size: 11.5px; }
+  .pick .pget { grid-column: 2; grid-row: 2; justify-self: start; justify-items: start; }
+  .pick .perr { grid-row: 3; }
 }
 @media (max-width: 900px) {
   .bar { grid-template-columns: auto 1fr; height: auto; padding: 10px 16px; row-gap: 10px; }
@@ -1538,6 +1550,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .dc-src { display: flex; flex-wrap: wrap; gap: 6px; }
 .dc-src .mono { padding: 2px 8px; border-radius: 6px; background: var(--well); color: var(--silver); font-size: 11.5px; }
 .dc-state, .docs-card .fine { margin: 0; }
+.dc-src, .dc-head b, .docs-skipped, .dh-where, .dn-src, .rail-doc span { overflow-wrap: anywhere; } /* a long path or name stays inside its box */
 .dc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .docs-skipped summary { cursor: pointer; color: var(--pewter); font-size: 12.5px; }
 .docs-skipped ul { margin: 6px 0 0; padding-left: 18px; color: var(--pewter); font-size: 12px; max-height: 160px; overflow: auto; }

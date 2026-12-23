@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,9 +114,14 @@ type EngineSpec struct {
 	// as a pair's server starts (launch), for that start alone.
 	Env     []string `json:"-"`
 	pairEnd func()
+	// SSD: a big model on the InferSSD that's part of Chimera (inferssd_engine.go), never from engines.json.
+	SSD *ssdEngine `json:"-"`
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
 	Ollama *ollamaChatRun `json:"-"`
+
+	// Installed: one of the big models a person got with a click (bigmodels.go), never from engines.json.
+	Installed bool `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -268,6 +274,7 @@ func (s EngineSpec) visionPath() (string, string) {
 	if !filepath.IsAbs(s.Vision) || !strings.EqualFold(filepath.Ext(s.Vision), ".gguf") {
 		return "", "its vision projector in engines.json has to be a full path to a .gguf file"
 	}
+	s.Vision = s.visionNow()
 	st, err := os.Stat(s.Vision)
 	switch {
 	case err != nil:
@@ -276,6 +283,25 @@ func (s EngineSpec) visionPath() (string, string) {
 		return "", "its vision projector, " + s.Vision + ", isn't a file"
 	}
 	return s.Vision, ""
+}
+
+// visionNow is the projector beside the model file it loads now, for one of Chimera's own that was copied to another
+// drive with all its files (bigmodels.go); else the one it was given.
+func (s EngineSpec) visionNow() string {
+	if p, _ := s.modelPath(); s.Installed && s.Vision != "" && p != "" {
+		if at := filepath.Join(filepath.Dir(p), filepath.Base(s.Vision)); fileExists(at) {
+			return at
+		}
+	}
+	return s.Vision
+}
+
+// notThere says that an engine's model isn't where it should be.
+func (s EngineSpec) notThere(want string) string {
+	if mt := bigMountOf(want); s.Installed && mt != "" && !bigMounted(mt) {
+		return s.Name + " is on " + bigDriveName(mt) + ", which isn't plugged in"
+	}
+	return "can't find the model at " + want + " (is the drive plugged in?)"
 }
 
 // visionEnv is what its server's environment gets for a projector: nothing without one.
@@ -382,8 +408,13 @@ func (s EngineSpec) thinkingFields(level string, body map[string]any) {
 		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 		return
 	}
-	body["chat_template_kwargs"] = map[string]any{"enable_thinking": true}
-	if level != "on" { // "on" is no effort a server weighs: thinking, as its model does it
+	kwargs := map[string]any{"enable_thinking": true}
+	body["chat_template_kwargs"] = kwargs
+	switch {
+	case level == "on": // no effort a server weighs: thinking, as its model does it
+	case s.SSD != nil: // InferSSD weighs one of its own over the model's: said here, the model's template has it as it is
+		kwargs["reasoning_effort"] = level
+	default:
 		body["reasoning_effort"] = level
 	}
 }
@@ -402,6 +433,7 @@ type engine struct {
 	readyIn   time.Duration
 	readyAt   time.Time
 	lastUsed  time.Time
+	mute      int // how often in a row it didn't say whether another program uses it (engine_busy.go)
 	busy      int
 	lent      int           // how many of busy are other computers' steps (engine_giveway.go)
 	lentAt    time.Time     // when one of those last used it
@@ -455,6 +487,7 @@ type EngineManager struct {
 	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
 	loaded    bool
 	pairsVer  int // the cable pairs' version the list was made with
+	bigsVer   int // and the big models' (bigmodels.go)
 	loadErr   string
 	modTime   time.Time
 	setsTime  time.Time
@@ -502,12 +535,14 @@ func NewEngineManager(app *App, dataDir string) *EngineManager {
 
 // reloadLocked rereads engines.json and engine-settings.json when either changed,
 // so edits apply without a restart, and makes the list again when the cable pairs set
-// up here changed (cable_pair.go: each pair is an engine too).
+// up here changed (cable_pair.go: each pair is an engine too), or the big models that
+// are here (bigmodels.go: so is each of those).
 func (m *EngineManager) reloadLocked() {
 	pv := 0
 	if m.app != nil && m.app.cable != nil {
 		pv = m.app.cable.version()
 	}
+	bv := m.app.bigsOf().version()
 	var modTime, setsTime time.Time
 	st, statErr := os.Stat(m.path)
 	if statErr == nil {
@@ -516,7 +551,7 @@ func (m *EngineManager) reloadLocked() {
 	if ss, err := os.Stat(m.sets); err == nil {
 		setsTime = ss.ModTime()
 	}
-	if m.loaded && modTime.Equal(m.modTime) && setsTime.Equal(m.setsTime) && pv == m.pairsVer {
+	if m.loaded && modTime.Equal(m.modTime) && setsTime.Equal(m.setsTime) && pv == m.pairsVer && bv == m.bigsVer {
 		return
 	}
 	if !modTime.Equal(m.modTime) || !m.loaded {
@@ -537,7 +572,7 @@ func (m *EngineManager) reloadLocked() {
 			}
 		}
 	}
-	m.loaded, m.modTime, m.setsTime, m.pairsVer = true, modTime, setsTime, pv
+	m.loaded, m.modTime, m.setsTime, m.pairsVer, m.bigsVer = true, modTime, setsTime, pv, bv
 	m.settings = map[string]engineSetting{}
 	if b, err := os.ReadFile(m.sets); err == nil {
 		_ = json.Unmarshal(b, &m.settings)
@@ -545,6 +580,11 @@ func (m *EngineManager) reloadLocked() {
 	specs := append([]EngineSpec(nil), m.fileSpecs...)
 	if m.app != nil && m.app.cable != nil {
 		specs = append(specs, m.app.cable.engineSpecs()...)
+	}
+	for _, s := range m.app.bigsOf().engineSpecs() { // engines.json's word counts where both have an id
+		if !slices.ContainsFunc(specs, func(o EngineSpec) bool { return o.ID == s.ID }) {
+			specs = append(specs, s)
+		}
 	}
 	m.specs = nil
 	seen := map[string]bool{}
@@ -700,7 +740,7 @@ func (m *EngineManager) Views() []EngineView {
 		v.Family = familyKey(s)
 		if e.status == "stopped" || e.status == "error" {
 			if p, want := s.modelPath(); p == "" && want != "" {
-				v.Status, v.Error = "missing", "Can't find the model at "+want+" (is the drive plugged in?)"
+				v.Status, v.Error = "missing", capFirst(s.notThere(want))
 			} else {
 				v.ModelPath = p
 			}
@@ -744,6 +784,9 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 		return EngineView{}, fmt.Errorf("%s takes at most %s tokens", e.spec.Name, fmtK(limit))
 	case e.spec.MaxContext > 0 && tokens > e.spec.MaxContext:
 		m.mu.Unlock()
+		if e.spec.Installed {
+			return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer.", e.spec.Name, fmtK(e.spec.MaxContext))
+		}
 		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer (its max_context in engines.json)", e.spec.Name, fmtK(e.spec.MaxContext))
 	}
 	err := m.changeSettingLocked(id, func(set *engineSetting) {
@@ -1793,11 +1836,15 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // stopping is waited for (they share InferSSD's device lock, which a server holds until it has
 // exited). lent says id starts for another computer's step: on a graphics card of its own every
 // idle engine that doesn't keep the card gives way to it (engine_giveway.go). Else id was picked
-// here, and what it can't start beside stops, once it has written what it's writing (inItsWay). It
-// ends early, with ctx's error, if ctx does.
+// here, and what it can't start beside stops, once it has written what it's writing (inItsWay); a
+// model in Ollama has what's idle stop when there's no room beside it (roomForOllama). It ends
+// early, with ctx's error, if ctx does.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
-	if _, ok := ollamaEngineModel(id); ok {
-		return nil // Ollama finds its own room, as for its other chats
+	if model, ok := ollamaEngineModel(id); ok {
+		if !lent {
+			m.roomForOllama(ctx, model, status)
+		}
+		return nil // Ollama sees to the rest, as for its other chats
 	}
 	name := m.Name(id)
 	for _, oid := range m.idleLeft(id, lent && m.app.separateGPU()) {
@@ -2224,10 +2271,22 @@ func portBusy(port int) bool {
 }
 
 func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, status func(string), lent bool) error {
+	if spec.SSD != nil { // the program that's part of Chimera: in its place, with nothing left of its last run
+		if err := spec.SSD.before(ctx, &spec, status); err != nil {
+			return err
+		}
+	}
 	say := func(s string) {
 		if status != nil {
 			status(s)
 		}
+	}
+	m.app.bigsOf().stepAside()                 // a measuring for a big model, if one is under way
+	if spec.Installed && portBusy(spec.Port) { // whatever that is, it isn't this one's server: only Chimera starts it
+		spec.Port = m.app.bigs.newPort(spec.ID)
+		m.mu.Lock()
+		e.spec.Port = spec.Port
+		m.mu.Unlock()
 	}
 	if portBusy(spec.Port) {
 		// Something already answers there: use it if it's a healthy server, but it isn't ours to stop.
@@ -2261,7 +2320,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	}
 	model, want := spec.modelPath()
 	if model == "" && want != "" {
-		return fmt.Errorf("can't find the model at %s (is the drive plugged in?)", want)
+		return errors.New(spec.notThere(want))
 	}
 	argv := spec.argv(model)
 	if _, err := exec.LookPath(argv[0]); err != nil {
@@ -2344,6 +2403,8 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		where = filepath.Dir(model)
 		if strings.HasPrefix(model, "/Volumes/") {
 			where = strings.SplitN(strings.TrimPrefix(model, "/Volumes/"), "/", 2)[0]
+		} else if spec.Installed {
+			where = "this computer's drive"
 		}
 	}
 	from := " from " + where
@@ -2611,6 +2672,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if last == "" {
 			last = endLine(logPath, started) // read before the lock: the server's own log can be long
 		}
+		if spec.SSD != nil {
+			last = spec.SSD.why(logPath, started, last)
+		}
 		m.mu.Lock()
 		if e.cmd == cmd {
 			starting := e.status == "starting"
@@ -2641,6 +2705,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			log.Printf("engines: %s: %s; its vision projector is left out until engines.json or the files change", spec.ID, cacheAbortWhy)
 		}
 		m.changed()
+		if spec.SSD != nil {
+			spec.SSD.over() // nothing of it stays behind
+		}
 	}()
 	log.Printf("engines: started %s (pid %d): %s", spec.ID, cmd.Process.Pid, strings.Join(argv, " "))
 	if proj != "" { // passed in its environment, which the line above doesn't show
@@ -2676,12 +2743,18 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 	// one, read before another start writes over it).
 	endedAsItStarted := func() (bool, error) {
 		<-settled
+		if why := m.app.cable.cantRunPairs(spec, logPath); why != "" { // cable_llama.go
+			return true, errors.New(why)
+		}
 		line := ""
 		if proj != "" {
 			line = abortLine(logPath, started)
 		}
 		if line == "" {
 			line = endLine(logPath, started)
+		}
+		if spec.SSD != nil {
+			line = spec.SSD.failed(logPath, started, line)
 		}
 		return true, fmt.Errorf("%s didn't start: %s", spec.Name, exitWords(line, proj))
 	}
@@ -2696,6 +2769,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		if spec.Pair != nil {
 			if bad := pairStartTrouble(logPath); bad != "" {
 				stopOwn()
+				if why := m.app.cable.heardMismatch(spec, bad); why != "" { // cable_llama.go
+					return false, errors.New(why)
+				}
 				return false, fmt.Errorf("%s couldn't reach %s's layers over the cable (%s), so it was stopped before loading all of the model here", spec.Name, spec.Pair.PeerName, bad)
 			}
 		}
@@ -2733,6 +2809,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			e.sees, e.seesWhy = sees, why
 			m.mu.Unlock()
 			log.Printf("engines: %s is ready after %.0f s", spec.ID, time.Since(started).Seconds())
+			if spec.SSD != nil {
+				spec.SSD.ready()
+			}
 			if m.app.perf != nil { // the network weighs a lent engine that isn't running by it
 				m.app.perf.RecordLoad(enginePrefix+spec.ID, time.Since(started).Seconds())
 			}
@@ -2751,6 +2830,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			return false, fmt.Errorf("%s wasn't ready after %s", spec.Name, spec.startTimeout())
 		}
 		line := fmt.Sprintf("Starting %s%s… (%d s)", spec.Name, from, int(time.Since(started).Seconds()))
+		if spec.SSD != nil { // its first start measures the computer
+			if doing := spec.SSD.doing(logPath); doing != "" {
+				line = fmt.Sprintf("%s (%d s)", doing, int(time.Since(started).Seconds()))
+			}
+		}
 		if w := m.WaitingFor(model); w != "" && !lent {
 			line += " " + w
 		}
@@ -3131,6 +3215,9 @@ func (m *EngineManager) idleLoop() {
 		}
 		m.mu.Unlock()
 		for _, id := range stop {
+			if m.inUse(id) { // engine_busy.go
+				continue
+			}
 			log.Printf("engines: %s has been idle a while; stopping it to free memory", id)
 			m.Stop(id)
 		}
@@ -3453,7 +3540,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != want {
 				was = e.ctx
 			}
-			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.Vision
+			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
 			m.mu.Unlock()
 			again := false
 			if was == 0 && noProj {
@@ -3735,7 +3822,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3823,7 +3910,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 		carry    = carryOnNote
 	)
-	loop := newOllamaLoop(spec, run.Newest) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	loop := newOllamaLoop(spec, run.Newest, kit.list()...) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
@@ -3984,18 +4071,20 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
 			thought := strings.TrimSpace(part.thinking) != ""
 			// Or, in Ollama, it said it can't look, without trying, or that it changed what it didn't (ollama_slips.go).
-			cant, claim := loop.saidItCant(part.content), ""
+			cant, soon, claim := loop.saidItCant(part.content), loop.tooSoon(part.content), ""
 			if loop != nil && !loop.claimed {
 				claim = loop.claimsMore(part.content)
 			}
 			if tools && !run.Lent && (!carried || claim != "") && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
-				(cant || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
+				(cant || soon || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
 				line, now := carryOnLine(part.thinking), part.prompt
 				switch {
 				case claim != "":
 					line, loop.claimed = loop.claimLine(claim, kit.list()), true
 				case cant:
-					line, carry = cantLine(kit.list()), ""
+					line, carry = loop.cantLine(part.content, kit.list()), ""
+				case soon:
+					line, carry = loop.undoneLine(), ""
 				case !thought: // a small model's reply can come back with nothing in it at all
 					line, carry = emptyLine(kit.list()), emptyNote
 				}
@@ -4011,11 +4100,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					sentEst = now + roundTokensWith(rec, pics)
 					maxTok = left
 					if claim != "" {
-						status("It says something was changed, and nothing was: having it do it…")
+						status("It says it's done, and it isn't: having it do it…")
 						continue
 					}
 					if cant {
 						status("It said it can't look: telling it that it can…")
+						continue
+					}
+					if soon {
+						status("It answered before doing it: asking it to do it…")
 						continue
 					}
 					if !thought {
@@ -4219,8 +4312,16 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 	if spec.Ollama != nil {
 		return m.askOllama(ctx, spec, body, status, emit)
 	}
+	if spec.Installed { // it may have got another port as it started (launch)
+		m.mu.Lock()
+		spec.Port = e.spec.Port
+		m.mu.Unlock()
+	}
 	var part enginePart
 	b, _ := json.Marshal(body)
+	if spec.SSD != nil {
+		spec.Port = spec.SSD.port(spec.Port)
+	}
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", spec.Port), bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	start := time.Now()
@@ -4261,7 +4362,7 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, bod
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s's server refused this chat's pictures (it said %d: %s). Write again: they go as a line saying so now.", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)))}
 		}
 		hint := ""
-		if tools && res.StatusCode >= 400 && res.StatusCode < 500 {
+		if tools && res.StatusCode >= 400 && res.StatusCode < 500 && spec.SSD == nil {
 			hint = ` (If its server can't take tools, "tools": false in engines.json turns them off.)`
 		}
 		return part, &genEvent{Type: "error", Error: fmt.Sprintf("%s said %d: %s%s", spec.Name, res.StatusCode, strings.TrimSpace(string(msg)), hint)}

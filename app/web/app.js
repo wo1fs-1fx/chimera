@@ -151,12 +151,15 @@ function render() {
   if (!S) return;
   drawLate = drawn && !awake();
   if (drawLate) return;
+  readPulls(); // what's being downloaded: its buttons are in several places
   renderBar();
   renderView();
   if (!drawn && view !== "chat") refreshPickers(); // the message box knows its models before its page is first opened
   drawn = true;
   renderSetupGate();
   if (view !== "models" && typeof assetToolsEnded === "function") assetToolsEnded(); // an install that ended says so wherever you are
+  hydraEnded();
+  if (view !== "models" && typeof bigModelsEnded === "function") bigModelsEnded(); // a big model that's here now, too
   libraryStatsChanged();
   asksChanged(); // a chat waits for your answer (ask.js)
   if (typeof drawGoing === "function") drawGoing(); // servers and reminders it left going (going.js)
@@ -525,8 +528,9 @@ const BY_NAME_TIP = "Best available, long tasks and Chimera's own jobs then go t
 // An engine (a model outside Ollama, such as one read from an SSD as it runs) among this
 // computer's models, with its Shared switch (SetLend, engines.go). A cable pair's is under Cable pairs.
 function mineEngineHTML(e) {
+  const grows = ladderOf(e) && e.ladder.every((v) => v.id === e.id); // its own window does, and the network gets that too
   const meta = e.status === "missing" ? e.error
-    : ["outside Ollama", e.context ? `up to ${ctxWord(e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
+    : ["outside Ollama", e.context ? `up to ${ctxWord(grows ? e.limit : e.context)} context` : "", e.sees ? "sees pictures" : ""].filter(Boolean).join(", ");
   const word = e.lend ? "Shared" : "Not shared";
   const right = e.pair ? `<span class="why muted" title="It runs on two computers: share it under Models → Advanced → Cable pairs">${word}</span>`
     : `<label><input type="checkbox" data-engine-lend="${esc(e.id)}" ${e.lend ? "checked" : ""}><span>${word}</span></label>`;
@@ -584,49 +588,46 @@ async function setShared(model, on) {
 }
 
 // ---------- downloads ----------
-// One download at a time; buttons anywhere can queue more.
-const dl = { queue: [], active: null, progress: {} };
+// Chimera downloads models one at a time, whatever page is open (pulls.go); buttons anywhere can add more.
+const dl = { progress: {}, on: new Map() }; // on: the models this page has seen on their way, by their short names
 
 function queuePull(tag) {
   tag = String(tag || "").trim();
   if (!tag) return;
   const k = normModel(tag);
-  if (dl.active && normModel(dl.active) === k) return;
-  if (dl.queue.some((t) => normModel(t) === k)) return;
+  if (dl.progress[k]) return;
   if (!ollamaReady()) { toast(S && ollamaWords() ? "Ollama isn't ready yet. Download it once it is." : "Start Ollama first, then download.", true); return; }
-  dl.queue.push(tag);
   dl.progress[k] = { pct: 0, text: "Waiting…" };
+  dl.on.set(k, { tag, asked: performance.now(), after: Math.max(0, ...((S.pulls || {}).ended || []).map((e) => e.id)) });
   if (S) render();
-  runPulls();
-}
-
-async function runPulls() {
-  if (dl.active || !dl.queue.length) return;
-  const tag = dl.queue.shift(), k = normModel(tag);
-  dl.active = tag;
-  dl.progress[k] = { pct: 0, text: "Starting…" };
-  render();
-  let failed = null, last = 0;
-  try {
-    const res = await fetch("/api/ollama/pull", { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify({ model: tag }) });
-    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || "Download failed."); }
-    await readSSE(res, (ev) => {
-      if (ev.type === "progress") {
-        const pct = ev.total ? Math.floor((ev.completed / ev.total) * 100) : 0;
-        dl.progress[k] = { pct, text: ev.total ? `${pct}% of ${fmtGB(ev.total)}` : ev.status };
-        if (Date.now() - last > 150) { last = Date.now(); paintDownloads(); }
-      } else if (ev.type === "error") failed = ev.error;
-    });
-    if (failed) throw new Error(failed);
-    toast(`Downloaded ${tag}`);
-    if (normModel($("#pull-name").value) === k) $("#pull-name").value = "";
-  } catch (e) {
-    toast(`${tag}: ${e.message}`, true);
-  } finally {
+  api("POST", "/api/ollama/pull", { model: tag }).catch((e) => {
     delete dl.progress[k];
-    dl.active = null;
+    dl.on.delete(k);
+    toast(`${tag}: ${e.message}`, true);
     if (S) render();
-    runPulls();
+  });
+}
+async function stopPull(tag) {
+  try { await api("POST", "/api/ollama/pull/stop", { model: tag }); } catch (e) { toast(e.message, true); }
+}
+// readPulls takes how far they are from the state, before the page is drawn.
+function readPulls() {
+  const p = S.pulls || {}, now = new Map((p.now || []).map((m) => [normModel(m.model), m]));
+  for (const [k, m] of now) {
+    const pct = m.total ? Math.floor((m.done || 0) / m.total * 100) : 0;
+    dl.progress[k] = { pct, text: m.waiting ? "Waiting…" : m.total ? `${pct}% of ${fmtGB(m.total)}` : m.status || "Starting…" };
+    dl.on.set(k, { tag: m.model, id: m.id });
+  }
+  for (const [k, was] of dl.on) {
+    if (now.has(k)) continue;
+    const end = (p.ended || []).find((e) => normModel(e.model) === k && (was.id ? e.id === was.id : e.id > was.after));
+    if (!was.id && !end && performance.now() - was.asked < 10000) continue; // just asked for: it's on the list in a moment
+    dl.on.delete(k);
+    delete dl.progress[k];
+    if (!end || end.stopped) continue;
+    if (end.error) { toast(`${end.model}: ${end.error}`, true); continue; }
+    toast(`Downloaded ${end.model}`);
+    if (normModel($("#pull-name").value) === k) $("#pull-name").value = "";
   }
 }
 
@@ -634,7 +635,7 @@ async function runPulls() {
 // their buttons don't move under the pointer, on every progress tick.
 function downloadButton(tag, label = "Download") {
   const p = dl.progress[normModel(tag)];
-  if (p) return `<span class="dl" data-dl="${esc(normModel(tag))}"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
+  if (p) return `<span class="dl" data-dl="${esc(normModel(tag))}"><span class="dl-line"><span class="dl-text"></span><button type="button" class="dl-stop" data-pull-stop="${esc(tag)}" title="Stop. What has come so far is kept for the next time" aria-label="Stop the download of ${esc(tag)}">${chi("close")}</button></span><span class="pull-bar"><span></span></span></span>`;
   const off = !ollamaReady();
   return `<button class="btn small" data-pull="${esc(tag)}" ${off ? 'disabled title="Ollama isn\'t running"' : ""}>${esc(label)}</button>`;
 }
@@ -655,11 +656,15 @@ function renderModels() {
   renderFitPanel();
   renderPicks();
   renderCatalog();
-  renderBuilds();
+  if (typeof renderBigModels === "function") renderBigModels(); // models run from the SSD (big-models.js)
   renderInstalled();
   renderTools();
   if (typeof renderAssetTools === "function") renderAssetTools(); // the picture and 3D tools' installs (asset-tools.js)
   setProp($("#pull-btn"), "disabled", !ollamaReady());
+  // One asked for by its name shows under the form, unless it's in one of the lists above.
+  const listed = new Set((S.catalog.items || []).map((c) => normModel(c.tag)));
+  const named = ((S.pulls || {}).now || []).filter((m) => !listed.has(normModel(m.model)));
+  setHTML($("#pull-now"), named.map((m) => `<div class="pull-one"><span>${esc(m.model)}</span>${downloadButton(m.model)}</div>`).join(""));
   renderEngines();
 }
 
@@ -682,11 +687,14 @@ function renderOwned() {
   if (!box) return;
   const o = S.ollama, engs = S.engines || [], rows = [];
   for (const e of engs) {
+    const big = typeof bigOwned === "function" && bigOwned(e); // one Chimera got with a click (big-models.js)
+    if (big) { rows.push(big); continue; }
     let btn = "";
     if ((e.status === "ready" || e.status === "starting") && !e.external) btn = `<button type="button" class="btn small quiet" data-engine-stop="${esc(e.id)}">Stop</button>`;
     else if (e.status === "stopped" || e.status === "error" || e.status === "missing") btn = `<button type="button" class="btn small quiet" data-engine-start="${esc(e.id)}">Start</button>`;
     rows.push(`<div class="own"><span class="led ${engineLED(e)}"></span><div class="own-main"><b>${esc(e.name)}</b><span class="sub">This computer's own, outside Ollama · ${esc(e.status === "ready" && e.busy ? "writing" : e.status)}${e.context ? ` · ${ctxWordK(e.context)} window` : ""}${e.sees ? " · sees pictures" : ""}${e.lend ? " · shared with your network" : ""}</span></div><span class="own-size"></span><span class="own-act">${btn}</span></div>`);
   }
+  if (typeof bigOwnedRest === "function") rows.push(...bigOwnedRest()); // and those on their way
   let note = "";
   if (ollamaWords()) rows.push(`<p class="blank">${ollamaWords().replace(/([^…])$/, "$1.")} Its models show up here once it's running.</p>`);
   else if (o.status !== "running") rows.push(`<p class="blank">Ollama isn't running, so its models can't be listed. ${o.can_start ? "Start" : "Open"} it from Network.</p>`);
@@ -705,6 +713,7 @@ function renderOwned() {
   }
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
   setHTML(box, rows.join(""));
+  if (typeof bigPaint === "function") bigPaint(box);
 }
 async function removeModel(name) {
   const m = S.ollama.models.find((x) => x.name === name);
@@ -760,20 +769,59 @@ function renderFitPanel() {
     </div>`);
 }
 
-// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy.
+// Hydra 1.0 comes from the network's host, not from ollama.com: the host hands out its own copy. Where there's
+// none that has it, it comes from Chimera's page on GitHub: this computer's own download, which every window shows
+// (helper_github.go).
 function helperPick() {
   const h = S.helper;
   if (!h) return "";
+  const g = h.get || {};
+  let mid = `<span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span>`, why = "";
   const what = "Plans long tasks, reviews their results and decides when a Head should run. Every computer can run it, so long tasks don't wait for the biggest model.";
   const off = !ollamaReady();
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
   else if (dl.progress.helper) act = `<span class="dl" data-dl="helper"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
   else if (h.installing) act = `<span class="fine" title="${inApp ? "Started from your phone, or before this page was loaded again" : "Started from another window, or before this page was reloaded"}">Getting it from the host…</span>`;
-  else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
-  else act = `<span class="fine" title="Its host needs Chimera ${esc(S.version)} and Hydra 1.0 in its Ollama">${S.network.joined ? "Host doesn't have it" : "Join a network"}</span>`;
+  else if (g.state === "running") {
+    dl.progress.hydra = hydraFigures(g);
+    mid = `<span class="dl pget" data-dl="hydra"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
+    act = `<button class="btn small" data-act="stop-hydra" title="What has come is kept, and you can go on from there">Stop</button>`;
+  } else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
+  else {
+    const all = gb(g.total / 1e9), failed = g.state === "failed";
+    const others = S.hosting.enabled ? " The other computers in your network can then copy it from this one." : S.network.joined ? " Your network's host doesn't have it: once it does, the other computers can copy it from there." : "";
+    const tip = `Downloads it from Chimera's page on GitHub (${all})${g.done ? `, from where it was: ${dlSize(g.done)} of it is here` : ""}. It needs ${gb(g.need_gb)} free while it's set up.${others}`;
+    mid = g.done ? `<span class="pget">${dlSize(g.done)} of ${all}</span>` : `<span class="pdate"></span><span class="psize">${all}</span>`;
+    act = `<button class="btn small" data-act="get-hydra" title="${off ? "Ollama isn't running" : esc(tip)}" ${off ? "disabled" : ""}>${failed ? "Try again" : g.done ? "Go on" : "Get it"}</button>`;
+    if (failed) why = `<span class="fine warn perr">${esc(g.error)}</span>`;
+  }
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
-  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span><span class="pdate"></span><span class="psize">${h.size_gb ? gb(h.size_gb) : ""}</span><span class="pact">${act}</span></div>`;
+  return `<div class="pick"><span class="role">Helper</span><span class="pname" title="${esc(what + where)}">Hydra 1.0<em>${esc(h.model)}</em></span>${mid}<span class="pact">${act}</span>${why}</div>`;
+}
+
+function hydraFigures(g) {
+  if (g.doing !== "download") return g.doing === "setup" ? { pct: 100, text: "Setting it up…" } : { pct: 0, text: ollamaWords() || "Starting…" };
+  const pct = Math.floor((100 * (g.done || 0)) / g.total);
+  return { pct, text: `${pct}% of ${gb(g.total / 1e9)}` };
+}
+
+async function hydraAsk(what) { // "get" or "stop"
+  const h = S.helper, g = h && h.get;
+  try {
+    await api("POST", `/api/helper/${what}`);
+    hydraGoing = what === "get"; // it may be over before the page hears that it runs,
+    if (hydraGoing && g && S.helper === h) g.state = "running"; // and how an earlier try ended isn't how this one did
+  } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+}
+
+// Its download has ended: said wherever you are.
+let hydraGoing = false;
+function hydraEnded() {
+  const h = S.helper || {}, g = h.get || {};
+  if (hydraGoing && h.installed) toast("Hydra 1.0 is set up on this computer");
+  else if (hydraGoing && g.state === "failed") toast(`Hydra 1.0: ${g.error}`, true);
+  hydraGoing = g.state === "running";
 }
 
 async function getHelper() {
@@ -807,7 +855,7 @@ function renderPicks() {
   setHTML(box, helperPick() + (S.catalog.roles || []).map((r) => {
     const c = items.find((x) => x.tag === r.tag);
     if (!c) {
-      const why = r.role === "images" && !isMac ? "Ollama's image models are Mac only for now. On an Nvidia PC, install the comfyui-image Head (Settings → Heads) and the whole pool can use it."
+      const why = r.role === "images" && !isMac ? "Ollama makes pictures on Macs only. On a PC with an NVIDIA card Z-Image Turbo does: install it above, under Picture and 3D tools, and your whole network can use it."
         : r.role === "planner" ? "Planning needs a big model. Long tasks plan with Hydra 1.0 when a computer has it, or on the biggest model in the network."
         : "Nothing in the list fits well here.";
       return `<div class="pick none"><span class="role">${esc(r.name)}</span><span class="pname">${esc(why)}</span></div>`;
@@ -918,29 +966,6 @@ function renderCatalog() {
       <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}${fitSub ? `<small>${esc(fitSub)}</small>` : ""}</div>
       <div class="cnet">${net}</div>
       <div class="cact">${act}</div>
-    </div>`;
-  }).join(""));
-}
-
-// Builds of models for an engine (llama.cpp or ds4) rather than Ollama. Chimera can't download
-// or set these up, so they're suggestions, each judged on the memory it keeps here: its download
-// less the lookup table the engine leaves on the SSD.
-function renderBuilds() {
-  const box = $("#builds");
-  if (!box) return;
-  const builds = (S.catalog && S.catalog.builds) || [];
-  setProp($("#builds-wrap"), "hidden", !builds.length);
-  const gb1 = (v) => `${Number(v || 0).toFixed(1)} GB`; // close to a computer's limit, a tenth counts
-  setHTML(box, builds.map((b) => {
-    const f = fitOf(b.fit);
-    const disk = b.disk_only_gb ? ` Its ${gb1(b.disk_only_gb)} lookup table stays on the SSD.` : "";
-    const note = b.license_note ? `<p class="cmeta lic">${esc(b.license_note)}</p>` : "";
-    return `<div class="cat build${b.fit === "too_big" ? " dim" : ""}">
-      <div class="cname"><b>${esc(b.label)}</b><span class="tag">${esc(b.quant)}</span>${newMark(b)}<p>${esc(b.blurb + disk)}</p>${releasedHTML(b)}${note}</div>
-      <div class="csize" title="The download">${gb(b.size_gb)}</div>
-      <div class="cfit"><span class="led ${f.led}"></span>${esc(f.word)}<small>uses ${esc(gb1(b.mem_gb))} in memory</small></div>
-      <div class="cnet"><a href="https://huggingface.co/${esc(b.repo)}" target="_blank" rel="noopener" title="Its files on Hugging Face">${esc(b.repo)}</a><span>for ${esc(b.via)}</span></div>
-      <div class="cact"><span class="fine" title="Chimera can't download these yet: get the files from Hugging Face and describe the model in engines.json (the guide's Your own big model and files says how).">Set up by hand for now</span></div>
     </div>`;
   }).join(""));
 }
@@ -1087,11 +1112,11 @@ function renderLibrarySettings() {
   const plugins = (S.profile && S.profile.plugins) || [], made = S.made_heads || [];
   html += `<h2 class="section-title spaced">Heads</h2>
     <label class="row toggle"><span>Let the pool use my Heads</span><input type="checkbox" data-setting="lend_plugins"></label>
-    <p class="fine">A Head is a tool installed on this computer that the whole pool can call — Perspective's studio shadows, an image generator in ComfyUI, a 3D-mesh maker. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they give it a thumbs up.</p>
+    <p class="fine">A Head is a tool installed on this computer that the whole pool can call: an image generator, a 3D-mesh maker, a program of your own. <b>Make a Head</b> turns a program or a server on this computer into one, no code needed; or drop a Head's folder (it has a <code>plugin.json</code>) into Chimera's heads folder. It shows up here when it can run. When someone asks for what a Head makes — with a picture, or just in words — it runs here in a sandbox: no internet (a Head may talk to a server on this computer if it says so), your home folder hidden except the Head's own folders. Their ratings decide which Head the pool picks when several could do a job, and you earn bonus credits every time your Head does a job for someone else, plus more when they give it a thumbs up.</p>
     ${plugins.length ? `<ul class="plugin-list">${plugins.map((p) => `<li><span class="led ${p.have ? "ice" : "off"}"></span><span class="grow"><b>${esc(p.name)}</b> ${esc(p.version || "")}<span class="detail">${esc(p.have ? p.summary : "Can't run here: " + (p.note || ""))}</span></span><span class="head-btns"><label class="head-lend" title="${S.settings.lend_plugins ? "Lend this Head to the pool: other people's requests can run it here. Your own computers use it either way." : "Turn on Let the pool use my Heads first."}"><input type="checkbox" data-head-lend="${esc(p.id)}" ${S.settings.lend_plugins && (S.settings.head_lending || {})[p.id] !== false ? "checked" : ""} ${S.settings.lend_plugins ? "" : "disabled"}> Lend</label>${made.includes(p.id) ? `<button class="btn small quiet" data-head-edit="${esc(p.id)}">Change</button>` : ""}<button class="btn small quiet" data-head-try="${esc(p.id)}">Try</button></span></li>`).join("")}</ul>
-    <p class="fine">Lend switches a single Head off for other people's requests while you lend the rest. Some Heads start switched off because lending them lends a lot: Mixxer gives each job up to 2 hours of this computer's GPU, and the songs in its song folders.</p>` : `<p class="fine">No Heads installed yet.</p>`}
+    <p class="fine">Lend switches a single Head off for other people's requests while you lend the rest.${plugins.some((p) => p.id === "mixxer") ? " Some Heads start switched off because lending them lends a lot: Mixxer gives each job up to 2 hours of this computer's GPU, and the songs in its song folders." : ""}</p>` : `<p class="fine">No Heads installed yet. Models → Browse has some, for pictures and 3D.</p>`}
     ${(S.profile && S.profile.can_test === false) ? `<label class="row toggle"><span>Run Heads without a sandbox on this computer</span><input type="checkbox" data-setting="unsandboxed_heads" ${S.settings.unsandboxed_heads ? "checked" : ""}></label>
-    <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed by hand; what arrives from the pool is just the picture or words it works on.</p>` : ""}
+    <p class="fine warn">This computer (Windows) has no sandbox Chimera trusts, so Heads are off here unless you allow this. With it on, a Head runs with your normal permissions — only install Heads you trust, from people you trust. The Head's code is always yours, installed here by you; what arrives from the pool is just the picture or words it works on.</p>` : ""}
     <div class="btn-row"><button class="btn" data-act="make-head">Make a Head</button><button class="btn" data-act="open-plugins">Open heads folder</button></div>`;
   setHTML(box, html);
 }
@@ -1120,10 +1145,11 @@ function renderNetworkSettings() {
     if (h.error) html += `<p class="fine" style="color:var(--brick)">${esc(h.error)}</p>`;
   }
   if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
-  // Pool address: a hub every device joins on its own, from any network.
-  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (the Studio over Tailscale)" spellcheck="false"></label>
-    <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (your Studio over Tailscale works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
-  setHTML(box, html);
+  // Pool address: a hub every device joins on its own, from any network. Drawn once, beside the rest: an address
+  // half typed was lost when the rest changed, or saved as far as it went.
+  if (!$("#net-now")) box.innerHTML = `<div id="net-now"></div><label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
+    <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (its Tailscale address works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
+  setHTML($("#net-now"), html);
 }
 
 // ---------- your memory (memory.go) ----------
@@ -1154,7 +1180,7 @@ function renderMemorySettings() {
     + `<span class="mem-btns"><button type="button" class="btn quiet" data-mem="change" data-id="${esc(e.id)}">Change</button><button type="button" class="btn quiet" data-mem="delete" data-id="${esc(e.id)}">Delete</button></span></li>`).join("");
   setHTML(box, `<h2 class="section-title">Memory</h2>
     <label class="row toggle"><span>New chats start with my memory</span><input type="checkbox" id="mem-on" ${mem.off ? "" : "checked"}></label>
-    <p class="fine">Short notes about you and how you work, for the models you chat with: DeepSeek gets them in Chimera's note to it, Ollama models and your other computers' models as a first message. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so DeepSeek doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
+    <p class="fine">Short notes about you and how you work, for the models you chat with, your other computers' too. New chats start with them. A chat you already have gets a line with what changed at the end of your next message, so its model doesn't read it all again. Long tasks and Heads never get them. A project's own rules go in its group's notes instead (the group's menu, Notes).</p>
     ${rows ? `<ul class="mem-list">${rows}</ul>` : `<p class="fine">Nothing yet. Add a line here, or start a message with “remember that…”.</p>`}
     <div class="mem-add"><input class="field" id="mem-new" maxlength="600" placeholder="Something to remember, like “I model machines in Blender 5.2”"><button type="button" class="btn" data-mem="add">Add</button></div>
     <div class="mem-use"><span class="ctx-bar ${pct >= 90 ? "tight" : ""}" title="${pct}% full"><span style="width:${pct}%"></span></span><span class="fine">${fmtNum(mem.used)} of ${fmtNum(mem.limit)} characters</span>${mem.entries.length ? `<button type="button" class="btn quiet" data-mem="reset">Reset…</button>` : ""}</div>
@@ -1268,7 +1294,7 @@ async function openChatNotes() {
   const lines = sess ? (sess.messages || []).filter((m) => m.role === "user" && m.notes_line).length : 0;
   if (lines) what += `<p class="fine">Told about a change ${plural(lines, "time")} since. Each one is shown under the message it went with.</p>`;
   const why = () => sess
-    ? (off ? "It keeps what it started with and isn't told about changes. To start it again without notes, pick Update this chat in its menu (DeepSeek then reads the whole chat again)."
+    ? (off ? "It keeps what it started with and isn't told about changes. To start it again without notes, pick Update this chat in its menu (its model then reads the whole chat again)."
       : "Changes to your notes reach it as a line at the end of your next message.")
     : (off ? "It starts without your notes: none of your memory, group notes or folder file." : "It starts with your notes as they are when you send the first message.");
   const box = document.createElement("div");
@@ -1323,7 +1349,7 @@ async function updateChatStart(id) {
     ? "It gets an engine's tools (reading and writing its folder, having pictures looked at, running scripts, checking pages, asking your other computers) and your notes as they are now"
     : "It starts again with Chimera's note, the tools and your notes as they are now";
   const sees = sight && !sess.sees ? `, and ${eng.name} sees the pictures you attach to it from then on` : "";
-  if (!confirm(`${what}${sees}. ${eng ? eng.name : "An engine like DeepSeek"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens${eng && eng.ollama ? "" : `, roughly ${plural(mins, "minute")}`}.\n\nUpdate “${sess.title}”?`)) return;
+  if (!confirm(`${what}${sees}. ${eng ? eng.name : "Its model"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens${eng && eng.ollama ? "" : `, roughly ${plural(mins, "minute")}`}.\n\nUpdate “${sess.title}”?`)) return;
   try {
     await api("POST", `/api/sessions/${id}/update-start`);
     toast("Updated: your next message goes with it");
@@ -1507,14 +1533,14 @@ function filesHTML(m) {
   const views = models.map((f) => {
     const u = fileURL(f, m), sid = m._session || chat.current || "";
     // Edit: Chimera3D Studio over the chat (edit3d.go), which writes it where it's used.
-    const edit = sid && edit3dOK() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
+    const edit = sid && edit3dShown() ? `<button type="button" class="btn small quiet" data-model-act="edit" data-edit-chat="${esc(sid)}" data-edit-file="${esc(f.id)}" title="Edit it by hand in Chimera3D Studio: saving puts it where it's used (the chat's game too)">${EDIT3D_ICON}<span>Edit</span></button>` : "";
     return `<figure class="model3d" data-src="${esc(u)}" data-file="${esc(f.id)}">
       <div class="model3d-stage"><div class="model3d-wait"><img src="icons/chimera-ui-loading-onDark.svg" width="16" height="16" alt=""><span>Loading the 3D preview…</span></div></div>
       <figcaption><span>${esc(f.name)}${f.bytes ? ` · ${fmtBytes(f.bytes)}` : ""}${f.was ? ` · <span class="edited" title="You changed it by hand in Chimera3D Studio">edited</span>` : ""}</span><span class="grow"></span>${edit}<button type="button" class="btn small quiet" data-model-act="full">Full screen</button>${fileDownload(u, f.name)}</figcaption></figure>`;
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
+    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {
@@ -1562,7 +1588,8 @@ function modelWait(box, words) {
 }
 function mountModel(box) {
   const stage = $(".model3d-stage", box);
-  if (box._frame || !stage) return;
+  if (box._frame || !stage || modelWaits(box)) return;
+  ranPage(box); // held.js
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "3D preview";
@@ -1611,8 +1638,10 @@ window.addEventListener("message", async (e) => {
 const EDIT3D_ICON = chi("model");
 let edit3d = null; // the model open in the editor: { id, box, studio, name, chat, dirty, busy }
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
+const edit3dShown = () => edit3dOK() || (typeof canGetEdit === "function" && canGetEdit()); // with no Chimera3D yet, Edit leads to its Install (asset-tools.js)
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
   if (edit3d && !closeEdit3D()) return;
+  if (!edit3dOK()) { getEdit(); return; }
   const box = document.createElement("div");
   box.className = "overlay edit3d-view";
   box.innerHTML = `<div class="dialog edit3d-dlg" role="dialog" aria-modal="true" aria-label="Edit a 3D model">
@@ -1803,7 +1832,8 @@ function attachHint() {
   if (chat.files.every((x) => MODEL_PIC_EXT.test(x.path))) return `Send up to ${PICTURES_MAX} pictures with one message.`;
   const own = typeof toolsFilesNeed === "function" ? toolsFilesNeed() : ""; // a model in Ollama that takes them once it may use this computer (tools.js)
   if (own) return own;
-  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : "Other files go to this computer's own models, and there are none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
+  const best = (S && S.ollama_tools || {}).best; // the one here that can read them with its tools
+  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : best ? `Other files go to a model here that can read them, like ${shortModel(best)}: pick it in Model.` : "Other files go to a model on this computer that can read them, and there's none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
 }
 // What happens to pictures sent to the model picked now (not an engine).
 function picturesHint(n) {
@@ -1827,8 +1857,10 @@ function addFiles(list) {
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
   const added = [];
   for (const x of list) {
-    if (chat.files.some((y) => y.path === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
-    const f = { file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
+    if (chat.files.some((y) => (y.as || y.path) === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
+    let path = x.path; // another file of a name that's there (pasted screenshots are all image.png) gets its own, as it would in the chat's folder
+    for (let n = 2; chat.files.some((y) => y.path === path); n++) path = x.path.replace(/(\.[^./]*)?$/, `-${n}$1`);
+    const f = { file: x.file, path, as: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
     chat.files.push(f);
     added.push(f);
   }
@@ -2079,7 +2111,7 @@ function removeAttachment(key) {
 
 // The paperclip takes files and folders (for an engine), the picture button pictures (for any
 // model, or a Head with Best available, or among an engine's files).
-const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || "Files and folders go to this computer's engines, like DeepSeek: pick one below. Pictures work with any model.";
+const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || `Files and folders go to ${(S && S.engines || []).length ? `this computer's engines, like ${S.engines[0].name}` : "a model on this computer that can read them"}: pick one below. Pictures work with any model.`;
 function syncAttachButton() {
   const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
   files.classList.toggle("dim", !eng);
@@ -2345,17 +2377,25 @@ async function refreshAttached(sid, idx, el) {
 // opts.edit offers Edit on its code blocks; opts.original is the reply as the model
 // wrote it, when you've changed its code.
 let mdPics = null; // the reply md() is drawing: its pictures (picOpts), for mdInline
+let mdCode = { n: 0, live: false }; // and the code blocks among its words so far (mdFence)
 function md(src, opts = {}) {
   const was = opts.edit && opts.original ? messageParts(opts.original).filter(isCodePart) : null;
   let n = 0;
-  const before = mdPics;
+  const before = mdPics, parts = [];
   mdPics = opts.pics || null; // a reply's pictures, drawn where its words ask for them
+  mdCode = { n: 0, live: !!opts.live };
+  // Two fences messageParts takes for the start of a block open none, and all up to the next was shown as code:
+  // code on a line of its own (```npm install```), and the end of a block begun beside a list's marker (- ```js).
+  // They're drawn with the words around them (mdBlocks).
+  for (const p of messageParts(src, opts.live)) {
+    const k = isCodePart(p) ? n++ : -1, last = parts[parts.length - 1], among = last && last.words !== undefined;
+    const words = k < 0 ? p.text : p.raw && (!FENCE_RE.test(p.raw) || (among && begunInList(last.words) && /^\s*[`~]+\s*(\n|$)/.test(p.raw))) ? p.raw : undefined;
+    if (words === undefined) parts.push({ p, k });
+    else if (among) last.words += "\n" + words;
+    else parts.push({ words });
+  }
   try {
-    return messageParts(src, opts.live).map((p) => {
-      if (!isCodePart(p)) return mdBlocks(p.text);
-      const k = n++;
-      return codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined);
-    }).join("");
+    return parts.map(({ p, k, words }) => (words !== undefined ? mdBlocks(words) : codeBlock(p.code, p.lang, k, p.closed, opts, was && was[k] ? was[k].code : undefined))).join("");
   } finally { mdPics = before; }
 }
 const isCodePart = (p) => p.code !== undefined;
@@ -2412,9 +2452,12 @@ function withCodeBlock(src, n, code) {
   const block = `${head}\n${code.split("\n").map((l) => (l ? pad + l : l)).join("\n")}\n${tail}`;
   return parts.map((q, j) => (j === i ? block : isCodePart(q) ? q.raw : q.text)).join("\n");
 }
+// A link written out in a sentence: its address ends before the sentence's own marks (a full stop, a quote, the
+// stars of bold words) and before a bracket it didn't open.
+const MD_URL = /^https?:\/\/(?:[^\s"()<>*\u0000-\u0002]|\([^\s"()<>*\u0000-\u0002]*\))*(?:[^\s"()<>*\u0000-\u0002.,;:!?'\]_~]|\([^\s"()<>*\u0000-\u0002]*\))/;
 function mdInline(t) {
-  const codes = [], pics = [];
-  t = String(t).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  const codes = [], pics = [], links = [];
+  t = String(t).replace(/(^|[^`])(`+)(?!`)([^\n]*?[^`\n])\2(?!`)/g, (_, b, q, c) => { codes.push(q[1] ? c.replace(/^ (.+) $/, "$1") : c); return `${b}\u0000${codes.length - 1}\u0000`; });
   t = esc(t);
   mdInline.layout = "";
   if (mdPics) {
@@ -2429,11 +2472,17 @@ function mdInline(t) {
       mdInline.layout = !rest ? "row" : /^\s*\u0001\d+\u0001/.test(t) ? "lead" : "in";
     }
   }
-  t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  t = t.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?'"])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  t = t.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
-  t = t.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  // A link's address waits aside while bold and italics are read: a * or _ in it is neither.
+  const link = (url, words) => `\u0002${links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}`) - 1}\u0002`;
+  t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)(?:[^\s()]|\([^\s()]*\))+|(?:https?:|mailto:)[^)\s]+)\)|(^|[\s(*])(https?:\/\/[^\s<]+)/g, (all, words, to, b, rest) => {
+    if (words) return `${link(to, "")}${words}</a>`;
+    const said = unesc(rest), url = (MD_URL.exec(said) || [""])[0];
+    return url ? `${b}${link(esc(url), esc(url))}</a>${esc(said.slice(url.length))}` : all;
+  });
+  t = t.replace(/\*\*(?!\*)([^*\n]+|[^\s*](?:[^*\n]|\*(?!\*))*?[^\s*])\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
+  t = t.replace(/(^|[^*\w])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\s](?:[^_\n]*[^_\s])?)_(?!\w)/g, "$1<em>$2</em>"); // (2 * 3 * 4 has none)
   t = t.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  t = t.replace(/\u0002(\d+)\u0002/g, (_, k) => links[+k] || "");
   if (pics.length) {
     const layout = mdInline.layout;
     t = t.replace(/\u0001(\d+)\u0001/g, (_, k) => {
@@ -2464,6 +2513,13 @@ function picOpts(m, live, chat) {
   for (const p of m.pictures || []) byKey.set(picKey(p.desc), p);
   return { byKey, live: !!live, any: !!m.pictures, chat };
 }
+// While a picture comes in it has the room it will take, its line included: at most wide by tall (app.css). Without
+// it a chat opened at its end stood far above it once its pictures were there.
+function picRoom(w, h, wide, tall) {
+  if (!(w > 0 && h > 0)) return "";
+  const k = Math.min(1, (wide - 2) / w, (tall - 2) / h), px = (n) => +(n * k + 2).toFixed(2);
+  return ` data-room style="width:${px(w)}px;height:auto;aspect-ratio:${px(w)}/${px(h)}"`;
+}
 function mdPicture(altEsc, link) {
   const desc = unesc(altEsc).replace(/\s+/g, " ").trim();
   const p = mdPics.byKey.get(picKey(desc));
@@ -2474,7 +2530,7 @@ function mdPicture(altEsc, link) {
     const host = p.page ? hostOf(p.page) : "";
     const from = host ? `<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer" title="${esc(p.title || host)}">${esc(host)}</a>` : "";
     const tip = `${desc}${p.title && p.title !== desc ? ` (${p.title})` : ""}${host ? `, from ${host}` : ""}`;
-    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
+    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"${picRoom(p.w, p.h, ...(role === "row" ? [260, 360] : [112, 168]))}></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
   }
   if (!p ? mdPics.live : p.state === "finding") return { state: "finding", words, html: (role) => `<span class="pic finding ${role}" title="Finding a picture of ${esc(desc)}…"><span class="pic-box"><i class="px picture"></i>Finding a picture…</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
   const why = p && p.why ? `: ${p.why}` : "";
@@ -2482,8 +2538,30 @@ function mdPicture(altEsc, link) {
 }
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const LIST_MARK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?=(?:`{3,}(?!.*`)|~{3,})\s*[\w+#.-]*\s*$)/; // a list's marker with a block of code beginning beside it: "- ```js", not "- ``` opens a block"
+const FENCE_RE = /^(\s*)(`{3,}(?!.*`)|~{3,})\s*([\w+#.-]*)/;
+// A code block among a message's words, where messageParts takes none: deeper in a list, beside a list's marker, or
+// in a quote. It's drawn like the reply's own, to copy and download; Edit and previews are for those. at is its first
+// line, whose end it gives.
+function mdFence(lines, i, at = lines[i]) {
+  const [, lead, fence, lang] = at.match(FENCE_RE), ends = new RegExp(`^\\s*\\${fence[0]}{${fence.length},}\\s*$`);
+  let end = i + 1;
+  while (end < lines.length && !ends.test(lines[end])) end++;
+  const closed = end < lines.length;
+  if (!closed && !mdCode.live) for (end = i + 1; end < lines.length && (!lines[end].trim() || lines[end].search(/\S/) >= lead.length); end++); // cut off: as far as its lines go
+  const code = lines.slice(i + 1, end).map((l) => l.replace(new RegExp(`^\\s{0,${lead.length}}`), "")).join("\n");
+  return { html: codeBlock(code, lang.toLowerCase(), -(++mdCode.n), closed, { live: mdCode.live, among: true }), end: closed ? end : end - 1 };
+}
+// Whether words end inside a code block begun beside a list's marker.
+function begunInList(words) {
+  for (const l of words.split("\n").reverse()) {
+    if (/^\s*(`{3,}|~{3,})\s*$/.test(l)) return false;
+    if (LIST_MARK.test(l)) return true;
+  }
+  return false;
+}
 function mdBlocks(text) {
-  const lines = text.split("\n");
+  const lines = text.replace(/[\u0002\u0003]/g, "").split("\n"), blocks = []; // a list's code blocks, put in once its words are drawn (where \u0003 marks them, as \u0002 does links: a reply's own go)
   let out = "", para = [];
   const flushPara = () => {
     if (!para.length) return;
@@ -2495,6 +2573,7 @@ function mdBlocks(text) {
     const line = lines[i];
     let m;
     if (!line.trim()) { flushPara(); continue; }
+    if (FENCE_RE.test(line)) { flushPara(); const b = mdFence(lines, i); out += b.html; i = b.end; continue; }
     if ((m = line.match(/^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/))) { flushPara(); const h = Math.min(6, m[1].length + 2); out += `<h${h}>${mdInline(m[2])}</h${h}>`; continue; }
     if (/^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); out += "<hr>"; continue; }
     if (/^ {0,3}>/.test(line)) {
@@ -2517,7 +2596,13 @@ function mdBlocks(text) {
     if (LIST_RE.test(line)) {
       flushPara();
       const items = [];
-      for (; i < lines.length && (LIST_RE.test(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i]))); i++) items.push(lines[i]);
+      for (; i < lines.length && (LIST_RE.test(lines[i]) || (items.length && /^\s{2,}\S/.test(lines[i]))); i++) {
+        const mark = (LIST_MARK.exec(lines[i]) || [""])[0], rest = lines[i].slice(mark.length);
+        if (!FENCE_RE.test(rest)) { items.push(lines[i]); continue; }
+        const b = mdFence(lines, i, " ".repeat(mark.length) + rest);
+        items.push(`${mark || "  "}\u0003${blocks.push(b.html) - 1}\u0003`);
+        i = b.end;
+      }
       i--;
       out += mdList(items);
       continue;
@@ -2525,7 +2610,7 @@ function mdBlocks(text) {
     para.push(line);
   }
   flushPara();
-  return out;
+  return blocks.length ? out.replace(/\u0003(\d+)\u0003/g, (_, k) => blocks[+k] || "") : out;
 }
 function mdList(lines) {
   const items = [];
@@ -2550,7 +2635,7 @@ function mdList(lines) {
     let t = it.text, box = "";
     const tm = t.match(/^\[([ xX])\]\s+(.*)$/);
     if (tm) { box = `<span class="task-box${tm[1] !== " " ? " on" : ""}" role="img" aria-label="${tm[1] !== " " ? "done" : "not done"}"></span>`; t = tm[2]; }
-    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : ""].filter(Boolean).join(" ");
+    const h = mdInline(t), cls = [box ? "task-item" : "", mdInline.layout ? `pic-${mdInline.layout}` : "", t[0] === "\u0003" ? "code-first" : ""].filter(Boolean).join(" ");
     html += `<li${cls ? ` class="${cls}"` : ""}>${box}${h}`;
   }
   while (stack.length) html += `</li></${stack.pop().tag}>`;
@@ -2560,11 +2645,12 @@ function mdTable(rows, sep) {
   const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").replace(/\\\|/g, "\0").split("|").map((c) => c.trim().replaceAll("\0", "|")); // (no lookbehind: WebKit before 16.4 won't load a script with one)
   const align = cells(sep).map((c) => (/^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : ""));
   const al = (k) => (align[k] ? ` style="text-align:${align[k]}"` : "");
+  const cell = (c) => mdInline(c.replace(/`[^`]*`|<br\s*\/?>/gi, (x) => (x[0] === "`" || x === c ? x : "\n"))).replace(/\n/g, "<br>"); // <br> is how a cell has two lines
   const head = cells(rows[0]);
-  let h = `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => `<th${al(k)}>${mdInline(c)}</th>`).join("")}</tr></thead><tbody>`;
+  let h = `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => `<th${al(k)}>${cell(c)}</th>`).join("")}</tr></thead><tbody>`;
   for (const r of rows.slice(1)) {
     const cs = cells(r);
-    h += `<tr>${head.map((_, k) => `<td${al(k)}>${mdInline(cs[k] || "")}</td>`).join("")}</tr>`;
+    h += `<tr>${head.map((_, k) => `<td${al(k)}>${cell(cs[k] || "")}</td>`).join("")}</tr>`;
   }
   return h + "</tbody></table></div>";
 }
@@ -2574,7 +2660,7 @@ const CODE_EXT = { html: "html", htm: "html", svg: "svg", css: "css", js: "js", 
 const isPageCode = (lang, code) => lang === "html" || lang === "htm" || (!lang && /^\s*(<!doctype html|<html[\s>])/i.test(code));
 const isSVGCode = (lang, code) => lang === "svg" || (lang === "xml" && /^\s*<svg[\s>]/i.test(code)) || (!lang && /^\s*<svg[\s>]/i.test(code));
 function codeBlock(code, lang, n, closed, opts, was) {
-  if (lang === "chimera-characters") { // a request for characters (characters.go), read as a list
+  if (lang === "chimera-characters" && !opts.among) { // a request for characters (characters.go), read as a list
     let list = null;
     try { const j = JSON.parse(code); list = Array.isArray(j) ? j : j.characters; } catch { /* still being written, or not a list: shown as code */ }
     if (Array.isArray(list) && list.length && list.every((c) => c && (c.look || c.description))) {
@@ -2585,7 +2671,7 @@ function codeBlock(code, lang, n, closed, opts, was) {
   const page = isPageCode(lang, code), svg = isSVGCode(lang, code);
   // A finished page or drawing can be shown; a whole page is shown straight away.
   // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
-  const preview = closed && !opts.live && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
+  const preview = closed && !opts.live && !opts.among && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
   const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
@@ -2635,7 +2721,8 @@ function slug(s) { return String(s || "chimera").toLowerCase().replace(/[^a-z0-9
 function codeFileName(block) {
   const lang = block.dataset.lang, ext = CODE_EXT[lang] || (isPageCode(lang, codeText(block)) ? "html" : "txt");
   const title = (chat.sess && chat.sess.title) || "chimera";
-  return `${slug(title)}-${Number(block.dataset.code) + 1}.${ext}`;
+  const n = Number(block.dataset.code);
+  return `${slug(title)}-${n < 0 ? -n : n + 1}.${ext}`; // (one among the words is counted on its own, mdFence)
 }
 const pageHTML = (block) => {
   const code = codeText(block);
@@ -2653,7 +2740,7 @@ function bundledPage(block) {
   const msg = block.closest(".msg"), joined = [];
   if (!msg || !/<script[^>]*\bsrc=|<link[^>]*\bstylesheet/i.test(html)) return { html, joined };
   const labelled = fileBlocks((msg._m && msg._m.content) || "");
-  const blocks = $$(".code", msg).filter((b) => b !== block).map((b) => {
+  const blocks = $$(".code", msg).filter((b) => b !== block && !(b.dataset.code < 0)).map((b) => {
     const code = codeText(b), lang = (b.dataset.lang || "").toLowerCase();
     const hit = labelled.find((f) => f.content.trim() === code.trim());
     const first = /^\s*(?:\/\/|\/\*|#|<!--)\s*([\w./-]+\.(?:m?js|css))\b/i.exec(code.split("\n", 1)[0]);
@@ -2727,9 +2814,9 @@ function markHeldPages(msgs) {
   let seen = "";
   for (const m of msgs) { seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = seen; }
 }
-const heldTip = (held) => held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
+const heldTip = (held) => WAITS[held] ? WAITS[held][1] : held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
   : "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
-const heldBy = (held) => held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
+const heldBy = (held) => WAITS[held] ? WAITS[held][0] : held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
 function pagesHTML(m, held = "") {
   if (m.status === "pending") return ""; // shown once the reply is done with it
   const later = m._pagesLater || new Set();
@@ -2766,6 +2853,7 @@ async function showPreview(block) {
   block.classList.add("previewing");
   $$(".code-tab", block).forEach((b) => b.classList.toggle("on", b.dataset.codeAct === "preview"));
   if ($(".preview", block)) return;
+  ranPage(block); // held.js
   const box = document.createElement("div");
   box.className = "preview";
   box.innerHTML = `<p class="blank">Opening the page…</p>`;
@@ -2986,6 +3074,8 @@ function cancelCode(block) {
   const ed = block._edit;
   if (!ed || (ed.ta.value !== ed.from && !confirm("Throw away your changes to this code?"))) return;
   closeCodeEditor(block);
+  const msg = block.closest(".msg"), now = msg && msg._m && blockIn(msg._m.content || "", Number(block.dataset.code));
+  if (now && now.code !== ed.from) { redrawCode(msg, msg._m, block.dataset.code, ed.watching); return; } // changed in another window meanwhile
   if (ed.watching) showPreview(block);
   $('[data-code-act="edit"]', block)?.focus({ preventScroll: true });
 }
@@ -3046,7 +3136,9 @@ function redrawCode(msg, r, changed, watching) {
       const more = $(".code-more", fresh);
       if (more) more.textContent = "Show less";
     }
-    if (old.classList.contains("previewing") || (watching && old.dataset.code === changed)) showing.push(fresh);
+    const shown = old.classList.contains("previewing") || (watching && old.dataset.code === changed);
+    if (!shown && old.innerHTML === fresh.innerHTML) continue; // it's the same: where it's scrolled to and what's selected in it stay
+    if (shown) showing.push(fresh);
     old.replaceWith(fresh);
   }
   for (const b of showing) if (b.dataset.preview) showPreview(b);
@@ -3182,20 +3274,21 @@ function messageEl(m, idx) {
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
-      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">Show all ${fmtNum(lines)} lines</button>`);
+      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">${allLines(lines)}</button>`);
     }
     return el;
   }
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="room-anim" hidden></span><div class="meta"></div></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
 }
 
+const allLines = (n) => (n > 1 ? `Show all ${fmtNum(n)} lines` : "Show all"); // a long message's button; one paragraph is one line
 function setNote(el, text) {
   const n = $(".note", el);
   n.hidden = !text;
@@ -3693,6 +3786,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
+      : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
@@ -3709,7 +3803,7 @@ function roundHTML(r, sid) {
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
         + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
-        + `<pre class="tool-result">${esc(c.result || "")}</pre></details>`;
+        + `<pre class="tool-result">${esc(c.result || "")}</pre>${c.error ? noBrowser(c.result) : ""}</details>`;
     }
     h += "</div>";
   }
@@ -3748,6 +3842,7 @@ function fillAssistant(el, m) {
   fillVMC(el, m); // the round of the visual memory it became
   fillEdits(el, m);
   fillAsk(el, m); // a question its model's tools have for you (ask.js)
+  fillUndos(el, m); // what it did to your files, with Undo (files.js)
   const live = m.status === "pending";
   // Making room (engine_ladder.go) shows apart from thinking, reading and writing: lavender lines that
   // press together while the chat is compacted, or move apart while its window grows.
@@ -3804,7 +3899,7 @@ const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || [
 function afterWeb(el, m) {
   let why = m ? readsWeb(m) || m._held || "" : "";
   for (let p = el && el.previousElementSibling; p && why !== "web"; p = p.previousElementSibling) if (p._m) why = readsWeb(p._m) || why;
-  return why;
+  return why || pageWaits(m, el); // or it may keep Chimera from answering (held.js)
 }
 // md()'s choices for a finished reply: Edit on its code, and the code the model wrote
 // where you've changed it (a reply's place in the chat is how a change is saved).
@@ -4327,7 +4422,7 @@ function painter(el, m, fill) {
 // A reply's blocks are drawn anew while it's written: one you opened (Show all) or
 // scrolled stays as you left it, and one scrolled to its end follows the newest lines.
 function heldCode(body) {
-  return $$(":scope > .code", body).map((b) => {
+  return $$(".code", body).map((b) => {
     const pre = $(":scope > pre", b);
     if (!pre) return null;
     const end = pre.scrollTop > 0 && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
@@ -4336,7 +4431,7 @@ function heldCode(body) {
 }
 function holdCode(body, held) {
   for (const h of held) {
-    const b = $(`:scope > .code[data-code="${h.n}"]`, body), pre = b && $(":scope > pre", b);
+    const b = $(`.code[data-code="${h.n}"]`, body), pre = b && $(":scope > pre", b);
     if (!pre) continue;
     if (h.open) { b.classList.add("open"); const more = $(":scope > .code-more", b); if (more) more.textContent = "Show less"; }
     pre.scrollTop = h.end ? pre.scrollHeight : h.top;
@@ -4357,7 +4452,7 @@ function fillPageCheck(el, m) {
   const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "";
   if (pc.why) {
     box.className = "page-told off";
-    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.</span>`;
+    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
     box.className = "page-told ok";
     box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors.<span class="pt-what">${esc(pc.played || "")}</span></span>`;
@@ -4528,8 +4623,9 @@ const commandList = () => skills.list.filter((s) => !s.problem).map((s) => ({ na
   .sort((a, b) => b.style - a.style || a.name.localeCompare(b.name));
 
 // What a message calls, in order, once each: the same reading as commandSpans in Go.
+const outsideCode = (text) => String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
 function callsIn(text) {
-  const plain = String(text || "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g, (m) => " ".repeat(m.length));
+  const plain = outsideCode(text);
   const known = new Map(commandList().map((c) => [c.name, c])), out = [];
   for (const m of plain.matchAll(/(?:^|\s)\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
     const name = m[1].replace(/\.+$/, ""), end = m.index + m[0].length - (m[1].length - name.length);
@@ -4671,9 +4767,10 @@ function composeCalls() {
   }
   if (!chat.busy) sendFace(false);
 }
+// Takes /name out of the draft where it's a call, with the space after it: the rest, code in it too, stays as typed.
 function removeCall(name) {
-  const ta = $("#prompt"), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])`, "gi");
-  ta.value = ta.value.replace(re, "$1").replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/, "");
+  const ta = $("#prompt"), plain = outsideCode(ta.value), re = new RegExp(`(^|\\s)/${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[\\s.,;:!?)\\]}"'])[ \\t]*`, "gi");
+  ta.value = ta.value.replace(re, (m, before, at) => (plain[at + before.length] === "/" ? before : m));
   autosize();
   composeCalls();
   ta.focus();
@@ -4683,8 +4780,9 @@ function useCommand(name) {
   if (skillDlg) closeSkillDialog();
   setView("chat");
   newChat();
-  const ta = $("#prompt");
-  ta.value = `/${name} `;
+  const ta = $("#prompt"), style = (commandList().find((c) => c.name === name) || {}).style;
+  for (const c of draftCalls()) if (c.style === style) removeCall(c.name); // in place of the look picked before
+  ta.value = `/${name} ${ta.value.replace(/^\s+/, "")}`; // what was typed already stays
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   autosize();
@@ -4848,8 +4946,9 @@ function startRename(id) {
     done = true;
     const title = input.value.trim();
     if (save && title && title !== s.title) {
-      try { await api("PATCH", `/api/sessions/${id}`, { title }); } catch (e) { toast(e.message, true); }
+      try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
+    input.replaceWith(open); // the list isn't drawn again when nothing in it changed
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -4933,8 +5032,8 @@ function groupMenu(anchor, gid) {
       try { await api("PATCH", `/api/chat-groups/${gid}`, { name }); } catch (e) { toast(e.message, true); }
       loadSessions();
     }),
-    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(loadSessions), { disabled: chat.groups.indexOf(g) === 0 }),
-    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(loadSessions), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
+    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === 0 }),
+    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
     { sep: true },
     mi("Delete the group, keep its chats", async () => {
       try { await api("DELETE", `/api/chat-groups/${gid}`); } catch (e) { toast(e.message, true); }
@@ -5077,7 +5176,7 @@ function railModel(eng, task) {
   let h = "";
   if (task) h = `<b>Hydra picks for each step</b><span class="sub">The helper model plans, the biggest model puts the pieces together, and each step goes to the computer that does it fastest.</span>`;
   else if (eng) {
-    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. Only your chats here use it; it's never lent.</span>`;
+    h = `<b>${esc(eng.name)}</b><span class="sub">This computer's own${eng.note ? `: ${esc(eng.note)}` : ""}. ${eng.lend ? `Your chats here use it, and so can your network${eng.by_name_only ? ", by its name" : ""}.` : "Only your chats here use it; it's never lent."}</span>`;
     // Whether it sees pictures in this chat (engine_pictures.go); why not shows on the engine's line.
     const s = railSess();
     if (chatSees(eng, s)) h += `<span class="sub">It sees pictures: yours go to it as pictures (copies up to 1,024 px across, up to ${eng.see_max || 6} a message, each up to about ${ctxNum(eng.picture_tokens || 0)} tokens of its window), and look_at and check_page show it pictures itself.</span>`;
@@ -5154,7 +5253,7 @@ function railFiles() {
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
       if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
-      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
+      for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
       if (c.name === "job_results" || c.name === "check_site") continue;
       if (c.name === "make_assets" || c.name === "asset_status") continue; // what they made is among the reply's files
@@ -5181,7 +5280,7 @@ function railFiles() {
       u.verbs.set(verb, (u.verbs.get(verb) || 0) + 1);
       if (!c.error) u.ok = true;
     }
-    for (const f of m.files || []) returned.push({ f, m });
+    for (const f of m.files || []) if (!f.tool) returned.push({ f, m }); // what its tools made is listed as that
   }
   const box = $("#rail-files");
   const total = attached.size + made.size + used.size + returned.length + new Set([...wrote.values()].map((x) => x.p)).size + skillsUsed.size;
@@ -5249,8 +5348,6 @@ function railFiles() {
 
 // Your notes in this chat (chat_notes.go): a switch, what it started with, and how often it was told of a change.
 function railNotes() {
-  const typing = $("#rail-mem-new");
-  if (typing && typing.value.trim() && document.activeElement === typing) return; // don't redraw what you're typing in
   const s = railSess(), off = s ? !!s.no_notes : !!chat.noNotes;
   const g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
   const bits = [];
@@ -5319,9 +5416,13 @@ async function loadNotesFile(force) {
   railSoon();
 }
 // Edit the folder's notes file in a box, and save it whole.
-function editNotesFile() {
-  const s = railSess(), v = notesFile.view;
-  if (!s || !s.folder || !v || v.error) return;
+async function editNotesFile() {
+  const s = railSess();
+  if (!s || !s.folder) return;
+  const read = () => api("GET", `/api/sessions/${s.id}/notes-file`);
+  let v; // as it is on the disk now: an editor may have changed it since Session read it
+  try { v = await read(); } catch (e) { toast(e.message, true); return; }
+  if (chat.current !== s.id) return;
   const box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
@@ -5343,6 +5444,8 @@ function editNotesFile() {
   $('[data-nf="cancel"]', box).addEventListener("click", close);
   $('[data-nf="save"]', box).addEventListener("click", async () => {
     try {
+      const now = await read();
+      if (now.text !== v.text && !confirm(`${now.name} was changed since you opened it here. Save yours over it?`)) return;
       notesFile.view = await api("PUT", `/api/sessions/${s.id}/notes-file`, { text: ta.value });
       notesFile.for = `${s.id}|${s.folder}`;
       close();
@@ -5451,7 +5554,7 @@ function railConnectors(eng, task) {
     const theirs = [];
     for (const d of devs) for (const p of (d.profile && d.profile.plugins) || []) if (p.have) theirs.push({ p, d });
     const heads = mine.map((p) => row(true, esc(p.name), "here")).concat(theirs.map(({ p, d }) => row(true, esc(p.name), esc(deviceLabel(d.name, d.owner)))));
-    h += `<div class="rail-group"><div class="rail-sub">Heads</div>${heads.length ? `<ul class="rail-list">${heads.slice(0, RAIL_ROWS).join("")}</ul>` : `<p class="rail-note">None yet. Make one in Settings, Heads.</p>`}</div>`;
+    h += `<div class="rail-group"><div class="rail-sub">Heads</div>${heads.length ? `<ul class="rail-list">${heads.slice(0, RAIL_ROWS).join("")}</ul>` : `<p class="rail-note">None yet. Models, Browse has some for pictures and 3D, and Settings, Heads makes one of your own.</p>`}</div>`;
     const comps = [row(S.ollama.status === "running", `${esc(S.device.name)} (this computer)`, S.ollama.status === "running" ? plural(S.ollama.models.filter(forChat).length, "model") : "Ollama is off")]
       .concat(devs.map((d) => row(true, esc(deviceLabel(d.name, d.owner)), `${plural((d.models || []).filter(forChat).length, "model")}${d.busy ? ", busy" : ""}`)));
     h += `<div class="rail-group"><div class="rail-sub">Computers</div><ul class="rail-list">${comps.join("")}</ul>
@@ -5593,7 +5696,7 @@ function chatBody(extra) {
   const b = { session_id: chat.current || "", model, target: p.target || "", private: $("#chk-private").checked, ...extra };
   if (p.here) b.here = true; // a model of this computer's own Ollama: run here, not through the network
   if (offline()) { b.offline = true; b.target = ""; b.private = false; }
-  if (engineFor(model)) { b.thinking = $("#sel-think").value; b.target = ""; b.private = false; }
+  if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 
@@ -5639,7 +5742,7 @@ async function send(opts = {}) {
   const text = own ? ta.value.trim() : opts.text;
   const files = own ? chat.files.slice() : [];
   if (own && !files.length && text.length <= 280 && !text.includes("\n") && /^remember that\s+\S/i.test(text)) { // one short line: for your memory, not the model
-    if (await rememberFromChat(text)) { ta.value = ""; autosize(); }
+    if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
   if ((!text && !files.length) || chat.busy) return;
@@ -5671,6 +5774,7 @@ async function send(opts = {}) {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text, edit_ask: !!opts.edits };
+  if (up) mine._files = files;
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
@@ -5726,10 +5830,31 @@ async function send(opts = {}) {
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
   if (chat.busy || !chat.current || needsModel()) return;
+  const asked = el.previousElementSibling;
+  if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
   el.replaceWith(fresh);
   await postReply("/api/chat", body, liveMessage(fresh));
+  if (!fresh.isConnected || !liveUnsaved(fresh)) return;
+  fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
+  syncRegen();
+  toast(fresh._m.error, true);
+  liveMark("open");
+}
+
+// A message that never got into the chat (another window's came first, or the connection was gone) goes as a new one:
+// what has its place there by now is somebody else's message, and the chat's last reply isn't its own.
+function sendUnsent(el, text) {
+  const { edit_ask: edits, _files: files } = el._m, said = el.nextElementSibling, ta = $("#prompt");
+  if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; }
+  if (files && (ta.value.trim() || chat.files.length)) { toast("Its files go with it from the message box: send or clear what's there first.", true); return; }
+  if (said && liveUnsaved(said)) said.remove();
+  el.remove();
+  if (!files) { send({ text, edits }); return; }
+  ta.value = text;
+  chat.files = files;
+  send();
 }
 
 // Changes a message of yours and sends it again: what came after it goes.
@@ -5754,8 +5879,10 @@ function editMessage(el) {
   ta.addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
     if (!text || needsModel()) return;
+    if (liveUnsaved(el)) { sendUnsent(el, text); return; }
     let n = el.nextSibling;
     while (n) { const next = n.nextSibling; n.remove(); n = next; }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
@@ -6122,7 +6249,7 @@ function vmcRailHTML(st, o = {}) {
     h += `<div class="vmc-status"><span>${st.snapping ? `<span class="chi-led" data-state="loading" aria-hidden="true"></span>` : ""}${esc(vmcStatusWords(st))}</span>`
       + `${cur && !st.snapping ? `<button type="button" class="btn small quiet" data-vmc-act="snap"${o.busy ? " disabled" : ""} title="Picture it now, without waiting for a reply: for changes you made yourself">Picture it now</button>` : ""}</div>`;
   }
-  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}</p>`;
+  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}${noBrowser(st.error)}</p>`;
   if (rounds.length && main) h += `<div class="rail-group"><div class="rail-sub">Rounds, ${esc(main)} view</div>${vmcFilmHTML(rounds, { sid: o.sid, main })}</div>`;
   if (!rounds.length) return h;
   const parts = (st.parts || []).filter(Boolean);
@@ -6994,16 +7121,17 @@ async function msgAction(t) {
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
-      const pc = el._m.page_check || {}, p = $("#prompt");
+      const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
       p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
+      if (typed) p.value = typed.startsWith(p.value) ? typed : `${p.value}\n\n${typed}`; // what you had typed goes with it
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;
     }
     case "unfold": {
       const b = $(".bubble", el), open = b.classList.toggle("folded") === false;
-      t.textContent = open ? "Show less" : `Show all ${fmtNum((el._m.content || "").split("\n").length)} lines`;
+      t.textContent = open ? "Show less" : allLines((el._m.content || "").split("\n").length);
       break;
     }
   }
@@ -7190,7 +7318,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)
       // The visual memory's brief it went with (vmc_chat_brief.go), unless a compaction since drops it: its
@@ -7655,8 +7783,9 @@ function speedWords(v) {
 function modelWords(D, v, label) {
   const lines = (v.models || []).map((m) => {
     const e = (D.engines || []).find((x) => x.id === m.engine);
-    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.`;
-    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.`;
+    const off = typeof bigCopyBtn === "function" ? bigCopyBtn(D, m, v) : ""; // one Chimera got with a click, on another drive too (big-models.js)
+    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.${off}`;
+    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.${off}`;
   });
   let offer = "";
   if (v.mount && v.mount !== "/") {
@@ -8126,7 +8255,7 @@ function refreshPickers() {
   renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
-  railSoon(true);
+  if (rail.chat) railSoon(true); else renderRail(false); // the first time at once: Session's bare headings would jump as they fill
 }
 
 // Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.
@@ -8186,7 +8315,7 @@ function renderShelf() {
     return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
-      <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dOK() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
+      <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dShown() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
   }).join(""));
 }
 async function removeFromShelf(id, name) {
@@ -8223,6 +8352,7 @@ const styleFrame = (id) => `<iframe src="${styleURL(id)}" loading="lazy" sandbox
 function renderStyles() {
   const grid = $("#style-grid"), sel = $("#style-round");
   if (!grid) return;
+  setProp($("#styles-panel"), "hidden", styles.loaded && !styles.error && !styles.rounds.length); // nothing to grade until a round is made (styles.go)
   const opts = styles.rounds.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
   if (sel._html !== opts) { sel.innerHTML = opts; sel._html = opts; }
   sel.value = styles.round;
@@ -8232,7 +8362,7 @@ function renderStyles() {
   drawStyleStatus();
   if (!styles.loaded) { setHTML(grid, `<p class="blank">Loading…</p>`); return; }
   if (styles.error) { grid._key = ""; setHTML(grid, `<p class="blank">${esc(styles.error)}</p>`); return; }
-  if (!r) { grid._key = ""; setHTML(grid, `<div class="empty"><p>No styles here yet. Claude makes them in rounds from a Claude Code session in this project; each round is a folder of pages, put in the folder Show the folder opens.</p></div>`); return; }
+  if (!r) { grid._key = ""; setHTML(grid, ""); return; }
   const key = r.id + ":" + r.styles.map((s) => s.id).join(",");
   if (grid._key !== key) { // the cards and their frames only when the round changes, so grading doesn't reload them
     grid._key = key;
@@ -8245,6 +8375,8 @@ function renderStyles() {
     fitStyleFrames(grid);
   }
   for (const card of grid.querySelectorAll(".style-card")) fillStyleControls(card, card.dataset.style);
+  if (styleDlg && styleDlg.kind === "compare") drawCompareCount(); // graded or compared in another window
+  else if (styleDlg) fillStyleControls($(".sd-grade", styleDlg.box), styleDlg.id);
 }
 
 function drawStyleStatus() {
@@ -8271,8 +8403,14 @@ function fillStyleControls(el, id) {
   el.classList.toggle("graded", !!g.stars);
 }
 
-async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+// One change after the other, each from the grade the one before left: a star clicked right after its note was typed keeps the note.
+let styleSaving = Promise.resolve();
+function saveStyleGrade(id, change) {
+  const round = styles.round, save = () => saveStyleChange(round, id, change);
+  return (styleSaving = styleSaving.then(save, save));
+}
+async function saveStyleChange(round, id, change) {
+  const key = `${round}/${id}`, was = styles.grades[key] || {}, g = { ...was, ...change(was) };
   try {
     const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
     if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
@@ -8398,17 +8536,16 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-style-star], [data-style-part], [data-style-open], [data-stdlg]");
   if (!t) return;
   const holder = t.closest("[data-style]"), id = holder ? holder.dataset.style : "";
-  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, { stars: styleGrade(id).stars === n ? 0 : n }); }
+  if (t.dataset.styleStar) { const n = Number(t.dataset.styleStar); saveStyleGrade(id, (g) => ({ stars: g.stars === n ? 0 : n })); }
   else if (t.dataset.stylePart) {
-    const p = t.dataset.stylePart, parts = { ...(styleGrade(id).parts || {}) }, v = parts[p] || 0;
-    parts[p] = v === 0 ? 1 : v === 1 ? -1 : 0;
-    saveStyleGrade(id, { parts });
+    const p = t.dataset.stylePart;
+    saveStyleGrade(id, (g) => { const v = (g.parts || {})[p] || 0; return { parts: { ...g.parts, [p]: v === 0 ? 1 : v === 1 ? -1 : 0 } }; });
   } else if (t.dataset.styleOpen) openStyle(t.dataset.styleOpen);
   else if (t.dataset.stdlg) styleDlgAction(t.dataset.stdlg);
 });
 document.addEventListener("change", (e) => {
   const n = e.target.closest("[data-style-note]");
-  if (n) saveStyleGrade(n.dataset.styleNote, { note: n.value });
+  if (n) { const note = n.value; saveStyleGrade(n.dataset.styleNote, () => ({ note })); }
 });
 $("#style-round").addEventListener("change", (e) => {
   styles.round = e.target.value;
@@ -8454,8 +8591,8 @@ function docCard(c) {
   let state = "";
   if (running) state = j.phase === "numbering" ? `Numbering its passages: ${fmtNum(j.done)} of ${fmtNum(j.total)}…` : j.phase === "saving" ? "Saving…" : `Reading ${fmtNum(j.done)} of ${plural(j.total, "file")}${j.file ? `: ${esc(j.file)}` : ""}…`;
   else if (j && j.phase === "failed") state = `<span class="err">Indexing failed: ${esc(j.error)}</span>`;
-  else if (j && j.phase === "stopped") state = "Stopped: what was indexed before is kept.";
   const indexed = c.indexed && !c.indexed.startsWith("0001");
+  if (!running && j && j.phase === "stopped") state = indexed ? "Stopped: what was indexed before is kept." : "Stopped.";
   const facts = indexed ? `${plural(c.files, "file")} · ${plural(c.passages, "passage")} · indexed ${ago(c.indexed)}${c.model ? "" : " · words only"}` : "Not indexed yet";
   const skipped = c.skips ? `<details class="docs-skipped"><summary>${plural(c.skips, "file")} left out</summary><ul>${(c.skipped || []).map((s) => `<li><span class="mono">${esc(homePath(s.path))}</span>: ${esc(s.why)}</li>`).join("")}${c.skips > (c.skipped || []).length ? `<li>and ${fmtNum(c.skips - (c.skipped || []).length)} more</li>` : ""}</ul></details>` : "";
   return `<div class="docs-card" data-doc="${esc(c.id)}">
@@ -8518,10 +8655,9 @@ function newDocsDialog() {
       const p = $("#dn-path", box).value.trim();
       if (p && !sources.includes(p)) { sources.push(p); $("#dn-path", box).value = ""; draw(); }
     } else if (what === "make") {
-      const typed = $("#dn-path", box).value.trim();
-      if (typed && !sources.includes(typed)) sources.push(typed);
-      if (!sources.length) { fail("Pick a folder or type a path first."); return; }
-      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources }); close(); loadDocs(); } catch (err) { fail(err.message); }
+      const typed = $("#dn-path", box).value.trim(), all = typed && !sources.includes(typed) ? [...sources, typed] : sources; // a typed one stays in its box, to be put right
+      if (!all.length) { fail("Pick a folder or type a path first."); return; }
+      try { await api("POST", "/api/docs", { name: $("#dn-name", box).value, sources: all }); close(); loadDocs(); } catch (err) { fail(err.message); }
     }
   });
   $("#dn-name", box).focus();
@@ -8800,7 +8936,7 @@ function renderSkills() {
       <span class="sc-foot"><code>/${esc(sk.name)}</code> · ${esc(skillWho(sk))} · ${plural(pages, "template")} · ${sk.used ? `used ${plural(sk.used, "time")}` : "not used yet"}</span></button>`;
   }).join("");
   const gone = skills.builtins.filter((n) => !skills.list.some((sk) => sk.name === n));
-  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.</p>`)
+  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.${noBrowser()}</p>`)
     + (gone.length ? `<p class="fine sk-wide">Chimera's own that you removed: ${gone.map((n) => `<b>${esc(n)}</b> <button type="button" class="linkish" data-skill-back="${esc(n)}">put back</button>`).join(", ")}</p>` : ""));
 }
 
@@ -8844,7 +8980,10 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
+    const was = (skillFile(d.cur) || {}).text;
     if (!Object.keys(d.edits).length) d.files = r.files || [];
+    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
+    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
     drawSkillDialog(true);
   } catch { /* removed meanwhile */ }
 }
@@ -8860,7 +8999,7 @@ function drawSkillDialog(keepMain) {
   else if (c && c.pages && c.pages.length) {
     detail = `<ul class="sk-pages">${c.pages.map((p) => `<li class="${p.ok ? "" : "bad"}"><span class="led ${p.ok ? "ice" : "brick"}"></span><span><b>${esc(p.path)}</b> ${p.ok ? "passed" : "failed"} in ${p.secs.toFixed(1)} s${p.test ? ` (${esc(p.test)})` : ", with no test of its own"}${p.said ? `<span class="said">${esc(p.said)}</span>` : ""}${(p.problems || []).map((x) => `<span class="prob">${esc(x)}</span>`).join("")}</span></li>`).join("")}</ul>
       <p class="fine">Tested ${ago(c.at)} in a hidden Chrome, the way a chat shows pages: sandboxed, with its test playing it.</p>`;
-  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}</p>`;
+  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}${noBrowser(c.why)}</p>`;
   else if (sk.builtin && !sk.edited) detail = `<p class="fine">Its test passed when Chimera was built; it's tested again on this computer shortly after Chimera starts.</p>`;
   else if (!sk.checking) detail = `<p class="fine">Not tested yet: models aren't given it until its test passes. Press Test again.</p>`;
   if (!sk.offered && sk.why && !sk.problem && !sk.checking) detail += `<p class="fine warn">Models aren't given it now: ${esc(sk.why)}.</p>`;
@@ -9116,11 +9255,12 @@ function renderLibrary() {
 }
 
 async function toggleEntry(id) {
-  if (lib.open.has(id)) { lib.open.delete(id); renderLibrary(); return; }
+  const draw = () => { const focus = liveFocus($("#view-library")); renderLibrary(); focus(); }; // it's still what the keys are at
+  if (lib.open.has(id)) { lib.open.delete(id); draw(); return; }
   lib.open.add(id);
-  renderLibrary();
+  draw();
   try { lib.full[id] = await api("GET", `/api/library/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, true); }
-  renderLibrary();
+  draw();
 }
 
 async function libraryAction(id, action) {
@@ -9568,6 +9708,7 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.session) { openSession(t.dataset.session); return; }
   if (t.dataset.goto) { setView(t.dataset.goto); return; }
   if (t.dataset.pull) { queuePull(t.dataset.pull); return; }
+  if (t.dataset.pullStop) { stopPull(t.dataset.pullStop); return; }
   if (t.dataset.bench) { runBench(t.dataset.bench); return; }
   if (t.dataset.help !== undefined) { doHelp(Number(t.dataset.help)); return; }
   if (t.dataset.skillOpen) { openSkill(t.dataset.skillOpen); return; }
@@ -9598,6 +9739,8 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.oRm !== undefined) { hm.options.splice(Number(t.dataset.oRm), 1); renderHMOptions(); return; }
   switch (t.dataset.act) {
     case "get-helper": getHelper(); return;
+    case "get-hydra": hydraAsk("get"); return;
+    case "stop-hydra": hydraAsk("stop"); return;
     case "open-ollama":
       t.disabled = true;
       try { const r = await api("POST", "/api/ollama/start"); if (!r.getting) toast("Ollama is running"); } catch (err) { toast(err.message, true); }
@@ -9908,6 +10051,8 @@ $("#chat-search").addEventListener("input", (e) => {
   searchTimer = setTimeout(runSearch, 180);
 });
 $("#chat-search").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; chat.q = ""; runSearch(); } });
+// A picture that's there, or can't be, is as big as it is: the room kept for it (picRoom) goes.
+for (const came of ["load", "error"]) document.addEventListener(came, (e) => { if (e.target.matches && e.target.matches("img[data-room]")) { e.target.removeAttribute("style"); delete e.target.dataset.room; } }, true);
 $("#to-bottom").addEventListener("click", () => { const b = $("#messages"); b.scrollTop = b.scrollHeight; $("#to-bottom").hidden = true; });
 $("#messages").addEventListener("scroll", () => {
   const b = $("#messages");
@@ -10105,10 +10250,13 @@ $("#attachments").addEventListener("change", (e) => {
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });
 $("#prompt").addEventListener("paste", (e) => {
-  const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
+  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
+  // A spreadsheet's cells come with a picture of themselves: they're pasted as their words. (A picture copied from a page has no words but its address.)
+  const words = [...(had.types || [])].includes("text/html") ? had.getData("text/plain").trim() : "";
+  if (words && !/^[a-z][a-z\d+.-]*:\S+$/i.test(words)) return;
   e.preventDefault();
-  takeFiles((attachEngine() ? fs : fs.slice(0, 1)).map((f) => ({ file: f, path: f.name || "pasted" })));
+  takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });
 $("#composer").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
 $("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));

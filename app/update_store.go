@@ -421,7 +421,7 @@ func (in *updateIn) keep() error {
 	if old, err := s.open(to); err == nil && bytes.Equal(old.raw, in.raw) {
 		// It's here already, perhaps with the files of fewer systems.
 		for _, f := range in.files {
-			if !sizeIs(old.blob(f.SHA256), f.Size) {
+			if fileSum(old.blob(f.SHA256)) != f.SHA256 { // it isn't, or the disk has spoilt it since
 				if err := os.Rename(in.blob(f.SHA256), old.blob(f.SHA256)); err != nil {
 					return err
 				}

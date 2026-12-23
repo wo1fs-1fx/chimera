@@ -61,9 +61,17 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 		return bad, "Asked to sort files without saying how", true
 	}
 	if len(asks) == 1 && asks[0].do == "undo" {
+		ts.tellOnce("undo")
+		if was := ts.undoneFor; was != "" { // or the change before that one would go too
+			ts.undoneFor = ""
+			return "It's undone already, by your call before this one: " + was, "It was undone already", false
+		}
 		return ts.undoLast(ctx)
 	}
-	p := &filePlan{ts: ts, seen: map[string]bool{}, names: map[string][]string{}}
+	if res, shown, bad, ok := ts.undoMeant(ctx, asks); ok {
+		return res, shown, bad
+	}
+	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
 	ts.say("Looking at what's there…")
 	p.make(ctx, asks)
 	if ctx.Err() != nil {
@@ -154,6 +162,8 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 			return nil, fmt.Sprintf("Change %d: %q isn't something organize_files does, so nothing was changed. %s", i+1, shortLine(said, 40), changesHow)
 		case len(paths) == 0 && do == "folder" && to != "":
 			paths, to = []string{to}, ""
+		case len(paths) == 1 && do == "folder" && to != "":
+			paths, to = []string{folderMeant(paths[0], to)}, ""
 		case len(paths) == 0:
 			return nil, fmt.Sprintf("Change %d has no path, so nothing was changed. %s", i+1, changesHow)
 		case to == "" && (do == "move" || do == "copy" || do == "rename"):
@@ -169,6 +179,24 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 		return nil, "There are no changes in the list. " + changesHow
 	}
 	return out, ""
+}
+
+// folderMeant is the new folder of a change that names two places: {"path": "~/Downloads", "to": "Pictures"} is a
+// Pictures in Downloads.
+func folderMeant(p, to string) string {
+	a, b := strings.TrimSuffix(tidyPath(p), "/"), strings.TrimSuffix(tidyPath(to), "/")
+	whole := func(s string) bool { return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") }
+	switch {
+	case a == "" || a == "." || strings.HasPrefix(b, a+"/") || path.Base(a) == path.Base(b) && len(b) > len(a):
+		return b
+	case b == "" || b == "." || strings.HasPrefix(a, b+"/") || path.Base(a) == path.Base(b):
+		return a
+	case whole(b) && !whole(a):
+		return b + "/" + a
+	case whole(a) && !whole(b) || strings.HasSuffix(p, "/"):
+		return a + "/" + b
+	}
+	return a
 }
 
 // braced writes out a pattern's {jpg,png}, once.
@@ -188,7 +216,7 @@ func braced(p string) []string {
 // ---------- the plan ----------
 
 type filePlan struct {
-	ts      *toolSet
+	oneAsk
 	steps   []fileStep
 	asked   int // changes asked for, each file of a pattern's one
 	left    []*notDone
@@ -196,24 +224,22 @@ type filePlan struct {
 	looks   []string // folders past the chat's folder that say so
 	taken   int      // names that were taken
 	notes   []string
-	needs   []Grant
 	listed  bool                // a pattern chose files the model hasn't named
 	seen    map[string]bool     // folders the person let it look in, for this call
 	names   map[string][]string // names in a folder, as the disk has them
 }
+
+const holdsPrivateKey = "it holds a private key"
 
 // notDone is a change that isn't made, and why.
 type notDone struct {
 	name, why string
 	look      string // the folder past the chat's folder that had to be looked in to know it
 	near      string // the path that isn't there: names like it are told with it
+	in        string // the folder nothing matched in: what it holds is told with it
 }
 
 func (l *notDone) Error() string { return l.why }
-
-func (p *filePlan) allowed(g Grant) bool {
-	return p.ts.permits.allowedHere(g) || !p.ts.webRead() && p.ts.permits.allowed(g)
-}
 
 // mayLook says whether the model may know what's in a folder past the chat's folder.
 func (p *filePlan) mayLook(dir string) bool {
@@ -238,7 +264,7 @@ func (p *filePlan) mayTell(ctx context.Context) (no error) {
 		if p.seen[dir] = no == nil && asked <= 2; !p.seen[dir] {
 			for _, l := range p.left {
 				if l.look == dir {
-					l.why, l.look, l.near = fmt.Sprintf("`%s`: you may not look there.", shortLine(l.name, 100)), "", ""
+					l.why, l.look, l.near, l.in = fmt.Sprintf("`%s`: you may not look there.", shortLine(l.name, 100)), "", "", ""
 				}
 			}
 		}
@@ -257,6 +283,15 @@ func (p *filePlan) leftWords(ctx context.Context, most int) string {
 				tell = func(f string) string { return relIn(root, f) }
 			}
 			why += p.ts.nearHere(ctx, filepath.Dir(l.near), filepath.Base(l.near), tell)
+		}
+		if l.in != "" && i < 3 && p.mayLook(l.look) {
+			name := tellPath(l.in)
+			if l.look == "" {
+				if name = relIn(p.inChat(""), l.in); name == "." {
+					name = ""
+				}
+			}
+			why += p.ts.namesIn(l.in, name)
 		}
 		out = append(out, why)
 	}
@@ -382,7 +417,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	if change {
 		kind = "change"
 	}
-	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // asked for with the rest (ask)
+	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // its needs are added with its step (keep)
 	if err != nil {
 		l := &notDone{why: err.Error()}
 		if strings.Contains(l.why, "can't be opened") {
@@ -393,26 +428,6 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	return pl.full, pl.name, true, nil
 }
 
-// need keeps what a change past the chat's folder needs a yes for: the folder a thing is in, or it alone where
-// that's the home folder or a disk's top.
-func (p *filePlan) need(full, kind string) {
-	what := filepath.Dir(full)
-	if holdsHome(what) || diskTop(what) {
-		what = full
-		for up := filepath.Dir(what); up != filepath.Dir(up); up = filepath.Dir(up) { // of what isn't there yet, the first folder that would be made
-			if _, err := os.Lstat(up); err == nil {
-				break
-			}
-			what = up
-		}
-	}
-	g := Grant{Kind: kind, What: what}
-	if slices.ContainsFunc(p.needs, func(o Grant) bool { return o.covers(g) }) {
-		return
-	}
-	p.needs = append(slices.DeleteFunc(p.needs, func(o Grant) bool { return g.covers(o) }), g)
-}
-
 func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 	uses := map[string]int{} // how many changes go to a place: several at one mean a folder
 	for _, a := range asks {
@@ -421,14 +436,11 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 	for _, a := range asks {
 		one := []fileAsk{a}
 		if a.do != "folder" && strings.ContainsAny(path.Base(tidyPath(a.path)), "*?") {
-			if many, look, ok := p.matching(ctx, a); ok {
+			if many, none, ok := p.matching(ctx, a); ok {
 				if one = many; len(many) == 0 {
 					p.asked++
-					why := fmt.Sprintf("Nothing matches `%s`.", shortLine(a.path, 100))
-					if strings.ContainsAny(path.Dir(tidyPath(a.path)), "*?") {
-						why += " A pattern works in one folder: only its last part may have a *."
-					}
-					p.left = append(p.left, &notDone{name: a.path, why: why, look: look})
+					none.name = a.path
+					p.left = append(p.left, none)
 				}
 				uses[tidyPath(a.to)] += len(many)
 				p.listed = true
@@ -461,19 +473,32 @@ func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
 }
 
 // matching are the files a pattern names, "~/Downloads/*.jpg": those in that folder, not the hidden ones, nor the
-// folder they go to. look is the folder, when it's past the chat's.
-func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look string, ok bool) {
+// folder they go to. none is why, when there are none.
+func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, none *notDone, ok bool) {
 	given := tidyPath(a.path)
 	dir, pattern := path.Split(given)
 	if full, _, _, err := p.at(ctx, given, false); err == nil && p.isThere(full) {
-		return nil, "", false // a file whose name has a star in it
+		return nil, nil, false // a file whose name has a star in it
 	}
-	full, _, away, err := p.at(ctx, firstNonEmpty(strings.TrimSuffix(dir, "/"), "."), false)
+	none = &notDone{why: fmt.Sprintf("Nothing matches `%s`.", shortLine(a.path, 100))}
+	if strings.ContainsAny(dir, "*?") {
+		none.why += " A pattern works in one folder: only its last part may have a *."
+	}
+	in := firstNonEmpty(strings.TrimSuffix(dir, "/"), ".")
+	full, name, away, err := p.at(ctx, in, false)
+	if err == nil && !p.isThere(full) && !strings.ContainsAny(in, "*?") {
+		err = p.missing(full, name, away)
+	}
 	if err != nil {
-		return nil, "", false
+		if _, out := p.ts.leads(in); out != "" && holdsHome(out) {
+			none.why = fmt.Sprintf("`%s`: the home folder itself is too much at once. Name its files one by one, or a pattern in one folder of it, like ~/Downloads/%s.", shortLine(a.path, 100), pattern)
+		} else if !errors.As(err, &none) {
+			none.why = err.Error()
+		}
+		return nil, none, true
 	}
-	if away {
-		look = full
+	if none.in = full; away {
+		none.look = full
 	}
 	goal := ""
 	if a.to != "" {
@@ -481,14 +506,29 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look
 			goal = foldPath(g)
 		}
 	}
+	if away && p.ts.opens(ctx, full) != nil {
+		none.in = ""
+		return nil, none, true
+	}
 	es, _ := os.ReadDir(full)
+	var names []string // what's in it once the changes before this one are made
 	for _, e := range es {
-		one := filepath.Join(full, e.Name())
-		if strings.HasPrefix(e.Name(), ".") || goal != "" && inDir(foldPath(one), goal) {
+		if len(p.steps) == 0 || p.isThere(filepath.Join(full, e.Name())) {
+			names = append(names, e.Name())
+		}
+	}
+	for _, s := range p.steps {
+		if n := filepath.Base(s.to); s.to != "" && foldPath(filepath.Dir(s.to)) == foldPath(full) && !slices.Contains(names, n) && p.isThere(s.to) {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		one := filepath.Join(full, n)
+		if strings.HasPrefix(n, ".") || goal != "" && inDir(foldPath(one), goal) {
 			continue
 		}
 		for _, pat := range braced(pattern) {
-			if m, err := path.Match(strings.ToLower(pat), strings.ToLower(e.Name())); err == nil && m {
+			if m, err := path.Match(strings.ToLower(pat), strings.ToLower(n)); err == nil && m {
 				out = append(out, fileAsk{do: a.do, path: one, to: a.to, found: true})
 				break
 			}
@@ -499,8 +539,55 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look
 			out[i].to = path.Join(dir, "Archive.zip")
 		}
 	}
-	return out, look, true
+	return out, none, true
 }
+
+// namesIn is what a folder holds, for a model whose pattern matched nothing there: asked for the installers, one
+// looked for "*.installer". The newest names come first. name is the folder as it's told, "" for the chat's own.
+func (ts *toolSet) namesIn(full, name string) string {
+	es, err := os.ReadDir(full)
+	if err != nil {
+		return ""
+	}
+	type one struct {
+		name string
+		at   time.Time
+	}
+	var all []one
+	for _, e := range es[:min(len(es), 5000)] {
+		if strings.HasPrefix(e.Name(), ".") || ts.closed(filepath.Join(full, e.Name()), false) != "" {
+			continue
+		}
+		x := one{name: e.Name()}
+		if info, err := e.Info(); err == nil {
+			x.at = info.ModTime()
+		}
+		if e.IsDir() {
+			x.name += "/"
+		}
+		all = append(all, x)
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	slices.SortStableFunc(all, func(a, b one) int { return b.at.Compare(a.at) })
+	names := make([]string, 0, namesMost)
+	for _, x := range all[:min(len(all), namesMost)] {
+		names = append(names, "`"+shortLine(x.name, 80)+"`")
+	}
+	if name != "" {
+		name = shownPath(name, true)
+	} else {
+		name = "This chat's folder"
+	}
+	more := ""
+	if len(all) > len(names) {
+		more = fmt.Sprintf(" and %s older ones, which list_files gives", fmtNum(len(all)-len(names)))
+	}
+	return " " + name + " holds " + strings.Join(names, ", ") + more + "."
+}
+
+const namesMost = 40
 
 // add works out one change. The error is why it's left out.
 func (p *filePlan) add(ctx context.Context, a fileAsk, many bool, all []fileAsk) error {
@@ -634,6 +721,9 @@ func (p *filePlan) renumber(s *fileStep) error {
 // isSo counts a thing that's already as it's asked to be.
 func (p *filePlan) isSo(full string, out bool) {
 	p.inPlace++
+	if out && (p.allowed(Grant{Kind: "names", What: full}) || foldPath(filepath.Dir(full)) == foldPath(homeReal()) && slices.ContainsFunc(homeFolders, func(n string) bool { return strings.EqualFold(n, filepath.Base(full)) })) {
+		return // it may look in there, or it's one everybody has
+	}
 	if l := lookFor(full, out); l != "" && !slices.Contains(p.looks, l) {
 		p.looks = append(p.looks, l)
 	}
@@ -874,6 +964,9 @@ func (p *filePlan) mayGo(from, name, disk string, dir, changes, out bool) error 
 			return &notDone{why: fmt.Sprintf("`%s` isn't an ordinary file, so it's left alone.", name), look: lookFor(from, out)}
 		}
 	}
+	if out && !dir && disk != "" && !macAsksToo(disk) && holdsKey(disk) { // where macOS asks: after the yes (keysOut)
+		return p.ts.staysClosed(name, holdsPrivateKey, changes)
+	}
 	if !changes {
 		return nil
 	}
@@ -935,6 +1028,11 @@ func (ts *toolSet) holdsShut(dir string) string {
 // comes into the chat's folder, where everything can be read, that nothing in it holds keys.
 func (p *filePlan) inside(ctx context.Context, disk, name string, out, toOut bool) (int64, error) {
 	intoChat, keys := out && !toOut, ""
+	if out {
+		if err := p.ts.opens(ctx, disk); err != nil {
+			return 0, err
+		}
+	}
 	t, _ := lookOver(ctx, disk, func(full string, d fs.DirEntry) error {
 		if full != disk && len(p.ts.shut().in(foldPath(full))) > 0 || intoChat && (full != disk && p.ts.closed(full, false) != "" || !d.IsDir() && smallKey(full, d)) {
 			keys = filepath.Base(full)
@@ -1124,48 +1222,39 @@ func counted(steps []fileStep, past bool) string {
 // line is one step in words: "Move ~/Downloads/a.jpg to ~/Pictures/a.jpg".
 func (s fileStep) line(past bool) string {
 	verb := func(now, then string) string { return map[bool]string{false: now, true: then}[past] }
+	name, to, short := s.name, s.toName, func(n string) string { return n }
+	if !past { // the person reads it, and a model may have picked a name that reads as Chimera's words
+		name, to, short = askPath(name), askPath(to), askName
+	}
 	switch s.do {
 	case "move":
 		if filepath.Dir(s.from) == filepath.Dir(s.to) {
-			return verb("Rename ", "Renamed ") + s.name + " to " + filepath.Base(s.to)
+			return verb("Rename ", "Renamed ") + name + " to " + short(filepath.Base(s.to))
 		}
-		return verb("Move ", "Moved ") + s.name + " to " + s.toName
+		return verb("Move ", "Moved ") + name + " to " + to
 	case "copy":
-		return verb("Copy ", "Copied ") + s.name + " to " + s.toName
+		return verb("Copy ", "Copied ") + name + " to " + to
 	case "trash":
-		return "Put " + s.name + " in the Trash"
+		return "Put " + name + " in the Trash"
 	case "folder":
-		return verb("Make the folder ", "Made the folder ") + s.toName
+		return verb("Make the folder ", "Made the folder ") + to
 	case "zip":
 		names := make([]string, 0, 5)
 		for _, t := range s.things[:min(len(s.things), 5)] {
-			names = append(names, t.name)
+			names = append(names, short(t.name))
 		}
 		what := strings.Join(names, ", ")
 		if more := len(s.things) - len(names); more > 0 {
 			what += fmt.Sprintf(" and %d more", more)
 		}
-		return verb("Zip ", "Zipped ") + what + " into " + s.toName
+		return verb("Zip ", "Zipped ") + what + " into " + to
 	}
-	return verb("Unzip ", "Unzipped ") + s.name + " to " + s.toName
+	return verb("Unzip ", "Unzipped ") + name + " to " + to
 }
 
 // ask puts the one question for all of it, unless a yes the person gave covers it, and says how it was allowed.
 func (p *filePlan) ask(ctx context.Context) (string, error) {
-	ts := p.ts
-	var open []Grant
-	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out })
-	for _, g := range p.needs {
-		if slices.ContainsFunc(ts.refused, func(no Grant) bool { return saidNoTo(no, g) }) {
-			return "", &noReach{errSaidNo.Error(), "you said no"}
-		}
-		if !p.allowed(g) {
-			open = append(open, g)
-		}
-	}
-	if len(open) == 0 && !trash {
-		return "allowed before", nil
-	}
+	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out }) // asked for each time
 	n := p.things()
 	a := Ask{Yes: "Do it"}
 	list := make([]string, 0, len(p.steps)+len(p.left))
@@ -1204,23 +1293,11 @@ func (p *filePlan) ask(ctx context.Context) (string, error) {
 	a.Lines = append(a.Lines, "Nothing is written over, and you can undo it afterwards.")
 	if list != nil {
 		for _, l := range p.left {
-			list = append(list, "Left out: "+l.name)
+			list = append(list, "Left out: "+askPath(l.name))
 		}
 	}
 	a.List = list
-	need := Grant{What: shortLine(strings.Join(append([]string{a.Title}, a.List...), " "), 400)} // asked each time
-	if len(open) == 1 && !trash && (!holdsHome(filepath.Dir(open[0].What)) || p.isDir(open[0].What)) {
-		q := ts.question(open[0], false, false, wants{})
-		need = open[0]
-		a.Chat, a.Always, need.Words = q.Chat, q.Always, upperFirst(q.Chat)
-	}
-	if ts.webRead() {
-		a.Lines = append(a.Lines, "This chat has read pages from the web, so it asks here again.")
-	}
-	if slices.ContainsFunc(p.needs, func(g Grant) bool { return macAsksToo(g.What) }) {
-		a.Lines = append(a.Lines, "macOS may ask you as well, whether Chimera may open that folder.")
-	}
-	return ts.allow(ctx, need, a)
+	return p.put(ctx, a, trash)
 }
 
 // single is the question for one change.
@@ -1304,8 +1381,22 @@ func (p *filePlan) whereWord() string {
 
 // ---------- doing it ----------
 
+// keysOut leaves out files that hold a private key, in the places that are only opened after the person's yes.
+func (p *filePlan) keysOut() {
+	p.steps = slices.DeleteFunc(p.steps, func(s fileStep) bool {
+		if !s.out || s.dir || s.from == "" || s.do == "zip" || !macAsksToo(s.from) || !holdsKey(s.from) {
+			return false
+		}
+		p.left = append(p.left, &notDone{name: s.name, why: p.ts.staysClosed(s.name, holdsPrivateKey, s.do != "copy").Error()})
+		return true
+	})
+}
+
 func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 	ts := p.ts
+	if p.keysOut(); p.things() == 0 {
+		return "Nothing was changed. " + p.leftWords(ctx, 8), "Couldn't change anything: " + p.leftShown(), true
+	}
 	u := fileUndo{ID: randomID(8), At: time.Now()}
 	if ts.permits != nil {
 		u.Chat = ts.permits.chat
@@ -1340,8 +1431,13 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		}
 		at = i + 1
 		if done != nil {
+			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
+			ts.undoneFor = "" // the next undo is for this
 			ts.moved(s)
+			if ts.app != nil { // a program from the web stays one under another name, in the Trash and out of a zip
+				webMoved(ts.app.dataDir, s.do, s.from, done.To, s.things)
+			}
 		}
 		if len(u.Steps)%25 == 1 {
 			keep(p.steps[:at])
@@ -1497,6 +1593,7 @@ func (p *filePlan) one(ctx context.Context, s *fileStep) (done *doneStep, err er
 			return nil, err
 		}
 		made()
+		d.Was = s.into
 		return d, nil
 	}
 	return nil, errors.New("that can't be done")
@@ -1566,8 +1663,20 @@ func (p *filePlan) unzip(ctx context.Context, s *fileStep) error {
 }
 
 // moved keeps what the model wrote or read whole known by its new name, for the rest of the reply and, of what it
-// wrote, the chat (ToolCall.Saved).
+// wrote, the chat (ToolCall.Saved), and what the reply shows of what it made.
 func (ts *toolSet) moved(s *fileStep) {
+	switch s.do {
+	case "zip":
+		ts.forThem(s.to)
+	case "trash":
+		ts.made = slices.DeleteFunc(ts.made, func(m string) bool { return inDir(s.from, m) })
+	case "move":
+		for i, m := range ts.made {
+			if inDir(s.from, m) {
+				ts.made[i] = s.to + strings.TrimPrefix(m, s.from)
+			}
+		}
+	}
 	if s.do != "move" || s.dir {
 		return
 	}
@@ -1604,7 +1713,7 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if u.ID == "" {
 		return "There's nothing to undo in this chat.", "Nothing to undo", true
 	}
-	p, how := &filePlan{ts: ts}, ""
+	p, how := &filePlan{oneAsk: oneAsk{ts: ts}}, ""
 	for _, d := range u.Steps {
 		if d.Do == "trash" {
 			d.To = ""

@@ -283,6 +283,7 @@ type Hub struct {
 	demand  []demandEvent
 	lib     *library
 	dirty   bool
+	unsaved unsaved
 	stop    chan struct{}
 	running bool
 	rest    hubRest // when its own loops look next (pace.go)
@@ -499,10 +500,21 @@ func (h *Hub) saveLocked() {
 		return
 	}
 	if err := writeFileAtomic(h.path, b); err != nil {
-		log.Printf("hub: saving state: %v", err)
+		h.unsaved.log("hub: saving state: %v", err)
 		return
 	}
-	h.dirty = false
+	h.dirty, h.unsaved = false, unsaved{}
+}
+
+// unsaved is when the log last said that a file can't be written. It's tried again every two seconds, on a
+// full drive for days, so the log says it once, then once an hour.
+type unsaved struct{ said time.Time }
+
+func (u *unsaved) log(format string, args ...any) {
+	if time.Since(u.said) >= time.Hour {
+		u.said = time.Now()
+		log.Printf(format, args...)
+	}
 }
 
 func (h *Hub) routes() http.Handler {
@@ -539,6 +551,13 @@ func (h *Hub) auth(fn func(http.ResponseWriter, *http.Request, *hubDevice)) http
 		}
 		h.mu.Unlock()
 		if d == nil {
+			if r.URL.Path == "/v1/work" { // a computer from before 1.3.0 that lends asks again at once
+				select {
+				case <-r.Context().Done():
+				case <-h.stop:
+				case <-time.After(time.Second):
+				}
+			}
 			writeErr(w, 401, "This device isn't a member of this network anymore. Join again with the invite code.")
 			return
 		}
@@ -1290,7 +1309,7 @@ func (h *Hub) assignLocked(st *hubStep, d *hubDevice, model string) {
 	st.Assigned = d.ID
 	st.RunModel = model
 	if st.Kind == "run_plugin" {
-		model = st.Plugin + " plugin"
+		model = st.Plugin + " Head"
 		if pi, ok := d.plugin(st.Plugin); ok && pi.Name != "" {
 			model = pi.Name
 		}
@@ -1429,11 +1448,20 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	wait := clampInt(atoiDefault(r.URL.Query().Get("wait"), 25), 0, 30)
 	h.mu.Lock()
-	d.lastSeen = time.Now()
-	d.online = true
-	d.lending = true
+	if !d.lastSeen.IsZero() { // else this hub was just started, and its heartbeat is yet to say what it lends
+		d.lastSeen = time.Now()
+		d.online = true
+		d.lending = true
+	}
 	if !h.readyLocked(d) {
 		h.mu.Unlock()
+		// There's nothing for it until its heartbeat comes, or a step the hub still counts there is given up.
+		// An older build that's told so at once asks again at once, thousands of times a second.
+		select {
+		case <-time.After(time.Duration(min(wait, 1)) * time.Second):
+		case <-r.Context().Done():
+		case <-h.stop:
+		}
 		w.WriteHeader(204)
 		return
 	}
@@ -1653,6 +1681,8 @@ type submitReq struct {
 	// character's drawing checked on another computer mustn't leave a vision model in its
 	// memory beside its next 3D job (assets_check.go). Older workers keep their 15 minutes.
 	KeepAlive string `json:"keep_alive,omitempty"`
+
+	again bool // a long task's that was lost with its host once already (runPrompt)
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
@@ -1719,7 +1749,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 			return
 		}
 		if len(req.Input) > pluginInputMax {
-			writeErr(w, 413, "That's too large for a plugin.")
+			writeErr(w, 413, "That's too large for a Head.")
 			return
 		}
 		req.Model, req.Messages, req.NeedCtx, req.Format = "", nil, 0, nil
@@ -1806,15 +1836,15 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 				return "That device isn't lending right now."
 			}
 			if _, _, ok := h.fits(t, st); !ok {
-				return t.Name + " can't run the " + st.Plugin + " plugin."
+				return t.Name + " can't run the " + st.Plugin + " Head."
 			}
 			return ""
 		}
 		if !h.possibleLocked(st) {
 			if st.Private {
-				return "None of your own devices with the " + st.Plugin + " plugin is lending right now."
+				return "None of your own devices with the " + st.Plugin + " Head is lending right now."
 			}
-			return "No device with the " + st.Plugin + " plugin is lending right now."
+			return "No device with the " + st.Plugin + " Head is lending right now."
 		}
 		return ""
 	}
@@ -2098,7 +2128,7 @@ func (h *Hub) finishLocked(st *hubStep, worker *hubDevice, status, errMsg string
 	}
 	if st.Kind == "run_plugin" {
 		if sum.Model == "" {
-			sum.Model = st.Plugin + " plugin"
+			sum.Model = st.Plugin + " Head"
 		}
 		h.pluginStepDoneLocked(st, worker, status)
 	} else if sum.Model == "" && st.Kind != "" && st.Kind != "chat" {
@@ -2139,7 +2169,7 @@ func (h *Hub) chargeLocked(st *hubStep, worker *hubDevice) (float64, bool) {
 			secs = wall
 		}
 		credits = round2(secs / 30)
-		note = fmt.Sprintf("%s plugin on %s", st.Plugin, worker.Name)
+		note = fmt.Sprintf("%s Head on %s", st.Plugin, worker.Name)
 	}
 	if sameOwner(worker.Owner, st.RequesterOwner) {
 		return 0, true // your own devices are free

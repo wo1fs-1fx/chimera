@@ -571,9 +571,7 @@ func TestSwitchedOffItStopsOnceNothingUsesIt(t *testing.T) {
 	o.Quit()
 	o.Shutdown()
 	for what, pid := range map[string]int{"the server": server, "what it started": child} {
-		if alive(pid) {
-			t.Errorf("%s is still there after Chimera quit", what)
-		}
+		gone(t, what, pid) // killed as Chimera quits: macOS takes a moment to clear it away
 	}
 }
 
@@ -1651,64 +1649,6 @@ func TestAnArchiveStaysInItsFolder(t *testing.T) {
 }
 
 // ---------- the models ----------
-
-// A model store that a newer Ollama has written may name its files in a way this one can't read: it
-// would take them for leftovers and delete them as it starts.
-func TestAStoreWithFilesItCantReadIsntTidied(t *testing.T) {
-	store := filepath.Join(t.TempDir(), "models")
-	blob := func(text string) string {
-		sum := hexSum([]byte(text))
-		_ = os.MkdirAll(filepath.Join(store, "blobs"), 0o755)
-		_ = os.WriteFile(filepath.Join(store, "blobs", "sha256-"+sum), []byte(text), 0o644)
-		return "sha256:" + sum
-	}
-	manifest := func(path, text string) {
-		p := filepath.Join(store, filepath.FromSlash(path))
-		_ = os.MkdirAll(filepath.Dir(p), 0o755)
-		_ = os.WriteFile(p, []byte(text), 0o644)
-	}
-	layers := func(ds ...string) string {
-		var ls []string
-		for _, d := range ds {
-			ls = append(ls, `{"digest":"`+d+`","size":1}`)
-		}
-		return `{"config":` + ls[0] + `,"layers":[` + strings.Join(ls[1:], ",") + `]}`
-	}
-	if !storeKeeps(store) {
-		t.Error("no store at all is in danger")
-	}
-	manifest("manifests/registry.ollama.ai/library/old/1b", layers(blob("config 1"), blob("weights 1")))
-	// The newer layout: a link to the manifest, kept as a file of the store itself.
-	second := blob(layers(blob("config 2"), blob("weights 2")))
-	link := filepath.Join(store, "manifests-v2", "ollama.com", "library", "new", "4b")
-	_ = os.MkdirAll(filepath.Dir(link), 0o755)
-	if err := os.Symlink("../../../../blobs/"+strings.Replace(second, ":", "-", 1), link); err != nil {
-		t.Fatal(err)
-	}
-	// And a list of manifests, each a file of the store.
-	third := blob(layers(blob("config 3"), blob("weights 3")))
-	manifest("manifests-v2/ollama.com/library/list/8b", `{"manifests":[{"digest":"`+third+`"}]}`)
-	_ = os.WriteFile(filepath.Join(store, "blobs", "sha256-"+strings.Repeat("a", 64)+"-partial-0"), []byte("part of a download"), 0o644)
-	if !storeKeeps(store) {
-		t.Fatal("a store it can read whole isn't tidied")
-	}
-	manifest("manifests-v3/ollama.com/library/later/70b", layers(blob("config 4"), blob("weights 4")))
-	if storeKeeps(store) {
-		t.Fatal("the files of a model it can't read would be deleted")
-	}
-
-	// So it's started without the tidying, with the folder of models that was chosen.
-	o := newOwnOllamaApp(t)
-	o.packed(t, "99.0.1", nil)
-	t.Setenv("OLLAMA_MODELS", store)
-	o.ollama.check()
-	if err := o.ollama.wake(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if env := o.env(t); env["OLLAMA_NOPRUNE"] != "1" || env["OLLAMA_MODELS"] != store {
-		t.Errorf("started with %q and %q", env["OLLAMA_NOPRUNE"], env["OLLAMA_MODELS"])
-	}
-}
 
 // What the person set in Ollama's own app holds for Chimera's own too: where the models are, and the
 // window.

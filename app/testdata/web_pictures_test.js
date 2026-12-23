@@ -73,5 +73,24 @@ check(count(h, "Finding a picture…") === 1 && h.includes('!<a href="https://ex
 check(!md("![Red fox](picture)").includes('class="pic'), "a later message without pictures");
 check(picKey("  **The Long  Orbit (2026 film)** ") === "the long orbit (2026 film)", "the key matches web_pictures.go's pictureKey");
 
+// While a picture comes in it has the room it will take, so nothing under it moves: a chat opened at its end stays there.
+h = md("![The Long Orbit (2026 film)](picture) slow.\n\n![Harbor Tower](picture)", { pics: picOpts(reply, false, "c") });
+check(h.includes('height="450" loading="lazy" decoding="async" data-room style="width:112px;height:auto;aspect-ratio:112/167">'), `a poster beside its words: 112 by 168 at most (${h})`);
+check(h.includes('height="800" loading="lazy" decoding="async" data-room style="width:260px;height:auto;aspect-ratio:260/346">'), "one alone on its line: 260 by 360 at most");
+h = md("![Odd](picture)", { pics: picOpts({ pictures: [{ desc: "Odd", state: "shown", sum: SUM, w: '1" onload="alert(1)', h: 9 }] }, false, "c") });
+check(!h.includes("data-room") && !h.includes("onload"), `a size that's no number keeps no room (${h})`);
+{
+  const fn = (name) => { const i = app.indexOf(`function ${name}(`), j = app.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${name}`); return app.slice(i, j + 3); };
+  const no = () => false, filesHTML = new Function("isModel", "isAudio", "isVideo", "isImage", "fileURL", "fileDownload", "fmtBytes", "chat", `${escLine}\n${fn("picRoom")}\n${fn("filesHTML")}\nreturn filesHTML;`)(no, no, no, () => true, (f) => `/api/files/c/${f.id}`, () => "", String, {});
+  const files = [[1024, 1024], [600, 1000], [64, 48], []].map(([width, height], i) => ({ id: `f${i}`, name: `${i}.png`, width, height }));
+  const rooms = (role) => [...filesHTML({ role, files }).matchAll(/<img ([^>]*)>/g)].map((x) => (/style="([^"]*)"/.exec(x[1]) || [])[1]);
+  check(JSON.stringify(rooms("assistant")) === '["width:520px;height:auto;aspect-ratio:520/520","width:312.8px;height:auto;aspect-ratio:312.8/520","width:66px;height:auto;aspect-ratio:66/50",null]', `a tool's pictures: 520 at most, a small one as it is (${JSON.stringify(rooms("assistant"))})`);
+  check(rooms("user")[0] === "width:220px;height:auto;aspect-ratio:220/220", `one you sent: 220 at most (${rooms("user")[0]})`);
+  const on = {}, line = app.split("\n").find((l) => l.startsWith('for (const came of ["load", "error"])'));
+  new Function("document", line)({ addEventListener: (k, f, capture) => { on[k] = capture && f; } });
+  const gone = ["load", "error"].map((k) => { const img = { dataset: { room: "" }, style: true, matches: (q) => q === "img[data-room]", removeAttribute() { img.style = false; } }; on[k]({ target: img }); return !img.style && !("room" in img.dataset); });
+  check(gone[0] && gone[1], "once it's there, or can't be, the room goes: it's as big as it is");
+}
+
 console.log(`${checks} checks, ${fails} failed`);
 if (fails) process.exit(1);

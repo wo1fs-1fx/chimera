@@ -44,7 +44,7 @@ func (v workView) words() []string {
 }
 
 func (a *App) workNow() workView {
-	return workView{Items: a.inTheWay(), Lending: a.lendingWish(), Serves: a.hubServes(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
+	return workView{Items: append(a.inTheWay(), a.goesOnLater()...), Lending: a.lendingWish(), Serves: a.hubServes(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
 }
 
 // lendingWish is whether this computer lends as far as its person is concerned.
@@ -108,7 +108,7 @@ func (a *App) inTheWay() []workItem {
 		out = append(out, workItem{What: "a drive job is running: " + j.Title, Never: !j.CanStop})
 	}
 	if j := a.cable.Job(); j != nil && j.State == "running" {
-		add("something is being copied over the cable: " + j.Title)
+		add(j.underWay())
 	}
 	if a.comfy.working() > 0 {
 		add("a 3D model is being made")

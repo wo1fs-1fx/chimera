@@ -115,3 +115,24 @@ func ownFile(fi os.FileInfo) bool {
 func runningCommands() string {
 	return runOut(10*time.Second, "ps", "-Axww", "-o", "command=")
 }
+
+// programTable is every running program, one a line: its number, its parent's, its group's and its command line.
+func programTable() string {
+	return runOut(10*time.Second, "ps", "-Axww", "-o", "pid=,ppid=,pgid=,command=")
+}
+
+// endLeftChromes ends the hidden Chromes that nobody looks after any more (leftChromes) and removes their profiles.
+func endLeftChromes(tmp string) (n int) {
+	for pid, profile := range leftChromes(programTable(), tmp) {
+		if syscall.Kill(-pid, syscall.SIGTERM) != nil {
+			continue
+		}
+		for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end) && syscall.Kill(-pid, 0) == nil; {
+			time.Sleep(20 * time.Millisecond)
+		}
+		_ = syscall.Kill(-pid, syscall.SIGKILL) // its helpers too
+		_ = os.RemoveAll(profile)
+		n++
+	}
+	return n
+}

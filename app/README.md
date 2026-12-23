@@ -53,6 +53,7 @@ One Go program (standard library only) with a plain HTML/CSS/JS interface embedd
 | `engine_tools_desk*.go` | Tool set 13, tools for working on the person's own computer. `reach()` in `engine_tools_desk_where.go` is the one way for every path: what's closed whatever anyone says, what has to be asked, for which folder. `engine_tools_desk_log.go` keeps `actions.jsonl` |
 | `comfy.go`, `comfy_start.py`, `asset_tools_comfyui*.go` | Chimera's own ComfyUI, for the Heads that make textured 3D models and scenes: installed from Models → Browse at a pinned version, started when one of them runs, stopped when nothing uses it |
 | `chromes.go` | The hidden Chromes that run now; none outlives Chimera or leaves its profile behind |
+| `runaway.go`, `runaway_darwin.go` | Ends a script, command, Head or app that fills a Mac's memory up, before the Mac goes down with it, and keeps PyTorch to what the Mac has |
 | `web/` | The interface (Archivo font, OFL licence in `web/fonts`) |
 | `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `ollama.sh` (the Ollama the Mac app carries), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
 
@@ -117,4 +118,4 @@ Set `CHIMERA_SYSINFO` to a JSON file with a `SysInfo` to pretend to be other har
 
 `./build.sh` makes the Mac app (its Swift window needs Apple's command line tools; signed ad hoc, or with `SIGN=<identity>`), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and the Linux program into `../dist`. Its head lists the settings: `OUT`, `ONLY`, `SIGN`, `OLLAMA=no`, and `UPDATE_KEY`, which also makes a signed update of the three. Built somewhere without `swiftc`, the Mac app opens in a browser window as it did before 1.3.0.
 
-Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for a network.
+Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for networks nearby and from being found by others.

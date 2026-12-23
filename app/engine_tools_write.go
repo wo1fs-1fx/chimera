@@ -124,6 +124,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	if exists && !mine && mode == "create" && madeKinds[extOf(rel)] != "" {
 		return documentThere(rel, int64(len(old))), "Didn't write " + shownP + ": it's already there", true
 	}
+	if why := ts.notRead(to); why != "" { // made up, instead of read (engine_tools_meant.go)
+		return why, "Didn't write " + shownP + " yet: it hadn't read what it's from", true
+	}
 	doc, tell, shown, bad := ts.documentFrom(ctx, to, a.Content, mode == "append" && exists) // a Word file, a PDF (engine_tools_documents.go)
 	if bad {
 		return tell, shown, true
@@ -203,6 +206,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	switch {
 	case doc != nil:
 		out, shown = documentWrote(doc, rel, in, exists, mine)
+		ts.forThem(dst)
 	case !exists && mode != "create":
 		out = fmt.Sprintf("Wrote `%s`"+in+": it wasn't there, so it's a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Wrote %s (new, %s)", shownP, countOf(lines, "line", "lines"))

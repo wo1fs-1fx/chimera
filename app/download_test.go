@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,7 +135,7 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 		t.Errorf("parts are left: %v", left)
 	}
 	// Never over another file; a redirect is followed and said; a name of its own.
-	if res, _, bad, asked = b.fetchIt(site.URL + "/on"); bad || !strings.Contains(res, "Saved `report-2.pdf`") || b.read("Documents/Chimera/My chat/report-2.pdf") != aPDF || len(asked) != 1 {
+	if res, _, bad, asked = b.fetchIt(site.URL + "/on"); bad || !strings.Contains(res, "Saved `report-2.pdf`") || b.read("Documents/Chimera/My chat/report-2.pdf") != aPDF || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "report-2.pdf") {
 		t.Errorf("again: %s\n%+v", res, asked)
 	}
 	if res, _, bad, _ = b.fetchIt(site.URL+"/files/report.pdf", "papers/the report"); bad || b.read("Documents/Chimera/My chat/papers/the report.pdf") != aPDF {
@@ -203,13 +204,19 @@ func TestAFileIsSavedFromTheWeb(t *testing.T) {
 		t.Error("a link that isn't the chat's was asked for")
 	}
 	// With nobody to ask, nothing is saved and nothing asked for.
-	ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks}
-	if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "nobody is there to ask") || len(site.asked()) != n {
-		t.Errorf("nobody there: %s", res)
+	for _, p := range []*permits{nil, {app: b.a, chat: b.ts.permits.chat}} {
+		ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: p}
+		if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "nobody is there to ask") || len(site.asked()) != n {
+			t.Errorf("nobody there: %s", res)
+		}
 	}
-	ts = &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: b.ts.permits, offline: true}
+	ts := &toolSet{app: b.a, folder: b.folder, set: toolSetDesk, webLinks: b.ts.webLinks, permits: b.ts.permits, offline: true}
 	if res, _, bad := toolCall(t, ts, "download_file", `{"url":"`+site.URL+`/files/report.pdf"}`); !bad || !strings.Contains(res, "Offline") {
 		t.Errorf("Offline: %s", res)
+	}
+	b.a.updateConfig(func(c *Config) { c.WebOff = true })
+	if res, _, bad, asked := b.fetchIt(site.URL + "/files/report.pdf"); !bad || len(asked) != 0 || !strings.Contains(res, "the web is switched off in Settings") || len(site.asked()) != n {
+		t.Errorf("with the web switched off: %s", res)
 	}
 	_ = site2
 }
@@ -339,6 +346,15 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 	b := newDeskBench(t)
 	most := downloadMax
 	defer func() { downloadMax = most }()
+	other := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, aPDF) }))
+	ln, err := net.Listen("tcp", "[::1]:0") // another site, by the one other address this computer has for itself
+	if err != nil {
+		t.Skip("this computer has no ::1")
+	}
+	other.Listener.Close()
+	other.Listener = ln
+	other.Start()
+	defer other.Close()
 	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
 		switch r.URL.Path {
 		case "/song.mp3":
@@ -355,6 +371,13 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 				_, _ = w.Write(make([]byte, 10_000))
 				w.(http.Flusher).Flush()
 			}
+		case "/plan.pdf":
+			io.WriteString(w, aPDF)
+		case "/go/plan.pdf": // leads on to another site
+			http.Redirect(w, r, other.URL+"/plan.pdf", http.StatusFound)
+		case "/world.bin": // more than any disk holds
+			w.Header().Set("Content-Length", strconv.Itoa(1<<60))
+			_, _ = w.Write(make([]byte, 8192))
 		}
 	})
 	if res, _, bad, asked := b.fetchIt(site.URL + "/song.mp3"); !bad || len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "a sound") || !strings.Contains(res, "what came was a program") || fileOrDir(filepath.Join(b.folder, "song.mp3")) {
@@ -362,6 +385,21 @@ func TestWhatComesIsWhatWasAskedAbout(t *testing.T) {
 	}
 	if res, _, bad, _ := b.fetchIt(site.URL + "/song.mp3?2"); !bad || !strings.Contains(res, "changed since Chimera looked at it") {
 		t.Errorf("another file than the one that was asked about: %s", res)
+	}
+	// A yes for a site's files is for that site: one that leads on elsewhere is asked about, with where.
+	b.answer = "chat"
+	for i, path := range []string{"/plan.pdf", "/plan.pdf?2"} {
+		if res, _, bad, asked := b.fetchIt(site.URL + path); bad || len(asked) != 1-i {
+			t.Fatalf("%s: asked %d times: %s", path, len(asked), res)
+		}
+	}
+	if res, _, bad, asked := b.fetchIt(site.URL + "/go/plan.pdf"); bad || len(asked) != 1 || !slices.Contains(asked[0].Lines, "The link leads on to ::1.") || !strings.Contains(res, "(which led on to ::1)") {
+		t.Errorf("one that leads on: %s %+v", res, asked)
+	}
+	b.answer = "once"
+	downloadMax = 1 << 62
+	if res, _, bad, asked := b.fetchIt(site.URL + "/world.bin"); !bad || len(asked) != 0 || !strings.Contains(res, "is free on this computer") {
+		t.Errorf("more than the disk has room for: %s", res)
 	}
 	downloadMax = 500_000
 	if res, _, bad, _ := b.fetchIt(site.URL + "/grows.bin"); !bad || !strings.Contains(res, "a download may be here") || fileOrDir(filepath.Join(b.folder, "grows.bin")) {
@@ -410,6 +448,10 @@ func TestWhatAFileIs(t *testing.T) {
 func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	b := newDeskBench(t)
 	site := newFileSite(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if r.URL.Path != "/tool.py" {
+			io.WriteString(w, "echo "+r.URL.Path+"\n")
+			return
+		}
 		io.WriteString(w, "print('from the web')\n")
 	})
 	if res, _, bad, _ := b.fetchIt(site.URL + "/tool.py"); bad || !strings.Contains(res, "a script (Python)") {
@@ -417,6 +459,13 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("run_script", `{"path":"tool.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
 		t.Errorf("run_script: %s", res)
+	}
+	// Whatever its server calls it, it's one when it's saved as one.
+	if res, _, bad, asked := b.fetchIt(site.URL+"/words.txt", "set-up.sh"); bad || !strings.Contains(res, "a file that can run") || len(asked) != 1 || asked[0].Chat != "" || !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "set-up.sh")) {
+		t.Errorf("text saved as a script: %s\n%+v", res, asked)
+	}
+	if res, _, bad, _ := b.fetchIt(site.URL + "/plain.txt"); bad || strings.Contains(res, "can run") || isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "plain.txt")) {
+		t.Errorf("text: %s", res)
 	}
 	if res, _, bad, _ := b.call("read_file", `{"path":"tool.py"}`); bad || !strings.Contains(res, "from the web") {
 		t.Errorf("read_file: %s", res)
@@ -426,12 +475,44 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 			t.Errorf("run_command: %s", res)
 		}
 	}
-	// Moved by a tool, it's still known.
-	if err := os.Rename(filepath.Join(b.folder, "tool.py"), filepath.Join(b.folder, "mine.py")); err != nil {
+	// Renamed, copied, zipped and unzipped, put in a folder that's moved on or taken back by a tool, it's still one.
+	b.put("Documents/Chimera/My chat/notes.md", "print('mine')\n\n\n")
+	known := func(when string, names ...string) {
+		t.Helper()
+		in := savedPrograms(b.a.dataDir)
+		for _, n := range names {
+			full := filepath.Join(b.folder, n)
+			if real, err := filepath.EvalSymlinks(full); err != nil || !isSavedProgram(b.a.dataDir, full) || !slices.ContainsFunc(in, func(p string) bool { r, _ := filepath.EvalSymlinks(p); return r == real }) {
+				t.Errorf("%s: %s isn't known for what it is (%v): %q", when, n, err, in)
+			}
+		}
+		if isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "notes.md")) {
+			t.Errorf("%s: another file is taken for one", when)
+		}
+	}
+	organize := func(changes string) {
+		t.Helper()
+		if res, _, bad, _ := b.call("organize_files", `{"changes":`+changes+`}`); bad {
+			t.Fatalf("%s: %s", changes, res)
+		}
+	}
+	organize(`[{"do":"rename","path":"tool.py","to":"mine.py"},{"do":"copy","path":"mine.py","to":"twin.py"}]`)
+	known("renamed and copied", "mine.py", "twin.py")
+	undone := b.ts.lastUndo
+	organize(`[{"do":"zip","path":"mine.py","to":"pack.zip"}]`)
+	organize(`[{"do":"unzip","path":"pack.zip","to":"out"}]`)
+	known("zipped and unzipped", "out/mine.py")
+	organize(`[{"do":"move","path":"out","to":"further/out"}]`)
+	known("in a folder that was moved", "further/out/mine.py")
+	if res, _, bad, _ := b.call("run_script", `{"path":"further/out/mine.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
+		t.Errorf("run_script: %s", res)
+	}
+	if _, err := b.a.undos().undo(context.Background(), undone); err != nil {
 		t.Fatal(err)
 	}
-	movedSaved(b.a.dataDir, filepath.Join(b.folder, "tool.py"), filepath.Join(b.folder, "mine.py"))
-	if !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "mine.py")) || isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "notes.md")) {
-		t.Error("a moved one isn't known, or another file is taken for one")
+	known("after an undo", "tool.py")
+	b.put("Documents/Chimera/My chat/again.py", "print('from the web')\n") // however it got there
+	if !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "again.py")) {
+		t.Error("the same script under another name isn't known")
 	}
 }

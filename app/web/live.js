@@ -46,10 +46,9 @@ function connectStream() {
   document.addEventListener("visibilitychange", liveSight);
   addEventListener("pageshow", (e) => { if (e.persisted) liveConnect(); });
   for (const ev of ["online", "focus"]) addEventListener(ev, () => { if (live.lost && !document.hidden) liveConnect(); });
-  const touched = () => { live.touched = Date.now(); };
-  const yours = (e) => { if (e.isTrusted !== false) touched(); }; // not words the page puts back itself
+  const yours = (e) => { if (e.isTrusted !== false) live.touched = Date.now(); }; // not words the page puts back itself
   for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, yours, { capture: true, passive: true });
-  addEventListener("blur", () => { touched(); live.left = Date.now(); }); // to another program, or into a page in the chat
+  addEventListener("blur", () => { live.left = Date.now(); }); // to another program, or into a page in the chat: no touch of this one, so what was put back is still held
   document.addEventListener("dragstart", (e) => { live.dragging = !!(e.target.closest && e.target.closest(".chat-row")); });
   for (const ev of ["dragend", "drop", "pointerdown"]) document.addEventListener(ev, () => { live.dragging = false; }, true);
   for (const [ev, on] of [["click", true], ["change", false], ["cancel", false]]) { // the computer's own file dialog is up
@@ -221,8 +220,10 @@ const LIVE_ASK = {
   library: { on: () => view === "library", held: liveOver, ask: () => liveLibrary(), gap: 700 },
   phones: { on: () => view === "settings" && !liveRemote(), ask: () => loadPhone(), gap: 700 },
   notes: { on: () => view === "chat", ask: () => liveNotes(), gap: 700 },
+  grants: { on: () => view === "settings", ask: () => loadAllowed(), gap: 700 }, // allowed.js
+  apps: { on: () => view === "settings" || (view === "chat" && rail.open && !!myApps.list), held: () => myApps.busy, ask: () => loadApps(), gap: 700 }, // apps.js
 };
-const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"] };
+const LIVE_KINDS = { chats: ["list"], groups: ["list"], skills: ["skills"], styles: ["styles"], docs: ["docs"], shelf: ["shelf"], library: ["library"], phones: ["phones"], notes: ["notes"], grants: ["grants"], apps: ["apps"] };
 
 // The counts: which kinds moved since they were heard last. With another run of Chimera, or the first time,
 // anything may have.
@@ -438,6 +439,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
     const r = liveTake(el, m, i);
     if (r === "held") held.push(el); else if (r) changed++;
   }
+  if (added) liveArrived(all, msgs.slice(have.length, upto));
   if (mine) mine.dataset.index = upto;
   chat.count = msgs.length;
   const had = chat.sess || {}, looks = (v) => `${!!(v && v.on)} ${(v && v.round) || 0} ${(v && v.subject) || ""}`;
@@ -482,6 +484,17 @@ function liveUnsaved(el) {
   const saved = (m) => !!(m && (m.at || m.gen_id || m.task_id)), next = el.nextElementSibling;
   if (saved(el._m)) return false;
   return !(el._m && el._m.role === "user" && next && saved(next._m));
+}
+
+// One this page thought unsent got there after all (the connection broke before Chimera's answer came): it's among the
+// chat's new ones, so what was kept of it goes.
+function liveArrived(all, came) {
+  for (const el of all) {
+    const m = el._m, said = el.nextElementSibling;
+    if (!m || m.role !== "user" || !el.isConnected || !liveUnsaved(el) || liveWriting(el) || !came.some((x) => x.role === "user" && x.content === m.content)) continue;
+    if (said && liveUnsaved(said)) said.remove();
+    el.remove();
+  }
 }
 
 // liveDiff is what shows of a message as it's saved now (m) that the page doesn't have (was): "new", another
@@ -626,7 +639,6 @@ function liveInTheWay() {
   if (edit3d || $$(".overlay").some((o) => !o.hidden && o.id !== "gone")) return "a dialog";
   if (seen("#head-maker") || seen("#lib-add")) return "a form";
   if (document.fullscreenElement || $(".pseudo-full")) return "a page with the whole screen";
-  if (dl.active || dl.queue.length) return "a download"; // the page itself asks Ollama for them, one after another
   if ($("#menu") || live.dragging) return "a menu";
   if ($$("audio, video[controls]").some((v) => !v.paused)) return "a song";
   return "";
@@ -634,11 +646,11 @@ function liveInTheWay() {
 // A window nobody can see can be opened again at once, one that's looked at after a while without a key or a
 // click. Not while a page in the chat has the keys (a game), and not soon after somebody left one so.
 function liveCalm() {
-  const a = document.activeElement, page = !!a && a.tagName === "IFRAME";
+  const a = document.activeElement, page = !!a && a.tagName === "IFRAME", quiet = Date.now() - Math.max(live.touched, live.left);
   if (page && !document.hidden && document.hasFocus()) return false;
   const box = !!a && a.id !== "prompt" && a.matches('textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])') && !!a.value;
-  if (page || box) return Date.now() - Math.max(live.touched, live.left) >= LIVE.played;
-  return document.hidden || Date.now() - live.touched >= LIVE.calm;
+  if (page || box) return quiet >= LIVE.played;
+  return document.hidden || quiet >= LIVE.calm;
 }
 function liveReload() {
   try {
@@ -662,7 +674,7 @@ function liveLeft() {
     at: Date.now(), view, top: document.scrollingElement.scrollTop, focus: a && a.id ? a.id : "",
     text: p.value, from: p.selectionStart, to: p.selectionEnd, loop: $("#chk-loop").checked,
     chat: at ? { id: at, model: chatModels.get(at) || null } : { fresh: !!chat.fresh, folder: chat.folder, group: chat.group, noNotes: !!chat.noNotes, docs: chat.docs || [], noWeb: !!chat.noWeb, vmcWanted: !!chat.vmcWanted },
-    pending: chat.vmcPendingFor || "", picked: chat.selecting ? [...chat.selected] : null, place: at ? place() : null,
+    pending: chat.vmcPendingFor || "", picked: chat.selecting ? [...chat.selected] : null, place: at ? place() : null, down: !$("#to-bottom").hidden,
     drafts: [...codeDrafts], runs: [...runsOpen], steps: [...openSteps], checks: [...openChecks],
     editing: $$(".code.editing", box).map((b) => { const t = b._edit && b._edit.ta, s = $(".ce-scroll", b); return { ...blocks(".code.editing").find((x) => x.n === b.dataset.code && x.i === Number(b.closest(".msg").dataset.index)), from: t ? t.selectionStart : 0, to: t ? t.selectionEnd : 0, top: s ? s.scrollTop : 0, left: s ? s.scrollLeft : 0, on: t === a }; }),
     pages: blocks('.previewing[data-preview="manual"]'), long: blocks(".code.open"),
@@ -741,8 +753,8 @@ async function liveBackIn() {
       if (e.on) liveCaret(t, e.from, e.to); else t.blur();
     }
     if ((left.editing || []).length) $("#toast").classList.remove("show"); // "your changes are still here" goes without saying
-    put();
-    $("#to-bottom").hidden = !left.place;
+    put(); // the code opened above it may be taller now
+    $("#to-bottom").hidden = !left.down;
   }
   if ((left.editing || []).some((e) => e.on)) return;
   const p = $("#prompt"), on = (left.focus && document.getElementById(left.focus)) || p;

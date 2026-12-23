@@ -21,7 +21,8 @@ package main
 //
 // The engine someone here picks next wins over all that (inItsWay, Dec 22 2026): one a chat had used
 // kept its memory for its idle minutes, so the next one picked failed on InferSSD's device lock, or,
-// being llama.cpp's, loaded beside it until the Mac swapped.
+// being llama.cpp's, loaded beside it until the Mac swapped. A model in Ollama that's picked next does so
+// too (roomForOllama, Dec 23 2026): Ollama loads it whatever else is up.
 
 import (
 	"context"
@@ -140,7 +141,7 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	}
 	for _, o := range others {
 		switch {
-		case room && !(isInferSSD(spec) && isInferSSD(o)):
+		case room && !shareLock(spec, o):
 		case atWork[o.ID]:
 			busy = append(busy, o.ID)
 		default:
@@ -150,6 +151,12 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	sort.Strings(idle)
 	sort.Strings(busy)
 	return idle, busy
+}
+
+// shareLock says whether two engines can't be up at once however much memory there is: InferSSD runs one
+// model at a time from one folder of its own. Each big model of Chimera's own has a folder to itself.
+func shareLock(a, b EngineSpec) bool {
+	return isInferSSD(a) && isInferSSD(b) && a.SSD == nil && b.SSD == nil
 }
 
 // isInferSSD says whether an engine is run by InferSSD, by its command's name (its launchers here are
@@ -189,6 +196,43 @@ func (m *EngineManager) stopIdle(id, next string) {
 	}
 	log.Printf("engines: %s is idle and has no room beside it for %s, picked here; it stops", id, next)
 	m.stopExcept(id, keepAll)
+}
+
+// roomForOllama stops the engines that are up and idle when a model in Ollama that someone here picked, and that isn't
+// loaded yet, has no room beside them. say is told. On a graphics card of its own they keep the card (keepsGPU) or have
+// given it up by now (StopAllTyped).
+func (m *EngineManager) roomForOllama(ctx context.Context, model string, say func(string)) {
+	if m == nil || m.app.separateGPU() {
+		return
+	}
+	x, ok := m.app.ollamaModel(model)
+	if !ok || x.Loaded {
+		return
+	}
+	var ids []string
+	m.mu.Lock()
+	for id, e := range m.engines {
+		if e.idle() && !e.external {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	if free, known := freeMemoryNow(); !known || free >= roomFor(x.SizeBytes) {
+		return
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		if say != nil {
+			say(fmt.Sprintf("Stopping %s, which is idle, so %s has room…", m.Name(id), x.Name))
+		}
+		m.stopIdle(id, x.Name)
+	}
 }
 
 // GiveWay stops the engines that are up, idle and not kept for this computer's own use, for other

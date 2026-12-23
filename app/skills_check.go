@@ -137,12 +137,12 @@ type pageRig struct {
 // startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
 // off the internet but for their own folder and code libraries (web_guard.go); switches are
 // more of Chrome's (the play's, playSwitches).
-func startPageRig(ctx context.Context, held bool, switches ...string) (r *pageRig, why string) {
+func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig, string) {
 	chrome := chromePath()
 	if chrome == "" {
-		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in"
+		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in" + getChrome()
 	}
-	r = &pageRig{pa: &App{}, held: held}
+	r := &pageRig{pa: &App{}, held: held} // (no named result: what goes on beside this would find it nil after a return)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"

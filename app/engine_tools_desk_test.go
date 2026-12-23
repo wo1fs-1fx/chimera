@@ -143,7 +143,7 @@ func TestToolSetThirteen(t *testing.T) {
 		"short definitions":          {sha(string(deskShortDefs)), "8d1ef4bec346c03f60015936f2ab50ce0806f0f29e279d7efbbcee03dae64140"},
 		"full note":                  {sha(notes["full"]), "35bc496a8766263e3fe9cffdd0bb76991ae70bba9f74ff4659b3c38aefa268de"},
 		"seeing note":                {sha(notes["seeing"]), "c4cdac86656c6ec27d87357035dc9f207567925836be945d9e3a9680bc8f4cdf"},
-		"short note":                 {sha(notes["short"]), "5adc3fea555d29e48409fbdca105049ef1bd36e5bd99caedead06705a66a6d3e"},
+		"short note":                 {sha(notes["short"]), "2f5d2ffaffa7a99d2ec8045ff39a1dbd0d8b84f475b1603c4075ca585f632a23"},
 		"full definitions, by a kit": {sha(string(toolKit{set: toolSetDesk}.defs())), sha(string(engineToolDefsDesk))},
 	} {
 		if c[0] != c[1] {
@@ -900,6 +900,37 @@ func TestNamesAreFoundHoweverTheyreWritten(t *testing.T) {
 }
 
 // Arguments are read as they were meant; what can't be read is answered with how to give it, in plain words.
+// A server that holds a model to the order a list's fields are declared in leaves one written out of turn without
+// its name: on_ for on, "path " for path. (Dec 23 2026)
+func TestFieldsWrittenOutOfTurnKeepTheirNames(t *testing.T) {
+	for _, arg := range []string{"steps", "edits", "changes", "assets", "jobs"} {
+		if len(listFields()[arg]) < 3 {
+			t.Errorf("%s: its fields are %v", arg, listFields()[arg])
+		}
+	}
+	read := func(tool, args string) toolArgs {
+		t.Helper()
+		a, words := readArgs(tool, json.RawMessage(args))
+		if words != "" {
+			t.Fatalf("%s %s: %s", tool, args, words)
+		}
+		return a
+	}
+	same := func(what string, got json.RawMessage, want string) {
+		t.Helper()
+		if string(got) != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	same("a step", read("check_page", `{"path":"a.html","steps":[{"do":"type","text":"Alex","on_":"#name"},{"do":"click","on":"#go"}]}`).Steps,
+		`[{"do":"type","on":"#name","text":"Alex"},{"do":"click","on":"#go"}]`)
+	same("an edit", read("edit_file", `{"path":"a.txt","edits":[{"new_string":"b","old_string2":"a"}]}`).Edits, `[{"new_string":"b","old_string":"a"}]`)
+	same("a change", read("organize_files", `{"changes":[{"do":"move","to":"b/","path ":"a.txt"}]}`).Changes, `[{"do":"move","path":"a.txt","to":"b/"}]`)
+	same("a job", read("start_jobs", `{"jobs":[{"task":"Say hi.","Name_":"hi"}]}`).Jobs, `[{"name":"hi","task":"Say hi."}]`)
+	same("one that has it already", read("organize_files", `{"changes":[{"do":"move","path":"a","path2":"b","to":"c"}]}`).Changes, `[{"do":"move","path":"a","path2":"b","to":"c"}]`)
+	same("one no field is like", read("organize_files", `{"changes":[{"do": "trash", "path":"a", "why1":"old"}]}`).Changes, `[{"do": "trash", "path":"a", "why1":"old"}]`)
+}
+
 func TestArgumentsAreReadAsTheyWereMeant(t *testing.T) {
 	for _, c := range []struct {
 		tool, args string

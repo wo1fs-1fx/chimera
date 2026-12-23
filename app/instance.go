@@ -24,12 +24,11 @@ import (
 	"time"
 )
 
-const (
-	uiPortTries = 5 // the interface's port, else one of the next four
+const uiPortTries = 5 // the interface's port, else one of the next four
 
-	// How long a copy that's quitting may take: an engine stopping has 20 seconds of its own.
-	takeOverWait = 60 * time.Second
-)
+// takeOverWait is how long a copy that's quitting may take: an engine stopping has 20 seconds of its own, and
+// Chimera gives itself less than this (hangs.go's stopLimit). (A variable, for tests.)
+var takeOverWait = 60 * time.Second
 
 // pingView is what a running Chimera says of itself at /api/ping. "app" comes first, right after
 // the brace: older builds look for `"app":"chimera"` in the answer's first 512 bytes.

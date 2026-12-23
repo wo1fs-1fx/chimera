@@ -36,12 +36,13 @@ function page(more = {}) {
     addEventListener: listen, matchMedia: () => ({ matches: false }),
     sessionStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { if (more.full) throw new Error("full"); store.set(k, v); }, removeItem: (k) => store.delete(k) },
     location: { reload: () => log.push(["reload"]), replace: (u) => log.push(["goes to", u]) }, fetch: async () => ({ json: async () => ({ paired: more.paired !== false }) }),
-    S: null, view: "network", chat: { current: null, sessions: [], groups: [], files: [], stream: null, busy: null, uploadCtl: null, selected: new Set() }, skillDlg: null, edit3d: null, dl: { active: null, queue: [] },
+    S: null, view: "network", chat: { current: null, sessions: [], groups: [], files: [], stream: null, busy: null, uploadCtl: null, selected: new Set() }, skillDlg: null, edit3d: null,
     skills: {}, styles: {}, docs: {}, shelf: {}, lib: { open: new Set(), full: {} }, rail: { open: false }, notesFile: {}, codeDrafts: new Map(), runsOpen: new Set(), openSteps: new Set(), openChecks: new Set(), chatModels: new Map(), streamSeq: 0,
     $: (q) => els[q] || null, $$: () => [], render: () => log.push(["render"]), renderRack: () => log.push(["rack"]), fillLoads: () => log.push(["loads"]), awayWords: (d) => (d.elsewhere >= 50 ? "Busy with other work" : ""), deviceStatus: (d) => ({ text: d.online ? "Online" : `Offline ${d.last_seen_sec}` }),
     api: async (...x) => { log.push(["api", ...x]); return null; }, toast: (...x) => log.push(["toast", ...x]), railSoon() {}, composeCalls: () => log.push(["calls"]),
   };
-  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
+  box.myApps = { list: null, busy: false };
+  for (const what of ["Sessions", "Skills", "Styles", "Docs", "Shelf", "Library", "Phone", "Allowed", "Apps"]) box[`load${what}`] = async () => { log.push([what.toLowerCase()]); if (more[what]) await more[what](); };
   box.window = box;
   Object.assign(box, more.box);
   const ctx = vm.createContext(box);
@@ -69,7 +70,7 @@ function page(more = {}) {
     },
   };
 }
-const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes"];
+const KINDS = ["chats", "groups", "skills", "styles", "docs", "shelf", "library", "phones", "notes", "grants", "apps"];
 const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fromEntries(KINDS.map((k) => [k, 1])), ...more });
 
 (async () => {
@@ -154,9 +155,23 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     p.els["#prompt"].value = "/pla"; p.last().say("rev", { boot: "b1", built: "one", n: { skills: 3 } });
     await p.pass(3000);
     same([p.took(["skills", "calls"]), p.box.skills.loaded], [["calls"], false], "in a chat the skills are read again when a name is typed");
+    p.took(["allowed", "apps"]);
     p.box.view = "settings"; p.last().say("rev", { boot: "b1", built: "one", n: { phones: 3, chats: 3 } });
     await p.pass(1000);
-    same(p.took(asked), ["phone"], "Settings shows the phones");
+    same(p.took([...asked, "allowed", "apps"]).sort(), ["allowed", "apps", "phone"], "Settings shows the phones, and what was due there since the page opened");
+    p.last().say("rev", { boot: "b1", built: "one", n: { grants: 4 } });
+    await p.pass(1000);
+    same(p.took(["allowed", "apps", "phone"]), ["allowed"], "a yes taken back in another window");
+    p.box.myApps.busy = true; p.last().say("rev", { boot: "b1", built: "one", n: { apps: 5 } });
+    await p.pass(1500);
+    same(p.took(["allowed", "apps"]), [], "the apps are being asked for already");
+    p.box.myApps.busy = false; await p.pass(600);
+    same(p.took(["allowed", "apps"]), ["apps"], "so once more after that");
+    p.box.view = "library"; p.fire("pointerdown"); p.last().say("rev", { boot: "b1", built: "one", n: { shelf: 5 } });
+    await p.pass(1200);
+    same(p.took(asked), [], "nothing is drawn under a button that's pressed");
+    p.fire("pointerup"); await p.pass(200);
+    same(p.took(asked), ["shelf"], "but once it's let go");
   }
 
   // ---------- the open chat: what changed in a message ----------
@@ -278,9 +293,22 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     const t = p.run("live.touched");
     await p.pass(1000);
     p.fire("input", { isTrusted: false });
-    check(p.run("live.touched") === t, "words the page puts back itself aren't a touch of yours");
+    p.fire("blur");
+    check(p.run("live.touched") === t, "words the page puts back itself aren't a touch of yours, nor is leaving the window");
     p.fire("input", { isTrusted: true });
     check(p.run("live.touched") === t + 1000, "a key of yours is");
+  }
+  { // Opened again on another page than Chat: its place is held while its lists come, and the page grows.
+    const p = page(), sheet = p.box.document.scrollingElement;
+    p.box.view = "library";
+    p.store.set("chimera-live-left", JSON.stringify({ at: 1e12, view: "library", top: 700, chat: { fresh: true } }));
+    p.run("connectStream()");
+    sheet.scrollTop = 228; // as far down as a short page goes
+    await p.pass(150);
+    check(sheet.scrollTop === 700, `the page is where it was: ${sheet.scrollTop}`);
+    p.fire("wheel"); sheet.scrollTop = 90;
+    await p.pass(500);
+    check(sheet.scrollTop === 90, `till you go on yourself: ${sheet.scrollTop}`);
   }
   {
     const open = (more) => { const p = page(more); p.run("LIVE.calm = 5000; __left = 0; liveLeft = () => { __left++; return { at: Date.now() }; }; connectStream()"); p.last().say("state", { built: "one", network: {} }); return p; };
@@ -308,7 +336,7 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
       ["files", (p) => { p.box.chat.files = [1]; }, (p) => { p.box.chat.files = []; }], ["a message on its way", (p) => { p.box.chat.busy = { id: "starting" }; }, (p) => { p.box.chat.busy = null; }],
       ["words being typed", (p) => { p.els["#messages .edit-form"] = {}; }, (p) => { delete p.els["#messages .edit-form"]; }], ["words being typed", (p) => { p.els[".rename"] = {}; }, (p) => { delete p.els[".rename"]; }],
       ["a dialog", (p) => { p.box.edit3d = {}; }, (p) => { p.box.edit3d = null; }], ["a form", (p) => { p.els["#head-maker"] = { hidden: false }; }, (p) => { p.els["#head-maker"].hidden = true; }],
-      ["a page with the whole screen", (p) => { p.box.document.fullscreenElement = {}; }, (p) => { p.box.document.fullscreenElement = null; }], ["a download", (p) => { p.box.dl.active = "m"; }, (p) => { p.box.dl.active = null; }],
+      ["a page with the whole screen", (p) => { p.box.document.fullscreenElement = {}; }, (p) => { p.box.document.fullscreenElement = null; }],
       ["a menu", (p) => { p.els["#menu"] = {}; }, (p) => { delete p.els["#menu"]; }],
       ["files", (p) => p.fire("click", { target: { matches: () => true } }), (p) => p.fire("cancel", { target: { matches: () => true } })],
     ]) {
@@ -328,6 +356,10 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     check(!again(p), "nor in the ten minutes after");
     await p.idle(15000);
     check(again(p) === 1, "but after them");
+    p = open(); await p.idle(60000); p.fire("blur"); p.last().say("rev", rev({ built: "two" })); await p.idle(4000);
+    check(!again(p), "nor just as the window is left");
+    await p.idle(7000);
+    check(again(p) === 1, "but a while after");
     // Behind another window nobody is in the middle of anything.
     p = open(); p.fire("keydown"); p.box.document.hidden = true; p.last().say("rev", rev({ built: "two" })); await p.pass(1);
     check(again(p) === 1, "at once in a window nobody can see");

@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // summaryOllama is a stand-in Ollama with one chat model in memory: it writes a summary when
@@ -19,6 +21,7 @@ type summaryOllama struct {
 	chats   [][]ChatMessage
 	asked   []map[string]any // the summary requests
 	summary string
+	hold    chan struct{} // closed as a summary is asked for, which then doesn't come
 }
 
 func newSummaryOllama(t *testing.T) *summaryOllama {
@@ -36,6 +39,18 @@ func newSummaryOllama(t *testing.T) *summaryOllama {
 		case "/api/chat":
 			var req map[string]any
 			json.NewDecoder(r.Body).Decode(&req)
+			io.Copy(io.Discard, r.Body)
+			o.mu.Lock()
+			hold := o.hold
+			o.mu.Unlock()
+			if hold != nil && req["stream"] == false {
+				close(hold)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(20 * time.Second):
+				}
+				return
+			}
 			o.mu.Lock()
 			defer o.mu.Unlock()
 			if req["stream"] == false {
@@ -194,7 +209,8 @@ func TestChatModelsHearThatPagesPlayHere(t *testing.T) {
 		strings.Index(sent[0].Content, chatPagesNote) > strings.Index(sent[0].Content, "- I like orange") {
 		t.Fatalf("a new chat went as %+v", sent)
 	}
-	if !strings.Contains(chatPagesNote, "one self-contained HTML file") || !strings.Contains(chatPagesNote, "Python doesn't run here") {
+	if !strings.Contains(chatPagesNote, "one self-contained HTML file") || !strings.Contains(chatPagesNote, "Python doesn't run here") ||
+		strings.Index(chatPagesNote, "Answer in words") < 0 || strings.Index(chatPagesNote, "Answer in words") > strings.Index(chatPagesNote, "HTML") {
 		t.Fatal("the note lost what it's for")
 	}
 	id := oldChat(t, a, "qwen3:14b")
@@ -370,6 +386,52 @@ func TestAnOllamaChatsAutoCompact(t *testing.T) {
 		if sess, r = send(id, m); sess.Compact.Upto != 10 || r.Note != "" || r.Status != "" {
 			t.Fatalf("%q, with little to sum up: %+v, note %q", m, sess.Compact, r.Note)
 		}
+	}
+}
+
+// Stop while a chat is summed up before a reply, which takes a model a minute or more: the reply ends at once
+// rather than once the summary is written, the chat stays whole, and no summary is said to have failed.
+func TestStopStopsTheSummaryBeforeAReply(t *testing.T) {
+	o := newSummaryOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	a.sysMu.Lock()
+	a.sys = detectSysInfo()
+	a.sysMu.Unlock()
+	a.ollama.check()
+	pad := " " + strings.Repeat("The car is red and races on Mars past the craters and dunes. ", 60)
+	id := ""
+	for _, m := range []string{"make a 2d car racing game with Mars in the background", "make the car red", "add a finish line"} {
+		g, err := a.gens.Start(chatReq{SessionID: id, Message: m + pad, Model: "qwen3:14b", Here: true, CompactEvery: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, g)
+		id = g.sessionID
+	}
+	hold := make(chan struct{})
+	o.mu.Lock()
+	o.hold = hold
+	o.mu.Unlock()
+	g, err := a.gens.Start(chatReq{SessionID: id, Message: "make it faster", Model: "qwen3:14b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-hold:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no summary was asked for")
+	}
+	if err := a.gens.Cancel(g.id); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, g)
+	sess, _ := a.sessions.Get(id)
+	if r := sess.Messages[len(sess.Messages)-1]; r.Status != "cancelled" || r.Note != "" || r.Content != "" || sess.Compact != nil {
+		t.Fatalf("the stopped reply: %q, note %q, %q; compaction %+v", r.Status, r.Note, r.Content, sess.Compact)
+	}
+	if n := len(o.last()); n != 6 { // the third message's: the system note and five messages
+		t.Fatalf("the stopped reply went to the model all the same: %d messages", n)
 	}
 }
 

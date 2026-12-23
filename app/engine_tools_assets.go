@@ -959,7 +959,7 @@ func (ea *engineAssets) report(jobs []*engineAssetJob) (text string, ready, all 
 				continue
 			}
 			if why, ok := j.failed[a.Name]; ok {
-				failed = append(failed, fmt.Sprintf("%q (%s) wasn't made: %s.", a.Name, a.Kind, why))
+				failed = append(failed, fmt.Sprintf("%q (%s) wasn't made: %s.", a.Name, a.Kind, strings.TrimSuffix(why, ".")))
 				continue
 			}
 			select {
@@ -1056,7 +1056,7 @@ func (ea *engineAssets) settle(ctx context.Context, final genEvent) genEvent {
 			ea.gen.addNote(madeNote(names, reused, where, took, made))
 		}
 		for _, f := range failed {
-			ea.gen.addNote(f + ".")
+			ea.gen.addNote(strings.TrimSuffix(f, ".") + ".")
 		}
 	}
 	if ctx.Err() != nil && final.Type == "done" {

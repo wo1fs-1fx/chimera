@@ -94,6 +94,10 @@ Download the file for your system from the [latest release](https://github.com/w
 **Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**, or **⌘Q** on a Mac. When something would be cut off, such as a reply being written, it says what and asks first.
 
 - **On a Mac** Chimera has a window of its own, with a Dock icon and menus. The Dock icon shows a number when a chat waits for your answer.
+  - If a page in a chat (a game, say) keeps the window from answering, the window offers to stop it, and **⌘R** gets out of it at any time. Pages in chats then wait for a click, and the one that ran waits at later starts too, until it has run once without trouble.
+  - A page that asks one question after another has a **Stop This Page** button from its second question on.
+  - Sound in a page starts after a click or a key in it, and stops while the window is closed.
+  - If another copy of Chimera has stopped answering, the window offers to end it and start.
 - **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
@@ -106,7 +110,8 @@ Models run in [Ollama](https://ollama.com), and Chimera looks after that by itse
 - **An Ollama that's already running is used as it is.** Chimera never stops it or changes it.
 - **When none is running, Chimera starts its own,** and stops it again when you quit Chimera. On a Mac it's inside the app (about 50 MB, unpacked to about 480 MB the first time). On Windows and Linux, a computer without any Ollama gets it as a download of about 1.7 GB; **Stop** ends that, and it goes on from where it was when you start it again.
 - **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
-- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it.
+- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it. On Linux the same goes for the service its installer makes; while you have that stopped, Chimera starts one of its own only when something asks for a model.
+- **Ollama in Docker** is used like any other. While it's away Chimera doesn't download one in its place, unless you press **Get Ollama**.
 
 **Settings → Advanced → Ollama** has the switch for it (**Use Chimera's own Ollama**), and says which one is running. An Ollama on another address, set there too, is only used, never started.
 
@@ -122,7 +127,7 @@ If you'd rather choose: **Host a network** starts a pool on this computer and sh
 
 ### 3. Get a model
 
-Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
+Open **Models** and choose **Browse**. It recommends a download for each job (chat, coding, vision, planning) that fits this computer's memory. Press **Download** on the ones you want; **On this computer** then lists them, with **Remove** to take one off again. Models are big, from a few GB to tens of GB, so the first download takes a while. It goes on when you close the window, and the **×** beside its bar stops it; what has come by then is kept for a week, in case you want it after all. The helper model, Hydra 1.0, has its own row: see [The helper model, Hydra 1.0](#the-helper-model-hydra-10).
 
 <p align="center">
   <img src="screenshots/models.png" width="880" alt="Chimera's Models tab, Browse: a recommended download for each job">
@@ -130,11 +135,11 @@ Open **Models** and choose **Browse**. It recommends a download for each job (ch
   <sub>Models → Browse: for each job, a model that fits this computer with room to spare.</sub>
 </p>
 
-For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 2B for quick replies (Chimera's picks as of December 2026). Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
+For each job Chimera picks a model recommended for it, when one fits with room to spare: Qwen 4 for general use, coding, reasoning, pictures and planning, the biggest Gemma 4 that fits for audio, Qwen3 Embedding for search and Qwen 3.5 4B for quick replies (Chimera's picks as of December 2026). The 4B also answers Chimera's own small questions, such as whether a message needs the web, so it's worth having even beside a big model. Otherwise it picks the biggest model that fits with room to spare, and of two the same size, the newer. In the list, **Recommended** marks this computer's picks and the recommended models that fit it with room to spare; rest on the word to see which jobs they're for.
 
 Each model says when its maker released it (*Released Dec 2026*) and its licence, and one out in the last 60 days is marked **New**. **Newest first**, above the list, puts the newest at the top, and Chimera remembers that; **By kind** goes back to the usual order.
 
-Under the list, **For an engine** suggests builds of Qwen 4 and Qwen 3.8 Flash Next that run in llama.cpp or ds4 instead of Ollama. Each says how much it downloads, how much memory it really uses (it leaves its lookup table on the SSD), and whether that fits this computer. Chimera can't download these yet: get the files from the Hugging Face page each one links, and add the model to `engines.json` (see [Your own big model and files](#your-own-big-model-and-files)). Check the licence first: Qwen 3.8 Flash Next's isn't Apache, and a business that offers models as a service, or sells an AI coding or office assistant, needs Qwen's own licence for it.
+Under the list, **Big models, run from your SSD** has models that can be bigger than this computer's memory, with a **Download** of their own (see [A big model with one click](#a-big-model-with-one-click)).
 
 ### 4. Say hello
 
@@ -175,7 +180,7 @@ Six tabs run along the top.
 | Tab | What it's for |
 |---|---|
 | **Network** | The Connect switch, who's in the pool, how busy each computer is and what it's lending, Ollama's status, and this computer's models. |
-| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog with when it came out and its licence (**Newest first** lists the newest at the top), a box to download any Ollama model by name, builds for an engine you set up by hand, the helper model, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
+| **Models** | **On this computer**: every model here, its size, and **Remove**. **Browse**: a recommended download for each job, every model in the catalog with when it came out and its licence (**Newest first** lists the newest at the top), a box to download any Ollama model by name, big models that run from your SSD, the helper model, and the picture and 3D tools games' models are made with ([Games with their own 3D models](#games-with-their-own-3d-models)). **Advanced**: how much memory models get here, speed tests, engines' details, drives and tools. |
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
@@ -282,21 +287,10 @@ How it works in detail: [hydra1/README.md](../hydra1/README.md).
 
 Planning, reviewing and the "should a Head do this?" check run on **Hydra 1.0** (`hydra:1.0`): a small model (Qwen3-4B-Instruct-2507 with a trained LoRA, 2.9 GB) made for exactly those three jobs and small enough for every computer to run. Without it those jobs go to the biggest model in the pool, so it's recommended, not required. It never answers chats or works on steps, and the chat's model picker doesn't list it.
 
-**To get it,** on each computer use **Models → Helper → Get from host**. It copies the host's Hydra 1.0 straight into that computer's Ollama. Nothing is downloaded from the internet. The host needs Chimera 0.7.0 or newer and Hydra 1.0 in its own Ollama.
+**To get it,** press the button on its row in **Models → Browse**:
 
-<details>
-<summary><b>No host to copy from? Download it from GitHub (for the first computer)</b></summary>
-
-Download both `.part` files and `Modelfile` from the [v0.7.0 release](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) into one folder. It comes in two parts because GitHub limits a release file to 2 GB. Then, with Ollama running:
-
-```bash
-cat hydra-1.0-q5_k_m.gguf.part-* > hydra-1.0-q5_k_m.gguf
-ollama create hydra:1.0 -f Modelfile
-```
-
-On Windows, join the parts with `copy /b hydra-1.0-q5_k_m.gguf.part-aa + hydra-1.0-q5_k_m.gguf.part-ab hydra-1.0-q5_k_m.gguf` instead of `cat`. To check the download on a Mac, run `shasum -a 256 -c hydra-1.0-SHA256SUMS.txt`.
-
-</details>
+- **Get from host** shows when the computer that hosts your network has Hydra 1.0. It copies the host's straight into this computer's Ollama, over your own network.
+- **Get it** shows when no host has it, on the first computer for one. It downloads Hydra 1.0 from [Chimera's page on GitHub](https://github.com/wo1fs-1fx/chimera/releases/tag/v0.7.0) (2.9 GB), checks it and sets it up. **Stop** keeps what has come, and **Go on** carries on from there, also after you quit Chimera or lose the internet. It asks for about 6 GB of free room while it's set up. Your other computers can then copy it from the host.
 
 Only put Hydra 1.0 on computers running Chimera 0.7.0 or newer: an older Chimera treats it as an ordinary chat model. Hydra 1.0 is released under the Apache License 2.0 (`LICENSE-hydra-1.0.txt` on that release). How it was trained and measured: [helper-model/](../helper-model/README.md).
 
@@ -345,11 +339,57 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 
 `hunyuan3d-mac`, `zimage-mac`, `trellis-3d` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win`, `trellis-3d` on a PC and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
 
+## What models can do on your computer
+
+A model on this computer can do more than answer. It can find the lease among your papers, turn a PDF's table into a spreadsheet, sort your downloads, shrink a folder of photos, run a command, remind you at five, or hand a picture to one of your other Chimera apps. It works in its chat's folder, and **asks you before it touches anything else**.
+
+**Who can.** Any [engine](#your-own-big-model-and-files) can, in a new chat. A model in this computer's Ollama can once **Session → Connectors → Let it use this computer** is on. The switch is kept with the chat, and new chats start the way you last left it. When a message plainly needs it (*"what's in my Downloads?"*), a small **Let it use this computer?** under the message box offers it for that chat. Pick a model that's good with tools and not too small: a small one often gets such work wrong, and **Connectors** says so. Models on your other computers never get these tools, and long tasks don't either. A chat that began in an older Chimera gets them with **Update this chat**, in the same place.
+
+**It asks first.** The question stands on the reply, in Chimera's own words: what would happen, where, and with which files. Allow it once, for the rest of the chat or, for a folder, always. **Don't allow** is fine too: the model goes on without it. After three noes in one reply it stops asking, and a question nobody answers in ten minutes counts as a no. You can answer on your phone as well, all but *always*. While a chat waits for you it's marked in your list, and on a Mac the Dock icon shows a number. macOS may ask a question of its own the first time: whether Chimera may open your Desktop, Documents or Downloads.
+
+| It can | How that goes |
+|---|---|
+| **Find and read** | Look through your folders, find a file by its name or by words in it, and read text, PDF, Word, Excel, PowerPoint, RTF and OpenDocument files, and what's in a zip. |
+| **Write** | Make and change files. A name that ends in `.docx`, `.xlsx`, `.pptx` or `.pdf` makes a real document. The version a change replaces is kept in Chimera's data folder, under `write-history`. |
+| **Sort files** | Move, copy, rename, zip, unzip, and put things in the Trash, however many, with one question that shows the whole list. Nothing is written over or deleted for good, and **Undo** under the reply puts back everything you haven't changed since (Chimera keeps the last 20). |
+| **Convert** | Turn pictures, sound, video and documents into other formats or smaller sizes, cut a part out, join several into one. The file it starts from stays as it is. What's possible depends on the programs on the computer. |
+| **Run a script** | Small Python programs for sums, charts and data, sealed off from your files and the internet. The first one that needs it asks whether Chimera may fetch a Python for them (about 90 MB, once). |
+| **Run a command** | A line in the shell, such as `npm test` or `git status`, in the chat's folder or one you allow. It can change files only there, and reaches the internet only when you tick that. A server it starts goes on running, with its address and a **Stop** under the reply, until its chat is deleted, nobody has used it for 4 hours or Chimera quits. |
+| **Use the computer** | Open an app, a file or a link; copy something for you, or read what you copied; see the screen or one app's window (you see that picture first); show a message, or remind you at a time you name. |
+| **Download** | Save what's at a link you gave it, or one it found. A program is saved, and never run. |
+| **Use your other Chimera apps** | See below. |
+
+**What stays closed**, whatever you answer: passwords and keys, browsers, mail and messages, password managers, and Chimera's own data. Your whole home folder is never handed over at once: a model may see the names in it, and opens one folder at a time. In a chat that has read the web an earlier *always* doesn't count, since the idea may have come from a page, so it asks again. And once a model has seen something from outside its folder, a page it writes shows only when you click it, and can't send anything anywhere.
+
+**What takes too much is stopped.** A command that never ends is stopped after two minutes, unless it's a server. And on a Mac, a script, command or tool that fills the computer's memory up is stopped before everything else comes to a standstill. The chat says so.
+
+**What you've allowed** for always is listed in **Settings → Allowed without asking**, with a way to take each back. What models did outside their chats' folders is written down in `actions.jsonl` in the data folder.
+
+**Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.
+
+On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about. On a Mac a command can't read your files outside its folder, but it can see which programs run and what they were started with. So think twice before you tick the internet for one if you keep keys in your terminal's settings (`export OPENAI_API_KEY=…`).
+
 ## Your own big model and files
 
-This part is for people who run a large model with their own server program. An **engine** is a model that runs outside Ollama, from that server: for example DeepSeek V4.1 Flash, streamed from an SSD by a program called InferSSD. An engine is for your own chats on this computer, unless you [lend it to the pool](#lending-an-engine). Heads never use it.
+An **engine** is a model that runs outside Ollama, in a program of its own. It can be far bigger than your computer's memory: the program reads it from the SSD while it writes. That makes it slower than Ollama's models and able to do more. It works with the files in its chat's folder, builds games and websites, looks at the pages it made, and hands work to your other computers. An engine is for your own chats on this computer, unless you [lend it to the pool](#lending-an-engine). Heads never use it.
 
-**Add one** by listing it in `engines.json` in Chimera's data folder (**Settings → App → Data folder → Open folder** opens it):
+There are two ways to get one: with a click, or with a server program you run yourself.
+
+### A big model with one click
+
+**Models → Browse → Big models, run from your SSD** lists models picked for this. Each card says how much there is to download, about how fast it would write on this computer, and what its licence asks. The program that runs them, [InferSSD](https://github.com/wici-ai/inferssd), comes with Chimera: it's inside the Mac app, and on Windows it's downloaded with the first model. On Linux, Chimera uses the InferSSD you installed.
+
+1. **Press Download.** With more than one drive, Chimera asks where the model should go, and shows how much room each drive has and how fast it reads: a faster drive writes faster. These are big, from 38 to 250 GB, so it takes hours on most lines. Go on using Chimera meanwhile. A download goes on by itself after a lost connection, sleep or a restart, and when its drive is plugged in again. **Stop** and **Go on** are on its row, and everything that came is checked before it's used.
+2. **Pick it in a chat.** It's in the model picker under this computer's name, and starts as you begin typing. Chimera measures the computer for it once, which takes a few minutes.
+3. **Remove** it under **On this computer** when you want the room back.
+
+**A model that isn't in the list.** Below the cards, paste the address of its page on Hugging Face. Chimera reads the first few megabytes and shows a card that says how it would do on this computer, with a choice of its builds, before anything big is downloaded. A page that wants you to sign in doesn't work: download its files yourself and add them. A model file you have already (`.gguf`) works too: it's used where it is, never copied or changed, and **Remove** only takes it off Chimera's list.
+
+**What it takes.** A big model gets up to half of the computer's memory, so everything else goes on as before; on a PC the graphics card's memory comes on top. It needs a Mac with Apple silicon and macOS 15 or newer, or a PC with Windows or Linux. A model that would be too slow here says so on its card.
+
+### With a server of your own
+
+If you run a large model with a server program of your own, such as InferSSD or llama.cpp's `llama-server`, list it in `engines.json` in Chimera's data folder (**Settings → App → Data folder → Open folder** opens it). Chimera never writes to that file, and the big models above leave what's in it alone.
 
 ```json
 [
@@ -364,13 +404,13 @@ This part is for people who run a large model with their own server program. An 
 ]
 ```
 
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Another program of yours may use the engine through its own port: while it does (a server that answers `/slots` says so, as llama.cpp's and InferSSD's do), the engine isn't stopped as unused. InferSSD and llama.cpp's `llama-server` have been tried for real.
+
+### Using an engine
+
+An engine shows in the chat's model picker under this computer's name, whichever way it got there. It starts as you begin typing to it, so it's ready by the time you send, and stops after a while unused, when you press Stop, or when Chimera quits. Typing doesn't start it while another engine is running (InferSSD runs one engine at a time: stop the other first, on **Models** or with **Stop it now**), once you've stopped it yourself (until you send it a message or press its **Start**), while a model on this computer is busy, or while 3D models, or pictures for an engine that doesn't see them itself, are attached (those are looked at first, with the memory free). If you pick another model, or send to another one, before it's used, it stops again. Long replies are saved as they're written.
+
 **Going from one engine to another** needs nothing from you: when there isn't room for both, the one that's idle stops as the other starts, and one that's still writing is waited for (the reply says so). Two engines run by InferSSD never run at the same time.
-
-**Models → Browse → For an engine** suggests builds with links to their files, and says which fit. The memory it gives for each counts only what stays in memory. Qwen 4's builds from Unsloth leave their lookup table on the SSD when llama.cpp runs them with the flags Unsloth's guide gives: `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`. Unsloth's guide to Qwen 3.8 Flash Next says its table can go to the SSD with mmap too, and ds4 keeps its own build's table there by itself.
-
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. InferSSD and llama.cpp's `llama-server` have been tried for real.
-
-The engine then shows in the chat's model picker under this computer's name. It starts as you begin typing to it, so it's ready by the time you send, and stops after a while unused, when you press Stop, or when Chimera quits. Typing doesn't start it while another engine is running (InferSSD runs one engine at a time: stop the other first, on **Models** or with **Stop it now**), once you've stopped it yourself (until you send it a message or press its **Start**), while a model on this computer is busy, or while 3D models, or pictures for an engine that doesn't see them itself, are attached (those are looked at first, with the memory free). If you pick another model, or send to another one, before it's used, it stops again. Long replies are saved as they're written.
 
 **Attach files.** With an engine picked, attach files or whole folders (the clip in the message box, or drop or paste them). Chimera copies them into the chat's folder (`~/Documents/Chimera/<chat title>` unless you pick another), keeping their paths, and gives the model a note of facts about each: sizes, see-through backgrounds, lengths, a 3D model's parts by name and its size, and the words of text files. Before the model reads them, Chimera makes what it can use:
 
@@ -383,11 +423,11 @@ Each has a switch by the attachments for that message. In the chat, a turntable'
 **Its tools.** In its chat, an engine can work with the chat's folder itself, through these tools (Session → Connectors lists them):
 
 - **list_files**, **read_file** and **search_files** read the folder; **look_at** has `qwen3.8` on your computer answer a question about a picture there (only when there's memory to spare beside the engine, not counting what the engine keeps cached), or shows the picture to an engine that sees.
-- **PDFs**: **read_file** gives a PDF's words page by page, each page marked. A page whose words are only drawn (a scan, or a document printed as pictures) is read by macOS's own text recognition, on your computer with no model or download, and marked as read from its picture: a word can be misread there, a table comes as rows of cells, and a chart's labels come apart from its numbers. **look_at** with a page number draws that page and looks at it (for a chart, say). Reading a PDF needs a Mac with Apple's command line tools, which Chimera uses the first time to build its reader (a few seconds); on Linux and Windows a PDF's words aren't read. Chats that started before December 16 read PDFs too; **Update this chat** tells their model it can look at a page.
+- **PDFs**: **read_file** gives a PDF's words page by page, each page marked. A page whose words are only drawn (a scan, or a document printed as pictures) is read by macOS's own text recognition, on your computer with no model or download, and marked as read from its picture: a word can be misread there, a table comes as rows of cells, and a chart's labels come apart from its numbers. **look_at** with a page number draws that page and looks at it (for a chart, say). On Linux and Windows a PDF's words aren't read. Chats that started before December 16 read PDFs too; **Update this chat** tells their model it can look at a page.
 - **write_file** creates or changes a file in the folder. Chimera keeps the old version of anything it replaces, in its data folder under `write-history`. A chat with no folder gets one the first time it writes, and a file the engine wrote in the chat itself, untouched since, can be written over again; a file you put there or changed needs it to say so.
 - **edit_file** changes part of a file there, swapping an exact stretch of its text for new text, so a small fix doesn't mean writing the whole file again (old versions kept the same way). Several changes to one file can go in one call: the ones that fit are made, and it's told of any that doesn't.
 - **run_script** runs a Python or Blender script from the folder in the same sandbox as the script checks (no internet, your home folder hidden, writes only to a copy), and copies pictures and models it made into `runs/<n>/` in the folder.
-- **check_page** opens a page it wrote in a hidden Chrome on your computer and tells it about script errors, missing files, whether the page drew anything and how tall it is, with `qwen3.8` describing a screenshot when there's room (an engine that sees is shown the screenshot itself). The screenshot is of the window at the page's top unless the engine scrolls to a part of it (a CSS selector, a `#id` after the page's name, or a number of pixels down) or asks for as much of the page as fits in one picture (up to 3,200 pixels of it, put together from windows as the page is scrolled). A query after the page's name (`game.html?level=2`) reaches the page's own scripts, as a link's would. When the page draws a 3D scene with three.js, it says what's in it and where the camera is, and what's wrong that brings no error: ground whose triangles face down, so nothing of it shows, a character whose mesh isn't tied to its own bones or that no animation moves, rocks torn into loose triangles, copies piled in one spot because they were never put in their places, a place or size that isn't a number, a scene with no light, and a picture drawn too wide or too narrow.
+- **check_page** opens a page it wrote in a hidden Chrome on your computer (your own Google Chrome, Chromium or Edge, or the **Browser for checking pages** that **Models → Browse** gets for a Mac without one) and tells it about script errors, missing files, whether the page drew anything and how tall it is, with `qwen3.8` describing a screenshot when there's room (an engine that sees is shown the screenshot itself). The screenshot is of the window at the page's top unless the engine scrolls to a part of it (a CSS selector, a `#id` after the page's name, or a number of pixels down) or asks for as much of the page as fits in one picture (up to 3,200 pixels of it, put together from windows as the page is scrolled). A query after the page's name (`game.html?level=2`) reaches the page's own scripts, as a link's would. When the page draws a 3D scene with three.js, it says what's in it and where the camera is, and what's wrong that brings no error: ground whose triangles face down, so nothing of it shows, a character whose mesh isn't tied to its own bones or that no animation moves, rocks torn into loose triangles, copies piled in one spot because they were never put in their places, a place or size that isn't a number, a scene with no light, and a picture drawn too wide or too narrow.
   - It can open the page at a phone's size too (390 × 844, with touch), a tablet's or any other, and **use it before it looks**: click a button by its name on the page or its selector, fill in a form, pick from a drop-down list by its words, hold keys, drag, turn the mouse, scroll, and read a value from the page's scripts. Up to 30 steps, taking 30 seconds in all. Each step says what came of it: a button that does nothing, one with something over it, the script error a click brought. Links to other pages in the chat's folder are followed; a link that leaves the folder isn't, and nothing is downloaded.
   - At a phone's size it names what sticks out on the right, and says when the page lacks the tag that makes a phone lay it out at its own width.
   - A chat that started with an older build gets this, and each job's answer as it lands (below), with **Update this chat**.
@@ -492,7 +532,7 @@ The host has to run this version of Chimera too: an older one sends the engine s
 
 Two Macs joined by a Thunderbolt cable can run one model too big for either of them alone: one runs it, the other holds part of its layers in its memory and works them, over the cable. A cable answers in under a millisecond where Wi-Fi takes 8 to 15 and stalls, so the two run it about as fast as one computer that could hold it all. Qwen4 35B at 8 bits (60 GB) on a 36 GB MacBook and a 24 GB one wrote 30 tokens a second that way.
 
-**What you need:** two Macs with Apple silicon in the same Chimera network, a Thunderbolt 4 or 5 cable between them (each Mac makes a Thunderbolt Bridge by itself), and llama.cpp built with RPC: `llama-server` on the Mac that runs the model, its layer server (`ggml-rpc-server`) on the other, from one build of llama.cpp, since the two have to speak the same version. Chimera looks for them in its own `llama.cpp` folder (in its data folder), in `~/chimera-tools/llama.cpp*/build*/bin` and on your command path; **Use a folder…** points it at another. A Mac that has one the other lacks can send it over the cable, when it runs on its own: **Get it from…** on the Mac that lacks it.
+**What you need:** two Macs with Apple silicon in the same Chimera network, a Thunderbolt 4 or 5 cable between them (each Mac makes a Thunderbolt Bridge by itself), and llama.cpp, which works the model on both. **Get llama.cpp**, in **Models → Advanced → Cable pairs**, brings its makers' own build from GitHub (18 MB). Press it on both Macs: the two have to have the same version, and Chimera says so when they don't. A llama.cpp of your own, built with RPC, works too: Chimera looks in `~/chimera-tools/llama.cpp*/build*/bin` and on your command path, and **Use a folder…** points it at another. A Mac can also get its program from the other one over the cable, with **Get it from…**.
 
 **Set it up** in **Models → Advanced → Cable pairs**, which shows the Mac at the other end of the cable a few seconds after you plug it in:
 
@@ -607,7 +647,7 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 |---|---|
 | `dark-ui` | A dark style kit: colours, buttons, menus, a dialog, a game HUD |
 
-- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built, and each is tested again on your computer shortly after Chimera starts. Testing needs Google Chrome, Chromium or Edge.
+- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built, and each is tested again on your computer shortly after Chimera starts. Testing needs Google Chrome, Chromium or Edge; a Mac without one gets a browser for it on **Models → Browse**, under **Picture and 3D tools**.
 - **Only when you ask.** A skill goes with a message only when you call it by name, so a template never changes what you asked for behind your back. When your words fit one ("make a platformer", "a landing page for my bakery"), Chimera suggests it under the message box: **Start from /platformer?** adds it, and **×** leaves it out for that message. Engines like DeepSeek get the list of skills when a chat starts, and read one when you ask for it.
 - **Or picked for you.** **Settings → Chats → Pick skills by themselves** brings back the way it was before 1.1.0: when a message to one of your Ollama models (or another computer's) points at a skill, that model decides whether the skill fits, and if it does, the skill's notes and template go with your message; new engine chats are told to use a skill whenever one fits. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one.
 - **What went with it.** A line under your message says which skill went with it, and **Session → Files it's seen** lists it. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why.
@@ -645,16 +685,16 @@ Both work through [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and you never
 
 A 3D model in a chat has **Edit** beside **Full screen**: it opens in Chimera3D Studio over the chat, where you can turn it, resize it, cut away a stray floor, recolour it, thin it out and so on. Each time you **Save** there (⌘S), Chimera puts your version everywhere the model is used: the file in the chat's folder that its game loads (the game in the chat shows it at once), the 3D preview on the reply, and, when you tick it, the shelf's copy that later games get. **Put back the original** brings back the model as it was made, everywhere. The same **Edit** is on the shelf's models (Library → Shelf) and on models attached to a chat with a folder (Session → Files it's seen).
 
-- **Needs** Chimera3D on this computer, with the Python of its own its `install.sh` makes. Chimera looks in `~/chimera-tools/Chimera3D` and the usual places, or where `CHIMERA3D_HOME` says.
+- **Needs** Chimera3D Studio, a program of its own (free software, under the GNU GPL 3.0). **Models → Browse → Picture and 3D tools → Chimera3D Studio → Install** gets it, about 200 MB. A Chimera3D you put on this Mac yourself is used as it is: Chimera looks in `~/chimera-tools/Chimera3D` and the usual places, or where `CHIMERA3D_HOME` says.
 - **GLB, PLY and STL** models in one file can be edited.
-- **A rigged character** keeps its skeleton, its weights and its animations, when your Chimera3D has the Rig tools. For now that's its `bench-r6` branch: `git clone -b bench-r6 https://github.com/wo1fs-1fx/chimera3D ~/chimera-tools/Chimera3D`, then its `install.sh`. Select the mesh and open **Rig: bones and weights**:
+- **A rigged character** keeps its skeleton, its weights and its animations. Select the mesh and open **Rig: bones and weights**:
   - **Pose** plays its animations (or shows the rest pose, the T-pose they start from), so you can see what's off.
   - **Bones** fits the skeleton into the mesh. Drag a joint: **Turn** swings the bone above it about its own joint (the bones after it follow), **Move joint** moves the pivot itself (the mesh stays and turns about the new place). With a bone picked, R and G do the same from the keyboard, and X, Y or Z keeps to an axis. **Both sides** does the other side's bone too.
   - **Weights** shows the picked bone's weights as heat (red moves fully with the bone, blue not at all) and paints them with a brush (Add, Subtract, Smooth, Set). **From bones** works the weights out again from where the bones are now, round a bone or everywhere; **Take its children's** makes a mitten hand stop bending with its finger bones.
   - **Straighten into the rest pose** bends the mesh into the T-pose and binds it there.
   - A character drawn in an **A-pose** (arms down) and rigged by a rig Head older than 0.2.3, which fits such arms itself, has its arms weighted wrongly: in Bones, front view, drag each elbow down onto the mesh's arm; then **From bones** on the upper arm; then **Straighten**. Hands that bend oddly usually have their wrist joint outside the hand (seen from above): drag the hand's joint onto the hand, then **From bones** on the hand, and for a mitten hand **Take its children's**.
   - Saved, the rigged character goes to the game's file, the reply and (ticked) the shelf, so the game animates your version.
-  With an older Chimera3D a rigged character opens as its plain mesh (no skeleton once saved); the editor says so, and the shelf keeps its rigged copy.
+  With an older Chimera3D of your own a rigged character opens as its plain mesh (no skeleton once saved); the editor says so, and the shelf keeps its rigged copy.
 - **Only on the Mac itself.** Chimera3D Studio runs on this computer for its own window; a phone doesn't get Edit.
 
 ## Visual memory
@@ -687,7 +727,7 @@ Every round Chimera writes a **brief**: anything that broke first, the settled p
 - **Keep only rounds that don't go backwards** (off until you turn it on). A round that breaks a settled part, or looks less like the target than the best round so far, isn't kept. Chimera then puts back only the subject's own files that the reply itself wrote with its tools (an engine's write_file and edit_file) and that nobody has changed since, and the line under the reply names each one. It never puts back a file you changed, what a reply without tools changed, or what **Picture it now** pictured; then it says it put nothing back, and why. (A page in a reply can't be put back: the reply still holds it.)
 - **The filmstrip** in Session shows the main view in every round. Click a round to open it: each view, what changed, ← and → for the other rounds, and **Compare with…** for two rounds side by side.
 - **Where it's kept.** In the chat's folder, in a hidden `.vmc` folder that the model's tools can't read or change. One chat keeps a visual memory in a folder: a second chat on the same folder is told whose it is and asked to use a folder of its own. Turning it off keeps it, and turning it on again carries on from it. Deleting the chat leaves the folder alone, and the next chat on it can carry it on.
-- **Needs** Blender for `.blend` files, Blender scripts and 3D models (the one Chimera finds, recorded when the memory starts), and Google Chrome for pages. A picture needs nothing more.
+- **Needs** Blender for `.blend` files, Blender scripts and 3D models (the one Chimera finds, recorded when the memory starts), and a Chrome for pages (Google Chrome, Chromium, Edge, or the one **Models → Browse** gets for a Mac without any). A picture needs nothing more.
 
 **Long tasks.** In a chat with the visual memory on, a long task in looping mode (**Keep going until done**) keeps one of its own. Each round whose Blender script runs to its end is pictured: Chimera runs the script once more for it, in the same sandbox as the check, with its random numbers seeded, compares it with the round before and settles parts by the same rule, the task being the first round's request and the critique each round worked from the next ones'. The next round's planner, workers and combine get the record after the critique. Between two rounds that got as far, the one that broke nothing settled is kept; with **Keep only rounds that don't go backwards** on, a round that broke what was settled isn't kept at all, and the reply's note says which. The task's card has a line a round ("Visual memory: Round 3 · 2 settled · 1 broken"). Each task's is kept in the chat's folder under `.vmc-tasks`, apart from the chat's own.
 
@@ -829,13 +869,27 @@ A model that barely fits in a computer's memory spills onto the CPU, slows to a 
 <details>
 <summary><b>Where Chimera keeps things</b></summary>
 
-Settings, chats, the log (`chimera.log`), measured model speeds (`perf.json`), your engines (`engines.json`) and, on the host, the pool's ledger (`hub.json`) and library (`library.json`) are in Chimera's data folder (**Settings → App → Data folder → Open folder**):
+Nearly everything is in Chimera's data folder (**Settings → App → Data folder → Open folder**):
 
 - Mac: `~/Library/Application Support/Chimera`
 - Windows: `%AppData%\Chimera`
 - Linux: `~/.config/Chimera`
 
-A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another.
+| In it | What that is |
+|---|---|
+| `sessions` | Your chats, with the pictures and files that belong to them. |
+| `config.json`, `memory.json`, `page-settings.json` | Your settings, Chimera's memory of you, and how your windows are set up. |
+| `grants.json`, `actions.jsonl` | What models may do without asking, and what they did outside their chats' folders. |
+| `write-history`, `file-undo.json` | Earlier versions of files a model changed, and what **Undo** can still put back. |
+| `skills`, `styles`, `shelf`, `docs`, `plugins` | Your skills, styles, the shelf's 3D models, the index of your documents, and the Heads you installed. |
+| `engines.json`, `big-models.json`, `models` | Engines you listed yourself, and the big models Chimera downloaded to this computer's own drive. One on another drive is in a folder there. |
+| `hub.json`, `library.json` | On the host: the pool's ledger and its library. |
+| `ollama`, `inferssd`, `chrome`, `python`, `llama.cpp`, `tools` | Programs Chimera unpacked or downloaded for itself. |
+| `updates` | Newer versions of Chimera on their way to your other computers. |
+| `command-cache`, `pdf`, `page-checks` | Caches. With Chimera closed you can delete them; they come back when they're needed. |
+| `chimera.log` | The log. |
+
+Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), the picture and 3D tools are in `~/chimera-tools`, and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another.
 
 **Ports:** `7470` is Chimera's window (only reachable from the same computer; it falls back to 7471 to 7474 if taken). `7480` is the hub (only open on the host). `7479` (UDP) is how computers on the same Wi-Fi find the host.
 
@@ -845,7 +899,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 **Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Rating a reply, up or down, also copies your message and the reply to the host ([what a rating copies](#the-library)). That's fine for friends, and not for anything sensitive. A reply written **Offline** (**Session → Model**) is rated on your computer only, and nothing is copied; one written Offline with Chimera 1.1.0 or older isn't marked as such, so rating it still copies it. Three things to know about Offline: going on in the same chat with **Hydra 1.0** sends the whole chat to the computer that answers, its Offline part too; a model run with a [cable pair](#two-computers-joined-by-a-cable) runs partly on the Mac at the other end of the cable; and Ollama's cloud models run on Ollama's servers wherever you pick them. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
 
-**What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. An engine is yours alone unless you share it: Chimera starts the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run.
+**What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. *When a model may use your computer,* it asks first, in Chimera's own words, before it touches anything outside its chat's folder, runs a command, saves a download or opens something (see [What models can do on your computer](#what-models-can-do-on-your-computer)). Scripts and commands run in a sandbox that can change only the chat's folder, where Chimera can make one. Models on other computers never get these tools. An engine is yours alone unless you share it: Chimera starts the big model you downloaded, or the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run. *Programs Chimera brings* (Ollama, InferSSD, ComfyUI, a browser for checks and the like) come from their makers' own pages, are checked against the sums built into Chimera, and answer only on this computer. *Updates* from the host are installed only when they're signed with the key your Chimera was built with ([how](#from-one-computer-to-all-the-others)).
 
 **Heads and the sandbox.**
 
@@ -882,11 +936,15 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
    /Applications/Chimera.app/Contents/MacOS/chimera --add-update ~/Downloads/Chimera-update.zip
    ```
 
+   On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
+
 2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
 3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
-4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so.
+4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 
 A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
+
+On a Mac, macOS asks again after an update whether Chimera may read an external drive, since to macOS each build is a new app. An engine whose model lies on such a drive waits until you click **Allow**, and its line says so.
 
 ### By hand
 

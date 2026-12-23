@@ -402,20 +402,30 @@ func TestTheLineToTheWindow(t *testing.T) {
 		t.Error("a folder picked with no window program")
 	}
 	picked := make(chan string, 1)
-	go func() {
+	pick := func(what string) {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/api/pick-folder", strings.NewReader(`{"for":"docs"}`))
+		req := httptest.NewRequest("POST", "/api/"+what, strings.NewReader(`{"for":"docs"}`))
 		req.Header.Set("X-Chimera", "1")
 		a.handler().ServeHTTP(w, req)
 		picked <- w.Body.String()
-	}()
+	}
+	go pick("pick-folder")
 	if runtime.GOOS == "darwin" {
 		m := r.next(t)
-		if m.Type != "pick" || m.ID == 0 || !strings.Contains(m.Text, "documents") {
+		if m.Type != "pick" || m.ID == 0 || m.File || !strings.Contains(m.Text, "documents") {
 			t.Errorf("%+v", m)
 		}
 		fmt.Fprintf(r.in, `picked {"id":%d,"path":"/Users/sam/Manuals for \"it\"/"}`+"\n", m.ID)
 		if got := <-picked; !strings.Contains(got, `/Users/sam/Manuals for \"it\""`) {
+			t.Errorf("picked: %s", got)
+		}
+		// And the same dialog for a file (a big model's: bigmodels_api.go).
+		go pick("pick-file")
+		if m = r.next(t); m.Type != "pick" || !m.File || !strings.Contains(m.Text, ".gguf") {
+			t.Errorf("%+v", m)
+		}
+		fmt.Fprintf(r.in, `picked {"id":%d,"path":"/Users/sam/a model.gguf"}`+"\n", m.ID)
+		if got := strings.TrimSpace(<-picked); got != `{"path":"/Users/sam/a model.gguf"}` {
 			t.Errorf("picked: %s", got)
 		}
 	}

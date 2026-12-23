@@ -377,6 +377,9 @@ func (a *App) scriptBlocker(kind, script string) (runner, why string) {
 		id, name = "blender", "Blender"
 	}
 	info := a.tools.Info(id)
+	if kind == "run_python" {
+		info, _ = a.checkPython()
+	}
 	runner = name
 	if info.Version != "" {
 		runner = info.Version
@@ -403,6 +406,17 @@ func (a *App) scriptBlocker(kind, script string) (runner, why string) {
 	// No riskyScript pre-filter here: the sandbox is the boundary, and the
 	// library's word list (a variable called socket) would skip harmless scripts.
 	return runner, ""
+}
+
+// checkPython is the Python a script is checked with: this computer's, or the one Chimera brought for scripts
+// where it has none (own; script_python.go). None is fetched for a check: nobody is asked in the middle of a
+// long task.
+func (a *App) checkPython() (py ToolInfo, own bool) {
+	py = a.tools.Info("python")
+	if p := a.ownScriptPython(); py.Path == "" && p != "" {
+		return ToolInfo{ID: "python", Have: true, Path: p, Version: "Python " + scriptPythonVersion}, true
+	}
+	return py, false
 }
 
 // checkScript runs a long task's script in the sandbox, stopping a Blender
@@ -858,6 +872,8 @@ func judgeRun(kind, runner, goal, script string, res runResult) resultCheck {
 	case res.NotRun:
 		c.Outcome, c.Summary = "skipped", sentence("Didn't run the script: "+lowerFirst(strings.TrimSuffix(res.Summary, ".")))
 		return c
+	case res.TooBig:
+		return unsure("it took more memory than this computer has, so it was stopped (a shape cut up too finely, or a loop?)")
 	case res.TimedOut && blender:
 		return unsure("it was still running after 2 minutes (a bake, a simulation or a loop?)")
 	case res.TimedOut:
