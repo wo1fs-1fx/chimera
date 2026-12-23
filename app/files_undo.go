@@ -25,7 +25,7 @@ type doneStep struct {
 	From  string    `json:"from,omitempty"`
 	To    string    `json:"to,omitempty"` // where it is now; of what's in the Trash, there ("" where that isn't known)
 	Dir   bool      `json:"dir,omitempty"`
-	Way   bool      `json:"way,omitempty"` // a folder made for the others, which nobody counts
+	Way   bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
 	Files int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
 	Bytes int64     `json:"bytes,omitempty"`
 	At    time.Time `json:"at"`

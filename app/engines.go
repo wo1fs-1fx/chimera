@@ -3735,7 +3735,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3823,7 +3823,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 		carry    = carryOnNote
 	)
-	loop := newOllamaLoop(spec, run.Newest) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	loop := newOllamaLoop(spec, run.Newest, kit.list()...) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
@@ -3984,18 +3984,20 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
 			thought := strings.TrimSpace(part.thinking) != ""
 			// Or, in Ollama, it said it can't look, without trying, or that it changed what it didn't (ollama_slips.go).
-			cant, claim := loop.saidItCant(part.content), ""
+			cant, soon, claim := loop.saidItCant(part.content), loop.tooSoon(part.content), ""
 			if loop != nil && !loop.claimed {
 				claim = loop.claimsMore(part.content)
 			}
 			if tools && !run.Lent && (!carried || claim != "") && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
-				(cant || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
+				(cant || soon || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
 				line, now := carryOnLine(part.thinking), part.prompt
 				switch {
 				case claim != "":
 					line, loop.claimed = loop.claimLine(claim, kit.list()), true
 				case cant:
-					line, carry = cantLine(kit.list()), ""
+					line, carry = loop.cantLine(part.content, kit.list()), ""
+				case soon:
+					line, carry = loop.undoneLine(), ""
 				case !thought: // a small model's reply can come back with nothing in it at all
 					line, carry = emptyLine(kit.list()), emptyNote
 				}
@@ -4011,11 +4013,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					sentEst = now + roundTokensWith(rec, pics)
 					maxTok = left
 					if claim != "" {
-						status("It says something was changed, and nothing was: having it do it…")
+						status("It says it's done, and it isn't: having it do it…")
 						continue
 					}
 					if cant {
 						status("It said it can't look: telling it that it can…")
+						continue
+					}
+					if soon {
+						status("It answered before doing it: asking it to do it…")
 						continue
 					}
 					if !thought {

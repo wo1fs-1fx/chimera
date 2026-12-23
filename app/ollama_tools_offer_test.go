@@ -167,6 +167,30 @@ var (
 		"join these three clips into one video",
 		"write my shopping list into list.txt",
 	}
+	// A fourth, once the tools that do things were there (organize_files, convert_file, run_command, computer).
+	needsToolsFour = []string{
+		"What's the locker code I just copied?",
+		"which apps are open right now?",
+		"How much space is left on this computer?",
+		"Delete recipe.txt",
+		"move plan.md into the old folder",
+		"Make sea.png 200 pixels wide and save it as sea-small.jpg",
+		"shrink holiday.mp4 so I can send it",
+		"put this table on my clipboard",
+	}
+	needsNoToolsFour = []string{
+		"what programs are open source?",
+		"which apps should I install on a new phone?",
+		"I copied this idea from a friend, is it any good?",
+		"how much space should there be between the buttons?",
+		"open the menu when the button is clicked",
+		"make the pictures on the page bigger",
+		"run the function again with n = 5",
+		"the app should open a calculator when I press C",
+		"delete the second function and rename the first",
+		"copy the style of the header to the footer",
+	}
+
 	needsNoToolsThree = []string{
 		"good morning",
 		"write a haiku about a folder full of memories",
@@ -194,7 +218,7 @@ var (
 // The page offers tools under a message whose words need them, and stays quiet under one whose don't.
 func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
 	all := func(string) bool { return true }
-	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree}} {
+	for want, lists := range map[bool][][]string{true: {needsTools, needsToolsToo, needsToolsThree, needsToolsFour}, false: {needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour}} {
 		for i, l := range lists {
 			for _, s := range l {
 				for _, said := range []string{s, strings.ToUpper(s), strings.ReplaceAll(s, "'", "’")} {
@@ -235,6 +259,55 @@ func TestToolsAreOfferedWhereAMessageNeedsThem(t *testing.T) {
 	}
 	if took := time.Since(began); took > 3*time.Second {
 		t.Errorf("it took %s", took)
+	}
+}
+
+// A small model that answered without doing what was asked for is told which call does it.
+func TestTheCallThatDoesWhatsAskedFor(t *testing.T) {
+	all := func(string) bool { return true }
+	for s, want := range map[string]string{
+		"what's the biggest file in my downloads?":           `list_files with path "~/Downloads"`,
+		"are there photos of the dog in my pictures folder?": `list_files with path "~/Pictures"`,
+		"rename all the photos in this folder by date":       "list_files to see what's there, and then organize_files",
+		"Rename letter.txt to letter-final.txt":              "organize_files",
+		"zip up the project folder and put it on my desktop": "organize_files",
+		"What's the locker code I just copied?":              `computer with do "paste"`,
+		"copy my shopping list to the clipboard":             `computer with do "copy"`,
+		"open spotify":                                       `computer with do "open"`,
+		"which apps are open right now?":                     `computer with do "running"`,
+		"set a timer for 20 minutes":                         `computer with do "remind"`,
+		"how full is my hard drive?":                         `computer with do "info"`,
+		"look at my screen and tell me what's wrong":         `computer with do "screenshot"`,
+		"run the tests in my project":                        "run_command",
+		"run this python script and tell me what it prints":  "run_script",
+		"resize logo.png to 512 pixels wide":                 "convert_file",
+		"make all the pictures in this folder smaller":       "convert_file",
+		"make me a word document with this week's meal plan": `write_file with a path that ends in ".docx"`,
+		"put this in an excel file for me":                   `write_file with a path that ends in ".xlsx"`,
+		"save this as a PDF":                                 `write_file with a path that ends in ".pdf"`,
+		"download the video from https://example.com/v/123":  "download_file",
+		"find my lease and tell me when it ends":             "", // looked for first
+		"write a poem about my desktop computer":             "",
+		"what should I put in my documents for a visa?":      "",
+		"hi": "",
+	} {
+		if got := callAskedFor(s, all); got != want {
+			t.Errorf("%q: %q, want %q", s, got, want)
+		}
+	}
+	for _, l := range [][]string{needsNoTools, needsNoToolsToo, needsNoToolsThree, needsNoToolsFour} {
+		for _, s := range l {
+			if got := callAskedFor(s, all); got != "" {
+				t.Errorf("%q: told to call %s", s, got)
+			}
+		}
+	}
+	// With what the chat has: the next best, or none.
+	if got := callAskedFor("run the tests in my project", func(n string) bool { return n == "run_script" }); got != "run_script" {
+		t.Errorf("without run_command: %q", got)
+	}
+	if got := callAskedFor("open spotify", func(n string) bool { return n == "read_file" }); got != "" {
+		t.Errorf("without computer: %q", got)
 	}
 }
 
