@@ -3710,7 +3710,7 @@ function roundHTML(r, sid) {
         + (p ? `<span class="tool-seen" title="${esc(`It was shown a picture with this: ${p.w} × ${p.h}, about ${fmtNum(p.tokens)} tokens of its window`)}">${EYE_ICON}</span>` : "")
         + `${c.secs >= 1 ? `<span class="tool-secs">${esc(fmtDur(c.secs))}</span>` : ""}</summary>`
         + (p ? `<a class="tool-pic" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The picture it was shown" loading="lazy"></a>` : "")
-        + `<pre class="tool-result">${esc(c.result || "")}</pre></details>`;
+        + `<pre class="tool-result">${esc(c.result || "")}</pre>${c.error ? noBrowser(c.result) : ""}</details>`;
     }
     h += "</div>";
   }
@@ -4358,7 +4358,7 @@ function fillPageCheck(el, m) {
   const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "";
   if (pc.why) {
     box.className = "page-told off";
-    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.</span>`;
+    box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
     box.className = "page-told ok";
     box.innerHTML = `<span class="led ice"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}: it ran with no errors.<span class="pt-what">${esc(pc.played || "")}</span></span>`;
@@ -6119,7 +6119,7 @@ function vmcRailHTML(st, o = {}) {
     h += `<div class="vmc-status"><span>${st.snapping ? `<span class="chi-led" data-state="loading" aria-hidden="true"></span>` : ""}${esc(vmcStatusWords(st))}</span>`
       + `${cur && !st.snapping ? `<button type="button" class="btn small quiet" data-vmc-act="snap"${o.busy ? " disabled" : ""} title="Picture it now, without waiting for a reply: for changes you made yourself">Picture it now</button>` : ""}</div>`;
   }
-  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}</p>`;
+  if (st.error) h += `<p class="rail-note warn">${esc(st.error)}${noBrowser(st.error)}</p>`;
   if (rounds.length && main) h += `<div class="rail-group"><div class="rail-sub">Rounds, ${esc(main)} view</div>${vmcFilmHTML(rounds, { sid: o.sid, main })}</div>`;
   if (!rounds.length) return h;
   const parts = (st.parts || []).filter(Boolean);
@@ -8797,7 +8797,7 @@ function renderSkills() {
       <span class="sc-foot"><code>/${esc(sk.name)}</code> · ${esc(skillWho(sk))} · ${plural(pages, "template")} · ${sk.used ? `used ${plural(sk.used, "time")}` : "not used yet"}</span></button>`;
   }).join("");
   const gone = skills.builtins.filter((n) => !skills.list.some((sk) => sk.name === n));
-  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.</p>`)
+  setHTML(grid, cards + (skills.chrome ? "" : `<p class="fine warn sk-wide">There's no Chrome on this computer, so a skill you make or change can't be tested here and isn't given to models. Chimera's own still go out as they came.${noBrowser()}</p>`)
     + (gone.length ? `<p class="fine sk-wide">Chimera's own that you removed: ${gone.map((n) => `<b>${esc(n)}</b> <button type="button" class="linkish" data-skill-back="${esc(n)}">put back</button>`).join(", ")}</p>` : ""));
 }
 
@@ -8857,7 +8857,7 @@ function drawSkillDialog(keepMain) {
   else if (c && c.pages && c.pages.length) {
     detail = `<ul class="sk-pages">${c.pages.map((p) => `<li class="${p.ok ? "" : "bad"}"><span class="led ${p.ok ? "ice" : "brick"}"></span><span><b>${esc(p.path)}</b> ${p.ok ? "passed" : "failed"} in ${p.secs.toFixed(1)} s${p.test ? ` (${esc(p.test)})` : ", with no test of its own"}${p.said ? `<span class="said">${esc(p.said)}</span>` : ""}${(p.problems || []).map((x) => `<span class="prob">${esc(x)}</span>`).join("")}</span></li>`).join("")}</ul>
       <p class="fine">Tested ${ago(c.at)} in a hidden Chrome, the way a chat shows pages: sandboxed, with its test playing it.</p>`;
-  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}</p>`;
+  } else if (c && c.why) detail = `<p class="fine">${esc(c.why)}${noBrowser(c.why)}</p>`;
   else if (sk.builtin && !sk.edited) detail = `<p class="fine">Its test passed when Chimera was built; it's tested again on this computer shortly after Chimera starts.</p>`;
   else if (!sk.checking) detail = `<p class="fine">Not tested yet: models aren't given it until its test passes. Press Test again.</p>`;
   if (!sk.offered && sk.why && !sk.problem && !sk.checking) detail += `<p class="fine warn">Models aren't given it now: ${esc(sk.why)}.</p>`;

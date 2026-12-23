@@ -127,6 +127,8 @@ type assetToolSpec struct {
 
 	// WhyNot is, for an Anywhere tool, why there's none for this computer ("": there is).
 	WhyNot func() string
+	// Offered is whether its row shows at all (nil: always).
+	Offered func(a *App) bool
 	// Now is whether a tool without a Head is ready, and what its row says of it, for one that tells by more than what
 	// its install would still add. One that's ready and still needs something is an older one, which Update brings up
 	// to date.
@@ -146,6 +148,7 @@ var assetToolSpecs = []assetToolSpec{
 	blenderSpec,
 	chimera3dSpec,
 	rembgSpec,
+	chromeSpec,
 }
 
 // rigSpec is rigged characters: the rig Head and its open template, which Chimera carries, on
@@ -323,6 +326,8 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 		return a.blenderNeed(p)
 	case "chimera3d":
 		return a.c3dNeed(p)
+	case "chrome":
+		return ownChromeNeed()
 	case "trellis", "scenes":
 		return a.comfyNeed(id, p)
 	case "zimage":
@@ -447,7 +452,9 @@ func (t *AssetTools) Views() []AssetToolView {
 	specs := toolSpecs()
 	out := make([]AssetToolView, 0, len(specs))
 	for _, s := range specs {
-		out = append(out, t.view(s, p, free))
+		if s.Offered == nil || s.Offered(t.app) {
+			out = append(out, t.view(s, p, free))
+		}
 	}
 	return out
 }
@@ -752,6 +759,8 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installBlender(ctx, p, r)
 	case id == "chimera3d":
 		err = t.installChimera3D(ctx, p, r)
+	case id == "chrome":
+		err = t.installOwnChrome(ctx, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
 	case id == "trellis":

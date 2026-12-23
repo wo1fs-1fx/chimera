@@ -63,6 +63,7 @@ func chromeEnded(h *headless) {
 	chromes.Unlock()
 	left := func() { chromes.Lock(); chromes.leaving--; chromes.Unlock() }
 	h.watch.stop()
+	ownChromeEnded(h) // asset_tools_chrome.go
 	if os.RemoveAll(h.profile) == nil {
 		left()
 		return
@@ -196,6 +197,7 @@ func (a *App) sweepChromesSoon() {
 		return
 	case <-time.After(chromeProfileAfter):
 	}
+	dropOldChromes() // asset_tools_chrome.go
 	if n, size := sweepChromes(os.TempDir(), time.Now(), runningCommands); n > 0 {
 		log.Printf("Removed %s that hidden Chromes had left in the temporary folder (%s)", countOf(n, "folder", "folders"), fmt.Sprintf("%d MB", size>>20))
 	}

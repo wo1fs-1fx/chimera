@@ -43,7 +43,7 @@ function atoolRow(t, compact) {
   let state = "", line = "", bar = "", act = "";
   switch (t.state) {
     case "ready":
-      state = compact ? (t.id === "blender" ? "Ready" : "Picture and 3D tool · ready") : "Ready";
+      state = compact ? (["blender", "chrome"].includes(t.id) ? "Ready" : "Picture and 3D tool · ready") : "Ready";
       line = esc(t.note || ""); // Blender's: which one Chimera uses
       if (t.needs) act = btn("data-atool-install", "Update", false); // an older one of Chimera's, which works until then
       break;
@@ -131,14 +131,22 @@ const toolPlace = (id) => `<span class="atool-here" data-atool-here="${esc(id)}"
 function toolHere(id) {
   const t = atoolOf(id) || {}, j = t.job || {};
   const size = (String(t.needs || "").match(/\(([\d.]+ [MG]B)/) || [])[1]; // of its download, as its row says it
-  const get = (words) => `<button type="button" class="btn small quiet" data-atool-install="${esc(id)}">${words}${size ? ` (${esc(size)})` : ""}</button>`;
+  const get = (words) => `<button type="button" class="btn small" data-atool-install="${esc(id)}">${words}${size ? ` (${esc(size)})` : ""}</button>`;
   switch (t.state) {
     case "missing": case "stopped": return t.needs ? get("Get one") : "";
     case "failed": return `<span class="err">${esc(t.note || "It didn't finish.")}</span> ${get("Try again")}`;
     case "waiting": return "Getting one: it starts when the other install is done.";
     case "running": return `Getting one${j.total > 0 ? `: ${atoolGB(j.done)} of ${atoolGB(j.total)}` : "…"}`;
+    case "ready": return id === "chrome" ? "There's one now." : ""; // the words before it were true when they were written
   }
   return "";
+}
+// noBrowser goes after words that say there's no Chrome here: its Install on a Mac, and on Linux, where Chimera has none
+// to give, what to do.
+function noBrowser(words = "there's no Chrome (or Chromium, or Edge)") {
+  if (!/there's no Chrome \(or Chromium, or Edge\)/.test(words)) return "";
+  if (atoolOf("chrome")) return ` ${toolPlace("chrome")}`;
+  return S && S.device && (S.device.info || {}).os === "Linux" ? " Install Google Chrome (google.com/chrome), and Chimera uses it." : "";
 }
 function toolPlaces() { for (const el of document.querySelectorAll("[data-atool-here]")) setHTML(el, toolHere(el.dataset.atoolHere)); }
 

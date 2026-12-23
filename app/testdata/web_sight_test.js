@@ -34,7 +34,8 @@ const railSess = () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.c
 let railList = [], drawn = 0, isOffline = false;
 const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
-  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
+  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; },
+  noBrowser: (words) => (words.includes("there's no Chrome") ? "[a way to a browser]" : "") }; // asset-tools.js's, tested in web_asset_tools_test.js
 const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n"); // awake.js's, that write only what's new
 const code = ['"use strict";', writes, icons, "let S = null;",
   line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
@@ -188,6 +189,10 @@ has(h, [`<a class="tool-pic" href="/api/files/c1/${sum("9")}"`, 'alt="The pictur
 check(h.indexOf("tool-seen") < h.indexOf("</summary>") && h.indexOf("tool-pic") > h.indexOf("</summary>"), "the eye on its line, the picture in its fold");
 check(!page.roundHTML({ calls: [shot] }, "").includes("tool-pic"), "with no chat to fetch it from, no picture");
 const plainRound = { thinking: "hmm", think_s: 3, text: "Let me look.", calls: [{ name: "read_file", args: { path: "a.txt" }, result: "hello <b>", shown: "Read `a.txt`", secs: 2 }, { name: "look_at", error: true, result: "no room", shown: "Couldn't look at `a.png`" }] };
+const noChrome = "Nothing was checked: check_page opens pages in a hidden Chrome, and there's no Chrome (or Chromium, or Edge) on this computer.";
+h = page.roundHTML({ calls: [{ name: "check_page", args: { path: "a.html" }, error: true, shown: "Couldn't check a.html: no Chrome here", result: noChrome }] }, "c1");
+has(h, ["</pre>[a way to a browser]</details>"], "a page that couldn't be checked for want of a browser");
+check(!page.roundHTML({ calls: [{ name: "read_file", args: { path: "a.txt" }, result: noChrome }] }, "c1").includes("[a way"), "a file that only says so");
 h = page.roundHTML(plainRound, "c1");
 check(sha(bare(h)) === "231ffb39ddc3b8da8472b8577d6d0ca2390ac1dd46bd03d5da4351f5f0994bdd", `a round with no picture changed: ${h}`);
 

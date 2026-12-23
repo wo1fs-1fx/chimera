@@ -262,8 +262,8 @@ func (cc *cdpConn) close() {
 
 // ---------- headless Chrome ----------
 
-// chromePath is a Chrome (or Chromium, or Edge) on this computer, "" when there's none.
-// CHIMERA_CHROME names one to use instead.
+// chromePath is a Chrome (or Chromium, or Edge) on this computer, "" when there's none: the
+// person's own, else Chimera's (asset_tools_chrome.go). CHIMERA_CHROME names one to use instead.
 func chromePath() string {
 	if p := os.Getenv("CHIMERA_CHROME"); p != "" {
 		if _, err := os.Stat(p); err == nil {
@@ -276,14 +276,14 @@ func chromePath() string {
 	case "darwin":
 		for _, app := range []string{"Google Chrome.app/Contents/MacOS/Google Chrome", "Chromium.app/Contents/MacOS/Chromium",
 			"Microsoft Edge.app/Contents/MacOS/Microsoft Edge"} {
-			tries = append(tries, filepath.Join("/Applications", app))
+			tries = append(tries, filepath.Join(systemApplications, app))
 			if home, err := os.UserHomeDir(); err == nil {
 				tries = append(tries, filepath.Join(home, "Applications", app))
 			}
 		}
 	case "linux":
 		for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"} {
-			if p, err := exec.LookPath(n); err == nil {
+			if p, err := exec.LookPath(n); err == nil && !snapChromium(p) {
 				tries = append(tries, p)
 			}
 		}
@@ -295,7 +295,7 @@ func chromePath() string {
 			return p
 		}
 	}
-	return ""
+	return ownChromePath()
 }
 
 // windowsChromes is where a Chrome is on Windows, and after it Edge, which every Windows has.
@@ -338,7 +338,7 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 		"--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
 		"--password-store=basic", "--use-mock-keychain", fmt.Sprintf("--window-size=%d,%d", width, height)}
 	args = append(append(args, extra...), "about:blank")
-	cmd := exec.Command(chrome, args...)
+	cmd := chromeCommand(chrome, profile, args)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	newProcessGroup(cmd)
 	hideWindow(cmd)

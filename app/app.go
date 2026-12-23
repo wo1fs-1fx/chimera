@@ -117,6 +117,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 		quit:           make(chan struct{}),
 	}
 	a.cfg = loadConfig(dataDir)
+	keepOwnChromeIn(dataDir) // asset_tools_chrome.go
 	if hubPort != 0 {
 		a.cfg.HostPort = hubPort
 	}

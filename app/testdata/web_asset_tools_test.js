@@ -28,7 +28,7 @@ const setView = (v) => went.push(v), setModelsTab = (t) => went.push(t);
 const confirm = (words) => { asked.push(words); return answer; };
 const page = new Function("document", "setHTML", "toast", "api", "setView", "setModelsTab", "confirm",
   "let S = null;\n" + escLine + "\n" + editLines.join("\n") + "\n" + app.slice(durFrom, durTo + 2) + "\n" + web("asset-tools.js") +
-  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow, edit3dShown, getEdit, toolPlace };")(document, setHTML, toast, api, setView, setModelsTab, confirm);
+  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow, edit3dShown, getEdit, toolPlace, noBrowser };")(document, setHTML, toast, api, setView, setModelsTab, confirm);
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -171,16 +171,39 @@ const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttr
   const place = { dataset: { atoolHere: "chrome" }, html: "" };
   places.push(place);
   const at = (x) => { page.setS({ asset_tools: x ? [{ ...br, ...x }] : [] }); page.renderAssetTools(); return place.html; };
-  check(at({ state: "missing" }) === '<button type="button" class="btn small quiet" data-atool-install="chrome">Get one (202 MB)</button>', `a place where one is missing: ${place.html}`);
+  check(at({ state: "missing" }) === '<button type="button" class="btn small" data-atool-install="chrome">Get one (202 MB)</button>', `a place where one is missing: ${place.html}`);
   check(page.toolPlace("chrome") === `<span class="atool-here" data-atool-here="chrome">${place.html}</span>`, "drawn as it is from the start");
   check(at({ state: "stopped" }).includes(">Get one (202 MB)<"), "stopped: again");
   check(at({ state: "waiting", job: { state: "waiting" } }) === "Getting one: it starts when the other install is done.", `waiting: ${place.html}`);
   check(at({ state: "running", job: { state: "running", done: 60e6, total: 202e6 } }) === "Getting one: 60 MB of 202 MB", `on its way: ${place.html}`);
   check(at({ state: "running", job: { state: "running" } }) === "Getting one…", `before its bytes are known: ${place.html}`);
   has(at({ state: "failed", note: "Google said <no>" }), ['<span class="err">Google said &lt;no&gt;</span>', ">Try again (202 MB)<"], "it didn't work");
-  check(at({ state: "ready", needs: "" }) === "", "nothing once it's there");
-  check(at({ state: "ready", needs: "its newer version (202 MB download)" }) === "", "nor for a newer one");
+  has(at({ state: "failed", note: "it didn't work here", needs: "Google's Chrome for Testing 159, which is downloaded already" }), [">Try again<"], "failed after its download");
+  check(at({ state: "ready", needs: "" }) === "There's one now.", `once it's there: ${place.html}`);
+  check(at({ state: "ready", needs: "its newer version (202 MB download)" }) === "There's one now.", "and there's a newer one");
   check(at(null) === "", "nothing where there's no such row");
+  place.dataset.atoolHere = "chimera3d";
+  page.setS({ asset_tools: [{ ...c3d, state: "ready" }] });
+  page.renderAssetTools();
+  check(place.html === "", "nothing to say of a tool the words before don't speak of");
+
+  // After words that say there's no Chrome here.
+  const why = "there's no Chrome (or Chromium, or Edge) on this computer to open pages in", on = (os, tools) => page.setS({ device: { info: { os } }, asset_tools: tools });
+  on("macOS", [{ ...br, state: "missing" }]);
+  check(page.noBrowser(why) === ` ${page.toolPlace("chrome")}` && page.noBrowser(why).includes(">Get one (202 MB)<"), "a Mac without one gets its Install");
+  check(page.noBrowser() === page.noBrowser(why), "where the page itself says so");
+  check(page.noBrowser("Chrome couldn't start here (Chrome stopped as it started)") === "", "other words about Chrome get nothing");
+  check(page.noBrowser("") === "", "no words, nothing");
+  on("macOS", []);
+  check(page.noBrowser(why) === "", "a Mac that has one by now");
+  on("Linux", []);
+  check(page.noBrowser(why) === " Install Google Chrome (google.com/chrome), and Chimera uses it.", `on Linux: ${page.noBrowser(why)}`);
+  on("Windows", []);
+  check(page.noBrowser(why) === "", "Windows has Edge");
+
+  // Its row.
+  h = page.atoolRow({ ...br, state: "ready", what: "Chimera plays the pages." }, true);
+  check(h.includes('<span class="sub">Ready</span>'), `it isn't called a picture tool: ${h}`);
 
   console.log(`${checks - fails} of ${checks} checks passed`);
   if (fails) process.exit(1);
