@@ -340,12 +340,16 @@ func asACrashLeaves(t *testing.T, dir string) string {
 			if errors.Is(err, fs.ErrNotExist) || strings.HasSuffix(p, ".tmp") { // just being written
 				return nil
 			}
-			if err != nil || !e.IsDir() && strings.HasSuffix(p, ".json") != notes {
+			note := strings.HasSuffix(p, ".incomplete")
+			if err != nil || !e.IsDir() && !(notes && note) && strings.HasSuffix(p, ".json") != notes {
 				return err
 			}
 			rel, _ := filepath.Rel(dir, p)
 			if e.IsDir() {
 				return os.MkdirAll(filepath.Join(to, rel), 0o755)
+			}
+			if notes && note { // by its name: a list of the folder may lack a file that's just being replaced
+				p, rel = p+".json", rel+".json"
 			}
 			b, err := os.ReadFile(p)
 			if err != nil {
