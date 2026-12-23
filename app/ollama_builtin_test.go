@@ -167,6 +167,14 @@ func fakeOllamaScript(t *testing.T) string {
 	return "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run '^TestFakeOllamaProgram$' -- \"$@\"\n"
 }
 
+// fakeLlamaServer is the program Ollama runs its models in: asked for the graphics chips, it writes that
+// down in the home folder (no other variable of the test's reaches it), and does what warm-do there says.
+const fakeLlamaServer = `#!/bin/sh
+echo "$@ after $(cat "$OLLAMA_FAKE_DIR/starts" "$HOME/starts" 2>/dev/null | wc -l) starts" >> "$HOME/warmed"
+[ -f "$HOME/warm-do" ] && . "$HOME/warm-do"
+exit 0
+`
+
 // packed gives the app a packed Ollama of its own, as the Mac app has one, and returns its folder
 // before packing and the packed file. change may spoil the folder before it's packed.
 func (o *ownOllamaApp) packed(t *testing.T, version string, change func(dir string)) (pack string) {
@@ -175,7 +183,7 @@ func (o *ownOllamaApp) packed(t *testing.T, version string, change func(dir stri
 		t.Skip("needs macOS's tar")
 	}
 	in := t.TempDir()
-	files := map[string]string{ollamaExeName: fakeOllamaScript(t), "mlx_metal_v3/libmlx.dylib": strings.Repeat("not really a library\n", 400), "licenses/OLLAMA_LICENSE": ollamaLicense}
+	files := map[string]string{ollamaExeName: fakeOllamaScript(t), "llama-server": fakeLlamaServer, "mlx_metal_v3/libmlx.dylib": strings.Repeat("not really a library\n", 400), "licenses/OLLAMA_LICENSE": ollamaLicense}
 	o.b.system = "darwin-arm64"
 	o.b.pins = ollamaPins{Version: version, Releases: map[string]pinnedFile{}}
 	for name, text := range files {
@@ -184,7 +192,7 @@ func (o *ownOllamaApp) packed(t *testing.T, version string, change func(dir stri
 			t.Fatal(err)
 		}
 		mode := os.FileMode(0o644)
-		if name == ollamaExeName {
+		if name == ollamaExeName || name == "llama-server" {
 			mode = 0o755
 		}
 		if err := os.WriteFile(p, []byte(text), 0o644); err != nil { // its mode comes from the list
@@ -455,6 +463,10 @@ func TestOneThatStopsByItselfComesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone(t, "what the killed one had started", child) // or it would keep a model's memory for good
+	longWait(t, "the page to hear of it", func() bool { return !o.ours() || o.starts() == 2 })
+	if st := o.ollama.State(); st.Error != "" || st.Status != "running" && st.Status != "starting" {
+		t.Errorf("one end, mended in a moment, shows as %+v", st)
+	}
 	longWait(t, "it to come back", func() bool { return o.starts() == 2 && o.ours() })
 	now, _ := o.lastPID(t)
 	if now == server || !alive(now) {
@@ -493,6 +505,109 @@ func TestOneThatStopsByItselfComesBack(t *testing.T) {
 	}
 	if st := o.ollama.State(); !st.Ours || st.Error != "" {
 		t.Errorf("after it was started by hand: %+v", st)
+	}
+}
+
+// What macOS does for the first use of the graphics chip takes longer than Ollama waits for it, on an
+// older Mac: it's done before the server starts, each time (macOS doesn't keep it for good).
+func TestTheGraphicsChipIsReadyBeforeOllamaLooks(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	home := os.Getenv("HOME")
+	do := func(sh string) {
+		if err := os.WriteFile(filepath.Join(home, "warm-do"), []byte(sh), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// It's waited for: the server isn't there until it's over.
+	do(`sleep 0.7; echo over >> "$HOME/warmed"`)
+	oldWait := ownWarmWait
+	defer func() { ownWarmWait = oldWait }()
+	var early atomic.Bool
+	go func() {
+		for i := 0; i < 200 && o.starts() == 0; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		b, _ := os.ReadFile(filepath.Join(home, "warmed"))
+		early.Store(!strings.Contains(string(b), "over"))
+	}()
+	if err := o.ollama.Start(time.Second, false); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, "warmed"))
+	if got := strings.Fields(string(b)); len(got) != 5 || got[0] != "--list-devices" || got[4] != "over" || early.Load() {
+		t.Fatalf("before the server: %q (the server came first: %v)", b, early.Load())
+	}
+	// One that fails, and one that never ends, don't keep it from starting.
+	for _, sh := range []string{"echo no chip here; exit 3", "exec sleep 60"} {
+		do(sh)
+		ownWarmWait = 400 * time.Millisecond
+		server, _ := o.lastPID(t)
+		_ = syscall.Kill(server, syscall.SIGKILL)
+		gone(t, "the server", server)
+		o.ollama.check()
+		began := time.Now()
+		if err := o.ollama.Start(time.Second, false); err != nil || time.Since(began) > 10*time.Second {
+			t.Fatalf("after %q: %v in %s", sh, err, time.Since(began))
+		}
+	}
+	// Quitting doesn't wait for it.
+	ownWarmWait = time.Minute
+	server, _ := o.lastPID(t)
+	_ = syscall.Kill(server, syscall.SIGKILL)
+	gone(t, "the server", server)
+	o.ollama.check()
+	starts := o.starts()
+	turn := o.b.begin(false)
+	time.Sleep(300 * time.Millisecond)
+	began := time.Now()
+	o.b.stop()
+	if <-turn.done; time.Since(began) > 7*time.Second || turn.err == nil || o.starts() != starts {
+		t.Fatalf("quitting took %s: %v, %d starts", time.Since(began), turn.err, o.starts()-starts)
+	}
+}
+
+func TestWhyAnOllamaEndedIsReadFromItsLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ollama.log")
+	work := `time=2026-12-22T21:09:08.044-06:00 level=INFO source=routes.go:2516 msg="Ollama cloud disabled: false"
+[GIN] 2026/12/22 - 21:09:05 | 200 |    2.21s |       127.0.0.1 | POST     "/api/chat"
+`
+	models := "srv  llama_server: initializing ...\nslot launch_slot_: id 0 | processing task\n"
+	trace := "[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1]\n\ngoroutine 1 [running]:\nmain.main()\n\t/build/main.go:10 +0x1c\nexit status 2\n"
+	ended := func(sh string) *os.ProcessState {
+		cmd := exec.Command("/bin/sh", "-c", sh)
+		_ = cmd.Run()
+		return cmd.ProcessState
+	}
+	killed, crashed, failed := ended("kill -9 $$"), ended("kill -ABRT $$"), ended("exit 1")
+	for _, c := range []struct {
+		log  string
+		end  *os.ProcessState
+		want string
+	}{
+		{work, failed, ""},
+		{"", nil, ""},
+		{work, killed, "something else on this computer ended it"},
+		{work + models, killed, "something else on this computer ended it"},
+		{work + models, crashed, "it crashed (abort trap)"},
+		{work + "Error: listen tcp 127.0.0.1:11434: bind: address already in use\n", failed, "listen tcp 127.0.0.1:11434: bind: address already in use"},
+		{work + "panic: runtime error: index out of range [3] with length 3\n" + trace, failed, "panic: runtime error: index out of range [3] with length 3"},
+		{work + `time=2026-12-22T21:09:08.044-06:00 level=ERROR source=serve.go:7 msg="can't use the model store" error="open \"/Volumes/Models\": permission denied"` + "\n", failed,
+			`can't use the model store: open "/Volumes/Models": permission denied`},
+		{work + "time=now level=ERROR source=x.go:1 msg=stopped\n" + models, failed, "stopped"},
+		// An error it went on working after isn't why.
+		{"time=now level=ERROR source=x.go:1 msg=\"a model wouldn't load\"\n" + work, killed, "something else on this computer ended it"},
+		{"Error: an older one\n" + work, failed, ""},
+	} {
+		if err := os.WriteFile(path, []byte(c.log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ollamaEndWords(path, c.end); !strings.EqualFold(got, c.want) {
+			t.Errorf("after\n%s(%v) it says %q, want %q", c.log, c.end, got, c.want)
+		}
+	}
+	if got := ollamaEndWords(path+".gone", failed); got != "" {
+		t.Errorf("with no log: %q", got)
 	}
 }
 
@@ -656,7 +771,7 @@ func TestAPackedCopyThatIsntRightIsRefused(t *testing.T) {
 			_ = os.WriteFile(p, b, 0o644)
 		}, says: "mlx_metal_v3/libmlx.dylib isn't what it should be"},
 		"a file more":  {change: func(d string) { _ = os.WriteFile(filepath.Join(d, "extra"), []byte("x"), 0o755) }, says: "extra doesn't belong in it"},
-		"a file less":  {change: func(d string) { _ = os.Remove(filepath.Join(d, "licenses", "OLLAMA_LICENSE")) }, says: "2 of its 3 files are there"},
+		"a file less":  {change: func(d string) { _ = os.Remove(filepath.Join(d, "licenses", "OLLAMA_LICENSE")) }, says: "3 of its 4 files are there"},
 		"a link in it": {change: func(d string) { _ = os.Symlink("/etc/hosts", filepath.Join(d, "hosts")) }, says: "hosts doesn't belong in it"},
 		"cut off":      {cut: true, says: "it couldn't be unpacked"},
 	} {
@@ -679,6 +794,11 @@ func TestAPackedCopyThatIsntRightIsRefused(t *testing.T) {
 			if len(left) != 0 {
 				t.Errorf("left behind: %v", left)
 			}
+			// Tried again in a moment, the page isn't told yet; after a second time it is.
+			if st := o.ollama.State(); st.Status != "starting" || st.Error != "" {
+				t.Errorf("after one try the page is told %+v", st)
+			}
+			_ = o.ollama.wake(context.Background())
 			if st := o.ollama.State(); st.Status != "stopped" || !strings.Contains(st.Error, c.says) {
 				t.Errorf("the page is told %+v", st)
 			}

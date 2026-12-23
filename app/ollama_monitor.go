@@ -655,12 +655,16 @@ func (m *OllamaMonitor) Start(wait time.Duration, byHand bool) error {
 	if m.Running() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), max(wait, ownStartWait+30*time.Second))
+	ctx, cancel := context.WithTimeout(context.Background(), max(wait, ownWarmWait+ownStartWait+30*time.Second))
 	defer cancel()
-	if err := m.builtin.want(ctx, byHand); !errors.Is(err, errOllamaOff) {
-		return err
+	err := m.builtin.want(ctx, byHand)
+	switch {
+	case errors.Is(err, errOllamaOff):
+		return m.open(wait)
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("Ollama is still starting. Try again in a moment")
 	}
-	return m.open(wait)
+	return err
 }
 
 // wake has an Ollama answer for something that needs one now: a chat, a download, a model removed.

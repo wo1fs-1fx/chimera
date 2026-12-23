@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ import (
 // Tests shorten these.
 var (
 	ownStartWait  = 60 * time.Second       // how long a start may take: macOS may be asking whether Chimera may read the drive its models are on
+	ownWarmWait   = 3 * time.Minute        // and what macOS does for a program's first use of the graphics chip (warmUp)
 	ownStopWait   = 5 * time.Second        // from asking it to stop to stopping it
 	ownSecondLook = 800 * time.Millisecond // nothing answered: a second look before one is started
 	ownAppWait    = 20 * time.Second       // how long Ollama's own app gets to have its server up (again)
@@ -452,8 +454,33 @@ func (b *builtinOllama) showGetting(what string, total int64) {
 	}()
 }
 
+// warmUp has macOS compile the programs that models run in on the graphics chip, before the server
+// needs them. The first time takes 10 seconds and more, longer on an older Mac; macOS keeps them, and
+// then it's a tenth of a second. Ollama gives its own first look at the graphics chip 30 seconds, and
+// when that isn't enough it goes on without one: every model runs on the processor, many times slower,
+// until it's started again.
+func (b *builtinOllama) warmUp(ctx context.Context, rt ollamaRuntime) {
+	exe := filepath.Join(rt.Dir, "llama-server")
+	if !strings.HasPrefix(b.system, "darwin") || !fileExists(exe) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, ownWarmWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--list-devices")
+	cmd.Dir, cmd.Env, cmd.WaitDelay = rt.Dir, engineEnv(), 5*time.Second
+	newProcessGroup(cmd)
+	started := time.Now()
+	err := cmd.Run()
+	if took := time.Since(started); err != nil && ctx.Err() == nil {
+		log.Printf("ollama: its model program couldn't look at the graphics chip: %v", err)
+	} else if took > 2*time.Second {
+		log.Printf("ollama: macOS got the graphics chip's programs ready in %.1f s", took.Seconds())
+	}
+}
+
 // run starts the server and waits until it answers.
 func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
+	b.warmUp(ctx, rt)
 	// The port has to be free. One that's open and doesn't answer may be an Ollama that's busy
 	// starting, so it gets a moment; anything else there is said plainly.
 	addr := "127.0.0.1:" + ollamaPort()
@@ -513,7 +540,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 			log.Printf("ollama: another Ollama came first, so that one is used")
 			return nil
 		}
-		return errors.New(ollamaEndWords(logPath))
+		return errors.New(firstOf(ollamaEndWords(logPath, p.cmd.ProcessState), "it ended at once"))
 	default:
 	}
 	b.stopServer(p, "its start was called off, or took too long")
@@ -539,10 +566,43 @@ func driveWords(store string) string {
 	return ""
 }
 
-// ollamaEndWords is why a server that ended says it did: the last line of its log.
-func ollamaEndWords(logPath string) string {
-	return strings.TrimPrefix(lastLogLine(logPath), "Error: ")
+// ollamaEndWords is why a server ended: an error it wrote last, or the signal that ended it. "" when
+// neither says. Most of its log is a line for each request, and what its models' programs do.
+func ollamaEndWords(logPath string, end *os.ProcessState) string {
+	lines, _ := logTail(logPath)
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		if strings.HasPrefix(l, "Error: ") || strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ") {
+			return cutLine(strings.TrimPrefix(l, "Error: "))
+		}
+		if strings.HasPrefix(l, "time=") && strings.Contains(l, " level=ERROR ") {
+			say := map[string]string{}
+			for _, m := range slogValueRe.FindAllStringSubmatch(l, -1) {
+				if v, err := strconv.Unquote(m[2]); err == nil {
+					m[2] = v
+				}
+				say[m[1]] = m[2]
+			}
+			return cutLine(strings.Trim(say["msg"]+": "+say["error"], ": "))
+		}
+		if strings.HasPrefix(l, "time=") || strings.HasPrefix(l, "[GIN]") {
+			break // it was at its work then
+		}
+	}
+	if end == nil {
+		return ""
+	}
+	switch sig, ok := strings.CutPrefix(end.String(), "signal: "); {
+	case !ok:
+		return ""
+	case strings.HasPrefix(sig, "killed"), strings.HasPrefix(sig, "terminated"), strings.HasPrefix(sig, "interrupt"), strings.HasPrefix(sig, "hangup"):
+		return "something else on this computer ended it"
+	default:
+		return "it crashed (" + sig + ")"
+	}
 }
+
+var slogValueRe = regexp.MustCompile(`\b(msg|error)=("(?:[^"\\]|\\.)*"|\S+)`)
 
 // follow waits for the server's end and records it.
 func (b *builtinOllama) follow(p *ownServer) {
@@ -560,17 +620,23 @@ func (b *builtinOllama) follow(p *ownServer) {
 	if b.proc == p {
 		b.proc = nil
 	}
+	why := "Ollama stopped by itself"
+	if byItself {
+		if r := ollamaEndWords(b.logPath(), p.cmd.ProcessState); r != "" {
+			why = "Ollama stopped: " + r
+		}
+	}
 	var next time.Time
 	if byItself && !b.quitting {
 		b.misses = 1 // it's known to be gone: the next look may start it
 		b.doubt = true
-		b.endedLocked("Ollama stopped by itself: " + ollamaEndWords(b.logPath()))
+		b.endedLocked(why)
 		next = b.next
 	}
 	b.mu.Unlock()
 	close(p.exited)
 	if byItself {
-		log.Printf("ollama: %s stopped by itself after %s: %s", p.rt.words(), time.Since(p.started).Round(time.Second), ollamaEndWords(b.logPath()))
+		log.Printf("ollama: %s was up for %s, then: %s", p.rt.words(), time.Since(p.started).Round(time.Second), why)
 		if !next.IsZero() {
 			time.AfterFunc(time.Until(next)+50*time.Millisecond, b.mon.Kick)
 		}
@@ -756,8 +822,8 @@ func (b *builtinOllama) describe(st *OllamaState) {
 	case st.Status == "checking":
 	case b.plan == ollamaRun:
 		st.Status, st.Installed, st.CanStart, st.Error = "stopped", true, true, b.why
-		if b.why == "" { // nothing went wrong: one of the next looks starts it
-			st.Status = "starting"
+		if b.why == "" || time.Until(b.next) <= ownWaits[0] { // it's started in a moment
+			st.Status, st.Error = "starting", ""
 		}
 	case b.plan == ollamaFetch:
 		size := b.pins.Releases[b.system].Size
