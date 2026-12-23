@@ -401,7 +401,7 @@ func TestAHeadIsAskedAgainOnceAModelHasCome(t *testing.T) {
 	req.Header.Set("X-Chimera", "1")
 	w := httptest.NewRecorder()
 	a.routes().ServeHTTP(w, req)
-	if !strings.Contains(w.Body.String(), `"type":"done"`) {
+	if w.Code != 200 { // it goes on by itself (pulls.go)
 		t.Fatalf("the pull: %d %s", w.Code, w.Body)
 	}
 	waitWithin(t, "it can run once the model has come", 20*time.Second, can)

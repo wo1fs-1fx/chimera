@@ -722,8 +722,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
-	// take it first (runPicturesOrHead).
-	if !isEngine && len(req.Attachments) > 0 {
+	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
+	// Head the last time (so no model was shown it) goes as it did then.
+	fromHead := req.Model == "" && (req.Regenerate || req.EditAt != nil) && len(user.Attached) == 1 && len(sentPictures(user)) == 0
+	if !isEngine && (len(req.Attachments) > 0 || fromHead) {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
@@ -741,7 +743,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
-	case gen.pics != nil && len(user.Attached) == 1 && req.Model == "" && len(called) == 0 && pictureFile(user.Attached[0].Path):
+	case (gen.pics != nil || req.EditAt != nil) && len(user.Attached) == 1 && req.Model == "" && len(called) == 0 && pictureFile(user.Attached[0].Path):
 		go func() {
 			giveWay()
 			compactFirst()

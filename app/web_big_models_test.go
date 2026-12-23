@@ -71,7 +71,8 @@ func TestAPersonGetsABigModel(t *testing.T) {
 	h, dir := newBigHub(t), t.TempDir()
 	first, second := h.offerOf("first-1b", "First 1B", 300, 3_000_000, 300_000), h.offerOf("second-2b", "Second 2B", 310, 600_000, 90_000)
 	theseOffers(t, first, second)
-	h.slow.Store(int64(10 * time.Millisecond))
+	h.hold.Store(2_000_000)
+	dlStall, bigQuietAfter = bigTestMost, bigTestMost // meanwhile the page doesn't say that it waits for the internet
 	ssd := newFakeSSD(t, t.TempDir())
 	a := bigApp(t, dir, ssd)
 	srv := httptest.NewServer(a.routes())
@@ -95,7 +96,7 @@ func TestAPersonGetsABigModel(t *testing.T) {
 	p.until(card("first-1b")+" .big-line", regexp.MustCompile(`^Stopped at [0-9]+ MB of 3 MB\. Go on picks it up from there\.$`))
 	p.press(`[data-mtab="mine"]`)
 	p.until("#owned .own.big .sub", regexp.MustCompile(`^Big model · stopped$`))
-	h.slow.Store(0)
+	h.hold.Store(0)
 	p.press(`#owned [data-big="on"]`)
 	p.until("#toast", regexp.MustCompile(`^First 1B is here\. Pick it in a chat, and it starts with your first message\.$`))
 	p.until("#owned .own .sub", regexp.MustCompile(`^Run from this computer's drive · stopped · 32K window`))
@@ -205,13 +206,14 @@ func TestAPersonAddsAModelFromItsPage(t *testing.T) {
 	p.until("#big-look .cfit", regexp.MustCompile(`^Slow here\s+fine for work you leave running$`))
 	pick("IQ2_S")
 	p.until("#big-look .cfit", regexp.MustCompile(`^Fits well`))
-	h.slow.Store(int64(5 * time.Millisecond))
+	h.anew()
+	h.hold.Store(50_000)
 	p.press(`#big-look [data-big="get"]`)
 	if q := p.asked(); !strings.HasPrefix(q, "Download Kolibri 90B? It takes ") {
 		t.Errorf("it asked %q", q)
 	}
 	p.until("#big-look .big-line", regexp.MustCompile(`\S`))
-	h.slow.Store(0)
+	h.hold.Store(0)
 	p.until("#toast", regexp.MustCompile(`^Kolibri 90B is here\.`))
 	p.until("#big-look .have", regexp.MustCompile(`^Installed$`))
 	hasAll(t, h, bigOffer{Builds: []bigBuild{{Files: quick}}}, filepath.Join(dir, "models", "Kolibri 90B"))
@@ -318,7 +320,7 @@ func (p *aPage) eval(expr string) string {
 
 func (p *aPage) untilTrue(expr, what string) {
 	p.t.Helper()
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if p.eval("String(!!("+expr+"))") == "true" {
 			return
 		}
@@ -331,7 +333,7 @@ func (p *aPage) until(sel string, want *regexp.Regexp) {
 	p.t.Helper()
 	s, _ := json.Marshal(sel)
 	var got string
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if got = strings.TrimSpace(p.eval(`(document.querySelector(` + string(s) + `) || {}).innerText || ""`)); want.MatchString(got) {
 			return
 		}
@@ -344,7 +346,7 @@ func (p *aPage) press(sel string) {
 	p.t.Helper()
 	s, _ := json.Marshal(sel)
 	var at struct{ X, Y float64 }
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); ; time.Sleep(20 * time.Millisecond) {
 		got := p.eval(`(()=>{const e=document.querySelector(` + string(s) + `);if(!e||e.disabled)return "";e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,o=document.elementFromPoint(x,y);return r.width&&o&&(e.contains(o)||o.contains(e))?JSON.stringify({x,y}):""})()`)
 		if json.Unmarshal([]byte(got), &at) == nil {
 			break
@@ -384,7 +386,7 @@ func (p *aPage) key(name string) {
 // asked is what the page has just asked the person, who said yes.
 func (p *aPage) asked() string {
 	p.t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(bigTestMost); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		p.mu.Lock()
 		if n := len(p.asks); n > 0 {
 			q := p.asks[n-1]

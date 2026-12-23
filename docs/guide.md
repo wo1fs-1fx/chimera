@@ -94,6 +94,10 @@ Download the file for your system from the [latest release](https://github.com/w
 **Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**, or **⌘Q** on a Mac. When something would be cut off, such as a reply being written, it says what and asks first.
 
 - **On a Mac** Chimera has a window of its own, with a Dock icon and menus. The Dock icon shows a number when a chat waits for your answer.
+  - If a page in a chat (a game, say) keeps the window from answering, the window offers to stop it, and **⌘R** gets out of it at any time. Pages in chats then wait for a click, and the one that ran waits at later starts too, until it has run once without trouble.
+  - A page that asks one question after another has a **Stop This Page** button from its second question on.
+  - Sound in a page starts after a click or a key in it, and stops while the window is closed.
+  - If another copy of Chimera has stopped answering, the window offers to end it and start.
 - **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
@@ -400,7 +404,7 @@ If you run a large model with a server program of your own, such as InferSSD or 
 ]
 ```
 
-The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. InferSSD and llama.cpp's `llama-server` have been tried for real.
+The server has to answer `/health` on that port and speak the OpenAI chat API, streamed. Also there if you want them: `max_context` and `family` (see [One model, several windows](#one-model-several-windows)), `max_tokens`, `thinking` (its levels, `off` first) and `default_thinking`, `idle_minutes` (20), `start_seconds` (600), `free_ollama` (unload Ollama's idle models first), `dir` and `note`; for a model that can see, `vision` and `vision_max_tokens` (see [Engines that see pictures](#engines-that-see-pictures)); and to lend it to the pool, `lend` and `params_b` (see [Lending an engine](#lending-an-engine)). Chimera reads the file again when it changes. Another program of yours may use the engine through its own port: while it does (a server that answers `/slots` says so, as llama.cpp's and InferSSD's do), the engine isn't stopped as unused. InferSSD and llama.cpp's `llama-server` have been tried for real.
 
 ### Using an engine
 
