@@ -164,7 +164,7 @@ func (f cmdFence) macProfile() string {
 
 	// Files. The home folders and other disks are closed but for what's named; that a file is there may be seen,
 	// or a tool that looks for its settings on the way up would stop on it.
-	homes := uniquePaths([]string{"/Users", "/Volumes", "/private/var/root", homeDir(), homeReal(), "/private/tmp", "/private/var/folders"})
+	homes := uniquePaths([]string{"/Users", "/Volumes", "/private/var/root", homeDir(), homeReal(), "/private/tmp", "/private/var/tmp", "/private/var/folders"})
 	rule("deny file-read*", "subpath", homes, "")
 	rule("allow file-read-metadata", "subpath", homes, "")
 	rule("deny file-read*", "subpath", f.shut, "")

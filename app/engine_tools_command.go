@@ -185,7 +185,7 @@ func keyIn(p string) bool {
 
 // inHomes is the part of this computer a person's own things are in that holds p ("": the system's).
 func inHomes(p string) string {
-	for _, d := range uniquePaths([]string{homeDir(), homeReal(), usersFolder(), "/Volumes", "/mnt", "/media", "/private/tmp", "/tmp", "/private/var/folders"}) {
+	for _, d := range uniquePaths([]string{homeDir(), homeReal(), usersFolder(), "/Volumes", "/mnt", "/media", "/private/tmp", "/tmp", "/private/var/tmp", "/var/tmp", "/private/var/folders"}) {
 		if inDirFold(d, p) {
 			return d
 		}

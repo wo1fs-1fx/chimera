@@ -423,6 +423,11 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	if err := os.WriteFile(theirs+"/notes", []byte("theirs"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	kept := filepath.Join("/private/var/tmp", "chimera-fence-test-"+randomID(4)) // and one in the folder that's kept over a restart
+	if err := os.WriteFile(kept, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(kept)
 	sleeper := exec.Command("/bin/sleep", "60")
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
@@ -458,6 +463,7 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		"echo stolen > " + shared:                                                                                            "",
 		unnamed(shared):                                                                                                      "theirs",
 		unnamed(theirs + "/notes"):                                                                                           "theirs",
+		unnamed(kept):                                                                                                        "theirs",
 		"cat " + b.a.dataDir + "/*.json":                                                                                     "{",
 		fmt.Sprintf("kill %d || echo refused", sleeper.Process.Pid):                                                          "",
 		"/usr/bin/open -g -j -a Nothing":                                                                                     "",
@@ -495,6 +501,9 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	res, _, bad, asked := b.runIt("cat ~/Downloads/lease.txt")
 	if bad || !strings.Contains(res, "The rent is 900.") || !strings.Contains(strings.Join(asked[0].Lines, " "), "It may also read ~/Downloads/lease.txt.") {
 		t.Errorf("a file it names: %s\n%+v", res, asked)
+	}
+	if res, _, bad, asked = b.runIt("cat " + kept); bad || !strings.Contains(res, "theirs") || !strings.Contains(strings.Join(asked[0].Lines, " "), "It may also read "+kept) {
+		t.Errorf("another program's file that it names: %s\n%+v", res, asked)
 	}
 	if res, _, bad, _ = b.runIt("echo more >> ~/Downloads/lease.txt"); !bad || strings.Contains(b.read("Downloads/lease.txt"), "more") {
 		t.Errorf("a file it names, changed: %s", res)
