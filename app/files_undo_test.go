@@ -623,3 +623,27 @@ func TestAReplyCutOffKeepsTheUndoOfItsCall(t *testing.T) {
 		}
 	}
 }
+
+// An Undo that can't put a thing back leaves no empty folders where it was.
+func TestAnUndoThatFailsMakesNoFolders(t *testing.T) {
+	b := newDeskBench(t)
+	b.put("Documents/Old job/in it/letter.txt", "dear")
+	if res, _, bad, _ := b.organize(`[{"do": "trash", "path": "~/Documents/Old job/in it/letter.txt"}]`); bad {
+		t.Fatal(res)
+	}
+	old := filepath.Join(b.home, "Documents", "Old job")
+	for _, d := range []string{old, filepath.Join(b.home, ".Trash"), filepath.Join(b.home, ".local", "share", "Trash")} {
+		es, _ := os.ReadDir(d)
+		for _, e := range es {
+			if err := os.RemoveAll(filepath.Join(d, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	if u := b.undoNow(b.newest().ID); u.Back != 0 || len(u.Not) != 1 || fileExists(old) {
+		t.Errorf("%+v; its folder is there again: %v", u, fileExists(old))
+	}
+}

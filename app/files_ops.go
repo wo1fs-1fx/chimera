@@ -447,6 +447,7 @@ func zipInto(ctx context.Context, things []zipThing, to string, leave func(full 
 			case st.IsDir() && leave(in.at(name), nil):
 				return fs.SkipDir
 			case !st.IsDir() && !st.Mode().IsRegular():
+				leave(in.at(name), nil)
 				return nil // a link leads elsewhere, and stays out
 			}
 			return add(in, name, path.Join(x.name, rel), st)
@@ -582,7 +583,7 @@ func eachEntry(f *os.File, first func(files int, bytes int64) error, visit func(
 // or whose name can't be used).
 func safeEntry(name string) string {
 	name = strings.ReplaceAll(name, "\\", "/")
-	if strings.HasPrefix(name, "/") || len(name) > 1 && name[1] == ':' || !utf8.ValidString(name) || len(name) > 4000 {
+	if strings.HasPrefix(name, "/") || runtime.GOOS == "windows" && len(name) > 1 && name[1] == ':' || !utf8.ValidString(name) || len(name) > 4000 {
 		return ""
 	}
 	var out []string
@@ -590,8 +591,8 @@ func safeEntry(name string) string {
 		switch {
 		case p == "" || p == ".":
 			continue
-		case p == ".." || len(p) > 250 || strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ':' && runtime.GOOS != "linux" }):
-			return ""
+		case p == ".." || len(p) > 250 || strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ':' && runtime.GOOS == "windows" }):
+			return "" // (a Mac's Finder shows a colon as a slash: "Rent 12/23.pdf")
 		case runtime.GOOS == "windows" && (strings.ContainsAny(p, `<>"|?*`) || strings.TrimRight(p, ". ") != p || windowsNames[strings.ToLower(strings.SplitN(p, ".", 2)[0])]):
 			return ""
 		}

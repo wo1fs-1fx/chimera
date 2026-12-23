@@ -881,6 +881,7 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		if !dir {
 			stem = strings.TrimSuffix(from, filepath.Ext(from))
 		}
+		stem = filepath.Join(filepath.Dir(stem), strings.ReplaceAll(filepath.Base(stem), ":", "-"))
 		return p.placeOf(ctx, stem+".zip", true)
 	}
 	given := tidyPath(a.to)
@@ -1735,9 +1736,12 @@ func (p *filePlan) one(ctx context.Context, s *fileStep) (done *doneStep, err er
 // zip makes a zip. Files that hold keys stay out of it, and what's hidden in the chat's folder.
 func (p *filePlan) zip(ctx context.Context, s *fileStep) error {
 	ts := p.ts
-	keys, hidden, own := 0, []string{}, ts.own()
+	keys, hidden, links, own := 0, []string{}, []string{}, ts.own()
 	files, err := zipInto(ctx, s.things, s.to, func(full string, f *os.File) bool {
+		st, err := os.Lstat(full)
 		switch {
+		case f == nil && err == nil && st.Mode()&fs.ModeSymlink != 0:
+			links = append(links, "`"+shortLine(filepath.Base(full), 80)+"`")
 		case ts.shutsTo(full) != "" || f != nil && smallKeyIn(f):
 			keys++
 		case inDir(own, full) && strings.HasPrefix(filepath.Base(full), "."):
@@ -1758,12 +1762,17 @@ func (p *filePlan) zip(ctx context.Context, s *fileStep) error {
 	if keys > 0 {
 		p.notes = append(p.notes, map[bool]string{true: "one file that holds keys or passwords", false: fmt.Sprintf("%d files that hold keys or passwords", keys)}[keys == 1]+" stayed out of it")
 	}
-	if n := len(hidden); n > 0 {
-		names := andList(hidden[:min(n, 5)])
-		if n > 5 {
-			names = fmt.Sprintf("%s and %d more", strings.Join(hidden[:5], ", "), n-5)
+	some := func(all []string) string {
+		if n := len(all); n > 5 {
+			return fmt.Sprintf("%s and %d more", strings.Join(all[:5], ", "), n-5)
 		}
-		p.notes = append(p.notes, names+" stayed out of it: hidden files in the chat's folder are left alone")
+		return andList(all)
+	}
+	if len(links) > 0 {
+		p.notes = append(p.notes, some(links)+" stayed out of it: "+map[bool]string{true: "it's a link", false: "they're links"}[len(links) == 1]+" to something else")
+	}
+	if len(hidden) > 0 {
+		p.notes = append(p.notes, some(hidden)+" stayed out of it: hidden files in the chat's folder are left alone")
 	}
 	return nil
 }

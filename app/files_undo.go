@@ -429,6 +429,7 @@ func undoStep(ctx context.Context, dataDir string, d doneStep, look bool) (back 
 	case look:
 		return true, nil
 	}
+	made := missingFolders(filepath.Dir(d.From))
 	if err := makeFolder(filepath.Dir(d.From)); err != nil {
 		return false, plainly(err)
 	}
@@ -445,12 +446,39 @@ func undoStep(ctx context.Context, dataDir string, d doneStep, look bool) (back 
 	var too *staysToo
 	if back = err == nil || errors.As(err, &too); back {
 		webMoved(dataDir, "move", d.To, d.From, nil)
+	} else {
+		removeEmpty(made)
 	}
 	if too != nil {
 		stayed := map[bool]string{true: "some of it", false: "a copy"}[too.some]
 		return true, forGood{fmt.Errorf("it's back, and %s stayed in %s: %s", stayed, tellPath(filepath.Dir(d.To)), too.why)}
 	}
 	return back, plainly(err)
+}
+
+// missingFolders are the folders of a path that aren't there, the last one first.
+func missingFolders(dir string) (out []string) {
+	for at := dir; at != filepath.Dir(at); at = filepath.Dir(at) {
+		if _, err := os.Lstat(at); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		out = append(out, at)
+	}
+	return out
+}
+
+// removeEmpty takes folders away again that were made for something that didn't come, up to the first with something in it.
+func removeEmpty(made []string) {
+	for _, dir := range made {
+		in, err := holdFolder(filepath.Dir(dir))
+		if err == nil {
+			err = in.remove(filepath.Base(dir))
+			in.close()
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func forGoodUnless(not bool, err error) error {

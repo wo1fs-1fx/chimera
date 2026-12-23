@@ -39,8 +39,7 @@ import (
 var downloadFileReady = true
 
 const (
-	downloadRoom = 500 << 20 // left free on the disk after a download
-	downloadsMax = 30        // saved in one reply
+	downloadsMax = 30 // saved in one reply
 )
 
 var ( // tests set their own
@@ -134,8 +133,9 @@ func (ts *toolSet) downloadFile(ctx context.Context, a toolArgs) (string, string
 	}
 	dst, rel = freeName(root, dst)
 	for _, d := range []string{root, ts.app.dataDir} {
-		if free := diskFreeBytes(d); free > 0 && free < max(f.size, 0)+downloadRoom {
-			return fmt.Sprintf("Nothing was saved: it's %s, and only %s is free on this computer.", sizeWords(f.size), humanBytes(free)), "Not downloaded: not enough room on the disk", true
+		if roomOn(d) <= max(f.size, 0) {
+			on := map[bool]string{true: "the disk this chat's folder is on", false: "this computer"}[otherDevice(homeDir(), d)]
+			return fmt.Sprintf("Nothing was saved: it's %s, and only %s is free on %s.", sizeWords(f.size), humanBytes(diskFreeBytes(d)), on), "Not downloaded: not enough room on the disk", true
 		}
 	}
 

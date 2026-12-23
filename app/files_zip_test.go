@@ -173,3 +173,30 @@ func TestAZipLeavesHiddenFilesOut(t *testing.T) {
 		t.Errorf("the person's site.zip holds %q", got)
 	}
 }
+
+// What a zip doesn't take is said, links too: with the folder in the Trash after it they'd be gone without a word. And a
+// colon in a name, which a Mac's Finder shows as a slash, comes out of a zip again.
+func TestLinksAndColonsInAZip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("neither is there")
+	}
+	b := newDeskBench(t)
+	b.put("Documents/Site/v2/index.html", "<h1>hi</h1>")
+	b.put("Documents/Site/Rent 12:23.txt", "rent")
+	for name, to := range map[string]string{"current": "v2", "README": "Rent 12:23.txt"} {
+		if err := os.Symlink(to, filepath.Join(b.home, "Documents", "Site", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, _, bad, _ := b.organize(`[{"do": "zip", "path": "~/Documents/Site"}]`)
+	if bad || !strings.Contains(res, "`~/Documents/Site.zip` holds 2 files (") || !strings.Contains(res, "`README` and `current` stayed out of it: they're links to something else") {
+		t.Errorf("a folder with links in it: %s", res)
+	}
+	if res, _, bad, _ := b.organize(`[{"do": "unzip", "path": "~/Documents/Site.zip", "to": "~/Documents/out"}]`); bad {
+		t.Errorf("out of it again: %s", res)
+	}
+	b.have("Documents/out/Site", "Rent 12:23.txt", "v2/index.html")
+	if res, _, bad, _ := b.organize(`[{"do": "zip", "path": "~/Documents/Site/Rent 12:23.txt"}]`); bad || !fileExists(filepath.Join(b.home, "Documents", "Site", "Rent 12-23.zip")) {
+		t.Errorf("one such file: %s", res)
+	}
+}
