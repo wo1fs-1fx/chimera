@@ -172,14 +172,21 @@ func (a *App) remindLoop() {
 // remind shows one, and keeps it for the page when the system can't.
 func (a *App) remind(r reminder) {
 	title, text := "Reminder", r.Text
+	chat, gone := a.sessions.Get(r.Session)
+	if gone == nil && chat.Title != "" { // which chat it's from: the words are a model's
+		title += " from “" + shortLine(chat.Title, 40) + "”"
+	}
 	if late := time.Since(r.At.Round(0)); late > 2*time.Minute {
-		title = "Reminder for " + strings.TrimPrefix(whenWords(r.At, time.Now()), "on ")
+		title += ", for " + strings.TrimPrefix(whenWords(r.At, time.Now()), "on ")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskTime)
 	defer cancel()
 	s := a.reminderList()
-	if err := a.desk(ctx).message(ctx, title, text, true); err != nil {
+	err := a.desk(ctx).message(ctx, title, text, true)
+	if err != nil {
 		log.Printf("reminders: one that was due %s couldn't be shown: %v", r.At.Format("Jan 2 15:04"), err)
+	}
+	if err != nil && gone == nil { // its chat says so until it's been seen
 		s.mu.Lock()
 		for i := range s.list {
 			if s.list[i].ID == r.ID {

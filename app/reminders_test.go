@@ -100,7 +100,7 @@ func TestARemindersLife(t *testing.T) {
 	t.Cleanup(func() { close(a.quit); <-over; remindLook = was })
 	waitFor(t, "both to show", func() bool { return len(a.reminderList().all()) == 1 })
 	got := calls()
-	if len(got) != 2 || !strings.HasSuffix(got[0], "[--] [Take out the bins] [Reminder for "+whenWords(time.Now().Add(-26*time.Hour), time.Now())+"]") || !strings.HasSuffix(got[1], "[--] [Now] [Reminder]") {
+	if len(got) != 2 || !strings.HasSuffix(got[0], "[--] [Take out the bins] [Reminder from “Sort my files”, for "+strings.TrimPrefix(whenWords(time.Now().Add(-26*time.Hour), time.Now()), "on ")+"]") || !strings.HasSuffix(got[1], "[--] [Now] [Reminder]") {
 		t.Fatalf("shown: %q", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(a.dataDir, "reminders.json")); strings.Contains(string(b), "bins") || !strings.Contains(string(b), "Later") {
@@ -108,13 +108,15 @@ func TestARemindersLife(t *testing.T) {
 	}
 	// One the system won't show stays in its chat until it's been seen.
 	os.WriteFile(filepath.Join(os.Getenv("CHIMERA_DESK_PROGRAMS"), "fail"), nil, 0o644)
-	if err := a.reminderList().add(reminder{ID: "missed", Session: "s", Text: "Unseen", At: time.Now().Add(50 * time.Millisecond)}); err != nil {
-		t.Fatal(err)
+	for _, r := range []reminder{{ID: "missed", Session: b.ts.permits.chat, Text: "Unseen", At: time.Now().Add(50 * time.Millisecond)}, {ID: "nowhere", Session: "deleted", Text: "Its chat is gone", At: time.Now().Add(20 * time.Millisecond)}} {
+		if err := a.reminderList().add(r); err != nil {
+			t.Fatal(err)
+		}
 	}
 	waitFor(t, "it to be marked", func() bool { v := a.reminderList().views(time.Now()); return len(v) == 2 && v[0].Missed })
 	time.Sleep(200 * time.Millisecond)
-	if n := len(calls()); n != 1 {
-		t.Errorf("it was tried %d times", n)
+	if n := len(calls()); n != 2 {
+		t.Errorf("the two were tried %d times", n)
 	}
 	// So many and no more.
 	for i := len(a.reminderList().all()); i < remindersMax; i++ {

@@ -334,7 +334,7 @@ def for_the_models(start, base, url, work, bundle, old):
     json.dump([{'id': 'r1', 'session': 's', 'text': 'Take out the bins', 'at': '2026-01-05T17:30:00Z'}], open(work + '/five/reminders.json', 'w'))
     a = start('five', base + 45)
     check('its page is up', a.ready() is not None)
-    check('a missed reminder shows', wait('the message', lambda: any(o.startswith('message: Reminder for Monday, January 5') and o.endswith(': Take out the bins') for o in a.outside)) is True, a.outside)
+    check('a missed reminder shows', wait('the message', lambda: any(o.startswith('message: Reminder, for Monday, January 5') and o.endswith(': Take out the bins') for o in a.outside)) is True, a.outside)
     check('and is done with', wait('it gone', lambda: json.load(open(work + '/five/reminders.json')) == []) is True)
 
     def desk(what, **more):
@@ -356,6 +356,12 @@ def for_the_models(start, base, url, work, bundle, old):
     check('a picture comes as a PNG', desk('clipboard', text=file).get('holds') == 'picture' and open(file, 'rb').read(8) == b'\x89PNG\r\n\x1a\n')
     a.ask('clip none')
     check('an empty clipboard is empty', desk('clipboard', text=file) == {'id': 7, 'ok': True, 'holds': ''})
+    a.outside.clear()
+    open(work + '/home/plan.txt', 'w').write('The plan.\n'); open(work + '/home/go.command', 'w').write('echo hi\n')
+    v, r, f = (desk('open', text=work + '/home/' + n) for n in ('plan.txt', 'go.command', 'Downloads'))
+    check('a file opens in the app for it', v.get('ok') and v['text'] and a.outside[:1] == [f"file: {work}/home/plan.txt in {v['text']}"], (v, a.outside))
+    check("one a terminal would run doesn't", r.get('why') == 'runs' and not r.get('ok') and len(a.outside) == 2, r)
+    check('a folder opens in the Finder', f.get('text') == 'Finder', f)
     v = desk('words', text=shot)
     check('the words in a picture', v.get('ok') and all(w in v['text'] for w in ('Network', 'Models', 'Settings')), v)
     check('one that is no picture says so', desk('words', text=work + '/nothing.png').get('why') == "it couldn't be read")

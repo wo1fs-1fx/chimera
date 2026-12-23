@@ -172,7 +172,15 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if _, _, _, asked = b.comp("open", "Uninstall Acme"); len(asked) != 1 || asked[0].Chat != "" {
 		t.Fatalf("one that uninstalls: %+v", asked)
 	}
+	// One reply opens so many things and no more, yes or not.
 	calls()
+	for b.ts.opened < opensMax {
+		b.comp("open", "notes.md")
+	}
+	if res, _, bad, asked = b.comp("open", "notes.md"); !bad || len(asked) != 0 || !strings.Contains(res, "has opened 20 things") || len(calls()) != opensMax-10 {
+		t.Fatalf("one too many: %s", res)
+	}
+	b.ts.opened = 0
 
 	// Private places stay closed, and names near one that isn't there aren't given away.
 	b.put("Documents/lease 2026.txt", "x\n")
@@ -574,6 +582,8 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 		defer mu.Unlock()
 		heard = append(heard, strings.TrimSpace(m.Why+" "+m.Name+" "+map[bool]string{true: m.Text}[m.Why == "notify"]))
 		switch m.Why {
+		case "open":
+			return map[bool]string{true: `{"why":"runs","text":"Terminal"}`, false: `{"ok":true,"text":"TextEdit"}`}[strings.HasSuffix(m.Text, "odd.xyz")]
 		case "apps":
 			return `{"ok":true,"names":["Safari","Notes"],"text":"Notes"}`
 		case "windows":
@@ -601,6 +611,14 @@ func TestWhatChimerasOwnWindowDoesForTheComputerTool(t *testing.T) {
 
 	if res, _, _, _ := b.comp("running", ""); res != "Open now: Notes, Safari. In front: Notes." {
 		t.Errorf("running: %s", res)
+	}
+	// A file opens in the app the window settled on, and not at all when that app would run it.
+	if res, _, bad, _ := b.comp("open", "notes.md"); bad || res != "Opened `notes.md` on the person's screen, in TextEdit." {
+		t.Errorf("a file: %s", res)
+	}
+	b.put("Documents/Chimera/My chat/odd.xyz", "x\n")
+	if res, _, bad, _ := b.comp("open", "odd.xyz"); !bad || !strings.Contains(res, "it opens in Terminal, which would run it") {
+		t.Errorf("one a terminal would run: %s", res)
 	}
 	// The first screenshot: macOS has its own question, so the person is asked before it comes up, then sees the picture.
 	res, shown, bad, asked := b.comp("screenshot", "Safari window")

@@ -33,6 +33,7 @@ var computerReady = true
 
 const (
 	messagesMax  = 5       // messages on the screen in one reply
+	opensMax     = 20      // files, apps and links opened in one reply
 	copyMax      = 100_000 // characters put on the clipboard
 	screenWords  = 3000    // characters of what a screenshot says that the model reads
 	pasteShown   = 600     // characters of the clipboard shown in the question
@@ -147,6 +148,9 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if ts.nobodyThere() {
 		return "Nothing was opened: it needs the person's yes, and nobody is there to ask. Go on without it.", "Couldn't open anything: nobody was there to ask", true
 	}
+	if ts.opened >= opensMax {
+		return fmt.Sprintf("Not opened: this reply has opened %d things, the most one can. Name the others in your answer.", opensMax), "Didn't open more: the most one reply can", true
+	}
 	if hostPort.MatchString(what) { // localhost:5173
 		what = "http://" + what
 	}
@@ -188,6 +192,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if err != nil {
 		return err.Error(), "Didn't open " + app.name + whyShown(err), true
 	}
+	ts.opened++
 	err = d.openApp(ctx, app)
 	ts.did("opened "+app.name, how, err != nil)
 	if err != nil {
@@ -238,6 +243,7 @@ func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string
 	if err != nil {
 		return err.Error(), "Didn't open " + short + whyShown(err), true
 	}
+	ts.opened++
 	err = d.open(ctx, link)
 	ts.did("opened "+link, how, err != nil)
 	if err != nil {
@@ -297,14 +303,16 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 	if st, err = os.Stat(full); err == nil && d.runsWhenOpened(full, st) != "" { // it was changed while the question stood
 		err = errors.New("it isn't the file it was any more")
 	}
+	ts.opened++
+	in := ""
 	if err == nil {
-		err = d.open(ctx, full)
+		in, err = d.openFile(ctx, full)
 	}
 	ts.did("opened "+tellPath(full), how, err != nil)
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't opened: %s.", pl.name, strings.TrimSuffix(osWords(err), ".")), "Couldn't open " + shownPath(pl.name, false), true
 	}
-	return fmt.Sprintf("Opened `%s` on the person's screen, in the app they have for it.", pl.name), "Opened " + shownPath(pl.name, st.IsDir()), false
+	return fmt.Sprintf("Opened `%s` on the person's screen, in %s.", pl.name, firstOf(in, "the app they have for it")), "Opened " + shownPath(pl.name, st.IsDir()), false
 }
 
 // installed is the app a path is, when it's one of a Mac's installed ones.

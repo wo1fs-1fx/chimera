@@ -477,6 +477,7 @@ type toolSet struct {
 	answered                      AskAnswer
 	asking                        string
 	downloads, messages, reminded int
+	opened                        int // things computer opened in this reply
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
