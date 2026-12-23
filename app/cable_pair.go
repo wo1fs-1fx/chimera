@@ -812,6 +812,13 @@ func (c *CableManager) beginJob(kind, title string, total int64) (*CableJob, con
 	return c.job, ctx, nil
 }
 
+// jobNow is a job as it is at this moment, for an answer about it: the job goes on meanwhile.
+func (c *CableManager) jobNow(j *CableJob) CableJob {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return *j
+}
+
 func (c *CableManager) finishJob(j *CableJob, ctx context.Context, result, path string, err error) {
 	c.mu.Lock()
 	switch {
@@ -819,6 +826,9 @@ func (c *CableManager) finishJob(j *CableJob, ctx context.Context, result, path 
 		j.State, j.Result, j.Path = "done", result, path
 	case ctx.Err() != nil:
 		j.State, j.Error = "stopped", "Stopped. What was copied stays, and a copy started again goes on from there."
+		if j.Kind == "release" {
+			j.Error = "Stopped. What was downloaded stays, and Get llama.cpp goes on from there."
+		}
 	default:
 		j.State, j.Error = "failed", err.Error()
 	}
@@ -1503,7 +1513,7 @@ func (a *App) cableRoutes(mux *http.ServeMux) {
 			writeErr(w, 409, err.Error())
 			return
 		}
-		writeJSON(w, 200, j)
+		writeJSON(w, 200, c.jobNow(j))
 	})
 	mux.HandleFunc("POST /api/cable/get-programs", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -1518,7 +1528,7 @@ func (a *App) cableRoutes(mux *http.ServeMux) {
 			writeErr(w, 409, err.Error())
 			return
 		}
-		writeJSON(w, 200, j)
+		writeJSON(w, 200, c.jobNow(j))
 	})
 	mux.HandleFunc("POST /api/cable/stop", func(w http.ResponseWriter, r *http.Request) {
 		c.StopJob()

@@ -217,6 +217,43 @@ func TestLlamaCppForPairsComesWithOneClick(t *testing.T) {
 	}
 }
 
+// slowAnswer is an answer that begins to be written only a while after what it says was decided.
+type slowAnswer struct {
+	*httptest.ResponseRecorder
+	once sync.Once
+}
+
+func (a *slowAnswer) Header() http.Header {
+	a.once.Do(func() { time.Sleep(800 * time.Millisecond) })
+	return a.ResponseRecorder.Header()
+}
+
+// What the page is told of a download it began is how it stood then: the download goes on while the answer is written, and
+// writes about itself in the same place (go test -race sees that without the copy).
+func TestACableJobIsAnsweredAsItStoodWhenItBegan(t *testing.T) {
+	works := llamaScript("fake-llama", filepath.Join(t.TempDir(), "x"))
+	h := serveLlama(t, works, works)
+	h.slow = make(chan struct{}) // half of it comes, then nothing more
+	t.Setenv("HOME", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(a.cable.Stop)
+	mux := http.NewServeMux()
+	a.cable.llamaRoutes(mux)
+	w := &slowAnswer{ResponseRecorder: httptest.NewRecorder()}
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/cable/get-llama", nil))
+	var j CableJob
+	if err := json.Unmarshal(w.Body.Bytes(), &j); err != nil || j.State != "running" || j.Done != 0 {
+		t.Fatalf("the answer: %s %v", w.Body, err)
+	}
+	if now := a.cable.View(context.Background()).Job; now == nil || now.Done == 0 {
+		t.Fatalf("it didn't go on meanwhile: %+v", now)
+	}
+	a.cable.StopJob()
+	if done := waitCableJob(t, a, j.ID); done.State != "stopped" {
+		t.Fatalf("stopped: %+v", done)
+	}
+}
+
 // An install that doesn't go through says why, leaves nothing where Chimera looks for programs, and goes on from what it has.
 func TestGettingLlamaCppThatDoesntGoThrough(t *testing.T) {
 	works := llamaScript("fake-llama", filepath.Join(t.TempDir(), "x"))
@@ -282,7 +319,7 @@ func TestGettingLlamaCppThatDoesntGoThrough(t *testing.T) {
 		t.Fatalf("two at once, by the page: %d", code)
 	}
 	a.cable.StopJob()
-	if done := waitCableJob(t, a, j.ID); done.State != "stopped" || inFolder() != archive+".incomplete" {
+	if done := waitCableJob(t, a, j.ID); done.State != "stopped" || done.Error != "Stopped. What was downloaded stays, and Get llama.cpp goes on from there." || inFolder() != archive+".incomplete" {
 		t.Fatalf("stopped: %+v, %q", done, inFolder())
 	}
 	close(h.slow)

@@ -618,6 +618,6 @@ func (c *CableManager) llamaRoutes(mux *http.ServeMux) {
 			writeErr(w, 409, err.Error())
 			return
 		}
-		writeJSON(w, 200, j)
+		writeJSON(w, 200, c.jobNow(j))
 	})
 }
