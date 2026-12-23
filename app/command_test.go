@@ -1283,7 +1283,7 @@ func TestACommandsEnvironment(t *testing.T) {
 			t.Errorf("a command is told %s", never)
 		}
 	}
-	for _, want := range []string{"HOME=" + home + "\n", "LANG=de_DE.UTF-8\n", "TMPDIR=" + f.tmp + "\n", "GIT_TERMINAL_PROMPT=0\n", "npm_config_cache=" + filepath.Join(f.cache, "npm") + "\n", "npm_config_userconfig=" + filepath.Join(f.tmp, "npmrc") + "\n", "CI=true\n", "CHIMERA_COMMAND=abc\n", "NODE_OPTIONS=--require=", "PATH="} {
+	for _, want := range []string{"HOME=" + home + "\n", "LANG=de_DE.UTF-8\n", "TMPDIR=" + f.tmp + "\n", "GIT_TERMINAL_PROMPT=0\n", "PYTHONIOENCODING=utf-8\n", "npm_config_cache=" + filepath.Join(f.cache, "npm") + "\n", "npm_config_userconfig=" + filepath.Join(f.tmp, "npmrc") + "\n", "CI=true\n", "CHIMERA_COMMAND=abc\n", "NODE_OPTIONS=--require=", "PATH="} {
 		if runtime.GOOS != "windows" && !strings.Contains(env, want) {
 			t.Errorf("no %q in\n%s", want, env)
 		}

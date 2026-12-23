@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -753,5 +754,35 @@ func TestOptionsModelIsTheSoonestToAnswer(t *testing.T) {
 	}
 	if _, ok := fastestChatModel([]ModelInfo{{Name: "nomic-embed-text", SizeBytes: 3e8}}); ok {
 		t.Fatal("an embedding model can't read options")
+	}
+}
+
+// A request from a phone has curly quotes and letters like ü in it. A Head gets them as they are, and so does a Python it
+// starts itself, also on a computer that takes a pipe's letters for others (Windows does; here an old locale does).
+func TestAHeadGetsEveryLetter(t *testing.T) {
+	if runtime.GOOS == "windows" || findPython() == "" || !canSandbox() {
+		t.Skip("runs a stand-in Head in a sandbox")
+	}
+	t.Setenv("LC_ALL", "en_US.ISO8859-1")
+	a := NewApp(t.TempDir(), 0, 0, "")
+	writeStandInHead(t, a.dataDir, "reader", `import json, subprocess, sys
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True, "caps": [], "missing": []}))
+    sys.exit(0)
+given = json.load(sys.stdin)["prompt"]
+more = subprocess.run([sys.executable, "-c", "import sys; print(ascii(sys.stdin.read()))"], input=given.encode("utf-8"), stdout=subprocess.PIPE).stdout.decode()
+print(json.dumps({"ok": True, "summary": ascii(given) + " | " + more.strip(), "files": []}))
+`)
+	manifest := filepath.Join(a.dataDir, "plugins", "reader", "plugin.json")
+	b, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, manifest, strings.Replace(string(b), `"entry":`, `"env":["LC_ALL"],"entry":`, 1))
+	a.tools.scan()
+	const said, got = "make “robot” für Zoë", `'make \u201crobot\u201d f\xfcr Zo\xeb'`
+	in, _ := json.Marshal(map[string]any{"prompt": said, "options": map[string]any{}})
+	if res := a.runPlugin(context.Background(), "s1", "reader", in, nil); !res.OK || res.Summary != got+" | "+got {
+		t.Errorf("it got %q (%s)", res.Summary, res.Error)
 	}
 }

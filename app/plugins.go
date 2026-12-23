@@ -284,7 +284,9 @@ func (t *ToolScanner) interpreter(m PluginManifest) (string, []string) {
 	switch strings.ToLower(strings.TrimSpace(m.Interpreter)) {
 	case "", "python", "python3":
 		if p := t.Path("python"); p != "" {
-			return p, []string{"-E", "-s"} // ignore PYTHON* variables and the user's site-packages
+			// Ignore PYTHON* variables and the user's site-packages, and read what Chimera says as the UTF-8 it is:
+			// Python on Windows takes a pipe's letters for the old ones of the person's country.
+			return p, []string{"-E", "-s", "-X", "utf8"}
 		}
 	case "sh":
 		if runtime.GOOS != "windows" {
@@ -474,7 +476,7 @@ func (a *App) headLent(id string) bool {
 // pluginEnv is a bare environment, like a test run's, but with the real home
 // folder (a plugin finds its own runtime there; the sandbox still hides the rest).
 func pluginEnv(m PluginManifest, out, cache, blender, stepID string) []string {
-	env := append([]string{"LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}, torchLimits...)
+	env := append([]string{"LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1", "PYTHONUTF8=1"}, torchLimits...) // (that last one for a Python it starts itself)
 	if h := realHome(); h != "" {
 		env = append(env, "HOME="+h)
 	}
