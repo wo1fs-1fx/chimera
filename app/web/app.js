@@ -4250,7 +4250,8 @@ function syncMark(s, on) {
       s._p = p;
       let i = 0;
       // The first clip starts at once (the reply may not be on the page yet); later ones only while it is.
-      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]).then(() => next(false)); };
+      // With reduced motion each is a still, over at once: one after another they'd never let go of the page.
+      const next = (first) => { if (s._run !== my || (!first && !s.isConnected)) return; const played = p.play(THINK_CLIPS[i++ % THINK_CLIPS.length]); if (!p.reduced) played.then(() => next(false)); };
       next(true);
     }
   }
