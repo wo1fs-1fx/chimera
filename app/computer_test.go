@@ -333,13 +333,19 @@ func TestWhichLinksTheComputerToolOpens(t *testing.T) {
 	if _, _, bad, asked = b.comp("open", "made.html"); bad || len(asked) != 1 || asked[0].Chat != "" || !strings.Contains(asked[0].Lines[1], "can send what's in it anywhere") {
 		t.Fatalf("a page after the web: %+v", asked)
 	}
+	// So is each in an Offline chat: the browser isn't Offline.
+	b.ts.webSeen, b.ts.offline = false, true
+	if _, _, bad, asked = b.comp("open", "https://example.com/plan"); bad || len(asked) != 1 || asked[0].Chat != "" || !strings.Contains(asked[0].Lines[0], "your browser isn't") {
+		t.Fatalf("Offline: %+v", asked)
+	}
+	b.ts.webSeen, b.ts.offline = true, false
 	// Links for an app of their own, and letters, each time with the whole link.
 	for link, title := range map[string]string{"mailto:alex@example.com?body=hi": "Let Fake Flash open a draft in your mail program?", "zoommtg://example.com/join?confno=1": "Let Fake Flash open a zoommtg: link in its app?"} {
 		if _, _, bad, asked = b.comp("open", link); bad || len(asked) != 1 || asked[0].Title != title || asked[0].Code != link || asked[0].Chat != "" {
 			t.Fatalf("%s: %+v", link, asked)
 		}
 	}
-	want := 9
+	want := 10
 	if got := calls(); len(got) != want || got[0] != "open [https://example.com/plan]" || !slices.Contains(got, "open [zoommtg://example.com/join?confno=1]") {
 		t.Fatalf("opened %q", got)
 	}

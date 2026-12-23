@@ -259,6 +259,23 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 			t.Fatalf("after the web: %s\n%+v", res, asked)
 		}
 	}
+	// An Offline chat's commands get no internet: no tick for it, and a yes that had it is no yes here.
+	b.ts.webSeen, b.ts.offline, b.answer, b.ticks = false, true, "chat", map[string]bool{"internet": true}
+	for i, want := range []int{1, 0} {
+		res, _, _, asked := b.runIt("perl ./app.pl")
+		if len(asked) != want || strings.Contains(res, commandOnline) || i == 0 && (len(asked[0].Ticks) != 0 || !slices.Contains(asked[0].Lines, "This chat is Offline, so it gets no internet.")) {
+			t.Fatalf("Offline, time %d: %s\n%+v", i+1, res, asked)
+		}
+	}
+	for range 2 { // it isn't asked for either
+		if res, _, _, _ := b.runIt(`echo "getaddrinfo ENOTFOUND example.com"; exit 1`); !strings.Contains(res, "this chat is Offline (Session, Model), so nothing in it gets any. Go on without it.") || strings.Contains(res, "run the same command again") {
+			t.Fatalf("Offline, one that wants the internet: %s", res)
+		}
+	}
+	if _, _, _, asked := b.runIt(`echo "getaddrinfo ENOTFOUND example.com"; exit 1`); len(asked) != 0 {
+		t.Fatalf("Offline, one that failed for want of it is asked about again: %+v", asked)
+	}
+	b.ts.offline, b.ticks = false, nil
 	// Another chat's model asks for itself.
 	other := b.a.sessions.New()
 	if err := b.a.sessions.Save(other); err != nil {
