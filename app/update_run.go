@@ -39,13 +39,16 @@ var (
 	updateTryMost = 60 * time.Second // for the new build to say which one it is
 )
 
-const updateTries = 3 // how often one order's swap is begun, when something other than the new build cuts it off
+// How often one order's swap is begun, when something other than the new build cuts it off; and how often a
+// build that went back here is tried again because the host asks for it.
+const updateTries = 3
 
 // updateNote is what this computer remembers of its updates over a restart: updates/state.json.
 type updateNote struct {
 	Over     string         `json:"over,omitempty"`      // the order that's done with, one way or the other: it isn't taken up again by itself
 	Status   *UpdateStatus  `json:"status,omitempty"`    // how it ended, when not well
 	Tries    map[string]int `json:"tries,omitempty"`     // by order
+	Backs    map[string]int `json:"backs,omitempty"`     // how often each build didn't come up here, and the one before went back
 	HostTurn string         `json:"host_turn,omitempty"` // "Update all" was pressed here for this build: this computer goes last
 }
 
@@ -244,8 +247,11 @@ func (u *Updater) heard(snap *NetSnapshot) {
 	cfg := u.app.config()
 	u.mu.Lock()
 	u.net, u.hubCan = snap.Network.Update, contains(snap.Network.Can, canUpdate)
-	o, job, leaving := snap.Update, u.job, u.leaving
-	over := o != nil && o.ID == u.note.Over
+	o, job, leaving := snap.Update.clean(), u.job, u.leaving
+	over, backs := o != nil && o.ID == u.note.Over, 0
+	if o != nil {
+		backs = u.note.Backs[o.Built]
+	}
 	started := u.started
 	u.mu.Unlock()
 	if !started || leaving {
@@ -266,6 +272,9 @@ func (u *Updater) heard(snap *NetSnapshot) {
 	case job != nil && (job.hand || job.order == o.ID), over:
 	case cfg.UpdatesOff:
 		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updDeclined})
+	case backs >= updateTries: // whoever asks: every try restarts this computer's Chimera twice
+		u.over(updateJob{order: o.ID, built: o.Built}, UpdateStatus{State: updFailed,
+			Error: fmt.Sprintf("that build went back %d times. To try it once more, press Update on the computer itself.", backs)})
 	default:
 		if job != nil {
 			u.callOff() // a later order takes its place
