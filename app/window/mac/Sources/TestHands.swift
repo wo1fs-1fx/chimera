@@ -200,14 +200,6 @@ enum TestMessages {
     }
 }
 
-/// The right-click menu WebKit would show: kept, and never shown.
+/// The right-click menu WebKit would show (Page.swift).
 @MainActor enum TestMenu { static var last: NSMenu? }
-
-extension PageHost {
-    @objc(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:)
-    func keepMenu(_ webView: WKWebView, menu: NSMenu, element: NSObject, userInfo: NSObject?, completionHandler: @escaping (NSMenu?) -> Void) {
-        TestMenu.last = menu
-        completionHandler(nil)
-    }
-}
 #endif

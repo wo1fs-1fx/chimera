@@ -152,6 +152,21 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// answer to it has two items that do nothing.)
     @objc(_webView:contextMenuDidCreateDownload:) func menuDownload(_ webView: WKWebView, download: WKDownload) { Downloads.take(download, from: self) }
 
+    /// Reload in the right-click menu is the menu bar's: WebKit's own takes the page away without a word about code that
+    /// isn't saved. (The rest of that menu is as WebKit made it.)
+    @objc(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:)
+    func rightClicked(_ webView: WKWebView, menu: NSMenu, element: NSObject, userInfo: NSObject?, completionHandler: @escaping (NSMenu?) -> Void) {
+        if !aside, let item = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierReload" }) {
+            (item.target, item.action) = (NSApp.delegate, #selector(AppDelegate.reload))
+        }
+        #if CHIMERA_TESTS
+        TestMenu.last = menu  // kept, and never shown
+        completionHandler(nil)
+        #else
+        completionHandler(menu)
+        #endif
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded?() }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error) }

@@ -319,7 +319,7 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     print_("What was picked in an older Chimera's page")
     data, home = work + '/picks', work + '/picks-home'
     os.makedirs(data); os.makedirs(home + '/bin')
-    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False, 'auto_help_init': True}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
     with open(home + '/bin/open', 'w') as f: f.write(f'#!/bin/sh\necho "$@" >> {home}/opened\n')
     os.chmod(home + '/bin/open', 0o755)
     subprocess.run([home + '/bin/open', 'first'], stdin=subprocess.DEVNULL, timeout=90)  # the same first look
