@@ -37,6 +37,11 @@ has(h, "1 thing found", "putting it right", "Remus read it through (12 s) and fo
 hasnt(h, "first version");
 h = twinsHTML({ ...base, doing: "runs", turns: [] }, true);
 has(h, "Chimera is running it");
+has(twinsHTML({ ...base, doing: "writes", turns: [{ by: "run" }] }, true), "writing checks");
+const miss = { wrong: "a caught crate lands on the forks: the forks hold 0" }, tried = { by: "tries", right: ["P stops it", "a missed one costs a <b>life</b>"], finds: [miss], out: 1, secs: 16 };
+h = twinsHTML({ ...base, doing: "tries", turns: [{ by: "run" }, tried] }, true);
+has(h, "trying it out", "1 thing found", "Remus tried it out (16 s): 2 of 3 checks came out right, one didn't (1 more couldn't be made):", "the forks hold 0", "Came out right: P stops it · a missed one costs a");
+check(!h.includes("<b>life"), "nor do the checks' names");
 
 // Once it's done, in each way it ends.
 const fixed = { by: "remus", finds: [find, { wrong: "It says <b>nothing</b>" }], fixed: "An empty list gives 0 now.", secs: 40 };
@@ -48,8 +53,23 @@ h = twinsHTML({ ...base, over: "clean", turns: [{ by: "remus", secs: 8 }] }, fal
 has(h, "nothing wrong", "Nothing wrong with it", "read it");
 hasnt(h, "change", "first version", "0 found", "What they found");
 h = twinsHTML({ ...base, over: "broken", back: true, turns: [{ by: "run", finds: [{ wrong: "train is not defined" }], not: "Romulus's changes didn't fit the work, so it stays as it was." }] }, false);
-has(h, "The last change broke what worked, so it was taken back.", "Chimera ran it, and it broke", "train is not defined", "didn't fit the work", "not needed");
+has(h, "The last change made it no better, so it was taken back.", "Chimera ran it, and it broke", "train is not defined", "didn't fit the work", "not needed");
 has(twinsHTML({ ...base, over: "broken", turns: [{ by: "run", finds: [{ wrong: "x" }] }] }, false), "It still breaks.");
+// With checks: what they said, once each however often it came out wrong, and what's still wrong at the end.
+h = twinsHTML({ ...base, over: "turns", wrong: 1, turns: [{ by: "run" }, { ...tried, fixed: "It lands now.", undone: true }, { ...tried, secs: 0 }] }, false);
+has(h, "Romulus: It lands now. That made no difference, so it was taken out again.", "1 thing found", "1 check of Remus's still comes out wrong");
+hasnt(h, "1 change"); // what was taken out isn't counted
+h = twinsHTML({ ...base, over: "clean", first: "was", turns: [{ by: "run" }, { ...tried, fixed: "They land there now." }, { ...tried, finds: [{ wrong: "a caught crate lands on the forks: the forks hold 2" }], fixed: "Once each." }, { by: "tries", right: ["a", "b", "c"] }] }, false);
+has(h, "1 thing found · 2 changes", "tried it out", "All 3 checks came out right.", "Remus tried it out: all 3 checks came out right.", "Romulus: They land there now.", "What they found and changed", "Go back to the first version");
+hasnt(h, "read it", "still come");
+h = twinsHTML({ ...base, over: "clean", turns: [{ by: "run" }, { by: "tries", right: ["a", "b", "c"], secs: 9 }] }, false);
+has(h, "nothing wrong", "What was tried", "Came out right: a · b · c");
+hasnt(h, "found and changed", "first version");
+has(twinsHTML({ ...base, over: "turns", back: true, wrong: 1, turns: [tried] }, false), "The last change made it no better, so it was taken back. 1 check of Remus's still comes out wrong, which can be its own fault.");
+has(twinsHTML({ ...base, over: "stopped", wrong: 2, turns: [tried] }, false), "It was stopped before they were done. 2 checks of Remus's still come out wrong, which can be their own fault.");
+h = twinsHTML({ ...base, over: "clean", turns: [{ by: "run" }, { by: "tries", right: ["a"] }, { by: "remus" }] }, false);
+has(h, "tried and read it", "his check came out right", "Remus read it through and found nothing wrong.");
+has(twinsHTML({ ...base, over: "unread", why: "it stopped", turns: [{ by: "tries", right: ["a"] }] }, false), "tried it out", "Remus couldn't read it: it stopped.");
 has(twinsHTML({ ...base, over: "stopped" }, false), "It was stopped before they were done.");
 has(twinsHTML({ ...base, over: "unread", why: "model runner has unexpectedly stopped" }, false), "Remus couldn't read it: model runner has unexpectedly stopped.", "not read");
 h = twinsHTML({ ...base, over: "kept", turns: [{ by: "remus", finds: [find], not: "Romulus looked at it and left it as it is." }] }, false);

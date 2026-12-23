@@ -312,10 +312,13 @@ A long task needs several computers to be worth it. This is for one computer, or
 
 1. **Romulus writes the reply**, as the chat's model always does.
 2. **Chimera runs it**, if there's something to run. A web page is opened and used for a few seconds in a hidden browser, and a Python or Blender script runs in the sandbox. What breaks goes straight back to Romulus.
-3. **Remus reads it with fresh eyes.** He gets what you asked for and the work itself, not how it came about, and says what's wrong with it: something you asked for that isn't there, a case the code gets wrong, a sum that doesn't come out. Each time he has to quote the line or the words he means. A point that quotes something that isn't there is left out.
-4. **Romulus puts it right**, with a few small changes, and it's run and read once more.
+3. **Remus tries it out.** For a page that does something, and for a Python script, he writes a few short checks of what you asked for: that a caught crate really lands on the forks, that "1h30m" really comes out as 5400 seconds. Chimera runs each of them for real, on the page opened afresh in the hidden browser or beside the script in the sandbox. What comes out wrong goes to Romulus, with what the values in the page or the script were at that moment.
+4. **Or Remus reads it with fresh eyes**, where there's nothing to try out: an answer in words, a page that only shows something, code in another language. He gets what you asked for and the work itself, not how it came about, and says what's wrong with it: something you asked for that isn't there, a case the code gets wrong, a sum that doesn't come out. Each time he has to quote the line or the words he means. A point that quotes something that isn't there is left out.
+5. **Romulus puts it right**, with a few small changes. Then it's run again, and all of Remus's checks with it. That needs no model and takes seconds, so a change that breaks something else shows at once.
 
-Remus reads a reply twice at most, and a change that breaks what worked is taken back. A panel under the reply shows whose turn it is. When they're done, **What they found and changed** in it lists every point and what became of it, and **Go back to the first version** swaps the reply for the one Romulus wrote first (press it again to have the changed one).
+A check can be wrong too. Romulus may say so and put the check right, and then it runs again as he left it: his word alone doesn't settle it. A change that makes no difference is taken out again before he tries something else, so guesses don't pile up, and of all the versions the one that did best stays.
+
+A panel under the reply shows whose turn it is. When they're done, **What they found and changed** in it lists every point, what became of it and which checks came out right. It also says when a check still comes out wrong. **Go back to the first version** swaps the reply for the one Romulus wrote first (press it again to have the changed one).
 
 <p align="center">
   <img src="screenshots/twins.png" width="760" alt="A reply with the Romulus and Remus panel under it: Remus, on another computer, found two faults in a function, and Romulus put both right">
@@ -323,12 +326,12 @@ Remus reads a reply twice at most, and a change that breaks what worked is taken
   <sub>Two computers: a laptop's model wrote the function, and the gaming PC's read it. Remus found two faults, and Romulus put both right.</sub>
 </p>
 
-- **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer, since the reply has to be read and thought about.
+- **On one computer** both are the model that's already loaded, one after the other. Nothing is loaded again and no more memory is used. It does take longer: about two to four minutes for a small game with a 35B model on a Mac Studio.
 - **With two computers** connected, Remus sits on the other one if it's lending a model that thinks, that isn't a small one beside Romulus's, and that isn't at work already. So each computer holds one model. When the other computer wrote the reply, Remus is a model of this one, if one here is up to it.
 - **Offline** keeps both on this computer.
-- **A model with tools, or an engine,** changes its files itself: Remus reads the files it wrote, and its reply goes on from what he found before you get the answer.
+- **A model with tools, or an engine,** changes its files itself: Remus tries out or reads the files it wrote, and its reply goes on from what he found before you get the answer.
 
-A short answer, or a few lines of code, isn't read through. Long tasks have a review of their own, so the switch is away while **Send my messages as long tasks** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
+A short answer isn't gone over. A few lines of Python are only run. Long tasks have a review of their own, so the switch is away while **Send my messages as long tasks** is on. Remus only looks for faults. He gives no opinion on looks or style: in our tests a second model that judged a page's design made it worse, while one that only looked for faults was nearly always right.
 
 ## Heads
 

@@ -42,6 +42,25 @@ func twinLine(finds []twinFind, files bool) string {
 	return s + twinOnlyNew + " If he's wrong about all of it, give your answer again as it was.]"
 }
 
+// twinScriptLine is what it's told when the script in its answer broke as Chimera ran it (twins_run.go).
+func twinScriptLine(r twinRun) string {
+	s := twinLineMark + r.what + "\n\n" + strings.TrimSpace(r.ask+" Give your whole answer again with that put right") + twinOnlyNew
+	if r.mayBe {
+		s += " If the script is right to stop there, give your answer again as it was."
+	}
+	return s + "]"
+}
+
+// twinTriedLine is what it's told of Remus's checks that came out wrong (twins_try.go). files: what they're about is in
+// files it wrote.
+func twinTriedLine(wrong []twinCheck, ran int, page, files bool) string {
+	then := " Then give your whole answer again"
+	if files {
+		then = " Do it with your tools and see that it works, then give your answer again, whole"
+	}
+	return twinLineMark + triedWhat(wrong, ran, page) + "\n\n" + triedAsk(page, false, mostWrong(len(wrong), ran)) + then + twinOnlyNew + " If every one of the checks is wrong, give your answer again as it was.]"
+}
+
 // twinPlayLine is what it's told when the page it wrote (rel; "": in its answer) broke as Chimera played it.
 func twinPlayLine(rel string, faults []twinFind, played string) string {
 	page, then := "the page in your answer", " Find what causes it, put that right, and give your whole answer again with it"
@@ -145,8 +164,10 @@ func checkedSince(rounds []ToolRound, rel string) (ok bool) {
 func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Context, string, []ToolRound, string, int, twinOnce) string {
 	var t *twins
 	from, was := 0, ""    // the rounds before the newest turn, and the answer then
-	var played []twinFind // what went wrong the last time Chimera played its page
+	var played []twinFind // what went wrong the last time Chimera played its page, or ran its script
 	files := false        // the newest turn was about files
+	pageRel := ""         // the page they're about
+	var broke []twinFind  // and which of Remus's checks came out wrong the last time
 	return func(ctx context.Context, folder string, rounds []ToolRound, answer string, room int, self twinOnce) string {
 		_, _, wrote := gen.Snapshot()
 		sess, err := g.app.sessions.Get(gen.sessionID)
@@ -161,7 +182,7 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 			case !files && strings.TrimSpace(answer) != was:
 				t.last().Fixed = "He wrote his answer anew."
 			default:
-				t.last().Not = "Romulus looked at it and left it as it is."
+				t.last().Not = twinLeftIt
 				t.over("kept", "")
 				return ""
 			}
@@ -205,37 +226,53 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 		page, rel := "", ""
 		if len(rels) == 0 {
 			page, _ = pageInReply(answer)
-		} else if i := slices.IndexFunc(rels, func(r string) bool { return isPageFile(r) && !strings.Contains(r, "/") }); i >= 0 && !checkedSince(rounds, rels[i]) {
-			if b, err := readInside(folder, rels[i]); err == nil {
-				page, rel = string(b), rels[i]
+		} else {
+			if i := slices.IndexFunc(rels, func(r string) bool { return isPageFile(r) && !strings.Contains(r, "/") }); i >= 0 {
+				pageRel = rels[i]
+			}
+			if b, err := readInside(folder, pageRel); pageRel != "" && err == nil {
+				page, rel = string(b), pageRel
 			}
 		}
-		if page != "" && runsCode(page) && t.mends < twinMends {
+		read := append([]SessionMessage{{Rounds: rounds}}, sess.Messages...)
+		held := readTheWeb(read) || readPast(read)
+		var r twinRun
+		line := ""
+		switch {
+		case t.mends == twinMends:
+		case page != "" && runsCode(page):
+			if rel != "" && checkedSince(rounds, rel) {
+				r.ran = true
+				break
+			}
 			t.doing("runs", "Playing the page he wrote in a hidden Chrome…")
-			read := append([]SessionMessage{{Rounds: rounds}}, sess.Messages...)
-			pc := twinPlay(ctx, page, folder, readTheWeb(read) || readPast(read))
-			var faults []twinFind
-			if pc.Why == "" && !pc.OK {
-				for _, s := range pc.Problems[:min(len(pc.Problems), twinFinds)] {
-					faults = append(faults, twinFind{Wrong: s})
-				}
-			}
+			pc := twinPlay(ctx, page, folder, held)
 			switch {
-			case ctx.Err() != nil:
-				t.over("stopped", "")
-				return ""
-			case len(faults) > 0 && slices.Equal(faults, played):
-				t.over("broken", "")
-				return ""
-			case len(faults) > 0:
-				played = faults
-				t.add("run", faults, 0)
-				return goOn(twinPlayLine(rel, faults, pc.Played))
+			case pc.Why != "":
+			case pc.OK:
+				r.ran, r.shown = true, "When Chimera opened the page in a hidden browser and used it for a few seconds"+inBrackets(pc.Played)+", nothing went wrong."
+			default:
+				for _, s := range pc.Problems[:min(len(pc.Problems), twinFinds)] {
+					r.faults = append(r.faults, twinFind{Wrong: s})
+				}
+				line = twinPlayLine(rel, r.faults, pc.Played)
 			}
+		case page == "" && len(rels) == 0: // a script in its answer
+			r = g.app.scriptRun(ctx, t.asked, answer, func(s string) { t.doing("runs", s) })
+			line = twinScriptLine(r)
 		}
-		if !t.mayRead() || t.mends == twinMends {
-			t.over("turns", "")
+		t.ran = r.shown
+		switch {
+		case ctx.Err() != nil:
+			t.over("stopped", "")
 			return ""
+		case len(r.faults) > 0 && slices.Equal(r.faults, played):
+			t.over("broken", "")
+			return ""
+		case len(r.faults) > 0:
+			played = r.faults
+			t.add("run", r.faults, 0)
+			return goOn(line)
 		}
 		once := self
 		if !req.Offline {
@@ -249,6 +286,39 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 				t.work.Remus = twinWho{Model: m.Name, Device: d.Name}
 				once = g.app.askOn(d, m, "A reply on "+g.app.config().DeviceName+", read through by Remus")
 			}
+		}
+		// It runs: Remus tries it out, when it's a page or a script to test.
+		text, isPage := page, page != "" && (p.page || len(rels) > 0 && inlineScript(page) >= twinScript || t.checks != "")
+		if !isPage && len(rels) == 0 {
+			text, isPage = twinTriable(answer, p)
+		}
+		if text != "" && r.ran && (isPage || page == "") {
+			wrong, tried := t.tries(ctx, p, once, func(ctx context.Context, code string) ([]twinCheck, string) {
+				if isPage {
+					return pageChecks(ctx, code, text, folder, held)
+				}
+				return g.app.scriptChecks(ctx, code, text)
+			})
+			finds := checkFinds(wrong)
+			t.work.Wrong = len(wrong)
+			switch {
+			case ctx.Err() != nil:
+				t.over("stopped", "")
+				return ""
+			case len(wrong) > 0 && (t.mends == twinMends || slices.EqualFunc(finds, broke, func(a, b twinFind) bool { return checkOf(a) == checkOf(b) })):
+				t.over("turns", "") // he's been at these, or at enough
+				return ""
+			case len(wrong) > 0:
+				broke = finds
+				return goOn(twinTriedLine(wrong, t.tried, isPage, len(rels) > 0))
+			case tried && t.tried >= twinChecksDo:
+				t.over("clean", "")
+				return ""
+			}
+		}
+		if !t.mayRead() || t.mends == twinMends {
+			t.over("turns", "")
+			return ""
 		}
 		finds, over, why := t.remusReads(ctx, p, once)
 		if over != "" {
@@ -299,7 +369,7 @@ func (s EngineSpec) thinkALittle() string {
 
 // askAside asks a reply's own server one thing in a request of its own, while the reply waits for its next round.
 func (m *EngineManager) askAside(e *engine, spec EngineSpec, window int, adopted bool) twinOnce {
-	return func(ctx context.Context, prompt string, think bool, room int, emit func(genEvent)) (int, string, string) {
+	return func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (int, string, string) {
 		if room = min(room, window-estimateTokens(prompt)-512); room < 1024 {
 			return 0, "", "it's too long for " + spec.Name + "'s window"
 		}
@@ -309,7 +379,7 @@ func (m *EngineManager) askAside(e *engine, spec EngineSpec, window int, adopted
 			body["model"] = spec.ModelName
 		}
 		level := "off"
-		if think {
+		if how == twinThinking {
 			level = spec.thinkALittle()
 		}
 		spec.thinkingFields(level, body)

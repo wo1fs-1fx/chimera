@@ -22,6 +22,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"regexp"
@@ -32,7 +33,7 @@ import (
 
 const (
 	twinReads  = 2       // times Remus reads a reply's work
-	twinMends  = 4       // times Romulus goes back to it, what Chimera's own run found included
+	twinMends  = 6       // times Romulus goes back to it, what Chimera's own run found included
 	twinFinds  = 8       // finds he gets at a time
 	twinWords  = 900     // characters: an answer in words alone that's shorter has nobody read it through
 	twinCode   = 15      // lines: nor has less code than that
@@ -42,6 +43,7 @@ const (
 	twinThinks = 8_192   // tokens Remus may think,
 	twinSays   = 2_048   // and what he found may take
 	twinRoom   = 6_144   // tokens for one of Romulus's answers: a few edits
+	twinMulls  = 4_096   // tokens he may think before one, when he thinks
 	twinShort  = 8_000   // tokens of chat that go with the work back to Romulus; of a longer one, only what was asked
 )
 
@@ -57,10 +59,11 @@ type TwinWork struct {
 	Romulus twinWho    `json:"romulus"`
 	Remus   twinWho    `json:"remus"`
 	Turns   []twinTurn `json:"turns,omitempty"`
-	Doing   string     `json:"doing,omitempty"` // while they're at it: runs, reads or fixes
+	Doing   string     `json:"doing,omitempty"` // while they're at it: runs, writes (Remus his checks), tries, reads or fixes
 	Over    string     `json:"over,omitempty"`  // how it ended: clean, turns, kept, broken, stopped or unread
 	Why     string     `json:"why,omitempty"`   // and why Remus couldn't read it
-	Back    bool       `json:"back,omitempty"`  // the last change broke what worked, and was taken back
+	Back    bool       `json:"back,omitempty"`  // the last change made it no better, and was taken back
+	Wrong   int        `json:"wrong,omitempty"` // how many of Remus's checks still come out wrong
 	Secs    float64    `json:"secs,omitempty"`
 	Tokens  int        `json:"tokens,omitempty"`
 	// First is the reply as Romulus wrote it first, when it has changed since, and Check how that one's page ran.
@@ -78,12 +81,15 @@ type twinWho struct {
 
 // twinTurn is one time the work was gone over, and what became of it.
 type twinTurn struct {
-	By    string     `json:"by"` // "run": Chimera ran it; "remus": he read it
+	By    string     `json:"by"`              // "run": Chimera ran it; "tries": it ran Remus's checks; "remus": he read it
+	Right []string   `json:"right,omitempty"` // which of his checks came out right
 	Finds []twinFind `json:"finds,omitempty"`
-	Out   int        `json:"out,omitempty"`   // finds left out, since what they quote isn't there
+	Out   int        `json:"out,omitempty"`   // finds left out, since what they quote isn't there; or checks that couldn't be made
 	Fixed string     `json:"fixed,omitempty"` // what Romulus says he changed
 	Not   string     `json:"not,omitempty"`   // or why he changed nothing
 	Secs  float64    `json:"secs,omitempty"`
+	// Undone: what he changed made no difference, and was taken out again.
+	Undone bool `json:"undone,omitempty"`
 }
 
 type twinFind struct {
@@ -191,12 +197,28 @@ and got the answer below. You didn't write it. Go through it once, line by line,
 
 Not taste, not style, not what could be added, and nothing you aren't sure of: an answer with nothing wrong is common, and then the list is empty. The surest first, six at most. Give each as: the words it's about, copied word for word (up to 25 words; for something that's missing, the words that asked for it), what's wrong, and what it should be. Answer with a JSON list and nothing else: [{"quote": "", "wrong": "", "fix": ""}]`
 
+// askedShort is what was asked for, at a length that leaves room for the work: how it began says what it is, how it ends
+// what's wanted now.
+func askedShort(asked string) string {
+	if len(asked) > codeAskedMost {
+		return strings.ToValidUTF8(asked[:codeAskedMost*3/4], "") + "\n…\n" + strings.ToValidUTF8(asked[len(asked)-codeAskedMost/4:], "")
+	}
+	return asked
+}
+
+func filesShown(files []codeFile) string {
+	var b strings.Builder
+	for _, f := range files {
+		fence := tickFence(f.Text)
+		fmt.Fprintf(&b, "\n\nThe file `%s`:\n%s\n%s\n%s", f.Name, fence, strings.TrimRight(f.Text, "\n"), fence)
+	}
+	return b.String()
+}
+
 // twinPrompt is what Remus is asked about a piece: what the person asked for (asked), what the answer was given
 // to go by besides (near), and what he found before.
 func twinPrompt(p twinPiece, asked, near string, before []twinFind) string {
-	if len(asked) > codeAskedMost { // how it began says what it is, how it ends what's wanted now
-		asked = strings.ToValidUTF8(asked[:codeAskedMost*3/4], "") + "\n…\n" + strings.ToValidUTF8(asked[len(asked)-codeAskedMost/4:], "")
-	}
+	asked = askedShort(asked)
 	var b strings.Builder
 	switch {
 	case p.page:
@@ -218,10 +240,7 @@ func twinPrompt(p twinPiece, asked, near string, before []twinFind) string {
 			b.WriteString("\n- " + clipped(firstOf(f.Quote, f.Wrong)) + ": " + shortLine(f.Wrong, 160))
 		}
 	}
-	for _, f := range p.files {
-		fence := tickFence(f.Text)
-		fmt.Fprintf(&b, "\n\nThe file `%s`:\n%s\n%s\n%s", f.Name, fence, strings.TrimRight(f.Text, "\n"), fence)
-	}
+	b.WriteString(filesShown(p.files))
 	if p.text != "" {
 		fence := tickFence(p.text)
 		fmt.Fprintf(&b, "\n\nThe answer:\n%s\n%s\n%s", fence, strings.TrimSpace(p.text), fence)
@@ -273,20 +292,50 @@ func twinFound(answer string, p twinPiece, asked string, before []twinFind) (fin
 	return finds, out, true
 }
 
-// twinOnce asks a model one thing in a request of its own, with a little thinking or none. room is what it may
-// write. It gives the tokens it wrote, how it ended ("length": out of room), and why there's no answer.
-type twinOnce func(ctx context.Context, prompt string, think bool, room int, emit func(genEvent)) (tokens int, ended, why string)
+// twinListForm is the form of Remus's answers. A model in Ollama is held to it when it doesn't think: told to answer
+// from what it had thought, one went on in prose and gave no list (Dec 23 2026, the first real runs).
+var twinListForm = json.RawMessage(`{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"quote":{"type":"string"},"happens":{"type":"string"},"wrong":{"type":"string"},"fix":{"type":"string"}},"required":["fix"]}}`)
 
-// remusAnswers puts a question to Remus. When he has only thought until his room or his time was up, he answers
-// from that thinking, as a job does (job_think.go).
-func remusAnswers(ctx context.Context, prompt string, once twinOnce) (answer string, tokens int, why string) {
+// twinForm is that, for a request at this level of thinking to a model that's an engine or not.
+func twinForm(how twinWay, level string, engine bool) json.RawMessage {
+	if how != twinAList || engine || level != "" && level != "off" {
+		return nil
+	}
+	return twinListForm
+}
+
+// level is the thinking to ask a model for.
+func (h twinWay) level() string { return map[bool]string{true: "low", false: "off"}[h == twinThinking] }
+
+// twinListAgain asks for an answer that was no list as one.
+const twinListAgain = "\n\n[Chimera: this is what you answered. It has to be the JSON list the job asks for and nothing else, so give what it says is wrong as that list, each with its code or words copied word for word. What you weren't sure of stays out; if nothing's wrong, the list is empty.]\n\n"
+
+// twinWay is how Remus answers: after a little thinking, at once, or at once with a list (twinListForm).
+type twinWay int
+
+const (
+	twinThinking twinWay = iota
+	twinAtOnce
+	twinAList
+)
+
+// twinOnce asks a model one thing in a request of its own. room is what it may write. It gives the tokens it wrote, how it ended ("length": out of room), and why there's no answer.
+type twinOnce func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (tokens int, ended, why string)
+
+// thinkThenSay asks a model something it may think about first, for thinks tokens or twinThinkTime at most. One that has
+// only thought by then answers from that thinking, as a job does (job_think.go), in the way then. cut: its answer ran
+// out of room.
+func thinkThenSay(ctx context.Context, prompt string, once twinOnce, thinks, says int, then twinWay) (answer string, tokens int, cut bool, why string) {
 	var text, thought strings.Builder
-	ask := func(prompt string, think bool, room int) (string, string) {
+	ask := func(prompt string, how twinWay, room int) (ended, why string) {
 		text.Reset()
 		c, stop := context.WithCancel(ctx)
 		defer stop()
-		began, late := time.Now(), false
-		n, ended, why := once(c, prompt, think, room, func(ev genEvent) {
+		began, enough := time.Now(), ""
+		n, ended, why := once(c, prompt, how, room, func(ev genEvent) {
+			if enough != "" {
+				return // it's being stopped
+			}
 			switch ev.Type {
 			case "requeued":
 				text.Reset()
@@ -297,36 +346,43 @@ func remusAnswers(ctx context.Context, prompt string, once twinOnce) (answer str
 				fallthrough
 			case "delta":
 				text.WriteString(ev.Content)
-				if think {
-					thought.WriteString(ev.Thinking)
+				if how != twinThinking {
+					return
 				}
-				if think && !late && time.Since(began) > twinThinkTime && strings.TrimSpace(text.String()) == "" {
-					late = true
+				thought.WriteString(ev.Thinking)
+				if strings.TrimSpace(text.String()) != "" {
+					return
+				}
+				if time.Since(began) > twinThinkTime {
+					enough = thoughtTime
+				} else if thought.Len() > thinks*4 {
+					enough = thoughtRoom
+				}
+				if enough != "" {
 					stop()
 				}
 			}
 		})
+		if enough != "" && ctx.Err() == nil {
+			tokens += max(n, estimateTokens(thought.String()))
+			return enough, ""
+		}
 		tokens += n
-		if late && ctx.Err() == nil {
-			return thoughtTime, ""
-		}
-		if why == "" && ended == "length" {
-			return thoughtRoom, ""
-		}
-		return "", why
+		return ended, why
 	}
-	ended, why := ask(prompt, true, twinThinks+twinSays)
+	ended, why := ask(prompt, twinThinking, thinks+says)
 	if answer = strings.TrimSpace(text.String()); answer != "" || why != "" || ctx.Err() != nil {
-		return answer, tokens, why
+		return answer, tokens, ended == "length", why
 	}
 	if estimateTokens(thought.String()) < jobCarryLeast {
-		return "", tokens, "he gave no answer"
+		return "", tokens, false, "he gave no answer"
 	}
-	_, why = ask(prompt+"\n\n"+jobCarryLine(thought.String(), firstOf(ended, thoughtEnd), twinThinkTime, twinThinks), false, twinSays)
+	ended = map[string]string{"length": thoughtRoom, thoughtRoom: thoughtRoom, thoughtTime: thoughtTime}[ended]
+	ended, why = ask(prompt+"\n\n"+jobCarryLine(thought.String(), firstOf(ended, thoughtEnd), twinThinkTime, thinks), then, says)
 	if answer = strings.TrimSpace(text.String()); answer == "" && why == "" {
 		why = "he gave no answer"
 	}
-	return answer, tokens, why
+	return answer, tokens, ended == "length", why
 }
 
 // ---------- a reply's two ----------
@@ -335,6 +391,7 @@ func remusAnswers(ctx context.Context, prompt string, once twinOnce) (answer str
 type twins struct {
 	asked string // what the person asked for, in their words
 	near  string // and what else the answer was given to go by
+	ran   string // what came of it when Chimera ran it, as Remus is told
 	show  func(TwinWork)
 	say   func(string) // the status line
 
@@ -344,6 +401,11 @@ type twins struct {
 	reads int
 	mends int
 	given []twinFind // what Remus gave before
+
+	checks string          // what he wrote to try it out with (twins_try.go),
+	noTry  bool            // or he wrote none that can be run
+	went   map[string]bool // how the others came out the last time,
+	tried  int             // and how many those were
 }
 
 func (t *twins) doing(what, status string) {
@@ -388,7 +450,8 @@ func (t *twins) remusReads(ctx context.Context, p twinPiece, once twinOnce) (fin
 	t.reads++
 	t.turn = time.Now()
 	t.doing("reads", "Remus is reading it through with fresh eyes…")
-	answer, tokens, why := remusAnswers(ctx, twinPrompt(p, t.asked, t.near, t.given), once)
+	prompt := twinPrompt(p, t.asked, strings.TrimSpace(t.near+"\n\n"+t.ran), t.given)
+	answer, tokens, _, why := thinkThenSay(ctx, prompt, once, twinThinks, twinSays, twinAList)
 	t.work.Tokens += tokens
 	switch {
 	case ctx.Err() != nil:
@@ -397,6 +460,25 @@ func (t *twins) remusReads(ctx context.Context, p twinPiece, once twinOnce) (fin
 		return nil, "unread", strings.TrimSuffix(why, ".")
 	}
 	finds, out, ok := twinFound(answer, p, t.asked, t.given)
+	if !ok { // minutes of reading aren't lost for the way it's written
+		log.Printf("twins: Remus's answer was no list, so he's asked for it as one: %s", shortLine(answer, 300))
+		var again strings.Builder
+		n, _, why := once(ctx, prompt+twinListAgain+outBlock(answer, twinSays*4), twinAList, twinSays, func(ev genEvent) {
+			switch ev.Type {
+			case "requeued", "replay":
+				again.Reset()
+			}
+			again.WriteString(ev.Content)
+		})
+		t.work.Tokens += n
+		if ctx.Err() != nil {
+			return nil, "stopped", ""
+		}
+		if why == "" {
+			answer = again.String()
+			finds, out, ok = twinFound(answer, p, t.asked, t.given)
+		}
+	}
 	if !ok {
 		log.Printf("twins: an answer of Remus's couldn't be read: %s", shortLine(answer, 300))
 		return nil, "unread", "his answer couldn't be read"
@@ -465,6 +547,15 @@ func twinAsked(s *Session, genID string, words bool) (asked, near string) {
 
 var twinNothingRe = regexp.MustCompile(`(?i)^\W*nothing\W*$`)
 
+// twinLeftIt is what's said when that was his answer.
+const twinLeftIt = "Romulus looked at it and left it as it is."
+
+// Or his answer held nothing that could go in.
+const (
+	twinNoFit  = "Romulus's changes didn't fit the work, so it stays as it was."
+	twinNoRoom = "Romulus ran out of room before he was done, so it stays as it was."
+)
+
 // findsList is finds as a list for Romulus.
 func findsList(finds []twinFind) string {
 	var b strings.Builder
@@ -516,7 +607,7 @@ func twinMended(content, answer string, whole bool) (next, said string, ok bool)
 	if answer == "" || twinNothingRe.MatchString(answer) {
 		return "", "", false
 	}
-	if whole {
+	if whole && !pageMarkAnyRe.MatchString(answer) { // (he may give edits all the same)
 		if len(answer)*5 < len(content)*2 || answer == strings.TrimSpace(content) { // hardly any of it, or no change
 			return "", "", false
 		}
@@ -529,7 +620,7 @@ func twinMended(content, answer string, whole bool) (next, said string, ok bool)
 	if i := strings.Index(said, "```"); i >= 0 {
 		said = said[:i]
 	}
-	said = shortLine(strings.TrimSpace(said), 300)
+	said = saidShort(said)
 	if page, from, to, isPage := pageBlock(content); isPage {
 		if now, did := mendedPage(page, answer); did && now != page {
 			return content[:from] + strings.Replace(content[from:to], page, now, 1) + content[to:], said, true
@@ -545,6 +636,22 @@ func twinMended(content, answer string, whole bool) (next, said string, ok bool)
 		return withScript(content, was[0], dedent(is[0].Body)), said, true
 	}
 	return "", said, false
+}
+
+// saidShort is what he says of his changes, for the panel: all of it when that's short, else the paragraph he ends on,
+// which sums up what he had gone through.
+func saidShort(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "**", ""))
+	if len(s) > 300 {
+		last := ""
+		for _, p := range strings.Split(s, "\n\n") {
+			if p = strings.Trim(p, "-#* \n"); len(p) >= 20 {
+				last = p
+			}
+		}
+		s = firstOf(last, s)
+	}
+	return shortLine(s, 300)
 }
 
 func closedBlocks(s string) []codeBlock {
@@ -604,9 +711,27 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 	content, thinking, wrote := gen.Snapshot()
 	first, p := content, twinPieceOf(content)
 	sess, err := g.app.sessions.Get(gen.sessionID)
-	if err != nil || p.empty() || wrote.Model == "" {
+	if err != nil || wrote.Model == "" {
 		return
 	}
+	var ran *twinRun // how the version there is now ran, once it has
+	if p.empty() {   // too little to read through; but running a script costs nothing, and one that breaks is to be put right
+		asked, _ := twinAsked(sess, gen.id, false)
+		r := g.app.scriptRun(ctx, asked, content, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) })
+		if len(r.faults) == 0 || ctx.Err() != nil {
+			return
+		}
+		ran = &r
+	}
+	short := ran != nil
+	pieceOf := func(s string) twinPiece {
+		p := twinPieceOf(s)
+		if _, script, _ := pickScript(map[string]bool{"blender": true, "code": true, "general": true}, s); short && p.empty() && script != "" {
+			p.files = []codeFile{{"the code", script}} // what he puts right in it are edits all the same
+		}
+		return p
+	}
+	p = pieceOf(content)
 	cfg := g.app.config()
 	local := wrote.Local || wrote.Device == cfg.DeviceID
 	target := ""
@@ -623,14 +748,14 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 
 	// Remus: another computer's model; or, when another computer wrote it, one of this one's; or the one that wrote it.
 	need := p.size()/3 + len(t.asked+t.near)/3 + 1500 + twinThinks + twinSays
-	once := g.askSelf(gen, req, whose)
+	once := g.askSelf(gen, req, whose, m.Engine)
 	// In an open network, what this computer wrote is read only by the person's own.
 	if d, his, ok := g.app.remusElsewhere(req.Private || local && cfg.AutoJoin, wrote.Device, m.ParamsB, need); ok && !req.Offline {
 		t.work.Remus = twinWho{Model: his.Name, Device: d.Name}
 		once = g.app.askOn(d, his, "A reply on "+cfg.DeviceName+", read through by Remus")
 	} else if his, ok := g.app.remusHere(m.ParamsB, need); ok && !local {
 		t.work.Remus = twinWho{Model: his.Name}
-		once = g.askSelf(gen, req, chatReq{Model: his.Name, Here: true})
+		once = g.askSelf(gen, req, chatReq{Model: his.Name, Here: true}, false)
 	}
 
 	gen.mu.Lock()
@@ -638,60 +763,171 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 	gen.mu.Unlock()
 	playedFirst := played
 	put := func(s string) {
-		content, p = s, twinPieceOf(s)
+		content, p, ran = s, pieceOf(s), nil
 		gen.emit(genEvent{Type: "replay", Content: s, Thinking: thinking})
 	}
-	good, goodPlay := "", (*PageCheck)(nil) // the newest version that ran, or that has nothing to run
-	var broke []twinFind
-	// round is one go at it: run, read when it runs, and mended. It says how it all ended ("": it goes on).
+	// The version that did best: it ran, and the fewest of Remus's checks came out wrong on it.
+	good, goodPlay, fewest := "", (*PageCheck)(nil), 0
+	var broke, meant []twinFind // what went wrong the last time; and what Romulus says is as it should be
+	same := 0                   // times it went wrong the same way in a row,
+	againFor := ""              // and what he's told of his last answer to that
+	// The work before his last change, with what he had been told of it and what he changed, while it isn't known whether
+	// that helped.
+	var last struct {
+		content, told, edits string
+		played               *PageCheck
+	}
+	// undo takes that change out again. It made no difference, and guesses mustn't pile up: in a real run (Dec 23 2026) a
+	// wrong one stayed in beside the change that did it.
+	undo := func() {
+		if last.content == "" {
+			return
+		}
+		for i := len(t.work.Turns) - 1; i >= 0; i-- {
+			if x := &t.work.Turns[i]; x.Fixed != "" {
+				x.Undone = true
+				break
+			}
+		}
+		if good == content {
+			good, goodPlay = last.content, last.played
+		}
+		r := ran
+		put(last.content)
+		if ran, played, last.content = r, last.played, ""; played != nil {
+			gen.emit(genEvent{Type: "page_check", PageCheck: played})
+		}
+	}
+	folder, held := sess.Folder, func() bool { return played != nil && played.Held }
+	try := func(ctx context.Context, code string) ([]twinCheck, string) {
+		text, page := twinTriable(content, p)
+		if page {
+			return pageChecks(ctx, code, text, folder, held())
+		}
+		return g.app.scriptChecks(ctx, code, text)
+	}
+	// round is one go at it: it's run, then tried out with Remus's checks or read by him, and mended. It says how it all
+	// ended ("": it goes on).
 	round := func() string {
 		t.turn = time.Now()
-		if len(t.work.Turns) > 0 {
-			t.doing("runs", "")
-			played = g.playReply(ctx, gen)
+		if ran == nil {
+			if len(t.work.Turns) > 0 {
+				t.doing("runs", "")
+				played = g.playReply(ctx, gen)
+			}
+			r := g.twinFaults(ctx, t, content, played) // what breaks is a fact, and goes first
+			ran = &r
 		}
-		faults, told, ran := g.twinFaults(ctx, t, content, played) // what breaks is a fact, and goes first
+		r := *ran
+		if slices.EqualFunc(r.faults, meant, func(a, b twinFind) bool { return a.Wrong == b.Wrong }) { // (its line may have moved)
+			r.faults = nil
+		}
+		faults, told := r.faults, r.told()
+		var wrong []twinCheck
 		doing := "It broke when Chimera ran it: Romulus is putting it right…"
 		switch {
 		case ctx.Err() != nil:
 			return "stopped"
-		case len(faults) > 0 && slices.Equal(faults, broke):
-			return "broken" // the same again: another try won't mend it
 		case len(faults) > 0:
-			broke = faults
+			if same == 2 && slices.Equal(faults, broke) { // the same for the third time: another try won't mend it
+				undo()
+				return "broken"
+			}
 			t.add("run", faults, 0)
 		default:
-			good, goodPlay = content, played
-			if ran && len(t.work.Turns) == 0 {
+			if r.ran && len(t.work.Turns) == 0 {
 				t.add("run", nil, 0)
 			}
-			if !t.mayRead() {
+			text, page := twinTriable(content, p)
+			tried := false
+			if text != "" && r.ran && !short {
+				wrong, tried = t.tries(ctx, p, once, try)
+			}
+			if ctx.Err() != nil {
+				return "stopped"
+			}
+			if good == "" || len(wrong) <= fewest { // of two as good, the newer: he changed it for a reason
+				good, goodPlay, fewest = content, played, len(wrong)
+			}
+			switch {
+			case len(wrong) > 0:
+				faults = checkFinds(wrong)
+				told = triedWhat(wrong, t.tried, page) + "\n\n" + triedAsk(page, !mostWrong(len(wrong), t.tried), mostWrong(len(wrong), t.tried)) + "\n\n"
+				doing = plural(len(wrong), "check") + " of Remus's came out wrong: Romulus is looking into it…"
+			case tried && t.tried >= twinChecksDo, short: // it does what was asked for; or it runs now, and there's too little of it to read
+				return "clean"
+			case !t.mayRead():
 				return "turns"
+			default:
+				t.ran = r.shown
+				finds, over, why := t.remusReads(ctx, p, once)
+				if over != "" {
+					t.work.Why = why
+					return over
+				}
+				told = twinTold(finds, len(p.files) > 0 || p.site)
+				doing = "Remus found " + plural(len(finds), "thing") + ": Romulus is putting right what he's right about…"
 			}
-			finds, over, why := t.remusReads(ctx, p, once)
-			if over != "" {
-				t.work.Why = why
-				return over
-			}
-			told = twinTold(finds, len(p.files) > 0 || p.site)
-			doing = "Remus found " + plural(len(finds), "thing") + ": Romulus is putting right what he's right about…"
 		}
-		ends := map[bool]string{true: "broken", false: "turns"}[len(faults) > 0]
+		again := "" // his last answer was for this, and didn't do it: he's told so, and may think now
+		if len(faults) > 0 {
+			if slices.EqualFunc(faults, broke, func(a, b twinFind) bool { return a == b || len(wrong) > 0 && checkOf(a) == checkOf(b) }) {
+				same++
+			} else {
+				same = 1
+			}
+			if broke = faults; same > 1 {
+				if again = againFor; last.content != "" {
+					again += twinInVain(again, last.edits)
+					told = firstOf(last.told, told)
+					undo()
+				}
+			}
+			if same > 2 {
+				return "turns" // the same checks for the third time: they, or the work, stay wrong
+			}
+		}
 		if t.mends == twinMends || time.Since(t.began) > twinTime {
-			return ends
+			return map[bool]string{true: "broken", false: "turns"}[len(faults) > 0 && len(wrong) == 0]
 		}
 		t.mends++
 		t.doing("fixes", doing)
-		next, said, why, tokens := g.romulusMends(ctx, gen, whose, sreq, t.asked, content, told, p)
-		t.work.Tokens += tokens
+		checks := ""
+		if len(wrong) > 0 && !mostWrong(len(wrong), t.tried) { // when it's most of them he'd rather call them all wrong than look
+			checks = t.checks
+		}
+		last.content = ""
+		he := g.romulusMends(ctx, gen, whose, sreq, t.asked, content, told, p, again, &checks, wrong)
+		next, said, why := he.next, he.said, he.why
+		t.work.Tokens += he.tokens
+		againFor = twinAgain
+		if checks != "" && checks != t.checks && ctx.Err() == nil { // he put a check right: it says itself whether it is now
+			t.checks, fewest, againFor = checks, twinChecksMost, twinCheckAgain
+			told, he.edits = "", "" // (of the check as it was)
+			if next == "" {
+				t.last().Fixed = firstOf(said, "He put a check right.")
+				return ""
+			}
+		}
 		switch {
 		case ctx.Err() != nil:
 			return "stopped"
+		case next == "" && len(faults) > 0 && len(wrong) == 0 && r.mayBe && why == twinLeftIt:
+			meant, t.last().Not = faults, "Romulus says it's right to stop there."
+			return ""
+		case next == "" && len(faults) > 0 && same < 2 && (why == twinNoFit || why == twinNoRoom || why == twinLeftIt && mostWrong(len(wrong), t.tried)): // nothing has changed: once more, and now he may think
+			t.last().Not, againFor = why, twinUnfitAgain
+			return ""
+		case next == "" && len(wrong) > 0 && why == twinLeftIt: // the checks were wrong, he says: that's the end of those
+			t.last().Not = "Romulus says " + map[bool]string{true: "that check is", false: "those checks are"}[len(wrong) == 1] + " wrong, and the work is right" + map[bool]string{true: ".", false: ": " + said}[said == ""]
+			good, fewest = content, 0
+			return map[bool]string{true: "clean", false: "kept"}[t.tried-len(wrong) >= twinChecksDo]
 		case next == "":
 			t.last().Not = why
-			return map[bool]string{true: "broken", false: "kept"}[len(faults) > 0]
+			return map[bool]string{true: "broken", false: "kept"}[len(faults) > 0 && len(wrong) == 0]
 		}
 		t.last().Fixed = firstOf(said, "He put it right.")
+		last.content, last.told, last.edits, last.played = content, told, he.edits, played
 		put(next)
 		return ""
 	}
@@ -706,6 +942,7 @@ func (g *GenManager) twinTurns(ctx context.Context, gen *generation, req chatReq
 			gen.emit(genEvent{Type: "page_check", PageCheck: goodPlay})
 		}
 	}
+	t.work.Wrong = fewest
 	if content != first {
 		t.work.First, t.work.Check = first, playedFirst
 		if gen.edit != nil { // what later turns send of it is the page as it is now (page_edit.go)
@@ -740,127 +977,168 @@ func (a *App) remusHere(size float64, need int) (ModelInfo, bool) {
 
 // askSelf puts Remus's questions to a model as the chat's own messages go to it (whose): here, or on the computer that
 // answered. On this one that's the window the chat has, so the model stays as it's loaded.
-func (g *GenManager) askSelf(gen *generation, req, whose chatReq) twinOnce {
-	return func(ctx context.Context, prompt string, think bool, room int, emit func(genEvent)) (int, string, string) {
-		whose.Thinking = map[bool]string{true: "low", false: "off"}[think]
+func (g *GenManager) askSelf(gen *generation, req, whose chatReq, engine bool) twinOnce {
+	return func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (int, string, string) {
+		whose.Thinking = how.level()
 		if w, _ := g.app.chatWindow(whose); w > 0 { // cut off at its window he'd read half of it
 			if room = min(room, w-estimateTokens(prompt)-256); room < 1024 {
 				return 0, "", "it's too long for " + whose.Model + "'s window"
 			}
 		}
+		level := g.app.chatThink(whose)
 		return twinEnd(g.promptOn(ctx, gen, submitReq{Model: whose.Model, Target: whose.Target, Private: req.Private, offline: req.Offline, NoShift: true,
-			Think: g.app.chatThink(whose), Messages: []ChatMessage{{Role: "user", Content: prompt}}, NeedCtx: estimateTokens(prompt) + room,
+			Think: level, Format: twinForm(how, level, engine), Messages: []ChatMessage{{Role: "user", Content: prompt}}, NeedCtx: estimateTokens(prompt) + room,
 			Options: map[string]any{"num_predict": room}}, whose.Here, emit))
 	}
 }
 
 // askOn puts Remus's questions to a model on another computer.
 func (a *App) askOn(d DeviceView, m ModelInfo, purpose string) twinOnce {
-	return func(ctx context.Context, prompt string, think bool, room int, emit func(genEvent)) (int, string, string) {
+	return func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (int, string, string) {
+		level := jobThinkFor(m, how.level())
 		return twinEnd(askRunPrompt(a, ctx, submitReq{Model: m.Name, Target: d.ID, NotHere: true, NoShift: true, Purpose: purpose,
-			Think:    jobThinkFor(m, map[bool]string{true: "low", false: "off"}[think]),
+			Think: level, Format: twinForm(how, level, m.Engine),
 			Messages: []ChatMessage{{Role: "user", Content: prompt}}, NeedCtx: estimateTokens(prompt) + room,
 			Options: map[string]any{"num_predict": room}}, emit))
 	}
 }
 
-// twinFaults is what went wrong when Chimera ran a reply's work, and what Romulus is told of it. ran is false when
-// there's nothing to run, or nobody could.
-func (g *GenManager) twinFaults(ctx context.Context, t *twins, content string, played *PageCheck) (faults []twinFind, told string, ran bool) {
-	if _, ok := pageInReply(content); ok {
-		if played == nil || played.Why != "" {
-			return nil, "", false
-		}
-		if played.OK {
-			return nil, "", true
-		}
-		for _, s := range played.Problems[:min(len(played.Problems), twinFinds)] {
-			faults = append(faults, twinFind{Wrong: s})
-		}
-		return faults, "Chimera opened your page in a hidden browser and used it for a few seconds" + inBrackets(played.Played) + ". This went wrong:" + findsList(faults) +
-			"\n\nFind what causes it and put that right, wherever else in the page it does the same too. Leave everything else as it is.\n\n", true
+// twinFaults is what came of running a reply's work: its page as it was played, or its script (twins_run.go).
+func (g *GenManager) twinFaults(ctx context.Context, t *twins, content string, played *PageCheck) (r twinRun) {
+	if _, ok := pageInReply(content); !ok {
+		return g.app.scriptRun(ctx, t.asked, content, func(s string) { t.doing("runs", s) })
 	}
-	c, ok := g.app.runReplyScript(ctx, t.asked, content, func(s string) { t.doing("runs", s) })
-	if !ok || c.Critique == "" {
-		return nil, "", ok
+	switch {
+	case played == nil || played.Why != "":
+		return r
+	case played.OK:
+		return twinRun{ran: true, shown: "When Chimera opened the page in a hidden browser and used it for a few seconds" + inBrackets(played.Played) + ", nothing went wrong."}
 	}
-	f := twinFind{Quote: c.Source, Wrong: firstOf(c.Error, c.Summary)}
-	if c.Line > 0 {
-		f.Where = fmt.Sprintf("line %d", c.Line)
+	for _, s := range played.Problems[:min(len(played.Problems), twinFinds)] {
+		r.faults = append(r.faults, twinFind{Wrong: s})
 	}
-	return []twinFind{f}, c.Critique + "\n\n", true
+	r.what = "Chimera opened your page in a hidden browser and used it for a few seconds" + inBrackets(played.Played) + ". This went wrong:" + findsList(r.faults)
+	r.ask = "Find what causes it and put that right, wherever else in the page it does the same too. Leave everything else as it is."
+	return r
 }
 
-// runReplyScript runs the script a reply holds as a long task's is checked (hydra_check.go): in the sandbox, when
-// Settings says so and this computer can. ok is false when there's none to run.
-func (a *App) runReplyScript(ctx context.Context, goal, content string, say func(string)) (c resultCheck, ok bool) {
-	kind, script, why := pickScript(map[string]bool{"blender": true, "code": true, "general": true}, content)
-	if kind == "" || why != "" {
-		return c, false
+// What he's told first when he's at the same thing again.
+const (
+	twinAgain      = "Your last change was meant to put this right, and it made no difference: what causes it is somewhere else."
+	twinCheckAgain = "You took a check for wrong and changed it. It ran as you left it, and what you see below still came out wrong, so this time look for it in the work itself."
+	twinUnfitAgain = "Your last answer to this held no change that could go in, so nothing is different and it still comes out wrong. Look for what causes it in the work itself."
+)
+
+// twinInVain goes on from that when his change is out again (edits).
+func twinInVain(again, edits string) string {
+	switch {
+	case again == twinCheckAgain:
+		return " What you changed in the work made no difference either, and has been taken out again."
+	case edits == "" || len(edits) > twinWhole:
+		return " It has been taken out again, so the work is as it was before."
 	}
-	runner, blocked := a.scriptBlocker(kind, script)
-	if blocked != "" {
-		return c, false
-	}
-	say("Running the script he wrote in " + runner + " here, sandboxed…")
-	c = otherBlocks(judgeRun(kind, runner, goal, script, a.checkScript(ctx, kind, goal, script)), content, script)
-	switch c.Outcome {
-	case "failed":
-		c.Critique = crashCritique(kind, runner, c)
-	case "wrong_scene":
-		c.Critique = sceneCritique(runner, c)
-	case "skipped":
-		return c, false
-	}
-	return c, true
+	return " It has been taken out again, so the work is as it was before. This is what you had changed; give it again only if it's needed as well:\n\n" + edits
 }
 
-// romulusMends has the model that wrote a reply put right what it's told of, in a few edits. next is the reply
-// with them in it; or it's empty, and why says why it stays as it was.
-func (g *GenManager) romulusMends(ctx context.Context, gen *generation, whose chatReq, sreq submitReq, asked, content, told string, p twinPiece) (next, said, why string, tokens int) {
+// twinOnlyEdits asks for them when he ran out of room on the way there.
+const twinOnlyEdits = "\n\n[Chimera: you ran out of room before your edits were done. What you had worked out is below. Don't go through it again: say in one short line what you change, and give the edits.]\n\n"
+
+// twinMend is what came of one of Romulus's answers: the reply with his changes in it (next), what he says of them, and
+// the edits themselves; or next is empty, and why says why the reply stays as it was.
+type twinMend struct {
+	next, said, why, edits string
+	tokens                 int
+}
+
+// romulusMends has the model that wrote a reply put right what it's told of, in a few edits.
+// He does it without thinking, if his model is big enough for that, unless he's at it again.
+// again is what he's told when his last change didn't help ("": it's his first go at this). checks are Remus's when it's
+// about those (wrong are the ones that came out wrong), and with what he changes in them after.
+func (g *GenManager) romulusMends(ctx context.Context, gen *generation, whose chatReq, sreq submitReq, asked, content, told string, p twinPiece, again string, checks *string, wrong []twinCheck) (he twinMend) {
 	how, whole := twinHow(content, p)
-	room, think := twinRoom, sreq.Think
+	if *checks != "" {
+		how = strings.Replace(how, "copied from the ", "copied from the check or the ", 1)
+	}
+	room := twinRoom
 	if whole {
 		room = max(estimateTokens(content)*3/2, 1024)
 	}
-	if g.app.bigEnoughForEdits(whose) { // as for a change to a page (page_edit.go)
-		whose.Thinking = "off"
-		think = g.app.chatThink(whose)
-	} else {
-		room += twinThinks
+	if again != "" {
+		told = again + "\n\n" + told
 	}
+	whose.Thinking = "off"
+	atOnce := g.app.chatThink(whose)
 	msgs, need := slices.Clone(sreq.Messages), sreq.NeedCtx+estimateTokens(content+told+how)
 	if w, _ := g.app.chatWindow(whose); historyTokens(msgs) > twinShort || w > 0 && need > w { // the work alone, and what was asked
 		msgs = []ChatMessage{{Role: "user", Content: asked}}
 		need = estimateTokens(asked+content+told+how) + room + 512
 	}
-	msgs = append(msgs, ChatMessage{Role: "assistant", Content: content}, ChatMessage{Role: "user", Content: told + how})
-	var answer strings.Builder
-	final := g.promptOn(ctx, gen, submitReq{Model: whose.Model, Target: whose.Target, Private: sreq.Private, offline: sreq.offline, NoShift: true, Think: think,
-		Messages: msgs, NeedCtx: need, Options: map[string]any{"num_predict": room}}, whose.Here, func(ev genEvent) {
-		switch ev.Type {
-		case "requeued":
-			answer.Reset()
-		case "replay":
-			answer.Reset()
-			answer.WriteString(ev.Content)
-		case "delta":
-			answer.WriteString(ev.Content)
+	msgs = append(msgs, ChatMessage{Role: "assistant", Content: content}, ChatMessage{Role: "user"})
+	once := func(ctx context.Context, prompt string, how twinWay, room int, emit func(genEvent)) (int, string, string) {
+		msgs, think := slices.Clone(msgs), atOnce
+		msgs[len(msgs)-1].Content = prompt
+		if how == twinThinking {
+			think = sreq.Think // as the chat does
 		}
-	})
+		return twinEnd(g.promptOn(ctx, gen, submitReq{Model: whose.Model, Target: whose.Target, Private: sreq.Private, offline: sreq.offline, NoShift: true, Think: think,
+			Messages: msgs, NeedCtx: need + estimateTokens(prompt), Options: map[string]any{"num_predict": room}}, whose.Here, emit))
+	}
+	var answer strings.Builder
+	ask := func(prompt string, room int) (cut bool) { // at once
+		n, ended, why := once(ctx, prompt, twinAtOnce, room, func(ev genEvent) {
+			switch ev.Type {
+			case "requeued":
+				answer.Reset()
+			case "replay":
+				answer.Reset()
+				answer.WriteString(ev.Content)
+			case "delta":
+				answer.WriteString(ev.Content)
+			}
+		})
+		he.tokens += n
+		he.why = why
+		return ended == "length"
+	}
+	cut := false
+	if again == "" && g.app.bigEnoughForEdits(whose) { // as for a change to a page (page_edit.go)
+		cut = ask(told+how, room)
+	} else {
+		var a string
+		a, he.tokens, cut, he.why = thinkThenSay(ctx, told+how, once, twinMulls, room, twinAtOnce)
+		answer.WriteString(a)
+	}
+	if cut && !whole && ctx.Err() == nil { // he wrote his way through it, and there was no room left for the edits: only those now
+		gone := thinkingExcerpt(answer.String(), twinMulls)
+		answer.Reset()
+		cut = ask(told+how+twinOnlyEdits+outBlock(gone, len(gone)), twinRoom/2)
+	}
 	switch {
-	case final.Type != "done":
-		return "", "", "Romulus couldn't: " + strings.TrimSuffix(firstOf(final.Error, "he was stopped"), ".") + ".", final.Tokens
-	case final.DoneReason == "length":
-		return "", "", "Romulus ran out of room before he was done, so it stays as it was.", final.Tokens
+	case he.why != "" || ctx.Err() != nil:
+		he.why = "Romulus couldn't: " + strings.TrimSuffix(firstOf(he.why, "he was stopped"), ".") + "."
+		return he
+	case cut:
+		he.why = twinNoRoom
+		return he
 	}
 	next, said, ok := twinMended(content, answer.String(), whole)
+	he.edits = strings.TrimSpace(strings.Join(pageEditRe.FindAllString(answer.String(), -1), "\n"))
+	if *checks != "" {
+		if now, did := checksMended(*checks, content, answer.String(), p.page, wrong); did {
+			*checks, he.next, he.said = now, next, said
+			return he
+		}
+	}
 	switch {
 	case ok:
-		return next, said, "", final.Tokens
+		he.next, he.said = next, said
 	case twinNothingRe.MatchString(answer.String()):
-		return "", "", "Romulus looked at it and left it as it is.", final.Tokens
+		he.why = twinLeftIt
+	case answer.Len() > 0 && !pageMarkAnyRe.MatchString(answer.String()) && !strings.Contains(answer.String(), "```"): // no change, and why
+		he.said, he.why = saidShort(answer.String()), twinLeftIt
+	default:
+		log.Printf("chat %s: Romulus's changes didn't fit: %s", gen.sessionID, shortLine(answer.String(), 300))
+		he.why = twinNoFit
 	}
-	log.Printf("chat %s: Romulus's changes didn't fit: %s", gen.sessionID, shortLine(answer.String(), 300))
-	return "", "", "Romulus's changes didn't fit the work, so it stays as it was.", final.Tokens
+	return he
 }

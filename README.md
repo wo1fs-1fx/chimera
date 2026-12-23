@@ -23,7 +23,7 @@ Chimera is a free app for Mac, Windows and Linux. It runs AI models on your own 
 - **Lend** your computer when you like, and earn credits.
 - **Ask** a question in Chat. The best model the pool has free answers it.
 - **Split big jobs.** A long task runs its steps on several computers at once, then combines them.
-- **Have replies checked, even on one computer.** With **Romulus & Remus** on, one agent writes the reply, a second looks for faults in it, and the first puts them right.
+- **Have replies checked, even on one computer.** With **Romulus & Remus** on, one agent writes the reply, a second tries it out and looks for faults in it, and the first puts them right.
 - **Share tools.** An image maker, a tool that turns a picture into a 3D model, or Blender on one computer works for everyone. Chimera calls these **Heads**.
 - **Make games, apps and websites** from tested starting points, and play them right in the chat.
 - **Let a model work on your computer.** It can read a folder you name, make a spreadsheet, sort your downloads or run a script, and asks you before it touches anything outside its chat's own folder.

@@ -132,6 +132,9 @@ type pageRig struct {
 	// person's keys and clicks would, and stands in for what a hidden Chrome can't give.
 	// Skills' tests run without it.
 	play atomic.Bool
+	// said is how much of what a script gives back is kept, when that's more than a skill's
+	// test has to say (0): Remus's checks (twins_try.go).
+	said int
 }
 
 // startPageRig starts one; why says why it couldn't ("" when it could). held keeps its pages
@@ -310,7 +313,7 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 				}
 			}
 		}()
-		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load())
+		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load(), max(r.said, 400))
 		cancel()
 		if where, is := <-at; is {
 			froze(where)
@@ -483,7 +486,7 @@ var stackLineRe = regexp.MustCompile(`<anonymous>:(\d+):\d+`)
 // runSkillTest runs a page's test in it: what it gave back, and why it failed ("" when
 // it didn't). gesture runs it as a person's doing (the play's): what a page may do only after
 // a person's key or click, it may do while it runs.
-func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture bool) (said, why string) {
+func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture bool, most int) (said, why string) {
 	tctx, cancel := context.WithTimeout(ctx, skillTestTime)
 	defer cancel()
 	prefix := "(async () => {\n" + skillTestKit
@@ -556,7 +559,7 @@ func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture b
 		b, _ := json.Marshal(x)
 		said = string(b)
 	}
-	return capRunes(said, 400), ""
+	return capRunes(said, most), ""
 }
 
 // runSkillCheckCLI is chimera --check-skill <folder>: the test Chimera runs before a

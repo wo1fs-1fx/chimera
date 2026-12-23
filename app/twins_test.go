@@ -153,8 +153,16 @@ func TestASmallRomulusThinks(t *testing.T) {
 	o.next(toolsSay(twinAverage), toolsSay(twinFinding), toolsSay(twinMending), toolsSay("[]"))
 	_, m := send(chatReq{Message: twinAsk, Model: "tiny:4b", Here: true, Twins: true})
 	reqs, _, _ := o.got()
-	if len(reqs) != 4 || m.Content != twinMendedAverage || reqs[2]["options"].(map[string]any)["num_predict"] != float64(twinRoom+twinThinks) {
+	if len(reqs) != 4 || m.Content != twinMendedAverage || reqs[2]["options"].(map[string]any)["num_predict"] != float64(twinRoom+twinMulls) {
 		t.Errorf("%d requests: %v", len(reqs), reqs[2]["options"])
+	}
+	// One that goes on thinking is stopped, and answers from what it has thought.
+	long := strings.Repeat("The empty list gives NaN, since it divides by zero. ", twinMulls*4/50)
+	o.next(toolsSay(twinAverage), toolsSay(twinFinding), thinksThenSays(long, "never read"), toolsSay(twinMending), toolsSay("[]"))
+	_, m = send(chatReq{Message: twinAsk, Model: "tiny:4b", Here: true, Twins: true})
+	reqs, _, left := o.got()
+	if left != 0 || len(reqs) != 5 || m.Content != twinMendedAverage || !strings.Contains(lastOf(reqs[3]), "Your thinking is below. Don't start it over") || reqs[3]["options"].(map[string]any)["num_predict"] != float64(twinRoom) {
+		t.Errorf("one that thinks on and on: %d requests, %d left, %s", len(reqs), left, mustJSON(m.Twins))
 	}
 }
 
@@ -199,11 +207,11 @@ func TestWhenRemusOrRomulusCant(t *testing.T) {
 		then            []toolsReply
 		over, why, note string
 	}{
-		{"he can't be read", []toolsReply{toolsSay("It all looks fine to me!")}, "unread", "his answer couldn't be read", ""},
+		{"he can't be read", []toolsReply{toolsSay("It all looks fine to me!"), toolsSay("As I said, it's fine.")}, "unread", "his answer couldn't be read", ""},
 		{"his model fails", []toolsReply{{status: 500, err: "model runner has unexpectedly stopped"}}, "unread", "model runner has unexpectedly stopped", ""},
 		{"he says nothing", []toolsReply{thinksThenSays("Hm.", "")}, "unread", "he gave no answer", ""},
 		{"the changes don't fit", []toolsReply{toolsSay(twinFinding), toolsSay("<<<<<<< FIND\nreturn total / count;\n=======\nreturn 0;\n>>>>>>> END")}, "kept", "", "Romulus's changes didn't fit the work, so it stays as it was."},
-		{"no room for them", []toolsReply{toolsSay(twinFinding), cut}, "kept", "", "Romulus ran out of room before he was done, so it stays as it was."},
+		{"no room for them", []toolsReply{toolsSay(twinFinding), cut, cut}, "kept", "", "Romulus ran out of room before he was done, so it stays as it was."},
 		{"Romulus's model fails", []toolsReply{toolsSay(twinFinding), {status: 500, err: "model runner has unexpectedly stopped"}}, "kept", "", "Romulus couldn't: "},
 	} {
 		o.next(append([]toolsReply{toolsSay(twinAverage)}, c.then...)...)
@@ -214,6 +222,13 @@ func TestWhenRemusOrRomulusCant(t *testing.T) {
 		} else if c.note != "" && !strings.HasPrefix(w.Turns[len(w.Turns)-1].Not, c.note) {
 			t.Errorf("%s: %s", c.name, mustJSON(w.Turns))
 		}
+	}
+	// With no room left for his edits he's asked for them alone, from what he had worked out.
+	o.next(toolsSay(twinAverage), toolsSay(twinFinding), cut, toolsSay(twinMending), toolsSay("[]"))
+	_, m := send(chatReq{Message: twinAsk, Model: "eyes:12b", Here: true, Twins: true})
+	reqs, _, _ := o.got()
+	if len(reqs) != 5 || m.Content != twinMendedAverage || m.Twins.Over != "clean" || !strings.HasSuffix(lastOf(reqs[3]), twinOnlyEdits+"```\nI would <<<<<<< FIND\n```") || reqs[3]["options"].(map[string]any)["num_predict"] != float64(twinRoom/2) {
+		t.Errorf("asked for them alone: %d requests, %s\n%s", len(reqs), mustJSON(m.Twins), lastOf(reqs[min(3, len(reqs)-1)]))
 	}
 }
 
@@ -309,23 +324,24 @@ func TestAPageThatBreaksIsPutRightFirst(t *testing.T) {
 	if !strings.Contains(breaks, wasLine) || !strings.Contains(works, isLine) || !strings.Contains(works, filler) {
 		t.Fatal("the test's pages aren't what it takes them for")
 	}
-	o.next(toolsSay(reply(breaks)), toolsSay(edit("The train is there now.", wasLine, isLine)), toolsSay("[]"))
+	o.next(toolsSay(reply(breaks)), toolsSay(edit("The train is there now.", wasLine, isLine)), toolsSay(noChecks), toolsSay(noChecks), toolsSay("[]"))
 	_, m := send(chatReq{Message: "make a racing game", Model: "eyes:12b", Here: true, Twins: true})
 	reqs, _, _ := o.got()
 	w := m.Twins
-	if len(reqs) != 3 || m.Content != reply(works) || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "train is not defined") ||
+	if len(reqs) != 5 || m.Content != reply(works) || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "train is not defined") ||
 		w.Turns[0].Fixed != "The train is there now." || w.Over != "clean" || m.PageCheck == nil || !m.PageCheck.OK || w.Check == nil || w.Check.OK {
 		t.Fatalf("%d requests: %s", len(reqs), mustJSON(w))
 	}
 	if q := lastOf(reqs[1]); !strings.Contains(q, "Chimera opened your page in a hidden browser") || !strings.Contains(q, "train is not defined") {
 		t.Errorf("what Romulus was told of the run:\n%s", q)
 	}
-	if q := lastOf(reqs[2]); !strings.Contains(q, "all of a page's own code") || !strings.Contains(q, isLine) {
+	if q := lastOf(reqs[4]); !strings.Contains(q, "all of a page's own code") || !strings.Contains(q, isLine) || !strings.Contains(q, "nothing went wrong.") {
 		t.Errorf("what Remus was asked:\n%s", q)
 	}
-	// It runs, and his change for a find of Remus's breaks it, twice the same.
+	// It runs, and his change for a find of Remus's breaks it, three times the same.
 	find, _ := json.Marshal([]map[string]string{{"code": isLine, "happens": "Only Space starts it", "fix": "start it with an arrow key too"}})
-	o.next(toolsSay(reply(works)), toolsSay(string(find)), toolsSay(edit("An arrow key starts it too.", isLine, wasLine)), toolsSay(edit("Now it does.", "// it only makes the page one to test\nfunction nothing", "//\nfunction nothing")))
+	o.next(toolsSay(reply(works)), toolsSay(noChecks), toolsSay(noChecks), toolsSay(string(find)), toolsSay(edit("An arrow key starts it too.", isLine, wasLine)), toolsSay(edit("Now it does.", "// it only makes the page one to test\nfunction nothing", "//\nfunction nothing")),
+		toolsSay(edit("Now.", "//\nfunction nothing", "// again\nfunction nothing")))
 	_, m = send(chatReq{Message: "make a racing game", Model: "eyes:12b", Here: true, Twins: true})
 	w = m.Twins
 	if reqs, _, _ = o.got(); m.Content != reply(works) || !w.Back || w.Over != "broken" || w.First != "" || m.PageCheck == nil || !m.PageCheck.OK {
@@ -715,33 +731,40 @@ func TestAScriptThatFailsIsPutRightFirst(t *testing.T) {
 	edit := func(was, is string) toolsReply {
 		return toolsSay("Now it's " + is + ".\n\n<<<<<<< FIND\ntotal = " + was + "\n=======\ntotal = " + is + "\n>>>>>>> END")
 	}
-	o.next(toolsSay(script("sum(dayz)")), edit("sum(dayz)", "sum(days)"), toolsSay("[]"))
+	o.next(toolsSay(script("sum(dayz)")), edit("sum(dayz)", "sum(days)"), toolsSay(noChecks), toolsSay(noChecks), toolsSay("[]"))
 	_, m := send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
 	reqs, _, _ := o.got()
 	w := m.Twins
-	if len(reqs) != 3 || m.Content != script("sum(days)") || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "dayz") || w.Turns[0].Finds[0].Where == "" || w.Over != "clean" {
+	if len(reqs) != 5 || m.Content != script("sum(days)") || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "dayz") || w.Turns[0].Finds[0].Where == "" || w.Over != "clean" {
 		t.Fatalf("%d requests: %s", len(reqs), mustJSON(w))
 	}
 	if q := lastOf(reqs[1]); !strings.Contains(q, "NameError") || !strings.Contains(q, "only edits") || strings.Contains(q, "Remus") {
 		t.Errorf("what Romulus was told of the run:\n%s", q)
 	}
 	// It runs the first time: that's said, and Remus reads it.
-	o.next(toolsSay(script("sum(days)")), toolsSay("[]"))
+	o.next(toolsSay(script("sum(days)")), toolsSay(noChecks), toolsSay(noChecks), toolsSay("[]"))
 	_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
 	if w = m.Twins; len(w.Turns) != 2 || w.Turns[0].By != "run" || len(w.Turns[0].Finds) != 0 || w.Turns[1].By != "remus" || w.Over != "clean" {
 		t.Errorf("one that runs: %s", mustJSON(w))
 	}
-	// A new failure every time: four goes at it, and the reply says it still breaks.
-	o.next(toolsSay(script("sum(a1)")), edit("sum(a1)", "sum(b2)"), edit("sum(b2)", "sum(c3)"), edit("sum(c3)", "sum(d4)"), edit("sum(d4)", "sum(e5)"), toolsSay("never asked"))
+	// A new failure every time: six goes at it, and the reply says it still breaks.
+	o.next(toolsSay(script("sum(a1)")), edit("sum(a1)", "sum(b2)"), edit("sum(b2)", "sum(c3)"), edit("sum(c3)", "sum(d4)"), edit("sum(d4)", "sum(e5)"), edit("sum(e5)", "sum(f6)"), edit("sum(f6)", "sum(g7)"), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
-	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != twinMends+1 || m.Content != script("sum(e5)") {
+	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != twinMends+1 || m.Content != script("sum(g7)") {
 		t.Errorf("a new failure every time: %d left, %s", left, mustJSON(m.Twins))
 	}
-	// The same one again: another go won't mend it.
-	o.next(toolsSay(script("sum(dayz)")), toolsSay("Fixed.\n\n<<<<<<< FIND\nprint(\"In all\", total)\n=======\nprint(\"In all:\", total)\n>>>>>>> END"), toolsSay("never asked"))
+	// The same one again: he has one more go, and may think then. The third time that's it.
+	other := func(was, is string) toolsReply {
+		return toolsSay("Fixed.\n\n<<<<<<< FIND\nprint(\"" + was + "\", total)\n=======\nprint(\"" + is + "\", total)\n>>>>>>> END")
+	}
+	o.next(toolsSay(script("sum(dayz)")), other("In all", "In all:"), other("In all", "Altogether"), toolsSay("never asked"))
 	_, m = send(chatReq{Message: "Write a Python script that adds up my week", Model: "eyes:12b", Here: true, Twins: true})
-	if _, _, left := o.got(); left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != 1 {
+	reqs, _, left := o.got()
+	if left != 1 || m.Twins.Over != "broken" || len(m.Twins.Turns) != 2 || !m.Twins.Turns[0].Undone || !m.Twins.Turns[1].Undone || m.Content != script("sum(dayz)") || m.Twins.First != "" {
 		t.Errorf("the same failure again: %d left, %s", left, mustJSON(m.Twins))
+	}
+	if len(reqs) == 3 && (reqs[1]["think"] != false || reqs[2]["think"] == false || !strings.HasPrefix(lastOf(reqs[2]), twinAgain+" It has been taken out again")) {
+		t.Errorf("thinking about his first and second go: %v, %v", reqs[1]["think"], reqs[2]["think"])
 	}
 	// Switched off in Settings, nothing is run.
 	a.updateConfig(func(c *Config) { c.CheckResults = false })
@@ -816,11 +839,11 @@ func TestAPageWrittenWithToolsIsRunToo(t *testing.T) {
 	write, _ := json.Marshal(map[string]string{"path": "game.html", "content": breaks})
 	change, _ := json.Marshal(map[string]string{"path": "game.html", "old_string": wasLine, "new_string": isLine})
 	folder := chatFolderWith(t, nil)
-	o.next(callsTool("write_file", string(write)), toolsSay("I've written `game.html`."), callsTool("edit_file", string(change)), toolsSay("`game.html` is there and runs."), toolsSay("[]"))
+	o.next(callsTool("write_file", string(write)), toolsSay("I've written `game.html`."), callsTool("edit_file", string(change)), toolsSay("`game.html` is there and runs."), toolsSay(noChecks), toolsSay(noChecks), toolsSay("[]"))
 	_, m := send(chatReq{Message: "make a racing game", Model: "eyes:12b", Here: true, Folder: folder, ToolsOn: true, Twins: true})
 	reqs, _, left := o.got()
 	w := m.Twins
-	if len(reqs) != 5 || left != 0 || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "train is not defined") || w.Turns[0].Fixed != "He changed game.html." || w.Over != "clean" ||
+	if len(reqs) != 7 || left != 0 || w == nil || len(w.Turns) != 2 || w.Turns[0].By != "run" || !strings.Contains(w.Turns[0].Finds[0].Wrong, "train is not defined") || w.Turns[0].Fixed != "He changed game.html." || w.Over != "clean" ||
 		m.Content != "`game.html` is there and runs." || !strings.HasPrefix(m.Rounds[1].PickUp, twinLineMark+"Chimera opened `game.html` in a hidden browser") {
 		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(m))
 	}
@@ -966,8 +989,8 @@ func TestWhenTheTwoLeaveAPageAlone(t *testing.T) {
 	page := "<!doctype html><html><body><h1>Boats</h1><script>\n" + strings.Repeat("step(1);\n", 200) + "</script></body></html>"
 	dir := chatFolderWith(t, map[string]string{"game.html": page})
 	wrote, looked := ToolCall{Name: "write_file", Args: json.RawMessage(`{"path":"game.html"}`), File: "game.html"}, ToolCall{Name: "check_page", Args: json.RawMessage(`{"path":"game.html"}`)}
-	finds := func(context.Context, string, bool, int, func(genEvent)) (int, string, string) { return 0, "", "" }
-	find := func(_ context.Context, _ string, _ bool, _ int, emit func(genEvent)) (int, string, string) {
+	finds := func(context.Context, string, twinWay, int, func(genEvent)) (int, string, string) { return 0, "", "" }
+	find := func(_ context.Context, _ string, _ twinWay, _ int, emit func(genEvent)) (int, string, string) {
 		emit(genEvent{Type: "delta", Content: `[{"code":"<h1>Boats</h1>","happens":"It says nothing of when","fix":""}]`})
 		return 5, "stop", ""
 	}
