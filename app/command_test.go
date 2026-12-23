@@ -272,12 +272,11 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	}
 	// What the line itself runs has changed: asked again, and told which file.
 	b.put(dir+"build.sh", "#!/bin/sh\necho something else\n")
-	_, _, _, asked := b.runIt("sh build.sh")
-	if len(asked) != 1 || asked[0].Lines[0] != "You allowed it before, but `build.sh` changed since." {
+	if _, _, _, asked := b.runIt("sh build.sh"); len(asked) != 1 || asked[0].Lines[0] != "You allowed it before, but `build.sh` changed since." {
 		t.Fatalf("a changed script: %+v", asked)
 	}
 	b.put(dir+"Makefile", "all:\n\t@echo other\n")
-	if _, _, _, asked = b.runIt("make all"); len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "`Makefile` changed since") || !strings.Contains(strings.Join(asked[0].Lines, " "), "`make` runs what Makefile says.") {
+	if _, _, _, asked := b.runIt("make all"); len(asked) != 1 || !strings.Contains(asked[0].Lines[0], "`Makefile` changed since") || !strings.Contains(strings.Join(asked[0].Lines, " "), "`make` runs what Makefile says.") {
 		t.Fatalf("a changed Makefile: %+v", asked)
 	}
 	// One that changes while the question stands isn't run, and the yes isn't for what's there now.
@@ -291,6 +290,16 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 		if res, _, _, asked = b.runIt(line); len(asked) != 1 || !strings.Contains(res, "slipped in") {
 			t.Fatalf("what's there now goes with the yes to what was: asked %d times: %s", len(asked), res)
 		}
+	}
+	// Nor is it run in a folder that has become a link to another one.
+	b.put(dir+"sub/a.txt", "a\n")
+	stop := b.whenAsked(func() {
+		_ = os.RemoveAll(filepath.Join(b.folder, "sub"))
+		_ = os.Symlink(filepath.Join(b.home, "Documents", "project"), filepath.Join(b.folder, "sub"))
+	})
+	res, _, bad, asked := b.runIt("ls", `"folder":"sub"`)
+	if stop(); !bad || len(asked) != 1 || !strings.Contains(res, "changed while the person was asked") {
+		t.Fatalf("a folder that became a link while the question stood: %s", res)
 	}
 	// A program's own file changes with every fix: the fence holds, so that's no new question.
 	b.put(dir+"app.pl", "print \"two\\n\";\n")
