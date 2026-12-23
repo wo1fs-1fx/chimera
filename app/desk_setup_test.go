@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"testing"
 )
 
 // No test of this package touches the clipboard, screen, messages or apps of the computer it runs on: the programs
@@ -24,4 +25,12 @@ func (b *deskBench) runIt(line string, more ...string) (res, shown string, bad b
 		args += "," + m
 	}
 	return b.call("run_command", args+"}")
+}
+
+// needsFence skips a test of the real fence where this computer has none.
+func needsFence(t *testing.T) {
+	t.Helper()
+	if !canFence() {
+		t.Skip("no fence for commands on this computer")
+	}
 }

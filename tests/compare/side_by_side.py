@@ -235,6 +235,10 @@ class Side:
         s = json.dumps(v, sort_keys=True, ensure_ascii=False) if not isinstance(v, str) else v
         s = s.replace(self.work, '<work>').replace('/private<work>', '<work>')
         for p in self.ports: s = s.replace(str(p), '<port>')
+        note = re.search(r"This chat shows your reply as Markdown.*?the note with their message gives\.", s)
+        if note:  # reworded on Dec 23, 2026: out of both, with the room it takes from the reply
+            s = s.replace(note[0], '<the note on pages>')
+            s = re.sub(r'("num_predict": )(\d+)', lambda m: m[1] + str(int(m[2]) + len(note[0]) // 4), s)
         s = re.sub(r"it's [A-Z][a-z]+, [A-Z][a-z]+ \d+, \d+, \d+:\d+ [AP]M \w+", "it's <time>", s)
         s = re.sub(r'\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)', '<time>', s)
         return re.sub(r'\b[0-9a-f]{10,}\b', '<id>', s)
