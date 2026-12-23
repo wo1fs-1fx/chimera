@@ -466,16 +466,18 @@ def main():
     check("and it's the one in its place", sha(fx1.program) == sha(PROGRAMS["last"]))
 
     lap("Chimera is opened again just as it restarts")
-    before = fx4.ping()["pid"]
     host.post("/api/updates/send", {"devices": [fx4.id]})
-    again = None
-    if at_step(fx4, LAST, ("stop",)):
-        os.kill(before, signal.SIGSTOP)  # (it can end faster than the other one starts)
+    again, step = None, ""
+    pid = at_step(fx4, LAST, ("ready",)) and finisher(fx4)
+    if pid and at_step(fx4, LAST, ("stop", "place", "start", "prove")):
+        os.kill(pid, signal.SIGSTOP)  # (it would be done before the other one is there)
+        step = fx4.plan().get("step")
         again = fx4.open()
         time.sleep(1.5)
-        os.kill(before, signal.SIGCONT)
+        os.kill(pid, signal.SIGCONT)
     wait("FX4 is on the last one", lambda: fx4.built() == LAST)
-    check("the one that was opened shows that one, and has ended", again and wait("it", lambda: f"http://127.0.0.1:{fx4.port}/" in fx4.shown() and again.poll() == 0), (fx4.shown(), again and again.poll()))
+    shows = lambda: f"http://127.0.0.1:{fx4.port}/" in fx4.shown() and again.poll() == 0
+    check(f"the one that was opened at step {step!r} shows that one, or is it", again and wait("it", lambda: shows() or fx4.ping().get("pid") == again.pid), (fx4.shown(), again and again.poll()))
     check("and the host hears that all went well", wait("its row", lambda: host.row(fx4).get("words") == "Updated"), host.row(fx4))
 
     lap("What's left")
@@ -493,6 +495,17 @@ def at_step(c, built, steps, secs=40):
         if plan.get("to") == built and plan.get("step") in steps:
             return True
     return False
+
+
+def finisher(c, secs=10):
+    """The process that puts a new build in place, as soon as it's there."""
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            with open(os.path.join(c.plan()["stage"], "up")) as f:
+                return int(f.read())
+        except (OSError, KeyError, ValueError):
+            pass
 
 
 def spoil(update):
