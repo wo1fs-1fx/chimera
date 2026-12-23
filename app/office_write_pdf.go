@@ -66,24 +66,10 @@ func (m *docMaker) printPage(html, file, folder string) (*madeDoc, error) {
 		return nil, stopped(errors.New(why + ". Write it as .docx or .html instead"))
 	}
 	defer r.stop()
-	tok, at := "", ""
-	if file != "" {
-		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
-	} else {
-		tok = r.pa.previews.add(html, folder)
-	}
-	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
-	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true}
-	r.cur.Store(log)
+	log, err := r.show(ctx, html, file, folder)
 	defer r.cur.Store(nil)
-	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
-		return nil, stopped(errors.New("Chrome couldn't open the page"))
-	}
-	select {
-	case <-log.loaded:
-	case <-time.After(pageLoadWait):
-	case <-ctx.Done():
-		return nil, stopped(errors.New("the page never finished loading"))
+	if err != nil {
+		return nil, stopped(err)
 	}
 	// Pictures that wait to be scrolled to are asked for now, and everything there is given a moment to show.
 	_, _ = r.cc.call(ctx, "Runtime.evaluate", map[string]any{"awaitPromise": true, "timeout": 10_000, "expression": `(async()=>{
@@ -152,6 +138,29 @@ await Promise.race([all, new Promise((ok) => setTimeout(ok, 8000))]); })()`})
 		is = "a PDF of " + countOf(n, "page", "pages")
 	}
 	return &madeDoc{data: data, is: is}, nil
+}
+
+// show opens a page in the hidden Chrome, or a page file in a folder (its path there), and waits until it has loaded.
+func (r *pageRig) show(ctx context.Context, html, file, folder string) (*pageLog, error) {
+	tok, at := "", ""
+	if file != "" {
+		tok, at = r.pa.previews.addFile(file, folder), (&url.URL{Path: file}).EscapedPath()
+	} else {
+		tok = r.pa.previews.add(html, folder)
+	}
+	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
+	log := &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
+	r.cur.Store(log)
+	if _, err := r.cc.call(ctx, "Page.navigate", map[string]any{"url": base + at}); err != nil {
+		return log, errors.New("Chrome couldn't open the page")
+	}
+	select {
+	case <-log.loaded:
+	case <-time.After(pageLoadWait):
+	case <-ctx.Done():
+		return log, errors.New("the page never finished loading")
+	}
+	return log, nil
 }
 
 // holdsWords says what's in a document made here: " with 3 headings, a table and 2 pictures".

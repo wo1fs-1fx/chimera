@@ -13,7 +13,7 @@ import (
 
 const (
 	madeShown = 12       // files shown on one reply
-	madeBytes = 64 << 20 // a bigger one is only told of
+	madeBytes = 25 << 20 // a bigger one is only told of
 )
 
 // forThem notes a file a call made for the person.

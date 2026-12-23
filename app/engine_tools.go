@@ -447,8 +447,9 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
-	lastUndo  string   // how the call just run is undone (ToolCall.Undo)
-	made      []string // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
+	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
+	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
 	// outside: the engine was started outside Chimera (a server already on its port, which
 	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
 	outside bool
@@ -604,6 +605,9 @@ func (n *flexFloat) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
+	if at := secondsOf(s); err != nil && at >= 0 { // a moment, as a player shows it: 1:30
+		f, err = at, nil
+	}
 	if err != nil {
 		return fmt.Errorf("%s isn't a number", string(b))
 	}
@@ -1481,7 +1485,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		if stoppedAt > 0 {
 			why = " (stopped there to keep it short)"
 		}
-		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.]", countOf(n-last, "line", "lines"), why, last+1)
+		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.%s]", countOf(n-last, "line", "lines"), why, last+1, ts.onlyWords(pl, st.Size()))
 	} else if doc != nil && doc.cut {
 		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
 	}

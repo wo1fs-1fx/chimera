@@ -63,7 +63,7 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 	if len(asks) == 1 && asks[0].do == "undo" {
 		return ts.undoLast(ctx)
 	}
-	p := &filePlan{ts: ts, seen: map[string]bool{}, names: map[string][]string{}}
+	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
 	ts.say("Looking at what's there…")
 	p.make(ctx, asks)
 	if ctx.Err() != nil {
@@ -188,7 +188,7 @@ func braced(p string) []string {
 // ---------- the plan ----------
 
 type filePlan struct {
-	ts      *toolSet
+	oneAsk
 	steps   []fileStep
 	asked   int // changes asked for, each file of a pattern's one
 	left    []*notDone
@@ -196,7 +196,6 @@ type filePlan struct {
 	looks   []string // folders past the chat's folder that say so
 	taken   int      // names that were taken
 	notes   []string
-	needs   []Grant
 	listed  bool                // a pattern chose files the model hasn't named
 	seen    map[string]bool     // folders the person let it look in, for this call
 	names   map[string][]string // names in a folder, as the disk has them
@@ -210,10 +209,6 @@ type notDone struct {
 }
 
 func (l *notDone) Error() string { return l.why }
-
-func (p *filePlan) allowed(g Grant) bool {
-	return p.ts.permits.allowedHere(g) || !p.ts.webRead() && p.ts.permits.allowed(g)
-}
 
 // mayLook says whether the model may know what's in a folder past the chat's folder.
 func (p *filePlan) mayLook(dir string) bool {
@@ -382,7 +377,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	if change {
 		kind = "change"
 	}
-	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // asked for with the rest (ask)
+	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // its needs are added with its step (keep)
 	if err != nil {
 		l := &notDone{why: err.Error()}
 		if strings.Contains(l.why, "can't be opened") {
@@ -391,26 +386,6 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 		return "", pl.name, true, l
 	}
 	return pl.full, pl.name, true, nil
-}
-
-// need keeps what a change past the chat's folder needs a yes for: the folder a thing is in, or it alone where
-// that's the home folder or a disk's top.
-func (p *filePlan) need(full, kind string) {
-	what := filepath.Dir(full)
-	if holdsHome(what) || diskTop(what) {
-		what = full
-		for up := filepath.Dir(what); up != filepath.Dir(up); up = filepath.Dir(up) { // of what isn't there yet, the first folder that would be made
-			if _, err := os.Lstat(up); err == nil {
-				break
-			}
-			what = up
-		}
-	}
-	g := Grant{Kind: kind, What: what}
-	if slices.ContainsFunc(p.needs, func(o Grant) bool { return o.covers(g) }) {
-		return
-	}
-	p.needs = append(slices.DeleteFunc(p.needs, func(o Grant) bool { return g.covers(o) }), g)
 }
 
 func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
@@ -1148,20 +1123,7 @@ func (s fileStep) line(past bool) string {
 
 // ask puts the one question for all of it, unless a yes the person gave covers it, and says how it was allowed.
 func (p *filePlan) ask(ctx context.Context) (string, error) {
-	ts := p.ts
-	var open []Grant
-	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out })
-	for _, g := range p.needs {
-		if slices.ContainsFunc(ts.refused, func(no Grant) bool { return saidNoTo(no, g) }) {
-			return "", &noReach{errSaidNo.Error(), "you said no"}
-		}
-		if !p.allowed(g) {
-			open = append(open, g)
-		}
-	}
-	if len(open) == 0 && !trash {
-		return "allowed before", nil
-	}
+	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out }) // asked for each time
 	n := p.things()
 	a := Ask{Yes: "Do it"}
 	list := make([]string, 0, len(p.steps)+len(p.left))
@@ -1204,19 +1166,7 @@ func (p *filePlan) ask(ctx context.Context) (string, error) {
 		}
 	}
 	a.List = list
-	need := Grant{What: shortLine(strings.Join(append([]string{a.Title}, a.List...), " "), 400)} // asked each time
-	if len(open) == 1 && !trash && (!holdsHome(filepath.Dir(open[0].What)) || p.isDir(open[0].What)) {
-		q := ts.question(open[0], false, false, wants{})
-		need = open[0]
-		a.Chat, a.Always, need.Words = q.Chat, q.Always, upperFirst(q.Chat)
-	}
-	if ts.webRead() {
-		a.Lines = append(a.Lines, "This chat has read pages from the web, so it asks here again.")
-	}
-	if slices.ContainsFunc(p.needs, func(g Grant) bool { return macAsksToo(g.What) }) {
-		a.Lines = append(a.Lines, "macOS may ask you as well, whether Chimera may open that folder.")
-	}
-	return ts.allow(ctx, need, a)
+	return p.put(ctx, a, trash)
 }
 
 // single is the question for one change.
@@ -1600,7 +1550,7 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if u.ID == "" {
 		return "There's nothing to undo in this chat.", "Nothing to undo", true
 	}
-	p, how := &filePlan{ts: ts}, ""
+	p, how := &filePlan{oneAsk: oneAsk{ts: ts}}, ""
 	for _, d := range u.Steps {
 		if d.Do == "trash" {
 			d.To = ""

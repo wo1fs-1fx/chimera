@@ -7,6 +7,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
@@ -319,6 +320,24 @@ type docLines struct {
 	full  bool   // there's more than it holds
 	at    string // the page, slide or sheet the lines are on now
 	marks []docMark
+	as    *readAs // for convert_file, nil when the words are for a model
+}
+
+// readAs asks the readers for more than read_file gives: a Word file's words as whole Markdown, with their looks
+// and pictures, and a sheet's cells as they are.
+type readAs struct {
+	dir    string // where a document's pictures are put
+	pics   int
+	sheets []cellSheet
+	cells  int
+	exact  bool // sheets had formulas, and came as their results
+}
+
+type readAsKey struct{}
+
+func readAsFrom(ctx context.Context) *readAs {
+	as, _ := ctx.Value(readAsKey{}).(*readAs)
+	return as
 }
 
 // docMark says where a document's page, slide or sheet starts: at which line (from 0), and what it's called.

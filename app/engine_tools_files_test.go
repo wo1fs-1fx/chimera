@@ -353,7 +353,7 @@ func TestWhereAChangeGoes(t *testing.T) {
 		t.Error("a new name without an ending keeps the old one")
 	}
 	// Room is looked at first.
-	p := &filePlan{ts: b.ts, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
+	p := &filePlan{oneAsk: oneAsk{ts: b.ts}, steps: []fileStep{{do: "copy", to: filepath.Join(b.home, "Pictures", "y"), bytes: 1 << 60}}}
 	if why := p.room(); !strings.HasPrefix(why, "there isn't room for it, with ") {
 		t.Errorf("room: %q", why)
 	}
