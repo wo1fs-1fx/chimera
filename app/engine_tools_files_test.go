@@ -432,7 +432,7 @@ func TestWhereAChangeGoes(t *testing.T) {
 	if why := p.room(); !strings.HasPrefix(why, "there isn't room for it, with ") {
 		t.Errorf("room: %q", why)
 	}
-	if p.steps[0].bytes = max(diskFreeBytes(b.home)-1<<20, 1); !strings.HasSuffix(p.room(), " free on that disk: the last 500 MB stays free, so that the computer goes on working.") {
+	if p.steps[0].bytes = max(diskFreeBytes(b.home)-diskKeep/2, 1); !strings.HasSuffix(p.room(), " free on that disk: the last 500 MB stays free, so that the computer goes on working.") {
 		t.Errorf("room there is, but for what the computer keeps: %q", p.room())
 	}
 }

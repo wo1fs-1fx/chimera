@@ -22,6 +22,8 @@ import (
 
 const undoKept = 20
 
+var undoEvery = time.Second // so often a call that takes a while keeps what it has done
+
 // doneStep is one change as it was made.
 type doneStep struct {
 	Do     string    `json:"do"` // move, copy, trash, folder, zip or unzip
@@ -87,6 +89,20 @@ func (s *undoStore) newest(chat string) fileUndo {
 		}
 	}
 	return fileUndo{}
+}
+
+// untold are a chat's changes that can still be put back and that none of its messages tells of: Chimera ended while
+// the call was at it.
+func (s *undoStore) untold(chat *Session) (out []fileChange) {
+	undoMu.Lock()
+	defer undoMu.Unlock()
+	told := changesIn(chat.Messages)
+	for _, u := range s.loadLocked() {
+		if u.Chat == chat.ID && u.Gone.IsZero() && !slices.ContainsFunc(told, func(c fileChange) bool { return c.Undo == u.ID }) {
+			out = append(out, fileChange{u.Words, u.ID})
+		}
+	}
+	return out
 }
 
 // state is what the page asks: which can still be undone, and which are.

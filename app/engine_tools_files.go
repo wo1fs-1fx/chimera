@@ -1524,7 +1524,7 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		ts.lastUndo = u.ID
 	}
 	var trouble error
-	at := 0
+	at, kept := 0, time.Now()
 	for i := range p.steps {
 		s := &p.steps[i]
 		if trouble = ctx.Err(); trouble != nil {
@@ -1550,8 +1550,9 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 				webMoved(ts.app.dataDir, s.do, s.from, done.To, s.things)
 			}
 		}
-		if len(u.Steps)%25 == 1 {
+		if len(u.Steps)%25 == 1 || time.Since(kept) > undoEvery {
 			keep(p.steps[:at])
+			kept = time.Now()
 		}
 	}
 	if at > 50 && how != "" {

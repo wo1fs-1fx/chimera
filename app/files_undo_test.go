@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -309,5 +311,54 @@ func TestAReplyWrittenAgainKeepsItsUndo(t *testing.T) {
 	o.next(toolsSay("As they were."))
 	if _, r = send(chatReq{SessionID: sess.ID, Regenerate: true, Model: "tiny:4b", Here: true}); len(r.Undos) > 0 {
 		t.Errorf("undone already: %s", mustJSON(r.Undos))
+	}
+}
+
+// Chimera ends while a call is at it, as the power goes, say: what the call had done by then is kept, and its Undo is
+// under the reply that was cut off.
+func TestAReplyCutOffKeepsTheUndoOfItsCall(t *testing.T) {
+	b := newDeskBench(t)
+	was := undoEvery
+	undoEvery = 0
+	t.Cleanup(func() { undoEvery = was })
+	b.put(chatHome+"/a.txt", "a")
+	kept := -1
+	b.ts.status = func(s string) {
+		if strings.HasPrefix(s, "Change 3 of 3") {
+			kept = len(b.a.undos().newest(b.ts.permits.chat).Steps)
+		}
+	}
+	b.organize(`[{"do": "copy", "path": "a.txt", "to": "b.txt"}, {"do": "copy", "path": "a.txt", "to": "c.txt"}, {"do": "copy", "path": "a.txt", "to": "d.txt"}]`)
+	if kept != 2 {
+		t.Errorf("at the third of three changes %d are kept", kept)
+	}
+
+	sess := b.a.sessions.New()
+	sess.Messages = []SessionMessage{{Role: "user", Content: "Sort them"}, {Role: "assistant", Status: "pending", GenID: "gone", Rounds: []ToolRound{{Calls: []ToolCall{{Name: "organize_files", Undo: "told", Shown: "Moved 1"}}}}}}
+	if err := b.a.sessions.Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []fileUndo{{ID: "told", Chat: sess.ID}, {ID: "undone", Chat: sess.ID, Gone: time.Now()}, {ID: "other", Chat: "another"}, {ID: "cut", Chat: sess.ID, Words: "Moved 6"}} {
+		if err := b.a.undos().keep(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // opened again, it's as it was
+		w, r := httptest.NewRecorder(), httptest.NewRequest("GET", "/api/sessions/"+sess.ID, nil)
+		r.SetPathValue("id", sess.ID)
+		b.a.handleGetSession(w, r)
+		var shown Session
+		if err := json.Unmarshal(w.Body.Bytes(), &shown); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := b.a.sessions.Get(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, s := range map[string]*Session{"shown": &shown, "saved": saved} {
+			if m := s.Messages[1]; m.Status != "error" || !slices.Equal(m.Undos, []fileChange{{"Moved 6", "cut"}}) {
+				t.Errorf("%s: %s", what, mustJSON(m))
+			}
+		}
 	}
 }
