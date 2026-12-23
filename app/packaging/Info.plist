@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- build.sh fills in the version, when it was made and the program that opens. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Chimera</string>
@@ -7,13 +8,33 @@
   <key>CFBundleIdentifier</key><string>local.chimera.app</string>
   <key>CFBundleVersion</key><string>__VERSION__</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
-  <key>CFBundleExecutable</key><string>chimera</string>
+  <key>ChimeraBuilt</key><string>__BUILT__</string>
+  <key>CFBundleExecutable</key><string>__PROGRAM__</string>
   <key>CFBundleIconFile</key><string>chimera</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>LSUIElement</key><__NODOCK__/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticTermination</key><false/>
+  <key>NSSupportsSuddenTermination</key><false/>
   <key>NSLocalNetworkUsageDescription</key><string>Chimera connects to the other computers in your Chimera network so you can share GPUs.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Chimera runs models and reads chat folders kept on your drives.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Chimera reads the folders you give a chat, and saves what it makes there.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Chimera keeps chats' folders in Documents, and reads the ones you give a chat.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Chimera saves what you download from a chat there, and reads the files you give it.</string>
+  <!-- The window shows this computer's own page over plain http, and the pages in chats load what they ask for, as a browser would. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>127.0.0.1</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+      <key>localhost</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+    </dict>
+  </dict>
 </dict>
 </plist>

@@ -1,0 +1,115 @@
+#if CHIMERA_TESTS
+import AppKit
+@preconcurrency import WebKit
+
+/// Only in a build made for tests (SWIFT_FLAGS="-D CHIMERA_TESTS"): the window does what lines on its standard
+/// input say ("<number> <word> <the rest>") and answers each, by its number, on its standard output, so
+/// tests/window can try the menus, dialogs, downloads and quitting without anyone clicking
+/// (tests/window/window_test.py).
+@MainActor
+enum TestLine {
+    static func listen(_ app: AppDelegate, _ main: MainWindow) {
+        Lines(FileHandle.standardInput) { line in
+            DispatchQueue.main.async { MainActor.assumeIsolated { take(line, app, main) } }
+        }.start()
+        answer(["listening": true])
+    }
+
+    static func answer(_ what: [String: Any], to n: Int = 0) {
+        var what = what
+        what["n"] = n
+        if let b = try? JSONSerialization.data(withJSONObject: what, options: [.sortedKeys, .fragmentsAllowed]) {
+            FileHandle.standardOutput.write(Data("TEST ".utf8) + b + Data("\n".utf8))
+        }
+    }
+
+    /// Every button and line of text in a dialog.
+    private static func read(_ view: NSView?, _ buttons: inout [NSButton], _ words: inout [String]) {
+        guard let view, !view.isHidden else { return }
+        if let b = view as? NSButton { buttons.append(b) } else if let t = view as? NSTextField, !t.stringValue.isEmpty { words.append(t.stringValue) }
+        view.subviews.forEach { read($0, &buttons, &words) }
+    }
+
+    private static func dialog(_ main: MainWindow) -> NSWindow? { main.window?.attachedSheet ?? NSApp.modalWindow }
+
+    private static func cut(_ s: String) -> (String, String) {
+        s.firstIndex(of: " ").map { (String(s[..<$0]), String(s[s.index(after: $0)...])) } ?? (s, "")
+    }
+
+    private static func take(_ line: String, _ app: AppDelegate, _ main: MainWindow) {
+        let (number, words) = cut(line)
+        let (word, rest) = cut(words)
+        let answer = { (what: [String: Any]) in TestLine.answer(what, to: Int(number) ?? 0) }
+        switch word {
+        case "eval":
+            main.page.callAsyncJavaScript("return await (async () => { \(rest) })()", arguments: [:], in: nil, in: .page) { r in
+                switch r {
+                case .success(let v): answer(["value": v])
+                case .failure(let e): answer(["error": (e as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? e.localizedDescription])
+                }
+            }
+        case "shot":
+            let c = WKSnapshotConfiguration()
+            c.afterScreenUpdates = true
+            main.page.takeSnapshot(with: c) { image, error in
+                if let t = image?.tiffRepresentation, let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: rest))
+                    answer(["shot": rest])
+                } else { answer(["error": error?.localizedDescription ?? "no picture"]) }
+            }
+        case "size":
+            let n = rest.split(separator: " ").compactMap { Double($0) }
+            main.window?.setContentSize(NSSize(width: n[0], height: n[1]))
+            answer(["ok": true])
+        case "windows":
+            answer(["windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { ["title": $0.title, "main": $0 === main.window, "sheet": $0.isSheet, "number": $0.windowNumber] as [String: Any] },
+                    "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "policy": NSApp.activationPolicy().rawValue])
+        case "dialog":
+            var b: [NSButton] = [], w: [String] = []
+            read(dialog(main)?.contentView, &b, &w)
+            answer(["words": w, "buttons": b.map(\.title).filter { !$0.isEmpty }, "open": dialog(main) != nil])
+        case "press":
+            var b: [NSButton] = [], w: [String] = []
+            read(dialog(main)?.contentView, &b, &w)
+            let hit = b.first { $0.title == rest }
+            answer(["pressed": hit != nil])
+            hit?.performClick(nil)
+        case "type":
+            var found: NSTextField?
+            func look(_ v: NSView?) { if let t = v as? NSTextField, t.isEditable { found = t }; v?.subviews.forEach(look) }
+            look(dialog(main)?.contentView)
+            found?.stringValue = rest
+            answer(["typed": found != nil])
+        case "menu":
+            var items = NSApp.mainMenu?.items ?? []
+            var item: NSMenuItem?
+            for name in rest.components(separatedBy: " > ") {
+                item = items.first { $0.title == name && !$0.isHidden }
+                items = item?.submenu?.items ?? []
+            }
+            guard let item, let action = item.action else { return answer(["done": false]) }
+            answer(["done": true, "key": item.keyEquivalent])
+            NSApp.sendAction(action, to: item.target, from: item)
+        case "note":
+            var b: [NSButton] = [], w: [String] = []
+            for a in main.window?.titlebarAccessoryViewControllers ?? [] where !a.isHidden { read(a.view, &b, &w) }
+            answer(["words": w])
+        case "cancel":  // a file or folder dialog: its buttons are another program's
+            let sheet = main.window?.attachedSheet
+            answer(["cancelled": sheet != nil, "folders": (sheet as? NSOpenPanel)?.canChooseDirectories ?? false, "several": (sheet as? NSOpenPanel)?.allowsMultipleSelection ?? false,
+                    "message": (sheet as? NSOpenPanel)?.message ?? ""])
+            (sheet as? NSOpenPanel)?.cancel(nil)
+        case "close":
+            main.window?.performClose(nil)
+            answer(["ok": true])
+        case "reopen":
+            _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+            answer(["ok": true])
+        case "page-process":  // its pid, for the test to stop
+            answer(["value": main.page.value(forKey: "_webProcessIdentifier") ?? 0])
+        default:
+            answer(["error": "no such word: \(word)"])
+        }
+    }
+}
+#endif

@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Tries Chimera's own window on a Mac, with a build made for it:
+
+    SWIFT_FLAGS="-D CHIMERA_TESTS" ONLY=mac OUT=/tmp/chimera-window app/build.sh
+    python3 tests/window/window_test.py /tmp/chimera-window/Chimera.app [an older chimera program]
+
+The build does what lines on its standard input say (app/window/mac/Sources/TestLine.swift), so nobody has
+to click: menus, the page's dialogs, picking files, downloads, second windows, putting the window away,
+quitting, a program that crashes, a window that's killed, and taking an older Chimera's place. It runs on
+a data folder, home folder and ports of its own, under another bundle id, and its windows stay behind
+what's on the screen. About a minute. Given an older chimera program (1.2.0), it also takes that one's
+place."""
+import collections, json, os, plistlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+checks = failed = 0
+said = collections.defaultdict(list)  # each part's lines, printed when all are done
+
+
+def print_(*words):
+    said[threading.current_thread().name].append(' '.join(map(str, words)))
+
+
+def check(what, ok, more=''):
+    global checks, failed
+    checks += 1
+    failed += not ok
+    print_(('  ok   ' if ok else '  FAIL ') + what + ('' if ok or more == '' else f'\n         {more}'))
+    return ok
+
+
+def free_ports(n):
+    while True:
+        base = 21000 + int.from_bytes(os.urandom(2), 'big') % 20000
+        socks = []
+        try:
+            for p in range(base, base + n):
+                s = socket.socket(); s.bind(('127.0.0.1', p)); socks.append(s)
+            return base
+        except OSError:
+            continue
+        finally:
+            for s in socks: s.close()
+
+
+def wait(what, ok, secs=12):
+    end = time.time() + secs
+    while time.time() < end:
+        v = ok()
+        if v: return v
+        time.sleep(.05)
+    print_(f'  ...waited {secs} s for {what}')
+    return None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+class SlowOllama(BaseHTTPRequestHandler):
+    """An Ollama that writes a word every 0.1 s until it's told to end."""
+    end = threading.Event()
+
+    def log_message(self, *a): pass
+
+    def send(self, b):
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        self.send({'/api/version': b'{"version":"0.40.21"}', '/api/ps': b'{"models":[]}',
+                   '/api/tags': b'{"models":[{"name":"stub:1b","model":"stub:1b","size":900000000,"digest":"q","details":{"parameter_size":"1.0B"}}]}'}.get(self.path, b'{}'))
+
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length') or 0); body = json.loads(self.rfile.read(n) or b'{}')
+        if self.path == '/api/show':
+            return self.send(b'{"capabilities":["completion"],"model_info":{"general.architecture":"x","x.context_length":40960}}')
+        if self.path != '/api/chat' or body.get('stream') is False:
+            return self.send(b'{"message":{"role":"assistant","content":"{}"},"done":true}')
+        self.send_response(200); self.end_headers()
+        i = 0
+        try:
+            while not self.end.is_set() and i < 600:
+                self.wfile.write(json.dumps({'message': {'role': 'assistant', 'content': f'word{i} '}, 'done': False}).encode() + b'\n'); self.wfile.flush()
+                i += 1; time.sleep(.1)
+            self.wfile.write(b'{"message":{"role":"assistant","content":"the end"},"done":true,"done_reason":"stop","eval_count":5}\n')
+        except OSError:
+            pass
+
+
+class App:
+    def __init__(self, bundle, work, data, port, ollama='http://127.0.0.1:1'):
+        self.port, self.data, self.outside, self.n = port, data, [], 0
+        self.answers, self.came = {}, threading.Condition()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('CHIMERA_')}
+        env.update(HOME=work + '/home', CFFIXED_USER_HOME=work + '/home', CHIMERA_NO_AUTOPOOL='1', CHIMERA_TEST_QUIET='1')
+        os.makedirs(work + '/home/Downloads', exist_ok=True)
+        self.p = subprocess.Popen([bundle + '/Contents/MacOS/ChimeraApp', '--data-dir', data, '--ui-port', str(port), '--hub-port', str(port + 9), '--ollama', ollama],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.answer(0, 15)  # it's listening
+
+    def read(self):
+        for line in self.p.stdout:
+            if line.startswith('TEST '):
+                v = json.loads(line[5:])
+                if 'outside' in v:
+                    self.outside.append(v['outside'])
+                    continue
+                with self.came:
+                    self.answers[v.pop('n')] = v
+                    self.came.notify_all()
+
+    def answer(self, n, secs):
+        with self.came:
+            self.came.wait_for(lambda: n in self.answers, secs)
+            return self.answers.pop(n, {'silent': True})
+
+    def ask(self, line, secs=8):
+        self.n += 1
+        try:
+            self.p.stdin.write(f'{self.n} {line}\n'); self.p.stdin.flush()
+        except OSError:
+            return {'gone': True}
+        return self.answer(self.n, secs)
+
+    def js(self, code):
+        r = self.ask('eval ' + code.replace('\n', ' '))
+        return r.get('value', r)
+
+    def run(self):
+        try:
+            return json.load(open(self.data + '/running.json'))
+        except (OSError, ValueError):
+            return {}
+
+    def ready(self, secs=25):
+        def up():
+            v = self.js("return typeof S !== 'undefined' && S && S.version ? location.href : ''")
+            return v if isinstance(v, str) else None
+        return wait('the page', up, secs)
+
+    def dialog(self, secs=5):
+        return wait('a dialog', lambda: (lambda d: d if d.get('open') else None)(self.ask('dialog')), secs) or {'words': [], 'buttons': []}
+
+    def ended(self, secs=20):
+        try:
+            return self.p.wait(secs)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def kill(self):
+        pid = self.run().get('pid')
+        for victim in (self.p.pid, pid):
+            if victim:
+                try: os.kill(victim, signal.SIGKILL)
+                except OSError: pass
+        self.p.wait()
+
+
+def post(port, path, body=None):
+    r = urllib.request.Request(f'http://127.0.0.1:{port}{path}', json.dumps(body or {}).encode(), {'X-Chimera': '1', 'Content-Type': 'application/json'})
+    return json.load(urllib.request.urlopen(r, timeout=10))
+
+
+def chat(port, message):
+    """Sends a message on the stub model. The answer is a stream, which goes on without anyone reading it."""
+    r = urllib.request.Request(f'http://127.0.0.1:{port}/api/chat', json.dumps({'message': message, 'model': 'stub:1b', 'here': True}).encode(), {'X-Chimera': '1', 'Content-Type': 'application/json'})
+    return urllib.request.urlopen(r, timeout=10)
+
+
+def get(port, path):
+    return json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}{path}', timeout=10))
+
+
+def test_bundle(app, work):
+    """A copy under a name and bundle id of its own, so its settings and page storage aren't the real app's."""
+    b = work + '/ChimeraTests.app'
+    shutil.copytree(app, b, symlinks=True)
+    p = b + '/Contents/Info.plist'
+    info = plistlib.load(open(p, 'rb'))
+    info.update(CFBundleIdentifier='local.chimera.tests', CFBundleName='ChimeraTests', CFBundleDisplayName='ChimeraTests')
+    plistlib.dump(info, open(p, 'wb'))
+    subprocess.run(['codesign', '--force', '-s', '-', b], check=True, capture_output=True)
+    return b
+
+
+def the_page(start, base, url, work, bundle, old):
+    print_('The window and its page')
+    a = start('one', base)
+    check('the page is up', (a.ready() or '').startswith(f'http://127.0.0.1:{base}/'))
+    run = a.run()
+    check('its program runs behind it, with the line', run.get('shell') == 'mac' and run.get('port') == base and alive(run.get('pid', 0)), run)
+    check('the page knows the app it is in', a.js('return chimeraApp.kind') == 'mac')
+    check('it names itself as Safari does, and Chimera', a.js("return /Version\\/[\\d.]+ Safari\\/605.1.15 Chimera\\//.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)") is True)
+    v = a.js("await new Promise(r => setTimeout(r, 900)); const v = [...document.querySelectorAll('video')]; return [v.length, v.filter(x => !x.paused && x.currentTime > 0).length, ChimeraLogo3D.pickFormat(), document.hidden]")
+    check('the logo moves, or waits while something covers the window', isinstance(v, list) and v[2] == 'hevc' and (v[1] >= 1 or v[3]), v)
+    w = a.ask('windows')
+    check('one window, with a Dock icon', len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 0, w)
+
+    print_("The page's dialogs")
+    a.js("setTimeout(() => { window.r = confirm(\"Delete this chat? It can't be undone.\"); }, 0)")
+    d = a.dialog()
+    check('a question is asked on the window', "Delete this chat?" in d['words'] and "It can't be undone." in d['words'] and sorted(d['buttons']) == ['Cancel', 'OK'], d)
+    a.ask('press Cancel')
+    check('Cancel is no', wait('the answer', lambda: a.js('return String(window.r)') == 'false') is True)
+    a.js("setTimeout(() => { window.r = prompt('Name this chat', 'Old name'); }, 0)")
+    d = a.dialog()
+    check('a name is asked for', 'Name this chat' in d['words'] and 'Old name' in d['words'], d)
+    a.ask('type New "name"'); a.ask('press OK')
+    check('and given', wait('the answer', lambda: a.js('return window.r') == 'New "name"') is True, a.js('return window.r'))
+    a.js("setTimeout(() => { alert('One'); window.r = 'after'; }, 0)")
+    a.dialog(); a.ask('press OK')
+    check('an alert goes on once read', wait('the page', lambda: a.js('return window.r') == 'after') is True)
+    a.js("const f = document.createElement('iframe'); f.sandbox = 'allow-scripts allow-modals'; f.srcdoc = '<script>alert(\"Your password, please\")<\\/script>'; document.body.append(f); window.f = f")
+    d = a.dialog()
+    check("a page in a chat isn't taken for Chimera", d['words'][:1] == ['A page in this chat says:'] and 'Your password, please' in d['words'], d)
+    a.ask('press OK'); a.js('window.f.remove()')
+
+    print_('Files, links and downloads')
+    a.js("document.querySelector('#file-attach').click()")
+    c = wait('the dialog', lambda: (lambda c: c if c.get('cancelled') else None)(a.ask('cancel'))) or {}
+    check('files are picked with the Mac\'s dialog', c.get('cancelled') and not c.get('folders'), c)
+    time.sleep(.6)
+    a.js("document.querySelector('#folder-attach').click()")
+    c = wait('the dialog', lambda: (lambda c: c if c.get('cancelled') else None)(a.ask('cancel'))) or {}
+    check('and a whole folder', c.get('folders'), c)
+    time.sleep(.6)
+    got = {}
+    t = threading.Thread(target=lambda: got.update(post(base, '/api/pick-folder', {'for': 'docs'})))
+    t.start()
+    c = wait('the dialog', lambda: (lambda c: c if c.get('cancelled') else None)(a.ask('cancel'))) or {}
+    t.join(5)
+    check("a folder for Chimera is picked on the window too", c.get('folders') and 'documents' in c.get('message', '') and got == {'path': ''}, (c, got))
+    a.js("""const b = new Blob(['hello'], {type: 'text/plain'}); const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = 'note.txt'; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(l.href), 4000)""")
+    note = wait('the download', lambda: os.path.exists(work + '/home/Downloads/note.txt') and open(work + '/home/Downloads/note.txt').read() == 'hello')
+    check('what the page makes is saved to Downloads', note is True, os.listdir(work + '/home/Downloads'))
+    said = wait('the note', lambda: (lambda n: n if n.get('words') else None)(a.ask('note'))) or {}
+    check('and the title bar says so', said.get('words') == ['Saved note.txt'], said)
+    a.js("""const l = document.createElement('a'); l.href = '/api/library/export'; l.download = ''; document.body.append(l); l.click(); l.remove()""")
+    a.js("const l = document.createElement('a'); l.href = 'https://example.com/a?b=1'; l.target = '_blank'; document.body.append(l); l.click(); l.remove()")
+    check('a link to the web opens outside', wait('the link', lambda: a.outside == ['https://example.com/a?b=1']) is True, a.outside)
+    a.js("const l = document.createElement('a'); l.href = '/icon-192.png'; l.target = '_blank'; document.body.append(l); l.click(); l.remove()")
+    two = wait('a second window', lambda: (lambda w: w if len(w.get('windows', [])) == 2 else None)(a.ask('windows')))
+    check("Chimera's own open in a window beside it", two is not None, a.ask('windows'))
+    a.js("location.href = 'https://example.com/away'")
+    time.sleep(.4)
+    check('the page never leaves', (a.js('return location.href') or '').startswith(f'http://127.0.0.1:{base}/') and len(a.outside) == 1, a.outside)
+
+    print_('Menus')
+    a.ask('menu View > Settings')
+    check('View goes to a page', wait('settings', lambda: a.js("return document.querySelector('#view-settings') && !document.querySelector('#view-settings').hidden")) is True)
+    z = a.js('return innerWidth')
+    a.ask('menu View > Zoom In'); time.sleep(.2)
+    zoomed = a.js('return innerWidth')
+    a.ask('menu View > Actual Size'); time.sleep(.2)
+    check('zoom, and back', isinstance(zoomed, (int, float)) and zoomed < z and a.js('return innerWidth') == z, (z, zoomed))
+    a.ask('menu File > New Chat')
+    check('New Chat', wait('the chat', lambda: a.js("return !document.querySelector('#view-chat').hidden")) is True)
+
+    print_('Put away, and back')
+    a.ask('close')
+    w = a.ask('windows')
+    check('closing puts it away', not w['shown'], w)
+    check('the page knows', wait('it hidden', lambda: a.js('return document.hidden')) is True)
+    check('Chimera goes on', get(base, '/api/ping').get('shell') == 'mac' and get(base, '/api/work').get('hidden') is True, get(base, '/api/work'))
+    a.ask('reopen')
+    check('the Dock brings it back', wait('it back', lambda: a.ask('windows')['shown']) is True and wait('the program told', lambda: not get(base, '/api/work').get('hidden')) is True)
+    a.js('window.before = 1')
+    os.kill(a.ask('page-process')['value'], signal.SIGKILL)
+    check('a page that crashes comes back', wait('it back', lambda: a.js("return typeof S !== 'undefined' && S && S.version ? String(window.before) : ''") == 'undefined', 15) is True)
+
+    print_('A program that stops by itself')
+    pid = a.run()['pid']
+    os.kill(pid, signal.SIGKILL)
+    again = wait('it again', lambda: a.run().get('pid') not in (pid, None) and a.run(), 15)
+    check('is started again', again and again['port'] == base, again)
+    check('and the page finds it', wait('the page', lambda: a.js("return $('#gone') ? $('#gone').hidden : null") is True, 20) is True)
+
+    print_('Quitting')
+    b = subprocess.run([bundle + '/Contents/MacOS/ChimeraApp', '--data-dir', a.data, '--ui-port', str(base)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                       env={**os.environ, 'HOME': work + '/home', 'CFFIXED_USER_HOME': work + '/home', 'CHIMERA_TEST_QUIET': '1'})
+    check('a second copy only brings the first forward', b.returncode == 0 and alive(a.run()['pid']) and a.p.poll() is None, b.returncode)
+    pid = a.run()['pid']
+    a.ask('menu Chimera > Quit Chimera')
+    check('⌘Q with nothing going on just quits', a.ended() == 0 and not alive(pid) and a.run().get('ended') == 'asked', (a.p.poll(), a.run()))
+
+
+
+def in_the_middle(start, base, url, work, bundle, old):
+    print_('Quitting in the middle of something')
+    c = start('two', base + 10, ollama=url)
+    c.ready()
+    wait('the model', lambda: get(base + 10, '/api/state')['ollama']['models'])
+    reading = chat(base + 10, 'write on and on')
+    wait('words', lambda: get(base + 10, '/api/work')['items'])
+    c.ask('menu Chimera > Quit Chimera')
+    d = c.dialog()
+    check('in the middle of a reply it asks', any('a reply is being written in “write on and on”' in w for w in d['words']) and sorted(d['buttons']) == ['Cancel', 'Close the Window Only', 'Quit'], d)
+    c.ask('press Cancel')
+    check('and Cancel keeps it', c.p.poll() is None and get(base + 10, '/api/work')['items'])
+    c.ask('menu Chimera > Quit Chimera'); c.dialog(); c.ask('press Quit')
+    check('Quit stops it', c.ended() == 0, c.p.poll())
+    saved = [json.load(open(f'{c.data}/sessions/{f}')) for f in os.listdir(c.data + '/sessions') if f.endswith('.json') and f != 'groups.json'][0]
+    last = saved['messages'][-1]
+    check('and the reply keeps what it had', last.get('status') == 'cancelled' and last['content'].startswith('word0 word1 '), last)
+
+
+
+def killed(start, base, url, work, bundle, old):
+    print_('A window that is killed')
+    k = start('three', base + 20)
+    k.ready()
+    pid = k.run()['pid']
+    k.p.kill(); k.p.wait()
+    left = wait('noticing', lambda: get(base + 20, '/api/ping').get('alone'), 5)
+    check('its program notices', left is True)
+    n = start('three', base + 20)
+    n.ready()
+    check('opened again, a new one takes its place', n.run()['pid'] != pid and wait('the old one gone', lambda: not alive(pid)) is True, n.run())
+    pid = n.run()['pid']
+    n.p.kill(); n.p.wait()
+    check('left alone it quits by itself', wait('it gone', lambda: not alive(pid), 30) is True and n.run().get('ended') == 'alone', n.run())
+
+
+
+def an_older_one(start, base, url, work, bundle, old):
+    print_("An older Chimera's place")
+    start.end.clear()
+    env = {**os.environ, 'HOME': work + '/home', 'CHIMERA_NO_AUTOPOOL': '1', 'CHIMERA_NO_DAEMON': '1'}
+    o = subprocess.Popen([old, '--no-open', '--data-dir', work + '/four', '--ui-port', str(base + 30), '--hub-port', str(base + 39), '--ollama', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    wait('the old one', lambda: _try(lambda: get(base + 30, '/api/state')['ollama']['models']), 20)
+    reading = chat(base + 30, 'the old one writes')
+    time.sleep(1)
+    f = start('four', base + 30, ollama=url)
+    d = f.dialog(15)
+    check("one that's busy is waited for, and the window says so", any('is still working' in w for w in d['words']) and any('a reply is being written in “the old one writes”' in w for w in d['words'])
+          and sorted(d['buttons']) == ['Keep the Old One', 'Switch Now'], d)
+    check('nothing is cut off', o.poll() is None)
+    start.end.set()
+    check('done, it gives way by itself', f.ready(30) is not None and o.wait(10) == 0 and f.js('return S.version') != '1.2.0', f.js('return S.version'))
+    check('and the question is gone', not f.ask('dialog').get('open'))
+    f.p.send_signal(signal.SIGTERM)
+    check('told to end, it ends', f.ended() == 0 and f.run().get('ended') == 'asked', f.run())
+
+
+def main():
+    app, old = os.path.abspath(sys.argv[1]), (os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None)
+    work = tempfile.mkdtemp(prefix='chimera-window-')
+    bundle = test_bundle(app, work)
+    base = free_ports(60)
+    apps, ollamas = [], []
+
+    def one(part):
+        ollama = ThreadingHTTPServer(('127.0.0.1', 0), type('Ollama', (SlowOllama,), {'end': threading.Event()}))
+        ollamas.append(ollama)
+        threading.Thread(target=ollama.serve_forever, daemon=True).start()
+
+        def start(name, port, **kw):
+            a = App(bundle, work, f'{work}/{name}', port, **kw)
+            apps.append(a)
+            return a
+        start.end = ollama.RequestHandlerClass.end
+        try:
+            part(start, base, f'http://127.0.0.1:{ollama.server_port}', work, bundle, old)
+        except Exception:
+            check(part.__name__ + ' ran to its end', False, traceback.format_exc())
+
+    parts = [the_page, in_the_middle, killed] + ([an_older_one] if old else [])
+    if os.environ.get('PARTS'):
+        parts = [p for p in parts if p.__name__ in os.environ['PARTS'].split(',')]
+    threads = [threading.Thread(target=one, args=(p,), name=p.__name__) for p in parts]
+    try:
+        for t in threads: t.start()
+        for t in threads: t.join()
+    finally:
+        for a in apps:
+            if a.p.poll() is None: a.kill()
+            pid = a.run().get('pid')
+            if pid and alive(pid) and not a.run().get('ended'):
+                try: os.kill(pid, signal.SIGKILL)
+                except OSError: pass
+        for o in ollamas: o.shutdown()
+        subprocess.run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', '-u', bundle], capture_output=True)
+    for t in threads:
+        print('\n'.join(said[t.name]))
+    if failed: print('left for a look:', work)
+    else: shutil.rmtree(work, ignore_errors=True)
+    print(f'\n{checks - failed}/{checks} checks passed')
+    sys.exit(1 if failed else 0)
+
+
+def _try(f):
+    try: return f()
+    except Exception: return None
+
+
+if __name__ == '__main__':
+    main()

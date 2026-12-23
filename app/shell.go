@@ -13,6 +13,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -29,8 +30,9 @@ import (
 type shellSays struct {
 	// Type: "ready" (the interface answers on Port), "other" (another copy runs on this data folder:
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
-	// answers it, and it's asked again until it's free), "show" (come forward), "quitting" (Why), or
-	// "stuck" (Text says why it can't start).
+	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
+	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
+	// "quitting" (Why), or "stuck" (Text says why it can't start).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
@@ -42,6 +44,7 @@ type shellSays struct {
 	Work    []string `json:"work,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
+	ID      int      `json:"id,omitempty"`
 }
 
 type shellLine struct {
@@ -51,6 +54,8 @@ type shellLine struct {
 	mu       sync.Mutex
 	gone     bool // the window program has ended
 	isHidden bool // its window is put away
+	picks    map[int]chan string
+	pickNext int
 
 	quitAsked chan struct{} // closed when it asks this program to quit
 	lost      chan struct{} // closed when it ends without a word
@@ -79,8 +84,10 @@ func stdShellLine(kind string) *shellLine {
 func (s *shellLine) listen(in io.Reader) {
 	asked := false
 	sc := bufio.NewScanner(in)
+	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
-		switch word := strings.TrimSpace(sc.Text()); word {
+		word, rest, _ := strings.Cut(strings.TrimSpace(sc.Text()), " ")
+		switch word {
 		case "quit":
 			if !asked {
 				asked = true
@@ -95,10 +102,27 @@ func (s *shellLine) listen(in io.Reader) {
 			s.mu.Lock()
 			s.isHidden = word == "hidden"
 			s.mu.Unlock()
+		case "picked":
+			var p struct {
+				ID   int    `json:"id"`
+				Path string `json:"path"`
+			}
+			if json.Unmarshal([]byte(rest), &p) == nil {
+				s.mu.Lock()
+				if ch := s.picks[p.ID]; ch != nil {
+					ch <- p.Path
+					delete(s.picks, p.ID)
+				}
+				s.mu.Unlock()
+			}
 		}
 	}
 	s.mu.Lock()
 	s.gone = true
+	for id, ch := range s.picks {
+		ch <- ""
+		delete(s.picks, id)
+	}
 	s.mu.Unlock()
 	if !asked {
 		close(s.lost)
@@ -160,6 +184,34 @@ func (s *shellLine) askReplace(c runningCopy, work []string) string {
 	case <-time.After(3 * time.Second):
 		return ""
 	}
+}
+
+// pickFolder has the window program show the system's own folder dialog: "" when it's cancelled, ok
+// false when there's no window program to show it.
+func (s *shellLine) pickFolder(ctx context.Context, what string) (path string, ok bool) {
+	if s.kindNow() != "mac" {
+		return "", false
+	}
+	ch := make(chan string, 1)
+	s.mu.Lock()
+	if s.picks == nil {
+		s.picks = map[int]chan string{}
+	}
+	s.pickNext++
+	id := s.pickNext
+	s.picks[id] = ch
+	s.mu.Unlock()
+	if s.say(shellSays{Type: "pick", ID: id, Text: what}) {
+		select {
+		case path = <-ch:
+			return path, true
+		case <-ctx.Done():
+		}
+	}
+	s.mu.Lock()
+	delete(s.picks, id)
+	s.mu.Unlock()
+	return "", ctx.Err() != nil
 }
 
 // ---------- with a running Chimera ----------

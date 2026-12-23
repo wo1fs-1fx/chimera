@@ -1,0 +1,459 @@
+import AppKit
+@preconcurrency import WebKit
+
+/// Holds the parts together: Chimera's program, its window, and what quitting asks.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, ProgramDelegate {
+    private let program = Program()
+    private lazy var main = MainWindow()
+    private var awake: NSObjectProtocol?
+    private var signals: [DispatchSourceSignal] = []
+
+    private var port = 0
+    /// Another Chimera's program that this window shows, rather than one of its own: one started from a
+    /// terminal, or an older one that was left running. Its port.
+    private var theirs: Int?
+    private var watch: Timer?
+    private var missed = 0
+
+    private var waiting: NSAlert?       // "an older Chimera is still at work"
+    private var asking = false          // "Quit Chimera?" is on the screen, or about to be
+    private var quitting = false        // the person said yes, or it's an update
+    private var over = false            // nothing is left to stop: the app may go
+    private var replyToSystem = false   // the Mac is logging out or shutting down and waits for an answer
+
+    // MARK: Start
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Log.note("Chimera \(AppInfo.version)'s window started (pid \(getpid()), \(ProcessInfo.processInfo.operatingSystemVersionString))")
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        // What a web view does while someone types, as Chrome had it: spelling is checked, nothing is changed.
+        UserDefaults.standard.register(defaults: [
+            "WebContinuousSpellCheckingEnabled": true,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+            "WebAutomaticQuoteSubstitutionEnabled": false,
+            "WebAutomaticDashSubstitutionEnabled": false,
+            "WebAutomaticTextReplacementEnabled": false,
+            "WebGrammarCheckingEnabled": false,
+            "NSTreatUnknownArgumentsAsOpen": "NO",  // --data-dir and the like aren't files to open
+        ])
+        NSApp.mainMenu = Menus.bar(for: self)
+        for s in [SIGTERM, SIGINT, SIGHUP] {
+            signal(s, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: s, queue: .main)
+            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.quitWithoutAsking("signal \(s)") } }
+            source.resume()
+            signals.append(source)
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Chimera works for the person, and for their other computers, with its window put away: macOS
+        // mustn't slow it down then. (The Mac itself may still sleep.)
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Chimera works in the background")
+        main.visible = { [weak self] shown in self?.program.tell(shown ? "shown" : "hidden") }
+        program.delegate = self
+        program.start()
+        #if CHIMERA_TESTS
+        TestLine.listen(self, main)
+        #endif
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !quitting { main.present() }
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        let new = NSMenuItem(title: "New Chat", action: #selector(newChat), keyEquivalent: "")
+        new.target = self
+        menu.addItem(new)
+        return menu
+    }
+
+    // MARK: What Chimera's program says
+
+    func program(_ program: Program, said: Said) {
+        if quitting { return }  // whatever it says now, it's on its way out
+        switch said.type {
+        case "ready":
+            closeWaiting()
+            stopWatching()
+            port = said.port ?? 7470
+            main.load(port: port)
+            if said.hidden == true {
+                program.tell("hidden")
+            } else if main.window?.isVisible != true {
+                main.present()
+            } else {
+                program.tell("shown")
+            }
+        case "busy":
+            askToReplace(said)
+        case "other":
+            closeWaiting()
+            showOther(said)
+        case "show":
+            main.present()
+        case "pick":
+            pickFolder(said)
+        case "stuck":
+            program.leaveStopped()
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Chimera couldn't start"
+            alert.informativeText = said.text ?? "Its log says why."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Show Log")
+            ask(alert) { button in
+                if button == "Show Log" { self.showLog() }
+                self.finish()
+            }
+        default:
+            break
+        }
+    }
+
+    func programEnded(_ program: Program, asked: String?, again: Bool) {
+        if quitting || asked != nil && asked != "over" {
+            finish()  // its Quit button, an update, or a newer Chimera in its place
+            return
+        }
+        if asked == "over" {
+            if theirs == nil { finish() }  // it had only another copy to point to
+            return
+        }
+        if again { return }  // it's being started again: the page waits for it
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Chimera stopped working"
+        alert.informativeText = "It was started again several times and stopped each time. Its log says why."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Show Log")
+        alert.addButton(withTitle: "Quit")
+        ask(alert) { button in
+            if button == "Show Log" { self.showLog() }
+            if button == "Quit" { self.finish() } else { program.tryAgain() }
+        }
+    }
+
+    /// Shows a dialog of the app's own and hands over the button that was pressed. Never straight from one of
+    /// the main queue's blocks, where most of this runs: a dialog's loop inside one holds up everything else
+    /// that comes through that queue, the page and Chimera's program included.
+    private func ask(_ alert: NSAlert, then: @escaping (String) -> Void) {
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                MainWindow.comeForward()
+                let answer = alert.runModal()
+                then(alert.buttons[safe: answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue]?.title ?? "")
+            }
+        }
+    }
+
+    /// An older Chimera runs and is in the middle of something. This one takes its place by itself once it's
+    /// done; the person can say not to wait, or to go on with the old one.
+    private func askToReplace(_ said: Said) {
+        let work = (said.work ?? []).prefix(6).map { "•  " + $0 }.joined(separator: "\n")
+        let words = "This newer version takes its place as soon as it's done with:\n\n\(work)"
+        if let waiting {
+            waiting.informativeText = words
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "\(said.name ?? "An older Chimera") is still working"
+        alert.informativeText = words
+        alert.addButton(withTitle: "Switch Now")
+        alert.addButton(withTitle: "Keep the Old One")
+        waiting = alert
+        main.present()
+        guard let window = main.window else { return }
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard let self else { return }
+            self.waiting = nil
+            switch answer {
+            case .alertFirstButtonReturn: self.program.tell("replace")
+            case .alertSecondButtonReturn: self.program.tell("leave")
+            default: break  // it's done: closeWaiting
+            }
+        }
+    }
+
+    private func closeWaiting() {
+        guard let waiting, let sheet = main.window?.attachedSheet, sheet === waiting.window else { return }
+        main.window?.endSheet(sheet, returnCode: .cancel)
+    }
+
+    // MARK: Another Chimera's program
+
+    /// Another copy already runs on this data folder. One with a window of its own is brought forward; one
+    /// without is shown here, and if it ends, this app starts its own.
+    private func showOther(_ said: Said) {
+        guard let port = said.port else { return finish() }
+        if let shell = said.shell, !shell.isEmpty {
+            Task {
+                _ = await Ask.program(port, "POST", "/api/show")
+                self.finish()
+            }
+            return
+        }
+        Log.note("showing the Chimera that's already running (port \(port))")
+        theirs = port
+        self.port = port
+        main.load(port: port)
+        main.present()
+        missed = 0
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookAtTheirs() }
+        }
+        timer.tolerance = 2
+        RunLoop.main.add(timer, forMode: .common)
+        watch = timer
+    }
+
+    private func lookAtTheirs() {
+        guard let port = theirs else { return }
+        Task {
+            if await Ask.program(port, "GET", "/api/ping") != nil {
+                self.missed = 0
+                return
+            }
+            self.missed += 1
+            guard self.missed >= 2, self.theirs == port, !self.quitting else { return }
+            self.stopWatching()
+            // One its person quit stays quit, and this window goes with it.
+            if Ask.lastEnded() == "asked" { return self.finish() }
+            self.program.start()
+        }
+    }
+
+    private func stopWatching() {
+        watch?.invalidate()
+        watch = nil
+        theirs = nil
+    }
+
+    // MARK: Quit
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if over { return .terminateNow }
+        // Logging out, restarting or shutting down: the Mac asked the person already, and waits for Chimera
+        // to stop its parts.
+        if let why = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(0x7768793F /* why? */))?.typeCodeValue, why != 0 {
+            Log.note("the Mac is logging out or shutting down")
+            replyToSystem = true
+            quitWithoutAsking("the Mac")
+            return .terminateLater
+        }
+        if !quitting && !asking { askAndQuit() }
+        return .terminateCancel
+    }
+
+    /// Asks before cutting something off, then quits.
+    private func askAndQuit() {
+        asking = true
+        main.unsaved { lost in
+            Task {
+                let now = await Ask.work(self.port)
+                self.asking = false
+                self.quit(after: lost, now)
+            }
+        }
+    }
+
+    private func quit(after lost: String, _ now: Ask.Work?) {
+        // A Chimera started some other way goes on without this window, as it did before it.
+        let own = theirs == nil && program.isRunning
+        var lines: [String] = []
+        var question = "Quit Chimera?"
+        if !lost.isEmpty { lines.append("You'd lose \(lost).") }
+        if own, let now {
+            let work = (now.items ?? []).map(\.what)
+            if !work.isEmpty {
+                lines.append("It's in the middle of something:\n" + work.prefix(6).map { "•  " + $0 }.joined(separator: "\n"))
+            }
+            if let n = now.serves, n > 0 {
+                lines.append("\(n == 1 ? "Another computer uses" : "\(n) other computers use") this one as the network's host: they lose the network until Chimera is open again.")
+            } else if now.lending == true, work.isEmpty {
+                lines.append("This computer is lending to your network, and stops when Chimera quits.")
+            }
+            if (now.items ?? []).contains(where: { $0.never == true }) { question = "Chimera can't quit right now" }
+        }
+        let plain = lines.count == 1 && lost.isEmpty && (now?.items ?? []).isEmpty
+        if lines.isEmpty || plain && UserDefaults.standard.bool(forKey: "QuitWithoutAsking") { return quitNow() }
+
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = lines.joined(separator: "\n\n")
+        let never = question != "Quit Chimera?"
+        if !never { alert.addButton(withTitle: "Quit") }
+        if own { alert.addButton(withTitle: "Close the Window Only") }
+        alert.addButton(withTitle: "Cancel")
+        alert.showsSuppressionButton = plain
+        alert.suppressionButton?.title = "Don't ask when nothing is being worked on"
+        asking = true
+        ask(alert) { button in
+            self.asking = false
+            if button == "Quit" {
+                if plain && alert.suppressionButton?.state == .on { UserDefaults.standard.set(true, forKey: "QuitWithoutAsking") }
+                self.quitNow()
+            } else if button == "Close the Window Only" {
+                self.main.window?.performClose(nil)
+            }
+        }
+    }
+
+    private func quitNow() {
+        quitting = true
+        PageWindow.closeAll()
+        main.run("if (typeof closeEdit3D === 'function') closeEdit3D()")
+        main.window?.orderOut(nil)
+        guard theirs == nil, program.isRunning else { return finish() }
+        program.quit()
+        // Its parts may take a while (an engine has 20 seconds, and there can be several): then it's enough.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { self.finish() } }
+    }
+
+    private func quitWithoutAsking(_ why: String) {
+        guard !quitting else { return }
+        Log.note("quitting (\(why))")
+        quitNow()
+    }
+
+    /// Nothing is left to stop: the app ends.
+    private func finish() {
+        guard !over else { return }
+        over = true
+        quitting = true
+        stopWatching()
+        Log.note("Chimera's window ended")
+        Log.flush()
+        if replyToSystem {
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
+        }
+        // Not from here: terminate waits in a run loop of its own, which nothing on the main queue would leave.
+        RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+    }
+
+    // MARK: Folders
+
+    /// The page's "Pick a folder…", asked through Chimera's program: a Mac's own dialog, on the window.
+    private func pickFolder(_ said: Said) {
+        let answer = { (path: String) in
+            let json = (try? JSONSerialization.data(withJSONObject: ["id": said.id ?? 0, "path": path])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            self.program.tell("picked " + json)
+        }
+        guard let window = main.window, window.attachedSheet == nil else { return answer("") }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = said.text ?? ""
+        panel.prompt = "Choose"
+        main.present()
+        panel.beginSheetModal(for: window) { r in answer(r == .OK ? panel.url?.path ?? "" : "") }
+    }
+
+    // MARK: Menus
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { port != 0 || item.action == #selector(about) || item.action == #selector(showLog) || item.action == #selector(guide) }
+
+    @objc func about() {
+        let built = Bundle.main.object(forInfoDictionaryKey: "ChimeraBuilt") as? String
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: AppInfo.version, .version: AppDelegate.when(built)])
+        MainWindow.comeForward()
+    }
+
+    static func when(_ built: String?) -> String {
+        guard let built, let t = ISO8601DateFormatter().date(from: built) else { return "" }
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return "built \(f.string(from: t))"
+    }
+
+    @objc func settings() { go("settings") }
+    @objc func goTo(_ item: NSMenuItem) { go(Menus.pages[item.tag].1) }
+
+    private func go(_ view: String) {
+        main.present()
+        main.run("if (typeof setView === 'function') setView('\(view)')")
+    }
+
+    @objc func newChat() {
+        main.present()
+        main.run("if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }")
+    }
+
+    @objc func reload() {
+        guard NSApp.keyWindow === main.window || NSApp.keyWindow == nil else {
+            (NSApp.keyWindow?.contentView?.subviews.first as? WKWebView)?.reload()
+            return
+        }
+        main.unsaved { lost in
+            if lost.isEmpty { return self.main.reload() }
+            let alert = NSAlert()
+            alert.messageText = "Reload the page?"
+            alert.informativeText = "You'd lose \(lost)."
+            alert.addButton(withTitle: "Reload")
+            alert.addButton(withTitle: "Cancel")
+            self.ask(alert) { if $0 == "Reload" { self.main.reload() } }
+        }
+    }
+
+    @objc func zoom(_ item: NSMenuItem) { main.zoom(item.tag) }
+    @objc func find(_ item: NSMenuItem) { main.present(); main.find(NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface) }
+    @objc func printPage() { main.printPage() }
+    @objc func showMain() { main.present() }
+    @objc func guide() { Local.openOutside(URL(string: "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md")!) }
+    @objc func showLog() { NSWorkspace.shared.open(AppInfo.dataFolder.appendingPathComponent("chimera.log")) }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+/// Asks a Chimera on this computer something, as its page does.
+enum Ask {
+    struct Item: Decodable {
+        var what: String
+        var never: Bool?
+    }
+    struct Work: Decodable {
+        var items: [Item]?
+        var lending: Bool?
+        var serves: Int?
+    }
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 4
+        c.connectionProxyDictionary = [:]
+        return URLSession(configuration: c)
+    }()
+
+    static func program(_ port: Int, _ method: String, _ path: String) async -> Data? {
+        guard port != 0, let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return nil }
+        var r = URLRequest(url: url)
+        r.httpMethod = method
+        r.setValue("1", forHTTPHeaderField: "X-Chimera")
+        guard let (data, answer) = try? await session.data(for: r), (answer as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    static func work(_ port: Int) async -> Work? {
+        guard let data = await program(port, "GET", "/api/work") else { return nil }
+        return try? JSONDecoder().decode(Work.self, from: data)
+    }
+
+    /// Why the last Chimera on this data folder quit (running.json's "ended"), nil when it didn't say.
+    static func lastEnded() -> String? {
+        struct Run: Decodable { var ended: String? }
+        guard let data = try? Data(contentsOf: AppInfo.dataFolder.appendingPathComponent("running.json")) else { return nil }
+        return (try? JSONDecoder().decode(Run.self, from: data))?.ended
+    }
+}

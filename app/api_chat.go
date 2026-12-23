@@ -297,6 +297,10 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
+		if path, ok := a.shell.pickFolder(ctx, prompt); ok { // on Chimera's own window
+			writeJSON(w, 200, map[string]string{"path": strings.TrimRight(path, "/")})
+			return
+		}
 		out, err := exec.CommandContext(ctx, "osascript", "-e",
 			`POSIX path of (choose folder with prompt "`+prompt+`")`).Output()
 		if err != nil {

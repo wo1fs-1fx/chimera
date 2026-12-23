@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -372,6 +374,28 @@ func TestTheLineToTheWindow(t *testing.T) {
 	go a.showWindow()
 	if m := r.next(t); m.Type != "show" {
 		t.Errorf("%+v", m)
+	}
+	// The folder dialog, on the window: the page waits for its answer.
+	if _, ok := none.pickFolder(context.Background(), "x"); ok {
+		t.Error("a folder picked with no window program")
+	}
+	picked := make(chan string, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/pick-folder", strings.NewReader(`{"for":"docs"}`))
+		req.Header.Set("X-Chimera", "1")
+		a.handler().ServeHTTP(w, req)
+		picked <- w.Body.String()
+	}()
+	if runtime.GOOS == "darwin" {
+		m := r.next(t)
+		if m.Type != "pick" || m.ID == 0 || !strings.Contains(m.Text, "documents") {
+			t.Errorf("%+v", m)
+		}
+		fmt.Fprintf(r.in, `picked {"id":%d,"path":"/Users/sam/Manuals for \"it\"/"}`+"\n", m.ID)
+		if got := <-picked; !strings.Contains(got, `/Users/sam/Manuals for \"it\""`) {
+			t.Errorf("picked: %s", got)
+		}
 	}
 	fmt.Fprintln(r.in, "quit")
 	select {

@@ -26,7 +26,10 @@ type workView struct {
 	Items []workItem `json:"items"`
 	// Lending: whether this computer lends, for the copy that takes this one's place (resume.go). One
 	// that's finishing up because its window's program has gone counts as it was before that.
-	Lending bool   `json:"lending"`
+	Lending bool `json:"lending"`
+	// Serves is how many other computers have this one as their network's host now: they lose the
+	// network when it quits.
+	Serves  int    `json:"serves,omitempty"`
 	Hidden  bool   `json:"hidden,omitempty"` // its window is put away
 	Version string `json:"version"`
 	Built   string `json:"built,omitempty"`
@@ -41,7 +44,7 @@ func (v workView) words() []string {
 }
 
 func (a *App) workNow() workView {
-	return workView{Items: a.inTheWay(), Lending: a.lendingWish(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
+	return workView{Items: a.inTheWay(), Lending: a.lendingWish(), Serves: a.hubServes(), Hidden: a.shell.hidden(), Version: Version, Built: builtWords()}
 }
 
 // lendingWish is whether this computer lends as far as its person is concerned.
@@ -267,6 +270,25 @@ func (a *App) hubBusy() int {
 	n := h.helperSending
 	for _, st := range h.steps {
 		if !st.Internal && (st.Status == "queued" || st.Status == "assigned" || st.Status == "running") {
+			n++
+		}
+	}
+	return n
+}
+
+// hubServes is how many other computers are online in the network this one hosts.
+func (a *App) hubServes() int {
+	a.hubMu.Lock()
+	h := a.hub
+	a.hubMu.Unlock()
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, d := range h.st.Devices {
+		if !d.Local && d.online && time.Since(d.lastSeen) < offlineAfter {
 			n++
 		}
 	}
