@@ -2676,6 +2676,9 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 	// one, read before another start writes over it).
 	endedAsItStarted := func() (bool, error) {
 		<-settled
+		if why := m.app.cable.cantRunPairs(spec, logPath); why != "" { // cable_llama.go
+			return true, errors.New(why)
+		}
 		line := ""
 		if proj != "" {
 			line = abortLine(logPath, started)

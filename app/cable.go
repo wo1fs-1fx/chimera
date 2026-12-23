@@ -164,6 +164,7 @@ type CableManager struct {
 	progs    llamaPrograms
 	progsAt  time.Time
 	unfit    map[string]unfitLayers // device id → the layer server there that the llama-server here couldn't use (cable_llama.go)
+	noRPC    string                 // the llama-server here that was built without RPC (programKey)
 	kick     chan struct{}
 	stopping bool
 }
@@ -445,7 +446,7 @@ func (c *CableManager) askAgain() {
 		c.peers[id] = p
 	}
 	c.tried = map[string]time.Time{}
-	c.unfit = nil // a pair whose programs didn't fit may be tried again
+	c.unfit, c.noRPC = nil, "" // a pair whose programs didn't fit may be tried again
 	c.mu.Unlock()
 }
 
