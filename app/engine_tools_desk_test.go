@@ -1064,6 +1064,15 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	if res, _, _ = toolCall(t, ts, "read_file", `{"path": "src/big.js", "max_lines": 2000}`); len(res) < 40_000 {
 		t.Fatalf("with room to spare it gave %d characters", len(res))
 	}
+	// A big window gives a file whole while the reply's next step keeps its room, 16,384 tokens of it here.
+	for _, c := range []struct{ top, room, most int }{
+		{98_304, 90_000, toolResultMax}, {98_304, 33_000, toolResultMax}, {98_304, 30_000, (30_000 - 16_384) * 3}, {98_304, 18_000, 13_500}, {98_304, 400, 3000},
+		{65_536, 33_000, toolResultMax}, {65_535, 33_000, 24_750}, {32_768, 30_000, 22_500}, {0, 30_000, 22_500},
+	} {
+		if ts.top, ts.room = c.top, c.room; ts.resultMax() != c.most {
+			t.Errorf("%d tokens left of %d: at most %d characters, not %d", c.room, c.top, ts.resultMax(), c.most)
+		}
+	}
 	// In a reply: a file that would have filled the window comes in part, and the reply goes on.
 	a, logPath, _ := toolApp(t, func(s *EngineSpec) { s.Context = 26_000 })
 	gen, err := a.gens.Start(chatReq{Message: "use read_all src/big.js", Model: "engine:fake", Thinking: "off", Folder: folder})

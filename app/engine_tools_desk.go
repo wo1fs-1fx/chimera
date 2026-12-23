@@ -386,13 +386,20 @@ func (a *App) deskFacts() string {
 }
 
 // resultMax is the most characters a call gives back: from tool set 13 on at most a quarter of the room the
-// window has left, so one long log doesn't end a reply.
+// window has left, so one long log doesn't end a reply. A big window gives a file whole as long as the reply's
+// next step still has its room: that's made again by what was read before (engine_compact.go).
 func (ts *toolSet) resultMax() int {
 	if ts.set < toolSetDesk || ts.room <= 0 {
 		return toolResultMax
 	}
-	return min(toolResultMax, max(ts.room/4*3, 3000)) // about 3 characters a token (estimateTokens)
+	most := ts.room / 4
+	if ts.top >= bigWindow {
+		most = max(most, ts.room-workRoom(ts.top))
+	}
+	return min(toolResultMax, max(most*3, 3000)) // about 3 characters a token (estimateTokens)
 }
+
+const bigWindow = 65_536
 
 // cap keeps what a call gives back to resultMax characters.
 func (ts *toolSet) cap(s string) string {

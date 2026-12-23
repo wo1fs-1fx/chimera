@@ -497,13 +497,14 @@ type toolSet struct {
 	noWeb, inOllama bool
 	newest          string
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
-	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
-	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
-	// the person said no to in this reply; and the files it has read whole, by keyOf, to the SHA-256 they had.
+	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), and the
+	// biggest window it may grow into, which say how much a call gives back (resultMax); the call that runs, and
+	// the places past the folder it reached; what the person said no to in this reply; and the files it has read
+	// whole, by keyOf, to the SHA-256 they had.
 	short      bool
 	names      []string
 	cards      []ToolCard
-	room       int
+	room, top  int
 	now        string
 	reached    []place
 	worked     []func() // the places the call that runs works in, to let go of (atWork)

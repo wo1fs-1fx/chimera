@@ -4192,6 +4192,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		// A round of tool calls: run them, then ask again with what they gave back.
 		rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}
 		// What's left for what the calls give back, in the biggest window the reply may grow into.
+		ts.top = top
 		if ts.room = max(top-sentEst-estimateTokens(part.thinking+part.content)-512, 1); part.prompt > 0 {
 			ts.room = max(top-part.prompt-max(part.completion, 0)-512, 1)
 		}
