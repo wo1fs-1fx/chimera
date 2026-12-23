@@ -532,8 +532,12 @@ def command(pid):
 
 
 def started(c):
-    with open(os.path.join(c.data, "running.json")) as f:
-        return json.load(f)["started"]
+    """When the Chimera that answers now was started: it writes that down a moment after its first answer."""
+    def its():
+        with open(os.path.join(c.data, "running.json")) as f:
+            r = json.load(f)
+        return r["started"] if r.get("pid") == c.ping().get("pid") else None
+    return wait("running.json", its)
 
 
 if __name__ == "__main__":
