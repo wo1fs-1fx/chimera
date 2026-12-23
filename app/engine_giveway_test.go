@@ -419,7 +419,8 @@ func TestStepsForDifferentModelsFollowEachOtherOnOneCard(t *testing.T) {
 		return func() bool {
 			hub.mu.Lock()
 			defer hub.mu.Unlock()
-			return hasModel(hub.st.Devices["w"].models, model)
+			w := hub.st.Devices["w"]
+			return w.lending && hasModel(w.models, model)
 		}
 	}
 	waitFor(t, "the hub to hear of FX4's models", offered("two"))
