@@ -9,7 +9,7 @@ const walkKitJS = `(() => {
   if (window.__chimeraWalk) return "{}";
   const tidy = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
   const state = /^(is-|has-|js-|in$|on$|show|shown|visible|active|open|opened|reveal|revealed|current|loaded|ready)/;
-  const K = { els: [], tidy };
+  const K = { els: [], tidy, state };
   K.name = (el) => {
     let n = el.tagName.toLowerCase();
     if (el.id) return n + "#" + el.id;
@@ -363,7 +363,7 @@ const walkLayoutJS = `(() => {
 // reads or looks wrong on it.
 const walkFactsJS = `(async () => {
   const K = window.__chimeraWalk, body = document.body, dark = { };
-  const out = { title: K.tidy(document.title), viewport: false, links: [], ids: [], nav: [], classes: {}, forms: document.forms.length, torn: [], raw: [], stretched: [], faint: [], plain: [], blank: [], cutHeads: [], broken: [], dup: [], holes: [], margins: [], tight: [], close: [], ticks: [], apart: [], uneven: [], same: [], twice: [], beside: [], cast: [], routes: [], open: [], middle: [], landing: {}, bar: 0, beneath: [], quote: [], edges: [], ghost: "" };
+  const out = { title: K.tidy(document.title), viewport: false, links: [], ids: [], nav: [], classes: {}, forms: document.forms.length, torn: [], raw: [], stretched: [], faint: [], plain: [], blank: [], cutHeads: [], broken: [], dup: [], holes: [], margins: [], tight: [], close: [], ticks: [], apart: [], uneven: [], same: [], twice: [], pics: [], beside: [], cast: [], routes: [], open: [], middle: [], landing: {}, bar: 0, beneath: [], quote: [], edges: [], ghost: "" };
   // The page's words in the order they're read, a line for each block of them: what's folded away too, what its
   // pictures and boxes are labelled with, and the captions its scripts take from data- attributes.
   out.desc = K.tidy((document.querySelector('meta[name="description" i]') || {}).content); out.lines = [];
@@ -617,6 +617,9 @@ const walkFactsJS = `(async () => {
     if (w) { w.n++; w.on = w.on || K.name(i); } else shown.push({ src, part, n: 1, at: K.name(i) });
   }
   out.twice = shown.filter((w) => w.n > 1).slice(0, 4).map((w) => ({ src: decodeURIComponent(w.src.split("/").pop()), n: w.n, at: w.at, on: w.on }));
+  // Which pictures the page shows, however they're cut, and in how many places: by their paths in the site.
+  const files = {}; for (const w of shown) files[w.src] = (files[w.src] || 0) + w.n;
+  out.pics = Object.entries(files).map(([src, n]) => ({ src: src.replace(/^https?:\/\/127\.0\.0\.1:\d+\/preview\/[^/]+\//, ""), n }));
   // A picture beside words that run on far below it.
   for (const g of body.querySelectorAll("*")) {
     if (out.beside.length >= 2 || !/grid$|flex$/.test(getComputedStyle(g).display) || g.closest("header,footer,nav")) continue;
@@ -689,7 +692,7 @@ const walkListJS = `((a) => {
   K.els = [];
   const list = [];
   for (const el of pick) {
-    const sig = el.tagName + "." + [...el.classList].sort().join(".") + "<" + (el.parentElement ? el.parentElement.tagName + "." + [...el.parentElement.classList].sort().join(".") : "");
+    const kind = (e) => e.tagName + "." + [...e.classList].filter((c) => !K.state.test(c)).sort().join("."), sig = kind(el) + "<" + (el.parentElement ? kind(el.parentElement) : ""); // the one chosen already is of its kind, and pressing it does nothing
     if ((had[sig] = (had[sig] || 0) + 1) > (made.has(el) ? 3 : 2) || a.only && not.has(K.name(el) + K.words(el))) continue;
     K.els.push(el);
     const box = el.parentElement && el.parentElement.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea"); // one beside an empty field waits for words
@@ -822,6 +825,17 @@ const walkFormJS = `(async (a) => {
   out.marked = looks() !== look; // a row to tick stands out now
   out.taken = !form.isConnected || !K.shows(form) || !!b && (!b.isConnected || !K.shows(b)) || typed.length > 0 && typed.every((f) => !f.isConnected || !K.shows(f) || !f.value);
   out.bad = bad.slice(0, 4).map((f) => K.called(f) + (f.validationMessage ? ": " + f.validationMessage : ""));
+  if (a.untick && !out.taken && form.isConnected) { // all of it filled in but its boxes to tick
+    const since = [...new Set(lines())].filter((l) => !before.has(l)), ticks = fields.filter((f) => f.type === "checkbox"), asks = (f) => K.tidy((lab(f) || {}).innerText);
+    const read = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+    for (let t = read.nextNode(); t && !out.wrong; t = read.nextNode()) {
+      const w = K.tidy(t.data), el = t.parentElement; if (w.length < 6 || !since.some((l) => l.includes(w)) || !K.shows(el)) continue;
+      const f = fields.find((x) => own(x).contains(el)); if (f && !/^(checkbox|radio)$/.test(f.type)) out.wrong = { at: w.slice(0, 80), on: K.called(f) };
+    }
+    const letters = /\b(newsletter|e-?mail me|send me|mailing list|letters?|dispatch(es)?|updates?|remind(ers?)?|notify|tell me|keep me)\b/i, terms = /\b(agree|accept|terms|consent|understand|confirm|rules|policy|privacy|charged|years? old|aged?|adult|1[3-8])\b/i;
+    const f = ticks.find((x) => letters.test(asks(x)) && !terms.test(asks(x)) && (ticks.length === 1 || x.required || x.getAttribute("aria-required") === "true"));
+    if (f && typed.length > 1 && (refused || since.length || out.marked)) out.forced = asks(f).replace(/[\s*]+$/, "").slice(0, 80); // one that only asks for an address is the letter's own
+  }
   return JSON.stringify(out);
 })`
 

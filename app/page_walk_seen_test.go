@@ -22,7 +22,7 @@ const seenCSS = walkTestCSS + `
 .seer{position:fixed;inset:0;z-index:90;background:rgba(5,7,6,.94);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .2s} .seer.on{opacity:1}
 .well[hidden]{display:none} .name{font-weight:700} .plate,.raw{color:#246} .inside,.shade{display:none}
 .tick input{appearance:none;width:20px;height:20px;border:1px solid #888} .drawn input{position:absolute;opacity:0;width:20px;height:20px} .drawn i{display:inline-block;width:18px;height:18px;border:1px solid #888} .drawn input:checked+i{background:#246}
-.wall{display:grid;grid-template-columns:repeat(3,1fr);gap:16px} .wall img{width:100%;aspect-ratio:21/10;object-fit:cover;display:block} .wall .wide{grid-column:span 2} .shot{overflow:hidden} .full input{width:100%;display:block} .menuish a{padding:6px 0} .menuish .b{border:1px solid #246}
+.wall{display:grid;grid-template-columns:repeat(3,1fr);gap:16px} .wall img{width:100%;aspect-ratio:21/10;object-fit:cover;display:block} .wall .wide{grid-column:span 2} .wall.even figure{height:170px} .wall.even img{height:100%;aspect-ratio:auto} .shot{overflow:hidden} .full input{width:100%;display:block} .menuish a{padding:6px 0} .menuish .b{border:1px solid #246}
 .big{font-size:60px;letter-spacing:.14em;text-indent:.14em;margin:0} .mid{text-align:center}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start} .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px} .cards a{display:block;padding:16px;background:#eee;color:#222}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:64px}
@@ -95,6 +95,40 @@ func TestTheWalkSaysWhoCouldHaveAPicture(t *testing.T) {
 	}
 }
 
+// A few pictures cut up to fill a whole site are told of; as many places with pictures enough of their own aren't,
+// nor a small site's few.
+func TestTheWalkSaysWhenAFewPicturesFillASite(t *testing.T) {
+	shots := func(srcs ...string) (s string) {
+		for i, src := range srcs {
+			s += fmt.Sprintf(`<figure class="shot"><img src="%s" alt="the weir, %d" style="object-position:%d%% 0"></figure>`, src, i+1, i*30)
+		}
+		return `<h1>The mill</h1><div class="wall">` + s + `</div>`
+	}
+	site := func(a, b, c []string) siteWalk {
+		s, _ := seenSite(t, map[string]string{"index.html": seenPage("Home", "", shots(a...)), "plates.html": seenPage("Plates", "", shots(b...)), "boxes.html": seenPage("Boxes", "", shots(c...))})
+		return s
+	}
+	three := []string{"one.png", "two.png", "three.png"}
+	s := site(three, three, []string{"one.png", "one.png", "two.png"})
+	const want = "the same 3 pictures fill 9 places on 3 pages, where people and places could each have their own"
+	if got := s.wantsPictures(); got != want {
+		t.Errorf("three pictures in nine places: %q (%v)", got, s.pics)
+	}
+	s.Faults = append(s.Faults, walkFault{Kind: "twice"})
+	if got := s.wantsPictures(); got != want { // said once
+		t.Error(got)
+	}
+	if got := site(three, three, []string{"one.png", "two.png", "more/two.png"}).wantsPictures(); got != "" { // two of one name
+		t.Errorf("four pictures in nine places: %q", got)
+	}
+	if got := site(three, three, nil).wantsPictures(); got != "" {
+		t.Errorf("a small site: %q", got)
+	}
+	if got := (siteWalk{pics: map[string]int{"a.png": 9}, picsOn: 1}).wantsPictures(); got != "one picture fills 9 places on 1 page, where people and places could each have their own" {
+		t.Error(got)
+	}
+}
+
 // wall is a gallery's pictures, wide ones and small ones, each another part of one picture.
 func wall(sizes ...string) (s string) {
 	for i, size := range sizes {
@@ -119,7 +153,7 @@ func TestTheWalkFindsWhatTwoJudgesSaw(t *testing.T) {
 <form class="full"><p><label>Name <input name="who" required style="display:inline;width:auto"></label></p><p><label><input type="checkbox" name="mail"> Write to me</label></p><button>Send</button><output></output></form>
 <div class="pair"><p>`+words[:260]+`</p><p>`+words[:240]+`</p></div><div class="wall">`+wall("wide", "wide", "wide", "", "", "")+`</div>`),
 	})
-	want := []string{"beside", "same", "hid", "hid", "buried", "ghost", "ghost", "alone", "lost", "lost", "twice", "tick", "apart", "close", "uneven", "narrow", "gaps", "link"}
+	want := []string{"beside", "same", "hid", "hid", "buried", "ghost", "ghost", "alone", "lost", "lost", "twice", "tick", "apart", "close", "uneven", "narrow", "gaps", "link", "short"}
 	var got []string
 	for _, f := range s.Faults {
 		if f.Kind != "small" { // the plain menu's links are small on a phone, as they may be
@@ -140,7 +174,8 @@ func TestTheWalkFindsWhatTwoJudgesSaw(t *testing.T) {
 		"apart `boxes.html`: the box to tick of `label` (“Write to me”) stands on a line of its own above its words", "close `boxes.html`: the words of `a.b` (“Order”) touch its sides",
 		"uneven `boxes.html`: `h1.big` starts further in than the `p.lead` beside it", "narrow `boxes.html`: on a phone `div.pair` keeps its columns side by side",
 		"link `boxes.html`: `a.plate` (“The cellar”) goes to `#cellar`, and nothing on the page has that id",
-		"gaps `boxes.html`: the pictures of `div.wall`'s grid leave 2 holes among them, the largest "} {
+		"gaps `boxes.html`: the pictures of `div.wall`'s grid leave 2 holes among them, the largest ",
+		"short `boxes.html`: the pictures in `div.wall` end before their places do, in 1 of 6"} {
 		if !strings.Contains(told, w) {
 			t.Errorf("%q isn't in it", w)
 		}
@@ -156,7 +191,7 @@ func TestTheWalkKnowsThemFromTheirLikes(t *testing.T) {
 	s, told := seenSite(t, map[string]string{
 		"index.html": seenPage("Home", "shut", `<h1 class="big mid">Home</h1><p class="mid">Under it, centred.</p><div class="cards"><a href="plates.html#a">The mill</a><a href="plates.html#b">The river</a><a href="boxes.html">The boxes</a></div>
 <div class="row"><img src="one.png" alt="the mill from the bridge" style="width:100%;aspect-ratio:4/3;object-fit:cover"><div><p>`+words+`</p></div></div>
-<div class="pair"><p>Open</p><p>Nine to five, every day but Monday.</p></div><div class="wall">`+wall("wide", "", "", "wide", "", "")+`</div><h2 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">For a screen reader alone</h2>
+<div class="pair"><p>Open</p><p>Nine to five, every day but Monday.</p></div><div class="wall even">`+wall("wide", "", "", "wide", "", "")+`</div><h2 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">For a screen reader alone</h2>
 <p><img src="two.png" alt="the river" style="width:200px;height:100px;object-fit:cover"> <img src="more/two.png" alt="another river" style="width:200px;height:100px;object-fit:cover"></p>
 <p><a class="plate" href="#rent">Rent</a> <a class="plate" href="#buy">Buy</a></p><p data-view="rent">Two mills to rent, by the week.</p><p data-view="buy" hidden>None to buy just now.</p><div class="pair kind"><p>`+words[:260]+`</p><p>`+words[:240]+`</p></div>`),
 		"plates.html": seenPage("Plates", "cover inner", `<h1>Plates</h1><div class="shots"><figure id="a"><img src="one.png" alt="the mill"><figcaption class="edge">The mill by the river</figcaption></figure>

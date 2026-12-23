@@ -61,6 +61,11 @@ var assetDefaultSize = map[string]float64{kindCharacter: 1.8, kindWeapon: 0.9, k
 // object), flat things (plant cards, ground, sky) and pictures for a page.
 type assetBudget struct{ Characters, Props, Flats, Pictures int }
 
+// byClass is a budget's parts as budgetClass numbers them.
+func (b assetBudget) byClass() [4]int { return [4]int{b.Characters, b.Props, b.Flats, b.Pictures} }
+
+func budgetOf(c [4]int) assetBudget { return assetBudget{c[0], c[1], c[2], c[3]} }
+
 const detailDefault = "low"
 
 var detailLevels = []string{"off", "low", "medium", "high", "max"}
@@ -318,7 +323,7 @@ func assetSize(v any, kind string) float64 {
 // ground and the first sky take their places before any plant: a scene is set in them,
 // and the first watched run lost its sky to a tree (Nov 29).
 func withinBudget(asks []assetAsk, b assetBudget, free func(assetAsk) bool) (kept []assetAsk, note string) {
-	limit := [4]int{b.Characters, b.Props, b.Flats, b.Pictures}
+	limit := b.byClass()
 	var used [4]int
 	var refused []string
 	asks = slices.DeleteFunc(slices.Clone(asks), func(a assetAsk) bool { // pictures_children.go

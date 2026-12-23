@@ -278,6 +278,45 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 	if res, _, _ = toolCall(t, blind, "asset_status", `{"wait_seconds": 30}`); !strings.Contains(res, `"x" (picture) wasn't made: the picture can't be read`) || strings.Contains(res, "Above ") {
 		t.Errorf("a broken picture: %s", res)
 	}
+	// What came to nothing gives its place back, up to half of what the Detail allows.
+	if n, u := blind.assets.canPaint(), blind.assets.used.Pictures; n != 12 || u != 2 {
+		t.Errorf("after two that failed %d can be painted, %d counted", n, u)
+	}
+	var lots []string
+	for i := range 12 {
+		lots = append(lots, fmt.Sprintf(`{"name": "n%d", "kind": "picture", "look": "Oil painting: n%d"}`, i, i))
+	}
+	toolCall(t, blind, "make_assets", `{"assets": [`+strings.Join(lots, ",")+`]}`)
+	if res, _, _ = toolCall(t, blind, "asset_status", `{"wait_seconds": 30}`); !strings.Contains(res, `"n11" (picture) wasn't made`) || blind.assets.canPaint() != 4 {
+		t.Errorf("after fourteen that failed %d can be painted: %s", blind.assets.canPaint(), res)
+	}
+	// Over the Detail alone, a page's pictures aren't models to build in code.
+	blind.assets.used.Pictures = 30
+	if res, _, bad = toolCall(t, blind, "make_assets", `{"assets": [{"name": "z", "kind": "picture", "look": "z"}]}`); !bad || !strings.HasPrefix(res, "Nothing was made. Go on without them. Left out z: more than this chat's Detail allows") {
+		t.Errorf("one over the Detail: %v %q", bad, res)
+	}
+	// One that names a child isn't painted when nothing could look at it: the page's writer hears so at once.
+	broken = false
+	room := freeMemoryNow
+	freeMemoryNow = func() (int64, bool) { return 1 << 30, true }
+	child := &toolSet{app: a, engine: "Fake Flash", folder: t.TempDir(), set: toolSetVersion, assets: a.gens.newEngineAssets(nil, "", chatReq{Detail: "medium"})}
+	const cant = "it names a child, and no vision model can look at it now to see that every child in it is dressed. Ask for one without a child in it."
+	if res, _, bad = toolCall(t, child, "make_assets", `{"assets": [{"name": "boy", "kind": "picture", "look": "a drowned boy"}]}`); !bad || res != `Nothing was made; "boy": `+cant || child.assets.canPaint() != 12 {
+		t.Errorf("a child nothing can look at: %v %q, %d left", bad, res, child.assets.canPaint())
+	}
+	if res, _, bad = toolCall(t, child, "make_assets", `{"assets": [{"name": "boy", "kind": "picture", "look": "a drowned boy"}, {"name": "sailor", "kind": "picture", "look": "a drowned sailor"}], "style": "oils"}`); bad ||
+		!strings.Contains(res, "- \"boy\" (picture) won't be made: "+cant+"\n") || !strings.Contains(res, "Chimera is making 1 picture ") {
+		t.Errorf("a child and a sailor: %v %s", bad, res)
+	}
+	toolCall(t, child, "asset_status", `{"wait_seconds": 30}`)
+	freeMemoryNow = room
+	mu.Lock()
+	for words := range asked {
+		if strings.Contains(words, "boy") {
+			t.Errorf("painted all the same: %q", words)
+		}
+	}
+	mu.Unlock()
 	a.tools.mu.Lock()
 	a.tools.plugins = nil
 	a.tools.mu.Unlock()

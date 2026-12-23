@@ -23,6 +23,7 @@ const (
 	childRefusal  = "Chimera doesn't make pictures of children without clothes. If it's a grown-up you mean, say so: a woman, a man."
 	childRedraws  = 2 // more drawings after the first, when a child in it wasn't dressed
 	childLookedAt = "it names a child, and "
+	childCantLook = childLookedAt + "no vision model can look at it now to see that every child in it is dressed. Ask for one without a child in it"
 )
 
 var (

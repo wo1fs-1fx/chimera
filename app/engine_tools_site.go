@@ -86,8 +86,13 @@ func (ts *toolSet) checkSite(ctx context.Context, a toolArgs) (string, string, b
 	return capResult(s.told() + end + read), shown, false
 }
 
+// picsFill is how many places on a site pictures fill before it counts how few they are.
+const picsFill = 8
+
 // wantsPictures is where a site has room for pictures of its own ("" for none): people or places told of in words
-// alone (two judges took such cards for missing portraits), and a picture shown twice.
+// alone (two judges took such cards for missing portraits), a few pictures cut up to fill the whole site (Dec 22
+// 2026: one site filled 20 places with three landscapes, and showed its four characters by corners of them), and a
+// picture shown twice.
 func (s siteWalk) wantsPictures() string {
 	var wants []string
 	for _, c := range s.Cast[:min(len(s.Cast), 3)] {
@@ -97,7 +102,14 @@ func (s siteWalk) wantsPictures() string {
 		}
 		wants = append(wants, fmt.Sprintf("`%s` tells of “%s”%s in words alone", c.page, strings.Join(c.Names, "”, “"), more))
 	}
-	if slices.ContainsFunc(s.Faults, func(f walkFault) bool { return f.Kind == "twice" }) {
+	places := 0
+	for _, n := range s.pics {
+		places += n
+	}
+	if places >= picsFill && places >= 3*len(s.pics) {
+		wants = append(wants, fmt.Sprintf("%s %d places on %s, where people and places could each have their own",
+			map[bool]string{true: "one picture fills", false: fmt.Sprintf("the same %d pictures fill", len(s.pics))}[len(s.pics) == 1], places, countOf(s.picsOn, "page", "pages")))
+	} else if slices.ContainsFunc(s.Faults, func(f walkFault) bool { return f.Kind == "twice" }) {
 		wants = append(wants, "a picture is shown twice where another could be")
 	}
 	return strings.Join(wants, "; ")

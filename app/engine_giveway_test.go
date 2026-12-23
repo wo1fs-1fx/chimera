@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -433,5 +434,146 @@ func TestStepsForDifferentModelsFollowEachOtherOnOneCard(t *testing.T) {
 	}
 	if len(requestsIn(t, logs["one"])) != 2 || len(requestsIn(t, logs["two"])) != 1 {
 		t.Fatalf("one was asked %d times, two %d", len(requestsIn(t, logs["one"])), len(requestsIn(t, logs["two"])))
+	}
+}
+
+// The engine someone here picks gets the room: another that a chat here left idle stops when the two can't
+// be up together, and one still writing is waited for. (Dec 22 2026: Flash Next kept its 48 GB for its idle
+// minutes after a chat, so a 60 GB model picked next loaded beside it on 96 GB, and the Mac swapped; another
+// of InferSSD's would have failed on the device lock they share.)
+func TestTheEnginePickedHereGetsTheRoom(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symlink to the stand-in needs rights there")
+	}
+	free, known, was := int64(0), true, freeBesideEngineNow
+	freeBesideEngineNow = func() (int64, bool) { return free, known }
+	t.Cleanup(func() { freeBesideEngineNow = was })
+	const stopped = "Stopping Engine One, which is idle, so Engine Two can start…"
+	engines := func(t *testing.T, size int64, program string) *App {
+		dir := t.TempDir()
+		a, _ := standInEngines(t, func(s *EngineSpec) {
+			if size > 0 { // a sparse file: it takes no room on the disk
+				p := filepath.Join(dir, s.ID+".gguf")
+				if err := os.WriteFile(p, []byte("GGUF"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Truncate(p, size); err != nil {
+					t.Fatal(err)
+				}
+				s.ModelPaths = []string{p}
+			}
+			if program != "" {
+				p := filepath.Join(dir, program+"-"+s.ID)
+				if err := os.Symlink(os.Args[0], p); err != nil {
+					t.Fatal(err)
+				}
+				s.Command[0] = p
+			}
+		}, "one", "Engine One", "two", "Engine Two")
+		return a
+	}
+	chat := func(t *testing.T, a *App, ctx context.Context, id, words string) (genEvent, []string) {
+		var mu sync.Mutex
+		var said []string
+		ev := a.engines.Run(ctx, id, []ChatMessage{{Role: "user", Content: words}}, "off", func(ev genEvent) {
+			if ev.Type == "status" {
+				mu.Lock()
+				said = append(said, ev.Reason)
+				mu.Unlock()
+			}
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return ev, said
+	}
+	for _, c := range []struct {
+		what    string
+		size    int64
+		program string
+		free    int64
+		known   bool
+		card    bool
+		stops   bool
+	}{
+		{"no room for both", 40 << 30, "", 45 << 30, true, false, true},
+		{"room for both", 40 << 30, "", 60 << 30, true, false, false},
+		{"free memory can't be told", 40 << 30, "", 0, false, false, true},
+		{"how much it takes isn't known", 0, "", 1 << 30, true, false, false},
+		{"InferSSD's share a device lock", 4, "inferssd-fast", 90 << 30, true, false, true},
+		{"a graphics card holds one", 4, "", 90 << 30, true, true, true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			a := engines(t, c.size, c.program)
+			if c.card {
+				a.sysMu.Lock()
+				a.sys = roomySys
+				a.sysMu.Unlock()
+			}
+			free, known = c.free, c.known
+			if ev, _ := chat(t, a, context.Background(), "one", "echo hi"); ev.Type != "done" {
+				t.Fatalf("the first: %+v", ev)
+			}
+			ev, said := chat(t, a, context.Background(), "two", "echo hi")
+			if ev.Type != "done" || slices.Contains(said, stopped) != c.stops || engineStatus(a, "one") != map[bool]string{true: "stopped", false: "ready"}[c.stops] {
+				t.Fatalf("%+v; one is %s; said %q", ev, engineStatus(a, "one"), said)
+			}
+		})
+	}
+
+	// InferSSD reads its model from the drive as it goes: its cache takes half of the memory at most, however big the model.
+	a := engines(t, 300<<30, "inferssd")
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Chip: "Apple M3 Ultra", RAMGB: 96}
+	a.sysMu.Unlock()
+	spec, _ := a.engines.Spec("one")
+	if got := a.engineWants(spec); got != 48<<30 {
+		t.Errorf("a 300 GB model read from the drive on 96 GB wants %d GB", got>>30)
+	}
+
+	// Another computer's step doesn't stop the engine a chat here uses.
+	a, free, known = engines(t, 40<<30, ""), 45<<30, true
+	chat(t, a, context.Background(), "one", "echo hi")
+	if ev, told := asLent(a, "two", "echo hi"); ev.Type != "done" || engineStatus(a, "one") != "ready" {
+		t.Fatalf("a step for another computer: %+v (%s), one is %s", ev, told, engineStatus(a, "one"))
+	}
+	a.engines.Stop("two")
+
+	// One at work is waited for, not cut off; a message that's stopped meanwhile starts nothing.
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan genEvent, 1)
+	go func() {
+		ev, _ := chat(t, a, ctx, "one", "slow please")
+		first <- ev
+	}()
+	for end := time.Now().Add(20 * time.Second); !engineView(t, a, "one").Busy; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the first reply never began")
+		}
+	}
+	const waits = "Waiting for Engine One to finish what it's writing, so Engine Two can start…"
+	short, enough := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer enough()
+	if ev, said := chat(t, a, short, "two", "echo hi"); ev.Type != "cancelled" || !slices.Contains(said, waits) || engineStatus(a, "two") != "stopped" || !engineView(t, a, "one").Busy {
+		t.Fatalf("stopped while it waited: %+v, said %q, two is %s", ev, said, engineStatus(a, "two"))
+	}
+	time.AfterFunc(1200*time.Millisecond, cancel) // the first reply ends
+	if ev, said := chat(t, a, context.Background(), "two", "echo hi"); ev.Type != "done" || !slices.Contains(said, waits) || !slices.Contains(said, stopped) || engineStatus(a, "one") != "stopped" {
+		t.Fatalf("after the first reply: %+v, said %q, one is %s", ev, said, engineStatus(a, "one"))
+	}
+	if ev := <-first; ev.Type != "cancelled" {
+		t.Fatalf("the first reply: %+v", ev)
+	}
+
+	// Its Start button does the same.
+	a.engines.Stop("two")
+	chat(t, a, context.Background(), "one", "echo hi")
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/engines/two/start", nil)
+	req.Host = "127.0.0.1:7470"
+	req.Header.Set("X-Chimera", "1")
+	a.routes().ServeHTTP(w, req)
+	waitEngine(t, a, "two", "ready")
+	if s := engineStatus(a, "one"); s != "stopped" {
+		t.Fatalf("after two's Start button one is %s", s)
 	}
 }

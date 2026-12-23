@@ -299,6 +299,9 @@ type cableApps struct {
 
 func newCableApps(t *testing.T, binds bool, programs func(dir string, who string)) *cableApps {
 	t.Helper()
+	was := pairPortFirst // away from the ports of engines that really run here
+	pairPortFirst = freePort(t)
+	t.Cleanup(func() { pairPortFirst = was })
 	t.Setenv("HOME", t.TempDir()) // no real Ollama store or llama.cpp build is read
 	t.Setenv("OLLAMA_MODELS", t.TempDir())
 	hub := helperTestHub(t)

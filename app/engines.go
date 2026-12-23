@@ -1772,8 +1772,9 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // uses is stopped, as is an idle one that only other computers' steps used last, and one still
 // stopping is waited for (they share InferSSD's device lock, which a server holds until it has
 // exited). lent says id starts for another computer's step: on a graphics card of its own every
-// idle engine that doesn't keep the card gives way to it (engine_giveway.go). It ends early, with
-// ctx's error, if ctx does.
+// idle engine that doesn't keep the card gives way to it (engine_giveway.go). Else id was picked
+// here, and what it can't start beside stops, once it has written what it's writing (inItsWay). It
+// ends early, with ctx's error, if ctx does.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
 	name := m.Name(id)
 	for _, oid := range m.idleLeft(id, lent && m.app.separateGPU()) {
@@ -1787,6 +1788,26 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 			status(fmt.Sprintf("Stopping %s, which started as you typed, so %s can start…", m.Name(oid), name))
 		}
 		m.StopTyped(oid)
+	}
+	for !lent {
+		idle, busy := m.inItsWay(id)
+		for _, oid := range idle {
+			if status != nil {
+				status(fmt.Sprintf("Stopping %s, which is idle, so %s can start…", m.Name(oid), name))
+			}
+			m.stopIdle(oid, id)
+		}
+		if len(busy) == 0 {
+			break
+		}
+		if status != nil {
+			status(fmt.Sprintf("Waiting for %s to finish what it's writing, so %s can start…", m.Name(busy[0]), name))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 	for {
 		other := m.windingDown(id)

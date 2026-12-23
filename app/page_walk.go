@@ -129,6 +129,10 @@ type walkFacts struct {
 		N     int      `json:"n"`
 		Words []string `json:"words"`
 	}
+	Pics []struct { // each picture it shows, and in how many places
+		Src string `json:"src"`
+		N   int    `json:"n"`
+	}
 	Twice []struct { // one picture more than once, cut the same way
 		Src string `json:"src"`
 		N   int    `json:"n"`
@@ -261,6 +265,8 @@ type walkForm struct {
 	Marked  bool     `json:"marked"` // a row with one stands out since it was sent
 	Gaps    int      `json:"gaps"`   // sent empty: the fields it can't do without
 	Shown   int      `json:"shown"`  // and how many of them look different since, or have words beside them
+	Wrong   *walkOn  `json:"wrong"`  // sent without its ticks: what it said, and the other field that came under
+	Forced  string   `json:"forced"` // a box that signs one up for letters, without which it isn't sent
 }
 
 // pageWalk is one page's walk.
@@ -287,6 +293,9 @@ type siteWalk struct {
 	More    int         `json:"more,omitempty"`  // pages left out
 	Said    []pageSaid  `json:"-"`               // what the pages say
 	Cast    []walkCast  `json:"-"`               // who and what they tell of without showing them
+
+	pics   map[string]int // the pictures they show, and in how many places
+	picsOn int            // on how many pages
 }
 
 // sitePages are the pages of a folder, its index first: not Chimera's own copies (runs/) nor hidden ones.
@@ -398,6 +407,15 @@ feed:
 			c.page = w.Rel
 			s.Cast = append(s.Cast, c)
 		}
+		if len(w.Facts.Pics) > 0 {
+			s.picsOn++
+		}
+		for _, x := range w.Facts.Pics {
+			if s.pics == nil {
+				s.pics = map[string]int{}
+			}
+			s.pics[x.Src] += x.N
+		}
 		s.Pressed, s.Forms = s.Pressed+w.Pressed, s.Forms+w.Forms
 	}
 	if len(all) == 0 {
@@ -414,6 +432,7 @@ feed:
 	s.Faults = append(s.Faults, betweenPages(all)...)
 	s.Faults = append(s.Faults, landFaults(all)...)
 	s.Faults = append(s.Faults, partFaults(all)...)
+	s.Faults = append(s.Faults, soldTwice(all)...)
 	sort.SliceStable(s.Faults, func(i, j int) bool { return s.Faults[i].Rank < s.Faults[j].Rank })
 	return s
 }
@@ -565,6 +584,11 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 			if short("photographed", w.wordsOver(ctx, h, eval, map[bool]string{true: "on a phone", false: "in a wide window"}[width == walkPhoneW], map[bool]int{true: walkH, false: walkPhoneH}[width >= 768], &over)) {
 				return w
 			}
+			var b walkBoxes // page_walk_parts.go
+			if short("measured", eval(walkBoxesJS, &b)) {
+				return w
+			}
+			b.faults(width == walkPhoneW, add)
 		}
 	}
 	layoutFaults(looks, add)
@@ -678,6 +702,9 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 			return w
 		}
 		w.phoneMenu(func(js string, out any) bool { return !short("looked at", eval(js, out)) }, links, add)
+		if len(w.Facts.Nav) > 1 && !had["menu\x00"] && !short("opened", open(walkPhoneW, walkPhoneH)) {
+			short("used (its menu was opened further down)", w.menuBelow(ctx, h, add))
+		}
 	}
 	return w
 }
@@ -1193,7 +1220,7 @@ func refusal(said string) bool {
 // sendForm sends form i empty, filled in, and filled in but for its tick, each on the page opened afresh.
 func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(int, int) error, short func(string, error) bool, mark func() pageMark,
 	broke func(pageMark) []string, storage func(string) string, left func() []string, add addFault) bool {
-	broken, ticks := "", 0
+	broken, ticks, took := "", 0, "" // took: what it says once it's taken
 	what := func(v walkForm) string {
 		if v.First != "" && !strings.Contains(v.At, "#") {
 			return v.At + " (with " + v.First + ")"
@@ -1214,6 +1241,13 @@ func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(
 			return false
 		}
 		if untick {
+			turned := v.Said != took && !formThanksRe.MatchString(v.Said) // without its tick it isn't taken
+			if v.Wrong != nil && turned {
+				add("wrong", 2, v.At, "with only its box to tick left empty, the form %s says why under another field: “%s” comes under %s. Put it beside the box", what(v), v.Wrong.At, v.Wrong.On)
+			}
+			if v.Forced != "" && turned {
+				add("forced", 3, v.At, "the form %s isn't sent unless the visitor signs up too (“%s”): let that box be theirs to tick or not", what(v), v.Forced)
+			}
 			// It isn't sent, and nothing says why: not the browser, which says it for a field of its own kind that it can
 			// show, and not the page.
 			if !v.Gone && v.Fields > 0 && len(broke(m)) == 0 && v.Refused == 0 && !v.Taken && v.Said == "" && !v.Marked && len(v.Bad) == 0 && len(left()) == 0 {
@@ -1227,6 +1261,8 @@ func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(
 		}
 		if !fill {
 			w.Forms++
+		} else {
+			took = v.Said
 		}
 		what, how := what(v), pass
 		bad := broke(m)
@@ -1364,6 +1400,9 @@ func (w *pageWalk) linkFaults(folder string, all []pageWalk) (out []walkFault) {
 			if st, err = os.Stat(full); err == nil && st.IsDir() {
 				err = os.ErrNotExist
 			}
+		}
+		if err == nil && to != w.Rel && toTopRe.MatchString(l.T) && u.Fragment == "" {
+			out = append(out, walkFault{Page: w.Rel, Kind: "totop", Rank: 3, Say: fmt.Sprintf("%s leaves the page for `%s`: send it to this page's own top (`#top`)", l.At, href)})
 		}
 		if err != nil {
 			n := len(out)

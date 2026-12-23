@@ -73,7 +73,8 @@ type engineAssetJob struct {
 	took   time.Duration
 	seen   map[string]bool // by name: a page's pictures the engine has been shown (showNewPictures)
 
-	again map[string]paintedBefore // by name: a page's pictures made again, and the ones they take the place of
+	again   map[string]paintedBefore // by name: a page's pictures made again, and the ones they take the place of
+	counted map[string]int           // by name: what the Detail counted, by its class (budgetClass)
 }
 
 // paintedBefore is a page's picture as this reply had it made before.
@@ -85,6 +86,26 @@ type paintedBefore struct {
 // newEngineAssets is what an engine reply with tool set 5 can ask Chimera to make.
 func (g *GenManager) newEngineAssets(gen *generation, sessID string, req chatReq) *engineAssets {
 	return &engineAssets{g: g, gen: gen, sessID: sessID, detail: detailOf(req.Detail), scope: req.pluginScope()}
+}
+
+// usedLocked is what this reply's earlier calls took of the Detail. One that came to nothing gives its place back, up
+// to half of what the Detail allows: what can't be made isn't tried all night.
+func (ea *engineAssets) usedLocked() assetBudget {
+	used, full := ea.used.byClass(), detailBudgets[ea.detail].byClass()
+	var back [4]int
+	for _, j := range ea.jobs {
+		j.mu.Lock()
+		for name, class := range j.counted {
+			if j.failed[name] != "" {
+				back[class]++
+			}
+		}
+		j.mu.Unlock()
+	}
+	for i, n := range back {
+		used[i] -= min(n, max(2, full[i]/2))
+	}
+	return budgetOf(used)
 }
 
 // spare says whether this computer should leave its pictures and 3D shapes to the other
@@ -144,7 +165,7 @@ func engineAssetsWords(a *App, ea *engineAssets, folder string) string {
 		mesh = false
 	}
 	ea.mu.Lock()
-	used := ea.used
+	used := ea.usedLocked()
 	ea.mu.Unlock()
 	b := detailBudgets[ea.detail]
 	var s strings.Builder
@@ -277,7 +298,7 @@ func (ea *engineAssets) canPaint() int {
 		return 0
 	}
 	ea.mu.Lock()
-	used := ea.used.Pictures
+	used := ea.usedLocked().Pictures
 	ea.mu.Unlock()
 	n := detailBudgets[ea.detail].Pictures - used
 	if n <= 0 {
@@ -294,13 +315,15 @@ func (ea *engineAssets) canPaint() int {
 func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, bool) {
 	app := ea.g.app
 	ea.mu.Lock()
-	ctx, used, earlier := ea.ctx, ea.used, len(ea.jobs)
+	ctx, used, earlier := ea.ctx, ea.usedLocked().byClass(), len(ea.jobs)
 	ea.mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	full := detailBudgets[ea.detail]
-	left := assetBudget{max(0, full.Characters-used.Characters), max(0, full.Props-used.Props), max(0, full.Flats-used.Flats), max(0, full.Pictures-used.Pictures)}
+	left := detailBudgets[ea.detail].byClass()
+	for i := range left {
+		left[i] = max(0, left[i]-used[i])
+	}
 	hits := map[string]shelfItem{}
 	if app.shelf != nil {
 		for _, a := range asks {
@@ -310,7 +333,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		}
 	}
 	again := ea.before(asks)
-	kept, cut := withinBudget(asks, left, func(a assetAsk) bool { _, shelf := hits[a.Name]; _, redo := again[a.Name]; return shelf || redo })
+	kept, cut := withinBudget(asks, budgetOf(left), func(a assetAsk) bool { _, shelf := hits[a.Name]; _, redo := again[a.Name]; return shelf || redo })
 	var told []string
 	if cut != "" {
 		if earlier > 0 {
@@ -339,6 +362,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		}
 	}
 	failed := map[string]string{}
+	looks := sync.OnceValue(func() bool { return app.couldLook(ea.scope) })
 	var toMake []assetAsk
 	for _, a := range kept {
 		if _, ok := hits[a.Name]; ok {
@@ -356,6 +380,8 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 			why = "no 3D tool is online"
 		case budgetClass(a.Kind) >= 2 && !picture:
 			why = "no picture tool is online"
+		case namesChild(a.Look) && !looks(): // it would be drawn, and then not used (pictures_children.go)
+			why = childCantLook
 		}
 		if why != "" {
 			failed[a.Name] = why
@@ -369,9 +395,12 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		for _, a := range kept {
 			fmt.Fprintf(&b, "; %q: %s", a.Name, failed[a.Name])
 		}
-		if allPictures(kept) {
+		switch {
+		case slices.ContainsFunc(kept, func(a assetAsk) bool { return failed[a.Name] == childCantLook }):
+			b.WriteString(".")
+		case allPictures(asks):
 			b.WriteString(". Go on without them.")
-		} else {
+		default:
 			b.WriteString(". Build those models in code instead.")
 		}
 		for _, t := range told {
@@ -385,7 +414,7 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	}
 
 	job := &engineAssetJob{t0: time.Now(), paths: map[string]string{}, root: root, over: make(chan struct{}),
-		made: map[string]assetMade{}, failed: failed, again: again}
+		made: map[string]assetMade{}, failed: failed, again: again, counted: map[string]int{}}
 	taken := map[string]bool{}
 	for _, a := range kept {
 		job.asks = append(job.asks, a)
@@ -409,28 +438,24 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 		job.paths[a.Name] = p
 		taken[strings.ToLower(p)] = true
 	}
-	var spent assetBudget
+	var spent [4]int
 	redone := 0
 	for _, a := range toMake {
 		if _, ok := again[a.Name]; ok {
 			redone++
 			continue
 		}
-		switch budgetClass(a.Kind) {
-		case 0:
-			spent.Characters++
-		case 1:
-			spent.Props++
-		case 3:
-			spent.Pictures++
-		default:
-			spent.Flats++
-		}
+		job.counted[a.Name] = budgetClass(a.Kind)
+		spent[budgetClass(a.Kind)]++
 	}
 	ea.mu.Lock()
 	ea.jobs = append(ea.jobs, job)
 	ea.redone += redone
-	ea.used = assetBudget{used.Characters + spent.Characters, used.Props + spent.Props, used.Flats + spent.Flats, used.Pictures + spent.Pictures}
+	took := ea.used.byClass()
+	for i := range took {
+		took[i] += spent[i]
+	}
+	ea.used = budgetOf(took)
 	ea.mu.Unlock()
 
 	if len(toMake) == 0 {
@@ -720,7 +745,11 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 	kinds := map[string]bool{}
 	for _, a := range job.asks {
 		if why, ok := job.failed[a.Name]; ok {
-			fmt.Fprintf(&b, "\n- %q (%s) won't be made: %s. %s", a.Name, a.Kind, why, map[bool]string{true: "Go on without it.", false: "Build it in code."}[a.Kind == kindPicture])
+			instead := map[bool]string{true: " Go on without it.", false: " Build it in code."}[a.Kind == kindPicture]
+			if why == childCantLook { // which says what to do
+				instead = ""
+			}
+			fmt.Fprintf(&b, "\n- %q (%s) won't be made: %s.%s", a.Name, a.Kind, why, instead)
 			continue
 		}
 		kinds[a.Kind] = true

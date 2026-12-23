@@ -18,12 +18,18 @@ package main
 // had just used held most of its memory; its picture Head wouldn't load beside it, and its 3D Head
 // was killed after a minute and a half). There only one that another computer's step used last
 // stops: a chat's own would have to read the chat again.
+//
+// The engine someone here picks next wins over all that (inItsWay, Dec 22 2026): one a chat had used
+// kept its memory for its idle minutes, so the next one picked failed on InferSSD's device lock, or,
+// being llama.cpp's, loaded beside it until the Mac swapped.
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -104,6 +110,85 @@ func (m *EngineManager) stopLeft(id string) {
 	}
 	log.Printf("engines: %s was idle after another computer's step; it stops for other work", id)
 	m.stopExcept(id, keepAll) // nothing uses it: there's no reply to end
+}
+
+// inItsWay are the engines up here that engine id, picked for a chat of this computer's own, can't start
+// beside: those that are idle, to be stopped, and those at work, to be waited for. A graphics card of its
+// own holds one engine; InferSSD's share a device lock; else it's a matter of memory. None while id is up
+// already, nor for what was started outside Chimera, which isn't Chimera's to stop.
+func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	if !ok || e.status == "ready" || e.starting != nil {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	spec, atWork, others := e.spec, map[string]bool{}, []EngineSpec{}
+	for oid, o := range m.engines {
+		if oid != id && o.status == "ready" && o.starting == nil && !o.external {
+			others, atWork[oid] = append(others, o.spec), o.busy > 0
+		}
+	}
+	m.mu.Unlock()
+	if len(others) == 0 {
+		return nil, nil
+	}
+	room := !m.app.separateGPU()
+	if need := m.app.engineWants(spec); room && need > 0 {
+		free, known := freeBesideEngineNow()
+		room, _ = roomBeside(need, free, known)
+	}
+	for _, o := range others {
+		switch {
+		case room && !(isInferSSD(spec) && isInferSSD(o)):
+		case atWork[o.ID]:
+			busy = append(busy, o.ID)
+		default:
+			idle = append(idle, o.ID)
+		}
+	}
+	sort.Strings(idle)
+	sort.Strings(busy)
+	return idle, busy
+}
+
+// isInferSSD says whether an engine is run by InferSSD, by its command's name (its launchers here are
+// inferssd-metal, inferssd-vision and the like).
+func isInferSSD(s EngineSpec) bool {
+	return len(s.Command) > 0 && strings.HasPrefix(filepath.Base(s.Command[0]), "inferssd")
+}
+
+// engineWants is about how much memory an engine wants here: its model's files, or, for one that InferSSD
+// reads from its drive as it goes, half of this computer's memory at most (0: not known).
+func (a *App) engineWants(s EngineSpec) int64 {
+	p, _ := s.modelPath()
+	if p == "" {
+		return 0
+	}
+	_, size, err := modelFiles(p)
+	if err != nil {
+		return 0
+	}
+	a.sysMu.Lock()
+	half := int64(a.sys.RAMGB * (1 << 30) / 2)
+	a.sysMu.Unlock()
+	if isInferSSD(s) && half > 0 {
+		size = min(size, half)
+	}
+	return size
+}
+
+// stopIdle stops engine id if it's still idle, for the one someone here picked.
+func (m *EngineManager) stopIdle(id, next string) {
+	m.mu.Lock()
+	e, ok := m.getLocked(id)
+	stop := ok && e.idle()
+	m.mu.Unlock()
+	if !stop {
+		return
+	}
+	log.Printf("engines: %s is idle and has no room beside it for %s, picked here; it stops", id, next)
+	m.stopExcept(id, keepAll)
 }
 
 // GiveWay stops the engines that are up, idle and not kept for this computer's own use, for other

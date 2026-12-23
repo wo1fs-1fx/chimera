@@ -54,7 +54,7 @@ type PairLink struct {
 	HoldsGB  float64
 }
 
-const pairPortFirst = 8090 // pairs' servers listen on 127.0.0.1 from here
+var pairPortFirst = 8090 // pairs' servers listen on 127.0.0.1 from here (a variable, for tests)
 
 // engineSpecs are the pairs as engines (EngineManager.reloadLocked adds them to engines.json's).
 func (c *CableManager) engineSpecs() []EngineSpec {

@@ -216,6 +216,20 @@ func (a *App) canCheckCharacters(scope pluginScope) bool {
 	return len(a.characterCheckersElsewhere(scope)) > 0
 }
 
+// couldLook says whether a vision model could look at a drawing as things are now: one here that's loaded or has room
+// (none beside a big engine that's writing), or another computer's.
+func (a *App) couldLook(scope pluginScope) bool {
+	if m, ok := a.describeModel(); ok && a.ollama != nil && a.ollama.Running() {
+		if a.modelInUse(m) {
+			return true
+		}
+		if room, _ := a.roomToLoad(m.SizeBytes); room {
+			return true
+		}
+	}
+	return len(a.characterCheckersElsewhere(scope)) > 0
+}
+
 // checkCharacter counts the arms and hands on a character's drawing. ok is false when no
 // vision model could look at it.
 func (a *App) checkCharacter(ctx context.Context, scope pluginScope, drawing []byte) (c characterCount, ok bool) {
