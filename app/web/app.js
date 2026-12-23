@@ -8,6 +8,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 let S = null;            // latest state from the app
 let view = "network";
+const inApp = window.chimeraApp || null; // Chimera's own window says what it is: { kind: "mac", version } (window/); a browser and a phone don't
 
 async function api(method, path, body, signal) {
   const r = await fetch(path, {
@@ -775,7 +776,7 @@ function helperPick() {
   let act;
   if (h.installed) act = `<span class="have" title="${h.sharing ? "The computers in your network can get it from this one" : ""}"><span class="led ice"></span>${h.sharing ? "Installed, shared" : "Installed"}</span>`;
   else if (dl.progress.helper) act = `<span class="dl" data-dl="helper"><span class="dl-text"></span><span class="pull-bar"><span></span></span></span>`;
-  else if (h.installing) act = `<span class="fine" title="Started from another window, or before this page was reloaded">Getting it from the host…</span>`;
+  else if (h.installing) act = `<span class="fine" title="${inApp ? "Started from your phone, or before this page was loaded again" : "Started from another window, or before this page was reloaded"}">Getting it from the host…</span>`;
   else if (h.offered) act = `<button class="btn small" data-act="get-helper" title="Copies it from your network's host${h.size_gb ? ` (${gb(h.size_gb)})` : ""}" ${off ? "disabled" : ""}>Get from host</button>`;
   else act = `<span class="fine" title="Its host needs Chimera ${esc(S.version)} and Hydra 1.0 in its Ollama">${S.network.joined ? "Host doesn't have it" : "Join a network"}</span>`;
   const where = h.devices && h.devices.length ? ` On ${h.devices.length === 1 ? h.devices[0] : h.devices.length + " computers"} now.` : "";
@@ -2748,7 +2749,7 @@ async function showPageFile(block, box) {
   box.innerHTML = `<div class="preview-bar"><span class="fine">As it is there now. Reload shows any later change.</span><span class="grow"></span>
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
-    <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a></div>
+    <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a ${inApp ? "window" : "tab"}</a></div>
     <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="${esc(block.dataset.pagePath)}"></iframe>`;
 }
 
@@ -2774,7 +2775,7 @@ async function showPreview(block) {
   box.innerHTML = `<div class="preview-bar">${joinedNote}${folderNote}<span class="grow"></span>
     <button type="button" class="btn small quiet" data-code-act="reload">Reload</button>
     <button type="button" class="btn small quiet" data-code-act="full">Full screen</button>
-    <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a tab</a>
+    <a class="btn small quiet" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open in a ${inApp ? "window" : "tab"}</a>
     ${chat.current ? `<button type="button" class="btn small quiet" data-code-act="save">Save to folder</button>` : ""}</div>
     <iframe sandbox="allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock allow-downloads" allow="${PAGE_MAY}" src="${esc(r.url)}" title="Preview of the page"></iframe>`;
 }
@@ -10068,6 +10069,8 @@ $("#settings-memory").addEventListener("change", async (e) => {
 });
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
+  const lost = inApp ? chimeraUnsaved() : ""; // a browser's window stays when Chimera goes, its own goes with it
+  if (lost && !confirm(`Quit Chimera? You'd lose ${lost}.`)) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }
 });
 
@@ -10082,6 +10085,14 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- install to Dock (PWA) ----------
 let deferredInstall = null;
+if (inApp) { // it is the app: there's no browser to pick for it, and nothing to add to the Dock
+  const row = $('[data-setting="app_window"]').closest(".row");
+  for (const el of [row, row.nextElementSibling, $("#dock-row"), $("#dock-hint")]) el.remove();
+}
+if (inApp && inApp.kind === "mac") { // it starts Chimera's program itself, and again should it stop
+  $("#gone .dialog-title").textContent = "Chimera is starting again";
+  $("#gone p").textContent = "It stopped for a moment. This window goes on by itself as soon as it's back.";
+}
 const installed = () => { try { return matchMedia("(display-mode: standalone)").matches || navigator.standalone; } catch { return false; } };
 function refreshDock() {
   const row = $("#dock-row"), hint = $("#dock-hint");
