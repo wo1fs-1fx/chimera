@@ -428,6 +428,28 @@ func TestHydraNeedsRoom(t *testing.T) {
 	}
 }
 
+// With no Ollama up, the click has one started first: nothing is downloaded before there's somewhere to put it.
+func TestHydrasDownloadStartsOllama(t *testing.T) {
+	gh, _ := newHydraHost(t)
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	gh.set(func() { gh.hold = make(chan struct{}) })
+	if o.running() || o.starts() != 0 {
+		t.Fatalf("one is up before: %+v", o.ollama.State())
+	}
+	if e := hydraPress(t, o.App, "get"); e != "" {
+		t.Fatal(e)
+	}
+	hydraUntil(t, o.App, "under way", func(v HelperView) bool { return !hydraOver(v) && v.Get.Done == 1<<20 })
+	if !o.running() || o.starts() != 1 {
+		t.Errorf("it downloads with no Ollama up: %+v, %d starts", o.ollama.State(), o.starts())
+	}
+	if e := hydraPress(t, o.App, "stop"); e != "" {
+		t.Fatal(e)
+	}
+	hydraUntil(t, o.App, "stopped", hydraOver)
+}
+
 // The file may be in Ollama already (the model was removed, or making it failed): it isn't fetched again.
 func TestHydraIsntFetchedWhenOllamaHasItsFile(t *testing.T) {
 	gh, model := newHydraHost(t)

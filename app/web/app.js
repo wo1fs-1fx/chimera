@@ -799,7 +799,7 @@ function hydraFigures(g) {
 }
 
 async function hydraAsk(what) { // "get" or "stop"
-  try { await api("POST", `/api/helper/${what}`); } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
+  try { await api("POST", `/api/helper/${what}`); hydraGoing = what === "get"; } catch (e) { toast(`Hydra 1.0: ${e.message}`, true); }
 }
 
 // Its download has ended: said wherever you are.

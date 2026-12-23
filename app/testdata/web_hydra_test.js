@@ -110,9 +110,13 @@ ok(toasts.length === 2, "a stop needs no word");
 (async () => {
   await lib.hydraAsk("get"); await lib.hydraAsk("stop");
   ok(asked.join(", ") === "POST /api/helper/get, POST /api/helper/stop", asked.join(", "));
+  row({ installed: true }); lib.hydraEnded();
+  ok(toasts.length === 2, "stopped, and here some other way: not this download's doing");
+  await lib.hydraAsk("get"); lib.hydraEnded(); // over before the page heard that it ran
+  ok(toasts.length === 3 && toasts[2][0] === "Hydra 1.0 is set up on this computer", JSON.stringify(toasts));
   refuse = "Hydra 1.0 needs about 6.8 GB free while it's set up, and there's 3.1 GB. Make some room and try again.";
-  await lib.hydraAsk("get");
-  ok(toasts.length === 3 && toasts[2][0] === `Hydra 1.0: ${refuse}` && toasts[2][1], JSON.stringify(toasts[2]));
+  await lib.hydraAsk("get"); lib.hydraEnded();
+  ok(toasts.length === 4 && toasts[3][0] === `Hydra 1.0: ${refuse}` && toasts[3][1], JSON.stringify(toasts[3]));
   for (const [act, call] of [["get-hydra", 'hydraAsk("get")'], ["stop-hydra", 'hydraAsk("stop")'], ["get-helper", "getHelper()"]]) ok(app.includes(`    case "${act}": ${call}; return;`), `${act}'s click`);
   ok(/^  hydraEnded\(\);$/m.test(fn("render")), "render says when it has ended");
   console.log(`${checks} checks passed`);
