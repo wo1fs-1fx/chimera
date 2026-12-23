@@ -522,8 +522,8 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 			return l, nil
 		}
 		// The folder can be taken away at any step, not only while this one waits for the lock: a step that
-		// found no file there, with the folder gone, is the same.
-		if errors.Is(err, fs.ErrNotExist) {
+		// found no file there, with the folder gone, is the same (macOS says "invalid argument" for it as well).
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
 			if _, e := os.Lstat(ldir); errors.Is(e, fs.ErrNotExist) {
 				err = errVMCGone
 			}
