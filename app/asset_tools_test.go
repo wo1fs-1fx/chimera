@@ -29,7 +29,7 @@ import (
 // TestBuiltInHeadsMatchTheRepo: the Heads Chimera carries for its installs are the
 // repo's heads/, byte for byte (copy them again with cp -R ../heads/<id> builtin-heads/).
 func TestBuiltInHeadsMatchTheRepo(t *testing.T) {
-	for _, s := range append(append([]assetToolSpec(nil), assetToolSpecs...), assetToolSpecsPC...) {
+	for _, s := range append(append([]assetToolSpec{dustSpec}, assetToolSpecs...), assetToolSpecsPC...) {
 		id := s.Head
 		if id == "" {
 			continue // the background remover: no Head of its own
