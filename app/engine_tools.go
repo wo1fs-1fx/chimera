@@ -86,6 +86,10 @@ type ToolCall struct {
 	Past bool `json:"past,omitempty"`
 	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
 	Undo string `json:"undo,omitempty"`
+	// For a model in Ollama that asks for the same again (ollama_slips.go), and never kept: what it read, as it was
+	// then, and whether it makes something else each time.
+	read fileNow
+	anew bool
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -451,6 +455,8 @@ type toolSet struct {
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
+	undos     int            // changes undone in this reply since it last made one, and the things that put back
+	putBack   int            //
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
 	// outside: the engine was started outside Chimera (a server already on its port, which
@@ -490,9 +496,12 @@ type toolSet struct {
 	downloads, messages, reminded int
 	openings                      int // things computer opened in this reply
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go);
-	// newest is the person's newest message then (ollama_meant.go).
+	// newest is the person's newest message then (ollama_meant.go). readNow and anew are the call just run's read and
+	// anew (ToolCall).
 	noWeb, inOllama bool
 	newest          string
+	readNow         fileNow
+	anew            bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
@@ -704,6 +713,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	ts.readNow, ts.anew = fileNow{}, false
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
@@ -1129,6 +1139,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 		return fmt.Sprintf("`%s` is a file, not a folder: read it with read_file%s.", rel, hint),
 			"Couldn't list `" + rel + "`: it's a file", true
 	}
+	ts.readNow = fileNow{full, st.Size(), st.ModTime()}
 	join := func(name string) string {
 		if rel == "" {
 			return name
@@ -1433,6 +1444,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		return fmt.Sprintf("%s is a folder: list it with list_files.", shownPath(rel, true)), "Couldn't read " + shownPath(rel, true) + ": it's a folder", true
 	}
 	ts.sawSome(pl)
+	ts.readNow = fileNow{full, st.Size(), st.ModTime()}
 	x := quickFacts(full, rel, st.Size())
 	start, want := int(a.StartLine), int(a.MaxLines)
 	if start < 1 {

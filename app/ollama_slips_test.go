@@ -764,4 +764,83 @@ func TestWhatMayBeCalledAgain(t *testing.T) {
 	if _, same := l.again(run); !same {
 		t.Error("the same command a fourth time, with nothing changed")
 	}
+	// What gives something else each time may be made again as well, and what's done to a file as often as the person
+	// says, and not once more.
+	const line = `{"path": "todo.txt", "content": "call Sam", "mode": "append"}`
+	for _, c := range []struct {
+		asked, name, args string
+		call              ToolCall
+		want              int
+	}{
+		{"Run dice.py", "run_script", `{"path": "dice.py"}`, ToolCall{}, 3},
+		{"Run dice.py five times", "run_script", `{"path": "dice.py"}`, ToolCall{}, 5},
+		{"Run dice.py five times", "run_script", `{"path": "dice.py"}`, ToolCall{Error: true}, 1}, // it went wrong
+		{"Run npm test 4 times", "run_command", `{"command": "npm test"}`, ToolCall{}, 4},
+		{"Add call Sam to todo.txt", "write_file", line, ToolCall{}, 1},
+		{"Add the line call Sam to todo.txt twice", "write_file", line, ToolCall{}, 2},
+		{"Add the line call Sam to todo.txt 3 times", "write_file", line, ToolCall{}, 3},
+		{"Add call Sam twice a week to todo.txt", "write_file", line, ToolCall{}, 1},
+		{"Add call Sam to todo.txt, but don't add it twice", "write_file", line, ToolCall{}, 1},
+		{`Add "she asked him three times" to todo.txt`, "write_file", line, ToolCall{}, 1},
+		{"Make two copies of plan.txt", "organize_files", `{"changes": [{"do": "copy", "path": "plan.txt", "to": "copy.txt"}]}`, ToolCall{}, 2},
+		{"Remind me twice to call Sam", "computer", `{"do": "remind", "what": "call Sam", "at": "17:30"}`, ToolCall{}, 1},
+		{"Make me a song about rain", "chimeradaw", `{"do": "make", "about": "rain"}`, ToolCall{anew: true}, 3},
+		{"Make five short songs about rain", "chimeradaw", `{"do": "make", "about": "rain"}`, ToolCall{anew: true}, 5},
+		{"Print the lease", "chimeralink", `{"do": "send", "files": ["lease.pdf"]}`, ToolCall{}, 1},
+		{"Read notes.txt three times", "read_file", `{"path": "notes.txt"}`, ToolCall{}, 1},
+	} {
+		l, times := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, c.asked), 0
+		var no ToolCall
+		for ; times < 9; times++ {
+			call, same := l.again(engineCall{name: c.name, args: json.RawMessage(c.args)})
+			if no = call; same {
+				break
+			}
+			c.call.Name, c.call.Args = c.name, json.RawMessage(c.args)
+			l.did(c.call)
+		}
+		if times != c.want {
+			t.Errorf("%s: %s was run %d times, not %d", c.asked, c.name, times, c.want)
+		}
+		done := strings.Contains(no.Result, "and it's done: what it gave is above.")
+		if done != (changesThings(c.name, json.RawMessage(c.args)) && !c.call.Error) {
+			t.Errorf("%s: %s", c.asked, no.Result)
+		}
+	}
+}
+
+// A file that something else writes to is read again, and one that's as it was isn't.
+func TestAFileThatChangedIsReadAgain(t *testing.T) {
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"build.log": "compiling 10%\n"})
+	read, list := callsTool("read_file", `{"path": "build.log"}`), callsTool("list_files", `{}`)
+	once := read
+	once.then = func(map[string]any) { // the build goes on meanwhile
+		for name, words := range map[string]string{"build.log": "compiling 10%\nDONE: 0 errors\n", "app.bin": "x"} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte(words), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	o.next(read, read, list, list, once, list, toolsSay("It's done, with no errors."))
+	_, reply := send(chatReq{Message: "Read build.log until it says DONE", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	var got []string
+	for _, r := range reply.Rounds {
+		for _, c := range r.Calls {
+			got = append(got, fmt.Sprint(c.Name, " ", !c.Error, " ", strings.Contains(c.Result, "DONE") || strings.Contains(c.Result, "app.bin")))
+		}
+	}
+	if s := strings.Join(got, ", "); s != "read_file true false, read_file false false, list_files true false, list_files false false, read_file true true, list_files true true" {
+		t.Errorf("%s: %s", s, mustJSON(reply))
+	}
+	// Its own line in the file isn't such a change: it's added once, and twice when that's what they asked for.
+	for said, want := range map[string]string{"Add milk to build.log": "compiling 10%\nmilk\n", "Add milk to build.log twice": "compiling 10%\nmilk\nmilk\n"} {
+		folder, add := chatFolderWith(t, map[string]string{"build.log": "compiling 10%\n"}), callsTool("write_file", `{"path": "build.log", "content": "milk\n", "mode": "append"}`)
+		o.next(read, add, add, toolsSay("Milk is on it."))
+		send(chatReq{Message: said, Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+		if b, _ := os.ReadFile(filepath.Join(folder, "build.log")); string(b) != want {
+			t.Errorf("%s: %q", said, b)
+		}
+	}
 }

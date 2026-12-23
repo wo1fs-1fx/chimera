@@ -271,6 +271,21 @@ func newPaintBench(t *testing.T, card string) *paintBench {
 	t.Helper()
 	quietApps(t)
 	b := &paintBench{deskBench: newDeskBench(t)}
+	b.settle(card)
+	b.ts.status = func(s string) { b.said = append(b.said, s) }
+	b.ts.emit = func(ev genEvent) {
+		if ev.Type == "file" {
+			b.made = append(b.made, *ev.File)
+		}
+	}
+	b.ts.names, b.ts.cards = []string{"list_files"}, b.a.apps.tools()
+	return b
+}
+
+// settle has the stand-in app here and switched on.
+func (b *paintBench) settle(card string) {
+	t := b.t
+	t.Helper()
 	b.a.dataDir, _ = filepath.EvalSymlinks(b.a.dataDir)
 	b.app, b.keep = filepath.Join(b.home, "Apps", "Paint Box"), filepath.Join(b.a.dataDir, "app-files", "paint_box")
 	b.put("Apps/Paint Box/about.txt", "Paint Box, version = \"2.5\"\n")
@@ -286,14 +301,6 @@ func newPaintBench(t *testing.T, card string) *paintBench {
 	if err := b.a.apps.Switch("paint_box", true); err != nil {
 		t.Fatal(err)
 	}
-	b.ts.status = func(s string) { b.said = append(b.said, s) }
-	b.ts.emit = func(ev genEvent) {
-		if ev.Type == "file" {
-			b.made = append(b.made, *ev.File)
-		}
-	}
-	b.ts.names, b.ts.cards = []string{"list_files"}, b.a.apps.tools()
-	return b
 }
 
 func (b *paintBench) card(card string) {
@@ -1359,6 +1366,30 @@ func TestTheStatusLineKeepsUpWithAProgram(t *testing.T) {
 	defer mu.Unlock()
 	if fmt.Sprint(said) != "[a 999 done]" {
 		t.Errorf("said %v", said)
+	}
+}
+
+// The same call to an app that makes something makes another one, three at most when nobody said how many. What it
+// only tells is asked for once.
+func TestAnAppMakesAnotherOne(t *testing.T) {
+	needsAppFence(t)
+	quietApps(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	b := &paintBench{deskBench: &deskBench{t: t, a: a, home: os.Getenv("HOME")}}
+	b.settle(paintCard)
+	folder := chatFolderWith(t, map[string]string{"beach.png": string(pngOf(t, cutout(40, 20)))})
+	tint, tells := callsTool("paint_box", `{"do": "tint", "picture": "beach.png"}`), callsTool("paint_box", `{"do": "colours"}`)
+	o.next(tint, tint, tint, tint, tells, tells, toolsSay("There they are."))
+	_, reply := send(chatReq{Message: "Wash beach.png in some colours", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	var got []string
+	for _, r := range reply.Rounds {
+		for _, c := range r.Calls {
+			got = append(got, fmt.Sprint(!c.Error))
+		}
+	}
+	if s := strings.Join(got, " "); s != "true true true false true false" || !fileExists(filepath.Join(folder, "beach-tinted-3.png")) || fileExists(filepath.Join(folder, "beach-tinted-4.png")) {
+		t.Errorf("%s: %s", s, mustJSON(reply))
 	}
 }
 

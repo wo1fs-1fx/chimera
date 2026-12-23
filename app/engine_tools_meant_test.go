@@ -136,6 +136,93 @@ func TestUndoIsUndo(t *testing.T) {
 	}
 }
 
+// An undo takes back the last change, and the ones before it when the person asked for more than that.
+func TestAsManyChangesAreUndoneAsWereAskedFor(t *testing.T) {
+	const undo, twice = `[{"do": "undo"}]`, `[{"do": "undo"}, {"do": "undo"}]`
+	// Three changes: a.txt has another name, then b.txt, and then c.txt and d.txt are moved in one call.
+	bench := func(says string, small bool) *deskBench {
+		b := newDeskBench(t)
+		for _, f := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+			b.put(chatHome+"/"+f, f)
+		}
+		b.organize(`[{"do": "rename", "path": "a.txt", "to": "a1.txt"}]`)
+		b.organize(`[{"do": "rename", "path": "b.txt", "to": "b1.txt"}]`)
+		b.organize(`[{"do": "move", "path": "c.txt", "to": "in/"}, {"do": "move", "path": "d.txt", "to": "in/"}]`)
+		b.says(says)
+		b.ts.inOllama = small
+		return b
+	}
+	for _, c := range []struct {
+		says  string
+		small bool
+		calls []string
+		back  int // how many of the three were undone
+		last  string
+	}{
+		{"Undo that", true, []string{undo}, 1, "Undone: moved 2. Put back 2 things."},
+		{"Undo that", true, []string{undo, undo}, 1, "Not run: the last change is undone already, by your call before this one, and that's what they asked for."},
+		{"Undo that", true, []string{twice}, 1, `Undone: moved 2. Put back 2 things. Only the last change was undone. There's one before it (renamed 1): if they want that undone too, call organize_files again with changes [{"do": "undo"}].`},
+		{"Undo the last two changes please", true, []string{undo, undo}, 2, "Undone: renamed 1. Put back 1 thing."},
+		{"Undo the last two changes please", true, []string{undo, undo, undo}, 2, "Not run: the last change is undone already"},
+		{"Undo the last two changes please", true, []string{twice}, 2, "Undone: moved 2. Put back 2 things. Undone: renamed 1. Put back 1 thing."},
+		{"Undo both", true, []string{undo, undo}, 1, "Not run: the last change is undone already"}, // both files are back
+		{"Undo everything", true, []string{undo, undo, undo}, 3, "Undone: renamed 1. Put back 1 thing."},
+		{"Undo everything", false, []string{`[{"do": "undo"}, {"do": "undo"}, {"do": "undo"}, {"do": "undo"}]`}, 3, "Undone: moved 2. Put back 2 things. Undone: renamed 1. Put back 1 thing. Undone: renamed 1. Put back 1 thing. There's nothing more to undo in this chat."},
+		{"Mach die letzten zwei rückgängig", false, []string{undo, undo}, 2, "Undone: renamed 1. Put back 1 thing."}, // an engine knows what it asks for
+		{"Undo that and rename c.txt to e.txt", true, []string{`[{"do": "undo"}, {"do": "rename", "path": "c.txt", "to": "e.txt"}]`}, 0, `An undo goes alone, so nothing was changed. Call organize_files now with changes [{"do": "undo"}], and then once more with the other changes.`},
+	} {
+		b, res, shown := bench(c.says, c.small), "", ""
+		for _, call := range c.calls {
+			res, shown, _, _ = b.organize(call)
+		}
+		want := []string{"notes.md", "a1.txt", "b1.txt", "in/c.txt", "in/d.txt"}
+		if c.back > 0 {
+			want = append(want[:3], "c.txt", "d.txt")
+		}
+		if c.back > 1 {
+			want[2] = "b.txt"
+		}
+		if c.back > 2 {
+			want[1] = "a.txt"
+		}
+		if !strings.HasPrefix(res, c.last) {
+			t.Errorf("%s, %v: %s", c.says, c.calls, res)
+		}
+		if c.calls[0] == twice && c.back == 2 && shown != "Undid the last change: put back 2 things. Undid the one before it: put back 1 thing." {
+			t.Errorf("the page's line: %s", shown)
+		}
+		b.have(chatHome, want...)
+	}
+	// All of it: what Chimera undid in place of another call (undoMeant) wasn't all.
+	b := bench("Undo everything", true)
+	b.organize(`[{"do": "trash", "path": "in/"}]`)
+	if res, _, _, _ := b.organize(undo); res != "Undone: renamed 1. Put back 1 thing." {
+		t.Errorf("after the one Chimera undid: %s", res)
+	}
+	b.have(chatHome, "a1.txt", "b.txt", "c.txt", "d.txt", "notes.md")
+	// Both, when each was a change of its own; and after another change an undo is for that one.
+	b = bench("Undo both", true)
+	b.organize(undo)
+	b.organize(`[{"do": "rename", "path": "c.txt", "to": "c1.txt"}]`)
+	b.organize(`[{"do": "rename", "path": "d.txt", "to": "d1.txt"}]`)
+	b.organize(undo)
+	b.organize(undo)
+	b.have(chatHome, "a1.txt", "b1.txt", "c.txt", "d.txt", "notes.md")
+	if res, _, bad, _ := b.organize(undo); !bad || !strings.HasPrefix(res, "Not run: ") {
+		t.Errorf("a third: %s", res)
+	}
+	for said, want := range map[string]int{
+		"Undo that": 1, "undo": 1, "Undo the last change": 1, "Undo all of that": 1, "Undo the move of both files": 1, "Undo the last two photos": 1, "Put both back": 1, "Undo two of them": 1,
+		"Undo the last two changes": 2, "undo the last 2.": 2, "Oh no, please undo the last three moves": 3, "Can you undo your last two changes?": 2, "Undo that twice": 2, "Undo it 3 times": 3, "Undo both": 2, "Undo both changes": 2, "Revert the last four renames": 4,
+		"Undo everything": undoKept, "Undo all the changes": undoKept, "Undo all of your changes please": undoKept, "Undo everything you did, and tell me what it was": undoKept,
+		"Don't undo everything, only the last one": 1, "What if I undo the last two changes?": 1, "She said \"undo the last two changes\"": 1, "How do I undo the last two changes in Word?": 1, "Add an undo button for the last two changes": 1,
+	} {
+		if n, _ := undosWanted(said); n != want {
+			t.Errorf("%q asks for %d, not %d", said, n, want)
+		}
+	}
+}
+
 func TestTheFirstSecondsAreTheOnesKept(t *testing.T) {
 	if !canUse("afconvert") {
 		t.Skip("cutting a sound needs a Mac here")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,6 +299,18 @@ func TestTheMessageReachesTheTools(t *testing.T) {
 	if files, _ := filepath.Glob(filepath.Join(folder, "*")); len(files) != 1 || filepath.Base(files[0]) != "soup.txt" || len(reply.Rounds) != 2 || reply.Rounds[0].Calls[0].Error ||
 		reply.Rounds[1].Calls[0].Error || !strings.HasPrefix(reply.Rounds[1].Calls[0].Result, "It's undone already, by your call before this one: Undone: renamed 1.") {
 		t.Errorf("after the undo: %v, %s", files, mustJSON(reply))
+	}
+
+	// Two changes to be undone are two calls, the same one twice.
+	undo := callsTool("organize_files", `{"changes": [{"do": "undo"}]}`)
+	for i, name := range []string{"one.txt", "two.txt"} {
+		o.next(callsTool("organize_files", fmt.Sprintf(`{"changes": [{"do": "rename", "path": %q, "to": %q}]}`, []string{"soup.txt", "one.txt"}[i], name)), toolsSay("Done."))
+		sess, _ = send(chatReq{SessionID: sess.ID, Message: "Rename it to " + name, Model: "tiny:4b", Here: true})
+	}
+	o.next(undo, undo, toolsSay("Both are undone."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "Undo the last two changes please", Model: "tiny:4b", Here: true})
+	if files, _ := filepath.Glob(filepath.Join(folder, "*")); len(files) != 1 || filepath.Base(files[0]) != "soup.txt" || len(reply.Rounds) != 2 || reply.Rounds[1].Calls[0].Error {
+		t.Errorf("two changes undone: %v, %s", files, mustJSON(reply))
 	}
 }
 

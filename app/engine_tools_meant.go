@@ -181,6 +181,47 @@ var (
 	undoAll = regexp.MustCompile(undoStart + `(?:\W+(?:` + undoWords + `)\b)*\W*$`)
 )
 
+// undoMore: they ask for more than the last change to be undone, by a number ("the last two changes", "twice"), as
+// both or as all of them.
+var undoMore = regexp.MustCompile(`^(?:undo|revert)(?: (?:it|that|this|the|my|your|those|these|last|latest|previous|most|recent))* (?:(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)(?: (?:last|latest|previous|most|recent))*(?: (?:` + undoThings + `|times)\b|\W*$)|(twice)\b|(both)(?: (?:of|the|my|your|those|these|last))*( ` + undoThings + `\b)?|everything\b|all(?: (?:of|the|my|your|those|these|last))* ` + undoThings + `\b)`)
+
+const undoThings = `(?:changes|moves|renames|steps|edits|actions|things)`
+
+// undosWanted is how many of the last changes a message plainly asks to have undone. both: that's all it says, and it
+// may be the two files of one change.
+func undosWanted(text string) (n int, both bool) {
+	todo, _ := plainAsks(askText(text))
+	for _, r := range todo {
+		m := undoMore.FindStringSubmatch(r)
+		switch {
+		case m == nil:
+		case m[1] != "":
+			return max(countOfWord(m[1]), 1), false
+		case m[2] != "" || m[4] != "":
+			return 2, false
+		case m[3] != "":
+			return 2, true
+		default:
+			return undoKept, false
+		}
+	}
+	return 1, false
+}
+
+// undoesMore says whether another change is to be undone in this reply, after those that were.
+func (ts *toolSet) undoesMore() bool {
+	n, both := undosWanted(ts.newestAsk())
+	return ts.undos < n && !(both && ts.putBack > 1)
+}
+
+// countOfWord is a number written in digits or as a word, 0 for anything else.
+func countOfWord(s string) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return int(smallNumber[strings.ToLower(s)])
+}
+
 // undoMeant is for a model that changes files when the person has asked for its last change to be undone. When that's
 // all they asked and its call is about the same files, that change is undone instead of making it: told to, a 4B said
 // it had undone it and hadn't. Otherwise it's told once how it's done. ok: the call is answered.
@@ -189,7 +230,7 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 	if ts.app == nil || ts.permits == nil || !undoAsk.MatchString(asked) {
 		return
 	}
-	u := ts.app.undos().newest(ts.permits.chat)
+	u := ts.lastChange()
 	if u.ID == "" || !ts.tellOnce("undo") {
 		return
 	}

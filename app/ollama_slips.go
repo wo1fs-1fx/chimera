@@ -12,10 +12,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -56,7 +58,25 @@ type pastCall struct {
 	at     int // changes when it was made
 	times  int
 	failed bool
-	said   string // what was wrong with it
+	said   string  // what was wrong with it
+	anew   bool    // it makes something else each time
+	read   fileNow // what it read
+}
+
+// fileNow is a file or a folder as it was when it was read.
+type fileNow struct {
+	full string
+	size int64
+	at   time.Time
+}
+
+// changed says whether it's another one by now: a log that's being written, say.
+func (f fileNow) changed() bool {
+	if f.full == "" {
+		return false
+	}
+	st, err := os.Stat(f.full)
+	return err != nil || st.Size() != f.size || !st.ModTime().Equal(f.at)
 }
 
 func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
@@ -80,13 +100,69 @@ func callKey(c engineCall) string {
 	return c.name + " " + string(b)
 }
 
-// repeatsFine is how many times a call may be made with the same arguments and nothing changed meanwhile: what the
-// screen, the clipboard or a running program says changes by itself. A reminder or a message is made once.
-func repeatsFine(tool string, args json.RawMessage) int {
-	if tool == "run_command" || tool == "computer" && !changesThings(tool, args) {
-		return 3
+const loopRepeats = 3
+
+// repeatsFine is how many times a call may be made with the same arguments and nothing changed meanwhile, p being the
+// last time. What the screen, the clipboard or a running program says changes by itself, a script may throw dice, and
+// an app that makes a song makes another one. A line is added to a file once, unless the person asks for more, and a
+// reminder or a message is always made once. How many changes are undone organize_files looks after (undoAsked).
+func (l *ollamaLoop) repeatsFine(c engineCall, p pastCall) int {
+	switch looks := !changesThings(c.name, c.args); {
+	case c.name == "run_command":
+		return max(loopRepeats, timesAsked(l.asked))
+	case c.name == "computer" && looks:
+		return loopRepeats
+	case looks || p.failed || c.name == "computer":
+		return 1
+	case c.name == "organize_files" && onlyUndoes(c.args):
+		return loopRounds
+	case p.anew:
+		return max(loopRepeats, timesAsked(l.asked), piecesAsked(l.asked))
+	case c.name == "run_script":
+		return max(loopRepeats, timesAsked(l.asked))
+	}
+	return timesAsked(l.asked)
+}
+
+func onlyUndoes(args json.RawMessage) bool {
+	a, _ := readArgs("organize_files", args)
+	asks, _ := readChanges(a.Changes)
+	return len(asks) > 0 && undosIn(asks) == len(asks)
+}
+
+// How often something is to be done: "run it three times", "add the line twice", but not "twice a week". And how many
+// of a kind: "four short songs".
+var (
+	askTimes  = regexp.MustCompile(`\b(?:(twice)|(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) (?:(?:more|different|separate|random) )?(?:times|copies|versions|variations|takes|runs|rolls|tries|rounds))\b( (?:a|an|per|each|every|as)\b)?`)
+	askPieces = regexp.MustCompile(`\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) (?:[\w-]+ ){0,2}?(?:songs?|tracks|beats|loops|melodies|tunes|sounds|samples|pictures|images|drawings|sketches|signs|models|renders|videos|clips|versions|variations|ones)\b`)
+)
+
+const askTimesMost = 20
+
+// timesAsked is how often a message asks for something to be done, once if it doesn't say.
+func timesAsked(text string) int {
+	s := notQuoted(askText(text))
+	if askHeld.MatchString(s) {
+		return 1
+	}
+	for _, m := range askTimes.FindAllStringSubmatch(s, -1) {
+		switch {
+		case m[3] != "": // a week, say
+		case m[1] != "":
+			return 2
+		default:
+			return min(max(countOfWord(m[2]), 1), askTimesMost)
+		}
 	}
 	return 1
+}
+
+func piecesAsked(text string) int {
+	m := askPieces.FindStringSubmatch(notQuoted(askText(text)))
+	if m == nil {
+		return 1
+	}
+	return min(max(countOfWord(m[1]), 1), askTimesMost)
 }
 
 // again gives what a call made before comes to when it isn't run once more.
@@ -95,7 +171,7 @@ func (l *ollamaLoop) again(c engineCall) (ToolCall, bool) {
 		return ToolCall{}, false
 	}
 	p, was := l.past[callKey(c)]
-	if !was || p.at != l.changes || p.times < repeatsFine(c.name, c.args) {
+	if !was || p.at != l.changes || p.times < l.repeatsFine(c, p) || p.read.changed() {
 		return ToolCall{}, false
 	}
 	p.times++
@@ -107,6 +183,9 @@ func (l *ollamaLoop) again(c engineCall) (ToolCall, bool) {
 		return out, true
 	}
 	out.Result = "Not run: you made this very call before in this reply, and nothing has changed since. What it gave is above: use that, and answer the person."
+	if changesThings(c.name, c.args) {
+		out.Result = "Not run: you made this very call before in this reply, and it's done: what it gave is above. Go on with what else they asked for, or answer the person."
+	}
 	return out, true
 }
 
@@ -138,7 +217,7 @@ func (l *ollamaLoop) did(c ToolCall) {
 			}
 		}
 	}
-	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result}
+	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result, anew: c.anew, read: c.read}
 }
 
 // notATool begins the page's line for a call to a tool that isn't there, or isn't in the chat (toolSet.runOne).
