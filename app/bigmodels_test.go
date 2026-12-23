@@ -583,8 +583,9 @@ func TestABigDownloadNeedsRoom(t *testing.T) {
 	if !strings.HasPrefix(r.Say, "This computer's drive is full: it needs 18 GB more. Make some room, then press Go on.") {
 		t.Errorf("full: %q", r.Say)
 	}
-	if err := a.bigs.Download("first-1b", ""); err == nil {
-		t.Error("it went on without room")
+	setFree(12e9)
+	if err := a.bigs.Download("first-1b", ""); err == nil || !strings.Contains(err.Error(), "it needs 8.0 GB more") || bigRow(a, "first-1b").Say != err.Error() {
+		t.Errorf("Go on with some room, not enough: %v; its card: %q", err, bigRow(a, "first-1b").Say)
 	}
 	setFree(100e9)
 	h.slow.Store(0)

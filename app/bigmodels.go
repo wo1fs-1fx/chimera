@@ -476,6 +476,11 @@ func (b *BigModels) goOn(m *bigModel) error {
 	}
 	if m.Drive == "" || bigMounted(m.Drive) { // one that's away has its room looked at when it's back
 		if why := b.noRoom(m.Drive, m.bytes()-m.onDisk(), m.ID, 0); why != "" {
+			b.change(m.ID, func(m *bigModel) {
+				if m.State == bigFailed {
+					m.Why = why // its card had how much was missing then
+				}
+			})
 			return errors.New(why)
 		}
 	}
