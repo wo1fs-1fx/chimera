@@ -409,7 +409,7 @@ func TestTheClipboard(t *testing.T) {
 	}
 
 	// Copying asks nothing, and its line says what. Characters that don't show don't get there.
-	res, shown, bad, asked := b.comp("copy", "Dear Alex,\nsee \u202eyou\u202c on Monday \u2014 k\u00f6nnten wir?\x07")
+	res, shown, bad, asked := b.comp("copy", "Dear Alex,\nsee \u202eyou\u202c on Monday \u2014 k\u00f6nnten wir?\x07\r\n\n")
 	if bad || len(asked) != 0 || given() != "Dear Alex,\nsee you on Monday \u2014 k\u00f6nnten wir?" || !strings.HasPrefix(shown, "Copied “Dear Alex, see you on Monday") {
 		t.Fatalf("copy: %s (%s) %q", res, shown, given())
 	}

@@ -441,6 +441,7 @@ func (ts *toolSet) deskCopy(ctx context.Context, d desk, text string) (string, s
 		}
 		return r
 	}, strings.ToValidUTF8(strings.ReplaceAll(text, "\r\n", "\n"), ""))
+	text = strings.TrimRight(text, "\n") // pasted into a terminal, a last line end would run what's before it
 	n := utf8.RuneCountInString(text)
 	switch {
 	case strings.TrimSpace(text) == "":
