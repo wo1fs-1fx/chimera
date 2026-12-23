@@ -209,12 +209,17 @@ async function bigRemove(id) {
   else if (r.state === "ready") {
     ask = `Remove ${r.name} from this computer? Its ${bigGB(r.bytes)} on ${r.away ? r.drive : "disk"} is freed for good. ${again}`;
     if (r.away) ask = `Remove ${r.name} from this computer? ${r.drive} isn't plugged in, so its ${bigGB(r.bytes)} there stays until you delete it. ${again}`;
-  } else ask = r.done > 0 ? `Remove ${r.name}? The ${bigGB(r.done)} that came is deleted.` : `Remove ${r.name}? Nothing of it is here yet.`;
+  } else if (r.done > 0) ask = r.away ? `Remove ${r.name}? ${r.drive} isn't plugged in, so the ${bigGB(r.done)} that came stays there until you delete it.` : `Remove ${r.name}? The ${bigGB(r.done)} that came is deleted.`;
+  else ask = `Remove ${r.name}? Nothing of it is here yet.`;
   if (r.engine && e && (e.status === "ready" || e.status === "starting")) more.push("It's running now, so it's stopped first.");
-  if (r.copies && r.copies.length) more.push(`Its ${r.copies.length === 1 ? "copy" : "copies"} on ${listWords(r.copies)} ${r.copies.length === 1 ? "goes" : "go"} too.`);
+  const away = r.copies_away || [], here = (r.copies || []).filter((c) => !away.includes(c));
+  if (here.length) more.push(`Its ${here.length === 1 ? "copy" : "copies"} on ${listWords(here)} ${here.length === 1 ? "goes" : "go"} too.`);
+  if (away.length) more.push(`${listWords(away)} ${away.length === 1 ? "isn't plugged in, so its copy there stays until you delete it" : "aren't plugged in, so its copies there stay until you delete them"}.`);
   if (!confirm(ask + (more.length ? `\n\n${more.join(" ")}` : ""))) return;
   const gone = await api("DELETE", `/api/big-models/${encodeURIComponent(id)}`);
-  toast(gone.own ? `${gone.name} is off Chimera. Its file is where it was.` : gone.left ? `${gone.name} is removed. Its files are still on ${gone.left}.` : `Removed ${gone.name}${gone.freed > 0 ? `: ${bigGB(gone.freed)} is free again` : ""}`);
+  const freed = gone.freed > 0 ? `: ${bigGB(gone.freed)} is free again` : "";
+  toast(gone.own ? `${gone.name} is off Chimera. Its file is where it was${gone.left ? `, and what was copied to ${gone.left} is still there` : ""}.`
+    : gone.left ? `${gone.name} is removed${freed}. ${freed ? "Some of its" : "Its"} files are still on ${gone.left}.` : `Removed ${gone.name}${freed}`);
 }
 
 // "Remove this copy" in Drives, for one that's on more than one drive: copied there and then removed here, it has moved.

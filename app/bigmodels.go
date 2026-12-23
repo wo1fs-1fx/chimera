@@ -383,14 +383,19 @@ func (m *EngineManager) dropCopy(id, path string) {
 	}
 }
 
-// copiesOn are the names of the drives with one.
-func (m *EngineManager) copiesOn(id string) (out []string) {
+// copiesOn are the names of the drives with one, and which of them aren't plugged in.
+func (m *EngineManager) copiesOn(id string) (on, away []string) {
 	for _, p := range m.copiesOf(id) {
-		if name := bigDriveName(bigMountOf(p)); !slices.Contains(out, name) {
-			out = append(out, name)
+		mount := bigMountOf(p)
+		name := bigDriveName(mount)
+		if slices.Contains(on, name) {
+			continue
+		}
+		if on = append(on, name); mount != "" && !bigMounted(mount) {
+			away = append(away, name)
 		}
 	}
-	return out
+	return on, away
 }
 
 func sameModel(name string, same []string) bool {
@@ -553,7 +558,7 @@ func (b *BigModels) StopGetting(id string) {
 type bigGone struct {
 	Name  string `json:"name"`
 	Freed int64  `json:"freed"`          // bytes there's room for again
-	Left  string `json:"left,omitempty"` // the drive its files are still on, since that isn't plugged in
+	Left  string `json:"left,omitempty"` // the drives files of it are still on: not plugged in, or Chimera may not delete them
 	Own   bool   `json:"own,omitempty"`  // the person's own file: it stays
 }
 
@@ -591,13 +596,15 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	b.app.engines.forgetEngine(id)
 	var left []string
 	from := func(dir, drive string) {
-		if drive == "" || bigMounted(drive) {
-			gone.Freed += m.deleteFiles(dir)
-			if !slices.ContainsFunc(m.Files, func(f bigFile) bool { return fileExists(filepath.Join(dir, f.SaveAs)) }) {
-				return
-			}
-		} // else, or when it may not delete them, they stay, and that's said
-		if name := bigDriveName(drive); !slices.Contains(left, name) {
+		away := func() bool { return drive != "" && !bigMounted(drive) }
+		stays := away()
+		if !stays {
+			var n int64
+			n, stays = m.deleteFiles(dir)
+			gone.Freed += n
+			stays = stays || away() // pulled out meanwhile
+		}
+		if name := bigDriveName(drive); stays && !slices.Contains(left, name) {
 			left = append(left, name)
 		}
 	}
@@ -618,7 +625,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	b.ver++
 	b.saveLocked()
 	b.mu.Unlock()
-	log.Printf("big models: %s is removed (%s free again)", m.Name, gbWords(gone.Freed))
+	log.Printf("big models: %s is removed (%d MB free again, files of it left on %q)", m.Name, gone.Freed/1e6, gone.Left)
 	b.app.engines.changed()
 	b.kick()
 	return gone, nil
@@ -673,17 +680,30 @@ func (b *BigModels) RemoveCopy(id, path string) (freed int64, err error) {
 	case other == "":
 		return 0, fmt.Errorf("%s is nowhere else that Chimera can reach now, so this one stays.", m.Name)
 	}
+	dir, drive := filepath.Dir(path), bigMountOf(path)
+	if drive != "" && !bigMounted(drive) {
+		return 0, fmt.Errorf("%s isn't plugged in any more.", bigDriveName(drive))
+	}
 	b.stopForGood(id)
-	if home {
+	freed, left := m.deleteFiles(dir)
+	whole := left && m.wholeIn(dir)
+	switch {
+	case whole: // it stays one of its places
+	case home:
 		b.app.engines.dropCopy(id, other) // that's where it's at from now on
 		b.change(id, func(m *bigModel) { m.Dir, m.Drive = filepath.Dir(other), bigMountOf(other) })
-	} else {
+	default:
 		b.app.engines.dropCopy(id, path)
 	}
-	freed = m.deleteFiles(filepath.Dir(path))
 	b.offList(id, false)
-	log.Printf("big models: %s's files in %s are removed (%s free again); it's loaded from %s", m.Name, filepath.Dir(path), gbWords(freed), other)
 	b.app.engines.changed()
+	switch {
+	case whole:
+		return 0, fmt.Errorf("Chimera couldn't delete %s on %s, so it stays there.", m.Name, bigDriveName(drive))
+	case left:
+		return 0, fmt.Errorf("Chimera couldn't delete all of %s on %s. What's left of it is in %s.", m.Name, bigDriveName(drive), dir)
+	}
+	log.Printf("big models: %s's files in %s are removed (%s free again); it's loaded from %s", m.Name, dir, gbWords(freed), other)
 	return freed, nil
 }
 
@@ -702,15 +722,22 @@ func (m *EngineManager) up(id string) bool {
 }
 
 // deleteFiles deletes the model's files in a folder, whole or not, and the folder when nothing else is in it. It
-// says how many bytes that gave back.
-func (m *bigModel) deleteFiles(dir string) (freed int64) {
+// says how many bytes that gave back, and whether something with one of their names is there still: what can't be
+// deleted, and what isn't of this model. That's a whole file of another size, and one that was never checked, as it was
+// there before the model's download came to it.
+func (m *bigModel) deleteFiles(dir string) (freed int64, left bool) {
+	there := func(p string) bool { _, err := os.Lstat(p); return !errors.Is(err, fs.ErrNotExist) }
 	for _, f := range m.Files {
 		if !bigFileName(f.SaveAs) {
 			continue
 		}
 		path := filepath.Join(dir, f.SaveAs)
 		part := bigPartName(path)
-		for _, p := range append(bigNotes(part), path, part, filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))) {
+		all := append(bigNotes(part), part, filepath.Join(dir, "._"+filepath.Base(part)))
+		if !there(path) || sizeIs(path, f.Size) && (f.OK || m.State == bigReady) {
+			all = append(all, path, filepath.Join(dir, "._"+f.SaveAs))
+		}
+		for _, p := range all {
 			st, err := os.Lstat(p)
 			if err != nil || !st.Mode().IsRegular() {
 				continue
@@ -722,19 +749,20 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 			}
 			freed += n
 		}
+		left = left || there(path) || there(part)
 	}
-	if left, err := os.ReadDir(dir); err == nil {
-		for _, e := range left {
+	if rest, err := os.ReadDir(dir); err == nil {
+		for _, e := range rest {
 			if e.Name() != ".DS_Store" && e.Name() != "._.DS_Store" {
-				return freed
+				return freed, left
 			}
 		}
-		for _, e := range left {
+		for _, e := range rest {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 		_ = os.Remove(dir)
 	}
-	return freed
+	return freed, left
 }
 
 // forgetEngine clears what a person had set for a big model (its window, who may use it, the copies of it on other

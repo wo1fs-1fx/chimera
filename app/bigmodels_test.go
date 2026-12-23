@@ -902,6 +902,140 @@ func TestRemovingABigModel(t *testing.T) {
 	}
 }
 
+// What stays of a model is said, by the drive it's on, and never counted as room that's free again: a copy on a drive that
+// isn't plugged in, files that Chimera may not delete, and those under its files' names that aren't its own.
+func TestRemovingABigModelSaysWhatStays(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	o := h.offerOf("first-1b", "First 1B", 140, 400_000, 300_000, 90_000)
+	theseOffers(t, o)
+	mount, pull := aDrive(t, "T7")
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	home, there := filepath.Join(dir, "models", "First 1B"), filepath.Join(mount, "First 1B")
+	firstIn := func(dir string) string { return filepath.Join(dir, "first-1b-00001-of-00002.gguf") }
+	get := func(to string) {
+		t.Helper()
+		if err := a.bigs.Download("first-1b", to); err != nil {
+			t.Fatal(err)
+		}
+		bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	}
+	removed := func(left string, least, most int64) {
+		t.Helper()
+		if gone, err := a.bigs.Remove("first-1b"); err != nil || gone.Left != left || gone.Freed < least || gone.Freed > most || len(a.bigs.Rows()) != 0 {
+			t.Errorf("%+v, %v; want it left on %q", gone, err, left)
+		}
+	}
+	get("")
+	if err := errors.Join(os.CopyFS(there, os.DirFS(home)), a.engines.AddCopy("first-1b", firstIn(there))); err != nil {
+		t.Fatal(err)
+	}
+	if r := bigRow(a, "first-1b"); !slices.Equal(r.Copies, []string{"T7"}) || r.CopiesAway != nil {
+		t.Errorf("with its copy there: %+v", r)
+	}
+	plug := pull()
+	if r := bigRow(a, "first-1b"); !slices.Equal(r.Copies, []string{"T7"}) || !slices.Equal(r.CopiesAway, []string{"T7"}) {
+		t.Errorf("its copy is away: %+v", r)
+	}
+	removed("T7", 790_000, 900_000)
+	plug()
+	hasAll(t, h, o, there)
+
+	get(mount) // they're found there
+	if err := os.Chmod(there, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	removed("T7", 0, 0)
+	if err := os.Chmod(there, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hasAll(t, h, o, there)
+
+	get(mount) // and pulled out just as they're to go
+	mounted := bigMounted
+	plug = nil
+	bigMounted = func(m string) bool {
+		if m == mount && plug == nil {
+			plug = pull()
+			return true
+		}
+		return mounted(m)
+	}
+	removed("T7", 0, 0)
+	bigMounted = mounted
+	plug()
+	hasAll(t, h, o, there)
+
+	get(mount)
+	eyes := filepath.Join(there, "mmproj-first-1b.gguf")
+	if err := os.WriteFile(eyes, []byte("another"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	removed("T7", 700_000, 750_000)
+	if b, _ := os.ReadFile(eyes); string(b) != "another" || !slices.Equal(inFolder(t, there), []string{"mmproj-first-1b.gguf"}) {
+		t.Errorf("there now: %q, and it says %q", inFolder(t, there), b)
+	}
+
+	// In the middle of a download: a file of the right size that wasn't checked yet was there before it.
+	h.anew()
+	h.hold.Store(100_000)
+	theirs := bytes.Repeat([]byte("x"), 90_000)
+	if err := errors.Join(os.Mkdir(home, 0o755), os.WriteFile(filepath.Join(home, "mmproj-first-1b.gguf"), theirs, 0o644), a.bigs.Download("first-1b", "")); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "on its way", func(r BigRow) bool { return r.Done > 100_000 })
+	removed("this computer's drive", 1, 900_000)
+	if got := inFolder(t, home); !slices.Equal(got, []string{"mmproj-first-1b.gguf"}) {
+		t.Errorf("there now: %q", got)
+	}
+}
+
+// "Remove this copy" says so when the copy stays, or a part of it, and the model goes by what's there.
+func TestRemovingACopySaysWhatStays(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	o := h.offerOf("first-1b", "First 1B", 145, 400_000, 300_000, 90_000)
+	theseOffers(t, o)
+	mount, pull := aDrive(t, "T7")
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	if err := a.bigs.Download("first-1b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	home, there := filepath.Join(dir, "models", "First 1B"), filepath.Join(mount, "First 1B")
+	copied := filepath.Join(there, "first-1b-00001-of-00002.gguf")
+	if err := errors.Join(os.CopyFS(there, os.DirFS(home)), a.engines.AddCopy("first-1b", copied)); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(want string, copies ...string) {
+		t.Helper()
+		if freed, err := a.bigs.RemoveCopy("first-1b", copied); err == nil || err.Error() != want || freed != 0 {
+			t.Errorf("%d, %v; want %q", freed, err, want)
+		}
+		if got := a.engines.copiesOf("first-1b"); !slices.Equal(got, copies) {
+			t.Errorf("its copies now: %q", got)
+		}
+		if err := a.engines.Start(context.Background(), "first-1b", nil); err != nil {
+			t.Error(err)
+		}
+	}
+	plug := pull()
+	refused("T7 isn't plugged in any more.", copied)
+	plug()
+	if err := os.Chmod(there, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	refused("Chimera couldn't delete First 1B on T7, so it stays there.", copied)
+	if err := errors.Join(os.Chmod(there, 0o755), os.WriteFile(filepath.Join(there, "mmproj-first-1b.gguf"), []byte("another"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	refused("Chimera couldn't delete all of First 1B on T7. What's left of it is in " + there + ".")
+	if got := inFolder(t, there); !slices.Equal(got, []string{"mmproj-first-1b.gguf"}) {
+		t.Errorf("there now: %q", got)
+	}
+	hasAll(t, h, o, home)
+}
+
 // Somebody may write to a model just as it's removed. Once its server is stopped for that nobody can start it again: that
 // server would be left, with nothing to stop it any more.
 func TestABigModelStartedAsItsRemoved(t *testing.T) {
@@ -1368,6 +1502,9 @@ func TestTheirEngineWithABigModelsID(t *testing.T) {
 			}
 		}
 		a.perf.Record(enginePrefix+"second-2b", ChatStats{EvalCount: 200, EvalDuration: 10e9})
+		if r := bigRow(a, "second-2b"); r.Engine || !slices.Equal(r.Copies, []string{"this computer's drive"}) { // the page says what goes
+			t.Errorf("its row: %+v", r)
+		}
 		if gone, err := a.bigs.Remove("second-2b"); err != nil || gone.Freed < 2*390_000 || gone.Left != "" || fileExists(folder) || fileExists(copied) {
 			t.Errorf("%+v, %v; its copy is there: %t", gone, err, fileExists(copied))
 		}

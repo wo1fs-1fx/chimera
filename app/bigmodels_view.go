@@ -55,10 +55,12 @@ type BigRow struct {
 	Say   string  `json:"say,omitempty"`  // what it waits for, or why it can't go on: whole sentences
 	After string  `json:"after,omitempty"`
 	Drive string  `json:"drive,omitempty"` // the name of the drive it's on ("": this computer's own)
-	// Copies are the names of the drives with a copy of it that Chimera made (drives.go): they go with it.
-	Copies []string `json:"copies,omitempty"`
-	Away   bool     `json:"away,omitempty"` // that isn't plugged in
-	Own    bool     `json:"own,omitempty"`  // the person's own file: it stays when it's taken off Chimera
+	Away  bool    `json:"away,omitempty"`  // that isn't plugged in
+	// Copies are the names of the drives with a copy of it that Chimera made (drives.go): they go with it, but for one on
+	// a drive that isn't plugged in (CopiesAway, of the same names).
+	Copies     []string `json:"copies,omitempty"`
+	CopiesAway []string `json:"copies_away,omitempty"`
+	Own        bool     `json:"own,omitempty"` // the person's own file: it stays when it's taken off Chimera
 	// Engine: it's among the engines, whose row it shares. One that's ready and isn't is one this computer can't run
 	// (any more), or whose id the person gave to an engine of their own.
 	Engine bool `json:"engine,omitempty"`
@@ -173,10 +175,8 @@ func (b *BigModels) Rows() []BigRow {
 		}
 		switch {
 		case m.State == bigReady:
-			r.Done = 0
-			if r.Engine = can && b.app.engines.isBig(m.ID); r.Engine {
-				r.Copies = b.app.engines.copiesOn(m.ID)
-			}
+			r.Done, r.Engine = 0, can && b.app.engines.isBig(m.ID)
+			r.Copies, r.CopiesAway = b.app.engines.copiesOn(m.ID)
 		case m.State != bigGetting:
 		case run != nil && run.id == m.ID:
 			run.row(&r)
