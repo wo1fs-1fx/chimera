@@ -73,6 +73,9 @@ type Config struct {
 	// makes leaves it out of the file.)
 	WebOff bool `json:"web_off,omitempty"`
 
+	// UpdatesOff: this computer takes no newer Chimera from its network (update.go).
+	UpdatesOff bool `json:"updates_off,omitempty"`
+
 	// PhoneOn lets paired phones on this network use Chimera (phone.go), on PhonePort
 	// (0: phonePortDefault, 7477). Off by default: it's a listener on every address.
 	PhoneOn   bool `json:"phone_on,omitempty"`

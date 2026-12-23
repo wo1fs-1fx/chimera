@@ -55,3 +55,5 @@ func endProcess(pid int, force bool) {
 }
 
 func hideFolder(string) {} // its name begins with a dot
+
+func leaveJob(*exec.Cmd) {}

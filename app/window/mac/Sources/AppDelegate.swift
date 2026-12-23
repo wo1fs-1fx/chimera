@@ -88,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if said.hidden == true {
                 program.tell("hidden")
             } else if main.window?.isVisible != true {
-                main.present()
+                main.present(behind: said.behind == true, full: said.full == true)
             } else {
                 program.tell("shown")
             }
@@ -101,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             main.present()
         case "pick":
             pickFolder(said)
+        case "updating":
+            sayWhetherItMayClose()
         case "stuck":
             program.leaveStopped()
             let alert = NSAlert()
@@ -138,6 +140,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ask(alert) { button in
             if button == "Show Log" { self.showLog() }
             if button == "Quit" { self.finish() } else { program.tryAgain() }
+        }
+    }
+
+    /// A newer Chimera is about to take this one's place, window and all: its program is told what would be
+    /// lost with the window, and whether someone is at it. Nothing is asked of the person.
+    private func sayWhetherItMayClose() {
+        main.run("if (typeof chimeraLeaving === 'function') chimeraLeaving()")  // the page keeps what's typed in it
+        main.unsaved(hangs: "a page that doesn't answer") { lost in
+            var lost = lost
+            if self.asking || self.main.window?.attachedSheet != nil || NSApp.modalWindow != nil { lost = "an open dialog" }
+            if Downloads.busy { lost = "a download that isn't done" }
+            let front = NSApp.isActive && NSApp.keyWindow != nil
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.window?.styleMask.contains(.fullScreen) ?? false, "idle": idle]
+            let json = (try? JSONSerialization.data(withJSONObject: says)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            self.program.tell("updating " + json)
         }
     }
 

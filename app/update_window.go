@@ -1,0 +1,57 @@
+package main
+
+// Asking Chimera's window whether an update may close it. The window program (shell.go) gets the word
+// "updating" and answers with what would be lost with it, whether it's the window the person works in, and
+// how long ago they last touched the keyboard or the mouse. The program then says that it's quitting for an
+// update, and the window goes with it, without a question; the new build opens one in the same place.
+
+import (
+	"encoding/json"
+	"time"
+)
+
+type windowSays struct {
+	Lost  string  `json:"lost"`  // in words, "" for nothing
+	Front bool    `json:"front"` // it's in front of everything else
+	Full  bool    `json:"full"`  // it fills the screen
+	Idle  float64 `json:"idle"`  // seconds since somebody typed, clicked or moved the mouse
+}
+
+// askUpdate asks the window: ok is false when it doesn't answer in time. Without a window there's nothing
+// to lose.
+func (s *shellLine) askUpdate(most time.Duration) (says windowSays, ok bool) {
+	if s.kindNow() == "" {
+		return windowSays{}, true
+	}
+	ch := make(chan string, 1)
+	s.mu.Lock()
+	s.updating = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.updating = nil
+		s.mu.Unlock()
+	}()
+	if !s.say(shellSays{Type: "updating"}) {
+		return windowSays{}, s.kindNow() == ""
+	}
+	select {
+	case words := <-ch:
+		err := json.Unmarshal([]byte(words), &says)
+		return says, err == nil
+	case <-s.lost: // it has ended meanwhile
+		return windowSays{}, true
+	case <-time.After(most):
+		return windowSays{}, false
+	}
+}
+
+// heardUpdating is the window's answer.
+func (s *shellLine) heardUpdating(words string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.updating != nil {
+		s.updating <- words
+		s.updating = nil
+	}
+}

@@ -103,6 +103,7 @@ type swapPlan struct {
 	Lending bool `json:"lending"`
 	Hidden  bool `json:"hidden,omitempty"` // its window was put away
 	Behind  bool `json:"behind,omitempty"` // or open behind others
+	Full    bool `json:"full,omitempty"`   // or it filled the screen
 
 	Step   string `json:"step"`
 	Why    string `json:"why,omitempty"`    // what went wrong with the new one
@@ -385,8 +386,11 @@ func (p *swapPlan) finish() error {
 			}
 			next = stepStop
 		case stepStop:
-			p.waitStopped()
 			next = stepPlace
+			if err := p.waitStopped(); err != nil { // it goes on running, and hears of it
+				p.Why, next = err.Error(), stepDone
+				p.result(false)
+			}
 		case stepPlace:
 			next = stepStart
 			if err := p.locked(p.putNew); err != nil {
@@ -448,13 +452,14 @@ func (p *swapPlan) waitGo() bool {
 }
 
 // waitStopped waits for the old Chimera to end, and its window with it. It stops its engines on the way,
-// which can take most of a minute; one that hangs there is ended.
-func (p *swapPlan) waitStopped() {
+// which can take most of a minute; one that hangs there is ended. A service is stopped by systemd: when
+// that won't, nothing else is done.
+func (p *swapPlan) waitStopped() error {
 	if p.How == runsAsUnit {
 		ctx, cancel := context.WithTimeout(context.Background(), p.pace.Stop)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, "systemctl", "--user", "stop", p.Unit).CombinedOutput(); err != nil {
-			log.Printf("systemctl --user stop %s: %v %s", p.Unit, err, strings.TrimSpace(string(out)))
+		if out, err := exec.CommandContext(ctx, "systemctl", "--user", "stop", p.Unit).CombinedOutput(); err != nil && pidAlive(p.PID) {
+			return fmt.Errorf("systemctl --user stop %s: %v %s", p.Unit, err, strings.TrimSpace(string(out)))
 		}
 	}
 	if !waitGone(p.PID, p.pace.Stop) {
@@ -469,6 +474,7 @@ func (p *swapPlan) waitStopped() {
 			waitGone(p.Window, 5*time.Second)
 		}
 	}
+	return nil
 }
 
 func waitGone(pid int, most time.Duration) bool {
@@ -502,7 +508,7 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 	if c, ok := findRunning(p.Data, p.Port); ok && c.Built == stamp && !c.Ending {
 		return nil // an earlier try started it, or somebody did
 	}
-	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind})
+	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 	var ended <-chan struct{}
 	if p.Child == 0 || !pidAlive(p.Child) {
 		var err error

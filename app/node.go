@@ -366,6 +366,7 @@ func (n *Node) heartbeat() {
 	hb.Profile = n.lentProfile()
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
+	hb.updateBeat = n.app.updates.beat()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -413,6 +414,7 @@ func (n *Node) heartbeat() {
 	}
 	n.mu.Unlock()
 	if err == nil {
+		n.app.updates.heard(&snap)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
 	n.app.notify()
@@ -466,7 +468,7 @@ func (n *Node) hubRefused() bool {
 // autoHelp connects this device to pitch in while its owner has a long task
 // running, and stands it down again afterwards (only devices it pulled in).
 func (n *Node) autoHelp(cfg Config, ownerBusy bool) {
-	if !cfg.AutoHelp {
+	if !cfg.AutoHelp || n.app.updates.holding() {
 		return
 	}
 	n.mu.Lock()

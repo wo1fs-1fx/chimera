@@ -32,7 +32,8 @@ type shellSays struct {
 	// show that one), "busy" (an older copy does, and it's in the middle of Work: "replace" or "leave"
 	// answers it, and it's asked again until it's free), "show" (come forward), "pick" (a folder, with
 	// the system's own dialog: Text is what it's for, and "picked" with ID and the path answers it),
-	// "quitting" (Why), or "stuck" (Text says why it can't start).
+	// "updating" (may an update close the window? update_window.go), "quitting" (Why), or "stuck" (Text
+	// says why it can't start).
 	Type    string   `json:"type"`
 	Port    int      `json:"port,omitempty"`
 	PID     int      `json:"pid,omitempty"`
@@ -41,6 +42,8 @@ type shellSays struct {
 	Name    string   `json:"name,omitempty"`
 	Shell   string   `json:"shell,omitempty"` // the other copy has a window program of its own
 	Hidden  bool     `json:"hidden,omitempty"`
+	Behind  bool     `json:"behind,omitempty"` // "ready" after an update: the window opens, but doesn't come forward
+	Full    bool     `json:"full,omitempty"`   // or it fills the screen, as it did
 	Work    []string `json:"work,omitempty"`
 	Why     string   `json:"why,omitempty"`
 	Text    string   `json:"text,omitempty"`
@@ -56,6 +59,7 @@ type shellLine struct {
 	isHidden bool // its window is put away
 	picks    map[int]chan string
 	pickNext int
+	updating chan string // who waits for its answer to "updating"
 
 	quitAsked chan struct{} // closed when it asks this program to quit
 	lost      chan struct{} // closed when it ends without a word
@@ -115,6 +119,8 @@ func (s *shellLine) listen(in io.Reader) {
 				}
 				s.mu.Unlock()
 			}
+		case "updating":
+			s.heardUpdating(rest)
 		}
 	}
 	s.mu.Lock()

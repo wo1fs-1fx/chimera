@@ -60,6 +60,7 @@ type App struct {
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
+	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 
 	muxOnce sync.Once
@@ -130,6 +131,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.assetTools = NewAssetTools(a)
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
+	a.updates = NewUpdater(a)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -178,6 +180,7 @@ func (a *App) Start() {
 	// The Heads the picture and 3D installs put in, brought up to date once the first scan
 	// has found Python (asset_tools.go).
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
+	go a.updates.Start()
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()
@@ -586,6 +589,7 @@ func (a *App) startHostingWith(elected bool) error {
 		h.EnsureAutoJoin(cfg.AutoJoin)
 		h.SetElected(elected)
 		h.SetHelperSource(a.sharedHelper) // hand out this computer's Hydra 1.0
+		h.SetUpdates(a.updates.store, a.updates.ready, a.updates.mayTake, a.updates.Look)
 		if err := h.Start(); err != nil {
 			a.hubErr = err.Error()
 			a.hubMu.Unlock()

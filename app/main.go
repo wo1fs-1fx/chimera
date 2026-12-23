@@ -51,7 +51,12 @@ func main() {
 	if len(args) > 0 && args[0] == "vmc" {
 		os.Exit(runVMCCLI(args[1:], os.Stdout, os.Stderr))
 	}
+	// chimera --add-update, --update-key, --finish-update ...: updates of Chimera itself (update_cli.go)
+	if code, ok := runUpdateCLI(args, os.Stdout, os.Stderr); ok {
+		os.Exit(code)
+	}
 	flags := flag.NewFlagSet("chimera", flag.ExitOnError)
+	updateFlags(flags)
 	uiPort := flags.Int("ui-port", defaultUIPort, "port for the local interface (127.0.0.1 only)")
 	dataDir := flags.String("data-dir", "", "folder for settings, chats and logs")
 	noOpen := flags.Bool("no-open", false, "don't open the interface on start")
@@ -224,8 +229,12 @@ func main() {
 	go app.followShell()
 	switch {
 	case line != nil:
-		line.say(shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords(), Hidden: resume != nil && resume.Hidden})
-	case !*noOpen:
+		ready := shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords()}
+		if resume != nil {
+			ready.Hidden, ready.Behind, ready.Full = resume.Hidden, resume.Behind, resume.Full
+		}
+		line.say(ready)
+	case !*noOpen && (resume == nil || resume.Why != "update"): // after an update the window it had is still there
 		go func() {
 			time.Sleep(300 * time.Millisecond)
 			openURL(url, app.config().AppWindow)

@@ -10,6 +10,8 @@ struct Said: Decodable {
     var name: String?
     var shell: String?
     var hidden: Bool?
+    var behind: Bool?
+    var full: Bool?
     var work: [String]?
     var why: String?
     var text: String?
@@ -115,7 +117,7 @@ final class Program {
         Log.note("started Chimera's program (pid \(p.processIdentifier))\(again ? ", again" : "")")
     }
 
-    /// Tells the program something: quit, replace, leave, shown, hidden, picked.
+    /// Tells the program something: quit, replace, leave, shown, hidden, picked, updating.
     func tell(_ words: String) {
         guard let input, isRunning else { return }
         // A program that has just gone breaks the pipe: that's an error here, not the end of this app

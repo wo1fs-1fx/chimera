@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
@@ -34,4 +35,10 @@ func hideFolder(dir string) {
 	if name, err := syscall.UTF16PtrFromString(dir); err == nil {
 		_ = syscall.SetFileAttributes(name, syscall.FILE_ATTRIBUTE_DIRECTORY|syscall.FILE_ATTRIBUTE_HIDDEN)
 	}
+}
+
+// leaveJob has a program start outside the job object this one is in: what's in a job can end with it.
+func leaveJob(cmd *exec.Cmd) {
+	const breakaway = 0x01000000 // CREATE_BREAKAWAY_FROM_JOB
+	cmd.SysProcAttr.CreationFlags |= breakaway
 }
