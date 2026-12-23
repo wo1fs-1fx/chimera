@@ -768,7 +768,11 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		if ext := filepath.Ext(from); !dir && ext != "" && filepath.Ext(given) == "" { // "Beach" for IMG_1.jpg
 			asked += ext
 		}
-		return p.placeOf(ctx, filepath.Join(filepath.Dir(from), asked), true)
+		full, name, out, err = p.placeOf(ctx, filepath.Join(filepath.Dir(from), asked), true)
+		if err == nil && full == from && asked != filepath.Base(from) { // its own name written another way (below)
+			full, name = filepath.Join(filepath.Dir(from), asked), path.Join(path.Dir(name), asked)
+		}
+		return
 	}
 	given = p.homeOrBeside(a, s, given)
 	if a.do == "zip" && !into && archiveKind(given) != ".zip" {

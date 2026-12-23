@@ -259,6 +259,12 @@ func TestQuittingStopsHiddenChromes(t *testing.T) {
 	chromes.closed = true
 	chromes.Unlock()
 	defer func() { chromes.Lock(); chromes.closed = false; chromes.Unlock() }()
+	place, err := os.MkdirTemp("", "own") // of its own: other tests may be starting theirs beside this one
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(place)
+	t.Setenv("TMPDIR", place)
 	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "chimera-chrome-*"))
 	if h, err := startHeadless(ctx, chrome, 400, 300); err == nil {
 		h.stop()

@@ -1107,6 +1107,14 @@ func askName(n string) string {
 	return inQuotes(n, 60)
 }
 
+// askApp is an app's own name in a question, one that's on this computer: without quotes when there are only words in it.
+func askApp(n string) string {
+	if len([]rune(n)) <= 40 && plainApp.MatchString(n) {
+		return n
+	}
+	return askName(n)
+}
+
 // askPath is a path in a question, in quotes when there's more than plain words in it.
 func askPath(p string) string {
 	if plainPath.MatchString(p) {
@@ -1117,6 +1125,7 @@ func askPath(p string) string {
 
 var (
 	plainName = regexp.MustCompile(`^[\pL\pN][\pL\pN\pM._()&+…-]*$`)
+	plainApp  = regexp.MustCompile(`^[\pL\pN][\pL\pN\pM._()&+-]*( [\pL\pN][\pL\pN\pM._()&+-]*)*$`)
 	plainPath = regexp.MustCompile(`^[~\pL\pN/\\][\pL\pN\pM._()&+:/\\-]*$`)
 )
 

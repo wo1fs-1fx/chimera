@@ -1062,8 +1062,8 @@ func TestTheRoomOnADiskIsToldAsItsShown(t *testing.T) {
 		if v.FreeGB == 0 {
 			continue // it can't be installed here
 		}
-		if told++; v.FreeGB != float64(was)/1e9 {
-			t.Errorf("half a megabyte more is told: %s has %v GB, a moment ago %v", v.ID, v.FreeGB, float64(was)/1e9)
+		if told++; v.FreeGB != freeShown(float64(was)/1e9, v.NeedGB) {
+			t.Errorf("half a megabyte more is told: %s has %v GB, a moment ago %v", v.ID, v.FreeGB, freeShown(float64(was)/1e9, v.NeedGB))
 		}
 	}
 	if told == 0 {

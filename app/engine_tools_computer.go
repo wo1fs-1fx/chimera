@@ -184,7 +184,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if removes.MatchString(app.name) { // one that takes something away, or puts something in, is asked about each time
 		need.Kind = ""
 	}
-	how, err := ts.allowOne(ctx, "open "+app.name, need, Ask{Title: fmt.Sprintf("Let %s open %s?", ts.whoAsks(), askName(app.name)), Yes: "Open it", Chat: deskChat})
+	how, err := ts.allowOne(ctx, "open "+app.name, need, Ask{Title: fmt.Sprintf("Let %s open %s?", ts.whoAsks(), askApp(app.name)), Yes: "Open it", Chat: deskChat})
 	if err != nil {
 		return err.Error(), "Didn't open " + app.name + whyShown(err), true
 	}
@@ -401,7 +401,7 @@ func (ts *toolSet) deskFront(ctx context.Context, d desk, what string) (string, 
 			return app.name + " is open, but it isn't among the installed apps, so it can't be brought forward by its name.", "Couldn't bring " + app.name + " forward", true
 		}
 	}
-	how, err := ts.allowOne(ctx, "bring "+app.name+" to the front", mayOpen, Ask{Title: fmt.Sprintf("Let %s bring %s to the front?", ts.whoAsks(), askName(app.name)), Yes: "Allow once", Chat: deskChat})
+	how, err := ts.allowOne(ctx, "bring "+app.name+" to the front", mayOpen, Ask{Title: fmt.Sprintf("Let %s bring %s to the front?", ts.whoAsks(), askApp(app.name)), Yes: "Allow once", Chat: deskChat})
 	if err != nil {
 		return err.Error(), "Didn't bring " + app.name + " forward" + whyShown(err), true
 	}

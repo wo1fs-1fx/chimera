@@ -955,7 +955,7 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	if n := estimateTokens(res); bad || n > 2100 || n < 1500 || !strings.Contains(res, "(stopped there to keep it short); read on with start_line ") || strings.Contains(res, "2,000 of") {
 		t.Fatalf("%d tokens of 8,000 left: (%s) …%s", n, shown, res[len(res)-200:])
 	}
-	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.Contains(res, "your window is filling up. Ask for less at a time.") {
+	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.HasPrefix(res, "200 matches for \"hello\" in 1 file, the first ") || !strings.HasSuffix(res, "to narrow it.]") {
 		t.Fatalf("a search gave %d characters: …%s", len(res), res[len(res)-150:])
 	}
 	ts.room = 100_000
