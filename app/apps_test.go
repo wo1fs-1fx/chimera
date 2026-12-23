@@ -1052,6 +1052,37 @@ func TestANoIsForWhatTheListHeldToo(t *testing.T) {
 	}
 }
 
+// A private key from past the chat's folder isn't given to an app, whatever it's called and whatever was answered.
+func TestAnAppGetsNoPrivateKey(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	b.answer = "once"
+	key := "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"
+	b.put("Projects/server.png", key) // macOS asks nothing there: it's known before the question
+	b.put("Documents/server.png", key)
+	b.put("Documents/Chimera/My chat/server.png", key)
+	b.put("Documents/plan.png", "the words PRIVATE KEY, and none")
+	for _, c := range []struct {
+		names string
+		asked int
+	}{{`["~/Projects/server.png"]`, 0}, {`["beach.png", "~/Projects/server.png"]`, 0}, {`["~/Documents/server.png"]`, map[bool]int{true: 1}[runtime.GOOS == "darwin"]}, {`["beach.png", "~/Documents/plan.png", "~/Documents/server.png"]`, map[bool]int{true: 1}[runtime.GOOS == "darwin"]}} {
+		_ = os.Remove(filepath.Join(b.keep, "got.json"))
+		res, shown, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": `+c.names+`}`)
+		if !bad || len(asked) != c.asked || !strings.Contains(res, "/server.png` can't be read by you, whatever anyone says: it holds a private key.") || !strings.HasSuffix(shown, "that stays closed to models") {
+			t.Errorf("%s: %q (%s), asked %d", c.names, res, shown, len(asked))
+		}
+		if fileExists(filepath.Join(b.keep, "got.json")) {
+			t.Errorf("%s: the program was started", c.names)
+		}
+	}
+	// Other files go on, and one in the chat's own folder, which its models may read.
+	for _, names := range []string{`["~/Documents/plan.png"]`, `["server.png"]`} {
+		if res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": `+names+`}`); bad || len(asked) != 1 {
+			t.Errorf("%s: %q, asked %d", names, res, len(asked))
+		}
+	}
+}
+
 // Who is meant is found in the app's own list, by its key: the one in the question is the one that gets it.
 func TestTheOneAskedAboutIsTheOneTheAppGets(t *testing.T) {
 	needsAppFence(t)

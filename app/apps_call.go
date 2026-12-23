@@ -88,6 +88,13 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if err != nil {
 		return err.Error(), did + whyShown(err), true
 	}
+	for _, p := range c.card.Params { // where macOS asks as well, a file is looked into only once there's a yes
+		for _, f := range c.vals[p.Name].files {
+			if err := c.noKey(f); err != nil {
+				return err.Error(), did + whyShown(err), true
+			}
+		}
+	}
 	said, ok := c.inTurn(ctx, c.act)
 	if !ok {
 		return "Stopped.", did + ": stopped", true
@@ -695,7 +702,21 @@ func (c *appCall) file(ctx context.Context, given string, ends []string) (appFil
 		return appFile{}, &noReach{msg, "it can't use that kind of file"}
 	}
 	f := appFile{full: pl.full, name: pl.name, size: st.Size(), outside: pl.outside, beside: turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}
+	if !macAsksToo(f.full) { // there it's looked into after the yes (call)
+		if err := c.noKey(f); err != nil {
+			return appFile{}, err
+		}
+	}
 	return f, nil
+}
+
+// noKey keeps a private key from past the chat's folder where it is, whatever the person answered: a yes to a file's
+// name isn't one to that.
+func (c *appCall) noKey(f appFile) error {
+	if !f.outside || !holdsKey(f.full) {
+		return nil
+	}
+	return c.ts.staysClosed(f.name, holdsPrivateKey, false)
 }
 
 // newName reads the name a model gives a new file: in the chat's folder, or a folder in it.
