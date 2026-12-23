@@ -635,6 +635,7 @@ func TestABigDownloadWaitsForItsDrive(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "on its way, and written down", func(BigRow) bool { return a.bigs.find("made-up-35b").onDisk() > 1_200_000 })
 	plug := pull()
+	h.hold.Store(0) // more comes, which has nowhere to go
 	r := bigUntil(t, a, "made-up-35b", "waiting for its drive", isState("drive"))
 	if r.Say != "Waiting for Fast One: plug it in and this goes on." || r.Drive != "Fast One" || !r.Away {
 		t.Errorf("its drive is away: %+v", r)
@@ -643,7 +644,6 @@ func TestABigDownloadWaitsForItsDrive(t *testing.T) {
 	if fileExists(mount) {
 		t.Fatal("something was made where the drive was")
 	}
-	h.hold.Store(0)
 	h.anew()
 	plug()
 	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
@@ -696,11 +696,11 @@ func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
 	toTrash()
+	h.hold.Store(0) // more comes, which has nowhere to go
 	r := bigUntil(t, a, "made-up-35b", "without its folder", isState("failed"))
 	if r.Say != "Its folder isn't on Fast One any more. Press Go on to download it again from the start." || r.Away || r.Done != 0 {
 		t.Errorf("its folder is gone: %+v", r)
 	}
-	h.hold.Store(0)
 	if err := a.bigs.Download("made-up-35b", ""); err != nil { // Go on
 		t.Fatal(err)
 	}
