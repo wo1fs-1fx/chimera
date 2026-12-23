@@ -941,13 +941,19 @@ func (m *EngineManager) changeSettingLocked(id string, fn func(*engineSetting)) 
 // AddCopy has an engine load its model from path first (a copy made on a
 // faster drive: drives.go). The copies it had stay, tried after it.
 func (m *EngineManager) AddCopy(id, path string) error {
+	spec, _ := m.Spec(id)
+	return m.addCopy(id, spec.settingKey(), path)
+}
+
+// addCopy is AddCopy with the key its settings had as the copy began: an engine that the
+// person has written since, with the id of one of Chimera's own, isn't the one it's for.
+func (m *EngineManager) addCopy(id, key, path string) error {
 	m.mu.Lock()
-	e, ok := m.getLocked(id)
-	if !ok {
+	if _, ok := m.getLocked(id); !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("there's no engine called %s here", id)
 	}
-	err := m.changeSettingLocked(e.spec.settingKey(), func(set *engineSetting) {
+	err := m.changeSettingLocked(key, func(set *engineSetting) {
 		keep := []string{path}
 		for _, p := range set.Copies {
 			if p != path {

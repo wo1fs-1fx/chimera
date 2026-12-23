@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -773,25 +774,49 @@ func (p *PerfStore) forget(model string) {
 
 // ---------- what else happens to drives (drives.go) ----------
 
-// besides are the files a model needs beside its parts, for whoever copies it: its projector and its draft head.
-func (b *BigModels) besides(first string) (out []string) {
-	if b == nil {
-		return nil
+// besides are the files a model needs beside its parts, for whoever copies it from where first is: its projector and its
+// draft head.
+func (m *bigModel) besides(first string) (out []string) {
+	for _, f := range m.Files {
+		if p := filepath.Join(filepath.Dir(first), f.SaveAs); (f.Role == "projector" || f.Role == "draft") && fileExists(p) {
+			out = append(out, p)
+		}
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, m := range b.models {
-		if m.State != bigReady || filepath.Base(first) != m.Files[0].SaveAs {
+	return out
+}
+
+// copyFolder is the folder a copy of a model gets on the drive mounted at root: a new one, or the one an earlier copy of
+// it was made in. Whatever else has that name there stays as it is, this very model too, since Remove deletes a copy.
+func (b *BigModels) copyFolder(m *bigModel, root string) (string, error) {
+	all, copies := b.all(), b.app.engines.copiesOf(m.ID)
+	for n := 1; ; n++ {
+		dir := filepath.Join(root, bigFolderName(m.Name))
+		if n > 1 {
+			dir = fmt.Sprintf("%s %d", dir, n)
+		}
+		if slices.ContainsFunc(copies, func(p string) bool { return filepath.Dir(p) == dir }) {
+			return dir, nil
+		}
+		if slices.ContainsFunc(all, func(o *bigModel) bool { return o.Dir == dir }) {
 			continue
 		}
-		for _, f := range m.Files {
-			if p := filepath.Join(filepath.Dir(first), f.SaveAs); (f.Role == "projector" || f.Role == "draft") && fileExists(p) {
-				out = append(out, p)
-			}
+		if free, err := unusedFolder(dir); err != nil || free {
+			return dir, err
 		}
-		return out
 	}
-	return nil
+}
+
+// unusedFolder says whether there's no folder at a place, or one with nothing in it but hidden files.
+func unusedFolder(dir string) (bool, error) {
+	st, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !st.IsDir() {
+		return false, err
+	}
+	list, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(list, func(e os.DirEntry) bool { return !strings.HasPrefix(e.Name(), ".") }), err
 }
 
 // erased is told that everything on the drives mounted there is gone: a model that was on one of them is loaded

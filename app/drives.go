@@ -1299,20 +1299,21 @@ func (d *DriveManager) CopyModel(ctx context.Context, engineID, mount string) (*
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range d.app.bigsOf().besides(em.Path) { // a big model's projector and draft head go with it
-		if st, err := os.Stat(f); err == nil {
-			files, total = append(files, f), total+st.Size()
-		}
-	}
 	isDir := false
 	if st, err := os.Stat(em.Path); err == nil && st.IsDir() {
 		isDir = true
 	}
 	dst := filepath.Join(mount, modelRel(em.Path, isDir))
-	if m := d.app.bigsOf().find(em.ID); m != nil && d.app.engines.isBig(em.ID) {
-		dir, err := d.app.bigsOf().freeFolder(m, mount)
+	spec, _ := d.app.engines.Spec(em.ID)
+	if m := d.app.bigsOf().find(em.ID); m != nil && spec.Installed {
+		for _, f := range m.besides(em.Path) {
+			if st, err := os.Stat(f); err == nil {
+				files, total = append(files, f), total+st.Size()
+			}
+		}
+		dir, err := d.app.bigsOf().copyFolder(m, mount)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("Chimera couldn't look at what's on %s: %v", label, err)
 		}
 		dst = filepath.Join(dir, filepath.Base(em.Path))
 	}
@@ -1343,7 +1344,7 @@ func (d *DriveManager) CopyModel(ctx context.Context, engineID, mount string) (*
 			}
 			return "", err
 		}
-		if err := d.app.engines.AddCopy(id, dst); err != nil {
+		if err := d.app.engines.addCopy(id, spec.settingKey(), dst); err != nil {
 			return "", err
 		}
 		extra := ""

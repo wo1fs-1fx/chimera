@@ -46,7 +46,6 @@ type copyItem struct {
 	srcMod time.Time
 	src    *os.File
 	dst    *os.File // the part file, for writing
-	redo   atomic.Bool
 }
 
 func (it *copyItem) chunks() int { return int((it.Size + copyChunk - 1) / copyChunk) }
@@ -98,8 +97,9 @@ var copyHook func(phase string, it *copyItem)
 // from the source, copies a chunk that comes back different again (twice at
 // most, after a second look, since one wrong read isn't a wrong copy), and only
 // then gives each file its name. A file already there at the same size is read
-// and compared instead, and copied anew if any of it differs. It returns how
-// many chunks had to be copied again. On an error or a stop the part files go.
+// and compared instead. Another file of that name is never replaced, whoever's it
+// is: the copy ends, and says where that one is. It returns how many chunks had to
+// be copied again. On an error or a stop the part files go.
 func copyChecked(ctx context.Context, items []*copyItem, progress func(phase string, done, total int64)) (int, error) {
 	var recopied atomic.Int64
 	defer func() {
@@ -123,10 +123,12 @@ func copyChecked(ctx context.Context, items []*copyItem, progress func(phase str
 		}
 		it.Size, it.srcMod, it.sums = st.Size(), st.ModTime(), make([][32]byte, (st.Size()+copyChunk-1)/copyChunk)
 		total += it.Size
-		if dt, err := os.Stat(it.Dst); err == nil && dt.Mode().IsRegular() && dt.Size() == it.Size {
-			it.have = true
-		} else if err == nil && !dt.Mode().IsRegular() {
+		if dt, err := os.Stat(it.Dst); err == nil && !dt.Mode().IsRegular() {
 			return 0, fmt.Errorf("%s is in the way (it isn't a file)", it.Dst)
+		} else if err == nil && dt.Size() != it.Size {
+			return 0, anotherThere(it.Dst)
+		} else if err == nil {
+			it.have = true
 		}
 		if it.src, err = os.Open(it.Src); err != nil {
 			return 0, err
@@ -218,9 +220,8 @@ func copyChecked(ctx context.Context, items []*copyItem, progress func(phase str
 				log.Printf("drives: %s at %s read back wrong once, then right", filepath.Base(it.Dst), humanSize(int64(c)*copyChunk))
 				return nil
 			}
-			if it.have {
-				it.redo.Store(true) // the file there differs: it's copied anew below
-				return nil
+			if it.have { // the file there differs
+				return anotherThere(it.Dst)
 			}
 			for range 2 {
 				s, err := sumChunk(it.src, it, c, buf, it.dst)
@@ -248,17 +249,9 @@ func copyChecked(ctx context.Context, items []*copyItem, progress func(phase str
 	if err := pass(items); err != nil {
 		return int(recopied.Load()), err
 	}
-	var again []*copyItem
-	for _, it := range items {
-		if it.redo.Load() {
-			log.Printf("drives: %s was already there but differs from the original; copying it anew", it.Dst)
-			it.have = false
-			again = append(again, it)
-		}
-	}
-	if len(again) > 0 {
-		if err := pass(again); err != nil {
-			return int(recopied.Load()), err
+	for _, it := range items { // one may have been put there meanwhile
+		if _, err := os.Lstat(it.Dst); err == nil && !it.have {
+			return int(recopied.Load()), anotherThere(it.Dst)
 		}
 	}
 	for _, it := range items {
@@ -276,6 +269,10 @@ func copyChecked(ctx context.Context, items []*copyItem, progress func(phase str
 		syncDir(filepath.Dir(it.Dst))
 	}
 	return int(recopied.Load()), nil
+}
+
+func anotherThere(path string) error {
+	return fmt.Errorf("Another file called %s is in %s. Move it away, then copy again.", filepath.Base(path), filepath.Dir(path))
 }
 
 func allHave(list []*copyItem) bool {
