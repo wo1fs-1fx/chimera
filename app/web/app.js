@@ -1827,8 +1827,10 @@ function addFiles(list) {
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
   const added = [];
   for (const x of list) {
-    if (chat.files.some((y) => y.path === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
-    const f = { file: x.file, path: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
+    if (chat.files.some((y) => (y.as || y.path) === x.path && y.file.size === x.file.size && y.file.lastModified === x.file.lastModified)) continue;
+    let path = x.path; // another file of a name that's there (pasted screenshots are all image.png) gets its own, as it would in the chat's folder
+    for (let n = 2; chat.files.some((y) => y.path === path); n++) path = x.path.replace(/(\.[^./]*)?$/, `-${n}$1`);
+    const f = { file: x.file, path, as: x.path, url: isPicFile(x.file) && !x.path.includes("/") ? URL.createObjectURL(x.file) : "" };
     chat.files.push(f);
     added.push(f);
   }
@@ -10114,7 +10116,7 @@ $("#prompt").addEventListener("paste", (e) => {
   const fs = [...((e.clipboardData && e.clipboardData.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
   if (!fs.length) return;
   e.preventDefault();
-  takeFiles((attachEngine() ? fs : fs.slice(0, 1)).map((f) => ({ file: f, path: f.name || "pasted" })));
+  takeFiles(fs.map((f) => ({ file: f, path: f.name || "pasted" })));
 });
 $("#composer").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); $("#composer").classList.add("drop"); } });
 $("#composer").addEventListener("dragleave", () => $("#composer").classList.remove("drop"));

@@ -484,6 +484,18 @@ const sizes = () => chat.files.map((x) => `${x.width}×${x.height}`).join(" ");
   await page.addFiles([draft("upright.jpg", longHead(400, 300, 6), "image/jpeg"), draft("pixels-first.jpg", pixelsFirst, "image/jpeg")]);
   check(sizes() === "300×400 undefined×undefined", `held upright, its size past 64 KB, and one whose pixels come before its size (Go finds none): ${sizes()}`);
   chat.files = [];
+  // Pasted screenshots are all image.png, and two folders may each have a logo.png: each is its own.
+  const shots = [100, 200, 300].map((w, i) => ({ path: "image.png", file: new File([pngHead(w, 80)], "image.png", { type: "image/png", lastModified: i + 1 }) })), paths = () => chat.files.map((x) => x.path).join(" ");
+  for (const x of shots) await page.addFiles([x]);
+  await page.addFiles([shots[1]]);
+  check(paths() === "image.png image-2.png image-3.png", `files of one name, and one of them twice: ${paths()}`);
+  chat.files = [];
+  const at = app.indexOf('$("#prompt").addEventListener("paste"'), paste = app.slice(at, app.indexOf("\n});\n", at) + 4), took = [];
+  let eng = null, onPaste = null;
+  new Function("$", "attachEngine", "takeFiles", paste)(() => ({ addEventListener: (_, f) => { onPaste = f; } }), () => eng, (l) => took.push(l.map((x) => x.path)));
+  const given = ["one.png", "two.png", "words.txt"].map((name) => ({ name, type: name.endsWith("png") ? "image/png" : "text/plain" }));
+  onPaste({ clipboardData: { files: given }, preventDefault() {} }); eng = {}; onPaste({ clipboardData: { files: given }, preventDefault() {} });
+  check(JSON.stringify(took) === '[["one.png","two.png"],["one.png","two.png","words.txt"]]', `pasted: every picture for any model, everything for an engine: ${JSON.stringify(took)}`);
   console.log(`${checks - fails} of ${checks} checks passed`);
   process.exit(fails ? 1 : 0);
 })().catch((err) => { console.log("FAIL:", (err && err.stack) || err); process.exit(1); });
