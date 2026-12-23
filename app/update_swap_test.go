@@ -361,6 +361,57 @@ func TestTheSwapGoesOnFromWhereverItStopped(t *testing.T) {
 	}
 }
 
+// The power went while the new build was being tried, or its person restarted the computer: the finisher is gone,
+// and the new build, however bad it is, starts it again as the first thing it does.
+func TestABuildThatWasCutOffWhileItWasTriedIsWatchedAgain(t *testing.T) {
+	was := buildStamp
+	defer func() { buildStamp = was }()
+	for _, c := range []struct {
+		name, step, stamp, goesOn string
+		there                     bool // its finisher is still at it
+	}{
+		{"put in place, and not written down", stepPlace, stampB, stepStart, false},
+		{"being started", stepStart, stampB, stepStart, false},
+		{"being watched", stepProve, stampB, stepStart, false},
+		{"going back", stepBack, stampB, stepBack, false},
+		{"its finisher is at it", stepStart, stampB, "", true},
+		{"over", stepDone, stampB, "", false},
+		{"not begun", stepReady, stampB, "", false},
+		{"the build before", stepStart, stampA, "", false},
+		{"another one, put there by hand", stepProve, stampC, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newSwapRig(t, false, "old", "new")
+			said := filepath.Join(r.Data, "said")
+			writeScript(t, r.build("finish"), "#!/bin/sh\necho \"$@\" > '"+said+"'\n")
+			r.Step, r.Child, r.Others = c.step, 1, []int{1} // (numbers from before, which are other programs' by now)
+			if err := r.save(); err != nil {
+				t.Fatal(err)
+			}
+			if c.there {
+				unlock, _ := lockFolder(finishLock(r.Data))
+				defer unlock()
+			}
+			buildStamp = c.stamp
+			takeUpUpdate(r.Data, false)
+			now, err := readSwapPlan(r.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.goesOn == "" {
+				if time.Sleep(200 * time.Millisecond); fileExists(said) || now.Step != c.step || now.Child != 1 {
+					t.Errorf("it was begun again: %+v", now)
+				}
+				return
+			}
+			eventually(t, "the finisher", func() bool { b, _ := os.ReadFile(said); return string(b) == "--finish-update "+r.file+"\n" })
+			if now.Step != c.goesOn || now.Child != os.Getpid() || len(now.Others) > 0 {
+				t.Errorf("it goes on at %+v", now)
+			}
+		})
+	}
+}
+
 func TestADiskThatCantExchangeTwoFolders(t *testing.T) {
 	was := exchange
 	defer func() { exchange = was }()

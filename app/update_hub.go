@@ -121,6 +121,7 @@ type hubUpdates struct {
 	may     func(updateManifest) error // whether the host takes an update another computer offers
 	ready   func() *updatePackage      // the update the host has for the network's computers
 	changed func()
+	since   time.Time // when the host took them up: it hasn't heard from every computer yet
 
 	sending map[string]*updateSend // the computers it's sending a file to now
 	offer   *updateIn              // one coming in from another computer
@@ -134,7 +135,7 @@ type updateSend struct{ stop func() }
 // offers nothing.
 func (h *Hub) SetUpdates(self string, store *updateStore, ready func() *updatePackage, may func(updateManifest) error, changed func()) {
 	h.mu.Lock()
-	h.upd = hubUpdates{self: self, store: store, ready: ready, may: may, changed: changed, sending: map[string]*updateSend{}}
+	h.upd = hubUpdates{self: self, store: store, ready: ready, may: may, changed: changed, since: time.Now(), sending: map[string]*updateSend{}}
 	h.mu.Unlock()
 }
 
@@ -204,8 +205,10 @@ func (h *Hub) heardUpdateLocked(d *hubDevice, hb *heartbeatReq) {
 		u.Done = now
 		log.Printf("hub: %s runs a newer Chimera now (built %s)", d.Name, u.Built)
 	}
-	if u.Order != nil && (!mine.Before(stampTime(u.Order.Built)) || !u.Can || now.Sub(u.Order.At) > updateOrderLife) {
-		u.Order = nil // it runs that build, or a later one, or one from before updates; or nobody waits for it any more
+	if o := u.Order; o != nil && !mine.Before(stampTime(o.Built)) {
+		u.Last, u.Order = o.ID, nil // it runs that build, or a later one (and may yet go back, and say why)
+	} else if o != nil && (!u.Can || now.Sub(o.At) > updateOrderLife) {
+		u.Order = nil // it runs one from before updates; or nobody waits for it any more
 	}
 	if o := u.Order; o != nil && (hb.UpdateOver == o.ID || st != nil && st.Order == o.ID && (st.State == updFailed || st.State == updDeclined)) {
 		u.Last, u.Order = o.ID, nil // the computer is through with it, and won't take it up again
@@ -343,7 +346,8 @@ func (h *Hub) updatesGoing() int {
 		if u.Status != nil {
 			state = u.Status.State
 		}
-		online := h.onlineLocked(d)
+		// (One that hasn't said a word since the host was started again may be in the middle of it all the same.)
+		online := h.onlineLocked(d) || d.lastSeen.IsZero() && time.Since(h.upd.since) < offlineAfter
 		switch {
 		case online && u.Order != nil && (u.Status == nil || u.Status.Order != u.Order.ID):
 			n++ // it gets its order with its next heartbeat

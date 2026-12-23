@@ -126,9 +126,14 @@ func runUpdateCLI(args []string, out, errs io.Writer) (code int, ok bool) {
 
 // addUpdateCLI puts an update into a data folder and tells the Chimera that runs on it.
 func addUpdateCLI(dir, file string, out, errs io.Writer) int {
-	m, err := newUpdateStore(dir).add(file, Version, buildStamp)
+	s := newUpdateStore(dir)
+	m, err := s.add(file, Version, buildStamp)
 	if err != nil {
 		fmt.Fprintf(errs, "%s can't be taken: %s\n", filepath.Base(file), sentence(err.Error()))
+		return 1
+	}
+	if p := s.offered(); p != nil && p.manifest.Built != m.Built {
+		fmt.Fprintf(errs, "%s was built %s, and a newer one is here already, built %s. Chimera offers that one.\n", filepath.Base(file), m.Built, p.manifest.Built)
 		return 1
 	}
 	fmt.Fprintf(out, "%s, built %s, is ready.\n", m.name(), m.Built)

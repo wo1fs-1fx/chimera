@@ -426,6 +426,8 @@ func (p *swapPlan) finish() {
 			next = stepDone
 			if why := p.prove(); why != "" {
 				p.Why, next = "the new build "+why, stepBack
+			} else {
+				_ = os.Remove(windowLeftIn(p.Data)) // its window has that
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)
@@ -553,10 +555,10 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 	if up() {
 		return nil // an earlier try started it, or somebody did
 	}
-	saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 	var ended <-chan struct{}
 	logged, _ := os.Stat(p.windowLog())
 	if p.Child == 0 || !pidAlive(p.Child) {
+		saveResume(p.Data, resumeState{Why: "update", From: p.From, Lending: p.Lending, Hidden: p.Hidden, Behind: p.Behind, Full: p.Full})
 		var err error
 		if ended, err = p.start(); err != nil {
 			return fmt.Errorf("couldn't be started: %w", err)
