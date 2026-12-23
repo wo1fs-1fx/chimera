@@ -2,13 +2,13 @@
 
 package main
 
-// These run the real InferSSD, on the GPU, with models of 7 MB made here: a few seconds each. They need the
-// packed file the Mac app carries (packaging/inferssd.sh prints where it is):
+// These run the real InferSSD, on the GPU, with models of 7 MB made here (one of 1.4 GB). They need the packed
+// file the Mac app carries (packaging/inferssd.sh makes it and prints where it is), and what InferSSD measured of
+// this computer, which takes minutes, so it's measured once and kept in a file:
 //
-//	CHIMERA_TEST_INFERSSD=<the folder it's in> go test -run ForReal .
-//
-// The first one measures the computer, which takes minutes: with CHIMERA_TEST_INFERSSD_MACHINE=<a machine.json
-// from an earlier run> the others don't, and it's left out.
+//	export CHIMERA_TEST_INFERSSD=<the folder it's in> CHIMERA_TEST_INFERSSD_MACHINE=<a file to keep it in>
+//	CHIMERA_TEST_MEASURE=1 go test -count=1 -v -timeout 20m -run '^TestMeasuringForReal$' .
+//	CHIMERA_TEST_DISK=1 go test -count=1 -v -timeout 20m -run ForReal .
 
 import (
 	"context"
@@ -65,7 +65,7 @@ func realSSD(t *testing.T) (*App, *InferSSD, string) {
 		if err == nil {
 			err = os.WriteFile(p.profile(), b, 0o644)
 		}
-		if err != nil {
+		if err != nil && !os.IsNotExist(err) { // not measured yet
 			t.Fatal(err)
 		}
 	}
@@ -473,6 +473,15 @@ func TestMeasuringForReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("measured in %.0f s", time.Since(began).Seconds())
+	if m := os.Getenv("CHIMERA_TEST_INFERSSD_MACHINE"); m != "" { // for the other tests
+		b, err := os.ReadFile(p.profile())
+		if err == nil {
+			err = os.WriteFile(m, b, 0o644)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
 	began = time.Now()
 	n := p.DriveSpeed(first)
 	for n == 0 && time.Since(began) < 20*time.Second {
