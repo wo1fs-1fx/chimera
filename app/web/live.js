@@ -11,6 +11,7 @@ const LIVE = {
   rest: 10000, // a window nobody can see stops listening after this
   quiet: 40000, // Chimera says something every 15 s: with nothing for this long, the connection is dead
   look: 30000, // how often a window that's looked at checks that, and what it draws from the clock
+  glance: 4000, // how often one looks in that has no connection of its own (liveGlance)
   calm: 20000, // no key and no click for this long, before the page opens itself again for a newer Chimera
   played: 600000, // and for this long when a page in the chat, or a box, was left with the keys
 };
@@ -19,8 +20,8 @@ const LIVE_LEFT = "chimera-live-left", LIVE_FOR = "chimera-live-for"; // session
 const live = {
   // The stream: resting for a window nobody can see; ok once it has said something; heard, when it last did;
   // lost, since when there's none, and tries to get one; bye, why Chimera said it quits; hidden, since when.
-  // place: what lets go of the connection it may keep while it rests.
-  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0, place: null,
+  // place: what lets go of the connection it may keep while it rests, or beside many others; brief: it only looks in.
+  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0, place: null, brief: false,
   retry: 0, watch: 0, gone: 0, sleep: 0, drawn: 0, drawing: false, day: "",
   // The counts as heard last, and which run of Chimera they're from.
   boot: "", n: {},
@@ -47,10 +48,10 @@ function connectStream() {
   livePutBack();
   document.addEventListener("visibilitychange", liveSight);
   addEventListener("pageshow", (e) => { if (e.persisted) liveConnect(); });
-  for (const ev of ["online", "focus"]) addEventListener(ev, () => { if (live.lost && !document.hidden) liveConnect(); });
+  for (const ev of ["online", "focus"]) addEventListener(ev, () => { if ((live.lost || (!live.es && !live.resting)) && !document.hidden) liveConnect(); });
   const yours = (e) => { if (e.isTrusted !== false) live.touched = Date.now(); }; // not words the page puts back itself
   for (const ev of ["pointerdown", "keydown", "wheel", "touchmove", "input"]) addEventListener(ev, yours, { capture: true, passive: true });
-  addEventListener("blur", () => { live.left = Date.now(); }); // to another program, or into a page in the chat: no touch of this one, so what was put back is still held
+  addEventListener("blur", () => { live.left = Date.now(); liveGlance(); }); // to another program, or into a page in the chat: no touch of this one, so what was put back is still held
   document.addEventListener("dragstart", (e) => { live.dragging = !!(e.target.closest && e.target.closest(".chat-row")); });
   for (const ev of ["dragend", "drop", "pointerdown"]) document.addEventListener(ev, () => { live.dragging = false; }, true);
   for (const [ev, on] of [["click", true], ["change", false], ["cancel", false]]) { // the computer's own file dialog is up
@@ -61,7 +62,11 @@ function connectStream() {
   for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = performance.now(); }, { passive: true });
   addEventListener("focus", () => { if (liveStranded()) liveMark("open"); }); // a reply this window only said was being written
   live.day = new Date().toDateString();
-  if (navigator.locks) liveHold("chimera-window", { mode: "shared" }); // counted as long as it's open
+  if (navigator.locks) {
+    live.others = new BroadcastChannel("chimera-window");
+    live.others.onmessage = liveGlance; // one more was opened
+    liveHold("chimera-window", { mode: "shared" }).then(() => live.others.postMessage(1)); // counted as long as it's open
+  }
   liveConnect();
   if (document.hidden) liveSight();
 }
@@ -200,9 +205,26 @@ function liveLetGo(ctl, says = "Being written… Click into this window to follo
 }
 async function liveRestPlace() {
   if (!navigator.locks) return true;
+  if (live.place) live.place.abort();
   const place = live.place = new AbortController();
   for (const n of [1, 2]) if (await liveHold(`chimera-rest-${n}`, { ifAvailable: true }, place.signal)) return live.place === place;
   return false;
+}
+
+// Five windows or more would take all six again. The one you're at keeps its connection, and so does one other; the rest
+// of those that can be seen let go of theirs once they've heard what's new, and look again in a few seconds.
+async function liveGlance() {
+  const es = live.es, stays = () => !es || live.es !== es || live.resting || !!live.place || document.hidden || document.hasFocus();
+  live.brief = false;
+  if (stays() || await liveCrowd() < 5) return;
+  const place = new AbortController();
+  if (await liveHold("chimera-other", { ifAvailable: true }, place.signal)) {
+    if (stays()) place.abort(); else live.place = place;
+    return;
+  }
+  if (stays()) return;
+  es.close();
+  Object.assign(live, { es: null, brief: true, retry: setTimeout(liveConnect, LIVE.glance) });
 }
 
 // A button that's drawn again between press and release loses its click, so what comes by itself waits for the
@@ -288,8 +310,9 @@ function liveRev(r) {
   live.boot = r.boot;
   live.n = { ...(r.all ? {} : live.n), ...(r.n || {}) };
   for (const k of kinds) (LIVE_KINDS[k] || []).forEach((t) => liveMark(t));
-  if (open || r.all && liveStranded()) { live.wait = null; liveMark("open"); }
+  if (open || r.all && !live.brief && liveStranded()) { live.wait = null; liveMark("open"); }
   if (r.all) for (const [k, set] of [["skills", skills], ["styles", styles], ["docs", docs], ["shelf", shelf], ["library", lib]]) if (set.error) liveMark(k);
+  if (r.all) liveGlance();
 }
 function liveMoved(had, r, current) {
   const n = r.n || {}, other = r.boot !== had.boot;
