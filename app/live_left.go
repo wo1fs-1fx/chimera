@@ -55,11 +55,11 @@ func (a *App) handleWindowLeaves(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWindowTakes gives what the window before left, once; null when there's nothing. While a new build is
-// still watched it stays: should the one before come back, its window needs it too (update_swap.go).
+// still watched the file stays: should the one before come back, its window needs it too (update_swap.go).
 func (a *App) handleWindowTakes(w http.ResponseWriter, r *http.Request) {
 	path := a.windowLeftPath()
 	var left json.RawMessage
-	if st, err := os.Stat(path); err == nil {
+	if st, err := os.Stat(path); err == nil && !a.windowTook.Swap(true) {
 		b, err := os.ReadFile(path)
 		if err == nil && time.Since(st.ModTime()) < windowLeftFor && json.Valid(b) {
 			left = b

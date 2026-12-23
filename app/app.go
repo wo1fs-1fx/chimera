@@ -109,6 +109,8 @@ type App struct {
 	quit     chan struct{}
 	quitOnce sync.Once
 	quitWhy  string // set before quit closes
+
+	windowTook atomic.Bool // the window has what the one before left (live_left.go)
 }
 
 func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {

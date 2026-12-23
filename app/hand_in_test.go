@@ -92,8 +92,7 @@ func TestWordsWhoseAnswerIsLostStandOnce(t *testing.T) {
 		}
 		r.out.post()
 	}
-	r.out.last()
-	if err := r.c.handIn("s1", ChatStats{EvalCount: 12}, nil); err != nil {
+	if err := r.c.handIn("s1", ChatStats{EvalCount: 12}, nil, r.out); err != nil {
 		if _, _, status := r.has(); status != "done" { // its answer was lost, and the next try was told that the step is over
 			t.Errorf("handing it in: %v", err)
 		}
@@ -119,12 +118,51 @@ func TestTheLastWordsGetThrough(t *testing.T) {
 		on.ServeHTTP(w, req)
 	}
 	r.out.add(" and the last ones.", "")
-	r.out.last()
-	if err := r.c.handIn("s1", ChatStats{EvalCount: 7}, nil); err != nil {
+	if err := r.c.handIn("s1", ChatStats{EvalCount: 7}, nil, r.out); err != nil {
 		t.Errorf("handing it in: %v", err)
 	}
 	if got, _, status := r.has(); got != "The first words and the last ones." || status != "done" {
 		t.Errorf("the hub has %q (%s)", got, status)
+	}
+}
+
+// A step isn't said to be done while its last words are still on their way: a reply that ended in the middle, or a
+// tool's answer with nothing in it, had passed as whole.
+func TestAStepIsNotDoneWithoutItsLastWords(t *testing.T) {
+	r := newHandInRig(t)
+	r.step.Kind, r.step.Status = "run_plugin", "running" // a tool that answers in words, and makes a file too
+	var done, no atomic.Int32
+	var never atomic.Bool
+	r.line = func(w http.ResponseWriter, req *http.Request, on http.Handler) { // the first three words don't arrive, or none
+		if strings.HasSuffix(req.URL.Path, "/complete") {
+			done.Add(1)
+		} else if n := no.Add(1); never.Load() || n < 4 {
+			_, _ = io.Copy(io.Discard, req.Body)
+			dropLine(w)
+			return
+		}
+		on.ServeHTTP(w, req)
+	}
+	never.Store(true)
+	r.out.add("High tide is at 16:42.", "")
+	if err := r.c.handIn("s1", ChatStats{}, nil, r.out); err == nil || done.Load() != 0 {
+		t.Errorf("with a line that never lets them through: %v, said to be done %d times", err, done.Load())
+	}
+	no.Store(0)
+	never.Store(false)
+	if err := r.c.handIn("s1", ChatStats{}, []StepFile{{Name: "tides.txt", MIME: "text/plain", Bytes: 5, Data: []byte("16:42")}}, r.out); err != nil || done.Load() != 1 {
+		t.Errorf("once it does: %v, said to be done %d times", err, done.Load())
+	}
+	if got, _, status := r.has(); got != "High tide is at 16:42." || status != "done" {
+		t.Errorf("the hub has %q (%s)", got, status)
+	}
+	// A hub for which the step is over takes no more words, and isn't sent them twice.
+	no.Store(3)
+	late := &relay{c: r.c, id: "s1"}
+	late.add("And one more thing.", "")
+	_ = r.c.handIn("s1", ChatStats{}, nil, late)
+	if got, _, _ := r.has(); no.Load() != 4 || got != "High tide is at 16:42." {
+		t.Errorf("a step that's over: sent %d times, the hub has %q", no.Load()-3, got)
 	}
 }
 
@@ -144,14 +182,14 @@ func TestABigFileOnItsWay(t *testing.T) {
 		on.ServeHTTP(w, req)
 	}
 	data := make([]byte, 2<<20)
-	if err := r.c.handIn("s1", ChatStats{}, []StepFile{{Name: "scene.glb", MIME: "model/gltf-binary", Bytes: len(data), Data: data}}); err != nil {
+	if err := r.c.handIn("s1", ChatStats{}, []StepFile{{Name: "scene.glb", MIME: "model/gltf-binary", Bytes: len(data), Data: data}}, r.out); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, status := r.has(); status != "done" || alive.Load() < 3 || tries.Load() != 1 {
 		t.Errorf("%s; the hub heard from it %d times in %d tries", status, alive.Load(), tries.Load())
 	}
 	tries.Store(0)
-	if err := r.c.handIn("s1", ChatStats{}, nil); err == nil || tries.Load() != 1 {
+	if err := r.c.handIn("s1", ChatStats{}, nil, r.out); err == nil || tries.Load() != 1 {
 		t.Errorf("a step that's over: %v after %d tries", err, tries.Load())
 	}
 }

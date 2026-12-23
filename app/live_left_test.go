@@ -101,6 +101,9 @@ func TestWordsStayForTheBuildBeforeTillTheNewOneHasProvedItself(t *testing.T) {
 		if got := take(a); got != words {
 			t.Errorf("%s: the new build's window got %s", how, got)
 		}
+		if got := take(a); got != "null" { // reloaded: they're in its message box, or were sent long since
+			t.Errorf("%s: the same window got them once more: %s", how, got)
+		}
 		r.ends()
 		a = NewApp(r.Data, 0, 0, "http://127.0.0.1:1")
 		if how == "good" {

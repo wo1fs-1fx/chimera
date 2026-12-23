@@ -35,26 +35,15 @@ func passOver(words string, has, at int) string {
 }
 
 var (
-	handInTries = 4
+	handInTries = 5
 	handInPause = 2 * time.Second // before another try, and longer each time
 	handInAlive = 5 * time.Second // how often a long one says that it's still coming: the hub gives up on a silent computer after stallAfter
 )
 
-// last sends what's left of the step's words before it's said to be done.
-func (r *relay) last() {
-	for i := range handInTries {
-		if i > 0 {
-			time.Sleep(time.Duration(i) * handInPause)
-		}
-		if r.post(); !r.waiting() {
-			return
-		}
-	}
-}
-
-// handIn says that a step is done, with the files it made: for as long as they take, and again when it didn't get
-// through. A hub that answers has the last word, also when it says no: it may have had the step before.
-func (c *HubClient) handIn(id string, stats ChatStats, files []StepFile) (err error) {
+// handIn says that a step is done, with the last of its words before that and the files it made: for as long as they
+// take, and again when it didn't get through. A hub that answers has the last word, also when it says no: it may have
+// had the step before.
+func (c *HubClient) handIn(id string, stats ChatStats, files []StepFile, words *relay) (err error) {
 	size := 0
 	for _, f := range files {
 		size += len(f.Data)
@@ -81,6 +70,12 @@ func (c *HubClient) handIn(id string, stats ChatStats, files []StepFile) (err er
 	for i := range handInTries {
 		if i > 0 {
 			time.Sleep(time.Duration(i) * handInPause)
+		}
+		if words.waiting() {
+			if words.post(); words.waiting() { // without them it isn't done
+				err = errors.New("its last words didn't get through")
+				continue
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		_, err = c.call(ctx, "POST", "/v1/steps/"+id+"/complete", completeReq{Stats: stats, Files: files}, nil)
