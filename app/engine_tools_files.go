@@ -62,13 +62,16 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 	if bad != "" {
 		return bad, "Asked to sort files without saying how", true
 	}
-	if len(asks) == 1 && asks[0].do == "undo" {
+	if n := undosIn(asks); n > 0 {
+		if n < len(asks) { // where the others' files are then isn't where the call says
+			return `An undo goes alone, so nothing was changed. Call organize_files now with changes [{"do": "undo"}], and then once more with the other changes.`, "Didn't change anything yet: an undo goes alone", true
+		}
 		ts.tellOnce("undo")
-		if was := ts.undoneFor; was != "" { // or the change before that one would go too
-			ts.undoneFor = ""
+		was := ts.undoneFor
+		if ts.undoneFor = ""; was != "" && !ts.undoesMore() { // or the change before that one would go too
 			return "It's undone already, by your call before this one: " + was, "It was undone already", false
 		}
-		return ts.undoLast(ctx)
+		return ts.undoAsked(ctx, n)
 	}
 	if res, shown, bad, ok := ts.undoMeant(ctx, asks); ok {
 		return res, shown, bad
@@ -159,7 +162,8 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 		}
 		switch {
 		case do == "undo":
-			return []fileAsk{{do: "undo"}}, ""
+			out = append(out, fileAsk{do: "undo"})
+			continue
 		case do == "":
 			return nil, fmt.Sprintf("Change %d: %q isn't something organize_files does, so nothing was changed. %s", i+1, shortLine(said, 40), changesHow)
 		case len(paths) == 0 && do == "folder" && to != "":
@@ -181,6 +185,16 @@ func readChanges(raw json.RawMessage) (out []fileAsk, bad string) {
 		return nil, "There are no changes in the list. " + changesHow
 	}
 	return out, ""
+}
+
+// undosIn is how many of a call's changes are undos.
+func undosIn(asks []fileAsk) (n int) {
+	for _, a := range asks {
+		if a.do == "undo" {
+			n++
+		}
+	}
+	return n
 }
 
 // folderMeant is the new folder of a change that names two places: {"path": "~/Downloads", "to": "Pictures"} is a
@@ -1544,7 +1558,7 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		if done != nil {
 			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
-			ts.undoneFor = "" // the next undo is for this
+			ts.undoneFor, ts.undos, ts.putBack = "", 0, 0 // the next undo is for this
 			ts.moved(s)
 			if ts.app != nil { // a program from the web stays one under another name, in the Trash and out of a zip
 				webMoved(ts.app.dataDir, s.do, s.from, done.To, s.things)
@@ -1881,13 +1895,43 @@ func (ts *toolSet) moved(s *fileStep) {
 
 // ---------- undo, in words ----------
 
-// undoLast puts back what the chat's last call did, for a model whose person asks for that. What's past the chat's
-// folder is asked for, and one from before something else was changed: the person may mean that.
-func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
-	var u fileUndo
+// lastChange is the chat's last change that isn't undone yet.
+func (ts *toolSet) lastChange() (u fileUndo) {
 	if ts.app != nil && ts.permits != nil && ts.permits.chat != "" {
 		u = ts.app.undos().newest(ts.permits.chat)
 	}
+	return u
+}
+
+// undoAsked undoes the chat's last change, and the ones before it as far as the person plainly asked for that. n is
+// how many undos the call has: some models give one for each file of a change, and small ones ask once more to be sure.
+func (ts *toolSet) undoAsked(ctx context.Context, n int) (string, string, bool) {
+	if ts.inOllama && ts.undos > 0 && !ts.undoesMore() {
+		return "Not run: the last change is undone already, by your call before this one, and that's what they asked for. If they want the change before it undone too, they can ask for that next.",
+			"Not run: the last change was undone already", true
+	}
+	res, shown, bad := ts.undoLast(ctx)
+	for ; n > 1 && !bad && ctx.Err() == nil; n-- {
+		before := ts.lastChange()
+		if before.ID == "" {
+			return res + " There's nothing more to undo in this chat.", shown, false
+		}
+		if !ts.undoesMore() {
+			return res + fmt.Sprintf(` Only the last change was undone. There's one before it (%s): if they want that undone too, call organize_files again with changes [{"do": "undo"}].`, lowerFirst(before.Words)), shown, false
+		}
+		said, line, wrong := ts.undoLast(ctx)
+		res, shown = res+" "+said, shown+" "+strings.Replace(line, "the last change", "the one before it", 1)
+		if wrong {
+			break
+		}
+	}
+	return res, shown, bad
+}
+
+// undoLast puts back what the chat's last call did, for a model whose person asks for that. What's past the chat's
+// folder is asked for, and one from before something else was changed: the person may mean that.
+func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
+	u := ts.lastChange()
 	if u.ID == "" {
 		return "There's nothing to undo in this chat.", "Nothing to undo", true
 	}
@@ -1924,6 +1968,7 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if err != nil {
 		return err.Error(), "Couldn't undo the last change", true
 	}
+	ts.undos, ts.putBack = ts.undos+1, ts.putBack+back.Back
 	if how != "" {
 		ts.did("Undid: "+lowerFirst(u.Words), how, back.Back == 0)
 	}

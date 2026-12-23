@@ -44,6 +44,7 @@ type ollamaChatRun struct {
 	Levels []string // how its thinking can be set, as Ollama says (ModelInfo.ThinkLevels)
 	Thinks bool     // it can think
 	Sees   bool     // it sees pictures
+	Asked  string   // the person's newest message (RunWith)
 }
 
 // ollamaEngineModel is the model in Ollama an engine's id names, if it names one.
@@ -467,7 +468,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		return part, nil // Stop: what it wrote is kept
 	}
 	if len(calls) == 0 && len(names) > 0 { // a call written in its words instead of made (ollama_slips.go)
-		if found, rest := writtenCalls(part.content, names, quotedIn(req)); len(found) > 0 {
+		if found, rest := writtenCalls(part.content, names, quotedIn(req), spec.Ollama.Asked); len(found) > 0 {
 			calls, part.content = found, rest
 			emit(genEvent{Type: "replay", Content: rest, Thinking: part.thinking})
 		}

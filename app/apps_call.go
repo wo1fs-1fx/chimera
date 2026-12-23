@@ -97,6 +97,7 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if c.act.Effect == appReads || c.act.Effect == appChanges {
 		c.ts.sawPast() // what it tells is the person's own
 	}
+	c.ts.anew = c.act.Effect == appMakes // another song, not the same one
 	if !said.ok {
 		return c.wrong(said), did + ": it didn't work", true
 	}

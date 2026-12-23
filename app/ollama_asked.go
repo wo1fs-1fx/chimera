@@ -15,7 +15,7 @@ import (
 )
 
 // askVerbs are what a request begins with: what the rules know how to do, and what goes before it ("find … and …").
-const askVerbs = `(?:add|append|archive|back|brew|bring|call|cargo|change|check|clean|combine|compress|convert|copy|correct|count|create|crop|cross|cut|declutter|delete|discard|do|download|duplicate|edit|erase|execute|export|extract|find|fix|generate|get|git|give|go|grab|group|insert|install|join|jot|kill|launch|list|locate|look|make|mark|merge|move|name|npm|open|organi[sz]e|paste|pip3?|place|prepare|build|print|put|quit|read|remind|remove|rename|replace|resize|rewrite|rotate|run|save|search|see|set|show|shrink|sort|split|start|switch|take|throw|tick|tidy|transcode|translate|summari[sz]e|trash|trim|try|turn|type|undo|unpack|untar|unzip|update|use|write|zip)`
+const askVerbs = `(?:add|append|archive|back|brew|bring|call|cargo|change|check|clean|combine|compress|convert|copy|correct|count|create|crop|cross|cut|declutter|delete|discard|do|download|duplicate|edit|erase|execute|export|extract|find|fix|generate|get|git|give|go|grab|group|insert|install|join|jot|kill|launch|list|locate|look|make|mark|merge|move|name|npm|open|organi[sz]e|paste|pip3?|place|prepare|build|print|put|quit|read|remind|remove|rename|replace|resize|revert|rewrite|rotate|run|save|search|see|set|show|shrink|sort|split|start|switch|take|throw|tick|tidy|transcode|translate|summari[sz]e|trash|trim|try|turn|type|undo|unpack|untar|unzip|update|use|write|zip)`
 
 var (
 	// askSaid is what's in quotes, a name or somebody's words.
