@@ -1034,6 +1034,10 @@ func unpackFile(p *updatePackage, f updateFile, to string) error {
 	}
 	defer r.Close()
 	if err := writeChecked(to, r, f.Size, f.SHA256, mode); err != nil {
+		if errors.Is(err, errWrongFile) { // the disk has spoilt it since it came: the next try gets it anew
+			r.Close()
+			_ = os.Remove(p.blob(f.SHA256))
+		}
 		return err
 	}
 	return os.Chmod(to, mode)

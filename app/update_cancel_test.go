@@ -132,3 +132,56 @@ func TestTroubleWithTheDiskIsntTakenForTheNetworks(t *testing.T) {
 		t.Errorf("after %s: %+v", time.Since(t0).Round(time.Millisecond), st)
 	}
 }
+
+// A byte that changes on a disk after an update came: a computer that got it from the host fetches that file again
+// with its next try, and putting the same update on the host once more makes its copy right.
+func TestAFileTheDiskSpoiltIsPutRight(t *testing.T) {
+	r := newUpdateRig(t)
+	fx2 := r.app(t, stampA)
+	r.join(t, fx2, "FX2")
+	prog := []byte(scriptChimera("1.3.1", stampB) + "#" + strings.Repeat("x", 1<<20) + "\n")
+	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
+	spoil := func(a *App) string {
+		t.Helper()
+		file := a.updates.store.madeAt(stampB).blob(sumOf(prog))
+		b := append([]byte{}, prog...)
+		b[5000] ^= 1
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	put := func() {
+		t.Helper()
+		if _, err := r.host.updates.store.add(from, "1.3.0", stampA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put()
+	defer fx2.underWay("a model is being downloaded")()
+	try := func(state string) {
+		t.Helper()
+		r.beat(fx2)
+		if err := fx2.updates.Install(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, state, func() bool { return r.status(fx2).State == state })
+	}
+	try(updWaiting)
+	fx2.updates.Cancel([]string{fx2.config().DeviceID})
+	spoil(fx2)
+	try(updFailed)
+	if st := r.status(fx2); !strings.Contains(st.Error, "isn't the one that was signed") {
+		t.Errorf("%+v", st)
+	}
+	n := r.seen.count("GET /v1/update/files/")
+	try(updWaiting)
+	if got := r.seen.count("GET /v1/update/files/"); got != n+1 {
+		t.Errorf("it fetched %d files again, want the one", got-n)
+	}
+	file := spoil(r.host)
+	put()
+	if fileSum(file) != sumOf(prog) {
+		t.Error("the update was put on once more, and the host still has the spoilt file")
+	}
+}
