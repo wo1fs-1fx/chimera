@@ -551,6 +551,13 @@ func (h *Hub) auth(fn func(http.ResponseWriter, *http.Request, *hubDevice)) http
 		}
 		h.mu.Unlock()
 		if d == nil {
+			if r.URL.Path == "/v1/work" { // a computer from before 1.3.0 that lends asks again at once
+				select {
+				case <-r.Context().Done():
+				case <-h.stop:
+				case <-time.After(time.Second):
+				}
+			}
 			writeErr(w, 401, "This device isn't a member of this network anymore. Join again with the invite code.")
 			return
 		}

@@ -43,6 +43,7 @@ type Node struct {
 	lastBeat time.Time
 	downAt   time.Time // the first heartbeat of the run that hasn't reached the hub; zero when it answers
 	refused  bool      // the hub answered that it doesn't know this computer's token (401)
+	unknown  bool      // and it isn't this computer's network any more (findHubAgain): only its person can join it
 
 	lending      bool
 	draining     bool
@@ -338,7 +339,7 @@ func (n *Node) heartbeat() {
 		n.mu.Lock()
 		changed := n.hubOK || n.snap != nil || n.hubErr != ""
 		n.hubOK, n.snap, n.hubErr = false, nil, ""
-		n.downAt, n.refused = time.Time{}, false
+		n.downAt, n.refused, n.unknown = time.Time{}, false, false
 		n.mu.Unlock()
 		if changed {
 			n.app.notify()
@@ -398,6 +399,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	if err != nil {
 		var ae *apiError
 		n.refused = errors.As(err, &ae) && ae.Status == 401
+		n.unknown = n.unknown && n.refused
 		if n.refused {
 			n.hubErr = ae.Msg
 		} else {
@@ -409,7 +411,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		}
 	} else {
 		n.hubOK, n.hubErr = true, ""
-		n.downAt, n.refused = time.Time{}, false
+		n.downAt, n.refused, n.unknown = time.Time{}, false, false
 		n.snap = snap
 		n.lastBeat = time.Now()
 		if netChanged(cfg, snap.Network) {
@@ -483,6 +485,18 @@ func (n *Node) hubReached() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.hubOK
+}
+
+// hubStrange keeps that the hub that answered so isn't this computer's any more (it was set up afresh, say):
+// the page then says what the hub said, rather than that lending goes on once it's back.
+func (n *Node) hubStrange() {
+	n.mu.Lock()
+	changed := n.refused && !n.unknown
+	n.unknown = n.refused
+	n.mu.Unlock()
+	if changed {
+		n.app.notify()
+	}
 }
 
 // hubRefused says the hub answered the last heartbeat that it doesn't know this computer.
@@ -1413,6 +1427,8 @@ func (n *Node) view(ollamaUp bool) (LendingView, bool, string, *NetSnapshot) {
 		v.State = "draining"
 	case n.lending && !ollamaUp && len(lent) == 0:
 		v.State, v.Reason = "paused", "Ollama stopped. Lending resumes when it's back."
+	case n.lending && !n.hubOK && n.unknown:
+		v.State, v.Reason = "paused", n.hubErr
 	case n.lending && !n.hubOK && !n.lastBeat.IsZero():
 		v.State, v.Reason = "paused", "Can't reach the network's host right now. Lending resumes when it's back."
 	case n.lending && n.pausedReason != "":

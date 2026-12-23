@@ -39,6 +39,11 @@ func TestAComputerTheHubHasntHeardYetWaitsForWork(t *testing.T) {
 	if online() {
 		t.Error("it counts as on before its heartbeat said what it lends")
 	}
+	d.Token = "gone" // one the hub has no record of, as after its files were lost: an older build asks at once then too
+	if took, code := ask(""); code != 401 || took < 900*time.Millisecond {
+		t.Errorf("a computer it doesn't know is answered %d after %s", code, took)
+	}
+	d.Token = "tok"
 	if took, _ := ask("?wait=0"); took > 500*time.Millisecond {
 		t.Errorf("one that doesn't want to wait waited %s", took)
 	}
