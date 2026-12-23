@@ -472,7 +472,7 @@ func commandEnv(id, line string, f cmdFence, web *webDoor, wide bool) []string {
 		set("LANG", map[bool]string{true: "en_US.UTF-8", false: "C.UTF-8"}[runtime.GOOS == "darwin"])
 	}
 	set("HOME", home)
-	set("PATH", toolPath(home))
+	set("PATH", toolPath(home, f.python))
 	set("PWD", f.folder)
 	set("CHIMERA_COMMAND", id) // what it started is known by it (stopStrays)
 	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {

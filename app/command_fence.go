@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 // cmdFence is what one command may do.
@@ -41,6 +42,8 @@ type cmdFence struct {
 	closed []int    // ports it may not: in use before it started, and Chimera's own
 	proxy  int      // the port of Chimera's way out (0: no internet)
 	door   string   // Linux: the folder of the way in and out of its own network (command_net.go)
+	python string   // the folder of Chimera's own Python for scripts, when it's there (script_python.go)
+	fakes  []string // a Mac's programs that only offer to install Apple's developer tools (standIns)
 }
 
 // canFence says whether commands can be fenced here.
@@ -101,6 +104,28 @@ var macNeverRun = []string{
 	"/usr/bin/sudo", "/usr/bin/su", "/usr/bin/login", "/usr/bin/osascript", "/usr/bin/open", "/bin/launchctl", "/usr/bin/security", "/usr/sbin/screencapture",
 	"/usr/bin/pbcopy", "/usr/bin/pbpaste", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/say", "/usr/bin/afplay", "/usr/bin/crontab", "/usr/bin/at",
 	"/usr/bin/tccutil", "/usr/bin/hdiutil", "/usr/sbin/diskutil", "/usr/bin/ssh-add", "/usr/bin/ssh-agent",
+}
+
+// developerTools says whether Apple's developer tools are on this Mac (tests set their own).
+var developerTools = func() bool { return runOut(3*time.Second, "/usr/bin/xcode-select", "-p") != "" }
+
+// standIns are the Mac's git, python3, make, cc and the like where Apple's developer tools aren't installed: each is
+// the same small program, which offers the person to install them. Starting one would put that on their screen.
+func standIns() (out []string) {
+	if runtime.GOOS != "darwin" || developerTools() {
+		return nil
+	}
+	one, err := os.Stat("/usr/bin/python3")
+	if err != nil {
+		return nil
+	}
+	entries, _ := os.ReadDir("/usr/bin")
+	for _, e := range entries {
+		if st, err := e.Info(); err == nil && os.SameFile(one, st) {
+			out = append(out, "/usr/bin/"+e.Name())
+		}
+	}
+	return out
 }
 
 // macProfile is the fence in sandbox-exec's words. Later rules win, with one trap: when a profile's last rules on
@@ -172,7 +197,7 @@ func (f cmdFence) macProfile() string {
 	}
 	b.WriteString("\n(deny mach-lookup)\n(allow mach-lookup" + names("global-name", services) + ` (xpc-service-name "com.apple.MTLCompilerService"))`)
 	b.WriteString("\n(deny appleevent-send)\n(deny job-creation)\n(deny user-preference-write)\n(deny signal)\n(allow signal (target same-sandbox))")
-	b.WriteString("\n(deny process-exec*" + names("literal", macNeverRun) + ")")
+	b.WriteString("\n(deny process-exec*" + names("literal", append(slices.Clone(macNeverRun), f.fakes...)) + ")")
 	return b.String()
 }
 
@@ -317,7 +342,7 @@ func toolPlaces(home string) (out []string) {
 
 // toolPath is the PATH a command gets: what Chimera itself has (little, when it was opened from the Finder or a
 // menu), and the places a terminal would add.
-func toolPath(home string) string {
+func toolPath(home, python string) string {
 	var out []string
 	add := func(dirs ...string) {
 		for _, d := range dirs {
@@ -345,7 +370,11 @@ func toolPath(home string) string {
 	add(nodeBin(home))
 	in(".local/bin", ".cargo/bin", "go/bin", ".volta/bin", ".bun/bin", ".deno/bin", ".pyenv/shims", ".rbenv/shims", ".asdf/shims", ".local/share/mise/shims", ".local/share/pnpm", "Library/pnpm", ".dotnet", ".juliaup/bin", ".ghcup/bin", ".elan/bin")
 	if runtime.GOOS != "windows" {
-		add("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin", "/usr/local/go/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+		add("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin", "/usr/local/go/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin")
+		if python != "" { // after the person's own, before the system's old one
+			out = append(out, python)
+		}
+		add("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 	}
 	return strings.Join(out, string(os.PathListSeparator))
 }

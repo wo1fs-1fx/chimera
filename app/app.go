@@ -63,6 +63,7 @@ type App struct {
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 	commands      commandStore   // commands models left running: servers (command_left.go)
+	scriptPy      scriptPython   // Chimera's own Python for scripts (script_python.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
 
 	muxOnce sync.Once

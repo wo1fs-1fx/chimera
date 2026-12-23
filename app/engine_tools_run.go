@@ -113,12 +113,19 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	if ts.app != nil && ts.app.tools != nil {
 		program, info = ts.app.tools.Path(tool), ts.app.tools.Info(tool)
 	}
-	if program == "" {
-		if blender {
-			return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+	if !blender { // Chimera's own once it's there, asked for when the script needs it (script_python.go)
+		p, tell, said := ts.pythonFor(ctx, src, rel)
+		if p == "" {
+			return tell, "Couldn't run " + shown + ": " + said, true
 		}
-		return "There's no Python 3 on this computer for run_script to run it with.", "Couldn't run " + shown + ": no Python here", true
+		if p != program {
+			program, info = p, ToolInfo{Version: "Python " + scriptPythonVersion}
+		}
 	}
+	if program == "" {
+		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+	}
+	own := !blender && program == ts.app.ownScriptPython()
 	runner := what
 	if info.Version != "" {
 		runner = info.Version
@@ -165,7 +172,11 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		args = []string{"-I", "-c", boot, script}
 	}
 	args = append(args, a.Args...)
-	argv, _, ok := sandboxedWith(program, args, work, scratch)
+	var reads []string
+	if own {
+		reads = append(reads, ts.app.scriptPythonDir())
+	}
+	argv, ok := sandboxedReading(reads, program, args, work, scratch)
 	if !ok {
 		return "Nothing was run: this computer can't make the sandbox scripts run in.", "Couldn't run " + shown + ": no sandbox here", true
 	}
@@ -180,6 +191,12 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	defer cancel()
 	cmd := watchedCommand(cctx, argv, work, alive, keep)
 	cmd.Env = scriptEnv(scratch) // its home and temporary folder: a second folder it may write, not the copy
+	if !blender {
+		cmd.Env = append(cmd.Env, "MPLBACKEND=Agg") // charts go into files: there's no window to show one in
+	}
+	if own {
+		cmd.Env = append(cmd.Env, ts.app.ownPythonEnv(scratch)...)
+	}
 	both, errOut := &tailBuffer{max: runOutputMax}, &tailBuffer{max: 19000}
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
@@ -196,7 +213,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	if err != nil && sandboxDidNotStart(out) {
 		return "Nothing was run: the sandbox couldn't start here.\n" + capTail(out, 1500), "Couldn't run " + shown + ": the sandbox didn't start", true
 	}
-	if err != nil && strings.Contains(out, "fork: Operation not permitted") {
+	if err != nil && strings.Contains(out, "fork: Operation not permitted") && !startsOthers.Match(src) {
 		return "Nothing was run: " + filepath.Base(program) + " couldn't start through its launcher inside the sandbox.", "Couldn't run " + shown, true
 	}
 	timedOut := cctx.Err() == context.DeadlineExceeded
@@ -226,6 +243,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	}
 	b.WriteString("\n")
 	var verdict, short string
+	bad := timedOut || exit != 0
 	switch {
 	case timedOut:
 		verdict = fmt.Sprintf("It was still running after %s, so it was stopped (a loop, a bake or a long render, or waiting for input?).", durWords(timeout))
@@ -257,6 +275,13 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		b.WriteString("Blender's real names there: " + names.line() + "\n")
 	}
 
+	if ts.set >= toolSetDesk && !blender {
+		if hint := ts.scriptHints(string(src), out, bad || haveErr, program); hint != "" {
+			b.WriteString(hint + "\n")
+		}
+		out = ownTrace(out)
+	}
+
 	// What it made: copied back into the folder for look_at, the page and the person.
 	made := runOutputs(work, stamps)
 	if len(made) > 0 {
@@ -269,7 +294,6 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	} else {
 		b.WriteString("It printed nothing.")
 	}
-	bad := timedOut || exit != 0
 	return capResult(b.String()), fmt.Sprintf("Ran %s in %s: %s", shown, what, short), bad
 }
 
@@ -479,7 +503,7 @@ func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error
 type scriptMade struct {
 	rel  string
 	size int64
-	kind string // picture, model, text or other
+	kind string // picture, model, text or other (from tool set 13 on every kind comes back)
 }
 
 // runOutputs are the files in the run's copy that are new or changed since the copy,
@@ -548,7 +572,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	for _, m := range made {
 		where := path.Join(dir, m.rel)
 		switch {
-		case m.kind == "other":
+		case m.kind == "other" && ts.set < toolSetDesk:
 			skipped = append(skipped, fmt.Sprintf("`%s` (%s, not a picture, model or text file)", m.rel, humanBytes(m.size)))
 			continue
 		case len(copied) >= runBackFilesMax:

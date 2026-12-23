@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -529,7 +530,11 @@ func (ts *toolSet) commandFence(c commandAsk) cmdFence {
 		}
 		f.keep = append(f.keep, k)
 	}
-	f.noRun = savedPrograms(ts.app.dataDir)
+	f.noRun, f.fakes = savedPrograms(ts.app.dataDir), standIns()
+	if own := ts.app.ownScriptPython(); own != "" { // a command's python3, where the person has none of their own
+		f.python = filepath.Dir(own)
+		f.reads = append(f.reads, ts.app.scriptPythonDir())
+	}
 	own := ts.app.portsOfItsOwn()
 	for _, p := range portsNamed(c.line) { // a server of the person's; one that nobody has yet will be the command's own
 		if !slices.Contains(own, p) && answersHere(p) {
@@ -578,6 +583,11 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 		want := "internet"
 		ts.app.commands.wanted(ts.permits.chat, c.line, &want)
 		hints = append(hints, "It had no internet. If it needs it, run the same command again: the person is asked, and can allow it with a tick.")
+	}
+	for _, p := range run.fence.fakes {
+		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:])` + regexp.QuoteMeta(n) + `: Operation not permitted`).MatchString(out) {
+			return "`" + n + "` isn't on this Mac: it comes with Apple's command line tools, which only the person can install (xcode-select --install, in the Terminal). Go on without it, and say so at the end."
+		}
 	}
 	if saidShut.MatchString(out) {
 		what := "a command changes files only in the folder it runs in and reads only that, what the command names, and installed languages; it can't install programs on the computer, open apps or sign in anywhere"

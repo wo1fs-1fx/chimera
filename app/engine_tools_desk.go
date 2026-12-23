@@ -291,12 +291,12 @@ func (a *App) deskCan(offline bool) map[string]bool {
 }
 
 // canRunScripts says whether run_script can run anything here: a sandbox, and a Python or a Blender (which count
-// as there until Chimera has looked for them).
+// as there until Chimera has looked for them), or a Python Chimera can fetch (script_python.go).
 func (a *App) canRunScripts() bool {
 	if !checkSandboxOK() {
 		return false
 	}
-	return a.tools == nil || !a.tools.looked() || a.tools.Path("python") != "" || a.tools.Path("blender") != ""
+	return a.tools == nil || !a.tools.looked() || a.tools.Path("python") != "" || a.tools.Path("blender") != "" || canGetScriptPython()
 }
 
 // looked says whether this computer's programs have been looked for since Chimera started.
@@ -373,7 +373,11 @@ func (a *App) deskFacts() string {
 	if system == "" {
 		system = runtime.GOOS
 	}
-	return fmt.Sprintf("It runs %s, and ~ is the person's home folder.", system)
+	facts := fmt.Sprintf("It runs %s, and ~ is the person's home folder.", system)
+	if a != nil && a.canRunScripts() && (canGetScriptPython() || a.ownScriptPython() != "") {
+		facts += " run_script's Python has " + scriptHas() + "."
+	}
+	return facts
 }
 
 // resultMax is the most characters a call gives back: from tool set 13 on at most a quarter of the room the
