@@ -826,7 +826,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			}
 		}
 		if len(missing) == 0 {
-			if !isDir && holdsKey(real) {
+			if !isDir && w.ask == nil && holdsKey(real) { // one that gathers its yeses looks once it has them
 				return pl, ts.staysClosed(name, "it holds a private key", change)
 			}
 			if err != nil {

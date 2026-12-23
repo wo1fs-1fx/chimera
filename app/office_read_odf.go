@@ -34,7 +34,7 @@ func (z *docZip) odfWords(ctx context.Context, kind string) (*docText, error) {
 	if d == nil {
 		return nil, errDocBroken
 	}
-	r := &odfReader{ctx: ctx, d: d, out: &docLines{}}
+	r := &odfReader{ctx: ctx, d: d, out: &docLines{as: readAsFrom(ctx)}}
 	switch kind {
 	case "ods":
 		return r.sheets(z)

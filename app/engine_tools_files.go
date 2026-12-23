@@ -63,7 +63,7 @@ func (ts *toolSet) organizeFiles(ctx context.Context, a toolArgs) (string, strin
 	if len(asks) == 1 && asks[0].do == "undo" {
 		return ts.undoLast(ctx)
 	}
-	p := &filePlan{ts: ts, seen: map[string]bool{}, names: map[string][]string{}}
+	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
 	ts.say("Looking at what's there…")
 	p.make(ctx, asks)
 	if ctx.Err() != nil {
@@ -188,7 +188,7 @@ func braced(p string) []string {
 // ---------- the plan ----------
 
 type filePlan struct {
-	ts      *toolSet
+	oneAsk
 	steps   []fileStep
 	asked   int // changes asked for, each file of a pattern's one
 	left    []*notDone
@@ -196,11 +196,12 @@ type filePlan struct {
 	looks   []string // folders past the chat's folder that say so
 	taken   int      // names that were taken
 	notes   []string
-	needs   []Grant
 	listed  bool                // a pattern chose files the model hasn't named
 	seen    map[string]bool     // folders the person let it look in, for this call
 	names   map[string][]string // names in a folder, as the disk has them
 }
+
+const holdsPrivateKey = "it holds a private key"
 
 // notDone is a change that isn't made, and why.
 type notDone struct {
@@ -210,10 +211,6 @@ type notDone struct {
 }
 
 func (l *notDone) Error() string { return l.why }
-
-func (p *filePlan) allowed(g Grant) bool {
-	return p.ts.permits.allowedHere(g) || !p.ts.webRead() && p.ts.permits.allowed(g)
-}
 
 // mayLook says whether the model may know what's in a folder past the chat's folder.
 func (p *filePlan) mayLook(dir string) bool {
@@ -382,7 +379,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	if change {
 		kind = "change"
 	}
-	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // asked for with the rest (ask)
+	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // its needs are added with its step (keep)
 	if err != nil {
 		l := &notDone{why: err.Error()}
 		if strings.Contains(l.why, "can't be opened") {
@@ -391,26 +388,6 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 		return "", pl.name, true, l
 	}
 	return pl.full, pl.name, true, nil
-}
-
-// need keeps what a change past the chat's folder needs a yes for: the folder a thing is in, or it alone where
-// that's the home folder or a disk's top.
-func (p *filePlan) need(full, kind string) {
-	what := filepath.Dir(full)
-	if holdsHome(what) || diskTop(what) {
-		what = full
-		for up := filepath.Dir(what); up != filepath.Dir(up); up = filepath.Dir(up) { // of what isn't there yet, the first folder that would be made
-			if _, err := os.Lstat(up); err == nil {
-				break
-			}
-			what = up
-		}
-	}
-	g := Grant{Kind: kind, What: what}
-	if slices.ContainsFunc(p.needs, func(o Grant) bool { return o.covers(g) }) {
-		return
-	}
-	p.needs = append(slices.DeleteFunc(p.needs, func(o Grant) bool { return g.covers(o) }), g)
 }
 
 func (p *filePlan) make(ctx context.Context, asks []fileAsk) {
@@ -480,6 +457,9 @@ func (p *filePlan) matching(ctx context.Context, a fileAsk) (out []fileAsk, look
 		if g, _, _, err := p.at(ctx, a.to, false); err == nil {
 			goal = foldPath(g)
 		}
+	}
+	if away && p.ts.opens(ctx, full) != nil {
+		return nil, look, true
 	}
 	es, _ := os.ReadDir(full)
 	for _, e := range es {
@@ -874,6 +854,9 @@ func (p *filePlan) mayGo(from, name, disk string, dir, changes, out bool) error 
 			return &notDone{why: fmt.Sprintf("`%s` isn't an ordinary file, so it's left alone.", name), look: lookFor(from, out)}
 		}
 	}
+	if out && !dir && disk != "" && !macAsksToo(disk) && holdsKey(disk) { // where macOS asks: after the yes (keysOut)
+		return p.ts.staysClosed(name, holdsPrivateKey, changes)
+	}
 	if !changes {
 		return nil
 	}
@@ -935,6 +918,11 @@ func (ts *toolSet) holdsShut(dir string) string {
 // comes into the chat's folder, where everything can be read, that nothing in it holds keys.
 func (p *filePlan) inside(ctx context.Context, disk, name string, out, toOut bool) (int64, error) {
 	intoChat, keys := out && !toOut, ""
+	if out {
+		if err := p.ts.opens(ctx, disk); err != nil {
+			return 0, err
+		}
+	}
 	t, _ := lookOver(ctx, disk, func(full string, d fs.DirEntry) error {
 		if full != disk && len(p.ts.shut().in(foldPath(full))) > 0 || intoChat && (full != disk && p.ts.closed(full, false) != "" || !d.IsDir() && smallKey(full, d)) {
 			keys = filepath.Base(full)
@@ -1124,48 +1112,39 @@ func counted(steps []fileStep, past bool) string {
 // line is one step in words: "Move ~/Downloads/a.jpg to ~/Pictures/a.jpg".
 func (s fileStep) line(past bool) string {
 	verb := func(now, then string) string { return map[bool]string{false: now, true: then}[past] }
+	name, to, short := s.name, s.toName, func(n string) string { return n }
+	if !past { // the person reads it, and a model may have picked a name that reads as Chimera's words
+		name, to, short = askPath(name), askPath(to), askName
+	}
 	switch s.do {
 	case "move":
 		if filepath.Dir(s.from) == filepath.Dir(s.to) {
-			return verb("Rename ", "Renamed ") + s.name + " to " + filepath.Base(s.to)
+			return verb("Rename ", "Renamed ") + name + " to " + short(filepath.Base(s.to))
 		}
-		return verb("Move ", "Moved ") + s.name + " to " + s.toName
+		return verb("Move ", "Moved ") + name + " to " + to
 	case "copy":
-		return verb("Copy ", "Copied ") + s.name + " to " + s.toName
+		return verb("Copy ", "Copied ") + name + " to " + to
 	case "trash":
-		return "Put " + s.name + " in the Trash"
+		return "Put " + name + " in the Trash"
 	case "folder":
-		return verb("Make the folder ", "Made the folder ") + s.toName
+		return verb("Make the folder ", "Made the folder ") + to
 	case "zip":
 		names := make([]string, 0, 5)
 		for _, t := range s.things[:min(len(s.things), 5)] {
-			names = append(names, t.name)
+			names = append(names, short(t.name))
 		}
 		what := strings.Join(names, ", ")
 		if more := len(s.things) - len(names); more > 0 {
 			what += fmt.Sprintf(" and %d more", more)
 		}
-		return verb("Zip ", "Zipped ") + what + " into " + s.toName
+		return verb("Zip ", "Zipped ") + what + " into " + to
 	}
-	return verb("Unzip ", "Unzipped ") + s.name + " to " + s.toName
+	return verb("Unzip ", "Unzipped ") + name + " to " + to
 }
 
 // ask puts the one question for all of it, unless a yes the person gave covers it, and says how it was allowed.
 func (p *filePlan) ask(ctx context.Context) (string, error) {
-	ts := p.ts
-	var open []Grant
-	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out })
-	for _, g := range p.needs {
-		if slices.ContainsFunc(ts.refused, func(no Grant) bool { return saidNoTo(no, g) }) {
-			return "", &noReach{errSaidNo.Error(), "you said no"}
-		}
-		if !p.allowed(g) {
-			open = append(open, g)
-		}
-	}
-	if len(open) == 0 && !trash {
-		return "allowed before", nil
-	}
+	trash := slices.ContainsFunc(p.steps, func(s fileStep) bool { return s.do == "trash" && s.out }) // asked for each time
 	n := p.things()
 	a := Ask{Yes: "Do it"}
 	list := make([]string, 0, len(p.steps)+len(p.left))
@@ -1204,23 +1183,11 @@ func (p *filePlan) ask(ctx context.Context) (string, error) {
 	a.Lines = append(a.Lines, "Nothing is written over, and you can undo it afterwards.")
 	if list != nil {
 		for _, l := range p.left {
-			list = append(list, "Left out: "+l.name)
+			list = append(list, "Left out: "+askPath(l.name))
 		}
 	}
 	a.List = list
-	need := Grant{What: shortLine(strings.Join(append([]string{a.Title}, a.List...), " "), 400)} // asked each time
-	if len(open) == 1 && !trash && (!holdsHome(filepath.Dir(open[0].What)) || p.isDir(open[0].What)) {
-		q := ts.question(open[0], false, false, wants{})
-		need = open[0]
-		a.Chat, a.Always, need.Words = q.Chat, q.Always, upperFirst(q.Chat)
-	}
-	if ts.webRead() {
-		a.Lines = append(a.Lines, "This chat has read pages from the web, so it asks here again.")
-	}
-	if slices.ContainsFunc(p.needs, func(g Grant) bool { return macAsksToo(g.What) }) {
-		a.Lines = append(a.Lines, "macOS may ask you as well, whether Chimera may open that folder.")
-	}
-	return ts.allow(ctx, need, a)
+	return p.put(ctx, a, trash)
 }
 
 // single is the question for one change.
@@ -1304,8 +1271,22 @@ func (p *filePlan) whereWord() string {
 
 // ---------- doing it ----------
 
+// keysOut leaves out files that hold a private key, in the places that are only opened after the person's yes.
+func (p *filePlan) keysOut() {
+	p.steps = slices.DeleteFunc(p.steps, func(s fileStep) bool {
+		if !s.out || s.dir || s.from == "" || s.do == "zip" || !macAsksToo(s.from) || !holdsKey(s.from) {
+			return false
+		}
+		p.left = append(p.left, &notDone{name: s.name, why: p.ts.staysClosed(s.name, holdsPrivateKey, s.do != "copy").Error()})
+		return true
+	})
+}
+
 func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 	ts := p.ts
+	if p.keysOut(); p.things() == 0 {
+		return "Nothing was changed. " + p.leftWords(ctx, 8), "Couldn't change anything: " + p.leftShown(), true
+	}
 	u := fileUndo{ID: randomID(8), At: time.Now()}
 	if ts.permits != nil {
 		u.Chat = ts.permits.chat
@@ -1340,6 +1321,7 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		}
 		at = i + 1
 		if done != nil {
+			done.Way = s.way
 			u.Steps = append(u.Steps, *done)
 			ts.moved(s)
 		}
@@ -1566,8 +1548,20 @@ func (p *filePlan) unzip(ctx context.Context, s *fileStep) error {
 }
 
 // moved keeps what the model wrote or read whole known by its new name, for the rest of the reply and, of what it
-// wrote, the chat (ToolCall.Saved).
+// wrote, the chat (ToolCall.Saved), and what the reply shows of what it made.
 func (ts *toolSet) moved(s *fileStep) {
+	switch s.do {
+	case "zip":
+		ts.forThem(s.to)
+	case "trash":
+		ts.made = slices.DeleteFunc(ts.made, func(m string) bool { return inDir(s.from, m) })
+	case "move":
+		for i, m := range ts.made {
+			if inDir(s.from, m) {
+				ts.made[i] = s.to + strings.TrimPrefix(m, s.from)
+			}
+		}
+	}
 	if s.do != "move" || s.dir {
 		return
 	}
@@ -1604,7 +1598,7 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if u.ID == "" {
 		return "There's nothing to undo in this chat.", "Nothing to undo", true
 	}
-	p, how := &filePlan{ts: ts}, ""
+	p, how := &filePlan{oneAsk: oneAsk{ts: ts}}, ""
 	for _, d := range u.Steps {
 		if d.Do == "trash" {
 			d.To = ""

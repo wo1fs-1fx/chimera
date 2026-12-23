@@ -203,6 +203,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	switch {
 	case doc != nil:
 		out, shown = documentWrote(doc, rel, in, exists, mine)
+		ts.forThem(dst)
 	case !exists && mode != "create":
 		out = fmt.Sprintf("Wrote `%s`"+in+": it wasn't there, so it's a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Wrote %s (new, %s)", shownP, countOf(lines, "line", "lines"))

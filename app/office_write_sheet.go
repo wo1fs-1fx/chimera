@@ -620,11 +620,16 @@ func (m *docMaker) sheetDocument(content string) (*madeDoc, error) {
 	if len(sheets) == 0 {
 		return nil, errors.New("there are no rows in it: write its content as CSV, the headings on the first line")
 	}
-	if len(sheets) > sheetsMax {
-		return nil, fmt.Errorf("that's %d sheets, over the %d one file made here can have", len(sheets), sheetsMax)
-	}
 	if left {
 		m.note("The words beside its tables aren't in it: a sheet holds only rows. A line \"# Name\" over a table names its sheet")
+	}
+	return m.workbook(sheets)
+}
+
+// workbook writes sheets as an Excel file.
+func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
+	if len(sheets) > sheetsMax {
+		return nil, fmt.Errorf("that's %d sheets, over the %d one file made here can have", len(sheets), sheetsMax)
 	}
 	nameSheets(sheets)
 	said := workOut(sheets) // each formula's result (office_formula.go)
