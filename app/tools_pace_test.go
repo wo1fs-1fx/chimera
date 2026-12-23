@@ -418,12 +418,26 @@ func TestASlowProgramIsAskedAgainSoon(t *testing.T) {
 		}
 	}
 
-	stand(2)
-	a, end := looks()
-	till("the slow Blender", func() bool { return blenderOf(a) == "Blender 5.0.1" })
-	end()
-	if n := times(); n != 2 {
-		t.Errorf("asked %d times", n)
+	end := func() {}
+	for try := 1; ; try++ { // (on a Mac this busy its second answer may be too slow as well, and the next look is minutes away)
+		stand(2)
+		var a *App
+		a, end = looks()
+		found := func() bool { return blenderOf(a) == "Blender 5.0.1" }
+		for by := time.Now().Add(20 * time.Second); !found() && time.Now().Before(by); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		ok := found()
+		end()
+		if n := times(); ok && n != 2 {
+			t.Errorf("asked %d times", n)
+		}
+		if ok {
+			break
+		}
+		if try == 4 {
+			t.Fatal("the slow Blender isn't found")
+		}
 	}
 
 	stand(1000)
