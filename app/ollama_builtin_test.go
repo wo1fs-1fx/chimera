@@ -1584,6 +1584,37 @@ func TestADownloadWithNoInternetIsSaidPlainly(t *testing.T) {
 	}
 }
 
+// Connect, pressed while it's downloaded, says how far that is, until it's here.
+func TestWhyConnectWaitedGoesOnceOllamaIsHere(t *testing.T) {
+	o := newOwnOllamaApp(t, func(c *Config) { c.HubAddress, c.Token = "127.0.0.1:1", "in a network" })
+	gh := o.release(t, "linux-amd64")
+	gh.hold = make(chan struct{})
+	go o.ollama.loop()
+	longWait(t, "the download", func() bool { st := o.ollama.State(); return st.Getting != nil && st.Getting.Done > 0 })
+	why := func() string { v, _, _, _ := o.node.view(o.running()); return v.Error }
+	if err := o.node.Connect(); err == nil || why() != err.Error() || !strings.HasPrefix(err.Error(), "Getting Ollama ready: ") {
+		t.Fatalf("Connect says %v, the page %q", err, why())
+	}
+	close(gh.hold)
+	longWait(t, "Chimera's own Ollama", o.ours)
+	if why() != "" {
+		t.Errorf("the page still says %q", why())
+	}
+
+	// Nor does it say that there are no models once there's one.
+	const none = "Ollama has no models yet. Download one under Models, then Connect."
+	o.node.mu.Lock()
+	o.node.lendErr = none
+	o.node.mu.Unlock()
+	o.ollama.mu.Lock()
+	o.ollama.state.Models = nil
+	o.ollama.mu.Unlock()
+	o.ollama.check()
+	if why() != "" {
+		t.Errorf("with a model the page still says %q", why())
+	}
+}
+
 func TestADownloadNeedsRoom(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	gh := o.release(t, "linux-amd64")

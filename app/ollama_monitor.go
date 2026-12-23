@@ -640,6 +640,9 @@ func (m *OllamaMonitor) check() {
 	m.startingTill = time.Time{}
 	changed := prev.Status != "running" || prev.Version != ver || prev.Error != m.state.Error || !sameModels(prev.Models, models)
 	m.mu.Unlock()
+	if (cameBack || len(prev.Models) == 0 && len(models) > 0) && m.app.node != nil {
+		m.app.node.clearLendError() // why Connect couldn't go ahead: it was being downloaded, or had no models yet
+	}
 	if changed {
 		m.remember(models)
 		m.app.notify()
