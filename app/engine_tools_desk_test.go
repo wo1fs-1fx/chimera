@@ -1024,10 +1024,12 @@ func TestTextInOlderLettersIsRead(t *testing.T) {
 	b.put(dir+"bank.csv", "Datum,Empf\xe4nger,Betrag\r\n1.3.,B\xe4cker M\xfcller,12 \x80\r\n")
 	b.put(dir+"note.txt", "\xff\xfeG\x00r\x00\xfc\x00\xdf\x00e\x00\r\x00\n\x00z\x00w\x00e\x00i\x00")
 	b.put(dir+"tune.txt", "ab\x01\x02\xff\xe4\x00c")
+	b.put(dir+"log.txt", "Grüße, Bäcker\nM\xc3 und Öl\n") // today's letters, one of them cut in half
 	b.put(dir+"more.dat", "Gr\xfc\xdfe")
 	for name, want := range map[string]string{
 		"bank.csv": "`bank.csv` (CSV in Windows-1252, 2 lines, all of it):\nDatum,Empfänger,Betrag\n1.3.,Bäcker Müller,12 €\n",
 		"note.txt": "`note.txt` (plain text in UTF-16, 2 lines, all of it):\nGrüße\nzwei\n",
+		"log.txt":  "`log.txt` (plain text in UTF-8 with broken letters in it, 2 lines, all of it):\nGrüße, Bäcker\nM\uFFFD und Öl\n",
 	} {
 		if res, _, bad, _ := b.call("read_file", `{"path":"`+name+`"}`); bad || res != want {
 			t.Errorf("%s: %q", name, res)
@@ -1044,6 +1046,9 @@ func TestTextInOlderLettersIsRead(t *testing.T) {
 	// Changing a part of it would mix two ways of writing letters; it's written whole, in today's.
 	if res, _, bad, _ := b.call("edit_file", `{"path":"bank.csv","old_string":"Müller","new_string":"Meier"}`); !bad || !strings.Contains(res, "`bank.csv` is text in Windows-1252") {
 		t.Errorf("edit_file: %q", res)
+	}
+	if res, _, bad, _ := b.call("edit_file", `{"path":"log.txt","old_string":"Öl","new_string":"Butter"}`); !bad || !strings.Contains(res, "`log.txt` is text in UTF-8 with broken letters in it, so edit_file can't change it.") {
+		t.Errorf("edit_file on a broken one: %q", res)
 	}
 	if res, _, bad, _ := b.call("write_file", `{"path":"bank.csv","content":"Datum\nMärz\n"}`); bad || b.read(dir+"bank.csv") != "Datum\nMärz\n" {
 		t.Errorf("write_file: %q", res)
