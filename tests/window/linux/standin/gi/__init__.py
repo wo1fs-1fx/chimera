@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 version_info = (3, 56, 2)
 __version__ = "3.56.2"
@@ -805,6 +805,10 @@ class File:
     def __init__(self, path):
         self.path = path
 
+    @staticmethod
+    def new_for_uri(uri):
+        return File(unquote(urlsplit(uri).path) if uri.startswith("file://") else None)
+
     def get_path(self):
         return self.path
 
@@ -1232,7 +1236,6 @@ class Download_:
     @staticmethod
     def of(view, uri, head, words):
         """The page downloads something."""
-        from urllib.parse import unquote
         d = space(web()).Download()
         d.where = None
         source = view._values.get("network-session") if required["Gtk"] == "4.0" else view._values.get("web-context")
@@ -1284,7 +1287,7 @@ FUNCTIONS = {
     "get_major_version": lambda: 2, "get_minor_version": lambda: special.get("webkit", 52), "get_micro_version": lambda: 3,
 }
 EXTRA = {("GLib", "Error"): Error, ("GLib", "Variant"): Variant, ("GLib", "idle_add"): idle_add, ("GLib", "timeout_add"): timeout_add,
-         ("Gio", "AppInfo"): AppInfo}
+         ("Gio", "AppInfo"): AppInfo, ("Gio", "File"): File}
 
 
 # ---------- for a test ----------

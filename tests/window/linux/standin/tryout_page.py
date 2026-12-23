@@ -30,7 +30,9 @@ def mark(view):
 
 
 def picked(view, *rest):
-    """The files the page got, with the places the window put on them."""
+    """The files the page got, with the places the window put on them. Nothing until it has them."""
+    if not picks or picks[-1].files is None:
+        return ""
     places = json.loads("[%s]" % [s for s in view.ran if s.startswith("chimeraFolderPlaces(")][-1][len("chimeraFolderPlaces("):-1])[1]
     out = []
     for path, place in zip(picks[-1].files, places):
@@ -84,7 +86,7 @@ PAGE = {
     "card": lambda *rest: "a stand-in's card",
     "kinds": lambda *rest: json.dumps({"WebM": True, "MP4": False, "MP3": True, "WAV": True}),
     "ask": ask,
-    "answers": lambda *rest: json.dumps(answers, separators=(",", ":")),
+    "answers": lambda *rest: json.dumps(answers if len(answers) == 3 else None, separators=(",", ":")),
     "chat asks": then(lambda view, script: view.asks("alert", "Chimera needs your password")),
     "chat": lambda *rest: "undefined undefined",
     "save": then(lambda view, script: gi.downloads(view, "a chat.md", b"from the page")),

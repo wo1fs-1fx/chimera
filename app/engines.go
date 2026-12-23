@@ -389,8 +389,7 @@ type engine struct {
 	external  bool
 	modelPath string
 	cmd       *exec.Cmd
-	watch     *exec.Cmd // kills the server if Chimera dies first
-	watchPipe *os.File  // its end of the watchdog's pipe
+	watch     *childWatch // stops the server if Chimera dies first
 	exited    chan struct{}
 	settled   chan struct{} // closed once the server's exit has been recorded (after exited)
 	readyIn   time.Duration
@@ -2560,11 +2559,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		return false, fmt.Errorf("couldn't start %s: %v", spec.Name, err)
 	}
 	exited, settled := make(chan struct{}), make(chan struct{})
-	watch, pipe := startWatchdog(cmd.Process.Pid)
+	watch := startWatchdog(cmd, "")
 	// Recorded before anything waits for it, so a server that exits at once (another engine
 	// holding InferSSD's device lock, say) is still seen to have ended.
 	m.mu.Lock()
-	e.cmd, e.exited, e.settled, e.watch, e.watchPipe, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, pipe, false, model, spec.context()
+	e.cmd, e.exited, e.settled, e.watch, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, false, model, spec.context()
 	e.proj, e.sees, e.seesWhy, e.asked = proj, false, projWhy, "" // it sees once it says so (GET /props, below)
 	m.mu.Unlock()
 	go func() {
@@ -2610,10 +2609,8 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			if !starting { // a start that ends says how it went itself (finishStart, or launch's start again without its projector)
 				e.typed = false // a server that ended isn't a start from typing any more
 			}
-			if e.watch != nil && e.watch.Process != nil {
-				_ = e.watch.Process.Kill()
-			}
-			e.watch, e.watchPipe = nil, nil
+			e.watch.stop()
+			e.watch = nil
 		}
 		m.mu.Unlock()
 		if key != "" {
@@ -2638,9 +2635,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		m.mu.Unlock()
 		if own {
 			m.app.notify()
-			if w != nil && w.Process != nil {
-				_ = w.Process.Kill() // so it can't later signal a group whose number was reused
-			}
+			w.stop() // so it can't later signal a group whose number was reused
 			_ = interruptGroup(cmd)
 			select {
 			case <-exited:
@@ -3045,9 +3040,7 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Unlock()
 	m.changed()
 	if !already { // another stop under way has signalled it: a second Ctrl-C cuts InferSSD's stop short
-		if watch != nil && watch.Process != nil {
-			_ = watch.Process.Kill() // so it can't later signal a group whose number was reused
-		}
+		watch.stop()            // so it can't later signal a group whose number was reused
 		_ = interruptGroup(cmd) // a server shuts down cleanly on Ctrl-C
 		select {
 		case <-exited:

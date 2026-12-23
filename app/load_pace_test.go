@@ -171,7 +171,12 @@ func TestAComputerThatGetsBusySaysSoAtOnce(t *testing.T) {
 	waitFor(t, "the first reading at the hub", func() bool { return hubsWord() != nil })
 	say(`{"load":{"gpu":97,"cpu":30,"mem":60,"others":95}}`)
 	r.app.load.turn.give() // as the next heartbeat would
-	waitFor(t, "the hub to hear of it", func() bool { l := hubsWord(); return l != nil && l.Others >= loadMinds })
+	// What it says is the last few readings' average, so one isn't enough.
+	for end := time.Now().Add(4 * loadEvery); hubsWord().Others < loadMinds; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the hub didn't hear of it: %+v", hubsWord())
+		}
+	}
 
 	say(`{"load":{"gpu":96,"cpu":31,"mem":61,"others":94}}`)
 	time.Sleep(1100 * time.Millisecond)

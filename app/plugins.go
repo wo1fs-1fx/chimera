@@ -641,6 +641,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if err := cmd.Start(); err != nil {
 		return pluginRunResult{Error: "Couldn't start the plugin: " + err.Error(), Retryable: true}
 	}
+	watch := startWatchdog(cmd, "") // it can't outlive Chimera
 	var errTail bytes.Buffer
 	sc := bufio.NewScanner(stderr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -669,6 +670,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	}
 	werr := cmd.Wait()
 	killGroup(cmd) // nothing the plugin started keeps running (or changes its output) after this
+	watch.stop()
 	res := pluginRunResult{Seconds: round1(time.Since(start).Seconds())}
 	switch {
 	case ctx.Err() != nil:

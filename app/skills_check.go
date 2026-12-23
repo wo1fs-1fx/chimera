@@ -369,7 +369,7 @@ func checkSkillDir(_ *previewStore, dir string) (c SkillCheck) {
 		c.Status, c.Why = "none", "it has no pages in templates/ to test"
 		return c
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), skillCheckTime)
+	ctx, cancel := context.WithTimeout(aSkillsTest(context.Background()), skillCheckTime)
 	defer cancel()
 	rig, why := startPageRig(ctx, false)
 	if rig == nil {

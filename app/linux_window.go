@@ -429,9 +429,14 @@ func (a *App) handleWindowLine(w http.ResponseWriter, r *http.Request) {
 	if !say(windowSays{Type: "hello", PID: os.Getpid(), Version: Version, Built: builtWords()}) {
 		return
 	}
+	entry := make(chan struct{})
+	go func() {
+		a.putDesktopEntry(true)
+		close(entry)
+	}()
+	defer func() { <-entry }()
 	l := a.own.join()
 	defer a.own.part(l)
-	go a.putDesktopEntry(true)
 	still := time.NewTicker(windowStill)
 	defer still.Stop()
 	for {

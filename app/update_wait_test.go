@@ -334,7 +334,7 @@ func TestTheHostGoesLast(t *testing.T) {
 	// FX1 runs 1.2.0: it says nothing of updates.
 	h12 := func() {
 		c, _ := old.node.client()
-		if _, err := c.beat(context.Background(), "/v1/heartbeat", heartbeatReq{Name: "FX1", AppVersion: "1.2.0", Platform: updateHere, Can: []string{"think", "no_shift", "images"}}, "", nil); err != nil {
+		if _, err := c.beat(context.Background(), "/v1/heartbeat", heartbeatReq{Name: "FX1", AppVersion: "1.2.0", Platform: updateHere, Can: []string{"think", "no_shift", "images"}}, "", &NetSnapshot{}); err != nil {
 			t.Fatal(err)
 		}
 	}
