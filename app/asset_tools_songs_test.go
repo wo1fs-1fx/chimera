@@ -126,8 +126,32 @@ func TestInstallingPictureChangesAndSongs(t *testing.T) {
 	if v := r.view("songs"); v.State != "missing" || v.Needs != "ComfyUI, Python 3.12 and its packages, its models (1 MB) and its Head" || !strings.Contains(v.License, "MIT") {
 		t.Fatalf("songs before: %+v", v)
 	}
+	// An older macOS: they say so as the 3D ones do. Songs need a newer one than pictures.
+	set := func(version string) (was string) {
+		r.app.sysMu.Lock()
+		defer r.app.sysMu.Unlock()
+		was, r.app.sys.OSVersion = r.app.sys.OSVersion, version
+		return was
+	}
+	now := set("13.6")
+	for version, want := range map[string][2]string{
+		"13.6": {"This needs macOS 14 or newer, and this Mac has macOS 13.6.", "This needs macOS 15.1 or newer, and this Mac has macOS 13.6."},
+		"14.7": {"", "This needs macOS 15.1 or newer, and this Mac has macOS 14.7."}, "15.0": {"", "This needs macOS 15.1 or newer, and this Mac has macOS 15.0."},
+		"15.1": {}, "26.2": {}, "": {}} {
+		set(version)
+		for i, id := range []string{"edit", "songs"} {
+			if v := r.view(id); (v.State == "unsupported") != (want[i] != "") || want[i] != "" && v.Note != want[i] {
+				t.Errorf("%s on macOS %q: %s, %q", id, version, v.State, v.Note)
+			}
+		}
+	}
+	set(now)
+
 	if v := r.installed(t, "edit"); v.State != "ready" || v.Needs != "" {
 		t.Fatalf("after: %+v", v)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.app.dataDir, "comfyui", "comfyui.log")); err != nil || !strings.Contains(string(b), "To see the GUI go to") {
+		t.Errorf("the first row to bring ComfyUI didn't start it once to check it: %v, %q", err, b)
 	}
 	there := func(row string, want bool) {
 		t.Helper()
@@ -182,19 +206,6 @@ func TestInstallingPictureChangesAndSongs(t *testing.T) {
 	}
 	if v := r.installed(t, "songs"); v.State != "ready" {
 		t.Errorf("and back: %+v", v)
-	}
-
-	// An older macOS: they say so as the 3D ones do. Songs need a newer one than pictures.
-	for version, want := range map[string][2]string{
-		"13.6": {"This needs macOS 14 or newer, and this Mac has macOS 13.6.", "This needs macOS 15.1 or newer, and this Mac has macOS 13.6."},
-		"14.7": {"", "This needs macOS 15.1 or newer, and this Mac has macOS 14.7."}, "15.0": {"", "This needs macOS 15.1 or newer, and this Mac has macOS 15.0."},
-		"15.1": {}, "26.2": {}, "": {}} {
-		r.app.sysMu.Lock()
-		r.app.sys.OSVersion = version
-		r.app.sysMu.Unlock()
-		if got := [2]string{r.app.comfyWhyNot("edit"), r.app.comfyWhyNot("songs")}; got != want {
-			t.Errorf("on macOS %q: %q", version, got)
-		}
 	}
 }
 
