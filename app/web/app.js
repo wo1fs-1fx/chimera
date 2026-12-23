@@ -1514,7 +1514,7 @@ function filesHTML(m) {
   }).join("");
   const pictures = rest.filter(isImage).map((f) => {
     const u = fileURL(f, m), dims = f.width && f.height ? `${f.width} × ${f.height}` : "";
-    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"></a>
+    return `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(f.name)}" loading="lazy"${picRoom(f.width, f.height, ...(mine ? [220, 220] : [520, 520]))}></a>
       ${mine ? "" : `<figcaption><span>${esc(f.name)}${dims ? ` · ${dims}` : ""}</span>${fileDownload(u, f.name)}</figcaption>`}</figure>`;
   }).join("");
   const films = videos.map((f) => {
@@ -2466,6 +2466,13 @@ function picOpts(m, live, chat) {
   for (const p of m.pictures || []) byKey.set(picKey(p.desc), p);
   return { byKey, live: !!live, any: !!m.pictures, chat };
 }
+// While a picture comes in it has the room it will take, its line included: at most wide by tall (app.css). Without
+// it a chat opened at its end stood far above it once its pictures were there.
+function picRoom(w, h, wide, tall) {
+  if (!(w > 0 && h > 0)) return "";
+  const k = Math.min(1, (wide - 2) / w, (tall - 2) / h), px = (n) => +(n * k + 2).toFixed(2);
+  return ` data-room style="width:${px(w)}px;height:auto;aspect-ratio:${px(w)}/${px(h)}"`;
+}
 function mdPicture(altEsc, link) {
   const desc = unesc(altEsc).replace(/\s+/g, " ").trim();
   const p = mdPics.byKey.get(picKey(desc));
@@ -2476,7 +2483,7 @@ function mdPicture(altEsc, link) {
     const host = p.page ? hostOf(p.page) : "";
     const from = host ? `<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer" title="${esc(p.title || host)}">${esc(host)}</a>` : "";
     const tip = `${desc}${p.title && p.title !== desc ? ` (${p.title})` : ""}${host ? `, from ${host}` : ""}`;
-    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
+    return { state: "shown", words, html: (role) => `<span class="pic shown ${role}"><a class="pic-img" href="${src}" target="_blank" rel="noopener" title="${esc(tip)}"><img src="${src}" alt="${words}" width="${+p.w || ""}" height="${+p.h || ""}" loading="lazy" decoding="async"${picRoom(p.w, p.h, ...(role === "row" ? [260, 360] : [112, 168]))}></a><span class="pic-cap"><span class="pic-desc">${words}${from ? " · " : ""}</span>${from}</span></span>` };
   }
   if (!p ? mdPics.live : p.state === "finding") return { state: "finding", words, html: (role) => `<span class="pic finding ${role}" title="Finding a picture of ${esc(desc)}…"><span class="pic-box"><i class="px picture"></i>Finding a picture…</span><span class="pic-cap"><span class="pic-desc">${words}</span></span></span>` };
   const why = p && p.why ? `: ${p.why}` : "";
@@ -9924,6 +9931,8 @@ $("#chat-search").addEventListener("input", (e) => {
   searchTimer = setTimeout(runSearch, 180);
 });
 $("#chat-search").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; chat.q = ""; runSearch(); } });
+// A picture that's there, or can't be, is as big as it is: the room kept for it (picRoom) goes.
+for (const came of ["load", "error"]) document.addEventListener(came, (e) => { if (e.target.matches && e.target.matches("img[data-room]")) { e.target.removeAttribute("style"); delete e.target.dataset.room; } }, true);
 $("#to-bottom").addEventListener("click", () => { const b = $("#messages"); b.scrollTop = b.scrollHeight; $("#to-bottom").hidden = true; });
 $("#messages").addEventListener("scroll", () => {
   const b = $("#messages");
