@@ -107,7 +107,7 @@ eq(!!(flash && flash.license_note), true, "and says what it asks");
 eq(real.builds.every((b) => b.mem_gb > 0 && b.mem_gb < b.size_gb), true, "every engine build keeps less in memory than it downloads");
 const realPicked = pickedRoles(real.roles);
 eq(real.items.filter((c) => recommendTip(c, realPicked)).map((c) => c.tag).sort(),
-  ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:2b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
+  ["gemma4:12b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:0.6b", "qwen3.5:4b", "qwen4:35b-a3b", "x/z-image-turbo"], "marked Recommended on a 96 GB Mac");
 eq(recommendTip(real.items.find((c) => c.tag === "qwen4:35b-a3b"), realPicked),
   "Recommended for general, coding, reasoning, images in and planning. This computer's pick for planning, general, coding, reasoning and images in", "Qwen 4's mark on a 96 GB Mac");
 
