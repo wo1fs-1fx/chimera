@@ -111,6 +111,12 @@ same(run(AGENTS.window, "127.0.0.1", [{ get cssRules() { throw new Error("Securi
   same(typeof browser(AGENTS.window, "127.0.0.1", { quiet: false }).on.click, "undefined", "a WebKit that can't leave the ring out is left alone");
 }
 
+// The Return that ends a word being composed isn't the page's.
+{
+  const pressed = (keyCode) => { let heard = true; browser(AGENTS.window, "127.0.0.1").on.keydown({ key: "Enter", isComposing: false, keyCode, stopImmediatePropagation() { heard = false; } }); return heard; };
+  same([pressed(229), pressed(13)], [false, true], "a Return that ends a word, and one that sends");
+}
+
 // A slider's line, coloured up to its knob.
 {
   const b = browser(AGENTS.window, "127.0.0.1"), set = [], slider = (min, max, value) => { const at = {}; return { type: "range", min, max, value, style: { getPropertyValue: (k) => at[k] || "", setProperty: (k, v) => { at[k] = v; set.push(v); } } }; };
