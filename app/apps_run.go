@@ -32,7 +32,7 @@ const (
 	appOutMax     = 4 << 20   // bytes of what a program prints that are read
 	appFilesOut   = 40        // files it may make
 	appShowMax    = 100 << 20 // a file that's also shown on the reply
-	appShows      = 4         // and how many are
+	appShows      = 4         // and how many are: of more, none
 	appLooks      = "looks"   // in out/ and in the chat's folder: pictures made to look at, not results
 )
 
@@ -100,6 +100,8 @@ func (c *appCall) do(ctx context.Context, a *appAction) appSaid {
 type appRun struct {
 	c    *appCall
 	a    *appAction
+	mu   sync.Mutex
+	told string // the status line as it is
 	dir  string // the run's own folder
 	out  string // where what it makes goes
 	tmp  string
@@ -211,7 +213,12 @@ func (r *appRun) say(words string, done float64) {
 	if done >= 0 && done <= 1 {
 		s += fmt.Sprintf(" %.0f%%", done*100)
 	}
-	r.c.ts.say(s + "…")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s != r.told {
+		r.told = s
+		r.c.ts.say(s + "…")
+	}
 }
 
 // ---------- what's started ----------
@@ -818,17 +825,22 @@ func copyNew(from, to string) error {
 	return err
 }
 
+// shownKind says whether the page shows a file of this kind itself.
+func shownKind(name string) bool {
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".glb", ".mp3", ".m4a", ".wav", ".flac", ".mp4", ".webm"}, strings.ToLower(path.Ext(name)))
+}
+
 // show puts what an app made on the reply, where the page has a picture, a player or a 3D preview for it.
 func (c *appCall) show(made []appMade) {
 	p := c.ts.permits
 	if p == nil || p.app == nil || p.app.sessions == nil || p.chat == "" || c.ts.emit == nil {
 		return
 	}
-	n := 0
+	made = slices.DeleteFunc(slices.Clone(made), func(m appMade) bool { return m.look || m.size > appShowMax || !shownKind(m.rel) })
+	if len(made) > appShows { // a folder of parts, not something to show
+		return
+	}
 	for _, m := range made {
-		if m.look || m.size > appShowMax || n == appShows || !slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".glb", ".mp3", ".m4a", ".wav", ".flac", ".mp4", ".webm"}, strings.ToLower(path.Ext(m.rel))) {
-			continue
-		}
 		b, err := os.ReadFile(m.full)
 		if err != nil {
 			continue
@@ -840,7 +852,6 @@ func (c *appCall) show(made []appMade) {
 		}
 		sf.Path = m.rel
 		c.ts.emit(genEvent{Type: "file", File: &sf})
-		n++
 	}
 }
 
@@ -887,17 +898,24 @@ func (c *appCall) tell(ctx context.Context, said appSaid, made []appMade) (words
 		b.WriteString("Done.")
 	}
 	var results, looks []string
+	first := ""
 	for _, m := range made {
-		line := fmt.Sprintf("%s (%s)", m.rel, factsWords(quickFacts(m.full, m.rel, m.size), m.size, 1))
+		line := fmt.Sprintf("%s (%s)", m.rel, humanBytes(m.size))
+		if len(made) <= 4 {
+			line = fmt.Sprintf("%s (%s)", m.rel, factsWords(quickFacts(m.full, m.rel, m.size), m.size, 1))
+		}
 		if m.look {
 			looks = append(looks, m.rel)
 			continue
+		}
+		if first == "" || shownKind(m.rel) && !shownKind(first) {
+			first = m.rel
 		}
 		results = append(results, line)
 	}
 	if len(results) > 0 {
 		b.WriteString("\nNow in this chat's folder: " + strings.Join(results, ", ") + ".")
-		shown = ", made `" + made[slices.IndexFunc(made, func(m appMade) bool { return !m.look })].rel + "`"
+		shown = ", made `" + first + "`"
 		if len(results) > 1 {
 			shown += fmt.Sprintf(" and %d more", len(results)-1)
 		}

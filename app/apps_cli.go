@@ -18,6 +18,7 @@ import (
 
 func runTryAppCLI(dataDir, which string, args []string) int {
 	a := NewApp(dataDir, 0, 0, "http://127.0.0.1:1")
+	a.tools.refreshPython()
 	s := a.apps
 	if fi, err := os.Stat(which); err == nil && fi.IsDir() {
 		file := filepath.Join(which, "card.json")
