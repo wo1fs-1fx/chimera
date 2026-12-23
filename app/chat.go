@@ -691,7 +691,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	describe := req.Describe == nil || *req.Describe
 	show := describe && run.Sees && predicted
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: describe && !show, show: show,
-		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine, editLine: user.EditLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine, editLine: user.EditLine, was: user.FilesNote}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		p.loads = wantsPrep(user.Attached, attachPrep{turntables: p.turntables, describe: p.describe, webGLB: p.webGLB})
 		prep = &p
 	}
@@ -723,6 +723,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
 		}
+	}
+	if gen.pics != nil {
+		gen.pics.was = user.FilesNote
 	}
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
@@ -789,7 +792,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 		note, files := g.prepAttachments(ctx, gen, engine, *prep)
 		release()
 		if note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine), prep.editLine)
+			history[len(history)-1].Content = prep.with(history[len(history)-1].Content, note)
 		}
 		if pics := shownPictures(files); len(pics) > 0 && len(history) > 0 {
 			history[len(history)-1].extra = shownWith(history[len(history)-1], pics) // as engineHistory gives it on later turns
@@ -1446,7 +1449,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		}
 		note, files := g.prepAttachments(ctx, gen, gen.toolEngine(), *pics)
 		if note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
+			history[len(history)-1].Content = pics.with(history[len(history)-1].Content, note)
 		}
 		if p := shownPictures(files); len(p) > 0 && len(history) > 0 {
 			history[len(history)-1].extra = shownWith(history[len(history)-1], p)

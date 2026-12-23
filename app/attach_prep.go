@@ -44,6 +44,16 @@ type attachPrep struct {
 	// never need it.
 	free     func()
 	editLine string // and the line asking for the whole page, for a change to it (page_edit.go)
+	was      string // what the model is told of the files until they're readied, as it stands in the message sent
+}
+
+// with is the newest message as it's sent, once its files are readied: the new note on them in the place of the one from
+// before. All else it goes with stays: the page as it stands now, say, which no other message holds after a change by edits.
+func (p attachPrep) with(sent, note string) string {
+	if p.was != "" && strings.Contains(sent, p.was) {
+		return strings.Replace(sent, p.was, note, 1)
+	}
+	return withNotesLine(withNotesLine(withNotesLine(withFilesNote(p.text, note), p.notesLine), p.skillLine), p.editLine)
 }
 
 // wantsPrep says whether a message's files need any of it.
