@@ -159,7 +159,7 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 		t.Fatalf("VS Code: %+v", asked)
 	}
 	b.answer = "once"
-	for _, what := range []string{"photoshop", "notes.md", "~/Documents/plan.txt", "file://" + filepath.ToSlash(b.home) + "/Downloads/photo.png", "~/Downloads", "~", apps + "/Safari.app"} {
+	for _, what := range []string{"photoshop", "notes.md", "~/Documents/plan.txt", "file://" + filepath.ToSlash(b.home) + "/Downloads/photo.png", "downloads", "~", apps + "/Safari.app"} {
 		if res, _, bad, asked = b.comp("open", what); bad || len(asked) != 0 {
 			t.Fatalf("%s after a yes for the chat: asked %+v, %s", what, asked, res)
 		}

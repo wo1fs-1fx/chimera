@@ -382,7 +382,10 @@ func lettersApart(a, b string) int {
 		row[0] = i
 		for j := 1; j <= len(y); j++ {
 			was := row[j]
-			row[j] = min(row[j]+1, row[j-1]+1, last+map[bool]int{true: 0, false: 1}[x[i-1] == y[j-1]])
+			if x[i-1] != y[j-1] {
+				last++
+			}
+			row[j] = min(row[j]+1, row[j-1]+1, last)
 			last = was
 		}
 	}
@@ -399,13 +402,13 @@ func (d desk) openApp(ctx context.Context, a deskApp) error {
 		_, err := d.powershell(ctx, "", `Start-Process ("shell:AppsFolder\" + $env:CHIMERA_APP)`, map[string]string{"APP": a.at})
 		return err
 	}
-	if d.has("gtk-launch") != "" {
-		return d.launch(ctx, "gtk-launch", strings.TrimSuffix(filepath.Base(a.at), ".desktop"))
-	}
 	if d.has("gio") != "" {
 		return d.launch(ctx, "gio", "launch", a.at)
 	}
-	return errors.New("this computer has neither gtk-launch nor gio, which open apps on Linux")
+	if d.has("gtk-launch") != "" {
+		return d.launch(ctx, "gtk-launch", strings.TrimSuffix(filepath.Base(a.at), ".desktop"))
+	}
+	return errors.New("this computer has neither gio nor gtk-launch, which open apps on Linux")
 }
 
 // ---------- which apps are open ----------

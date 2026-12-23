@@ -175,6 +175,9 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 	if inFolder || strings.ContainsAny(what, "/\\~") {
 		return ts.deskOpenFile(ctx, d, what)
 	}
+	if h := homeWord(tidyPath(what)); h != "" { // Downloads
+		return ts.deskOpenFile(ctx, d, h)
+	}
 	apps := d.apps(ctx)
 	app, close := findApp(apps, what)
 	if app.name == "" {
@@ -750,9 +753,11 @@ func (ts *toolSet) deskInfo(ctx context.Context, d desk) (string, string, bool) 
 		}
 	}
 	l := a.load.Now()
-	if l == nil { // it's only read all the time in a network
+	for look := 0; l == nil && look < 2; look++ { // it's only read all the time in a network; the first look alone tells nothing
 		if now, ok := a.load.read(sys); ok {
 			l = &now
+		} else {
+			time.Sleep(400 * time.Millisecond)
 		}
 	}
 	if l != nil {
