@@ -23,7 +23,7 @@ import (
 var (
 	commandIdle  = 4 * time.Hour  // how long one is left when nobody uses it (tests set their own)
 	commandGone  = time.Hour      // and how long one that ended can still be asked about
-	commandCache = int64(6 << 30) // what the tools' caches may take before they're emptied, as Chimera starts
+	commandCache = int64(6 << 30) // what the tools' caches may take in all, as Chimera starts
 )
 
 const (
@@ -324,31 +324,70 @@ func openLeft(l *leftCommand, rest string) (*servedPage, error) {
 	return p, nil
 }
 
-// tidyCommandCache empties the caches commands fill (npm's, Go's, pip's and the like) once they take too much. What
-// they hold comes again when it's needed.
+// commandCacheOf is where the tools of the commands in one folder keep their caches. Every folder has its own: what's in
+// them runs with the next command (Python's compiled files, Go's built packages, cargo's settings), so one for all
+// would carry a command's code into folders it was never let into.
+func commandCacheOf(dataDir, folder string) string {
+	return filepath.Join(dataDir, "command-cache", sumOf([]byte(folder))[:16])
+}
+
+var aFoldersCache = regexp.MustCompile(`^[0-9a-f]{16}$`) // its name
+
+// tidyCommandCache takes away the caches commands filled (npm's, Go's, pip's and the like), the longest unused first,
+// once they take too much in all. What they hold comes again when it's needed. What an earlier Chimera kept there for
+// every folder together goes too.
 func (a *App) tidyCommandCache() {
 	dir := filepath.Join(a.dataDir, "command-cache")
-	var total int64
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if st, err := d.Info(); err == nil {
-				total += st.Size()
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() || a.commands.going("") > 0 {
+		return
+	}
+	drop := func(p string) bool {
+		_ = filepath.WalkDir(p, func(p string, d fs.DirEntry, err error) error { // Go leaves its own unwritable
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(p, 0o700)
 			}
+			return nil
+		})
+		err := os.RemoveAll(p)
+		if err != nil {
+			log.Printf("command: a cache couldn't be taken away: %v", err)
 		}
-		return nil
-	})
-	if total <= commandCache || a.commands.going("") > 0 {
-		return
+		return err == nil
 	}
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { // Go leaves its own unwritable
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700)
+	type cache struct {
+		path string
+		size int64
+		used time.Time
+	}
+	var all []cache
+	var total, gone int64
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		c := cache{path: filepath.Join(dir, e.Name())}
+		if !e.IsDir() || !aFoldersCache.MatchString(e.Name()) {
+			drop(c.path)
+			continue
 		}
-		return nil
-	})
-	if err := os.RemoveAll(dir); err != nil {
-		log.Printf("command: its caches (%s) couldn't be emptied: %v", humanBytes(total), err)
-		return
+		if st, err := e.Info(); err == nil {
+			c.used = st.ModTime() // as its last command started (startCommand)
+		}
+		_ = filepath.WalkDir(c.path, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				if st, err := d.Info(); err == nil {
+					c.size += st.Size()
+				}
+			}
+			return nil
+		})
+		all, total = append(all, c), total+c.size
 	}
-	log.Printf("command: emptied the caches commands fill (%s)", humanBytes(total))
+	slices.SortFunc(all, func(x, y cache) int { return x.used.Compare(y.used) })
+	for _, c := range all {
+		if total-gone > commandCache && drop(c.path) {
+			gone += c.size
+		}
+	}
+	if gone > 0 {
+		log.Printf("command: took away the caches commands hadn't used for the longest (%s)", humanBytes(gone))
+	}
 }

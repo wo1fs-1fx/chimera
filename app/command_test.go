@@ -481,7 +481,7 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" {
 		t.Error("something was changed past the fence")
 	}
-	for _, d := range []string{b.folder, filepath.Join(b.a.dataDir, "command-cache")} {
+	for _, d := range []string{b.folder, commandCacheOf(b.a.dataDir, b.folder)} {
 		if st, err := os.Lstat(d); err != nil || !st.IsDir() {
 			t.Errorf("%s isn't the folder it was: %v", d, err)
 		}

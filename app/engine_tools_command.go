@@ -728,7 +728,7 @@ func secsWords(s float64) string {
 // commandFence is the fence for a command as it was allowed.
 func (ts *toolSet) commandFence(c commandAsk) cmdFence {
 	home := homeDir()
-	f := cmdFence{folder: c.at.full, cache: filepath.Join(ts.app.dataDir, "command-cache")}
+	f := cmdFence{folder: c.at.full, cache: commandCacheOf(ts.app.dataDir, c.at.full)}
 	f.reads = append(append(toolPlaces(home), c.reads...), c.git.dirs...)
 	if c.project != "" {
 		f.reads = append(f.reads, c.project)

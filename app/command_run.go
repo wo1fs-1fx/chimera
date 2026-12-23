@@ -79,9 +79,12 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 	}
 	f.tmp = resolved(tmp)
 	r.fence = f
-	if err := ownFolder(f.cache); err != nil {
-		return nil, err
+	for _, dir := range []string{filepath.Dir(f.cache), f.cache} {
+		if err := ownFolder(dir); err != nil {
+			return nil, err
+		}
 	}
+	_ = os.Chtimes(f.cache, time.Time{}, time.Now()) // the ones unused longest go first (tidyCommandCache)
 	argv := commandShell(line)
 	if fenced {
 		if online {
