@@ -541,10 +541,14 @@ func twoVersionsOfLlamaCpp(t *testing.T, first string) {
 	if d, offer := differs(one); d != there || offer != "" {
 		t.Fatalf("%s, once it has it: %q, offers %q", first, d, offer)
 	}
-	onFX2, _ := differs(a)
-	if p := pair(); p.State != "stopped" || p.Why != onFX2 || lent() {
-		t.Fatalf("the pair's card, once %s has it: %+v (offered to the network %v), and FX1's says %q", first, p, lent(), onFX2)
+	left := llamaDifferent + "Press Get llama.cpp on " + other.config().DeviceName + " too." // by name: the network's other computers show it too
+	if p := pair(); p.State != "stopped" || p.Why != left || lent() {
+		t.Fatalf("the pair's card, once %s has it: %+v (offered to the network %v)", first, p, lent())
 	}
+	if final := run(); final.Type != "error" || final.Error != left+llamaWhere {
+		t.Fatalf("a chat with it, once %s has it: %+v", first, final)
+	}
+	ca.hear(t)
 	get(other)
 	for _, x := range []*App{a, b} {
 		if d, offer := differs(x); d != "" || offer != "" {
@@ -843,18 +847,20 @@ func TestVersionsOfLlamaCppThatWorkTogether(t *testing.T) {
 	// What to press, by what each Mac has.
 	peer := func(gets string) pairHello { return pairHello{ID: "b", Name: "FX1", Llama: llamaHello{Gets: gets}} }
 	for _, c := range []struct {
-		here, there bool
-		gets, want  string
+		here, there    bool
+		gets, me, want string
 	}{
-		{false, false, llamaRelease, "Press Get llama.cpp on both."},
-		{true, false, llamaRelease, "Press Get llama.cpp on FX1 too."},
-		{false, true, llamaRelease, "Press Get llama.cpp here too."},
-		{false, false, "", "Put this Chimera on FX1 too, then press Get llama.cpp on both."},
-		{true, false, "", "Put this Chimera on FX1 too, then press Get llama.cpp there."},
-		{true, true, "b99999", "Put the same Chimera on both, then press Get llama.cpp on both."},
+		{false, false, llamaRelease, "", "Press Get llama.cpp on both."},
+		{true, false, llamaRelease, "", "Press Get llama.cpp on FX1 too."},
+		{false, true, llamaRelease, "", "Press Get llama.cpp here too."},
+		{false, true, llamaRelease, "FX2", "Press Get llama.cpp on FX2 too."},
+		{true, false, llamaRelease, "FX2", "Press Get llama.cpp on FX1 too."},
+		{false, false, "", "", "Put this Chimera on FX1 too, then press Get llama.cpp on both."},
+		{true, false, "", "", "Put this Chimera on FX1 too, then press Get llama.cpp there."},
+		{true, true, "b99999", "", "Put the same Chimera on both, then press Get llama.cpp on both."},
 	} {
-		if got := llamaWords(c.here, c.there, peer(c.gets)); got != "The two Macs have different versions of llama.cpp. "+c.want {
-			t.Errorf("here %v, there %v, gets %q: %q", c.here, c.there, c.gets, got)
+		if got := llamaWords(c.here, c.there, peer(c.gets), c.me); got != "The two Macs have different versions of llama.cpp. "+c.want {
+			t.Errorf("here %v, there %v, gets %q, by the name %q: %q", c.here, c.there, c.gets, c.me, got)
 		}
 	}
 }

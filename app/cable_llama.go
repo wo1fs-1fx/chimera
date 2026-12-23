@@ -231,7 +231,8 @@ func (h llamaHello) cantUse(id, layers string) bool {
 }
 
 // llamaDiffers is what makes this Mac's llama.cpp and the one at the other end the same ("" when they fit, or when nothing
-// says they don't). asHost: only for a pair that would run its model here.
+// says they don't). asHost: only for a pair that would run its model here, in words that any computer of the network can
+// show (this Mac by its name); else this Mac's own page shows them.
 func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 	pr := c.programs()
 	mine := c.llamaSays(pr)
@@ -241,9 +242,12 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 		}
 		return h.Speaks
 	}
-	t := theirs.Llama
+	t, me := theirs.Llama, ""
+	if asHost {
+		me = c.app.config().DeviceName
+	}
 	if pr.Server != "" && theirs.Layers && (mine.cantUse(theirs.ID, t.Layers) || !llamaFits(speaks(mine, mine.Server), speaks(t, t.Layers))) {
-		return llamaWords(mine.Server == llamaRelease, t.Layers != "" && t.Layers == t.Gets, theirs)
+		return llamaWords(mine.Server == llamaRelease, t.Layers != "" && t.Layers == t.Gets, theirs, me)
 	}
 	if asHost {
 		return ""
@@ -252,7 +256,7 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 	lends := c.st.LendMemory
 	c.mu.Unlock()
 	if lends && pr.Layers != "" && theirs.Server && (t.cantUse(c.app.config().DeviceID, mine.Layers) || !llamaFits(speaks(t, t.Server), speaks(mine, mine.Layers))) {
-		return llamaWords(mine.Layers == llamaRelease, t.Server != "" && t.Server == t.Gets, theirs)
+		return llamaWords(mine.Layers == llamaRelease, t.Server != "" && t.Server == t.Gets, theirs, me)
 	}
 	return ""
 }
@@ -260,8 +264,8 @@ func (c *CableManager) llamaDiffers(theirs pairHello, asHost bool) string {
 const llamaDifferent = "The two Macs have different versions of llama.cpp. "
 
 // llamaWords says so, and what to press where: here and there say whether that Mac's own Chimera has got it the newest it
-// gives already.
-func llamaWords(here, there bool, theirs pairHello) string {
+// gives already. me is this Mac's name ("" for words that this Mac's own page shows).
+func llamaWords(here, there bool, theirs pairHello, me string) string {
 	switch gets := theirs.Llama.Gets; {
 	case gets == "" && here:
 		return llamaDifferent + "Put this Chimera on " + theirs.Name + " too, then press Get llama.cpp there."
@@ -271,6 +275,8 @@ func llamaWords(here, there bool, theirs pairHello) string {
 		return llamaDifferent + "Put the same Chimera on both, then press Get llama.cpp on both."
 	case here && !there:
 		return llamaDifferent + "Press Get llama.cpp on " + theirs.Name + " too."
+	case there && !here && me != "":
+		return llamaDifferent + "Press Get llama.cpp on " + me + " too."
 	case there && !here:
 		return llamaDifferent + "Press Get llama.cpp here too."
 	}
@@ -301,7 +307,7 @@ func (c *CableManager) heardMismatch(spec EngineSpec, line string) string {
 	c.mu.Unlock()
 	log.Printf("cable: this computer's llama.cpp and %s's don't fit: %s", theirs.Name, line)
 	c.Kick()
-	return llamaWords(ownRelease(c.app.dataDir, spec.Command[0]) == llamaRelease, theirs.Llama.Layers != "" && theirs.Llama.Layers == theirs.Llama.Gets, theirs) + llamaWhere
+	return llamaWords(ownRelease(c.app.dataDir, spec.Command[0]) == llamaRelease, theirs.Llama.Layers != "" && theirs.Llama.Layers == theirs.Llama.Gets, theirs, c.app.config().DeviceName) + llamaWhere
 }
 
 // fitsNow is what the computer at the other end says of itself, with what to do when its llama.cpp and this Mac's don't
