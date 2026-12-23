@@ -80,7 +80,7 @@ func (p *InferSSD) fetch(ctx context.Context, say func(string)) error {
 		err := fetchChecked(ctx, url, dst, rel.Size, rel.SHA256, false, &prog)
 		close(over)
 		if err != nil {
-			return errors.New("it couldn't be downloaded: " + strings.TrimSuffix(err.Error(), " (install again to fetch it again)"))
+			return errors.New("it couldn't be downloaded: " + strings.TrimSuffix(firstOf(fetchWords(err), err.Error()), " (install again to fetch it again)"))
 		}
 	}
 	say("Getting it ready: unpacking the program that runs it, once…")
