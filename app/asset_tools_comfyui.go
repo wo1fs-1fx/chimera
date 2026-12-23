@@ -120,10 +120,13 @@ var trellisSpecPC = assetToolSpec{ID: "trellis", Name: trellisSpec.Name, Head: t
 	From: "Hugging Face, GitHub, PyTorch's site and the Python package index",
 	What: trellisWhat + " A few minutes a model on a card with 16 GB.", License: comfyLicense}
 
-// comfyWhyNot says why the two rows can't be installed on this computer ("" when they can): PyTorch's builds for a Mac
-// want macOS 14.
-func (a *App) comfyWhyNot(id string) string {
-	if id != "trellis" && id != "scenes" || !strings.HasPrefix(assetPlatform, "darwin/") {
+// comfyWhyNot says why a row can't be installed on this Mac ("" when it can): PyTorch's builds, MLX's (mflux) and
+// onnxruntime's (Hunyuan3D, which the rig Head builds on) want macOS 14. One that works here already does.
+func (a *App) comfyWhyNot(s assetToolSpec) string {
+	if s.Head == "" || !strings.HasPrefix(assetPlatform, "darwin/") {
+		return ""
+	}
+	if p := a.tools.Plugin(s.Head); p != nil && p.Probe.Have {
 		return ""
 	}
 	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
