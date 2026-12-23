@@ -2987,6 +2987,8 @@ function cancelCode(block) {
   const ed = block._edit;
   if (!ed || (ed.ta.value !== ed.from && !confirm("Throw away your changes to this code?"))) return;
   closeCodeEditor(block);
+  const msg = block.closest(".msg"), now = msg && msg._m && blockIn(msg._m.content || "", Number(block.dataset.code));
+  if (now && now.code !== ed.from) { redrawCode(msg, msg._m, block.dataset.code, ed.watching); return; } // changed in another window meanwhile
   if (ed.watching) showPreview(block);
   $('[data-code-act="edit"]', block)?.focus({ preventScroll: true });
 }
@@ -3047,7 +3049,9 @@ function redrawCode(msg, r, changed, watching) {
       const more = $(".code-more", fresh);
       if (more) more.textContent = "Show less";
     }
-    if (old.classList.contains("previewing") || (watching && old.dataset.code === changed)) showing.push(fresh);
+    const shown = old.classList.contains("previewing") || (watching && old.dataset.code === changed);
+    if (!shown && old.innerHTML === fresh.innerHTML) continue; // it's the same: where it's scrolled to and what's selected in it stay
+    if (shown) showing.push(fresh);
     old.replaceWith(fresh);
   }
   for (const b of showing) if (b.dataset.preview) showPreview(b);
@@ -8267,6 +8271,8 @@ function renderStyles() {
     fitStyleFrames(grid);
   }
   for (const card of grid.querySelectorAll(".style-card")) fillStyleControls(card, card.dataset.style);
+  if (styleDlg && styleDlg.kind === "compare") drawCompareCount(); // graded or compared in another window
+  else if (styleDlg) fillStyleControls($(".sd-grade", styleDlg.box), styleDlg.id);
 }
 
 function drawStyleStatus() {
@@ -8294,11 +8300,12 @@ function fillStyleControls(el, id) {
 }
 
 async function saveStyleGrade(id, change) {
-  const round = styles.round, key = `${round}/${id}`, g = { ...(styles.grades[key] || {}), ...change };
+  const round = styles.round, key = `${round}/${id}`, was = styles.grades[key], g = { ...(was || {}), ...change };
+  const keep = (v) => { if (v && (v.stars || v.note || v.parts)) styles.grades[key] = v; else delete styles.grades[key]; };
+  keep(g); // at once: a star clicked right from the note's box goes with that note, which is still on its way
   try {
-    const saved = await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} });
-    if (saved.stars || saved.note || saved.parts) styles.grades[key] = saved; else delete styles.grades[key];
-  } catch (e) { toast(e.message, true); }
+    keep(await api("PUT", `/api/styles/${encodeURIComponent(round)}/${encodeURIComponent(id)}`, { stars: g.stars || 0, note: g.note || "", parts: g.parts || {} }));
+  } catch (e) { keep(was); toast(e.message, true); }
   for (const el of document.querySelectorAll(`[data-style="${CSS.escape(id)}"]`)) fillStyleControls(el, id);
   drawStyleStatus();
 }
@@ -8866,7 +8873,10 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
+    const was = (skillFile(d.cur) || {}).text;
     if (!Object.keys(d.edits).length) d.files = r.files || [];
+    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
+    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
     drawSkillDialog(true);
   } catch { /* removed meanwhile */ }
 }
@@ -9138,11 +9148,12 @@ function renderLibrary() {
 }
 
 async function toggleEntry(id) {
-  if (lib.open.has(id)) { lib.open.delete(id); renderLibrary(); return; }
+  const draw = () => { const focus = liveFocus($("#view-library")); renderLibrary(); focus(); }; // it's still what the keys are at
+  if (lib.open.has(id)) { lib.open.delete(id); draw(); return; }
   lib.open.add(id);
-  renderLibrary();
+  draw();
   try { lib.full[id] = await api("GET", `/api/library/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, true); }
-  renderLibrary();
+  draw();
 }
 
 async function libraryAction(id, action) {

@@ -644,6 +644,30 @@ def part_page(c, a, b, phone):
     other.keeps("its own words, after those", "%s.length === 12 && %s[10].textContent.includes('Now from %s')" % (MSGS, MSGS, other.name), MSGS + ".map((x) => x.textContent.slice(0, 40))")
 
 
+def part_code(c, a, b, phone):
+    """A reply's code changed in the other window while this one is at the same block, or reads another."""
+    for w in (a, b):
+        w.chat("tides00001")
+    edit = "%s.at(-1).querySelectorAll('[data-code-act=edit]')[%d].click()"
+    b.eval("(() => { const p = $('#messages .code pre'), g = document.createRange(); g.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(g); window.__code = p; })()")
+    a.eval(edit % (MSGS, 1))
+    a.soon("!!$('.ce-input')")
+    a.type("# mine\n")
+    a.eval("$('.code.editing [data-code-act=save-edit]').click()")
+    b.sees("code changed there", "$$('#messages .code pre')[1].textContent.startsWith('# mine')", more="$$('#messages .code pre')[1].textContent")
+    b.keeps("the code beside it, and what's selected in it", "window.__code.isConnected && /print..one/.test(getSelection().toString())", "[window.__code.isConnected, getSelection().toString()]")
+    for w in (a, b):
+        w.eval(edit % (MSGS, 0))
+        w.soon("!!$('.ce-input')")
+        w.type("# from %s\n" % w.name)
+    a.eval("$('.code.editing [data-code-act=save-edit]').click()")
+    a.sees("its change", "!$('.code.editing') && $('#messages .code pre').textContent.startsWith('# from A')")
+    time.sleep(0.8)
+    b.keeps("its own words in the same block", "$('.ce-input').value.startsWith('# from B')")
+    b.eval("$('.code.editing [data-code-act=cancel-edit]').click()")
+    b.sees("the other window's version once it lets go of its own", "!$('.code.editing') && $('#messages .code pre').textContent.startsWith('# from A')", more="$('#messages .code pre').textContent")
+
+
 def part_unsent(c, a, b, phone):
     """A message that never got into the chat: its buttons send its words, and what's in the chat stays."""
     said = lambda cid: [m["content"][:24] for m in c.api("GET", "/api/sessions/" + cid)["messages"]]
@@ -737,20 +761,48 @@ def part_library(c, a, b, phone):
     c.api("PUT", "/api/styles/round-1/plain", {"stars": 4, "parts": {}, "note": "calm"})
     b.sees("a style's stars", "$$('.style-card[data-style=plain] .stc-star.on').length === 4")
     b.keeps("the style's page as it is", "window.__frame === %s && window.__frame.isConnected" % frame)
+    # Opened large, and two compared: what's given in another window shows there too.
+    b.eval("openStyle('plain')")
+    c.api("PUT", "/api/styles/round-1/plain", {"stars": 2, "parts": {}, "note": "calmer"})
+    b.sees("a style's stars where it's opened large", "$$('.sd-grade .stc-star.on').length === 2 && $('.sd-grade .stc-note').value === 'calmer'", more="$('.sd-grade').textContent")
+    b.write(".sd-grade .stc-note", " still")
+    b.click(".sd-grade [data-style-star='5']")
+    time.sleep(0.5)
+    got = c.api("GET", "/api/styles")["grades"].get("round-1/plain", {})
+    check("a star clicked right after a note keeps the note", got.get("stars") == 5 and "still" in got.get("note", ""), got)
+    b.eval("openCompare()")
+    c.api("POST", "/api/styles/round-1/compare", {"a": "plain", "b": "bold", "winner": "a"})
+    b.sees("a pair compared", "/^1 pair/.test($('.cmp-count').textContent)", more="$('.cmp-count').textContent")
+    b.eval("closeStyleDlg()")
     c.api("DELETE", "/api/shelf/sword-0a1b2c")
     b.sees("what left the shelf", "$$('.shelf-card').length === 1")
     c.api("POST", "/api/skills/canvas-game/off", {"off": True})
     b.sees("a skill switched off", "/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)", more="$('[data-skill-open=canvas-game]').textContent")
     c.api("POST", "/api/skills/canvas-game/off", {"off": False})
     b.sees("it on again", "!/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)")
+    skill = lambda n: {"files": {"SKILL.md": "---\nname: small-page\ndescription: A small page\n---\n\nCopy it.\n", "templates/small-page.html": "<!doctype html><title>%d</title><p>%d</p>" % (n, n)}}
+    c.api("POST", "/api/skills", skill(1))
+    b.sees("a new skill", "$('[data-skill-open=small-page]')")
+    b.eval("openSkill('small-page')")
+    b.soon("skillDlg && $('[data-sk=code]')")
+    b.eval("$('[data-sk=code]').click()")
+    b.soon("$('.sk-edit')")
+    c.api("PUT", "/api/skills/small-page", skill(2))
+    b.sees("its code as it's changed elsewhere", "/<p>2/.test($('.sk-edit').value)", more="$('.sk-edit').value")
+    b.write(".sk-edit", "<!-- mine -->")
+    c.api("PUT", "/api/skills/small-page", skill(3))
+    time.sleep(1.5)
+    b.keeps("a change of its own to that", "/mine/.test($('.sk-edit').value) && /<p>2/.test($('.sk-edit').value)", "$('.sk-edit').value")
+    b.eval("closeSkillDialog()")
     c.api("POST", "/api/docs", {"name": "Papers", "sources": [os.path.join(c.work, "papers")]})
     b.sees("a new collection of documents", "$('#docs-list').textContent.includes('Papers')")
     b.sees("it indexed", "/2 files/.test($('#docs-list').textContent)", 5, "$('#docs-list').textContent")
     c.api("POST", "/api/library", {"kind": "lesson", "title": "Knead less", "summary": "Bread needs time more than work.", "content": "Let it rest.", "language": "", "tags": ["bread"], "note": ""})
     b.sees("a new library entry", "$('#lib-list').textContent.includes('Knead less')", more="$('#lib-list').textContent.slice(0, 200)")
-    b.click("#lib-list [data-lib-open]")
-    b.soon("$('#lib-list .entry-body')")
     b.eval("$('#lib-list [data-lib-open]').focus({ preventScroll: true })")
+    b.key("Enter")
+    b.soon("$('#lib-list .entry-body pre')")
+    b.keeps("the focus on the entry it opened", "document.activeElement === $('#lib-list [data-lib-open]')", "document.activeElement.outerHTML.slice(0, 100)")
     entry = b.eval("$('#lib-list [data-lib-open]').dataset.libOpen")
     c.api("POST", "/api/library/%s/review" % entry, {"action": "approve"})
     b.sees("it approved", "/Verified/i.test($('#lib-list .entry').textContent)", more="$('#lib-list .entry').textContent")
@@ -1021,7 +1073,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("unsent", part_unsent), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):
