@@ -6,6 +6,7 @@ package main
 // and the model hears what its sums come to.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,6 +189,64 @@ func dateOf(s string) (days float64, format string, ok bool) {
 		}
 	}
 	return 0, "", false
+}
+
+// oneDateOrder reads dates like 03/04/2026 the way the others of their column are written: one with a 13 in front says
+// they begin with the day, one with it in the middle that they begin with the month. A column that has neither goes by
+// the file's others, and else by what's usual where this computer is (dateOf).
+func (m *docMaker) oneDateOrder(sheets []madeSheet) {
+	const day, month = 1, 2
+	read := func(x *madeCell) (a, b, y int) {
+		if len(x.text) < 8 || len(x.text) > 10 || strings.Count(x.text, "/") != 2 {
+			return 0, 0, 0
+		}
+		if f := slashDateRe.FindStringSubmatch(x.text); f != nil {
+			a, _ = strconv.Atoi(f[1])
+			b, _ = strconv.Atoi(f[3])
+			y, _ = strconv.Atoi(f[4])
+		}
+		return a, b, y
+	}
+	file, columns := 0, make([]map[int]int, len(sheets)) // what each says, day, month or both
+	for i, s := range sheets {
+		columns[i] = map[int]int{}
+		for _, r := range s.rows {
+			for c := range r {
+				if a, b, _ := read(&r[c]); a > 12 && b <= 12 {
+					columns[i][c] |= day
+				} else if b > 12 && a <= 12 {
+					columns[i][c] |= month
+				}
+			}
+		}
+		for _, says := range columns[i] {
+			file |= says
+		}
+	}
+	if file == 0 {
+		return
+	}
+	for i, s := range sheets {
+		for n, r := range s.rows {
+			for c := range r {
+				x := &r[c]
+				a, b, y := read(x)
+				if a == 0 || a > 12 || b == 0 || b > 12 || a == b {
+					continue
+				}
+				switch cmp.Or(columns[i][c], file) {
+				case month:
+					a, b = b, a
+				case day | month:
+					m.note(fmt.Sprintf("Some dates of column %s begin with the day and some with the month, so one that could be either may be the wrong way round: %s in %s was taken for %s", colName(c), x.text, cellName(n+1, c), cellResult{kind: 'n', num: x.num, format: "date"}.says()))
+					continue
+				}
+				if v, format, ok := dateOf(fmt.Sprintf("%04d-%02d-%02d", y, b, a)); ok {
+					x.kind, x.num, x.format = 'n', v, format
+				}
+			}
+		}
+	}
 }
 
 // ---------- the sheets in what was written ----------
@@ -657,6 +716,7 @@ func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
 		return nil, fmt.Errorf("that's %d sheets, over the %d one file made here can have", len(sheets), sheetsMax)
 	}
 	nameSheets(sheets)
+	m.oneDateOrder(sheets)
 	said := workOut(sheets) // each formula's result (office_formula.go)
 	s := &sheetMaker{docMaker: m, words: map[string]int{}, styles: map[sheetStyle]int{}}
 	s.style(sheetStyle{}) // the plain one is the first
