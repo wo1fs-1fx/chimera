@@ -10,8 +10,8 @@ import (
 )
 
 // When the network's host is started again while a reply is written elsewhere, the reply says so at once. It
-// used to go on as if it were being written for 21 seconds, and then say "unknown step". A long task's step
-// waits until the computers can be back, since it's tried once more.
+// used to go on as if it were being written for 21 seconds, and then say "unknown step". What Chimera tries
+// again itself (a long task's step, a job, a picture for a game) waits until the computers can be back.
 func TestAReplyLostWithItsHostSaysSoAtOnce(t *testing.T) {
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		switch {
@@ -37,8 +37,15 @@ func TestAReplyLostWithItsHostSaysSoAtOnce(t *testing.T) {
 	if ev, took := ask(submitReq{}); ev.Type != "error" || !strings.Contains(ev.Error, "host was started again") || took > time.Second {
 		t.Errorf("a chat got %q, %q after %s", ev.Type, ev.Error, took)
 	}
-	if ev, took := ask(submitReq{TaskWork: true}); ev.Type != "error" || took < backAfter || took > 3*backAfter {
-		t.Errorf("a long task's step got %q, %q after %s", ev.Type, ev.Error, took)
+	for what, req := range map[string]submitReq{"a long task's step": {TaskWork: true}, "a job for another computer": {NotHere: true}} {
+		if ev, took := ask(req); ev.Type != "error" || took < backAfter || took > 3*backAfter {
+			t.Errorf("%s got %q, %q after %s", what, ev.Type, ev.Error, took)
+		}
+	}
+	start := time.Now()
+	_, _, err := r.app.runHeadStep(context.Background(), assetMaker{Device: "lap"}, "paints", []byte(`{}`), func(string, float64) {})
+	if took := time.Since(start); err == nil || took < backAfter || took > 3*backAfter {
+		t.Errorf("a picture for a game got %v after %s", err, took)
 	}
 }
 

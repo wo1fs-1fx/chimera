@@ -115,8 +115,8 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 					stepID(id)
 				}
 				final := a.followStep(ctx, c, id, emit)
-				if req.TaskWork && final.Error == stepLost { // a long task tries it again, once the computers are back too
-					_ = rest(ctx, backAfter)
+				if (req.TaskWork || req.NotHere) && final.Error == stepLost {
+					_ = rest(ctx, backAfter) // Chimera tries such a one again itself: once the computers are back too
 				}
 				return final
 			}
