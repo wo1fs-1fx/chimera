@@ -158,5 +158,11 @@ func TestLockedFiles(t *testing.T) {
 	if u, err := x.a.undos().undo(context.Background(), x.ts.lastUndo); err != nil || u.Back != 2 {
 		t.Fatalf("undone: %+v %v", u, err)
 	}
+	// Written over or changed, it says the same, not that macOS keeps Chimera out of the folder.
+	for name, args := range map[string]string{"write_file": `{"path": "contract.txt", "content": "torn", "mode": "replace"}`, "edit_file": `{"path": "contract.txt", "old_string": "signed", "new_string": "torn"}`} {
+		if res, _, bad, _ := x.call(name, args); !bad || !strings.Contains(res, " The person can unlock it: in the Finder, Get Info.") || strings.Contains(res, "System Settings") || x.read(chatHome+"/contract.txt") != "signed" {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
 	x.have(chatHome, "a.txt", "contract.txt", "notes.md")
 }

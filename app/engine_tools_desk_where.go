@@ -1040,9 +1040,15 @@ func realPath(p string) (real string, missing []string) {
 }
 
 // macDoor is what a person does when macOS itself keeps Chimera out of a folder: it says "not permitted" where a
-// file's own permissions say "denied".
+// file's own permissions say "denied". It says so of a locked file too.
 func macDoor(full string, err error) string {
-	if runtime.GOOS == "darwin" && errors.Is(err, syscall.EPERM) && macAsksToo(full) {
+	if runtime.GOOS != "darwin" || !errors.Is(err, syscall.EPERM) {
+		return ""
+	}
+	if st, err := os.Lstat(full); err == nil && isLocked(st) {
+		return " The person can unlock it: in the Finder, Get Info."
+	}
+	if macAsksToo(full) {
 		return " macOS itself keeps Chimera out: the person can let it in under System Settings, Privacy & Security, Files and Folders."
 	}
 	return ""

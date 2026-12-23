@@ -641,7 +641,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 			err = writeReal(dst, data, 0o644)
 		}
 		if err != nil {
-			skipped = append(skipped, fmt.Sprintf("`%s` (%s)", m.rel, err))
+			skipped = append(skipped, fmt.Sprintf("`%s` (%s)", m.rel, osWords(err)))
 			continue
 		}
 		bytes += m.size
