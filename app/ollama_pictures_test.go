@@ -475,6 +475,30 @@ func TestOnePictureWithBestAvailableMayGoToAHead(t *testing.T) {
 	if _, chats, _ := o.last(); chats != 0 {
 		t.Fatalf("a model was asked too: %d chats", chats)
 	}
+
+	// The message changed, or its reply written again after Chimera was closed on the Head's work: with its picture to the
+	// Head as before, or to a model that sees it, whichever the words are for.
+	zero := 0
+	again := func(what string, req chatReq, head bool) {
+		t.Helper()
+		req.SessionID = s.ID
+		gen, err := a.gens.Start(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ = a.sessions.Get(s.ID)
+		if r := s.Messages[1]; len(s.Messages) != 2 || (r.Plugin == "mesh") != head || !head && (r.Content != "ok" || s.Messages[0].Attached[0].Seen.Sum == "") {
+			t.Fatalf("%s: %+v", what, r)
+		}
+	}
+	again("changed a little", chatReq{Message: "make a small 3D model of this", EditAt: &zero}, true)
+	a.sessions.Update(s.ID, func(s *Session) { s.Messages[1] = SessionMessage{Role: "assistant", Status: "pending", GenID: "gone"} })
+	again("written again", chatReq{Regenerate: true}, true)
+	again("changed to words for a model", chatReq{Message: "build a website with this as its hero picture", EditAt: &zero}, false)
+	again("written again by a model", chatReq{Regenerate: true}, false)
+	again("and changed back", chatReq{Message: "make a 3D model of this", EditAt: &zero}, true)
+
 	gen, err = a.gens.Start(chatReq{Message: "build a website with this as its hero picture", Attachments: []chatAttachment{up("hero.png", pic)}})
 	if err != nil {
 		t.Fatal(err)
