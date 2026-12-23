@@ -33,7 +33,7 @@ const live = {
   // used, when the window was left, and what the page before this one left.
   newer: "", tried: "", turn: 0, touched: 0, left: 0, leaving: false, back: null, given: null,
   // loads: numbers that came while the Network page didn't show; what the mouse is at: a chat being dragged, the
-  // computer's own file dialog, a button held down, and when it last moved over the chat list; late, a draw that waits.
+  // computer's own file dialog, a button held down, and when it last moved over a list; late, a draw that waits.
   loads: false, dragging: false, picking: false, pressed: 0, over: 0, late: 0,
 };
 const liveRemote = () => document.documentElement.classList.contains("remote"); // a phone (phone.js)
@@ -57,8 +57,7 @@ function connectStream() {
   }
   addEventListener("pointerdown", () => { live.pressed = Date.now(); }, true);
   for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { live.pressed = 0; }, true);
-  const tree = $("#chat-tree");
-  if (tree) tree.addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
+  for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = Date.now(); }, { passive: true });
   live.day = new Date().toDateString();
   liveConnect();
   if (document.hidden) liveSight();
@@ -158,6 +157,8 @@ function liveRest() {
 // A button that's drawn again between press and release loses its click, so what comes by itself waits for the
 // release (a moment at most: a browser doesn't always tell of one, on a scroll bar say).
 const livePressed = () => !!live.pressed && Date.now() - live.pressed < 1500;
+// Nor do a list's rows move while the mouse is on its way to one of them.
+const liveOver = () => Date.now() - live.over < 600;
 
 // ---------- the state ----------
 function liveState(st) {
@@ -211,13 +212,13 @@ function livePutLoads(devices, loads) {
 // on: it's on the screen now (what isn't is asked for as its page is opened); held: asking has to wait, for
 // something the person is in the middle of; ask: how; gap: the least time between two, in ms.
 const LIVE_ASK = {
-  list: { on: () => view === "chat", held: () => !!$(".rename") || live.dragging || !!$("#menu") || Date.now() - live.over < 600, ask: () => loadSessions(), gap: 700 }, // nor do its rows jump while the mouse is on its way to one
+  list: { on: () => view === "chat", held: () => !!$(".rename") || live.dragging || !!$("#menu") || liveOver(), ask: () => loadSessions(() => livePressed() || LIVE_ASK.list.held()), gap: 700 }, // an answer that was under way waits too
   open: { on: () => view === "chat" && !!chat.current, held: () => liveSending() || !!(live.wait && live.wait()), ask: () => syncOpenChat(), gap: 400 },
-  skills: { on: () => view === "library" || !!skillDlg, ask: () => loadSkills(), gap: 1000 },
-  styles: { on: () => view === "library", ask: () => loadStyles(), gap: 1000 },
-  docs: { on: () => view === "library" || view === "chat", ask: () => loadDocs(), gap: 900 },
-  shelf: { on: () => view === "library", ask: () => loadShelf(), gap: 700 },
-  library: { on: () => view === "library", ask: () => liveLibrary(), gap: 700 },
+  skills: { on: () => view === "library" || !!skillDlg, held: liveOver, ask: () => loadSkills(), gap: 1000 },
+  styles: { on: () => view === "library", held: liveOver, ask: () => loadStyles(), gap: 1000 },
+  docs: { on: () => view === "library" || view === "chat", held: liveOver, ask: () => loadDocs(), gap: 900 },
+  shelf: { on: () => view === "library", held: liveOver, ask: () => loadShelf(), gap: 700 },
+  library: { on: () => view === "library", held: liveOver, ask: () => liveLibrary(), gap: 700 },
   phones: { on: () => view === "settings" && !liveRemote(), ask: () => loadPhone(), gap: 700 },
   notes: { on: () => view === "chat", ask: () => liveNotes(), gap: 700 },
 };
@@ -686,7 +687,8 @@ function liveGive(left) {
   if (!left || !(Date.now() - left.at < 600000) || !left.chat) return;
   live.back = left;
   const p = $("#prompt"), c = left.chat;
-  if (!p.value) { p.value = left.text || ""; p.setSelectionRange(left.from || 0, left.to || 0); }
+  if (!p.value) p.value = left.text || "";
+  if (p.value === left.text) p.setSelectionRange(left.from, left.to);
   if (c.fresh || !c.id) Object.assign(chat, { fresh: !!c.fresh, folder: c.folder || "", group: c.group || "", noNotes: !!c.noNotes, docs: c.docs || [], noWeb: !!c.noWeb, vmcWanted: !!c.vmcWanted });
   else if (c.model) chatModels.set(c.id, c.model);
   chat.vmcPendingFor = left.pending || "";
@@ -698,7 +700,7 @@ function liveGive(left) {
   if (left.view && left.view !== view && $(`#view-${left.view}`)) setView(left.view);
   else if (view === "library") liveLibrary();
   if (view !== "chat") liveBackIn();
-  liveWordsBack(left.words || [], 0);
+  liveWordsBack(left.words || [], 0, view === "chat" ? "" : left.focus);
 }
 // The chat the page before had open, for enterChat, which opens the newest one otherwise.
 function liveChatBefore() {
@@ -736,23 +738,37 @@ async function liveBackIn() {
       if (!t) continue;
       t.setSelectionRange(e.from, e.to);
       if (s) { s.scrollTop = e.top; s.scrollLeft = e.left; }
-      if (!e.on) t.blur();
+      if (e.on) liveCaret(t, e.from, e.to); else t.blur();
     }
     if ((left.editing || []).length) $("#toast").classList.remove("show"); // "your changes are still here" goes without saying
     put();
     $("#to-bottom").hidden = !left.place;
   }
-  const p = $("#prompt"), on = left.focus && document.getElementById(left.focus);
-  if (p.value === left.text) p.setSelectionRange(left.from, left.to);
-  if (!(left.editing || []).some((e) => e.on)) (on || p).focus({ preventScroll: true });
+  if ((left.editing || []).some((e) => e.on)) return;
+  const p = $("#prompt"), on = (left.focus && document.getElementById(left.focus)) || p;
+  on.focus({ preventScroll: true });
+  if (on === p && p.value === left.text) liveCaret(p, left.from, left.to);
 }
-// The words of the page's other boxes (a search, a line for your memory), once each box is there.
-function liveWordsBack(words, n) {
+// A caret that was put back stays there till you type or click. A new window of the Mac app takes its page up once
+// all of it has come, and WebKit then moves the caret to the start.
+function liveCaret(box, from, to) {
+  const t = live.touched, words = box.value;
+  const hold = () => {
+    if (live.touched !== t || box.value !== words || document.activeElement !== box) { document.removeEventListener("selectionchange", hold); return; }
+    if (box.selectionStart !== from || box.selectionEnd !== to) box.setSelectionRange(from, to);
+  };
+  document.addEventListener("selectionchange", hold);
+  setTimeout(() => document.removeEventListener("selectionchange", hold), 20000);
+}
+// The words of the page's other boxes (a search, a line for your memory), once each box is there, and the focus in
+// the one that had it.
+function liveWordsBack(words, n, focus) {
   const rest = words.filter(([id, text]) => {
     const x = document.getElementById(id);
     if (!x) return true;
     if (!x.value) { x.value = text; x.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (id === focus && document.activeElement === document.body) x.focus({ preventScroll: true });
     return false;
   });
-  if (rest.length && n < 20) setTimeout(() => liveWordsBack(rest, n + 1), 250);
+  if (rest.length && n < 20) setTimeout(() => liveWordsBack(rest, n + 1, focus), 250);
 }
