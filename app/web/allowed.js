@@ -42,7 +42,7 @@ document.addEventListener("click", async (e) => {
   const here = e.target.closest("[data-allowed-here]"), s = here && railSess(), own = s && (s.allowed || [])[+here.dataset.allowedHere];
   if (own) {
     here.disabled = true;
-    try { await api("POST", "/api/grants/remove", { kind: own.kind, what: own.what, session: s.id }); } catch (err) { toast(err.message, true); }
+    try { await api("POST", "/api/grants/remove", { kind: own.kind, what: own.what, session: s.id }); } catch (err) { toast(err.message, true); here.disabled = false; }
     loadSessFields(s.id);
     return;
   }

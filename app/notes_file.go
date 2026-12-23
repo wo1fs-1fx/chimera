@@ -25,6 +25,7 @@ type notesFileView struct {
 	Exists bool   `json:"exists"`           // it's there now
 	Text   string `json:"text"`             // all of it, as it is on disk
 	Skip   string `json:"skip,omitempty"`   // why chats leave it out (planted words, can't be read)
+	Unread string `json:"unread,omitempty"` // it's there, but Chimera can't read it: it isn't written over then
 	Others string `json:"others,omitempty"` // a later name in the order that's also there, so not read
 }
 
@@ -57,15 +58,15 @@ func readNotesFile(folder string) (notesFileView, error) {
 	if !v.Exists {
 		return v, nil
 	}
+	var raw []byte
 	f, err := os.Open(filepath.Join(folder, v.Name))
-	if err != nil {
-		v.Skip = "Chimera couldn't read it."
-		return v, nil
+	if err == nil {
+		raw, err = io.ReadAll(io.LimitReader(f, notesFileMax+1))
+		f.Close()
 	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, notesFileMax+1))
 	if err != nil {
 		v.Skip = "Chimera couldn't read it."
+		v.Unread = "Chimera can't read " + v.Name + " there, so it leaves it alone. Its permissions may be why."
 		return v, nil
 	}
 	if len(raw) > notesFileMax {
@@ -91,6 +92,9 @@ func writeNotesFile(folder, text string) (notesFileView, error) {
 		return notesFileView{}, errors.New("the chat's folder isn't there")
 	}
 	name, exists, _ := notesFileIn(root)
+	if v, err := readNotesFile(root); err == nil && v.Unread != "" { // what's in it would be gone, and nobody saw it
+		return notesFileView{}, errors.New(v.Unread)
+	}
 	dst, err := saveTarget(root, name, false)
 	if err != nil {
 		return notesFileView{}, err

@@ -85,6 +85,23 @@ func TestTheFoldersNotesFileFromSession(t *testing.T) {
 		t.Fatalf("a file that isn't UTF-8: %d %s", code, b)
 	}
 
+	// Nor is one Chimera can't read, which would show as empty: it isn't written over either.
+	mine := filepath.Join(other, "AGENTS.md")
+	if err := os.Chmod(mine, 0); err != nil {
+		t.Fatal(err)
+	}
+	code, b = notesCall(t, srv, "GET", p2, nil)
+	if v := view(b); code != 200 || !v.Exists || v.Text != "" || !strings.HasPrefix(v.Unread, "Chimera can't read AGENTS.md there") {
+		t.Errorf("one it can't read: %d %+v", code, v)
+	}
+	if code, b = notesCall(t, srv, "PUT", p2, map[string]string{"text": "mine"}); code != 409 || !strings.Contains(string(b), "Chimera can't read AGENTS.md there") {
+		t.Errorf("writing over it: %d %s", code, b)
+	}
+	os.Chmod(mine, 0o600)
+	if got, _ := os.ReadFile(mine); string(got) != "Caf\xe9 Acme" {
+		t.Errorf("what was in it: %q", got)
+	}
+
 	if code, _ = notesCall(t, srv, "PUT", path, map[string]string{"text": strings.Repeat("x", notesFileMax+1)}); code != 409 {
 		t.Fatalf("over 100 KB: %d", code)
 	}

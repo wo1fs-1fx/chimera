@@ -735,6 +735,51 @@ def part_unsent(c, a, b, phone):
         w.sees("one reply, written again", "!chat.busy && %s.length === 2 && /A short answer/.test(%s)" % (MSGS, SAYS), 6, MSGS + ".map((x) => x.textContent.slice(0, 40))")
 
 
+# Chimera can't keep a change: its disk is full, say, or a phone's line has dropped.
+REFUSED = """window.__fetch = window.fetch; window.__asked = 0; window.fetch = (u, o) => { if (!o || !o.method || o.method === "GET") return window.__fetch(u, o); window.__asked++;
+  return Promise.resolve(new Response(JSON.stringify({ error: "The disk is full." }), { status: 507, headers: { "Content-Type": "application/json" } })); }; 0"""
+PRESSED = """(async () => {
+  const all = () => $$('%s input[type=checkbox]').filter((x) => !x.disabled && x.getClientRects().length), out = { pressed: 0, wrong: [] }, pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let i = 0; i < all().length; i++) {
+    const x = all()[i], was = x.checked, name = ((x.closest("label") || x.parentElement).textContent || x.id).trim().slice(0, 60), asked = __asked;
+    x.click(); await pause(350);
+    if (__asked === asked) { const y = all()[i]; if (y && y.checked !== was) { y.click(); await pause(60); } continue; } // one this page keeps for itself
+    out.pressed++;
+    const y = all()[i];
+    if (!y || y.checked !== was) out.wrong.push(name);
+  }
+  return out; })()"""
+
+
+def part_refused(c, a, b, phone):
+    """A change that isn't taken: every switch stands as it's saved, and a new chat's first message isn't lost."""
+    c.api("PATCH", "/api/sessions/older00004", {"tools_on": True})
+    b.chat("older00004")
+    b.eval("setRail(true); $$('#rail details').forEach((d) => { d.open = true; })")
+    b.soon("$('[data-tools-on]')")
+    b.eval(REFUSED)
+    for where, least, open_ in (("#rail", 4, "0"), ("#view-settings", 10, "setView('settings'); setAdvanced('settings', true)")):
+        b.eval(open_)
+        time.sleep(0.6)
+        got = b.eval(PRESSED % where, True)
+        check("each switch in %s that's refused goes back (%d)" % ("Session" if where == "#rail" else "Settings", got["pressed"]), got["pressed"] >= least and not got["wrong"], got)
+    b.open("chat")
+    b.eval("newChat()")
+    b.say("The first words of a new chat")
+    b.sees("that it was refused", "%s.at(-1)._m.error && %s.length === 2" % (MSGS, MSGS))
+    b.open("settings")
+    time.sleep(0.4)
+    b.open("chat")
+    time.sleep(0.6)
+    b.keeps("a new chat's first message, though it was refused", "%s.length === 2 && %s[0].textContent.includes('The first words of a new chat')" % (MSGS, MSGS), MSGS + ".map((x) => x.textContent.slice(0, 60))")
+    b.eval("window.fetch = window.__fetch; %s[0].querySelector('[data-msg-act=edit]').click(); 0" % MSGS)
+    b.sees("a box to change it in", "$('#messages .edit-form textarea').value === 'The first words of a new chat'")
+    b.eval("$('#messages .edit-form [data-edit-cancel]').click(); 0")
+    b.sees("Write again under it", "$$('#messages [data-msg-act=regen]').some((x) => !x.hidden && x.getClientRects().length)")
+    b.eval("%s.at(-1).querySelector('[data-msg-act=regen]').click(); 0" % MSGS)
+    b.sees("its answer", "!chat.busy && chat.current && %s.length === 2 && /answer to: The first words/.test(%s)" % (MSGS, SAYS), 6, SAYS)
+
+
 def part_crowd(c, a, b, phone):
     """Four windows of one browser on a chat, then six. It has six connections for all of them: with one to each window,
     and a reply followed in each as well, nothing else would get through until it had ended."""
@@ -1239,7 +1284,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("refused", part_refused), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):

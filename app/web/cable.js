@@ -331,13 +331,13 @@ document.addEventListener("change", async (e) => {
   const lend = e.target.closest && e.target.closest("[data-cab-lend]");
   if (lend) {
     try { cab.view = await api("POST", "/api/cable/lend", { on: lend.checked }); renderCable(); }
-    catch (err) { toast(err.message, true); }
+    catch (err) { lend.checked = !lend.checked; toast(err.message, true); }
     return;
   }
   const opt = e.target.closest && e.target.closest("[data-cab-pair]");
   if (opt) {
     try { await api("PATCH", `/api/cable/pairs/${encodeURIComponent(opt.dataset.id)}`, { [opt.dataset.cabPair]: opt.checked }); await loadCable(); }
-    catch (err) { toast(err.message, true); }
+    catch (err) { opt.checked = !opt.checked; toast(err.message, true); }
   }
 });
 

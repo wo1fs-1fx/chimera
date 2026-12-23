@@ -1373,6 +1373,7 @@ async function saveSetting(el) {
     toast("Saved");
     if (S && now) S.settings = now;
   } catch (e) {
+    if (el.type === "checkbox") el.checked = !v; // it stands as it's saved
     toast(e.message, true);
   }
   if (!S) return;
@@ -3883,7 +3884,7 @@ function fillAssistant(el, m) {
     meta.innerHTML = `<span class="err">${esc(m.error || "Something went wrong.")}</span>`;
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
-    regen.hidden = !(lastAssistant(el) && !m.plugin && chat.current);
+    regen.hidden = !(lastAssistant(el) && !m.plugin && (chat.current || liveUnsaved(el)));
     syncChange(); // a reply that broke holds no page: Change it stays under the one before
     setSaveFiles(tools, m.content);
     fillRate(el, m);
@@ -4143,7 +4144,7 @@ function syncRegen() {
   const all = $$(".msg.assistant", $("#messages"));
   all.forEach((el, i) => {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
-    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && chat.current);
+    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (chat.current || liveUnsaved(el)));
   });
   syncChange();
 }
@@ -4639,8 +4640,9 @@ async function enterChat() {
   if (!skills.loaded) loadSkills().then(composeCalls); // the names / calls
   await loadSessions();
   await live.given; // what the page before this one left (live.js)
-  if (!chat.current && chat.sessions[0] && !chat.fresh) await openSession(liveChatBefore() || chat.sessions[0].id);
-  else if (!chat.current) { renderMessages(null); }
+  const unsent = !chat.current && $$("#messages > .msg.user").some(liveUnsaved); // a new chat's first message that couldn't be sent stays
+  if (!chat.current && !unsent && chat.sessions[0] && !chat.fresh) await openSession(liveChatBefore() || chat.sessions[0].id);
+  else if (!chat.current && !unsent) { renderMessages(null); }
   $("#prompt").focus();
   liveBackIn();
 }
@@ -5075,7 +5077,7 @@ function groupMenu(anchor, gid) {
     }),
     mi(`Delete the group and its ${plural(n, "chat")}`, async () => {
       if (!confirm(`Delete “${g.name}” and the ${plural(n, "chat")} in it? This can't be undone.`)) return;
-      try { const r = await api("DELETE", `/api/chat-groups/${gid}?chats=delete`); toast(`Deleted ${plural(r.deleted, "chat")}`); } catch (e) { toast(e.message, true); }
+      try { const r = await api("DELETE", `/api/chat-groups/${gid}?chats=delete`); toast(`Deleted ${plural(r.deleted, "chat")}`); } catch (e) { toast(e.message, true); loadSessions(); return; }
       if (chat.current && !chat.sessions.some((s) => s.id === chat.current && s.group !== gid)) { detachStream(); chat.current = chat.sess = null; renderMessages(null); }
       loadSessions();
     }, { danger: true, disabled: !n }),
@@ -5458,8 +5460,9 @@ async function editNotesFile() {
   const read = () => api("GET", `/api/sessions/${s.id}/notes-file`);
   let v; // as it is on the disk now: an editor may have changed it since Session read it
   try { v = await read(); } catch (e) { toast(e.message, true); return; }
-  if (chat.current !== s.id) return;
-  const box = document.createElement("div");
+  if (chat.current !== s.id || (notesFile.box && notesFile.box.isConnected)) return; // (pressed twice)
+  if (v.unread) { toast(v.unread, true); return; }
+  const box = notesFile.box = document.createElement("div");
   box.className = "overlay";
   box.innerHTML = `<div class="dialog notes-dialog" role="dialog" aria-modal="true" aria-labelledby="nf-title">
     <h2 class="dialog-title" id="nf-title">${esc(v.exists ? v.name : "CHIMERA.md")} in ${esc(folderName(s.folder))}</h2>
@@ -5871,7 +5874,7 @@ async function send(opts = {}) {
 
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
-  if (chat.busy || !chat.current || needsModel()) return;
+  if (chat.busy || (!chat.current && !liveUnsaved(el)) || needsModel()) return;
   const asked = el.previousElementSibling;
   if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
@@ -5896,12 +5899,13 @@ function sendUnsent(el, text) {
   if (!files) { send({ text, edits }); return; }
   ta.value = text;
   chat.files = files;
+  renderAttachments(); autosize(); composeCalls(); // seen there when it can't go as things are (another model is picked by now)
   send();
 }
 
 // Changes a message of yours and sends it again: what came after it goes.
 function editMessage(el) {
-  if (chat.busy || !chat.current) return;
+  if (chat.busy || (!chat.current && !liveUnsaved(el))) return;
   const m = el._m, idx = Number(el.dataset.index);
   const bubble = $(".bubble", el);
   if (!bubble || el.classList.contains("editing")) return;

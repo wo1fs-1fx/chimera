@@ -8,12 +8,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // A page of three replies: a.undos box in each, found by $ and $$ as the page's own do.
 const page = [];
 const reply = (m) => { const box = { hidden: true, innerHTML: "", isConnected: true }, el = { box, _m: m }; box.closest = () => el; page.push(el); return el; };
-let timers = [], sent = [], said = [], answers = {};
+let timers = [], sent = [], said = [], answers = {}, places = [];
 const ctx = vm.createContext({
   esc, chi: (name) => `<svg data-chi="${name}"></svg>`, toolLineHTML: (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>"),
-  $: (sel, el) => el.box, $$: () => page.map((el) => el.box), setHTML: (el, html) => { el.innerHTML = html; },
+  $: (sel, el) => (el ? el.box : {}), $$: () => page.map((el) => el.box), setHTML: (el, html) => { el.innerHTML = html; },
   setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: (i) => { if (i) timers[i - 1] = null; },
-  toast: (words, wrong) => said.push([words, !!wrong]),
+  toast: (words, wrong) => said.push([words, !!wrong]), livePlace: () => { places.push("looked"); return () => places.push("kept"); },
   api: async (method, path, body) => { sent.push([method, path, body && body.id]); const a = answers[method]; if (a instanceof Error) throw a; return a; },
 });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nthis.fillUndos = fillUndos; this.undosIn = undosIn; this.undoClick = undoClick;", ctx);
@@ -37,6 +37,7 @@ const call = (undo, shown) => ({ name: "organize_files", args: {}, shown, undo }
   check("a line with Undo for the one that can be", !first.box.hidden && (html.match(/data-undo="u1"/g) || []).length === 1 && html.includes(">Undo</button>"), html);
   check("none for one that can't any more", !html.includes("u2") && !html.includes("Made a folder"));
   check("a file's name can't be markup", html.includes("<code>&lt;b&gt;.txt</code>") && !html.includes("<b>"), html);
+  check("the chat stays where it is as the line comes in", places.join() === "looked,kept", places.join());
   check("a reply that moved nothing shows nothing", other.box.hidden && other.box.innerHTML === "");
   ctx.fillUndos(first, first._m);
   check("drawn again, it doesn't ask again", !timers.filter(Boolean).length && sent.length === 1);

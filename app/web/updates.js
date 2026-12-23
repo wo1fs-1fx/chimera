@@ -110,5 +110,5 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("change", async (e) => {
   if (e.target.id !== "upd-take") return;
-  try { await api("POST", "/api/updates/take", { on: e.target.checked }); } catch (err) { toast(err.message, true); renderSettings(); }
+  try { await api("POST", "/api/updates/take", { on: e.target.checked }); } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });

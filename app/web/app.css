@@ -123,7 +123,7 @@ div.spaced:empty { height: 28px; }
 .ollama-status { margin: 0; display: flex; gap: 9px; align-items: baseline; }
 .ollama-status .led { transform: translateY(-1px); }
 .ollama-status.bad { color: var(--silver); }
-.ollama-sub { color: var(--pewter); font-size: 12.5px; margin: 4px 0 0 18px; }
+.ollama-sub { color: var(--pewter); font-size: 12.5px; margin: 4px 0 0 18px; overflow-wrap: anywhere; }
 .ollama-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .ollama-actions:empty { display: none; }
 

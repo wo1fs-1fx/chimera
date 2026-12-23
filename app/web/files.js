@@ -41,10 +41,12 @@ async function loadUndos() {
     undoState.open = new Set(s.open || []);
     undoState.undone = new Set(s.undone || []);
   } catch { return; } // the next reply asks again
+  const place = livePlace($("#messages")); // the chat stays at its end, or where it's being read, as they come in
   for (const box of $$(".undos")) {
     const el = box.closest(".msg");
     if (el && el._m) fillUndos(el, el._m);
   }
+  place();
 }
 
 async function undoClick(e) {

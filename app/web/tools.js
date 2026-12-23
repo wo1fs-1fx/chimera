@@ -77,7 +77,12 @@ async function setTools(on, last) {
     try {
       await api("PATCH", `/api/sessions/${encodeURIComponent(s.id)}`, { tools_on: on });
       if (!on) await loadSessFields(s.id); // what it starts with is as it was before
-    } catch (e) { s.tools_on = was; toast(e.message, true); }
+    } catch (e) {
+      s.tools_on = was;
+      const box = $("#rail-connectors");
+      if (box) box._html = ""; // drawn again as it stands, or the switch would stay as it was pressed
+      toast(e.message, true);
+    }
   } else chat.toolsHere = on;
   toolsChanged();
 }
