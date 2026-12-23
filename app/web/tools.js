@@ -49,11 +49,20 @@ function toolsSwitchHTML() {
   else if (t) {
     const who = esc(p.model ? shortModel(t.name) : `Best available, ${shortModel(t.name)} here,`);
     note = on ? `${who} can use the tools below. A page or a game you ask for still comes in the reply.`
-      : `${who} can then read and write files in this chat's folder${chatWeb() && !offline() && ((S.settings || {}).web_search || {}).on !== false ? ", run small scripts and look things up" : " and run small scripts"}. Anywhere else on this computer it asks you first.`;
+      : `${who} can then ${toolsMay((t.m.caps || []).includes("vision") ? v.see_names : v.names)}`;
     if (t.small) note += ` Small models often get this wrong: look at what it changed.`;
   }
   const off = !!p.device || !!(t && t.why) || !t; // it does nothing for the model picked, on or off
   return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. New chats start the way you last left it."><input type="checkbox" data-tools-on${on ? " checked" : ""}${off && !on ? " disabled" : ""}><span>Let it use this computer</span></label>${note ? `<p class="rail-note">${note}</p>` : ""}</div>`;
+}
+
+// What a model may do with these tools: in the chat's folder and on the web by itself, the rest once it has asked.
+function toolsMay(names) {
+  const has = (n) => (names || []).includes(n), web = chatWeb() && !offline() && ((S.settings || {}).web_search || {}).on !== false;
+  const list = (l, word) => { l = l.filter(Boolean); return l.length > 1 ? `${l.slice(0, -1).join(", ")} ${word} ${l[l.length - 1]}` : l[0]; };
+  const does = list([`${has("organize_files") ? "read, write, move and delete files" : "read and write files"} in this chat's folder`, has("run_script") && "run small scripts", web && has("web_search") && "look things up"], "and");
+  const asks = [has("run_command") && "runs commands", has("computer") && "opens apps", has("computer") && "reads your screen or clipboard"];
+  return `${does}. ${asks.some(Boolean) ? `It asks you before it ${list(["goes to other folders", ...asks], "or")}.` : "Anywhere else on this computer it asks you first."}`;
 }
 
 // setTools switches the open chat's tools, or those of the chat the next message makes. last: new chats start this
