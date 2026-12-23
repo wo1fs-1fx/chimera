@@ -64,7 +64,7 @@ func TestOddNamesDontStopTheOthers(t *testing.T) {
 		t.Errorf("%q, not %q, asked %d times: %s", got, want, len(asked), res)
 	}
 	// One that can't be made is told with the others, whether its name says so, its kind or what's in it.
-	b.put(chatHome+"/in/broken.docx", "not a Word file")
+	b.put(chatHome+"/in/broken.docx", "PK\x03\x04 and no more")
 	b.put(chatHome+"/in/things.zip", "PK\x03\x04")
 	b.put(chatHome+"/in/plan.pages", "x")
 	b.put(chatHome+"/in/CLAUDE.docx", doc)

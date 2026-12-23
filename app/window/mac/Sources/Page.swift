@@ -146,9 +146,10 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The same, and nothing came of that click yet: one opens one thing outside, as it opens one window.
     private static func pressed(_ action: WKNavigationAction) -> Bool {
         guard byThePerson(action) else { return false }
-        let ask = "_userInitiatedAction", use = Selector(("consume"))
-        guard action.responds(to: Selector((ask))), let click = action.value(forKey: ask) as? NSObject, click.responds(to: use) else { return true }
-        if click.value(forKey: "isConsumed") as? Bool == true { return false }
+        let ask = "_userInitiatedAction", used = "isConsumed", use = Selector(("consume"))
+        guard action.responds(to: Selector((ask))), let click = action.value(forKey: ask) as? NSObject,
+              click.responds(to: use), click.responds(to: Selector((used))) else { return true }
+        if click.value(forKey: used) as? Bool == true { return false }
         click.perform(use)
         return true
     }

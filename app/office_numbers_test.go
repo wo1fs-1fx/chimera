@@ -59,20 +59,20 @@ func TestWholeNumbersWithPoints(t *testing.T) {
 // A model forgets the quotes around $1,200.00: the two halves are one number again where the headings say so, and
 // where they don't it's told which row has too many.
 func TestANumberItsOwnCommaParted(t *testing.T) {
-	for _, c := range [][2]string{
-		{"Item,Cost\nRent,$1,200.00\nFood,$350.50\nTotal,=SUM(B2:B3)\n", "Item,Cost|Rent,1200|Food,350.5|Total,1550.5|[1 formula: B4 =SUM(B2:B3)]"},
-		{"City,People\nOmaha,486,051\nLincoln,291,082\nAda,5\n", "City,People|Omaha,486051|Lincoln,291082|Ada,5"},
-		{"Item,In,Out\nRent,$1,200.00,$2,000\nFood,5,6\n", "Item,In,Out|Rent,1200,2000|Food,5,6"},
-		{"Item,Cost\nLand,-$1,250,000\n", "Item,Cost|Land,-1250000"},
-		{"Item,Cost,Left\nLand,$1,200,300\n", "Item,Cost,Left|Land,1200,300"}, // the one with money goes on
-		{"Item,Cost,Months,All\nRent,$1,200,12,=B2*C2\n", "Item,Cost,Months,All|Rent,1200,12,14400|[1 formula: D2 =B2*C2]"},
+	for _, c := range [][3]string{
+		{"Item,Cost\nRent,$1,200.00\nFood,$350.50\nTotal,=SUM(B2:B3)\n", "Item,Cost|Rent,1200|Food,350.5|Total,1550.5|[1 formula: B4 =SUM(B2:B3)]", "$1,200.00 in row 2"},
+		{"City,People\nOmaha,486,051\nLincoln,291,082\nAda,5\n", "City,People|Omaha,486051|Lincoln,291082|Ada,5", "486,051 in row 2"},
+		{"Item,In,Out\nRent,$1,200.00,$2,000\nFood,5,6\n", "Item,In,Out|Rent,1200,2000|Food,5,6", "$1,200.00 in row 2"},
+		{"Item,Cost\nLand,-$1,250,000\n", "Item,Cost|Land,-1250000", "-$1,250,000 in row 2"},
+		{"Item,Cost,Left\nLand,$1,200,300\n", "Item,Cost,Left|Land,1200,300", "$1,200 in row 2"}, // the one with money goes on
+		{"Item,Cost,Months,All\nRent,$1,200,12,=B2*C2\n", "Item,Cost,Months,All|Rent,1200,12,14400|[1 formula: D2 =B2*C2]", "$1,200 in row 2"},
 	} {
 		d := madeOf(t, ".xlsx", c[0], "")
 		x, err := docOf(t, "a.xlsx", d.data)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Join(x.lines[1:], "|"); got != c[1] || strings.Contains(strings.Join(d.notes, " "), "headings") {
+		if got := strings.Join(x.lines[1:], "|"); got != c[1] || !strings.Contains(strings.Join(d.notes, " "), " more cells than there are headings, so ") || !strings.Contains(strings.Join(d.notes, " "), c[2]+" is one number") {
 			t.Errorf("%q: %s, not %s (%q)", c[0], got, c[1], d.notes)
 		}
 	}

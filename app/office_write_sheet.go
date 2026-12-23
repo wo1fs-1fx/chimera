@@ -33,6 +33,8 @@ type madeSheet struct {
 	rows [][]madeCell
 	head bool // its first row names the columns
 	mark byte // what parted its cells: a CSV's comma, | in Markdown, 0 in JSON
+
+	joined []string // each row's first number that joinThousands put together: "$1,200.00 in row 2"
 }
 
 // madeCell is a cell: what's written, and what it is.
@@ -330,6 +332,9 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 		tables, words := tablesIn(p.lines)
 		if tables == nil {
 			s := madeSheet{name: p.name, rows: csvRows(text), mark: csvComma(text)}
+			if s.mark == ',' {
+				s.joined = joinThousands(s.rows)
+			}
 			if p.name == "" && len(parts) > 1 && !wide(s.rows) { // words over the sheets
 				left = true
 				continue
@@ -461,13 +466,7 @@ func filledCell(shown string) madeCell {
 
 // csvRows reads CSV, with commas, tabs or semicolons, and forgives what a model leaves out: the quotes around a
 // formula with commas in it, or those inside one.
-func csvRows(text string) [][]madeCell {
-	rows := csvCells(text, cellOf)
-	if csvComma(text) == ',' {
-		joinThousands(rows)
-	}
-	return rows
-}
+func csvRows(text string) [][]madeCell { return csvCells(text, cellOf) }
 
 var (
 	thousandsRe = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[-+−]?[1-9]\d{0,2}$`)
@@ -476,11 +475,12 @@ var (
 )
 
 // joinThousands puts a number together again that its own commas parted: $1,200.00 without quotes around it is two
-// cells, and its row has one more than there are headings. Only where it can be meant in one way.
-func joinThousands(rows [][]madeCell) {
+// cells, and its row has one more than there are headings. Only where it can be meant in one way; the model is told,
+// since it may have left out a heading and not the quotes.
+func joinThousands(rows [][]madeCell) (joined []string) {
 	at := slices.IndexFunc(rows, func(r []madeCell) bool { return len(r) > 0 })
 	if at < 0 || len(rows[at]) < 2 {
-		return
+		return nil
 	}
 	for n := at + 1; n < len(rows); n++ {
 		r := rows[n]
@@ -516,8 +516,10 @@ func joinThousands(rows [][]madeCell) {
 		}
 		if !countsOnItself(r, n) {
 			rows[n] = r
+			joined = append(joined, fmt.Sprintf("%s in row %d", r[all[0]].text, n+1))
 		}
 	}
+	return joined
 }
 
 // countsOnItself says whether a formula of the row goes over its own cell or one to the right: its cells moved, so
@@ -539,6 +541,12 @@ func countsOnItself(r []madeCell, n int) bool {
 // tooManyCells is what a model hears of a row with more cells than the headings, which a comma without quotes makes.
 func tooManyCells(sheets []madeSheet) string {
 	for _, s := range sheets {
+		switch n := len(s.joined); {
+		case n == 1:
+			return "A row had more cells than there are headings, so " + s.joined[0] + " is one number: put quotes around a number with a comma in it"
+		case n > 1:
+			return fmt.Sprintf("%d rows had more cells than there are headings, so what's like %s is one number: put quotes around a number with a comma in it", n, s.joined[0])
+		}
 		if s.mark != ',' || !s.head {
 			continue
 		}
