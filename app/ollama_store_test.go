@@ -662,6 +662,134 @@ func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
 	gone(t, "the one that hung", p)
 }
 
+// A reply is asked of one that hangs, before anybody has missed it: another is started for it. And one that hangs in
+// the middle of a reply doesn't have that wait for ever.
+func TestAReplyDoesntWaitForAnOllamaThatHangs(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ownStartWait = 6 * time.Second
+	o.ollama.check()
+	if err := o.ollama.wake(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(what string, emit func(genEvent)) genEvent {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return o.runLocalPrompt(ctx, submitReq{Messages: []ChatMessage{{Role: "user", Content: what}}, NeedCtx: 100, Model: "tiny:1b"}, "", emit)
+	}
+	p, _ := o.lastPID(t)
+	_ = syscall.Kill(p, syscall.SIGSTOP)
+	defer syscall.Kill(p, syscall.SIGKILL)
+	if ev := ask("hello", func(genEvent) {}); ev.Type != "done" || o.starts() != 2 {
+		t.Fatalf("asked while it hangs: %+v, %d starts", ev, o.starts())
+	}
+
+	go o.ollama.loop()
+	q, _ := o.lastPID(t)
+	defer syscall.Kill(q, syscall.SIGKILL)
+	ev := ask("slowly please", func(ev genEvent) {
+		if ev.Type == "delta" {
+			_ = syscall.Kill(q, syscall.SIGSTOP)
+		}
+	})
+	if ev.Type != "error" || ev.Error != "Ollama ended the reply early" {
+		t.Fatalf("it hung in the middle: %+v", ev)
+	}
+	longWait(t, "another", func() bool { return o.ours() && o.starts() == 3 })
+
+	// One that's only too busy to say its version is known by the words that go on coming.
+	ollamaUse.last.Store(0)
+	ollamaUse.word.Store(0)
+	_, _ = countedBody{io.NopCloser(strings.NewReader("word")), func() {}}.Read(make([]byte, 4))
+	if s := ollamaSilentFor(); s > time.Minute {
+		t.Errorf("a word came, and it's said to be silent for %s", s)
+	}
+}
+
+// Somebody closes their Ollama and writes a message at once, before Chimera has looked again.
+func TestAnOllamaThatWasJustClosedIsMissedAtOnce(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := &http.Server{Handler: fakeOllamaAnswers("0.41.0", "tiny:1b")}
+	go theirs.Serve(ln)
+	o.ollama.check()
+	if !o.running() || o.ours() {
+		t.Fatalf("theirs: %+v", o.ollama.State())
+	}
+	theirs.Close()
+	ev := o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(genEvent) {})
+	if ev.Type != "done" || !o.ours() {
+		t.Fatalf("%+v, %+v", ev, o.ollama.State())
+	}
+}
+
+// Another address is set that nothing answers at, while other programs still use Chimera's own: it's left to them for
+// a while and then stopped, not taken for one that hangs.
+func TestOneWhoseAddressWasLeftIsntStartedAgain(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	old := portClients
+	t.Cleanup(func() { portClients = old })
+	var theirs atomic.Int32
+	theirs.Store(1)
+	portClients = func(string, int) int { return int(theirs.Load()) }
+	ownStartWait = 3 * time.Second // a third of this without an answer is taken for a hang
+	go o.ollama.loop()
+	longWait(t, "Chimera's own", o.ours)
+	p, _ := o.lastPID(t)
+	o.updateConfig(func(c *Config) { c.OllamaURL = "http://127.0.0.1:1" })
+	o.ollama.SetURL("http://127.0.0.1:1")
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		o.ollama.Kick()
+		if !alive(p) || o.starts() != 1 {
+			t.Fatalf("taken from who used it: running %v, %d starts", alive(p), o.starts())
+		}
+	}
+	theirs.Store(0)
+	o.ollama.Kick()
+	gone(t, "Chimera's own", p)
+	time.Sleep(300 * time.Millisecond)
+	if o.starts() != 1 {
+		t.Errorf("%d starts", o.starts())
+	}
+}
+
+// A server that can't be ended (a drive that's gone holds it) doesn't keep Chimera from quitting, and a folder of models
+// on such a drive is still the one that was chosen.
+func TestADriveThatsGoneHoldsNobody(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	ownStopWait = 200 * time.Millisecond
+	cmd := exec.Command("/bin/sleep", "60")
+	newProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	o.b.mu.Lock()
+	o.b.proc = &ownServer{cmd: cmd, up: true, exited: make(chan struct{})} // its end never comes
+	o.b.mu.Unlock()
+	quit := make(chan struct{})
+	go func() { o.b.stop(); close(quit) }()
+	select {
+	case <-quit:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Chimera can't quit")
+	}
+
+	wait, there, answer := ownStoreWait, storeThere, make(chan struct{})
+	defer func() { ownStoreWait, storeThere = wait, there; close(answer) }()
+	storeThere = func(string) bool { <-answer; return false }
+	ownStoreWait = 100 * time.Millisecond
+	if got := ownStore(ollamaAppSettings{Models: "/Volumes/Away/models"}); got != "/Volumes/Away/models" {
+		t.Errorf("the folder on it: %q", got)
+	}
+}
+
 // The settings of Ollama's own app, with the files beside them that it leaves open, and without.
 func TestOllamasSettingsAreReadHoweverTheyWereLeft(t *testing.T) {
 	if runtime.GOOS != "darwin" {

@@ -239,7 +239,7 @@ var (
 // tend is called after each of the monitor's looks: it starts one when there's none, and minds the
 // one it started.
 func (b *builtinOllama) tend() {
-	up := b.mon.Running()
+	up, allowed := b.mon.Running(), b.allowed()
 	b.mu.Lock()
 	p, t, quitting := b.proc, b.turn, b.quitting
 	loading := b.getting == "download"
@@ -248,7 +248,7 @@ func (b *builtinOllama) tend() {
 	} else if b.downAt.IsZero() {
 		b.downAt = time.Now()
 	}
-	hangs := !up && p != nil && p.up && time.Since(b.downAt) > ownStartWait/3
+	hangs := !up && allowed && p != nil && p.up && time.Since(b.downAt) > ownStartWait/3 // else mind stops it
 	b.mu.Unlock()
 	b.theirsAnswers(up && p == nil)
 	switch {
@@ -256,7 +256,8 @@ func (b *builtinOllama) tend() {
 		log.Printf("ollama: another Ollama answers now, so Chimera's own isn't downloaded any further")
 		t.cancel() // what it has of it is kept
 	case quitting || t != nil:
-	case hangs && ollamaIdleFor() > ownIdle: // nothing waits for it, so nothing else would have it started again (bring)
+	case hangs && (ollamaIdleFor() > ownIdle || ollamaSilentFor() > ownStartWait):
+		// Nothing waits for it, so nothing else would have it started again (bring); or what does would wait for ever.
 		b.begin(false)
 	case p != nil:
 		b.mind(p)
@@ -707,7 +708,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return errOllamaSlow{fmt.Sprintf("it wasn't ready after %s%s", ownStartWait, driveWords(b.storeInUse()))}
+	return errOllamaSlow{fmt.Sprintf("it wasn't ready after %s%s", durWords(ownStartWait), driveWords(b.storeInUse()))}
 }
 
 // Why a start failed that says nothing of the program that was started.
@@ -733,7 +734,8 @@ func (rt ollamaRuntime) words() string {
 
 // driveWords is what may hold up a start when the models are on an external drive.
 func driveWords(store string) string {
-	if runtime.GOOS == "darwin" && strings.HasPrefix(realDir(store), "/Volumes/") {
+	at, _ := inTime(ownStoreWait, func() string { return realDir(store) })
+	if runtime.GOOS == "darwin" && strings.HasPrefix(firstOf(at, store), "/Volumes/") {
 		return " (its models are on an external drive: if macOS asks whether Chimera may access it, click Allow)"
 	}
 	return ""
@@ -834,7 +836,11 @@ func (b *builtinOllama) stopServer(p *ownServer, why string) {
 	case <-time.After(ownStopWait):
 		killGroup(p.cmd)
 	}
-	<-p.exited
+	select {
+	case <-p.exited:
+	case <-time.After(ownStopWait): // it's held by a drive that's gone, say, and goes once the system lets it
+		log.Printf("ollama: %s was ended and isn't gone yet", p.rt.words())
+	}
 }
 
 // endTree stops a server and the programs its models run in, on Windows: ending the server alone, which
@@ -1335,6 +1341,7 @@ var ollamaUse struct {
 	gate sync.RWMutex // held while one that nothing uses is stopped: what would use it waits for that
 	now  atomic.Int64
 	last atomic.Int64 // when one last began or ended, in Unix nanoseconds
+	word atomic.Int64 // when something last came back for one
 }
 
 // ollamaWanted says that something is about to use Ollama, which isn't idle from here on.
@@ -1354,6 +1361,11 @@ func ollamaIdleFor() time.Duration {
 		return 24 * time.Hour
 	}
 	return time.Since(time.Unix(0, last))
+}
+
+// ollamaSilentFor is how long nothing has come back for what uses it.
+func ollamaSilentFor() time.Duration {
+	return time.Since(time.Unix(0, max(ollamaUse.last.Load(), ollamaUse.word.Load())))
 }
 
 // countedTransport passes requests on, and counts those that use Ollama until their answer is read.
@@ -1391,6 +1403,9 @@ type countedBody struct {
 
 func (c countedBody) Read(p []byte) (int, error) {
 	n, err := c.ReadCloser.Read(p)
+	if n > 0 {
+		ollamaUse.word.Store(time.Now().UnixNano())
+	}
 	if err != nil {
 		c.over()
 	}

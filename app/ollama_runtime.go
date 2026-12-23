@@ -659,12 +659,16 @@ func ownStore(app ollamaAppSettings) string {
 		return d
 	}
 	if app.Models != "" {
-		if st, err := os.Stat(app.Models); err == nil && st.IsDir() {
+		there, known := inTime(ownStoreWait, func() bool { return storeThere(app.Models) })
+		if there || !known { // a network drive that's gone doesn't say
 			return app.Models
 		}
 	}
 	return ""
 }
+
+// storeThere is isDir; tests stand in a drive that doesn't answer.
+var storeThere = isDir
 
 // storeDirs are the folders Ollama's models may be in on this computer, the likeliest first.
 func storeDirs() []string {
