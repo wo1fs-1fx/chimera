@@ -205,7 +205,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         silent = !yes
         PageWaits.mark(silent)
         if yes {
-            if let question { window?.endSheet(question.window, returnCode: .cancel) }
+            if let question { question.window.sheetParent?.endSheet(question.window, returnCode: .cancel) }
         } else {
             Log.note("the page doesn't answer")
             askToStop(in: 3)
@@ -261,6 +261,9 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         mayLeave()
         leaving = true
     }
+
+    /// Whether a window is this one, the one WebKit made for a game that fills the screen, or a sheet on either.
+    func has(_ other: NSWindow) -> Bool { [window, page.window].contains { $0 != nil && ($0 === other || $0 === other.sheetParent) } }
 
     /// Runs something in the page ("" when it can't).
     func run(_ script: String, then: ((Any?) -> Void)? = nil) {
@@ -343,7 +346,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     /// Takes the window off the screen: out of full screen first, since one put away in it leaves an empty black space
     /// behind. A part of a page that fills the screen (a game) goes back into it.
     func putAway(then: @escaping () -> Void = {}) {
-        page.closeAllMediaPresentations {}
+        page.closeAllMediaPresentations(completionHandler: nil)  // nil: WebKit would keep a closure without holding it, and call it when it's gone
         guard let window else { return then() }
         guard window.styleMask.contains(.fullScreen) else {
             window.orderOut(nil)
