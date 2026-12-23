@@ -3111,6 +3111,9 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Lock()
 	e, ok := m.getLocked(id)
 	if !ok {
+		e, ok = m.engines[id] // taken off the list while its server ran: that still stops
+	}
+	if !ok {
 		m.mu.Unlock()
 		return
 	}

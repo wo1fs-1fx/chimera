@@ -3566,9 +3566,10 @@ function askAnswer(text) {
   return nl < 0 ? "" : text.slice(nl + 2);
 }
 
-// askWho is who an ask_computer call went to, from its line ("Asked FX4's qwen4: …").
+// askWho is who an ask_computer call went to, from its line ("Asked FX4's qwen4: …"); nobody, when the chat has
+// no such tool ("Asked for a tool this chat doesn't have: ask_computer").
 function askWho(c) {
-  const who = (c.shown || "").match(/^Asked (.+?): /);
+  const who = (c.shown || "").match(/^Asked (?!for a tool )(.+?): /);
   const w = who ? who[1] : helperArgs(c).computer || "another computer", ap = w.indexOf("'s ");
   return { who: w, device: ap > 0 ? w.slice(0, ap) : w, model: ap > 0 ? w.slice(ap + 3) : "" };
 }
@@ -5281,7 +5282,7 @@ function railFiles() {
       const a = c.args || {};
       if (c.name === "search_files") { searched.push({ text: a.text || "", path: a.path || "", err: c.error }); continue; }
       if (c.name === "list_files" && a.name) { searched.push({ text: a.name, path: a.path || "", err: c.error }); continue; } // files looked for by name
-      if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked /, ""), err: c.error }); continue; }
+      if (c.name === "ask_computer") { asked.push({ line: (c.shown || "").replace(/^Asked (for a tool .*)?/, ""), err: c.error }); continue; }
       // Files jobs on other computers wrote into the folder (start_jobs), kept on the call that first knew of them.
       for (const p of Object.keys(c.saved || {})) wrote.set(`saved:${p}`, c.name === "organize_files" ? { p, verb: "moved", said: "Moved here", n: 1 } : { p, verb: "another computer", said: "Written by a job on another computer", n: 1 });
       if (c.name === "start_jobs") { asked.push({ line: (c.shown || "").replace(/^Handed (.*) to your other computers: /, "$1: "), err: c.error }); continue; }
@@ -5294,7 +5295,9 @@ function railFiles() {
         const into = c.name === "write_file" || c.name === "edit_file" ? wrote : tried;
         const verb = c.name === "write_file" ? ({ replace: "replaced", append: "added to" }[a.mode] || "wrote") : c.name === "edit_file" ? "changed" : c.name === "run_script" ? "ran" : "checked";
         const said = String(c.shown || "").replace(/^[^`]*`[^`]*`:?\s*/, "").replace(/^\(|\)$/g, "");
-        into.set(`${verb}:${p}`, { p, verb, said, err: c.error, n: ((into.get(`${verb}:${p}`) || {}).n || 0) + 1 });
+        const was = into.get(`${verb}:${p}`), kept = into === wrote && was && !was.err;
+        if (kept && c.error) continue; // an edit that missed, after others that worked
+        into.set(`${verb}:${p}`, { p, verb, said, err: c.error, n: ((kept || into === tried) && was ? was.n : 0) + 1 });
         continue;
       }
       const verb = { read_file: "read", look_at: c.picture ? "saw" : "looked at", list_files: "listed" }[c.name]; // saw: shown the picture itself
@@ -5324,7 +5327,7 @@ function railFiles() {
   const name = (p) => `<span class="nm" title="${esc(p)}"><bdi>${esc(p)}</bdi></span>`;
   const list = (rows, more) => `<ul class="rail-list">${rows.slice(0, RAIL_ROWS).join("")}${rows.length > RAIL_ROWS ? `<li class="more"><span></span><span>and ${fmtNum(rows.length - RAIL_ROWS)} more${more || ""}</span></li>` : ""}</ul>`;
   let h = "";
-  const FAILED = { wrote: "couldn't write", replaced: "couldn't replace", "added to": "couldn't add to", ran: "couldn't run", checked: "couldn't check", made: "couldn't make", downloaded: "couldn't download" };
+  const FAILED = { wrote: "couldn't write", replaced: "couldn't replace", "added to": "couldn't add to", changed: "couldn't change", ran: "couldn't run", checked: "couldn't check", made: "couldn't make", downloaded: "couldn't download" };
   const did = (map) => [...map.values()].map((x) => `<li${x.err ? ' class="off"' : ""} title="${esc(x.said)}">${badge(x.p)}${name(x.p || "?")}<span class="how">${esc(x.err ? FAILED[x.verb] : x.n > 1 ? `${x.verb} ${x.n}×` : x.verb)}</span></li>`);
   if (skillsUsed.size) {
     const rows = [...skillsUsed].map(([n, how]) => `<li${how === "couldn't read" ? ' class="off"' : ""}><span class="kind">${SKILL_ICON}</span><span class="nm"><button type="button" class="linkish" data-skill-open="${esc(n)}">${esc(n)}</button></span><span class="how">${esc(how)}</span></li>`);

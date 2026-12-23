@@ -171,6 +171,8 @@ const live = reply([{ name: "start_jobs", args: { jobs: [{ name: "terrain", task
   check(callHues(next).length === 2 && !callHues({ ...next, result: splitBack(next.result)[0] }).length, "the colors of those it brought back");
   const asks = helperRows({ role: "assistant", status: "done", rounds: [{ calls: [{ name: "ask_computer", args: { task: "Name it" }, result: "The answer from qwen4 on FX2 (12 tokens):\nNine Lamps" + splitBack(next.result)[1] }] }] });
   same([asks.jobs.length, asks.asks[0].answer], [2, "Nine Lamps"], "a question's answer without them");
+  const none = { name: "ask_computer", args: { task: "Name it" }, error: true, shown: "Asked for a tool this chat doesn't have: ask_computer", result: "There's no ask_computer in this chat: it couldn't work here when the chat began." };
+  same([helperRows({ role: "assistant", status: "done", rounds: [{ calls: [none] }] }).asks[0].device, callHues(none)], ["another computer", []], "a tool the chat hasn't got isn't a computer's name");
   same(helperRows({ role: "assistant", status: "pending", _jobs: "Your other computers: proofread on FX1", rounds: [] }).jobs.map((j) => [j.name, j.task]), [["proofread", "Reading the pages' words through for what doesn't agree."]], "a reader no round has yet");
 }
 same(helperRows(live).jobs.map((j) => [j.name, j.state, j.device]), [["terrain", "done", "FX2"], ["hud", "running", "FX1"], ["late", "waiting", ""]], "the live line, a job it names that no round has yet included");
