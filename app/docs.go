@@ -412,14 +412,18 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 	away := func(src, p string, err error) {
 		why, was := awayWhy(p, err), filesUnder(oldFiles, p)
 		if why == "" || len(was) == 0 {
-			skip(p, firstOf(why, "it isn't there any more"))
+			why = firstOf(why, "it isn't there any more")
+			if in := letIn(p, err); in != "" {
+				why += "." + in
+			}
+			skip(p, why)
 			return
 		}
 		for _, f := range was {
 			kept[f] = true
 			add(src, f)
 		}
-		keptNotes = appendNew(keptNotes, why+", so what was indexed from it before is kept."+macDoor(p, err))
+		keptNotes = appendNew(keptNotes, why+", so what was indexed from it before is kept."+letIn(p, err))
 	}
 	for _, src := range c.Sources {
 		st, err := os.Stat(src)

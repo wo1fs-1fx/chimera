@@ -46,7 +46,18 @@ func awayWhy(p string, err error) string {
 	if err == nil || os.IsNotExist(err) {
 		return ""
 	}
+	if letIn(p, err) != "" {
+		return "macOS doesn't let Chimera read " + filepath.Base(p)
+	}
 	return "Chimera couldn't read " + filepath.Base(p) + " (" + osWords(err) + ")"
+}
+
+// letIn is what to do about p when it's macOS itself that keeps Chimera out of it ("" otherwise).
+func letIn(p string, err error) string {
+	if macDoor(p, err) == "" {
+		return ""
+	}
+	return " Let it in under System Settings, Privacy & Security, Files and Folders."
 }
 
 // filesUnder is which of the files an index has are p or in it, in order.

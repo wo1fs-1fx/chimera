@@ -816,7 +816,7 @@ func (a *App) readTop(ctx context.Context, picked []webResult, terms map[string]
 // kept to this computer stays off the internet too) and web search switched off in Settings go as
 // they are, without a note.
 func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []ChatMessage, req chatReq) ([]ChatMessage, int) {
-	if len(history) == 0 || req.Regenerate || req.Offline || !g.app.webOn() {
+	if len(history) == 0 || req.Regenerate && !req.unanswered || req.Offline || !g.app.webOn() {
 		return history, 0
 	}
 	sess, err := g.app.sessions.Get(gen.sessionID)
