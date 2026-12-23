@@ -864,13 +864,27 @@ A model that barely fits in a computer's memory spills onto the CPU, slows to a 
 <details>
 <summary><b>Where Chimera keeps things</b></summary>
 
-Settings, chats, the log (`chimera.log`), measured model speeds (`perf.json`), your engines (`engines.json`) and, on the host, the pool's ledger (`hub.json`) and library (`library.json`) are in Chimera's data folder (**Settings → App → Data folder → Open folder**):
+Nearly everything is in Chimera's data folder (**Settings → App → Data folder → Open folder**):
 
 - Mac: `~/Library/Application Support/Chimera`
 - Windows: `%AppData%\Chimera`
 - Linux: `~/.config/Chimera`
 
-A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another.
+| In it | What that is |
+|---|---|
+| `sessions` | Your chats, with the pictures and files that belong to them. |
+| `config.json`, `memory.json`, `page-settings.json` | Your settings, Chimera's memory of you, and how your windows are set up. |
+| `grants.json`, `actions.jsonl` | What models may do without asking, and what they did outside their chats' folders. |
+| `write-history`, `file-undo.json` | Earlier versions of files a model changed, and what **Undo** can still put back. |
+| `skills`, `styles`, `shelf`, `docs`, `plugins` | Your skills, styles, the shelf's 3D models, the index of your documents, and the Heads you installed. |
+| `engines.json`, `big-models.json`, `models` | Engines you listed yourself, and the big models Chimera downloaded to this computer's own drive. One on another drive is in a folder there. |
+| `hub.json`, `library.json` | On the host: the pool's ledger and its library. |
+| `ollama`, `inferssd`, `chrome`, `python`, `llama.cpp`, `tools` | Programs Chimera unpacked or downloaded for itself. |
+| `updates` | Newer versions of Chimera on their way to your other computers. |
+| `command-cache`, `pdf`, `page-checks` | Caches. With Chimera closed you can delete them; they come back when they're needed. |
+| `chimera.log` | The log. |
+
+Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or the folder you set), the picture and 3D tools are in `~/chimera-tools`, and a chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat title>` unless you pick another.
 
 **Ports:** `7470` is Chimera's window (only reachable from the same computer; it falls back to 7471 to 7474 if taken). `7480` is the hub (only open on the host). `7479` (UDP) is how computers on the same Wi-Fi find the host.
 
@@ -880,7 +894,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 **Privacy.** The pool is open and unencrypted. The host can see prompts, and anyone you let in can too. Rating a reply, up or down, also copies your message and the reply to the host ([what a rating copies](#the-library)). That's fine for friends, and not for anything sensitive. A reply written **Offline** (**Session → Model**) is rated on your computer only, and nothing is copied; one written Offline with Chimera 1.1.0 or older isn't marked as such, so rating it still copies it. Three things to know about Offline: going on in the same chat with **Hydra 1.0** sends the whole chat to the computer that answers, its Offline part too; a model run with a [cable pair](#two-computers-joined-by-a-cable) runs partly on the Mac at the other end of the cable; and Ollama's cloud models run on Ollama's servers wherever you pick them. Chimera joins an open pool it finds on your Wi-Fi by itself, so check the pool's name on the **Network** tab, and use it with people and networks you trust. (**Settings → Network → Leave network** leaves a pool.) Encrypting traffic and hiding prompts from the host is something we're working on.
 
-**What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. An engine is yours alone unless you share it: Chimera starts the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run.
+**What runs on your computer.** *When you lend,* prompts run on your Ollama models, and the pool can send words and pictures to a Head you installed yourself. The pool never sends code for your computer to run. (A host can choose to test-run library scripts in a sandbox; it's off unless they turn it on.) *When you start a long task with Keep going until done,* the Blender or Python script that came back runs on your own computer, in a sandbox with no network and your home folder hidden. Models on other people's computers helped write it, which is why it's sandboxed; you can turn that check off in **Settings → Lending**. *When a model may use your computer,* it asks first, in Chimera's own words, before it touches anything outside its chat's folder, runs a command, saves a download or opens something (see [What models can do on your computer](#what-models-can-do-on-your-computer)). Scripts and commands run in a sandbox that can change only the chat's folder, where Chimera can make one. Models on other computers never get these tools. An engine is yours alone unless you share it: Chimera starts the big model you downloaded, or the command you wrote in `engines.json`, and the pool uses it only once you share it, sending it chats as words, with no tools and nothing to run. *Programs Chimera brings* (Ollama, InferSSD, ComfyUI, a browser for checks and the like) come from their makers' own pages, are checked against the sums built into Chimera, and answer only on this computer. *Updates* from the host are installed only when they're signed with the key your Chimera was built with ([how](#from-one-computer-to-all-the-others)).
 
 **Heads and the sandbox.**
 
