@@ -486,6 +486,7 @@ type toolSet struct {
 	answered                      AskAnswer
 	asking                        string
 	downloads, messages, reminded int
+	openings                      int // things computer opened in this reply
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
 	noWeb, inOllama bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)

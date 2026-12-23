@@ -157,7 +157,25 @@ func (d desk) powershell(ctx context.Context, in, script string, vars map[string
 
 // ---------- opening ----------
 
-// open opens a file, a folder or a link with the system's own opener, in the app the person has for it.
+// openFile opens a file or a folder in the app the person has for it, whose name it gives where it's known. On a Mac the
+// window program settles the app first and gives it the file, so one that's swapped for something that runs in that
+// moment (by a server a command left running, say) is still only a document.
+func (d desk) openFile(ctx context.Context, full string) (in string, err error) {
+	if d.os == "darwin" {
+		if got, ok := d.app.shell.askDesk(ctx, "open", shellSays{Text: full}); ok {
+			switch {
+			case got.OK:
+				return got.Text, nil
+			case got.Why == "runs":
+				return "", fmt.Errorf("it opens in %s, which would run it. The person can open it themselves if they trust it", got.Text)
+			}
+			return "", errors.New(got.Why)
+		}
+	}
+	return "", d.open(ctx, full)
+}
+
+// open opens a file, a folder or a link with the system's own opener.
 func (d desk) open(ctx context.Context, what string) error {
 	switch d.os {
 	case "darwin":
@@ -364,7 +382,10 @@ func lettersApart(a, b string) int {
 		row[0] = i
 		for j := 1; j <= len(y); j++ {
 			was := row[j]
-			row[j] = min(row[j]+1, row[j-1]+1, last+map[bool]int{true: 0, false: 1}[x[i-1] == y[j-1]])
+			if x[i-1] != y[j-1] {
+				last++
+			}
+			row[j] = min(row[j]+1, row[j-1]+1, last)
 			last = was
 		}
 	}
@@ -381,13 +402,13 @@ func (d desk) openApp(ctx context.Context, a deskApp) error {
 		_, err := d.powershell(ctx, "", `Start-Process ("shell:AppsFolder\" + $env:CHIMERA_APP)`, map[string]string{"APP": a.at})
 		return err
 	}
-	if d.has("gtk-launch") != "" {
-		return d.launch(ctx, "gtk-launch", strings.TrimSuffix(filepath.Base(a.at), ".desktop"))
-	}
 	if d.has("gio") != "" {
 		return d.launch(ctx, "gio", "launch", a.at)
 	}
-	return errors.New("this computer has neither gtk-launch nor gio, which open apps on Linux")
+	if d.has("gtk-launch") != "" {
+		return d.launch(ctx, "gtk-launch", strings.TrimSuffix(filepath.Base(a.at), ".desktop"))
+	}
+	return errors.New("this computer has neither gio nor gtk-launch, which open apps on Linux")
 }
 
 // ---------- which apps are open ----------
@@ -854,12 +875,12 @@ type deskDid struct {
 	OK      bool     `json:"ok"`
 	Why     string   `json:"why"`   // notify: "off" (the person switched them off); else what went wrong
 	Holds   string   `json:"holds"` // the clipboard: text or picture (in the file it was told), files (Names), secret, shut, or nothing
-	Text    string   `json:"text"`  // the words in a picture; the app in front
+	Text    string   `json:"text"`  // the words in a picture; the app in front; the one a file opened in
 	Names   []string `json:"names"`
 	Windows []int    `json:"windows"`
 }
 
-// askDesk has the window program do something for the computer tool: notify, clipboard, apps (that are open), windows
+// askDesk has the window program do something for the computer tool: open (a file), notify, clipboard, apps (that are open), windows
 // (an app's, the one in front first), screen (whether macOS lets Chimera take pictures of it; Name "ask" has it ask
 // the person) or words (what a picture says). ok is false when there's no window program, or it doesn't answer.
 func (s *shellLine) askDesk(ctx context.Context, what string, m shellSays) (got deskDid, ok bool) {

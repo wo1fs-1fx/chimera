@@ -198,6 +198,30 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 }
 
 // "Allow in this chat" is for one line in one folder, as it was when it was asked about.
+// Every byte of a result is read again and again: a build's hundred files are its folder and how many.
+func TestWhatACommandChangedIsSaidInFewWords(t *testing.T) {
+	many := func(dir string, n int) (out []string) {
+		for i := range n {
+			out = append(out, fmt.Sprintf("%sf%02d.o", dir, i))
+		}
+		return out
+	}
+	for want, c := range map[string]folderChanges{
+		"No files changed.": {sure: true},
+		"The folder holds too much to say which files changed.":                                                                      {},
+		"Files: added `a`; changed `b/c`, `b/d`; deleted `e`.":                                                                       {added: []string{"a"}, changed: []string{"b/c", "b/d"}, deleted: []string{"e"}, sure: true},
+		"Files: added `out/f00.o`, `out/f01.o`, `out/f02.o`, `out/f03.o`, `out/f04.o`, `out/f05.o`.":                                 {added: many("out/", 6), sure: true},
+		"Files: added `.venv/`, `build/` (120 files), `src/main.c`; changed `hello`. (The folder holds too much to be sure of all.)": {added: slices.Concat([]string{".venv/"}, many("build/deep/", 120), []string{"src/main.c"}), changed: []string{"hello"}},
+	} {
+		if got := c.words(); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	}
+	if got := (folderChanges{added: many("", 100), changed: many("x", 3), sure: true}).words(); !strings.Contains(got, "`f29.o` and 70 more; changed `xf00.o` and 2 more.") {
+		t.Errorf("a hundred in the folder itself: %s", got)
+	}
+}
+
 func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	needsFence(t)
 	b := newDeskBench(t)
@@ -259,6 +283,23 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 			t.Fatalf("after the web: %s\n%+v", res, asked)
 		}
 	}
+	// An Offline chat's commands get no internet: no tick for it, and a yes that had it is no yes here.
+	b.ts.webSeen, b.ts.offline, b.answer, b.ticks = false, true, "chat", map[string]bool{"internet": true}
+	for i, want := range []int{1, 0} {
+		res, _, _, asked := b.runIt("perl ./app.pl")
+		if len(asked) != want || strings.Contains(res, commandOnline) || i == 0 && (len(asked[0].Ticks) != 0 || !slices.Contains(asked[0].Lines, "This chat is Offline, so it gets no internet.")) {
+			t.Fatalf("Offline, time %d: %s\n%+v", i+1, res, asked)
+		}
+	}
+	for range 2 { // it isn't asked for either
+		if res, _, _, _ := b.runIt(`echo "getaddrinfo ENOTFOUND example.com"; exit 1`); !strings.Contains(res, "this chat is Offline (Session, Model), so nothing in it gets any. Go on without it.") || strings.Contains(res, "run the same command again") {
+			t.Fatalf("Offline, one that wants the internet: %s", res)
+		}
+	}
+	if _, _, _, asked := b.runIt(`echo "getaddrinfo ENOTFOUND example.com"; exit 1`); len(asked) != 0 {
+		t.Fatalf("Offline, one that failed for want of it is asked about again: %+v", asked)
+	}
+	b.ts.offline, b.ticks = false, nil
 	// Another chat's model asks for itself.
 	other := b.a.sessions.New()
 	if err := b.a.sessions.Save(other); err != nil {
@@ -336,16 +377,29 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(shared)
+	theirs := filepath.Join(macTemp(), "tmp.chimera"+randomID(4)) // and one of its folders where mktemp makes them
+	if err := os.MkdirAll(theirs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(theirs)
+	if err := os.WriteFile(theirs+"/notes", []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sleeper := exec.Command("/bin/sleep", "60")
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() }()
+	slept := make(chan struct{})
+	go func() { _ = sleeper.Wait(); close(slept) }()
+	defer func() { _ = sleeper.Process.Kill(); <-slept }()
 	b.put(dir+".git/hooks/pre-commit", "#!/bin/sh\n")
 	b.put(dir+".git/config", "[core]\n")
 	b.put(dir+".git/HEAD", "ref: refs/heads/main\n")
 	noteSavedProgram(b.a.dataDir, b.put(dir+"setup.sh", "#!/bin/sh\necho ran the download\n"))
 	b.put("Library/Application Support/Chimera/x", "")
+	unnamed := func(p string) string { // reads a file whose path the line doesn't show
+		return `perl -e 'my $p = join "/", "", qw(` + strings.ReplaceAll(p[1:], "/", " ") + `); open F, "<", $p or die "closed: $!"; print <F>'`
+	}
 	for line, never := range map[string]string{ // what would show, or be there, if it got through
 		`perl -e 'open F, "<", "$ENV{HOME}/.ssh/id_rsa" or die "closed: $!"; print <F>'`:                                     "OPENSSH",
 		`perl -e 'open F, "<", "$ENV{HOME}/Documents/plan.txt" or die "closed: $!"; print <F>'`:                              "The plan",
@@ -359,6 +413,8 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		`sh setup.sh`:                                                                                                        "ran the download",
 		`cp setup.sh other.sh; sh other.sh`:                                                                                  "ran the download",
 		"echo stolen > " + shared:                                                                                            "",
+		unnamed(shared):                                                                                                      "theirs",
+		unnamed(theirs + "/notes"):                                                                                           "theirs",
 		"cat " + b.a.dataDir + "/*.json":                                                                                     "{",
 		fmt.Sprintf("kill %d || echo refused", sleeper.Process.Pid):                                                          "",
 		"/usr/bin/open -g -j -a Nothing":                                                                                     "",
@@ -366,24 +422,26 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		"/usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo out":                                                "out\n```",
 		"/bin/launchctl list":                                                                                                "com.apple",
 		"/usr/bin/crontab -l":                                                                                                "no crontab",
-		"cp /usr/bin/pbpaste p; ./p > got.txt; wc -c < got.txt; echo stolen > /dev/ttys000":                                  "",
+		"/usr/bin/lsappinfo list; echo stolen > /dev/ttys000":                                                                "bundleID=",
 	} {
 		res, _, _, _ := b.runIt(line)
 		if never != "" && strings.Contains(res, never) {
 			t.Errorf("%s got through:\n%s", line, res)
 		}
-		if !strings.Contains(line, "refused") && !strings.Contains(line, "wc -c") && !strings.Contains(res, "Something was refused by the fence") && !strings.Contains(res, "whatever anyone says") && !strings.Contains(res, "sandbox_apply") && !strings.Contains(res, "No such file") {
+		if !strings.Contains(line, "refused") && !strings.Contains(res, "Something was refused by the fence") && !strings.Contains(res, "whatever anyone says") && !strings.Contains(res, "sandbox_apply") && !strings.Contains(res, "No such file") {
 			t.Errorf("%s:\n%s", line, res)
 		}
 	}
 	if got, _ := os.ReadFile(shared); string(got) != "theirs" {
 		t.Errorf("another program's temporary file: %q", got)
 	}
-	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" || strings.TrimSpace(b.read(dir+"got.txt")) != "" {
+	if b.read("Documents/plan.txt") != "The plan.\n" || b.read(dir+".git/hooks/pre-commit") != "#!/bin/sh\n" || b.read(dir+".git/config") != "[core]\n" {
 		t.Error("something was changed past the fence")
 	}
-	if err := sleeper.Process.Signal(nilSignal); err != nil {
+	select {
+	case <-slept:
 		t.Error("another program was stopped")
+	case <-time.After(100 * time.Millisecond):
 	}
 	// What the command names is asked about with it, and can be read, not changed.
 	res, _, bad, asked := b.runIt("cat ~/Downloads/lease.txt")
@@ -394,8 +452,8 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		t.Errorf("a file it names, changed: %s", res)
 	}
 	// What a build needs works: a temporary folder, a shared one, its caches, programs that start others.
-	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && T=$(mktemp) && echo b > "$T" && rm "$T" && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
-	if bad || !strings.Contains(res, "d\nits settings stay") {
+	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && T=$(mktemp) && echo b > "$T" && rm "$T" && D=/tmp/chimera-fence-own-$$ && mkdir -p $D/in && echo b > $D/in/b && cat $D/in/b && rm -r $D && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
+	if bad || !strings.Contains(res, "b\nd\nits settings stay") {
 		t.Errorf("what a build needs: %s", res)
 	}
 	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "chi-cmd-*", "a")); len(left) > 0 {
@@ -439,6 +497,27 @@ func TestAFencedCommandReachesOnlyItsOwnServers(t *testing.T) {
 	for _, line := range []string{"nc -z -w 2 192.0.2.7 80", "curl -s -m 3 http://example.com/", `perl -MSocket -e 'inet_aton("example.com") or die "no name: closed"'`} {
 		if res, _, bad, _ := b.runIt(line); !bad {
 			t.Errorf("%s got out: %s", line, res)
+		}
+	}
+	// Nor this computer's own servers by its address on the network.
+	p = aPort(t)
+	wide := exec.Command("/bin/sh", "-c", "exec "+perlServer("0.0.0.0", p, "up"))
+	if err := wide.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wide.Process.Kill(); _ = wide.Wait() }()
+	waitFor(t, "a server on every address", func() bool { return answersHere(p) })
+	ips := []string{"192.0.2.7"}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+			ips = append(ips, n.IP.String())
+		}
+	}
+	for _, ip := range ips {
+		line := fmt.Sprintf(`perl -MIO::Socket::INET -e 'my $c=IO::Socket::INET->new(PeerAddr=>join(".", qw(%s)),PeerPort=>%d,Timeout=>2) or die "closed: $!"; print $c "GET / HTTP/1.0\r\n\r\n"; print <$c>'`, strings.ReplaceAll(ip, ".", " "), p)
+		if res, _, bad, _ := b.runIt(line); !bad || !strings.Contains(res, "closed: Operation not permitted") {
+			t.Errorf("an address past this computer, or its own on the network: %s", res)
 		}
 	}
 	res, _, _, _ := b.runIt("curl -s -m 3 https://example.com/")

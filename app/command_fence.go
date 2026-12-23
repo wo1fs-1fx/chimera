@@ -26,6 +26,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // cmdFence is what one command may do.
@@ -177,13 +179,19 @@ func (f cmdFence) macProfile() string {
 	rule("allow file-read-metadata", "subpath", homes, "")
 	rule("deny file-read*", "subpath", f.shut, "")
 	mine := uniquePaths([]string{f.folder, f.tmp, f.cache})
-	rule("allow file-read*", "subpath", uniquePaths(append(slices.Clone(f.reads), mine...)), ` (regex #"^/private/tmp/[^/]*$") (regex #"^/private/var/folders/[^/]+/[^/]+/T/(tmp\.|xcrun_db)")`)
+	reads := uniquePaths(append(slices.Clone(f.reads), mine...))
+	shared := ` (regex #"^/private/tmp/") (regex #"^/private/var/folders/[^/]+/[^/]+/T/(tmp\.|xcrun_db)")` // mktemp's, whatever TMPDIR says
+	rule("allow file-read*", "subpath", reads, shared)
 	rule("allow file-read-metadata", "literal", ancestors(mine), "")
+	b.WriteString("\n(deny file-write*)")
+	rule("allow file-write*", "subpath", mine, ` (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/fd/") (literal "/dev/dtracehelper")`+shared)
+	if theirs := append(thereAlready("/private/tmp", ""), thereAlready(macTemp(), "tmp.")...); len(theirs) > 0 { // other programs' things in there
+		rule("deny file-read-data file-read-xattr file-write*", "subpath", theirs, "")
+		rule("allow file-read*", "subpath", reads, "")
+		rule("allow file-write*", "subpath", mine, "")
+	}
 	rule("deny file-read*", "subpath", shutInside(f.shut, append(slices.Clone(f.reads), f.folder)), "") // a private place in a folder it reads
 	rule("deny file-read* file-write* process-exec*", "literal", f.noRun, "")
-	b.WriteString("\n(deny file-write*)")
-	rule("allow file-write*", "subpath", mine, ` (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/fd/") (literal "/dev/dtracehelper") (regex #"^/private/tmp/") (regex #"^/private/var/folders/[^/]+/[^/]+/T/(tmp\.|xcrun_db)")`)
-	rule("deny file-write*", "subpath", thereAlready("/private/tmp", f.tmp, f.folder), "") // other programs'
 	rule("deny file-write*", "subpath", uniquePaths(append(slices.Clone(f.keep), shutInside(f.shut, []string{f.folder})...)), "")
 
 	// What programs can have others do for them.
@@ -232,24 +240,31 @@ func shutInside(shut, dirs []string) (out []string) {
 	return out
 }
 
-// thereAlready is what a folder everyone's programs share holds as the command starts: a command makes files of
-// its own there and changes nobody else's. Its own folders aren't in the list, nor what they're in.
-func thereAlready(dir string, not ...string) (out []string) {
+// thereAlready is what a folder everyone's programs share holds as the command starts, of the names that begin with
+// first: a command makes files of its own there, and reads and changes nobody else's.
+func thereAlready(dir, first string) (out []string) {
 	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if err != nil || dir == "" {
 		return nil
 	}
-	if len(entries) > 2000 {
-		return []string{dir}
-	}
 	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		if !slices.ContainsFunc(not, func(n string) bool { return n != "" && inDir(p, resolved(n)) }) {
-			out = append(out, p)
+		if strings.HasPrefix(e.Name(), first) {
+			out = append(out, filepath.Join(dir, e.Name()))
 		}
+	}
+	if len(out) > 2000 {
+		return []string{dir}
 	}
 	return out
 }
+
+// macTemp is the folder macOS gives this person's programs for their temporary files.
+var macTemp = sync.OnceValue(func() string {
+	if p := strings.TrimSpace(runOut(3*time.Second, "/usr/bin/getconf", "DARWIN_USER_TEMP_DIR")); p != "" {
+		return resolved(p)
+	}
+	return ""
+})
 
 // ---------- Linux ----------
 
