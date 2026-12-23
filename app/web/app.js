@@ -8478,8 +8478,8 @@ function docCard(c) {
   let state = "";
   if (running) state = j.phase === "numbering" ? `Numbering its passages: ${fmtNum(j.done)} of ${fmtNum(j.total)}…` : j.phase === "saving" ? "Saving…" : `Reading ${fmtNum(j.done)} of ${plural(j.total, "file")}${j.file ? `: ${esc(j.file)}` : ""}…`;
   else if (j && j.phase === "failed") state = `<span class="err">Indexing failed: ${esc(j.error)}</span>`;
-  else if (j && j.phase === "stopped") state = "Stopped: what was indexed before is kept.";
   const indexed = c.indexed && !c.indexed.startsWith("0001");
+  if (!running && j && j.phase === "stopped") state = indexed ? "Stopped: what was indexed before is kept." : "Stopped.";
   const facts = indexed ? `${plural(c.files, "file")} · ${plural(c.passages, "passage")} · indexed ${ago(c.indexed)}${c.model ? "" : " · words only"}` : "Not indexed yet";
   const skipped = c.skips ? `<details class="docs-skipped"><summary>${plural(c.skips, "file")} left out</summary><ul>${(c.skipped || []).map((s) => `<li><span class="mono">${esc(homePath(s.path))}</span>: ${esc(s.why)}</li>`).join("")}${c.skips > (c.skipped || []).length ? `<li>and ${fmtNum(c.skips - (c.skipped || []).length)} more</li>` : ""}</ul></details>` : "";
   return `<div class="docs-card" data-doc="${esc(c.id)}">
