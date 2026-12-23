@@ -125,7 +125,7 @@ type generation struct {
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
 	kept       bool         // finished, and in its chat (saveResult)
-	again      bool         // finished, but its chat couldn't be written: tried again until it can (saveResult)
+	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
@@ -318,6 +318,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.ToolsOn = req.ToolsOn
 	}
 	for _, m := range sess.Messages {
+		if gen := g.Get(m.GenID); m.Status == "pending" && gen != nil {
+			gen.mu.Lock()
+			why := gen.unsaved
+			gen.mu.Unlock()
+			if why != nil { // it's written, but not in the chat yet: the disk is full
+				return nil, why
+			}
+		}
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
 			return nil, errors.New("a reply is still being written in this chat")
 		}
@@ -1661,7 +1669,7 @@ var saveAgainIn = 5 * time.Second
 // disk) it's tried again until it can: a window has the reply from gen meanwhile, and quitting asks first (writing).
 func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	gen.mu.Lock()
-	again := gen.again
+	again := gen.unsaved != nil
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
 	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
@@ -1737,11 +1745,12 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 		log.Printf("saving chat %s: %v", gen.sessionID, err)
 	}
 	gen.mu.Lock()
-	gen.again = notWritten(err) && !errors.Is(err, os.ErrNotExist)
-	gen.kept = !gen.again
-	if gen.again {
+	gen.unsaved = nil
+	if notWritten(err) && !errors.Is(err, os.ErrNotExist) {
+		gen.unsaved = err
 		time.AfterFunc(saveAgainIn, func() { g.saveResult(gen, then...) })
 	}
+	gen.kept = gen.unsaved == nil
 	gen.mu.Unlock()
 	g.app.notify()
 }

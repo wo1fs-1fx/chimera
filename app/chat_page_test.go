@@ -92,8 +92,11 @@ func TestAReplyWaitsForADiskThatTakesIt(t *testing.T) {
 	stop := gen.cancelFn
 	gen.mu.Unlock()
 	stop()
-	waitFor(t, "its end", func() bool { gen.mu.Lock(); defer gen.mu.Unlock(); return gen.again })
+	waitFor(t, "its end", func() bool { gen.mu.Lock(); defer gen.mu.Unlock(); return gen.unsaved != nil })
 	time.Sleep(3 * saveAgainIn)
+	if _, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Message: "and then?", Model: "qwen3:14b", Here: true}); err == nil || refusedWords(err) != "This chat couldn't be saved: its permissions don't let Chimera at it." {
+		t.Errorf("the next message is told %v", err)
+	}
 	if work := a.workNow().words(); len(work) != 1 || work[0] != "a reply is being written in “write on and on”" {
 		t.Errorf("not saved yet, and quitting would ask of %q", work)
 	}
