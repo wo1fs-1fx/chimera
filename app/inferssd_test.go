@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"image/color"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,6 +20,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +37,7 @@ type fakeModel struct {
 	Says    string `json:"says,omitempty"`    // it writes this and ends, before it's ready
 	Later   string `json:"later,omitempty"`   // or this, once it has been ready for a moment
 	Server  string `json:"server,omitempty"`  // and this into its server's own log
+	Refuses string `json:"refuses,omitempty"` // its server is up, and says this to every message
 	Facts   string `json:"facts,omitempty"`   // what it says of its headers
 	Leaves  string `json:"leaves,omitempty"`  // a program of its own, begun like this, stays when it ends and holds its lock on
 }
@@ -158,6 +162,14 @@ func TestFakeInferSSD(t *testing.T) {
 	if m.Says != "" {
 		say("%s", m.Says)
 		os.Exit(2)
+	}
+	if m.Refuses != "" {
+		_ = http.ListenAndServe("127.0.0.1:"+opt("--port"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/v1/") {
+				http.Error(w, m.Refuses, 400)
+			}
+		}))
+		os.Exit(1)
 	}
 	if m.Later != "" {
 		time.AfterFunc(1500*time.Millisecond, func() { say("%s", m.Later); os.Exit(2) })
@@ -320,9 +332,16 @@ func TestInferSSDIsUnpackedOnceAndHeldToItsList(t *testing.T) {
 	kept, held := make(chan string, 9), make(chan struct{})
 	outOfBackups = func(dir string) { kept <- dir; <-held } // macOS takes its time over this just after a restart
 	defer close(held)
+	free := freeBytesAt
+	defer func() { freeBytesAt = free }()
+	var meanwhile []workItem
+	freeBytesAt = func(string) int64 { meanwhile = a.underWayNow(); return 1e12 }
 	var lines []string
 	if err := p.Ready(ctx, sayTo(&lines)); err != nil {
 		t.Fatal(err)
+	}
+	if len(meanwhile) != 1 || len(a.underWayNow()) != 0 { // an update of Chimera waits for that
+		t.Errorf("what's under way as it's unpacked: %v, and after: %v", meanwhile, a.underWayNow())
 	}
 	if dir := <-kept; dir != p.root {
 		t.Errorf("kept out of the backups: %s", dir)
@@ -395,6 +414,42 @@ func TestInferSSDIsUnpackedOnceAndHeldToItsList(t *testing.T) {
 			t.Error("its folder isn't as it should be")
 		}
 	}
+
+	// One that's cut short later on is seen by its size.
+	if err := os.Truncate(file, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Ready(ctx, nil); err != nil || !sizeIs(file, 6) {
+		t.Errorf("a file cut short: %v, put right: %v", err, sizeIs(file, 6))
+	}
+	// Under a model that runs from it nothing is put right, and the person hears what to do.
+	addSSD(a, ssdModel{ID: "m", Name: "M", First: writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{}), Port: freePort(t), Context: 32768})
+	if err := a.engines.Start(ctx, "m", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Ready(ctx, nil); err == nil || !strings.Contains(err.Error(), "Stop the big model that's running, and try again") || fileExists(file) {
+		t.Errorf("while one runs: %v", err)
+	}
+	a.engines.Stop("m")
+	// Asked for several times at once, it's still unpacked once.
+	var all sync.WaitGroup
+	var count atomic.Int32
+	for range 6 {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			if err := p.Ready(ctx, func(string) { count.Add(1) }); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	all.Wait()
+	if count.Load() != 1 || !fileExists(file) {
+		t.Errorf("unpacked %d times, there: %v", count.Load(), fileExists(file))
+	}
 }
 
 func TestAPackThatIsntTheRightOneIsntUsed(t *testing.T) {
@@ -408,6 +463,32 @@ func TestAPackThatIsntTheRightOneIsntUsed(t *testing.T) {
 	b, err := os.ReadFile(p.pack())
 	if err != nil {
 		t.Fatal(err)
+	}
+	// One byte of a file is another, and then its list says so too.
+	in, name := t.TempDir(), "python/lib/some thing.py"
+	if out, err := exec.Command("/usr/bin/tar", "-xJf", p.pack(), "-C", in).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	pack := func() {
+		if out, err := exec.Command("/usr/bin/tar", "-cJf", p.pack(), "-C", in, ssdListName, "bin", "python", "licenses").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	put := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(in, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(name, "x = 3\n")
+	pack()
+	if err := p.Ready(context.Background(), nil); err == nil || !strings.HasSuffix(err.Error(), "what came with Chimera isn't whole: "+name+" isn't what it should be") {
+		t.Errorf("another byte: %v", err)
+	}
+	list, _ := os.ReadFile(filepath.Join(in, ssdListName))
+	put(ssdListName, strings.Replace(string(list), sumOf([]byte("x = 1\n")), sumOf([]byte("x = 3\n")), 1))
+	pack()
+	if err := p.Ready(context.Background(), nil); err == nil || !strings.HasSuffix(err.Error(), "what came with Chimera isn't whole: its list of files isn't the one it should have") {
+		t.Errorf("and another list: %v", err)
 	}
 	if err := os.WriteFile(p.pack(), b[:len(b)/2], 0o644); err != nil {
 		t.Fatal(err)
@@ -693,6 +774,14 @@ func TestABigModelTakesAPortNothingElseHas(t *testing.T) {
 			t.Fatalf("%s: %+v", id, final)
 		}
 	}
+	// Two that start at the same moment: neither listens yet as the other looks for its port.
+	was := p.ports
+	p.ports = map[string]int{}
+	three := p.takePort("three", 0)
+	if four := p.takePort("four", three); three == 0 || four == 0 || three == four {
+		t.Errorf("at the same moment: %d and %d", three, four)
+	}
+	p.ports = was
 	one, two := (&ssdEngine{p, "one"}).port(0), (&ssdEngine{p, "two"}).port(0)
 	if one == port || two == port || one == two {
 		t.Errorf("ports %d and %d, with %d taken", one, two, port)
@@ -755,6 +844,11 @@ func TestInferSSDsWordsForAPerson(t *testing.T) {
 			t.Errorf("%v\nnot %s", err, want)
 		}
 	}
+	// What its server refuses is told as it said it, with nothing about engines.json, which isn't how it got here.
+	addSSD(a, ssdModel{ID: "refuses", Name: "M", First: writeFakeModel(t, filepath.Join(dir, "refuses.gguf"), fakeModel{Refuses: "not like this"}), Port: freePort(t), Context: 65536})
+	if final := a.engines.RunWith(context.Background(), "refuses", []ChatMessage{{Role: "user", Content: "hello"}}, engineRun{}, func(genEvent) {}); final.Type != "error" || final.Error != "M said 400: not like this" {
+		t.Errorf("%+v", final)
+	}
 	// One that ends later says so on its card.
 	addSSD(a, ssdModel{ID: "later", Name: "M", First: writeFakeModel(t, filepath.Join(dir, "later.gguf"), fakeModel{Later: "error: Insufficient Memory (x)"}), Port: freePort(t), Context: 32768})
 	if err := a.engines.Start(context.Background(), "later", nil); err != nil {
@@ -771,6 +865,28 @@ func TestInferSSDsWordsForAPerson(t *testing.T) {
 	addSSD(a, ssdModel{ID: "no", Name: "M", First: writeFakeModel(t, filepath.Join(dir, "no.gguf"), fakeModel{Says: "no"}), Port: freePort(t), Context: 32768})
 	if err := a.engines.Start(context.Background(), "no", nil); err == nil || p.whole {
 		t.Errorf("after a start that failed (%v), they're read through again", err)
+	}
+}
+
+// What a start is busy with is in its log until its server has its settings: from then on it loads the model.
+func TestWhatABigModelsStartIsBusyWith(t *testing.T) {
+	log, s := filepath.Join(t.TempDir(), "m.log"), &ssdEngine{}
+	text := ""
+	for _, c := range [][2]string{
+		{"Starting API at http://127.0.0.1:8120/v1", ""},
+		{"inferssd launch: measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a minute or two)…"},
+		{"inferssd launch: CPU probe: ggml compute and DRAM read with 1,2,4 threads", "Getting it ready: measuring this computer, once (a minute or two)…"},
+		{"inferssd launch: measuring the model's decode steps with its draft head; later launches reuse the measurement", "Getting it ready: trying how fast it writes here, once (a minute or two)…"},
+		{`{"settings": "/x/settings.ssd", "telemetry": ""}`, ""},
+		{"load: something else", ""},
+	} {
+		text += c[0] + "\n"
+		if err := os.WriteFile(log, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.doing(log); got != c[1] {
+			t.Errorf("after %q: %q", c[0], got)
+		}
 	}
 }
 
@@ -951,7 +1067,8 @@ func quickEnds(t *testing.T, all, guard time.Duration) {
 // is, however like it.
 func TestTheGuardianOfAFullDriveIsEnded(t *testing.T) {
 	a, p := ssdApp(t)
-	quickEnds(t, 20*time.Second, 300*time.Millisecond)
+	quickEnds(t, 40*time.Second, 300*time.Millisecond)
+	t.Setenv("LC_ALL", "C") // as good as none, which is what an app opened from the Dock has: the folder's accent is still read
 	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
 	addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
 	python := filepath.Join(p.dir(), "python", "bin", "python3")
@@ -967,12 +1084,12 @@ func TestTheGuardianOfAFullDriveIsEnded(t *testing.T) {
 		leaveBehind(t, spare+"2", guard(python+"-not", "/Users/alex/inferssd", "m")...),                      // another InferSSD's run
 		leaveBehind(t, spare+"3", "/bin/look", guard(python, p.root, "m")[0], guard(python, p.root, "m")[6]), // one that only names them
 	}
-	s := newTalk()
+	s, began := newTalk(), time.Now()
 	if final := talk(context.Background(), a, "m", "hello", "", s); final.Type != "done" {
 		t.Fatalf("%+v %q", final, s.lines())
 	}
-	if pidAlive(mine.Process.Pid) {
-		t.Error("the guardian is still there")
+	if took := time.Since(began); pidAlive(mine.Process.Pid) || took > 20*time.Second {
+		t.Errorf("after %s, the guardian is still there: %v", took, pidAlive(mine.Process.Pid))
 	}
 	for i, o := range others {
 		if !pidAlive(o.Process.Pid) {
@@ -1183,9 +1300,19 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 			t.Errorf("%.1f GB a second", n)
 		}
 	}
-	if n := len(textLines(t, filepath.Join(p.root, "profiles.txt"))); n != 3 {
+	profiles := func() []string { return textLines(t, filepath.Join(p.root, "profiles.txt")) }
+	if n := len(profiles()); n != 3 {
 		t.Errorf("asked %d times", n)
 	}
+	later := time.Now().Add(time.Minute) // it has measured something new: asked again, with a file though it's a folder that's meant
+	if err := os.Chtimes(p.profile(), later, later); err != nil {
+		t.Fatal(err)
+	}
+	soon(t, "it to be asked again", func() bool { p.DriveSpeed(filepath.Dir(first)); return len(profiles()) > 3 })
+	if l := profiles()[3]; l != "profile --show --json --model "+p.program() {
+		t.Errorf("asked with %q", l)
+	}
+	soon(t, "its answer", func() bool { return p.DriveSpeed(first) == 13.5 })
 
 	// The page asks for folders too, and for ones that aren't there yet. The program would go through all of a
 	// folder it's given, a whole drive if that's what it is, so it's given a file there instead.
@@ -1210,11 +1337,26 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	}
 
 	// Nothing is measured while something works here, nor twice at once.
+	before := len(profiles())
 	a.charactersTurn <- struct{}{}
 	if err := p.Measure(context.Background(), first, nil); err != errSSDBusy {
 		t.Errorf("while something works: %v", err)
 	}
 	<-a.charactersTurn
+	p.measure = func() {} // one that's about to begin
+	if err := p.Measure(context.Background(), first, nil); err != errMeasuring {
+		t.Errorf("beside another: %v", err)
+	}
+	p.measure = nil
+	start := leaveBehind(t, p.profile()+".lock", "/a/model's/first/start")
+	if err := p.Measure(context.Background(), first, nil); err != errMeasuring {
+		t.Errorf("while a model's first start measures: %v", err)
+	}
+	_ = start.Process.Kill()
+	soon(t, "that one to end", func() bool { return !lockedBy(p.profile() + ".lock") })
+	if n := len(profiles()); n != before {
+		t.Errorf("the program was started for nothing: %q", profiles()[before:])
+	}
 	writeFakeModel(t, first, fakeModel{Measure: 60000})
 	done := make(chan error, 1)
 	begin := func(ctx context.Context) {
@@ -1254,8 +1396,12 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	// A model's start calls it off, and then measures itself what it needs.
 	addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
 	begin(context.Background())
-	if err := a.engines.Start(context.Background(), "m", nil); err != nil {
+	lines = nil
+	if err := a.engines.Start(context.Background(), "m", sayTo(&lines)); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "Waiting until this computer has been measured") { // it's gone before that's looked at
+		t.Errorf("%q", lines)
 	}
 	a.engines.Stop("m")
 	ended("a start", errSSDBusy)

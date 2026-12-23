@@ -94,6 +94,14 @@ func TestOnWindowsInferSSDIsDownloadedOnce(t *testing.T) {
 	if why := p.WhyNot(); why != "" || p.there() {
 		t.Fatalf("%q", why)
 	}
+	// With no room for it nothing is downloaded.
+	free := freeBytesAt
+	freeBytesAt = func(string) int64 { return 1_000_000 }
+	defer func() { freeBytesAt = free }()
+	if err := p.Ready(context.Background(), nil); err == nil || !strings.HasSuffix(err.Error(), "of free space, and this computer has 1 MB") || len(asked) != 0 {
+		t.Errorf("%v; asked for %q", err, asked)
+	}
+	freeBytesAt = free
 	// Stopped in the middle: what's there stays, and the next time goes on from it.
 	cut = 1_000_000
 	ctx, stop := context.WithCancel(context.Background())
