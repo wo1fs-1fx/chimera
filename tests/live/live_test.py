@@ -1014,6 +1014,10 @@ def part_phone(c, a, b, phone):
     n = p.eval("(/word(\\d+) *$/.exec(%s.trim()) || [0, 0])[1]" % SAYS)
     p.sees("the reply go on after its connection was away", "Number((/word(\\d+)[^\\d]*$/.exec(%s) || [0, 0])[1]) > %s + 5" % (SAYS, n), 4, SAYS + ".slice(-60)")
     p.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    p.call("Emulation.setDeviceMetricsOverride", {"width": 382, "height": 678, "deviceScaleFactor": 1, "mobile": True})
+    p.eval("setView('library'); openSkill('platformer')")
+    p.sees("a skill's page and its code to pick from", "$$('.sk-bar .seg button').length === 2")
+    check("each on a line of its own", p.eval("$$('.sk-bar .seg button').every((x) => x.getClientRects().length && x.offsetHeight < 45)"), p.eval("$$('.sk-bar .seg button').map((x) => x.offsetHeight)"))
     p.goto("about:blank")  # it's put away: from here on it doesn't listen either
 
 

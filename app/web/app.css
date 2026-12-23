@@ -1686,7 +1686,7 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .sk-main { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-height: 0; min-width: 0; }
 .sk-bar { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .sk-bar code { font: 12px var(--mono); color: var(--lead); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sk-bar .seg { margin-left: auto; }
+.sk-bar .seg { margin-left: auto; flex: none; }
 .sk-edit { width: 100%; height: 100%; min-height: 0; resize: none; font: 12.5px/1.5 var(--mono); tab-size: 2; white-space: pre; }
 .sk-play { min-height: 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--edge-soft); background: #0b0d10; display: grid; }
 .sk-play iframe { width: 100%; height: 100%; border: 0; background: #0b0d10; }
