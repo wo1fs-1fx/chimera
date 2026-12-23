@@ -4625,7 +4625,7 @@ async function loadSessions() {
   if (chat.current) {
     // The list's row, over what opening the chat loaded (its start, for the window line).
     const row = chat.sessions.find((s) => s.id === chat.current);
-    if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, ...row } : row;
+    if (row) chat.sess = chat.sess && chat.sess.id === row.id ? { ...chat.sess, group: "", folder: "", no_notes: false, ...row } : row; // a row leaves out what a chat hasn't got
     if (row && !chat.sess.loaded) loadSessFields(chat.current); // a chat its first message just made
   }
   if (chat.q) await runSearch(); else renderSessions();

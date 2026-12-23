@@ -560,6 +560,15 @@ def part_chat(c, a, b, phone):
     b.sees("a message changed, and what came after it gone", "%s.length === 4 && %s[2].textContent.includes('short ones') && %s.includes('A short answer')" % (MSGS, MSGS, SAYS),
            more="[%s.length, %s]" % (MSGS, SAYS))
     b.keeps("its words through it all", "$('#prompt').value === 'words of my own'")
+    # While files of its own go up, the chat itself is left alone. Its row in the list says where it belongs meanwhile.
+    gid = c.api("POST", "/api/chat-groups", {"name": "Sky"})["id"]
+    b.eval("chat.uploadCtl = new AbortController(); 0")
+    c.api("PATCH", "/api/sessions/moons00001", {"group": gid, "folder": os.path.join(c.work, "folder")})
+    b.sees("the group its chat was put in, and its folder", "chat.sess.group === '%s' && /folder$/.test(chat.sess.folder)" % gid, more="[chat.sess.group, chat.sess.folder]")
+    c.api("PATCH", "/api/sessions/moons00001", {"group": "", "folder": ""})
+    b.sees("that it was taken out again", "!chat.sess.group && !chat.sess.folder", more="[chat.sess.group, chat.sess.folder]")
+    b.eval("chat.uploadCtl = null; 0")
+    c.api("DELETE", "/api/chat-groups/" + gid)
     a.keeps("one of each message", MSGS + ".length === 4")
     # And after all that a chat reads as it does when it's opened anew.
     for w in (a, b):
