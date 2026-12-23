@@ -179,6 +179,15 @@ func comfyPackagesThere(dir string) bool {
 	return err == nil && strings.TrimSpace(string(b)) == comfyLockSum() && fileExists(pcVenvPython(dir))
 }
 
+// comfyTriedMark is the file that says this ComfyUI has started here once and worked. An install stopped after its
+// packages went in, as its models came, still owes that start.
+func comfyTriedMark(dir string) string { return filepath.Join(dir, "venv", ".chimera-tried") }
+
+func comfyTried(dir string) bool {
+	b, err := os.ReadFile(comfyTriedMark(dir))
+	return err == nil && strings.TrimSpace(string(b)) == comfyTree+" "+comfyLockSum()
+}
+
 // comfyNeed is what one of the two rows would still add.
 func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 	var n toolNeed
@@ -309,9 +318,10 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	if err := t.comfyModelFiles(ctx, comfyModels[id], p, r); err != nil {
 		return err
 	}
-	if !fresh || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
+	if id != "trellis" || !fresh && comfyTried(p.comfy) || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
 		return nil
 	}
+	_ = os.Remove(comfyTriedMark(p.comfy))
 	resume, err := c.pause(ctx, func(s string) { t.setPhase(r, s) })
 	if err != nil {
 		return err
@@ -326,7 +336,9 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case err == nil || strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
+	case err == nil:
+		return os.WriteFile(comfyTriedMark(p.comfy), []byte(comfyTree+" "+comfyLockSum()+"\n"), 0o644)
+	case strings.Contains(err.Error(), noSandboxNote): // the row says what it waits for (state "allow")
 		return nil
 	}
 	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through its packages again
