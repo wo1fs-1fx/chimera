@@ -62,7 +62,7 @@ func fillAny(v reflect.Value, seed *int, deep int) {
 			return
 		}
 		for i := range v.NumField() {
-			if v.Type().Field(i).IsExported() {
+			if f := v.Type().Field(i); f.IsExported() || f.Anonymous { // (an embedded struct's fields are written as its own)
 				fillAny(v.Field(i), seed, deep)
 			}
 		}
@@ -83,11 +83,6 @@ func travels[T any](t *testing.T) {
 			t.Errorf("%T has two fields called %q", none, f.name)
 		}
 		seen[f.name] = true
-	}
-	for i := range reflect.TypeFor[T]().NumField() {
-		if f := reflect.TypeFor[T]().Field(i); f.Anonymous {
-			t.Errorf("%T has %s without a name of its own: its fields would travel as one", none, f.Name)
-		}
 	}
 	for what, c := range map[string][2]*T{"nothing to all": {&none, &one}, "all to nothing": {&one, &none}, "one to another": {&one, &two}, "the same": {&one, &one}} {
 		set, err := changedFields(c[0], c[1], "")

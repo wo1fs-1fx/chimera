@@ -29,7 +29,7 @@ func (a *App) routes() http.Handler {
 // guard, and paired phones get them through the phone listener's guard (phone.go).
 func (a *App) handler() http.Handler {
 	a.muxOnce.Do(func() { a.mux = a.buildRoutes() })
-	return a.live.pokes(a.mux)
+	return a.live.pokes(a.updates.doorway(a.mux))
 }
 
 func (a *App) buildRoutes() *http.ServeMux {
@@ -291,6 +291,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	})
 	a.phoneRoutes(mux)
 	a.liveRoutes(mux)
+	a.updateAppRoutes(mux) // newer Chimeras for this computer and its network (update_api.go)
 	return mux
 }
 

@@ -60,6 +60,7 @@ type App struct {
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
+	updates       *Updater       // newer Chimeras, for this computer and its network (update.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 	grants        *GrantStore    // what models may do without asking, in every chat (permit.go)
 
@@ -137,6 +138,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
 	a.grants = NewGrantStore(dataDir)
+	a.updates = NewUpdater(a)
 	_ = saveConfig(dataDir, a.cfg)
 	return a
 }
@@ -185,6 +187,7 @@ func (a *App) Start() {
 	// The Heads the picture and 3D installs put in, brought up to date once the first scan
 	// has found Python (asset_tools.go).
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
+	go a.updates.Start()
 	go a.node.membershipLoop()
 	go a.loadLoop()
 	go a.staleHubWatch()
@@ -509,7 +512,7 @@ func (a *App) subscribe() chan struct{} {
 	a.subMu.Lock()
 	a.subs[ch] = struct{}{}
 	a.subMu.Unlock()
-	a.looked() // pace.go
+	a.looked()      // pace.go
 	a.ollama.Kick() // it may not have been looked at for a while (nextLook)
 	return ch
 }
@@ -605,6 +608,7 @@ func (a *App) startHostingWith(elected bool) error {
 		h.EnsureAutoJoin(cfg.AutoJoin)
 		h.SetElected(elected)
 		h.SetHelperSource(a.sharedHelper) // hand out this computer's Hydra 1.0
+		h.SetUpdates(cfg.DeviceID, a.updates.store, a.updates.ready, a.updates.mayTake, a.updates.Look)
 		if err := h.Start(); err != nil {
 			a.hubErr = err.Error()
 			a.hubMu.Unlock()

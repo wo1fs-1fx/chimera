@@ -55,6 +55,8 @@ type hubDevice struct {
 	// Local is the hosting computer itself (it joined over loopback). Only it
 	// reviews the library and only it may test-run library scripts.
 	Local bool `json:"local"`
+	// Upd is its build, and how an update to a newer one goes (update_hub.go).
+	Upd *deviceUpdate `json:"update,omitempty"`
 
 	lastSeen    time.Time
 	online      bool
@@ -288,6 +290,7 @@ type Hub struct {
 
 	helperSource  func() *HelperOffer // the helper model this host hands out (helper_share.go)
 	helperSending int                 // computers it's being sent to now
+	upd           hubUpdates          // a newer Chimera this host hands out (update_hub.go)
 
 	// The ways its computers can reach this hub, which it tells them with every heartbeat
 	// (NetInfo.Addrs, hub_reach.go): this computer's Tailscale and home-network addresses,
@@ -519,6 +522,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /v1/plugins", h.auth(h.handlePlugins))
 	mux.HandleFunc("GET /v1/helper", h.auth(h.handleHelper))
 	mux.HandleFunc("GET /v1/helper/model", h.auth(h.handleHelperModel))
+	h.updateRoutes(mux)
 	h.libraryRoutes(mux)
 	return mux
 }
@@ -701,6 +705,8 @@ type heartbeatReq struct {
 	Cable []CableLink `json:"cable,omitempty"`
 	Pairs []PairView  `json:"pairs,omitempty"`
 	Load  *Load       `json:"load,omitempty"` // how hard it's working now (load.go)
+
+	updateBeat // how an update of its Chimera goes (update_hub.go)
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
@@ -734,6 +740,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.cable, d.pairs = trimCable(hb.Cable, hb.Pairs)
 	d.load = hb.Load
 	h.ownWorkLocked(d)
+	h.heardUpdateLocked(d, &hb)
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -747,7 +754,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	}
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
-	snap.Network.Helper = h.helperSummary()
+	snap.Network.Helper, snap.Network.Update = h.helperSummary(), h.netUpdate()
 	h.answerBeat(w, r, d, hb, was, snap)
 }
 
@@ -755,7 +762,7 @@ func (h *Hub) handleNetwork(w http.ResponseWriter, r *http.Request, d *hubDevice
 	h.mu.Lock()
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
-	snap.Network.Helper = h.helperSummary()
+	snap.Network.Helper, snap.Network.Update = h.helperSummary(), h.netUpdate()
 	writeJSON(w, 200, snap)
 }
 
@@ -769,6 +776,7 @@ type NetInfo struct {
 	VerifyIdleMin int    `json:"verify_idle_min"`
 
 	Helper *HelperSummary `json:"helper,omitempty"` // the helper model the host hands out
+	Update *NetUpdate     `json:"update,omitempty"` // the Chimera the host has for its computers (update_hub.go)
 
 	// Can is what the hub's own build carries that older ones don't (chimeraCan): an asker
 	// sends pictures through it only when it says "images" (an older hub drops them).
@@ -807,6 +815,7 @@ type DeviceView struct {
 	// Elsewhere is how much of it something other than the network's work uses, 0 when it's free
 	// or nobody knows (elsewhereLocked): steps go to free computers first.
 	Elsewhere int `json:"elsewhere,omitempty"`
+	updateDeviceView
 }
 
 // runsModels says whether the computer can take chats now: its Ollama is ready,
@@ -843,6 +852,8 @@ type NetSnapshot struct {
 	Library   LibraryStats       `json:"library"`
 	Admin     bool               `json:"admin"`
 	OwnerBusy bool               `json:"owner_busy"` // the viewer's owner has a long task running
+
+	Update *UpdateOrder `json:"update,omitempty"` // the Chimera the viewer is asked to update to (update_hub.go)
 }
 
 // ownerTaskActiveLocked reports whether this owner has Hydra task work queued
@@ -869,6 +880,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	}
 	if viewer != nil {
 		snap.OwnerBusy = h.ownerTaskActiveLocked(viewer.Owner)
+		snap.Update = viewer.orderLocked()
 	}
 	for _, d := range h.st.Devices {
 		online := now.Sub(d.lastSeen) < offlineAfter
@@ -889,6 +901,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
 		}
+		d.updateViewLocked(&v, now)
 		snap.Devices = append(snap.Devices, v)
 	}
 	sort.Slice(snap.Devices, func(i, j int) bool {
@@ -1642,8 +1655,9 @@ type submitReq struct {
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
 // when an older one will run a step differently than asked (DeviceView.Can). "images": it
 // passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
-// computer is given a step that has them.
-var chimeraCan = []string{"think", "no_shift", "images"}
+// computer is given a step that has them. "update": it takes a newer Chimera from its network's
+// host, and hands one out as a host (update_hub.go).
+var chimeraCan = []string{"think", "no_shift", "images", canUpdate}
 
 // keepAliveOK is a step's keep_alive if it's a duration of an hour or less, else "".
 func keepAliveOK(s string) string {

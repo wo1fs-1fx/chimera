@@ -127,6 +127,8 @@ type UIState struct {
 	Assets AssetsView `json:"assets"`
 	// Edit3D: whether a chat's 3D models can be edited by hand here, in Chimera3D Studio (edit3d.go).
 	Edit3D Edit3DView `json:"edit3d"`
+	// Updates: a newer Chimera than some computer here runs, and how it goes (update_api.go).
+	Updates UpdatesView `json:"updates"`
 }
 
 // AssetsView is what Chimera can make for a game, and which computers would make it.
@@ -238,6 +240,7 @@ func (a *App) buildState() UIState {
 		}
 	}
 	s.Helper = a.helperView(s.Ollama.Models, snap, cfg.Joined())
+	s.Updates = a.updates.view(snap)
 	return s
 }
 

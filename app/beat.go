@@ -29,6 +29,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,10 +61,11 @@ type beatAnswer struct {
 
 // ---------- the fields that changed ----------
 
-// jsonField is a struct's field by the name its JSON gives it.
+// jsonField is a struct's field by the name its JSON gives it, and where it is: more than one step for a
+// field of a struct embedded in this one, whose JSON writes it as one of its own.
 type jsonField struct {
 	name string
-	i    int
+	at   []int
 }
 
 var jsonFieldsOf sync.Map // reflect.Type: []jsonField
@@ -73,17 +75,25 @@ func jsonFields(t reflect.Type) []jsonField {
 		return v.([]jsonField)
 	}
 	var out []jsonField
-	for i := range t.NumField() {
-		f := t.Field(i)
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || name == "-" {
-			continue
+	var walk func(t reflect.Type, at []int)
+	walk = func(t reflect.Type, at []int) {
+		for i := range t.NumField() {
+			f, here := t.Field(i), append(slices.Clone(at), i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
+				walk(f.Type, here)
+				continue
+			}
+			if !f.IsExported() || name == "-" {
+				continue
+			}
+			if name == "" {
+				name = f.Name
+			}
+			out = append(out, jsonField{name, here})
 		}
-		if name == "" {
-			name = f.Name
-		}
-		out = append(out, jsonField{name, i})
 	}
+	walk(t, nil)
 	jsonFieldsOf.Store(t, out)
 	return out
 }
@@ -93,7 +103,7 @@ func changedFields[T any](was, now *T, skip string) (map[string]json.RawMessage,
 	a, b := reflect.ValueOf(was).Elem(), reflect.ValueOf(now).Elem()
 	var out map[string]json.RawMessage
 	for _, f := range jsonFields(a.Type()) {
-		x, y := a.Field(f.i), b.Field(f.i)
+		x, y := a.FieldByIndex(f.at), b.FieldByIndex(f.at)
 		if f.name == skip || reflect.DeepEqual(x.Interface(), y.Interface()) {
 			continue
 		}
@@ -123,7 +133,7 @@ func setFields[T any](dst *T, set map[string]json.RawMessage) error {
 		if !ok {
 			continue
 		}
-		field := v.Field(f.i)
+		field := v.FieldByIndex(f.at)
 		n := reflect.New(field.Type()) // never into what's there: other snapshots share it
 		if err := json.Unmarshal(raw, n.Interface()); err != nil {
 			return err

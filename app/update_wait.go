@@ -1,0 +1,539 @@
+package main
+
+// When an update may stop Chimera. Nothing a person here is in the middle of is cut off: it waits for
+// that, looking now and then, and says on the computer's row what it waits for. Once nothing of theirs
+// is going on, the computer takes no more work for the network and finishes what it has; the window is
+// asked whether something in it isn't saved; and at the very end, with the door shut for whatever would
+// start now, everything is looked at once more. If the person has started something meanwhile, it all goes
+// on as before, and the update waits again.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// updateBusyFor is how long somebody has to have left the window alone before an update that they didn't
+// ask for closes it.
+const updateBusyFor = 60 * time.Second
+
+// handOver waits until this computer is free, has the finisher take over, and ends Chimera. It returns
+// without an error only when Chimera is ending.
+func (u *Updater) handOver(ctx context.Context, job *updateJob, plan *swapPlan) error {
+	u.mu.Lock()
+	tried := u.note.Tries[job.order]
+	u.mu.Unlock()
+	defer u.takeUp()
+	if tried >= updateTries {
+		return fmt.Errorf("it was cut off %d times before it was done", tried)
+	}
+	for {
+		if err := u.untilFree(ctx, job); err != nil {
+			return err
+		}
+		why, err := u.leave(ctx, job, plan)
+		if err != nil {
+			return err
+		}
+		if why == "" {
+			return u.leavingNow(plan)
+		}
+		u.takeUp()
+		u.show(job, UpdateStatus{State: updWaiting, Waiting: []string{why}})
+		if err := rest(ctx, updateLook); err != nil {
+			return err
+		}
+	}
+}
+
+// leavingNow waits for Chimera's end. A service is stopped by the finisher: it says so when systemd won't.
+func (u *Updater) leavingNow(plan *swapPlan) error {
+	for {
+		select {
+		case <-u.app.quit:
+			return nil
+		case <-time.After(300 * time.Millisecond):
+		}
+		if r := readSwapResult(plan.Data); r != nil && r.ID == plan.ID && !r.OK {
+			u.mu.Lock()
+			u.leaving = false
+			u.mu.Unlock()
+			u.open()
+			return errors.New(r.Why)
+		}
+	}
+}
+
+func rest(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// untilFree waits until nothing here would be cut off, and this computer has stopped lending.
+func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
+	var quiet time.Time // since when nothing at all is going on
+	for {
+		var mine, others []string
+		for _, it := range u.app.inTheWay() {
+			if it.Others {
+				others = append(others, it.What)
+			} else {
+				mine = append(mine, it.What)
+			}
+		}
+		h := u.hub()
+		if h != nil && h.updatesGoing() > 0 {
+			others = append(others, "other computers are getting the update from it")
+		}
+		pause := time.Second
+		if len(mine) > 0 {
+			u.takeUp() // it can go on lending meanwhile
+			pause = updateLook
+		} else if again := u.windDown(); again {
+			mine, pause = []string{"lending was switched on again"}, updateLook
+		}
+		if waits := append(mine, others...); len(waits) > 0 {
+			quiet = time.Time{}
+			u.show(job, UpdateStatus{State: updWaiting, Waiting: waits})
+		} else if lending, _ := u.app.node.Lending(); lending {
+			quiet = time.Time{} // it's just letting go of its last step
+		} else {
+			if quiet.IsZero() {
+				quiet = time.Now()
+			}
+			// A long task of another computer goes through this one's hub, one step after the other: a
+			// moment without any isn't the end of it.
+			if h == nil || u.app.hubServes() == 0 || time.Since(quiet) >= updateQuiet {
+				return nil
+			}
+		}
+		if err := rest(ctx, pause); err != nil {
+			return err
+		}
+	}
+}
+
+// ---------- lending, meanwhile ----------
+
+// lentHold is how lending was before an update stopped it.
+type lentHold struct {
+	on    bool      // it's stopped for an update
+	lent  bool      // and it was on before
+	hand  int       // how often it had been switched by hand then (Node.handLent)
+	later time.Time // its person wants it on: not before this
+	soon  bool      // it's being switched on again just now
+}
+
+// windDown stops lending after what this computer is working on. True when its person has switched it on
+// again since: then the update leaves it be for a while.
+func (u *Updater) windDown() (again bool) {
+	n := u.app.node
+	lending, draining := n.Lending()
+	n.mu.Lock()
+	helping := n.autoHelped // for a long task of its owner's: it does that by itself again
+	n.mu.Unlock()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if time.Now().Before(u.lending.later) {
+		return true
+	}
+	if !u.lending.on {
+		u.lending = lentHold{on: true, lent: (u.app.lendingWish() || u.lending.soon) && !helping, hand: n.handLent()}
+		// (What a newer copy that's opened by hand meanwhile is told: work.go's lendingWish.)
+		u.app.aloneLending.Store(u.lending.lent)
+	} else if n.handLent() != u.lending.hand && lending && !draining {
+		u.lending = lentHold{later: time.Now().Add(updateLeaveBe)}
+		u.app.aloneLending.Store(false)
+		return true
+	}
+	if lending && !draining {
+		go n.Disconnect("finish")
+	}
+	return false
+}
+
+var updateLeaveBe = 5 * time.Minute
+
+// takeUp goes on lending if an update stopped it.
+func (u *Updater) takeUp() {
+	n := u.app.node
+	u.mu.Lock()
+	was := u.lending
+	if !was.on || u.leaving {
+		u.mu.Unlock()
+		return
+	}
+	again := was.lent && n.handLent() == was.hand
+	u.lending = lentHold{later: was.later, soon: again}
+	u.mu.Unlock()
+	u.app.aloneLending.Store(false)
+	if !again {
+		return
+	}
+	u.work.Add(1)
+	go func() {
+		defer u.work.Done()
+		if err := n.Connect(); err != nil {
+			log.Printf("updates: lending again: %v", err)
+		}
+		u.mu.Lock()
+		u.lending.soon = false
+		u.mu.Unlock()
+	}()
+}
+
+// holding says that lending is off for an update that's about to restart Chimera: nothing switches it on
+// by itself then.
+func (u *Updater) holding() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.lending.on
+}
+
+// ---------- the last moment ----------
+
+// leave asks the window, starts the finisher and ends Chimera. why says what's in the way after all.
+func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (why string, err error) {
+	says, ok := u.app.shell.askUpdate(5 * time.Second)
+	switch {
+	case !ok:
+		return "its window doesn't answer", nil
+	case says.Lost != "":
+		return "its window holds " + cutWords(says.Lost, 100), nil
+	}
+	u.mu.Lock()
+	plan.Order, plan.Lending = job.order, u.lending.lent
+	hand := job.hand
+	u.mu.Unlock()
+	if !hand && says.Front && says.Idle < updateBusyFor.Seconds() {
+		return "someone is using it", nil
+	}
+	plan.Hidden, plan.Behind, plan.Full = u.app.shell.hidden(), !says.Front, says.Full
+	if u.app.shell.kindNow() != "" {
+		plan.Window = os.Getppid()
+	}
+	if !finisherGone(plan.Data, 3*time.Second) {
+		return "the last update isn't quite done", nil
+	}
+	_ = os.Remove(resultPath(plan.Data))
+	_ = os.Remove(plan.in("up"))
+	_ = os.Remove(plan.in("go"))
+	if err := plan.to(stepReady); err != nil {
+		return "", err
+	}
+	if err := u.startFinisher(ctx, plan); err != nil {
+		_ = os.Remove(plan.file)
+		return "", fmt.Errorf("the new build couldn't take over: %w", err)
+	}
+	if !u.shut(1500 * time.Millisecond) {
+		why = "something is being saved"
+	} else if work := u.app.inTheWay(); len(work) > 0 {
+		why = work[0].What
+	}
+	if why != "" || ctx.Err() != nil {
+		_ = os.Remove(plan.file) // the finisher goes away by itself then
+		u.open()
+		return why, ctx.Err()
+	}
+	u.mu.Lock()
+	if u.job != job {
+		u.mu.Unlock()
+		_ = os.Remove(plan.file)
+		u.open()
+		return "", context.Canceled
+	}
+	u.leaving = true
+	if u.note.Tries == nil {
+		u.note.Tries = map[string]int{}
+	}
+	u.note.Tries[job.order]++
+	u.keepNoteLocked()
+	u.mu.Unlock()
+	u.show(job, UpdateStatus{State: updRestarting})
+	u.lastWord()
+	log.Printf("updates: quitting for the Chimera built %s", plan.To)
+	if err := os.WriteFile(plan.in("go"), nil, 0o600); err != nil {
+		u.mu.Lock()
+		u.leaving = false
+		u.mu.Unlock()
+		_ = os.Remove(plan.file)
+		u.open()
+		return "", err
+	}
+	if plan.How != runsAsUnit { // the finisher has systemd stop that one
+		u.quit(plan)
+	}
+	return "", nil
+}
+
+// lastWord tells the network that this computer is restarting, if its host answers soon.
+func (u *Updater) lastWord() {
+	told := make(chan struct{})
+	go func() { u.app.node.heartbeat(); close(told) }()
+	select {
+	case <-told:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// startFinisher starts the copy of the new build that puts it in place, outside of anything that ends
+// with this Chimera, and waits until it says it's there.
+func (u *Updater) startFinisher(ctx context.Context, plan *swapPlan) error {
+	finish := []string{plan.build("finish"), "--finish-update", plan.file}
+	own := u.runs()
+	switch {
+	case own.How == runsAsUnit:
+		finish = append([]string{"systemd-run", "--user", "--collect", "--quiet", "--unit=chimera-update-" + plan.ID, "--"}, finish...)
+	case own.Scope:
+		finish = append([]string{"systemd-run", "--user", "--scope", "--collect", "--quiet", "--"}, finish...)
+	}
+	cmd, err := startAlone(func() *exec.Cmd {
+		c := exec.Command(finish[0], finish[1:]...)
+		c.Dir = plan.Data
+		return c
+	})
+	if err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	for end := time.Now().Add(updateUpWait); time.Now().Before(end); {
+		if fileExists(plan.in("up")) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-ended:
+			if err == nil && own.How == runsAsUnit { // systemd-run has handed it on
+				ended = nil
+				continue
+			}
+			return fmt.Errorf("it ended at once (%v)", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	return errors.New("it didn't start")
+}
+
+// finisherGone waits until no finisher is at work on a data folder.
+func finisherGone(data string, most time.Duration) bool {
+	for end := time.Now().Add(most); ; time.Sleep(50 * time.Millisecond) {
+		if unlock, ok := lockFolder(finishLock(data)); ok {
+			unlock()
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
+// doorway lets the interface's requests through, and has the ones that change something wait while Chimera
+// is about to restart: a message sent in that very moment would be cut off, or lost. Those that come when
+// it does restart are the page's to send again.
+func (u *Updater) doorway(next http.Handler) http.Handler {
+	if u == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || strings.HasPrefix(r.URL.Path, "/api/updates/") || r.URL.Path == "/api/quit" || r.URL.Path == "/api/show" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !u.enter(r.Context()) {
+			writeErr(w, 503, "Chimera is restarting for an update. Try again in a moment.")
+			return
+		}
+		defer func() {
+			u.doorMu.Lock()
+			u.inside--
+			u.doorMu.Unlock()
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (u *Updater) enter(ctx context.Context) bool {
+	late := time.After(20 * time.Second)
+	for {
+		u.doorMu.Lock()
+		shut := u.door
+		if shut == nil {
+			u.inside++
+			u.doorMu.Unlock()
+			return true
+		}
+		u.doorMu.Unlock()
+		select {
+		case <-shut:
+		case <-ctx.Done():
+			return false
+		case <-late:
+			return false
+		}
+	}
+}
+
+// shut has requests that change something wait outside, once the ones that are inside are through: false,
+// and open again, when that takes longer than most.
+func (u *Updater) shut(most time.Duration) bool {
+	u.doorMu.Lock()
+	if u.door == nil {
+		u.door = make(chan struct{})
+	}
+	u.doorMu.Unlock()
+	for end := time.Now().Add(most); ; time.Sleep(10 * time.Millisecond) {
+		u.doorMu.Lock()
+		n := u.inside
+		u.doorMu.Unlock()
+		if n == 0 {
+			return true
+		}
+		if time.Now().After(end) {
+			u.open()
+			return false
+		}
+	}
+}
+
+func (u *Updater) open() {
+	u.doorMu.Lock()
+	if u.door != nil {
+		close(u.door)
+		u.door = nil
+	}
+	u.doorMu.Unlock()
+}
+
+// ---------- after it ----------
+
+func readSwapResult(data string) *swapResult {
+	var r swapResult
+	b, err := os.ReadFile(resultPath(data))
+	if err != nil || json.Unmarshal(b, &r) != nil {
+		return nil
+	}
+	return &r
+}
+
+// settle looks at how the last update went, when Chimera starts.
+func (u *Updater) settle() {
+	data := realDir(u.app.dataDir)
+	plan, err := readSwapPlan(planPath(data))
+	res := readSwapResult(data)
+	if err != nil {
+		if fileExists(planPath(data)) {
+			log.Printf("updates: %v", err)
+			if finisherGone(data, 0) {
+				_ = os.Remove(planPath(data))
+			}
+		}
+		u.sweepStages("")
+		return
+	}
+	u.sweepStages(plan.ID)
+	job := updateJob{order: plan.Order, built: plan.To}
+	switch {
+	case plan.To == u.stamp:
+		log.Printf("updates: this Chimera took the place of the one built %s", plan.From)
+		u.mu.Lock()
+		u.note.Over, u.note.Status = plan.Order, nil
+		delete(u.note.Tries, plan.Order)
+		u.st = UpdateStatus{}
+		u.keepNoteLocked()
+		u.mu.Unlock()
+		u.tidy(plan, plan.pace.Keep) // the one before stays beside it for a while
+	case res != nil && res.ID == plan.ID && !res.OK:
+		log.Printf("updates: the Chimera built %s didn't take this one's place: %s", plan.To, res.Why)
+		u.over(job, UpdateStatus{State: updFailed, Error: "went back to the build before: " + sentence(res.Why)})
+		u.tidy(plan, 0)
+	case !finisherGone(data, 0):
+		// It's being put in place, and somebody opened this one meanwhile, or it goes back just now.
+		go func() {
+			if finisherGone(data, 5*time.Minute) {
+				u.settle()
+			}
+		}()
+	default:
+		// Both parts of the finisher were ended, or the power went. A whole Chimera is in place, and it's
+		// this one.
+		log.Printf("updates: the update to the Chimera built %s was cut off", plan.To)
+		plan.clear()
+		if strings.HasPrefix(plan.Order, pressedHere) {
+			u.over(job, UpdateStatus{State: updFailed, Error: "It was cut off before it was done."})
+		} // (the host's order still stands, and starts it again)
+	}
+}
+
+// tidy clears an update's folder away after a while, once the finisher is through with it.
+func (u *Updater) tidy(plan *swapPlan, after time.Duration) {
+	go func() {
+		for t := time.After(after); ; t = time.After(10 * time.Second) {
+			select {
+			case <-t:
+			case <-u.app.quit:
+				return
+			}
+			if finisherGone(plan.Data, 0) {
+				break
+			}
+		}
+		if p, err := readSwapPlan(plan.file); err == nil && p.ID != plan.ID {
+			return // a later update's
+		}
+		plan.clear()
+		_ = os.Remove(resultPath(plan.Data))
+	}()
+}
+
+// sweepStages clears away what updates of this data folder left beside the app, but for one: a finisher
+// that was ended can't do that itself.
+func (u *Updater) sweepStages(but string) {
+	own := u.runs()
+	if own.Place == "" || own.Why != "" {
+		return
+	}
+	dir := filepath.Dir(own.Place)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !e.IsDir() || !stageRe.MatchString(e.Name()) {
+			continue
+		}
+		stage := filepath.Join(dir, e.Name())
+		if id, data := stageMark(stage); id != but && id != "" && strings.HasSuffix(e.Name(), id) && data == dataMark(u.app.dataDir) {
+			_ = os.RemoveAll(stage)
+		}
+	}
+}
+
+// startAlone starts a program that goes on after this one, whatever ends with it.
+func startAlone(make func() *exec.Cmd) (*exec.Cmd, error) {
+	cmd := make()
+	detach(cmd)
+	if runtime.GOOS == "windows" {
+		leaveJob(cmd)
+		if cmd.Start() == nil {
+			return cmd, nil
+		}
+		cmd = make() // it's in a job that lets nobody go, or in none
+		detach(cmd)
+	}
+	return cmd, cmd.Start()
+}
