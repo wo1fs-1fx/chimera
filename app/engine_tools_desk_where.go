@@ -536,6 +536,8 @@ func usersFolder() string {
 	return map[string]string{"darwin": "/Users", "linux": "/home", "windows": filepath.FromSlash(os.Getenv("SystemDrive") + "/Users")}[runtime.GOOS]
 }
 
+var macDisks = "/Volumes" // where a Mac puts its other disks (tests have a folder of their own)
+
 // diskTop says whether a folder is the top of a disk.
 func diskTop(dir string) bool {
 	up := filepath.Dir(dir)
@@ -544,7 +546,7 @@ func diskTop(dir string) bool {
 	}
 	switch s := filepath.ToSlash(up); runtime.GOOS {
 	case "darwin":
-		return foldPath(s) == "/volumes"
+		return foldPath(s) == foldPath(macDisks)
 	case "linux":
 		return s == "/mnt" || s == "/media" || path.Dir(s) == "/media" || path.Dir(s) == "/run/media"
 	}
