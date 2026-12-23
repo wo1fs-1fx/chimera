@@ -1,0 +1,33 @@
+{
+  "chimera_plugin": 1,
+  "id": "dust-3d",
+  "name": "Dust 3D",
+  "version": "0.2.0",
+  "summary": "Furniture, vehicles and gadgets in 3D (GLB), by Dust.",
+  "when_to_use": "Someone wants a 3D model, a mesh or a GLB of an object they describe in words, or of the one in a picture: a thing with a shape of its own, such as a chair, a lamp, a tractor, a lighthouse, a low-poly tree, a rock or a CAD part, to use as a 3D asset, in Blender or for 3D printing. Or they ask for Dust or Sand3D by name, or for a parametric or an editable model.",
+  "when_not_to_use": "Games, apps and web pages, animals, people or characters, whole rooms or scenes, pictures, videos, sounds, questions, scripts.",
+  "tags": ["sand3d", "glb"],
+  "task_kinds": ["sand3d"],
+
+  "accepts": ["image/png", "image/jpeg", "image/webp"],
+  "optional_input": true,
+  "produces": ["model/gltf-binary", "image/png", "text/plain"],
+
+  "entry": "run.py",
+  "interpreter": "python3",
+  "network": "local-ports",
+  "gpu": true,
+  "env": ["DUST_DIR", "DUST_MODEL", "DUST_MMPROJ", "DUST_LLAMA_SERVER", "SAND3D_DIR"],
+  "timeout_s": 3000,
+
+  "options": {
+    "type": "object",
+    "properties": {
+      "form": {"type": "string", "enum": ["parts", "flat"], "description": "parts (default): the object as named parts; flat: one solid built like a CAD feature tree, only when a single machined or CAD part is asked for"},
+      "joints": {"type": "boolean", "description": "only when moving parts are asked for: say how the parts move (hinges, sliders, wheels that turn)"},
+      "size_mm": {"type": "integer", "minimum": 1, "maximum": 1000000, "description": "only when a size is given: the object's longest side in millimetres (2 m = 2000, 30 cm = 300)"},
+      "tries": {"type": "integer", "minimum": 1, "maximum": 5, "description": "how many programs to write until one builds (default 3)"},
+      "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "a fixed seed for the tries after the first"}
+    }
+  }
+}

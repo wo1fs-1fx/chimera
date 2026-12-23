@@ -568,6 +568,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return pluginRunResult{Error: why, Retryable: true, Cancelled: ctx.Err() != nil}
 	}
 	defer comfy.done()
+	a.dustRoom(ctx, id) // asset_tools_dust.go
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {
 		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " plugin.", Retryable: true}

@@ -127,6 +127,9 @@ type assetToolSpec struct {
 
 	// WhyNot is, for an Anywhere tool, why there's none for this computer ("": there is).
 	WhyNot func() string
+	// Here is, for a tool that differs from computer to computer, what it takes on this one's disk, or why there's none
+	// for it.
+	Here func(a *App) (sizeGB float64, whyNot string)
 	// Offered is whether its row shows at all (nil: always).
 	Offered func(a *App) bool
 	// Now is whether a tool without a Head is ready, and what its row says of it, for one that tells by more than what
@@ -186,9 +189,9 @@ func assetWhere() string {
 // toolSpecs is the tools this system installs: a Mac's, or a PC's (asset_tools_win.go).
 func toolSpecs() []assetToolSpec {
 	if assetOnPC() {
-		return assetToolSpecsPC
+		return withDust(assetToolSpecsPC)
 	}
-	return assetToolSpecs
+	return withDust(assetToolSpecs)
 }
 
 func assetToolSpecOf(id string) (assetToolSpec, bool) {
@@ -232,6 +235,10 @@ func (a *App) assetToolsWhyNot() string {
 
 // assetToolWhyNot says why one tool can't be installed here ("" when it can).
 func (a *App) assetToolWhyNot(s assetToolSpec) string {
+	if s.Here != nil {
+		_, why := s.Here(a)
+		return why
+	}
 	if s.Anywhere { // each says for itself where there's none of it
 		if s.WhyNot == nil {
 			return ""
@@ -330,6 +337,8 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 		return ownChromeNeed()
 	case "trellis", "scenes":
 		return a.comfyNeed(id, p)
+	case "dust":
+		return a.dustNeed(p)
 	case "zimage":
 		if !fileExists(p.mflux) {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
@@ -478,6 +487,9 @@ func freeAsShown(last, free int64) int64 {
 // view is one tool as the Models page shows it.
 func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetToolView {
 	v := AssetToolView{ID: s.ID, Name: s.Name, What: s.What, License: s.License, SizeGB: s.SizeGB, From: s.From, Where: assetWhere()}
+	if s.Here != nil {
+		v.SizeGB, _ = s.Here(t.app)
+	}
 	if why := t.app.assetToolWhyNot(s); why != "" {
 		v.State, v.Note = "unsupported", why
 		return v
@@ -768,6 +780,10 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	case id == "scenes" && !t.app.ownHead(spec.Head):
 		if err = t.depsReady(spec); err == nil {
 			err = t.installComfy(ctx, id, p, r)
+		}
+	case id == "dust" && !t.app.ownHead(spec.Head):
+		if err = t.depsReady(spec); err == nil {
+			err = t.installDust(ctx, p, r)
 		}
 	case id == "rembg":
 		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
