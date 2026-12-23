@@ -64,7 +64,14 @@ final class Downloads: NSObject, WKDownloadDelegate {
             Downloads.said?("\(Downloads.clean(name)) couldn't be saved: \(why)", nil)
             return completionHandler(nil)
         }
-        file = Downloads.free(suggestedFilename, in: Downloads.folder)
+        let folder = Downloads.folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else {  // it leads to a drive that's away, say: WebKit would give up without a word
+            Downloads.going[ObjectIdentifier(download)] = nil
+            Downloads.said?("\(Downloads.clean(suggestedFilename)) couldn't be saved: the Downloads folder isn't there", nil)
+            return completionHandler(nil)
+        }
+        file = Downloads.free(suggestedFilename, in: folder)
         completionHandler(file)
     }
 
@@ -78,6 +85,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         Downloads.going[ObjectIdentifier(download)] = nil
+        if let file { try? FileManager.default.removeItem(at: file) }  // the part that came, which looks like the whole
         if (error as NSError).code == NSURLErrorCancelled { return }
         Log.note("a download failed: \(error.localizedDescription)")
         Downloads.said?("\(file?.lastPathComponent ?? "The file") couldn't be saved: \(error.localizedDescription)", nil)
@@ -93,14 +101,15 @@ final class Downloads: NSObject, WKDownloadDelegate {
         return clean.isEmpty ? "download" : clean
     }
 
-    /// A name that isn't taken there: "report.pdf", then "report 2.pdf".
+    /// A name that isn't taken there, nor by a file that's on its way: "report.pdf", then "report 2.pdf".
     static func free(_ name: String, in folder: URL) -> URL {
+        let taken = { (u: URL) in FileManager.default.fileExists(atPath: u.path) || going.values.contains { $0.file?.path == u.path } }
         let whole = folder.appendingPathComponent(clean(name))
-        if !FileManager.default.fileExists(atPath: whole.path) { return whole }
+        if !taken(whole) { return whole }
         let ext = whole.pathExtension, stem = whole.deletingPathExtension().lastPathComponent
         for n in 2... {
             let next = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
-            if !FileManager.default.fileExists(atPath: next.path) { return next }
+            if !taken(next) { return next }
         }
         return whole
     }

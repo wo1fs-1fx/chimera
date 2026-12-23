@@ -300,8 +300,14 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     // MARK: The window
 
+    private var fillsLater = false  // it filled the screen before an update, and does again once the person comes to it
+
+    /// Whether it fills the screen, or is about to.
+    var fills: Bool { fillsLater || window?.styleMask.contains(.fullScreen) == true }
+
     /// Shows the window. After an update it comes back as it was: behind what the person is busy with, or
-    /// filling the screen. While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
+    /// filling the screen (from behind it would take the screen from them, so that waits until they come to it).
+    /// While Chimera still starts (a click in the Dock) there's no page in it yet, but its spinner.
     func present(behind: Bool = false, full: Bool = false) {
         guard let window else { return }
         waitForPage()
@@ -312,8 +318,26 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
             MainWindow.comeForward()
             window.makeKeyAndOrderFront(nil)
         }
-        if full && !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        if full && !window.styleMask.contains(.fullScreen) {
+            if behind { fillsLater = true } else { window.toggleFullScreen(nil) }
+        }
         isShown(true)
+    }
+
+    /// The window of WebKit's own with a game in it that fills the screen, while there's one. The page is in there too, and
+    /// Chimera's window has only a picture of it.
+    var game: NSWindow? { page.window === window ? nil : page.window }
+
+    /// Shows the window with the page in it, for a menu that goes somewhere there: a game that fills the screen leaves it.
+    func presentPage() {
+        if game != nil { page.closeAllMediaPresentations(completionHandler: nil) }
+        present()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard fillsLater else { return }
+        fillsLater = false
+        if !fills { window?.toggleFullScreen(nil) }
     }
 
     /// What plays in the page stops while the window is put away, as it does when a browser's is closed, and goes on
@@ -354,6 +378,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     /// behind. A part of a page that fills the screen (a game) goes back into it.
     func putAway(then: @escaping () -> Void = {}) {
         page.closeAllMediaPresentations(completionHandler: nil)  // nil: WebKit would keep a closure without holding it, and call it when it's gone
+        fillsLater = false
         guard let window else { return then() }
         guard window.styleMask.contains(.fullScreen) else {
             window.orderOut(nil)
@@ -373,18 +398,14 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
 
     // MARK: Zoom, find, print
 
-    func zoom(_ step: Int) { page.pageZoom = Zoom.step(page.pageZoom, step) }
+    func zoom(_ step: Int) {
+        page.pageZoom = Zoom.step(page.pageZoom, step)
+        UserDefaults.standard.set(Double(page.pageZoom), forKey: "Zoom")
+    }
 
     func find(_ what: NSTextFinder.Action) { finder.act(what, in: window) }
 
-    func printPage() {
-        guard let window else { return }
-        let info = NSPrintInfo.shared
-        info.horizontalPagination = .fit
-        let op = page.printOperation(with: info)
-        op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
-        op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
-    }
+    func printPage() { if let window { page.printAll(on: window) } }
 }
 
 /// A page that didn't answer is remembered until the next start, in a file beside the window's log: opened on the same
@@ -444,7 +465,6 @@ enum Zoom {
         var next: CGFloat = 1
         if by > 0 { next = steps.first { $0 > now + 0.01 } ?? 3 }
         if by < 0 { next = steps.last { $0 < now - 0.01 } ?? 0.5 }
-        UserDefaults.standard.set(Double(next), forKey: "Zoom")
         return next
     }
 }

@@ -109,9 +109,7 @@ func configPath(dir string) string { return filepath.Join(dir, "config.json") }
 
 func loadConfig(dir string) Config {
 	var c Config
-	if b, err := os.ReadFile(configPath(dir)); err == nil {
-		_ = json.Unmarshal(b, &c)
-	} else {
+	if !readKept(configPath(dir), &c) {
 		c.MaxSlots = 1
 		c.AutoStartOllama = true
 		c.FreeMemoryOnDisconnect = true
@@ -163,7 +161,10 @@ func saveConfig(dir string, c Config) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(configPath(dir), b)
+	if err = writeFileAtomic(configPath(dir), b); err == nil {
+		toDisk(configPath(dir))
+	}
+	return err
 }
 
 func friendlyComputerName() string {

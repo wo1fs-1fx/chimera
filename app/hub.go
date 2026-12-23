@@ -15,7 +15,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -321,9 +320,7 @@ func NewHub(path string, port int) *Hub {
 		waiters: map[string]*waiter{},
 	}
 	h.addrsHere = func() []HubAddr { return hubAddrsHere(h.port) }
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &h.st)
-	}
+	readKept(path, &h.st)
 	if h.st.HubID == "" {
 		h.st.HubID = randomID(6)
 		h.st.Invite = randomInvite()

@@ -1,7 +1,7 @@
 """A program behind Chimera's window that hangs, can't start, is slow to start or to stop, or says its last word late; a data
-folder that can't be made; the window's place; and the picks of an older Chimera's page, which are in a browser. Parts of
-window_test.py, which runs them."""
-import json, os, subprocess, sys, time, urllib.request
+folder that can't be made; the window's place; macOS's messages, and a clipboard that takes its time; files that can't be saved; and the picks of an older
+Chimera's page, which are in a browser. Parts of window_test.py, which runs them."""
+import json, os, shutil, struct, subprocess, sys, threading, time, urllib.request, zlib
 from window_test import alive, bundle_id, check, forget, made_up, print_, test_bundle, wait
 
 # Stands in for Chimera's program: it does what the file named in PLAY says, a line for each start.
@@ -18,7 +18,9 @@ def say(**m): sys.stdout.write('CHIMERA ' + json.dumps(m) + '\\n'); sys.stdout.f
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         b = b'{}' if self.path.startswith('/api') else b'<!doctype html><title>Chimera</title><p>A page<script>onclick = () => document.documentElement.requestFullscreen(); onkeydown = (e) => { while (e.key === "x"); }</script>'
-        self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html'); self.end_headers(); self.wfile.write(b)
+        self.send_response(200); self.send_header('Content-Type', 'application/json' if b == b'{}' else 'text/html')
+        if self.path == '/cut.bin': self.send_header('Content-Disposition', 'attachment'); self.send_header('Content-Length', '1000')  # and it's cut off
+        self.end_headers(); self.wfile.write(b)
     do_POST = do_GET
     def log_message(self, *a): pass
 if word == 'stuck':  # it can't start, and ends; the number of a copy that's in its way, or 0
@@ -30,10 +32,13 @@ if word == 'late':  # it ends at once, and its last word comes a moment after th
         time.sleep(float(rest)); say(type='other', port=port, name='Chimera')
     os._exit(0)
 if word == 'waiting': say(type='waiting')
-if word == 'runs':  # and takes that long to stop
+if word in ('runs', 'behind', 'deaf'):  # and takes that long to stop
     s = ThreadingHTTPServer(('127.0.0.1', port), Page)
     threading.Thread(target=s.serve_forever, daemon=True).start()
-    say(type='ready', port=port, pid=os.getpid())
+    say(type='ready', port=port, pid=os.getpid(), **({'behind': True, 'full': True} if word == 'behind' else {}))
+if word == 'deaf':  # it asks for things, and never reads what it's told
+    for i in range(400): say(type='desk', id=i, why='apps')
+    while os.getppid() > 1: time.sleep(.5)
 for line in sys.stdin:
     if line.strip() == 'quit':
         say(type='quitting', why='asked'); time.sleep(float(rest or 0)); break
@@ -182,6 +187,122 @@ def where_it_was(start, port, url, work, bundle, old):
         forget(b)
 
 
+# Puts words on a clipboard that come seconds after they're asked for, as those of an app that's busy do.
+LATE = '''ObjC.import('AppKit');
+function run(argv) {
+  ObjC.registerSubclass({ name: 'Late', protocols: ['NSPasteboardItemDataProvider'], methods: { 'pasteboard:item:provideDataForType:': {
+    types: ['void', ['id', 'id', 'id']], implementation: (board, item, type) => { $.NSThread.sleepForTimeInterval(+argv[1]); item.setStringForType('late words', type); } } } });
+  const item = $.NSPasteboardItem.alloc.init, board = $.NSPasteboard.pasteboardWithName(argv[0]);
+  item.setDataProviderForTypes($.Late.alloc.init, $(['public.utf8-plain-text']));
+  board.clearContents; board.writeObjects($([item]));
+  $.NSFileHandle.fileHandleWithStandardOutput.writeData($('ready\\n').dataUsingEncoding(4));
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(60));
+}'''
+
+
+def messages_and_the_clipboard(start, port, url, work, bundle, old):
+    b, run = stand_in(start, port, work, bundle, 'mac')
+    try:
+        print_("macOS's messages")
+        a = run('messages', 'runs 3')
+        shown(a); a.ask('close')
+        away = a.ask('windows').get('shown')
+        heard = a.ask('message').get('heard')
+        check('a click on one from before Chimera was last quit brings the window', away is False and heard and shown(a) is True, (away, heard, a.ask('windows')))
+        a.ask('patience 60 1'); a.ask('messages yes 2')
+        got = json.loads(a.ask('desk ' + json.dumps({'type': 'desk', 'id': 7, 'why': 'notify', 'name': 'Reminder', 'text': 'Tea'}), 10).get('did', 'did {}')[4:])
+        time.sleep(.3)
+        check("a yes to macOS's question that comes too late doesn't show it a second time", got == {'id': 7, 'why': 'late'} and a.outside == [], (got, a.outside))
+        a.ask('messages no')
+        got = json.loads(a.ask('desk ' + json.dumps({'type': 'desk', 'id': 8, 'why': 'notify', 'name': 'Reminder', 'text': 'Tea'}), 10).get('did', 'did {}')[4:])
+        check('one the person switched off is said to be off', got == {'id': 8, 'why': 'off'} and a.outside == [], (got, a.outside))
+        a.ask('patience 60 18')
+
+        print_('A clipboard that takes its time')
+        c = run('other', 'nothing')
+        a.ask('clip text one'); c.ask('clip text two')
+        file = work + '/clip-mac'
+
+        def clipboard():
+            """What the computer tool gets, and the longest the window took to answer meanwhile."""
+            got, t, most = {}, time.time(), 0
+            asked = threading.Thread(target=lambda: got.update(a.ask('desk ' + json.dumps({'type': 'desk', 'id': 9, 'why': 'clipboard', 'text': file}), 30)))
+            asked.start(); time.sleep(.1)
+            while asked.is_alive():
+                t2 = time.time()
+                a.ask('windows', 30)
+                most = max(most, time.time() - t2); time.sleep(.05)
+            return json.loads(got.get('did', 'did {}')[4:]), round(time.time() - t, 1), round(most, 2)
+        got = clipboard()[0]
+        check('each test has a clipboard of its own', got.get('holds') == 'text' and open(file).read() == 'one', (got, open(file).read()))
+        c.kill()
+        o = subprocess.Popen(['/usr/bin/osascript', '-l', 'JavaScript', '-e', LATE, f'local.chimera.tests.{a.p.pid}', '3'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            o.stdout.readline()
+            got, took, most = clipboard()
+        finally:
+            o.kill(); o.wait()
+        check('from an app that takes three seconds to hand it over, the window goes on meanwhile', got.get('holds') == 'text' and open(file).read() == 'late words' and took > 2.5 and most < 1, (got, took, most))
+        wide, high = 7000, 5000
+        row = b'\0' + os.urandom(wide * 3)
+        chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        with open(work + '/noise.png', 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', wide, high, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(row[:1] + row[1 + y:] + row[1:1 + y] for y in range(high)), 0)) + chunk(b'IEND', b''))
+        a.ask('clip picture ' + work + '/noise.png', 30)
+        got, took, most = clipboard()
+        check('nor does a big picture hold it up', got.get('holds') == 'picture' and open(file, 'rb').read(8) == b'\x89PNG\r\n\x1a\n' and most < 1, (got, took, most))
+
+        print_('While Chimera quits')
+        a.ask('menu Chimera > Quit Chimera')
+        gone = wait('the window away', lambda: a.ask('windows').get('shown') is False)
+        a.ask('message'); time.sleep(.5)
+        check('a click on a message brings no window back', gone and a.ask('windows').get('shown') is False, a.ask('windows'))
+        check('and it ends', a.ended(10) == 0)
+
+        print_("A program that doesn't read what it's told")
+        a = run('deaf', 'deaf')
+        up = shown(a); time.sleep(2)
+        check('it never holds up the window', up and a.ask('windows', 5).get('shown') is True, a.ask('windows', 5))
+        a.ask('patience 2')
+        check('which can be quit all the same', a.quit(10) == 0 and wait('it gone', lambda: not alive(a.started()[0]), 3) is True)
+
+        print_('An update that comes while the person works elsewhere')
+        a = run('behind', 'behind')
+        up = shown(a); time.sleep(1.2)
+        before = a.ask('windows')
+        a.ask('front')
+        check("a window that filled the screen doesn't take it from them, and fills it again once they come to it", up and before['full'] is False and wait('full screen', lambda: a.ask('windows')['full'], 4) is True, before)
+        a.quit()
+        a = run('behind2', 'behind')
+        shown(a); a.ask('close'); a.ask('reopen'); a.ask('front'); time.sleep(1.2)
+        check('one that was closed meanwhile is a window as always', a.ask('windows')['shown'] and a.ask('windows')['full'] is False, a.ask('windows'))
+        a.quit()
+    finally:
+        forget(b)
+
+
+def files_that_cannot_be_saved(start, port, url, work, bundle, old):
+    print_("Files that can't be saved, or not at once")
+    b, run = stand_in(start, port, work, bundle, 'saves')
+    try:
+        a = run('saves', 'runs 0')
+        shown(a); wait('the page', lambda: a.js('return document.title') == 'Chimera')
+        saved, note = a.home + '/Downloads', lambda: a.ask('note').get('words')
+        save = lambda href, name: a.js(f"const l = document.createElement('a'); l.href = {href}; l.download = '{name}'; document.body.append(l); l.click(); l.remove(); return 1")
+        shutil.rmtree(saved)
+        save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
+        check('without a Downloads folder one is made', wait('it', lambda: os.path.exists(saved + '/note.txt') and open(saved + '/note.txt').read() == 'hello') is True and note() == ['Saved note.txt'], note())
+        save("'/cut.bin'", 'cut.bin')
+        said = wait('the words', lambda: (lambda n: n if n != ['Saved note.txt'] else None)(note()))
+        check("a file that's cut off doesn't stay as if it were whole", (said or [''])[0].startswith("cut.bin couldn't be saved: ") and os.listdir(saved) == ['note.txt'], (said, os.listdir(saved)))
+        shutil.rmtree(saved); os.symlink('/Volumes/a drive that is away', saved)
+        save("URL.createObjectURL(new Blob(['hello']))", 'note.txt')
+        check("a folder on a drive that's away is said to be", wait('the words', lambda: note() == ["note.txt couldn't be saved: the Downloads folder isn't there"]) is True, note())
+        a.quit()
+    finally:
+        forget(b)
+
+
 def a_folder_that_cannot_be(start, port, url, work, bundle, old):
     print_("A data folder that can't be made")
     file = work + '/nofolder'
@@ -198,7 +319,7 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     print_("What was picked in an older Chimera's page")
     data, home = work + '/picks', work + '/picks-home'
     os.makedirs(data); os.makedirs(home + '/bin')
-    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
+    json.dump({'setup_done': True, 'auto_help': False, 'auto_join': False, 'auto_help_init': True}, open(data + '/config.json', 'w'))  # as 1.2.0 leaves it: nothing of its page
     with open(home + '/bin/open', 'w') as f: f.write(f'#!/bin/sh\necho "$@" >> {home}/opened\n')
     os.chmod(home + '/bin/open', 0o755)
     subprocess.run([home + '/bin/open', 'first'], stdin=subprocess.DEVNULL, timeout=90)  # the same first look
@@ -227,4 +348,4 @@ def picks_from_a_browser(start, port, url, work, bundle, old):
     check('and offers nothing any more', line(a) == [] and a.js('return view') == 'library', line(a))
 
 
-PARTS = [a_program_that_hangs, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]
+PARTS = [a_program_that_hangs, messages_and_the_clipboard, files_that_cannot_be_saved, a_folder_that_cannot_be, picks_from_a_browser, where_it_was]

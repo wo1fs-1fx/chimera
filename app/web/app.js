@@ -2007,7 +2007,11 @@ async function droppedFiles(dt) {
       for (const c of batch) await walk(c, `${prefix}${en.name}/`);
     }
   };
-  for (const en of entries) await walk(en, "");
+  // One that isn't in a folder is taken as it came: WebKit has no file behind the entry of a picture dragged out of a page.
+  for (const [i, en] of entries.entries()) {
+    if (en.isFile && plain.length === entries.length) out.push(plain[i]);
+    else await walk(en, "");
+  }
   if (out.length > ATTACH_MAX) throw new Error(`That's over ${fmtNum(ATTACH_MAX)} files: attach a smaller folder.`);
   return out;
 }
@@ -10309,7 +10313,10 @@ $("#settings-memory").addEventListener("change", async (e) => {
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   const lost = inApp ? chimeraUnsaved() : ""; // a browser's window stays when Chimera goes, its own goes with it
-  if (lost && !confirm(`Quit Chimera? You'd lose ${lost}.`)) return;
+  const { items = [] } = await api("GET", "/api/work").catch(() => ({})), never = items.find((x) => x.never), mine = items.filter((x) => !x.others).map((x) => x.what);
+  if (never) { toast(`Chimera can't quit right now: ${never.what}.`, true); return; }
+  const why = [...(lost ? [`You'd lose ${lost}.`] : []), ...(mine.length ? [`It's in the middle of something: ${mine.join("; ")}.`] : [])].join(" ");
+  if (why && !confirm(`Quit Chimera? ${why}`)) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }
 });
 

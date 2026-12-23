@@ -7,11 +7,11 @@
 The build does what lines on its standard input say (app/window/mac/Sources/TestLine.swift), so nobody has
 to click: menus, the page's dialogs, picking files, downloads, second windows, putting the window away,
 quitting, a program that crashes, a window that's killed, and taking an older Chimera's place; pages in
-chats that never end, keep asking, play music, are games or save files (pages.py); a program that hangs or
-can't start (hangs.py). It runs on a data folder, home folder and ports of its own, under a bundle id of its
-own, and its windows stay behind what's on the screen: none of it is seen or heard, or takes the keyboard.
-Four parts at a time, about two minutes. Given an older chimera program (1.2.0), it also takes that one's
-place. PARTS=<a part's name>,... runs only those."""
+chats that never end, keep asking, play music, are games or save files (pages.py); files and chats dragged,
+and what's pasted (drags.py); a program that hangs or can't start (hangs.py). It runs on a data folder,
+home folder and ports of its own, under a bundle id of its own, and its windows stay behind what's on the
+screen: none of it is seen or heard, or takes the keyboard. Four parts at a time, about two minutes. Given
+an older chimera program (1.2.0), it also takes that one's place. PARTS=<a part's name>,... runs only those."""
 import collections, json, os, plistlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -240,7 +240,7 @@ def the_page(start, base, url, work, bundle, old):
     v = wait('the logo', lambda: fine(a.js(moves)), 4) or a.js(moves)
     check('the logo moves, or waits while something covers the window', fine(v) is not None, v)
     w = a.ask('windows')
-    check('one window, with a Dock icon', len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 0, w)
+    check("one window, and nothing in this Mac's Dock (main.swift)", len(w.get('windows', [])) == 1 and w['windows'][0]['main'] and w['policy'] == 1, w)
 
     print_("The page's dialogs")
     a.js("setTimeout(() => { window.r = confirm(\"Delete this chat? It can't be undone.\"); }, 0)")
@@ -331,6 +331,12 @@ def the_page(start, base, url, work, bundle, old):
     again = wait('it again', lambda: a.run().get('pid') not in (pid, None) and a.run(), 15)
     check('is started again', again and again['port'] == base, again)
     check('and the page finds it', wait('the page', lambda: a.js("return $('#gone') ? $('#gone').hidden : null") is True, 20) is True)
+    a.ask('close')
+    pid = a.run()['pid']
+    end_now(pid)
+    wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: get(base, '/api/work').get('hidden'), 3)
+    check('a window that was put away stays there', a.ask('windows')['shown'] is False and get(base, '/api/work').get('hidden') is True, (a.ask('windows')['shown'], get(base, '/api/work')))
+    a.ask('reopen')
 
     print_('Quitting')
     b = subprocess.run([bundle + '/Contents/MacOS/ChimeraApp', '--data-dir', a.data, '--ui-port', str(base)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, env=made_up(a.home))
@@ -479,8 +485,8 @@ def main():
         i = args.index('--ports'); ports = int(args[i + 1]); del args[i:i + 2]
     app, old = os.path.abspath(args[0]), (os.path.abspath(args[1]) if len(args) > 1 else None)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import pages, hangs
-    parts = pages.PARTS + [the_page] + hangs.PARTS + [in_the_middle, killed, for_the_models] + ([an_older_one] if old else []) + [the_mouse]
+    import pages, hangs, drags
+    parts = pages.PARTS + [the_page] + hangs.PARTS + drags.PARTS + [in_the_middle, killed, for_the_models] + ([an_older_one] if old else []) + [the_mouse]
     if os.environ.get('PARTS'):
         parts = [p for p in parts if p.__name__ in os.environ['PARTS'].split(',')]
     work = tempfile.mkdtemp(prefix='chimera-window-')

@@ -47,6 +47,10 @@
     };
   }
 
+  // A word that's being composed (Japanese, Chinese) ends with Return. WebKit ends the word first and then gives the page
+  // that key as one of its own, but for its number, and the message was sent with it; in Chrome it still belongs to the word.
+  addEventListener("keydown", (e) => { if (e.keyCode === 229) e.stopImmediatePropagation(); }, true);
+
   // A slider's line is coloured up to its knob (webkit.css): told as it's moved, and by what sets it from outside.
   window.rangeFill = (r) => {
     const a = Number(r.min) || 0, b = Number(r.max || 100), at = b > a ? String(+((Number(r.value) - a) / (b - a)).toFixed(4)) : "0";
