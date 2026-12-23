@@ -60,15 +60,16 @@ type updateTimes struct {
 	Up    time.Duration // for the new one to answer
 	Prove time.Duration // how long it's watched after that
 	Away  time.Duration // how long it may be gone in that time
+	End   time.Duration // for a new one that's no good to end by itself
 	Keep  time.Duration // how long the old build stays beside the new one
 }
 
 func updatePace() updateTimes {
 	if s, err := strconv.ParseFloat(os.Getenv("CHIMERA_TEST_UPDATE_SECONDS"), 64); err == nil && s > 0 {
 		d := time.Duration(s * float64(time.Second))
-		return updateTimes{Stop: 30 * time.Second, Up: d, Prove: d, Away: d / 2, Keep: 3 * d}
+		return updateTimes{Stop: 30 * time.Second, Up: d, Prove: d, Away: d / 2, End: 2 * time.Second, Keep: 3 * d}
 	}
-	return updateTimes{Stop: 2 * time.Minute, Up: 90 * time.Second, Prove: 3 * time.Minute, Away: 45 * time.Second, Keep: 10 * time.Minute}
+	return updateTimes{Stop: 2 * time.Minute, Up: 90 * time.Second, Prove: 3 * time.Minute, Away: 45 * time.Second, End: 10 * time.Second, Keep: 10 * time.Minute}
 }
 
 // planBuild tells one of the two builds by its program.
@@ -271,7 +272,12 @@ func (p *swapPlan) putBack() error {
 		if now == "" {
 			return os.Rename(aside, p.Place)
 		}
-		return replaceWith(p.Place, aside, p.build("bad"))
+		if err := replaceWith(p.Place, aside, p.build("bad")); err != nil {
+			return err
+		}
+	}
+	if p.at(p.build("old")) == "new" { // the two were exchanged
+		_ = os.Rename(p.build("old"), p.build("bad"))
 	}
 	return nil
 }
@@ -284,7 +290,7 @@ func replaceWith(place, fresh, aside string) error {
 		return err
 	}
 	if fi.IsDir() {
-		if exchangeFiles(place, fresh) == nil {
+		if exchange(place, fresh) == nil {
 			return nil
 		}
 		// A disk that can't: two steps. (putNew and putBack go on from between them.)
@@ -306,6 +312,9 @@ func replaceWith(place, fresh, aside string) error {
 	}
 	return stubborn(func() error { return os.Rename(fresh, place) })
 }
+
+// exchange is exchangeFiles. (Tests stand in a disk that can't.)
+var exchange = exchangeFiles
 
 func copyFileMode(from, to string, mode os.FileMode) error {
 	r, err := os.Open(from)
@@ -640,7 +649,7 @@ func (p *swapPlan) stopNew() {
 			}
 		}
 		for _, pid := range pids {
-			waitGone(pid, 10*time.Second)
+			waitGone(pid, p.pace.End)
 		}
 		pids = append(pids, mine()...) // one it started meanwhile
 	}
