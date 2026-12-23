@@ -62,6 +62,7 @@ type appVal struct {
 type appFile struct {
 	full, name string
 	size       int64
+	is         fileNote // as it was when the call named it, which is what the person is asked about
 	outside    bool     // it's from past the chat's folder
 	beside     []string // the files a 3D model names itself, an .obj's materials and pictures: from its own folder
 }
@@ -507,25 +508,53 @@ func (c *appCall) value(ctx context.Context, p *appParam, v json.RawMessage) (va
 	if len(names) > appFilesIn {
 		return val, fmt.Sprintf("takes up to %d files", appFilesIn), nil
 	}
-	var fulls []string
 	for _, n := range names {
 		f, err := c.file(ctx, n, p.Ends)
 		if err != nil {
 			return val, "", err
 		}
 		val.files = append(val.files, f)
-		fulls = append(fulls, f.full)
 	}
-	val.shown = askName(path.Base(filepath.ToSlash(fulls[0])))
-	if len(fulls) > 1 {
-		val.shown = countOf(len(fulls), "file", "files")
+	val.shown = askName(path.Base(filepath.ToSlash(val.files[0].full)))
+	if len(val.files) > 1 {
+		val.shown = countOf(len(val.files), "file", "files")
 	}
 	val.more = someOf(eachFile(val.files), 12)
-	val.text, val.json = fulls[0], fulls[0]
-	if p.Type == "files" {
-		val.text, val.json = strings.Join(fulls, "\n"), fulls
+	return val.at(p, nil), "", nil
+}
+
+// at is a value of files with their paths in it, as the app gets them. to has other paths for them, by those they had.
+func (v appVal) at(p *appParam, to map[string]string) appVal {
+	v.files = slices.Clone(v.files)
+	fulls := make([]string, len(v.files))
+	for i, f := range v.files {
+		v.files[i].full = firstNonEmpty(to[f.full], f.full)
+		fulls[i] = v.files[i].full
 	}
-	return val, "", nil
+	switch p.Type {
+	case "file":
+		v.text, v.json = fulls[0], fulls[0]
+	case "files":
+		v.text, v.json = strings.Join(fulls, "\n"), fulls
+	case "list":
+		var items []any
+		given, _ := v.json.([]any)
+		for _, it := range given {
+			if m, ok := it.(map[string]any); ok {
+				m = maps.Clone(m)
+				for _, k := range p.Paths {
+					if s, _ := m[k].(string); to[s] != "" {
+						m[k] = to[s]
+					}
+				}
+				it = m
+			}
+			items = append(items, it)
+		}
+		b, _ := json.Marshal(items)
+		v.text, v.json = string(b), items
+	}
+	return v
 }
 
 // argWords is an argument as words: text, a number as it's written, or a list of them joined.
@@ -702,7 +731,7 @@ func (c *appCall) file(ctx context.Context, given string, ends []string) (appFil
 		}
 		return appFile{}, &noReach{msg, "it can't use that kind of file"}
 	}
-	f := appFile{full: pl.full, name: pl.name, size: st.Size(), outside: pl.outside, beside: turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}
+	f := appFile{full: pl.full, name: pl.name, size: st.Size(), is: byPath(filepath.Dir(pl.full)).noteOf(st), outside: pl.outside, beside: turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}
 	if !macAsksToo(f.full) { // there it's looked into after the yes (call)
 		if err := c.noKey(f); err != nil {
 			return appFile{}, err

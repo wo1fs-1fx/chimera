@@ -353,8 +353,13 @@ const paintCard = `{
 const paintProgram = `
 import json, os, socket, subprocess, sys, time
 keep = os.environ["HOME"]
-def note(**o):
-    with open(os.path.join(keep, "got.json"), "w") as f: json.dump(dict(o, argv=sys.argv[1:], env=dict(os.environ), cwd=os.getcwd()), f)
+def words(p):
+    try: return open(p, encoding="latin-1").read()
+    except Exception as e: return "couldn't: " + type(e).__name__
+def note(send):
+    given = sys.argv[1:] if type(send) is str else [send.get("picture")] + [l.get("file") for l in send.get("layers") or []]
+    files = {p: [words(p), os.path.exists(p) and os.stat(p).st_mtime] for p in given if p and os.path.isabs(p)}
+    with open(os.path.join(keep, "got.json"), "w") as f: json.dump(dict(send=send, files=files, argv=sys.argv[1:], env=dict(os.environ), cwd=os.getcwd()), f)
 def answer(ok, say, **o):
     print("some words of its own"); print(json.dumps(dict(o, ok=ok, **({"say": say} if ok else {"error": say})))); sys.exit(0 if ok else 1)
 if "--printers" in sys.argv:
@@ -482,10 +487,11 @@ func (b *paintBench) printers(list string) {
 
 // got is what the program was given last.
 func (b *paintBench) got() (g struct {
-	Send json.RawMessage
-	Argv []string
-	Env  map[string]string
-	Cwd  string
+	Send  json.RawMessage
+	Files map[string][]any // what it read of each, and when that was saved last
+	Argv  []string
+	Env   map[string]string
+	Cwd   string
 }) {
 	b.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(b.keep, "got.json"))
@@ -1236,6 +1242,157 @@ func TestAnAppGetsNoPrivateKey(t *testing.T) {
 		if res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": `+names+`}`); bad || len(asked) != 1 {
 			t.Errorf("%s: %q, asked %d", names, res, len(asked))
 		}
+	}
+}
+
+// The person says yes to a file, and that very file is what an app sends, however long the yes took: not another that has
+// its name by then, and not what a link in its place leads to. So it is for any app that no fence keeps from there.
+func TestAnAppGetsTheFilesThatWereAskedAbout(t *testing.T) {
+	needsAppFence(t)
+	bare := strings.Replace(paintCard, `"fence": {"read": ["{app}"]},`, "", 1)
+	send := `{"action": "print", "to": "Hall", "pictures": ["beach.png", "report.txt"]}`
+	tint, hang := `{"action": "tint", "picture": "beach.png"}`, `{"action": "hang", "album": "Trip", "layers": [{"title": "Sea", "file": "beach.png"}]}`
+	sends := strings.Replace(bare, `"what": "put pictures in an album", "effect": "changes"`, `"what": "put pictures in an album", "effect": "sends"`, 1)
+	for _, c := range []struct {
+		card, call, name, nothing string
+		copies                    int // what an app changes it may need after the call
+	}{{paintCard, send, "report.txt", "sent", 2}, {bare, send, "report.txt", "sent", 2}, {bare, tint, "beach.png", "done", 1}, {bare, hang, "beach.png", "done", 0}, {sends, hang, "beach.png", "sent", 1}} {
+		for what, change := range map[string]func(at string){
+			"":                      nil,
+			"a link to another":     func(at string) { os.Rename(at, at+".was"); os.Symlink("../../../.ssh/id_rsa", at) },
+			"another file":          func(at string) { os.Rename(at, at+".was"); os.WriteFile(at, []byte("the words!"), 0o644) },
+			"more words in it":      func(at string) { os.WriteFile(at, []byte("the words, and more"), 0o644) },
+			"nothing by that name":  func(at string) { os.Remove(at) },
+			"the folder's a link":   func(at string) { d := filepath.Dir(at); os.Rename(d, d+" 2"); os.Symlink("../../.ssh", d) },
+			"other words, as long":  func(at string) { os.WriteFile(at, []byte("the lease!"), 0o644) },
+			"the same, saved again": func(at string) { os.Chtimes(at, time.Now(), time.Now().Add(time.Second)) },
+		} {
+			if runtime.GOOS == "windows" && strings.Contains(what, "link") {
+				continue
+			}
+			b := newPaintBench(t, c.card)
+			old := time.Date(2025, 3, 4, 5, 6, 7, 0, time.Local)
+			for _, n := range []string{"beach.png", "report.txt"} {
+				at := b.put(chatHome+"/"+n, "the words.")
+				os.Chtimes(at, old, old)
+				b.put(".ssh/"+n, "a secret..")
+			}
+			// While the question stands, or another call has the app, a program in the chat's folder is at work.
+			leave, _ := b.a.apps.turn(nil, "paint_box", func() {})
+			b.ts.status = func(s string) {
+				if strings.HasPrefix(s, "Waiting for Paint Box") {
+					if change != nil && c.call != send {
+						change(filepath.Join(b.folder, c.name))
+					}
+					leave()
+				}
+			}
+			if c.call == send {
+				leave()
+				b.during = func(Ask) {
+					if change != nil {
+						change(filepath.Join(b.folder, c.name))
+					}
+				}
+			}
+			res, _, bad, _ := b.call("paint_box", c.call)
+			went := fileExists(filepath.Join(b.keep, "got.json")) && (c.call != send || len(b.got().Files) > 0)
+			if change != nil {
+				want := "`" + c.name + "` isn't the file it was when you named it: something has changed it since, so nothing was " + c.nothing + ". Call this again if it's still wanted."
+				switch what {
+				case "the folder's a link": // and so the first of them
+					want = strings.Replace(want, c.name, "beach.png", 1)
+				case "nothing by that name":
+					want = "`" + c.name + "` can't be used: it isn't there any more, so nothing was " + c.nothing + "."
+				}
+				if !bad || went || !strings.Contains(res, want) {
+					t.Errorf("%s, %s: %q; it was given %v", c.call, what, res, went)
+				}
+				continue
+			}
+			if bad || !went {
+				t.Fatalf("%s: %q", c.call, res)
+			}
+			own := 0
+			for p, f := range b.got().Files {
+				if f[0] != "the words." || f[1] != float64(old.Unix()) || !slices.Contains([]string{"beach.png", "report.txt"}, filepath.Base(p)) {
+					t.Errorf("%s: it was given %s, %q", c.call, p, f)
+				}
+				if strings.HasPrefix(p, filepath.Join(b.a.dataDir, "app-runs")) {
+					own++
+				}
+			}
+			if own != c.copies {
+				t.Errorf("%s: %d copies: %v", c.call, own, b.got().Files)
+			}
+			if left, _ := os.ReadDir(filepath.Join(b.a.dataDir, "app-runs")); len(left) != 0 {
+				t.Errorf("%s: %d runs were left behind", c.call, len(left))
+			}
+		}
+	}
+
+	// A model's parts are beside it there too, and what the app says of a copy is told by the file's own name.
+	b := newPaintBench(t, strings.Replace(bare, `"ends": ["png"], "what": "A PNG."`, `"ends": ["png", "obj"]`, 1))
+	b.put(chatHome+"/car/car.obj", "mtllib car.mtl\no Car\n")
+	b.put(chatHome+"/car/car.mtl", "newmtl red\nmap_Kd tex/car.png\n")
+	b.put(chatHome+"/car/tex/car.png", "x")
+	if res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "car/car.obj", "colour": "beside"}`); bad || !strings.HasPrefix(res, "car.mtl could; tex/car.png could;") {
+		t.Errorf("a model and its parts: %q", res)
+	}
+	if res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "car/car.obj", "colour": "paths"}`); bad || !strings.Contains(res, ", from car/car.obj") || strings.Contains(res, "app-runs") {
+		t.Errorf("a copy, as it's told: %q", res)
+	}
+	if runtime.GOOS != "windows" {
+		b.put(".ssh/car.png", "x")
+		leave, _ := b.a.apps.turn(nil, "paint_box", func() {})
+		b.ts.status = func(s string) {
+			if strings.HasPrefix(s, "Waiting for Paint Box") {
+				os.Remove(filepath.Join(b.folder, "car", "tex", "car.png"))
+				os.Symlink("../../../../../.ssh/car.png", filepath.Join(b.folder, "car", "tex", "car.png"))
+				leave()
+			}
+		}
+		if res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "car/car.obj", "colour": "beside"}`); !bad || !strings.Contains(res, "`car/car.obj` isn't the file it was") {
+			t.Errorf("a part that's a link by then: %q", res)
+		}
+	}
+
+	// Looking up who it goes to may take the files as well: that call's copies go with it, and the next has its own.
+	b = newPaintBench(t, strings.Replace(bare, `"what": "where it can print", "effect": "tells",`, `"what": "where it can print", "effect": "tells", "may": ["pictures"],`, 1))
+	if res, _, bad, _ := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": ["beach.png"]}`); bad || len(b.got().Files) != 1 {
+		t.Errorf("after a look at who gets it: %q", res)
+	}
+}
+
+// A file on another disk goes too, with its date. When there's no room for the copy it's sent from, nothing is.
+func TestAnAppSendsFromAnotherDisk(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	old := time.Date(2025, 3, 4, 5, 6, 8, 0, time.Local)
+	at, _ := b.disk("STICK", "ExFAT", "20m", func(at string) {
+		p := filepath.Join(at, "note.txt")
+		os.WriteFile(p, []byte("the words."), 0o644)
+		os.Chtimes(p, old, old)
+	})
+	res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": ["~/Volumes/STICK/note.txt"]}`)
+	if bad || len(asked) != 1 {
+		t.Errorf("%q, asked %d", res, len(asked))
+	}
+	for p, f := range b.got().Files {
+		if f[0] != "the words." || f[1] != float64(old.Unix()) || !strings.HasPrefix(p, b.a.dataDir) {
+			t.Errorf("it was given %s, %q", p, f)
+		}
+	}
+	os.Remove(filepath.Join(b.keep, "got.json"))
+	runs := filepath.Join(b.a.dataDir, "app-runs") // on the small disk
+	os.RemoveAll(runs)
+	if err := os.Symlink(at, runs); err != nil {
+		t.Fatal(err)
+	}
+	b.put(chatHome+"/film.mov", strings.Repeat("a long film ", 3<<20))
+	res, _, bad, _ = b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": ["film.mov"]}`)
+	if !bad || fileExists(filepath.Join(b.keep, "got.json")) || !strings.Contains(res, "`film.mov` can't be used: there isn't room on this computer's disk to work on it (") || !strings.Contains(res, " free), so nothing was sent.") {
+		t.Errorf("no room for it: %q", res)
 	}
 }
 
