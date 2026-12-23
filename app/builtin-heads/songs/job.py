@@ -29,6 +29,8 @@ ONE_PART = ("This can't change one part of a song and leave the rest as it is: A
             "(“as jazz”, “sing about the sea instead”, “another take”), or have it cut shorter, played faster or slower, or in another key.")
 LOOP = ("This can't make a song that goes round without a gap: it has a beginning and an end. A game or a page can play it again and again, "
         "and it can be cut shorter here, or fade out at its end.")
+NO_VOICE = ("This doesn't sing to a song from elsewhere: the voice in it may be somebody's, and it copies nobody's. "
+            "Ask for its tune in another style, played without a voice, or for a new song with those words.")
 WHAT = "Say what the song should be like: a style, a mood, what it's about, how long: “a sad piano ballad about the sea, two minutes”."
 WHAT_ELSE = "Say what should be different in it: another style (“as jazz”), other words, faster or slower, shorter or longer, another key, or another take."
 
@@ -226,6 +228,11 @@ def changed_song(text, img, seed, t0):
         raise kit.Sorry(ONE_PART)
     if ask.get("loop"):
         raise kit.Sorry(LOOP)
+    if not made:
+        if ask.get("lyrics") or ask.get("about") or ask.get("sung"):
+            raise kit.Sorry(NO_VOICE)  # ACE-Step takes the sound of what it's shown, a voice too
+        if ask.get("style"):
+            ask.pop("sung", None)  # “as jazz, without vocals”: nobody sings in it anyway
     if made and not song["sung"] and ask.get("sung") is False:
         del ask["sung"]
         if not ask:
@@ -269,7 +276,7 @@ def changed_song(text, img, seed, t0):
     take = longer or "key" in ask or "sung" in ask or ask.get("again") and not ask.get("style")
     anew = take or ask.get("style") or ask.get("about") or ask.get("lyrics")
     if take and not made and (longer or "key" in ask or "again" in ask or ask.get("sung") is False):
-        raise kit.Sorry("Another tool made this song, so what it was made from isn't known here. This can play its tune in another style or with other words, cut it, and play it faster, slower, higher or lower.")
+        raise kit.Sorry("This song wasn't made here, so what it was made from isn't known. This can play its tune in another style, cut it, and play it faster, slower, higher or lower.")
     if anew:
         kit.room_for(LEAST, WANTS, "ACE-Step")
         if longer:
@@ -288,9 +295,9 @@ def changed_song(text, img, seed, t0):
             named = with_style(song, text, t0) or named
         if not song["tags"]:
             song["tags"] = "pop, modern production"
-        if not song["sung"] and not made and not take:
-            notes.append("Another tool made this song, so its words aren't known here: nobody sings in this version. Send words to have them sung: “with these words: …”.")
-        tune = None if take and (made or not x.size) else x
+        if not made:
+            notes.append("It wasn't made here, so nobody sings in this version: this copies nobody's voice.")
+        tune = None if take else x
         if tune is not None and length > words.MOST:
             tune, song["seconds"] = tune[:, :words.MOST * sound.RATE], words.MOST
             notes.append("It plays five minutes at most, so the end is left out.")

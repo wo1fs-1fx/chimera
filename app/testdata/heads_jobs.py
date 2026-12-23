@@ -242,19 +242,25 @@ def songs():
         r, _, _, asked = ask(q, mp3)
         refused("“%s”" % q, r, asked, words)
 
-    # a song of another tool's
+    # a song from elsewhere
     n = int(44100 * 8)
     t = np.arange(n) / 44100
     pcm = (np.stack([np.sin(2 * np.pi * 220 * t) * (0.3 + 0.7 * (np.mod(t, 0.5) < 0.06)) * 0.4] * 2, axis=1) * 32767).astype("<i2").tobytes()
     other = b"RIFF" + (36 + len(pcm)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little") + bytes([1, 0, 2, 0]) + (44100).to_bytes(4, "little") + (176400).to_bytes(4, "little") + bytes([4, 0, 16, 0]) + b"data" + len(pcm).to_bytes(4, "little") + pcm
     r, out, _, asked = ask("slower", other, "my demo.wav")
     x, _ = heard(r, out)
-    ok("another tool's song can be played slower", asked == [] and abs(sound.seconds(x) - 8 / 0.9) < 0.1 and "**my demo** (slower)" in r["summary"], r["summary"])
+    ok("a song from elsewhere can be played slower", asked == [] and abs(sound.seconds(x) - 8 / 0.9) < 0.1 and "**my demo** (slower)" in r["summary"], r["summary"])
     r, out, _, asked = ask("make it jazz", other, "my demo.wav")
-    ok("and in another style, without words nobody knows", node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")["lyrics"] == "[Instrumental]" and "Another tool made this song, so its words aren't known here" in r["summary"], r["summary"])
+    words = node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")
+    ok("and in another style, with nobody's voice", words["lyrics"] == "[Instrumental]" and "vocal" not in words["tags"] and "nobody sings in this version: this copies nobody's voice." in r["summary"], (words, r["summary"]))
+    r, _, _, asked = ask("as jazz, without vocals", other)
+    ok("also when that's said", isinstance(r, dict) and node(workflows(asked)[0], "TextEncodeAceStepAudio1.5")["lyrics"] == "[Instrumental]" and "(its tune played anew)" in r["summary"], r)
+    for q in ("add singing", "sing about my cat instead", "with these words:\nhello my friend\nthe day is long\nand so am I", "as jazz, with a woman singing"):
+        r, _, _, asked = ask(q, other)
+        refused("“%s” to a song from elsewhere" % q.split("\n")[0], r, asked, "This doesn't sing to a song from elsewhere")
     for q in ("another take", "make it a minute longer", "without vocals"):
         r, _, _, asked = ask(q, other)
-        refused("“%s” of another tool's song" % q, r, asked, "Another tool made this song, so what it was made from isn't known here.")
+        refused("“%s” of a song from elsewhere" % q, r, asked, "This song wasn't made here, so what it was made from isn't known.")
     r, _, _, asked = ask("faster", b"not a sound at all")
     refused("something else than a sound", r, asked, "That file isn't a sound this can read")
     # A made-up recipe in a file somebody sends: nothing in it is trusted.

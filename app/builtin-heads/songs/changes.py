@@ -156,7 +156,7 @@ def read(words, was):
     if voice is False and w._NONE.search(left):  # also when nobody sings in it already: job.py says so
         out["sung"] = False
         left = w._NONE.sub(" ", left)
-    elif voice and was.get("sung") is False:
+    elif voice and not was.get("sung"):  # nobody sings in it, or it's from elsewhere and that isn't known
         out["sung"] = True
     if out.get("sung") is not False and not own and was.get("sung") is not False and WORDS.search(left):
         out["about"] = True

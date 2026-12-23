@@ -109,7 +109,7 @@ func runHeadsJobs(t *testing.T, head string) {
 
 // The songs Head's job whole, on a stand-in ComfyUI that takes only what ComfyUI 0.47.2 takes and a stand-in Ollama: words
 // to a song, the person's own words, no Ollama, no memory, a silent song, and words after a song: its sound alone, its tune
-// played anew, a new take, what it can't do, and a song another tool made.
+// played anew, a new take, what it can't do, and a song from elsewhere.
 func TestTheSongsHeadsJob(t *testing.T) { runHeadsJobs(t, "songs") }
 
 // The picture-edit Head's job whole, on the same: its two jobs in ComfyUI and what's in memory between them, every size and

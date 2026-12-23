@@ -26,9 +26,10 @@ After a song, say what should be different:
 
 - **It never copies an artist, a real song's words or a real voice.** A request that names one gets the style in general
   words, and the name goes nowhere: not into the song's style, its words, its title or its notes.
+- A song from elsewhere (another tool's, or a file) can be cut, made faster, slower, higher or lower, and its tune played
+  in another style, **without a voice**: ACE-Step takes the sound of what it's shown, and the voice in it may be somebody's.
+  For a new take it would have to know what it was made from.
 - It can't redo one part, such as the chorus, and leave the rest as it is, or make a song loop without a gap.
-- A song another tool made can be played in another style, cut, and made faster, slower, higher or lower; for a new take
-  it would have to know what it was made from.
 
 ## How it works
 
