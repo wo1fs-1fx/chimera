@@ -447,6 +447,9 @@ def shapes(a, b, bad):
         for k, t in x.items():
             if k not in y or not (y[k] & t): lost.setdefault(re.sub(r'/[0-9a-f]{12}$', '/<chat>', path), set()).add(k)
         gained |= {re.sub(r'/[0-9a-f]{12}$', '/<chat>', path) + k for k in y if k not in x}
+    for path in list(lost):  # the builds to set up by hand gave way to the big models' own cards (big_models)
+        lost[path] = {k for k in lost[path] if not (path == '/api/state' and k.startswith('.catalog.builds'))}
+        if not lost[path]: del lost[path]
     for path, keys in lost.items():
         print(f'  DIFFERS {path} no longer has {sorted(keys)[:12]}'); bad.append(path)
     if not lost: print(f'  ok  {len(gets)} answers of the API have all they had')

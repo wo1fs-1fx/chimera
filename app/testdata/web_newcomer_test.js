@@ -29,6 +29,7 @@ const env = {
   S, $, esc, styles, skills, chat, helperPick: () => "", releasedMonth: () => "", releasedDay: () => "", downloadButton: () => "", gb: String, plural: (n, w) => `${n} ${w}s`, swatchHTML: () => "",
   setHTML: (el, h) => { el.html = h; }, setProp: (el, k, v) => { el[k] = v; }, toolsFilesNeed: () => "", drawStyleStatus: () => {}, styleRound: () => styles.rounds.find((r) => r.id === styles.round),
   styleFrame: () => "", fitStyleFrames: () => {}, fillStyleControls: () => {}, chi: () => "",
+  noBrowser: () => (S.device.info.os === "Linux" ? " <a>where to get one</a>" : ""), // asset-tools.js's, tested in web_asset_tools_test.js
 };
 const names = ["renderPicks", "renderStyles", "skillStatus", "renderSkills", "attachHint"];
 const lib = new Function(...Object.keys(env), [line("const shortModel = "), line("const MODEL_PIC_EXT = "), line("const filesNeed = "), line("const skillWho = "), ...names.map(fn)].join("\n") + `\nreturn { filesNeed, ${names.join(", ")} };`)(...Object.values(env));
@@ -71,9 +72,9 @@ ok(html.includes('<div class="styles-panel" id="styles-panel">') && html.indexOf
 const chrome = () => { lib.renderSkills(); return $("#skill-grid").html; };
 ok(words(chrome()).endsWith("Chimera's own still go out as they came."), words(chrome()));
 S.device.info.os = "Linux";
-ok(words(chrome()).endsWith("as they came. Google Chrome does it: google.com/chrome .") && chrome().includes('href="https://www.google.com/chrome/" target="_blank" rel="noopener"'), words(chrome()));
+ok(words(chrome()).endsWith("as they came. where to get one"), words(chrome()));
 skills.chrome = true;
-ok(!chrome().includes("google.com"), "with one here there's nothing to say");
+ok(!chrome().includes("where to get one"), "with one here there's nothing to say");
 
 // ---------- words that hang on what's here ----------
 ok(app.includes("None yet. Models, Browse has some for pictures and 3D, and Settings, Heads makes one of your own.") && app.includes("No Heads installed yet. Models → Browse has some, for pictures and 3D."), "where Heads come from");

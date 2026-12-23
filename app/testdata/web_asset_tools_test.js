@@ -197,7 +197,7 @@ const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttr
   on("macOS", []);
   check(page.noBrowser(why) === "", "a Mac that has one by now");
   on("Linux", []);
-  check(page.noBrowser(why) === " Install Google Chrome (google.com/chrome), and Chimera uses it.", `on Linux: ${page.noBrowser(why)}`);
+  check(page.noBrowser(why).replace(/<[^>]+>/g, "") === " Install Google Chrome (google.com/chrome), and Chimera uses it." && page.noBrowser(why).includes('href="https://www.google.com/chrome/" target="_blank" rel="noopener"'), `on Linux: ${page.noBrowser(why)}`);
   check(page.noBrowser(`${why} (Google Chrome, from google.com/chrome, does it)`) === "", "said once");
   on("Windows", []);
   check(page.noBrowser(why) === "", "Windows has Edge");

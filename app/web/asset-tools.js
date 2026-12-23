@@ -146,7 +146,8 @@ function toolHere(id) {
 function noBrowser(words = "there's no Chrome (or Chromium, or Edge)") {
   if (!/there's no Chrome \(or Chromium, or Edge\)/.test(words)) return "";
   if (atoolOf("chrome")) return ` ${toolPlace("chrome")}`;
-  return S && S.device && (S.device.info || {}).os === "Linux" && !words.includes("google.com/chrome") ? " Install Google Chrome (google.com/chrome), and Chimera uses it." : "";
+  return S && S.device && (S.device.info || {}).os === "Linux" && !words.includes("google.com/chrome")
+    ? ' Install Google Chrome (<a href="https://www.google.com/chrome/" target="_blank" rel="noopener">google.com/chrome</a>), and Chimera uses it.' : "";
 }
 function toolPlaces() { for (const el of document.querySelectorAll("[data-atool-here]")) setHTML(el, toolHere(el.dataset.atoolHere)); }
 
