@@ -124,10 +124,14 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 		m.mu.Unlock()
 		return nil, nil
 	}
-	spec, atWork, others := e.spec, map[string]bool{}, []EngineSpec{}
+	spec, atWork, others, coming := e.spec, map[string]bool{}, []EngineSpec{}, []EngineSpec{}
 	for oid, o := range m.engines {
-		if oid != id && o.status == "ready" && o.starting == nil && !o.external {
+		switch {
+		case oid == id || o.external:
+		case o.status == "ready" && o.starting == nil:
 			others, atWork[oid] = append(others, o.spec), o.busy > 0
+		case o.starting != nil && !o.callingOff: // it hasn't taken its memory yet
+			others, atWork[oid], coming = append(others, o.spec), true, append(coming, o.spec)
 		}
 	}
 	m.mu.Unlock()
@@ -137,6 +141,9 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	room := !m.app.separateGPU()
 	if need := m.app.engineWants(spec); room && need > 0 {
 		free, known := freeBesideEngineNow()
+		for _, o := range coming {
+			free -= m.app.engineWants(o)
+		}
 		room, _ = roomBeside(need, free, known)
 	}
 	for _, o := range others {

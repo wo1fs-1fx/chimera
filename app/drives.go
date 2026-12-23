@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1163,8 +1164,10 @@ func (d *DriveManager) MakeStripe(ctx context.Context, name string, picks []driv
 		defer cancel()
 		args := append([]string{"appleRAID", "create", "stripe", name, "APFS"}, ids...)
 		log.Printf("drives: diskutil %s", strings.Join(args, " "))
+		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
 		err := driveDo(dctx, func(l string) { c.say(l) }, args...)
-		d.app.engines.DropCopiesUnder(mounts) // whatever was on those drives is gone
+		mounts = slices.DeleteFunc(slices.Clone(mounts), bigMounted) // what's still mounted wasn't erased: macOS couldn't, or it's another drive of that name
+		d.app.engines.DropCopiesUnder(mounts)                        // whatever was on those drives is gone
 		d.app.bigsOf().erased(mounts)
 		if err != nil {
 			return "", fmt.Errorf("macOS couldn't make the stripe: %v", err)
@@ -1306,6 +1309,13 @@ func (d *DriveManager) CopyModel(ctx context.Context, engineID, mount string) (*
 		isDir = true
 	}
 	dst := filepath.Join(mount, modelRel(em.Path, isDir))
+	if m := d.app.bigsOf().find(em.ID); m != nil && d.app.engines.isBig(em.ID) {
+		dir, err := d.app.bigsOf().freeFolder(m, mount)
+		if err != nil {
+			return nil, err
+		}
+		dst = filepath.Join(dir, filepath.Base(em.Path))
+	}
 	if dst == em.Path || inside(em.Path, mount) {
 		return nil, fmt.Errorf("%s already loads its model from %s", em.Name, label)
 	}
@@ -1765,7 +1775,9 @@ func (d *DriveManager) Split(ctx context.Context, stripe, key string, stop bool)
 		dctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		c.say("Deleting the stripe…")
+		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
 		err := driveDo(dctx, func(l string) { c.say(l) }, "appleRAID", "delete", uuid)
+		mounts = slices.DeleteFunc(slices.Clone(mounts), bigMounted) // what's still mounted wasn't erased: macOS couldn't, or it's another drive of that name
 		d.app.engines.DropCopiesUnder(mounts)
 		d.app.bigsOf().erased(mounts)
 		if err != nil {

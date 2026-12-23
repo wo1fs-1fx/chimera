@@ -375,7 +375,7 @@ func (m *EngineManager) copiesOf(id string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	return slices.Clone(m.settings[id].Copies)
+	return slices.Clone(m.settings[bigKey(id)].Copies)
 }
 
 // dropCopy forgets one of them.
@@ -383,7 +383,7 @@ func (m *EngineManager) dropCopy(id, path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	if err := m.changeSettingLocked(id, func(s *engineSetting) {
+	if err := m.changeSettingLocked(bigKey(id), func(s *engineSetting) {
 		s.Copies = slices.DeleteFunc(s.Copies, func(p string) bool { return p == path })
 	}); err != nil {
 		log.Printf("engines: %s's settings couldn't be changed: %v", id, err)
@@ -592,18 +592,27 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 		b.stopForGood(id)
 		copies = b.app.engines.forgetEngine(id)
 	}
-	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
-		if m.Drive != "" && !bigMounted(m.Drive) {
-			gone.Left = bigDriveName(m.Drive)
-		} else {
-			gone.Freed += m.deleteFiles(m.Dir)
+	var left []string
+	from := func(dir, drive string) {
+		if drive == "" || bigMounted(drive) {
+			gone.Freed += m.deleteFiles(dir)
+			if !slices.ContainsFunc(m.Files, func(f bigFile) bool { return fileExists(filepath.Join(dir, f.SaveAs)) }) {
+				return
+			}
+		} // else, or when it may not delete them, they stay, and that's said
+		if name := bigDriveName(drive); !slices.Contains(left, name) {
+			left = append(left, name)
 		}
+	}
+	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
+		from(m.Dir, m.Drive)
 	}
 	for _, c := range copies {
 		if dir := filepath.Dir(c); dir != m.Dir {
-			gone.Freed += m.deleteFiles(dir)
+			from(dir, bigMountOf(c))
 		}
 	}
+	gone.Left = strings.Join(left, " and ")
 	if b.app.ssd != nil && mine {
 		b.app.ssd.Forget(m.first())
 	}
@@ -736,9 +745,9 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 func (m *EngineManager) forgetEngine(id string) (copies []string) {
 	m.mu.Lock()
 	m.reloadLocked()
-	if set, ok := m.settings[id]; ok {
+	if set, ok := m.settings[bigKey(id)]; ok {
 		copies = slices.Clone(set.Copies)
-		if err := m.changeSettingLocked(id, func(s *engineSetting) { *s = engineSetting{} }); err != nil {
+		if err := m.changeSettingLocked(bigKey(id), func(s *engineSetting) { *s = engineSetting{} }); err != nil {
 			log.Printf("engines: %s's settings couldn't be cleared: %v", id, err)
 		}
 	}
@@ -842,14 +851,22 @@ func (m *EngineManager) takeCopy(id string) (copy string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	for _, p := range m.settings[id].Copies {
+	for _, p := range m.settings[bigKey(id)].Copies {
 		if fileExists(p) {
 			copy = p
 			break
 		}
 	}
+	if copy == "" { // else one on a drive that isn't plugged in now: the model waits for that
+		for _, p := range m.settings[bigKey(id)].Copies {
+			if mt := bigMountOf(p); mt != "" && !bigMounted(mt) {
+				copy = p
+				break
+			}
+		}
+	}
 	if copy != "" {
-		_ = m.changeSettingLocked(id, func(s *engineSetting) {
+		_ = m.changeSettingLocked(bigKey(id), func(s *engineSetting) {
 			s.Copies = slices.DeleteFunc(s.Copies, func(p string) bool { return p == copy })
 		})
 	}

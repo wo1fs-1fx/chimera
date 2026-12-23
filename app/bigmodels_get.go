@@ -335,6 +335,22 @@ func (b *BigModels) place(ctx context.Context, r *bigRun) error {
 	}
 }
 
+// freeFolder is the folder for a model on the drive mounted at root: its name, or "<name> 2" when that one holds
+// something else.
+func (b *BigModels) freeFolder(m *bigModel, root string) (string, error) {
+	for n := 1; ; n++ {
+		dir := filepath.Join(root, bigFolderName(m.Name))
+		if n > 1 {
+			dir = fmt.Sprintf("%s %d", dir, n)
+		}
+		if free, err := b.canUse(m, dir); err != nil {
+			return "", err
+		} else if free || n >= 100 {
+			return dir, nil
+		}
+	}
+}
+
 func placeErr(err error) error {
 	if driveFull(err) {
 		return errBigFull

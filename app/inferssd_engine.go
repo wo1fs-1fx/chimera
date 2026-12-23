@@ -415,8 +415,8 @@ func (p *InferSSD) Forget(first string) {
 	delete(p.ports, id)
 	delete(p.facts, first)
 	shared := false // another model whose first file has the same name keeps its chats in the same place
-	for other := range p.ids {
-		shared = shared || ssdStem(other) == stem
+	for other, by := range p.ids {
+		shared = shared || by != id && ssdStem(other) == stem // not its own place from before it was moved
 	}
 	p.mu.Unlock()
 	if stem != "" && !shared {

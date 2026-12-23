@@ -136,6 +136,17 @@ type engineSetting struct {
 	ByNameOnly *bool    `json:"by_name_only,omitempty"` // and over its "by_name_only"
 }
 
+// settingKey is what an engine's settings are kept under. One of Chimera's own big models has a key of its own, so that an
+// engine the person gives the same id in engines.json gets none of them.
+func (s EngineSpec) settingKey() string {
+	if s.Installed {
+		return bigKey(s.ID)
+	}
+	return s.ID
+}
+
+func bigKey(id string) string { return "big:" + id }
+
 func (s engineSetting) empty() bool {
 	return s.Context == 0 && s.Limit == 0 && len(s.Copies) == 0 && s.Lend == nil && s.ByNameOnly == nil
 }
@@ -613,7 +624,7 @@ func (m *EngineManager) reloadLocked() {
 		// fastest), and the slider is how far the chat may grow before it's compacted; a window the
 		// slider set before is let go. Another has the slider's window, as before.
 		s.Grows = s.MaxContext > s.context() || versions[familyKey(s)] > 1
-		if set := m.settings[s.ID]; s.Grows && set.Limit >= contextMin {
+		if set := m.settings[s.settingKey()]; s.Grows && set.Limit >= contextMin {
 			s.Limit = set.Limit
 		} else if !s.Grows && set.Context >= contextMin {
 			s.Context, s.FillAnswer = set.Context, true
@@ -623,11 +634,11 @@ func (m *EngineManager) reloadLocked() {
 		if s.MaxContext > 0 {
 			s.BaseContext, s.Context = min(s.BaseContext, s.MaxContext), min(s.context(), s.MaxContext)
 		}
-		s.Copies = m.settings[s.ID].Copies
+		s.Copies = m.settings[s.settingKey()].Copies
 		if s.Pair == nil { // a cable pair's are in pairs.json
 			s.BaseLend, s.BaseByName = s.Lend, s.ByNameOnly || !s.Lend
 			s.ByNameOnly = s.BaseByName
-			set := m.settings[s.ID]
+			set := m.settings[s.settingKey()]
 			if set.Lend != nil {
 				s.Lend = *set.Lend
 			}
@@ -792,7 +803,7 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 		}
 		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer (its max_context in engines.json)", e.spec.Name, fmtK(e.spec.MaxContext))
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(e.spec.settingKey(), func(set *engineSetting) {
 		set.Context = tokens
 		if tokens == e.spec.BaseContext {
 			set.Context = 0 // as engines.json says: no setting
@@ -835,7 +846,7 @@ func (m *EngineManager) SetLend(id string, lend, byName *bool) (EngineView, erro
 		}
 		return v
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(spec.settingKey(), func(set *engineSetting) {
 		if lend != nil {
 			set.Lend = over(lend, spec.BaseLend)
 		}
@@ -880,7 +891,7 @@ func (m *EngineManager) setLimitLocked(e *engine, tokens int) (EngineView, error
 	var err error
 	for _, v := range vers {
 		vid := v.ID
-		if err = m.changeSettingLocked(vid, func(set *engineSetting) {
+		if err = m.changeSettingLocked(v.settingKey(), func(set *engineSetting) {
 			set.Context, set.Limit = 0, 0
 			if vid == id && tokens < top {
 				set.Limit = tokens
@@ -931,11 +942,12 @@ func (m *EngineManager) changeSettingLocked(id string, fn func(*engineSetting)) 
 // faster drive: drives.go). The copies it had stay, tried after it.
 func (m *EngineManager) AddCopy(id, path string) error {
 	m.mu.Lock()
-	if _, ok := m.getLocked(id); !ok {
+	e, ok := m.getLocked(id)
+	if !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("there's no engine called %s here", id)
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(e.spec.settingKey(), func(set *engineSetting) {
 		keep := []string{path}
 		for _, p := range set.Copies {
 			if p != path {
@@ -1861,6 +1873,11 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 			status(fmt.Sprintf("Stopping %s, which started as you typed, so %s can start…", m.Name(oid), name))
 		}
 		m.StopTyped(oid)
+	}
+	if spec, _ := m.Spec(id); lent && spec.SSD != nil { // it reads its model with half the memory: with no room for that beside one that's used here, the step goes back
+		if idle, busy := m.inItsWay(id); len(idle)+len(busy) > 0 {
+			return fmt.Errorf("there's no room for %s beside %s", name, m.Name(append(busy, idle...)[0]))
+		}
 	}
 	for !lent {
 		idle, busy := m.inItsWay(id)
