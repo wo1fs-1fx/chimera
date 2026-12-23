@@ -8,13 +8,14 @@ Progress goes to stderr as {"event": "progress", "fraction", "message"} lines.
 ComfyUI does the work in two jobs: BiRefNet cuts the object out (workflows/cutout_api.json), then TRELLIS.2 makes its
 structure, its shape and its texture, and ComfyUI's mesh tools make a closed surface of it, thin it and bake its
 colours, metal, roughness and bumps onto it (workflows/model_api.json). Here, between them, the cut-out is centred on
-black as TRELLIS.2 was trained on; after them the model is stood on the ground, its textures packed as JPEGs, and
-four sides of it drawn as a preview.
+black as TRELLIS.2 was trained on; after them the model's colours are brought to the picture's (colours.py), it's
+stood on the ground, its textures packed as JPEGs, and four sides of it drawn as a preview.
 """
 import base64, io, json, os, random, re, signal, struct, subprocess, sys, time, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import colours as hues  # noqa: E402
 import comfy  # noqa: E402
 import numpy as np  # noqa: E402
 from PIL import Image, ImageFilter, ImageOps  # noqa: E402
@@ -100,16 +101,18 @@ def cut_out(im, prefix):
 
 
 def centred(im, mask):
-    """The object on black, filling a square, as TRELLIS.2's own preparation does it: cropped to where it's solid."""
+    """The object on black, filling a square, as TRELLIS.2's own preparation does it: cropped to where it's solid. And its
+    outline there. (None when there's nothing in it.)"""
     a = np.asarray(mask, dtype=np.float32) / 255
     ys, xs = np.nonzero(a > 0.8)
     if len(xs) < a.size * 0.002 or xs.max() - xs.min() < 12 or ys.max() - ys.min() < 12:
-        return None
+        return None, None
     side = int(max(xs.max() - xs.min(), ys.max() - ys.min())) + 1
     x0, y0 = int(round((xs.min() + xs.max() + 1 - side) / 2)), int(round((ys.min() + ys.max() + 1 - side) / 2))
     rgb = np.asarray(im.convert("RGB"), dtype=np.float32) * a[..., None]
     flat = Image.fromarray(np.clip(rgb + 0.5, 0, 255).astype(np.uint8))
-    return flat.crop((x0, y0, x0 + side, y0 + side)).resize((SIDE, SIDE), Image.LANCZOS)
+    box = (x0, y0, x0 + side, y0 + side)
+    return flat.crop(box).resize((SIDE, SIDE), Image.LANCZOS), mask.crop(box).resize((SIDE, SIDE), Image.LANCZOS)
 
 
 # ---------- the model ----------
@@ -144,11 +147,43 @@ def write_glb(doc, views):
             struct.pack("<II", len(body), 0x004E4942) + bytes(body))
 
 
-def finish(glb, name, quality=90):
-    """The model stood on the ground at the middle of its base, named, its textures as JPEGs (ComfyUI embeds PNGs, five
-    times the size) and with mipmaps asked for, so it doesn't shimmer from afar. Returns it and its facts."""
+def parts(glb):
+    """A GLB's description and the bytes of each of its buffer views."""
     doc, body = read_glb(glb)
-    views = [body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]] for v in doc["bufferViews"]]
+    return doc, [body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]] for v in doc["bufferViews"]]
+
+
+def painted_with(doc):
+    """Which of its pictures holds the model's colours (None: it has none)."""
+    try:
+        return doc["textures"][doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]
+    except (KeyError, IndexError):
+        return None
+
+
+def to_picture(glb, picture, outline):
+    """What brings the model's colours to the picture's (colours.py), or None. A model is never lost over it."""
+    try:
+        doc, views = parts(glb)
+        prim = doc["meshes"][0]["primitives"][0]
+
+        def numbers(i, kind, wide):
+            a = doc["accessors"][i]
+            return np.frombuffer(views[a["bufferView"]], dtype=kind, count=a["count"] * wide, offset=a.get("byteOffset", 0)).reshape(-1, wide)
+        corners = {5125: "<u4", 5123: "<u2"}[doc["accessors"][prim["indices"]]["componentType"]]
+        im = Image.open(io.BytesIO(views[doc["images"][painted_with(doc)]["bufferView"]])).convert("RGB")
+        return hues.matched(numbers(prim["attributes"]["POSITION"], "<f4", 3), numbers(prim["attributes"]["TEXCOORD_0"], "<f4", 2),
+                            numbers(prim["indices"], corners, 1).reshape(-1, 3).astype(np.int64), np.asarray(im), picture, outline)
+    except Exception as e:
+        sys.stderr.write("its colours stay as they are: %s: %s\n" % (type(e).__name__, e))
+        return None
+
+
+def finish(glb, name, quality=90, bring=None):
+    """The model stood on the ground at the middle of its base, named, its colours brought to the picture's, its textures
+    as JPEGs (ComfyUI embeds PNGs, five times the size) and with mipmaps asked for, so it doesn't shimmer from afar.
+    Returns it and its facts."""
+    doc, views = parts(glb)
     prim = doc["meshes"][0]["primitives"][0]
     pos = doc["accessors"][prim["attributes"]["POSITION"]]
     p = np.frombuffer(views[pos["bufferView"]], dtype="<f4", count=pos["count"] * 3, offset=pos.get("byteOffset", 0)).reshape(-1, 3).copy()
@@ -157,8 +192,10 @@ def finish(glb, name, quality=90):
     pos.pop("byteOffset", None)
     pos["min"], pos["max"] = p.min(axis=0).tolist(), p.max(axis=0).tolist()
     views[pos["bufferView"]] = p.astype("<f4").tobytes()
-    for im in doc.get("images", []):
+    for i, im in enumerate(doc.get("images", [])):
         pic = Image.open(io.BytesIO(views[im["bufferView"]])).convert("RGB")
+        if bring and i == painted_with(doc):
+            pic = pic.filter(bring)
         b = io.BytesIO()
         pic.save(b, "JPEG", quality=quality, subsampling=0)
         views[im["bufferView"]], im["mimeType"] = b.getvalue(), "image/jpeg"
@@ -174,11 +211,12 @@ def finish(glb, name, quality=90):
     return write_glb(doc, views), {"triangles": tris, "size": [round(float(x), 3) for x in hi - lo], "textures": len(doc.get("images", []))}
 
 
-def preview(colours, normals, textured):
+def preview(colours, normals, textured, bring=None):
     """Four sides of the model beside each other, lit from the upper left, on Chimera's grey."""
     tiles = []
     for c, n in zip(colours, normals):
-        c = np.asarray(Image.open(io.BytesIO(c)).convert("RGB"), dtype=np.float32) / 255
+        c = Image.open(io.BytesIO(c)).convert("RGB")
+        c = np.asarray(c.filter(bring) if bring else c, dtype=np.float32) / 255
         n = np.asarray(Image.open(io.BytesIO(n)).convert("RGB"), dtype=np.float32) / 255
         there = n.sum(axis=2) > 0.05
         v = n * 2 - 1
@@ -299,7 +337,7 @@ def main():
         mask = cut_out(im, prefix)
         if already:
             mask = Image.fromarray((np.asarray(mask, dtype=np.float32) * np.asarray(alpha, dtype=np.float32) / 255 + 0.5).astype(np.uint8))
-    square = centred(im, mask)
+    square, outline = centred(im, mask)
     if square is None:
         return {"ok": False, "error": "Nothing was left after cutting out the background: use a picture with one clear object in it.", "retryable": False}, 2
 
@@ -313,9 +351,13 @@ def main():
     if os.environ.get("TRELLIS3D_TIMES"):
         sys.stderr.write("times: %s\n" % json.dumps({k: round(v, 1) for k, v in times.items()}))
 
+    bring = None
+    if textured:
+        progress(0.97, "Matching its colours to the picture")
+        bring = to_picture(glb, square, outline)
     progress(0.98, "Packing the model")
     for quality in (90, 80, 65):
-        done, facts = finish(glb, base, quality)
+        done, facts = finish(glb, base, quality, bring)
         if len(done) <= MAX_FILE:
             break
     else:
@@ -325,7 +367,7 @@ def main():
         f.write(done)
     files = [{"path": name}]
     if colours and len(colours) == len(normals):
-        preview(colours, normals, textured).save(os.path.join(out_dir, base + "_preview.png"))
+        preview(colours, normals, textured, bring).save(os.path.join(out_dir, base + "_preview.png"))
         files.append({"path": base + "_preview.png"})
     progress(1.0, "Done")
     w, h, d = facts["size"]

@@ -18,6 +18,13 @@ the shape, thin it, lay out its texture and bake its colours and its bumps, from
 (`workflows/model_api.json`). `job.py` centres the cut-out on black in between, as TRELLIS.2 was trained on, and at the
 end stands the model on the ground, packs its textures as JPEGs (a fifth of ComfyUI's PNGs) and lights the preview.
 
+TRELLIS.2's hues drift: a teal robot came back green. So `colours.py` looks for the side the picture was taken from,
+sets the model's colours there beside the picture's and turns each of them to the hue it has in the picture, and its
+lightness and strength half way. Where no side fits the picture, the colours stay TRELLIS.2's.
+
+A model takes about 4 minutes on a Mac Studio (M3 Ultra) and up to 19 GB of memory there; ComfyUI fits itself into
+less where there is less (told it had 18 GB, it stayed under 17).
+
 It's the per-object part of the room-3d Head without Pixal3D and MoGe-2, which that one needs to put things back where
 a picture shows them: this one needs TRELLIS.2 alone.
 

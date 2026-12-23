@@ -110,7 +110,7 @@ const (
 
 var trellisSpec = assetToolSpec{ID: "trellis", Name: "3D models with textures", Head: "trellis-3d", SizeGB: 10,
 	From: "Hugging Face, GitHub and the Python package index",
-	What: trellisWhat + " About 5 minutes a model on a Mac Studio, and it wants about 16 GB of memory free while it works.", License: comfyLicense}
+	What: trellisWhat + " About 4 minutes a model on a Mac Studio, and it wants about 16 GB of memory free while it works.", License: comfyLicense}
 
 var scenesSpec = assetToolSpec{ID: "scenes", Name: "3D scenes from a picture", Head: "room-3d", SizeGB: 29, Deps: []string{"blender", "trellis"},
 	From: "Hugging Face", What: scenesWhat, License: comfyScenesLicense}
@@ -283,7 +283,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 		return err
 	}
 	defer resume()
-	t.setPhase(r, "Starting ComfyUI once to check it (the first start takes about a minute)")
+	t.setPhase(r, "Starting ComfyUI once to check it (the first start can take a few minutes)")
 	nodes := comfyClasses("trellis-3d", "room-3d")
 	if !assetOnPC() {
 		nodes = append(nodes, "ChimeraMPSConv3dFix")

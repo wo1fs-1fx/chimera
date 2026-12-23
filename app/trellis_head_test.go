@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -118,6 +119,77 @@ func readTestGLB(t *testing.T, b []byte) (doc struct {
 		t.Fatal(err)
 	}
 	return doc, b[28+n:]
+}
+
+// TRELLIS.2's colours drift (a teal comes back green), so the Head brings the model's back to the picture's, on the sides
+// nobody sees in it too. A grey stays a grey, colours that were right stay as they are, and where the picture doesn't fit
+// the model nothing is touched. The toy, its drift and its pictures are made in testdata/trellis_colours.py.
+func TestTheTrellisHeadBringsItsColoursToThePictures(t *testing.T) {
+	py := pythonWith("PIL", "numpy")
+	if py == "" {
+		t.Skip("no Python with Pillow and numpy here (CHIMERA_TEST_PYTHON names one)")
+	}
+	cmd := exec.Command(py, filepath.Join("testdata", "trellis_colours.py"), filepath.Join("..", "heads", "trellis-3d"))
+	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
+	var e bytes.Buffer
+	cmd.Stderr = &e
+	o, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, &e)
+	}
+	type colours map[string][3]float64
+	type out struct {
+		Changed bool
+		Colours colours
+	}
+	var r struct {
+		Should, Were    colours
+		Drifted, Behind out
+		RightAlready    out  `json:"right already"`
+		SomethingElse   out  `json:"something else"`
+		NothingInIt     bool `json:"nothing in it"`
+		NotAModel       bool `json:"not a model"`
+	}
+	if err := json.Unmarshal(o, &r); err != nil {
+		t.Fatalf("%v: %s", err, o)
+	}
+	hue := func(c [3]float64) float64 {
+		return math.Atan2(math.Sqrt(3)*(c[1]-c[2]), 2*c[0]-c[1]-c[2]) * 180 / math.Pi
+	}
+	off := func(a, b [3]float64) float64 { return math.Abs(math.Remainder(hue(a)-hue(b), 360)) }
+	for _, name := range []string{"teal", "orange", "red"} {
+		if was := off(r.Were[name], r.Should[name]); was < 25 {
+			t.Errorf("the test's own drift: %s is only %.0f degrees off", name, was)
+		}
+		for side, got := range map[string]out{"from the front": r.Drifted, "from behind": r.Behind} {
+			if now := off(got.Colours[name], r.Should[name]); !got.Changed || now > 12 {
+				t.Errorf("%s, pictured %s: %v, still %.0f degrees off %v", name, side, got.Colours[name], now, r.Should[name])
+			}
+		}
+	}
+	for side, got := range map[string]out{"from the front": r.Drifted, "from behind": r.Behind} {
+		if g := got.Colours["grey"]; math.Abs(g[0]-g[1]) > 6 || math.Abs(g[1]-g[2]) > 6 {
+			t.Errorf("the grey, pictured %s, got a tint: %v", side, g)
+		}
+	}
+	same := func(what string, got out, want colours) {
+		if got.Changed {
+			t.Errorf("%s: its colours were changed", what)
+		}
+		for name, c := range got.Colours {
+			for i := range c {
+				if math.Abs(c[i]-want[name][i]) > 4 { // JPEG
+					t.Errorf("%s: %s is %v, it was %v", what, name, c, want[name])
+					break
+				}
+			}
+		}
+	}
+	same("a model whose colours were right", r.RightAlready, r.Should)
+	same("a picture of something else", r.SomethingElse, r.Were)
+	if !r.NothingInIt || !r.NotAModel {
+		t.Errorf("an empty picture or a broken model isn't let be: %v %v", r.NothingInIt, r.NotAModel)
+	}
 }
 
 // The TRELLIS.2 Head's job, on the stand-in ComfyUI: the picture is cut out, centred on black and given to TRELLIS.2; the
