@@ -489,7 +489,7 @@ func (m *OllamaMonitor) check() {
 	m.looking.Lock()
 	defer m.looking.Unlock()
 	m.mu.Lock()
-	client := m.client
+	client, was := m.client, m.state.Status
 	needTags := time.Since(m.lastTags) > 8*time.Second
 	m.mu.Unlock()
 
@@ -498,6 +498,9 @@ func (m *OllamaMonitor) check() {
 	cancel()
 
 	if err != nil {
+		if was == "checking" || was == "running" {
+			m.builtin.look() // what Chimera can do about it itself, before the page hears there's none
+		}
 		m.mu.Lock()
 		if time.Since(m.installedAt) > 15*time.Second {
 			m.installed = m.builtin.anyInstalled()

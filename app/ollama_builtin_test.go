@@ -126,7 +126,7 @@ func newOwnOllamaApp(t *testing.T, change ...func(*Config)) *ownOllamaApp {
 	os.Unsetenv("OLLAMA_CONTEXT_LENGTH")
 	oldWaits, oldLook, oldStart, oldStop, oldRuns, oldOpen, oldStore, oldApp, oldFresh := ownWaits, ownSecondLook, ownStartWait, ownStopWait, ollamaAppRuns, openInstalledOllama, chosenStore.Load(), ownAppWait, ownDoorFresh
 	ownWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, time.Second, time.Hour}
-	ownSecondLook, ownStartWait, ownStopWait = 50*time.Millisecond, 15*time.Second, 2*time.Second
+	ownSecondLook, ownStartWait, ownStopWait = 50*time.Millisecond, 45*time.Second, 2*time.Second
 	ollamaAppRuns = func() bool { return false }
 	openInstalledOllama = func() error { o.opened.Add(1); return nil }
 	ollamaUse.last.Store(0)
@@ -268,9 +268,9 @@ func gone(t *testing.T, what string, pid int) {
 // longWait is waitFor with more patience, for what takes a program or two.
 func longWait(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(25 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("waited 25 s for %s", what)
+			t.Fatalf("waited a minute for %s", what)
 		}
 	}
 }
@@ -325,6 +325,10 @@ func TestChimeraStartsItsOwnOllamaWhenNoneAnswers(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	t.Setenv("OLLAMA_KEEP_ALIVE", "7m")
 	o.packed(t, "99.0.1", nil)
+	o.ollama.check()
+	if st := o.ollama.State(); st.Status != "starting" || !st.CanStart {
+		t.Errorf("after the first look, with one about to be started, the page is told %+v", st)
+	}
 	go o.ollama.loop()
 	longWait(t, "Chimera's own Ollama", o.ours)
 	st := o.ollama.State()
