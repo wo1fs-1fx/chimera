@@ -699,3 +699,23 @@ func TestACallOllamaCantReadIsAskedForAgain(t *testing.T) {
 		t.Errorf("%d left: %s", left, mustJSON(reply))
 	}
 }
+
+// Each line of Chimera's that a reply can be asked with has words of its own on the page (roundHTML), found by how the
+// line begins.
+func TestThePageKnowsWhatItWasTold(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("web", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{lastWordMark, emptyMark, badCallMark, cantMark, undoneMark, claimMark} {
+		if !strings.Contains(string(page), `startsWith("`+mark+`")`) {
+			t.Errorf("the page has no words for %q", mark)
+		}
+	}
+	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "Open the calculator", deskShortNames...)
+	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames)} {
+		if !strings.HasPrefix(line, mark) || !strings.HasSuffix(line, "]") {
+			t.Errorf("%q begins %q", mark, line)
+		}
+	}
+}

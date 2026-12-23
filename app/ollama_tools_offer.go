@@ -23,10 +23,12 @@ import (
 // toolAsk is one way a message asks for something on this computer.
 type toolAsk struct {
 	re    *regexp.Regexp
-	needs []string // the tools that do it, any of them (none: reading and writing files, which every such chat has)
-	place bool     // it says where on this computer, so it counts in a request for a page or a program too
-	with  string   // what goes with the first of needs in the call that does it: `do "open"`
-	first bool     // it's about files that aren't named, which have to be looked at first
+	needs []string       // the tools that do it, any of them (none: reading and writing files, which every such chat has)
+	place bool           // it says where on this computer, so it counts in a request for a page or a program too
+	with  string         // what goes with the first of needs in the call that does it: `do "open"`
+	first bool           // it's about files that aren't named, which have to be looked at first
+	know  bool           // what goes in it may have to be found first
+	not   *regexp.Regexp // and it doesn't ask for that when it says this
 }
 
 // What the rules share: files by what people call them, and by their kinds.
@@ -38,6 +40,9 @@ const (
 	askDone    = `(?:$|[?.!,;:]| (?:i|we|and|that|which|in|on|from|by|into|to|with|for|so|please)\b)`
 	askProgram = `(?:finder|safari|chrome|firefox|spotify|apple music|the music app|notes app|the mail app|messages app|calendar app|the calculator|calculator app|the terminal|system settings|photoshop|blender|microsoft word|excel|powerpoint|preview|vs ?code|xcode|slack|discord|zoom|steam|photo booth)`
 )
+
+// askLayout: it's a page's pictures that are moved, not files.
+var askLayout = regexp.MustCompile(`\b(?:left|right|top|bottom|middle|cent(?:er|re)|side|corner|header|footer|page|section|slide|above|below|under|next to|columns?|rows?)\b`)
 
 var toolAsks = []toolAsk{
 	// a place on this computer
@@ -70,7 +75,7 @@ var toolAsks = []toolAsk{
 	{re: regexp.MustCompile(`\brename\b[^.?!\n]{0,60}\b` + askFiles + `\b`), needs: []string{"organize_files", "run_command"}, first: true},
 	{re: regexp.MustCompile(`\b(?:unzip|unpack|untar)\b|\bzip (?:up )?(?:the|my|these|those|all|this|that|it)\b`), needs: []string{"organize_files", "run_command"}},
 	{re: regexp.MustCompile(`\b(?:organi[sz]e|tidy(?: up)?|clean up|sort(?: out| through)?|declutter|move|copy|back up|delete|trash|throw away)\b[^.?!\n]{0,40}\b(?:my|all|these|those|old|duplicate)\b (?:[\w'-]+ ){0,3}` + askFiles + `\b`), needs: []string{"organize_files", "run_command"}, first: true},
-	{re: regexp.MustCompile(`\b(?:organi[sz]e|tidy(?: up)?|clean up|sort(?: out| through)?|declutter|move|copy|back up|delete|trash)\b the (?:files|folders|photos|downloads|screenshots)` + askDone), needs: []string{"organize_files", "run_command"}, first: true},
+	{re: regexp.MustCompile(`\b(?:organi[sz]e|tidy(?: up)?|clean up|sort(?: out| through)?|declutter|move|copy|back up|delete|trash)\b the (?:files|folders|photos|pictures|images|videos|songs|documents|downloads|screenshots)(?: (?:there|here|elsewhere)\b|` + askDone + `)`), needs: []string{"organize_files", "run_command"}, first: true, not: askLayout},
 	{re: regexp.MustCompile(`\b(?:convert|resize|compress|shrink|crop|rotate|trim|merge|combine|join|split|transcode|cut)\b[^.?!\n]{0,50}\b(?:my|all|these|those|this|that|the|two|both|every|each) (?:[\w'-]+ ){0,3}` + askMedia + `\b`), needs: []string{"convert_file"}},
 	{re: regexp.MustCompile(`\b(?:turn|make|change)\b[^.?!\n]{0,50}\b(?:my|all|these|those|this|that|the|two|both|every|each) (?:[\w'-]+ ){0,3}` + askMedia + `\b[^.?!\n]{0,30}\b(?:into|to|an?) (?:an? )?(?:mp3|mp4|m4a|wav|gif|png|jpe?g|webp|pdf|heic|mov)s?\b`), needs: []string{"convert_file"}},
 	{re: regexp.MustCompile(`\bmake\b[^.?!\n]{0,30}\b(?:(?:my|these|all(?: of)? (?:my|the|these)) (?:[\w'-]+ ){0,2}(?:photos|pictures|images|videos)|(?:photos|pictures|images|videos) in (?:this|my|the) folder)\b[^.?!\n]{0,30}\b(?:smaller|bigger|larger|shorter)\b`), needs: []string{"convert_file"}},
@@ -85,7 +90,7 @@ var toolAsks = []toolAsk{
 	{re: regexp.MustCompile("(?:^|[\\s`])(?:npm (?:run|test|install|start)|pip3? install|brew (?:install|upgrade|update)|cargo (?:build|test|run)|go (?:test|build|run)|make (?:test|build|install)|git (?:status|commit|push|pull|diff|log|clone|add|init|checkout))\\b"), needs: []string{"run_command"}},
 	{re: regexp.MustCompile(`\bin (?:the|my|a) terminal\b`), needs: []string{"run_command"}, place: true},
 	// this computer itself
-	{re: regexp.MustCompile(`\b(?:copy|put|place)\b[^.?!\n]{0,60}\b(?:to|on|onto|in|into) (?:my|the) clipboard\b`), needs: []string{"computer"}, with: `do "copy"`, place: true},
+	{re: regexp.MustCompile(`\b(?:copy|put|place)\b[^.?!\n]{0,60}\b(?:to|on|onto|in|into) (?:my|the) clipboard\b`), needs: []string{"computer"}, with: `do "copy" and the words themselves as what`, place: true, know: true},
 	{re: regexp.MustCompile(`\b(?:my|the) clipboard\b|\bwhat (?:did i|i(?:'ve| have)?) (?:just )?cop(?:y|ied)\b`), needs: []string{"computer"}, place: true, with: `do "paste"`},
 	{re: regexp.MustCompile(`\b(?:what|the|that|this) (?:[\w'-]+ ){0,4}i(?:'ve| have)? (?:just |last )?copied(?:$|[?.!,;:]| (?:and|to|into|in|on|earlier|before|just now|a (?:moment|minute|second))\b)`), needs: []string{"computer"}, with: `do "paste"`},
 	{re: regexp.MustCompile(`\bon my screen\b|\b(?:take|grab) a screenshot\b|\blook at my screen\b|\bsee my screen\b`), needs: []string{"computer"}, place: true, with: `do "screenshot"`},
@@ -123,7 +128,9 @@ func callAskedFor(text string, has func(string) bool) string {
 		n := a.needs[slices.IndexFunc(a.needs, has)]
 		switch {
 		case a.with != "" && n == a.needs[0]:
-			n += " with " + a.with
+			if n += " with " + a.with; a.know {
+				n = "search_files for what you don't know, and then " + n
+			}
 		case a.first:
 			n = "list_files to see what's there, and then " + n
 		}
@@ -151,7 +158,7 @@ func toolAskOf(text string, has func(string) bool, doing bool) *toolAsk {
 		if (making || pasted) && !a.place || len(a.needs) > 0 && !slices.ContainsFunc(a.needs, has) || doing && len(a.needs) == 0 {
 			continue
 		}
-		if a.re.MatchString(s) {
+		if a.re.MatchString(s) && (a.not == nil || !a.not.MatchString(s)) {
 			return &toolAsks[i]
 		}
 	}
