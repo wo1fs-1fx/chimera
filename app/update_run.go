@@ -31,12 +31,12 @@ import (
 )
 
 var (
-	updateLook    = 5 * time.Second  // how often it looks whether this computer is free, while it isn't
-	updateQuiet   = 8 * time.Second  // how long a network's host has to have had no work before it goes
-	updateAgain   = 5 * time.Second  // after a connection broke
-	updateLost    = 5 * time.Minute  // how long the host may be out of reach before it's left until its next word
-	updateUpWait  = 2 * time.Minute  // for the finisher to say it's there: macOS looks a new program over first, and has a queue for that
-	updateTryMost = 2 * time.Minute  // for the new build to say which one it is (likewise)
+	updateLook    = 5 * time.Second // how often it looks whether this computer is free, while it isn't
+	updateQuiet   = 8 * time.Second // how long a network's host has to have had no work before it goes
+	updateAgain   = 5 * time.Second // after a connection broke
+	updateLost    = 5 * time.Minute // how long the host may be out of reach before it's left until its next word
+	updateUpWait  = 2 * time.Minute // for the finisher to say it's there: macOS looks a new program over first, and has a queue for that
+	updateTryMost = 2 * time.Minute // for the new build to say which one it is (likewise)
 )
 
 // How often one order's swap is begun, when something other than the new build cuts it off; and how often a
