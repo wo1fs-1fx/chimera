@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -48,7 +49,7 @@ func interruptGroup(cmd *exec.Cmd) error { return terminateGroup(cmd) }
 // can't outlive it, even if Chimera crashes or is killed.
 type childWatch struct {
 	once sync.Once
-	pid  int
+	cmd  *exec.Cmd
 	job  syscall.Handle
 }
 
@@ -58,9 +59,10 @@ var (
 	jobSetLimits = jobKernel32.NewProc("SetInformationJobObject")
 	jobAssign    = jobKernel32.NewProc("AssignProcessToJobObject")
 	jobTerminate = jobKernel32.NewProc("TerminateJobObject")
+	jobQuery     = jobKernel32.NewProc("QueryInformationJobObject")
 
 	jobsMu sync.Mutex
-	jobsOf = map[int]syscall.Handle{} // by the process they were made for
+	jobsOf = map[*exec.Cmd]syscall.Handle{}
 )
 
 // jobLimits is JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
@@ -78,6 +80,7 @@ type jobLimits struct {
 var _ = [1]struct{}{}[144-unsafe.Sizeof(jobLimits{})] // its size, as Windows checks it
 
 const (
+	jobProgramList      = 3      // JobObjectBasicProcessIdList
 	jobExtendedLimits   = 9      // JobObjectExtendedLimitInformation
 	jobKillOnClose      = 0x2000 // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	processSetQuota     = 0x0100
@@ -92,12 +95,12 @@ func startWatchdog(cmd *exec.Cmd, drop string) *childWatch {
 		log.Printf("couldn't make a job for %s: %v", filepath.Base(cmd.Path), err)
 		return nil
 	}
-	w := &childWatch{pid: cmd.Process.Pid, job: syscall.Handle(job)}
+	w := &childWatch{cmd: cmd, job: syscall.Handle(job)}
 	limits := jobLimits{flags: jobKillOnClose}
 	ok, _, err := jobSetLimits.Call(job, jobExtendedLimits, uintptr(unsafe.Pointer(&limits)), unsafe.Sizeof(limits))
 	if ok != 0 {
 		var p syscall.Handle
-		if p, err = syscall.OpenProcess(processSetQuota|processMayTerminate, false, uint32(w.pid)); err == nil {
+		if p, err = syscall.OpenProcess(processSetQuota|processMayTerminate, false, uint32(cmd.Process.Pid)); err == nil {
 			ok, _, err = jobAssign.Call(job, uintptr(p))
 			_ = syscall.CloseHandle(p)
 		} else {
@@ -110,7 +113,7 @@ func startWatchdog(cmd *exec.Cmd, drop string) *childWatch {
 		return nil
 	}
 	jobsMu.Lock()
-	jobsOf[w.pid] = w.job
+	jobsOf[cmd] = w.job
 	jobsMu.Unlock()
 	return w
 }
@@ -124,9 +127,7 @@ func (w *childWatch) stop() {
 	w.once.Do(func() {
 		jobsMu.Lock()
 		defer jobsMu.Unlock()
-		if jobsOf[w.pid] == w.job { // its number may be another's already
-			delete(jobsOf, w.pid)
-		}
+		delete(jobsOf, w.cmd)
 		_ = syscall.CloseHandle(w.job)
 	})
 }
@@ -135,12 +136,31 @@ func (w *childWatch) stop() {
 func endJob(cmd *exec.Cmd) bool {
 	jobsMu.Lock()
 	defer jobsMu.Unlock()
-	job, ok := jobsOf[cmd.Process.Pid]
+	job, ok := jobsOf[cmd]
 	if !ok {
 		return false
 	}
 	done, _, _ := jobTerminate.Call(uintptr(job), 1)
 	return done != 0
+}
+
+// jobPrograms are the numbers of the programs that run in cmd's job, its first 1,000: cmd's own and what it started.
+func jobPrograms(cmd *exec.Cmd) (pids []string) {
+	jobsMu.Lock()
+	defer jobsMu.Unlock()
+	job, ok := jobsOf[cmd]
+	if !ok {
+		return nil
+	}
+	var list struct { // JOBOBJECT_BASIC_PROCESS_ID_LIST
+		_, n uint32
+		pids [1000]uintptr
+	}
+	_, _, _ = jobQuery.Call(uintptr(job), jobProgramList, uintptr(unsafe.Pointer(&list)), unsafe.Sizeof(list), 0) // with more than fit it gives these
+	for _, p := range list.pids[:min(int(list.n), len(list.pids))] {
+		pids = append(pids, strconv.Itoa(int(p)))
+	}
+	return pids
 }
 
 // ownFile: a Windows temporary folder is one person's.

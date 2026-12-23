@@ -309,8 +309,13 @@ func showInside(dir string, port int, wide bool) (ln net.Listener, err error) {
 	return ln, nil
 }
 
+// shellGone is a file at the door: the shell in the fence has ended well, and what it started in the background goes on.
+const shellGone = "shell-gone"
+
+var fenceGoesOn = procGoesOn // tests have no /proc
+
 // runInFence is chimera --in-fence <folder> <ports> -- <command…>: the other side of the door, inside. It ends as
-// the command does.
+// the command does, and everything in there with it: so it stays as long as something of a command that worked does.
 func runInFence(args []string) int {
 	at := slices.Index(args, "--")
 	if at != 2 || len(args) < 4 {
@@ -340,6 +345,11 @@ func runInFence(args []string) int {
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
+		if fenceGoesOn() && os.WriteFile(filepath.Join(args[0], shellGone), nil, 0o600) == nil {
+			for wait := 50 * time.Millisecond; fenceGoesOn(); wait = min(2*wait, 2*time.Second) {
+				time.Sleep(wait)
+			}
+		}
 		return 0
 	case errors.As(err, &exit) && exit.ExitCode() >= 0:
 		return exit.ExitCode()
@@ -462,6 +472,19 @@ func answersWide(port int) bool {
 	return false
 }
 
+// netstatPorts are the ports the programs pick says listen on, as Windows lists them.
+func netstatPorts(pick func(pid string) bool) (out []int) {
+	// TCP  127.0.0.1:7470  0.0.0.0:0  LISTENING  4312. (That word is in the person's own language.)
+	for _, l := range strings.Split(runOut(5*time.Second, "netstat", "-ano"), "\n") {
+		if f := strings.Fields(l); len(f) >= 4 && f[0] == "TCP" && (f[2] == "0.0.0.0:0" || f[2] == "[::]:0") && pick(f[len(f)-1]) {
+			if _, p, err := splitPort(f[1]); err == nil && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 // listening are the ports in use on this computer, from its own list of them.
 func listening() []int {
 	var out []int
@@ -474,15 +497,9 @@ func listening() []int {
 	}
 	switch commandOS {
 	case "linux":
-		return procPorts("self")
+		return procPorts("self", nil)
 	case "windows":
-		// TCP  127.0.0.1:7470  0.0.0.0:0  LISTENING. (That last word is in the person's own language.)
-		for _, l := range strings.Split(runOut(5*time.Second, "netstat", "-an"), "\n") {
-			if f := strings.Fields(l); len(f) >= 3 && f[0] == "TCP" && (f[2] == "0.0.0.0:0" || f[2] == "[::]:0") {
-				add(f[1])
-			}
-		}
-		return out
+		return netstatPorts(func(string) bool { return true })
 	}
 	for _, l := range strings.Split(runOut(3*time.Second, "/usr/sbin/netstat", "-an", "-p", "tcp"), "\n") {
 		if f := strings.Fields(l); len(f) >= 6 && f[5] == "LISTEN" {

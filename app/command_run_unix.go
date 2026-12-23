@@ -28,6 +28,9 @@ func groupThere(cmd *exec.Cmd) bool {
 
 func killTree(cmd *exec.Cmd) { killGroup(cmd) }
 
+// jobPrograms are Windows' (command_run_windows.go).
+func jobPrograms(*exec.Cmd) []string { return nil }
+
 // swarm is how many programs a command may have beside those the person has: a build uses a hundred or two, and one
 // that starts itself over and over would leave the person none.
 const swarm = 1500
@@ -49,15 +52,26 @@ func fewer(argv []string) []string {
 
 // stopStrays stops what a command started that left its group. It's known by the command's name in its environment. A
 // program can be given another one, and the system's own hide theirs: such a one counts when it was left alone (its
-// parent is gone) in the command's folder while the command ran, and it came from Chimera, as macOS counts it. On Linux
-// nothing can have left: a command there has programs of its own.
+// parent is gone) in the command's folder while the command ran, it came from Chimera, as macOS counts it, and it isn't
+// in another command's group. On Linux a fence's programs all end with it.
 func stopStrays(r *cmdRun) {
-	if runtime.GOOS != "darwin" || r.began.IsZero() {
+	if r.began.IsZero() {
 		return
 	}
-	for _, l := range strings.Split(runOut(3*time.Second, "/bin/ps", "-Eww", "-x", "-o", "pid=,ppid=,lstart=,command="), "\n") {
+	if commandOS == "linux" {
+		if r.fence.door == "" {
+			for _, pid := range procStarted("CHIMERA_COMMAND=" + r.id) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		return
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	for _, l := range strings.Split(runOut(3*time.Second, "/bin/ps", "-Eww", "-x", "-o", "pid=,ppid=,pgid=,lstart=,command="), "\n") {
 		f := strings.Fields(l)
-		if len(f) < 8 {
+		if len(f) < 9 {
 			continue
 		}
 		pid, err := strconv.Atoi(f[0])
@@ -65,8 +79,8 @@ func stopStrays(r *cmdRun) {
 			continue
 		}
 		if !strings.Contains(l, "CHIMERA_COMMAND="+r.id) {
-			at, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[2:7], " "), time.Local)
-			if f[1] != "1" || err != nil || at.Before(r.began.Add(-time.Second)) || strings.Contains(l, "CHIMERA_COMMAND=") || !leftIn(pid, r.fence.folder, r.fence.tmp) {
+			at, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[3:8], " "), time.Local)
+			if _, others := commandGroups.Load(f[2]); others || f[1] != "1" || err != nil || at.Before(r.began.Add(-time.Second)) || strings.Contains(l, "CHIMERA_COMMAND=") || !leftIn(pid, r.fence.folder, r.fence.tmp) {
 				continue
 			}
 		}

@@ -59,10 +59,10 @@ func TestThePortsInUseOnEachSystem(t *testing.T) {
 	}
 
 	bin := t.TempDir()
-	putFile(t, filepath.Join(bin, "netstat"), "#!/bin/sh\n[ \"$*\" = -an ] || exit 1\ncat <<'X'\r\n\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse         Remoteadresse          Status\r\n"+
-		"  TCP    0.0.0.0:135            0.0.0.0:0              ABHÖREN\r\n  TCP    127.0.0.1:7470         0.0.0.0:0              ABHÖREN\r\n  TCP    127.0.0.1:7470         127.0.0.1:50123        HERGESTELLT\r\n"+
-		"  TCP    192.0.2.7:50124        198.51.100.4:443       HERGESTELLT\r\n  TCP    [::]:135               [::]:0                 ABHÖREN\r\n  TCP    [::1]:11434            [::]:0                 ABHÖREN\r\n"+
-		"  UDP    0.0.0.0:5353           *:*                    \r\nX\n")
+	putFile(t, filepath.Join(bin, "netstat"), "#!/bin/sh\n[ \"$*\" = -ano ] || exit 1\ncat <<'X'\r\n\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse         Remoteadresse          Status           PID\r\n"+
+		"  TCP    0.0.0.0:135            0.0.0.0:0              ABHÖREN         1004\r\n  TCP    127.0.0.1:7470         0.0.0.0:0              ABHÖREN         4312\r\n  TCP    127.0.0.1:7470         127.0.0.1:50123        HERGESTELLT     4312\r\n"+
+		"  TCP    192.0.2.7:50124        198.51.100.4:443       HERGESTELLT     4312\r\n  TCP    [::]:135               [::]:0                 ABHÖREN         1004\r\n  TCP    [::1]:11434            [::]:0                 ABHÖREN         977\r\n"+
+		"  UDP    0.0.0.0:5353           *:*                                    2210\r\nX\n")
 	if err := os.Chmod(filepath.Join(bin, "netstat"), 0o755); err != nil {
 		t.Fatal(err)
 	}
