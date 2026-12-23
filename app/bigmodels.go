@@ -346,12 +346,29 @@ func (m *EngineManager) setUpAs(same []string) string {
 	return ""
 }
 
-// copiesOn are the names of the drives with a copy of an engine's model that Chimera made.
-func (m *EngineManager) copiesOn(id string) (out []string) {
+// copiesOf are the copies of an engine's model that Chimera made (drives.go), the newest first.
+func (m *EngineManager) copiesOf(id string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	for _, p := range m.settings[id].Copies {
+	return slices.Clone(m.settings[id].Copies)
+}
+
+// dropCopy forgets one of them.
+func (m *EngineManager) dropCopy(id, path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	if err := m.changeSettingLocked(id, func(s *engineSetting) {
+		s.Copies = slices.DeleteFunc(s.Copies, func(p string) bool { return p == path })
+	}); err != nil {
+		log.Printf("engines: %s's settings couldn't be changed: %v", id, err)
+	}
+}
+
+// copiesOn are the names of the drives with one.
+func (m *EngineManager) copiesOn(id string) (out []string) {
+	for _, p := range m.copiesOf(id) {
 		if name := bigDriveName(bigMountOf(p)); !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -510,10 +527,15 @@ type bigGone struct {
 	Own   bool   `json:"own,omitempty"`  // the person's own file: it stays
 }
 
+var errBigBusy = errors.New("The drives have something to do just now. Wait until that's done.")
+
 // Remove takes a model off this computer: its server first, since nothing could stop that once the engine is
 // gone; then its files, the copies Chimera made of it (drives.go), its settings, and what InferSSD keeps of its
 // chats. A file the person picked stays where it is.
 func (b *BigModels) Remove(id string) (bigGone, error) {
+	if b.app.drives.busy() { // it may be copied just now
+		return bigGone{}, errBigBusy
+	}
 	b.mu.Lock()
 	m, r := b.findLocked(id), b.run
 	if m == nil || m.removing {
@@ -562,22 +584,69 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 // stopForGood stops a model's server and takes its engine off the list, so that nobody starts it again. Somebody may
 // have just then.
 func (b *BigModels) stopForGood(id string) {
-	off := func(v bool) {
-		b.mu.Lock()
-		if m := b.findLocked(id); m != nil {
-			m.off = v
-		}
-		b.ver++
-		b.mu.Unlock()
-	}
 	for range 5 {
 		b.app.engines.Stop(id)
-		if off(true); !b.app.engines.up(id) {
+		if b.offList(id, true); !b.app.engines.up(id) {
 			return
 		}
-		off(false)
+		b.offList(id, false)
 	}
 	log.Printf("big models: %s keeps being started while it's removed", id)
+}
+
+func (b *BigModels) offList(id string, off bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if m := b.findLocked(id); m != nil {
+		m.off = off
+	}
+	b.ver++
+}
+
+// RemoveCopy deletes a model's files in one of the places it's in, when it's whole in another that's there now: that's
+// how one is moved, once Drives has copied it (drives.go). path is its first file there.
+func (b *BigModels) RemoveCopy(id, path string) (freed int64, err error) {
+	m := b.find(id)
+	if m == nil || m.State != bigReady || m.removing || !b.app.engines.isBig(id) {
+		return 0, errors.New("It's gone already.")
+	}
+	if b.app.drives.busy() {
+		return 0, errBigBusy
+	}
+	known, other := false, ""
+	for _, p := range append([]string{m.first()}, b.app.engines.copiesOf(id)...) {
+		if p == path {
+			known = true
+		} else if other == "" && m.wholeIn(filepath.Dir(p)) {
+			other = p
+		}
+	}
+	home := path == m.first()
+	switch {
+	case !known:
+		return 0, errors.New("There's no copy of it in that place any more.")
+	case home && m.Own:
+		return 0, errors.New("That's your own file: it stays where it is.")
+	case other == "":
+		return 0, fmt.Errorf("%s is nowhere else that Chimera can reach now, so this one stays.", m.Name)
+	}
+	b.stopForGood(id)
+	if home {
+		b.app.engines.dropCopy(id, other) // that's where it's at from now on
+		b.change(id, func(m *bigModel) { m.Dir, m.Drive = filepath.Dir(other), bigMountOf(other) })
+	} else {
+		b.app.engines.dropCopy(id, path)
+	}
+	freed = m.deleteFiles(filepath.Dir(path))
+	b.offList(id, false)
+	log.Printf("big models: %s's files in %s are removed (%s free again); it's loaded from %s", m.Name, filepath.Dir(path), gbWords(freed), other)
+	b.app.engines.changed()
+	return freed, nil
+}
+
+// wholeIn says whether all of a model's files are in a folder.
+func (m *bigModel) wholeIn(dir string) bool {
+	return !slices.ContainsFunc(m.Files, func(f bigFile) bool { return !sizeIs(filepath.Join(dir, f.SaveAs), f.Size) })
 }
 
 // up says whether an engine's server runs or is being started, on the list or not.

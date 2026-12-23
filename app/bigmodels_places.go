@@ -176,6 +176,12 @@ func (d *DriveManager) lastRead() float64 {
 	return d.speeds["internal"].Read
 }
 
+// busy says whether something is being done with the drives: a stripe made, a model copied.
+func (d *DriveManager) busy() bool {
+	j := d.Job()
+	return j != nil && j.State == "running"
+}
+
 // isPlace says whether to is where a drive is mounted that a model may go to: nothing else a page could name is.
 func (b *BigModels) isPlace(ctx context.Context, to string) bool {
 	return slices.ContainsFunc(bigDrives(ctx, b.app.drives), func(p bigPlace) bool { return p.To == to })

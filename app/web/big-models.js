@@ -197,6 +197,23 @@ async function bigRemove(id) {
   toast(gone.own ? `${gone.name} is off Chimera. Its file is where it was.` : gone.left ? `${gone.name} is removed. Its files are still on ${gone.left}.` : `Removed ${gone.name}${gone.freed > 0 ? `: ${bigGB(gone.freed)} is free again` : ""}`);
 }
 
+// "Remove this copy" in Drives, for one that's on more than one drive: copied there and then removed here, it has moved.
+function bigCopyBtn(D, m, v) {
+  const r = bigRow(m.engine);
+  if (!r || !r.engine || !v.mount || (r.own && !m.copied)) return "";
+  const at = [...(D.stripes || []), ...(D.drives || []), D.internal || {}].flatMap((d) => d.volumes || []).flatMap((x) => x.models || []).filter((x) => x.engine === m.engine);
+  return at.length > 1 ? ` <button type="button" class="link small" data-big="uncopy" data-big-id="${esc(r.id)}" data-big-at="${esc(m.path)}">Remove this copy</button>` : "";
+}
+async function bigUncopy(id, path) {
+  const r = bigRow(id), e = ((S && S.engines) || []).find((x) => x.id === id), at = /^\/Volumes\/([^/]+)\//.exec(path);
+  if (!r) return;
+  const where = at ? at[1] : "this computer's drive", up = e && (e.status === "ready" || e.status === "starting");
+  if (!confirm(`Remove ${r.name} from ${where}? Its ${bigGB(r.bytes)} there is freed for good, and it runs from its other copy.${up ? "\n\nIt's running now, so it's stopped first." : ""}`)) return;
+  const { freed } = await api("POST", `/api/big-models/${encodeURIComponent(id)}/uncopy`, { path });
+  toast(`Removed ${r.name} from ${where}: ${bigGB(freed)} is free again`);
+  loadDrives(true);
+}
+
 async function bigClick(act, id, name) {
   if (bigAt.has(id)) return;
   bigAt.add(id);
@@ -206,13 +223,14 @@ async function bigClick(act, id, name) {
     else if (act === "stop") await bigPost(id, "stop");
     else if (act === "on") await bigPost(id, "download", { to: "" });
     else if (act === "remove") await bigRemove(id);
+    else if (act === "uncopy") await bigUncopy(id, name);
   } catch (err) { toast(err.message, true); }
   bigAt.delete(id);
   if (S) renderModels();
 }
 document.addEventListener("click", (e) => {
   const b = e.target && e.target.closest && e.target.closest("[data-big]");
-  if (b) bigClick(b.dataset.big, b.dataset.bigId);
+  if (b) bigClick(b.dataset.big, b.dataset.bigId, b.dataset.bigAt);
 });
 
 // ---------- "Have a model file (GGUF)? Use it where it is" ----------

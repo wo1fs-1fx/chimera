@@ -7632,8 +7632,9 @@ function speedWords(v) {
 function modelWords(D, v, label) {
   const lines = (v.models || []).map((m) => {
     const e = (D.engines || []).find((x) => x.id === m.engine);
-    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.`;
-    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.`;
+    const off = typeof bigCopyBtn === "function" ? bigCopyBtn(D, m, v) : ""; // one Chimera got with a click, on another drive too (big-models.js)
+    if (m.loads) return `<b>${esc(m.name)}</b> loads its model from here (${fmtDisk(m.bytes)})${e && e.running ? ", and it's running now" : ""}.${off}`;
+    return `A copy of <b>${esc(m.name)}</b>'s model is here (${fmtDisk(m.bytes)}), used when ${esc(e && e.where || "its other drive")} isn't plugged in.${off}`;
   });
   let offer = "";
   if (v.mount && v.mount !== "/") {

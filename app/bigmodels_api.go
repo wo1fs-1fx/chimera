@@ -49,6 +49,21 @@ func (a *App) bigModelRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, gone)
 	})
+	mux.HandleFunc("POST /api/big-models/{id}/uncopy", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string `json:"path"` // its first file there, as Drives has it
+		}
+		if err := readJSON(r, &req, 1<<14); err != nil {
+			writeErr(w, 400, "bad request")
+			return
+		}
+		freed, err := a.bigs.RemoveCopy(r.PathValue("id"), req.Path)
+		if err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]int64{"freed": freed})
+	})
 	mux.HandleFunc("POST /api/big-models/add", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Path   string `json:"path"`

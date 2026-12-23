@@ -21,16 +21,16 @@ const helpers = [line("const esc = "), line("const gb = "), line("const fmtGB = 
   ...["listWords", "releasedDate", "releasedMonth", "releasedDay", "releasedNew", "releasedLine", "releasedHTML"].map(fn)].join("\n");
 
 const els = {}, toasts = [], calls = [], asked = [], dialogs = [];
-let answer = true, reply = {};
+let answer = true, reply = {}, drives = 0;
 const el = (q) => (els[q] = els[q] || { html: "", hidden: false, value: "", textContent: "", addEventListener: () => {}, focus: () => {}, classList: { toggle: () => {} } });
 const env = {
   $: el, $$: () => [], document: { addEventListener: () => {} }, confirm: (words) => { asked.push(words); return answer; },
   setHTML: (e, h) => { e.html = h; }, setText: (e, w) => { e.textContent = String(w); }, setProp: (e, n, v) => { e[n] = v; },
-  toast: (m, bad) => toasts.push([m, !!bad]), renderModels: () => {}, driveDialog: (html, ok) => dialogs.push([html, ok]),
+  toast: (m, bad) => toasts.push([m, !!bad]), renderModels: () => {}, loadDrives: () => { drives++; }, driveDialog: (html, ok) => dialogs.push([html, ok]),
   api: async (method, url, body) => { calls.push([method, url, body]); return typeof reply === "function" ? reply(method, url) : reply; },
 };
 const page = new Function(...Object.keys(env), `let S = null;\n${helpers}\n${web("big-models.js")}
-return { setS: (v) => { S = v; }, renderBigModels, bigCard, bigOwned, bigOwnedRest, bigModelsEnded, bigLine, bigLeft, bigRate, bigGB, bigPct, bigGet, bigRemove, bigClick };`)(...Object.values(env));
+return { setS: (v) => { S = v; }, renderBigModels, bigCard, bigOwned, bigOwnedRest, bigModelsEnded, bigLine, bigLeft, bigRate, bigGB, bigPct, bigGet, bigRemove, bigClick, bigCopyBtn };`)(...Object.values(env));
 
 let fails = 0, checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) { fails++; console.log("FAIL:", what); } };
@@ -174,6 +174,16 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   answer = false;
   eq((await remove({ state: "stopped" }, [], {})).slice(1), [undefined, undefined], "no: nothing happens");
 
+  // Moved: "Remove this copy" in Drives, once it's on more than one drive.
+  const D = { stripes: [{ volumes: [{ models: [{ engine: "qwen4-35b" }] }] }], drives: [], internal: { volumes: [{ models: [{ engine: "qwen4-35b" }, { engine: "mine" }] }] } };
+  const copyBtn = (r, m, v, d) => { page.setS({ big_models: real.mac24, big_rows: [{ ...base, state: "ready", engine: true, ...r }], engines: [], device: {} }); return page.bigCopyBtn(d || D, { engine: "qwen4-35b", path: "/Volumes/F <1>/Qwen 4 35B/a.gguf", copied: true, ...m }, { mount: "/Volumes/F", ...v }); };
+  ok(copyBtn().includes('data-big="uncopy"') && copyBtn().includes('data-big-at="/Volumes/F &lt;1&gt;/Qwen 4 35B/a.gguf"') && copyBtn().includes(">Remove this copy<"), copyBtn());
+  eq([copyBtn({}, {}, {}, { internal: D.internal }), copyBtn({}, {}, { mount: "" }), copyBtn({ own: true }, { copied: false }), copyBtn({}, { engine: "mine" }), copyBtn({ engine: false })], ["", "", "", "", ""], "not its only one, not while the drives are busy, not a file of theirs, not an engine of theirs");
+  asked.length = toasts.length = calls.length = drives = 0; answer = true; reply = { freed: 38200000000 };
+  page.setS({ big_models: real.mac24, big_rows: [{ ...base, state: "ready", engine: true }], engines: [{ id: "qwen4-35b", status: "ready" }], device: {} });
+  await page.bigClick("uncopy", "qwen4-35b", "/Users/alex/x/a.gguf");
+  eq([asked[0], calls[0], toasts[0][0], drives], ["Remove Qwen 4 35B from this computer's drive? Its 38.2 GB there is freed for good, and it runs from its other copy.\n\nIt's running now, so it's stopped first.", ["POST", "/api/big-models/qwen4-35b/uncopy", { path: "/Users/alex/x/a.gguf" }], "Removed Qwen 4 35B from this computer's drive: 38.2 GB is free again", 1], "it's asked, and said");
+
   // Several of what a click does can't run at once, and what goes wrong is said.
   answer = true; toasts.length = calls.length = 0;
   reply = () => { throw new Error("That drive isn't plugged in any more."); };
@@ -181,7 +191,7 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   eq([calls.length, toasts], [1, [["That drive isn't plugged in any more.", true]]], "a second click does nothing, and an error is said");
 
   // Where the rest of the page takes it in.
-  for (const [f, needle] of [["renderModels", 'if (typeof renderBigModels === "function") renderBigModels();'], ["renderOwned", 'typeof bigOwned === "function" && bigOwned(e)'], ["renderOwned", "rows.push(...bigOwnedRest())"], ["renderOwned", "bigPaint(box)"], ["render", "bigModelsEnded()"]]) ok(fn(f).includes(needle), `app.js: ${f} has no ${needle}`);
+  for (const [f, needle] of [["renderModels", 'if (typeof renderBigModels === "function") renderBigModels();'], ["renderOwned", 'typeof bigOwned === "function" && bigOwned(e)'], ["renderOwned", "rows.push(...bigOwnedRest())"], ["renderOwned", "bigPaint(box)"], ["render", "bigModelsEnded()"], ["modelWords", "bigCopyBtn(D, m, v)"]]) ok(fn(f).includes(needle), `app.js: ${f} has no ${needle}`);
   const html = web("index.html");
   ok(html.indexOf('src="app.js"') < html.indexOf('src="big-models.js"') && html.indexOf("big-models.css") < html.indexOf("webkit.css"), "loaded after app.js, and webkit.css is still the last word");
   ok(!/engines\.json<\/|set (them )?up by hand/i.test(html) && html.includes("Engines you set up yourself are in engines.json: take them out there."), "the words around it");

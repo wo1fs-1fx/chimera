@@ -837,6 +837,56 @@ func TestABigModelIsCopiedWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	loads(here)
+
+	// Moved: copied there once more, then removed here.
+	if j, err = a.drives.CopyModel(context.Background(), "first-1b", t7); err != nil {
+		t.Fatal(err)
+	}
+	if done := waitJob(t, a.drives, j.ID); done.State != "done" {
+		t.Fatalf("%+v", done)
+	}
+	firstIn := func(dir string) string { return filepath.Join(dir, "first-1b-00001-of-00002.gguf") }
+	if _, err := a.bigs.RemoveCopy("first-1b", filepath.Join(root, "x.gguf")); err == nil {
+		t.Error("a place it isn't in")
+	}
+	part2 := filepath.Join(there, "first-1b-00002-of-00002.gguf")
+	if err := os.Rename(part2, part2+".x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.bigs.RemoveCopy("first-1b", firstIn(here)); err == nil || err.Error() != "First 1B is nowhere else that Chimera can reach now, so this one stays." {
+		t.Errorf("the copy isn't whole: %v", err)
+	}
+	if err := os.Rename(part2+".x", part2); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.engines.Start(context.Background(), "first-1b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if freed, err := a.bigs.RemoveCopy("first-1b", firstIn(here)); err != nil || freed < 840_000 {
+		t.Errorf("%d, %v", freed, err)
+	}
+	if fileExists(here) {
+		t.Errorf("left here: %q", inFolder(t, here))
+	}
+	loads(there)
+	if r := bigRow(a, "first-1b"); r.Drive != "T7" || len(r.Copies) != 0 || !r.Engine || r.State != "ready" {
+		t.Errorf("it moved: %+v", r)
+	}
+	if err := a.engines.Start(context.Background(), "first-1b", nil); err != nil {
+		t.Error(err)
+	}
+	// And a copy of it goes without its first place noticing.
+	if err := os.CopyFS(here, os.DirFS(there)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.engines.AddCopy("first-1b", firstIn(here)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.bigs.RemoveCopy("first-1b", firstIn(here)); err != nil || fileExists(here) {
+		t.Errorf("a copy: %v", err)
+	}
+	loads(there)
+	hasAll(t, h, o, there)
 }
 
 // Ejecting a drive in Chimera first ends a download onto it, so that no file on it is open; the download waits, and goes
