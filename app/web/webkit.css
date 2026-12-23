@@ -13,7 +13,7 @@
 /* Settings: WebKit starts a column with the gap the panel before it left over, and with that sometimes breaks
    somewhere else. As a line each, a panel keeps its gap to itself (the last ones too, hence the margin; Chrome keeps
    it there as well while there's one column). */
-@media (min-width: 901px) { html.webkit .settings { margin-bottom: -18px; } }
+@media screen and (min-width: 901px) { html.webkit .settings { margin-bottom: -18px; } }
 html.webkit .settings > .panel { display: inline-block; width: 100%; vertical-align: top; }
 
 /* What Chrome takes without WebKit's own prefix. */
@@ -54,3 +54,13 @@ html.webkit input[type="search"]:is(:focus, :hover)::-webkit-search-cancel-butto
 /* A list's numbers stand as near their words as in Chrome: WebKit puts the space after the dot in as well as its own. */
 @counter-style near-decimal { system: extends decimal; suffix: "."; }
 :where(html.webkit) ol { list-style-type: near-decimal; }
+
+/* On paper light words are darkened, and WebKit makes some of them paler instead: those get what Chrome makes of them.
+   Session, which Chrome's page puts away as it gets that narrow, would lie over the chat; a sound's player lays itself
+   out again as the page is drawn, and now and then all of the paper stayed empty. */
+@media print {
+  html.webkit { --pewter: #424649; --amber: #8e6e3e; --brick: #88483d; }
+  html.webkit .reading.warm, html.webkit .reading.warm .chi { color: #9c6831; }
+  html.webkit .reading.hot, html.webkit .reading.hot .chi { color: #9e3f34; }
+  html.webkit .chat .rail, html.webkit audio { display: none; }
+}
