@@ -431,6 +431,8 @@ func (a *App) Shutdown() {
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
+		// What's typed in a window that closes with it (update_window.go).
+		a.updates.lastWords,
 		a.phones.stop,
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners

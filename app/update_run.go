@@ -82,6 +82,7 @@ type Updater struct {
 
 	work sync.WaitGroup // what goes on in the background
 
+	words  windowWords // what the window's page leaves as Chimera quits for a newer one (update_window.go)
 	doorMu sync.Mutex
 	inside int           // requests under way that change something (doorway)
 	door   chan struct{} // new ones wait while it isn't nil, until it's closed

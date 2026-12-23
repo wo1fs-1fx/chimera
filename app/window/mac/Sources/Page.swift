@@ -296,6 +296,8 @@ final class PageWindow: NSObject, NSWindowDelegate {
         return w.view
     }
 
+    static var any: Bool { !open.isEmpty }
+
     /// Closes them all, before Chimera goes.
     static func closeAll() { open.forEach { $0.window.close() } }
 

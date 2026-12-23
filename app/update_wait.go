@@ -215,7 +215,7 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 	case !ok:
 		return "its window doesn't answer", nil
 	case says.Lost != "":
-		return "its window holds " + cutWords(says.Lost, 100), nil
+		return cutWords(says.Lost, 100), nil
 	}
 	u.mu.Lock()
 	plan.Order, plan.Lending = job.order, u.lending.lent
@@ -353,6 +353,10 @@ func (u *Updater) doorway(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == windowLeaves { // it comes while the door is shut, and nothing is over before it has
+			u.words.heardOut(next, w, r)
+			return
+		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead || strings.HasPrefix(r.URL.Path, "/api/updates/") || r.URL.Path == "/api/quit" || r.URL.Path == "/api/show" {
 			next.ServeHTTP(w, r)
 			return

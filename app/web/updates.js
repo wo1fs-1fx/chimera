@@ -91,6 +91,17 @@ function updPress(what, id) {
   return api("POST", "/api/updates/send", { devices: [id] });
 }
 
+// What would be cut off or lost if an update closed this window now, in a few words, "" for nothing: Chimera's own
+// window asks before it goes (MainWindow.swift, for update_window.go). What's typed, the chat that's open and the
+// place in it don't count: the window that opens next has them again (liveLeft in live.js).
+const UPD_HELD = { files: "files that aren't sent yet", "a dialog": "an open dialog", "a menu": "an open menu", "a song": "a song that's playing" };
+function updateHeld() {
+  if (typeof liveInTheWay !== "function") return typeof chimeraUnsaved === "function" ? chimeraUnsaved() : "";
+  const at = document.activeElement;
+  const what = liveInTheWay() || (at && at.dataset && at.dataset.styleNote && at.value.trim() ? "words being typed" : ""); // a note on a style is kept as you leave it
+  return UPD_HELD[what] || what;
+}
+
 document.addEventListener("click", async (e) => {
   const b = e.target.closest && e.target.closest("[data-upd]");
   if (!b || b.disabled) return;

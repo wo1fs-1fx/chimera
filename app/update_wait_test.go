@@ -73,6 +73,19 @@ func (r *waitRig) quits(t *testing.T) *swapPlan {
 	return p
 }
 
+// hears is what the window's program is told next. (The update is put together before it's asked, which takes
+// a while on a busy computer.)
+func hears(t *testing.T, line *lineRig) shellSays {
+	t.Helper()
+	select {
+	case m := <-line.lines:
+		return m
+	case <-time.After(30 * time.Second):
+		t.Fatal("the window heard nothing")
+		return shellSays{}
+	}
+}
+
 func (r *waitRig) stays(t *testing.T) {
 	t.Helper()
 	time.Sleep(150 * time.Millisecond)
@@ -213,7 +226,7 @@ func TestTheWindowIsAskedBeforeAnUpdateClosesIt(t *testing.T) {
 	r.a.shell = line.shellLine
 	answer := func(words string) {
 		t.Helper()
-		if m := line.next(t); m.Type != "updating" {
+		if m := hears(t, line); m.Type != "updating" {
 			t.Fatalf("the window hears %+v", m)
 		}
 		fmt.Fprintln(line.in, "updating "+words)
@@ -221,7 +234,7 @@ func TestTheWindowIsAskedBeforeAnUpdateClosesIt(t *testing.T) {
 	// The network's host asked for it: nobody here is disturbed.
 	r.u.begin(updateJob{order: "o7", built: stampB})
 	answer(`{"lost":"code you changed by hand","front":true,"idle":900}`)
-	r.waits(t, "its window holds code you changed by hand")
+	r.waits(t, "code you changed by hand")
 	answer(`{"lost":"","front":true,"idle":12}`)
 	r.waits(t, "someone is using it")
 	answer(`not json`)
@@ -243,12 +256,76 @@ func TestPressedHereTheWindowIsClosedAtOnce(t *testing.T) {
 	line := newLineRig(t)
 	r.a.shell = line.shellLine
 	r.press(t)
-	if m := line.next(t); m.Type != "updating" {
+	if m := hears(t, line); m.Type != "updating" {
 		t.Fatalf("the window hears %+v", m)
 	}
 	fmt.Fprintln(line.in, `updating {"front":false,"idle":0.5}`)
 	if p := r.quits(t); !p.Behind || p.Hidden || p.Full {
 		t.Errorf("the plan: %+v", p)
+	}
+}
+
+// The window closes with Chimera, and its page leaves what was typed in it as it hears so: that gets through
+// the shut door, and Chimera is there until it has come, though never for long.
+func TestAWindowsLastWordsGetThrough(t *testing.T) {
+	r := newWaitRig(t)
+	line := newLineRig(t)
+	r.a.shell = line.shellLine
+	got := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+windowLeaves, func(w http.ResponseWriter, q *http.Request) {
+		b, _ := io.ReadAll(q.Body)
+		got <- string(b)
+	})
+	srv := httptest.NewServer(r.u.doorway(mux))
+	defer srv.Close()
+	leaves := func() {
+		if resp, err := http.Post(srv.URL+windowLeaves, "application/json", strings.NewReader("half a message")); err == nil {
+			resp.Body.Close()
+		}
+	}
+	waits := func() time.Duration { at := time.Now(); r.u.lastWords(); return time.Since(at) }
+
+	r.press(t)
+	hears(t, line)
+	fmt.Fprintln(line.in, `updating {}`)
+	r.quits(t)
+	if !r.u.shut(0) {
+		t.Fatal("the door")
+	}
+	go func() { time.Sleep(200 * time.Millisecond); leaves() }()
+	if d := waits(); d < 150*time.Millisecond || d > windowWaitMost {
+		t.Errorf("Chimera was there for %v", d)
+	}
+	select {
+	case words := <-got:
+		if words != "half a message" {
+			t.Errorf("it left %q", words)
+		}
+	default:
+		t.Error("the words didn't get through")
+	}
+	if d := waits(); d < windowWaitMost || d > 5*time.Second { // a page that says nothing
+		t.Errorf("without a word it waited %v", d)
+	}
+	// A newer copy that was opened takes its place the same way. When its person quits it, nothing is waited for,
+	// nor when there's no window, or it has gone.
+	r.a.quitWhy = "newer"
+	leaves()
+	if d := waits(); d > windowWaitMost/2 {
+		t.Errorf("the words had come already, and it waited %v", d)
+	}
+	r.a.quitWhy = "asked"
+	if d := waits(); d > windowWaitMost/2 {
+		t.Errorf("quit by its person, it waited %v", d)
+	}
+	r.a.quitWhy = "update"
+	time.AfterFunc(100*time.Millisecond, func() { line.in.Close() })
+	if d := waits(); d > windowWaitMost/2+100*time.Millisecond {
+		t.Errorf("for a window that has gone it waited %v", d)
+	}
+	if d := waits(); d > windowWaitMost/2 {
+		t.Errorf("without a window it waited %v", d)
 	}
 }
 
