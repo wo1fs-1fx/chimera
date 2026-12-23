@@ -650,7 +650,7 @@ func (m *EngineManager) Views() []EngineView {
 		sees := sight[s.ID].sees && s.toolsOn()
 		kit := toolKit{}
 		if s.toolsOn() {
-			kit = m.app.kitWith(can, m.mostContextLocked(s), sees)
+			kit = m.app.kitWith(can, smallWindow(m.mostContextLocked(s)), sees)
 		}
 		if note := s.noteFor(kit, !m.app.config().SkillsAuto, facts, skillsNow, ""); note != "" {
 			v.NoteTokens = estimateTokens(note) + roomLineTokens

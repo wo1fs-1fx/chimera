@@ -302,8 +302,10 @@ func osWords(err error) string {
 		return "it can't be used"
 	case errors.Is(err, fs.ErrNotExist):
 		return "it isn't there any more"
+	case errors.Is(err, syscall.EPERM):
+		return "this computer doesn't allow it (it may be locked)"
 	case errors.Is(err, fs.ErrPermission):
-		return "this computer doesn't let Chimera at it"
+		return "its permissions don't let Chimera at it"
 	case errors.Is(err, fs.ErrExist):
 		return "something by that name is there already"
 	case errors.Is(err, syscall.ENOSPC):

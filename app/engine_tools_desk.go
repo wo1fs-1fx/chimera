@@ -210,8 +210,11 @@ var newChatSet = toolSetVersion
 // startKit is what a chat that starts now with an engine gets: window is the most its window can be here, sees
 // whether it's shown pictures, offline whether the chat starts Offline.
 func (a *App) startKit(window int, sees, offline bool) toolKit {
-	return a.kitWith(a.deskCan(offline), window, sees)
+	return a.kitWith(a.deskCan(offline), smallWindow(window), sees)
 }
+
+// smallWindow says whether a window is one the full wording would mostly fill (0: not known).
+func smallWindow(window int) bool { return window > 0 && window < deskShortUnder }
 
 // mostContext is the most a chat's window can be with an engine: its own, or its ladder's top (engine_ladder.go).
 func (m *EngineManager) mostContext(id string) int {
@@ -227,14 +230,15 @@ func (m *EngineManager) mostContextLocked(s EngineSpec) int {
 	return max(s.context(), m.ladderTopLocked(s.ID))
 }
 
-// kitWith is startKit with what can work here worked out already (deskCan). Its tools are those of the wording
-// that can work. What may come back by itself (a computer that's asleep, an Ollama that's starting) counts as
-// there, since the choice is for the whole chat; what isn't on this computer or was switched off doesn't.
-func (a *App) kitWith(can map[string]bool, window int, sees bool) toolKit {
+// kitWith is startKit with what can work here worked out already (deskCan); short: the short wording, which a
+// model in Ollama has whatever its window. Its tools are those of the wording that can work. What may come back
+// by itself (a computer that's asleep, an Ollama that's starting) counts as there, since the choice is for the
+// whole chat; what isn't on this computer or was switched off doesn't.
+func (a *App) kitWith(can map[string]bool, short, sees bool) toolKit {
 	if newChatSet < toolSetDesk { // a test of an older set's chats: all of its tools
 		return toolKit{set: newChatSet, sees: sees && seeingSet(newChatSet)}
 	}
-	k := toolKit{set: newChatSet, sees: sees && seeingSet(newChatSet), short: window > 0 && window < deskShortUnder, names: []string{}}
+	k := toolKit{set: newChatSet, sees: sees && seeingSet(newChatSet), short: short, names: []string{}}
 	for _, n := range k.all() {
 		if n == "look_at" && k.sees || can[n] {
 			k.names = append(k.names, n)

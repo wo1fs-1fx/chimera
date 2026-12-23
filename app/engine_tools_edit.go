@@ -32,6 +32,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if p == "" {
 		return "Say which file: edit_file needs its path in the chat's folder.", "Asked to change a file without saying which", true
 	}
+	p = ts.asRead(p)
 	shownP := "`" + p + "`"
 	if why := ts.notesFileRefused(p); why != "" {
 		return fmt.Sprintf("`%s` wasn't changed: %s", p, why), "Didn't change " + shownP + ": a notes file, which a model changes only when you ask for it by name", true
@@ -66,6 +67,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	rel, root, dst := to.name, to.root, to.dst
 	shownP = "`" + rel + "`"
+	if why := ts.notesFileRefused(filepath.Base(dst)); why != "" { // by the name it has there, however it was written
+		return fmt.Sprintf("`%s` wasn't changed: %s", rel, why), "Didn't change " + shownP + ": a notes file, which a model changes only when you ask for it by name", true
+	}
 	st, err := os.Lstat(dst)
 	if errors.Is(err, os.ErrNotExist) {
 		near := ""
@@ -145,7 +149,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
-	if err := writeSaved(dst, data, st.Mode().Perm()); err != nil {
+	if err := to.save(data, st.Mode().Perm(), true); err != nil {
 		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
 	ts.left(to.file, data)
@@ -186,7 +190,7 @@ func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeT
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
 		}
-		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full}, "", "", false
+		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full, past: true}, "", "", false
 	}
 	rel, err := cleanToolPath(ts.folder, p)
 	if ts.set >= toolSetDesk {
@@ -496,7 +500,7 @@ func (ts *toolSet) editMany(to writeTo, mode os.FileMode, old []byte, list []one
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
-	if err := writeSaved(dst, data, mode); err != nil {
+	if err := to.save(data, mode, true); err != nil {
 		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
 	ts.left(to.file, data)

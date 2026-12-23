@@ -28,7 +28,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
 )
 
 // place is where a path leads, once it may be used.
@@ -46,9 +48,12 @@ type place struct {
 type wants struct {
 	kind  string // "read" or "change"
 	does  string // for the question, after "It wants to": "read “lease.pdf”"
-	dir   bool   // the path is a folder to look through
+	dir   bool   // the path may be a folder (without it a folder is refused, where a yes to a file alone would give all of it)
 	names bool   // names are enough (list_files), which is all the home folder gives
 	make  bool   // it may be new (write_file)
+	// ask has the yes a path needs: nil, by asking the person now (allow). A tool that asks once for many paths
+	// gathers here what they need, asks its own question, and keeps what it then did with did.
+	ask func(need Grant, ask Ask) (how string, err error)
 }
 
 // noReach is why a path can't be used: what the model reads, and what the page's line ends with (": you said no").
@@ -247,26 +252,28 @@ func privatePlaces(home, dataDir string) []privatePlace {
 				"Library/Application Support/Slack", "Library/Containers/com.tinyspeck.slackmacgap", "Library/Application Support/discord", "Library/Group Containers/group.com.apple.notes",
 				"Library/Application Support/AddressBook", "Library/Calendars", "Library/Application Support/CallHistoryDB")
 		case "windows":
-			add("the apps' own data, with their sign-ins", "AppData")
+			add(appsOwn, "AppData")
 		default:
 			add("keys and passwords", ".local/share/keyrings", ".local/share/kwalletd", ".config/keepassxc", ".config/1Password", ".config/Bitwarden")
 			add("a browser's history and sign-ins", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/vivaldi", ".config/opera",
 				"snap/firefox", "snap/chromium", "snap/brave")
 			add("mail and messages", ".thunderbird", ".local/share/evolution", ".config/evolution", ".config/Signal", ".config/Slack", ".config/discord", ".local/share/TelegramDesktop")
-			add("the apps' own data, with their sign-ins", ".var/app")
+			add(appsOwn, ".var/app")
 		}
 	}
 	if runtime.GOOS == "darwin" {
 		out = append(out, privatePlace{"/Library/Keychains", "keys and passwords"})
 	}
 	if dataDir != "" {
-		out = append(out, privatePlace{filepath.Clean(dataDir), "Chimera's own data: chats, settings and what was allowed"})
+		out = append(out, privatePlace{filepath.Clean(dataDir), "Chimera's own chats and settings, and what was allowed,"})
 		if r, err := filepath.EvalSymlinks(dataDir); err == nil {
-			out = append(out, privatePlace{r, "Chimera's own data: chats, settings and what was allowed"})
+			out = append(out, privatePlace{r, "Chimera's own chats and settings, and what was allowed,"})
 		}
 	}
 	return out
 }
+
+const appsOwn = "the apps' own files and sign-ins"
 
 // openLibrary are the parts of a Mac's ~/Library a tool may be allowed: the rest is the apps' own data, where
 // nearly every one keeps a sign-in.
@@ -287,11 +294,11 @@ func holdsKey(full string) bool {
 	return bytes.Contains(head, []byte("PRIVATE KEY")) && privateKeyRe.Match(head)
 }
 
-// shutPlaces are the closed places as a path is held against them: worked out once a reply, since a walk
-// through a folder asks about every folder in it.
+// shutPlaces are the closed places as a path is held against them, folded (foldPath): worked out once a reply,
+// since a walk through a folder asks about every folder in it.
 type shutPlaces struct {
-	list []privatePlace // their paths folded (foldPath)
-	libs []string       // ~/Library, folded
+	mine  []string                  // this person's home folder, as it's written and by its real path
+	homes map[string][]privatePlace // by home folder: this person's, and any other a path led through
 }
 
 func (ts *toolSet) shut() *shutPlaces {
@@ -302,29 +309,69 @@ func (ts *toolSet) shut() *shutPlaces {
 	if ts.app != nil {
 		dataDir = ts.app.dataDir
 	}
-	s := &shutPlaces{}
-	homes := []string{homeDir()}
-	if r := homeReal(); r != homes[0] {
-		homes = append(homes, r)
-	}
-	for _, home := range homes {
-		for _, p := range privatePlaces(home, dataDir) {
-			s.list = append(s.list, privatePlace{foldPath(p.path), p.what})
-		}
-		if runtime.GOOS == "darwin" && home != "" {
-			s.libs = append(s.libs, foldPath(filepath.Join(home, "Library")))
+	s := &shutPlaces{homes: map[string][]privatePlace{}}
+	for _, home := range []string{homeDir(), homeReal()} {
+		if f := foldPath(home); !slices.Contains(s.mine, f) {
+			s.mine = append(s.mine, f)
+			s.homes[f] = foldPlaces(privatePlaces(home, dataDir))
 		}
 	}
 	ts.shutNow = s
 	return s
 }
 
+func foldPlaces(list []privatePlace) []privatePlace {
+	for i := range list {
+		list[i].path = foldPath(list[i].path)
+	}
+	return list
+}
+
+// in are the closed places a folded path is in. What's private in this person's home folder is in another's too,
+// and in a backup's copy of one.
+func (s *shutPlaces) in(f string) (out []privatePlace) {
+	for _, home := range append(slices.Clone(s.mine), homesOn(f)...) {
+		places, ok := s.homes[home]
+		if !ok {
+			places = foldPlaces(privatePlaces(home, ""))
+			s.homes[home] = places
+		}
+		for _, p := range places {
+			if closeIn(p.path, f) {
+				out = append(out, p)
+			}
+		}
+		if lib := filepath.Join(home, "library"); runtime.GOOS == "darwin" && home != "" && closeIn(lib, f) && (slices.Contains(s.mine, home) || filepath.Base(filepath.Dir(home)) == "users") &&
+			!slices.ContainsFunc(openLibrary, func(o string) bool { return closeIn(filepath.Join(lib, foldPath(o)), f) }) {
+			out = append(out, privatePlace{lib, appsOwn})
+		}
+	}
+	return out
+}
+
+// homesOn are the home folders a path leads through, going by their names: /Users/alex, and a backup's copy of
+// it, /Volumes/Backup/2026/Users/alex.
+func homesOn(p string) (out []string) {
+	parts := strings.Split(filepath.ToSlash(p), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if (strings.EqualFold(parts[i], "users") || strings.EqualFold(parts[i], "home")) && parts[i+1] != "" {
+			out = append(out, filepath.FromSlash(strings.Join(parts[:i+2], "/")))
+		}
+	}
+	return out
+}
+
+// closeIn is inDir for two clean paths, at less work: a walk asks it of every folder.
+func closeIn(dir, p string) bool {
+	return dir != "" && (p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator)))
+}
+
 // notAFile is why a path isn't one of a file or a folder on this computer: the system's own doors to its devices
 // and programs, and other computers', which a look at them alone would call.
 func notAFile(full string) string {
-	slash := strings.ToLower(filepath.ToSlash(full))
-	if runtime.GOOS == "windows" && strings.HasPrefix(slash, "//") {
-		return "it's on another computer, or no file at all"
+	slash := strings.ToLower(filepath.ToSlash(foldPath(full)))
+	if runtime.GOOS == "windows" && (strings.HasPrefix(slash, "//") || strings.Contains(strings.TrimPrefix(slash, strings.ToLower(filepath.VolumeName(full))), ":")) {
+		return "it's on another computer, or no file at all" // "x.txt:more" is a part of a file nobody sees
 	}
 	for _, d := range []string{"/dev", "/proc", "/sys", "/.vol", "/net", "/network"} {
 		if runtime.GOOS != "windows" && (slash == d || strings.HasPrefix(slash, d+"/")) {
@@ -336,9 +383,8 @@ func notAFile(full string) string {
 
 // firmPath is a Mac's path without the way round its data disk: /System/Volumes/Data/Users is /Users.
 func firmPath(full string) string {
-	const data = "/system/volumes/data"
-	if low := strings.ToLower(full); runtime.GOOS == "darwin" && (low == data || strings.HasPrefix(low, data+"/")) {
-		return "/" + strings.TrimLeft(full[len(data):], "/")
+	if parts := strings.SplitN(full, "/", 5); runtime.GOOS == "darwin" && len(parts) > 3 && foldPath(strings.Join(parts[:4], "/")) == "/system/volumes/data" {
+		return "/" + strings.Join(parts[4:], "")
 	}
 	return full
 }
@@ -350,18 +396,11 @@ func (ts *toolSet) closed(full string, change bool) string {
 		return why
 	}
 	full = firmPath(full)
-	s, f := ts.shut(), foldPath(full)
-	for _, p := range s.list {
-		if inDir(p.path, f) {
-			return p.what + " are kept there"
-		}
+	f := foldPath(full)
+	if in := ts.shut().in(f); len(in) > 0 {
+		return in[0].what + " are kept there"
 	}
-	for _, lib := range s.libs {
-		if inDir(lib, f) && !slices.ContainsFunc(openLibrary, func(o string) bool { return inDir(filepath.Join(lib, foldPath(o)), f) }) {
-			return "the apps' own data, with their sign-ins, is kept there"
-		}
-	}
-	if base := filepath.Base(full); closedFile.MatchString(base) && !sampleEnv.MatchString(base) {
+	if base := filepath.Base(f); closedFile.MatchString(base) && !sampleEnv.MatchString(base) {
 		return "such a file holds keys or passwords"
 	}
 	if !change {
@@ -376,14 +415,44 @@ func (ts *toolSet) closed(full string, change bool) string {
 	return ""
 }
 
-// foldPath is a path as paths are compared: in small letters on a disk that takes capitals and small letters
-// as the same (a Mac's and a Windows PC's).
+// foldPath is a path as the closed places are held against it. On a Mac's and a Windows PC's disk capitals and
+// small letters are the same, and a Mac's takes far more for one name: ~/.\u00dfh opens ~/.ssh, and so does one with
+// a long s or an accent written apart.
 func foldPath(p string) string {
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		return p
+	}
+	if strings.IndexFunc(p, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
 		return strings.ToLower(p)
 	}
-	return p
+	marks := apart()
+	var b strings.Builder
+	var put func(r rune)
+	put = func(r rune) {
+		if d, ok := marks[r]; ok {
+			put(d[0])
+			b.WriteRune(d[1])
+			return
+		}
+		if s, ok := foldsTo[r]; ok {
+			b.WriteString(s)
+			return
+		}
+		small := unicode.ToLower(unicode.ToUpper(r)) // a long s is an s
+		if _, ok := marks[small]; ok && small != r {
+			put(small)
+			return
+		}
+		b.WriteRune(small)
+	}
+	for _, r := range p {
+		put(r)
+	}
+	return b.String()
 }
+
+// foldsTo are the letters a Mac's disk takes for more than one plain one.
+var foldsTo = map[rune]string{'\u00df': "ss", '\u1e9e': "ss", '\ufb00': "ff", '\ufb01': "fi", '\ufb02': "fl", '\ufb03': "ffi", '\ufb04': "ffl", '\ufb05': "st", '\ufb06': "st"}
 
 // inDirFold is inDir on a disk that takes capitals and small letters as the same (a Mac's and a Windows PC's).
 func inDirFold(dir, p string) bool { return inDir(foldPath(dir), foldPath(p)) }
@@ -458,7 +527,7 @@ func diskTop(dir string) bool {
 	}
 	switch s := filepath.ToSlash(up); runtime.GOOS {
 	case "darwin":
-		return s == "/Volumes"
+		return foldPath(s) == "/volumes"
 	case "linux":
 		return s == "/mnt" || s == "/media" || path.Dir(s) == "/media" || path.Dir(s) == "/run/media"
 	}
@@ -544,15 +613,10 @@ func (ts *toolSet) closedHere(full string) string {
 	if err != nil {
 		folder = ts.folder
 	}
-	s, f, own := ts.shut(), foldPath(full), foldPath(folder)
-	for _, p := range s.list {
-		if inDir(p.path, f) && !inDir(p.path, own) { // a chat's folder in one of them is the chat's own
+	own := foldPath(folder)
+	for _, p := range ts.shut().in(foldPath(full)) {
+		if !closeIn(p.path, own) { // a chat's folder in one of them is the chat's own
 			return p.what + " are kept there"
-		}
-	}
-	for _, lib := range s.libs {
-		if inDir(lib, f) && !inDir(lib, own) && ts.closed(full, false) != "" {
-			return "the apps' own data, with their sign-ins, is kept there"
 		}
 	}
 	return ""
@@ -629,17 +693,29 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		}
 		need := Grant{Kind: w.kind, What: folder}
 		switch whole := holdsHome(folder); {
+		case isDir && !w.dir && (whole || diskTop(folder)):
+			how := "Give the file's whole path, its name at the end."
+			if !change {
+				how = "list_files shows what's in it."
+			}
+			return pl, &noReach{fmt.Sprintf("`%s` is a folder, and this takes a file. %s", name, how), "it's a folder"}
 		case w.dir && isDir && whole && w.names:
 			need.Kind, pl.names = "names", true
 		case w.dir && isDir && whole:
-			return pl, &noReach{fmt.Sprintf("`%s` is too much to look through: it's everything the person has. Look through one folder in it, like ~/Documents.", name), "that's the whole home folder"}
+			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's everything the person has. Name one folder in it, like ~/Documents.", name), "that's the whole home folder"}
+		case w.dir && isDir && change && diskTop(folder):
+			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		case whole, change && diskTop(folder):
 			need.What = real // a file right in the home folder or at a disk's top: it alone
 		}
 		if !slices.ContainsFunc(given, func(g Grant) bool { return g.covers(need) }) {
-			ask := ts.question(need, real, pl.missing, w)
+			ask := ts.question(need, need.What == real && !isDir, pl.missing, w)
 			need.Words = upperFirst(ask.Chat) // for the list in Settings
-			how, err := ts.allow(ctx, need, ask)
+			have := w.ask
+			if have == nil {
+				have = func(need Grant, ask Ask) (string, error) { return ts.allow(ctx, need, ask) }
+			}
+			how, err := have(need, ask)
 			if err != nil {
 				return pl, err
 			}
@@ -657,7 +733,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			if err != nil {
 				return pl, &noReach{fmt.Sprintf("`%s` can't be opened: %s.%s", name, osWords(err), macDoor(real, err)), osWords(err)}
 			}
-			ts.reached = append(ts.reached, pl)
+			ts.wasReached(pl, w)
 			return pl, nil
 		}
 		// Not there by that name: there by one that looks the same?
@@ -667,7 +743,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			continue
 		}
 		if w.make {
-			ts.reached = append(ts.reached, pl)
+			ts.wasReached(pl, w)
 			return pl, nil
 		}
 		msg := fmt.Sprintf("There's no `%s`.", name)
@@ -679,6 +755,13 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		return pl, &noReach{msg, "it isn't there"}
 	}
 	return place{name: tellPath(full), outside: true}, &noReach{fmt.Sprintf("`%s` can't be opened: its links lead round in a circle.", tellPath(full)), "its links lead round in a circle"}
+}
+
+// wasReached keeps a place for the call's line in actions.jsonl (run).
+func (ts *toolSet) wasReached(pl place, w wants) {
+	if w.ask == nil {
+		ts.reached = append(ts.reached, pl)
+	}
 }
 
 // realPath follows a path's links as far as it's there, and gives the parts that aren't.
@@ -697,9 +780,10 @@ func realPath(p string) (real string, missing []string) {
 	}
 }
 
-// macDoor is what a person does when macOS itself keeps Chimera out of a folder.
+// macDoor is what a person does when macOS itself keeps Chimera out of a folder: it says "not permitted" where a
+// file's own permissions say "denied".
 func macDoor(full string, err error) string {
-	if runtime.GOOS == "darwin" && errors.Is(err, fs.ErrPermission) {
+	if runtime.GOOS == "darwin" && errors.Is(err, syscall.EPERM) && macAsksToo(full) {
 		return " macOS itself keeps Chimera out: the person can let it in under System Settings, Privacy & Security, Files and Folders."
 	}
 	return ""
@@ -747,6 +831,10 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 	if len(ts.refused) >= noMax && !ts.permits.allowed(need) {
 		return "", &noReach{fmt.Sprintf("Not asked: the person said no %d times in this reply. Go on with what's in this chat's folder, and say at the end what you would have needed.", noMax), "you said no before"}
 	}
+	what := need.What // for actions.jsonl
+	if slices.Contains([]string{"read", "change", "names"}, need.Kind) {
+		what = tellPath(what)
+	}
 	ask.Fresh = ts.webRead()
 	before := ts.permits.allowed(need) && !ask.Fresh || ts.permits.allowedHere(need)
 	ans, err := ts.permits.permit(ctx, need, ask)
@@ -755,10 +843,10 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 		return permitWords(ans, before), nil
 	case errors.Is(err, errSaidNo):
 		ts.refused = append(ts.refused, need)
-		ts.did(tellPath(need.What), "no", false)
+		ts.did(what, "no", false)
 		return "", &noReach{err.Error(), "you said no"}
 	case errors.Is(err, errNoAnswer):
-		ts.did(tellPath(need.What), "no answer", false)
+		ts.did(what, "no answer", false)
 		return "", &noReach{err.Error(), "nobody answered"}
 	case errors.Is(err, errNobodyHere):
 		return "", &noReach{err.Error(), "it's past the chat's folder, and nobody was there to ask"}
@@ -767,7 +855,7 @@ func (ts *toolSet) allow(ctx context.Context, need Grant, ask Ask) (string, erro
 }
 
 // question is what the person is asked for need: a folder, a file alone, or the home folder's names.
-func (ts *toolSet) question(need Grant, real string, isNew bool, w wants) Ask {
+func (ts *toolSet) question(need Grant, alone, isNew bool, w wants) Ask {
 	who := ts.engine
 	if who == "" {
 		who = "the model"
@@ -776,7 +864,6 @@ func (ts *toolSet) question(need Grant, real string, isNew bool, w wants) Ask {
 	if diskTop(need.What) {
 		base = "the disk " + base
 	}
-	alone := need.What == real && !w.dir
 	var a Ask
 	if w.does != "" {
 		a.Lines = append(a.Lines, "It wants to "+w.does+".")

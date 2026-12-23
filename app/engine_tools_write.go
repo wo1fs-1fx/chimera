@@ -40,6 +40,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	if p == "" {
 		return "Say which file: write_file needs its path in the chat's folder.", "Asked to write a file without saying which", true
 	}
+	p = ts.asRead(p)
 	shownP := "`" + p + "`"
 	if why := ts.notesFileRefused(p); why != "" {
 		return fmt.Sprintf("`%s` wasn't written: %s", p, why), "Didn't write " + shownP + ": a notes file, which a model writes only when you ask for it by name", true
@@ -95,6 +96,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	rel, root, dst, err := to.name, to.root, to.dst, error(nil)
 	shownP = "`" + rel + "`"
+	if why := ts.notesFileRefused(filepath.Base(dst)); why != "" { // by the name it has there, however it was written
+		return fmt.Sprintf("`%s` wasn't written: %s", rel, why), "Didn't write " + shownP + ": a notes file, which a model writes only when you ask for it by name", true
+	}
 	if other := caseTwin(dst); other != "" {
 		return fmt.Sprintf("`%s` can't be written: there's already `%s` beside it, whose name differs only in capitals, and on this computer's disk they'd be the same file. Use that name, or another.",
 			rel, path.Join(path.Dir(rel), other)), "Couldn't write " + shownP + ": a name like it is there", true
@@ -158,7 +162,8 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		}
 	}
 	// A new file is 0644; a replaced one keeps its own mode. Nothing is made runnable.
-	if err := writeSaved(dst, data, perm); err != nil {
+	to.dst = dst
+	if err := to.save(data, perm, exists); err != nil {
 		return fmt.Sprintf("`%s` couldn't be written: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP + ": " + osWords(err), true
 	}
 	ts.left(to.file, data)
@@ -201,6 +206,41 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	return out, shown, false
 }
 
+// asRead is a path as it will be read, so what's checked by its name (a notes file, a document) is what's written.
+func (ts *toolSet) asRead(p string) string {
+	if ts.set >= toolSetDesk {
+		return tidyPath(p)
+	}
+	return strings.TrimSpace(strings.Trim(p, "`\"'")) // cleanToolPath takes the same off
+}
+
+// writeOver changes a file of the person's own in its place, rather than putting a new one there as writeSaved
+// does: its tags, its dates and who may open it stay with it. When it can't be written whole, what it held is
+// put back (its old version is kept besides).
+func writeOver(dst string, data []byte) error {
+	old, err := os.ReadFile(dst)
+	if err != nil {
+		return err
+	}
+	put := func(b []byte) error {
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			return err
+		}
+		if _, err = f.Write(b); err == nil {
+			err = f.Sync()
+		}
+		if e := f.Close(); err == nil {
+			err = e
+		}
+		return err
+	}
+	if err = put(data); err != nil {
+		_ = put(old)
+	}
+	return err
+}
+
 // writeTo is the file a write or an edit goes to.
 type writeTo struct {
 	name string // as the model and the page are told it
@@ -208,6 +248,15 @@ type writeTo struct {
 	rel  string // its path there
 	dst  string // on the disk
 	file string // as the chat keeps it (left): its path in the chat's folder, or past it the full one
+	past bool   // past the chat's folder
+}
+
+// save puts data in the file; there says it was there before.
+func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
+	if to.past && there {
+		return writeOver(to.dst, data)
+	}
+	return writeSaved(to.dst, data, mode)
 }
 
 // writeTarget is where write_file writes: in the chat's folder by Save files' rules, or past it (outside, its
@@ -224,7 +273,7 @@ func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to write
 				return to, fmt.Sprintf("`%s` can't be written: %s.", pl.name, err), "Couldn't write `" + pl.name + "`", true
 			}
 		}
-		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full}, "", "", false
+		return writeTo{name: pl.name, root: filepath.Dir(pl.full), rel: filepath.Base(pl.full), dst: pl.full, file: pl.full, past: true}, "", "", false
 	}
 	rel, err := cleanToolPath(ts.folder, p)
 	if ts.set >= toolSetDesk {

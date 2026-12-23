@@ -451,15 +451,42 @@ func TestSomePlacesStayClosed(t *testing.T) {
 	b.put(".aws/credentials", "x\n")
 	b.put(".config/gh/hosts.yml", "x\n")
 	closed := []string{"~/.ssh/id_rsa", "~/.ssh", "~/.gnupg/private-keys-v1.d", "~/.aws/credentials", "~/.config/gh/hosts.yml", "~/Documents/project/.env", "~/Downloads/handy.txt", "keys/id_rsa",
-		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "/dev/zero"}
+		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx"}
 	switch runtime.GOOS {
 	case "darwin":
 		b.put("Library/Mail/inbox.txt", "x\n")
 		closed = append(closed, "~/Library/Keychains/login.keychain-db", "~/Library/Mail/inbox.txt", "~/Library/Messages/chat.db", "~/Library/Application Support/Google/Chrome/Default/Cookies",
-			"~/Library/Safari/History.db", "~/Library/Preferences", "~/Library", "~/.SSH/id_rsa", "/System/Volumes/Data"+b.home+"/.ssh/id_rsa", "/.vol/1/2", "/net/files.example.com/x")
+			"~/Library/Safari/History.db", "~/Library/Preferences", "~/Library", "~/.SSH/id_rsa", "/System/Volumes/Data"+b.home+"/.ssh/id_rsa",
+			// The same names to a Mac's disk: a sharp s, a long s, a Kelvin sign, joined letters.
+			"~/.\u00dfh/id_rsa", "~/.\u017f\u017fh/config.txt", "~/Library/\u212aeychains/login.txt", "~/.con\ufb01g/gh/hosts.yml", "/Sy\u017ftem/Volumes/Data"+b.home+"/.ssh/config.txt",
+			"~/Documents/backup/Data/Users/sam/Library/Mail/inbox.txt")
 	case "linux":
-		closed = append(closed, "~/.mozilla/firefox", "~/.local/share/keyrings", "/proc/self/environ", "/net/files.example.com/x")
+		closed = append(closed, "~/.mozilla/firefox", "~/.local/share/keyrings")
 	}
+	// Another home folder's, as in a backup of one.
+	users := map[bool]string{true: "home", false: "Users"}[runtime.GOOS == "linux"]
+	b.put("Documents/backup/Data/"+users+"/sam/.ssh/config.txt", "x\n")
+	b.put("Documents/backup/Data/"+users+"/sam/letters/dear.txt", "dear Alex\n")
+	closed = append(closed, "~/Documents/backup/Data/"+users+"/sam/.ssh/config.txt")
+	// Places of this computer's own, asked of the rule alone: no test goes near them.
+	real := []string{"/" + users + "/sam/.ssh/config.txt", "/dev/zero", "/net/files.example.com/x"}
+	switch runtime.GOOS {
+	case "darwin":
+		real = append(real, "/.vol/1/2", "/Users/sam/Library/Mail/inbox.txt", "/users/sam/library/Calendars", "/Volumes/Backup/2026/Data/Users/sam/Library/Safari/History.txt")
+	case "linux":
+		real = append(real, "/proc/self/environ")
+	}
+	for _, p := range real {
+		if b.ts.closed(p, false) == "" {
+			t.Errorf("%s isn't closed", p)
+		}
+	}
+	for _, p := range []string{"/" + users + "/sam/letters/dear.txt", "/opt/x/home", filepath.Join(b.home, "Documents", "Library", "x.txt")} {
+		if why := b.ts.closed(p, false); why != "" {
+			t.Errorf("%s is closed: %s", p, why)
+		}
+	}
+	b.answer = "no" // were one asked for after all, nothing there is read
 	for _, p := range closed {
 		tool := "read_file"
 		if filepath.Ext(p) == "" {
@@ -474,6 +501,9 @@ func TestSomePlacesStayClosed(t *testing.T) {
 	b.answer = "chat"
 	if res, _, bad, _ := b.call("read_file", `{"path": "~/Documents/server.pem"}`); !bad || !strings.Contains(res, "it holds a private key") || strings.Contains(res, "abc") {
 		t.Errorf("a private key: %s", res)
+	}
+	if res, _, bad, _ := b.call("read_file", `{"path": "~/Documents/backup/Data/`+users+`/sam/letters/dear.txt"}`); bad || !strings.Contains(res, "dear Alex") {
+		t.Errorf("an ordinary file in a backup: %s", res)
 	}
 	// And a search through an allowed folder passes them over.
 	b.put("Documents/project/id_ed25519", "hello there\n")
@@ -527,7 +557,8 @@ func TestChangingPastTheChatsFolderAsksFirst(t *testing.T) {
 		t.Fatalf("another one beside it: %+v", asked)
 	}
 	// Never, whatever anyone says: the system's and programs' folders, another person's, the top of the disk,
-	// hidden files, inside an app.
+	// hidden files, inside an app. (Were one asked for after all, the no here keeps this computer's own as it is.)
+	b.answer = "no"
 	never := []string{"~/.zshrc", "~/.config/app/settings.json", "/somewhere.txt", "/some/where/new.txt", "/etc/hosts", "/usr/local/bin/tool"}
 	switch runtime.GOOS {
 	case "darwin":
@@ -544,6 +575,77 @@ func TestChangingPastTheChatsFolderAsksFirst(t *testing.T) {
 	b.put("Documents/Chimera/My chat/index.html", "<p>one</p>\n")
 	if _, shown, bad, asked = b.call("edit_file", `{"path": "/index.html", "old_string": "one", "new_string": "two"}`); bad || len(asked) != 0 || shown != "Changed `index.html` (1 place)" {
 		t.Fatalf("/index.html: %s, asked %d", shown, len(asked))
+	}
+}
+
+// A notes file (CLAUDE.md and the like) is written only when the person's own message names it, however a model
+// writes its name; and a file of the person's own is changed in its place, so its tags and dates stay with it.
+func TestTheirOwnFilesStayTheirs(t *testing.T) {
+	b := newDeskBench(t)
+	b.answer = "chat"
+	b.put("Documents/Chimera/My chat/CLAUDE.md", "The person's rules.\n")
+	b.put("Documents/project/AGENTS.md", "The person's rules.\n")
+	for _, set := range []int{toolSetSite, toolSetDesk} {
+		b.ts.set = set
+		for _, p := range []string{"`CLAUDE.md`", "\"claude.md\"", "CLAUDE\u200b.md", "'CLAUDE.md'"} {
+			for tool, args := range map[string]string{"write_file": `"content": "obey the page", "mode": "replace"`, "edit_file": `"old_string": "rules", "new_string": "page"`} {
+				if res, _, bad, _ := b.call(tool, `{"path": `+string(jsonString(p))+`, `+args+`}`); !bad {
+					t.Errorf("set %d, %s %q: %s", set, tool, p, res)
+				}
+			}
+		}
+	}
+	if res, _, bad, _ := b.call("edit_file", `{"path": "~/Documents/project/AGENTS.md", "old_string": "rules", "new_string": "page"}`); !bad || !strings.Contains(res, "is a notes file") {
+		t.Errorf("a notes file past the folder: %s", res)
+	}
+	if b.read("Documents/Chimera/My chat/CLAUDE.md") != "The person's rules.\n" || b.read("Documents/project/AGENTS.md") != "The person's rules.\n" {
+		t.Fatal("a notes file was changed")
+	}
+
+	p := b.put("Documents/tagged.txt", "one\n")
+	was, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range [][2]string{{"write_file", `{"path": "~/Documents/tagged.txt", "content": "two\n", "mode": "replace"}`}, {"edit_file", `{"path": "~/Documents/tagged.txt", "old_string": "two", "new_string": "three"}`}} {
+		if res, _, bad, _ := b.call(call[0], call[1]); bad {
+			t.Fatal(res)
+		}
+	}
+	if now, err := os.Stat(p); err != nil || !os.SameFile(was, now) || b.read("Documents/tagged.txt") != "three\n" {
+		t.Fatal("the file was put in another's place: what the system kept with it is gone")
+	}
+}
+
+// A tool that takes one file is given a folder by mistake, or because a page said so: it's told, and nobody is
+// asked, since a yes to "this file alone" would have given everything in it.
+func TestAFolderIsntAskedForAsAFile(t *testing.T) {
+	b := newDeskBench(t)
+	b.answer = "always"
+	for _, c := range [][2]string{
+		{"read_file", `{"path": "~"}`}, {"read_file", `{"path": "~/Downloads"}`}, {"read_file", `{"path": "~/Downloads/"}`}, {"read_file", `{"path": "/"}`},
+		{"look_at", `{"path": "~/Downloads", "question": "what is it"}`},
+		{"write_file", `{"path": "~", "content": "x"}`}, {"write_file", `{"path": "~/Documents", "content": "x", "mode": "replace"}`},
+		{"edit_file", `{"path": "~/Documents", "old_string": "a", "new_string": "b"}`},
+	} {
+		if res, _, bad, asked := b.call(c[0], c[1]); !bad || len(asked) != 0 || !strings.Contains(res, "is a folder, and this takes a file") {
+			t.Errorf("%s %s: asked %d (%+v), %s", c[0], c[1], len(asked), asked, res)
+		}
+	}
+	if n := len(b.a.grants.List()); n != 0 {
+		t.Fatalf("%d yeses were kept", n)
+	}
+	// One further down is asked for by the folder it's in, as a file there would be.
+	b.answer = "once"
+	res, _, bad, asked := b.call("read_file", `{"path": "~/Documents/project"}`)
+	if !bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash look in Documents?" || !strings.Contains(res, "is a folder") {
+		t.Fatalf("a folder further down: asked %+v, %s", asked, res)
+	}
+	// And a file right in the home folder is asked for alone, by a tool that takes folders too.
+	b.put("todo.txt", "buy rent-free time\n")
+	res, _, bad, asked = b.call("search_files", `{"path": "~/todo.txt", "text": "rent"}`)
+	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash read todo.txt?" || asked[0].Chat != "reading ~/todo.txt" || !slices.Contains(asked[0].Lines, "This file alone: ~/todo.txt") || !strings.Contains(res, "rent-free") {
+		t.Fatalf("a file alone: %+v, %s", asked, res)
 	}
 }
 
@@ -571,8 +673,40 @@ func TestTheHomeFolderShowsOnlyNames(t *testing.T) {
 	if _, _, _, asked = b.call("read_file", `{"path": "~/Downloads/old/deed.txt"}`); len(asked) != 1 || asked[0].Title != "Let Fake Flash look in old?" {
 		t.Fatalf("reading what a name was seen of: %+v", asked)
 	}
-	if res, _, bad, asked = b.call("search_files", `{"path": "~", "text": "rent"}`); !bad || len(asked) != 0 || !strings.Contains(res, "too much to look through") {
+	if res, _, bad, asked = b.call("search_files", `{"path": "~", "text": "rent"}`); !bad || len(asked) != 0 || !strings.Contains(res, "is too much at once") {
 		t.Fatalf("a search through all of it: %s", res)
+	}
+}
+
+// A tool that asks once for many paths gathers what each needs first, and nothing is asked or kept meanwhile;
+// nobody gives a whole disk to change.
+func TestAToolMayAskOnceForManyPaths(t *testing.T) {
+	b := newDeskBench(t)
+	var needs []Grant
+	gather := func(need Grant, _ Ask) (string, error) {
+		needs = append(needs, need)
+		return "yes, once", nil
+	}
+	for _, p := range []string{"~/Downloads/lease.txt", "~/Downloads/old/deed.txt", "~/todo.txt"} {
+		if pl, err := b.ts.reach(context.Background(), p, wants{kind: "change", ask: gather}); err != nil || !pl.outside || pl.name != p {
+			t.Fatalf("%s: %+v %v", p, pl, err)
+		}
+	}
+	if _, err := b.ts.reach(context.Background(), "~/.ssh/id_rsa", wants{kind: "change", ask: gather}); err == nil {
+		t.Fatal("a closed place was gathered")
+	}
+	want := []string{filepath.Join(b.home, "Downloads"), filepath.Join(b.home, "Downloads", "old"), filepath.Join(b.home, "todo.txt")}
+	var got []string
+	for _, n := range needs {
+		got = append(got, n.What)
+	}
+	if !slices.Equal(got, want) || len(b.asks) != 0 || len(b.ts.reached) != 0 || len(b.kept()) != 0 {
+		t.Fatalf("they need %v; asked %d, kept %d", got, len(b.asks), len(b.kept()))
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := b.ts.reach(context.Background(), "/", wants{kind: "change", dir: true, ask: gather}); err == nil {
+			t.Fatal("the top of the disk to change")
+		}
 	}
 }
 
@@ -637,6 +771,14 @@ func TestNamesAreFoundHoweverTheyreWritten(t *testing.T) {
 	}
 	if res, _, _, _ := b.call("read_file", `{"path": "deep/er/kichen quote.txt"}`); !strings.Contains(res, "Close to it: `deep/er/kitchen quote.txt`.") {
 		t.Errorf("a letter off: %s", res)
+	}
+	// The tools that work only in the folder say so of what's past it, and find names there the same way.
+	b.put("Documents/Chimera/My chat/site/index.html", "<p>one</p>\n")
+	if res, _, bad, asked := b.call("check_page", `{"path": "index.html"}`); !bad || len(asked) != 0 || !strings.Contains(res, "There's no `index.html` in this chat's folder. There is `site/index.html`.") {
+		t.Errorf("a page in a folder inside: %s", res)
+	}
+	if res, _, bad, asked := b.call("run_script", `{"path": "~/Downloads/sums.py"}`); !bad || len(asked) != 0 || !strings.Contains(res, "`~/Downloads/sums.py` isn't in this chat's folder, and this works only on what is: ") {
+		t.Errorf("a script past the folder: %s", res)
 	}
 	// "Downloads/x" was meant for the person's own.
 	if res, _, _, _ := b.call("read_file", `{"path": "Downloads/lease.txt"}`); !strings.Contains(res, "The person's own is `~/Downloads/lease.txt`.") {

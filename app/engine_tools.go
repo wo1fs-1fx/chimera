@@ -927,15 +927,16 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	if ts.folder == "" {
 		return "", "", errors.New("This chat has no folder yet, so there's nothing to read: the person can attach files, or pick a folder for the chat in its menu.")
 	}
-	rel, err = cleanToolPath(ts.folder, p)
-	if err != nil && ts.set >= toolSetDesk { // the tools that work only in the folder: run_script, check_page and the like
-		how := "write it there first"
-		if ts.has("organize_files") {
-			how = "copy it there first, with organize_files"
+	if ts.set >= toolSetDesk { // the tools that work only in the folder still: run_script, check_page and the like
+		out := ""
+		if rel, out = ts.leads(p); out != "" {
+			how := "write it there first"
+			if ts.has("organize_files") {
+				how = "copy it there first, with organize_files"
+			}
+			return "", "", fmt.Errorf("`%s` isn't in this chat's folder, and this works only on what is: %s.", tellPath(out), how)
 		}
-		return "", "", fmt.Errorf("`%s` isn't in this chat's folder, and this works only on what is: %s.", tidyPath(p), how)
-	}
-	if err != nil {
+	} else if rel, err = cleanToolPath(ts.folder, p); err != nil {
 		return "", "", fmt.Errorf("`%s` is outside this chat's folder (%s): the tools read only inside it.", strings.TrimSpace(p), ts.folder)
 	}
 	full, err = insideFolder(ts.folder, rel)
@@ -953,6 +954,9 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 		return "", rel, fmt.Errorf("This chat's folder (%s) isn't there any more.", ts.folder)
 	case errors.Is(err, fs.ErrNotExist):
 		msg := fmt.Sprintf("There's no `%s` in this chat's folder.", rel)
+		if root, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.set >= toolSetDesk { // in the folders inside too
+			return "", rel, errors.New(msg + ts.nearHere(context.Background(), root, path.Base(rel), func(p string) string { return relIn(root, p) }))
+		}
 		if near := nearNames(ts.folder, rel); len(near) > 0 {
 			msg += " Close to it: `" + strings.Join(near, "`, `") + "`."
 		}
