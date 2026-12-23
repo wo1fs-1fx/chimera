@@ -107,7 +107,9 @@ type vmcBlenderRenderer struct {
 	notes []string
 }
 
-var errVMCNoSandbox = errors.New("this computer can't run Blender in a sandbox, so it can't render a Blender subject")
+func errVMCNoSandbox() error {
+	return errors.New("this computer can't run Blender in a sandbox" + inBrackets(bwrapStuck()) + ", so it can't render a Blender subject")
+}
 
 // ---------- the three steps ----------
 
@@ -347,8 +349,8 @@ func vmcBlenderFor(rig VMCRig) (blender, note string, err error) {
 	if version != "" && !blenderAtLeast(version, [2]int{3, 6}) {
 		return "", "", fmt.Errorf("Blender %s is too old for a visual memory: it needs 3.6 or newer", version)
 	}
-	if !canSandbox() {
-		return "", "", errVMCNoSandbox
+	if fencesAgain(); !canSandbox() {
+		return "", "", errVMCNoSandbox()
 	}
 	return blender, note, nil
 }
@@ -494,7 +496,7 @@ func (e vmcBlenderCrash) Error() string { return fmt.Sprintf("Blender stopped (%
 func vmcBlenderRun(ctx context.Context, blender, run string, args []string, limit time.Duration, env ...string) (string, error) {
 	argv, _, ok := sandboxedWith(blender, args, run)
 	if !ok {
-		return "", errVMCNoSandbox
+		return "", errVMCNoSandbox()
 	}
 	alive, keep, err := os.Pipe()
 	if err != nil {

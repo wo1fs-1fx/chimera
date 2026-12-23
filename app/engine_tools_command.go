@@ -62,6 +62,7 @@ type commandAsk struct {
 	reads   []string // what it names past its folder
 	project string   // the folder of the project it's in, when that's above its own
 	git     gitPlaces
+	fenced  bool // it runs in the fence: what the person is told, so it's never run without one after all
 }
 
 func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, bool) {
@@ -137,10 +138,10 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		return c, &noReach{"Commands don't run in the whole home folder or at the top of a disk: everything in it could be changed. Give one folder in it, like ~/Documents/project.", "that's the whole home folder"}
 	}
 	c.at = pl
-	fenced := canFence()
-	names := ts.linePlace(line, pl.full).names(line, !fenced)
+	c.fenced = canFence()
+	names := ts.linePlace(line, pl.full).names(line, !c.fenced)
 	paths := namedPaths(c.words, pl.full)
-	if !fenced { // in a fence only what's plainly named is opened to a command
+	if !c.fenced { // in a fence only what's plainly named is opened to a command
 		paths = uniquePaths(append(paths, thereOf(names, pl.full)...))
 	}
 	for _, p := range paths {
@@ -166,7 +167,7 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		if !filepath.IsAbs(at) {
 			at = filepath.Join(pl.full, at)
 		}
-		if fenced && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
+		if c.fenced && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
 			return c, &noReach{"Nothing was run: " + fmt.Sprintf(savedNotRun, filepath.Base(at)), "it was saved from the web and can run"}
 		}
 	}
@@ -383,7 +384,7 @@ func gitPrograms(config []byte) map[string]string {
 
 // askCommand asks the person, unless a yes for the chat holds.
 func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, online, wide bool, err error) {
-	fenced, fresh := canFence(), ts.webRead()
+	fenced, fresh := c.fenced, ts.webRead()
 	want := ts.app.commands.wanted(ts.permits.chat, c.line, nil)
 	if ts.offline && want == "internet" {
 		want = "" // it won't get it here
@@ -535,10 +536,7 @@ func keysBeside(ctx context.Context, c commandAsk) (out []string) {
 }
 
 func noFenceWhy() string {
-	if runtime.GOOS == "linux" {
-		return "it needs bubblewrap: sudo apt install bubblewrap"
-	}
-	return "Windows has no such fence Chimera could use"
+	return firstOf(noSandboxHere(), "Windows has no such fence Chimera could use")
 }
 
 // commandGrant is what a yes to the command would be for now.
@@ -599,7 +597,7 @@ func grantFiles(s string) map[string]string {
 // ---------- running it ----------
 
 func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide bool) (string, string, bool) {
-	fenced := canFence()
+	fenced := c.fenced
 	tick := "`" + shortLine(c.line, 80) + "`"
 	done := ts.app.underWay("a command is running" + ts.app.inChat(map[string]string{}, ts.permits.chat))
 	defer done()

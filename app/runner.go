@@ -21,7 +21,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,23 +40,6 @@ type runResult struct {
 	TooBig   bool   `json:"-"` // stopped for the memory it took
 	NotRun   bool   `json:"-"` // refused, no program, or it couldn't start
 	Look     []byte `json:"-"` // a render of the scene it built, to look at (PNG)
-}
-
-// canSandbox reports whether this computer can safely run an untrusted script.
-func canSandbox() bool {
-	switch runtime.GOOS {
-	case "darwin":
-		_, err := exec.LookPath("sandbox-exec")
-		return err == nil
-	case "linux":
-		if _, err := exec.LookPath("bwrap"); err == nil {
-			return true
-		}
-		_, err := exec.LookPath("unshare")
-		return err == nil
-	default:
-		return false
-	}
 }
 
 // runScript test-runs a library entry, when this computer's owner allows it.
@@ -807,7 +789,7 @@ func sandboxed(name string, args []string, dir string) (argv []string, how strin
 // can't show them (Linux's unshare hides the home folders), the run just goes
 // without them.
 func sandboxedWith(name string, args []string, dir string, rw ...string) (argv []string, how string, ok bool) {
-	switch runtime.GOOS {
+	switch sandboxOS {
 	case "darwin":
 		return macSandbox(name, args, dir, rw...)
 	case "linux":
@@ -988,15 +970,16 @@ func shebangInterp(name string) string {
 }
 
 func linuxSandbox(name string, args []string, dir string, rw ...string) ([]string, string, bool) {
+	fencesAgain()
 	// bubblewrap is the strong option: a read-only view of the system, the home
 	// folders replaced with empty ones, writes only to the work folder, no network.
-	if p, err := exec.LookPath("bwrap"); err == nil {
+	if p, _ := tryBwrap.here(fenceKept); p != "" {
 		return bwrapScriptArgs(p, name, args, dir, rw...), "sandboxed: no network or home folder", true
 	}
 	// Otherwise a user + mount + network namespace: no network, and the home
 	// folders hidden behind empty mounts so secrets aren't readable. The user
 	// maps to an unprivileged id, so system files owned by root stay read-only.
-	if p, err := exec.LookPath("unshare"); err == nil {
+	if p, _ := tryUnshare.here(fenceKept); p != "" {
 		var dirs []string
 		for _, d := range []string{"/home", "/root", "/run", realHome()} {
 			if d != "" {

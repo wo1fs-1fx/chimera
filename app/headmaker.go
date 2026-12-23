@@ -599,8 +599,9 @@ func (t *ToolScanner) refreshPlugin(dir string) (*installedPlugin, error) {
 	}
 	p := &installedPlugin{Dir: dir, Manifest: m, modTime: mod}
 	t.probeNow(p)
+	fencesAgain()
 	if !canSandbox() && p.Err == "" && !t.app.config().UnsandboxedHeads {
-		p.Err = noSandboxNote
+		p.Err = noSandboxNote()
 	}
 	t.mu.Lock()
 	t.plugins[m.ID] = p

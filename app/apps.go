@@ -347,10 +347,10 @@ func (s *AppStore) findApp(c *appCard, indexed []indexedApp) (appHere, bool) {
 func (s *AppStore) worksAt(c *appCard, at string) (works []string, why string) {
 	switch {
 	case c.Fence != nil && !s.canFence():
-		if runtime.GOOS == "windows" {
+		if sandboxOS == "windows" {
 			return nil, "This computer has no fence to run it in. Settings, Heads can let it run without one."
 		}
-		return nil, "This computer has no fence to run it in: it needs bwrap or unshare."
+		return nil, "This computer has no fence to run it in: " + firstOf(bwrapStuck(), "it needs bwrap or unshare") + "."
 	case c.Program.here() == "{node}" && findNode(c.Node) == "":
 		return nil, fmt.Sprintf("It needs Node.js %d or newer, from nodejs.org.", max(c.Node, 1))
 	case c.Program.here() == "{python}" && s.app.tools != nil && s.app.tools.looked() && s.app.tools.Path("python") == "":

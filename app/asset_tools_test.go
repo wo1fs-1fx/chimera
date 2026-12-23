@@ -951,7 +951,7 @@ func TestInstallingOnAWindowsPC(t *testing.T) {
 	}
 	// a real PC: the Heads wait for "Run Heads without a sandbox"
 	r.app.tools.mu.Lock()
-	r.app.tools.plugins["zimage-win"].Err = noSandboxNote
+	r.app.tools.plugins["zimage-win"].Err = noSandboxNote()
 	r.app.tools.mu.Unlock()
 	if v := r.view("zimage"); v.State != "allow" || v.Note != allowHeadsNote() || v.Needs != "" {
 		t.Errorf("waiting for the OK: %+v", v)

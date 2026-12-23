@@ -79,9 +79,10 @@ type SettingsView struct {
 	PoolAddr               string   `json:"pool_addr"`
 	LendPlugins            bool     `json:"lend_plugins"`
 	UnsandboxedHeads       bool     `json:"unsandboxed_heads"`
-	ReplyMax               int      `json:"reply_max"`   // a chat's longest reply on an Ollama model; 0: up to its window
-	SkillsAuto             bool     `json:"skills_auto"` // skills picked by a message's words, not only by /name
-	WebSearch              WebView  `json:"web_search"`  // whether web search is on, and today's searches
+	NoSandbox              string   `json:"no_sandbox,omitempty"` // why this Linux can't hold scripts back
+	ReplyMax               int      `json:"reply_max"`            // a chat's longest reply on an Ollama model; 0: up to its window
+	SkillsAuto             bool     `json:"skills_auto"`          // skills picked by a message's words, not only by /name
+	WebSearch              WebView  `json:"web_search"`           // whether web search is on, and today's searches
 
 	HeadLending map[string]bool `json:"head_lending"` // each Head installed here: lent with the rest, or kept back
 }
@@ -180,7 +181,7 @@ func (a *App) buildState() UIState {
 			AutoStartOllama: cfg.AutoStartOllama, FreeMemoryOnDisconnect: cfg.FreeMemoryOnDisconnect,
 			ConnectOnLaunch: cfg.ConnectOnLaunch, AppWindow: cfg.AppWindow, HostPort: cfg.HostPort,
 			SetupDone: cfg.SetupDone, RunTests: cfg.RunTests, CheckResults: cfg.CheckResults, AutoHelp: cfg.AutoHelp, AutoJoin: cfg.AutoJoin, PoolAddr: cfg.PoolAddr,
-			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto,
+			LendPlugins: cfg.LendPlugins, UnsandboxedHeads: cfg.UnsandboxedHeads, NoSandbox: noSandboxHere(), ReplyMax: cfg.ReplyMax, SkillsAuto: cfg.SkillsAuto,
 			WebSearch: a.webView(), HeadLending: a.headLending(cfg),
 		},
 		DataDir:    a.dataDir,

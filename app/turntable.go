@@ -122,7 +122,7 @@ func (a *App) turntableBlender() (string, string) {
 	case p == "":
 		return "", "Blender isn't installed on this computer (Models → Browse has it)"
 	case !canSandbox():
-		return "", "this computer can't run Blender in a sandbox"
+		return "", "this computer can't run Blender in a sandbox" + inBrackets(bwrapStuck())
 	}
 	return p, ""
 }

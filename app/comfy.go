@@ -380,7 +380,7 @@ func (c *ComfyUI) launchLocked(open bool) (*comfyRun, error) {
 		argv, how, ok = append([]string{py}, args...), "UNSANDBOXED: this computer can't sandbox Heads and its owner chose to run them anyway", true
 	}
 	if !ok {
-		return fail(errors.New(noSandboxNote))
+		return fail(errors.New(noSandboxNote()))
 	}
 	_ = os.Rename(r.log, filepath.Join(filepath.Dir(work), "comfyui-before.log"))
 	logf, err := os.OpenFile(r.log, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)

@@ -107,11 +107,11 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	case st.Size() > runScriptMax:
 		return fmt.Sprintf("`%s` is %s, over the %s a script may be here.", rel, humanBytes(st.Size()), humanBytes(runScriptMax)), "Couldn't run " + shown + ": too big", true
 	}
-	if !checkSandboxOK() {
+	if fencesAgain(); !checkSandboxOK() {
 		why := "it needs macOS's sandbox, or bwrap on Linux"
-		if runtime.GOOS == "linux" {
-			why = "bwrap (bubblewrap) isn't installed here"
-		} else if runtime.GOOS == "windows" {
+		if sandboxOS == "linux" {
+			why = firstOf(bwrapStuck(), "bwrap (bubblewrap) isn't installed here")
+		} else if sandboxOS == "windows" {
 			why = "Windows has no sandbox Chimera trusts for this"
 		}
 		return "Nothing was run: this computer can't make the sandbox scripts run in (" + why + ").", "Couldn't run " + shown + ": no sandbox here", true

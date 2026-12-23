@@ -58,8 +58,6 @@ const (
 var pluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,47}$`)
 var envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
-const noSandboxNote = "this computer can't sandbox Heads (it needs macOS, or bwrap or unshare on Linux). On Windows you can choose to run them without one: Settings → Heads."
-
 // PluginManifest is the part of plugin.json Chimera reads.
 type PluginManifest struct {
 	Format       int             `json:"chimera_plugin"`
@@ -322,6 +320,9 @@ func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 		same := old != nil && old.Dir == dir && old.modTime.Equal(mod)
 		if same && time.Since(old.probedAt) < t.probeKept(old) && !awaited && (old.Probe.Have || !came) {
 			p.Probe, p.Err, p.probedAt, p.noOllama, p.fails = old.Probe, old.Err, old.probedAt, old.noOllama, old.fails
+			if strings.HasPrefix(p.Err, noSandbox) { // said anew below, if it's still so
+				p.Err = ""
+			}
 		} else {
 			t.probeNow(p)
 			if same && !p.Probe.Have {
@@ -339,7 +340,7 @@ func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 			}
 		}
 		if !sandbox && p.Err == "" && !t.app.config().UnsandboxedHeads {
-			p.Err = noSandboxNote
+			p.Err = noSandboxNote()
 		}
 		found[m.ID] = p
 	}
@@ -532,6 +533,9 @@ type pluginOutput struct {
 func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, progress func(msg string, frac float64)) pluginRunResult {
 	name := a.config().DeviceName
 	p := a.tools.Plugin(id)
+	if p != nil && strings.HasPrefix(p.Err, noSandbox) {
+		return pluginRunResult{Error: "The " + id + " Head can't run on " + name + ": " + p.Err, Retryable: true}
+	}
 	if p == nil || !p.Probe.Have || p.Err != "" {
 		return pluginRunResult{Error: "The " + id + " Head can't run on " + name + ".", Retryable: true}
 	}
@@ -624,7 +628,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		argv, how, ok = append([]string{interp}, args...), "UNSANDBOXED: this computer can't sandbox Heads and its owner chose to run them anyway", true
 	}
 	if !ok {
-		return pluginRunResult{Error: name + " can't sandbox Heads (it needs macOS, or bwrap or unshare on Linux; on Windows, allow unsandboxed Heads in Settings).", Retryable: true}
+		return pluginRunResult{Error: name + " can't sandbox Heads" + inBrackets(firstOf(bwrapStuck(), "it needs macOS, or bwrap or unshare on Linux; on Windows, allow unsandboxed Heads in Settings")) + ".", Retryable: true}
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(p.Manifest.TimeoutS)*time.Second)
@@ -899,7 +903,7 @@ var _ io.Writer = (*limitedBuffer)(nil)
 // plugin.json says "gpu": true) lets it use an NVIDIA card on Linux, where
 // bubblewrap's own /dev has none (a Mac's GPU needs nothing more).
 func pluginSandboxed(name string, args, reads, writes, hide []string, stage string, nw pluginNet, gpu bool) (argv []string, how string, ok bool) {
-	switch runtime.GOOS {
+	switch sandboxOS {
 	case "darwin":
 		return macPluginSandbox(name, args, reads, writes, hide, nw)
 	case "linux":
@@ -1370,7 +1374,8 @@ func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage s
 	r := existingPaths(append(append([]string{}, reads...), toolHome(name)))
 	w := existingPaths(writes)
 	hd := existingPaths(hide)
-	if p, err := exec.LookPath("bwrap"); err == nil && len(w) > 0 {
+	fencesAgain()
+	if p, _ := tryBwrap.here(fenceKept); p != "" && len(w) > 0 {
 		how := sandboxHow(localNet)
 		if gpu && len(nvidiaNodes()) > 0 {
 			how += ", with the NVIDIA card"
@@ -1380,7 +1385,7 @@ func linuxPluginSandbox(name string, args, reads, writes, hide []string, stage s
 	// A user + mount + network namespace: no network, the home folders hidden
 	// behind empty mounts, and the folders the plugin needs bound back in
 	// (through a staging folder, since they live under the hidden ones).
-	if p, err := exec.LookPath("unshare"); err == nil && stage != "" {
+	if p, _ := tryUnshare.here(fenceKept); p != "" && stage != "" {
 		sq := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 		var b strings.Builder
 		b.WriteString("mount --make-rprivate / 2>/dev/null || true; ")
