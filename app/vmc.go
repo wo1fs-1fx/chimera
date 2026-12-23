@@ -521,6 +521,13 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 		if err == nil {
 			return l, nil
 		}
+		// The folder can be taken away at any step, not only while this one waits for the lock: a step that
+		// found no file there, with the folder gone, is the same.
+		if errors.Is(err, fs.ErrNotExist) {
+			if _, e := os.Lstat(ldir); errors.Is(e, fs.ErrNotExist) {
+				err = errVMCGone
+			}
+		}
 		// A failed init leaves things as they were: the folders it made go (when nothing else got into
 		// them), else its lock.
 		vmcRemoveIfOnlyLock(ldir, len(made) > 0)
