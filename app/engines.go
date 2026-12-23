@@ -2292,6 +2292,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		}
 		m.app.comfyLetGo(ctx, say) // ComfyUI may hold the card since its last picture (gpu_letgo.go)
 	}
+	m.app.comfy.LetGo(say) // Chimera's own, up and idle: an engine takes what memory there is (comfy.go)
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)

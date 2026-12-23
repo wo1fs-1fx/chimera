@@ -51,7 +51,7 @@ import (
 	"time"
 )
 
-//go:embed builtin-heads
+//go:embed builtin-heads builtin-heads/room-3d/comfyui/chimera_mps_fixes/__init__.py
 var builtinHeads embed.FS
 
 //go:embed asset_tools_hunyuan3d.txt
@@ -133,7 +133,9 @@ var assetToolSpecs = []assetToolSpec{
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
+	trellisSpec,
 	rigSpec,
+	scenesSpec,
 	blenderSpec,
 	rembgSpec,
 }
@@ -231,6 +233,7 @@ type assetToolPaths struct {
 	home, mflux, hub, port, u2net, uv string
 	zimageWin, hunyuanWin             string // a PC's tools (asset_tools_win.go)
 	blenderDir                        string // where Blender's install keeps its download, and on a PC Blender
+	comfy                             string // Chimera's own ComfyUI (asset_tools_comfyui.go)
 }
 
 func (a *App) assetToolPaths() assetToolPaths {
@@ -252,6 +255,7 @@ func (a *App) assetToolPaths() assetToolPaths {
 		zimageWin:  env("ZIMAGE_WIN_DIR", filepath.Join(home, "chimera-tools", "zimage-win")),
 		hunyuanWin: env("HUNYUAN3D_WIN_DIR", filepath.Join(home, "chimera-tools", "hunyuan3d-win")),
 		blenderDir: filepath.Join(home, "chimera-tools", "blender"),
+		comfy:      comfyHome(),
 	}
 }
 
@@ -303,6 +307,8 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	switch id {
 	case "blender":
 		return a.blenderNeed(p)
+	case "trellis", "scenes":
+		return a.comfyNeed(id, p)
 	case "zimage":
 		if !fileExists(p.mflux) {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
@@ -704,6 +710,12 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installBlender(ctx, p, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
+	case id == "trellis":
+		err = t.installComfy(ctx, id, p, r)
+	case id == "scenes" && !t.app.ownHead(spec.Head):
+		if err = t.depsReady(spec); err == nil {
+			err = t.installComfy(ctx, id, p, r)
+		}
 	case id == "rembg":
 		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
 		r.prog.reset(u2netSize)
@@ -979,6 +991,11 @@ func lastLines(s string, n int) string {
 // folder: first beside dst, then moved in, so a stop halfway leaves nothing half there,
 // and folders dst holds already (a Python, weights) stay.
 func fetchTarball(ctx context.Context, rawURL, dst string) error {
+	return fetchTree(ctx, rawURL, dst, nil)
+}
+
+// fetchTree is fetchTarball that shows what it unpacked to check (when given) before it's moved in.
+func fetchTree(ctx context.Context, rawURL, dst string, check func(dir string) error) error {
 	tmp := dst + ".partial"
 	_ = os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -1000,6 +1017,11 @@ func fetchTarball(ctx context.Context, rawURL, dst string) error {
 	}
 	if err := untarStrip(res.Body, tmp, nil); err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(tmp); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err

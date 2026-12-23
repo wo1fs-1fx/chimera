@@ -65,11 +65,13 @@ Measured on a laptop with an RTX 3080 Ti Laptop GPU (capped at 1500 MHz), the of
 through a chat with 4 objects already made (about 90 s per new object), 1 m 49 s with everything cached;
 1,649,700 triangles thinned to 29,594; `room.glb` 3.3 MB.
 
-Measured on a Mac Studio (M3 Ultra, 96 GB; ComfyUI 0.47.2, torch 2.15.0 on MPS), a moonlit winter landscape with a
-castle, 8 objects: MoGe-2 4 s; FLUX.2 klein 17-25 s an object; Pixal3D + TRELLIS.2 3.5 minutes (a bare tree) to 13
-(the castle) an object alone, most of it TRELLIS.2's shape decoding at 1024 (its least), up to 25 minutes while
-other programs shared the GPU; Blender about 30 s (EEVEE on Metal, 1-3 s a view). 81 minutes through a chat with one object
-already made, 23 s with everything cached; 1,199,674 triangles thinned to 91,669; `scene.glb` 18.4 MB.
+Measured on a Mac Studio (M3 Ultra, 96 GB; ComfyUI 0.47.2, torch 2.15.0 on MPS) with 0.2.0, a moonlit winter landscape
+with a castle, 8 objects: MoGe-2 4 s; FLUX.2 klein 17-25 s an object; Pixal3D + TRELLIS.2 3.5 minutes (a bare tree) to
+13 (the castle) an object alone, most of it TRELLIS.2's shape decoding, up to 25 minutes while other programs shared the
+GPU; Blender about 30 s (EEVEE on Metal, 1-3 s a view). 81 minutes through a chat with one object already made, 23 s with
+everything cached; 1,199,674 triangles thinned to 91,669; `scene.glb` 18.4 MB. Most of that decoding was PyTorch counting
+slowly on Apple's GPU, which chimera_mps_fixes takes away since 0.3.0 (a 5-minute step now takes seconds); a whole scene
+hasn't been timed since.
 
 ## Options (read from the words)
 
@@ -85,28 +87,31 @@ detail level, more objects) only makes what's new; with nothing new it takes abo
 
 ## Needs
 
-ComfyUI (v0.47 or later) on `127.0.0.1:8188` with the 3D Head's models (Pixal3D, TRELLIS.2, MoGe-2,
-BiRefNet), FLUX.2 klein 4B and Z-Image Turbo; Ollama with a vision model (`qwen3.5:9b` or `qwen3.8:27b`); Blender
-5.x (found in `~/Downloads/blender-*-linux-*`, `/opt`, `/Applications`, or set `ROOM3D_BLENDER`); and a Python with
-Pillow and numpy (ComfyUI's venv, `~/.local/share/comfyui/venv`, or set `ROOM3D_PYTHON`). The probe says what's
-missing.
+A model in Ollama that reads pictures (`qwen3.5:9b` or `qwen3.8:27b`, else any other), and what Chimera installs
+itself: Models → Browse → Picture and 3D tools → **3D scenes from a picture** gets a ComfyUI of Chimera's own with all
+the models (Pixal3D, TRELLIS.2, MoGe-2, BiRefNet, FLUX.2 klein 4B and Z-Image Turbo) and Blender. Chimera starts that
+ComfyUI for a scene and stops it after; there's nothing to open or keep running. The probe says what's missing.
+
+MoGe-2's weights are for non-commercial use (CC BY-NC-SA 4.0).
+
+### With a ComfyUI of your own
+
+It works as before on a ComfyUI (v0.47 or later) you run yourself on `127.0.0.1:8188` (or `COMFYUI_URL`) with those
+models, when Chimera's own isn't installed. It then wants Blender 5.x (found in `~/Downloads/blender-*-linux-*`,
+`/opt`, `/Applications`, or set `ROOM3D_BLENDER`) and a Python with Pillow and numpy (ComfyUI's venv,
+`~/.local/share/comfyui/venv`, or set `ROOM3D_PYTHON`). `./install.sh` copies this folder to Chimera's plugins folder
+(`~/.config/Chimera/plugins/room-3d` on Linux, `~/Library/Application Support/Chimera/plugins/room-3d` on macOS, or
+`$CHIMERA_PLUGINS`) and asks Chimera to look again.
 
 On a Mac with Apple silicon ComfyUI runs on the GPU through PyTorch's MPS: ComfyUI's own TRELLIS.2, Pixal3D, MoGe
-and mesh nodes are plain PyTorch, their CUDA kernels optional. Start it with `PYTORCH_ENABLE_MPS_FALLBACK=1`, so the
-few operations MPS lacks run on the processor:
+and mesh nodes are plain PyTorch, their CUDA kernels optional. Two operations need `comfyui/chimera_mps_fixes`, a custom
+node install.sh puts in: PyTorch's 3D convolution comes out wrong there, and its counting (`bincount`) takes minutes
+where the processor takes a moment. Start it with `PYTORCH_ENABLE_MPS_FALLBACK=1`, so the few operations MPS lacks run
+on the processor:
 
 ```bash
 cd ~/.local/share/comfyui && PYTORCH_ENABLE_MPS_FALLBACK=1 venv/bin/python main.py --listen 127.0.0.1 --port 8188
 ```
-
-## Install
-
-```bash
-./install.sh
-```
-
-It copies this folder to Chimera's plugins folder (`~/.config/Chimera/plugins/room-3d` on Linux,
-`~/Library/Application Support/Chimera/plugins/room-3d` on macOS, or `$CHIMERA_PLUGINS`) and asks Chimera to look again.
 
 ## Try it without Chimera
 

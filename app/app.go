@@ -60,6 +60,7 @@ type App struct {
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
+	comfy         *ComfyUI       // Chimera's own ComfyUI, for the Heads that make 3D models through it (comfy.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 
 	muxOnce sync.Once
@@ -128,6 +129,7 @@ func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
 	a.styles = NewStyleStore(dataDir)
 	a.docs = NewDocStore(a, dataDir)
 	a.assetTools = NewAssetTools(a)
+	a.comfy = NewComfyUI(a)
 	a.phones = newPhoneManager(a)
 	a.edit3d = NewEdit3D(a, dataDir)
 	_ = saveConfig(dataDir, a.cfg)
@@ -421,6 +423,7 @@ func (a *App) Shutdown() {
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		a.comfy.Stop,      // ComfyUI, if a 3D model was made lately
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()

@@ -455,7 +455,7 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 			t.Errorf("%s on a Linux PC: %+v", v.ID, v)
 		}
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d rig blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
 		t.Errorf("the rows: %v", ids)
 	}
 	for _, id := range []string{"zimage", "hunyuan3d"} {
