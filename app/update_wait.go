@@ -462,7 +462,7 @@ func (u *Updater) settle() {
 		u.tidy(plan, plan.pace.Keep) // the one before stays beside it for a while
 	case res != nil && res.ID == plan.ID && !res.OK:
 		log.Printf("updates: the Chimera built %s didn't take this one's place: %s", plan.To, res.Why)
-		u.over(job, UpdateStatus{State: updFailed, Error: "went back to the build before: " + sentence(res.Why)})
+		u.over(job, UpdateStatus{State: updFailed, Error: sentence(res.Why)})
 		u.tidy(plan, 0)
 	case !finisherGone(data, 0):
 		// It's being put in place, and somebody opened this one meanwhile, or it goes back just now.

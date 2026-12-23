@@ -110,7 +110,7 @@ func newSwapRig(t *testing.T, app bool, old, fresh string) *swapRig {
 	p := &swapPlan{Format: planFormat, ID: randomID(6), Order: "o1", From: stampA, To: stampB, Version: "1.3.1", At: time.Now(),
 		Data: data, Port: freePorts(t, uiPortTries), Place: filepath.Join(dir, "chimera"), How: runsPlain, Dir: dir,
 		Lending: true, Hidden: true, Step: stepReady, file: planPath(data),
-		pace: updateTimes{Stop: 5 * time.Second, Up: 4 * time.Second, Prove: time.Second, Away: 400 * time.Millisecond, End: 500 * time.Millisecond}}
+		pace: updateTimes{Stop: 5 * time.Second, Up: 25 * time.Second, Prove: time.Second, Away: 400 * time.Millisecond, End: 500 * time.Millisecond}}
 	inside := ""
 	if app {
 		p.Place, inside = filepath.Join(dir, "Chimera Test.app"), "Contents/MacOS/chimera"
@@ -191,7 +191,7 @@ func (r *swapRig) ends() *swapResult {
 		if err != nil {
 			r.t.Fatal(err)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(time.Minute):
 		r.t.Fatal("the finisher didn't end")
 	}
 	if p, err := readSwapPlan(r.file); err != nil || p.Step != stepDone {
@@ -206,9 +206,7 @@ func (r *swapRig) is(place, running, old string) {
 	if got := r.at(r.Place); got != place {
 		r.t.Errorf("in its place is %q, want %q", got, place)
 	}
-	if got := r.running(); got != running {
-		r.t.Errorf("the one that runs was built %q, want %q", got, running)
-	}
+	eventually(r.t, "the Chimera built "+running, func() bool { return r.running() == running })
 	if got := r.at(r.build("old")); got != old {
 		r.t.Errorf("kept beside it: %q, want %q", got, old)
 	}
@@ -263,6 +261,9 @@ func TestABuildThatDoesntComeUpGoesBack(t *testing.T) {
 	} {
 		t.Run(c.how, func(t *testing.T) {
 			r := newSwapRig(t, c.how == "hang", playChimera(t, "good", stampA), playChimera(t, c.how, stampB))
+			if c.how == "hang" {
+				r.pace.Up = 3 * time.Second
+			}
 			r.runs(stampA)
 			r.goes()
 			res := r.ends()

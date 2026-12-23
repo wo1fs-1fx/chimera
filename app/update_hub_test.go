@@ -273,7 +273,7 @@ func TestTheWordsOnAComputersRow(t *testing.T) {
 		{"restarting", &UpdateStatus{State: updRestarting}, "1.3.0", stampA, "", true, true, host, "Restarting", "", ""},
 		{"updated", &UpdateStatus{State: updUpdated, Built: stampB}, "1.3.1", stampB, "", true, true, host, "Updated", "", ""},
 		{"gone", &UpdateStatus{State: updGone, Built: stampB}, "1.3.0", stampA, "", true, false, host, "Didn't come back", "", "again"},
-		{"failed", failed("no room."), "1.3.0", stampA, "", true, true, host, "Failed: no room", "Its update failed: no room. It goes on with the build it had.", "again"},
+		{"failed", failed("no room."), "1.3.0", stampA, "", true, true, host, "Failed: no room", "Its update failed: no room. It runs the build it had.", "again"},
 		{"failed, on another's page", failed("no room."), "1.3.0", stampA, "", true, true, looking, "Failed: no room", "", ""},
 		{"failed, and since then put on by hand", failed("no room."), "1.3.1", stampB, "", true, true, host, "", "", ""},
 		{"declined", &UpdateStatus{Built: stampB, State: updDeclined}, "1.3.0", stampA, updatesOffThere, true, true, host, "Takes no updates from the network", "", ""},

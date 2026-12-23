@@ -82,7 +82,7 @@ check(places["#rack"].innerHTML === before && slots.some((s) => text(s.innerHTML
 
 // How it can end.
 got = show(given.failed, three);
-check(got.row.a.says === "Failed: no room|Try again" && got.row.a.press.join() === "Try again (again a)" && got.row.a.html.includes("It goes on with the build it had."), `failed: ${JSON.stringify(got.row.a)}`);
+check(got.row.a.says === "Failed: no room|Try again" && got.row.a.press.join() === "Try again (again a)" && got.row.a.html.includes("It runs the build it had."), `failed: ${JSON.stringify(got.row.a)}`);
 check(got.line === "A newer Chimera is ready.|Update FX1" && got.press.join() === "Update FX1 (again a)", `one computer left: ${got.line} ${got.press}`);
 check(got.row.b.says === "Updated" && !got.row.b.press.length && !got.row.me, `updated: ${JSON.stringify(got.row)}`);
 

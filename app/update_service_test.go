@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // standInSystemd puts a systemctl and a systemd-run on the PATH that know one service, chimera.service:
@@ -73,6 +74,7 @@ func TestAServiceIsStoppedAndStartedBySystemd(t *testing.T) {
 	})
 	t.Run("the new one crashes", func(t *testing.T) {
 		r, dir := service(t, playChimera(t, "crash", stampB))
+		r.pace.Up = 3 * time.Second // systemd doesn't say that it has crashed
 		r.goes()
 		if res := r.ends(); res.OK || !strings.Contains(res.Why, "didn't answer within") {
 			t.Errorf("the result: %+v", res)
