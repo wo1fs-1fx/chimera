@@ -72,6 +72,7 @@ type App struct {
 	reminders     reminderStore  // the computer tool's reminders (reminders.go)
 	askPics       askPictures    // pictures in open questions (ask_picture.go)
 	deskNow       deskCans       // which of a new chat's tools can work here, as the page last asked (engine_tools_desk.go)
+	toolsNow      toolsKept      // and what a model in Ollama would get of them (ollama_tools_chat.go)
 	apps          *AppStore      // the person's other apps a model may use as tools (apps.go)
 
 	muxOnce sync.Once

@@ -1310,7 +1310,7 @@ async function updateChatStart(id) {
   try { sess = await api("GET", `/api/sessions/${id}`); } catch (e) { toast(e.message, true); return; }
   // An engine picked that sees pictures sees this chat's once it's updated (engine_pictures.go):
   // the pictures it was shown before go again as pictures.
-  const eng = engineFor($("#sel-model").value), sight = !!(eng && eng.sees);
+  const eng = engineFor($("#sel-model").value) || (typeof toolsEngine === "function" ? toolsEngine() : null), sight = !!(eng && eng.sees);
   let chars = 0, pics = 0;
   const newestPics = sight ? vmcNewestBriefPics(sess.messages || []) : null; // only the newest brief's pictures go
   for (const m of sess.messages || []) {
@@ -1323,7 +1323,7 @@ async function updateChatStart(id) {
     ? "It gets an engine's tools (reading and writing its folder, having pictures looked at, running scripts, checking pages, asking your other computers) and your notes as they are now"
     : "It starts again with Chimera's note, the tools and your notes as they are now";
   const sees = sight && !sess.sees ? `, and ${eng.name} sees the pictures you attach to it from then on` : "";
-  if (!confirm(`${what}${sees}. ${eng ? eng.name : "An engine like DeepSeek"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens, roughly ${plural(mins, "minute")}.\n\nUpdate “${sess.title}”?`)) return;
+  if (!confirm(`${what}${sees}. ${eng ? eng.name : "An engine like DeepSeek"} then reads the whole chat again on your next message: about ${fmtNum(tokens)} tokens${eng && eng.ollama ? "" : `, roughly ${plural(mins, "minute")}`}.\n\nUpdate “${sess.title}”?`)) return;
   try {
     await api("POST", `/api/sessions/${id}/update-start`);
     toast("Updated: your next message goes with it");
@@ -3692,6 +3692,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
+      : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
@@ -5363,10 +5364,13 @@ function makesWhat() {
 // What the model can reach from this chat: an engine's tools and what readies your files
 // for it, or the Heads and computers a chat through Ollama and the network can use.
 function railConnectors(eng, task) {
-  const s = railSess(), t = S.attach_tools || {};
+  const local = !eng && !task && typeof toolsEngine === "function" ? toolsEngine() : null; // a model in Ollama with its tools on (tools.js)
+  const began = railSess(), t = S.attach_tools || {};
+  // What a chat began with on another engine, or before tools, isn't such a model's: its own go with the next message.
+  const s = local && began && began.note_for !== local.id ? { ...began, legacy: false, note_for: "" } : began;
   const row = (on, label, how) => `<li${on ? "" : ' class="off"'}><span class="led ${on ? "ice" : "off"}"></span><span class="nm"><bdi>${label}</bdi></span><span class="how">${how || ""}</span></li>`;
   let h = !eng && !task && typeof toolsSwitchHTML === "function" ? toolsSwitchHTML() : "";
-  if (!eng && !task && typeof toolsEngine === "function") eng = toolsEngine(); // a model in Ollama with its tools on (tools.js)
+  if (local) eng = local;
   if (eng && !task) {
     // Its tools: the set this chat started with (an older chat may have fewer), else the newest.
     let names = eng.tool_names || [], why = "";
