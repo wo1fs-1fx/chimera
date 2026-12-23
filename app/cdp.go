@@ -282,11 +282,7 @@ func chromePath() string {
 			}
 		}
 	case "linux":
-		for _, n := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"} {
-			if p, err := exec.LookPath(n); err == nil {
-				tries = append(tries, p)
-			}
-		}
+		tries, _ = linuxChromes(exec.LookPath) // chrome_where.go
 	case "windows":
 		tries = windowsChromes(os.Getenv)
 	}

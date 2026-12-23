@@ -440,6 +440,7 @@ func (a *App) Shutdown() {
 	a.node.Disconnect("now")
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
+	a.stopHydra()          // and Hydra 1.0's download: the same (helper_github.go)
 	var wg sync.WaitGroup
 	for _, stop := range []func(){
 		// What's typed in a window that closes with it (update_window.go).

@@ -143,7 +143,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		}
 	}
 	if program == "" {
-		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it). The person can install it in Chimera, under Models → Browse.", rel), "Couldn't run " + shown + ": no Blender here", true
 	}
 	own := !blender && program == ts.app.ownScriptPython()
 	runner := what

@@ -81,6 +81,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
+	a.hydraRoutes(mux)                                                // or from its release (helper_github.go)
 
 	mux.HandleFunc("POST /api/settings", a.handleSettings)
 

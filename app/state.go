@@ -247,7 +247,7 @@ func (a *App) buildState() UIState {
 			s.Network.Recent = []StepSummary{}
 		}
 	}
-	s.Helper = a.helperView(s.Ollama.Models, snap, cfg.Joined())
+	s.Helper = a.helperView(a.ollama.Offered(), snap, cfg.Joined())
 	s.Updates = a.updates.view(snap)
 	return s
 }

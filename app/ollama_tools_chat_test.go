@@ -155,7 +155,7 @@ func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {
 		}
 	}
 	csv := []byte("name,qty\nbolts,40\n")
-	const only = "pictures go with a message to any model; other files go to this computer's own models"
+	const only = "pictures go with a message to any model; other files go to a model on this computer that can read them"
 	refused(chatReq{Message: "Add it up", Model: "tiny:4b", Here: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "small:8k", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "plain:30b", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)

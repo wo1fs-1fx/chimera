@@ -415,7 +415,7 @@ func TestMakingAPDF(t *testing.T) {
 	t.Run("without a Chrome", func(t *testing.T) {
 		t.Setenv("CHIMERA_CHROME", filepath.Join(dir, "none"))
 		_, err := (&docMaker{ctx: context.Background()}).makeDocument(".pdf", "# Hi")
-		if err == nil || err.Error() != "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with. Write it as .docx or .html instead" {
+		if err == nil || err.Error() != "there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"+getChrome()+". Write it as .docx or .html instead" {
 			t.Fatal(err)
 		}
 	})
@@ -491,7 +491,7 @@ func TestWriteFileMakesDocuments(t *testing.T) {
 		t.Fatalf("allowed: %s", res)
 	}
 	t.Setenv("CHIMERA_CHROME", "/nothing")
-	if res, _, bad, _ = b.call("write_file", `{"path": "a.pdf", "content": "Hi"}`); !bad || !strings.Contains(res, "`a.pdf` wasn't written: there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with. Write it as .docx or .html instead.") {
+	if res, _, bad, _ = b.call("write_file", `{"path": "a.pdf", "content": "Hi"}`); !bad || !strings.Contains(res, "`a.pdf` wasn't written: there's no Chrome (or Chromium, or Edge) on this computer, which Chimera prints PDFs with"+getChrome()+". Write it as .docx or .html instead.") {
 		t.Fatalf("a PDF with no Chrome: %s", res)
 	}
 	old := &toolSet{app: b.a, folder: b.folder, set: toolSetSite} // an older chat gets a real one too
