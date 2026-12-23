@@ -426,6 +426,8 @@ func (p *swapPlan) finish() {
 			next = stepDone
 			if why := p.prove(); why != "" {
 				p.Why, next = "the new build "+why, stepBack
+			} else {
+				_ = os.Remove(windowLeftIn(p.Data)) // its window has that
 			}
 		case stepBack:
 			log.Printf("going back to the Chimera built %s: %s", p.From, p.Why)

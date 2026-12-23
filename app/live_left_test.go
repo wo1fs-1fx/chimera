@@ -76,3 +76,47 @@ func TestAWindowLeavesItsWordsForTheNext(t *testing.T) {
 		}
 	}
 }
+
+// A new build that's still watched may yet go back to the one before, whose window needs the words as well: the
+// new one's got them, and that one may never have had the time to leave them again.
+func TestWordsStayForTheBuildBeforeTillTheNewOneHasProvedItself(t *testing.T) {
+	const words = `{"at":1,"text":"half a message"}`
+	take := func(a *App) string {
+		t.Helper()
+		rec, req := httptest.NewRecorder(), httptest.NewRequest("POST", "http://127.0.0.1/api/live/take", nil)
+		req.Header.Set("X-Chimera", "1")
+		a.routes().ServeHTTP(rec, req)
+		return strings.TrimSpace(rec.Body.String())
+	}
+	for _, how := range []string{"good", "falls"} {
+		r := newSwapRig(t, false, playChimera(t, "good", stampA), playChimera(t, how, stampB))
+		if err := writeFileAtomic(windowLeftIn(r.Data), []byte(words)); err != nil {
+			t.Fatal(err)
+		}
+		r.runs(stampA)
+		r.goes()
+		eventually(t, "the new one", func() bool { return readSwapResult(r.Data) != nil })
+		a := NewApp(r.Data, 0, 0, "http://127.0.0.1:1")
+		a.updates.stamp = stampB // its window opens
+		if got := take(a); got != words {
+			t.Errorf("%s: the new build's window got %s", how, got)
+		}
+		r.ends()
+		a = NewApp(r.Data, 0, 0, "http://127.0.0.1:1")
+		if how == "good" {
+			if fileExists(windowLeftIn(r.Data)) {
+				t.Error("they come up again in the next window")
+			}
+			continue
+		}
+		a.updates.stamp = stampA
+		unlock, _ := lockFolder(finishLock(r.Data)) // the finisher isn't quite through as it opens
+		if got := take(a); got != words {
+			t.Errorf("the window of the build before got %s", got)
+		}
+		unlock()
+		if got := take(a); got != "null" {
+			t.Errorf("and the next one %s", got)
+		}
+	}
+}

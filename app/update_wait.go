@@ -528,6 +528,13 @@ func (u *Updater) settle() {
 	}
 }
 
+// watched says whether this is a new build that the finisher still looks at: the one before may yet come back.
+func (u *Updater) watched() bool {
+	data := realDir(u.app.dataDir)
+	plan, err := readSwapPlan(planPath(data))
+	return err == nil && plan.To == u.stamp && !finisherGone(data, 0)
+}
+
 // tidy clears an update's folder away after a while, once the finisher is through with it.
 func (u *Updater) tidy(plan *swapPlan, after time.Duration) {
 	go func() {
