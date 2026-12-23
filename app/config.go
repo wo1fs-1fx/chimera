@@ -109,7 +109,7 @@ func configPath(dir string) string { return filepath.Join(dir, "config.json") }
 
 func loadConfig(dir string) Config {
 	var c Config
-	if !readKept(configPath(dir), &c) {
+	if !readOrLast(configPath(dir), &c) {
 		c.MaxSlots = 1
 		c.AutoStartOllama = true
 		c.FreeMemoryOnDisconnect = true

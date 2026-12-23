@@ -15,9 +15,9 @@ import (
 // words: empty, cut off or full of zeros. Chimera then came up as a new computer, out of its network, and a host as one
 // that none of the others knew. So the one that was read at the last start is kept beside it.
 
-// readKept reads one of them into v: the file, or when it can't be read, the one of the last start (the other is put aside).
+// readOrLast reads one of them into v: the file, or when it can't be read, the one of the last start (the other is put aside).
 // False when there's nothing to read, as on a new computer.
-func readKept(path string, v any) bool {
+func readOrLast(path string, v any) bool {
 	last := path + ".last"
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
