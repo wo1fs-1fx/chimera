@@ -142,6 +142,7 @@ func (p *modelPulls) run() {
 			log.Printf("couldn't download %s: %v", m.Model, err)
 		default:
 			log.Printf("Pulled %s", m.Model)
+			go p.app.tools.reprobeNotReady() // a Head may have waited for a model like it (room-3d wants one that reads pictures)
 		}
 		p.mu.Lock()
 		p.list = slices.Delete(p.list, 0, 1)

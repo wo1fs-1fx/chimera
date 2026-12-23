@@ -487,7 +487,8 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 		head = t.app.tools.Plugin(s.Head)
 	}
 	need := t.needs(s, p)
-	ready := head != nil && head.Err == "" && head.Probe.Have
+	ready := head != nil && head.Err == "" && head.Probe.Have &&
+		!(head.Probe.ComfyUI && comfyDir() == "") // what it works through was taken off this computer since it was asked
 	own, said := s.Head != "" && t.app.ownHead(s.Head), ""
 	switch {
 	case s.ID == "blender":
@@ -506,6 +507,9 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 		v.State, v.Note = "ready", said
 	case v.Job != nil && v.Job.State == "failed":
 		v.State, v.Note = "failed", v.Job.Error
+		if head != nil && len(need.parts) == 0 && strings.HasPrefix(v.Note, headSaysNo) {
+			v.Note = headSaysNo + pluginNote(head) // as it says it now: it's asked again when something it waits for changes
+		}
 	case v.Job != nil && v.Job.State == "stopped":
 		v.State = "stopped"
 	case head == nil && s.Head != "" && t.app.headOnDisk(s.Head) && len(need.parts) == 0:
@@ -535,10 +539,34 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 				v.Note = pluginNote(head)
 			}
 		}
+		v.From = t.comesFrom(s)
 		v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
 		v.FreeGB = freeShown(float64(free)/1e9, v.NeedGB)
 	}
 	return v
+}
+
+// comesFrom is where a tool's install downloads from, what it builds on and isn't here yet included.
+func (t *AssetTools) comesFrom(s assetToolSpec) string {
+	var from []string
+	for _, dep := range s.Deps {
+		if d, ok := assetToolSpecOf(dep); ok && !t.ready(dep) && !t.app.ownHead(s.Head) {
+			from = append(from, strings.Split(strings.ReplaceAll(d.From, " and ", ", "), ", ")...)
+		}
+	}
+	if len(from) == 0 {
+		return s.From
+	}
+	if s.ID != "rig" { // whose own part Chimera carries
+		from = append(from, strings.Split(strings.ReplaceAll(s.From, " and ", ", "), ", ")...)
+	}
+	var once []string
+	for _, f := range from {
+		if !slices.Contains(once, f) {
+			once = append(once, f)
+		}
+	}
+	return andList(once)
 }
 
 // ready says whether a tool is installed: ready to use, or on a PC waiting only for the
@@ -628,10 +656,8 @@ func (t *AssetTools) Install(id string) error {
 			first = append(first, dep)
 		}
 	}
-	need := t.needs(spec, p)
-	if free := freeSpace(p.home); free > 0 && free < need.bytes+need.room+assetToolsMargin {
-		return fmt.Errorf("%s needs about %s free on %s, and it has %s. Make some room and try again.",
-			spec.Name, gbWords(need.bytes+need.room+assetToolsMargin), assetWhere(), gbWords(free))
+	if why := t.noRoom(spec, p); why != "" {
+		return errors.New(why)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -642,6 +668,17 @@ func (t *AssetTools) Install(id string) error {
 	t.startNextLocked()
 	go t.app.notify()
 	return nil
+}
+
+// noRoom says how much room an install lacks here ("" when there's enough, it can't be told, or it adds nothing).
+func (t *AssetTools) noRoom(spec assetToolSpec, p assetToolPaths) string {
+	need := t.needs(spec, p)
+	adds := need.bytes + need.room
+	if free := freeSpace(p.home); adds > 0 && free > 0 && free < adds+assetToolsMargin {
+		return fmt.Sprintf("%s needs about %s free on %s, and it has %s. Make some room and try again.",
+			spec.Name, gbWords(adds+assetToolsMargin), assetWhere(), gbWords(free))
+	}
+	return ""
 }
 
 // queueLocked puts an install in the queue, unless it's running or waiting already.
@@ -689,7 +726,7 @@ func (t *AssetTools) runJob(ctx context.Context, id string, r *assetJobRun) {
 		r.state = "stopped"
 		log.Printf("asset tools: %s stopped (%s)", spec.Name, r.phase)
 	case err != nil:
-		r.state, r.err = "failed", firstOf(fetchWords(err), err.Error())
+		r.state, r.err = "failed", installWords(err)
 		log.Printf("asset tools: %s failed: %v", spec.Name, err)
 	default:
 		r.state = "done"
@@ -700,6 +737,20 @@ func (t *AssetTools) runJob(ctx context.Context, id string, r *assetJobRun) {
 	t.startNextLocked()
 	t.mu.Unlock()
 	t.app.notify()
+}
+
+// installWords is why an install ended, for its row: in plain words where it's the internet or the disk. chimera.log
+// has the error as it came.
+func installWords(err error) string { return firstOf(fetchWords(err), err.Error()) }
+
+// siteName is a download's host as people know it.
+func siteName(host string) string {
+	for _, k := range [][2]string{{"huggingface.co", "Hugging Face"}, {"hf.co", "Hugging Face"}, {"github.com", "GitHub"}, {"githubusercontent.com", "GitHub"}} {
+		if host == k[0] || strings.HasSuffix(host, "."+k[0]) {
+			return k[1]
+		}
+	}
+	return host
 }
 
 // Stop stops a tool's install (what it downloaded is kept, and the next install goes on
@@ -733,6 +784,22 @@ func (t *AssetTools) StopAll() {
 	}
 }
 
+// waitStopped waits, as Chimera quits, until the install it stopped has put things away: a folder half copied, the
+// disk image it came out of.
+func (t *AssetTools) waitStopped() {
+	if t == nil {
+		return
+	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		t.mu.Lock()
+		over := t.run == ""
+		t.mu.Unlock()
+		if over {
+			return
+		}
+	}
+}
+
 func (t *AssetTools) setPhase(r *assetJobRun, s string) {
 	t.mu.Lock()
 	r.phase, r.phaseAt = s, time.Now()
@@ -746,6 +813,9 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	p := t.app.assetToolPaths()
 	var err error
 	spec, _ := assetToolSpecOf(id)
+	if why := t.noRoom(spec, p); why != "" { // the ones before it in the queue took some since it was asked for
+		return errors.New(why)
+	}
 	switch {
 	case id == "zimage" && assetOnPC():
 		err = t.installZImagePC(ctx, p, r)
@@ -798,10 +868,13 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 	case !pl.Probe.Have && t.app.ownHead(spec.Head):
 		return errors.New("your own " + spec.Head + " Head is installed here, which Chimera leaves as it is, and it says: " + strings.Join(pl.Probe.Missing, "; "))
 	case !pl.Probe.Have:
-		return errors.New("everything is installed, but its Head says: " + strings.Join(pl.Probe.Missing, "; "))
+		return errors.New(headSaysNo + strings.Join(pl.Probe.Missing, "; "))
 	}
 	return nil
 }
+
+// headSaysNo comes before a Head's own words when it has all an install brings and still can't run.
+const headSaysNo = "everything is installed, but its Head says: "
 
 // depsReady says which tool a tool builds on isn't installed (its own install, queued before
 // this one, failed or was stopped).
@@ -811,11 +884,10 @@ func (t *AssetTools) depsReady(s assetToolSpec) error {
 			continue
 		}
 		d, _ := assetToolSpecOf(dep)
-		why := ""
 		if j := t.jobView(dep); j != nil && j.Error != "" {
-			why = " (" + j.Error + ")"
+			return fmt.Errorf("%s needs %s, which isn't installed: %s", s.Name, d.Name, j.Error)
 		}
-		return fmt.Errorf("%s needs %s, which isn't installed%s. Install it on its own row, then this one", s.Name, d.Name, why)
+		return fmt.Errorf("%s needs %s, which isn't installed. Try again gets it first.", s.Name, d.Name)
 	}
 	return nil
 }
@@ -1055,25 +1127,8 @@ func fetchTarball(ctx context.Context, rawURL, dst string) error {
 // fetchTree is fetchTarball that shows what it unpacked to check (when given) before it's moved in.
 func fetchTree(ctx context.Context, rawURL, dst string, check func(dir string) error) error {
 	tmp := dst + ".partial"
-	_ = os.RemoveAll(tmp)
-	if err := os.MkdirAll(tmp, 0o755); err != nil {
-		return err
-	}
 	defer os.RemoveAll(tmp)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "Chimera/"+Version)
-	res, err := dlClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s said %s", req.URL.Host, res.Status)
-	}
-	if err := untarStrip(res.Body, tmp, nil); err != nil {
+	if err := tryAgain(ctx, new(int64), func() error { return unpackOnce(ctx, rawURL, tmp) }); err != nil {
 		return err
 	}
 	if check != nil {
@@ -1085,6 +1140,55 @@ func fetchTree(ctx context.Context, rawURL, dst string, check func(dir string) e
 		return err
 	}
 	return mergeInto(tmp, dst)
+}
+
+// unpackOnce asks once for an archive and unpacks it into tmp, from its start: GitHub makes these as they're asked for,
+// and sends no part of one.
+func unpackOnce(ctx context.Context, rawURL, tmp string) error {
+	_ = os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return err
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "Chimera/"+Version)
+	res, err := dlClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return errBadDownload{fmt.Sprintf("%s said %s", req.URL.Host, res.Status)}
+	default:
+		return fmt.Errorf("%s said %s", req.URL.Host, res.Status)
+	}
+	stall := time.AfterFunc(dlStall, cancel)
+	defer stall.Stop()
+	err = untarStrip(stallReader{res.Body, stall}, tmp, nil)
+	if err != nil && rctx.Err() != nil && ctx.Err() == nil {
+		return errors.New("its download stalled")
+	}
+	return err
+}
+
+// stallReader puts a download's end by stall off each time something of it comes.
+type stallReader struct {
+	r     io.Reader
+	stall *time.Timer
+}
+
+func (s stallReader) Read(b []byte) (int, error) {
+	n, err := s.r.Read(b)
+	if n > 0 {
+		s.stall.Reset(dlStall)
+	}
+	return n, err
 }
 
 // untarStrip unpacks a .tar.gz into dir, without each name's first folder: only plain
@@ -1123,7 +1227,7 @@ func untarStrip(r io.Reader, dir string, keep func(string) bool) error {
 			}
 		case tar.TypeReg:
 			if total += h.Size; total > 2<<30 {
-				return errors.New("the archive is bigger than it should be")
+				return errBadDownload{"the archive is bigger than it should be"}
 			}
 			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 				return err

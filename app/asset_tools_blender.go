@@ -17,6 +17,7 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -275,6 +276,11 @@ func placeBlenderApp(ctx context.Context, dmg string, p assetToolPaths) (string,
 		return "", err
 	}
 	defer os.Remove(mnt)
+	letGoOfImage(ctx, dmg)
+	defer func() { // however the rest goes
+		detach := exec.Command("hdiutil", "detach", mnt, "-force")
+		_ = detach.Run()
+	}()
 	attach := exec.CommandContext(ctx, "hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-noverify", "-mountpoint", mnt, dmg)
 	attach.Stdin = strings.NewReader("Y\n") // a licence to agree to, should a build ever carry one
 	if out, err := attach.CombinedOutput(); err != nil {
@@ -283,10 +289,6 @@ func placeBlenderApp(ctx context.Context, dmg string, p assetToolPaths) (string,
 		}
 		return "", fmt.Errorf("Blender's disk image didn't open: %v: %s", err, lastLines(string(out), 3))
 	}
-	defer func() {
-		detach := exec.Command("hdiutil", "detach", mnt, "-force")
-		_ = detach.Run()
-	}()
 	src := filepath.Join(mnt, "Blender.app")
 	if !fileExists(filepath.Join(src, "Contents", "MacOS", "Blender")) {
 		return "", errors.New("Blender's disk image holds no Blender.app")
@@ -306,6 +308,35 @@ func placeBlenderApp(ctx context.Context, dmg string, p assetToolPaths) (string,
 		return "", err
 	}
 	return filepath.Join(dst, "Contents", "MacOS", "Blender"), nil
+}
+
+// letGoOfImage ejects a disk image that a Chimera which ended while it copied out of it left attached. macOS attaches
+// none twice, so without this Blender couldn't be installed again before the Mac's next start.
+func letGoOfImage(ctx context.Context, dmg string) {
+	b, err := driveJSON(ctx, "hdiutil", "info", "-plist")
+	var info struct {
+		Images []struct {
+			Path     string `json:"image-path"`
+			Entities []struct {
+				Dev   string `json:"dev-entry"`
+				Mount string `json:"mount-point"`
+			} `json:"system-entities"`
+		} `json:"images"`
+	}
+	if err != nil || json.Unmarshal(b, &info) != nil {
+		return
+	}
+	for _, im := range info.Images {
+		if len(im.Entities) == 0 || resolved(im.Path) != resolved(dmg) {
+			continue
+		}
+		_ = exec.CommandContext(ctx, "hdiutil", "detach", im.Entities[0].Dev, "-force").Run() // the whole image comes first
+		for _, e := range im.Entities {
+			if strings.HasPrefix(filepath.Base(e.Mount), "chimera-blender-") {
+				_ = os.Remove(e.Mount) // the empty folder it was at
+			}
+		}
+	}
 }
 
 // blenderLacks is a Blender in place that can't start for a library this PC lacks.

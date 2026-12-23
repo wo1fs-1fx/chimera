@@ -283,7 +283,7 @@ func TestChimera3DsRowWhenItsInstallDoesntGoThrough(t *testing.T) {
 	// No internet: that's said in words.
 	was := codeloadBase
 	codeloadBase = "http://127.0.0.1:1"
-	if v := r.installed(t, "chimera3d"); v.State != "failed" || v.Note != "127.0.0.1 can't be reached from this computer now. Try again once it's on the internet." {
+	if v := r.installed(t, "chimera3d"); v.State != "failed" || v.Note != "127.0.0.1 can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has." {
 		t.Errorf("no internet: %+v", v)
 	}
 	nothing("no internet")
