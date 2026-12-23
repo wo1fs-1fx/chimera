@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -95,5 +98,17 @@ func TestAnOllamaThatGoesIsToldInWords(t *testing.T) {
 	srv.Close()
 	if got := ask(); got != "Ollama isn't running" {
 		t.Errorf("not there: %q", got)
+	}
+}
+
+// A connection that breaks off is told in words too, without the address it was asked at.
+func TestABrokenConnectionIsToldInWords(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { panic(http.ErrAbortHandler) }))
+	defer srv.Close()
+	_, err := http.Get(srv.URL + "/v1/steps/one/events")
+	for _, err := range []error{err, io.ErrUnexpectedEOF, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}} {
+		if got := friendlyNetErr(err, "the hub"); got != "The connection to the hub broke off." {
+			t.Errorf("%v is told as %q", err, got)
+		}
 	}
 }
