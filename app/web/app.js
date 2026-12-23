@@ -1145,10 +1145,11 @@ function renderNetworkSettings() {
     if (h.error) html += `<p class="fine" style="color:var(--brick)">${esc(h.error)}</p>`;
   }
   if (typeof updatesSetting === "function") html += updatesSetting(); // updates.js
-  // Pool address: a hub every device joins on its own, from any network.
-  html += `<label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" value="${esc(S.settings.pool_addr || "")}" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
+  // Pool address: a hub every device joins on its own, from any network. Drawn once, beside the rest: an address
+  // half typed was lost when the rest changed, or saved as far as it went.
+  if (!$("#net-now")) box.innerHTML = `<div id="net-now"></div><label class="row stack" style="margin-top:16px"><span>Pool address</span><input class="field mono" data-setting="pool_addr" placeholder="e.g. 100.x.x.x:7480 (a computer's Tailscale address)" spellcheck="false"></label>
     <p class="fine">A hub every device joins automatically when Chimera opens, from any network. Point it at one always-on host (its Tailscale address works from anywhere). Leave blank to just use the local Wi-Fi.</p>`;
-  setHTML(box, html);
+  setHTML($("#net-now"), html);
 }
 
 // ---------- your memory (memory.go) ----------
@@ -3073,6 +3074,8 @@ function cancelCode(block) {
   const ed = block._edit;
   if (!ed || (ed.ta.value !== ed.from && !confirm("Throw away your changes to this code?"))) return;
   closeCodeEditor(block);
+  const msg = block.closest(".msg"), now = msg && msg._m && blockIn(msg._m.content || "", Number(block.dataset.code));
+  if (now && now.code !== ed.from) { redrawCode(msg, msg._m, block.dataset.code, ed.watching); return; } // changed in another window meanwhile
   if (ed.watching) showPreview(block);
   $('[data-code-act="edit"]', block)?.focus({ preventScroll: true });
 }
@@ -3133,7 +3136,9 @@ function redrawCode(msg, r, changed, watching) {
       const more = $(".code-more", fresh);
       if (more) more.textContent = "Show less";
     }
-    if (old.classList.contains("previewing") || (watching && old.dataset.code === changed)) showing.push(fresh);
+    const shown = old.classList.contains("previewing") || (watching && old.dataset.code === changed);
+    if (!shown && old.innerHTML === fresh.innerHTML) continue; // it's the same: where it's scrolled to and what's selected in it stay
+    if (shown) showing.push(fresh);
     old.replaceWith(fresh);
   }
   for (const b of showing) if (b.dataset.preview) showPreview(b);
@@ -5343,8 +5348,6 @@ function railFiles() {
 
 // Your notes in this chat (chat_notes.go): a switch, what it started with, and how often it was told of a change.
 function railNotes() {
-  const typing = $("#rail-mem-new");
-  if (typing && typing.value.trim() && document.activeElement === typing) return; // don't redraw what you're typing in
   const s = railSess(), off = s ? !!s.no_notes : !!chat.noNotes;
   const g = chat.groups.find((x) => x.id === (s ? s.group : chat.group));
   const bits = [];
@@ -5771,6 +5774,7 @@ async function send(opts = {}) {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text, edit_ask: !!opts.edits };
+  if (up) mine._files = files;
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
@@ -5826,10 +5830,31 @@ async function send(opts = {}) {
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
   if (chat.busy || !chat.current || needsModel()) return;
+  const asked = el.previousElementSibling;
+  if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
   el.replaceWith(fresh);
   await postReply("/api/chat", body, liveMessage(fresh));
+  if (!fresh.isConnected || !liveUnsaved(fresh)) return;
+  fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
+  syncRegen();
+  toast(fresh._m.error, true);
+  liveMark("open");
+}
+
+// A message that never got into the chat (another window's came first, or the connection was gone) goes as a new one:
+// what has its place there by now is somebody else's message, and the chat's last reply isn't its own.
+function sendUnsent(el, text) {
+  const { edit_ask: edits, _files: files } = el._m, said = el.nextElementSibling, ta = $("#prompt");
+  if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; }
+  if (files && (ta.value.trim() || chat.files.length)) { toast("Its files go with it from the message box: send or clear what's there first.", true); return; }
+  if (said && liveUnsaved(said)) said.remove();
+  el.remove();
+  if (!files) { send({ text, edits }); return; }
+  ta.value = text;
+  chat.files = files;
+  send();
 }
 
 // Changes a message of yours and sends it again: what came after it goes.
@@ -5857,6 +5882,7 @@ function editMessage(el) {
     if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
     if (!text || needsModel()) return;
+    if (liveUnsaved(el)) { sendUnsent(el, text); return; }
     let n = el.nextSibling;
     while (n) { const next = n.nextSibling; n.remove(); n = next; }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
@@ -8349,6 +8375,8 @@ function renderStyles() {
     fitStyleFrames(grid);
   }
   for (const card of grid.querySelectorAll(".style-card")) fillStyleControls(card, card.dataset.style);
+  if (styleDlg && styleDlg.kind === "compare") drawCompareCount(); // graded or compared in another window
+  else if (styleDlg) fillStyleControls($(".sd-grade", styleDlg.box), styleDlg.id);
 }
 
 function drawStyleStatus() {
@@ -8952,7 +8980,10 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
+    const was = (skillFile(d.cur) || {}).text;
     if (!Object.keys(d.edits).length) d.files = r.files || [];
+    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
+    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
     drawSkillDialog(true);
   } catch { /* removed meanwhile */ }
 }
@@ -9224,11 +9255,12 @@ function renderLibrary() {
 }
 
 async function toggleEntry(id) {
-  if (lib.open.has(id)) { lib.open.delete(id); renderLibrary(); return; }
+  const draw = () => { const focus = liveFocus($("#view-library")); renderLibrary(); focus(); }; // it's still what the keys are at
+  if (lib.open.has(id)) { lib.open.delete(id); draw(); return; }
   lib.open.add(id);
-  renderLibrary();
+  draw();
   try { lib.full[id] = await api("GET", `/api/library/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, true); }
-  renderLibrary();
+  draw();
 }
 
 async function libraryAction(id, action) {
