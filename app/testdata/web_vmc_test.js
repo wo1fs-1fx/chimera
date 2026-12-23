@@ -21,7 +21,7 @@ const fn = (from, of = app) => { const i = of.indexOf(from), j = of.indexOf("\n}
 
 // The page around the visual memory's parts, stubbed: the open chat, its elements, what's been drawn.
 const els = {}; // "#rail-vmc" and the like
-const $ = (s, el) => (el ? el.q(s) : els[s] || { value: "", textContent: "" });
+const $ = (s, el) => (el ? el.q(s) : els[s] || { value: "", textContent: "", scrollHeight: 0, scrollTop: 0, clientHeight: 0, getBoundingClientRect: () => ({ top: 0, bottom: 0 }) });
 let msgEls = [];
 const $$ = (s) => (s === "#messages .msg.assistant" ? msgEls.filter((e) => e._m && e._m.role === "assistant") : s === "#messages .msg" ? msgEls : []);
 const chat = { current: "c1", sess: null, files: [], vmcWanted: false, vmcPendingFor: "" };
