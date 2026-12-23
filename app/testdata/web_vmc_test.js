@@ -10,13 +10,14 @@
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
 const icons = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8"); // chi, the pixel icons
+const live = fs.readFileSync(path.join(__dirname, "..", "web", "live.js"), "utf8"); // livePlace, which keeps your place in a chat
 const line = (p) => { const l = app.split("\n").find((x) => x.startsWith(p)); if (!l) throw new Error(`app.js has moved: no line starting ${JSON.stringify(p)}`); return l; };
 const part = (from, to) => {
   const i = app.indexOf(from), j = app.indexOf(to, i);
   if (i < 0 || j < i) throw new Error(`app.js has moved: ${JSON.stringify(from)} to ${JSON.stringify(to)} isn't where this check looks`);
   return app.slice(i, j);
 };
-const fn = (from) => { const i = app.indexOf(from), j = app.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${from}`); return app.slice(i, j + 3); };
+const fn = (from, of = app) => { const i = of.indexOf(from), j = of.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`the page has moved: no ${from}`); return of.slice(i, j + 3); };
 
 // The page around the visual memory's parts, stubbed: the open chat, its elements, what's been drawn.
 const els = {}; // "#rail-vmc" and the like
@@ -38,9 +39,9 @@ const stubs = {
   sessFields: (s) => s, railSess: () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null),
   fmtBytes: (n) => `${n} bytes`, ago: () => "2h ago", S: { ok: true }, location: { replace() {} },
 };
-const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("),
+const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("), fn("function livePlace(", live),
   part("// ---------- the visual memory (vmc_chat.go)", "// ---------- a message's files (Save files) ----------"),
-  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody, vmcPartOptions };",
+  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody, vmcPartOptions, vmcRefill };",
 ].join("\n");
 const page = new Function("$", "$$", "chat", "document", "confirm", ...Object.keys(stubs), code)($, $$, chat, document, confirm, ...Object.values(stubs));
 
@@ -359,6 +360,16 @@ check(vmcBox(7).hidden && !vmcBox(7).innerHTML, "a reply still being written: no
 page.railVMC();
 has(els["#rail-vmc"].innerHTML, ['id="rail-vmc-on" checked', "Round 4 · 3 settled · 1 broken", "vmc-film"], "Session, on");
 check(els["#rail-vmc-count"].textContent === " · round 4", "Session's title says the round");
+// A chat opened at its end stays there as its rounds come in under its replies, each of them taller by its strip.
+for (const [up, want] of [[0, 0], [2, 2], [400, 700]]) {
+  put([{ role: "user", content: "a" }, reply(2), { role: "user", content: "b" }, reply(4)]);
+  const list = els["#messages"] = { clientHeight: 900, get scrollHeight() { return 2000 + 150 * msgEls.filter((e) => e.box && e.box.innerHTML).length; }, getBoundingClientRect: () => ({ top: 0, bottom: 900 }) };
+  list.scrollTop = 2000 - 900 - up;
+  page.vmcRefill();
+  check(!vmcBox(1).hidden && !vmcBox(3).hidden && list.scrollHeight === 2300, "both rounds came in");
+  check(list.scrollHeight - list.scrollTop - 900 === want, `${up} px from its end, the rounds came in: ${list.scrollHeight - list.scrollTop - 900} px, not ${want}`);
+}
+delete els["#messages"];
 // A reply written before this ledger began (another subject was picked since): its round was the old
 // ledger's, so it shows nothing; one written after it shows its round.
 check(!page.vmcOfLedger(st, { at: "2026-12-14T19:59:00Z" }) && page.vmcOfLedger(st, { at: "2026-12-14T20:31:00Z" }) && page.vmcOfLedger(st, {}) && page.vmcOfLedger({ rounds: [] }, { at: "2026-12-14T19:00:00Z" }), "which replies' rounds are this ledger's");
