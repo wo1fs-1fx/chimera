@@ -219,7 +219,7 @@ var uvNoWay = regexp.MustCompile(`(?i)error sending request|dns error|tcp connec
 // error, which says it itself): Get "https://...": dial tcp: lookup ... means nothing to most people.
 func fetchWords(err error) string {
 	var ue *url.Error
-	var ne net.Error
+	var oe *net.OpError // (net.Error would be a permission denied, too)
 	s, from := err.Error(), "What it downloads from"
 	switch {
 	case driveFull(err), strings.Contains(s, "No space left on device"), strings.Contains(s, "not enough space on the disk"): // and as uv says it, on a Mac or Linux and on Windows
@@ -230,7 +230,7 @@ func fetchWords(err error) string {
 		if u, bad := url.Parse(ue.URL); bad == nil && u.Hostname() != "" {
 			from = siteName(u.Hostname())
 		}
-	case errors.As(err, &ne), errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(s, ": uv ") && uvNoWay.MatchString(s):
+	case errors.As(err, &oe), errors.Is(err, io.ErrUnexpectedEOF), strings.Contains(s, ": uv ") && uvNoWay.MatchString(s):
 	default:
 		return ""
 	}
