@@ -510,6 +510,49 @@ func TestWhatTheHeadsSayTheyNeed(t *testing.T) {
 	}
 }
 
+// On Windows, which can't put one program in another's place, a Head goes on as a second one beside the first. It's told
+// by name that the first one's input and output are its own: started without a window, it would have others, and wait
+// for its job for good. (Here a child has them either way, so what's asked for is looked at.)
+func TestAHeadHandsItsJobOnOnWindows(t *testing.T) {
+	py := findPython()
+	if py == "" || runtime.GOOS == "windows" {
+		t.Skip("does as on Windows with this computer's Python")
+	}
+	next := filepath.Join(t.TempDir(), "next.py")
+	os.WriteFile(next, []byte(`
+import json, os, sys
+print(json.dumps({"job": json.load(sys.stdin), "to": sys.argv[1:], "env": os.environ["MADE_UP"]}), flush=True)
+sys.stderr.write("on its way\n")
+sys.exit(3)
+`), 0o600)
+	for _, head := range []string{"trellis-3d", "room-3d"} {
+		cmd := exec.Command(py, "-B", "-c", `
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import comfy
+call, asked = subprocess.call, {}
+def started(cmd, **how):
+    asked.update(how)
+    return call(cmd, **how)
+subprocess.call, os.name = started, "nt"
+try:
+    comfy.hand_over(sys.executable, sys.argv[2], ["the folder"], dict(os.environ, MADE_UP="yes"))
+finally:
+    print([asked.get(k) is getattr(sys, k) for k in ("stdin", "stdout", "stderr")])
+`, filepath.Join("builtin-heads", head), next)
+		cmd.Stdin = strings.NewReader(`{"request": "a toy"}`)
+		var o, e bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &o, &e
+		err := cmd.Run()
+		if want := `{"job": {"request": "a toy"}, "to": ["the folder"], "env": "yes"}` + "\n[True, True, True]\n"; o.String() != want || e.String() != "on its way\n" {
+			t.Errorf("%s: it printed %q and %q, want %q", head, &o, &e, want)
+		}
+		if cmd.ProcessState.ExitCode() != 3 {
+			t.Errorf("%s: how the second one ended was lost: %v", head, err)
+		}
+	}
+}
+
 // Chimera's fixes for PyTorch on Apple's GPU give what the processor gives. It needs a Python with PyTorch: Chimera's own
 // ComfyUI's, or the one CHIMERA_TEST_PYTHON names.
 func TestTheFixesForApplesGPU(t *testing.T) {

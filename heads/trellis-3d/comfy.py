@@ -168,7 +168,10 @@ def hand_over(python, script, argv, env=None):
     cmd = [python, script] + list(argv)
     if os.name != "nt":
         os.execve(python, cmd, env)
-    sys.exit(subprocess.call(cmd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+    # Its input and output have to be named: started without a window, it would get those of a hidden one of its own
+    # instead of these, and wait there for its job.
+    sys.exit(subprocess.call(cmd, env=env, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
 
 
 # ---------- talking to it ----------
