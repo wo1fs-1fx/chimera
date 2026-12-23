@@ -214,7 +214,9 @@ func inFolder(t *testing.T, dir string) (names []string) {
 		t.Fatal(err)
 	}
 	for _, e := range list {
-		names = append(names, e.Name())
+		if !strings.HasPrefix(e.Name(), "._") { // macOS puts one beside every file on a drive in exFAT
+			names = append(names, e.Name())
+		}
 	}
 	return names
 }
@@ -2102,29 +2104,101 @@ func TestSkippingTheMeasuring(t *testing.T) {
 	}
 }
 
-// For real, on a disk image in the format old USB sticks have (CHIMERA_TEST_DISK=1): it's said before a model with a
-// file over 4 GB is sent there, and one with small files may go.
-func TestABigModelOntoAnOldStick(t *testing.T) {
+// realDrive is a small disk image in that format, mounted as a drive of that name in a folder of the test's own
+// (CHIMERA_TEST_DISK=1). pull takes it away as somebody who pulls out its cable, plug brings it back.
+func realDrive(t *testing.T, format, name string, mb int) (mount string, pull, plug func()) {
+	t.Helper()
 	if os.Getenv("CHIMERA_TEST_DISK") != "1" {
 		t.Skip("set CHIMERA_TEST_DISK=1 to try it on a disk image")
 	}
-	quickBig(t)
 	dir := t.TempDir()
-	mount, image := filepath.Join(dir, "Old Stick"), filepath.Join(dir, "old.dmg")
+	mount, image := filepath.Join(dir, name), filepath.Join(dir, "image.dmg")
 	run := func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
 			t.Fatalf("hdiutil %q: %v\n%s", args, err, out)
 		}
 	}
-	run("create", "-size", "200m", "-fs", "MS-DOS FAT32", "-volname", "OLDSTICK", image)
-	run("attach", image, "-nobrowse", "-noautoopen", "-mountpoint", mount)
-	t.Cleanup(func() { run("detach", mount, "-force") })
+	there := false
+	plug = func() { run("attach", image, "-nobrowse", "-noautoopen", "-mountpoint", mount); there = true }
+	pull = func() { there = false; run("detach", mount, "-force") }
+	run("create", "-size", fmt.Sprintf("%dm", mb), "-fs", format, "-volname", strings.ToUpper(strings.ReplaceAll(name, " ", "")), image)
+	plug()
+	t.Cleanup(func() {
+		if there {
+			pull()
+		}
+	})
+	real := bigMounted
+	asDrive(t, mount)
+	bigMounted = real // this one is a drive
+	if !bigMounted(mount) {
+		t.Fatal("it doesn't count as a drive")
+	}
+	bigSaveEvery = 500 * time.Millisecond // a drive that has to keep everything twenty times a second does nothing else
+	return mount, pull, plug
+}
+
+// For real, in the formats portable drives come in: pulled out in the middle and plugged in again, the download goes on
+// from where it was, and nothing was written where the drive had been.
+func TestABigModelsDriveIsPulledOutForReal(t *testing.T) {
+	for _, format := range []string{"ExFAT", "APFS"} {
+		t.Run(format, func(t *testing.T) {
+			quickBig(t)
+			mount, pull, plug := realDrive(t, format, "Fast One", 200)
+			h := newBigHub(t)
+			o := h.offerOf("made-up-35b", "Made Up 35B", 650, 24_000_000, 300_000, 90_000)
+			theseOffers(t, o)
+			h.hold.Store(12_000_000)
+			a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+			if err := a.bigs.Download("made-up-35b", mount); err != nil {
+				t.Fatal(err)
+			}
+			bigUntil(t, a, "made-up-35b", "on its way, and written down", func(BigRow) bool { return a.bigs.find("made-up-35b").onDisk() > 6_000_000 })
+			pull()
+			h.hold.Store(0)
+			if r := bigUntil(t, a, "made-up-35b", "waiting for its drive", isState("drive")); r.Say != "Waiting for Fast One: plug it in and this goes on." {
+				t.Errorf("its drive is away: %+v", r)
+			}
+			time.Sleep(10 * bigLookOut)
+			if left, err := os.ReadDir(mount); err == nil && len(left) > 0 {
+				t.Errorf("written where the drive was: %v", left)
+			}
+			h.anew()
+			plug()
+			bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+			hasAll(t, h, o, filepath.Join(mount, "Made Up 35B"))
+			if sent := h.sent.Load(); sent > 24_390_000-6_000_000/2 {
+				t.Errorf("%d bytes were sent once it was back", sent)
+			}
+			if gone, err := a.bigs.Remove("made-up-35b"); err != nil || gone.Left != "" {
+				t.Errorf("removed: %+v, %v", gone, err)
+			}
+			left, err := os.ReadDir(mount)
+			for _, f := range left {
+				if strings.Contains(f.Name(), "Made Up") {
+					t.Errorf("left on the drive: %s", f.Name())
+				}
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			a.bigs.StopAll()
+			a.engines.StopAll()
+		})
+	}
+}
+
+// For real, in the format old USB sticks have: it's said before a model with a file over 4 GB is sent there, and one with
+// small files may go.
+func TestABigModelOntoAnOldStick(t *testing.T) {
+	quickBig(t)
+	mount, _, _ := realDrive(t, "MS-DOS FAT32", "Old Stick", 200)
 	h := newBigHub(t)
 	small, big := h.offerOf("first-1b", "First 1B", 630, 1_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 640, 1000, 1000)
 	big.Builds[0].Files[0].Size = 5e9
 	theseOffers(t, small, big)
-	a := bigApp(t, filepath.Join(dir, "data"), newFakeSSD(t, t.TempDir()))
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
 	if err := a.bigs.Download("second-2b", mount); err == nil || err.Error() != "Old Stick's format can't hold files over 4 GB. Pick another drive." {
 		t.Errorf("a file over 4 GB: %v", err)
 	}
@@ -2140,34 +2214,15 @@ func TestABigModelOntoAnOldStick(t *testing.T) {
 	a.bigs.StopAll()
 }
 
-// For real, on a small disk image that runs full in the middle (CHIMERA_TEST_DISK=1).
+// For real, on a small drive that runs full in the middle.
 func TestABigDownloadOnAFullDrive(t *testing.T) {
-	if os.Getenv("CHIMERA_TEST_DISK") != "1" {
-		t.Skip("set CHIMERA_TEST_DISK=1 to try it on a disk image")
-	}
 	quickBig(t)
-	dir, h := t.TempDir(), newBigHub(t)
-	mount, image := filepath.Join(dir, "Small One"), filepath.Join(dir, "small.dmg")
-	run := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
-			t.Fatalf("hdiutil %q: %v\n%s", args, err, out)
-		}
-	}
-	run("create", "-size", "120m", "-fs", "HFS+", "-volname", "Small One", image)
-	run("attach", image, "-nobrowse", "-noautoopen", "-mountpoint", mount)
-	t.Cleanup(func() { run("detach", mount, "-force") })
-	real := bigMounted
-	asDrive(t, mount)
-	bigMounted = real // this one is a drive
-	if !bigMounted(mount) {
-		t.Fatal("it doesn't count as a drive")
-	}
+	mount, _, _ := realDrive(t, "HFS+", "Small One", 120)
+	h := newBigHub(t)
 	big, more := h.offerOf("first-1b", "First 1B", 600, 24_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 610, 60_000_000, 90_000)
 	theseOffers(t, big, more)
 	h.hold.Store(6_000_000)
-	bigSaveEvery = 500 * time.Millisecond // a drive that has to keep everything twenty times a second does nothing else
-	a := bigApp(t, filepath.Join(dir, "data"), newFakeSSD(t, t.TempDir()))
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
 	if err := a.bigs.Download("second-2b", mount); err == nil || !strings.HasPrefix(err.Error(), "Small One hasn't room for it: it needs ") {
 		t.Errorf("a model bigger than the drive: %v", err)
 	}
