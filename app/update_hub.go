@@ -309,6 +309,8 @@ func (d *hubDevice) cantUpdateTo(m updateManifest) string {
 		return u.No
 	case !stampTime(u.Built).Before(m.builtTime()):
 		return "it runs that build already"
+	case versionLess(m.Version, d.appVer): // it wouldn't take it (newerThan)
+		return "it runs a later version already, Chimera " + d.appVer
 	}
 	if _, ok := m.Platforms[u.Platform]; !ok {
 		return "the update holds no Chimera for its system (" + firstOf(u.Platform, "unknown") + ")"

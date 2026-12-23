@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -81,7 +82,7 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		}
 		return row, true
 	}
-	if ready == nil || built != "" && !stampTime(built).Before(ready.builtTime()) || built == "" && version == "" {
+	if ready == nil || built != "" && !stampTime(built).Before(ready.builtTime()) || built == "" && version == "" || versionLess(ready.Version, version) {
 		return row, false
 	}
 	row = updateRow{State: updOld, Words: "An older build"}
@@ -122,11 +123,11 @@ func madeAtWords(stamp string) string {
 
 // updateWords is how an update goes, in a few words.
 func updateWords(st *UpdateStatus, online bool) string {
+	if !online && slices.Contains([]string{updAsked, updDownloading, updChecking, updWaiting}, st.State) {
+		return "Updates when it's back" // however far it was: it goes on from there
+	}
 	switch st.State {
 	case updAsked:
-		if !online {
-			return "Updates when it's back"
-		}
 		return "Starting"
 	case updDownloading:
 		if st.Total > 0 {
