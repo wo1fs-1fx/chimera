@@ -307,6 +307,7 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 	}
 	if !m.Loaded {
 		a.comfy.GiveWay(ctx, roomFor(m.SizeBytes), nil) // Chimera's own ComfyUI, idle since its last model, may hold the memory (comfy.go)
+		a.engines.roomForOllama(ctx, m.Name, func(s string) { emit(genEvent{Type: "status", Reason: s}) })
 	}
 	stats, err := a.ollama.Client().ChatStreamTurn(ctx, m.Name, req.Messages, turn, func(c, t string) {
 		emit(genEvent{Type: "delta", Content: c, Thinking: t})
