@@ -44,9 +44,9 @@ var comfyStartPy string
 
 // Variables, for tests.
 var (
-	comfyIdle      = 3 * time.Minute // how long it stays up with nothing to do
-	comfyStartWait = 5 * time.Minute // for it to answer: its first start on a computer takes a minute, later ones a few seconds
-	comfyClearWait = 4 * time.Second // for a stopped run's job to leave it
+	comfyIdle      = 3 * time.Minute  // how long it stays up with nothing to do
+	comfyStartWait = 15 * time.Minute // for it to answer: its first start on a computer takes a minute or more (five on a busy one), later ones a few seconds
+	comfyClearWait = 4 * time.Second  // for a stopped run's job to leave it
 )
 
 // ComfyUI is Chimera's own, when it's installed.
@@ -302,7 +302,7 @@ func waitComfy(ctx context.Context, r *comfyRun, say func(string)) error {
 		case <-first:
 			say("Starting ComfyUI, which makes the model…")
 		case <-tick.C:
-			say(fmt.Sprintf("Starting ComfyUI, which makes the model… %d s so far (its first start takes about a minute)", int(time.Since(begun).Seconds())))
+			say(fmt.Sprintf("Starting ComfyUI, which makes the model… %d s so far (its first start can take a few minutes)", int(time.Since(begun).Seconds())))
 		}
 	}
 }
