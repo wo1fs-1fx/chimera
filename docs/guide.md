@@ -338,11 +338,12 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 - **`zimage-mac/`** makes pictures from words, or a new version of an attached picture that keeps its layout, with Z-Image Turbo on a Mac's GPU (through mflux, no server). It needs mflux and the model, about 33 GB.
 - **`zimage-win/`** and **`hunyuan3d-win/`** are those two for a Windows or Linux PC with an NVIDIA card: each runs a Python of its own per job, with no server.
 - **`rig-transfer/`** turns a front picture of a character, standing like its template's mannequin, into a rigged, animated, painted GLB for three.js games, in about 2 minutes. It comes with its template, built from Quaternius's public-domain (CC0) packs, and needs Blender 5.0 or newer and this computer's Hunyuan3D (see its README).
-- **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. Its `install.sh` sets it up; on a Mac it also adds a ComfyUI fix it needs there (see its README).
+- **`trellis-3d/`** makes a textured 3D model (GLB: colours, metal, roughness and bumps) from one picture with TRELLIS.2, in the ComfyUI Chimera sets up for itself: about 4 minutes on an M3 Ultra ([more](#textured-3d-models-and-scenes-from-a-picture)).
+- **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. It uses Chimera's own ComfyUI, or one of yours at port 8188, which its `install.sh` prepares (see its README).
 - **Mixxer** isn't in `heads/`: Chimera installs it by itself on a Mac with [chimeraMX](https://github.com/wo1fs-1fx/chimeraMX) (called Mixxer before its version 57), its toolkit and the app built from it. It makes music visualizers, covers and stems from a song you name, and tells you its tempo and key. The public chimeraMX doesn't come with that toolkit yet, so for now a fresh copy of it isn't enough (see [its README](../app/heads/mixxer/README.md)).
 - **`TEMPLATE/`** is a skeleton to copy for a Head written by hand.
 
-`hunyuan3d-mac`, `zimage-mac` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win` and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
+`hunyuan3d-mac`, `zimage-mac`, `trellis-3d` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win`, `trellis-3d` on a PC and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
 
 ## Your own big model and files
 
@@ -626,6 +627,19 @@ Ask for a third-person shooter (`third-person-shooter`), a sword duel (`third-pe
 - **Needs:** a picture Head (Z-Image Turbo), a 3D Head (Hunyuan3D) for weapons, vehicles and objects, and the rig Head for characters.
 - **Installing them.** **Models → Browse → Picture and 3D tools** installs each with one click: **Z-Image Turbo pictures** (about 34 GB), **Hunyuan3D 3D shapes** (about 11 GB), **Rigged characters** and **Blender**. Rigged characters' Head and its template come with Chimera, and it installs Blender and Hunyuan3D first when they aren't here. Blender is 5.2.5 from blender.org (about 1.3 GB); a Blender 5.0 or newer you have already is used instead: the one on your PATH when it's 5.0 or newer, else the newest you have. On a Mac with Apple silicon they run on its GPU; on a Windows or Linux PC the picture and 3D tools need an NVIDIA card (Blender doesn't). **Stop** keeps what was downloaded, and **Install** goes on from there. A rig Head of your own, one you built or changed, is left as it is.
 - **On a PC.** On Windows, and on Linux without `bubblewrap`, Chimera can't sandbox Heads, so they run only once you allow it: **Settings → Advanced → Heads → Run Heads without a sandbox**. On Linux, install `bubblewrap` instead (`sudo apt install bubblewrap`): Heads then run sandboxed, with the NVIDIA card passed in. If Blender can't start on Linux for a missing library, the install names it and its Ubuntu package; install that, then **Try again** checks it without downloading again.
+
+### Textured 3D models and scenes from a picture
+
+Two more rows in **Models → Browse → Picture and 3D tools** turn a picture into 3D with its materials:
+
+- **3D models with textures** (about 10 GB). Attach a picture of one object and write *"turn this into a 3D model with TRELLIS"*. TRELLIS.2 makes a GLB with its colours, metal, roughness and bumps, 20,000 triangles, standing on the ground. That takes about 4 minutes on a Mac Studio and wants about 16 GB of memory free meanwhile; on a PC, an NVIDIA card with 16 GB.
+- **3D scenes from a picture** (about 29 GB more). It rebuilds what a picture shows (a room, a street, a landscape) with each thing in it a model of its own, placed where the picture has it. It's a long job, 20 minutes to over an hour, and it also needs Blender and a model in Ollama that reads pictures (`qwen3.5:9b`, or any Qwen that does).
+
+Both work through [ComfyUI](https://github.com/comfyanonymous/ComfyUI), and you never see it: Chimera sets up a copy of its own, starts it for a job, and stops it three minutes after the last one, or sooner when something else needs the memory. A ComfyUI you use yourself is left alone. Model files it has already are shared instead of downloaded again.
+
+- **Which 3D tool gets the job.** With Hunyuan3D here too, *"a 3D model of this"* goes to the one with the better ratings, so a thumbs up on what you like settles it. Say *"with TRELLIS"* to pick this one. Hunyuan3D is quicker for bare shapes, and game models keep using it.
+- **Licences.** Each row says what installing it accepts. The one to know: MoGe-2, which measures the picture for a scene, is for non-commercial use only.
+- **Needs** macOS 14 or newer on a Mac.
 
 ### Editing a model by hand
 
