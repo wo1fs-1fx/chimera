@@ -629,8 +629,7 @@ func linksIn(v any) (out []string) {
 // names the file too, so it isn't asked for alone first; only what isn't there, or can't be opened, is asked for
 // before that's told.
 func (c *appCall) file(ctx context.Context, given string, ends []string) (appFile, error) {
-	base := askName(path.Base(tidyPath(given)))
-	w := wants{kind: "read", does: "use " + base + " in " + c.card.Name}
+	w := wants{kind: "read", does: "use " + thisFile + " in " + c.card.Name}
 	var need *Grant
 	var ask Ask
 	if c.act.Effect == appSends {

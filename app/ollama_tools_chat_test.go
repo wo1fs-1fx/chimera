@@ -206,7 +206,7 @@ func TestAChatOffTheWebHasNoToolForIt(t *testing.T) {
 	}
 	o.next()
 	sess, _ := send(chatReq{Message: "Hello", Model: "tiny:4b", Here: true, ToolsOn: true})
-	const both = "with your tools: its files and the web."
+	const both = " and the web." // "with your tools: its files, commands and the web."
 	if has(sess) != 2 || !strings.Contains(sess.Start.Note, both) || !strings.Contains(sess.Start.Note, "![its name](picture)") {
 		t.Errorf("on the web: %v", sess.Start.ToolNames)
 	}

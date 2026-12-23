@@ -523,7 +523,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 
 	// After the chat read the web, the page reaches only its own folder and code libraries:
 	// what a page told the model can't have it send anything elsewhere (web_guard.go).
-	held := ts.webBefore || ts.webSeen || served != nil // a server's page isn't sandboxed as a chat's is: it reaches its own server and no other
+	held := ts.holdsPages() || served != nil // a server's page isn't sandboxed as a chat's is: it reaches its own server and no other
 	var extra []string
 	if held {
 		var unhold func()
@@ -791,7 +791,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	list("Didn't load", failed)
 	list("Warnings", warns)
 	if len(kept) > 0 {
-		why := heldWhy(kept)
+		why := heldWhy(kept, ts.webRead(), ts.pastBefore || ts.pastSeen)
 		if served != nil && !ts.webRead() {
 			why = "a server's page is checked with its own server and code libraries (jsDelivr, unpkg, cdnjs and the like) only, not " + strings.Join(kept, ", ")
 		}

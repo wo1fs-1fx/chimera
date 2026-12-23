@@ -284,6 +284,7 @@ type deskBench struct {
 	asks   []Ask
 	answer string // "once", "chat", "always" or "no"
 	ticks  map[string]bool
+	during func(Ask) // what happens while a question is open
 }
 
 func newDeskBench(t *testing.T) *deskBench {
@@ -322,6 +323,9 @@ func newDeskBench(t *testing.T) *deskBench {
 					continue
 				}
 				b.asks = append(b.asks, *ev.Ask)
+				if b.during != nil {
+					b.during(*ev.Ask)
+				}
 				ans := AskAnswer{Yes: b.answer != "no", Ticks: b.ticks}
 				if b.answer == "chat" || b.answer == "always" {
 					ans.For = b.answer

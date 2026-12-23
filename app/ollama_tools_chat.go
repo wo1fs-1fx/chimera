@@ -227,7 +227,7 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	run.AddNote = gen.addNote
 	run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 	run.Wrote = modelWrote(sess.Messages)
-	run.ReadWeb = readTheWeb(sess.Messages)
+	run.ReadWeb, run.ReadPast = readTheWeb(sess.Messages), readPast(sess.Messages)
 	run.Asked = personsWords(sess.Messages, user)
 	run.Permits = &permits{app: a, gen: gen, chat: sess.ID}
 	run.Sees, run.Pictures = st.Sees, a.picturesOf(sess.ID)

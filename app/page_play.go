@@ -34,10 +34,12 @@ type PageCheck struct {
 	Secs     float64  `json:"secs"`
 	Chars    int      `json:"chars"`
 	Skills   []string `json:"skills,omitempty"` // the skills its message, or its chat, went with
-	// Held: played kept to its own folder and code libraries, since the chat had read the web
-	// (web_guard.go); Kept are the sites it tried to reach besides.
+	// Held: played kept to its own folder and code libraries, since the chat had read the web, or files
+	// from outside its folder (web_guard.go); Kept are the sites it tried to reach besides.
 	Held bool     `json:"held,omitempty"`
 	Kept []string `json:"kept,omitempty"`
+	// HeldFor is "files" when it was only for files from outside the chat's folder.
+	HeldFor string `json:"held_for,omitempty"`
 }
 
 const pagePlayTime = 60 * time.Second

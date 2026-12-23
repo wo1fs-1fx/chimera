@@ -144,7 +144,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was run: Chimera couldn't make a folder to run it in (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
 	ts.say("Copying the chat's folder to run " + rel + " in…")
-	stamps, left, err := copyForRun(ts.folder, work, rel)
+	stamps, left, err := copyForRun(ts.folder, work, rel, func(p string) bool { return ts.keepOut(p, false) })
 	if err != nil {
 		return "Nothing was run: the chat's folder couldn't be copied for it (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
@@ -332,7 +332,7 @@ func (ts *toolSet) codeFile(code, given string) (rel, why string) {
 		if err != nil {
 			continue
 		}
-		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) || ts.closedHere(dst) != "" {
 			continue
 		}
 		if dst, err = saveTarget(root, n, true); err == nil {
@@ -400,7 +400,7 @@ type runLeft struct {
 // (a link only if it stays inside the folder), hidden ones and runs/ (earlier runs'
 // outputs) left out, up to the limits; the script itself always. It gives each
 // copy's size and time, to tell what the run changed.
-func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error) {
+func copyForRun(folder, dst, script string, not func(dir string) bool) (map[string]runStamp, runLeft, error) {
 	stamps := map[string]runStamp{}
 	var left runLeft
 	root, err := filepath.EvalSymlinks(folder)
@@ -474,6 +474,9 @@ func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error
 			return nil
 		}
 		if d.IsDir() {
+			if not != nil && not(p) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if r == script {

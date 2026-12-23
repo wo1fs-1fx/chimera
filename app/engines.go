@@ -3208,6 +3208,8 @@ type engineRun struct {
 	// ReadWeb: the chat had something from the web before this reply (readTheWeb), so
 	// check_page keeps pages to their own folder and code libraries (web_guard.go).
 	ReadWeb bool
+	// ReadPast: it had something from past its folder (readPast): the same for pages.
+	ReadPast bool
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
@@ -3731,7 +3733,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3870,9 +3872,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		return grew, nil
 	}
 	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
-	runCall := func(c engineCall, told bool) (ToolCall, bool) {
+	runCall := func(ctx context.Context, c engineCall, told bool) (ToolCall, bool) {
 		if call, same := loop.again(c); same { // made before, with nothing changed since
-			return call, rctx.Err() == nil
+			return call, ctx.Err() == nil
 		}
 		vision := ""
 		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
@@ -3885,7 +3887,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		t0 := time.Now()
 		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
-		result, shown, bad := ts.run(rctx, c.name, c.args)
+		result, shown, bad := ts.run(ctx, c.name, c.args)
 		ts.room = max(ts.room-estimateTokens(result), 1)
 		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
 			if ts.lastSaved == nil {
@@ -3894,9 +3896,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow}
 		loop.did(call)
-		return call, rctx.Err() == nil
+		return call, ctx.Err() == nil
 	}
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {
@@ -3912,9 +3914,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body[k] = v
 		}
 		spec.thinkingFields(run.Thinking, body)
-		early := &earlyCalls{run: func(c engineCall) (ToolCall, bool) { return runCall(c, false) }}
+		early := &earlyCalls{}
+		ectx, callOff := context.WithCancel(rctx)
+		early.run = func(c engineCall) (ToolCall, bool) { return runCall(ectx, c, false) }
 		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit, early.complete)
+		if failed != nil { // a question still open is over with it: a yes would come too late
+			callOff()
+		}
 		ran := early.wait() // calls that handed work over, run while it wrote the rest (engine_early.go)
+		callOff()
 		if len(ran) > 0 && (failed != nil || rctx.Err() != nil) {
 			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}}) // done all the same
 			if failed == nil {
@@ -4047,7 +4055,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.room = max(ts.room-estimateTokens(c.Result), 1)
 		}
 		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
-			call, ok := runCall(c, true)
+			call, ok := runCall(rctx, c, true)
 			if !ok {
 				break // Stop: the calls that finished are kept with the round
 			}

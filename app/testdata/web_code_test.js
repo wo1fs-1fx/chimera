@@ -81,9 +81,9 @@ for (const [lang, src] of [["js", app], ["python", fs.readFileSync(path.join(her
 
 // ---------- a page after the chat read the web waits for a click (web_guard.go) ----------
 {
-  const HELD_TIP = "held";
-  const { codeBlock: cb } = new Function("highlightCode", "esc", "plural", "fmtNum", "PEOPLE_ICON", "HELD_TIP", blocks + "\nreturn { codeBlock };")(
-    highlightCode, esc, (n, one) => `${n} ${n === 1 ? one : one + "s"}`, String, "", HELD_TIP);
+  const heldTip = () => "held";
+  const { codeBlock: cb } = new Function("highlightCode", "esc", "plural", "fmtNum", "PEOPLE_ICON", "heldTip", blocks + "\nreturn { codeBlock };")(
+    highlightCode, esc, (n, one) => `${n} ${n === 1 ? one : one + "s"}`, String, "", heldTip);
   const page = "<!doctype html>\n<html><body><p>hi</p></body></html>", svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
   check(cb(page, "html", 0, true, {}).includes('data-preview="auto"'), "a whole page is shown by itself");
   check(!cb(page, "html", 0, true, {}).includes("code-held"), "with no hint");

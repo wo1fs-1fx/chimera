@@ -308,6 +308,9 @@ func (a *App) guard(next http.Handler) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if !strings.HasPrefix(r.URL.Path, "/preview/") { // no other page may lay this one unseen under a person's click (a question's Allow)
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Header.Get("X-Chimera") != "1" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return

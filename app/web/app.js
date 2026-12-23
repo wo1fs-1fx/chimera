@@ -2585,7 +2585,7 @@ function codeBlock(code, lang, n, closed, opts, was) {
   // A finished page or drawing can be shown; a whole page is shown straight away.
   // After the chat read the web (opts.held), it waits for a click instead (web_guard.go).
   const preview = closed && !opts.live && (page || svg) ? (!opts.held && (svg || /<!doctype html|<html[\s>]/i.test(code)) ? "auto" : "manual") : "";
-  const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(HELD_TIP)}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
+  const heldNote = preview && opts.held ? `<span class="code-held" title="${esc(heldTip(opts.held))}">shown when you click ${svg ? "Picture" : "Preview"}</span>` : "";
   const long = lines > 24;
   const tabs = preview ? `<button type="button" class="code-tab on" data-code-act="code">Code</button><button type="button" class="code-tab" data-code-act="preview">${svg ? "Picture" : "Preview"}</button>` : "";
   // Colored as it's written too, however long (highlight.js): a long reply is drawn
@@ -2710,27 +2710,32 @@ function markLaterPages(msgs) {
     for (const p of pagesWritten(msgs[i])) later.add(p.path.toLowerCase());
   }
 }
-// A message that brought the web into the chat: results searched for it (web_chat.go), or an
-// engine's own web_search and read_url. From then on a page a reply writes isn't shown by
-// itself, since what a page said may have steered it (web_guard.go): Show it shows it as before.
+// What a message brought into the chat that may have steered its model: "web" for results searched for it
+// (web_chat.go), or what a tool of its own had from there; "files" for a file from outside the chat's
+// folder; "" for nothing. From then on a page a reply writes isn't shown by itself (web_guard.go): Show it
+// shows it as before.
 function readsWeb(m) {
-  if (!m) return false;
-  if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return true;
-  return (m.rounds || []).some((r) => (r.calls || []).some((c) => c && (!c.error && (c.name === "web_search" || c.name === "read_url" || c.name === "download_file")
-    || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))));
+  if (!m) return "";
+  if ((m.doc_hits || []).some((h) => h && h.collection === "web")) return "web";
+  const calls = (m.rounds || []).flatMap((r) => (r && r.calls) || []).filter(Boolean);
+  if (calls.some((c) => !c.error && (c.name === "web_search" || c.name === "read_url" || c.name === "download_file")
+    || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))) return "web";
+  return calls.some((c) => c.past) ? "files" : "";
 }
 function markHeldPages(msgs) {
-  let seen = false;
-  for (const m of msgs) { seen = seen || readsWeb(m); m._held = seen; }
+  let seen = "";
+  for (const m of msgs) { seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = seen; }
 }
-const HELD_TIP = "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
-function pagesHTML(m, held = false) {
+const heldTip = (held) => held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
+  : "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
+const heldBy = (held) => held === "files" ? "this chat has read files from outside its folder" : "this chat has read the web";
+function pagesHTML(m, held = "") {
   if (m.status === "pending") return ""; // shown once the reply is done with it
   const later = m._pagesLater || new Set();
   return pagesWritten(m).map((p) => {
     const again = later.has(p.path.toLowerCase()), ask = again || held;
-    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : held ? ": this chat has read the web, so it's shown when you ask" : ""}`;
-    const tip = held ? ` title="${esc(HELD_TIP)}"` : "";
+    const what = `${p.wrote ? "The page it wrote" : "The page it changed"}, from this chat's folder${again ? ": a later reply changed it again" : held ? `: ${heldBy(held)}, so it's shown when you ask` : ""}`;
+    const tip = held ? ` title="${esc(heldTip(held))}"` : "";
     return `<div class="pagefile" data-preview="${ask ? "manual" : "auto"}" data-page-path="${esc(p.path)}">
 <div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;
   }).join("");
@@ -3790,11 +3795,12 @@ function fillAssistant(el, m) {
 }
 
 const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || []).length}|${(m.pictures || []).map((p) => p.state[0] + (p.sum || "").slice(0, 8)).join("")}`;
-// Whether this reply's pages wait for a click: it, or a message before it, brought the web in.
+// Whether this reply's pages wait for a click, and why: it, or a message before it, brought in the web, or a
+// file from past the chat's folder.
 function afterWeb(el, m) {
-  if (m && (m._held || readsWeb(m))) return true;
-  for (let p = el && el.previousElementSibling; p; p = p.previousElementSibling) if (p._m && readsWeb(p._m)) return true;
-  return false;
+  let why = m ? readsWeb(m) || m._held || "" : "";
+  for (let p = el && el.previousElementSibling; p && why !== "web"; p = p.previousElementSibling) if (p._m) why = readsWeb(p._m) || why;
+  return why;
 }
 // md()'s choices for a finished reply: Edit on its code, and the code the model wrote
 // where you've changed it (a reply's place in the chat is how a change is saved).
@@ -4357,7 +4363,7 @@ function fillPageCheck(el, m) {
     box.innerHTML = `<span class="led brick"></span><span>Chimera played the page it wrote in a hidden Chrome${secs}, and it broke: ${esc(probs[0] || "")}${probs.length > 1 ? `<span class="pt-more">${probs.slice(1).map((p) => `<span>${esc(p)}</span>`).join("")}</span>` : ""}<span class="pt-what">${esc(pc.played || "")}</span><button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button></span>`;
   }
   if (pc.held && (pc.kept || []).length) {
-    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what" title="${esc(HELD_TIP)}">This chat has read the web, so it was played reaching only its folder and code libraries: kept from ${esc(listWords(pc.kept))}.</span>`;
+    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what" title="${esc(heldTip(pc.held_for))}">${heldBy(pc.held_for).replace("this", "This")}, so it was played reaching only its folder and code libraries: kept from ${esc(listWords(pc.kept))}.</span>`;
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
   }
   if (m.as_written) {

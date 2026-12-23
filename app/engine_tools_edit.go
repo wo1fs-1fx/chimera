@@ -189,7 +189,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + askName(filepath.Base(outside))})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + thisFile})
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
 		}

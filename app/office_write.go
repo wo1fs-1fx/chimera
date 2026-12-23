@@ -141,7 +141,7 @@ func (m *docMaker) readPicture(to string) *docPic {
 	if m.ts == nil {
 		return &docPic{why: "there's no such file"}
 	}
-	pl, err := m.ts.reach(m.ctx, to, wants{kind: "read", does: "put " + askName(path.Base(tidyPath(to))) + " in a document"})
+	pl, err := m.ts.reach(m.ctx, to, wants{kind: "read", does: "put " + thisFile + " in a document"})
 	if err != nil {
 		return &docPic{why: strings.TrimSuffix(lowerFirst(err.Error()), ".") + "."}
 	}

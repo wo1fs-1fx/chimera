@@ -421,6 +421,9 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	if online {
 		ts.webSeen = true
 	}
+	if c.at.outside || len(c.reads) > 0 {
+		ts.sawPast()
+	}
 	secs := time.Since(run.began).Seconds()
 	if how == cmdEnded && !run.ended.IsZero() {
 		secs = run.ended.Sub(run.began).Seconds()
