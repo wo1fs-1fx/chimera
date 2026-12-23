@@ -203,7 +203,7 @@ class Side:
             if not line.startswith('data: '): continue
             ev = json.loads(line[6:])
             chat = chat or ev.get('session_id') or ev.get('session') or ''
-            if not kinds or kinds[-1] != ev['type']: kinds.append(ev['type'])
+            if ev['type'] != 'room' and (not kinds or kinds[-1] != ev['type']): kinds.append(ev['type'])  # (that one may come before anybody listens)
             if stop and ev['type'] in ('delta', 'token', 'text', 'content') or stop and ev.get('content'):
                 n += 1
                 if n == 3: self.post(f"/api/chat/{ev.get('gen_id') or gen}/cancel")
