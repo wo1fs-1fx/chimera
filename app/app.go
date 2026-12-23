@@ -60,7 +60,6 @@ type App struct {
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
-	own           ownWindow      // its own window on Linux (linux_window.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 
 	muxOnce sync.Once
@@ -78,6 +77,7 @@ type App struct {
 	// This process as the one that runs here (instance.go, shell.go, resume.go, work.go).
 	holdsFolder  bool         // it holds the data folder's lock and writes running.json (main does; tests don't)
 	shell        *shellLine   // the window program that started it, if one did
+	own          ownWindow    // the one on Linux, which runs beside it (linux_window.go)
 	resume       *resumeState // what the copy it took the place of was doing
 	runMu        sync.Mutex
 	runNote      runFile      // running.json as last written

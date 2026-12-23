@@ -1,17 +1,17 @@
 // window.js: what the page says about Chimera's own window on a Linux computer (linux_window.go), and the packages it
 // needs there. On a phone and on other systems nothing here does anything.
-// Loaded after app.js and phone.js, whose helpers it uses (api, esc, setHTML; html.remote).
+// Loaded after app.js, whose helpers it uses (api, esc, setHTML).
 
 // Under "Open in its own window" in Settings, seen in a browser: that Chimera has one, or which package gives it one.
 // In that window itself the line stays as it is.
 (function () {
   const box = document.querySelector('[data-setting="app_window"]');
   const line = box && box.closest(".row").nextElementSibling;
-  if (!line || window.chimeraApp || document.documentElement.classList.contains("remote")) return;
+  if (!line || window.chimeraApp) return;
   const plain = line.innerHTML;
   // Each time it comes into sight: the package may have been installed since.
   new IntersectionObserver(async (seen) => {
-    if (!seen.some((e) => e.isIntersecting)) return;
+    if (!seen.some((e) => e.isIntersecting) || document.documentElement.classList.contains("remote")) return; // (remote: a phone, phone.js)
     let w;
     try { w = await api("GET", "/api/window"); } catch { return; } // it asks again the next time
     if (w.os !== "linux") return;

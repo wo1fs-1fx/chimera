@@ -7,7 +7,7 @@ const page = web("index.html"), app = web("app.js");
 const escLine = app.split("\n").find((l) => l.startsWith("const esc = "));
 const plain = (page.match(/data-setting="app_window"><\/label>\s*<p class="fine">(.*?)<\/p>/) || [])[1];
 if (!escLine || !plain) throw new Error("index.html or app.js has moved: the setting, or esc, isn't where this check looks");
-if (page.indexOf('src="window.js"') < page.indexOf('src="phone.js"')) throw new Error("window.js loads before phone.js, which says whether this is a phone");
+if (page.indexOf('src="window.js"') < page.indexOf('src="app.js"')) throw new Error("window.js loads before app.js, whose helpers it uses");
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
