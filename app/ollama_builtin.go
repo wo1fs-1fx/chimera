@@ -102,6 +102,7 @@ type builtinOllama struct {
 	getting  string      // what that turn is at: "download", "unpack", or ""
 	plan     ollamaPlan  // as last looked
 	misses   int         // looks in a row that found nothing answering
+	downAt   time.Time   // the first of them
 	ended    []time.Time // lately: ends nobody asked for, and starts that failed
 	fetched  int         // downloads that failed in a row
 	next     time.Time   // it isn't started by itself before then
@@ -220,7 +221,9 @@ func (b *builtinOllama) tend() {
 	b.mu.Lock()
 	p, busy, quitting := b.proc, b.turn != nil, b.quitting
 	if up {
-		b.misses, b.theirs, b.gaveWay = 0, p == nil, time.Time{}
+		b.misses, b.downAt, b.theirs, b.gaveWay = 0, time.Time{}, p == nil, time.Time{}
+	} else if b.downAt.IsZero() {
+		b.downAt = time.Now()
 	}
 	b.mu.Unlock()
 	switch {
@@ -240,7 +243,7 @@ func (b *builtinOllama) missing() {
 	}
 	b.mu.Lock()
 	b.misses++
-	misses, next, theirs, gaveWay := b.misses, b.next, b.theirs, b.gaveWay
+	misses, next, theirs, gaveWay, since := b.misses, b.next, b.theirs, b.gaveWay, time.Since(b.downAt)
 	b.mu.Unlock()
 	if time.Now().Before(next) || plan == ollamaFetch && b.declined() {
 		return
@@ -254,7 +257,6 @@ func (b *builtinOllama) missing() {
 	// Ollama's own app is running but its server isn't: it starts that again itself within a second
 	// or so, and has the port to itself for that.
 	if theirs || !gaveWay.IsZero() {
-		since := time.Duration(misses) * lookWhenDown
 		if !gaveWay.IsZero() {
 			since = time.Since(gaveWay)
 		}
@@ -292,6 +294,16 @@ func (b *builtinOllama) mind(p *ownServer) {
 			time.AfterFunc(d, b.mon.Kick)
 		}
 	}
+}
+
+// downFor is how long no Ollama has answered: 0 while one does.
+func (b *builtinOllama) downFor() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.downAt.IsZero() {
+		return 0
+	}
+	return time.Since(b.downAt)
 }
 
 // ---------- one start at a time ----------

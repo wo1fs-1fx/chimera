@@ -33,7 +33,7 @@ const words = (h) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 const show = (o) => {
   S.ollama = { models: [], ...o };
   lib.renderOllama(); lib.renderSetupGate(); lib.renderOwned();
-  return { box: words(els["#ollama-status"].html), act: els["#ollama-actions"].html, card: words(els["#su-ollama"].html), cardHTML: els["#su-ollama"].html, list: words(els["#owned"].html), which: els["#ollama-which"].textContent };
+  return { box: words(els["#ollama-status"].html), act: els["#ollama-actions"].html, card: words(els["#su-ollama"].html), cardHTML: els["#su-ollama"].html, list: words(els["#owned"].html), which: els["#ollama-which"].html };
 };
 const total = 1678084821;
 

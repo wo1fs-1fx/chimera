@@ -327,7 +327,7 @@ function renderOllama() {
   }
   setHTML($("#ollama-status"), `<p class="ollama-status">${status}</p>` + (sub ? `<p class="ollama-sub">${esc(sub)}</p>` : ""));
   setHTML($("#ollama-actions"), buttons);
-  $("#ollama-which").textContent = o.status === "running" ? `Running now: version ${o.version || "?"}, ${o.ours ? "started by Chimera" : "started outside Chimera"}.` : "";
+  setHTML($("#ollama-which"), o.status === "running" ? esc(`Running now: version ${o.version || "?"}, started ${o.ours ? "by" : "outside"} Chimera.`) : "");
 }
 
 async function toggleLending() {
@@ -953,7 +953,7 @@ function renderBuilds() {
 const bench = { running: null };
 function renderInstalled() {
   const o = S.ollama, box = $("#installed");
-  if (o.status !== "running") { $("#installed-note").textContent = ""; setHTML(box, `<p class="blank">Start Ollama to see your models.</p>`); return; }
+  if (o.status !== "running") { $("#installed-note").textContent = ""; setHTML(box, `<p class="blank">${ollamaWords() || "Start Ollama to see your models."}</p>`); return; }
   if (!o.models.length) { $("#installed-note").textContent = ""; setHTML(box, `<p class="blank">Nothing yet. Download a recommended model.</p>`); return; }
   const total = o.models.reduce((a, m) => a + m.size, 0);
   $("#installed-note").textContent = `${plural(o.models.length, "model")}, ${fmtGB(total)} on disk`;

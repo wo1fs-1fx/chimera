@@ -1607,9 +1607,19 @@ func TestOllamaIsLookedAtLessWhenNothingHappens(t *testing.T) {
 	o := newOwnOllamaApp(t)
 	idle := func() { ollamaUse.last.Store(time.Now().Add(-time.Hour).UnixNano()) }
 	idle()
-	if d := o.ollama.nextLook(); d != lookWhenDown {
+	if d := o.ollama.nextLook(); d != lookWhenBusy {
 		t.Errorf("none answers: %s", d)
 	}
+	o.b.downAt = time.Now().Add(-time.Hour)
+	if d := o.ollama.nextLook(); d != lookWhenUnseen {
+		t.Errorf("none has answered for an hour, and nobody looks: %s", d)
+	}
+	page := o.subscribe()
+	if d := o.ollama.nextLook(); d != lookWhenBusy {
+		t.Errorf("none has answered for an hour, and someone may be opening it: %s", d)
+	}
+	o.unsubscribe(page)
+	<-o.ollama.kick // the page's
 	srv := httptest.NewServer(fakeOllamaAnswers("0.40.21", "tiny:1b"))
 	defer srv.Close()
 	o.ollama.SetURL(srv.URL)
@@ -1650,7 +1660,7 @@ func TestOllamaIsLookedAtLessWhenNothingHappens(t *testing.T) {
 	if n := ollamaUse.now.Load(); n != 0 {
 		t.Errorf("%d requests still counted", n)
 	}
-	if d := o.ollama.nextLook(); d != lookWhenDown {
+	if d := o.ollama.nextLook(); d != lookWhenBusy {
 		t.Errorf("just used: %s", d)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
