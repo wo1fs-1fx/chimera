@@ -498,7 +498,7 @@ func TestARepliesNotesAllStay(t *testing.T) {
 	waitSaved(t, a, g3)
 	sess, _ = a.sessions.Get(g2.sessionID)
 	if r := sess.Messages[3]; !r.Cut || r.Note != "Fake Flash couldn't see this chat's pictures in this reply: its vision projector isn't at "+proj+" (is the drive plugged in?). A line saying so went in their place. "+
-		"Fake Flash ran out of room before it answered: its tool calls filled the room this reply had. Raise Context under the message box, or ask it to go on." {
+		"Fake Flash ran out of room before it answered: its tool calls filled the room this reply had. Give it a bigger window (Session → Context), or ask it to go on." {
 		t.Fatalf("the pictures' note and the room's: cut %v, %q", r.Cut, r.Note)
 	}
 
