@@ -673,6 +673,7 @@ func TestWhatACallLeftBehindGoes(t *testing.T) {
 		}
 	}
 	a.apps.Start()
+	a.apps.lookSoon(5 * time.Second)
 	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-1")); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
