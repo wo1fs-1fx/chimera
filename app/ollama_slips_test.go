@@ -338,7 +338,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.md": "Wifi password: harbor-lamp-42\n"})
-	o.next(says("I don't have access to your wifi password."), callsTool("search_files", `{"text": "wifi"}`), says("It's harbor-lamp-42."))
+	o.next(toolsSay("I don't have access to your wifi password."), callsTool("search_files", `{"text": "wifi"}`), toolsSay("It's harbor-lamp-42."))
 	_, reply := send(chatReq{Message: "What's the wifi password?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
 	reqs, _, _ := o.got()
 	if len(reqs) != 3 || reply.Content != "It's harbor-lamp-42." || reply.Note != "" || len(reply.Rounds) != 2 ||
@@ -351,7 +351,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		t.Errorf("how it was told: %s", mustJSON(m[len(m)-2:]))
 	}
 	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
-	o.next(says("I can't look up the weather."), says("I can't look up the weather, since this chat is off the web."), says("not asked for"))
+	o.next(toolsSay("I can't look up the weather."), toolsSay("I can't look up the weather, since this chat is off the web."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
 	reqs, _, left := o.got()
 	m = msgsOf(reqs[1])
@@ -359,7 +359,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		t.Errorf("off the web: %d left, %q, %s", left, last, mustJSON(reply))
 	}
 	// A chat without its tools has its answer as it is.
-	o.next(says("I don't have access to your files."), says("not asked for"))
+	o.next(toolsSay("I don't have access to your files."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's in my files?", Model: "tiny:4b", Here: true})
 	if _, _, left = o.got(); left != 1 || reply.Content != "I don't have access to your files." || len(reply.Rounds) != 0 {
 		t.Errorf("without tools: %d left, %s", left, mustJSON(reply))
@@ -453,8 +453,8 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"list.md": "- [ ] milk\n", "letter.txt": "Dear Mr Lane,\n"})
 	ask := chatReq{Message: "Tick off milk on my list.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
-	o.next(callsTool("read_file", `{"path": "list.md"}`), says("I found your list and ticked off milk."),
-		callsTool("edit_file", `{"path": "list.md", "old_string": "- [ ] milk", "new_string": "- [x] milk"}`), says("Milk is ticked off now."))
+	o.next(callsTool("read_file", `{"path": "list.md"}`), toolsSay("I found your list and ticked off milk."),
+		callsTool("edit_file", `{"path": "list.md", "old_string": "- [ ] milk", "new_string": "- [x] milk"}`), toolsSay("Milk is ticked off now."))
 	sess, reply := send(ask)
 	reqs, _, left := o.got()
 	if left != 0 || reply.Content != "Milk is ticked off now." || reply.Note != "" || len(reply.Rounds) != 3 || reply.Rounds[1].Text != "I found your list and ticked off milk." {
@@ -469,7 +469,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 	}
 	// It says so again: the person is told, and it isn't asked a third time.
 	ask.Message = "Rename letter.txt to letter-final.txt"
-	o.next(callsTool("read_file", `{"path": "letter.txt"}`), says("The file has been renamed to letter-final.txt."), says("The file has been renamed."), says("not asked for"))
+	o.next(callsTool("read_file", `{"path": "letter.txt"}`), toolsSay("The file has been renamed to letter-final.txt."), toolsSay("The file has been renamed."), toolsSay("not asked for"))
 	_, reply = send(ask)
 	reqs, _, left = o.got()
 	m = msgsOf(reqs[2])
@@ -479,7 +479,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		t.Errorf("%d left, the note %q, asked %q", left, reply.Note, last)
 	}
 	ask.Message = "Make todo.txt"
-	o.next(callsTool("write_file", `{"path": "todo.txt", "content": "call mum"}`), says("I created a file called todo.txt."))
+	o.next(callsTool("write_file", `{"path": "todo.txt", "content": "call mum"}`), toolsSay("I created a file called todo.txt."))
 	if _, reply = send(ask); reply.Note != "" || len(reply.Rounds) != 1 {
 		t.Errorf("one that did: %s", mustJSON(reply))
 	}
