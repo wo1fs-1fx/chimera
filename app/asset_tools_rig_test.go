@@ -450,7 +450,9 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 	}
 	var ids []string
 	for _, v := range r.app.assetTools.Views() {
-		ids = append(ids, v.ID)
+		if v.ID != "edit" && v.ID != "songs" { // (asset_tools_songs_test.go has those two on a PC)
+			ids = append(ids, v.ID)
+		}
 		if v.Where != "this PC" || v.State == "unsupported" {
 			t.Errorf("%s on a Linux PC: %+v", v.ID, v)
 		}
