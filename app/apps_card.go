@@ -112,6 +112,11 @@ type appAction struct {
 	Next    string          `json:"next"` // said after it worked
 }
 
+// lasts says whether what it does stays, however its program ends.
+func (a *appAction) lasts() bool {
+	return slices.Contains([]string{appChanges, appOpens, appSends}, a.Effect)
+}
+
 // appAnswer says how what the program prints is read.
 type appAnswer struct {
 	Kind  string                       `json:"kind"`  // json (the default) or text

@@ -432,6 +432,43 @@ func TestWhereAChangeGoes(t *testing.T) {
 	if why := p.room(); !strings.HasPrefix(why, "there isn't room for it, with ") {
 		t.Errorf("room: %q", why)
 	}
+	if p.steps[0].bytes = max(diskFreeBytes(b.home)-1<<20, 1); !strings.HasSuffix(p.room(), " free on that disk: the last 500 MB stays free, so that the computer goes on working.") {
+		t.Errorf("room there is, but for what the computer keeps: %q", p.room())
+	}
+}
+
+// "Put it on my stick": a disk is never given whole, so each thing's own place at its top is asked about, in one
+// question. The same goes for the home folder.
+func TestAThingGoesToADisksTop(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macDisks is a Mac's")
+	}
+	b := newDeskBench(t)
+	was := macDisks
+	macDisks = filepath.Join(b.home, "Volumes")
+	t.Cleanup(func() { macDisks = was })
+	b.put("Volumes/USB/plan.txt", "another plan")
+	b.put("Documents/Set/a.txt", "a")
+	do := func(changes, title string) {
+		t.Helper()
+		res, _, bad, asked := b.call("organize_files", strings.ReplaceAll(`{"changes": [`+changes+`]}`, "@", macDisks+"/USB"))
+		if bad || len(asked) != 1 || asked[0].Title != title || asked[0].Chat != "" && len(asked[0].List) == 0 {
+			t.Errorf("%s: asked %d, %+v: %s", changes, len(asked), asked, res)
+		}
+	}
+	do(`{"do": "copy", "path": "~/Documents/plan.txt", "to": "@/"}`, "Copy plan.txt to USB?")
+	do(`{"do": "copy", "path": "~/Documents/Set", "to": "@"}`, "Copy Set to USB?")
+	do(`{"do": "zip", "path": "~/Documents/Set", "to": "@"}`, "Zip Set?")
+	do(`{"do": "move", "path": "~/Downloads/lease.txt", "to": "~/"}`, "Move lease.txt to your home folder?")
+	b.have("Volumes/USB", "Set.zip", "Set/a.txt", "plan 2.txt", "plan.txt")
+	do(`{"do": "unzip", "path": "@/Set.zip", "to": "@/"}`, "Unzip Set.zip?")
+	do(`{"do": "copy", "path": "~/Documents/p*.txt", "to": "@"}, {"do": "copy", "path": "~/todo.txt", "to": "@"}`, "Change 2 things in Documents, Volumes and your home folder?") // (these disks are in the home folder)
+	if b.read("Volumes/USB/plan.txt") != "another plan" || b.read("Volumes/USB/Set 2/a.txt") != "a" || b.read("Volumes/USB/todo.txt") != "milk\n" || b.read("lease.txt") == "" {
+		t.Error("what's there now isn't what was asked for")
+	}
+	if res, _, bad, asked := b.call("organize_files", `{"changes": [{"do": "copy", "path": "~/Documents/plan.txt", "to": "/"}]}`); !bad || len(asked) != 0 || !strings.Contains(res, "would be at the top of the disk") {
+		t.Errorf("this computer's own disk: asked %d: %s", len(asked), res)
+	}
 }
 
 // A file the model wrote is still its own by another name.
@@ -672,6 +709,24 @@ func TestUndoingWhatWasSorted(t *testing.T) {
 	if k := b.kept(); k[len(k)-1].What != "Undid: renamed 1" {
 		t.Fatalf("what's kept: %+v", k[len(k)-1])
 	}
+	// One that put nothing back isn't undone: it can be tried again once what was in the way has gone.
+	b.organize(`[{"do": "rename", "path": "a.txt", "to": "z.txt"}]`)
+	id = b.ts.lastUndo
+	b.put(chat+"a.txt", "in the way")
+	res, shown, bad, _ := b.organize(`[{"do": "undo"}]`)
+	if want := "Nothing was put back. Not put back: "; !bad || !strings.HasPrefix(res, want) || strings.Contains(res, "Undone") || !strings.HasPrefix(shown, "Couldn't undo the last change: nothing was put back.") {
+		t.Fatalf("nothing put back: %s | %s", res, shown)
+	}
+	if code, out = post(id); code != 200 || out["back"] != float64(0) || out["left"] != float64(1) {
+		t.Fatalf("nothing put back, by the button: %d %v", code, out)
+	}
+	if open, gone := b.a.undos().state(); !slices.Contains(open, id) || slices.Contains(gone, id) {
+		t.Fatal("it counts as undone")
+	}
+	os.Remove(filepath.Join(b.folder, "a.txt"))
+	if code, out = post(id); code != 200 || out["back"] != float64(1) || b.read(chat+"a.txt") != "a.txt" {
+		t.Fatalf("tried again: %d %v", code, out)
+	}
 	first := ""
 	for i := range undoKept + 1 {
 		b.organize(fmt.Sprintf(`[{"do": "new_folder", "path": "n%d"}]`, i))
@@ -820,6 +875,12 @@ func TestSortingToAnotherDisk(t *testing.T) {
 	os.WriteFile(filepath.Join(src, "in", "a.txt"), []byte("hello"), 0o600)
 	if !otherDevice(src, filepath.Join(mnt, "x")) || otherDevice(src, filepath.Join(dir, "y", "z")) {
 		t.Fatal("which disk they're on")
+	}
+	for n, fits := range map[int64]bool{1 << 20: true, 1 << 30: false} { // a stick is the person's to fill
+		p := &filePlan{steps: []fileStep{{do: "move", to: filepath.Join(mnt, "x"), bytes: n}}}
+		if why := p.room(); (why == "") != fits || strings.Contains(why, "stays free") {
+			t.Errorf("%d bytes on a small disk: %q", n, why)
+		}
 	}
 	if err := moveThing(context.Background(), src, filepath.Join(mnt, "stuff")); err != nil {
 		t.Fatal(err)

@@ -218,6 +218,7 @@ func (a *App) reminderRoutes(mux *http.ServeMux) {
 
 var (
 	inWords   = regexp.MustCompile(`^(?:in\s+)?(\d+(?:[.,]\d+)?|an?|half an?|a quarter of an)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\b\s*(?:and\s+|,\s*)?`)
+	inClock   = regexp.MustCompile(`^in (\d)[:h](\d{2})(?: ?h(?:ours?|rs?)?)?$`) // "in 1h30": a while, not half past one
 	isoDay    = regexp.MustCompile(`\b(\d{4})-(\d{1,2})-(\d{1,2})\b`)
 	monthDay  = regexp.MustCompile(`\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?)(?:,?\s+(\d{4}))?\b`)
 	nearDay   = regexp.MustCompile(`\b(today|tomorrow|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|sat(?:urday)?)\b`)
@@ -241,7 +242,7 @@ func parseWhen(s string, now time.Time) (time.Time, error) {
 		}
 	}
 	s = strings.NewReplacer("a.m.", "am", "p.m.", "pm", "a.m", "am", "p.m", "pm").Replace(s)
-	if d, ok := howLong(s); ok {
+	if d, ok := howLong(inClock.ReplaceAllString(s, "in $1 h $2 m")); ok {
 		return checkWhen(now.Add(d), now)
 	}
 	take := func(re *regexp.Regexp) []string { // finds it and cuts it out
@@ -364,7 +365,7 @@ func checkWhen(t, now time.Time) (time.Time, error) {
 	case !t.After(now):
 		return t, fmt.Errorf("That's past already: it's %s now. %w", now.Format("Monday, January 2, 3:04 PM"), errWhen)
 	case t.Sub(now) > reminderAhead:
-		return t, errors.New("A reminder can be a year ahead at most.")
+		return t, errors.New("A reminder can be a year ahead at most")
 	}
 	return t, nil
 }

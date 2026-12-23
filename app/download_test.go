@@ -433,6 +433,9 @@ func TestWhatAFileIs(t *testing.T) {
 		"table.csv":         {"a,b\n1,2\n", "a table (CSV)", false},
 		"movie.scr":         {"text", "a file that can run", true},
 		"go.webloc":         {"<?xml version", "a link that opens by itself", true},
+		"screen.vncloc":     {"<?xml version", "a link to another computer", true},
+		"old.term":          {"<?xml version", "a file that can run", true}, // Terminal's, as .terminal is: it can hold a command
+		"disk.asif":         {"shdw", "a disk image", true},
 		"wifi.mobileconfig": {"<?xml version", "settings for a Mac or an iPhone", true},
 		"model.gguf":        {"GGUF\x03\x00\x00\x00\x00\x01", "a model", false},
 		"data.bin":          {"\x00\x01\x02", "a file that can run", true},
@@ -440,6 +443,19 @@ func TestWhatAFileIs(t *testing.T) {
 		kind, _, runs := whatItIs(name, "", []byte(c.head))
 		if kind != c.kind || runs != c.runs {
 			t.Errorf("%s: %s (runs %v), want %s (%v)", name, kind, runs, c.kind, c.runs)
+		}
+	}
+}
+
+// A site whose name only looks plain is said as a file from it is asked about, wherever its link leads on to.
+func TestADownloadFromALookAlike(t *testing.T) {
+	b := newDeskBench(t)
+	for from, want := range map[string]int{"https://example.com/a.pdf": 0, "https://аррӏе.example/a.pdf": 1} {
+		var asked []Ask
+		b.during = func(a Ask) { asked = append(asked, a) }
+		_, _ = b.ts.askDownload(context.Background(), linkFile{link: "https://example.com/a.pdf", from: from, kind: "a PDF", size: 10}, "a.pdf")
+		if len(asked) != 1 || strings.Count(strings.Join(asked[0].Lines, "\n"), "isn't written in plain letters") != want {
+			t.Errorf("%s: %+v", from, asked)
 		}
 	}
 }
@@ -459,6 +475,16 @@ func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("run_script", `{"path":"tool.py"}`); !bad || !strings.Contains(res, "was saved from the web") {
 		t.Errorf("run_script: %s", res)
+	}
+	if canFence() {
+		for line, times := range map[string]int{"sh tool.py": 0, "cd . && FOO=1 ./tool.py --now": 0, "python3 -u tool.py": 0, "cat tool.py": 1} { // what never runs isn't asked about
+			if res, _, bad, asked := b.call("run_command", `{"command":"`+line+`"}`); !bad || len(asked) != times || !strings.Contains(res, "`tool.py` was saved from the web and can run, so no command may read or run it") || strings.Contains(res, "Something was refused") {
+				t.Errorf("%s: asked %d: %s", line, len(asked), res)
+			}
+		}
+		if res, _, bad, asked := b.call("run_command", `{"command":"echo python3 tool.py"}`); bad || len(asked) != 1 || !strings.Contains(res, "python3 tool.py") {
+			t.Errorf("one that only says its name: asked %d: %s", len(asked), res)
+		}
 	}
 	// Whatever its server calls it, it's one when it's saved as one.
 	if res, _, bad, asked := b.fetchIt(site.URL+"/words.txt", "set-up.sh"); bad || !strings.Contains(res, "a file that can run") || len(asked) != 1 || asked[0].Chat != "" || !isSavedProgram(b.a.dataDir, filepath.Join(b.folder, "set-up.sh")) {

@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -160,7 +159,7 @@ func unescapeCode(code string) string {
 var quotedName = regexp.MustCompile(`['"]([^'"]+)['"]`)
 
 // codeHint is how to put a script's error right, for what models meet most: a file by a path that isn't there where
-// scripts run, and a module nobody installed. files are those in the copy the script ran in.
+// scripts run (a module nobody installed: scriptHints). files are those in the copy the script ran in.
 func codeHint(e pyError, files map[string]runStamp) string {
 	m := quotedName.FindStringSubmatch(e.Msg)
 	if m == nil {
@@ -179,12 +178,6 @@ func codeHint(e pyError, files map[string]runStamp) string {
 			return "A script runs in this chat's folder, so open it as " + strings.Join(here[:min(len(here), 3)], " or ") + "."
 		}
 		return "A script only sees this chat's folder, and no file there has that name. Read a file from elsewhere with read_file, and put what you need of it in the code."
-	case "ModuleNotFoundError":
-		with := "Python's own modules"
-		if strings.HasPrefix(m[1], "pandas") || strings.HasPrefix(m[1], "numpy") {
-			with += ", like csv for a table"
-		}
-		return fmt.Sprintf("%s isn't installed here and can't be added: use %s.", m[1], with)
 	}
 	return ""
 }

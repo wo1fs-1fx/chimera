@@ -124,6 +124,7 @@ func (c *appCall) inTurn(ctx context.Context, a *appAction) (said appSaid, ok bo
 		return said, false
 	}
 	defer leave()
+	c.ts.stays = c.ts.stays || a.lasts()
 	return c.do(ctx, a), true
 }
 

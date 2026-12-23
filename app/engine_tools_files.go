@@ -416,7 +416,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	if change {
 		kind = "change"
 	}
-	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, into: p.into, ask: func(Grant, Ask) (string, error) { return "", nil }}) // its needs are added with its step (keep)
+	pl, err := ts.past(ctx, away, wants{kind: kind, dir: true, make: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // its needs are added with its step (keep)
 	if err != nil {
 		l := &notDone{why: err.Error()}
 		if strings.Contains(l.why, "can't be opened") {
@@ -427,7 +427,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	return pl.full, pl.name, true, nil
 }
 
-// goesTo is at for where a change goes. That may be a disk's top or a link to a folder: they stay as they are.
+// goesTo is at for where a change goes: that may be a link to a folder, which stays as it is.
 func (p *filePlan) goesTo(ctx context.Context, given string) (full, name string, out bool, err error) {
 	p.into = true
 	defer func() { p.into = false }()
@@ -846,6 +846,9 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 			return p.placeOf(ctx, filepath.Join(filepath.Dir(from), stem), true)
 		}
 		given := p.homeOrBeside(a, s, tidyPath(a.to))
+		if p.atTop(given) {
+			return p.at(ctx, given+"/"+stem, true)
+		}
 		if full, name, out, err = p.goesTo(ctx, given); err != nil {
 			return
 		}
@@ -884,6 +887,13 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		return
 	}
 	given = p.homeOrBeside(a, s, given)
+	if a.do != "rename" && p.atTop(given) {
+		base := filepath.Base(from)
+		if a.do == "zip" {
+			base = strings.TrimSuffix(base, filepath.Ext(base)) + ".zip"
+		}
+		return p.at(ctx, given+"/"+base, true)
+	}
 	if a.do == "zip" && !into && archiveKind(given) != ".zip" {
 		if f, _, _, err := p.goesTo(ctx, given); err != nil || !p.isDir(f) {
 			given += ".zip"
@@ -908,6 +918,13 @@ func (p *filePlan) goal(ctx context.Context, a fileAsk, s *fileStep, disk string
 		}
 	}
 	return
+}
+
+// atTop says whether something is to go to a disk's top or right into the home folder ("onto the stick"). Neither
+// is given whole, so it's its own place there that's asked about.
+func (p *filePlan) atTop(given string) bool {
+	full := fullPath(given)
+	return full != "" && (diskTop(full) || foldPath(full) == foldPath(homeDir())) && p.isDir(full)
 }
 
 // homeOrBeside reads a place given without its whole path for a thing that's past the chat's folder. What's there
@@ -1211,11 +1228,25 @@ func (p *filePlan) room() string {
 		disks[i].need += s.bytes
 	}
 	for _, d := range disks {
-		if d.need > roomOn(d.at) {
-			return fmt.Sprintf("there isn't room for it, with %s free on that disk.", humanBytes(diskFreeBytes(d.at)))
+		if most, free := mayTake(d.at); free > 0 && d.need > most {
+			why := fmt.Sprintf("there isn't room for it, with %s free on that disk", humanBytes(free))
+			if d.need <= free {
+				why += fmt.Sprintf(": the last %s stays free, so that the computer goes on working", humanBytes(diskKeep))
+			}
+			return why + "."
 		}
 	}
 	return ""
+}
+
+// mayTake is how much may be put on the disk a place is on, and what's free there. This computer's own keeps some
+// of that free; another one, a stick say, is the person's to fill.
+func mayTake(at string) (most, free int64) {
+	free = diskFreeBytes(at)
+	if otherDevice(homeDir(), at) {
+		return free, free
+	}
+	return max(free-diskKeep, 0), free
 }
 
 // ---------- the question ----------
@@ -1783,7 +1814,11 @@ func (p *filePlan) unzip(ctx context.Context, s *fileStep) error {
 		return err
 	}
 	defer out.close()
-	u, err := unpackInto(ctx, archive, out, roomOn(in.dir), func(name string, head []byte) string {
+	most, free := mayTake(in.dir)
+	if free <= 0 { // it doesn't say
+		most = 1 << 40
+	}
+	u, err := unpackInto(ctx, archive, out, most, func(name string, head []byte) string {
 		switch {
 		case p.ts.notesFileRefused(name) != "":
 			return "agents would read it as your notes"

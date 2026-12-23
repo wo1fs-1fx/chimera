@@ -200,8 +200,8 @@ func TestSortingOnRealDisks(t *testing.T) {
 
 	b = newDeskBench(t)
 	at = disk(b, "STICK", "MS-DOS FAT16", "20m", false, photos)
-	if room := roomOn(at); room < 15<<20 || room > 20<<20 {
-		t.Errorf("room for %s on a stick of 20 MB", humanBytes(room))
+	if most, _ := mayTake(at); most < 15<<20 || most > 20<<20 {
+		t.Errorf("room for %s on a stick of 20 MB", humanBytes(most))
 	}
 	b.put("Downloads/in.zip", zipWith(t, inArchive{"in/a.txt", "a", 0o644}))
 	for _, c := range []string{`{"do": "copy", "path": "~/Downloads/lease.txt", "to": "~/Volumes/STICK/"}`, `{"do": "unzip", "path": "~/Downloads/in.zip", "to": "~/Volumes/STICK/in"}`, `{"do": "move", "path": "~/Volumes/STICK/Photos/1.jpg", "to": "~/Pictures/"}`, `{"do": "zip", "path": "~/Volumes/STICK/Photos"}`} {

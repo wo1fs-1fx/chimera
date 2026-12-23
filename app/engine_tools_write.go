@@ -92,7 +92,11 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		}
 		ts.folder, made = folder, folder
 	}
-	to, tell, shown, bad := ts.writeTarget(ctx, p, outside)
+	does := map[string]string{"replace": "write over", "append": "add to"}[mode] // with one that's there (question)
+	if at := strings.ToLower(firmPath(outside)); mode == "create" && firstOf(ts.wrote[at], ts.readFull[at]) != "" {
+		does = "write over" // one it has read or written: it may without saying so
+	}
+	to, tell, shown, bad := ts.writeTarget(ctx, p, outside, firstOf(does, "write")+" "+thisFile)
 	if bad {
 		return tell, shown, true
 	}
@@ -298,11 +302,11 @@ func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
 }
 
 // writeTarget is where write_file writes: in the chat's folder by Save files' rules, or past it (outside, its
-// full path) once the person allows it. bad: it can't, and tell and shown say why.
-func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
+// full path) once the person allows it: does is what the question says of it. bad: it can't, and tell and shown say why.
+func (ts *toolSet) writeTarget(ctx context.Context, p, outside, does string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + thisFile, make: true})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: does, make: true})
 		if err != nil {
 			return to, err.Error(), "Couldn't write `" + pl.name + "`" + whyShown(err), true
 		}
@@ -336,7 +340,7 @@ func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to write
 	shownP = "`" + rel + "`"
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
-		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP, true
+		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP + ": the chat's folder isn't there any more", true
 	}
 	dst, err := saveTarget(root, rel, false)
 	if err == nil && ts.set >= toolSetDesk {

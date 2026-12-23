@@ -216,6 +216,7 @@ func (a *App) Start() {
 	time.AfterFunc(15*time.Second, a.assetTools.UpdateHeads)
 	go a.updates.Start()
 	time.AfterFunc(time.Minute, a.tidyCommandCache)
+	time.AfterFunc(time.Minute, func() { sweepParts(filepath.Join(a.dataDir, "downloads")) }) // half downloads nobody went on with
 	go a.remindLoop()
 	go a.node.membershipLoop()
 	go a.loadLoop()
