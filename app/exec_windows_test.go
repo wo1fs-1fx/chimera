@@ -1,6 +1,11 @@
 package main
 
-import "os"
+import (
+	"errors"
+	"os"
+)
+
+func makeFIFO(string) error { return errors.New("there's no such thing on Windows") }
 
 // programRuns: a program that's gone can't be opened there.
 func programRuns(pid int) bool {

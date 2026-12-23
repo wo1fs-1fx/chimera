@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -267,7 +266,7 @@ func TestLookWhatAScriptLeftIsNotAPicture(t *testing.T) {
 	}{
 		{"a symlink to a hidden file", failing, func(p string) error { return os.Symlink(secret.Name(), p) }, ""},
 		{"a symlink to /dev/zero", failing, func(p string) error { return os.Symlink("/dev/zero", p) }, ""},
-		{"a FIFO", failing, func(p string) error { return syscall.Mkfifo(p, 0o600) }, ""},
+		{"a FIFO", failing, makeFIFO, ""},
 		{"planted bytes", failing, func(p string) error { return os.WriteFile(p, []byte("not a picture"), 0o600) }, ""},
 		{"a sparse terabyte", failing, func(p string) error {
 			f, err := os.Create(p)

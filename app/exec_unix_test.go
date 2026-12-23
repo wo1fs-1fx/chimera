@@ -19,6 +19,8 @@ func groupGone(pgid int) bool { return syscall.Kill(-pgid, 0) != nil }
 
 func programRuns(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
+func makeFIFO(p string) error { return syscall.Mkfifo(p, 0o600) }
+
 // What Chimera starts ends with it, with what that started, and its folder goes; what it ends itself
 // is left to it.
 func TestAWatchdogEndsWhatChimeraStarted(t *testing.T) {
