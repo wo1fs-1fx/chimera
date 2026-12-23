@@ -299,4 +299,10 @@ func TestGrantsAreForTheirOwnFile(t *testing.T) {
 	if json.Unmarshal(b, &back) != nil || len(back) != 1 {
 		t.Fatalf("in the file: %s", b)
 	}
+	// One that can't be taken out of the file would be back with the next start, so it stays listed.
+	os.Chmod(dir, 0o555)
+	defer os.Chmod(dir, 0o755)
+	if err := s.Remove("change", "/a"); !notWritten(err) || len(s.List()) != 1 {
+		t.Fatalf("a disk that doesn't take it: %v, %+v", err, s.List())
+	}
 }

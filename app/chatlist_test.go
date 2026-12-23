@@ -89,6 +89,9 @@ func TestGroupsHoldChatsAndDeletingOneKeepsThem(t *testing.T) {
 	if len(gs) != 2 || gs[0].ID != b.ID || gs[1].Name != "Acme" || !gs[1].Collapsed {
 		t.Fatalf("%+v", gs)
 	}
+	if n := len(st.List()); n != 1 || len(st.cache) != 1 {
+		t.Fatalf("the groups' own file was taken for a chat: %d in the list, %v", n, st.cache)
+	}
 	if err := st.DeleteGroup(a.ID); err != nil {
 		t.Fatal(err)
 	}

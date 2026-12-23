@@ -557,7 +557,7 @@ function renderMine() {
   }
   if (!o.models.length) {
     note(engLent, engs.length);
-    setHTML(box, `${engRows}<p class="blank">No ${engs.length ? "Ollama models" : "models"} yet. Models has picks that fit this computer.</p>`);
+    setHTML(box, `${engRows}<p class="blank">${esc(ollamaAway(o)) || `No ${engs.length ? "Ollama models" : "models"} yet. Models has picks that fit this computer.`}</p>`);
     return;
   }
   const unshared = new Set((set.unshared || []).map(normModel));
@@ -977,7 +977,7 @@ const bench = { running: null };
 function renderInstalled() {
   const o = S.ollama, box = $("#installed");
   if (o.status !== "running") { setText($("#installed-note"), ""); setHTML(box, `<p class="blank">${ollamaWords() || "Start Ollama to see your models."}</p>`); return; }
-  if (!o.models.length) { setText($("#installed-note"), ""); setHTML(box, `<p class="blank">Nothing yet. Download a recommended model.</p>`); return; }
+  if (!o.models.length) { setText($("#installed-note"), ""); setHTML(box, `<p class="blank">${esc(ollamaAway(o)) || "Nothing yet. Download a recommended model."}</p>`); return; }
   const total = o.models.reduce((a, m) => a + m.size, 0);
   setText($("#installed-note"), `${plural(o.models.length, "model")}, ${fmtGB(total)} on disk`);
   setHTML(box, o.models.map((m) => {

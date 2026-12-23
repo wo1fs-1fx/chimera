@@ -11,7 +11,9 @@ import (
 	"flag"
 	"fmt"
 	"image/color"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1690,4 +1692,26 @@ func TestAModelTakenOffAndAddedAgainAtOnce(t *testing.T) {
 	// Left alone, all of it goes.
 	p.Forget(first)
 	soon(t, "its folder to go", func() bool { return !fileExists(p.runHome("m")) })
+}
+
+// A big model whose port another program had as it started has another one: it's asked there, not that program.
+func TestABigModelIsAskedAtThePortItHas(t *testing.T) {
+	a, _ := ssdApp(t)
+	var asked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/slots" {
+			http.NotFound(w, r)
+			return
+		}
+		asked.Add(1)
+		_, _ = w.Write([]byte(`[{"is_processing":true}]`)) // at work, on something of its own
+	}))
+	defer other.Close()
+	addSSD(a, ssdModel{ID: "m", Name: "Big One", First: writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{}), Port: other.Listener.Addr().(*net.TCPAddr).Port, Context: 32768})
+	if final := talk(context.Background(), a, "m", "hello", "", newTalk()); final.Type != "done" {
+		t.Fatalf("%+v", final)
+	}
+	if uses := a.engines.inUse("m"); uses || asked.Load() != 0 {
+		t.Errorf("used by somebody: %v; the other program was asked %d times", uses, asked.Load())
+	}
 }

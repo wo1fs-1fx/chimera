@@ -1058,7 +1058,7 @@ details.think > summary:has(.think-anim:not([hidden]))::before { display: none; 
 .bal .fill { height: 100%; background: var(--silver); }
 .bal.me .fill { background: var(--ice); }
 .bal .bnum { text-align: right; font-weight: 560; }
-.blank { color: var(--lead); padding: 18px 2px; }
+.blank { color: var(--lead); padding: 18px 2px; overflow-wrap: anywhere; }
 
 /* ---------- settings ---------- */
 .settings { columns: 5 400px; column-gap: 18px; } /* as many as fit, five at most: its cards fill the widest window */

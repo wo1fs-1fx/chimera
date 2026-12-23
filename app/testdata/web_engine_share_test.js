@@ -11,6 +11,7 @@ const fn = (name) => {
 };
 const tip = app.match(/^const BY_NAME_TIP = .*;$/m)[0];
 const ladder = app.match(/^const ladderOf = .*;$/m)[0]; // these engines have one window each: no ladder
+const away = app.match(/^const ollamaAway = .*;$/m)[0];
 let checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) throw new Error(what); };
 
@@ -26,7 +27,7 @@ const env = {
   toast: (t, bad) => toasts.push([t, !!bad]),
 };
 const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n");
-const lib = new Function(...Object.keys(env), [writes, tip, ladder, fn("mineEngineHTML"), fn("setEngineShared"), fn("renderMine"), fn("renderEngines")].join("\n")
+const lib = new Function(...Object.keys(env), [writes, tip, ladder, away, fn("mineEngineHTML"), fn("setEngineShared"), fn("renderMine"), fn("renderEngines")].join("\n")
   + "\nreturn { mineEngineHTML, setEngineShared, renderMine, renderEngines };")(...Object.values(env));
 const qwen = { id: "qwen4-35b-q4", name: "Qwen4 35B <4-bit>", status: "stopped", context: 131072, max_tokens: 8192, by_name_only: true };
 const box = (html, what) => { const m = html.match(new RegExp(`<input type="checkbox" data-engine-${what}="qwen4-35b-q4"([^>]*)>`)); return m && { on: / checked/.test(m[1]), off: / disabled/.test(m[1]) }; };

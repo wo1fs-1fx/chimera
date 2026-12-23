@@ -451,7 +451,7 @@ func summaryOf(sess *Session) SessionSummary {
 
 // isChatFile says whether a name in the folder is a chat (not groups.json).
 func isChatFile(name string) bool {
-	return strings.HasSuffix(name, ".json") && validID(strings.TrimSuffix(name, ".json"))
+	return name != "groups.json" && strings.HasSuffix(name, ".json") && validID(strings.TrimSuffix(name, ".json"))
 }
 
 func (s *SessionStore) List() []SessionSummary {

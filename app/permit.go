@@ -260,12 +260,16 @@ func (s *GrantStore) Add(g Grant) error {
 func (s *GrantStore) Remove(kind, what string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := len(s.list)
+	was := slices.Clone(s.list)
 	s.list = slices.DeleteFunc(s.list, func(g Grant) bool { return g.Kind == kind && g.What == what })
-	if len(s.list) == n {
+	if len(s.list) == len(was) {
 		return errors.New("that isn't allowed any more already")
 	}
-	return s.saveLocked()
+	err := s.saveLocked()
+	if err != nil {
+		s.list = was // the file still has it, and it would be back with the next start
+	}
+	return err
 }
 
 func (s *GrantStore) saveLocked() error {
@@ -442,7 +446,13 @@ func (a *App) permitRoutes(mux *http.ServeMux) {
 			err = a.grants.Remove(req.Kind, req.What)
 			a.changed(revGrants)
 		}
-		if err != nil {
+		if err != nil && req.Session != "" {
+			writeNotKept(w, err)
+			return
+		} else if notWritten(err) {
+			writeErr(w, 500, "That couldn't be saved: "+osWords(err)+".")
+			return
+		} else if err != nil {
 			writeErr(w, 404, err.Error())
 			return
 		}

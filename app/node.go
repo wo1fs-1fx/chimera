@@ -642,6 +642,9 @@ func (n *Node) Connect() error {
 	}
 	if len(n.sharedModels()) == 0 && !engines {
 		if len(n.app.ollama.State().Models) == 0 {
+			if away := n.app.ollama.State().Away; away != "" {
+				return fail("The folder your models are in isn't there now (" + away + "). Plug its drive in, then Connect.")
+			}
 			return fail("Ollama has no models yet. Download one under Models, then Connect.")
 		}
 		return fail("None of your models are shared. Turn one on under This computer (or raise your size limit).")

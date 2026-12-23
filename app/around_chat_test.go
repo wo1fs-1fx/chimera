@@ -16,6 +16,9 @@ func TestAChatThatCantBeWrittenIsStillThere(t *testing.T) {
 	if code, _, b := call(t, srv, "PATCH", "/api/sessions/"+sess.ID, map[string]any{"title": "Another"}, true); code != 500 || !strings.Contains(string(b), "This chat couldn't be saved: ") {
 		t.Fatalf("%d %s", code, b)
 	}
+	if code, _, b := call(t, srv, "POST", "/api/grants/remove", map[string]any{"session": sess.ID, "kind": "read", "what": "/a"}, true); code != 500 || !strings.Contains(string(b), "This chat couldn't be saved: ") {
+		t.Fatalf("what it's allowed: %d %s", code, b)
+	}
 	// Nor is it said to be deleted, and it keeps its pictures.
 	pic := filepath.Join(a.sessions.dir, "files", sess.ID, "a.png")
 	os.MkdirAll(filepath.Dir(pic), 0o755)
