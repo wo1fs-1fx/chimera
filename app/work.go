@@ -7,6 +7,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -197,6 +198,16 @@ func (g *GenManager) writing() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// beingWritten leaves the chat list's light to the chats whose reply is being written now. One that was cut off, as
+// Chimera was killed or the computer lost its power, says so in its file until the chat is opened.
+func (a *App) beingWritten(list []SessionSummary) []SessionSummary {
+	now := append(a.gens.writing(), a.tasks.going()...)
+	for i := range list {
+		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID)
+	}
+	return list
 }
 
 // jobsGoing is how many jobs each chat still has on other computers.
