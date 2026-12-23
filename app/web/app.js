@@ -10276,7 +10276,10 @@ $("#settings-memory").addEventListener("change", async (e) => {
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   const lost = inApp ? chimeraUnsaved() : ""; // a browser's window stays when Chimera goes, its own goes with it
-  if (lost && !confirm(`Quit Chimera? You'd lose ${lost}.`)) return;
+  const { items = [] } = await api("GET", "/api/work").catch(() => ({})), never = items.find((x) => x.never), mine = items.filter((x) => !x.others).map((x) => x.what);
+  if (never) { toast(`Chimera can't quit right now: ${never.what}.`, true); return; }
+  const why = [...(lost ? [`You'd lose ${lost}.`] : []), ...(mine.length ? [`It's in the middle of something: ${mine.join("; ")}.`] : [])].join(" ");
+  if (why && !confirm(`Quit Chimera? ${why}`)) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }
 });
 
