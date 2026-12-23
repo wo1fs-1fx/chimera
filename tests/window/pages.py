@@ -1,7 +1,7 @@
 """Pages in chats, in Chimera's own window: one that never ends or keeps asking, keys and music in a game, links, files,
 windows beside Chimera's, and the right-click menu. Parts of window_test.py, which runs them."""
-import base64, json, os, signal, struct, time
-from window_test import check, get, print_, wait
+import base64, json, os, struct, time
+from window_test import check, end_now, get, print_, wait
 
 # A page tells the test things through Chimera's page: SAY in it, and hear() here.
 SAY = "const say = (t) => parent.postMessage('SAID ' + t, '*'); setInterval(() => say('alive'), 300);"
@@ -82,8 +82,15 @@ def one_that_never_ends(start, port, url, work, bundle, old):
     ok = back()
     check('Reload gets out of it, though the page never answers', ok and time.time() - t < 10 and frames(a) == 0, round(time.time() - t, 1))
     again()
+    a.ask('front')
     t = time.time()
-    check('so does quitting', a.quit(15) == 0 and time.time() - t < 10, round(time.time() - t, 1))
+    a.ask('command 15 r')
+    ok = back()
+    check('and so does ⌘R, though every key goes to the page first', ok and time.time() - t < 10 and frames(a) == 0, round(time.time() - t, 1))
+    again()
+    t = time.time()
+    a.ask('command 12 q')
+    check('so does ⌘Q', a.ended(15) == 0 and time.time() - t < 10, round(time.time() - t, 1))
     a = start('endless', port)
     a.ready(); a.ask('seen on')
     time.sleep(3)
@@ -104,6 +111,58 @@ def one_that_never_ends(start, port, url, work, bundle, old):
     check('another page shows by itself, as always', wait('it', lambda: frames(a) == 1) is True and words()[0] == '', words())
 
 
+def on_the_whole_screen(start, port, url, work, bundle, old):
+    print_('A game that fills the screen')
+    seed(work + '/whole', 'A game', page(f'''<button id="full" style="position:absolute;left:10px;top:10px;width:100px;height:40px">full</button><script>{SAY}
+      full.onclick = () => document.documentElement.requestFullscreen();
+      addEventListener('keydown', (e) => {{ if (e.key === 'y') alert('You win'); if (e.key === 'x') while (true) {{}} }});</script>'''))
+    a = start('whole', port)
+    a.ready(); a.ask('seen on'); a.ask('front')
+
+    def fills():
+        if not frames(a): a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+        a.js(LISTEN)
+        r = shows(a)
+        a.ask(f'click {r[0] + 60} {r[1] + 30}'); time.sleep(2.5)
+        return a.ask('parts') == {'parts': 1, 'asked': False, 'home': False}
+    home = lambda: a.ask('parts') == {'parts': 0, 'asked': False, 'home': True}
+    up = fills()
+    a.ask('key 16 y')
+    d = a.dialog(8)
+    check("when it says something, that's on Chimera's window, with the page in it", up and 'You win' in d['words'] and wait('it back', home) is True, (up, d, a.ask('parts')))
+    a.ask('press OK')
+    up = fills()
+    a.ask('key 7 x')
+    d = a.dialog(20)
+    check('when it hangs, the question comes over it', up and "Chimera's window isn't answering" in d['words'] and a.ask('parts').get('asked') is True, (up, d, a.ask('parts')))
+    a.ask('press Stop It')
+    check('Stop It: Chimera is back in its window', wait('Chimera again', lambda: answers(a) and home(), 12) is True and frames(a) == 0, (a.ask('parts'), frames(a)))
+    up = fills()
+    end_now(a.ask('processes').get('page'))
+    check('and so when its process ends', up and wait('Chimera again', lambda: answers(a) and home(), 12) is True, (up, a.ask('parts')))
+    up = fills()
+    a.ask('key 7 x'); time.sleep(4)
+    t = time.time()
+    a.ask('command 12 q')
+    check('⌘Q gets out of one that hangs, and the next start knows', up and a.ended(15) == 0 and time.time() - t < 10 and os.path.exists(work + '/whole/window-waits'), (up, round(time.time() - t, 1), os.listdir(work + '/whole')))
+
+
+def one_that_hangs_unseen(start, port, url, work, bundle, old):
+    print_('A page that hangs in a window that is put away')
+    seed(work + '/unseen', 'An endless page', page(f"<h1>Later</h1><script>addEventListener('message', (e) => {{ if (e.data === 'go') while (true) {{}} }}); {SAY}</script>"))
+    a = start('unseen', port)
+    a.ready(); a.ask('seen on'); a.js(LISTEN); shows(a)
+    pid = a.ask('processes')['page']
+    a.ask('close'); time.sleep(11)
+    check('one that answers is left alone', a.ask('processes')['page'] == pid)
+    a.ask('reopen'); time.sleep(.5)
+    a.js("document.querySelector('#messages iframe').contentWindow.postMessage('go', '*'); return 1"); time.sleep(.5)
+    a.ask('close')
+    check("one that doesn't is ended, so nothing keeps the processor busy", wait('another process', lambda: a.ask('processes')['page'] not in (0, pid), 16) is True, a.ask('processes'))
+    a.ask('reopen')
+    check('and Chimera is there when the window comes back', wait('Chimera', lambda: answers(a), 12) is True and frames(a) == 0 and a.js('return chimeraApp.held') == 'stuck', frames(a))
+
+
 def one_that_ends_its_process(start, port, url, work, bundle, old):
     print_("A page that ends Chimera's page with it, again and again")
     seed(work + '/ending', 'A heavy page', page('<h1>Heavy</h1>'))
@@ -111,8 +170,8 @@ def one_that_ends_its_process(start, port, url, work, bundle, old):
     a.ready(); a.ask('seen on')
     check('it shows by itself', wait('it', lambda: frames(a) == 1) is True)
     for i in range(4):
-        pid = a.ask('processes')['page']
-        os.kill(pid, signal.SIGKILL)
+        pid = a.ask('processes').get('page')
+        end_now(pid)
         if i < 3: wait('it back', lambda: a.ask('processes')['page'] not in (0, pid) and answers(a), 10)
         if i == 0: check('after that it waits for a click', a.js('return chimeraApp.held') == 'ended' and frames(a) == 0, (a.js('return chimeraApp.held'), frames(a)))
     p = wait('the words', lambda: (lambda p: p if p.get('words') else None)(a.ask('plain'))) or {}
@@ -135,8 +194,8 @@ def windows_beside_it(start, port, url, work, bundle, old):
     one = lambda number: next((x for x in a.ask('seconds').get('windows', []) if x['number'] == number), {})  # (one that has ended has no address)
 
     def end(number):
-        pid = one(number)['pid']
-        os.kill(pid, signal.SIGKILL)
+        pid = one(number).get('pid')
+        end_now(pid)
         return pid
     was = end(picture)
     check('a picture is shown again', wait('it', lambda: one(picture)['pid'] not in (0, was) and one(picture)['url'].endswith('/icon-192.png')) and one(picture)['words'] == [], one(picture))
@@ -333,4 +392,4 @@ def links_and_files(start, port, url, work, bundle, old):
     check("on one of Chimera's own, it opens beside Chimera's page", len(w) == n + 1 and any(x['url'].endswith('/px-defrag.png') for x in w) and a.js("return !!document.querySelector('#mine')") is True, w)
 
 
-PARTS = [one_that_never_ends, one_that_keeps_asking, links_and_files, a_game, one_that_ends_its_process, windows_beside_it]
+PARTS = [one_that_never_ends, one_that_keeps_asking, links_and_files, a_game, one_that_ends_its_process, windows_beside_it, on_the_whole_screen, one_that_hangs_unseen]

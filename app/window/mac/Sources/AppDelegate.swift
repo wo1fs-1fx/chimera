@@ -40,6 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             "NSTreatUnknownArgumentsAsOpen": "NO",  // --data-dir and the like aren't files to open
         ])
         NSApp.mainMenu = Menus.bar(for: self)
+        // WebKit gives every key to the page first, and a menu only gets what the page hands back: one that hangs keeps it.
+        // So the keys that lead out of there go to the menus right away: quit, reload, close, hide, minimize.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            // (Both ways of reading a key: with ⌘ a Russian or Greek keyboard gives Latin letters.)
+            let key = [e.characters, e.charactersIgnoringModifiers].compactMap { $0?.lowercased() }
+            guard e.modifierFlags.contains(.command), !Set(key).isDisjoint(with: ["q", "r", "w", "h", "m"]) else { return e }
+            return MainActor.assumeIsolated { NSApp.mainMenu?.performKeyEquivalent(with: e) ?? false } ? nil : e
+        }
         for s in [SIGTERM, SIGINT, SIGHUP] {
             signal(s, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: s, queue: .main)
@@ -312,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             Task {
                 let now = await Ask.work(self.port)
                 self.asking = false
-                self.main.leaves(silent: lost == nil && self.main.host.question != "")
+                self.main.mayLeave(silent: lost == nil && self.main.host.question != "")
                 self.quit(after: lost ?? "", now)
             }
         }

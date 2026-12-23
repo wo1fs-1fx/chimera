@@ -23,6 +23,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     private var plain: NSView?             // what stands in the page's place when it keeps ending
     private var hint: NSTextField?         // under the spinner: what a start waits for
     private var silent = false             // the page doesn't answer
+    private var leaving = false            // Chimera is quitting
     private var question: NSAlert?         // "Chimera's page isn't answering"
 
     init() {
@@ -200,7 +201,7 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     /// WebKit tells that the page has left a click or a key without an answer for 3 seconds, and when it answers again. It
     /// may only be busy for a moment, so a little later the person is asked.
     private func pageAnswers(_ yes: Bool) {
-        if yes == !silent { return }
+        if leaving || yes == !silent { return }
         silent = !yes
         PageWaits.mark(silent)
         if yes {
@@ -216,7 +217,8 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func askToStop() {
-        guard silent, question == nil, let window, window.isVisible else { return }
+        // A game that fills the screen has a window of WebKit's own: the question goes there, over it.
+        guard silent, question == nil, let window = page.window, window.isVisible else { return }
         if window.attachedSheet != nil { return askToStop(in: 3) }
         let alert = NSAlert()
         alert.window.preventsApplicationTerminationWhenModal = false
@@ -248,10 +250,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         startAgain("ended")
     }
 
-    /// Chimera is about to quit. A page that doesn't answer now, or that keeps asking, would do the same when it's
+    /// Chimera may be about to quit. A page that doesn't answer now, or that keeps asking, would do the same when it's
     /// opened again: pages in chats wait for a click then.
-    func leaves(silent: Bool = false) {
+    func mayLeave(silent: Bool = false) {
         if silent || self.silent || !(host.question ?? "").isEmpty { PageWaits.mark(true) }
+    }
+
+    /// It quits. (WebKit says that a page answers again as the screen is taken from it, whatever the page does.)
+    func leaves() {
+        mayLeave()
+        leaving = true
     }
 
     /// Runs something in the page ("" when it can't).
@@ -314,8 +322,20 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        putAway { self.isShown(false) }
+        putAway {
+            self.isShown(false)
+            self.stopIfStuck()
+        }
         return false
+    }
+
+    /// Nobody could stop a page that hangs in a window that's put away, and it would keep a core of the processor busy for
+    /// good (a browser's page ends with its window).
+    private func stopIfStuck() {
+        guard address != nil, plain == nil, host.question == nil else { return }
+        var answered = false
+        run("1") { _ in answered = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { MainActor.assumeIsolated { if !answered && self.window?.isVisible == false { self.startOver("stuck") } } }
     }
 
     private var gone: (() -> Void)?  // the window is on its way out of full screen, and off the screen after it

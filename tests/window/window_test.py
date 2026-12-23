@@ -65,6 +65,11 @@ def alive(pid):
         return False
 
 
+def end_now(pid):
+    """Ends one process of a test's. (0, for a page that has none, would be everything this test runs in.)"""
+    if isinstance(pid, int) and pid > 1: os.kill(pid, signal.SIGKILL)
+
+
 class SlowOllama(BaseHTTPRequestHandler):
     """An Ollama that writes a word every 0.1 s until it's told to end."""
     end = threading.Event()
@@ -314,12 +319,12 @@ def the_page(start, base, url, work, bundle, old):
     a.ask('reopen')
     check('the Dock brings it back', wait('it back', lambda: a.ask('windows')['shown']) is True and wait('the program told', lambda: not get(base, '/api/work').get('hidden')) is True)
     a.js('window.before = 1')
-    os.kill(a.ask('processes')['page'], signal.SIGKILL)
+    end_now(a.ask('processes').get('page'))
     check('a page that crashes comes back', wait('it back', lambda: a.js("return typeof S !== 'undefined' && S && S.version ? String(window.before) : ''") == 'undefined', 15) is True)
 
     print_('A program that stops by itself')
     pid = a.run()['pid']
-    os.kill(pid, signal.SIGKILL)
+    end_now(pid)
     again = wait('it again', lambda: a.run().get('pid') not in (pid, None) and a.run(), 15)
     check('is started again', again and again['port'] == base, again)
     check('and the page finds it', wait('the page', lambda: a.js("return $('#gone') ? $('#gone').hidden : null") is True, 20) is True)
@@ -459,6 +464,8 @@ def main():
         except Exception:
             check(part.__name__ + ' ran to its end', False, traceback.format_exc())
         finally:
+            crashed = [a.p.returncode - 100 for a in apps if (a.p.poll() or 0) > 100]  # TestLine.swift's way to say so
+            if crashed: check('the app never crashes', False, 'signals ' + ', '.join(map(str, crashed)))
             for a in apps: a.kill()
             ollama.shutdown()
 

@@ -38,22 +38,35 @@ enum TestHands {
         }
     }
 
+    /// "<key code> <character>" with ⌘, as the Mac hands it to the app: through its queue.
+    static func command(_ rest: String) {
+        let part = rest.split(separator: " ", maxSplits: 1).map(String.init)
+        guard part.count == 2, let front else { return }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: front.windowNumber, context: nil,
+                                           characters: part[1], charactersIgnoringModifiers: part[1], isARepeat: false, keyCode: UInt16(part[0]) ?? 0) else { continue }
+            NSApp.postEvent(e, atStart: false)
+        }
+    }
+
     /// The window counts as the one in front, for the page and for this program, though it never is.
     static func inFront(_ window: NSWindow?) {
         front = window
-        if !asked, let m = class_getInstanceMethod(NSWindow.self, #selector(getter: NSWindow.isKeyWindow)) {
+        if !asked {
             asked = true
-            let real = unsafeBitCast(method_getImplementation(m), to: (@convention(c) (NSWindow, Selector) -> Bool).self)
-            let mine: @convention(block) (NSWindow) -> Bool = { w in MainActor.assumeIsolated { w === front || real(w, #selector(getter: NSWindow.isKeyWindow)) } }
-            method_setImplementation(m, imp_implementationWithBlock(mine))
-            // A key that WebKit hands back goes to it too, not to the window macOS takes for the one in front.
-            let send = #selector(NSApplication.sendEvent(_:))
-            if let s = class_getInstanceMethod(NSApplication.self, send) {
-                let was = unsafeBitCast(method_getImplementation(s), to: (@convention(c) (NSApplication, Selector, NSEvent) -> Void).self)
-                let ours: @convention(block) (NSApplication, NSEvent) -> Void = { app, e in
-                    MainActor.assumeIsolated { if let front, e.type == .keyDown || e.type == .keyUp { front.sendEvent(e) } else { was(app, send, e) } }
-                }
-                method_setImplementation(s, imp_implementationWithBlock(ours))
+            // (The second is by what AppKit offers a window the keys with ⌘ before the menus: it's that of an app in front.)
+            for says in ["isKeyWindow", "_hasActiveAppearance"].map({ Selector(($0)) }) {
+                guard let m = class_getInstanceMethod(NSWindow.self, says) else { continue }
+                let real = unsafeBitCast(method_getImplementation(m), to: (@convention(c) (NSWindow, Selector) -> Bool).self)
+                let mine: @convention(block) (NSWindow) -> Bool = { w in MainActor.assumeIsolated { w === front || real(w, says) } }
+                method_setImplementation(m, imp_implementationWithBlock(mine))
+            }
+            // The app's own way with a key goes by it too: to the app's monitors, the window, and with ⌘ then to the menus.
+            for key in ["keyWindow", "_keyWindow"].map({ Selector(($0)) }) {
+                guard let k = class_getInstanceMethod(NSApplication.self, key) else { continue }
+                let was = unsafeBitCast(method_getImplementation(k), to: (@convention(c) (NSApplication, Selector) -> NSWindow?).self)
+                let ours: @convention(block) (NSApplication) -> NSWindow? = { app in MainActor.assumeIsolated { front ?? was(app, key) } }
+                method_setImplementation(k, imp_implementationWithBlock(ours))
             }
         }
         if let window { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window) }
