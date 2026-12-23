@@ -641,7 +641,37 @@ def part_page(c, a, b, phone):
     check("one of the two was taken", len(got) == 10 and len(taken) == 1, [m["content"][:30] for m in got])
     other = b if taken == ["A"] else a
     other.keeps("its own words, after those", "%s.length === 12 && %s[10].textContent.includes('Now from %s')" % (MSGS, MSGS, other.name), MSGS + ".map((x) => x.textContent.slice(0, 40))")
-    other.eval("openSession('pages00001')")
+
+
+def part_unsent(c, a, b, phone):
+    """A message that never got into the chat: its buttons send its words, and what's in the chat stays."""
+    said = lambda cid: [m["content"][:24] for m in c.api("GET", "/api/sessions/" + cid)["messages"]]
+    for cid, press in (("older00006", "%s.at(-1).querySelector('[data-msg-act=regen]').click()" % MSGS),
+                       ("older00007", "(() => { const u = %s.at(-2); u.querySelector('[data-msg-act=edit]').click(); u.querySelector('.edit-form').requestSubmit(); })()" % MSGS)):
+        for w in (a, b):
+            w.chat(cid)
+        a.eval("$('#prompt').value = 'The first, slowly 8'; $('#composer').requestSubmit()")
+        b.eval("$('#prompt').value = 'The second'; $('#composer').requestSubmit()")
+        b.sees("that its message was refused", "%s.at(-1)._m.error" % MSGS)
+        b.sees("the other window's, written to its end", "!chat.busy && %s.some((x) => /and done/.test(x.textContent))" % MSGS, 6)
+        b.eval(press)
+        b.sees("its own answered in the end", "!chat.busy && /answer to: The second/.test(%s)" % SAYS, 6, SAYS)
+        got = said(cid)
+        check("both are in the chat, each with its reply", len(got) == 6 and got[2].startswith("The first") and got[4] == "The second", got)
+    # The connection breaks when the message has arrived and Chimera's answer hasn't come back.
+    b.chat("older00008")
+    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { const p = window.__fetch(u, o); if (u !== '/api/chat') return p; p.catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
+    b.say("It got there")
+    b.sees("the reply to it", "!chat.busy && /answer to: It got there/.test(%s)" % SAYS, 6, SAYS)
+    b.eval("window.fetch = window.__fetch; 0")
+    b.keeps("the message once", MSGS + ".length === 4", MSGS + ".map((x) => x.textContent.slice(0, 40))")
+    # Both write the last reply again at once: one of them does, and both show that.
+    for w in (a, b):
+        w.chat("older00009")
+    for w in (a, b):
+        w.eval("%s.at(-1).querySelector('[data-msg-act=regen]').click()" % MSGS)
+    for w in (a, b):
+        w.sees("one reply, written again", "!chat.busy && %s.length === 2 && /A short answer/.test(%s)" % (MSGS, SAYS), 6, MSGS + ".map((x) => x.textContent.slice(0, 40))")
 
 
 def part_deleted(c, a, b, phone):
@@ -968,7 +998,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("unsent", part_unsent), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):

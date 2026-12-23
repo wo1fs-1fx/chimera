@@ -5671,6 +5671,7 @@ async function send(opts = {}) {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text, edit_ask: !!opts.edits };
+  if (up) mine._files = files;
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
   box.appendChild(userEl);
@@ -5726,10 +5727,31 @@ async function send(opts = {}) {
 // Writes the last reply again, with the model and thinking picked now.
 async function regenerate(el) {
   if (chat.busy || !chat.current || needsModel()) return;
+  const asked = el.previousElementSibling;
+  if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
   el.replaceWith(fresh);
   await postReply("/api/chat", body, liveMessage(fresh));
+  if (!fresh.isConnected || !liveUnsaved(fresh)) return;
+  fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
+  syncRegen();
+  toast(fresh._m.error, true);
+  liveMark("open");
+}
+
+// A message that never got into the chat (another window's came first, or the connection was gone) goes as a new one:
+// what has its place there by now is somebody else's message, and the chat's last reply isn't its own.
+function sendUnsent(el, text) {
+  const { edit_ask: edits, _files: files } = el._m, said = el.nextElementSibling, ta = $("#prompt");
+  if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; }
+  if (files && (ta.value.trim() || chat.files.length)) { toast("Its files go with it from the message box: send or clear what's there first.", true); return; }
+  if (said && liveUnsaved(said)) said.remove();
+  el.remove();
+  if (!files) { send({ text, edits }); return; }
+  ta.value = text;
+  chat.files = files;
+  send();
 }
 
 // Changes a message of yours and sends it again: what came after it goes.
@@ -5756,6 +5778,7 @@ function editMessage(el) {
     e.preventDefault();
     const text = ta.value.trim();
     if (!text || needsModel()) return;
+    if (liveUnsaved(el)) { sendUnsent(el, text); return; }
     let n = el.nextSibling;
     while (n) { const next = n.nextSibling; n.remove(); n = next; }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);

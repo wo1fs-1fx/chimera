@@ -438,6 +438,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
     const r = liveTake(el, m, i);
     if (r === "held") held.push(el); else if (r) changed++;
   }
+  if (added) liveArrived(all, msgs.slice(have.length, upto));
   if (mine) mine.dataset.index = upto;
   chat.count = msgs.length;
   const had = chat.sess || {}, looks = (v) => `${!!(v && v.on)} ${(v && v.round) || 0} ${(v && v.subject) || ""}`;
@@ -482,6 +483,17 @@ function liveUnsaved(el) {
   const saved = (m) => !!(m && (m.at || m.gen_id || m.task_id)), next = el.nextElementSibling;
   if (saved(el._m)) return false;
   return !(el._m && el._m.role === "user" && next && saved(next._m));
+}
+
+// One this page thought unsent got there after all (the connection broke before Chimera's answer came): it's among the
+// chat's new ones, so what was kept of it goes.
+function liveArrived(all, came) {
+  for (const el of all) {
+    const m = el._m, said = el.nextElementSibling;
+    if (!m || m.role !== "user" || !el.isConnected || !liveUnsaved(el) || liveWriting(el) || !came.some((x) => x.role === "user" && x.content === m.content)) continue;
+    if (said && liveUnsaved(said)) said.remove();
+    el.remove();
+  }
 }
 
 // liveDiff is what shows of a message as it's saved now (m) that the page doesn't have (was): "new", another
