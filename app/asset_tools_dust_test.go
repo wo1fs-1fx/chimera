@@ -534,7 +534,7 @@ func TestDustNeedsBlender(t *testing.T) {
 	if err := r.app.assetTools.Install("dust"); err != nil {
 		t.Fatal(err)
 	}
-	if v := r.waitFor(t, "dust", "failed", "ready"); v.State != "failed" || !strings.Contains(v.Note, "3D models from words needs Blender, which isn't installed (") {
+	if v := r.waitFor(t, "dust", "failed", "ready"); v.State != "failed" || !strings.Contains(v.Note, "3D models from words needs Blender, which isn't installed") {
 		t.Errorf("%+v", v)
 	}
 	if fileExists(r.dustPlace()) {
