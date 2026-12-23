@@ -35,6 +35,7 @@ type fakeSSD struct {
 	why      string
 	measured []string      // the files it measured for
 	takes    time.Duration // how long a measuring takes
+	lingers  time.Duration // and how long it takes to end once it's told to
 	fails    error         // and what comes of it
 	tried    int
 	speed    float64 // what it has measured, in GB a second (0: nothing yet)
@@ -79,9 +80,10 @@ func (s *fakeSSD) Facts(_ context.Context, first string) (ssdFacts, error) {
 func (s *fakeSSD) Measure(ctx context.Context, first string, say func(string)) error {
 	s.mu.Lock()
 	s.tried++
-	takes, fails := s.takes, s.fails
+	takes, fails, lingers := s.takes, s.fails, s.lingers
 	s.mu.Unlock()
 	if err := cmp.Or(rest(ctx, takes), fails); err != nil {
+		time.Sleep(lingers)
 		return err
 	}
 	s.mu.Lock()
@@ -466,6 +468,7 @@ func TestBigModelsComeOneAfterTheOther(t *testing.T) {
 // What came out wrong is fetched once more; wrong twice, the person is told, and Go on fetches it again.
 func TestABigModelsWrongFileIsFetchedAgain(t *testing.T) {
 	quickBig(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	o := h.offerOf("made-up-35b", "Made Up 35B", 60, 300_000, 200_000, 90_000)
 	theseOffers(t, o)
@@ -635,6 +638,7 @@ func TestABigDownloadWaitsForItsDrive(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "on its way, and written down", func(BigRow) bool { return a.bigs.find("made-up-35b").onDisk() > 1_200_000 })
 	plug := pull()
+	h.hold.Store(2_400_000) // it hears of that with the next bytes there are to write down
 	r := bigUntil(t, a, "made-up-35b", "waiting for its drive", isState("drive"))
 	if r.Say != "Waiting for Fast One: plug it in and this goes on." || r.Drive != "Fast One" || !r.Away {
 		t.Errorf("its drive is away: %+v", r)
@@ -696,6 +700,7 @@ func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
 	toTrash()
+	h.hold.Store(2_400_000) // it hears of that with the next bytes there are to write down
 	r := bigUntil(t, a, "made-up-35b", "without its folder", isState("failed"))
 	if r.Say != "Its folder isn't on Fast One any more. Press Go on to download it again from the start." || r.Away || r.Done != 0 {
 		t.Errorf("its folder is gone: %+v", r)
@@ -955,6 +960,9 @@ func TestTheirOwnEnginesComeFirst(t *testing.T) {
 	}
 	if r := bigRow(a, "second-2b"); r.State != "ready" || r.Engine {
 		t.Errorf("its row: %+v", r)
+	}
+	if p := a.bigs.freePort(""); p == a.bigs.find("second-2b").Port {
+		t.Errorf("its port, %d, is given to another one", p)
 	}
 	// It can still be removed, and theirs stays.
 	if _, err := a.bigs.Remove("second-2b"); err != nil {
@@ -2062,16 +2070,23 @@ func TestSkippingTheMeasuring(t *testing.T) {
 	h := newBigHub(t)
 	theseOffers(t, h.offerOf("made-up-35b", "Made Up 35B", 510, 300_000, 90_000))
 	ssd := newFakeSSD(t, t.TempDir())
-	ssd.takes = time.Minute
+	ssd.takes, ssd.lingers = time.Minute, 100*time.Millisecond
 	a := bigApp(t, t.TempDir(), ssd)
 	if err := a.bigs.Download("made-up-35b", ""); err != nil {
 		t.Fatal(err)
 	}
 	bigUntil(t, a, "made-up-35b", "being measured for", func(r BigRow) bool { return r.Say == bigMeasuring })
-	a.bigs.StopGetting("made-up-35b")
-	if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); !r.Engine {
+	skipped := make(chan struct{})
+	go func() { defer close(skipped); a.bigs.StopGetting("made-up-35b") }()
+	if r := bigUntil(t, a, "made-up-35b", "ready", func(r BigRow) bool {
+		if r.State == "stopped" { // that's said of one that isn't all here
+			t.Error("skipping this stopped it")
+		}
+		return r.State == "ready"
+	}); !r.Engine {
 		t.Errorf("%+v", r)
 	}
+	<-skipped
 	// One that can't be measured is here all the same.
 	if _, err := a.bigs.Remove("made-up-35b"); err != nil {
 		t.Fatal(err)
