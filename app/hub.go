@@ -283,6 +283,7 @@ type Hub struct {
 	dirty   bool
 	stop    chan struct{}
 	running bool
+	rest    hubRest // when its own loops look next (pace.go)
 
 	disco net.PacketConn // UDP discovery listener
 
@@ -439,6 +440,7 @@ func (h *Hub) SetAutoJoin(on bool) {
 		h.st.AutoJoin = on
 		h.dirty = true
 		h.saveLocked()
+		h.rest.lookOut.give()
 	}
 }
 
@@ -1749,6 +1751,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 	}
 	demand(demandEvent{Model: model, Caps: req.NeedCaps, Wait: -1})
 	h.steps[st.ID] = st
+	h.rest.stepIn.give()
 	h.queue = append(h.queue, st)
 	h.dispatchLocked()
 	if (st.PreferModel != "" || st.Prefer == "worker") && st.Status == "queued" { // if the computer it's waiting for doesn't ask in time, hand it on then
@@ -1774,6 +1777,7 @@ func (h *Hub) submitInternalLocked(st *hubStep) bool {
 		return false
 	}
 	h.steps[st.ID] = st
+	h.rest.stepIn.give()
 	h.queue = append(h.queue, st)
 	h.dispatchLocked()
 	return true
@@ -2154,14 +2158,8 @@ func (h *Hub) addTxLocked(tx LedgerTx) {
 }
 
 func (h *Hub) monitor() {
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-h.stop:
-			return
-		case <-t.C:
-		}
+	next := time.Now().Add(monitorEvery)
+	for h.waitMonitor(next) { // pace.go
 		h.mu.Lock()
 		now := time.Now()
 		for _, d := range h.st.Devices {
@@ -2210,6 +2208,7 @@ func (h *Hub) monitor() {
 		if h.dirty {
 			h.saveLocked()
 		}
+		next = now.Add(h.monitorPaceLocked())
 		h.mu.Unlock()
 	}
 }

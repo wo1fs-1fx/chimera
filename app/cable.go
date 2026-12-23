@@ -224,6 +224,9 @@ func (c *CableManager) Start() {
 
 // Kick has the next look come now.
 func (c *CableManager) Kick() {
+	if c == nil {
+		return
+	}
 	select {
 	case c.kick <- struct{}{}:
 	default:
@@ -231,8 +234,6 @@ func (c *CableManager) Kick() {
 }
 
 func (c *CableManager) loop() {
-	t := time.NewTicker(5 * time.Second)
-	defer t.Stop()
 	for {
 		c.mu.Lock()
 		stop := c.stopping
@@ -242,7 +243,7 @@ func (c *CableManager) loop() {
 		}
 		c.tick()
 		select {
-		case <-t.C:
+		case <-time.After(c.rest()): // pace.go
 		case <-c.kick:
 		}
 	}
@@ -857,6 +858,7 @@ func (c *CableManager) Holding() string {
 
 // Stop ends the listeners, the layer server and the pairs' links (Chimera is quitting).
 func (c *CableManager) Stop() {
+	defer c.Kick() // its loop ends too
 	c.mu.Lock()
 	c.stopping = true
 	ls := c.layers
