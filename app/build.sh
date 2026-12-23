@@ -6,6 +6,8 @@
 #   OUT=<folder>    builds there instead of ../dist
 #   ONLY=mac        builds one system's (mac, windows or linux) and makes no zips
 #   SIGN=<identity> signs the Mac app with a certificate from the keychain instead of ad hoc
+#   OLLAMA=no       leaves Chimera's own Ollama out of the Mac app (packaging/ollama.sh makes it: a
+#                   191 MB download the first time)
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=$(grep -E '^const Version' main.go | sed -E 's/.*"(.*)".*/\1/')
@@ -39,6 +41,17 @@ if wants mac; then
   fi
   sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILT__/$STAMP/" -e "s/__PROGRAM__/$PROGRAM/" -e "s/__NODOCK__/$NODOCK/" packaging/Info.plist > "$APPDIR/Info.plist"
   cp packaging/chimera.icns "$APPDIR/Resources/chimera.icns"
+  # Ollama, so nobody has to get it themselves (ollama_builtin.go unpacks it): one file, and its
+  # licences as plain files beside it. Without it Chimera uses an Ollama that's installed.
+  if [ "${OLLAMA:-}" = no ]; then
+    NO_OLLAMA="as asked (OLLAMA=no)"
+  elif PACK=$(packaging/ollama.sh); then
+    cp "$PACK" "$APPDIR/Resources/"
+    mkdir "$APPDIR/Resources/ollama-licenses"
+    /usr/bin/tar -xJf - -C "$APPDIR/Resources/ollama-licenses" --strip-components 1 licenses < "$PACK"
+  else
+    NO_OLLAMA="since packaging/ollama.sh couldn't make it (above)"
+  fi
   chmod +x "$APPDIR/MacOS/"*
   # Sign the programs, then the whole bundle (ad hoc unless SIGN names a certificate). Without this,
   # Macs that receive the app over AirDrop, Messages or a download say it's "damaged".
@@ -73,3 +86,7 @@ if [ -z "$ONLY" ]; then
 fi
 echo "Done:"
 ls -la "$OUT"
+if [ -n "${NO_OLLAMA:-}" ]; then
+  echo
+  echo "The Mac app is without Ollama of its own, $NO_OLLAMA. It works, with an Ollama installed on the Mac."
+fi
