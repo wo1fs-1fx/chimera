@@ -44,11 +44,13 @@ type cmdRun struct {
 	exited chan struct{} // the shell has ended
 	silent chan struct{} // nothing it started holds its output any more
 	exit   int           // its exit status, once exited is closed
+	tooBig bool          // it was ended for the memory it took (once exited is closed)
 	ended  time.Time
 
 	port    int         // where it serves, on this computer (0: it doesn't)
 	shows   closer      // Linux: the listener that shows a server inside the fence
 	watch   *childWatch // ends it with Chimera
+	mem     *hog        // ends it when it fills the memory up (runaway.go)
 	outside func()      // Linux: the ports outside it may reach
 
 	grace    time.Duration // what it gets when it's asked to stop
@@ -128,7 +130,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		return nil, err
 	}
 	ok = true
-	r.watch = startWatchdog(cmd, "")
+	r.watch, r.mem = startWatchdog(cmd, ""), watchMemory(cmd)
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {
@@ -146,7 +148,7 @@ func startCommand(line string, f cmdFence, fenced, online, wide bool) (*cmdRun, 
 		if s := cmd.ProcessState; s != nil {
 			r.exit = s.ExitCode()
 		}
-		r.ended = time.Now()
+		r.ended, r.tooBig = time.Now(), r.mem.stop()
 		close(r.exited)
 	}()
 	return r, nil

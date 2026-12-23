@@ -38,6 +38,7 @@ type runResult struct {
 	// Only for this computer, never sent to the hub.
 	Stderr   string `json:"-"` // the end of what it printed as errors, paths hidden
 	TimedOut bool   `json:"-"`
+	TooBig   bool   `json:"-"` // stopped for the memory it took
 	NotRun   bool   `json:"-"` // refused, no program, or it couldn't start
 	Look     []byte `json:"-"` // a render of the scene it built, to look at (PNG)
 }
@@ -610,7 +611,7 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	start := time.Now()
-	err = cmd.Run()
+	err, tooBig := runWatched(cmd)
 	killGroup(cmd) // anything it left behind
 	out := both.String()
 
@@ -626,6 +627,10 @@ func (a *App) runSandboxed(ctx context.Context, kind, script string, stopAtRende
 	}
 	res := runResult{Seconds: round1(time.Since(start).Seconds()), Output: hidePaths(out, dir), Stderr: hidePaths(errOut.String(), dir)}
 	switch {
+	case tooBig:
+		res.Summary = "Stopped: it took more memory than this computer has."
+		res.ExitCode = -1
+		res.TooBig = true
 	case cctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
 		res.Summary = fmt.Sprintf("Timed out after %s.", timeout)
 		res.ExitCode = -1
@@ -675,6 +680,16 @@ func watchedCommand(ctx context.Context, argv []string, dir string, alive, keep 
 	cmd.WaitDelay = 5 * time.Second
 	hideWindow(cmd)
 	return cmd
+}
+
+// runWatched runs cmd to its end. tooBig: it was stopped for the memory it took (runaway.go).
+func runWatched(cmd *exec.Cmd) (err error, tooBig bool) {
+	if err := cmd.Start(); err != nil {
+		return err, false
+	}
+	mem := watchMemory(cmd)
+	err = cmd.Wait()
+	return err, mem.stop()
 }
 
 // renderLook renders the scene a checked script saved in dir, in the same sandbox.

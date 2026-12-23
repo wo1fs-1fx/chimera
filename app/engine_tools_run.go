@@ -225,7 +225,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	cmd.Stderr = io.MultiWriter(both, errOut)
 	ts.say(fmt.Sprintf("Running %s in %s, sandboxed…", rel, runner))
 	start := time.Now()
-	err = cmd.Run()
+	err, tooBig := runWatched(cmd)
 	killGroup(cmd)
 	secs := time.Since(start).Seconds()
 	clean := func(s string) string { return hidePaths(hidePaths(s, work), base) }
@@ -268,6 +268,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	var verdict, short string
 	bad := timedOut || exit != 0
 	switch {
+	case tooBig:
+		verdict = "It took more memory than this computer has, so it was stopped: have it work on less at a time, or make what it builds coarser."
+		short = "stopped: it took too much memory"
 	case timedOut:
 		verdict = fmt.Sprintf("It was still running after %s, so it was stopped (a loop, a bake or a long render, or waiting for input?).", durWords(timeout))
 		short = "stopped after " + durWords(timeout)

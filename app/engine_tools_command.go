@@ -495,6 +495,11 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			fmt.Fprintf(&b, "It was stopped by the system or by itself, after %s.", secsWords(secs))
 			shown = fmt.Sprintf("Ran %s: it stopped halfway", tick)
 		}
+		if run.tooBig {
+			b.Reset()
+			fmt.Fprintf(&b, "It took more memory than this computer has, so it was stopped after %s: have it work on less at a time.", secsWords(secs))
+			shown, bad = fmt.Sprintf("Ran %s: it took too much memory, so it was stopped", tick), true
+		}
 	}
 	if online {
 		b.WriteString(" " + commandOnline)

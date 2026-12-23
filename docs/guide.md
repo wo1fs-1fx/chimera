@@ -356,6 +356,8 @@ A model on this computer can do more than answer. It can find the lease among yo
 
 **What stays closed**, whatever you answer: passwords and keys, browsers, mail and messages, password managers, and Chimera's own data. Your whole home folder is never handed over at once: a model may see the names in it, and opens one folder at a time. In a chat that has read the web an earlier *always* doesn't count, since the idea may have come from a page, so it asks again. And once a model has seen something from outside its folder, a page it writes shows only when you click it, and can't send anything anywhere.
 
+**What takes too much is stopped.** A command that never ends is stopped after two minutes, unless it's a server. And on a Mac, a script, command or tool that fills the computer's memory up is stopped before everything else comes to a standstill. The chat says so.
+
 **What you've allowed** for always is listed in **Settings → Allowed without asking**, with a way to take each back. What models did outside their chats' folders is written down in `actions.jsonl` in the data folder.
 
 **Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.

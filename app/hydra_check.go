@@ -872,6 +872,8 @@ func judgeRun(kind, runner, goal, script string, res runResult) resultCheck {
 	case res.NotRun:
 		c.Outcome, c.Summary = "skipped", sentence("Didn't run the script: "+lowerFirst(strings.TrimSuffix(res.Summary, ".")))
 		return c
+	case res.TooBig:
+		return unsure("it took more memory than this computer has, so it was stopped (a shape cut up too finely, or a loop?)")
 	case res.TimedOut && blender:
 		return unsure("it was still running after 2 minutes (a bake, a simulation or a loop?)")
 	case res.TimedOut:

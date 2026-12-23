@@ -698,6 +698,11 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	if len(v) != 1 || v[0].N != 1 || v[0].URL != at || v[0].Session != b.ts.permits.chat || v[0].Command != line || v[0].Folder != "~/Documents/Chimera/My chat" || v[0].Wide {
 		t.Fatalf("the page is told %+v", v)
 	}
+	hogs.Lock()
+	if len(hogs.list) > 0 {
+		t.Error("its memory is looked at every second for as long as it runs")
+	}
+	hogs.Unlock()
 	if w := strings.Join(b.a.workNow().words(), "|"); !strings.Contains(w, "a command is left running in “Sort my files”: perl ") {
 		t.Errorf("what's under way: %s", w)
 	}
