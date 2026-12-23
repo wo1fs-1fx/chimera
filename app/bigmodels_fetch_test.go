@@ -373,6 +373,60 @@ func TestABigDownloadWaitsWhenItsAskedTo(t *testing.T) {
 	}
 }
 
+// Once this computer has slept, nothing is waited for: a connection that died meanwhile is asked again at once, and so is
+// a page that didn't answer or wanted a pause that's long over.
+func TestABigDownloadGoesOnAfterSleep(t *testing.T) {
+	for name, do := range map[string]func(h *bigHub){
+		"its connection is dead": func(h *bigHub) { h.stall.Store(1) },
+		"nothing got through":    func(h *bigHub) { h.down.Store(true) },
+		"it was to wait":         func(h *bigHub) { h.say.Store(429); h.wait.Store("600"); h.refuse.Store(1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			smallBigDownloads(t)
+			dlStall, bigRetryLeast, bigRetryMost = time.Minute, time.Minute, time.Minute
+			var woke atomic.Bool
+			was := bigSlept
+			bigSlept = func(last, now time.Time) time.Duration {
+				if woke.CompareAndSwap(true, false) {
+					return time.Hour
+				}
+				return was(last, now)
+			}
+			t.Cleanup(func() { bigSlept = was })
+			h, dir := newBigHub(t), t.TempDir()
+			f := h.add("acme/Big-GGUF", "Big.gguf", 600_000, 5)
+			do(h)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			g, done := newBigGet(f, dir), make(chan error, 1)
+			go func() { done <- g.fetch(ctx) }()
+			time.Sleep(200 * time.Millisecond)
+			if n := g.have.Load(); n != 0 {
+				t.Errorf("%d bytes came before", n)
+			}
+			h.down.Store(false)
+			woke.Store(true)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				cancel()
+				t.Fatalf("it still waits: %v", <-done)
+			}
+			arrived(t, h, f, dir)
+		})
+	}
+	l := newBigLine() // after a nap the rest of a pause still holds
+	n, _, _ := l.turn(context.Background())
+	l.bad(n, errBigLater{msg: "429", after: 10 * time.Minute, slow: true})
+	l.again(time.Minute)
+	if _, why, until := l.state(); why != "slow" || time.Until(until) < 8*time.Minute || time.Until(until) > 9*time.Minute {
+		t.Errorf("the rest of the pause: %q, %s", why, time.Until(until))
+	}
+}
+
 // Stopped, it goes on from where it was; cut off without a word, from what was last written down; and what the
 // drive doesn't hold isn't there, whatever is written down.
 func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
