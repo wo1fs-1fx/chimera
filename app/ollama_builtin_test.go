@@ -471,11 +471,20 @@ func TestAnOllamaBeingRestartedIsntReplaced(t *testing.T) {
 	longWait(t, "Chimera's own", o.ours)
 }
 
-// Ollama's installer for Linux makes a service that starts with the computer, as Chimera may: that one
-// gets some time before Chimera starts the installed Ollama itself.
-func TestOllamasServiceOnLinuxComesFirst(t *testing.T) {
+// Ollama's own app, or the service its installer makes on Linux, starts with the computer, as Chimera
+// may: it gets some time before Chimera starts one itself.
+func TestAnOllamaThatStartsWithTheComputerComesFirst(t *testing.T) {
+	for _, system := range []string{"darwin-arm64", "linux-amd64"} {
+		t.Run(system, func(t *testing.T) { comesFirst(t, system) })
+	}
+}
+
+func comesFirst(t *testing.T, system string) {
 	o := newOwnOllamaApp(t)
-	o.b.system = "linux-amd64"
+	if system == "darwin-arm64" {
+		o.packed(t, "0.1.0", nil) // older than the one installed
+	}
+	o.b.system = system
 	script := filepath.Join(t.TempDir(), "ollama")
 	_ = os.WriteFile(script, []byte(fakeOllamaScript(t)), 0o755)
 	o.b.anyInstalled = func() bool { return true }
@@ -495,20 +504,23 @@ func TestOllamasServiceOnLinuxComesFirst(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		if look() {
-			t.Fatal("it took the port from the service that was about to have it")
+			t.Fatal("it took the port from the one that was about to have it")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	time.Sleep(ownAppWait)
 	if !look() {
-		t.Fatal("a service that never comes is waited for without end")
+		t.Fatal("one that never comes is waited for without end")
 	}
 	longWait(t, "the installed one, run by Chimera", o.ours)
 	o.b.stop()
 
-	// With no such service there's nothing to wait for.
+	// With nothing of the kind there's nothing to wait for.
 	n := newOwnOllamaApp(t)
-	n.b.system, n.b.installed, n.b.anyInstalled = "linux-amd64", o.b.installed, o.b.anyInstalled
+	if system == "darwin-arm64" {
+		n.packed(t, "0.1.0", nil)
+	}
+	n.b.system, n.b.installed, n.b.anyInstalled = system, o.b.installed, o.b.anyInstalled
 	n.ollama.check()
 	n.b.tend()
 	n.ollama.check()
@@ -766,6 +778,7 @@ func TestWhyAnOllamaEndedIsReadFromItsLog(t *testing.T) {
 		_ = cmd.Run()
 		return cmd.ProcessState
 	}
+	// Crashed: by a signal that macOS doesn't show the person a "quit unexpectedly" for, as it does for an abort.
 	killed, crashed, failed := ended("kill -9 $$"), ended("kill -ALRM $$"), ended("exit 1")
 	for _, c := range []struct {
 		log  string

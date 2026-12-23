@@ -112,7 +112,6 @@ type builtinOllama struct {
 	quitting bool        // Chimera is: nothing is started any more
 	gaveWay  time.Time   // when it last stopped for Ollama's own app
 	ignore   time.Time   // that app is left at the door until then
-	theirs   bool        // the last one that answered wasn't Chimera's
 	versions map[string]seenOllama
 }
 
@@ -220,7 +219,7 @@ func (b *builtinOllama) tend() {
 	b.mu.Lock()
 	p, busy, quitting := b.proc, b.turn != nil, b.quitting
 	if up {
-		b.misses, b.downAt, b.theirs, b.gaveWay = 0, time.Time{}, p == nil, time.Time{}
+		b.misses, b.downAt, b.gaveWay = 0, time.Time{}, time.Time{}
 	} else if b.downAt.IsZero() {
 		b.downAt = time.Now()
 	}
@@ -242,7 +241,7 @@ func (b *builtinOllama) missing() {
 	}
 	b.mu.Lock()
 	b.misses++
-	misses, next, theirs, gaveWay, since := b.misses, b.next, b.theirs, b.gaveWay, time.Since(b.downAt)
+	misses, next, gaveWay, since := b.misses, b.next, b.gaveWay, time.Since(b.downAt)
 	b.mu.Unlock()
 	if time.Now().Before(next) || plan == ollamaFetch && b.declined() {
 		return
@@ -253,16 +252,14 @@ func (b *builtinOllama) missing() {
 		time.AfterFunc(ownSecondLook, b.mon.Kick)
 		return
 	}
-	// Ollama's own app is running but its server isn't: it starts that again itself within a second
-	// or so, and has the port to itself for that. On Linux it may be the system's own service, which
-	// starts with the computer as Chimera may: it would find the port taken, and try again for ever.
-	if theirs || !gaveWay.IsZero() || strings.HasPrefix(b.system, "linux") {
-		if !gaveWay.IsZero() {
-			since = time.Since(gaveWay)
-		}
-		if since < ownAppWait && ollamaAppRuns() {
-			return
-		}
+	// Ollama's own app is running but its server isn't: it's starting that (they may both have been
+	// opened with the computer), or starting it again, and has the port to itself for a while. The same
+	// for the system's own service on Linux, which would find the port taken and try again for ever.
+	if !gaveWay.IsZero() {
+		since = time.Since(gaveWay)
+	}
+	if since < ownAppWait && ollamaAppRuns() {
+		return
 	}
 	if !gaveWay.IsZero() { // it never came
 		b.mu.Lock()
@@ -287,7 +284,7 @@ func (b *builtinOllama) mind(p *ownServer) {
 		}
 	case idle && b.appAtTheDoor(p.started):
 		b.mu.Lock()
-		b.gaveWay, b.theirs = time.Now(), true
+		b.gaveWay = time.Now()
 		b.mu.Unlock()
 		b.stopServer(p, "Ollama's own app was opened, and gets the port")
 		for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
@@ -846,7 +843,7 @@ func (b *builtinOllama) runs() bool {
 
 // describe adds to the state what Chimera is doing about Ollama itself.
 func (b *builtinOllama) describe(st *OllamaState) {
-	g, declined := b.gettingNow(), b.declined()
+	g := b.gettingNow()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if st.Status == "running" {
@@ -867,7 +864,7 @@ func (b *builtinOllama) describe(st *OllamaState) {
 	case b.plan == ollamaFetch:
 		size := b.pins.Releases[b.system].Size
 		st.Status, st.GetBytes, st.Error = "missing", size, b.why
-		if b.why == "" && !declined {
+		if b.why == "" && !b.declined() {
 			st.Status, st.Getting = "installing", &ollamaGetting{What: "download", Total: size}
 		}
 	}
@@ -1048,8 +1045,11 @@ func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 }
 
 // ollamaAppRuns says whether Ollama's own app is running, or on Linux the service its installer makes,
-// also while that's still starting (tests stand in their own answer).
+// also while that's still starting (tests stand in their own answer). It never comes to a test's port.
 var ollamaAppRuns = func() bool {
+	if ollamaPort() != "11434" {
+		return false
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
