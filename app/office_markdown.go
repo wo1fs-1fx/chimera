@@ -48,8 +48,13 @@ type mdRun struct {
 	code                 bool
 	link                 string
 	pic                  string // a picture's path: text is what it shows
+	file                 int    // which of the files that were joined names the picture, from 0
 	brk                  bool   // a line's end
 }
+
+// mdJoint stands between the words of files that are joined. Each is read on its own: a link's address, a fence left
+// open or a picture's name in one has no say in the next.
+const mdJoint = "\n\x00\n"
 
 // plainRuns is what runs say, without how they look.
 func plainRuns(runs []mdRun) string {
@@ -87,6 +92,41 @@ const (
 
 // parseMarkdown reads Markdown into its blocks.
 func parseMarkdown(src string) []mdPiece {
+	if !strings.Contains(src, mdJoint) {
+		return markdownOf(src)
+	}
+	var out []mdPiece
+	for i, part := range strings.Split(src, mdJoint) {
+		from := len(out)
+		out = append(out, markdownOf(part)...)
+		for _, r := range picturesOf(out[from:]) {
+			r.file = i
+		}
+	}
+	return out
+}
+
+// picturesOf are the runs of a text that are pictures.
+func picturesOf(pieces []mdPiece) (out []*mdRun) {
+	in := func(runs []mdRun) {
+		for i := range runs {
+			if runs[i].pic != "" {
+				out = append(out, &runs[i])
+			}
+		}
+	}
+	for _, p := range pieces {
+		in(p.runs)
+		for _, r := range p.rows {
+			for _, cell := range r {
+				in(cell)
+			}
+		}
+	}
+	return out
+}
+
+func markdownOf(src string) []mdPiece {
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
 	lines := strings.Split(src, "\n")
 	for i, l := range lines {
@@ -103,6 +143,9 @@ func parseMarkdown(src string) []mdPiece {
 				break
 			}
 		}
+	}
+	if mdBlockTagRe.MatchString(src) {
+		lines = tagsAsMarkdown(lines)
 	}
 	p := &mdParser{refs: map[string]string{}}
 	kept := lines[:0:0]
@@ -123,6 +166,52 @@ func parseMarkdown(src string) []mdPiece {
 	}
 	p.blocks(kept, 0)
 	return p.out
+}
+
+var mdBlockTagRe = regexp.MustCompile(`(?im)^ {0,3}<(h[1-6]|table)\b[^<>]*>`)
+
+// tagsAsMarkdown is Markdown whose headings and tables are written as a web page has them, <h1 align="center"> and
+// <table>, as many a README's are, with those as Markdown too.
+func tagsAsMarkdown(lines []string) []string {
+	out := lines[:0:0]
+	fence, open := "", false // a table that isn't closed: then none after it is either
+	for i := 0; i < len(lines); i++ {
+		if m := mdFenceRe.FindStringSubmatch(lines[i]); m != nil {
+			if fence == "" {
+				fence = m[2]
+			} else if strings.HasPrefix(m[2], fence) {
+				fence = ""
+			}
+		}
+		m := mdBlockTagRe.FindStringSubmatch(lines[i])
+		if m == nil || fence != "" {
+			out = append(out, lines[i])
+			continue
+		}
+		tag, end, deep := strings.ToLower(m[1]), -1, 0
+		most := min(len(lines), i+10) // a heading's few lines
+		if tag == "table" {
+			if most = len(lines); open {
+				most = 0
+			}
+		}
+		for k := i; k < most && end < 0; k++ {
+			l := strings.ToLower(lines[k])
+			if deep += strings.Count(l, "<"+tag) - strings.Count(l, "</"+tag); deep <= 0 {
+				end = k
+			}
+		}
+		if end < 0 {
+			open = open || tag == "table"
+			out = append(out, lines[i])
+			continue
+		}
+		out = append(out, "")
+		out = append(out, strings.Split(strings.TrimSpace(htmlMarkdown(strings.Join(lines[i:end+1], "\n"))), "\n")...)
+		out = append(out, "")
+		i = end
+	}
+	return out
 }
 
 type mdParser struct {

@@ -270,7 +270,7 @@ type slidePage struct {
 func (s *slideMaker) parts(x madeSlide, first bool) []slidePage {
 	p := slidePage{madeSlide: x}
 	for _, r := range x.pics {
-		if pic := s.picture(r.pic); pic != nil {
+		if pic := s.picture(r); pic != nil {
 			p.pic, p.names = append(p.pic, pic), append(p.names, r.text)
 		} else if r.text != "" { // what it would have shown
 			p.body = append(p.body, mdPiece{kind: mdPara, runs: []mdRun{{text: "[" + r.text + "]", italic: true}}})

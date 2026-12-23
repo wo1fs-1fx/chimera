@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,7 +32,10 @@ const (
 	quickTime       = time.Minute // one document read by Quick Look or textutil
 	pdfPicsMax      = 50          // a PDF's pages made into pictures in one go
 	sheetPrints     = 20_000      // rows of a sheet a PDF holds
-	sheetPrintCells = 60_000      // and cells
+	sheetPrintWide  = 1_000       // and columns
+	sheetPrintCells = 60_000      // and cells: the hidden Chrome takes some 17 KB for each
+	sheetPrintWords = 50          // and as much for this many letters in them
+	sheetPrintTags  = 5_000       // cells up to which it has the tags a screen reader goes by
 )
 
 // document makes a document of another kind.
@@ -69,14 +73,15 @@ func (c *converting) document() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		all = append(all, strings.TrimSpace(md))
+		all = append(all, strings.TrimSpace(strings.ReplaceAll(md, "\x00", "")))
 	}
-	md := strings.Join(all, "\n\n")
-	if strings.TrimSpace(md) == "" {
+	if strings.Join(all, "") == "" {
 		return "", fmt.Errorf("`%s` has no words in it", s.name)
 	}
+	md := strings.Join(all, mdJoint)
 	switch c.ext {
 	case ".md":
+		md = strings.Join(all, "\n\n")
 		if madePicRe.MatchString(md) { // a document's own pictures have no place beside it
 			md = madePicRe.ReplaceAllStringFunc(md, func(m string) string {
 				if t := madePicRe.FindStringSubmatch(m)[1]; t != "" {
@@ -90,7 +95,7 @@ func (c *converting) document() (string, error) {
 	case ".txt":
 		return out, c.writeWords(out, plainOf(parseMarkdown(md)), nil)
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
+	m := c.maker(0)
 	if c.ext == ".html" {
 		page, n, err := m.markdownPage(md)
 		if err != nil {
@@ -107,6 +112,14 @@ func (c *converting) document() (string, error) {
 	c.is = d.is
 	c.take(d.notes)
 	return out, os.WriteFile(out, d.data, 0o600)
+}
+
+// maker makes documents of the words of the i-th file, or of it and those after it, with the pictures they name.
+func (c *converting) maker(i int) *docMaker {
+	if c.copies == nil { // filled as their words are read
+		c.copies = map[string]string{}
+	}
+	return &docMaker{ctx: c.ctx, near: c.dir, copies: c.copies, file: i, marked: true}
 }
 
 // take keeps a maker's notes, but for how to write it better, which is for a model's own words.
@@ -534,13 +547,23 @@ func plainOf(pieces []mdPiece) string {
 func (c *converting) picturesBeside(i int, md string) {
 	folder := c.besides(i)
 	lost := false
-	for _, m := range regexp.MustCompile(`!\[[^\]]*\]\(<?([^)\s>]+)|(?i:<img[^>]+src=["']([^"']+))`).FindAllStringSubmatch(md, 400) {
-		to := firstNonEmpty(m[1], m[2])
+	if c.copies == nil {
+		c.copies = map[string]string{}
+	}
+	for _, r := range picturesOf(parseMarkdown(md)) {
+		key, to := picKey(i, r.pic), strings.TrimPrefix(strings.TrimSpace(r.pic), "file://")
 		low := strings.ToLower(to)
 		if strings.HasPrefix(low, "data:") || strings.HasPrefix(low, "http:") || strings.HasPrefix(low, "https:") || strings.HasPrefix(low, "//") {
 			continue
 		}
-		rel, err := cleanToolPath(folder, strings.NewReplacer("%20", " ", "%28", "(", "%29", ")").Replace(to))
+		if _, seen := c.copies[key]; seen || len(c.copies) > 2*docPicsMax { // more than a document takes
+			continue
+		}
+		if u, err := url.PathUnescape(to); err == nil {
+			to = u
+		}
+		c.copies[key] = "" // it isn't taken for a picture of that name another file has
+		rel, err := cleanToolPath(folder, to)
 		if folder == "" || err != nil || rel == "" {
 			lost = true
 			continue
@@ -550,13 +573,12 @@ func (c *converting) picturesBeside(i int, md string) {
 			lost = true
 			continue
 		}
-		dst := filepath.Join(c.dir, filepath.FromSlash(rel))
-		if fileExists(dst) || os.MkdirAll(filepath.Dir(dst), 0o755) != nil {
-			continue
-		}
+		dst := c.made(strings.ToLower(filepath.Ext(rel)))
 		if ownCopy(c.ctx, full, dst) != nil {
 			lost = true
+			continue
 		}
+		c.copies[key] = dst
 	}
 	if lost && folder == "" {
 		c.note("Pictures it names in its folder aren't in it: Chimera may only read the file itself")
@@ -593,6 +615,9 @@ func (c *converting) sheets(i int) ([]madeSheet, error) {
 		}
 		if strings.TrimSpace(t) == "" {
 			return nil, fmt.Errorf("`%s` has no rows in it", s.name)
+		}
+		if strings.Count(t, string(csvComma(t)))+strings.Count(t, "\n") > 2*sheetCellsMax {
+			return nil, fmt.Errorf("`%s` holds more than can be worked on here", s.name)
 		}
 		rows := csvRows(strings.TrimRight(t, "\n"))
 		if c.plainCells(rows) && c.ext == ".xlsx" {
@@ -881,7 +906,7 @@ func (c *converting) toOlder(out string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			page, _, err := (&docMaker{ctx: c.ctx, near: c.dir}).markdownPage(md)
+			page, _, err := c.maker(0).markdownPage(md)
 			if err != nil {
 				return "", err
 			}
@@ -899,7 +924,7 @@ func (c *converting) toOlder(out string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := (&docMaker{ctx: c.ctx, near: c.dir, marked: true}).makeDocument(".docx", md)
+	d, err := c.maker(0).makeDocument(".docx", md)
 	if err != nil {
 		return "", err
 	}
@@ -960,12 +985,8 @@ func (c *converting) asPDF(i int) (string, error) {
 	case filePDF:
 		return c.in(i)
 	case filePicture:
-		p, err := c.picPage(i)
-		if err != nil {
-			return "", err
-		}
 		c.is = "a PDF of 1 page"
-		return out, os.WriteFile(out, picturesAsPDF([]picPage{p}), 0o600)
+		return out, c.pagesOf(out, i, 1)
 	}
 	text := s.ext == ".md" || s.ext == ".markdown" || s.ext == ".txt" || s.ext == ".text" || s.ext == ".log" || s.ext == "" || s.ext == ".csv" || s.ext == ".tsv"
 	if canUse("soffice") && slices.Contains(officeKinds, s.kind) && !text && s.ext != ".epub" {
@@ -978,7 +999,7 @@ func (c *converting) asPDF(i int) (string, error) {
 			return "", err
 		}
 	}
-	m := &docMaker{ctx: c.ctx, near: c.dir, marked: true}
+	m := c.maker(i)
 	keep := func(d *madeDoc, err error) (string, error) {
 		if err != nil {
 			return "", errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), ". Write it as .docx or .html instead", ""), "Write it", "Make it"))
@@ -1010,7 +1031,14 @@ func (c *converting) asPDF(i int) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return keep(m.printPage(page, "", ""))
+		m.untagged = strings.Count(page, "<td") > sheetPrintTags
+		d, err := m.printPage(page, "", "")
+		if err == nil {
+			if w := pageWide(d.data); w > 12 { // no paper anybody has
+				m.note(fmt.Sprintf("Its pages are %.0f inches wide, so that every column is in them", w))
+			}
+		}
+		return keep(d, err)
 	case s.ext == ".txt" || s.ext == ".text" || s.ext == ".log" || s.ext == "":
 		t, err := fileText(s.full)
 		if err != nil {
@@ -1031,6 +1059,9 @@ func (c *converting) asPDF(i int) (string, error) {
 		if c.ctx.Err() != nil {
 			return "", c.ctx.Err()
 		}
+		if errors.As(err, new(tooHeavy)) { // its words alone would be too
+			return "", err
+		}
 	}
 	md, err := c.markdown(i)
 	if err != nil {
@@ -1047,7 +1078,18 @@ func (c *converting) asPDF(i int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return keep(m.printPage(page, "", ""))
+	return keep(m.printPage(page+tableFit(), "", ""))
+}
+
+var pdfBoxRe = regexp.MustCompile(`/MediaBox\s*\[\s*0\s+0\s+([\d.]+)`)
+
+// pageWide is how wide a PDF printed here has its pages, in inches.
+func pageWide(pdf []byte) float64 {
+	if m := pdfBoxRe.FindSubmatch(pdf); m != nil {
+		w, _ := strconv.ParseFloat(string(m[1]), 64)
+		return w / 72
+	}
+	return 0
 }
 
 // pdfPagesIn counts a PDF's pages the quick way (0 when they can't be counted so).
@@ -1208,55 +1250,163 @@ func textPage(t string, log bool) string {
 	return "<!DOCTYPE html><meta charset=\"utf-8\"><style>@page { size: " + size + "; margin: 0.9in; } body { margin: 0; } pre { margin: 0; font: " + face + "; white-space: pre-wrap; overflow-wrap: anywhere; }</style><pre>" + xmlText(t) + "</pre>"
 }
 
-// sheetPage is sheets as a page to print, each on paper of its own.
-func sheetPage(sheets []madeSheet) (string, error) {
-	rows, wide := 0, 0
-	for _, s := range sheets {
-		rows += len(s.rows)
-		for _, r := range s.rows {
-			wide = max(wide, len(r))
+// closeUp leaves out of a sheet what nobody misses on paper: of a long run of empty rows or columns, which one stray
+// cell far off makes, only the first few stay.
+func closeUp(rows [][]madeCell) [][]madeCell {
+	const few = 3
+	var used []bool // the columns with something in them
+	for _, r := range rows {
+		for k, c := range r {
+			if c.kind == 0 {
+				continue
+			}
+			if k >= len(used) {
+				used = append(used, make([]bool, k+1-len(used))...)
+			}
+			used[k] = true
 		}
 	}
-	if rows*wide > sheetPrintCells { // the hidden Chrome takes some 40 KB for each
-		return "", fmt.Errorf("it has %s rows of %s, and a PDF made here holds %s cells: .csv or .xlsx takes them all", fmtNum(rows), countOf(wide, "column", "columns"), fmtNum(sheetPrintCells))
+	var cols []int
+	for k, gap := 0, 0; k < len(used); k++ {
+		if gap++; used[k] {
+			gap = 0
+		}
+		if gap <= few {
+			cols = append(cols, k)
+		}
 	}
-	if rows > sheetPrints {
+	var out [][]madeCell
+	gap := 0
+	for _, r := range rows {
+		n := len(r)
+		for n > 0 && r[n-1].kind == 0 {
+			n--
+		}
+		if gap++; n > 0 {
+			gap = 0
+		}
+		if gap > few {
+			continue
+		}
+		if len(cols) == len(used) {
+			out = append(out, r[:n])
+			continue
+		}
+		var row []madeCell
+		for _, k := range cols {
+			if k < n {
+				row = append(row, r[k])
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// sheetFit lays a sheet's tables out for paper. One a little too wide for it gets smaller letters, and past that the
+// paper gets as wide as the table, up to the 200 inches a PDF's page may have, so no column is cut off. And each page
+// has a table of its own: for a long one Chrome keeps all of its rows again for every page it goes over, which comes
+// to gigabytes.
+const sheetFit = `<script>(() => {
+  const px = 96, edge = 1, look = document.body.style, tables = [...document.querySelectorAll("table")];
+  const wide = () => Math.ceil(Math.max(...tables.map((t) => t.getBoundingClientRect().width)));
+  const room = (ACROSS - edge) * px, high = (DOWN - edge) * px - 2;
+  let size = FONT;
+  const smaller = (to) => { for (let k = 0; k < 9 && wide() > to; k++) look.fontSize = (size *= to / wide() * 0.99) + "pt"; };
+  look.width = room + "px";
+  if (wide() <= room * 1.5) {
+    smaller(room);
+  } else {
+    look.overflowWrap = "break-word"; // whole words, now that there's room to be had
+    smaller((200 - edge) * px);
+    const paper = document.createElement("style");
+    look.width = wide() + "px";
+    paper.textContent = "@page { size: " + (wide() / px + edge) + "in DOWNin; }";
+    document.head.append(paper);
+  }
+  const at = (x) => x.getBoundingClientRect();
+  for (const p of tables.map((t) => ({ t, top: at(t).top - at(t.parentNode).top, cols: [...t.rows[0].cells].map((c) => at(c).width), rows: [...t.rows].map((r) => [r, at(r).height]) }))) {
+    const head = p.t.tHead ? p.rows.shift()[1] : 0, pages = [[]];
+    let used = p.top + head;
+    for (const [r, h] of p.rows) {
+      if (pages.at(-1).length && used + h > high) {
+        pages.push([]);
+        used = head;
+      }
+      pages.at(-1).push(r);
+      used += h;
+    }
+    if (pages.length < 2) continue;
+    p.t.replaceWith(...pages.map((rows, i) => {
+      const t = document.createElement("table");
+      t.style.cssText = "table-layout: fixed; width: " + p.cols.reduce((a, b) => a + b, 0) + "px" + (i ? "; break-before: page" : "");
+      t.innerHTML = "<colgroup>" + p.cols.map((w) => "<col style='width: " + w + "px'>").join("") + "</colgroup>";
+      if (head) t.append(p.t.tHead.cloneNode(true));
+      t.append(...rows);
+      return t;
+    }));
+  }
+})()</script>`
+
+// sheetPage is sheets as a page to print, each on paper of its own.
+func sheetPage(sheets []madeSheet) (string, error) {
+	rows, wide, cells := 0, 0, 0
+	print := make([][][]madeCell, len(sheets))
+	cols := make([]int, len(sheets))
+	for i, s := range sheets {
+		print[i] = closeUp(s.rows)
+		rows += len(print[i])
+		letters := 0
+		for _, r := range print[i] {
+			cols[i] = max(cols[i], len(r))
+			for _, c := range r {
+				letters += len(c.text)
+			}
+		}
+		wide = max(wide, cols[i])
+		cells += len(print[i])*cols[i] + letters/sheetPrintWords
+	}
+	switch {
+	case rows > sheetPrints:
 		return "", fmt.Errorf("it has %s rows, and a PDF made here holds %s: .csv takes them all", fmtNum(rows), fmtNum(sheetPrints))
+	case wide > sheetPrintWide:
+		return "", fmt.Errorf("it has %s columns, and a PDF made here holds %s: .csv or .xlsx takes them all", fmtNum(wide), fmtNum(sheetPrintWide))
+	case cells > sheetPrintCells:
+		return "", fmt.Errorf("it has %s rows of %s, which is more than a PDF made here holds: .csv or .xlsx takes them all", fmtNum(rows), countOf(wide, "column", "columns"))
 	}
-	size := map[bool]string{true: "Letter", false: "A4"}[letterPaper()]
+	across, down := 8.5, 11.0
+	if !letterPaper() {
+		across, down = 8.27, 11.69
+	}
 	if wide > 6 {
-		size += " landscape"
+		across, down = down, across
 	}
 	font := 9.5
 	if wide > 10 {
 		font = max(9.5*10/float64(wide), 4.5)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<!DOCTYPE html><meta charset=\"utf-8\"><style>@page { size: %s; margin: 0.5in; } body { font: %.1fpt/1.35 Arial, Helvetica, \"Liberation Sans\", sans-serif; margin: 0; } h1 { font-size: 13pt; margin: 0 0 .5em; } section + section { break-before: page; } table { border-collapse: collapse; } td, th { border: 1px solid #c3c8ce; padding: .2em .45em; text-align: left; vertical-align: top; overflow-wrap: anywhere; } th { background: #eef1f4; } .n { text-align: right; white-space: nowrap; } tr { break-inside: avoid; }</style>", size, font)
-	for _, s := range sheets {
+	fmt.Fprintf(&b, "<!DOCTYPE html><meta charset=\"utf-8\"><style>@page { size: %gin %gin; margin: 0.5in; } body { font: %.1fpt/1.35 Arial, Helvetica, \"Liberation Sans\", sans-serif; margin: 0; overflow-wrap: anywhere; } h1 { font-size: 13pt; margin: 0 0 .5em; } section + section { break-before: page; } table { border-collapse: collapse; } td, th { border: 1px solid #c3c8ce; padding: .2em .45em; text-align: left; vertical-align: top; } th { background: #eef1f4; } .n { text-align: right; white-space: nowrap; } tr { break-inside: avoid; }</style>", across, down, font)
+	for i, s := range sheets {
 		b.WriteString("<section>")
 		if len(sheets) > 1 {
 			b.WriteString("<h1>" + xmlText(s.name) + "</h1>")
 		}
-		cols := 0
-		for _, r := range s.rows {
-			cols = max(cols, len(r))
-		}
 		b.WriteString("<table>")
-		for i, r := range s.rows {
+		for n, r := range print[i] {
 			tag := "td"
-			if i == 0 && s.head {
+			if n == 0 && s.head {
 				tag = "th"
 				b.WriteString("<thead>")
 			}
 			b.WriteString("<tr>")
-			for k := range cols {
+			for k := range cols[i] {
 				cell := madeCell{}
 				if k < len(r) {
 					cell = r[k]
 				}
 				class := ""
-				if cell.kind == 'n' || tag == "th" && numbers(s.rows, k) {
+				if cell.kind == 'n' || tag == "th" && numbers(print[i], k) {
 					class = ` class="n"`
 				}
 				b.WriteString("<" + tag + class + ">" + strings.ReplaceAll(xmlText(cell.text), "\n", "<br>") + "</" + tag + ">")
@@ -1268,13 +1418,14 @@ func sheetPage(sheets []madeSheet) (string, error) {
 		}
 		b.WriteString("</table></section>")
 	}
+	b.WriteString(strings.NewReplacer("ACROSS", fmt.Sprint(across), "DOWN", fmt.Sprint(down), "FONT", fmt.Sprintf("%.1f", font)).Replace(sheetFit))
 	return b.String(), nil
 }
 
 // ---------- a PDF's pages ----------
 
-// pdfKit works a Mac's PDF kit: "join out in from to in from to…" puts pages together, "draw out in page wide"
-// draws one, "count in" counts them.
+// pdfKit works a Mac's PDF kit: "join out in from to in from to…" puts pages together, "draw out in page wide
+// most" draws one, of most pixels at most, "count in" counts them.
 const pdfKit = `ObjC.import("Quartz"); ObjC.import("Foundation"); ObjC.import("AppKit");
 function run(argv) {
   const open = (p) => $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(p));
@@ -1297,7 +1448,9 @@ function run(argv) {
   if (argv[0] === "count") return "ok " + d.pageCount;
   if (Number(argv[3]) > Number(d.pageCount)) return "past " + d.pageCount;
   const page = d.pageAtIndex(Math.max(Number(argv[3]) || 1, 1) - 1), b = page.boundsForBox(1), aside = Number(page.rotation) % 180 !== 0;
-  const w = aside ? b.size.height : b.size.width, h = aside ? b.size.width : b.size.height, px = Number(argv[4]);
+  const w = Number(aside ? b.size.height : b.size.width), h = Number(aside ? b.size.width : b.size.height);
+  if (!(w > 0 && h > 0)) return "unwritten";
+  const px = Math.max(1, Math.min(Number(argv[4]), Math.floor(Math.sqrt(Number(argv[5]) * w / h)))); // a long narrow page only so wide
   const img = page.thumbnailOfSizeForBox($.NSMakeSize(px, px * h / w), 1);
   return img.TIFFRepresentation.writeToFileAtomically(argv[1], false) ? "ok " + d.pageCount : "unwritten";
 }
@@ -1449,7 +1602,7 @@ func (c *converting) joinPDFs(ins []string) (string, error) {
 	return out, nil
 }
 
-// drawnPage is a PDF's page as a picture px pixels wide.
+// drawnPage is a PDF's page as a picture px pixels wide, or as wide as a long narrow one can be here.
 func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	in, err := c.in(i)
 	if err != nil {
@@ -1458,7 +1611,7 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	var tiff string
 	if canUse("osascript") {
 		tiff = c.made(".tiff")
-		_, err := c.pdf("draw", tiff, in, strconv.Itoa(page), strconv.Itoa(px))
+		_, err := c.pdf("draw", tiff, in, strconv.Itoa(page), strconv.Itoa(px), strconv.Itoa(describePixMax))
 		if err != nil {
 			return nil, err
 		}
@@ -1469,6 +1622,19 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 		tiff = p
 	} else {
 		p := c.made("")
+		if canUse("pdfinfo") {
+			b, _ := c.program(quickTime, nil, "pdfinfo", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), in)
+			if m := pdfSizeRe.FindSubmatch(b); m != nil {
+				w, _ := strconv.ParseFloat(string(m[1]), 64)
+				h, _ := strconv.ParseFloat(string(m[2]), 64)
+				if r := pdfTurnRe.FindSubmatch(b); r != nil && (string(r[1]) == "90" || string(r[1]) == "270") {
+					w, h = h, w
+				}
+				if w > 0 && h > 0 {
+					px = max(1, min(px, int(math.Sqrt(describePixMax*w/h))))
+				}
+			}
+		}
 		if _, err := c.program(convertTime, nil, "pdftoppm", "-png", "-singlefile", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page), "-scale-to-x", strconv.Itoa(px), "-scale-to-y", "-1", in, p); err != nil {
 			return nil, err
 		}
@@ -1480,6 +1646,12 @@ func (c *converting) drawnPage(i, page, px int) (*image.NRGBA, error) {
 	}
 	return toNRGBA(img), nil
 }
+
+// What pdfinfo says of one page: "Page    3 size:  612 x 792 pts (letter)", "Page    3 rot:  90".
+var (
+	pdfSizeRe = regexp.MustCompile(`(?m)^Page\s+(?:\d+ )?size:\s+([\d.]+) x ([\d.]+)`)
+	pdfTurnRe = regexp.MustCompile(`(?m)^Page\s+(?:\d+ )?rot:\s+(\d+)`)
+)
 
 // pagesIn is how many pages the i-th file, a PDF, has.
 func (c *converting) pagesIn(i int) (int, error) {
@@ -1528,6 +1700,9 @@ func (c *converting) pdfPictures() (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if w := img.Bounds().Dx(); w*100 < c.width*99 && first == "" {
+			c.note("The page is long and narrow, so a picture of it made here is %s pixels wide at most", fmtNum(w))
+		}
 		out := c.made(c.ext)
 		if err := c.writePicture(out, img); err != nil {
 			return "", err
@@ -1568,10 +1743,12 @@ func (c *converting) pagePicture() (string, error) {
 		return "", errors.New(why)
 	}
 	defer r.stop()
+	ctx, done := r.light(ctx)
+	defer done()
 	defer r.cur.Store(nil)
 	log, err := r.show(ctx, page, file, folder)
 	if err != nil {
-		return "", err
+		return "", heavyOr(ctx, err)
 	}
 	wide := min(firstOver(c.width, pageW), 3840)
 	_, _ = r.cc.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": wide, "height": pageH, "deviceScaleFactor": 1, "mobile": false})
@@ -1582,7 +1759,7 @@ func (c *converting) pagePicture() (string, error) {
 	res, err := r.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)", "returnByValue": true})
 	high, err := evalNumber(res, err)
 	if err != nil {
-		return "", err
+		return "", heavyOr(ctx, err)
 	}
 	if most := 16_000; high > most {
 		high = most
@@ -1594,7 +1771,7 @@ func (c *converting) pagePicture() (string, error) {
 		Data string `json:"data"`
 	}
 	if err != nil || json.Unmarshal(res, &shot) != nil {
-		return "", errors.New("the hidden Chrome couldn't draw it")
+		return "", heavyOr(ctx, errors.New("the hidden Chrome couldn't draw it"))
 	}
 	data, err := base64.StdEncoding.DecodeString(shot.Data)
 	if err != nil || len(data) == 0 {

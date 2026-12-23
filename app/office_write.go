@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,13 +50,17 @@ type madeDoc struct {
 
 // docMaker makes one document: it finds its pictures, and remembers what couldn't go in.
 type docMaker struct {
-	ctx    context.Context
-	ts     *toolSet
-	near   string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
-	pics   map[string]*docPic
-	marked bool // what it's made from is Markdown, whatever it begins with
-	n      int
-	notes  []string
+	ctx      context.Context
+	ts       *toolSet
+	near     string // the folder of the document it's made from, for its pictures ("" for the chat's folder)
+	pics     map[string]*docPic
+	copies   map[string]string // where the pictures are that files being converted name (picKey), "" for one that isn't there
+	file     int               // which of those files it's made from, or the first of them
+	marked   bool              // what it's made from is Markdown, whatever it begins with
+	untagged bool              // a PDF without the tags a screen reader goes by: a long table's take ten times its room
+	n        int
+	held     int // bytes of the pictures found so far
+	notes    []string
 }
 
 // docPic is a picture as it goes into a document.
@@ -75,14 +80,25 @@ func (m *docMaker) note(s string) {
 	m.notes = append(m.notes, s)
 }
 
+// picKey is what a picture is known by: of the files a document is made of, each may name another photo.png.
+func picKey(file int, to string) string {
+	if to = strings.TrimSpace(to); file > 0 {
+		to += "\x00" + strconv.Itoa(file)
+	}
+	return to
+}
+
 // picture finds a picture a document names and readies it. nil: it can't go in, and a note says why.
-func (m *docMaker) picture(to string) *docPic {
-	to = strings.TrimSpace(to)
-	if p, ok := m.pics[to]; ok {
+func (m *docMaker) picture(r mdRun) *docPic {
+	to, key := strings.TrimSpace(r.pic), picKey(m.file+r.file, r.pic)
+	if p, ok := m.pics[key]; ok {
 		if p.why != "" {
 			return nil
 		}
 		return p
+	}
+	if m.held > pagePicsMax { // more than any document made here holds, so it's refused: the rest would only fill the memory
+		return nil
 	}
 	if m.pics == nil {
 		m.pics = map[string]*docPic{}
@@ -91,9 +107,9 @@ func (m *docMaker) picture(to string) *docPic {
 	if m.n++; m.n > docPicsMax {
 		p.why = fmt.Sprintf("a document made here has %d pictures at most", docPicsMax)
 	} else {
-		p = m.readPicture(to)
+		p = m.readPicture(to, key)
 	}
-	m.pics[to] = p
+	m.pics[key], m.held = p, m.held+len(p.data)
 	if p.why != "" {
 		name := to
 		if len(name) > 120 {
@@ -105,7 +121,10 @@ func (m *docMaker) picture(to string) *docPic {
 	return p
 }
 
-func (m *docMaker) readPicture(to string) *docPic {
+func (m *docMaker) readPicture(to, key string) *docPic {
+	if full, ok := m.copies[key]; ok {
+		return docPicture(m.ctx, full)
+	}
 	low := strings.ToLower(to)
 	if strings.HasPrefix(low, "data:image/") {
 		_, b64, ok := strings.Cut(to, ";base64,")
@@ -165,7 +184,7 @@ func docPicture(ctx context.Context, full string) *docPic {
 	if x.Width == 0 && x.Format != "SVG" && runtime.GOOS == "darwin" {
 		x.Width, x.Height = sipsSize(ctx, full)
 	}
-	if x.Width*x.Height > pictureMost {
+	if pixels(x.Width, x.Height) > pictureMost {
 		return &docPic{why: "it's too big a picture to work on here"}
 	}
 	turned := 0
@@ -437,10 +456,11 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 			d, err = nil, errors.New("Chimera stumbled over what's in it")
 		}
 	}()
-	content = unwrapped(content)
-	if m.marked { // Markdown already
-	} else if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
-		content = htmlMarkdown(content) // written as a web page: what it says, in the document that's wanted
+	if !m.marked { // as a model writes it: in a fence, perhaps, or as a web page
+		content = unwrapped(content)
+		if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePart(content) {
+			content = htmlMarkdown(content) // what it says, in the document that's wanted
+		}
 	}
 	switch ext {
 	case ".docx":
@@ -458,7 +478,7 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 		return nil, err
 	}
 	d.notes = append(d.notes, m.notes...)
-	if ext != ".xlsx" && !wholePageRe.MatchString(content) {
+	if ext != ".xlsx" && !m.marked && !wholePageRe.MatchString(content) {
 		d.off = tablesOff(content)
 	}
 	return d, nil

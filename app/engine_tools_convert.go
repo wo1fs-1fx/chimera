@@ -17,11 +17,15 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // convertFileReady: new chats start with it (deskCan).
@@ -32,6 +36,7 @@ const (
 	joinMax      = 200         // files joined into one
 	convertShown = 4           // of what one call makes, on the reply: the rest is in its folder
 	pictureMost  = 300_000_000 // pixels
+	gifMost      = 350_000_000 // and of all of a GIF's pictures together, a byte for each
 )
 
 // What a file is, as conversions go.
@@ -84,10 +89,11 @@ type converting struct {
 	from, till float64 // the part to keep, in seconds, or pages of a PDF (0: not said)
 	is         string  // what it came to: "a JPEG picture, 800 × 600"
 	notes      []string
-	n          int      // files made on the way
-	pics       int      // pictures taken out of the documents it's made from
-	more       []string // and files made besides the one: a picture for each of a PDF's pages
-	page       int      // the first one's page
+	n          int               // files made on the way
+	pics       int               // pictures taken out of the documents it's made from
+	copies     map[string]string // and where the ones are that pages and Markdown files name (picKey)
+	more       []string          // and files made besides the one: a picture for each of a PDF's pages
+	page       int               // the first one's page
 }
 
 // srcFile is a file it's made from.
@@ -129,8 +135,14 @@ type convertJob struct {
 	as   string // the new file as it was asked for
 	to   place  // its place, when that's past the chat's folder
 	out  bool
-	show int // how many of the files it makes show on the reply
+	show int   // how many of the files it makes show on the reply
+	no   error // why it can't be made, though others a pattern named can
 }
+
+// badFile is why nothing can be made of one file, which says nothing of the others a pattern names.
+type badFile struct{ error }
+
+func (e badFile) Unwrap() error { return e.error }
 
 func (ts *toolSet) convertFile(ctx context.Context, a toolArgs) (string, string, bool) {
 	given, as := strings.TrimSpace(a.Path), tidyPath(a.SaveAs)
@@ -214,6 +226,7 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		if len(from) > joinMax {
 			return nil, fmt.Errorf("That's %s files, and %d is the most that go into one.", fmtNum(len(from)), joinMax)
 		}
+		as = ts.namedAfter(as, filepath.Base(from[0].full))
 		j, err := ts.convertPlace(ctx, o, from, as)
 		if err != nil {
 			return nil, err
@@ -225,27 +238,63 @@ func (ts *toolSet) convertJobs(ctx context.Context, o *oneAsk, given, as string,
 		return nil, fmt.Errorf("%s files match, and %d is the most one call makes: take them in parts.", fmtNum(len(from)), convertMany)
 	}
 	var out []convertJob
+	good := 0
 	for _, pl := range from {
-		base := filepath.Base(pl.full)
-		j, err := ts.convertPlace(ctx, o, []place{pl}, path.Join(path.Dir(as), strings.ReplaceAll(path.Base(as), "*", ts.stemFor(as, base))))
-		if err != nil {
+		j, err := ts.convertPlace(ctx, o, []place{pl}, ts.namedAfter(as, filepath.Base(pl.full)))
+		switch {
+		case errors.As(err, new(badFile)): // told with the others, once those are made
+			j.no = err
+		case err != nil:
 			return nil, err
-		}
-		if len(out) < convertShown {
-			j.show = 1
+		default:
+			if good++; good <= convertShown {
+				j.show = 1
+			}
 		}
 		out = append(out, j)
+	}
+	if good == 0 {
+		return nil, out[0].no
 	}
 	return out, nil
 }
 
-// stemFor is a file's name for a new one's: in the chat's folder with the marks a name can't have there taken out.
-func (ts *toolSet) stemFor(as, base string) string {
-	stem := strings.TrimSuffix(base, filepath.Ext(base))
-	if _, away := ts.leads(as); away != "" {
-		return stem
+// namedAfter is a new file's name with the star in it filled in by the one it's made from, without what a name can't
+// have where the new one goes: the person never chose it.
+func (ts *toolSet) namedAfter(as, first string) string {
+	base := path.Base(as)
+	stars := strings.Count(base, "*")
+	if stars == 0 {
+		return as
 	}
-	return safeAttachName(stem)
+	_, away := ts.leads(as)
+	stem := strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && !(r == 0x200d && away != ""): // nobody sees it
+			return -1
+		case r == ':' || r == '/' || r == '\\':
+			return '-'
+		}
+		return r
+	}, strings.TrimSuffix(first, filepath.Ext(first))))
+	if away == "" {
+		stem = safeAttachName(strings.TrimLeft(stem, "~"))
+		stem = firstLetters(stem, (100-utf8.RuneCountInString(base)+stars)/stars)
+	}
+	for len(stem) > 0 && len(base)+stars*(len(stem)-1) > 250 { // as long as a disk takes
+		_, n := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-n]
+	}
+	return path.Join(path.Dir(as), strings.ReplaceAll(base, "*", firstNonEmpty(strings.TrimSpace(stem), "file")))
+}
+
+func firstLetters(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:max(n, 0)])
+	}
+	return s
 }
 
 // convertMatching are the files a pattern names, in the order people count ("page 2" before "page 10").
@@ -264,10 +313,13 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 			return nil, err
 		}
 	}
+	if _, err := os.Lstat(filepath.Join(in.full, pattern)); err == nil && !strings.Contains(pattern, "*") {
+		return nil, nil // one file, with a question mark in its name
+	}
 	es, _ := readDir(in.full)
 	var out []place
 	for _, e := range es {
-		if e.IsDir() || !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || strings.HasPrefix(e.Name(), "~$") || !slices.ContainsFunc(braced(pattern), func(p string) bool {
+		if e.IsDir() || !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || nobodysFile(e.Name()) || !slices.ContainsFunc(braced(pattern), func(p string) bool {
 			ok, err := path.Match(strings.ToLower(p), strings.ToLower(e.Name()))
 			return ok && err == nil
 		}) {
@@ -292,6 +344,16 @@ func (ts *toolSet) convertMatching(ctx context.Context, o *oneAsk, given, as str
 		return nil, nil // a file with a star in its name
 	}
 	return nil, &noReach{fmt.Sprintf("Nothing matches `%s`.", given) + ts.namesIn(in.full, in.name), "nothing matches"}
+}
+
+// nobodysFile says whether a file is one a program keeps for itself among the person's: Word's note of who has a
+// document open, a folder's icon and pictures.
+func nobodysFile(name string) bool {
+	switch strings.ToLower(name) {
+	case "icon\r", "thumbs.db", "desktop.ini":
+		return true
+	}
+	return strings.HasPrefix(name, "~$")
 }
 
 // compareCounted puts names in the order people count: "page 2" before "page 10".
@@ -335,40 +397,40 @@ func (ts *toolSet) convertPlace(ctx context.Context, o *oneAsk, from []place, as
 	stem := strings.TrimSuffix(first, filepath.Ext(first))
 	base := path.Base(as)
 	if e := "." + strings.ToLower(strings.TrimPrefix(base, ".")); !strings.Contains(as, "/") && (convertKinds[e] != "" || slices.Contains(convertInto, e)) { // only a format: "jpg", ".jpg"
-		j.as = safeAttachName(stem) + e
+		j.as = ts.namedAfter("*"+e, first)
 	} else if strings.HasSuffix(as, "/") || path.Ext(base) == "" {
 		return j, fmt.Errorf("save_as needs the new file's whole name with its ending, which says the format: `%s`, say.", path.Join(as, stem+".pdf"))
 	}
 	ext := convertEnding(j.as)
 	kind := convertKinds[strings.ToLower(filepath.Ext(first))]
 	if app := map[string][2]string{".pages": {"Pages", "Word or PDF"}, ".numbers": {"Numbers", "Excel or CSV"}, ".key": {"Keynote", "PowerPoint or PDF"}}[strings.ToLower(filepath.Ext(first))]; app[0] != "" {
-		return j, &noReach{fmt.Sprintf("`%s` is a %s file, which only %s reads. The person can save it from there for others: File, Export To, %s.", from[0].name, app[0], app[0], app[1]), "only " + app[0] + " reads it"}
+		return j, badFile{&noReach{fmt.Sprintf("`%s` is a %s file, which only %s reads. The person can save it from there for others: File, Export To, %s.", from[0].name, app[0], app[0], app[1]), "only " + app[0] + " reads it"}}
 	}
 	if kind == "" {
 		if !ts.canTell(from[0]) { // it's opened once the person has said yes (look)
 		} else if kind = kindByLook(from[0].full); kind == "" {
-			return j, fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of.", from[0].name)
+			return j, badFile{fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of.", from[0].name)}
 		}
 	}
 	if kind != "" && convertWay(kind, ext) == nil {
-		return j, cantBecome(kind, ext)
+		return j, badFile{cantBecome(kind, ext)}
 	}
 	if why := ts.notesFileRefused(path.Base(j.as)); why != "" {
-		return j, fmt.Errorf("`%s` wasn't made: %s", j.as, why)
+		return j, badFile{fmt.Errorf("`%s` wasn't made: %s", j.as, why)}
 	}
 	rel, away := ts.leads(j.as)
 	if away == "" {
 		if _, err := cleanSavePath(rel); err != nil {
-			return j, fmt.Errorf("`%s` can't be made: %s.", j.as, err)
+			return j, badFile{fmt.Errorf("`%s` can't be made: %s.", j.as, err)}
 		}
 		j.as = rel
 		return j, nil
 	}
 	if why := newName(filepath.Base(away)); why != "" {
-		return j, fmt.Errorf("`%s` can't be made: %s.", j.as, why)
+		return j, badFile{fmt.Errorf("`%s` can't be made: %s.", j.as, why)}
 	}
 	if in := packageOn(away); in != "" {
-		return j, fmt.Errorf("`%s` is inside `%s`, which its app looks after: nothing is put in there.", j.as, in)
+		return j, badFile{fmt.Errorf("`%s` is inside `%s`, which its app looks after: nothing is put in there.", j.as, in)}
 	}
 	to, err := ts.past(ctx, away, wants{kind: "change", make: true, ask: o.gather})
 	if err != nil {
@@ -506,6 +568,7 @@ func cantBecome(kind, ext string) error {
 
 // convertQuestion is what the person is asked.
 func (ts *toolSet) convertQuestion(jobs []convertJob) Ask {
+	jobs = slices.DeleteFunc(slices.Clone(jobs), func(j convertJob) bool { return j.no != nil })
 	j := jobs[0]
 	name := func(j convertJob) string {
 		if j.out {
@@ -595,13 +658,21 @@ func (ts *toolSet) convertEach(ctx context.Context, jobs []convertJob, a toolArg
 		if ctx.Err() != nil {
 			break
 		}
-		ts.say(fmt.Sprintf("Making %d of %d: %s…", i+1, len(jobs), shortLine(path.Base(j.as), 60)))
-		m, err := ts.convertMake(ctx, j, a, how)
+		var m madeOne
+		err := j.no
+		if err == nil {
+			ts.say(fmt.Sprintf("Making %d of %d: %s…", i+1, len(jobs), shortLine(path.Base(j.as), 60)))
+			m, err = ts.convertMake(ctx, j, a, how)
+		}
 		if ctx.Err() != nil {
 			break
 		}
 		if err != nil {
-			not = append(not, "`"+filepath.Base(j.from[0].full)+"`: "+strings.TrimSuffix(err.Error(), "."))
+			why := strings.TrimSuffix(err.Error(), ".")
+			if !strings.Contains(why, "`"+j.from[0].name+"`") { // unless it says which file it is
+				why = "`" + filepath.Base(j.from[0].full) + "`: " + why
+			}
+			not = append(not, why)
 			continue
 		}
 		if first == "" {
@@ -668,8 +739,10 @@ func (ts *toolSet) convertMake(ctx context.Context, j convertJob, a toolArgs, ho
 	if c.width < 0 || c.width > 16_384 {
 		return m, errors.New("a width is from 1 to 16,384 pixels")
 	}
-	if x, w := c.src[0].x, c.width; w > 0 && c.src[0].kind == filePicture && x.Width > 0 && w*(x.Height*w/x.Width) > pictureMost {
-		return m, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(w), fmtNum(x.Height*w/x.Width))
+	for i := range c.src {
+		if err := c.sized(i); err != nil {
+			return m, err
+		}
 	}
 	way := convertWay(c.src[0].kind, c.ext)
 	if way == nil {
@@ -817,16 +890,46 @@ func (c *converting) look(f place) (srcFile, error) {
 	default:
 		return s, fmt.Errorf("`%s` isn't a picture, a sound, a video or a document Chimera can make something of", f.name)
 	}
-	if s.kind == filePicture && s.x.Width == 0 && s.x.Format != "SVG" && canUse("sips") { // a TIFF, a camera's own file
-		s.x.Width, s.x.Height = sipsSize(c.ctx, f.full)
-	}
-	if s.kind == filePicture && s.x.Width*s.x.Height > pictureMost {
-		return s, fmt.Errorf("`%s` is %s × %s pixels, too big a picture to work on here", f.name, fmtNum(s.x.Width), fmtNum(s.x.Height))
-	}
 	if e := endingOf[s.x.Format]; e != "" { // the programs go by the ending
 		s.ext = e
 	}
 	return s, nil
+}
+
+// sized finds out how big a picture is where the beginning of its file doesn't say (a TIFF, a camera's own file), and
+// refuses one too big to work on: a small file can hold a picture that takes all of the memory.
+func (c *converting) sized(i int) error {
+	s := &c.src[i]
+	if s.kind != filePicture {
+		return nil
+	}
+	if s.x.Width == 0 && s.x.Format != "SVG" && canUse("sips") {
+		in, err := c.in(i)
+		if err != nil {
+			return err
+		}
+		said, _ := c.program(time.Minute, nil, "sips", "-g", "pixelWidth", "-g", "pixelHeight", in)
+		if s.x.Width, s.x.Height = sipsSaid(said); c.ctx.Err() != nil {
+			return c.ctx.Err()
+		}
+	}
+	if pixels(s.x.Width, s.x.Height) > pictureMost {
+		return fmt.Errorf("`%s` is %s × %s pixels, too big a picture to work on here", s.name, fmtNum(s.x.Width), fmtNum(s.x.Height))
+	}
+	return nil
+}
+
+// pixels is how many a picture has. Its sides may be anything a file says, past what whole numbers can multiply.
+func pixels(w, h int) float64 { return float64(w) * float64(h) }
+
+// highAt is how high a picture of w × h pixels gets when it's made wide pixels wide. A tall narrow one comes to
+// billions of pixels that way: past most it's refused.
+func highAt(w, h, wide int, most float64) (int, error) {
+	high := max(math.Round(float64(h)*float64(wide)/float64(w)), 1)
+	if float64(wide)*high > most {
+		return 0, fmt.Errorf("%s pixels wide it would be %s high, too big a picture to make here", fmtNum(wide), fmtNum(int(min(high, 1e15))))
+	}
+	return int(high), nil
 }
 
 // endingOf is the ending of a file by what's in it.

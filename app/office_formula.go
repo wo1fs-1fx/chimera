@@ -183,7 +183,7 @@ func workOut(sheets []madeSheet) []string {
 					x.kind, x.text = 't', "="+x.text
 					continue
 				}
-				x.file = file
+				x.madeFormula = &madeFormula{file: file}
 				for _, f := range k.odd {
 					if !slices.Contains(odd, f) && len(odd) < 6 {
 						odd = append(odd, f)
@@ -1189,13 +1189,20 @@ func (p *formulaParser) call(name string) (formulaVal, error) {
 		}
 		day := start.AddDate(0, 0, int(x))
 		date := func(t time.Time) (formulaVal, error) {
-			return formulaVal{cellResult: cellResult{kind: 'n', num: float64((t.Unix() - start.Unix()) / 86400), format: "date"}}, nil
+			n := (t.Unix() - start.Unix()) / 86400
+			if n < 0 || t.Year() > 9999 {
+				return fail("#NUM!")
+			}
+			return formulaVal{cellResult: cellResult{kind: 'n', num: float64(n), format: "date"}}, nil
 		}
 		switch name {
 		case "DATE":
 			d, err := num(2, 0)
 			if err != nil {
 				return formulaVal{}, err
+			}
+			if x >= 0 && x < 1900 { // as Excel counts them: 26 is 1926
+				x += 1900
 			}
 			return date(time.Date(int(x), time.Month(int(y)), int(d), 0, 0, 0, 0, time.UTC))
 		case "YEAR":

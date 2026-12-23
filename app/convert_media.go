@@ -522,11 +522,19 @@ func (c *converting) frames() (string, error) {
 		} else {
 			c.note("It's the picture at %s", clockWords(c.from))
 		}
-		imgs, err := c.stills(in, []float64{c.from}, c.width)
-		if err != nil {
+		if c.width > 0 && s.x.Width > 0 && s.x.Height > 0 {
+			if _, err := highAt(s.x.Width, s.x.Height, c.width, stillMost(1)); err != nil {
+				return "", err
+			}
+		}
+		var one *image.NRGBA
+		if err := c.stills(in, []float64{c.from}, c.width, func(img *image.NRGBA) { one = img }); err != nil {
 			return "", err
 		}
-		return out, c.writePicture(out, imgs[0])
+		if w := one.Bounds().Dx(); c.width == 0 && w*20 < s.x.Width*19 {
+			c.note("The video is %s pixels wide, and a still of it made here %s", fmtNum(s.x.Width), fmtNum(w))
+		}
+		return out, c.writePicture(out, one)
 	}
 	end := c.till
 	switch {
@@ -552,8 +560,14 @@ func (c *converting) frames() (string, error) {
 	for i := range n {
 		at = append(at, c.from+long*float64(i)/float64(n))
 	}
-	imgs, err := c.stills(in, at, firstOver(c.width, min(gifWide, firstOver(s.x.Width, gifWide))))
-	if err != nil {
+	wide := firstOver(c.width, min(gifWide, firstOver(s.x.Width, gifWide)))
+	if s.x.Width > 0 && s.x.Height > 0 {
+		if _, err := highAt(s.x.Width, s.x.Height, wide, stillMost(n)); err != nil {
+			return "", fmt.Errorf("%d pictures of it, %s pixels wide, are more than a GIF made here holds: a smaller width would do", n, fmtNum(wide))
+		}
+	}
+	var imgs []*image.Paletted
+	if err := c.stills(in, at, wide, func(img *image.NRGBA) { imgs = append(imgs, gifPicture(img)) }); err != nil {
 		return "", err
 	}
 	c.say("writing the GIF…")
@@ -565,17 +579,29 @@ func (c *converting) frames() (string, error) {
 	return out, os.WriteFile(out, b.Bytes(), 0o600)
 }
 
-// stills are a video's pictures at some moments, w pixels wide (0: as wide as it is).
-func (c *converting) stills(in string, at []float64, w int) ([]*image.NRGBA, error) {
+// stillMost is how many pixels each of n pictures may have that are made together.
+func stillMost(n int) float64 { return min(describePixMax, gifMost/float64(max(n, 1))) }
+
+// stills gives each a video's pictures at some moments, w pixels wide (0: as wide as it is), one after another: all of
+// them at once would be gigabytes.
+func (c *converting) stills(in string, at []float64, w int, each func(*image.NRGBA)) error {
 	if canUse("ffmpeg") {
-		return c.ffmpegStills(in, at, w)
+		return c.ffmpegStills(in, at, w, each)
 	}
-	if canUse("avconvert") && !strings.HasSuffix(in, ".mp4") { // to a kind the hidden Chrome plays
-		m := c.made(".mp4")
-		if _, err := c.program(mediaTime, c.percent("avconvert progress:"), "avconvert", "--source", in, "--output", m, "--preset", "Preset1920x1080", "--progress"); err == nil && fileExists(m) {
-			in = m
+	if canUse("avconvert") && !strings.HasSuffix(in, ".mp4") { // to a kind the hidden Chrome plays, only the part that's needed
+		m, preset := c.made(".mp4"), "Preset1920x1080"
+		if x := c.src[0].x; x.Width > 0 && max(x.Width, x.Height)*firstOver(w, x.Width)/x.Width > 1920 { // as sharp as it's asked for
+			preset = "Preset3840x2160"
+		}
+		start := max(at[0]-1, 0)
+		if _, err := c.program(mediaTime, c.percent("avconvert progress:"), "avconvert", "--source", in, "--output", m, "--preset", preset,
+			"--start", fmt.Sprintf("%.3f", start), "--duration", fmt.Sprintf("%.3f", at[len(at)-1]-start+2), "--progress"); err == nil && fileExists(m) {
+			in, at = m, slices.Clone(at)
+			for i := range at {
+				at[i] -= start
+			}
 		} else if c.ctx.Err() != nil {
-			return nil, c.ctx.Err()
+			return c.ctx.Err()
 		}
 	}
 	times, _ := json.Marshal(at)
@@ -585,6 +611,7 @@ func (c *converting) stills(in string, at []float64, w int) ([]*image.NRGBA, err
   if (v.error) throw new Error("unread");
   if (v.readyState < 2) await once("loadeddata");
   const w = want || v.videoWidth, h = Math.max(1, Math.round(v.videoHeight * w / v.videoWidth));
+  if (w * h > %.0f) throw new Error("too big");
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const g = c.getContext("2d"), out = []; g.imageSmoothingQuality = "high";
   for (const t of at) {
@@ -594,30 +621,29 @@ func (c *converting) stills(in string, at []float64, w int) ([]*image.NRGBA, err
     out.push(c.toDataURL("image/jpeg", at.length > 1 ? 0.9 : 0.97));
   }
   return JSON.stringify(out);
-})()`, times, w))
+})()`, times, w, stillMost(len(at))))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var urls []string
 	if json.Unmarshal([]byte(got), &urls) != nil || len(urls) != len(at) {
-		return nil, errors.New("the hidden Chrome couldn't draw it")
+		return errors.New("the hidden Chrome couldn't draw it")
 	}
-	var out []*image.NRGBA
 	for _, u := range urls {
 		data, err := dataURL(u, "image/jpeg")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
-			return nil, errors.New("the hidden Chrome couldn't draw it")
+			return errors.New("the hidden Chrome couldn't draw it")
 		}
-		out = append(out, toNRGBA(img))
+		each(toNRGBA(img))
 	}
-	return out, nil
+	return nil
 }
 
-func (c *converting) ffmpegStills(in string, at []float64, w int) ([]*image.NRGBA, error) {
+func (c *converting) ffmpegStills(in string, at []float64, w int, each func(*image.NRGBA)) error {
 	args := []string{"-protocol_whitelist", "file", "-ss", fmt.Sprintf("%.3f", at[0])}
 	filter := "null"
 	if w > 0 {
@@ -631,18 +657,17 @@ func (c *converting) ffmpegStills(in string, at []float64, w int) ([]*image.NRGB
 	}
 	pattern := strings.TrimSuffix(c.made(".png"), ".png") + "-%04d.png"
 	if err := c.ffmpeg(0, append(args, "-i", in, "-vf", filter, "-frames:v", fmt.Sprint(n), pattern)...); err != nil {
-		return nil, err
+		return err
 	}
-	var out []*image.NRGBA
 	for i := 1; i <= n; i++ {
 		img, err := decodeFile(fmt.Sprintf(pattern, i))
 		if err != nil {
+			if i == 1 {
+				return errors.New("there's no picture at that moment")
+			}
 			break
 		}
-		out = append(out, toNRGBA(img))
+		each(toNRGBA(img))
 	}
-	if len(out) == 0 {
-		return nil, errors.New("there's no picture at that moment")
-	}
-	return out, nil
+	return nil
 }

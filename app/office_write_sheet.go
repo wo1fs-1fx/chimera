@@ -6,6 +6,8 @@ package main
 // and the model hears what its sums come to.
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,10 +37,15 @@ type madeSheet struct {
 type madeCell struct {
 	text   string
 	num    float64
-	kind   byte // 't' words, 'n' a number, 'b' true or false, 'f' a formula, 0 empty
 	format string
+	kind   byte // 't' words, 'n' a number, 'b' true or false, 'f' a formula, 0 empty
 	bold   bool
-	file   string     // a formula as the file has it
+	*madeFormula
+}
+
+// madeFormula is what workOut finds out about a formula: apart, since a sheet may have millions of cells that are none.
+type madeFormula struct {
+	file   string     // as the file has it
 	result cellResult // and what it comes to
 }
 
@@ -183,6 +190,64 @@ func dateOf(s string) (days float64, format string, ok bool) {
 		}
 	}
 	return 0, "", false
+}
+
+// oneDateOrder reads dates like 03/04/2026 the way the others of their column are written: one with a 13 in front says
+// they begin with the day, one with it in the middle that they begin with the month. A column that has neither goes by
+// the file's others, and else by what's usual where this computer is (dateOf).
+func (m *docMaker) oneDateOrder(sheets []madeSheet) {
+	const day, month = 1, 2
+	read := func(x *madeCell) (a, b, y int) {
+		if len(x.text) < 8 || len(x.text) > 10 || strings.Count(x.text, "/") != 2 {
+			return 0, 0, 0
+		}
+		if f := slashDateRe.FindStringSubmatch(x.text); f != nil {
+			a, _ = strconv.Atoi(f[1])
+			b, _ = strconv.Atoi(f[3])
+			y, _ = strconv.Atoi(f[4])
+		}
+		return a, b, y
+	}
+	file, columns := 0, make([]map[int]int, len(sheets)) // what each says, day, month or both
+	for i, s := range sheets {
+		columns[i] = map[int]int{}
+		for _, r := range s.rows {
+			for c := range r {
+				if a, b, _ := read(&r[c]); a > 12 && b <= 12 {
+					columns[i][c] |= day
+				} else if b > 12 && a <= 12 {
+					columns[i][c] |= month
+				}
+			}
+		}
+		for _, says := range columns[i] {
+			file |= says
+		}
+	}
+	if file == 0 {
+		return
+	}
+	for i, s := range sheets {
+		for n, r := range s.rows {
+			for c := range r {
+				x := &r[c]
+				a, b, y := read(x)
+				if a == 0 || a > 12 || b == 0 || b > 12 || a == b {
+					continue
+				}
+				switch cmp.Or(columns[i][c], file) {
+				case month:
+					a, b = b, a
+				case day | month:
+					m.note(fmt.Sprintf("Some dates of column %s begin with the day and some with the month, so one that could be either may be the wrong way round: %s in %s was taken for %s", colName(c), x.text, cellName(n+1, c), cellResult{kind: 'n', num: x.num, format: "date"}.says()))
+					continue
+				}
+				if v, format, ok := dateOf(fmt.Sprintf("%04d-%02d-%02d", y, b, a)); ok {
+					x.kind, x.num, x.format = 'n', v, format
+				}
+			}
+		}
+	}
 }
 
 // ---------- the sheets in what was written ----------
@@ -341,7 +406,7 @@ func oneColumn(lines []string, at int) bool {
 func csvRows(text string) [][]madeCell {
 	comma := csvComma(text)
 	var out [][]madeCell
-	row := []madeCell{}
+	var row []madeCell // the one on the way: each is kept at its own size
 	i := 0
 	for {
 		f, end := fieldAt(text[i:], comma)
@@ -352,13 +417,14 @@ func csvRows(text string) [][]madeCell {
 			continue
 		}
 		if len(row) == 1 && row[0].kind == 0 {
-			row = nil // a blank line is an empty row
+			out = append(out, nil) // a blank line is an empty row
+		} else {
+			out = append(out, slices.Clone(row))
 		}
-		out = append(out, row)
 		if i >= len(text) {
 			return out
 		}
-		row = []madeCell{}
+		row = row[:0]
 		i++ // past the line's end
 	}
 }
@@ -403,7 +469,8 @@ func fieldAt(s string, comma byte) (field string, end int) {
 	}
 	if strings.HasPrefix(rest, `"`) {
 		var b strings.Builder
-		for i := start + 1; i < len(s); i++ {
+		odd, closed, at := false, "", 0
+		for i := start + 1; i < len(s) && !(odd && s[i] == '\n'); i++ {
 			if s[i] != '"' {
 				b.WriteByte(s[i])
 				continue
@@ -415,15 +482,20 @@ func fieldAt(s string, comma byte) (field string, end int) {
 			}
 			if e, ok := ends(i + 1); ok {
 				if strings.HasPrefix(b.String(), "=") && openParens(b.String()) != 0 {
+					closed, at = b.String(), e
 					break // quotes inside a formula, written once instead of twice
 				}
 				return b.String(), e
 			}
 			b.WriteByte('"')
+			odd = true // "Big" lift: then it ends on this line, or was never in quotes
 		}
 		if strings.HasPrefix(b.String(), "=") {
 			if f, e, ok := formula(start + 1); ok {
 				return f, e
+			}
+			if closed != "" { // one with a bracket missing: what's wrong with it is said (checkFormula)
+				return closed, at
 			}
 		}
 		// Quotes that are never closed: the line as it is.
@@ -440,52 +512,57 @@ func fieldAt(s string, comma byte) (field string, end int) {
 	return strings.TrimSpace(s[start:]), len(s)
 }
 
-// csvComma is what parts the columns: the mark most lines have.
+// csvComma is what parts the columns: the mark most lines have. Where as many have commas as semicolons, it's the one
+// that stands as often in each of them; and commas that are all in numbers or before a space, "Meyer, Anna;12,50", part
+// nothing.
 func csvComma(text string) byte {
-	best, most := byte(','), 0
-	for _, c := range []byte{',', '\t', ';'} {
-		n, seen := 0, 0
-		for _, l := range strings.SplitN(text, "\n", 30) {
-			if strings.TrimSpace(l) == "" {
-				continue
-			}
-			if seen++; seen > 25 {
-				break
-			}
-			quoted := false
-			for i := range len(l) {
-				if l[i] == '"' {
-					quoted = !quoted
-				}
-				if l[i] == c && !quoted {
-					n++
-					break
-				}
-			}
+	marks := []byte(",\t;")
+	var lines, often [3]int // how many lines have each, and how often each of those
+	alike := [3]bool{true, true, true}
+	parts := [2]bool{} // whether a comma of the first line, or of a later one, can only part columns
+	seen := 0
+	first := strings.SplitN(text, "\n", 30)
+	for _, l := range first[:min(len(first), 29)] { // past those is the rest, in one
+		if strings.TrimSpace(l) == "" {
+			continue
 		}
-		if n > most || n == most && n > 0 && (c == '\t' || c == ';' && best == ',' && commasInNumbers(text)) {
-			best, most = c, n
+		if seen++; seen > 25 {
+			break
 		}
-	}
-	return best
-}
-
-// commasInNumbers: every comma of the first lines, past a heading, stands between two digits ("12,50;Rent").
-func commasInNumbers(text string) bool {
-	some := false
-	for k, l := range strings.SplitN(text, "\n", 26) {
+		var n [3]int
+		quoted := false
 		for i := range len(l) {
-			if l[i] != ',' {
+			if l[i] == '"' {
+				quoted = !quoted
+			}
+			k := bytes.IndexByte(marks, l[i])
+			if k < 0 || quoted {
 				continue
 			}
-			if i > 0 && i+1 < len(l) && isDigit(l[i-1]) && isDigit(l[i+1]) {
-				some = true
-			} else if k > 0 {
-				return false
+			n[k]++
+			if k == 0 && i+1 < len(l) && l[i+1] != ' ' && !(i > 0 && isDigit(l[i-1]) && isDigit(l[i+1])) {
+				parts[min(seen-1, 1)] = true
+			}
+		}
+		for k := range n {
+			if n[k] > 0 {
+				alike[k] = alike[k] && (lines[k] == 0 || n[k] == often[k])
+				lines[k], often[k] = lines[k]+1, n[k]
 			}
 		}
 	}
-	return some
+	best := 0
+	switch {
+	case lines[1] > 0 && lines[1] >= max(lines[0], lines[2]):
+		best = 1
+	case lines[2] > lines[0]:
+		best = 2
+	case lines[2] == lines[0] && lines[2] > 0: // a heading may have any commas
+		if alike[2] && (!alike[0] || !parts[min(seen-1, 1)]) {
+			best = 2
+		}
+	}
+	return marks[best]
 }
 
 // openParens is how many brackets are left open.
@@ -651,6 +728,7 @@ func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
 		return nil, fmt.Errorf("that's %d sheets, over the %d one file made here can have", len(sheets), sheetsMax)
 	}
 	nameSheets(sheets)
+	m.oneDateOrder(sheets)
 	said := workOut(sheets) // each formula's result (office_formula.go)
 	s := &sheetMaker{docMaker: m, words: map[string]int{}, styles: map[sheetStyle]int{}}
 	s.style(sheetStyle{}) // the plain one is the first

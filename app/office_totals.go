@@ -41,7 +41,7 @@ func (x madeCell) amount() (n float64, format string, ok bool) {
 	switch {
 	case x.kind == 'n':
 		n, format = x.num, x.format
-	case x.kind == 'f' && x.result.kind == 'n':
+	case x.kind == 'f' && x.madeFormula != nil && x.result.kind == 'n':
 		n, format = x.result.num, x.result.format
 	default:
 		return 0, "", false

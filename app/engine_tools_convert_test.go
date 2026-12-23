@@ -206,9 +206,9 @@ func TestSmallFilesWithHugePicturesAreRefused(t *testing.T) {
 	}
 	head := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 60_000), 60_000)
 	b.put(chatHome+"/huge.png", "\x89PNG\r\n\x1a\n"+string(chunk("IHDR", append(head, 8, 6, 0, 0, 0)))+string(chunk("IDAT", []byte("x")))+string(chunk("IEND", nil)))
-	var frames []*image.NRGBA
+	var frames []*image.Paletted
 	for range 3 {
-		frames = append(frames, block(50, 40, orange, blue))
+		frames = append(frames, gifPicture(block(50, 40, orange, blue)))
 	}
 	var g bytes.Buffer
 	if err := writeGIF(&g, frames, 5); err != nil {
@@ -298,9 +298,9 @@ func TestSeveralPicturesInOneFile(t *testing.T) {
 		t.Fatalf("the GIF: %v", err)
 	}
 	// A moving GIF made smaller still moves, with each picture as it was.
-	var frames []*image.NRGBA
+	var frames []*image.Paletted
 	for i := range 4 {
-		frames = append(frames, block(60, 40, color.NRGBA{uint8(60 * i), 90, 200, 255}, orange))
+		frames = append(frames, gifPicture(block(60, 40, color.NRGBA{uint8(60 * i), 90, 200, 255}, orange)))
 	}
 	var moving bytes.Buffer
 	if err := writeGIF(&moving, frames, 7); err != nil {
