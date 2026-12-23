@@ -671,6 +671,7 @@ func TestDocumentsAreConvertedByTheirWords(t *testing.T) {
 		t.Fatalf("%s\n%s", res, x)
 	}
 	b.put(chatHome+"/two.md", "# Sales\n\n| Month | Sold |\n| --- | --- |\n| May | 3 |\n| June | 4 |\n| All | =SUM(B2:B3) |\n\n# Costs\n\n| What | Cost |\n| --- | --- |\n| Fuel, best | 9 |\n")
+	b.call("read_file", `{"path": "two.md"}`)
 	if _, _, bad, _ := b.call("write_file", `{"path": "two.xlsx", "content": `+string(jsonString(b.read(chatHome+"/two.md")))+`}`); bad {
 		t.Fatal("the sheets weren't written")
 	}

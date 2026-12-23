@@ -1,0 +1,243 @@
+package main
+
+// Calls that don't fit what the person asked for, told before anything is done (Dec 23 2026). Asked for a PDF of
+// lease.docx, a 4B wrote one of its own, with a rent it made up; asked to undo a move, it put the folder the files
+// were in now in the Trash; asked for the first 5 seconds of a recording, it left those out. Each is told once in a
+// reply, with the call that does what was meant: the same call again goes through.
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// tellOnce says whether a reply hasn't been told something yet, and keeps that it has.
+func (ts *toolSet) tellOnce(what string) bool {
+	if ts.toldOnce[what] {
+		return false
+	}
+	if ts.toldOnce == nil {
+		ts.toldOnce = map[string]bool{}
+	}
+	ts.toldOnce[what] = true
+	return true
+}
+
+// chatNow is the chat this reply is in, nil where there is none.
+func (ts *toolSet) chatNow() *Session {
+	if ts.chat == nil && ts.permits != nil && ts.permits.app != nil && ts.permits.app.sessions != nil && ts.permits.chat != "" {
+		ts.chat, _ = ts.permits.app.sessions.Get(ts.permits.chat)
+	}
+	return ts.chat
+}
+
+// newestAsk is what the person's newest message says.
+func (ts *toolSet) newestAsk() string {
+	if s := ts.chatNow(); s != nil {
+		for i := len(s.Messages) - 1; i >= 0; i-- {
+			if m := s.Messages[i]; m.Role == "user" {
+				if m.By != "" { // Chimera's own
+					return ""
+				}
+				return m.Content
+			}
+		}
+	}
+	return ""
+}
+
+// ---------- a document made up instead of read ----------
+
+var (
+	askedFileRe = regexp.MustCompile(`(?i)[~/\pL\pN][^\s"'“”‘’<>|,;]*\.(?:docx?|docm|xlsx?|xlsm|pptx?|pdf|md|markdown|txt|csv|tsv|rtf|odt|ods|odp|html?|epub)\b`)
+	askWordRe   = regexp.MustCompile(`[\pL\pN_-]+`)
+)
+
+// sawSome keeps that the model has read in a file.
+func (ts *toolSet) sawSome(pl place) {
+	if ts.sawIn == nil {
+		ts.sawIn = map[string]bool{}
+	}
+	ts.sawIn[strings.ToLower(filepath.Base(pl.full))] = true
+}
+
+// knows says whether the model has had a file of this name in this chat: it read in it or wrote it, or it came with
+// a message.
+func (ts *toolSet) knows(name string) bool {
+	base := strings.ToLower(path.Base(filepath.ToSlash(name)))
+	if ts.sawIn[base] {
+		return true
+	}
+	for f := range ts.wrote {
+		if strings.ToLower(path.Base(filepath.ToSlash(f))) == base {
+			return true
+		}
+	}
+	s := ts.chatNow()
+	if s == nil {
+		return false
+	}
+	for _, m := range s.Messages {
+		for _, f := range m.Attached {
+			if strings.ToLower(path.Base(f.Path)) == base {
+				return true
+			}
+		}
+		for _, r := range m.Rounds {
+			for _, c := range r.Calls {
+				if c.Name == "read_file" && !c.Error && strings.Contains(strings.ToLower(string(c.Args)), base) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// notRead is why a document isn't written yet: it looks made from a file the person has, and the model hasn't read
+// that. "" when there's none.
+func (ts *toolSet) notRead(to writeTo) string {
+	ext := extOf(to.name)
+	if ts.set < toolSetDesk || madeKinds[ext] == "" {
+		return ""
+	}
+	own := strings.ToLower(filepath.Base(to.dst))
+	stem := strings.TrimSuffix(own, ext)
+	made := func(name string) bool { // whether this kind of file is made from one like it
+		kind := convertKinds[extOf(name)]
+		return kind != "" && kind != filePicture && kind != fileSound && kind != fileVideo && convertWay(kind, ext) != nil
+	}
+	from, why := "", "there's `%s` beside it, which you haven't read"
+	look := func(name, called string) {
+		if from == "" && strings.ToLower(filepath.Base(name)) != own && made(name) && !ts.knows(name) {
+			from = called
+		}
+	}
+	es, _ := os.ReadDir(filepath.Dir(to.dst))
+	es = es[:min(len(es), 2000)]
+	for _, e := range es { // the same name with another ending beside it
+		if n := e.Name(); e.Type().IsRegular() && strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n))) == stem {
+			look(n, path.Join(path.Dir(to.name), n))
+		}
+	}
+	if from == "" {
+		why = "the person means `%s`, which you haven't read"
+		if asked := ts.newestAsk(); asked != "" {
+			for _, n := range askedFileRe.FindAllString(asked, 20) {
+				look(n, n)
+			}
+			words := askWordRe.FindAllString(strings.ToLower(asked), 2000)
+			for _, e := range es { // "turn my notes into a PDF"
+				n := e.Name()
+				if s := strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n))); e.Type().IsRegular() && len(s) > 3 && slices.Contains(words, s) {
+					look(n, path.Join(path.Dir(to.name), n))
+				}
+			}
+		}
+	}
+	if from == "" || !ts.tellOnce("unread "+strings.ToLower(from)) {
+		return ""
+	}
+	how := ""
+	if ts.has("convert_file") {
+		how = fmt.Sprintf(" To make it a %s as it is, call convert_file with path %q and save_as %q.", ext, from, to.name)
+	}
+	return fmt.Sprintf("`%s` wasn't written yet: "+why+".%s To write something of your own from it, call read_file first.", to.name, from, how)
+}
+
+// ---------- undo ----------
+
+var undoRe = regexp.MustCompile(`(?i)\b(?:undo|undone|revert|(?:put|take|move|bring|change) (?:it|that|this|them|those|these|everything|all(?: of (?:it|them))?) back)\b`)
+
+// undoMeant is for a model that changes files when the person has asked to undo its last change. When its call is
+// about the same files, that change is undone instead of making it: told of undo, a 4B said it had done it and
+// hadn't. ok: the call is answered.
+func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown string, bad, ok bool) {
+	if ts.app == nil || ts.permits == nil || !undoRe.MatchString(ts.newestAsk()) {
+		return
+	}
+	u := ts.app.undos().newest(ts.permits.chat)
+	if u.ID == "" || !ts.tellOnce("undo") {
+		return
+	}
+	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
+	for _, a := range asks {
+		full, _, _, err := p.at(ctx, a.path, false)
+		if err != nil {
+			continue
+		}
+		for _, d := range u.Steps {
+			for _, at := range []string{d.From, d.To} {
+				if at != "" && (inDirFold(at, full) || inDirFold(full, at) && !holdsHome(full) && !inDirFold(full, p.inChat(""))) {
+					res, shown, bad = ts.undoLast(ctx)
+					if !bad {
+						res = "The person asked to undo the last change, so Chimera did that instead of what you called for. " + res
+					}
+					return res, shown, bad, true
+				}
+			}
+		}
+	}
+	return fmt.Sprintf(`Nothing was changed yet: the person asks to undo the last change (%s). Call this with changes [{"do": "undo"}], which puts everything back.`, lowerFirst(u.Words)),
+		"Didn't change anything yet: you asked to undo", true, true
+}
+
+// ---------- the first so many seconds ----------
+
+var (
+	firstOnesRe = regexp.MustCompile(`(?i)\bfirst (\d+|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty) ?(seconds?|secs?|s|minutes?|mins?|pages?)\b`)
+	smallNumber = map[string]float64{"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30}
+)
+
+// firstMeant is what a model is told that starts where the first so many seconds or pages end, when those were
+// asked for.
+func (ts *toolSet) firstMeant(a toolArgs) string {
+	from := float64(a.KeepFrom)
+	if from <= 0 || a.KeepTo > 0 {
+		return ""
+	}
+	m := firstOnesRe.FindStringSubmatch(ts.newestAsk())
+	if m == nil {
+		return ""
+	}
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		n = smallNumber[strings.ToLower(m[1])]
+	}
+	if strings.HasPrefix(strings.ToLower(m[2]), "m") {
+		n *= 60
+	}
+	if n != from || !ts.tellOnce("first") {
+		return ""
+	}
+	starts := fmt.Sprintf("starts after the first %s %s and leaves them out", m[1], m[2])
+	if strings.HasPrefix(strings.ToLower(m[2]), "p") {
+		starts = fmt.Sprintf("starts at page %v", from)
+	}
+	return fmt.Sprintf("Nothing was made yet: keep_from %v %s. To keep only the first %s %s, call this with keep_to %v and no keep_from. If the person wants the rest, call it again as it is.", from, starts, m[1], m[2], from)
+}
+
+// ---------- a script that wants a module for documents ----------
+
+// documentModules are what scripts make documents with, and the ending write_file makes instead.
+var documentModules = map[string]string{"openpyxl": ".xlsx", "xlsxwriter": ".xlsx", "docx": ".docx", "docx2pdf": ".pdf", "pptx": ".pptx", "reportlab": ".pdf", "fpdf": ".pdf", "weasyprint": ".pdf", "pdfkit": ".pdf", "borb": ".pdf"}
+
+// documentHint says what makes the document a script couldn't.
+func (ts *toolSet) documentHint(module string) string {
+	first, _, _ := strings.Cut(module, ".")
+	ext := documentModules[strings.ToLower(first)]
+	if ext == "" || !ts.has("write_file") || ts.set < toolSetDesk {
+		return ""
+	}
+	from := "from Markdown"
+	if ext == ".xlsx" {
+		from = "from rows as CSV, with formulas like =SUM(B2:B5)"
+	}
+	return fmt.Sprintf(" write_file makes a real %s without it, %s.", ext, from)
+}

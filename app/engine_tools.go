@@ -504,6 +504,10 @@ type toolSet struct {
 	opened     bool  // the chat's folder was opened in this reply (openFolder)
 	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
 	readFull   map[string]string
+	// For what the person meant (engine_tools_meant.go): the chat, once it's been looked at; the files read in in
+	// this reply, by their names; and what has been told once.
+	chat            *Session
+	sawIn, toldOnce map[string]bool
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture
@@ -1419,6 +1423,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if st.IsDir() {
 		return fmt.Sprintf("%s is a folder: list it with list_files.", shownPath(rel, true)), "Couldn't read " + shownPath(rel, true) + ": it's a folder", true
 	}
+	ts.sawSome(pl)
 	x := quickFacts(full, rel, st.Size())
 	start, want := int(a.StartLine), int(a.MaxLines)
 	if start < 1 {

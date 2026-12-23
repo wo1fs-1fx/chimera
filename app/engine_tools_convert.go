@@ -144,6 +144,9 @@ func (ts *toolSet) convertFile(ctx context.Context, a toolArgs) (string, string,
 	if a.KeepTo > 0 && a.KeepTo < a.KeepFrom || a.KeepFrom < 0 || a.KeepTo < 0 {
 		return fmt.Sprintf("keep_to (%v) has to come after keep_from (%v): both are counted from its start.", a.KeepTo, a.KeepFrom), shown, true
 	}
+	if why := ts.firstMeant(a); why != "" {
+		return why, shown + " yet: it had the wrong end of what to keep", true
+	}
 	o := &oneAsk{ts: ts}
 	jobs, err := ts.convertJobs(ctx, o, given, as, joins)
 	if err != nil {
