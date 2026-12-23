@@ -1,7 +1,7 @@
 package main
 
 // The line between Chimera's program and the window it's shown in. On a Mac the app that opens is
-// a small window program (shell/mac: a real window, the menus, the Dock icon); it starts this
+// a small window program (window/mac: a real window, the menus, the Dock icon); it starts this
 // program with --shell mac and holds both ends of its standard input and output. This program
 // writes lines that start with "CHIMERA " and go on as JSON (shellSays); the window program writes
 // single words (shellWords). The line also ties their lives together: when the window program ends
