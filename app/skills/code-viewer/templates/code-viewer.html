@@ -252,7 +252,8 @@ async function copy(text, btn) {
   btn.textContent = ok ? "Copied" : "Copy failed";
   setTimeout(() => (btn.textContent = "Copy"), 1500);
 }
-// Run: in a hidden frame that may only run scripts. prelude() goes first, on one line (so no // comments in it).
+// Run: in a hidden frame that may only run scripts. prelude() goes first, on one line (so no // comments in it); then the
+// code from a data: address: of an error in a frame's own script Safari only says "Script error.".
 let runs = 0, t0 = 0;
 function prelude(run) {
   const send = (type, a) => parent.postMessage({ run, type, text: a.map((x) => (typeof x === "string" ? x : x instanceof Error ? x.name + ": " + x.message : JSON.stringify(x) ?? String(x))).join(" ") }, "*");
@@ -264,7 +265,7 @@ function prelude(run) {
 function run(code = FILES[ui.file].code) {
   $("#frame")?.remove();
   const f = Object.assign(document.createElement("iframe"), { id: "frame", hidden: true, sandbox: "allow-scripts" });
-  f.srcdoc = `<script>(${String(prelude).replace(/\n\s*/g, " ")})(${++runs})<\/script><script>${code.replace(/<\/script/gi, "<\\/script")}\n<\/script><script>send("done", [])<\/script>`; // the code's line 1 is the frame's
+  f.srcdoc = `<script>(${String(prelude).replace(/\n\s*/g, " ")})(${++runs})<\/script><script src="data:text/javascript;charset=utf-8,${encodeURIComponent(code)}"><\/script><script>send("done", [])<\/script>`;
   $("#out").replaceChildren();
   $("#out").hidden = false;
   t0 = performance.now();
