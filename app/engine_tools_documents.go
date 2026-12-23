@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -23,13 +24,17 @@ var documentKinds = map[string][2]string{
 	".docm": {"a Word document with macros", ".docx"}, ".xlsm": {"an Excel file with macros", ".xlsx"}, ".pptm": {"a PowerPoint with macros", ".pptx"},
 }
 
+// headingRe is a heading in Markdown, which slides have and a key hasn't.
+var headingRe = regexp.MustCompile(`(?m)^#{1,3} +\S`)
+
 func extOf(p string) string { return strings.ToLower(path.Ext(strings.TrimSpace(filepath.ToSlash(p)))) }
 
 // falseDocument is why plain text isn't written under a document's name ("" for any other, and for the documents
 // write_file makes).
 func falseDocument(p, content string) string {
 	k, ok := documentKinds[extOf(p)]
-	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) {
+	if !ok || extOf(p) == ".rtf" && strings.HasPrefix(strings.TrimSpace(content), `{\rtf`) ||
+		extOf(p) == ".key" && !headingRe.MatchString(content) { // a key, as programs have them, not slides
 		return ""
 	}
 	return fmt.Sprintf("`%s` wasn't written: %s isn't plain text, and Chimera makes none. Write it with a name ending in %s, and tell the person which it is.", p, k[0], k[1])
@@ -40,7 +45,7 @@ func falseDocument(p, content string) string {
 func (ts *toolSet) documentFrom(ctx context.Context, to writeTo, content string, adds bool) (d *madeDoc, tell, shown string, bad bool) {
 	ext := extOf(to.name)
 	kind := madeKinds[ext]
-	if kind == "" {
+	if kind == "" || ext == ".pdf" && strings.HasPrefix(content, "%PDF-") { // or it wrote a PDF's own source
 		return nil, "", "", false
 	}
 	name := "`" + to.name + "`"
@@ -103,10 +108,11 @@ func documentThere(rel string, size int64) string {
 		rel, humanBytes(size), strings.TrimSuffix(rel, ext), ext)
 }
 
-// documentEdit is what edit_file says of a document ("" for a file that isn't one).
-func documentEdit(rel string) string {
+// documentEdit is what edit_file says of a document ("" for a file that isn't one, as one that holds plain text
+// isn't, whatever its name).
+func documentEdit(rel string, text bool) string {
 	ext := extOf(rel)
-	if madeKinds[ext] == "" && documentKinds[ext][0] == "" {
+	if madeKinds[ext] == "" && (text || documentKinds[ext][0] == "") { // a key, a table of text named .xls: text is text
 		return ""
 	}
 	kind := madeKinds[ext]

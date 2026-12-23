@@ -409,9 +409,18 @@ func TestASlowProgramIsAskedAgainSoon(t *testing.T) {
 		return a, func() { a.quitOnce.Do(func() { close(a.quit) }); <-done }
 	}
 
+	till := func(what string, ok func() bool) { // a busy Mac takes seconds to start a script
+		t.Helper()
+		for by := time.Now().Add(2 * time.Minute); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(by) {
+				t.Fatalf("waited two minutes for %s", what)
+			}
+		}
+	}
+
 	stand(2)
 	a, end := looks()
-	waitFor(t, "the slow Blender found", func() bool { return blenderOf(a) == "Blender 5.0.1" })
+	till("the slow Blender", func() bool { return blenderOf(a) == "Blender 5.0.1" })
 	end()
 	if n := times(); n != 2 {
 		t.Errorf("asked %d times", n)
@@ -419,7 +428,7 @@ func TestASlowProgramIsAskedAgainSoon(t *testing.T) {
 
 	stand(1000)
 	_, end = looks()
-	waitFor(t, "three looks", func() bool { return times() >= 3 })
+	till("three looks", func() bool { return times() >= 3 })
 	time.Sleep(20 * askAgainIn)
 	end()
 	if n := times(); n != 3 {

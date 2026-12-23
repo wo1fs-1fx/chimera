@@ -600,7 +600,7 @@ function queuePull(tag) {
   dl.progress[k] = { pct: 0, text: "Waiting…" };
   dl.on.set(k, { tag, asked: performance.now(), after: Math.max(0, ...((S.pulls || {}).ended || []).map((e) => e.id)) });
   if (S) render();
-  api("POST", "/api/ollama/pull", { model: tag }).catch((e) => {
+  api("POST", "/api/ollama/pull", { model: tag, list: true }).catch((e) => {
     delete dl.progress[k];
     dl.on.delete(k);
     toast(`${tag}: ${e.message}`, true);

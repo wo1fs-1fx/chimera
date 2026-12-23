@@ -728,8 +728,9 @@ func (m *OllamaMonitor) open(wait time.Duration) error {
 	if m.Running() {
 		return nil
 	}
-	// Opened, it answers at its usual address: that's no use where Chimera looks for it at another.
-	if base := m.Client().Base; m.app.ollamaOverride != "" || !usualOllama(base) {
+	// Opened, it answers at its usual address, or where $OLLAMA_HOST has it: that's no use where Chimera looks for
+	// it at another.
+	if base := m.Client().Base; m.app.ollamaOverride != "" || !usualOllama(base) && !(m.app.config().OllamaURL == "" && loopbackURL(base) && base == NewOllamaClient("").Base) {
 		return fmt.Errorf("Nothing answers at %s. Start Ollama there, or change its address in Settings", base)
 	}
 	if !m.builtin.anyInstalled() {
