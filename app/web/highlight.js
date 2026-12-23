@@ -314,7 +314,7 @@ function shell(code) {
       const e = quoted(code, i, c, true), s = code.slice(i, e);
       let from = 0;
       out += esc(plain); plain = "";
-      for (const m of s.matchAll(/(?<!\\)\$(?:\w+|\{[^}\n]*\}|[#?@*!$-])/g)) { out += tk("str", s.slice(from, m.index)) + tk("var", m[0]); from = m.index + m[0].length; }
+      for (const m of s.matchAll(/\\\$|\$(?:\w+|\{[^}\n]*\}|[#?@*!$-])/g)) { if (m[0] === "\\$") continue; out += tk("str", s.slice(from, m.index)) + tk("var", m[0]); from = m.index + m[0].length; }
       out += tk("str", s.slice(from));
       i = e; command = false;
       continue;
