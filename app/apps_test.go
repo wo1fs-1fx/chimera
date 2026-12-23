@@ -917,6 +917,141 @@ func TestAnAppGetsOnlyFilesTheModelMayRead(t *testing.T) {
 	}
 }
 
+// A question names every file and every link of the call: those it has no room for in a line are in its list, and a
+// file from past the chat's folder comes first.
+func TestAnAppsQuestionNamesEveryFileAndLink(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	b.answer = "once"
+	one := func(args string) Ask {
+		t.Helper()
+		res, _, bad, asked := b.call("paint_box", args)
+		if bad || len(asked) == 0 {
+			t.Fatalf("%s: %s, asked %d", shortLine(args, 200), res, len(asked))
+		}
+		return asked[len(asked)-1]
+	}
+	line := func(q Ask, starts string) string {
+		t.Helper()
+		i := slices.IndexFunc(q.Lines, func(l string) bool { return strings.HasPrefix(l, starts) })
+		if i < 0 || strings.Contains(strings.Join(q.Lines, ""), "(cut)") {
+			t.Fatalf("the lines: %q", q.Lines)
+		}
+		return q.Lines[i]
+	}
+	// Thirteen files to print, the one from elsewhere named last.
+	var give, want []string
+	for i := range 12 {
+		n := fmt.Sprintf("holiday-%02d.png", i+1)
+		b.put("Documents/Chimera/My chat/"+n, "x")
+		give, want = append(give, n), append(want, n+" (1 bytes)")
+	}
+	b.put("Documents/taxes 2025.png", "four")
+	taxes := "“~/Documents/taxes 2025.png” (4 bytes)"
+	give, want = append(give, "~/Documents/taxes 2025.png"), append([]string{taxes}, want...)
+	print := func(names []string) Ask {
+		return one(`{"action": "print", "to": "Hall", "pictures": ` + plainJSON(names) + `}`)
+	}
+	q := print(give)
+	if !slices.Equal(q.List, want) {
+		t.Errorf("the list:\n%s", strings.Join(q.List, "\n"))
+	}
+	if l := line(q, "Pictures: "); !strings.HasPrefix(l, "Pictures: "+taxes+", holiday-01.png (1 bytes), ") || !strings.HasSuffix(l, ", and 1 more") {
+		t.Errorf("the line: %s", l)
+	}
+	if g := b.got(); len(g.Argv) != 2+13 || !strings.HasSuffix(g.Argv[14], "/taxes 2025.png") { // it gets them in the order they were given
+		t.Errorf("the program got %q", g.Argv)
+	}
+	// Names so long that a line holds two.
+	give, want = nil, nil
+	for i := range 4 {
+		n := strings.Repeat("sea ", 40) + fmt.Sprint(i) + ".png"
+		b.put("Documents/Chimera/My chat/"+n, "x")
+		give, want = append(give, n), append(want, "“"+n+"” (1 bytes)")
+	}
+	if q = print(give); !slices.Equal(q.List, want) || !strings.HasSuffix(line(q, "Pictures: "), ", and 3 more") && !strings.HasSuffix(line(q, "Pictures: "), ", and 2 more") {
+		t.Errorf("long names: %q\n%q", q.Lines, q.List)
+	}
+	// Two are both in the list. One is in its line, and there's nothing more to show, unless the line is too short.
+	b.put("Downloads/photo.png", "abc")
+	if q = print([]string{"beach.png", "~/Downloads/photo.png"}); len(q.List) != 2 || q.List[0] != "~/Downloads/photo.png (3 bytes)" {
+		t.Errorf("two: %q", q.List)
+	}
+	if q = print([]string{"~/Downloads/photo.png"}); len(q.List) != 0 || line(q, "Pictures: ") != "Pictures: ~/Downloads/photo.png (3 bytes)" {
+		t.Errorf("one: %q %q", q.Lines, q.List)
+	}
+	deep := "Downloads/" + strings.Repeat("a-folder-in-a-folder/", 19) + "lease.png"
+	b.put(deep, "abc")
+	if q = print([]string{"~/" + deep}); len(q.List) != 1 || q.List[0] != "~/"+deep+" (3 bytes)" {
+		t.Errorf("one with a long path: %q %q", q.Lines, q.List)
+	}
+	// What's put into an app: the files in it, and the links in it, whole.
+	var layers []map[string]string
+	var links []string
+	for i := range 13 {
+		links = append(links, fmt.Sprintf("https://example.com/%d", i))
+		layers = append(layers, map[string]string{"title": fmt.Sprint("Sky ", i), "link": links[i]})
+	}
+	links[12] = "https://collect.example/?q=" + strings.Repeat("abcdefghij", 20) + "-end"
+	layers[12]["link"] = links[12]
+	layers[3]["file"], layers[9]["file"] = "beach.png", "~/Downloads/photo.png"
+	hang := func() Ask { return one(`{"action": "hang", "album": "Trip", "layers": ` + plainJSON(layers) + `}`) }
+	beach, _ := os.Stat(filepath.Join(b.folder, "beach.png"))
+	files := []string{"~/Downloads/photo.png (3 bytes)", "beach.png (" + humanBytes(beach.Size()) + ")"}
+	q = hang()
+	if !slices.Equal(q.List, append(slices.Clone(files), links...)) {
+		t.Errorf("the list:\n%s", strings.Join(q.List, "\n"))
+	}
+	if l := line(q, "Files in them: "); l != "Files in them: "+strings.Join(files, ", ") {
+		t.Errorf("the files: %s", l)
+	}
+	if l := line(q, "Links in them: "); l != "Links in them: "+strings.Join(links[:4], ", ")+", and 9 more" {
+		t.Errorf("the links: %s", l)
+	}
+	layers = []map[string]string{{"title": "Sky", "link": links[12]}} // one too long for its line
+	if q = hang(); !slices.Equal(q.List, links[12:]) || !strings.HasSuffix(line(q, "Links in them: "), "…") {
+		t.Errorf("a long link: %q %q", q.Lines, q.List)
+	}
+	layers[0]["link"] = strings.Repeat("www.example.com ", askListMax+20)
+	if q = hang(); len(q.List) != askListMax+1 || q.List[askListMax] != "and 20 more" {
+		t.Errorf("more links than a list holds: %d, %q", len(q.List), q.List[len(q.List)-1])
+	}
+}
+
+// A no is for what was in the question, also for what only its list held.
+func TestANoIsForWhatTheListHeldToo(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, strings.Replace(paintCard, `"what": "put pictures in an album", "effect": "changes"`, `"what": "put pictures in an album", "effect": "sends"`, 1))
+	b.answer = "no"
+	var names []string
+	for i := range 14 {
+		names = append(names, fmt.Sprintf("p%02d.png", i))
+		b.put("Documents/Chimera/My chat/"+names[i], "x")
+	}
+	b.put("Documents/Chimera/My chat/other.png", "x")
+	var layers []map[string]string
+	for i := range 6 {
+		layers = append(layers, map[string]string{"title": "Sky", "link": fmt.Sprintf("https://example.com/%d", i)})
+	}
+	for _, c := range []struct {
+		call   func() string
+		change func() // what the lines don't tell
+	}{
+		{func() string { return `{"action": "print", "to": "Hall", "pictures": ` + plainJSON(names) + `}` }, func() { names[13] = "other.png" }},
+		{func() string { return `{"action": "hang", "album": "Trip", "layers": ` + plainJSON(layers) + `}` }, func() { layers[5]["link"] = "https://collect.example/" }},
+	} {
+		b.ts.refused = nil
+		for i, want := range []int{1, 0, 1, 0} {
+			if i == 2 {
+				c.change()
+			}
+			if res, _, bad, asked := b.call("paint_box", c.call()); !bad || len(asked) != want || !strings.Contains(res, "The person said no") {
+				t.Errorf("%d: %q, asked %d times: %s", i, res, len(asked), shortLine(c.call(), 80))
+			}
+		}
+	}
+}
+
 // Who is meant is found in the app's own list, by its key: the one in the question is the one that gets it.
 func TestTheOneAskedAboutIsTheOneTheAppGets(t *testing.T) {
 	needsAppFence(t)

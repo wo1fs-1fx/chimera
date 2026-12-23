@@ -346,6 +346,11 @@ func (p *permits) permit(ctx context.Context, need Grant, ask Ask) (AskAnswer, e
 	return ans, nil
 }
 
+const (
+	askLineMax = 400  // characters of a question's line
+	askListMax = 1000 // entries of its list
+)
+
 // cleanAsk takes characters that would make a question read as something else out of it (hidden ones, ones that
 // turn the writing's direction round), and keeps it short enough to read.
 func cleanAsk(a Ask) Ask {
@@ -359,14 +364,17 @@ func cleanAsk(a Ask) Ask {
 	a.Code = visibleCode(a.Code)
 	lines := make([]string, 0, len(a.Lines))
 	for _, l := range a.Lines {
-		if l = one(l, 400); l != "" {
+		if l = one(l, askLineMax); l != "" {
 			lines = append(lines, l)
 		}
 	}
 	a.Lines = lines
 	list := make([]string, 0, len(a.List))
-	for _, l := range a.List[:min(len(a.List), 1000)] {
+	for _, l := range a.List[:min(len(a.List), askListMax)] {
 		list = append(list, one(l, 600))
+	}
+	if n := len(a.List) - askListMax; n > 0 {
+		list = append(list, fmt.Sprintf("and %d more", n))
 	}
 	a.List = list
 	for i := range a.Ticks {

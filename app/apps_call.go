@@ -56,12 +56,13 @@ type appVal struct {
 	files []appFile // file, files, and those named in a list
 	shown string    // in a question: “Trip to Lisbon”, 5 cards, lease.pdf
 	more  string    // and in a line below it, when there's more to say
-	links []string  // links in a list, which the question names too
+	links []string  // links in a list, whole, which the question names too
 }
 
 type appFile struct {
 	full, name string
 	size       int64
+	outside    bool     // it's from past the chat's folder
 	beside     []string // the files a 3D model names itself, an .obj's materials and pictures: from its own folder
 }
 
@@ -511,15 +512,7 @@ func (c *appCall) value(ctx context.Context, p *appParam, v json.RawMessage) (va
 	if len(fulls) > 1 {
 		val.shown = countOf(len(fulls), "file", "files")
 	}
-	var each []string
-	for i, f := range val.files {
-		if i == 12 {
-			each = append(each, fmt.Sprintf("and %d more", len(val.files)-i))
-			break
-		}
-		each = append(each, fmt.Sprintf("%s (%s)", f.name, humanBytes(f.size)))
-	}
-	val.more = strings.Join(each, ", ")
+	val.more = someOf(eachFile(val.files), 12)
 	val.text, val.json = fulls[0], fulls[0]
 	if p.Type == "files" {
 		val.text, val.json = strings.Join(fulls, "\n"), fulls
@@ -611,11 +604,36 @@ func (c *appCall) list(ctx context.Context, p *appParam, v json.RawMessage) (val
 	b, _ := json.Marshal(items)
 	val.text = string(b)
 	val.shown = countOf(len(items), strings.TrimSuffix(p.Name, "s"), p.Name)
-	if n := len(names); n > 12 {
-		names = append(names[:12:12], fmt.Sprintf("and %d more", n-12))
-	}
-	val.more = strings.Join(names, ", ")
+	val.more = someOf(names, 12)
 	return val, "", nil
+}
+
+// eachFile are files by their names, for a question. Those from past the chat's folder come first: a person looks
+// for them there.
+func eachFile(files []appFile) (names []string) {
+	for _, outside := range []bool{true, false} {
+		for _, f := range files {
+			if f.outside == outside {
+				names = append(names, fmt.Sprintf("%s (%s)", askPath(f.name), humanBytes(f.size)))
+			}
+		}
+	}
+	return names
+}
+
+// someOf are the first of some names, as many as a question's line has room for, and how many there are besides.
+func someOf(names []string, most int) (line string) {
+	for i, n := range names {
+		switch {
+		case i == 0:
+			line = n
+		case i == most || len(line)+len(n) > askLineMax-60: // with what stands before them and after
+			return fmt.Sprintf("%s, and %d more", line, len(names)-i)
+		default:
+			line += ", " + n
+		}
+	}
+	return line
 }
 
 // linksIn are the web links in something a model hands over.
@@ -624,7 +642,7 @@ func linksIn(v any) (out []string) {
 	case string:
 		for _, w := range strings.Fields(x) {
 			if l := strings.ToLower(w); strings.Contains(l, "://") || strings.HasPrefix(l, "www.") {
-				out = append(out, shortLine(cleanNoteText(w, true), 100))
+				out = append(out, cleanNoteText(w, true))
 			}
 		}
 	case []any:
@@ -676,7 +694,8 @@ func (c *appCall) file(ctx context.Context, given string, ends []string) (appFil
 		}
 		return appFile{}, &noReach{msg, "it can't use that kind of file"}
 	}
-	return appFile{pl.full, pl.name, st.Size(), turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}, nil
+	f := appFile{full: pl.full, name: pl.name, size: st.Size(), outside: pl.outside, beside: turnNeeds(filepath.Dir(pl.full), filepath.Base(pl.full), nil)}
+	return f, nil
 }
 
 // newName reads the name a model gives a new file: in the chat's folder, or a folder in it.
@@ -848,6 +867,8 @@ func (c *appCall) permit(ctx context.Context) (how string, err error) {
 		return permitWords(AskAnswer{Yes: true, For: "chat"}, false), nil
 	}
 	ask := Ask{Title: fmt.Sprintf("Let %s %s in %s?", who, c.asks(a.Ask), card.Name), Yes: a.Yes}
+	var files []appFile
+	var links []string
 	for _, p := range card.Params {
 		v, ok := c.vals[p.Name]
 		if !ok || !a.takes(p.Name) {
@@ -862,13 +883,21 @@ func (c *appCall) permit(ctx context.Context) (how string, err error) {
 		case !named:
 			ask.Lines = append(ask.Lines, upperFirst(strings.ReplaceAll(p.Name, "_", " "))+": "+v.shown)
 		}
-		if n := len(v.links); n > 0 {
-			line := "Links in them: " + strings.Join(v.links[:min(n, 4)], ", ")
-			if n > 4 {
-				line += fmt.Sprintf(" and %d more", n-4)
-			}
-			ask.Lines = append(ask.Lines, line)
+		if p.Type == "list" && len(v.files) > 0 {
+			ask.Lines = append(ask.Lines, "Files in them: "+someOf(eachFile(v.files), 12))
 		}
+		if len(v.links) > 0 {
+			var short []string
+			for _, l := range v.links {
+				short = append(short, shortLine(l, 100))
+			}
+			ask.Lines = append(ask.Lines, "Links in them: "+someOf(short, 4))
+		}
+		files, links = append(files, v.files...), append(links, v.links...)
+	}
+	// Every file and every link is there to be seen, whole: the lines have room for some of them.
+	if all := append(eachFile(files), links...); len(all) > 1 || len(all) == 1 && !strings.Contains(strings.Join(cleanAsk(ask).Lines, "\n"), all[0]) {
+		ask.List = all
 	}
 	if a.Effect == appSends {
 		ask.Title = fmt.Sprintf("Let %s %s?", who, c.asks(a.Ask))
@@ -877,7 +906,7 @@ func (c *appCall) permit(ctx context.Context) (how string, err error) {
 			ask.Lines = append(ask.Lines, "This chat has read pages from the web, which can hold words meant to steer a model: send it only if you asked for that.")
 		}
 		// No kind: it's asked every time. A no is for exactly this, which the sum stands for.
-		sum := sha256.Sum256([]byte(ask.Title + "\n" + strings.Join(ask.Lines, "\n") + "\n" + ask.Code))
+		sum := sha256.Sum256([]byte(ask.Title + "\n" + strings.Join(ask.Lines, "\n") + "\n" + strings.Join(ask.List, "\n") + "\n" + ask.Code))
 		return ts.allow(ctx, Grant{What: fmt.Sprintf("%s, %s%s%s, %x", card.Name, a.Name, c.about(), c.sent(), sum[:4])}, ask)
 	}
 	ask.Lines = append(ask.Lines, c.asideLines()...)
