@@ -338,6 +338,16 @@ func TestWhichLinksTheComputerToolOpens(t *testing.T) {
 			t.Fatalf("its own link: %+v", asked)
 		}
 	}
+	// One whose letters only look plain is asked about by itself, and said: this is apple in Cyrillic.
+	b.ts.webLinks[webKeyOf("https://аррӏе.example/login")] = true
+	b.answer = "no"
+	if _, _, bad, asked = b.comp("open", "https://аррӏе.example/login"); !bad || len(asked) != 1 || asked[0].Chat != "" || !strings.HasPrefix(asked[0].Lines[0], "Look at аррӏе.example closely: it isn't written in plain letters") {
+		t.Fatalf("a look-alike: %+v", asked)
+	}
+	b.answer = "once"
+	if got := lookAlike("example.com", "xn--80ak6aa92e.com", "münchen.example"); len(got) != 1 || !strings.Contains(got[0], "münchen") {
+		t.Errorf("which sites are said to look like others: %q", got)
+	}
 	// A bare address is a page.
 	if _, _, bad, asked = b.comp("open", "example.net"); bad || len(asked) != 1 || asked[0].Code != "https://example.net" {
 		t.Fatalf("a bare address: %+v", asked)

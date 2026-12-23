@@ -689,6 +689,17 @@ func webHost(link string) string {
 	return strings.TrimPrefix(u.Hostname(), "www.")
 }
 
+// lookAlike is what a question about these sites says of a name with letters past plain ones: "аррӏе.com" in
+// Cyrillic reads as apple.com, and the browser is where one would find out.
+func lookAlike(hosts ...string) (lines []string) {
+	for _, h := range hosts {
+		if strings.ContainsFunc(h, func(r rune) bool { return r > 0x7f }) {
+			lines = append(lines, "Look at "+h+" closely: it isn't written in plain letters, so it may only look like a site you know.")
+		}
+	}
+	return lines
+}
+
 // cutRunes is s cut to n characters, with "…" when it was cut.
 func cutRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {

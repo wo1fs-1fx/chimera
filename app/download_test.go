@@ -447,6 +447,19 @@ func TestWhatAFileIs(t *testing.T) {
 	}
 }
 
+// A site whose name only looks plain is said as a file from it is asked about, wherever its link leads on to.
+func TestADownloadFromALookAlike(t *testing.T) {
+	b := newDeskBench(t)
+	for from, want := range map[string]int{"https://example.com/a.pdf": 0, "https://аррӏе.example/a.pdf": 1} {
+		var asked []Ask
+		b.during = func(a Ask) { asked = append(asked, a) }
+		_, _ = b.ts.askDownload(context.Background(), linkFile{link: "https://example.com/a.pdf", from: from, kind: "a PDF", size: 10}, "a.pdf")
+		if len(asked) != 1 || strings.Count(strings.Join(asked[0].Lines, "\n"), "isn't written in plain letters") != want {
+			t.Errorf("%s: %+v", from, asked)
+		}
+	}
+}
+
 // A script from the web isn't run by a tool, under its name or another in the same place.
 func TestAScriptFromTheWebIsntRun(t *testing.T) {
 	b := newDeskBench(t)

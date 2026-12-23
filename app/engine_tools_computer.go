@@ -231,6 +231,9 @@ func (ts *toolSet) deskOpenLink(ctx context.Context, d desk, link, scheme string
 			link = u
 		}
 		name, need = "a page on "+webHost(link), mayOpen
+		if lines = lookAlike(webHost(link)); lines != nil {
+			need.Kind = ""
+		}
 		if ts.offline && !own {
 			need.Kind = ""
 			lines = append(lines, "This chat is Offline, but your browser isn't: the link goes to "+webHost(link)+".")

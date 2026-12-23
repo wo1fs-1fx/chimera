@@ -205,6 +205,7 @@ func (ts *toolSet) askDownload(ctx context.Context, f linkFile, rel string) (str
 	if last != site {
 		ask.Lines = append(ask.Lines, "The link leads on to "+last+".")
 	}
+	ask.Lines = append(ask.Lines, lookAlike(slices.Compact([]string{site, last})...)...)
 	need := Grant{Kind: "download", What: site + " > " + last, Words: upperFirst(ask.Chat)}
 	if f.runs {
 		ask.Lines = append(ask.Lines, "Such a file can run. Chimera saves it without that right, marks it as from the internet, and never opens it.")
