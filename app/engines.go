@@ -1859,7 +1859,8 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // idle engine that doesn't keep the card gives way to it (engine_giveway.go). Else id was picked
 // here, and what it can't start beside stops, once it has written what it's writing (inItsWay); a
 // model in Ollama has what's idle stop when there's no room beside it (roomForOllama). It ends
-// early, with ctx's error, if ctx does.
+// early, with ctx's error, if ctx does; for another computer's step also when there's no room for
+// a big model beside what's used here, with that as the error, which the step goes back with.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
 	if model, ok := ollamaEngineModel(id); ok {
 		if !lent {
@@ -1880,7 +1881,7 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 		}
 		m.StopTyped(oid)
 	}
-	if spec, _ := m.Spec(id); lent && spec.SSD != nil { // it reads its model with half the memory: with no room for that beside one that's used here, the step goes back
+	if spec, _ := m.Spec(id); lent && spec.SSD != nil { // it takes up to half the memory for its model
 		if idle, busy := m.inItsWay(id); len(idle)+len(busy) > 0 {
 			return fmt.Errorf("there's no room for %s beside %s", name, m.Name(append(busy, idle...)[0]))
 		}
@@ -1897,7 +1898,11 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 			break
 		}
 		if status != nil {
-			status(fmt.Sprintf("Waiting for %s to finish what it's writing, so %s can start…", m.Name(busy[0]), name))
+			words := "Waiting for %s to finish what it's writing, so %s can start…"
+			if st, _ := m.StatusOf(busy[0]); st == "starting" {
+				words = "Waiting for %s, which is starting, so %s can start…"
+			}
+			status(fmt.Sprintf(words, m.Name(busy[0]), name))
 		}
 		select {
 		case <-ctx.Done():
@@ -2066,7 +2071,7 @@ func (m *EngineManager) Starting() string {
 // Start makes sure the engine's server is up, starting it if it isn't.
 // status is told what's happening while it waits.
 func (m *EngineManager) Start(ctx context.Context, id string, status func(string)) error {
-	return m.startWith(ctx, id, 0, status, false, false)
+	return m.startWith(ctx, id, 0, status, false, false, time.Now())
 }
 
 // StartByHand is Start for its button. An engine stopped by hand before this gets to start it (it waited for
@@ -2074,7 +2079,7 @@ func (m *EngineManager) Start(ctx context.Context, id string, status func(string
 // later word.
 func (m *EngineManager) StartByHand(ctx context.Context, id string) error {
 	m.Wanted(id)
-	return m.startWith(ctx, id, 0, nil, false, true)
+	return m.startWith(ctx, id, 0, nil, false, true, time.Time{})
 }
 
 var errStoppedByHand = errors.New("stopped by hand before it started")
@@ -2087,8 +2092,10 @@ var errGaveUpWaiting = errors.New("stopped while waiting for the GPU")
 // a reply asks for the one its ladder gives, engine_ladder.go). An engine that's running, or
 // starting, is left with its own: the reply checks that and starts it again when it must.
 // lent says it's for another computer's step, whose asker is told what happens without this
-// computer's folders. byHand says it's its Start button's (StartByHand).
-func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent, byHand bool) error {
+// computer's folders. byHand says it's its Start button's (StartByHand). looked is when it was
+// last seen to what's in its way (makeWay): another engine may have begun to start since, for a
+// message sent in the same second, so that one is seen to before this one is claimed.
+func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent, byHand bool, looked time.Time) error {
 	for {
 		m.mu.Lock()
 		e, ok := m.getLocked(id)
@@ -2173,11 +2180,30 @@ func (m *EngineManager) startWith(ctx context.Context, id string, window int, st
 			m.mu.Unlock()
 			return errStoppedByHand
 		}
+		if m.begunSinceLocked(id, looked) {
+			m.mu.Unlock()
+			looked = time.Now()
+			if err := m.makeWay(ctx, id, status, lent); err != nil {
+				return err
+			}
+			continue
+		}
 		c := m.claimLocked(ctx, e, window)
 		m.mu.Unlock()
 		m.changed()
 		return m.finishStart(e, c, status, lent)
 	}
+}
+
+// begunSinceLocked says whether an engine other than id has begun to start since then, and is up or
+// about to be (with m.mu held).
+func (m *EngineManager) begunSinceLocked(id string, then time.Time) bool {
+	for oid, o := range m.engines {
+		if oid != id && !o.claimedAt.Before(then) && (o.status == "ready" || o.starting != nil && !o.callingOff) {
+			return true
+		}
+	}
+	return false
 }
 
 // dropOutsideLocked lets go of a server started outside Chimera that has stopped (with m.mu held),
@@ -3568,6 +3594,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// that sees, a server Chimera started without the projector engines.json gives now (named
 	// since it started, or its drive back since) is started again with it, when that projector
 	// should work (configSight).
+	var looked time.Time // when it was last seen to what's in this engine's way
+	makeWay := func() error {
+		looked = time.Now()
+		return m.makeWay(rctx, id, status, run.Lent)
+	}
 	started := func(want int) error {
 		for range 2 {
 			m.mu.Lock()
@@ -3600,7 +3631,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
 				m.stopExcept(id, n)
 			}
-			if err := m.startWith(rctx, id, want, status, run.Lent, false); err != nil {
+			if err := m.startWith(rctx, id, want, status, run.Lent, false, looked); err != nil {
 				return err
 			}
 			if was != 0 || again {
@@ -3658,10 +3689,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			win = r.Window
 			m.stopOthers(id, status)
 		}
-		if m.makeWay(rctx, id, status, run.Lent) != nil {
-			return genEvent{Type: "cancelled", Local: true}
+		err := makeWay()
+		if err == nil {
+			err = started(win)
 		}
-		err := started(win)
 		if err == nil {
 			m.mu.Lock()
 			if e.ctx > 0 {
@@ -3747,10 +3778,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// Another engine that started as someone typed to it, and that nothing used, gives way:
 	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
 	// is still stopping (given way just before, or stopped by hand) is waited for.
-	if m.makeWay(rctx, id, status, run.Lent) != nil {
-		return genEvent{Type: "cancelled", Local: true}
+	err := makeWay()
+	if err == nil {
+		err = started(want)
 	}
-	if err := started(want); err != nil {
+	if err != nil {
 		if rctx.Err() != nil {
 			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
 			return genEvent{Type: "cancelled", Local: true}
@@ -3895,7 +3927,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return false, err
 			}
 		}
-		if err := m.makeWay(rctx, id, status, run.Lent); err != nil {
+		if err := makeWay(); err != nil {
 			return false, err
 		}
 		if err := started(r.Window); err != nil {

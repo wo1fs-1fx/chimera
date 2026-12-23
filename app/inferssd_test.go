@@ -251,11 +251,12 @@ func ssdApp(t *testing.T) (*App, *InferSSD) {
 	p := a.ssd.(*InferSSD)
 	p.exe, p.system = filepath.Join(dir, "app", "chimera"), "darwin-arm64"
 	p.pins = fakePack(t, filepath.Dir(p.exe), "100101.1", "the first")
-	backups := outOfBackups
+	backups, beside := outOfBackups, freeBesideEngineNow
 	outOfBackups = func(string) {}
+	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true } // room for another, whatever this computer is doing
 	t.Cleanup(func() {
 		a.engines.StopAll()
-		outOfBackups = backups
+		outOfBackups, freeBesideEngineNow = backups, beside
 		if left := leftOver(p); len(left) > 0 {
 			t.Errorf("left running: %q", left)
 		}
@@ -1253,10 +1254,113 @@ func TestBigModelsRunSideBySideWhenTheMemoryAllowsIt(t *testing.T) {
 	if final := talk(context.Background(), a, "two", "hello", "", newTalk()); final.Type != "done" {
 		t.Fatalf("%+v", final)
 	}
-	for _, id := range []string{"one", "two"} {
-		if st, why := a.engines.StatusOf(id); st != "ready" {
-			t.Errorf("%s: %s %s", id, st, why)
+	both := func() {
+		t.Helper()
+		for _, id := range []string{"one", "two"} {
+			if st, why := a.engines.StatusOf(id); st != "ready" {
+				t.Errorf("%s: %s %s", id, st, why)
+			}
 		}
+	}
+	both()
+	a.engines.Stop("two") // and with its button
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.engines.StartByHand(ctx, "two"); err != nil {
+		t.Error(err)
+	}
+	both()
+}
+
+// Each may take half of the memory. With no room for both, one that's picked as another is starting waits until that has
+// answered, also when the other one began right after it had looked; one started with its button does so too. A step of
+// another computer's goes back with the reason, unless the one that's up was only used by other computers and is idle.
+func TestTwoBigModelsNeedRoomForBoth(t *testing.T) {
+	a, p := ssdApp(t)
+	freeBesideEngineNow = func() (int64, bool) { return 3 << 30, true } // ssdApp puts it back
+	if err := p.Ready(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, dir := context.Background(), t.TempDir()
+	for _, id := range []string{"one", "two", "three"} {
+		addSSD(a, ssdModel{ID: id, Name: id, First: writeFakeModel(t, filepath.Join(dir, id+".gguf"), fakeModel{Measure: 1500}), Port: freePort(t), Context: 32768})
+	}
+	first := make(chan genEvent, 1)
+	begin := func() { // a message to one, in another chat
+		t.Helper()
+		go func() { first <- talk(ctx, a, "one", "hello", "", newTalk()) }()
+		soon(t, "one to begin", func() bool { return engineStatus(a, "one") != "stopped" })
+	}
+	const waits, stops = "Waiting for one, which is starting, so two can start…", "Stopping one, which is idle, so two can start…"
+	inTurn := func(when string, final genEvent, said []string) {
+		t.Helper()
+		other := <-first
+		if final.Type != "done" || other.Type != "done" || engineStatus(a, "one") != "stopped" || engineStatus(a, "two") != "ready" {
+			t.Fatalf("%s: %+v, and one's %+v; one is %s, two %s", when, final, other, engineStatus(a, "one"), engineStatus(a, "two"))
+		}
+		if said != nil && !slices.Contains(said, stops) {
+			t.Errorf("%s: %q", when, said)
+		}
+		a.engines.Stop("two")
+	}
+
+	begin()
+	s := newTalk()
+	final := talk(ctx, a, "two", "hello", "", s)
+	inTurn("while one was starting", final, s.lines())
+	if !slices.Contains(s.lines(), waits) {
+		t.Errorf("%q", s.lines())
+	}
+
+	setStatus(a, "three", "stopping") // two waits for that, so it has looked at the others by then
+	var said []string
+	final = a.engines.Run(ctx, "two", []ChatMessage{{Role: "user", Content: "hello"}}, "", func(ev genEvent) {
+		if ev.Type == "status" {
+			said = append(said, ev.Reason)
+			if engineStatus(a, "three") == "stopping" {
+				setStatus(a, "three", "stopped")
+				begin()
+			}
+		}
+	})
+	inTurn("one began right after it had looked", final, said)
+
+	begin()
+	if err := a.engines.StartByHand(ctx, "two"); err != nil {
+		t.Fatal(err)
+	}
+	inTurn("its button", genEvent{Type: "done"}, nil)
+
+	// Another computer's steps.
+	a.engines.mu.Lock()
+	for i := range a.engines.specs {
+		a.engines.specs[i].Lend = true
+	}
+	a.engines.mu.Unlock()
+	hub := newHandedBack(t)
+	step := func(id string) failReq {
+		return hub.run(t, a, &Assignment{StepID: id, Kind: "chat", Model: "two", Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+	}
+	back := failReq{Error: a.config().DeviceName + ": there's no room for two beside one", Retryable: true}
+	wctx, stop := context.WithCancel(ctx)
+	s = newTalk()
+	go func() { first <- talk(wctx, a, "one", "slow", "", s) }()
+	<-s.first
+	if f := step("beside one at work"); f != back || engineStatus(a, "two") != "stopped" {
+		t.Errorf("beside one at work here: %+v; two is %s", f, engineStatus(a, "two"))
+	}
+	stop()
+	<-first
+	if f := step("beside an idle one"); f != back || engineStatus(a, "one") != "ready" {
+		t.Errorf("beside one that was used here: %+v; one is %s", f, engineStatus(a, "one"))
+	}
+	defer func(d time.Duration) { engineKeep = d }(engineKeep)
+	engineKeep = 0
+	if ev, _ := asLent(a, "one", "hello"); ev.Type != "done" {
+		t.Fatalf("%+v", ev)
+	}
+	if f := step("after another computer's"); f != (failReq{}) || engineStatus(a, "one") != "stopped" || engineStatus(a, "two") != "ready" {
+		t.Errorf("beside one that another computer left: %+v; one is %s, two %s", f, engineStatus(a, "one"), engineStatus(a, "two"))
 	}
 }
 

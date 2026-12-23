@@ -531,6 +531,26 @@ func TestTheEnginePickedHereGetsTheRoom(t *testing.T) {
 		t.Errorf("a 300 GB model read from the drive on 96 GB wants %d GB", got>>30)
 	}
 
+	// One that's starting counts as at work, with the memory that it's still to take; one whose start is called off doesn't.
+	a, known = engines(t, 40<<30, ""), true
+	for _, c := range []struct {
+		free       int64
+		callingOff bool
+		busy       []string
+	}{{100 << 30, false, nil}, {90 << 30, false, []string{"one"}}, {90 << 30, true, nil}} {
+		free = c.free
+		a.engines.mu.Lock()
+		one, _ := a.engines.getLocked("one")
+		one.status, one.starting, one.callingOff = "starting", make(chan struct{}), c.callingOff
+		a.engines.mu.Unlock()
+		if idle, busy := a.engines.inItsWay("two"); idle != nil || !slices.Equal(busy, c.busy) {
+			t.Errorf("beside one that's starting (called off: %t), with %d GB free: idle %q, at work %q", c.callingOff, c.free>>30, idle, busy)
+		}
+		a.engines.mu.Lock()
+		one.status, one.starting, one.callingOff = "stopped", nil, false
+		a.engines.mu.Unlock()
+	}
+
 	// Another computer's step doesn't stop the engine a chat here uses.
 	a, free, known = engines(t, 40<<30, ""), 45<<30, true
 	chat(t, a, context.Background(), "one", "echo hi")
