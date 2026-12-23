@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net"
 	"net/http"
@@ -83,7 +84,7 @@ func fakeOllamaAnswers(version, model string) http.Handler {
 	})
 	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]any{"models": []any{}}) })
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion", "thinking"}, "model_info": map[string]any{
+		writeJSON(w, 200, map[string]any{"capabilities": []string{"completion", "thinking", "vision"}, "thinking": map[string]any{"values": []any{false, "low", "high"}, "default": "low"}, "model_info": map[string]any{
 			"general.architecture": "llama", "llama.context_length": 8192, "llama.block_count": 16, "llama.attention.head_count": 8,
 			"llama.attention.head_count_kv": 8, "llama.embedding_length": 1024}})
 	})
@@ -428,6 +429,89 @@ func TestAnOllamaThatAnswersIsUsedAndNeverStopped(t *testing.T) {
 	theirs.Close()
 	o.ollama.Kick()
 	longWait(t, "Chimera's own to take over", o.ours)
+}
+
+// An Ollama that's being restarted (an update of it, say) is gone for a moment: that's no reason to
+// start another.
+func TestAnOllamaBeingRestartedIsntReplaced(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	serve := func(version string) *http.Server {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &http.Server{Handler: fakeOllamaAnswers(version, "theirs:8b")}
+		go s.Serve(ln)
+		return s
+	}
+	look := func() bool { // one look, and whether a start came of it
+		o.ollama.check()
+		o.b.tend()
+		o.b.mu.Lock()
+		defer o.b.mu.Unlock()
+		return o.b.turn != nil
+	}
+	s := serve("0.12.3")
+	if look() || !o.running() {
+		t.Fatal("theirs isn't used")
+	}
+	s.Close()
+	if look() || o.running() {
+		t.Fatal("one look that found none was enough to start another")
+	}
+	s = serve("0.12.4")
+	if look() || o.ollama.State().Version != "0.12.4" {
+		t.Fatal("theirs isn't used once it's back")
+	}
+	s.Close()
+	if look() || !look() {
+		t.Fatal("gone for good, it isn't replaced after two looks")
+	}
+	longWait(t, "Chimera's own", o.ours)
+}
+
+// Switched off in Settings, Chimera's own stops once nothing uses it, and none is started after it.
+func TestSwitchedOffItStopsOnceNothingUsesIt(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	go o.ollama.loop()
+	longWait(t, "Chimera's own Ollama", o.ours)
+	server, _ := o.lastPID(t)
+	ev := o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "slowly please"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(ev genEvent) {
+		if ev.Type == "assigned" {
+			o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+		}
+		o.ollama.Kick()
+	})
+	if ev.Type != "done" || !o.ours() {
+		t.Fatalf("a reply was cut off: %+v", ev)
+	}
+	ollamaUse.last.Store(time.Now().Add(-time.Minute).UnixNano())
+	o.ollama.Kick()
+	gone(t, "Chimera's own", server)
+	longWait(t, "the page to hear of it", func() bool { return !o.running() })
+	for i := 0; i < 4; i++ {
+		o.ollama.Kick()
+		time.Sleep(60 * time.Millisecond)
+	}
+	if st := o.ollama.State(); st.CanStart || st.Ours || o.starts() != 1 || o.opened.Load() != 0 {
+		t.Fatalf("after it was switched off: %+v, %d starts, %d opened", st, o.starts(), o.opened.Load())
+	}
+	// Switched on again, it's back.
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = true })
+	o.ollama.Kick()
+	longWait(t, "Chimera's own again", o.ours)
+
+	// Quitting Chimera stops it: not left to the watchdog, which is for a Chimera that's killed.
+	server, child := o.lastPID(t)
+	o.Quit()
+	o.Shutdown()
+	for what, pid := range map[string]int{"the server": server, "what it started": child} {
+		if alive(pid) {
+			t.Errorf("%s is still there after Chimera quit", what)
+		}
+	}
 }
 
 // Tests, test copies and people who run Ollama somewhere else: none of them gets one started, or the
@@ -892,6 +976,12 @@ func TestAnUnpackedCopyThatIsntWholeIsMadeAgain(t *testing.T) {
 	whole("a file cut short")
 	_ = os.Remove(lib)
 	whole("a file gone")
+	ok, _ := os.ReadFile(filepath.Join(dir, ".ok"))
+	_ = os.WriteFile(filepath.Join(dir, ".ok"), append([]byte("99.0.1 "+strings.Repeat("0", 64)), ok[bytes.IndexByte(ok, '\n'):]...), 0o644)
+	if _, whole := o.b.ownReady(false); whole {
+		t.Error("one made from another list is used")
+	}
+	whole("made from another list")
 
 	// The right size and the wrong bytes shows only when it's read whole, which is after a start failed.
 	b, _ := os.ReadFile(lib)
@@ -1023,6 +1113,11 @@ func TestANewerInstalledOllamaIsRunInstead(t *testing.T) {
 	if env := o.env(t); realDir(env["CWD"]) != realDir(filepath.Dir(script)) {
 		t.Errorf("it ran in %s", env["CWD"])
 	}
+	o.b.mu.Lock()
+	if name := o.b.proc.cmd.Args[0]; name != ollamaExeName { // Ollama's own app stops others called "ollama"
+		t.Errorf("it goes by %q", name)
+	}
+	o.b.mu.Unlock()
 	if fileExists(filepath.Join(o.dataDir, "ollama", "99.0.1")) {
 		t.Error("Chimera's own was unpacked for nothing")
 	}
@@ -1591,8 +1686,10 @@ func TestItsLogIsKeptShort(t *testing.T) {
 	if st, _ := f.Stat(); st.Size() < 10_000 {
 		t.Fatal("it's looked at more than once a minute")
 	}
-	p.lookAt = time.Time{}
-	o.b.trimLog(p)
+	p.lookAt, p.up = time.Time{}, true
+	o.b.proc = p
+	o.b.tend() // as after each look
+	o.b.proc = nil
 	fmt.Fprint(f, "written after\n")
 	now, _ := os.ReadFile(o.b.logPath())
 	before, _ := os.ReadFile(o.b.logPath() + ".1")
@@ -1694,7 +1791,8 @@ func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
 		t.Fatalf("the page is told %+v", st)
 	}
 	starts := o.starts()
-	gen, err := o.gens.Start(chatReq{Message: "What colour is the sky?", Model: "tiny:1b", Here: true, Thinking: "off", NoWeb: true})
+	pic := uploader(t, o.App)("sky.png", pngOf(t, image.NewRGBA(image.Rect(0, 0, 64, 48))))
+	gen, err := o.gens.Start(chatReq{Message: "What colour is the sky?", Model: "tiny:1b", Here: true, Thinking: "high", NoWeb: true, Attachments: []chatAttachment{pic}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1711,16 +1809,17 @@ func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
 		t.Fatalf("%d starts, and the reply's page heard %q", o.starts()-starts, said)
 	}
 	sess, err := o.sessions.Get(gen.sessionID)
-	if err != nil || len(sess.Messages) != 2 || sess.Messages[1].Content != "hello " || sess.Messages[1].Model != "tiny:1b" || sess.Messages[1].ThinkLevel != "off" || !sess.Messages[1].Local {
+	if err != nil || len(sess.Messages) != 2 || sess.Messages[1].Content != "hello " || sess.Messages[1].Model != "tiny:1b" || sess.Messages[1].ThinkLevel != "high" || sess.Messages[1].Note != "" || !sess.Messages[1].Local {
 		t.Fatalf("the chat: %+v %v", sess, err)
 	}
 	var asked struct {
-		Model string
-		Think any
+		Model    string
+		Think    any
+		Messages []struct{ Images []string }
 	}
 	b, _ := os.ReadFile(filepath.Join(o.fake, "asked"))
-	if err := json.Unmarshal(b, &asked); err != nil || asked.Model != "tiny:1b" || asked.Think != false {
-		t.Fatalf("its model was asked %s (%v)", b, err)
+	if err := json.Unmarshal(b, &asked); err != nil || asked.Model != "tiny:1b" || asked.Think != "high" || len(asked.Messages) == 0 || len(asked.Messages[len(asked.Messages)-1].Images) != 1 {
+		t.Fatalf("its model was asked %.900s (%v)", b, err)
 	}
 	if st := o.ollama.State(); len(st.Known) != 0 || !st.Ours {
 		t.Errorf("once it runs: %+v", st)
@@ -1728,8 +1827,13 @@ func TestAChatRightAfterChimeraOpensKeepsItsModel(t *testing.T) {
 
 	// Of another computer's Ollama, or one given with --ollama, nothing is kept: it says nothing about
 	// what Chimera's own will have.
-	for name, set := range map[string]func(){"another address": func() { o.ollama.SetURL("http://192.0.2.7:11434") }, "--ollama": func() { o.ollamaOverride = "http://192.0.2.7:11434" }} {
-		set()
+	for name, given := range map[string]bool{"another address": false, "--ollama": true} {
+		if o.ollamaOverride = ""; given {
+			o.ollamaOverride = "http://127.0.0.1:" + o.port // even at the usual address: a test's, say
+			o.ollama.SetURL(o.ollamaOverride)
+		} else {
+			o.ollama.SetURL("http://192.0.2.7:11434")
+		}
 		o.ollama.remember([]ModelInfo{{Name: "theirs:70b"}})
 		if b, _ := os.ReadFile(filepath.Join(o.dataDir, "ollama-models.json")); strings.Contains(string(b), "theirs") {
 			t.Errorf("%s: %s", name, b)

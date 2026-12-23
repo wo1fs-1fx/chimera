@@ -661,7 +661,9 @@ func (b *builtinOllama) stopServer(p *ownServer, why string) {
 	b.mu.Unlock()
 	if first {
 		log.Printf("ollama: stopping %s: %s", p.rt.words(), why)
-		_ = interruptGroup(p.cmd)
+		if !endTree(p.cmd) {
+			_ = interruptGroup(p.cmd)
+		}
 	}
 	select {
 	case <-p.exited:
@@ -670,6 +672,25 @@ func (b *builtinOllama) stopServer(p *ownServer, why string) {
 		killGroup(p.cmd)
 	}
 	<-p.exited
+}
+
+// endTree stops a server and the programs its models run in, on Windows: ending the server alone, which
+// is all interruptGroup can do there, leaves those with the graphics card's memory. Elsewhere it does
+// nothing (false): the server is asked to stop, and lets its models go itself.
+func endTree(cmd *exec.Cmd) bool {
+	if runtime.GOOS != "windows" || cmd.Process == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ownStopWait)
+	defer cancel()
+	k := exec.CommandContext(ctx, windowsTool("taskkill"), "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	hideWindow(k)
+	return k.Run() == nil
+}
+
+// windowsTool is one of Windows' own programs, by its full path.
+func windowsTool(name string) string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", name+".exe")
 }
 
 // stop stops what Chimera started, for good: it's quitting.
@@ -1022,7 +1043,7 @@ var ollamaAppRuns = func() bool {
 	case "darwin":
 		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
 	case "windows":
-		return strings.Contains(strings.ToLower(runOut(5*time.Second, "tasklist", "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
+		return strings.Contains(strings.ToLower(runOut(5*time.Second, windowsTool("tasklist"), "/FI", "IMAGENAME eq ollama app.exe", "/NH")), "ollama app.exe")
 	}
 	return false
 }
