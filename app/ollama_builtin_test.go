@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1621,6 +1622,71 @@ func TestWhyConnectWaitedGoesOnceOllamaIsHere(t *testing.T) {
 	o.ollama.check()
 	if why() != "" {
 		t.Errorf("with a model the page still says %q", why())
+	}
+}
+
+// While the Ollama of a computer that lends is started again, the network hears that it lends again in a moment, so that
+// what's meant for just that computer waits instead of being refused.
+func TestLendingWaitsForAnOllamaOnItsWayBack(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	soon := func() bool { return o.node.says(o.config()).LendsSoon }
+	o.ollama.check()
+	for _, paused := range []string{"", "Ollama stopped. Lending resumes when it's back."} { // as the monitor and then the lending loop find out
+		o.node.mu.Lock()
+		o.node.lending, o.node.pausedReason = true, paused
+		o.node.mu.Unlock()
+		if st := o.ollama.State(); st.Status != "starting" || !soon() {
+			t.Errorf("%s, %q: lends soon %v", st.Status, paused, soon())
+		}
+	}
+	o.node.mu.Lock()
+	o.node.lending = false
+	o.node.mu.Unlock()
+	if soon() {
+		t.Error("it doesn't lend, and it's said to lend soon")
+	}
+	o.node.mu.Lock()
+	o.node.lending = true
+	o.node.mu.Unlock()
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+	o.b.look()
+	if soon() {
+		t.Errorf("nobody starts one (%s), and it's said to lend soon", o.ollama.State().Status)
+	}
+}
+
+// A step for another computer that comes just as the Ollama here has stopped has one started, as a chat here does, and
+// isn't told that its model isn't shared. Where none is to be started, it's handed back with that said.
+func TestAStepForAnotherComputerStartsOllama(t *testing.T) {
+	o := newOwnOllamaApp(t, func(c *Config) { c.DeviceName = "Studio" })
+	o.packed(t, "99.0.1", nil)
+	o.sysMu.Lock()
+	o.sys = roomySys
+	o.sysMu.Unlock()
+	h, step := newHandedBack(t), 0
+	ask := func() failReq {
+		step++
+		return h.run(t, o.App, &Assignment{StepID: fmt.Sprint("st", step), Model: "tiny:1b", Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NumCtx: 4096})
+	}
+	o.ollama.check()
+	if err := o.ollama.wake(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stop := func() {
+		p, _ := o.lastPID(t)
+		_ = syscall.Kill(p, syscall.SIGKILL)
+		longWait(t, "its end", func() bool { return !o.b.runs() })
+		o.ollama.check()
+	}
+	stop()
+	if f := ask(); f.Error != "" || !o.ours() || o.starts() != 2 || !slices.Contains(h.said(), "Starting Ollama…") {
+		t.Errorf("handed back: %+v, %d starts, said %q", f, o.starts(), h.said())
+	}
+	stop()
+	o.updateConfig(func(c *Config) { c.AutoStartOllama = false })
+	if f := ask(); f.Error != "Studio: Ollama isn't running" || !f.Retryable {
+		t.Errorf("none is to be started: %+v", f)
 	}
 }
 
