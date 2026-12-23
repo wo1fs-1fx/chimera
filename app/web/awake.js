@@ -25,6 +25,7 @@ function mark3d(el, opt, inView = "") {
   const m = { el, inView, p: null };
   m.p = ChimeraLogo3D.mount(el, { ...opt, asleep: !markSeen(m) });
   marks3d.add(m);
+  setTimeout(tendMarks); // it's on the page by then, and seen to have been there once it goes
   return m.p;
 }
 const markSeen = (m) => awake() && (!m.inView || m.inView === view);

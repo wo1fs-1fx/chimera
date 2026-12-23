@@ -39,6 +39,10 @@ function page({ hidden = false, view = "network" } = {}) {
   const d = p.mark3d(early, {}); p.tendMarks(); same(d.gone, false, "a clip whose message is still being put together stays");
   early.isConnected = true; p.tendMarks(); early.isConnected = false; p.tendMarks();
   same([d.gone, p.marks3d.size], [true, 3], "one whose message has gone is let go of");
+  // An empty chat's, and then a message is sent: nothing else happened between the two.
+  const el = { isConnected: false }, e = p.mark3d(el, {}, "chat");
+  el.isConnected = true;
+  waits.push(new Promise((ok) => setTimeout(ok, 5)).then(() => { el.isConnected = false; p.tendMarks(); same([e.gone, p.marks3d.size], [true, 3], "also when nobody looked while it was there"); }));
 }
 {
   const p = page(), wrote = [], el = { get textContent() { return this.t; }, set textContent(v) { wrote.push(v); this.t = v; }, t: "4 shared", get hidden() { return this.h; }, set hidden(v) { wrote.push(v); this.h = v; }, h: false, a: { title: "x" }, getAttribute(k) { return k in this.a ? this.a[k] : null; }, setAttribute(k, v) { wrote.push([k, v]); this.a[k] = v; } };
