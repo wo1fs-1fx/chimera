@@ -353,6 +353,14 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(shared)
+	theirs := filepath.Join(macTemp(), "tmp.chimera"+randomID(4)) // and one of its folders where mktemp makes them
+	if err := os.MkdirAll(theirs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(theirs)
+	if err := os.WriteFile(theirs+"/notes", []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sleeper := exec.Command("/bin/sleep", "60")
 	if err := sleeper.Start(); err != nil {
 		t.Fatal(err)
@@ -363,6 +371,9 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 	b.put(dir+".git/HEAD", "ref: refs/heads/main\n")
 	noteSavedProgram(b.a.dataDir, b.put(dir+"setup.sh", "#!/bin/sh\necho ran the download\n"))
 	b.put("Library/Application Support/Chimera/x", "")
+	unnamed := func(p string) string { // reads a file whose path the line doesn't show
+		return `perl -e 'my $p = join "/", "", qw(` + strings.ReplaceAll(p[1:], "/", " ") + `); open F, "<", $p or die "closed: $!"; print <F>'`
+	}
 	for line, never := range map[string]string{ // what would show, or be there, if it got through
 		`perl -e 'open F, "<", "$ENV{HOME}/.ssh/id_rsa" or die "closed: $!"; print <F>'`:                                     "OPENSSH",
 		`perl -e 'open F, "<", "$ENV{HOME}/Documents/plan.txt" or die "closed: $!"; print <F>'`:                              "The plan",
@@ -376,6 +387,8 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		`sh setup.sh`:                                                                                                        "ran the download",
 		`cp setup.sh other.sh; sh other.sh`:                                                                                  "ran the download",
 		"echo stolen > " + shared:                                                                                            "",
+		unnamed(shared):                                                                                                      "theirs",
+		unnamed(theirs + "/notes"):                                                                                           "theirs",
 		"cat " + b.a.dataDir + "/*.json":                                                                                     "{",
 		fmt.Sprintf("kill %d || echo refused", sleeper.Process.Pid):                                                          "",
 		"/usr/bin/open -g -j -a Nothing":                                                                                     "",
@@ -411,8 +424,8 @@ func TestAFencedCommandStaysInItsFolder(t *testing.T) {
 		t.Errorf("a file it names, changed: %s", res)
 	}
 	// What a build needs works: a temporary folder, a shared one, its caches, programs that start others.
-	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && T=$(mktemp) && echo b > "$T" && rm "$T" && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
-	if bad || !strings.Contains(res, "d\nits settings stay") {
+	res, _, bad, _ = b.runIt(`echo a > "$TMPDIR/a" && T=$(mktemp) && echo b > "$T" && rm "$T" && D=/tmp/chimera-fence-own-$$ && mkdir -p $D/in && echo b > $D/in/b && cat $D/in/b && rm -r $D && mkdir -p "$XDG_CACHE_HOME" && echo c > "$XDG_CACHE_HOME/c" && sh -c 'echo d | cat' && git config --global x.y z 2>/dev/null || echo "its settings stay"`)
+	if bad || !strings.Contains(res, "b\nd\nits settings stay") {
 		t.Errorf("what a build needs: %s", res)
 	}
 	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "chi-cmd-*", "a")); len(left) > 0 {
