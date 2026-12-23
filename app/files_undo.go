@@ -48,6 +48,7 @@ type fileUndo struct {
 	Words string     `json:"words"` // "Moved 30 and renamed 5"
 	Steps []doneStep `json:"steps"`
 	Gone  time.Time  `json:"undone,omitzero"` // when it was undone
+	Tried time.Time  `json:"tried,omitzero"`  // when an undo left some of it
 }
 
 // undoStore is the file they're kept in.
@@ -122,17 +123,27 @@ func (s *undoStore) savedAnew(full string, was fs.FileInfo, now fileNote) {
 	}
 }
 
-// newest is a chat's newest one that isn't undone yet.
-func (s *undoStore) newest(chat string) fileUndo {
+// newest is a chat's newest one that isn't undone yet. One that an undo has left some of stays the newest while any of
+// that can go back now, its disk having come back say; else it's passed over, and it's u only when there's none before it.
+func (s *undoStore) newest(ctx context.Context, chat string) (u, passed fileUndo) {
 	undoMu.Lock()
-	defer undoMu.Unlock()
 	list := s.loadLocked()
-	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].Chat == chat && list[i].Gone.IsZero() {
-			return list[i]
+	undoMu.Unlock()
+	for _, x := range slices.Backward(list) {
+		if x.Chat != chat || !x.Gone.IsZero() {
+			continue
+		}
+		if x.Tried.IsZero() || slices.ContainsFunc(x.Steps, func(d doneStep) bool {
+			back, _ := undoStep(ctx, filepath.Dir(s.path), d, true)
+			return back
+		}) {
+			return x, passed
+		}
+		if passed.ID == "" {
+			passed = x
 		}
 	}
-	return fileUndo{}
+	return passed, passed
 }
 
 // untold are a chat's changes that can still be put back and that none of its messages tells of: Chimera ended while
@@ -216,7 +227,7 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 			later = append(later, steps[k])
 			continue
 		}
-		back, err := undoStep(ctx, filepath.Dir(s.path), steps[k])
+		back, err := undoStep(ctx, filepath.Dir(s.path), steps[k], false)
 		if back {
 			out.Back++
 		}
@@ -239,7 +250,7 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 	slices.Reverse(out.Not)
 	slices.Reverse(later)
 	if slices.ContainsFunc(later, func(d doneStep) bool { return !d.Way }) { // a folder on the way alone is nothing to put back
-		list[i].Steps = later
+		list[i].Steps, list[i].Tried = later, time.Now()
 	} else {
 		list[i].Gone = time.Now()
 	}
@@ -261,8 +272,9 @@ var (
 	errAnother  = errors.New("something else has its name now")
 )
 
-// undoStep takes one change back. back: something was put back (a folder that's left isn't counted).
-func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err error) {
+// undoStep takes one change back. back: something was put back (a folder that's left isn't counted). look: only say
+// whether it would be, as far as that can be seen, and change nothing.
+func undoStep(ctx context.Context, dataDir string, d doneStep, look bool) (back bool, err error) {
 	for _, p := range []string{d.To, d.From} {
 		if disk := diskAway(p); disk != "" {
 			return false, fmt.Errorf("the disk `%s` isn't there now", disk)
@@ -304,13 +316,18 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		}
 		names, err := own.names()
 		if err == nil && len(names) == 1 && names[0] == ".DS_Store" {
-			names, err = nil, own.remove(names[0])
+			if names = nil; !look {
+				err = own.remove(".DS_Store")
+			}
 		}
 		if own.close(); err != nil {
 			return false, plainly(err)
 		}
 		if len(names) > 0 {
 			return false, forGoodUnless(d.Way, errors.New("there's something in the folder now"))
+		}
+		if look {
+			return !d.Way, nil
 		}
 		if err := in.remove(name); err != nil {
 			return false, plainly(err)
@@ -329,6 +346,8 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 			return false, errors.New("it's too much to look through")
 		case t.files != d.Files || t.bytes != d.Bytes || !t.newest.Equal(d.Newest):
 			return false, forGood{errors.New("it's been changed since")}
+		case look:
+			return true, nil
 		}
 		to, err := putInTrash(ctx, d.To)
 		if err != nil {
@@ -369,6 +388,12 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		return false, notThere(gone)
 	case !trash && !here:
 		return false, errAnother
+	case trash && gone != nil: // told as it's taken out
+		if look {
+			return false, plainly(gone)
+		}
+	case look:
+		return true, nil
 	}
 	if err := makeFolder(filepath.Dir(d.From)); err != nil {
 		return false, plainly(err)

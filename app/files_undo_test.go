@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -20,6 +21,12 @@ func (b *deskBench) undoNow(id string) undone {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	return u
+}
+
+// newest is the chat's change that an undo is for.
+func (b *deskBench) newest() fileUndo {
+	u, _ := b.a.undos().newest(context.Background(), b.ts.permits.chat)
 	return u
 }
 
@@ -67,7 +74,7 @@ func TestUndoIsForTheFileItself(t *testing.T) {
 	b.put(chat+"invoice.pdf", "from the shop")
 	b.organize(`[{"do": "trash", "path": "invoice.pdf"}]`)
 	id := b.ts.lastUndo
-	at := b.a.undos().newest(b.ts.permits.chat).Steps[0].To
+	at := b.newest().Steps[0].To
 	os.Remove(at)
 	if err := os.WriteFile(at, []byte("a lawyer's"), 0o644); err != nil {
 		t.Fatal(err)
@@ -330,6 +337,84 @@ func TestUndoSaysWhichChangeItIs(t *testing.T) {
 	}
 }
 
+// What's left of a change, a file the person has deleted since say, doesn't keep the one before it from being undone. They
+// may mean the later one, so they're asked; and when that can go back after all, it comes first.
+func TestAnUndoGoesOnToTheChangeBefore(t *testing.T) {
+	const undo = `[{"do": "undo"}]`
+	bench := func() *deskBench {
+		b := newDeskBench(t)
+		for _, n := range []string{"x.csv", "a.txt", "b.txt"} {
+			b.put(chatHome+"/"+n, n)
+		}
+		b.organize(`[{"do": "move", "path": "x.csv", "to": "tables/"}]`)
+		b.organize(`[{"do": "move", "path": "*.txt", "to": "sorted/"}]`)
+		return b
+	}
+	b := bench()
+	os.Remove(filepath.Join(b.folder, "sorted", "a.txt"))
+	if res, _, bad, asked := b.organize(undo); bad || len(asked) != 0 || res != "Undone: moved 2. Put back 1 thing. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+		t.Fatalf("the last: %s %+v", res, asked)
+	}
+	b.answer = "no"
+	res, shown, bad, asked := b.organize(undo)
+	if !bad || len(asked) != 1 || asked[0].Title != "Undo an earlier change to your files?" || !strings.HasPrefix(asked[0].Lines[0], "Moved 1, today at ") || asked[0].Lines[1] != "Changed after that: moved 2 (what's left of that can't go back now). That stays as it is." ||
+		!strings.HasSuffix(res, " What was changed last is something else (moved 2), and nothing more of that can go back now.") || shown != "Didn't undo an earlier change: you said no" {
+		t.Fatalf("a no: %s | %s | %+v", res, shown, asked)
+	}
+	b.have(chatHome, "tables/x.csv", "b.txt", "notes.md")
+	b.answer, b.ts.refused = "once", nil
+	if res, shown, bad, asked = b.organize(undo); bad || len(asked) != 1 || shown != "Undid an earlier change: put back 1 thing." || res != "Undone: moved 1. Put back 1 thing. What's left of a later change (moved 2) stays as it is: none of it can go back now." {
+		t.Fatalf("a yes: %s | %s | %+v", res, shown, asked)
+	}
+	b.have(chatHome, "x.csv", "b.txt", "notes.md")
+	// With none before it the last one is tried again, and says why.
+	if res, _, bad, asked = b.organize(undo); !bad || len(asked) != 0 || res != "Nothing was put back. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+		t.Fatalf("again: %s %+v", res, asked)
+	}
+
+	// Asked for both at once, nobody has to say so twice.
+	b = bench()
+	os.Remove(filepath.Join(b.folder, "sorted", "a.txt"))
+	b.says("Undo the last two changes please")
+	if res, _, bad, asked = b.organize(`[{"do": "undo"}, {"do": "undo"}, {"do": "undo"}]`); bad || len(asked) != 0 || !strings.Contains(res, "Undone: moved 1. Put back 1 thing.") || !strings.HasSuffix(res, " There's nothing more to undo in this chat.") {
+		t.Fatalf("two: %s %+v", res, asked)
+	}
+	b.have(chatHome, "x.csv", "b.txt", "notes.md")
+
+	// Once what stood in its way is gone the later change is the one, and nothing is asked about the one before. To see
+	// whether it can go back changes nothing.
+	for _, c := range []struct {
+		change   string
+		way, out func(at func(string) string) error
+	}{
+		{`{"do": "move", "path": "a.txt", "to": "sorted/"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
+		{`{"do": "trash", "path": "a.txt"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
+		{`{"do": "copy", "path": "a.txt", "to": "c.txt"}`, func(at func(string) string) error { return os.Rename(at("c.txt"), at("d.txt")) }, func(at func(string) string) error { return os.Rename(at("d.txt"), at("c.txt")) }},
+	} {
+		b = bench()
+		b.organize(undo)
+		b.organize("[" + c.change + "]")
+		id, at := b.ts.lastUndo, func(p string) string { return filepath.Join(b.folder, p) }
+		if err := c.way(at); err != nil {
+			t.Fatal(err)
+		}
+		if u := b.undoNow(id); u.Back != 0 || !b.undoOpen(id) || b.newest().ID == id {
+			t.Fatalf("%s: %s, open %v", c.change, u.words(), b.undoOpen(id))
+		}
+		if err := c.out(at); err != nil {
+			t.Fatal(err)
+		}
+		was := fmt.Sprint(treeNow(b.home))
+		if b.newest().ID != id || fmt.Sprint(treeNow(b.home)) != was {
+			t.Errorf("%s: another one is the last, or something changed", c.change)
+		}
+		if res, _, bad, asked = b.organize(undo); bad || len(asked) != 0 || !strings.Contains(res, "Put back 1 thing.") {
+			t.Errorf("%s: %s %+v", c.change, res, asked)
+		}
+		b.have(chatHome, "a.txt", "b.txt", "notes.md", "tables/x.csv")
+	}
+}
+
 // What replies that go had changed is kept from the first on that can still be put back, less what's undone already.
 func TestWhatIsLeftToUndo(t *testing.T) {
 	b := newDeskBench(t)
@@ -416,7 +501,7 @@ func TestAReplyCutOffKeepsTheUndoOfItsCall(t *testing.T) {
 	kept := -1
 	b.ts.status = func(s string) {
 		if strings.HasPrefix(s, "Change 3 of 3") {
-			kept = len(b.a.undos().newest(b.ts.permits.chat).Steps)
+			kept = len(b.newest().Steps)
 		}
 	}
 	b.organize(`[{"do": "copy", "path": "a.txt", "to": "b.txt"}, {"do": "copy", "path": "a.txt", "to": "c.txt"}, {"do": "copy", "path": "a.txt", "to": "d.txt"}]`)

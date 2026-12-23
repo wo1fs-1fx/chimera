@@ -230,7 +230,7 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 	if ts.app == nil || ts.permits == nil || !undoAsk.MatchString(asked) {
 		return
 	}
-	u := ts.lastChange()
+	u, _ := ts.lastChange(ctx)
 	if u.ID == "" || ts.changedSince(u.ID) != "" || !ts.tellOnce("undo") { // they may mean what was changed after it
 		return
 	}

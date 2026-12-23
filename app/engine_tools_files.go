@@ -1903,12 +1903,12 @@ func (ts *toolSet) moved(s *fileStep) {
 
 // ---------- undo, in words ----------
 
-// lastChange is the chat's last change that isn't undone yet.
-func (ts *toolSet) lastChange() (u fileUndo) {
+// lastChange is the chat's last change that isn't undone yet, and a later one that's passed over (newest).
+func (ts *toolSet) lastChange(ctx context.Context) (u, passed fileUndo) {
 	if ts.app != nil && ts.permits != nil && ts.permits.chat != "" {
-		u = ts.app.undos().newest(ts.permits.chat)
+		u, passed = ts.app.undos().newest(ctx, ts.permits.chat)
 	}
-	return u
+	return u, passed
 }
 
 // undoAsked undoes the chat's last change, and the ones before it as far as the person plainly asked for that. n is
@@ -1920,8 +1920,8 @@ func (ts *toolSet) undoAsked(ctx context.Context, n int) (string, string, bool) 
 	}
 	res, shown, bad := ts.undoLast(ctx)
 	for ; n > 1 && !bad && ctx.Err() == nil; n-- {
-		before := ts.lastChange()
-		if before.ID == "" {
+		before, passed := ts.lastChange(ctx)
+		if before.ID == passed.ID { // none, or one that nothing more of can go back
 			return res + " There's nothing more to undo in this chat.", shown, false
 		}
 		if !ts.undoesMore() {
@@ -1939,9 +1939,12 @@ func (ts *toolSet) undoAsked(ctx context.Context, n int) (string, string, bool) 
 // undoLast puts back what the chat's last call did, for a model whose person asks for that. What's past the chat's
 // folder is asked for, and one from before something else was changed: the person may mean that.
 func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
-	u := ts.lastChange()
+	u, passed := ts.lastChange(ctx)
 	if u.ID == "" {
 		return "There's nothing to undo in this chat.", "Nothing to undo", true
+	}
+	if u.ID == passed.ID {
+		passed = fileUndo{}
 	}
 	p, how := &filePlan{oneAsk: oneAsk{ts: ts}}, ""
 	for _, d := range u.Steps {
@@ -1955,19 +1958,33 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 		}
 	}
 	ask := Ask{Title: "Undo the last change to your files?", Lines: []string{u.Words + ".", "Chimera puts back what hasn't been changed since."}, Yes: "Undo it"}
-	since := ts.changedSince(u.ID)
-	if since != "" {
-		ask.Title = "Undo an earlier change to your files?"
-		ask.Lines = []string{u.Words + ", " + whenWords(u.At, time.Now()) + ".", "Changed after that: " + since + ". That stays as it is.", ask.Lines[1]}
+	since, left := ts.changedSince(u.ID), ""
+	var later []string
+	if passed.ID != "" {
+		left = lowerFirst(passed.Words)
+		later = append(later, left+" (what's left of that can't go back now)")
 	}
-	if since != "" || slices.ContainsFunc(p.needs, func(g Grant) bool { return !p.allowed(g) }) {
+	if since != "" {
+		later = append(later, since)
+	}
+	which := "the last"
+	if len(later) > 0 {
+		which = "an earlier"
+		ask.Title = "Undo an earlier change to your files?"
+		ask.Lines = []string{u.Words + ", " + whenWords(u.At, time.Now()) + ".", "Changed after that: " + strings.Join(later, ", and ") + ". That stays as it is.", ask.Lines[1]}
+	}
+	meant := since == "" && ts.undos > 0 && ts.undoesMore() // they asked for more than the last, and this comes next
+	if len(later) > 0 && !meant || slices.ContainsFunc(p.needs, func(g Grant) bool { return !p.allowed(g) }) {
 		var err error
 		if how, err = ts.allow(ctx, Grant{What: "undo " + u.ID}, ask); err != nil {
 			res := err.Error()
-			if since != "" {
+			switch {
+			case since != "":
 				res += " What was changed last is something else (" + since + "): this doesn't undo it. If they mean that, change it back with the tool that changed it."
+			case left != "":
+				res += " What was changed last is something else (" + left + "), and nothing more of that can go back now."
 			}
-			return res, "Didn't undo " + map[bool]string{true: "an earlier", false: "the last"}[since != ""] + " change" + whyShown(err), true
+			return res, "Didn't undo " + which + " change" + whyShown(err), true
 		}
 	} else if len(p.needs) > 0 {
 		how = "allowed before"
@@ -1980,11 +1997,14 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 	if how != "" {
 		ts.did("Undid: "+lowerFirst(u.Words), how, back.Back == 0)
 	}
-	which := map[bool]string{true: "an earlier", false: "the last"}[since != ""]
 	if back.Back == 0 {
 		return back.words(), "Couldn't undo " + which + " change: " + lowerFirst(back.words()), true
 	}
-	return "Undone: " + lowerFirst(u.Words) + ". " + back.words(), "Undid " + which + " change: " + lowerFirst(back.words()), false
+	res := "Undone: " + lowerFirst(u.Words) + ". " + back.words()
+	if left != "" {
+		res += " What's left of a later change (" + left + ") stays as it is: none of it can go back now."
+	}
+	return res, "Undid " + which + " change: " + lowerFirst(back.words()), false
 }
 
 // fileChange is what a call of a chat changed in files: the page's line for it, and how it's undone ("": not by

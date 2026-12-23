@@ -760,7 +760,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 			}
 		}
 	}
-	unzipped := b.a.undos().newest(b.ts.permits.chat).ID
+	unzipped := b.newest().ID
 	if u, err := b.a.undos().undo(context.Background(), unzipped); err != nil || u.Back != 1 || len(u.Not) != 0 {
 		t.Fatalf("the unzip: %+v %v", u, err)
 	}
@@ -776,7 +776,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 	}
 	srv := httptest.NewServer(b.a.handler())
 	defer srv.Close()
-	req, _ := http.NewRequest("POST", srv.URL+"/api/files-undo", strings.NewReader(`{"id": "`+b.a.undos().newest(b.ts.permits.chat).ID+`"}`))
+	req, _ := http.NewRequest("POST", srv.URL+"/api/files-undo", strings.NewReader(`{"id": "`+b.newest().ID+`"}`))
 	req.Header.Set("X-Chimera", "1")
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
