@@ -129,7 +129,7 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 		m.mu.Unlock()
 		return nil, nil
 	}
-	spec, atWork, coming, groups, others := e.spec, map[string]bool{}, map[string]bool{}, map[string]int{}, []EngineSpec{}
+	spec, atWork, coming, server, others := e.spec, map[string]bool{}, map[string]bool{}, map[string]int{}, []EngineSpec{}
 	for oid, o := range m.engines {
 		switch {
 		case oid == id || o.external:
@@ -142,7 +142,7 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 			continue
 		}
 		if others = append(others, o.spec); o.cmd != nil && o.cmd.Process != nil {
-			groups[oid] = o.cmd.Process.Pid
+			server[oid] = o.cmd.Process.Pid
 		}
 	}
 	m.mu.Unlock()
@@ -153,8 +153,8 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	if need := m.app.engineWants(spec); room && need > 0 {
 		free, known := freeBesideEngineNow()
 		for _, o := range others { // what one that's starting has yet to take isn't free, nor what InferSSD's cache takes as it writes
-			if coming[o.ID] || isInferSSD(o) {
-				free -= max(0, m.app.engineWants(o)-engineHolds(o, groups[o.ID]))
+			if has := engineHolds(server[o.ID]); coming[o.ID] || isInferSSD(o) && has > 0 {
+				free -= max(0, m.app.engineWants(o)-has)
 			}
 		}
 		room, _ = roomBeside(need, free, known)
@@ -205,18 +205,10 @@ func (a *App) engineWants(s EngineSpec) int64 {
 	return size
 }
 
-// engineHolds is how much of the memory an engine has taken by now, as far as that can be told (on a Mac): what the
-// programs in its server's process group hold, or, for one of Chimera's own big models, all of its run's. A variable,
-// for tests.
-var engineHolds = func(s EngineSpec, group int) (n int64) {
-	if group > 0 {
-		n = groupHolds(group)
-	}
-	if s.SSD != nil {
-		n = max(n, s.SSD.p.holds(s.SSD.id))
-	}
-	return n
-}
+// engineHolds is how much of the memory an engine has taken by now: its server and all that started, since InferSSD's
+// launcher starts the server proper in a group of its own. 0 where that can't be told: only a Mac says. A variable, for
+// tests.
+var engineHolds = treeHolds
 
 // stopIdle stops engine id if it's still idle, for the one someone here picked.
 func (m *EngineManager) stopIdle(id, next string) {
