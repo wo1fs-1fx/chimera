@@ -169,7 +169,7 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 			inFolder = true
 		}
 	}
-	if !inFolder && siteLike.MatchString(what) {
+	if !inFolder && siteLike.MatchString(what) && !d.isApp(ctx, what) {
 		return ts.deskOpenLink(ctx, d, "https://"+what, "https")
 	}
 	if inFolder || strings.ContainsAny(what, "/\\~") {
@@ -202,6 +202,12 @@ func (ts *toolSet) deskOpen(ctx context.Context, d desk, what string) (string, s
 		return fmt.Sprintf("%s wasn't opened: %s.", app.name, strings.TrimSuffix(err.Error(), ".")), "Couldn't open " + app.name, true
 	}
 	return "Opened " + app.name + ".", "Opened " + app.name, false
+}
+
+// isApp says whether what reads as a web address is an app here: "Safari.app", "draw.io".
+func (d desk) isApp(ctx context.Context, what string) bool {
+	app, _ := findApp(d.apps(ctx), what)
+	return app.name != "" && (strings.HasSuffix(what, ".app") || strings.EqualFold(app.name, what))
 }
 
 // deskOpenLink opens a link in the person's browser, or in the app it's for.

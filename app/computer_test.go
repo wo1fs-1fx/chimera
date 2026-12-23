@@ -169,6 +169,22 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if got := calls(); !slices.Equal(got, want) {
 		t.Fatalf("started\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// A name that reads as a web address is the app when that's here, and the page when it isn't.
+	os.MkdirAll(filepath.Join(apps, "draw.io.app"), 0o755)
+	for what, want := range map[string]string{"Safari.app": "Safari.app", "photoshop.app": "Adobe Photoshop 2026/Adobe Photoshop 2026.app", "draw.io": "draw.io.app", apps + "/draw.io.app": "draw.io.app"} {
+		if res, _, bad, asked = b.comp("open", what); bad || len(asked) != 0 {
+			t.Fatalf("%s: asked %+v, %s", what, asked, res)
+		}
+		if got := calls(); !slices.Equal(got, []string{"open [-a] [" + apps + "/" + want + "]"}) {
+			t.Fatalf("%s started %q", what, got)
+		}
+	}
+	b.answer = "no"
+	if _, _, _, asked = b.comp("open", "maple-hill.app"); len(asked) != 1 || asked[0].Title != "Let Fake Flash open a page on maple-hill.app?" {
+		t.Fatalf("a page whose address ends in .app: %+v", asked)
+	}
+	b.answer, b.ts.refused = "once", nil
+	b.ts.openings -= 4 // as before these
 	if _, _, _, asked = b.comp("open", "Uninstall Acme"); len(asked) != 1 || asked[0].Chat != "" {
 		t.Fatalf("one that uninstalls: %+v", asked)
 	}
