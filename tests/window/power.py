@@ -74,7 +74,7 @@ def main():
     finally:
         for a in apps:
             if a.p.poll() is None: a.kill()
-        subprocess.run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', '-u', bundle], capture_output=True)
+        wt.forget(bundle)
         shutil.rmtree(work, ignore_errors=True)
     print(f'percent of one core, over {SECS:.0f} s'.ljust(24), *(p.rjust(9) for p in PARTS), 'all'.rjust(9), '  hidden, animations, videos')
     for name, *_ in ROWS:

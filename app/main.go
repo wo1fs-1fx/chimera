@@ -321,12 +321,14 @@ func openMacApp(args []string) bool {
 	if len(args) > 0 {
 		open = append([]string{"-n", bundle, "--args"}, fullDataDir(args)...) // it runs in "/"
 	}
-	if err := exec.Command("/usr/bin/open", open...).Run(); err != nil {
+	if err := openApp(open...); err != nil {
 		log.Printf("couldn't open %s (%v)", bundle, err)
 		return false
 	}
 	return true
 }
+
+var openApp = func(args ...string) error { return exec.Command("/usr/bin/open", args...).Run() } // tests stand in for it
 
 // macShellName is the window program's name in the Mac app, beside this one's.
 const macShellName = "ChimeraApp"

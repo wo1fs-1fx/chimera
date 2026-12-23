@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,6 +139,7 @@ func TestFakeChimeraProgram(t *testing.T) {
 	if os.Getenv("CHIMERA_FAKE_WAIT") != "" {
 		takeOverWait = 600 * time.Millisecond
 	}
+	openApp = func(args ...string) error { fmt.Printf("OPEN %q\n", args); return nil }
 	os.Args = append([]string{"chimera"}, strings.Split(args, "\n")...)
 	main()
 	os.Exit(0)
@@ -310,6 +312,31 @@ func TestWhoHoldsTheFolder(t *testing.T) {
 		if got := folderHolder(dir); got != c.want {
 			t.Errorf("%s (%d): %d", c.what, c.pid, got)
 		}
+	}
+}
+
+// The Mac app that a program in it opens runs in another folder than the terminal it was started in.
+func TestAFolderGivenInATerminalReachesTheMacApp(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only a Mac has the app")
+	}
+	here := realDir(t.TempDir())
+	in := filepath.Join(here, "Chimera.app", "Contents", "MacOS")
+	if err := os.MkdirAll(in, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(in, macShellName), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(os.Args[0], filepath.Join(in, "chimera")); err != nil {
+		t.Skip(err) // the test itself is on another drive
+	}
+	cmd := exec.Command(filepath.Join(in, "chimera"), "-test.run=^TestFakeChimeraProgram$")
+	cmd.Dir = here
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "TMPDIR="+t.TempDir(), "CHIMERA_NO_AUTOPOOL=1", "CHIMERA_FAKE_PROGRAM=--data-dir\n./mine\n--ui-port\n7999")
+	out, err := cmd.Output()
+	if want := fmt.Sprintf("OPEN %q\n", []string{"-n", filepath.Join(here, "Chimera.app"), "--args", "--data-dir", filepath.Join(here, "mine"), "--ui-port", "7999"}); err != nil || !strings.Contains(string(out), want) {
+		t.Errorf("it opened %s(%v), want %s", out, err, want)
 	}
 }
 
