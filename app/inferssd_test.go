@@ -1111,12 +1111,15 @@ func TestAStartWaitsForWhatIsLeftOfTheLastRun(t *testing.T) {
 	a, p := ssdApp(t)
 	quickEnds(t, 4*time.Second, 300*time.Millisecond)
 	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
-	addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
+	spec := addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
 	server := []string{filepath.Join(p.dir(), "bin", ssdServerName), "-m", "x", "--ssd-settings", filepath.Join(p.runHome("m"), "state", "runs", "0a1b", "settings.ssd")}
 	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
 
 	const waiting = "Waiting for what's left of its last run to end…"
 	left := leaveBehind(t, lock, server...)
+	if n := engineHolds(spec, 0); runtime.GOOS == "darwin" && (n < 1e6 || n > 1e9) || p.holds("x") != 0 {
+		t.Errorf("its program holds %d bytes", n)
+	}
 	s, gone := newTalk(), left.Process
 	go func() { // it ends by itself once it's waited for
 		for range 400 {
@@ -1271,6 +1274,45 @@ func TestBigModelsRunSideBySideWhenTheMemoryAllowsIt(t *testing.T) {
 		t.Error(err)
 	}
 	both()
+}
+
+// InferSSD's cache fills as a model writes, up to half of the memory: what one that's up has yet to take isn't free.
+func TestWhatABigModelHasYetToTakeIsntFree(t *testing.T) {
+	a, _ := ssdApp(t)
+	a.sys.RAMGB = 64
+	dir := t.TempDir()
+	for _, id := range []string{"one", "two"} {
+		first := writeFakeModel(t, filepath.Join(dir, id+".gguf"), fakeModel{})
+		if err := os.Truncate(first, 100<<30); err != nil { // it takes no room on the disk
+			t.Fatal(err)
+		}
+		addSSD(a, ssdModel{ID: id, Name: id, First: first, Port: freePort(t), Context: 32768})
+	}
+	setStatus(a, "one", "ready")
+	defer setStatus(a, "one", "stopped")
+	was, holds := engineHolds, int64(0)
+	defer func() { engineHolds = was }()
+	engineHolds = func(s EngineSpec, _ int) int64 {
+		if s.ID != "one" {
+			t.Errorf("%s isn't up", s.ID)
+		}
+		return holds << 30
+	}
+	for _, c := range []struct { // two may take 32 GB, and wants 44 free for that
+		free, holds int64
+		idle        []string
+	}{{50, 32, nil}, {50, 2, []string{"one"}}, {80, 2, nil}, {40, 40, []string{"one"}}} {
+		holds = c.holds
+		freeBesideEngineNow = func() (int64, bool) { return c.free << 30, true }
+		if idle, busy := a.engines.inItsWay("two"); !slices.Equal(idle, c.idle) || busy != nil {
+			t.Errorf("%d GB free beside one that holds %d: idle %q, at work %q", c.free, c.holds, idle, busy)
+		}
+	}
+	defer func(f func(int) int64) { groupHolds = f }(groupHolds) // an engine of theirs: what its server's group holds
+	groupHolds = func(group int) int64 { return int64(group) }
+	if was(EngineSpec{}, 7) != 7 || was(EngineSpec{}, 0) != 0 {
+		t.Error("its server's group isn't asked")
+	}
 }
 
 // Each may take half of the memory. With no room for both, one that's picked as another is starting waits until that has
