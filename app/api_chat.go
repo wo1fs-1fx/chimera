@@ -244,10 +244,17 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			return
 		}
 		n := 0
+		var why error
 		for _, id := range req.IDs {
-			if a.deleteChat(id) == nil {
+			if err := a.deleteChat(id); err == nil {
 				n++
+			} else if !errors.Is(err, os.ErrNotExist) {
+				why = err
 			}
+		}
+		if n == 0 && why != nil {
+			writeErr(w, 500, "Couldn't delete that: "+osWords(why)+".")
+			return
 		}
 		writeJSON(w, 200, map[string]int{"deleted": n})
 	})
