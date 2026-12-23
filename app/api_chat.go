@@ -701,6 +701,10 @@ func insideFolder(folder, rel string) (string, error) {
 			return "", fmt.Errorf("refused")
 		}
 	}
+	folder, err := filepath.Abs(folder) // (one given to chimera --check-skill may not be whole, and openReal compares whole ones)
+	if err != nil {
+		return "", err
+	}
 	full := filepath.Join(folder, rel)
 	root, err := filepath.EvalSymlinks(folder)
 	if err != nil {

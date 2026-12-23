@@ -418,3 +418,26 @@ func TestWhereAnOpenFileIs(t *testing.T) {
 		t.Error("a place is worked in after the last call there")
 	}
 }
+
+// A folder that's named from where Chimera was started (chimera --check-skill skills/mine) has its files too.
+func TestAFolderNamedFromHereHasItsFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(filepath.Join("mine", "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("mine", "assets", "kit.js"), []byte("kit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	full, err := insideFolder(filepath.Join("mine", "assets"), "kit.js")
+	if err != nil || !filepath.IsAbs(full) {
+		t.Fatalf("%q %v", full, err)
+	}
+	f, err := openReal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := insideFolder("mine", "../mine/assets/kit.js"); err == nil {
+		t.Error("out of the folder and in again")
+	}
+}
