@@ -431,6 +431,7 @@ final class PageWindow: NSObject, NSWindowDelegate {
     private var title: NSKeyValueObservation?
     private var shows: URL?     // Chimera's own address that's in it, nil for one a page made in memory
     private var ended = -60.0   // when its page's process last ended
+    private var wanted = false  // it ends because the person asked for the page again
     private var plain: NSView?  // what stands in the page's place then
 
     @discardableResult
@@ -447,17 +448,16 @@ final class PageWindow: NSObject, NSWindowDelegate {
 
     /// Loads a second window's page again; one that doesn't answer is ended first.
     static func reload(_ window: NSWindow) {
-        guard let one = open.first(where: { $0.window === window }) else { return }
+        guard let one = open.first(where: { $0.window === window || $0.view.window === window }) else { return }
         if one.plain != nil { return one.openAgain() }
-        let view = one.view
         var answered = false
-        view.evaluateJavaScript("1") { _, _ in if !answered { answered = true; view.reload() } }
+        one.view.evaluateJavaScript("1") { _, _ in if !answered { answered = true; one.view.reload() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             MainActor.assumeIsolated {
                 guard !answered else { return }
                 answered = true
-                PageHost.end(view)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { _ = view.reload() } }
+                one.wanted = true
+                PageHost.end(one.view)
             }
         }
     }
@@ -507,9 +507,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
     /// from a chat may be what ended it, so that one asks first, and so does anything that ends twice in a minute.
     private func pageEnded() {
         host.dropDialogs()
-        let now = ProcessInfo.processInfo.systemUptime, again = now - ended < 60
-        ended = now
-        if let shows, !again, !shows.path.hasPrefix("/preview/") { view.load(URLRequest(url: shows)); return }
+        let now = ProcessInfo.processInfo.systemUptime, again = now - ended < 60, asked = wanted
+        (ended, wanted) = (now, false)
+        if let shows, asked || !again && !shows.path.hasPrefix("/preview/") { view.load(URLRequest(url: shows)); return }
         guard plain == nil, let content = window.contentView else { return }
         plain = Plain.put("This page stopped", "It may have used too much memory, or kept Chimera's window from answering.", in: content,
                           button: shows == nil ? nil : "Open It Again", self, #selector(openAgain))

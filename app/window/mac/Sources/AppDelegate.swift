@@ -464,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func reload() {
-        if let other = NSApp.keyWindow, other !== main.window, other.sheetParent !== main.window { return PageWindow.reload(other) }
+        if let other = NSApp.keyWindow, !main.has(other) { return PageWindow.reload(other) }
         // A question of a page in a chat goes with the page; one of Chimera's own wants its answer first.
         if let page = main.host.question { return page.isEmpty ? () : main.startOver("stopped") }
         main.unsaved { lost in
