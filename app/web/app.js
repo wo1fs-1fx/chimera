@@ -4848,8 +4848,9 @@ function startRename(id) {
     done = true;
     const title = input.value.trim();
     if (save && title && title !== s.title) {
-      try { await api("PATCH", `/api/sessions/${id}`, { title }); } catch (e) { toast(e.message, true); }
+      try { $(".chat-name", open).textContent = (await api("PATCH", `/api/sessions/${id}`, { title })).title; } catch (e) { toast(e.message, true); }
     }
+    input.replaceWith(open); // the list isn't drawn again when nothing in it changed
     loadSessions();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -4933,8 +4934,8 @@ function groupMenu(anchor, gid) {
       try { await api("PATCH", `/api/chat-groups/${gid}`, { name }); } catch (e) { toast(e.message, true); }
       loadSessions();
     }),
-    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(loadSessions), { disabled: chat.groups.indexOf(g) === 0 }),
-    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(loadSessions), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
+    mi("Move up", () => api("PATCH", `/api/chat-groups/${gid}`, { at: Math.max(0, chat.groups.indexOf(g) - 1) }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === 0 }),
+    mi("Move down", () => api("PATCH", `/api/chat-groups/${gid}`, { at: chat.groups.indexOf(g) + 1 }).then(() => loadSessions(), (e) => toast(e.message, true)), { disabled: chat.groups.indexOf(g) === chat.groups.length - 1 }),
     { sep: true },
     mi("Delete the group, keep its chats", async () => {
       try { await api("DELETE", `/api/chat-groups/${gid}`); } catch (e) { toast(e.message, true); }
