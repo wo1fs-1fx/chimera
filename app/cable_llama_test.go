@@ -742,11 +742,11 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 	a, b := ca.a, ca.b
 	b.cable.setLend(true)
 	ca.meet(t)
-	fail := func() {
+	fail := func(todo string) {
 		t.Helper()
 		spec := EngineSpec{ID: "x", Command: []string{a.cable.programs().Server}, Pair: &PairLink{Peer: "b", PeerName: "FX1"}}
-		if why := a.cable.heardMismatch(spec, "E RPC server version mismatch: 12.0.0"); why == "" {
-			t.Fatal("it didn't hear")
+		if why := a.cable.heardMismatch(spec, "E RPC server version mismatch: 12.0.0"); why != llamaDifferent+todo+llamaWhere {
+			t.Fatalf("what the chat says: %q", why)
 		}
 		ca.hear(t)
 		if ok, _ := a.cable.helperReady("b"); ok || b.cable.View(context.Background()).Peers[0].Differs == "" {
@@ -774,7 +774,7 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 			t.Fatalf("%s: FX1 says %q", what, d)
 		}
 	}
-	fail()
+	fail("Press Get llama.cpp on both.")
 	pick(a)
 	fits("another llama-server on FX2")
 
@@ -789,7 +789,7 @@ func TestAnotherLlamaCppPutThereByHandIsTried(t *testing.T) {
 		t.Fatalf("%+v", done)
 	}
 	ca.hear(t)
-	fail()
+	fail("Press Get llama.cpp on FX2 too.") // by name: the chat may be another computer's
 	pick(b)
 	fits("another layer server on FX1")
 }
@@ -811,6 +811,13 @@ func TestCheckAgainForgetsThatTwoLlamaCppsDidntFit(t *testing.T) {
 	ca.b.cable.setLend(true)
 	ca.meet(t)
 	for _, line := range []string{"E RPC server version mismatch: 12.0.0", "E RPC hello exchange with the server failed", "E RPC handshake failed for 127.0.0.1:50052"} {
+		log := filepath.Join(t.TempDir(), "x.log")
+		if err := os.WriteFile(log, []byte("llama_model_load: x\n"+line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := pairStartTrouble(log); got != line { // so its server is stopped before it loads all of the model here
+			t.Fatalf("%q in its log: read as %q", line, got)
+		}
 		if why := a.cable.heardMismatch(spec, line); !strings.HasPrefix(why, llamaDifferent) {
 			t.Fatalf("%q: %q", line, why)
 		}

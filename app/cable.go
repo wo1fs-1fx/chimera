@@ -41,12 +41,13 @@ import (
 
 const (
 	pairListenPort = 7476             // the pair listener, on the cable's own address
-	pairLayersPort = 50052            // the layer server's own default port (another when it's taken)
 	pairPingEvery  = 20 * time.Second // a host tells its helper it still wants the layers
 	pairPingLapse  = 90 * time.Second // a helper whose host hasn't said so for this long lets them go
 	pairPeerEvery  = 10 * time.Second // how often the computer found at the other end is asked again
 	pairProbeEvery = 30 * time.Second // and a computer not found there
 )
+
+var pairLayersPort = 50052 // the layer server's own default port, another when it's taken (a variable, for tests)
 
 // cableSupported: pairs run on Macs with Apple silicon (llama.cpp's Metal build), where a
 // Thunderbolt Bridge joins two computers with no setup at all.
