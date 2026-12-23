@@ -521,6 +521,20 @@ func TestAPlanLeadsNowhereElse(t *testing.T) {
 	}
 }
 
+// A Mac app comes back as it was: in front only when its window was.
+func TestAMacAppComesBackWhereItWas(t *testing.T) {
+	p := &swapPlan{Place: "/Applications/Chimera.app"}
+	for want, p := range map[string]*swapPlan{
+		"-n /Applications/Chimera.app":                             p,
+		"-g -n /Applications/Chimera.app":                          {Place: p.Place, Behind: true},
+		"-g -n /Applications/Chimera.app --args --data-dir /tmp/x": {Place: p.Place, Hidden: true, Args: []string{"--data-dir", "/tmp/x"}},
+	} {
+		if got := strings.Join(p.openArgs(), " "); got != want {
+			t.Errorf("open %s, want %s", got, want)
+		}
+	}
+}
+
 func TestHowChimeraWasStarted(t *testing.T) {
 	got := ownArgs([]string{"--shell", "mac", "--data-dir", "/x y", "--again", "-ui-port=7000", "--shell=mac", "-psn_0_1", "--no-open"})
 	if strings.Join(got, "|") != "--data-dir|/x y|-ui-port=7000|--no-open" {

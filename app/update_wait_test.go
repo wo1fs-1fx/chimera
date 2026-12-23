@@ -635,6 +635,46 @@ func TestHowTheLastUpdateWent(t *testing.T) {
 	clean("the last", s)
 }
 
+// What other computers show of this one doesn't name its person: the home folder is ~ there.
+func TestOtherComputersDontSeeWhoseHomeItIs(t *testing.T) {
+	home := realDir(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	r := newUpdateRig(t)
+	a := r.app(t, stampA)
+	u, own := a.updates, a.updates.runs()
+	own.Why = filepath.Join(home, "Applications") + " can't be written to"
+	u.runs = func() ownPlace { return own }
+	u.Start()
+	short := "~" + string(filepath.Separator) + "Applications can't be written to"
+	if b := u.beat(); b.UpdateNo != short {
+		t.Errorf("why it can't: %q", b.UpdateNo)
+	}
+	u.over(updateJob{order: "o1", built: stampB}, UpdateStatus{State: updFailed, Error: "Nothing can be put there: mkdir " + filepath.Join(home, "x") + ": no."})
+	if b := u.beat(); b.Update == nil || strings.Contains(b.Update.Error, home) || !strings.Contains(b.Update.Error, "~"+string(filepath.Separator)+"x: no.") {
+		t.Errorf("why it failed: %+v", b.Update)
+	}
+}
+
+// In no network nothing tells this computer to look: its own page does.
+func TestAComputerByItselfNoticesAnUpdate(t *testing.T) {
+	r := newUpdateRig(t)
+	a := r.app(t, stampA)
+	if v := a.updates.view(nil); v.Ready != nil {
+		t.Fatalf("there's one already: %+v", v)
+	}
+	prog := []byte(scriptChimera("1.3.1", stampB))
+	from := writeUpdate(t, r.key, testManifest(stampB, map[string]updatePlatform{updateHere: oneProgram("chimera", prog)}), prog)
+	other := newUpdateStore(a.dataDir) // chimera --add-update, which couldn't reach the one that runs
+	other.keys = a.updates.store.keys
+	if _, err := other.add(from, "1.3.0", stampA); err != nil {
+		t.Fatal(err)
+	}
+	if v := a.updates.view(nil); v.Ready == nil || v.Ready.Built != stampB || v.Mine == nil || v.Mine.Press != "update" {
+		t.Errorf("its page says %+v", v)
+	}
+}
+
 func TestAnUpdateThatIsCutOffAgainAndAgainStops(t *testing.T) {
 	r := newWaitRig(t)
 	r.u.note.Tries = map[string]int{"o9": updateTries}

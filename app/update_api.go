@@ -143,6 +143,7 @@ func (u *Updater) view(snap *NetSnapshot) UpdatesView {
 	if u == nil {
 		return UpdatesView{}
 	}
+	u.Look() // (a computer in no network hears of one no other way, if chimera --add-update couldn't tell it)
 	cfg := u.app.config()
 	h := u.hub()
 	v := UpdatesView{On: !cfg.UpdatesOff, Takes: len(u.store.keys()) > 0}

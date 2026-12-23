@@ -462,7 +462,7 @@ func (a *App) Quit() { a.QuitFor("asked") }
 // QuitFor quits Chimera and says why: asked, newer, update, signal or alone (running.json's Ended).
 func (a *App) QuitFor(why string) {
 	a.quitOnce.Do(func() {
-		a.quitWhy = why
+		a.quitWhy = a.updates.endsFor(why)
 		close(a.quit)
 	})
 }

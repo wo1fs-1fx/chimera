@@ -92,10 +92,27 @@ func init() {
 }
 """
 
+# Its own windows, wherever a test's are kept: behind everything else, or behind the desktop picture.
 WINDOWS = """import CoreGraphics
-let pid = Int(CommandLine.arguments[1]) ?? 0
-let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-print(all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }.count)
+let pid = Int(CommandLine.arguments[1]) ?? 0, desktop = Int(CGWindowLevelForKey(.desktopWindow))
+let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+print(all.filter { w in
+    let layer = w[kCGWindowLayer as String] as? Int ?? 1
+    return (w[kCGWindowOwnerPID as String] as? Int) == pid && (layer == 0 || layer < desktop)
+}.count)
+"""
+
+# What somebody has typed in the first build's window, for a page that leaves such things to the next one.
+WORDS = "Half a message about the picker, and then"
+TYPED = """
+{
+  const box = document.querySelector("#prompt"), at = setInterval(() => {
+    if (!S || !live.ok) return;
+    clearInterval(at);
+    box.value = %s;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }, 200);
+}
 """
 
 
@@ -117,13 +134,21 @@ def build_all():
         app = os.path.join(BUILDS, built[:10], "Try.app")
         shutil.copytree(os.path.join(BUILDS, "out", "Chimera.app"), app)
         flags = ["-trimpath", "-ldflags", f"-s -w -X main.buildStamp={built} -X main.updateKeyExtra={public}"]
+        instead = {}
         if breaks:
-            extra = os.path.join(BUILDS, built[:10], "broken.go")
-            with open(extra, "w") as f:
-                f.write(BROKEN % breaks)
-            overlay = extra + ".json"
+            instead["zz_broken.go"] = BROKEN % breaks
+        elif built == FIRST and KEEPS:
+            with open(os.path.join(APP, "web", "live.js")) as f:
+                instead["web/live.js"] = f.read() + TYPED % json.dumps(WORDS)
+        if instead:
+            files = {}
+            for name, text in instead.items():
+                files[os.path.join(os.path.realpath(APP), name)] = extra = os.path.join(BUILDS, built[:10], os.path.basename(name))
+                with open(extra, "w") as f:
+                    f.write(text)
+            overlay = os.path.join(BUILDS, built[:10], "overlay.json")
             with open(overlay, "w") as f:
-                json.dump({"Replace": {os.path.join(os.path.realpath(APP), "zz_broken.go"): extra}}, f)
+                json.dump({"Replace": files}, f)
             flags += ["-overlay", overlay]
         program = os.path.join(app, "Contents", "MacOS", "chimera")
         os.remove(program)
@@ -228,15 +253,28 @@ class Mac:
         """Presses Update, and says how long nobody answered."""
         got = self.post("/api/updates/install")
         check("Update", got.get("ok"), got)
-        gone, end = 0, time.time() + 90
+        gone, end, left = 0, time.time() + 90, ""
         while time.time() < end:
             p = self.ping()
             if not p and not gone:
                 gone = time.time()
+            if not p:
+                left = left or self.left()
             if p and gone:
+                if KEEPS:
+                    check("what's typed in the window was left for the next one", left == WORDS, left)
+                    wait("which has it", lambda: not self.left())
                 return time.time() - gone
             time.sleep(.02)
         return check("it comes back", False, self.plan())
+
+    def left(self):
+        """What the last window's page left in its message box (live_left.go)."""
+        try:
+            with open(os.path.join(self.data, "window-left.json")) as f:
+                return json.load(f).get("text", "")
+        except (OSError, ValueError):
+            return ""
 
     def looks_right(self, built, shown):
         """The app that runs is the one made then, whole, with its window, as it was opened."""
@@ -267,6 +305,7 @@ def main():
         json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "why": "update", "hidden": True}, f)
     mac.open()
     mac.looks_right(FIRST, False)
+    time.sleep(3 if KEEPS else 0)  # somebody types
     was = mac.window()
     mac.add(updates[NEW], apps[FIRST])
     check("it's offered", mac.mine().get("words") == "An older build" and mac.mine().get("press") == "update", mac.mine())
@@ -336,6 +375,7 @@ if __name__ == "__main__":
     if sys.platform != "darwin":
         raise SystemExit("this one needs a Mac")
     PORT, mac = ARGS.port, None
+    KEEPS = os.path.exists(os.path.join(APP, "web", "live.js"))  # its page leaves what's typed for the next window
     WORK = os.path.join(os.path.realpath(os.path.abspath(ARGS.folder)), "updates-mac")
     if os.path.isdir(WORK):
         run("chmod", "-R", "u+w", WORK)
