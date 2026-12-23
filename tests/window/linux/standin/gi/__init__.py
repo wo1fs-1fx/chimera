@@ -9,6 +9,7 @@ their comment."""
 
 import heapq
 import http.client
+import importlib
 import json
 import os
 import re
@@ -302,6 +303,7 @@ def timeout_add(ms, do, *given):
 opened = []  # what was opened outside: addresses and files
 bus_calls = []
 no_app = []  # addresses that nothing opens
+no_host = []  # sites that don't answer
 
 
 class AppInfo:
@@ -343,6 +345,9 @@ class ActionMapDoes:
     def do_add_action(self, action):
         self.__dict__.setdefault("actions", {})[action.name] = action
 
+    def do_lookup_action(self, name):
+        return self.actions.get(name)
+
 
 class SimpleActionDoes:
     @classmethod
@@ -350,6 +355,9 @@ class SimpleActionDoes:
         a = cls()
         a.name = name
         return a
+
+    def do_activate(self, given=None):
+        self.emit("activate", given)
 
 
 class MenuDoes:
@@ -487,6 +495,12 @@ class WidgetDoes:
         self.gone = True
         self._values["visible"] = False
 
+    def do_get_children(self):
+        return list(self.children)
+
+    def do_get_last_child(self):
+        return self.children[-1] if self.children else None
+
     def find(self, kind, **has):
         """Every widget of a class under this one, with these properties."""
         out = [self] if isinstance(self, getattr(space("Gtk"), kind)) and all(self._values.get(k) == v for k, v in has.items()) else []
@@ -559,6 +573,8 @@ class EntryDoes(WidgetDoes):
 
     def do_set_text(self, words):
         self.words = words
+        if self._signal("search-changed"):
+            timeout_add(150, lambda: self.emit("search-changed") and False)
 
     def do_select_region(self, a, b):
         self.picked = (a, b)
@@ -849,6 +865,8 @@ class WebViewDoes(WidgetDoes):
         assert length == -1 and isinstance(script, str)
         self.ran.append(script)
         value = next((v for k, v in self.answers.items() if k and k in script), None)
+        if os.environ.get("STANDIN_PAGE"):
+            value = importlib.import_module(os.environ["STANDIN_PAGE"]).run(self, script)
         if value is not HANGS:
             idle_add(lambda: done(self, value, *data) and False)
 
@@ -875,6 +893,9 @@ class WebViewDoes(WidgetDoes):
     def crash(self):
         self.emit("web-process-terminated", space(web()).WebProcessTerminationReason.CRASHED)
 
+    def do_terminate_web_process(self):
+        idle_add(self.crash)
+
 
 HANGS = object()  # an answer that never comes
 
@@ -885,6 +906,8 @@ def web():
 
 def fetch(uri):
     u = urlsplit(uri)
+    if u.hostname in no_host:
+        return OSError("Could not connect")
     if u.scheme != "http" or not re.fullmatch(r"127\.0\.0\.1:\d+", u.netloc):
         return 200, {"Content-Type": "text/html"}, b"<title>elsewhere</title>"
     try:
@@ -1029,7 +1052,7 @@ class FindDoes:
         idle_add(self.said, words)
 
     def said(self, words):
-        self.emit("found-text", 1) if "chat" in words else self.emit("failed-to-find-text")
+        self.emit("found-text", 1) if words in ("chat", "needle") else self.emit("failed-to-find-text")
 
     def do_search_next(self):
         self.last = ("next",)
