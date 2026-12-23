@@ -79,7 +79,7 @@ func (s *Shelf) saveLocked() error {
 		return err
 	}
 	s.revs.bump(revShelf)
-	return os.Rename(tmp, filepath.Join(s.dir, "shelf.json"))
+	return renameOver(tmp, filepath.Join(s.dir, "shelf.json"))
 }
 
 func lookKey(s string) string {

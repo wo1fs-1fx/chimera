@@ -15,9 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func randomID(nBytes int) string {
@@ -178,10 +180,24 @@ func writeFileFirst(path string, data []byte, toDrive func(*os.File) error) erro
 		err = e
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = renameOver(tmp, path)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// holdsOpen says that a file somebody has open can't be moved or replaced, as on Windows. (Tests say so elsewhere.)
+var holdsOpen = runtime.GOOS == "windows"
+
+// renameOver gives a file its name, where another may be. On Windows a virus scanner, a backup or a search index may have
+// one of the two open for a moment: then it's tried again for about a second.
+func renameOver(from, to string) error {
+	err := rename(from, to)
+	for wait := 10 * time.Millisecond; err != nil && holdsOpen && wait < time.Second; wait *= 2 {
+		time.Sleep(wait)
+		err = rename(from, to)
 	}
 	return err
 }

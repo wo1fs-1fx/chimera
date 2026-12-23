@@ -517,11 +517,11 @@ func (p *InferSSD) place(ctx context.Context, fill func(tmp string) error) error
 		return err
 	}
 	if _, err := os.Lstat(p.dir()); err == nil { // one that isn't whole
-		if err := os.Rename(p.dir(), filepath.Join(tmp, "old")); err != nil {
+		if err := stubborn(func() error { return os.Rename(p.dir(), filepath.Join(tmp, "old")) }); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(in, p.dir()); err != nil {
+	if err := stubborn(func() error { return os.Rename(in, p.dir()) }); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(p.dir(), ".ok"), []byte(strings.Join(ok, "\n")+"\n"), 0o644)

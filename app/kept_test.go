@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +72,49 @@ func TestAFilesWordsAreOnTheDriveBeforeItsName(t *testing.T) {
 	}))
 	if b, _ := os.ReadFile(path); !handed || string(b) != "after" {
 		t.Fatalf("handed to the drive first: %v; the file: %q", handed, b)
+	}
+}
+
+// On Windows a virus scanner or a backup may have a file open just as it's saved again: that takes a moment longer, and
+// loses nothing.
+func TestAFileThatIsHeldOpenIsSavedAMomentLater(t *testing.T) {
+	was, held := rename, holdsOpen
+	t.Cleanup(func() { rename, holdsOpen = was, held })
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chat.json")
+	if err := writeFileAtomic(path, []byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	fails := 0
+	rename = func(from, to string) error {
+		if fails--; fails >= 0 {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: errors.New("Access is denied.")}
+		}
+		return os.Rename(from, to)
+	}
+	for _, one := range []struct {
+		windows bool
+		fails   int
+		want    string
+	}{{true, 3, "after"}, {true, 100, "before"}, {false, 1, "before"}} {
+		holdsOpen, fails = one.windows, one.fails
+		if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := writeFileAtomic(path, []byte("after"))
+		if b, _ := os.ReadFile(path); string(b) != one.want || (err == nil) != (one.want == "after") || fileExists(path+".tmp") {
+			t.Errorf("%+v: %q, %v", one, b, err)
+		}
+	}
+	// What was downloaded may be read through for longer, and gets that long.
+	holdsOpen = true
+	tries := 0
+	if err := stubborn(func() error {
+		if tries++; tries < 3 {
+			return errors.New("it's in use")
+		}
+		return nil
+	}); err != nil || tries != 3 {
+		t.Errorf("after %d tries: %v", tries, err)
 	}
 }

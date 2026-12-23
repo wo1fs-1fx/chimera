@@ -331,7 +331,7 @@ func (in *updateIn) take(f updateFile, r io.Reader) error {
 		_ = os.Remove(part)
 		return err
 	}
-	return os.Rename(part, in.blob(f.SHA256))
+	return renameOver(part, in.blob(f.SHA256))
 }
 
 // part is how much of a file an earlier try left.
@@ -383,7 +383,7 @@ func (in *updateIn) more(f updateFile, from int64, r io.Reader, tick func(n int6
 		_ = os.Remove(part)
 		return errWrongFile
 	}
-	return os.Rename(part, in.blob(f.SHA256))
+	return renameOver(part, in.blob(f.SHA256))
 }
 
 // errWrongFile is a file whose bytes aren't the ones the manifest names.
@@ -433,7 +433,7 @@ func (in *updateIn) keep() error {
 		_ = os.RemoveAll(in.dir)
 	} else {
 		_ = os.RemoveAll(to)
-		if err := os.Rename(in.dir, to); err != nil {
+		if err := renameOver(in.dir, to); err != nil {
 			return err
 		}
 	}

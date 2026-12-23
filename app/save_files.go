@@ -272,7 +272,7 @@ func writeSaved(dst string, data []byte, mode os.FileMode) error {
 		err = os.Chmod(tmp, mode)
 	}
 	if err == nil {
-		err = os.Rename(tmp, dst)
+		err = renameOver(tmp, dst)
 	}
 	if err != nil {
 		os.Remove(tmp)
