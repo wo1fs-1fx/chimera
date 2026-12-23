@@ -988,6 +988,17 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	}
 }
 
+// What isn't a zip is unpacked by a command, and the model is told so: the words for a person ("attach the folder") are no use to it.
+func TestAnArchiveThatIsntAZip(t *testing.T) {
+	b := newDeskBench(t)
+	for name, with := range map[string]string{"a.tar.gz": "(tar -xf)", "a.tgz": "(tar -xf)", "log.txt.gz": "(gunzip -k)"} {
+		b.put("Documents/Chimera/My chat/"+name, "\x1f\x8b\x08\x00\x00\x00\x00\x00")
+		if res, _, bad, _ := b.call("read_file", `{"path": "`+name+`"}`); !bad || !strings.Contains(res, "A command unpacks it "+with) || strings.Contains(res, "attach") {
+			t.Errorf("%s: %s", name, res)
+		}
+	}
+}
+
 // A path that goes on into a zip is told what to do instead, and a disk's top is listed by paths that are right.
 func TestAPathIntoAZip(t *testing.T) {
 	b := newDeskBench(t)

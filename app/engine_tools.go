@@ -1488,7 +1488,14 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		default:
 			msg += " Look at it with look_at instead."
 		}
-		if x.Warn != "" {
+		switch {
+		case x.Kind == "archive" && ts.has("run_command"): // (a .zip's names were given above: organize_files unzips one)
+			with := "tar -xf"
+			if l := strings.ToLower(rel); strings.HasSuffix(l, ".gz") && !strings.HasSuffix(l, ".tar.gz") {
+				with = "gunzip -k"
+			}
+			msg += " A command unpacks it (" + with + "): what's in it can be read then."
+		case x.Warn != "":
 			msg += " " + strings.TrimSuffix(x.Warn, ".") + "."
 		}
 		return msg, "Couldn't read `" + rel + "`: it isn't text", true
