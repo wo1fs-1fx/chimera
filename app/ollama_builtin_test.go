@@ -1026,6 +1026,26 @@ func TestAReplyThatBeginsAsOllamaStopsIsntCutOff(t *testing.T) {
 	})
 }
 
+// macOS marks all of a downloaded app's files as downloaded, and may stop a program that is marked. The
+// packed Ollama's own programs are checked by Chimera instead, and don't get the mark. Nothing is run here.
+func TestWhatIsUnpackedIsntMarkedAsDownloaded(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	pack := o.packed(t, "99.0.1", nil)
+	if out, err := exec.Command("/usr/bin/xattr", "-w", "com.apple.quarantine", "0083;69000000;Safari;11111111-2222-3333-4444-555555555555", pack).CombinedOutput(); err != nil {
+		t.Skipf("%v: %s", err, out)
+	}
+	if err := o.b.unpackMac(context.Background(), pack); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(o.b.ownDir(), ollamaExeName)
+	for path, want := range map[string]bool{pack: true, program: false} {
+		out, err := exec.Command("/usr/bin/xattr", path).CombinedOutput()
+		if got := bytes.Contains(out, []byte("com.apple.quarantine")); err != nil || got != want {
+			t.Errorf("%s: marked %v (%s, %v)", filepath.Base(path), got, bytes.TrimSpace(out), err)
+		}
+	}
+}
+
 func TestAPackedCopyThatIsntRightIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(dir string)
