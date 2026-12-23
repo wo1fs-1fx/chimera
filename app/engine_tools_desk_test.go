@@ -195,13 +195,13 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 	if again, _ := json.Marshal(req2["tools"]); !bytes.Equal(first, again) || s2.Start.Note != s.Start.Note {
 		t.Fatal("the web switched off changed what an older chat sends")
 	}
-	// A chat that starts now is without the web, and one that starts Offline too.
+	// A chat that starts now is without the web. One that starts Offline has it, for when it goes online.
 	s3, req3 := ask(chatReq{Message: "hello"})
 	if n := toolNamesIn(req3); slices.Contains(n, "web_search") || slices.Contains(n, "read_url") || strings.Contains(s3.Start.Note, "web_search") {
 		t.Fatalf("with the web off: %v", n)
 	}
 	a.updateConfig(func(c *Config) { c.WebOff = false })
-	if _, off := ask(chatReq{Message: "hello", Offline: true}); slices.Contains(toolNamesIn(off), "web_search") {
+	if _, off := ask(chatReq{Message: "hello", Offline: true}); !slices.Contains(toolNamesIn(off), "web_search") {
 		t.Fatalf("a chat that starts Offline: %v", toolNamesIn(off))
 	}
 	// Calling one it hasn't got says so, and which it has.

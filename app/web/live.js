@@ -29,9 +29,9 @@ const live = {
   // with performance.now(), as pressed and over below: the computer's clock may be put back.
   due: new Set(), asking: new Set(), asked: {}, timer: 0, at: 0,
   // The open chat: which one the page shows, one being opened, what its next look waits for, a reply to follow
-  // anew, a chat whose reply this window only followed, and one said to be deleted; the list: which answer is
+  // anew, how often its end was waited for, a chat whose reply this window only followed, and one said to be deleted; the list: which answer is
   // the newest.
-  shown: "", opening: "", wait: null, again: false, theirs: "", told: "", listAsk: 0, listGot: 0,
+  shown: "", opening: "", wait: null, again: false, ends: 0, theirs: "", told: "", listAsk: 0, listGot: 0,
   // A newer Chimera: its build, one this page couldn't be opened again for, when a key or the mouse was last
   // used, when the window was left, and what the page before this one left.
   newer: "", tried: "", turn: 0, touched: 0, left: 0, leaving: false, back: null, given: null,
@@ -494,8 +494,9 @@ async function syncOpenChat(sid = chat.current, again = false) {
     mine = all.find((el) => idOf(el._m) === following) || all.filter((el) => el._m && el._m.status === "pending").pop();
     upto = msgs.findIndex((m) => idOf(m) === following);
     if (!mine) return;
-    if (upto < 0) { liveLater("open", 700); return; } // it has just ended: once its stream has too
+    if (upto < 0) { live.again = ++live.ends > 6; liveLater("open", 700); return; } // it has just ended: once its stream has too, or without it when that has died
   }
+  live.ends = 0;
   const have = (mine ? all.slice(0, all.indexOf(mine)) : all).filter((el) => !liveUnsaved(el));
   const typed = () => $$(".change-form textarea", box).some((t) => t.value.trim());
   if (have.length !== upto && typed()) { live.wait = typed; liveMark("open"); return; } // Change it's box goes with a newer page: once it's sent or closed

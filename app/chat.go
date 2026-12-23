@@ -407,7 +407,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		g.app.startOlder(sess, now)
 	}
 	user := SessionMessage{Role: "user", Content: text, At: userAt,
-		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote}
+		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, NoPics: kept.NoPics}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
 	}
@@ -415,6 +415,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if err := g.attach(sess, &user, req.Attachments, filesFor); err != nil {
 			return nil, err
 		}
+		user.NoPics = filesFor != "" && req.Describe != nil && !*req.Describe // the switch by the files (an engine's, or a model's with tools)
 	}
 	// Your notes (chat_notes.go). A chat that starts here begins with them as they are
 	// now, kept with it; otherwise a change since the model was last told them goes as
@@ -481,7 +482,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	var sent pageNow   // the page as it stands now in what's sent (page_edit.go)
 	if toEngine {
 		predicted, _ = g.app.engines.Sees(engine)
-		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine, req.Offline)
+		note, tools, sees := g.engineSend(sess, engine, predicted || sawWith == engine)
 		run.Note, run.NoTools = &note, !tools
 		if tools && sess.Start != nil && sess.Start.Tools > 0 {
 			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
@@ -700,9 +701,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	describe := req.Describe == nil || *req.Describe
 	show := describe && run.Sees && predicted
 	if p := (attachPrep{text: text, turntables: req.Turntables == nil || *req.Turntables, describe: describe && !show, show: show,
-		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine, editLine: user.EditLine}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
+		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine, editLine: user.EditLine, was: user.FilesNote}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		p.loads = wantsPrep(user.Attached, attachPrep{turntables: p.turntables, describe: p.describe, webGLB: p.webGLB})
 		prep = &p
+	} else if toEngine && len(req.Attachments) == 0 { // written again, or changed: the pictures no model was shown
+		prep = picturesAgain(user, run.Sees && predicted)
 	}
 	// An engine that started as someone typed to it, and that nothing has used, gives way to a
 	// message for another model (the page stops it when another is picked, but not when the
@@ -735,6 +738,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
 		}
+	}
+	if gen.pics != nil {
+		gen.pics.was = user.FilesNote
+	} else if !isEngine && len(req.Attachments) == 0 {
+		gen.pics = picturesAgain(user, true)
 	}
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
@@ -801,7 +809,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 		note, files := g.prepAttachments(ctx, gen, engine, *prep)
 		release()
 		if note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withNotesLine(withNotesLine(withFilesNote(prep.text, note), prep.notesLine), prep.skillLine), prep.editLine)
+			history[len(history)-1].Content = prep.with(history[len(history)-1].Content, note)
 		}
 		if pics := shownPictures(files); len(pics) > 0 && len(history) > 0 {
 			history[len(history)-1].extra = shownWith(history[len(history)-1], pics) // as engineHistory gives it on later turns
@@ -1469,6 +1477,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if pics != nil || hasChatPictures(history) {
 		route = g.app.picturesRoute(req)
 	}
+	if pics != nil && pics.told && !route.sees {
+		pics = nil // a model that doesn't see was told of them already
+	}
 	if pics != nil {
 		pics.show, pics.describe, pics.to = route.sees, !route.sees, route.model
 		if gen.tools != nil && gen.tools.noPics {
@@ -1476,7 +1487,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		}
 		note, files := g.prepAttachments(ctx, gen, gen.toolEngine(), *pics)
 		if note != "" && len(history) > 0 {
-			history[len(history)-1].Content = withNotesLine(withNotesLine(withFilesNote(pics.text, note), pics.notesLine), pics.skillLine)
+			history[len(history)-1].Content = pics.with(history[len(history)-1].Content, note)
 		}
 		if p := shownPictures(files); len(p) > 0 && len(history) > 0 {
 			history[len(history)-1].extra = shownWith(history[len(history)-1], p)

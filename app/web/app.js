@@ -4856,6 +4856,7 @@ function chatRow(s) {
 function renderSessions() {
   const box = $("#chat-tree");
   if (!box) return;
+  if ($(".rename", box)) { liveMark("list"); return; } // a title is being typed in it: once that's done
   let html = "";
   if (chat.found) {
     html = chat.found.length ? `<div class="tree-label">${plural(chat.found.length, "chat")} found</div>${chat.found.map(chatRow).join("")}`

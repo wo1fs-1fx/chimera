@@ -481,7 +481,7 @@ const chatPagesNote = "This chat shows your reply as Markdown. Answer in words: 
 // it before the chat is saved. sees is whether the engine is to see pictures now
 // (EngineManager.Sees), offline whether the message is sent Offline: they decide only a
 // start made here, which keeps them.
-func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool) (note string, tools, chatSees bool) {
+func (g *GenManager) engineSend(sess *Session, engine string, sees bool) (note string, tools, chatSees bool) {
 	spec, ok := g.app.engines.Spec(engine)
 	if !ok {
 		return "", false, false // RunWith says there's no such engine
@@ -503,7 +503,7 @@ func (g *GenManager) engineSend(sess *Session, engine string, sees, offline bool
 	st.Engine, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = engine, 0, nil, false, false, nil, nil
 	kit := toolKit{}
 	if can { // the tools that can work here, now
-		kit = g.app.startKit(g.app.engines.mostContext(engine), sees, offline)
+		kit = g.app.startKit(g.app.engines.mostContext(engine), sees)
 		st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards = kit.set, kit.sees, kit.short, kit.names, kit.cards
 	}
 	if kit.has("read_skill") { // sets 3 and on list the skills
