@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +73,30 @@ func TestAFilesWordsAreOnTheDriveBeforeItsName(t *testing.T) {
 	}))
 	if b, _ := os.ReadFile(path); !handed || string(b) != "after" {
 		t.Fatalf("handed to the drive first: %v; the file: %q", handed, b)
+	}
+}
+
+func TestAChatThatCantBeReadIsLeftAsItIsAndSaidOnce(t *testing.T) {
+	s := NewSessionStore(t.TempDir())
+	good, spoilt := s.New(), s.New()
+	good.Title, spoilt.Title = "Pears", "Plums"
+	must(t, s.Save(good))
+	must(t, s.Save(spoilt))
+	whole, _ := os.ReadFile(s.path(spoilt.ID))
+	must(t, os.WriteFile(s.path(spoilt.ID), whole[:len(whole)/2], 0o600))
+	var said bytes.Buffer
+	log.SetOutput(&said)
+	defer log.SetOutput(os.Stderr)
+	for range 3 {
+		if l := s.List(); len(l) != 1 || l[0].Title != "Pears" {
+			t.Fatalf("the list: %+v", l)
+		}
+	}
+	if b, _ := os.ReadFile(s.path(spoilt.ID)); strings.Count(said.String(), spoilt.ID+".json can't be read") != 1 || !bytes.Equal(b, whole[:len(whole)/2]) {
+		t.Fatalf("the log: %s", &said)
+	}
+	must(t, os.WriteFile(s.path(spoilt.ID), whole, 0o600)) // put right, from a backup say
+	if l := s.List(); len(l) != 2 {
+		t.Fatalf("put right it isn't there again: %+v", l)
 	}
 }
