@@ -418,7 +418,7 @@ func newInstallRig(t *testing.T) *installRig {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, k := range []string{"HF_HUB_CACHE", "HUNYUAN3D_MAC_DIR", "U2NET_HOME", "MFLUX_BIN", "CHIMERA_PLUGINS"} {
+	for _, k := range []string{"HF_HUB_CACHE", "HUNYUAN3D_MAC_DIR", "U2NET_HOME", "MFLUX_BIN", "CHIMERA_PLUGINS", "CHIMERA3D_HOME"} {
 		t.Setenv(k, "")
 	}
 	r := &installRig{home: home, log: filepath.Join(t.TempDir(), "uv.log")}
@@ -752,6 +752,8 @@ func TestChimeraFetchesItsOwnUV(t *testing.T) {
 
 // TestAssetToolRoutes: the list, and installs or stops of tools there aren't.
 func TestAssetToolRoutes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // a browser of the person's own
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	h := a.routes()
 	do := func(method, path string, chimera bool) *httptest.ResponseRecorder {
@@ -773,7 +775,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	for _, v := range list {
 		ids = append(ids, v.ID)
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender chimera3d rembg" {
 		t.Fatalf("list: %v", ids)
 	}
 	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
@@ -788,7 +790,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 7 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 8 {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }
