@@ -711,3 +711,15 @@ func TestReadingWhatATrashSays(t *testing.T) {
 		t.Errorf("Windows': %q %v", from, got)
 	}
 }
+
+func TestThePageOffersUndo(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "web_files_test.js"), filepath.Join("web", "files.js")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
+}

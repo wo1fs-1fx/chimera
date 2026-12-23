@@ -3,6 +3,13 @@
 .ask-title { font-weight: 520; overflow-wrap: anywhere; }
 .ask-code { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: var(--r-ctl); background: var(--well); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-lines { margin: 8px 0 0; padding-left: 18px; color: var(--pewter); font-size: 13px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+.ask-list > summary { margin-top: 8px; width: max-content; max-width: 100%; cursor: pointer; color: var(--pewter); font-size: 13px; }
+.ask-list > summary:hover { color: var(--silver); }
+.ask-list .ask-lines { max-height: 300px; }
 .ask-why { margin-top: 8px; color: var(--pewter); font-size: 13px; overflow-wrap: anywhere; }
 .ask .check { margin-top: 10px; }
 .ask-do { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* What a model did to your files, with Undo (files.js). */
+.undos { margin: 10px 0 2px; }
+.undos .file-card { min-height: 36px; }

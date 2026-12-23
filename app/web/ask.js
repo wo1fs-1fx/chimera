@@ -20,6 +20,7 @@ function askHTML(a, onPhone) {
   return `<div class="ask-title">${esc(a.title)}</div>`
     + (a.code ? `<pre class="ask-code">${esc(a.code)}</pre>` : "")
     + (lines ? `<ul class="ask-lines">${lines}</ul>` : "")
+    + ((a.list || []).length ? `<details class="ask-list"><summary>Show all ${a.list.length}</summary><ul class="ask-lines">${a.list.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : "")
     + (a.why ? `<div class="ask-why">It says: “${esc(a.why)}”</div>` : "")
     + ticks
     + `<div class="ask-do"><button type="button" class="btn small primary" data-ask="once">${esc(a.yes)}</button>`
