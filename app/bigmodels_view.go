@@ -60,7 +60,8 @@ type BigRow struct {
 	// a drive that isn't plugged in (CopiesAway, of the same names).
 	Copies     []string `json:"copies,omitempty"`
 	CopiesAway []string `json:"copies_away,omitempty"`
-	Own        bool     `json:"own,omitempty"` // the person's own file: it stays when it's taken off Chimera
+	Own        bool     `json:"own,omitempty"`  // the person's own file: it stays when it's taken off Chimera
+	Runs       []string `json:"runs,omitempty"` // the engines in engines.json that load one of the files that go with it
 	// Engine: it's among the engines, whose row it shares. One that's ready and isn't is one this computer can't run
 	// (any more), or whose id the person gave to an engine of their own.
 	Engine bool `json:"engine,omitempty"`
@@ -177,6 +178,7 @@ func (b *BigModels) Rows() []BigRow {
 		case m.State == bigReady:
 			r.Done, r.Engine = 0, can && b.app.engines.isBig(m.ID)
 			r.Copies, r.CopiesAway = b.app.engines.copiesOn(m.ID)
+			r.Runs = b.app.engines.theirsOn(m.goes(b.app.engines.copiesOf(m.ID)))
 		case m.State != bigGetting:
 		case run != nil && run.id == m.ID:
 			run.row(&r)

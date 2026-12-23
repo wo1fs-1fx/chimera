@@ -215,6 +215,8 @@ async function bigRemove(id) {
   const away = r.copies_away || [], here = (r.copies || []).filter((c) => !away.includes(c));
   if (here.length) more.push(`Its ${here.length === 1 ? "copy" : "copies"} on ${listWords(here)} ${here.length === 1 ? "goes" : "go"} too.`);
   if (away.length) more.push(`${listWords(away)} ${away.length === 1 ? "isn't plugged in, so its copy there stays until you delete it" : "aren't plugged in, so its copies there stay until you delete them"}.`);
+  const theirs = r.runs || [];
+  if (theirs.length) more.push(`Your ${theirs.length === 1 ? "engine" : "engines"} ${listWords(theirs)} ${theirs.length === 1 ? "runs from its files too, and won't find its model any more" : "run from its files too, and won't find their model any more"}.`);
   if (!confirm(ask + (more.length ? `\n\n${more.join(" ")}` : ""))) return;
   const gone = await api("DELETE", `/api/big-models/${encodeURIComponent(id)}`);
   const freed = gone.freed > 0 ? `: ${bigGB(gone.freed)} is free again` : "";

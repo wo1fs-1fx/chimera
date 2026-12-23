@@ -1128,7 +1128,7 @@ func TestTheirOwnEnginesComeFirst(t *testing.T) {
 	if s, _ := a.engines.Spec("second-2b"); s.Name != "Mine now" || s.Installed || s.Grows || len(a.engines.Views()) != 1 { // it grows with two versions of a model
 		t.Errorf("their id: %+v", s)
 	}
-	if r := bigRow(a, "second-2b"); r.State != "ready" || r.Engine {
+	if r := bigRow(a, "second-2b"); r.State != "ready" || r.Engine || !slices.Equal(r.Runs, []string{"Mine now"}) { // from the file that goes with it
 		t.Errorf("its row: %+v", r)
 	}
 	if p := a.bigs.freePort(""); p == a.bigs.find("second-2b").Port {
@@ -2479,6 +2479,22 @@ func TestAModelFileTheyHave(t *testing.T) {
 	copied := filepath.Join(t.TempDir(), "Kolibri 90B")
 	if err := errors.Join(os.CopyFS(copied, os.DirFS(filepath.Dir(parts[0]))), a.engines.AddCopy("kolibri-90b", filepath.Join(copied, filepath.Base(parts[0])))); err != nil {
 		t.Fatal(err)
+	}
+	if r := bigRow(a, "kolibri-90b"); r.Runs != nil {
+		t.Errorf("nobody else runs from it: %+v", r)
+	}
+	engines := filepath.Join(dir, "engines.json")
+	was, _ := os.ReadFile(engines)
+	theirs, _ := json.Marshal([]EngineSpec{{ID: "mine", Name: "Mine", Command: []string{"/nowhere/run"}, Port: 8080, ModelPaths: parts[:1]},
+		{ID: "fast", Name: "Fast", Command: []string{"/nowhere/run"}, Port: 8081, ModelPaths: []string{filepath.Join(copied, filepath.Base(parts[0]))}}})
+	for i, list := range [][]byte{theirs, was} { // engines of theirs that run from their own file, and from the copy, which goes with it
+		at := time.Now().Add(time.Duration(i+1) * time.Second)
+		if err := errors.Join(os.WriteFile(engines, list, 0o644), os.Chtimes(engines, at, at)); err != nil {
+			t.Fatal(err)
+		}
+		if r := bigRow(a, "kolibri-90b"); i == 0 && !slices.Equal(r.Runs, []string{"Fast"}) || i == 1 && r.Runs != nil {
+			t.Errorf("who runs from what goes with it: %+v", r)
+		}
 	}
 	for at, want := range map[string]string{parts[0]: "That's your own file: it stays where it is.", "/nowhere/a.gguf": "There's no copy of it in that place any more."} {
 		if _, err := a.bigs.RemoveCopy("kolibri-90b", at); err == nil || err.Error() != want {

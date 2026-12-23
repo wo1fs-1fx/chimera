@@ -186,6 +186,8 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
     ["Remove Qwen 4 35B from this computer? Its 38.2 GB on disk is freed for good. You can download it again from Browse.\n\nIts copy on Fast One goes too. T7 isn't plugged in, so its copy there stays until you delete it.", "Qwen 4 35B is removed: 76.4 GB is free again. Some of its files are still on T7."], "a copy on a drive that's away stays, and that's said before and after");
   eq((await remove({ state: "ready", own: true, copies: ["Old", "T7"], copies_away: ["Old", "T7"] }, [], { name: "Qwen 4 35B", own: true, left: "Old and T7" })).slice(0, 2),
     ["Take Qwen 4 35B off Chimera? Its file stays where it is.\n\nOld and T7 aren't plugged in, so its copies there stay until you delete them.", "Qwen 4 35B is off Chimera. Its file is where it was, and what was copied to Old and T7 is still there."], "copies of a file of theirs");
+  eq([await remove({ state: "ready", runs: ["Mine <1>"] }, [], {}), await remove({ state: "ready", own: true, copies: ["T7"], runs: ["A", "B"] }, [], {})].map((x) => x[0].split("\n\n")[1]),
+    ["Your engine Mine <1> runs from its files too, and won't find its model any more.", "Its copy on T7 goes too. Your engines A and B run from its files too, and won't find their model any more."], "engines of theirs that run from what goes");
   answer = false;
   eq((await remove({ state: "stopped" }, [], {})).slice(1), [undefined, undefined], "no: nothing happens");
 

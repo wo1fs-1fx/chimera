@@ -363,6 +363,19 @@ func (m *EngineManager) runsFrom(name string) string {
 	return ""
 }
 
+// theirsOn are the engines in engines.json that load one of these files now.
+func (m *EngineManager) theirsOn(files []string) (out []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	for _, s := range m.specs {
+		if p, _ := s.modelPath(); !s.Installed && slices.Contains(files, p) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // copiesOf are the copies of an engine's model that Chimera made (drives.go), the newest first.
 func (m *EngineManager) copiesOf(id string) []string {
 	m.mu.Lock()
@@ -562,6 +575,15 @@ type bigGone struct {
 	Own   bool   `json:"own,omitempty"`  // the person's own file: it stays
 }
 
+// goes are the files of it that Remove deletes, as an engine loads them: the copies Chimera made, and the model itself
+// unless the person picked it.
+func (m *bigModel) goes(copies []string) []string {
+	if m.Own {
+		return copies
+	}
+	return append(slices.Clone(copies), m.first())
+}
+
 var errBigBusy = errors.New("The drives have something to do just now. Wait until that's done.")
 
 // Remove takes a model off this computer: its server first, since nothing could stop that once the engine is
@@ -585,12 +607,8 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	m = b.find(id)
 	gone := bigGone{Name: m.Name, Own: m.Own}
 	copies := b.app.engines.copiesOf(id)
-	goes := slices.Clone(copies)
-	if !m.Own {
-		goes = append(goes, m.first())
-	}
 	// The person may have given an engine of their own that id since: theirs goes on, unless it's still Chimera's server.
-	if m.State == bigReady && (b.app.engines.isBig(id) || slices.Contains(goes, b.app.engines.RunningFrom()[id])) {
+	if m.State == bigReady && (b.app.engines.isBig(id) || slices.Contains(m.goes(copies), b.app.engines.RunningFrom()[id])) {
 		b.stopForGood(id)
 	}
 	b.app.engines.forgetEngine(id)
