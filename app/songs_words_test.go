@@ -97,6 +97,14 @@ func TestSongsAndChangesToPicturesGoToTheirHeads(t *testing.T) {
 		}
 	}
 
+	// With nothing else there, as for somebody who has these two alone, they aren't offered what they can't do.
+	two := []PluginInfo{headInRepo(t, songs), headInRepo(t, edit)}
+	for _, q := range []string{"turn this into a 3d model", "make a video of this", "animate this picture", "describe this photo", "upscale this photo to 4k", "a question about this picture: what style is it", "rap about this photo"} {
+		if got := ids(pluginCandidatesFrom(two, q, "image/jpeg")); len(got) > 0 {
+			t.Errorf("%q is offered to %v", q, got)
+		}
+	}
+
 	// ("move" is in "remove": those words went to FX4's editor before, and may go to either now.)
 	if got := firstID(ranked(h, asker, "make this picture move", "image/jpeg", "")); got != edit && got != "comfyui-image" {
 		t.Errorf("a picture that should move goes to %s", got)

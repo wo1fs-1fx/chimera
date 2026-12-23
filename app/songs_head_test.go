@@ -158,7 +158,7 @@ func packedPython(t *testing.T, dir string) {
 // gets as far as the Head, and the memory both models of a change would take together is never asked for at once.
 func TestTheTwoHeadsRunInChimera(t *testing.T) {
 	showUntried(t)
-	r := comfyApp(t, map[string]any{"strict": true})
+	r := comfyApp(t, map[string]any{"strict": true, "slow": 1.2}) // slow enough that it's said that it's starting
 	packedPython(t, r.dir)
 	table, err := os.ReadFile(filepath.Join("testdata", "comfyui-nodes-0.47.2.json"))
 	if err != nil {
@@ -234,6 +234,9 @@ func TestTheTwoHeadsRunInChimera(t *testing.T) {
 	}
 	if !slices.Contains(items, "a song is being made") {
 		t.Errorf("what's under way: %v", items)
+	}
+	if starting := func(s string) bool { return strings.HasPrefix(s, "Starting ComfyUI, which makes the song") }; !slices.ContainsFunc(said, starting) {
+		t.Errorf("what it says as ComfyUI starts: %q", said)
 	}
 	song := res.Files[0].Data
 	if res, _, _ = run("songs", "make it faster and fade out at the end", song, "Low_Tide.mp3"); !res.OK || !strings.Contains(res.Summary, "**Low Tide** (faster, fading out): 0:13 long, 108 BPM in D major.") {
