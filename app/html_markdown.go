@@ -14,7 +14,11 @@ import (
 	"unicode/utf8"
 )
 
-const htmlPageMax = 24 << 20 // the biggest page read
+const (
+	htmlPageMax  = 24 << 20  // the biggest page read
+	htmlCellsMax = 2_000_000 // cells of a table, the empty ones that make its rows as wide as its widest too
+	htmlSpansMax = 500_000   // cells left empty beside a page's merged ones
+)
 
 // htmlToksMax is how many tags, and stretches of words between them, are read of a page: each takes far more memory
 // than its letters. Tests set less.
@@ -36,7 +40,7 @@ func pageMarkdown(page string) (md string, all bool) {
 	all = all && len(h.toks) < htmlToksMax
 	h.layouts()
 	h.read()
-	return strings.TrimSpace(h.out.String()) + "\n", all
+	return strings.TrimSpace(h.out.String()) + "\n", all && !h.cut
 }
 
 // htmlTok is a stretch of a page: words, or a tag.
@@ -60,6 +64,7 @@ func htmlTokens(s string) (out []htmlTok) {
 			out = append(out, htmlTok{text: html.UnescapeString(w)})
 		}
 	}
+	out = make([]htmlTok, 0, min(2*strings.Count(s, "<")+1, htmlToksMax))
 	from := 0 // the words not given yet start here
 	gt := -1  // the next >: where there's none for long, no < is a tag's
 	for i := 0; i < len(s); {
@@ -173,6 +178,8 @@ type htmlReader struct {
 	out                        strings.Builder
 	runs                       []mdRun
 	bold, italic, struck, code int
+	above, below               int // in words that stand above the line, or below it
+	was                        int // where the words before stand
 	links                      []string
 	lists                      []htmlList
 	over                       int // lists open past mdDeep: their points stand with the last ones'
@@ -180,6 +187,10 @@ type htmlReader struct {
 	pre                        *strings.Builder
 	tables                     []*htmlTable // open: nil for one that lays out the page
 	last                       byte         // what was written last: 'i' a list's point, 'b' another block
+	spans                      int          // cells left empty beside merged ones, on the whole page
+	linked                     int          // letters of its links' addresses, each time one is written
+	lines                      int          // in all its code
+	cut                        bool         // there's more than is read
 }
 
 type htmlList struct {
@@ -191,7 +202,7 @@ type htmlList struct {
 
 type htmlTable struct {
 	rows [][]string
-	// how far the open cell reaches to the right and down, and the columns that cells above still reach into
+	// how far the open cell reaches to the right and down, and for each column the row that cells above reach down to
 	across, down int
 	covered      map[int]int
 	cell         bool
@@ -237,15 +248,29 @@ func (h *htmlReader) read() {
 
 func (h *htmlReader) words(s string) {
 	if h.pre != nil {
+		if h.lines += strings.Count(s, "\n"); h.lines > htmlToksMax { // a line takes as much as a tag does
+			for ; h.lines > htmlToksMax; h.lines-- {
+				s = s[:strings.LastIndexByte(s, '\n')]
+			}
+			h.cut = true
+		}
 		h.pre.WriteString(s)
 		return
 	}
 	if s = strings.ReplaceAll(s, "\u00ad", ""); strings.TrimSpace(s) == "" && len(h.runs) == 0 {
 		return
 	}
+	up, last := min(h.above, 1)-min(h.below, 1), byte(0)
+	if n := len(h.runs); n > 0 {
+		last = lastByte(h.runs[n-1].text)
+	}
+	s, h.was = shifted(s, up, h.was, last), up
 	r := mdRun{text: s, bold: h.bold > 0, italic: h.italic > 0, struck: h.struck > 0, code: h.code > 0}
 	if n := len(h.links); n > 0 {
-		r.link = h.links[n-1]
+		if r.link = h.links[n-1]; h.linked+len(r.link) > htmlPageMax { // one round very many stretches of words
+			r.link, h.cut = "", true
+		}
+		h.linked += len(r.link)
 	}
 	h.runs = append(h.runs, r)
 }
@@ -266,6 +291,14 @@ func (h *htmlReader) tag(t htmlTok) {
 		count(&h.struck)
 	case "code", "kbd", "samp", "tt":
 		count(&h.code)
+	case "sup":
+		count(&h.above)
+	case "sub":
+		count(&h.below)
+	case "input": // a box to tick
+		if kind := strings.ToLower(htmlAttr(t.attrs, "type")); (kind == "checkbox" || kind == "radio") && h.pre == nil {
+			h.words(map[bool]string{true: "☑ ", false: "☐ "}[htmlCheckedRe.MatchString(t.attrs)])
+		}
 	case "a":
 		if t.end {
 			if n := len(h.links); n > 0 {
@@ -374,14 +407,14 @@ func (h *htmlReader) tag(t htmlTok) {
 		h.flush()
 		h.tables = h.tables[:n-1]
 		if in != nil {
-			in.reached()
+			h.rowEnds(in)
 			h.tableOut(in)
 		}
 	case "tr":
 		if in == nil {
 			h.flush()
 		} else if h.cellEnds(); !t.end {
-			in.reached()
+			h.rowEnds(in)
 			in.rows = append(in.rows, nil)
 		}
 	case "td", "th":
@@ -389,13 +422,17 @@ func (h *htmlReader) tag(t htmlTok) {
 			h.flush()
 			return
 		}
+		if n := len(in.rows); in.cell && len(in.rows[n-1]) >= rowCellsMax-1 { // the last there's room for takes the rest
+			h.words(" ")
+			return
+		}
 		h.cellEnds()
 		if !t.end {
 			if len(in.rows) == 0 {
 				in.rows = append(in.rows, nil)
 			}
+			h.reached(in)
 			in.cell = true
-			in.reached()
 			in.across, in.down = cellSpan(t.attrs, "colspan"), cellSpan(t.attrs, "rowspan")
 			if t.name == "th" && len(in.rows) == 1 {
 				in.head = true
@@ -435,29 +472,45 @@ func (h *htmlReader) cellEnds() {
 	k := len(t.rows) - 1
 	t.rows[k] = append(t.rows[k], strings.ReplaceAll(strings.Join(strings.Fields(runsMarkdown(h.runs)), " "), "|", `\|`))
 	at := len(t.rows[k]) - 1
-	t.rows[k] = append(t.rows[k], make([]string, max(t.across-1, 0))...)
+	h.empty(t, t.across-1)
 	if t.down > 1 {
 		if t.covered == nil {
 			t.covered = map[int]int{}
 		}
 		for c := at; c < len(t.rows[k]); c++ {
-			t.covered[c] = t.down - 1
+			t.covered[c] = k + t.down
 		}
 	}
 	t.cell, h.runs = false, nil
 }
 
-// reached leaves the cells empty that one of a row above reaches down into.
-func (t *htmlTable) reached() {
-	k := len(t.rows) - 1
-	if k < 0 {
-		return
-	}
-	for t.covered[len(t.rows[k])] > 0 {
-		t.covered[len(t.rows[k])]--
-		t.rows[k] = append(t.rows[k], "")
+// rowEnds goes on to what cells above cover at the end of a row. One they cover whole has nothing of its own.
+func (h *htmlReader) rowEnds(t *htmlTable) {
+	if n := len(t.rows); n > 0 && len(t.rows[n-1]) > 0 {
+		h.reached(t)
 	}
 }
+
+// empty leaves the next n cells of a table's row empty.
+func (h *htmlReader) empty(t *htmlTable, n int) {
+	k := len(t.rows) - 1
+	if n = min(n, rowCellsMax-len(t.rows[k]), htmlSpansMax-h.spans); n > 0 {
+		h.spans += n
+		t.rows[k] = append(t.rows[k], make([]string, n)...)
+	}
+}
+
+// reached leaves the cells empty that one of a row above reaches down into.
+func (h *htmlReader) reached(t *htmlTable) {
+	k := len(t.rows) - 1
+	n, c := 0, len(t.rows[k])
+	for t.covered[c+n] > k {
+		n++
+	}
+	h.empty(t, n)
+}
+
+var htmlCheckedRe = regexp.MustCompile(`(?i)(?:^|\s)checked(?:[\s=/]|$)`)
 
 func cellSpan(attrs, name string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(htmlAttr(attrs, name)))
@@ -480,6 +533,9 @@ func (h *htmlReader) tableOut(t *htmlTable) {
 			}
 		}
 		return
+	}
+	if most := htmlCellsMax / wide; wide <= mdPad && len(rows) > most {
+		rows, h.cut = rows[:most], true
 	}
 	var b strings.Builder
 	line := func(r []string) {
