@@ -310,6 +310,11 @@ func TestANewStepWaitsForAComputerThatRestarts(t *testing.T) {
 	r.hub.steps["s2"] = &hubStep{ID: "s2", Status: "running", Assigned: fx2, LastProgress: time.Now()}
 	r.hub.mu.Unlock()
 	refused("while FX2 finishes a step first", fx2, "qwen3:14b", "FX2 isn't lending right now.")
+	r.hub.mu.Lock()
+	delete(r.hub.steps, "s2")
+	r.hub.st.Devices[fx2].lastSeen = time.Now().Add(-offlineAfter)
+	r.hub.mu.Unlock()
+	refused("when FX2 takes long to come back", fx2, "qwen3:14b", "FX2 is offline.")
 
 	// The host has restarted, and its hub is a new one that knows its computers from hub.json.
 	r.hub.mu.Lock()
