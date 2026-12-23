@@ -238,6 +238,7 @@ func (b *builtinOllama) tend() {
 	} else if b.downAt.IsZero() {
 		b.downAt = time.Now()
 	}
+	hangs := !up && p != nil && p.up && time.Since(b.downAt) > ownStartWait/3
 	b.mu.Unlock()
 	b.theirsAnswers(up && p == nil)
 	switch {
@@ -245,6 +246,8 @@ func (b *builtinOllama) tend() {
 		log.Printf("ollama: another Ollama answers now, so Chimera's own isn't downloaded any further")
 		t.cancel() // what it has of it is kept
 	case quitting || t != nil:
+	case hangs && ollamaIdleFor() > ownIdle: // nothing waits for it, so nothing else would have it started again (bring)
+		b.begin(false)
 	case p != nil:
 		b.mind(p)
 	case !up:
@@ -1189,10 +1192,14 @@ func readOllamaAppSettings() (s ollamaAppSettings) {
 	if !fileExists(db) {
 		return s
 	}
-	var rows []ollamaAppSettings
-	out := runOut(3*time.Second, "/usr/bin/sqlite3", "-readonly", "-json", db, "SELECT models, context_length FROM settings LIMIT 1")
-	if json.Unmarshal([]byte(out), &rows) == nil && len(rows) == 1 {
-		s = rows[0]
+	// Without the two files its app leaves beside it (when it was closed properly, or put back from a backup) it can only
+	// be read as one that nobody changes.
+	for _, at := range []string{db, "file:" + (&url.URL{Path: db}).EscapedPath() + "?immutable=1"} {
+		var rows []ollamaAppSettings
+		out := runOut(3*time.Second, "/usr/bin/sqlite3", "-readonly", "-json", at, "SELECT models, context_length FROM settings LIMIT 1")
+		if json.Unmarshal([]byte(out), &rows) == nil && len(rows) == 1 {
+			return rows[0]
+		}
 	}
 	return s
 }
