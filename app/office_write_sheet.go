@@ -31,6 +31,7 @@ type madeSheet struct {
 	name string
 	rows [][]madeCell
 	head bool // its first row names the columns
+	mark byte // what parted its cells: a CSV's comma, | in Markdown, 0 in JSON
 }
 
 // madeCell is a cell: what's written, and what it is.
@@ -313,7 +314,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 		}
 		tables, words := tablesIn(p.lines)
 		if tables == nil {
-			s := madeSheet{name: p.name, rows: csvRows(text)}
+			s := madeSheet{name: p.name, rows: csvRows(text), mark: csvComma(text)}
 			if p.name == "" && len(parts) > 1 && !wide(s.rows) { // words over the sheets
 				left = true
 				continue
@@ -324,7 +325,7 @@ func sheetsIn(content string) (sheets []madeSheet, left bool) {
 		}
 		left = left || words
 		for n, rows := range tables {
-			s := madeSheet{name: p.name, rows: rows, head: true}
+			s := madeSheet{name: p.name, rows: rows, head: true, mark: '|'}
 			if n > 0 && p.name != "" {
 				s.name = fmt.Sprintf("%s %d", p.name, n+1)
 			}
