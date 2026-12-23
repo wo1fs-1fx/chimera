@@ -137,11 +137,17 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		return c, &noReach{"Commands don't run in the whole home folder or at the top of a disk: everything in it could be changed. Give one folder in it, like ~/Documents/project.", "that's the whole home folder"}
 	}
 	c.at = pl
-	for _, p := range namedPaths(c.words, pl.full) {
+	fenced := canFence()
+	names := ts.linePlace(line, pl.full).names(line, !fenced)
+	paths := namedPaths(c.words, pl.full)
+	if !fenced { // in a fence only what's plainly named is opened to a command
+		paths = uniquePaths(append(paths, thereOf(names, pl.full)...))
+	}
+	for _, p := range paths {
 		if notAFile(p) != "" { // /dev/null
 			continue
 		}
-		if why := ts.closed(p, false); why != "" {
+		if why := ts.closed(p, false); why != "" && !(strings.HasPrefix(why, appsOwn) && toolPlace(p)) {
 			return c, ts.staysClosed(tellPath(p), why, false)
 		}
 		if !macAsksToo(p) && keyIn(p) { // where macOS asks as a file is read: after the person's yes (asAsked)
@@ -152,18 +158,16 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		}
 		c.reads = append(c.reads, p)
 	}
+	if err := ts.namesClosed(names, pl.full); err != nil {
+		return c, err
+	}
 	for i, w := range c.words { // sh run.sh: the fence runs no program from the web, so nobody is asked
 		at := filepath.FromSlash(w.text)
 		if !filepath.IsAbs(at) {
 			at = filepath.Join(pl.full, at)
 		}
-		if canFence() && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
+		if fenced && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
 			return c, &noReach{"Nothing was run: " + fmt.Sprintf(savedNotRun, filepath.Base(at)), "it was saved from the web and can run"}
-		}
-	}
-	for _, w := range c.words { // cat .env: a program of the folder reads its own, a model doesn't
-		if base := filepath.Base(filepath.FromSlash(w.text)); !w.writes && closedFile.MatchString(base) && !sampleEnv.MatchString(base) && fileOrDir(filepath.Join(pl.full, filepath.FromSlash(w.text))) {
-			return c, ts.staysClosed(base, "such a file holds keys or passwords", false)
 		}
 	}
 	c.git = gitOf(pl.full)
