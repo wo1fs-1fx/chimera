@@ -147,7 +147,15 @@ for path in files:
                     table[nid.value]["saves"] = True
 missing = [w for w in want if w not in table]
 assert not missing, missing
+
+options = {}  # what main.py can be started with, and how many values follow
+for call in ast.walk(ast.parse(open(os.path.join(root, "comfy/cli_args.py"), encoding="utf-8").read())):
+    if isinstance(call, ast.Call) and ast.unparse(call.func).endswith(".add_argument") and call.args and isinstance(call.args[0], ast.Constant):
+        kw = {k.arg: k.value.value for k in call.keywords if isinstance(k.value, ast.Constant)}
+        takes = "nothing" if kw.get("action") in ("store_true", "store_false") else "some" if kw.get("nargs") in ("+", "*") else "one"
+        options[call.args[0].value] = {"from": "comfy/cli_args.py:%d" % call.lineno, "takes": takes}
 with open(out, "w") as f:
-    f.write('{\n  "_": "What ComfyUI %s (commit %s) takes at each node the songs and picture-edit Heads use, read out of its source by comfyui_nodes.py (the file and line in \\"from\\"): the names, kinds, limits and choices of its inputs, and what comes out. testdata/fake_comfyui_main.py refuses a workflow that isn\'t so, as ComfyUI does (validate_inputs in execution.py).",\n' % (version, commit))
+    f.write('{\n  "_": "What ComfyUI %s (commit %s) takes at each node the songs and picture-edit Heads use, read out of its source by comfyui_nodes.py (the file and line in \\"from\\"): the names, kinds, limits and choices of its inputs, and what comes out. testdata/fake_comfyui_main.py refuses a workflow that isn\'t so, as ComfyUI does (validate_inputs in execution.py). \\"_options\\" is what its main.py can be started with.",\n' % (version, commit))
+    f.write('  "_options": {%s},\n' % ", ".join("%s: %s" % (json.dumps(k), json.dumps(v)) for k, v in sorted(options.items())))
     f.write(",\n".join("  %s: %s" % (json.dumps(k), json.dumps(table[k], ensure_ascii=False)) for k in sorted(table)) + "\n}\n")
-print(len(table), "nodes")
+print(len(table), "nodes,", len(options), "options")

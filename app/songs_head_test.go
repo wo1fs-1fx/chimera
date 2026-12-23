@@ -260,7 +260,10 @@ func TestTheTwoHeadsRunInChimera(t *testing.T) {
 	r.a.comfy.mu.Lock()
 	up := r.a.comfy.run
 	r.a.comfy.mu.Unlock()
-	var seen struct{ Asked [][]json.RawMessage }
+	var seen struct {
+		Asked [][]json.RawMessage
+		Argv  []string // main.py and its options
+	}
 	if err := up.ask(context.Background(), "GET", "/seen", nil, &seen); err != nil {
 		t.Fatal(err)
 	}
@@ -272,6 +275,20 @@ func TestTheTwoHeadsRunInChimera(t *testing.T) {
 	}
 	if words != `"CLIPLoader: add a boy on a bicycle. Every child in it is `+childDressed+`"` {
 		t.Errorf("what FLUX.2 klein read: %s", words)
+	}
+	// Every option it's started with is one ComfyUI has, with as many values as it takes.
+	_, options := comfyTables(t)
+	for i := 1; i < len(seen.Argv); {
+		name, values := seen.Argv[i], 0
+		for i++; i < len(seen.Argv) && !strings.HasPrefix(seen.Argv[i], "--"); i++ {
+			values++
+		}
+		if o, ok := options[name]; !ok || o.Takes == "nothing" && values != 0 || o.Takes == "one" && values != 1 || o.Takes == "some" && values == 0 {
+			t.Errorf("ComfyUI is started with %s and %d values: %+v", name, values, o)
+		}
+	}
+	if len(seen.Argv) < 20 || !slices.Contains(seen.Argv, "--extra-model-paths-config") {
+		t.Errorf("it's started with %q", seen.Argv)
 	}
 	if pids, _ := r.started(t); len(pids) != 1 {
 		t.Errorf("ComfyUI was started %d times for four runs", len(pids))

@@ -76,7 +76,7 @@ if TOLD.get("with"):
 TABLE = {}
 if TOLD.get("strict") or os.environ.get("STANDIN_STRICT"):
     with open(os.path.join(HERE, "comfyui-nodes-0.47.2.json"), encoding="utf-8") as f:
-        TABLE = {k: v for k, v in json.load(f).items() if k != "_"}
+        TABLE = {k: v for k, v in json.load(f).items() if k[0] != "_"}
 
 
 def files_in(folder):

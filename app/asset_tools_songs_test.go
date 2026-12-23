@@ -364,6 +364,14 @@ type comfyNodeSpec struct {
 
 func comfyNodeTable(t *testing.T) map[string]comfyNodeSpec {
 	t.Helper()
+	nodes, _ := comfyTables(t)
+	return nodes
+}
+
+// comfyTables is that table, and what ComfyUI's main.py can be started with: the file and line it's from, and whether
+// nothing, one value or some follow it.
+func comfyTables(t *testing.T) (map[string]comfyNodeSpec, map[string]struct{ From, Takes string }) {
+	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "comfyui-nodes-0.47.2.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +383,12 @@ func comfyNodeTable(t *testing.T) map[string]comfyNodeSpec {
 	if !strings.Contains(string(raw["_"]), comfyCommit) {
 		t.Fatalf("the table isn't of the ComfyUI Chimera installs (%s): make it again with testdata/comfyui_nodes.py", comfyCommit)
 	}
+	var options map[string]struct{ From, Takes string }
+	if err := json.Unmarshal(raw["_options"], &options); err != nil || len(options) < 50 {
+		t.Fatalf("its options: %v, %d", err, len(options))
+	}
 	delete(raw, "_")
+	delete(raw, "_options")
 	out := map[string]comfyNodeSpec{}
 	for k, v := range raw {
 		var s comfyNodeSpec
@@ -384,7 +397,7 @@ func comfyNodeTable(t *testing.T) map[string]comfyNodeSpec {
 		}
 		out[k] = s
 	}
-	return out
+	return out, options
 }
 
 // Every node, input, link and value of the two Heads' workflows is one ComfyUI has, at the version Chimera installs: a slip
