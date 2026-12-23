@@ -522,7 +522,7 @@ func (u *Updater) settle() {
 		log.Printf("updates: the update to the Chimera built %s was cut off", plan.To)
 		plan.clear()
 		if strings.HasPrefix(plan.Order, pressedHere) {
-			u.over(job, UpdateStatus{State: updFailed, Error: "It was cut off before it was done."})
+			u.over(job, UpdateStatus{State: updFailed, Error: "it was cut off before it was done."})
 		} // (the host's order still stands, and starts it again)
 	}
 }
