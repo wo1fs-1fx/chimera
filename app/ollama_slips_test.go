@@ -370,7 +370,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 // A reply that says a file was changed when nothing was is asked to do it, once, and has a line under it when it says
 // so still.
 func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
-	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaRun{}}
+	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}
 	read, wrote := ToolCall{Name: "read_file", Args: json.RawMessage(`{"path": "letter.txt"}`)}, ToolCall{Name: "write_file", Args: json.RawMessage(`{"path": "a.txt"}`)}
 	for words, want := range map[string]string{
 		"I will now rename `letter.txt` to `letter-final.txt`.\n\nThe file has been renamed successfully.\nIt is now located at `letter-final.txt`.": "renamed",

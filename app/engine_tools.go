@@ -1818,7 +1818,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			looked += " and " + countOf(docs.looked, "document", "documents")
 		}
 		msg := fmt.Sprintf("No line in %s has %s (%s searched).", where, q, looked)
-		if len(names) > 0 {
+		closest := ts.inOllama && !bool(a.Regex) && !searchedOne // a small model is given more to go on (ollama_finds.go)
+		if len(names) > 0 && !closest {
 			msg += " But it's in names: " + namesToo(names, moreNames) + "."
 		}
 		if big > 0 {
@@ -1831,7 +1832,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		none := "no matches"
 		if len(names) > 0 {
 			none = countOf(len(names)+moreNames, "name has it", "names have it")
-		} else if ts.inOllama && !bool(a.Regex) && !searchedOne {
+		}
+		if closest {
 			msg = capResult(msg + ts.nearest(sctx, text, seen, paths, func(p string) string {
 				if pl.outside {
 					return tellPath(p)
