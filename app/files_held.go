@@ -358,10 +358,39 @@ func (h *heldFolder) mkdir(name string, perm fs.FileMode) error {
 
 // remove takes away a file, or a folder with nothing in it.
 func (h *heldFolder) remove(name string) error {
-	if h.root == nil {
-		return os.Remove(h.at(name))
+	take := func(name string) error {
+		if h.root == nil {
+			return os.Remove(h.at(name))
+		}
+		return h.root.Remove(name)
 	}
-	return h.root.Remove(name)
+	err := take(name)
+	if own := h.ownName(name, err); own != "" {
+		err = take(own)
+	}
+	return err
+}
+
+// rename gives a thing in this folder a name in another one.
+func (h *heldFolder) rename(name string, to *heldFolder, as string) error {
+	err := renameIn(h, name, to, as)
+	if own := h.ownName(name, err); own != "" {
+		err = renameIn(h, own, to, as)
+	}
+	return err
+}
+
+// ownName is a thing's name as its disk has it, when err says there's nothing by the name the disk itself listed (""
+// else). macOS lists the ü that a PC or a camera put on a stick as one sign as two, and takes nothing away from it by
+// that name, or gives it no other.
+func (h *heldFolder) ownName(name string, err error) string {
+	if !errors.Is(err, fs.ErrNotExist) || !h.there(name) {
+		return ""
+	}
+	if own := filepath.Base(diskSpelling(h.at(name))); own != name && foldPath(own) == foldPath(name) {
+		return own
+	}
+	return ""
 }
 
 // removeAll takes away a thing with all that's in it: what Chimera made itself, or has copied and looked over.
@@ -408,7 +437,7 @@ func (h *heldFolder) put(name string, to *heldFolder, as string) error {
 		if !os.SameFile(st, there) {
 			return fs.ErrExist
 		}
-		return renameIn(h, name, to, as) // only its capitals change
+		return h.rename(name, to, as) // only its capitals change
 	}
 	switch { // something empty of its own takes the name first
 	case !st.IsDir():
@@ -422,13 +451,27 @@ func (h *heldFolder) put(name string, to *heldFolder, as string) error {
 	if err != nil {
 		return err
 	}
-	if err := renameIn(h, name, to, as); err != nil {
+	if err := h.rename(name, to, as); err != nil {
 		if there, e := to.lstat(as); e == nil && (there.IsDir() || there.Size() == 0) {
 			to.remove(as) // the empty thing that held its place
 		}
 		return err
 	}
+	to.datedAs(as, st.Size(), st.ModTime())
 	return nil
+}
+
+// datedAs gives a file in the folder the date it had. With every new name macOS gives one on a FAT disk, a camera's card
+// or a small stick, the day's.
+func (h *heldFolder) datedAs(name string, size int64, at time.Time) {
+	st, err := h.lstat(name)
+	if err != nil || h.root == nil || !st.Mode().IsRegular() || st.Size() != size || st.ModTime().Equal(at) || !datesNames(h.dir) {
+		return
+	}
+	if f, err := h.open(name); err == nil {
+		setTime(f, at)
+		f.Close()
+	}
 }
 
 // each goes through a thing in the folder and all that's in it: visit gets each with the open folder it's in, its name

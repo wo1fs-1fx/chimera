@@ -107,6 +107,34 @@ func TestWhatIsSavedDuringAMoveIsntLost(t *testing.T) {
 	}
 }
 
+// What can't be taken away where it was stays there. Once some of it is gone the new one is the only whole one, and
+// isn't called a copy.
+func TestAMoveTakenAwayInPart(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac's access lists")
+	}
+	for shut, some := range map[string]bool{"stuff deny delete": false, "stuff deny delete_child": true, "stuff/c deny delete": true, "stuff/c deny delete_child": true} {
+		dir := stuffToMove(t)
+		at, right, _ := strings.Cut(shut, " ")
+		if out, err := exec.Command("/bin/chmod", "+a", "everyone "+right, filepath.Join(dir, "from", at)).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		t.Cleanup(func() { exec.Command("/bin/chmod", "-RN", dir).Run() })
+		was := treeNow(filepath.Join(dir, "from"))
+		err := farMove(t, dir, func(string) {})
+		var too *staysToo
+		if !errors.As(err, &too) || too.some != some || !strings.Contains(too.why, "its permissions don't let Chimera at it") {
+			t.Errorf("%s: %+v", shut, err)
+		}
+		if diff := treesDiffer(was, treeNow(filepath.Join(dir, "to"))); len(diff) > 0 {
+			t.Errorf("%s: there, %q", shut, diff)
+		}
+		if left := treeNow(filepath.Join(dir, "from")); (len(left) < len(was)) != some || len(left) == 0 || left["stuff/"] != was["stuff/"] {
+			t.Errorf("%s: here, %q", shut, left)
+		}
+	}
+}
+
 // A locked file (the Finder's Get Info) is copied without its lock, which would keep the copy from getting its name.
 // One in a folder keeps all of it from being taken off its disk.
 func TestLockedFiles(t *testing.T) {

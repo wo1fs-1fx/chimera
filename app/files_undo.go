@@ -32,6 +32,7 @@ type doneStep struct {
 	Dir    bool      `json:"dir,omitempty"`
 	Way    bool      `json:"way,omitempty"`   // a folder made for the others, which nobody counts
 	Was    bool      `json:"was,omitempty"`   // unzip: into a folder that was there, with nothing in it
+	Rest   bool      `json:"rest,omitempty"`  // some of it couldn't be taken away where it was, and is there still
 	Files  int       `json:"files,omitempty"` // what was made, as it was: to see whether it has changed since
 	Bytes  int64     `json:"bytes,omitempty"`
 	Newest time.Time `json:"newest,omitzero"`
@@ -309,6 +310,8 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		return false, nil
 	case err == nil && trash:
 		return false, errors.New("something has its name now")
+	case err == nil && d.Rest:
+		return false, errors.New("some of it stayed there, and is in its way")
 	case err == nil:
 		return false, errors.New("something has its old name now")
 	case !errors.Is(err, fs.ErrNotExist):
@@ -328,7 +331,12 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		return false, plainly(err)
 	}
 	if trash {
-		err = fromTrash(d.To, d.From)
+		if err = fromTrash(d.To, d.From); err == nil && d.Is != nil { // it may have got the day's date as it went in
+			if in, e := holdFolder(filepath.Dir(d.From)); e == nil {
+				in.datedAs(filepath.Base(d.From), d.Is.Size, d.Is.Time)
+				in.close()
+			}
+		}
 	} else {
 		err = moveThing(ctx, d.To, d.From)
 	}
@@ -337,7 +345,8 @@ func undoStep(ctx context.Context, dataDir string, d doneStep) (back bool, err e
 		webMoved(dataDir, "move", d.To, d.From, nil)
 	}
 	if too != nil {
-		return true, forGood{fmt.Errorf("it's back, and a copy stayed in %s: %s", tellPath(filepath.Dir(d.To)), too.why)}
+		stayed := map[bool]string{true: "some of it", false: "a copy"}[too.some]
+		return true, forGood{fmt.Errorf("it's back, and %s stayed in %s: %s", stayed, tellPath(filepath.Dir(d.To)), too.why)}
 	}
 	return back, plainly(err)
 }
