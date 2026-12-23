@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -834,7 +835,8 @@ func (m *docMaker) workbook(sheets []madeSheet) (*madeDoc, error) {
 	return d, nil
 }
 
-// sheetName is a name as Excel takes one: without the marks it doesn't, 31 letters at most.
+// sheetName is a name as Excel takes one: without the marks it doesn't, 31 letters at most, and not the one it keeps
+// for itself.
 func sheetName(n string) string {
 	n = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if strings.ContainsRune(`[]:*?/\`, r) || r < 0x20 {
@@ -842,11 +844,21 @@ func sheetName(n string) string {
 		}
 		return r
 	}, n)), " ")
-	n = strings.Trim(n, " '")
-	if r := []rune(n); len(r) > 31 {
-		n = strings.Trim(string(r[:31]), " '")
+	n = strings.Trim(cutUnits(strings.Trim(n, " '"), 31), " '")
+	if strings.EqualFold(n, "History") {
+		n += " 1"
 	}
 	return n
+}
+
+// cutUnits cuts words to so many letters as Office counts them: 📊 is two.
+func cutUnits(s string, most int) string {
+	for i, r := range s {
+		if most -= max(utf16.RuneLen(r), 1); most < 0 {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // nameSheets gives every sheet a name Excel takes, each its own.
@@ -854,9 +866,9 @@ func nameSheets(sheets []madeSheet) {
 	taken := map[string]bool{}
 	for i := range sheets {
 		n := firstNonEmpty(sheetName(sheets[i].name), fmt.Sprintf("Sheet%d", i+1))
-		base := []rune(n)
+		base := n
 		for k := 2; taken[strings.ToLower(n)]; k++ {
-			n = strings.TrimSpace(string(base[:min(len(base), 27)])) + " " + strconv.Itoa(k)
+			n = strings.TrimSpace(cutUnits(base, 27)) + " " + strconv.Itoa(k)
 		}
 		taken[strings.ToLower(n)] = true
 		sheets[i].name = n
@@ -972,8 +984,9 @@ func (s *sheetMaker) sheet(sh *madeSheet, open bool) (body string, short bool, e
 				fmt.Fprintf(&b, `<c r="%s"%s%s><f>%s</f>%s</c>`, at, style, t, xmlText(x.file), v)
 			default:
 				text := x.text
-				if utf8.RuneCountInString(text) > sheetTextMax {
-					text, short = string([]rune(text)[:sheetTextMax]), true
+				if len(text) > sheetTextMax {
+					text = cutUnits(text, sheetTextMax)
+					short = short || text != x.text
 				}
 				fmt.Fprintf(&b, `<c r="%s"%s t="s"><v>%d</v></c>`, at, style, s.word(text))
 			}

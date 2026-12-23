@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -64,7 +65,37 @@ var reachesOut = map[string]bool{"WEBSERVICE": true, "IMAGE": true, "RTD": true,
 // spills are functions that give a list, of which a file made here shows the first.
 var spills = map[string]bool{"SORT": true, "SORTBY": true, "FILTER": true, "UNIQUE": true, "SEQUENCE": true, "RANDARRAY": true, "TRANSPOSE": true, "TEXTSPLIT": true, "VSTACK": true, "HSTACK": true, "TAKE": true, "DROP": true, "TOCOL": true, "TOROW": true}
 
-var formulaErrRe = regexp.MustCompile(`^#(?:N/A|DIV/0!|REF!|NAME\?|VALUE!|NUM!|NULL!)`)
+// pointing are functions that may give cells rather than what's in them.
+var pointing = map[string]bool{"INDEX": true, "OFFSET": true, "INDIRECT": true, "CHOOSE": true, "IF": true, "IFS": true, "SWITCH": true, "XLOOKUP": true, "LET": true, "TAKE": true, "DROP": true}
+
+var (
+	formulaErrRe = regexp.MustCompile(`^#(?:N/A|DIV/0!|REF!|NAME\?|VALUE!|NUM!|NULL!)`)
+	openRangeRe  = regexp.MustCompile(`^:\$?[A-Za-z]{1,3}\b`)
+	listWordsRe  = regexp.MustCompile(`"(?:[^"]|"")*"`)
+	listRe       = regexp.MustCompile(`(?i)^\{` + listItem + `(?:[,;]` + listItem + `)*\}`)
+)
+
+const listItem = `\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:E[-+]?\d+)?|TRUE|FALSE|#(?:N/A|DIV/0!|REF!|NAME\?|VALUE!|NUM!|NULL!)|"(?:[^"]|"")*")\s*`
+
+// onlyCells says whether a function's n-th argument, from 1, has to be cells: Excel asks to repair a file where it's
+// something worked out of them.
+func onlyCells(name string, n int) bool {
+	switch name {
+	case "COUNTIF", "COUNTBLANK":
+		return n == 1
+	case "SUMIF", "AVERAGEIF":
+		return n != 2
+	case "COUNTIFS":
+		return n%2 == 1
+	case "SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS":
+		return n == 1 || n%2 == 0
+	case "RANK", "RANK.EQ", "RANK.AVG":
+		return n == 2
+	case "SUBTOTAL":
+		return n > 1
+	}
+	return false
+}
 
 // formulaCheck reads a formula by Excel's rules, and writes it as a file has it.
 type formulaCheck struct {
@@ -74,6 +105,7 @@ type formulaCheck struct {
 	out    strings.Builder
 	sheets *sheetNames
 	comma  byte // what parts its arguments: a comma, or a semicolon as some countries write them
+	cells  bool // what was read last is cells, not something worked out of them
 	odd    []string
 	list   bool // it gives a list
 }
@@ -123,15 +155,20 @@ func (c *formulaCheck) expr() string {
 		return "it goes too deep"
 	}
 	defer func() { c.deep-- }()
+	cells := true
 	for {
 		for c.take("-") || c.take("+") {
 			c.out.WriteByte(c.src[c.i-1])
+			cells = false
 		}
+		c.cells = false
 		if why := c.value(); why != "" {
 			return why
 		}
+		cells = cells && c.cells
 		for c.take("%") {
 			c.out.WriteByte('%')
+			cells = false
 		}
 		op := ""
 		for _, o := range []string{"<>", "<=", ">=", "=", "<", ">", "+", "-", "*", "/", "^", "&", ":"} {
@@ -141,8 +178,10 @@ func (c *formulaCheck) expr() string {
 			}
 		}
 		if op == "" {
+			c.cells = cells
 			return ""
 		}
+		cells = cells && op == ":"
 		c.out.WriteString(op)
 	}
 }
@@ -183,17 +222,26 @@ func (c *formulaCheck) value() string {
 		}
 		return "its quotes aren't closed"
 	case '{':
-		end := strings.IndexByte(rest, '}')
-		if end < 2 || strings.ContainsAny(rest[1:end], "{()") {
-			return "Excel can't read the list in it"
+		list := listRe.FindString(rest)
+		if list == "" {
+			return "a list in curly brackets holds only numbers and words in quotes"
 		}
-		c.out.WriteString(rest[:end+1])
-		c.i += end + 1
+		wide := -1
+		for _, row := range strings.Split(listWordsRe.ReplaceAllString(list, "0"), ";") {
+			n := strings.Count(row, ",")
+			if wide >= 0 && n != wide {
+				return "the rows of the list in it aren't as long as each other"
+			}
+			wide = n
+		}
+		c.out.WriteString(list)
+		c.i += len(list)
 		return ""
 	case '#':
 		if m := formulaErrRe.FindString(rest); m != "" {
 			c.out.WriteString(m)
 			c.i += len(m)
+			c.cells = m == "#REF!" // cells that are gone
 			return ""
 		}
 	}
@@ -206,7 +254,7 @@ func (c *formulaCheck) value() string {
 		after := rest[len(m[0]):]
 		if after == "" || !(after[0] == '_' || after[0] == '.' || after[0] == '!' || after[0] == '[' || after[0] == '|' || after[0] >= '0' && after[0] <= '9' || after[0]|0x20 >= 'a' && after[0]|0x20 <= 'z') {
 			if e := openRangeRe.FindString(after); e != "" { // B2:B is Google's
-				return fmt.Sprintf("Excel can't read `%s` in it: `%s500`, say, or `%s%s` for all of it", m[0]+e, m[0]+e, strings.TrimRight(m[0], "0123456789"), e)
+				return fmt.Sprintf("Excel can't read `%s` in it: `%s500`, say, or `%s%s` for all of it", m[0]+e, m[0]+e, strings.TrimRight(m[0], "$0123456789"), e)
 			}
 			ref := m[0]
 			if name := strings.ReplaceAll(m[1], "''", "'") + m[2]; name != "" {
@@ -219,6 +267,7 @@ func (c *formulaCheck) value() string {
 			}
 			c.out.WriteString(strings.ToUpper(ref))
 			c.i += len(m[0])
+			c.cells = true
 			return ""
 		}
 	}
@@ -238,12 +287,11 @@ func (c *formulaCheck) value() string {
 		}
 		c.out.WriteString(m)
 		c.i += len(m)
+		c.cells = !strings.EqualFold(m, "TRUE") && !strings.EqualFold(m, "FALSE") // a name of some, perhaps
 		return ""
 	}
 	return fmt.Sprintf("Excel can't read `%s` in it", shortLine(rest, 20))
 }
-
-var openRangeRe = regexp.MustCompile(`^:\$?[A-Za-z]{1,3}\b`)
 
 func (c *formulaCheck) call(name string) string {
 	if reachesOut[name] {
@@ -260,6 +308,9 @@ func (c *formulaCheck) call(name string) string {
 				if why := c.expr(); why != "" {
 					return why
 				}
+				if onlyCells(name, n) && !c.cells {
+					return name + " takes only cells there, B2:B9 say, and nothing worked out of them: SUMPRODUCT can do that"
+				}
 			}
 			if c.take(string(c.comma)) {
 				c.out.WriteByte(',')
@@ -275,6 +326,7 @@ func (c *formulaCheck) call(name string) string {
 		}
 	}
 	c.out.WriteByte(')')
+	c.cells = pointing[name]
 	takes, ok := functionTakes[name]
 	switch {
 	case !ok:
@@ -285,6 +337,8 @@ func (c *formulaCheck) call(name string) string {
 		return name + " needs at least " + countOf(takes[0], "argument", "arguments")
 	case takes[1] >= 0 && n > takes[1]:
 		return name + " takes " + countOf(takes[1], "argument", "arguments") + " at most"
+	case n%2 != 0 && (name == "COUNTIFS" || name == "IFS"), n%2 == 0 && slices.Contains([]string{"SUMIFS", "AVERAGEIFS", "MAXIFS", "MINIFS"}, name):
+		return name + " takes its tests in pairs, and one of them has no other half"
 	}
 	return ""
 }

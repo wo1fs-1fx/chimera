@@ -132,3 +132,46 @@ func TestWhatIsSaidOfFormulas(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Excel asks to repair a file with a formula or a name in it that it doesn't take, so none is written: a function that
+// wants cells is given cells, a list holds numbers and words, and a sheet's name is as long as Excel counts it.
+func TestWhatExcelWouldRefuse(t *testing.T) {
+	names := namesOf([]madeSheet{{name: "Sheet1"}, {name: "My Costs"}})
+	const cells = " takes only cells there, B2:B9 say, and nothing worked out of them: SUMPRODUCT can do that"
+	const list, long = "a list in curly brackets holds only numbers and words in quotes", "the rows of the list in it aren't as long as each other"
+	const half = " takes its tests in pairs, and one of them has no other half"
+	for f, why := range map[string]string{
+		"SUMIF(MONTH(A2:A3),1,B2:B3)": "SUMIF" + cells, "SUMIF(A2:A3,1,B2:B3*2)": "SUMIF" + cells, "SUMIF(A2:A3,1,\"x\")": "SUMIF" + cells, "COUNTIF(A2:A3&B2:B3,1)": "COUNTIF" + cells, "COUNTIF(A2:A3*2,2)": "COUNTIF" + cells, "COUNTIF((A2:A3)*2,2)": "COUNTIF" + cells, "COUNTIF(-A2:A3,2)": "COUNTIF" + cells, "COUNTIF(A2:A3%,2)": "COUNTIF" + cells,
+		"COUNTIF({1,2},2)": "COUNTIF" + cells, "COUNTBLANK(A2&\"\")": "COUNTBLANK" + cells, "COUNTIF(TRUE,1)": "COUNTIF" + cells, "COUNTIF(12,1)": "COUNTIF" + cells, "COUNTIF(\"a\",1)": "COUNTIF" + cells, "AVERAGEIF(ABS(A2:A3),\">1\")": "AVERAGEIF" + cells,
+		"COUNTIFS(A2:A3,1,YEAR(B2:B3),2026)": "COUNTIFS" + cells, "SUMIFS(B2:B3*2,A2:A3,1)": "SUMIFS" + cells, "SUMIFS(B2:B3,LEFT(A2:A3,1),\"a\")": "SUMIFS" + cells, "MAXIFS(B2:B3,A2:A3+1,1)": "MAXIFS" + cells, "RANK(1,B2:B3*1)": "RANK" + cells, "SUBTOTAL(9,B2:B3*1)": "SUBTOTAL" + cells, "SUBTOTAL(9,B2:B3,C2+1)": "SUBTOTAL" + cells,
+		"{a,b}": list, "SUM({1,A2})": list, "{1,2+3}": list, "{}": list, "{1,2": list, "{10%}": list, "{1,}": list, "{1,2;3}": long, "{1;2,3}": long, "MATCH(1,{1,\"a,b;c\";2},0)": long,
+		"COUNTIFS(A2:A3,1,B2:B3)": "COUNTIFS" + half, "SUMIFS(B2:B3,A2:A3,1,C2:C3)": "SUMIFS" + half, "MINIFS(B2:B3,A2:A3)": "MINIFS needs at least 3 arguments", "IFS(A2=1,2,A2=2)": "IFS" + half,
+		"SUM(B2:B)": "Excel can't read `B2:B` in it: `B2:B500`, say, or `B:B` for all of it", "SUM('My Costs'!$B$2:$B)": "Excel can't read `'My Costs'!$B$2:$B` in it: `'My Costs'!$B$2:$B500`, say, or `'My Costs'!$B:$B` for all of it",
+	} {
+		if _, _, got := checkFormula(f, names); got != why {
+			t.Errorf("=%s: %q, not %q", f, got, why)
+		}
+	}
+	for _, f := range []string{"SUMIF(A2:A3,1,B2:B3)", "SUMIF('My Costs'!A2:A9,\">=\"&B1,'My Costs'!B2:B9)", "COUNTIF(A:A,A2+1)", "COUNTIF($A$2:$A$9,LEFT(B2,3)&\"*\")", "COUNTIF((A2:A3),1)", "COUNTIF(prices,1)", "COUNTBLANK(2:3)",
+		"COUNTIF(A2:INDEX(A:A,9),1)", "COUNTIF(OFFSET(A2,0,0,3,1),1)", "COUNTIF(IF(B1=1,A2:A3,C2:C3),1)", "COUNTIF(#REF!,1)", "SUMIFS(B2:B3,A2:A3,\"a\",C2:C3,\">\"&TODAY()-7)", "COUNTIFS(A2:A3,1,B2:B3,2)", "AVERAGEIFS(B2:B3,A2:A3,1)",
+		"RANK(B2*1,B2:B9,1)", "SUBTOTAL(9,B2:B3,C2:C3)", "SUM(A2:A3*2)", "IFS(A2=1,2,TRUE,3)", "SUM(COUNTIF(A2:A9,{\"Rent (flat)\",\"Food\"}))", "{1,2;3,4}", "{-1.5,\"a;b\",TRUE,#N/A,1E+3}", "SUM(B2:B9)", "SUM(B:B)", "SWITCH(A2,1,\"a\",\"b\")"} {
+		if got, _, why := checkFormula(f, names); why != "" || got != f && got != "_xlfn."+f && !strings.Contains(f, "My") && !strings.Contains(f, "SUMIFS") {
+			t.Errorf("=%s: %q %s", f, got, why)
+		}
+	}
+
+	sheets := []madeSheet{{name: "📊 Sales by region and month 202"}, {name: "📊 Sales by region and month 2026"}, {name: "history"}, {name: strings.Repeat("a", 40)}, {name: strings.Repeat("a", 31)}, {name: "Sales: May"}}
+	nameSheets(sheets)
+	for i, want := range []string{"📊 Sales by region and month 20", "📊 Sales by region and mont 2", "history 1", strings.Repeat("a", 31), strings.Repeat("a", 27) + " 2", "Sales May"} {
+		if sheets[i].name != want {
+			t.Errorf("sheet %d is called %q, not %q", i+1, sheets[i].name, want)
+		}
+	}
+	if k, ok := namesOf(sheets).find("History"); !ok || k != 2 {
+		t.Error("a formula doesn't find the sheet it names")
+	}
+	d := madeOf(t, ".xlsx", "Words\n"+strings.Repeat("a", 32_766)+"📊\n"+strings.Repeat("é", 32_767)+"\n", "")
+	if s := partIn(t, d.data, "xl/sharedStrings.xml"); strings.Contains(s, "📊") || !strings.Contains(s, "<t>"+strings.Repeat("a", 32_766)+"</t>") || !strings.Contains(s, "<t>"+strings.Repeat("é", 32_767)+"</t>") || !strings.Contains(strings.Join(d.notes, " "), "A cell holds 32,767 letters at most") {
+		t.Errorf("a cell of too many letters: %v", d.notes)
+	}
+}
