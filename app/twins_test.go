@@ -542,6 +542,9 @@ func TestWhatRemusIsGiven(t *testing.T) {
 	if p := twinPieceOf("```html\n" + strings.Replace(page, "step(1);", strings.Repeat("a", 600), 200) + "\n```"); !p.empty() {
 		t.Errorf("one that's too long: %d characters", p.size())
 	}
+	if p := twinPieceOf("Here are two:\n\n![Heat (1995 film)](picture) **Heat**, long and cold.\n\n" + strings.Repeat("Watch it on a big screen, late. ", 40)); strings.Contains(p.text, "](picture)") || !strings.Contains(p.text, "**Heat**, long") {
+		t.Errorf("a picture's place: %q", p.text)
+	}
 	py := "```python\n" + strings.Repeat("print(1)\n", 9) + "```\n"
 	if p := twinPieceOf(py + "and\n" + py); len(p.files) != 2 || p.files[1].Name != "code 2" || p.page {
 		t.Errorf("two scripts: %+v", p.files)
@@ -844,17 +847,22 @@ func TestStoppingTheTwoInAReplyWithTools(t *testing.T) {
 func TestWhatRemusIsToldOfTheChat(t *testing.T) {
 	s := &Session{Messages: []SessionMessage{
 		{Role: "user", Content: "How long does the boat take?"}, {Role: "assistant", Content: "Two hours, with a stop."},
-		{Role: "user", Content: "And back?", TimeLine: "[Chimera: it's Monday.]", DocsLine: "[1] The boat goes back at six."}, {Role: "assistant", GenID: "g", Content: "…"},
+		{Role: "user", Content: "And back?", TimeLine: "[Chimera: it's Monday.]", DocsLine: "[1] The boat goes back at six.", Attached: []AttachedFile{{Path: "boat/f00.webp", Made: "turntable"}, {Path: "times.png"}, {Path: "map.png"}}},
+		{Role: "assistant", GenID: "g", Content: "…"},
 		{Role: "user", Content: "later"}}}
 	asked, near := twinAsked(s, "g", true)
-	if !strings.Contains(asked, "How long does the boat take?") || !strings.HasSuffix(asked, "And back?") || strings.Contains(asked, "later") {
+	if asked != "And back?" { // an answer in words is to the newest message
 		t.Errorf("asked: %q", asked)
+	}
+	if !strings.Contains(near, "came with 2 files you aren't shown, times.png among them:") || !strings.Contains(near, "is what this answer is to):\nHow long does the boat take?") || strings.Contains(near, "later") {
+		t.Errorf("near: %q", near)
 	}
 	if !strings.HasPrefix(near, "[Chimera: it's Monday.]") || !strings.Contains(near, "The answer was given this to go by:\n[1] The boat goes back at six.") || !strings.Contains(near, "The answer before this one, which the last request is about:\n```\nTwo hours, with a stop.\n```") {
 		t.Errorf("near: %q", near)
 	}
-	if _, near = twinAsked(s, "g", false); near != "[Chimera: it's Monday.]" {
-		t.Errorf("of code, only the time: %q", near)
+	asked, near = twinAsked(s, "g", false) // work is made over the whole chat
+	if !strings.HasPrefix(asked, "How long does the boat take?") || !strings.HasSuffix(asked, "And back?") || !strings.HasPrefix(near, "[Chimera: it's Monday.]") || strings.Contains(near, "goes back at six") || strings.Contains(near, "Two hours") {
+		t.Errorf("of code: %q, %q", asked, near)
 	}
 	s.Messages[2].Content = strings.Repeat("And how long does it take back? ", 20)
 	if _, near = twinAsked(s, "g", true); strings.Contains(near, "The answer before") {

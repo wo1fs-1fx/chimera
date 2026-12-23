@@ -145,7 +145,8 @@ func twinPieceOf(content string) twinPiece {
 		}
 		if lines < twinCode {
 			p.files = nil
-			if words := strings.TrimSpace(content); len(words) >= twinWords {
+			// Without the names of the pictures Chimera shows there, which would read as something left out.
+			if words := strings.TrimSpace(picAskRe.ReplaceAllString(content, "")); len(words) >= twinWords {
 				p.text = words
 			}
 		}
@@ -408,9 +409,10 @@ func (t *twins) remusReads(ctx context.Context, p twinPiece, once twinOnce) (fin
 	return finds, "", ""
 }
 
-// twinAsked is what the person asked for in a chat, up to the reply gen writes, and what its message went with
-// that the answer had to go by: the time on their computer, passages from their documents and the web, and, when
-// the message is short and the answer is in words, the reply before it.
+// twinAsked is what the person asked for in a chat, up to the reply gen writes, and what else its answer had to go
+// by. Work is made over a whole chat, so all they said counts. An answer in words is to their newest message: what
+// they said before is told apart, as are passages from their documents and the web and, for a short message, the reply
+// before it.
 func twinAsked(s *Session, genID string, words bool) (asked, near string) {
 	at := slices.IndexFunc(s.Messages, func(m SessionMessage) bool { return m.GenID == genID && m.Role == "assistant" })
 	if at < 0 {
@@ -418,6 +420,12 @@ func twinAsked(s *Session, genID string, words bool) (asked, near string) {
 	}
 	msgs := s.Messages[:at]
 	asked = strings.TrimSpace(personsWords(msgs, SessionMessage{}))
+	short := func(s string, most int) string {
+		if len(s) > most {
+			return strings.ToValidUTF8(s[:most], "") + "…"
+		}
+		return s
+	}
 	var b strings.Builder
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
@@ -427,18 +435,24 @@ func twinAsked(s *Session, genID string, words bool) (asked, near string) {
 		if m.TimeLine != "" {
 			b.WriteString(m.TimeLine)
 		}
-		if words && m.DocsLine != "" {
-			line := m.DocsLine
-			if len(line) > twinMost/8 {
-				line = strings.ToValidUTF8(line[:twinMost/8], "") + "…"
+		theirs := slices.DeleteFunc(slices.Clone(m.Attached), func(f AttachedFile) bool { return f.Made != "" })
+		if n := len(theirs); n > 0 {
+			b.WriteString("\n\nTheir message came with " + plural(n, "file") + " you aren't shown, " + short(theirs[0].Path, 80) + map[bool]string{true: " among them", false: ""}[n > 1] +
+				": something isn't wrong only because you can't see where it's from.")
+		}
+		if words {
+			if m.By == "" && strings.TrimSpace(m.Content) != "" {
+				asked = strings.TrimSpace(m.Content)
 			}
-			b.WriteString("\n\nThe answer was given this to go by:\n" + line)
+			if before := strings.TrimSpace(personsWords(msgs[:i], SessionMessage{})); before != "" {
+				b.WriteString("\n\nEarlier in the same chat they had said (only the request above is what this answer is to):\n" + short(before, 2000))
+			}
+		}
+		if words && m.DocsLine != "" {
+			b.WriteString("\n\nThe answer was given this to go by:\n" + short(m.DocsLine, twinMost/8))
 		}
 		if words && len(m.Content) < 400 && i > 0 && msgs[i-1].Role == "assistant" && msgs[i-1].Content != "" {
-			was := msgs[i-1].Content
-			if len(was) > twinMost/12 {
-				was = strings.ToValidUTF8(was[:twinMost/12], "") + "…"
-			}
+			was := short(msgs[i-1].Content, twinMost/12)
 			fence := tickFence(was)
 			b.WriteString("\n\nThe answer before this one, which the last request is about:\n" + fence + "\n" + was + "\n" + fence)
 		}

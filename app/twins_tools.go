@@ -33,7 +33,7 @@ func twinLine(finds []twinFind, files bool) string {
 	if files {
 		s += " with your tools, in as few changes as that takes, see that it works, and leave the rest. Then give your answer again, whole"
 	} else {
-		s += " and leave the rest as it is: give your whole answer again with that put right"
+		s += ", leave the rest as it is, and give your whole answer again"
 	}
 	return s + twinOnlyNew + " If he's wrong about all of it, give your answer again as it was.]"
 }
@@ -181,7 +181,7 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 			t = &twins{began: time.Now(), work: TwinWork{Romulus: who, Remus: who},
 				show: func(w TwinWork) { gen.emit(genEvent{Type: "twins", Twins: &w}) },
 				say:  func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }}
-			t.asked, t.near = twinAsked(sess, gen.id, true)
+			t.asked, t.near = twinAsked(sess, gen.id, p.text != "" && len(rels) == 0)
 			t.near = strings.TrimSpace(t.near + "\n\n(The one who wrote it had tools: what it read or looked up isn't shown to you, so something isn't wrong only because you can't see where it's from.)")
 		}
 		goOn := func(line string) string {
