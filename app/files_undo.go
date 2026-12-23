@@ -151,6 +151,9 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 		}
 	}
 	slices.Reverse(out.Not)
+	if out.Back == 0 && len(out.Not) > 0 { // nothing was, so it can be tried again once what's in the way has gone
+		return out, nil
+	}
 	list[i].Gone = time.Now()
 	b, err := json.Marshal(list)
 	if err == nil {

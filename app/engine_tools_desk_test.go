@@ -767,8 +767,8 @@ func TestAToolMayAskOnceForManyPaths(t *testing.T) {
 		t.Fatalf("they need %v; asked %d, kept %d", got, len(b.asks), len(b.kept()))
 	}
 	if runtime.GOOS != "windows" {
-		if _, err := b.ts.reach(context.Background(), "/", wants{kind: "change", dir: true, ask: gather}); err == nil {
-			t.Fatal("the top of the disk to change")
+		if _, err := b.ts.reach(context.Background(), "/", wants{kind: "change", dir: true, ask: gather}); err == nil || err.Error() != "`/` is a whole disk, which is too much at once. Name one folder on it." {
+			t.Fatalf("the top of the disk to change: %v", err)
 		}
 	}
 }

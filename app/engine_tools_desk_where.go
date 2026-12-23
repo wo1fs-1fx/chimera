@@ -748,6 +748,9 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		if why := ts.closed(real, change); why != "" {
 			return pl, ts.staysClosed(name, why, change)
 		}
+		if change && filepath.Dir(real) == real {
+			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
+		}
 		if change && topOfDisk(real) {
 			return pl, &noReach{fmt.Sprintf("`%s` would be at the top of the disk, where nothing is written. A path in this chat's folder has no / in front: `%s`.", name, strings.TrimLeft(name, "/")), "it's at the top of the disk"}
 		}
