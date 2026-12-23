@@ -265,14 +265,14 @@ func TestReadFileReadsAPDF(t *testing.T) {
 		t.Errorf("stopped: %q (%s)", res, shown)
 	}
 
-	// The reader runs in the scripts' sandbox, on a link to the PDF in a folder of its own.
+	// The reader runs in the scripts' sandbox, on a copy of the PDF in a folder of its own.
 	cmd, dir, done, err := pdfCommand(context.Background(), "/bin/echo", "read", filepath.Join(folder, "spec.pdf"), "1", "0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a1, _ := os.Stat(filepath.Join(dir, "in.pdf"))
-	a2, _ := os.Stat(filepath.Join(folder, "spec.pdf"))
-	if filepath.Base(cmd.Path) != "sandbox-exec" || !slices.Contains(cmd.Args, filepath.Join(dir, "in.pdf")) || !os.SameFile(a1, a2) {
+	a1, _ := os.ReadFile(filepath.Join(dir, "in.pdf"))
+	a2, _ := os.ReadFile(filepath.Join(folder, "spec.pdf"))
+	if filepath.Base(cmd.Path) != "sandbox-exec" || !slices.Contains(cmd.Args, filepath.Join(dir, "in.pdf")) || len(a1) == 0 || string(a1) != string(a2) {
 		t.Errorf("the reader's command: %v", cmd.Args)
 	}
 	done()

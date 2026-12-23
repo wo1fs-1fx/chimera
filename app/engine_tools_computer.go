@@ -659,7 +659,7 @@ func (ts *toolSet) keepPicture(png []byte, name string) (string, error) {
 	for n := 1; n < 10_000; n++ {
 		rel := fmt.Sprintf("%s-%d.png", name, n)
 		if dst := filepath.Join(root, rel); !fileOrDir(dst) {
-			if err := writeSaved(dst, png, 0o644); err != nil {
+			if err := writeReal(dst, png, 0o644); err != nil {
 				return "", errors.New(osWords(err))
 			}
 			ts.left(rel, png)

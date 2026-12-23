@@ -203,7 +203,7 @@ func joinWaves(ins []string, from, till float64, out string) error {
 	var first waveOf
 	total := int64(0)
 	for i, in := range ins {
-		f, err := os.Open(in)
+		f, err := openFile(in)
 		if err != nil {
 			return err
 		}

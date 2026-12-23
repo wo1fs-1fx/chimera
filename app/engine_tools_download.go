@@ -611,17 +611,29 @@ func moveInto(from, dst string) error {
 	if err := os.Chmod(from, 0o644); err != nil {
 		return err
 	}
-	if err := os.Link(from, dst); err == nil { // a link fails where the name is taken, which a rename would write over
-		return os.Remove(from)
-	} else if fileOrDir(dst) {
-		return errors.New("a file of that name came there meanwhile")
+	to, err := holdFolder(filepath.Dir(dst))
+	if err != nil {
+		return err
 	}
-	in, err := os.Open(from) // another disk
+	defer to.close()
+	at, err := heldAsItIs(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	name := filepath.Base(dst)
+	err = at.put(filepath.Base(from), to, name)
+	if errors.Is(err, fs.ErrExist) {
+		return errors.New("a file of that name came there meanwhile")
+	} else if !otherDisk(err) {
+		return err
+	}
+	in, err := at.open(filepath.Base(from))
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	out, err := to.create(name, 0o644)
 	if err != nil {
 		return err
 	}
@@ -630,7 +642,7 @@ func moveInto(from, dst string) error {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(dst)
+		_ = to.remove(name)
 	}
 	return err
 }

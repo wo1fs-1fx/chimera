@@ -307,7 +307,7 @@ func (c *converting) chromeDraws(i int, out, kind string, w int) error {
 	}
 	src := baseName(in)
 	if c.src[i].x.Format == "SVG" && c.src[i].size <= 20<<20 { // one with a page's words in it can only be drawn from here
-		b, err := os.ReadFile(in)
+		b, err := readFile(in)
 		if err != nil {
 			return err
 		}
@@ -566,7 +566,7 @@ func (c *converting) smallerGIF(out string) error {
 	if c.width == 0 {
 		return errors.New("nothing about it would change: give a width for a smaller one, or another ending")
 	}
-	f, err := os.Open(c.src[0].full)
+	f, err := openFile(c.src[0].full)
 	if err != nil {
 		return err
 	}
@@ -666,7 +666,7 @@ type picPage struct {
 func (c *converting) picPage(i int) (p picPage, err error) {
 	s := &c.src[i]
 	if s.x.Format == "JPEG" && c.turnedBy(i) < 2 && c.width == 0 && s.size <= docMadeMax/4 { // as it is
-		if data, err := os.ReadFile(s.full); err == nil {
+		if data, err := readFile(s.full); err == nil {
 			if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err == nil && (cfg.ColorModel == color.YCbCrModel || cfg.ColorModel == color.GrayModel) {
 				return picPage{data, cfg.Width, cfg.Height, cfg.ColorModel == color.GrayModel}, nil
 			}

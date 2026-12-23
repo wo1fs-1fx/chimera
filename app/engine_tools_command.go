@@ -919,6 +919,8 @@ func (l folderLook) since(was folderLook) folderChanges {
 	return c
 }
 
+const noFilesChanged = "No files changed."
+
 func (c folderChanges) any() bool { return len(c.added)+len(c.changed)+len(c.deleted) > 0 }
 
 // words is the line on them for the model.
@@ -927,7 +929,7 @@ func (c folderChanges) words() string {
 		if !c.sure {
 			return "The folder holds too much to say which files changed."
 		}
-		return "No files changed."
+		return noFilesChanged
 	}
 	left := commandChanged
 	list := func(what string, names []string) string {

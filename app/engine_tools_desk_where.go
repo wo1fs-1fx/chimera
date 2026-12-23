@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -51,6 +52,7 @@ type wants struct {
 	dir   bool   // the path may be a folder (without it a folder is refused, where a yes to a file alone would give all of it)
 	names bool   // names are enough (list_files), which is all the home folder gives
 	make  bool   // it may be new (write_file)
+	into  bool   // something is put into it, and nothing else in it changes: a whole disk will do
 	// ask has the yes a path needs: nil, by asking the person now (allow). A tool that asks once for many paths
 	// gathers here what they need, asks its own question, and keeps what it then did with did.
 	ask func(need Grant, ask Ask) (how string, err error)
@@ -434,10 +436,8 @@ func (ts *toolSet) closed(full string, change bool) string {
 	if in := ts.shut().in(f); len(in) > 0 {
 		return in[0].what + " are kept there"
 	}
-	for _, part := range strings.Split(filepath.ToSlash(f), "/") {
-		if closedFile.MatchString(part) && !sampleEnv.MatchString(part) {
-			return "such a file holds keys or passwords"
-		}
+	if keyName(f) {
+		return keysThere
 	}
 	if !change {
 		return ""
@@ -449,6 +449,15 @@ func (ts *toolSet) closed(full string, change bool) string {
 		return "`" + part + "` is hidden, and what programs and the computer itself start from is kept in such files"
 	}
 	return ""
+}
+
+const keysThere = "such a file holds keys or passwords"
+
+// keyName says whether a name on a path is one of a file that holds keys or passwords.
+func keyName(p string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(p), "/"), func(part string) bool {
+		return closedFile.MatchString(part) && !sampleEnv.MatchString(part)
+	})
 }
 
 // foldPath is a path as the closed places are held against it. On a Mac's and a Windows PC's disk capitals and
@@ -665,31 +674,51 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 
 // sameInside finds a path in the chat's folder whose names differ only in how they're written (foldName).
 func (ts *toolSet) sameInside(rel string) (string, bool) {
-	root, err := filepath.EvalSymlinks(ts.folder)
-	if err != nil || rel == "" || strings.Contains("/"+rel, "/.") {
+	root := ts.own()
+	if root == "" || rel == "" || strings.Contains("/"+rel, "/.") {
 		return "", false
 	}
-	full, ok := sameBelow(root, strings.Split(rel, "/"))
+	full, ok := sameBelow(root, strings.Split(rel, "/"), true)
 	if !ok {
 		return "", false
 	}
 	return relIn(root, full), true
 }
 
+// own is the chat's folder where it really is, as the disk writes it ("" when it isn't there): the person may have
+// given it in other letters, or by a link. It's looked at once a call.
+func (ts *toolSet) own() string {
+	if ts.ownOf != ts.folder || ts.folder == "" {
+		ts.ownOf, ts.ownReal = ts.folder, ""
+		if real, missing := realPath(ts.folder); ts.folder != "" && len(missing) == 0 {
+			ts.ownReal = real
+		}
+	}
+	return ts.ownReal
+}
+
 // closedHere is closed for a place in the chat's folder, for a chat whose folder holds one of the private
 // places (the home folder itself, say).
 func (ts *toolSet) closedHere(full string) string {
-	folder, err := filepath.EvalSymlinks(ts.folder)
-	if err != nil {
-		folder = ts.folder
-	}
-	own := foldPath(folder)
+	own := foldPath(firstNonEmpty(ts.own(), ts.folder))
 	for _, p := range ts.shut().in(foldPath(full)) {
 		if !closeIn(p.path, own) { // a chat's folder in one of them is the chat's own
 			return p.what + " are kept there"
 		}
 	}
 	return ""
+}
+
+// shutsTo is why something a walk comes to stays closed: in the chat's own folder, wherever that is, only a private
+// place in it does, and a file that holds keys by its name.
+func (ts *toolSet) shutsTo(full string) string {
+	if own := ts.own(); own == "" || !inDirFold(own, full) {
+		return ts.closed(full, false)
+	}
+	if why := ts.closedHere(full); why != "" || !keyName(filepath.Base(full)) {
+		return why
+	}
+	return keysThere
 }
 
 // keepOut says whether a walk stays out of a folder: a closed place. In the chat's own folder there's one only when
@@ -700,7 +729,7 @@ func (ts *toolSet) keepOut(p string, outside bool) bool {
 	}
 	if ts.shutInside == nil {
 		holds := false
-		if own, err := filepath.EvalSymlinks(ts.folder); err == nil && ts.set >= toolSetDesk {
+		if own := ts.own(); own != "" && ts.set >= toolSetDesk {
 			holds = holdsHome(own) || diskTop(own) || ts.holdsShut(own) != ""
 		}
 		ts.shutInside = &holds
@@ -791,7 +820,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: every disk is in it. Name a folder on one of them.", name), "that's every disk"}
 		case w.dir && isDir && whole:
 			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Call it again with one folder in it, like \"~/Documents\".", name), "that's the whole home folder"}
-		case w.dir && isDir && change && disk:
+		case w.dir && isDir && change && disk && !w.into:
 			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		case (whole || disk) && folder != real:
 			need.What = real // a file right in the home folder or at a disk's top: it alone
@@ -816,6 +845,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			full = again
 			continue
 		}
+		ts.worksIn(real)
 		if w.ask == nil { // a tool that gathers its yeses first opens what it needs itself, once it has them
 			there := real
 			for range missing {
@@ -837,7 +867,8 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		}
 		// Not there by that name: there by one that looks the same?
 		have := strings.TrimSuffix(real, string(filepath.Separator)+filepath.Join(missing...))
-		if f, ok := sameBelow(have, missing); ok {
+		look := w.ask == nil || !macMayAsk(have) // the names there can wait for the person's yes, before macOS asks about them
+		if f, ok := sameBelow(have, missing, look); ok {
 			full = f
 			continue
 		}
@@ -846,7 +877,8 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			return pl, nil
 		}
 		msg := fmt.Sprintf("There's no `%s`.", name)
-		if _, err := os.ReadDir(have); err != nil {
+		if !look {
+		} else if _, err := readDir(have); err != nil {
 			msg = fmt.Sprintf("`%s` can't be looked in: %s.%s", tellPath(have), osWords(err), macDoor(have, err))
 		} else {
 			msg += ts.nearHere(ctx, have, filepath.Base(real), tellPath)
@@ -854,6 +886,25 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		return pl, &noReach{msg, "it isn't there"}
 	}
 	return place{name: tellPath(full), outside: true}, &noReach{fmt.Sprintf("`%s` can't be opened: its links lead round in a circle.", tellPath(full)), "its links lead round in a circle"}
+}
+
+// atWork has what a call opens be where its path says (files_held.go), in the chat's folder and in each place it
+// reaches past that (worksIn), until it's over.
+func (ts *toolSet) atWork() (over func()) {
+	ts.ownOf = "" // the folder may have been moved since the call before
+	ts.worksIn(ts.own())
+	return func() {
+		for _, done := range ts.worked {
+			done()
+		}
+		ts.worked = nil
+	}
+}
+
+func (ts *toolSet) worksIn(full string) {
+	if full != "" {
+		ts.worked = append(ts.worked, workIn(full))
+	}
 }
 
 // wasReached keeps a place for the call's line in actions.jsonl (run), and that pages wait for a click from now
@@ -903,6 +954,7 @@ func (ts *toolSet) opens(ctx context.Context, full string) error {
 	go func() {
 		defer close(done)
 		open(full)
+		macAnswered.Store(macAsksAbout(full), true)
 	}()
 	soon := time.NewTimer(opensSoon)
 	defer soon.Stop()
@@ -1130,16 +1182,38 @@ var (
 )
 
 // macAsksToo says whether macOS puts a question of its own before a program opens this folder.
-func macAsksToo(full string) bool {
+func macAsksToo(full string) bool { return macAsksAbout(full) != "" }
+
+// macAsksAbout is the folder that question is about ("" for none).
+func macAsksAbout(full string) string {
 	if runtime.GOOS != "darwin" {
-		return false
+		return ""
 	}
 	for _, d := range []string{"Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"} {
-		if inDirFold(filepath.Join(homeReal(), d), full) {
-			return true
+		if d = filepath.Join(homeReal(), d); inDirFold(d, full) {
+			return foldPath(d)
 		}
 	}
-	return holdsHome(full) || inDir("/Volumes", full)
+	if disk, _, _ := strings.Cut(strings.TrimPrefix(full, "/Volumes/"), "/"); inDir("/Volumes", full) && disk != "" {
+		return foldPath("/Volumes/" + disk)
+	}
+	if holdsHome(full) {
+		return foldPath(full)
+	}
+	return ""
+}
+
+// macAnswered are the folders macOS has asked about, or had no need to: it asks once.
+var macAnswered sync.Map
+
+// macMayAsk says whether macOS may still ask when something there is opened. Chimera's own question comes first then.
+func macMayAsk(full string) bool {
+	about := macAsksAbout(full)
+	if about == "" {
+		return false
+	}
+	_, asked := macAnswered.Load(about)
+	return !asked
 }
 
 // ---------- finding what isn't where it was looked for ----------
@@ -1180,7 +1254,7 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 				}
 				until = until.Add(time.Since(t))
 			}
-			entries, _ := os.ReadDir(dir)
+			entries, _ := readDir(dir)
 			for _, e := range entries {
 				if n++; n > walkNamesMax || n%256 == 0 && (time.Now().After(until) || ctx.Err() != nil) {
 					return true
@@ -1189,7 +1263,7 @@ func (ts *toolSet) walkNames(ctx context.Context, root string, most time.Duratio
 					continue
 				}
 				full := filepath.Join(dir, e.Name())
-				if e.IsDir() && ts.closed(full, false) != "" {
+				if e.IsDir() && ts.shutsTo(full) != "" {
 					continue
 				}
 				if !visit(full, e) {

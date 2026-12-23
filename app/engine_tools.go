@@ -503,6 +503,9 @@ type toolSet struct {
 	room       int
 	now        string
 	reached    []place
+	worked     []func() // the places the call that runs works in, to let go of (atWork)
+	ownOf      string   // the chat's folder that ownReal is of (own)
+	ownReal    string
 	refused    []Grant
 	shutNow    *shutPlaces
 	opened     bool  // the chat's folder was opened in this reply (openFolder)
@@ -704,6 +707,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	defer ts.atWork()()
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}
@@ -1032,7 +1036,7 @@ func nearNames(folder, rel string) []string {
 	if err != nil {
 		return nil
 	}
-	entries, err := os.ReadDir(full)
+	entries, err := readDir(full)
 	if err != nil {
 		return nil
 	}
@@ -1152,7 +1156,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	// countIn counts the files a folder holds, all the way down (hidden ones left out).
 	countIn := func(dirFull string) (int, int64, bool) {
 		n, size, more := 0, int64(0), false
-		_ = filepath.WalkDir(dirFull, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(dirFull, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -1181,7 +1185,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	a.Recursive = a.Recursive && flexBool(!pl.names) // its folders aren't looked in: their names are what there is to list
 	if a.Recursive {
-		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || p == full {
 				return nil
 			}
@@ -1215,7 +1219,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 			return nil
 		})
 	} else {
-		entries, err := os.ReadDir(full)
+		entries, err := readDir(full)
 		if err != nil {
 			return fmt.Sprintf("%s can't be listed: %s.%s", shownPath(rel, true), osWords(err), macDoor(full, err)), "Couldn't list " + shownPath(rel, true) + ": " + osWords(err), true
 		}
@@ -1485,7 +1489,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		}
 		return msg, "Couldn't read `" + rel + "`: it isn't text", true
 	default:
-		f, err := os.Open(full)
+		f, err := openFile(full)
 		if err != nil {
 			return fmt.Sprintf("`%s` can't be opened: %s.%s", rel, osWords(err), macDoor(full, err)), "Couldn't read `" + rel + "`: " + osWords(err), true
 		}
@@ -1732,7 +1736,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if !looksText(head) {
 			return
 		}
-		f, err := os.Open(p)
+		f, err := openFile(p)
 		if err != nil {
 			return
 		}
@@ -1768,7 +1772,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		} else if desk {
 			named = nameSearch(text)
 		}
-		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
+		_ = walkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

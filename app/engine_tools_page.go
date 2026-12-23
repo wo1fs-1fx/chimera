@@ -485,7 +485,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	var html []byte
 	if served == nil {
-		if html, err = os.ReadFile(full); err != nil {
+		if html, err = readFile(full); err != nil {
 			return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't check " + shown, true
 		}
 	}

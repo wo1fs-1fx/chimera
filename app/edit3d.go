@@ -1069,7 +1069,7 @@ func (e *Edit3D) write(ed *edit3dEdit, dataFor func(t *edit3dTarget) []byte, for
 			if root, err = filepath.EvalSymlinks(sess.Folder); err != nil {
 				err = errors.New("the chat's folder isn't there now")
 			} else if p.full, err = saveTarget(root, t.Rel, true); err == nil {
-				p.now, _ = os.ReadFile(p.full)
+				p.now, _ = readReal(p.full)
 			}
 		case "reply":
 			if sess == nil {
@@ -1123,7 +1123,7 @@ func (e *Edit3D) write(ed *edit3dEdit, dataFor func(t *edit3dTarget) []byte, for
 			if st, err := os.Stat(p.full); err == nil {
 				mode = st.Mode().Perm()
 			}
-			if err := writeSaved(p.full, data, mode); err != nil {
+			if err := writeReal(p.full, data, mode); err != nil {
 				out.Conflicts = append(out.Conflicts, edit3dConflict{t.Label, err.Error()})
 				continue
 			}

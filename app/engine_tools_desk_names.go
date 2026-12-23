@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -107,7 +108,7 @@ func foldName(s string) string {
 // sameName finds the one name in a folder that's want but for how it's written ("" when there's none, or more
 // than one).
 func sameName(dir, want string) string {
-	entries, err := os.ReadDir(dir)
+	entries, err := readDir(dir)
 	if err != nil {
 		return ""
 	}
@@ -127,19 +128,29 @@ func sameName(dir, want string) string {
 	return got
 }
 
+// asMacWrites are a name's most likely other spellings, which can be tried without looking at a folder's names: macOS
+// has a narrow space before a screenshot's AM or PM, and a keyboard curls an apostrophe.
+func asMacWrites(name string) []string {
+	time, curl := strings.NewReplacer(" AM", "\u202fAM", " PM", "\u202fPM"), strings.NewReplacer("'", "\u2019")
+	return []string{time.Replace(name), curl.Replace(name), curl.Replace(time.Replace(name))}
+}
+
 // sameBelow finds parts, one in the other, below a folder that's there, each by its name or by one that's the
-// same but for how it's written. false: one of them isn't there.
-func sameBelow(dir string, parts []string) (string, bool) {
+// same but for how it's written. false: one of them isn't there. look: the names in the folders may be looked at.
+func sameBelow(dir string, parts []string, look bool) (string, bool) {
+	there := func(p string) bool { _, err := os.Lstat(filepath.Join(dir, p)); return err == nil }
 	for _, p := range parts {
-		next := filepath.Join(dir, p)
-		if _, err := os.Lstat(next); err != nil {
-			n := sameName(dir, p)
-			if n == "" {
+		if !there(p) {
+			names := asMacWrites(p)
+			if i := slices.IndexFunc(names, there); i >= 0 {
+				p = names[i]
+			} else if !look {
+				return "", false
+			} else if p = sameName(dir, p); p == "" {
 				return "", false
 			}
-			next = filepath.Join(dir, n)
 		}
-		dir = next
+		dir = filepath.Join(dir, p)
 	}
 	return dir, true
 }

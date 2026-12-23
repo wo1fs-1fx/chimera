@@ -184,8 +184,8 @@ func pdfErr(err error, stderr string) error {
 	return errors.New(why)
 }
 
-// pdfCommand is the helper's command for a PDF: in the scripts' sandbox, on a link to the PDF (or
-// a copy, from another volume) in a folder of its own, where it may write (dir). done removes it.
+// pdfCommand is the helper's command for a PDF: in the scripts' sandbox, on a copy of the PDF in a folder of its
+// own, where it may write (dir). done removes it.
 func pdfCommand(ctx context.Context, tool, mode, file string, args ...string) (cmd *exec.Cmd, dir string, done func(), err error) {
 	dir, err = os.MkdirTemp("", "chimera-pdf-*")
 	if err != nil {
@@ -193,11 +193,9 @@ func pdfCommand(ctx context.Context, tool, mode, file string, args ...string) (c
 	}
 	done = func() { _ = os.RemoveAll(dir) }
 	in := filepath.Join(dir, "in.pdf")
-	if os.Link(file, in) != nil {
-		if err := copyFile(file, in); err != nil {
-			done()
-			return nil, "", nil, err
-		}
+	if err := ownCopy(ctx, file, in); err != nil {
+		done()
+		return nil, "", nil, err
 	}
 	all := append([]string{mode, in}, args...)
 	argv, _, ok := sandboxedWith(tool, all, dir)

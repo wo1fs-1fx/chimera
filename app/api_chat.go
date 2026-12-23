@@ -650,7 +650,7 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	f, err := os.Open(full)
+	f, err := openReal(full)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return

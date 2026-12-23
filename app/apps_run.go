@@ -883,7 +883,12 @@ func putNew(root, rel, from string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		place, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // never over another file
+		in, err := holdFolder(filepath.Dir(dst))
+		if err != nil {
+			return "", errors.New(osWords(err))
+		}
+		defer in.close()
+		place, err := in.create(filepath.Base(dst), 0o644) // never over another file
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -895,7 +900,7 @@ func putNew(root, rel, from string) (string, error) {
 			err = e
 		}
 		if err != nil {
-			_ = os.Remove(dst)
+			_ = in.remove(filepath.Base(dst))
 			return "", errors.New(osWords(err))
 		}
 		return name, nil

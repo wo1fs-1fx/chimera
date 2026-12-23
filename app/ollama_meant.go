@@ -100,7 +100,7 @@ func (ts *toolSet) meansHere(place string, list bool) bool {
 	if !hereAsk.MatchString(ts.newest) && (!list || wholeAsk.MatchString(ts.newest)) {
 		return false
 	}
-	entries, err := os.ReadDir(ts.folder)
+	entries, err := readDir(ts.own())
 	return err == nil && slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return !strings.HasPrefix(e.Name(), ".") })
 }
 
@@ -306,7 +306,7 @@ func (ts *toolSet) filesHere(ctx context.Context) []string {
 	}
 	var out []string
 	met := 0
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = walkDir(root, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
@@ -321,7 +321,7 @@ func (ts *toolSet) filesHere(ctx context.Context) []string {
 		if met++; met > 10*nearFiles || len(out) > nearFiles {
 			return fs.SkipAll
 		}
-		if d.Type().IsRegular() && ts.closed(p, false) == "" {
+		if d.Type().IsRegular() && ts.shutsTo(p) == "" {
 			out = append(out, "`"+relIn(root, p)+"`")
 		}
 		return nil

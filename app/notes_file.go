@@ -103,7 +103,7 @@ func writeNotesFile(folder, text string) (notesFileView, error) {
 		}
 		mode = st.Mode().Perm()
 	}
-	if err := writeSaved(dst, []byte(text), mode); err != nil {
+	if err := writeReal(dst, []byte(text), mode); err != nil {
 		return notesFileView{}, err
 	}
 	return readNotesFile(folder)

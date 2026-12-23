@@ -96,7 +96,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if st.Size() > writeMax {
 		return fmt.Sprintf("`%s` is %s, over the %s edit_file changes.", rel, humanBytes(st.Size()), humanBytes(writeMax)), "Couldn't change " + shownP + ": too big", true
 	}
-	old, err := os.ReadFile(dst)
+	old, err := readFile(dst)
 	if err != nil {
 		return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
