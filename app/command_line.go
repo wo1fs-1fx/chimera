@@ -15,7 +15,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -48,23 +47,24 @@ func withoutComments(s string) string {
 	var b strings.Builder
 	quote := rune(0)
 	prev := ' '
+	slashes := commandOS != "windows" // where \ takes what the next character means away: PowerShell writes paths with it
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
 		case quote != 0:
-			if r == '\\' && quote == '"' && i+1 < len(rs) {
+			if r == '\\' && slashes && quote == '"' && i+1 < len(rs) {
 				b.WriteRune(r)
 				i++
 				r = rs[i]
 			} else if r == quote {
 				quote = 0
 			}
-		case r == '\\' && i+1 < len(rs):
+		case r == '\\' && slashes && i+1 < len(rs):
 			b.WriteRune(r)
 			i++
 			r = rs[i]
-		case r == '\'' || r == '"' || r == '`' && runtime.GOOS != "windows":
+		case r == '\'' || r == '"' || r == '`' && slashes:
 			if r != '`' {
 				quote = r
 			}
@@ -127,13 +127,14 @@ type shellWord struct {
 func shellWords(s string) (out []shellWord) {
 	var cur strings.Builder
 	have, quoted, first, writes := false, false, true, false
+	slashes := commandOS != "windows"
 	flush := func() {
 		if have {
 			w := shellWord{text: cur.String(), first: first, quoted: quoted, writes: writes}
 			out = append(out, w)
 			if !writes {
 				// A=1 npm test: the program comes after what it's given.
-				first = first && !quoted && (assignment.MatchString(w.text) || slices.Contains([]string{"env", "nohup", "time", "exec", "command", "nice", "xargs", "then", "do", "else", "if", "while", "!", "{", "eval"}, w.text))
+				first = first && !quoted && (assignment.MatchString(w.text) || slices.Contains(passesOn, w.text))
 			}
 		}
 		cur.Reset()
@@ -142,7 +143,7 @@ func shellWords(s string) (out []shellWord) {
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {
 		switch r := rs[i]; {
-		case r == '\\' && runtime.GOOS != "windows" && i+1 < len(rs):
+		case r == '\\' && slashes && i+1 < len(rs):
 			i++
 			if rs[i] != '\n' {
 				cur.WriteRune(rs[i])
@@ -151,7 +152,7 @@ func shellWords(s string) (out []shellWord) {
 		case r == '\'' || r == '"':
 			have, quoted = true, true
 			for i++; i < len(rs) && rs[i] != r; i++ {
-				if rs[i] == '\\' && r == '"' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]) {
+				if rs[i] == '\\' && slashes && r == '"' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]) {
 					i++
 				}
 				cur.WriteRune(rs[i])
@@ -184,6 +185,9 @@ func shellWords(s string) (out []shellWord) {
 }
 
 var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// passesOn are words after which the next one is a program's name too.
+var passesOn = []string{"env", "nohup", "time", "exec", "command", "nice", "xargs", "then", "do", "else", "if", "while", "!", "{", "eval"}
 
 func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
 
