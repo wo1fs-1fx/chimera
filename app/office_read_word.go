@@ -25,6 +25,7 @@ type wordStyle struct {
 type wordNumbers map[int]struct {
 	counts bool
 	from   int
+	box    string // a box to tick, as Markdown has it
 }
 
 // wordPara is a paragraph being read.
@@ -167,15 +168,18 @@ func (r *wordReader) readLists(d *xml.Decoder) {
 			}
 		case "lvl":
 			level, _ = strconv.Atoi(attr(e, "ilvl"))
-		case "start", "numFmt":
+		case "start", "numFmt", "lvlText":
 			if kind == "" || kinds[kind] == nil {
 				continue
 			}
 			l := kinds[kind][level]
-			if e.Name.Local == "start" {
+			switch e.Name.Local {
+			case "start":
 				l.from, _ = strconv.Atoi(v)
-			} else {
+			case "numFmt":
 				l.counts = v != "bullet" && v != "none"
+			default:
+				l.box = map[string]string{"☐": "[ ] ", "☒": "[x] ", "☑": "[x] "}[v]
 			}
 			kinds[kind][level] = l
 		}
@@ -360,8 +364,9 @@ func (r *wordReader) para(p *wordPara, cell *string) {
 	case p.head > 0:
 		s = strings.Repeat("#", min(p.head, 6)) + " " + strings.Join(strings.Fields(s), " ")
 	case p.list != "" && p.list != "0":
-		mark := "- "
-		if l := r.lists[p.list][p.level]; l.counts {
+		l := r.lists[p.list][p.level]
+		mark := "- " + l.box
+		if l.counts {
 			k := p.list + "/" + strconv.Itoa(p.level)
 			if r.count[k] == 0 {
 				r.count[k] = max(l.from, 1) - 1

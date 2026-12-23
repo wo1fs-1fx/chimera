@@ -959,17 +959,21 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	}
 }
 
-// Text under a document's name is no document: write_file says so and what to write instead.
+// Text under the name of a document Chimera makes none of is no document: write_file says so and what to write
+// instead.
 func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
 	b := newDeskBench(t)
-	for _, name := range []string{"letter.docx", "Sheet.XLSX", "deck.pptx", "offer.pdf", "old.doc", "old.xls", "a.odt", "a.pages", "a.numbers", "a.key"} {
+	for name, to := range map[string]string{"old.doc": ".docx", "old.xls": ".xlsx", "a.odt": ".docx", "a.pages": ".docx", "a.numbers": ".xlsx", "a.key": ".pptx", "Macros.XLSM": ".xlsx", "note.rtf": ".docx"} {
 		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`)
-		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, so nothing could open it. Write it with a name ending in .") {
+		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, and Chimera makes none. Write it with a name ending in "+to) {
 			t.Errorf("%s: %s", name, res)
 		}
 	}
+	if _, _, bad, _ := b.call("write_file", `{"path": "real.rtf", "content": "{\\rtf1 Dear Alex}"}`); bad {
+		t.Error("real RTF")
+	}
 	old := &toolSet{app: b.a, folder: b.folder, set: toolSetSite}
-	for _, name := range []string{"letter.docx", "`letter.docx`", "'letter.docx'"} { // its quotes come off before it's written
+	for _, name := range []string{"letter.doc", "`letter.doc`", "'letter.doc'"} { // its quotes come off before it's written
 		if _, _, bad := toolCall(t, old, "write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`); !bad {
 			t.Errorf("an older chat made a false Word file from %s", name)
 		}
@@ -991,7 +995,7 @@ func TestWritingOverAFileItHasRead(t *testing.T) {
 	}
 	b.call("read_file", `{"path": "list.md"}`)
 	res, _, bad, _ := b.call("write_file", `{"path": "list.md", "content": "- [ ] milk\n- [x] eggs\n- [ ] bread\n"}`)
-	if bad || !strings.Contains(res, " What changed is line 2.") || !strings.Contains(res, " Its old version is kept at ") {
+	if bad || !strings.Contains(res, " What changed (- was, + is now):\n```\n@@ line 2 @@\n- - [ ] eggs\n+ - [x] eggs\n``` Its old version is kept at ") {
 		t.Fatalf("one it has read: %s", res)
 	}
 	// Changed by someone since it was read: it isn't written over.
@@ -999,11 +1003,6 @@ func TestWritingOverAFileItHasRead(t *testing.T) {
 	b.put("Documents/Chimera/My chat/list.md", "- [ ] tea\n")
 	if _, _, bad, _ = b.call("write_file", `{"path": "list.md", "content": "gone\n"}`); !bad || b.read("Documents/Chimera/My chat/list.md") != "- [ ] tea\n" {
 		t.Fatalf("someone's change is gone: %q", b.read("Documents/Chimera/My chat/list.md"))
-	}
-	for _, c := range [][3]string{{"a\nb\nc\n", "a\nx\ny\nc\n", " What changed is in lines 2 to 3."}, {"a\nb\nc\n", "a\nc\n", " Taken out after line 1: 1 line."}, {"a", "b", " All of it changed."}, {"a\n", "a\nb\n", " What changed is line 2."}} {
-		if got := changedLines([]byte(c[0]), []byte(c[1])); got != c[2] {
-			t.Errorf("%q to %q: %q", c[0], c[1], got)
-		}
 	}
 	// What to change isn't there: the lines most like it are given, as they are.
 	b.put("Documents/Chimera/My chat/page.html", "<main>\n  <h1>Welcome  home</h1>\n  <p>one</p>\n</main>\n")

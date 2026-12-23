@@ -113,6 +113,9 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 		para   strings.Builder
 		level  int
 		text   bool
+		bare   bool // the paragraph has no mark before it
+		counts int  // or a number: what its list starts from, plus one
+		nums   [9]struct{ from, n int }
 		skip   bool     // a field that only counts: the slide's number
 		row    []string // a table's
 		inCell bool
@@ -141,6 +144,7 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 					return shapes, hidden, xmlEnd(err)
 				}
 			case "sp", "graphicFrame", "pic", "cxnSp":
+				clear(nums[:])
 				if len(at) < 40 {
 					at = append(at, slideShape{})
 				} else if err := skipElement(d); err != nil {
@@ -158,15 +162,21 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 						s.kind = "title"
 					case "dt", "ftr", "sldNum", "hdr":
 						s.kind = "edge"
-					case "subTitle", "body", "":
+					case "subTitle":
+						s.kind = "words"
 					}
 				}
 			case "p":
 				para.Reset()
-				level = 0
+				level, bare, counts = 0, false, 0
 			case "pPr":
 				level, _ = strconv.Atoi(attr(e, "lvl"))
 				level = min(max(level, 0), 8)
+			case "buNone":
+				bare = true
+			case "buAutoNum":
+				n, _ := strconv.Atoi(attr(e, "startAt"))
+				counts = max(n, 1) + 1
 			case "fld":
 				skip = strings.HasPrefix(attr(e, "type"), "slidenum") || strings.HasPrefix(attr(e, "type"), "datetime")
 			case "t":
@@ -199,8 +209,21 @@ func slideShapes(ctx context.Context, d *xml.Decoder) (shapes []slideShape, hidd
 				if inCell && len(row) > 0 {
 					row[len(row)-1] = strings.TrimSpace(row[len(row)-1] + " " + s)
 				} else if b := top(); b != nil {
-					if b.kind != "" {
+					switch {
+					case counts > 0:
+						if nums[level].from != counts {
+							nums[level].from, nums[level].n = counts, 0
+						}
+						s = fmt.Sprintf("%s%d. %s", strings.Repeat("  ", level), counts-1+nums[level].n, s)
+						nums[level].n++
+					case b.kind == "" || b.kind == "words" || bare:
+						nums[level].from = 0
+					default:
+						nums[level].from = 0
 						s = strings.Repeat("  ", level) + "- " + s
+					}
+					for l := level + 1; l < len(nums); l++ { // what's under it counts from the start again
+						nums[l].from = 0
 					}
 					b.lines = append(b.lines, s)
 				}
