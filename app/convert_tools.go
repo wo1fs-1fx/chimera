@@ -135,13 +135,15 @@ func (c *converting) program(most time.Duration, each func(string), name string,
 		cmd.Stdout, cmd.Stderr = w, w
 		heard = func() { w.Close(); <-done }
 	}
-	err := cmd.Run()
+	err := runWatched(cmd)
 	heard()
 	switch {
 	case c.ctx.Err() != nil:
 		return nil, c.ctx.Err()
 	case ctx.Err() != nil:
 		return nil, errTooLong{most}
+	case err == errTooBig:
+		return nil, err
 	case err != nil:
 		return out.Bytes(), &programErr{name: name, fenced: fenced, said: strings.TrimSpace(said.String()), err: err}
 	}

@@ -186,6 +186,12 @@ func TestWhatsSaidOfAProgramThatFilledTheMemory(t *testing.T) {
 	if !bad || !strings.Contains(res, "it took more memory than this computer has, so Chimera stopped it") {
 		t.Errorf("another app: %s", res)
 	}
+	fakePrograms(t, map[string]string{"afconvert": "SECONDS=0; while [ $SECONDS -lt 30 ]; do :; done; exit 1\n"})
+	b.put(chatHome+"/song.wav", string(testWave(8000, 1, 8000, 0)))
+	m.fillsUp(func() { res, _, bad, _ = b.convert(`{"path": "song.wav", "save_as": "song.m4a"}`) })
+	if !bad || !strings.Contains(res, "it took more memory than this computer has, so it was stopped") {
+		t.Errorf("a program that makes one file of another: %s", res)
+	}
 	if d := time.Since(began); d > 50*time.Second {
 		t.Errorf("they went on for %v", d)
 	}
