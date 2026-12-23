@@ -65,7 +65,10 @@ class Video {
   s = settings([{ os: "linux", own: false, needs: ["<img src=x onerror=alert(1)>"] }]);
   await s.see();
   check(!s.line.innerHTML.includes("<img"), `a package can't make a tag: ${s.line.innerHTML}`);
-  for (const where of [{ chimeraApp: { kind: "linux" } }, { chimeraApp: { kind: "mac" } }, { remote: true }]) {
+  s = settings([], { chimeraApp: { kind: "linux" } });
+  await s.see();
+  check(s.line.innerHTML === "Opens in Chimera’s own window. With this off, in your browser." && !s.asked.length, `in that window: ${s.line.innerHTML}`);
+  for (const where of [{ chimeraApp: { kind: "mac" } }, { remote: true }]) {
     s = settings([{ os: "linux", own: true }], where);
     await s.see();
     check(s.line.innerHTML === plain && !s.asked.length, `${JSON.stringify(where)}: ${s.line.innerHTML}`);
