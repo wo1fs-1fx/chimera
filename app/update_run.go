@@ -124,7 +124,7 @@ func (u *Updater) Start() {
 	}
 	u.store.sweep()
 	u.store.look()
-	why := u.cant()
+	why := tildeWords(u.cant())
 	u.mu.Lock()
 	u.why, u.started = why, true
 	u.mu.Unlock()
@@ -210,6 +210,20 @@ func (u *Updater) beat() updateBeat {
 		b.Update = &st
 	}
 	return b
+}
+
+// tildeWords is words that can name a place in this person's home folder, and so the person: other computers
+// show them too.
+func tildeWords(s string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || len(home) < 2 {
+		return s
+	}
+	sep := string(filepath.Separator)
+	for _, h := range []string{realDir(home), home} {
+		s = strings.ReplaceAll(s, h+sep, "~"+sep)
+	}
+	return s
 }
 
 // plainWork is a piece of work without the title of the chat or folder it's about: that's nobody else's
@@ -585,7 +599,7 @@ func (u *Updater) run(ctx context.Context, job *updateJob) {
 
 // over ends an update without the new build running here.
 func (u *Updater) over(job updateJob, st UpdateStatus) {
-	st.Order, st.Built = job.order, job.built
+	st.Order, st.Built, st.Error = job.order, job.built, tildeWords(st.Error)
 	u.mu.Lock()
 	u.job, u.stop, u.st = nil, nil, st
 	u.note.Over, u.note.Status = job.order, &st

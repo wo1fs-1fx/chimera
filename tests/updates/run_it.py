@@ -468,8 +468,8 @@ if __name__ == "__main__":
             try: c.post("/api/quit")
             except Exception: pass
         end = time.time() + 20
-        while time.time() < end and any(alive(p) for c in computers for p in c.pids if p):
-            time.sleep(.1)
+        while time.time() < end and ours():
+            time.sleep(.2)
         for pid, cmd in ours():
             print("  still runs, ending it:", pid, cmd[:120])
             try: os.kill(pid, signal.SIGKILL)

@@ -85,6 +85,7 @@ func rest(ctx context.Context, d time.Duration) error {
 // untilFree waits until nothing here would be cut off, and this computer has stopped lending.
 func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
 	var quiet time.Time // since when nothing at all is going on
+	since := time.Now()
 	for {
 		var mine, others []string
 		for _, it := range u.app.inTheWay() {
@@ -99,6 +100,9 @@ func (u *Updater) untilFree(ctx context.Context, job *updateJob) error {
 			others = append(others, "other computers are getting the update from it")
 		}
 		pause := time.Second
+		if time.Since(since) > time.Minute { // others' work: it's nearly over, or it goes on for long
+			pause = updateLook
+		}
 		if len(mine) > 0 {
 			u.takeUp() // it can go on lending meanwhile
 			pause = updateLook
@@ -280,6 +284,20 @@ func (u *Updater) leave(ctx context.Context, job *updateJob, plan *swapPlan) (wh
 		u.quit(plan)
 	}
 	return "", nil
+}
+
+// endsFor is why Chimera quits, when it hears why: a service is stopped for its update by systemd, with a
+// signal like any other.
+func (u *Updater) endsFor(why string) string {
+	if u == nil || why != "signal" {
+		return why
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.leaving {
+		return "update"
+	}
+	return why
 }
 
 // lastWord tells the network that this computer is restarting, if its host answers soon.

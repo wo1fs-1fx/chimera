@@ -532,6 +532,7 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 		_ = p.save() // (which process it is)
 	}
 	var over time.Time
+	fell := p.unitFalls()
 	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
 		if up() {
 			return nil
@@ -541,7 +542,7 @@ func (p *swapPlan) bringUp(stamp string, most time.Duration) error {
 			ended, over = nil, time.Now()
 		default:
 		}
-		if !over.IsZero() && time.Since(over) > 3*time.Second || p.How == runsAsApp && p.crashes(logged) >= 3 {
+		if !over.IsZero() && time.Since(over) > 3*time.Second || p.How == runsAsApp && p.crashes(logged) >= 3 || fell() {
 			return errors.New("stopped as soon as it was started")
 		}
 	}
@@ -565,25 +566,57 @@ func (p *swapPlan) crashes(before os.FileInfo) int {
 	return strings.Count(string(b), ", by itself)")
 }
 
+// unitFalls gives what looks, once a second, at whether systemd has given the service up that was just
+// started, or starts it again and again.
+func (p *swapPlan) unitFalls() func() bool {
+	first, asked := -1, time.Now()
+	return func() bool {
+		if p.How != runsAsUnit || time.Since(asked) < time.Second {
+			return false
+		}
+		asked = time.Now()
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "-p", "NRestarts", p.Unit).Output()
+		if err != nil {
+			return false // it doesn't say: then only the clock counts
+		}
+		var state string
+		restarts := 0
+		for _, l := range strings.Split(string(out), "\n") {
+			switch k, v, _ := strings.Cut(strings.TrimSpace(l), "="); k {
+			case "ActiveState":
+				state = v
+			case "NRestarts":
+				restarts, _ = strconv.Atoi(v)
+			}
+		}
+		if first < 0 {
+			first = restarts
+		}
+		return state == "failed" || state == "inactive" || restarts-first >= 3
+	}
+}
+
 // start starts Chimera: ended closes when the program does, for one that's started from here.
 func (p *swapPlan) start() (ended <-chan struct{}, err error) {
 	p.Child = 0
 	switch p.How {
 	case runsAsUnit:
-		if out, err := exec.Command("systemctl", "--user", "start", p.Unit).CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("systemctl --user start %s: %v %s", p.Unit, err, strings.TrimSpace(string(out)))
+		for i := 0; ; i++ {
+			// (After a build that crashed at every start, systemd wouldn't start any for a while.)
+			_ = exec.Command("systemctl", "--user", "reset-failed", p.Unit).Run()
+			out, err := exec.Command("systemctl", "--user", "start", p.Unit).CombinedOutput()
+			if err == nil {
+				return nil, nil
+			}
+			if i == 10 {
+				return nil, fmt.Errorf("systemctl --user start %s: %v %s", p.Unit, err, strings.TrimSpace(string(out)))
+			}
+			time.Sleep(time.Second)
 		}
-		return nil, nil
 	case runsAsApp:
 		p.Others = programsIn(p.Place)
-		// Launch Services starts it, as when its icon is clicked, but without bringing it forward: what
-		// macOS asks the person about is then about Chimera, not about this.
-		args := []string{"-g", "-n", p.Place}
-		if len(p.Args) > 0 {
-			args = append(append(args, "--args"), p.Args...)
-		}
 		for i := 0; ; i++ {
-			out, err := exec.Command("/usr/bin/open", args...).CombinedOutput()
+			out, err := exec.Command("/usr/bin/open", p.openArgs()...).CombinedOutput()
 			if err == nil {
 				return nil, nil
 			}
@@ -609,6 +642,19 @@ func (p *swapPlan) start() (ended <-chan struct{}, err error) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	return done, nil
+}
+
+// openArgs has Launch Services start the app as when its icon is clicked: what macOS asks the person about is
+// then about Chimera, not about this. It comes to the front only where it was.
+func (p *swapPlan) openArgs() []string {
+	args := []string{"-n", p.Place}
+	if p.Hidden || p.Behind {
+		args = append([]string{"-g"}, args...)
+	}
+	if len(p.Args) > 0 {
+		args = append(append(args, "--args"), p.Args...)
+	}
+	return args
 }
 
 // placed is the build that's in place now.

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // standInSystemd puts a systemctl and a systemd-run on the PATH that know one service, chimera.service:
@@ -20,14 +19,23 @@ func standInSystemd(t *testing.T, program string, args []string) (dir string) {
 		quoted += " '" + a + "'"
 	}
 	writeScript(t, filepath.Join(dir, "systemctl"), `#!/bin/sh
-cd '`+dir+`' && echo "systemctl $*" >> asked
+cd '`+dir+`' || exit 4
+if [ "$1 $2" = "--user show" ]; then
+	kill -0 "$(cat pid)" 2>/dev/null && echo ActiveState=active || echo ActiveState=failed
+	echo NRestarts=0
+	exit 0
+fi
+echo "systemctl $*" >> asked
 [ "$1 $3" = "--user chimera.service" ] || exit 5
 case "$2" in
 stop)
 	[ -f refuse ] && { echo "Failed to stop chimera.service: Access denied" >&2; exit 1; }
 	pid=$(cat pid) && kill "$pid" 2>/dev/null
 	while kill -0 "$pid" 2>/dev/null; do sleep 0.02; done ;;
-start)
+reset-failed) : > forgot ;;
+start) # one that failed isn't started again so soon, unless systemd is told to forget it
+	[ -f pid ] && [ ! -f stopped ] && [ ! -f forgot ] && { echo "Start request repeated too quickly." >&2; exit 1; }
+	rm -f stopped forgot
 	`+quoted+` </dev/null >/dev/null 2>&1 &
 	echo $! > pid ;;
 esac
@@ -59,7 +67,7 @@ func TestAServiceIsStoppedAndStartedBySystemd(t *testing.T) {
 		}
 		return r, dir
 	}
-	const stop, start = "systemctl --user stop chimera.service", "systemctl --user start chimera.service"
+	const stop, forget, start = "systemctl --user stop chimera.service", "systemctl --user reset-failed chimera.service", "systemctl --user start chimera.service"
 
 	t.Run("it goes well", func(t *testing.T) {
 		r, dir := service(t, playChimera(t, "good", stampB))
@@ -68,19 +76,18 @@ func TestAServiceIsStoppedAndStartedBySystemd(t *testing.T) {
 			t.Errorf("the result: %+v", res)
 		}
 		r.is("new", stampB, "old")
-		if got := askedOf(dir); got != stop+"\n"+start {
+		if got := askedOf(dir); got != strings.Join([]string{stop, forget, start}, "\n") {
 			t.Errorf("systemd was asked for:\n%s", got)
 		}
 	})
 	t.Run("the new one crashes", func(t *testing.T) {
 		r, dir := service(t, playChimera(t, "crash", stampB))
-		r.pace.Up = 3 * time.Second // systemd doesn't say that it has crashed
 		r.goes()
-		if res := r.ends(); res.OK || !strings.Contains(res.Why, "didn't answer within") {
+		if res := r.ends(); res.OK || !strings.Contains(res.Why, "stopped as soon as it was started") {
 			t.Errorf("the result: %+v", res)
 		}
 		r.is("old", stampA, "")
-		if got := askedOf(dir); got != strings.Join([]string{stop, start, stop, start}, "\n") {
+		if got := askedOf(dir); got != strings.Join([]string{stop, forget, start, stop, forget, start}, "\n") {
 			t.Errorf("systemd was asked for:\n%s", got)
 		}
 	})
@@ -121,6 +128,9 @@ func TestTheFinisherLeavesChimerasService(t *testing.T) {
 	}
 	eventually(t, "the finisher is told", func() bool { return fileExists(p.in("go")) })
 	r.stays(t) // systemd stops it, not Chimera itself
+	if why := r.u.endsFor("signal"); why != "update" {
+		t.Errorf("stopped by systemd for its update, it would say that it quits because of %q", why)
+	}
 
 	// And when systemd won't, it all goes on as before, and says why.
 	res := swapResult{ID: p.ID, Why: "systemctl --user stop chimera.service: exit status 1 Access denied"}
@@ -135,7 +145,7 @@ func TestTheFinisherLeavesChimerasService(t *testing.T) {
 	r.u.doorMu.Lock()
 	shut := r.u.door != nil
 	r.u.doorMu.Unlock()
-	if shut || r.u.holding() {
+	if shut || r.u.holding() || r.u.endsFor("signal") != "signal" || r.u.endsFor("asked") != "asked" {
 		t.Error("it doesn't go on as before")
 	}
 
