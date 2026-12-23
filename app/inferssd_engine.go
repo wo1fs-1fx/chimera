@@ -85,16 +85,17 @@ func (s *ssdEngine) before(ctx context.Context, spec *EngineSpec, say func(strin
 		}
 		return fmt.Errorf("%s can't start: %w", spec.Name, err)
 	}
+	_ = os.MkdirAll(p.root, 0o755) // on Linux nothing was unpacked into it
+	free := freeBytesAt(p.root)
+	if free > 0 && free < ssdRoom {
+		return fmt.Errorf("%s can't start: %s", spec.Name, fullDriveWords(free))
+	}
+	p.stopClearing(s.id) // before its folder is made: that may be going just now (Forget)
 	for _, dir := range []string{p.home(), p.runHome(s.id)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("%s can't start: %w", spec.Name, err)
 		}
 	}
-	free := freeBytesAt(p.root)
-	if free > 0 && free < ssdRoom {
-		return fmt.Errorf("%s can't start: %s", spec.Name, fullDriveWords(free))
-	}
-	p.stopClearing(s.id)
 	if err := p.ended(ctx, s.id, say); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -283,9 +284,10 @@ type ssdClearing struct {
 	done chan struct{}
 }
 
-// clear sees to what's left of a model's last run by itself (ended); its next start calls that off first
-// (stopClearing) and does it in its own time, so that what it starts is never taken for something left.
-func (p *InferSSD) clear(id string) chan struct{} {
+// clear sees to what's left of a model's last run by itself (ended), and does what comes then; its next start
+// calls all that off first (stopClearing) and sees to it in its own time, so that what it starts is never taken
+// for something left.
+func (p *InferSSD) clear(id string, then func()) chan struct{} {
 	p.stopClearing(id)
 	ctx, stop := context.WithCancel(context.Background())
 	c := ssdClearing{stop, make(chan struct{})}
@@ -295,7 +297,9 @@ func (p *InferSSD) clear(id string) chan struct{} {
 	go func() {
 		defer close(c.done)
 		defer stop()
-		_ = p.ended(ctx, id, nil)
+		if p.ended(ctx, id, nil) == nil && ctx.Err() == nil && then != nil {
+			then()
+		}
 	}()
 	return c.done
 }
@@ -321,7 +325,7 @@ func (a *App) ssdStart() {
 	entries, _ := os.ReadDir(filepath.Join(p.root, "run"))
 	for _, e := range entries {
 		if e.IsDir() && validEngineID(e.Name()) && lockedBy(filepath.Join(p.runHome(e.Name()), "state", "runtime.lock")) {
-			p.clear(e.Name())
+			p.clear(e.Name(), nil)
 		}
 	}
 }
@@ -335,7 +339,7 @@ func (s *ssdEngine) over() {
 		return
 	}
 	select {
-	case <-p.clear(s.id):
+	case <-p.clear(s.id, nil):
 		return
 	case <-time.After(ssdGuardWait + time.Second):
 	}
@@ -420,15 +424,9 @@ func (p *InferSSD) Forget(first string) {
 			_ = os.RemoveAll(filepath.Join(p.caches(), what, stem))
 		}
 	}
-	if !validEngineID(id) {
-		return
+	if validEngineID(id) {
+		p.clear(id, func() { _ = os.RemoveAll(p.runHome(id)) }) // its server may be ending still
 	}
-	go func() { // its server may be stopping still
-		p.stopClearing(id)
-		if p.ended(context.Background(), id, nil) == nil {
-			_ = os.RemoveAll(p.runHome(id))
-		}
-	}()
 }
 
 var ssdPartRe = regexp.MustCompile(`-\d{5}-of-\d{5}$`)

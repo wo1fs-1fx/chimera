@@ -239,4 +239,17 @@ func TestAnInferSSDInstalledOnLinuxIsFound(t *testing.T) {
 		slices.ContainsFunc(spec.Env, func(e string) bool { return strings.HasPrefix(e, "HOME=") }) { // its programs are found from the home folder
 		t.Errorf("%q", spec.Env)
 	}
+	// Nothing is unpacked there, so the folder for what it writes isn't there yet as the first start looks for room.
+	free := freeBytesAt
+	defer func() { freeBytesAt = free }()
+	freeBytesAt = func(dir string) int64 {
+		if !fileExists(dir) {
+			return 0
+		}
+		return 400e6
+	}
+	spec = p.Spec(ssdModel{ID: "m", Name: "M", First: writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{}), Context: 65536})
+	if err := spec.SSD.before(context.Background(), &spec, nil); err == nil || !strings.Contains(err.Error(), "is nearly full (400 MB left)") {
+		t.Errorf("%v", err)
+	}
 }

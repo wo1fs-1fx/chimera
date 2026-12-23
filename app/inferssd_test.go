@@ -1166,3 +1166,32 @@ func TestForgettingAModel(t *testing.T) {
 		t.Error("a name that isn't one took it all")
 	}
 }
+
+// One that's taken off, added again and started at once: what's removed of it in the background is never the new
+// one's, whose server takes a moment before it holds its lock.
+func TestAModelTakenOffAndAddedAgainAtOnce(t *testing.T) {
+	a, p := ssdApp(t)
+	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
+	spec := p.Spec(ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
+	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
+	left := leaveBehind(t, lock, filepath.Join(p.dir(), "python", "bin", "python3"), "-m", "x", filepath.Join(p.runHome("m"), "state", "runs", "0a1b", "runtime.json"))
+	p.Forget(first)
+	a.engines.changed()
+
+	spec = p.Spec(ssdModel{ID: "m", Name: "M", First: first, Port: spec.Port, Context: 32768})
+	time.AfterFunc(700*time.Millisecond, func() { _ = left.Process.Kill() })
+	if err := spec.SSD.before(context.Background(), &spec, nil); err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(p.runHome("m"), "its first file")
+	if err := os.WriteFile(mark, []byte("x"), 0o644); err != nil {
+		t.Fatalf("its folder was taken away as it started: %v", err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	if !fileExists(mark) {
+		t.Error("its folder was taken away once it had started")
+	}
+	// Left alone, all of it goes.
+	p.Forget(first)
+	soon(t, "its folder to go", func() bool { return !fileExists(p.runHome("m")) })
+}
