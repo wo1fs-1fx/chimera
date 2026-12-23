@@ -5623,7 +5623,7 @@ function chatBody(extra) {
   const b = { session_id: chat.current || "", model, target: p.target || "", private: $("#chk-private").checked, ...extra };
   if (p.here) b.here = true; // a model of this computer's own Ollama: run here, not through the network
   if (offline()) { b.offline = true; b.target = ""; b.private = false; }
-  if (engineFor(model)) { b.thinking = $("#sel-think").value; b.target = ""; b.private = false; }
+  if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; b.private = false; } // (one without levels: not the last one's)
   else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
   if (!$("#detail-wrap").hidden) b.detail = $("#sel-detail").value; // how much a game skill may make
 
