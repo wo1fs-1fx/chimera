@@ -95,7 +95,7 @@ func (r *comfyRig) started(t *testing.T) (pids, ports []string) {
 func pidThere(pid string) bool { return exec.Command("/bin/ps", "-p", pid).Run() == nil }
 
 // gone waits for a program to be gone.
-func gone(t *testing.T, pid string, within time.Duration) {
+func pidGone(t *testing.T, pid string, within time.Duration) {
 	t.Helper()
 	for end := time.Now().Add(within); pidThere(pid); time.Sleep(30 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -251,7 +251,7 @@ func TestAHeadGetsChimerasOwnComfyUI(t *testing.T) {
 	}
 
 	// With nothing to do it ends.
-	gone(t, pids[0], 10*time.Second)
+	pidGone(t, pids[0], 10*time.Second)
 	if pids, _ := r.started(t); len(pids) != 1 {
 		t.Errorf("it was started %d times", len(pids))
 	}
@@ -377,7 +377,7 @@ func TestAStoppedHeadsJobEnds(t *testing.T) {
 	if took := stopped(`{"seconds": 30, "stuck": true}`); took > 5*time.Second {
 		t.Errorf("stopping one that won't look up took %s", took)
 	}
-	gone(t, pids[0], 3*time.Second)
+	pidGone(t, pids[0], 3*time.Second)
 	r.mustAsk(t, "models", `{"seconds": 0}`)
 	if pids, _ := r.started(t); len(pids) != 2 {
 		t.Errorf("after it had to end: %v", pids)
@@ -394,7 +394,7 @@ func TestAStoppedHeadsJobEnds(t *testing.T) {
 		t.Errorf("stopped as it started: %+v after %s", res, time.Since(begun))
 	}
 	pids, _ = r.started(t)
-	gone(t, pids[len(pids)-1], 5*time.Second)
+	pidGone(t, pids[len(pids)-1], 5*time.Second)
 }
 
 // A ComfyUI that ends under a Head says how, in the Head's error, and the job can be tried again: the next run starts a
@@ -483,7 +483,7 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 		t.Errorf("it's still up beside a Head that needs its memory (said %q)", said)
 	}
 	pids, _ := r.started(t)
-	gone(t, pids[len(pids)-1], 3*time.Second)
+	pidGone(t, pids[len(pids)-1], 3*time.Second)
 
 	fresh()
 	if ok, _ := r.a.roomToLoad(8 << 30); up() || ok { // a quarter more and 4 GB, it wants
@@ -532,7 +532,7 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	c.mu.Unlock()
 	run.dog.Process.Kill() // the watchdog aside, as where there's none
 	run.pipe.Close()       // as when Chimera dies
-	gone(t, pids[0], 5*time.Second)
+	pidGone(t, pids[0], 5*time.Second)
 
 	at := make(chan bool, 1)
 	done := make(chan pluginRunResult, 1)
@@ -550,7 +550,7 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	if took := time.Since(begun); took > 5*time.Second {
 		t.Errorf("quitting waited %s for it", took)
 	}
-	gone(t, pids[len(pids)-1], time.Second)
+	pidGone(t, pids[len(pids)-1], time.Second)
 	<-done
 	if res := r.ask(context.Background(), "models", `{"seconds": 0}`, nil); res.OK || !strings.Contains(res.Error, "quitting") {
 		t.Errorf("a run after quitting: %+v", res)

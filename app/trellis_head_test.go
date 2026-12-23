@@ -38,7 +38,7 @@ func pythonWith(modules ...string) string {
 	return ""
 }
 
-// standInComfy starts the stand-in ComfyUI by itself, as one the person runs, with these model files (folder/name).
+// runStandInComfy starts the stand-in ComfyUI by itself, as one the person runs, with these model files (folder/name).
 func standInComfy(t *testing.T, models ...string) (url, dir string) {
 	t.Helper()
 	py := findPython()
