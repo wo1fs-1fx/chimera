@@ -94,6 +94,9 @@ func (c *appCall) call(ctx context.Context, raw json.RawMessage) (string, string
 	if how != "" {
 		c.ts.did(did+c.sent(), how, !said.ok)
 	}
+	if c.act.Effect == appReads || c.act.Effect == appChanges {
+		c.ts.sawPast() // what it tells is the person's own
+	}
 	if !said.ok {
 		return c.wrong(said), did + ": it didn't work", true
 	}
