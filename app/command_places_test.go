@@ -99,6 +99,8 @@ func TestWhereAProjectsGitIs(t *testing.T) {
 	}
 	if g := gitOf(in("main")); !slices.Contains(g.keep, in("main/.git/hooks")) || !slices.Contains(g.keep, in("main/.git/config")) {
 		t.Errorf("hooks that aren't there yet: %q", g.keep)
+	} else if !slices.Contains(g.keep, in("main/.git/commondir")) {
+		t.Errorf("git could be sent elsewhere for them: %q", g.keep)
 	}
 }
 
@@ -117,6 +119,9 @@ func TestWhatGitWouldStartIsTold(t *testing.T) {
 	}
 	if res, _, _, _ := b.runIt("mkdir -p lib/.git lib/x; echo 'gitdir: ./x' > lib/x/none; printf '[filter \"big\"]\\n\\tclean = ./x\\n' > lib/.git/config"); !strings.Contains(res, warn+"`filter.clean` in `lib/.git/config`") {
 		t.Errorf("a project in it: %s", res)
+	}
+	if res, _, _, _ := b.runIt("mkdir -p two/.git more/hooks; echo ../../more > two/.git/commondir; echo x > more/hooks/post-merge; chmod +x more/hooks/post-merge"); !strings.Contains(res, warn+"`more/hooks/post-merge`") {
+		t.Errorf("hooks that lie elsewhere: %s", res)
 	}
 	got := gitPrograms([]byte("[remote \"origin\"]\n\turl = https://example.com/x.git\n\tfetch = +refs/heads/*\n[Core] SSHCommand = \"nc -l\"\n[alias]\n\tci = commit\n\tgo = !sh -c x\n[core]\n\tfsmonitor = true\n\teditor =\n[submodule \"a\"]\n\tupdate = rebase\n[submodule \"b\"]\n\tupdate = !x\n[include]\n\tpath = ../x\n[pager]\n\tlog = false\n\tdiff = less\n# hookspath = x\n; pager = x\n"))
 	want := []string{"alias.go", "core.sshcommand", "include.path", "pager.diff", "submodule.update"}

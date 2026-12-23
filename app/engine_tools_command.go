@@ -213,7 +213,8 @@ func gitOf(dir string) gitPlaces {
 			}
 		}
 		for _, d := range append([]string{own}, g.dirs...) {
-			for _, n := range []string{"hooks", "config", "config.worktree"} {
+			// (commondir, where a worktree says that its hooks and settings are the main project's, would work anywhere)
+			for _, n := range []string{"hooks", "config", "config.worktree", "commondir"} {
 				if p := filepath.Join(d, n); !slices.Contains(g.keep, p) {
 					g.keep = append(g.keep, p)
 				}
@@ -287,17 +288,27 @@ func gitStarts(dir string) map[string]string {
 			}
 			return "`" + p + "`"
 		}
-		hooks, _ := os.ReadDir(filepath.Join(own, "hooks"))
-		for _, h := range hooks {
-			p := filepath.Join(own, "hooks", h.Name())
-			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && !strings.HasSuffix(h.Name(), ".sample") && (st.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-				found[name(p)] = fmt.Sprint(st.Size(), st.ModTime().UnixNano())
+		gits := []string{own}
+		if b := readHead(filepath.Join(own, "commondir"), 8<<10); len(b) > 0 { // and takes hooks and settings from there
+			common := strings.TrimSpace(string(b))
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(own, common)
 			}
+			gits = append(gits, common)
 		}
-		for _, n := range []string{"config", "config.worktree"} {
-			p := filepath.Join(own, n)
-			for k, v := range gitPrograms(readHead(p, 256<<10)) {
-				found["`"+k+"` in "+name(p)] = v
+		for _, own := range gits {
+			hooks, _ := os.ReadDir(filepath.Join(own, "hooks"))
+			for _, h := range hooks {
+				p := filepath.Join(own, "hooks", h.Name())
+				if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && !strings.HasSuffix(h.Name(), ".sample") && (st.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+					found[name(p)] = fmt.Sprint(st.Size(), st.ModTime().UnixNano())
+				}
+			}
+			for _, n := range []string{"config", "config.worktree"} {
+				p := filepath.Join(own, n)
+				for k, v := range gitPrograms(readHead(p, 256<<10)) {
+					found["`"+k+"` in "+name(p)] = v
+				}
 			}
 		}
 	}

@@ -214,7 +214,7 @@ func TestABigModelRunsForReal(t *testing.T) {
 	t.Logf("started again in %.1f s", time.Since(began).Seconds())
 	files, err := p.filesIn(p.dir())
 	if err == nil {
-		err = checkPinned(context.Background(), p.dir(), files)
+		err = checkPinned(context.Background(), p.dir(), files, true)
 	}
 	if err != nil {
 		t.Errorf("running it changed the program's own folder: %v", err)
