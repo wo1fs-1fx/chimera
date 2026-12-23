@@ -127,3 +127,40 @@ func TestQuotesInACSV(t *testing.T) {
 		t.Errorf("%d rows in %v", n, time.Since(began))
 	}
 }
+
+// A file with semicolons has decimal commas, unless its numbers can only be meant the English way.
+func TestCommasInAFileWithSemicolons(t *testing.T) {
+	for in, want := range map[string]string{
+		"What;Cost\nRent;$2,450\nFood;$600":                     "2450 600",
+		"What;Cost\nRent;2,450.00\nFood;1,200\nBus;35":          "2450 1200 35",
+		"What;Cost\nHouse;1,234,567\nCar;**35,500**":            "1234567 35500",
+		"What;Cost\nRent;-£2,450\nFood;600":                     "-2450 600",
+		"Pos;Kilo\n1.1;2,450\n1.2;1,200":                        "1.1 2.45 1.2 1.2",
+		"What;Cost\nRent;2,450\nFood;12,50":                     "2.45 12.5",
+		"What;Cost\nRent;$2,450\nFood;12,50":                    "2.45 12.5", // some with a decimal comma: so are the others
+		"What;Cost\nRent;$2,450\nFood;1.250,500":                "2.45 1250.5",
+		"What;Cost\nRent;2.450,00\nFood;1.200\nHouse;1.200.000": "2450 1200 1200000",
+		"What;Kilo;Cost\nCoal;2,5;1.200 €\nOil;3,5;-900 €":      "2.5 1200 3.5 -900",
+		"Pos;Kilo\n1.100;2,5\n1.110;3,5":                        "1.1 2.5 1.11 3.5", // a part's number, perhaps
+		"What;Cost\nRent;1.200":                                 "1.2",
+		"What;When;Cost\nRent;01.05.2026;$2,450\nx;y;z\n":       "46143 2450",
+	} {
+		var got []string
+		for _, r := range csvRows(in) {
+			for _, x := range r {
+				if x.kind == 'n' {
+					got = append(got, plainNumber(x.num))
+				}
+			}
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: %s, not %s", in, s, want)
+		}
+	}
+	if r := csvRows("What;Cost\nCar;**$35,500**"); !r[1][1].bold || r[1][1].num != 35500 {
+		t.Errorf("a bold one: %+v", r[1][1])
+	}
+	if r := csvRows("What;Cost\nRent;2.450,00 €\nFood;1.200 €"); r[2][1].text != "1.200 €" {
+		t.Errorf("not as it's written: %+v", r[2][1])
+	}
+}

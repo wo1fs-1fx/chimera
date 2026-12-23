@@ -57,6 +57,7 @@ var (
 	sheetNoteRe  = regexp.MustCompile(`^\[(?:rows? \d+.*(?:is|are) empty|\d+ formulas?:.*)\]$`)
 	numberRe     = regexp.MustCompile(`^([-+−]?)\s*([$€£¥₹]?)\s*([-+−]?)(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?([eE][-+]?\d{1,3})?\s*(%|[€£¥₹]|kr|zł)?$`)
 	commaNumRe   = regexp.MustCompile(`^([-+−]?\s*[$€£¥₹]?)\s*(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\s*([€%]|kr|zł)?$`)
+	pointedRe    = regexp.MustCompile(`^[-+−]?\s*[$€£¥₹]?\s*[1-9]\d{0,2}(?:\.\d{3})+\s*(?:€|kr|zł)?$`)
 	isoDateRe    = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z?)?$`)
 	slashDateRe  = regexp.MustCompile(`^(\d{1,2})([/.])(\d{1,2})[/.](\d{4})$`)
 	clockRe      = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])?$`)
@@ -423,10 +424,58 @@ func csvRows(text string) [][]madeCell {
 			out = append(out, slices.Clone(row))
 		}
 		if i >= len(text) {
+			if comma == ';' {
+				numbersAlike(out)
+			}
 			return out
 		}
 		row = row[:0]
 		i++ // past the line's end
+	}
+}
+
+// numbersAlike reads the numbers of a file with semicolons all one way. As a rule they have decimal commas (cellOf).
+// Then 1.200 is twelve hundred where money is meant, or in a column that has such commas. But when none has one and some
+// can only be meant the English way, as $2,450 is, 2,450 is two thousand and not 2.45.
+func numbersAlike(rows [][]madeCell) {
+	var either []*madeCell // those that could be both
+	commas, english := map[int]bool{}, false
+	for _, r := range rows {
+		for c := range r {
+			x := &r[c]
+			if x.kind != 'n' || !strings.Contains(x.text, ",") {
+				continue
+			}
+			switch m := commaNumRe.FindStringSubmatch(x.text); {
+			case m != nil && (len(m[3]) != 3 || strings.Contains(m[2], ".")):
+				commas[c] = true
+			case m != nil:
+				either, english = append(either, x), english || strings.ContainsAny(m[1], "$£¥₹")
+			case numberRe.MatchString(x.text): // 1,234,567 or 2,450.00
+				english = true
+			}
+		}
+	}
+	again := func(x *madeCell, s string) {
+		if n := cellOf(s, false); n.kind == 'n' {
+			n.bold, n.text = x.bold, x.text
+			*x = n
+		}
+	}
+	if len(commas) == 0 {
+		for _, x := range either {
+			if english {
+				again(x, x.text)
+			}
+		}
+		return
+	}
+	for _, r := range rows {
+		for c := range r {
+			if t := r[c].text; strings.Contains(t, ".") && (commas[c] || strings.ContainsAny(t, "$€£¥₹kz")) && pointedRe.MatchString(t) {
+				again(&r[c], strings.ReplaceAll(t, ".", ""))
+			}
+		}
 	}
 }
 
