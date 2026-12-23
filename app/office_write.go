@@ -363,7 +363,14 @@ func docLink(to string) string {
 // ---------- paper ----------
 
 // paperRegion is the country this computer is set to, "US" ("" when it doesn't say).
-var paperRegion = sync.OnceValue(func() string {
+var paperRegion = sync.OnceValue(findRegion)
+
+var regionOfWindows = windowsRegion // tests have a Windows of their own
+
+func findRegion() string {
+	if deskOS == "windows" { // no variable says it there
+		return regionOfWindows()
+	}
 	for _, k := range []string{"LC_ALL", "LC_PAPER", "LANG"} {
 		if r := regionOf(os.Getenv(k)); r != "" {
 			return r
@@ -376,7 +383,7 @@ var paperRegion = sync.OnceValue(func() string {
 		return regionOf(strings.TrimSpace(string(out)))
 	}
 	return ""
-})
+}
 
 // regionOf is the country in a locale's name: "en_US.UTF-8" is US, "en_DE@rg=uszzzz" too.
 func regionOf(locale string) string {

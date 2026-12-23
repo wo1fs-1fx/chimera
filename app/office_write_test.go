@@ -543,3 +543,24 @@ func TestWhatAWriteChanged(t *testing.T) {
 		t.Errorf("a big one: %s", got)
 	}
 }
+
+// On Windows dates and paper go by the region it's set to: no variable says it there.
+func TestDatesAndPaperGoByWindowsRegion(t *testing.T) {
+	system, country, region := deskOS, regionOfWindows, paperRegion
+	t.Cleanup(func() { deskOS, regionOfWindows, paperRegion = system, country, region })
+	deskOS, paperRegion = "windows", findRegion
+	t.Setenv("LANG", "en_US.UTF-8") // a Unix program's
+	const march4, april3 = 46085, 46115
+	for is, want := range map[string]struct {
+		day    float64
+		letter bool
+	}{"GB": {april3, false}, "DE": {april3, false}, "001": {april3, false}, "US": {march4, true}, "CA": {april3, true}, "": {march4, true}} {
+		regionOfWindows = func() string { return is }
+		if day, _, ok := dateOf("03/04/2026"); !ok || day != want.day {
+			t.Errorf("with %q 03/04/2026 is day %v", is, day)
+		}
+		if letterPaper() != want.letter {
+			t.Errorf("with %q pages are Letter: %v", is, letterPaper())
+		}
+	}
+}
