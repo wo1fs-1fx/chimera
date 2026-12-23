@@ -674,7 +674,7 @@ func TestABigModelStartsAnswersAndStops(t *testing.T) {
 	want := []string{
 		"Getting it ready: unpacking the program that runs it, once…",
 		"Making room: unloading Ollama's idle models…",
-		"Getting it ready: measuring this computer, once (a minute or two)…",
+		"Getting it ready: measuring this computer, once (a few minutes)…",
 		"Getting it ready: trying how fast it writes here, once (a minute or two)…",
 	}
 	at := 0
@@ -874,8 +874,8 @@ func TestWhatABigModelsStartIsBusyWith(t *testing.T) {
 	text := ""
 	for _, c := range [][2]string{
 		{"Starting API at http://127.0.0.1:8120/v1", ""},
-		{"inferssd launch: measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a minute or two)…"},
-		{"inferssd launch: CPU probe: ggml compute and DRAM read with 1,2,4 threads", "Getting it ready: measuring this computer, once (a minute or two)…"},
+		{"inferssd launch: measuring this machine before its first launch", "Getting it ready: measuring this computer, once (a few minutes)…"},
+		{"inferssd launch: CPU probe: ggml compute and DRAM read with 1,2,4 threads", "Getting it ready: measuring this computer, once (a few minutes)…"},
 		{"inferssd launch: measuring the model's decode steps with its draft head; later launches reuse the measurement", "Getting it ready: trying how fast it writes here, once (a minute or two)…"},
 		{`{"settings": "/x/settings.ssd", "telemetry": ""}`, ""},
 		{"load: something else", ""},
