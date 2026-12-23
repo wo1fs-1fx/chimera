@@ -1836,11 +1836,15 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // stopping is waited for (they share InferSSD's device lock, which a server holds until it has
 // exited). lent says id starts for another computer's step: on a graphics card of its own every
 // idle engine that doesn't keep the card gives way to it (engine_giveway.go). Else id was picked
-// here, and what it can't start beside stops, once it has written what it's writing (inItsWay). It
-// ends early, with ctx's error, if ctx does.
+// here, and what it can't start beside stops, once it has written what it's writing (inItsWay); a
+// model in Ollama has what's idle stop when there's no room beside it (roomForOllama). It ends
+// early, with ctx's error, if ctx does.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
-	if _, ok := ollamaEngineModel(id); ok {
-		return nil // Ollama finds its own room, as for its other chats
+	if model, ok := ollamaEngineModel(id); ok {
+		if !lent {
+			m.roomForOllama(ctx, model, status)
+		}
+		return nil // Ollama sees to the rest, as for its other chats
 	}
 	name := m.Name(id)
 	for _, oid := range m.idleLeft(id, lent && m.app.separateGPU()) {

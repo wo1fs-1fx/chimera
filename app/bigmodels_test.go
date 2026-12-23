@@ -684,14 +684,18 @@ func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
 	h.hold.Store(1_500_000)
 	mount, _ := aDrive(t, "Fast One")
 	folder := filepath.Join(mount, "Made Up 35B")
+	toTrash := func() { // in one go, as the Finder does it: the download is writing into it
+		t.Helper()
+		if err := os.Rename(folder, filepath.Join(t.TempDir(), "Trash")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
 	if err := a.bigs.Download("made-up-35b", mount); err != nil {
 		t.Fatal(err)
 	}
 	bigUntil(t, a, "made-up-35b", "on its way", func(r BigRow) bool { return r.Done > 1_000_000 })
-	if err := os.RemoveAll(folder); err != nil {
-		t.Fatal(err)
-	}
+	toTrash()
 	r := bigUntil(t, a, "made-up-35b", "without its folder", isState("failed"))
 	if r.Say != "Its folder isn't on Fast One any more. Press Go on to download it again from the start." || r.Away || r.Done != 0 {
 		t.Errorf("its folder is gone: %+v", r)
@@ -702,9 +706,7 @@ func TestABigModelsFolderIsGoneFromItsDrive(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
 	hasAll(t, h, o, folder)
-	if err := os.RemoveAll(folder); err != nil {
-		t.Fatal(err)
-	}
+	toTrash()
 	if r := bigRow(a, "made-up-35b"); r.State != "ready" || r.Away {
 		t.Errorf("ready, and its folder is gone: %+v", r)
 	}
