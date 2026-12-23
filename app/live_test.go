@@ -92,9 +92,11 @@ func (w *liveWindow) next(what string) liveEvent {
 // nextPart is next, past what this computer's disk does meanwhile (the room it has for the tools).
 func (w *liveWindow) nextPart(what string) liveEvent {
 	w.t.Helper()
-	for {
+	for end := time.Now().Add(5 * time.Second); ; {
 		if ev := w.next(what); !roomOnly(ev) {
 			return ev
+		} else if time.Now().After(end) {
+			w.t.Fatalf("%s: only the disk's room came", what)
 		}
 	}
 }
