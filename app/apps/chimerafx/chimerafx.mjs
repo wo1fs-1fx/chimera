@@ -30,9 +30,9 @@ const names = () => `Looks: ${colour.map((l) => l.name).join(', ')}.\nTools: ${t
 function named(words) {
   const s = words.replace(/[()]/g, ' ').replace(/\b(at|strength|amount|intensity|opacity)\b/gi, ' ').replace(/\s+/g, ' ').trim();
   const after = /^(.*?)[\s:=]*([+-]?\d+(?:\.\d+)?)\s*(%?)$/.exec(s), before = /^([+-]?\d+(?:\.\d+)?)\s*%\s*(.+)$/.exec(s);
-  if (lookNamed(s) || !after && !before) return { name: s, amount: null };
+  if (lookNamed(s) || !after && !before) return { name: s };
   const [name, n, percent] = after ? [after[1], Number(after[2]), !!after[3]] : [before[2], Number(before[1]), true];
-  return { name, amount: percent || Math.abs(n) > 1 ? n / 100 : n, as: n, percent };
+  return { name, n, percent, part: percent || Math.abs(n) > 1 ? n / 100 : n, more: /[+-][\d.]+\s*%?$/.test(s) };
 }
 
 if (ask.action === 'looks') {
@@ -52,12 +52,15 @@ function main(tool) {
   return tool.params.find((p) => often.includes(p.key) && p.type === 'number') || tool.params.find((p) => p.type === 'number');
 }
 
-// What an amount means for a setting: a plain number is in the tool's own unit, a percentage a part of its range, the
-// way the tool goes by itself (a vignette darkens).
-function setting(p, amount, as, percent) {
-  if (!percent && p.max > 1) return as;
-  if (p.min >= 0) return p.min + (p.max - p.min) * amount;
-  const way = p.default < 0 ? -Math.abs(amount) : amount;
+// What an amount means for a setting: a number that's in its range is in the tool's own unit, any other and a
+// percentage a part of that range, the way the tool goes by itself (a vignette darkens). Where 1 is how the picture
+// is, "+20%" and "-20%" are from there.
+function setting(p, { part, n, percent, more }) {
+  const own = !percent && Math.abs(n) <= Math.max(p.max, -p.min);
+  if (p.default === 1 && p.max > 1) return (more ? 1 : 0) + (own ? n : part);
+  if (own) return n;
+  if (p.min >= 0) return p.min + (p.max - p.min) * part;
+  const way = p.default < 0 ? -Math.abs(part) : part;
   return way < 0 ? way * -p.min : way * p.max;
 }
 
@@ -65,19 +68,19 @@ const { formatOf, readImageFile, writeImageFile } = await load('file-editor.mjs'
 if (!existsSync(ask.picture) || !formatOf(ask.picture)) answer({ ok: false, error: 'It opens PNG, JPEG and TIFF pictures.' });
 const notes = [], stack = [], asked = [];
 for (const x of String(ask.look).split(/[,;\n]|\s\+\s|\band\b/).filter((s) => s.trim()).map(named)) {
-  if (!x.name && asked.length) Object.assign(asked[asked.length - 1], { amount: x.amount, as: x.as, percent: x.percent }); // "golden hour, strength 60%"
+  if (!x.name && asked.length) Object.assign(asked[asked.length - 1], { ...x, name: asked[asked.length - 1].name }); // "golden hour, strength 60%"
   else asked.push(x);
 }
-for (const { name, amount, as, percent } of asked) {
-  const look = lookNamed(name);
+for (const x of asked) {
+  const { name } = x, some = x.n !== undefined, look = lookNamed(name);
   if (look) {
-    stack.push({ type: 'lut', stage: 'post', params: { lut: { builtin: look.id, v: look.v, title: look.name }, strength: amount === null ? 1 : Math.min(1, Math.max(0, amount)) } });
+    stack.push({ type: 'lut', stage: 'post', params: { lut: { builtin: look.id, v: look.v, title: look.name }, strength: some ? Math.min(1, Math.max(0, x.part)) : 1 } });
     continue;
   }
   const tool = toolNamed(name);
   if (!tool) { notes.push(`There's no "${name}", so it was left out.`); continue; }
   const p = main(tool);
-  stack.push({ type: tool.type, params: amount === null || !p ? {} : { [p.key]: Math.min(p.max, Math.max(p.min, setting(p, amount, as, percent))) } });
+  stack.push({ type: tool.type, params: some && p ? { [p.key]: Math.min(p.max, Math.max(p.min, setting(p, x))) } : {} });
 }
 const { look, warnings } = engine.look.normalize({ name: 'Look', tools: stack });
 const on = engine.look.allTools(look).filter(engine.look.isActiveTool);
