@@ -1480,12 +1480,11 @@ func TestOllamaIsLookedAtLessWhenNothingHappens(t *testing.T) {
 	if d := o.ollama.nextLook(); d != lookWhenIdle {
 		t.Errorf("a page is open: %s", d)
 	}
+	o.unsubscribe(ch) // its window is put away: the page rests, still counted as open (live.go)
 	o.windows.Store(1)
-	o.shell = &shellLine{isHidden: true}
 	if d := o.ollama.nextLook(); d != lookWhenUnseen {
 		t.Errorf("its window is put away: %s", d)
 	}
-	o.unsubscribe(ch)
 	o.windows.Store(0)
 
 	// Being used is what counts: from a request's start until its answer is read or closed.
