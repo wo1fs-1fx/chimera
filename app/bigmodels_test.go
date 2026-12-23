@@ -493,6 +493,83 @@ func TestABigModelsWrongFileIsFetchedAgain(t *testing.T) {
 	hasAll(t, h, o, filepath.Join(dir, "models", "Made Up 35B"))
 }
 
+// Nothing is left beside a file that was checked: no note of one that's right, and nothing at all of one that isn't.
+func TestWhatTheCheckLeaves(t *testing.T) {
+	quickBig(t)
+	h := newBigHub(t)
+	theseOffers(t, h.offerOf("made-up-35b", "Made Up 35B", 65, 300_000, 90_000))
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	m, err := a.bigs.planned("made-up-35b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.State, m.Dir, m.Made = bigStopped, t.TempDir(), true
+	for i, f := range m.Files {
+		b := bytes.Clone(h.bytesOf(f.bigFileSpec))
+		b[7] ^= byte(i) // the second one has a wrong bit
+		part := bigPartName(m.path(f))
+		said, _ := json.Marshal(bigPartFile{Size: f.Size, SHA256: f.SHA256, Missing: spans{}})
+		if err := errors.Join(os.WriteFile(part, b, 0o644), os.WriteFile(part+".json", said, 0o644), os.WriteFile(part+".json.tmp", said, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.bigs.mu.Lock()
+	a.bigs.models = append(a.bigs.models, m)
+	a.bigs.mu.Unlock()
+	if wrong, err := a.bigs.checkAll(context.Background(), &bigRun{id: m.ID}); !wrong || err != nil {
+		t.Errorf("wrong: %t, %v", wrong, err)
+	}
+	if got := inFolder(t, m.Dir); !slices.Equal(got, []string{m.Files[0].SaveAs}) {
+		t.Errorf("left: %q", got)
+	}
+}
+
+// What's written down outlasts a crash: the drive is to keep a file, then the note about it before that gets its name,
+// and the list of the models each time it changes.
+func TestWhatsWrittenDownIsKept(t *testing.T) {
+	quickBig(t)
+	h, dir := newBigHub(t), t.TempDir()
+	theseOffers(t, h.offerOf("made-up-35b", "Made Up 35B", 67, 300_000, 90_000))
+	type kept struct{ name, text string }
+	var mu sync.Mutex
+	var seen []kept
+	was := bigKeep
+	bigKeep = func(f *os.File) error {
+		k := kept{name: filepath.Base(f.Name())}
+		if !strings.HasSuffix(k.name, ".incomplete") {
+			b, _ := os.ReadFile(f.Name())
+			k.text = string(b)
+		}
+		mu.Lock()
+		seen = append(seen, k)
+		mu.Unlock()
+		return was(f)
+	}
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	t.Cleanup(func() { a.bigs.StopAll(); bigKeep = was })
+	if err := a.bigs.Download("made-up-35b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "made-up-35b", "ready", isState("ready"))
+	mu.Lock()
+	defer mu.Unlock()
+	part := "made-up-35b-00001-of-00001.gguf.incomplete"
+	file := slices.IndexFunc(seen, func(k kept) bool { return k.name == part })
+	note := slices.IndexFunc(seen, func(k kept) bool { return k.name == part+".json.tmp" && json.Valid([]byte(k.text)) })
+	if file < 0 || note != file+1 {
+		t.Errorf("the file was kept as number %d, its note as number %d of %d", file, note, len(seen))
+	}
+	list := ""
+	for _, k := range seen {
+		if k.name == "big-models.json" {
+			list = k.text
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "big-models.json")); list == "" || list != string(b) || !strings.Contains(list, `"state": "ready"`) {
+		t.Errorf("the list as it was kept last: %q", list)
+	}
+}
+
 // aDrive is a folder that stands in for a drive plugged in at it: pull takes it away, and gives back what plugs it in.
 func aDrive(t *testing.T, name string) (mount string, pull func() (plug func())) {
 	t.Helper()
@@ -970,6 +1047,11 @@ func TestQuittingWhileABigModelIsGotReady(t *testing.T) {
 	}
 	bigUntil(t, a, "made-up-35b", "being measured for", func(r BigRow) bool { return r.Say == bigMeasuring })
 	a.bigs.StopAll()
+	a.bigs.mu.Lock()
+	if a.bigs.run != nil {
+		t.Error("quitting didn't wait until it had let go")
+	}
+	a.bigs.mu.Unlock()
 	if m := a.bigs.find("made-up-35b"); m.State != bigGetting || m.Port != 0 {
 		t.Errorf("as Chimera quits: %+v", m)
 	}
@@ -1029,7 +1111,7 @@ func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
 		o := h.offerOf("made-up-35b", "Made Up 35B", 430, 300_000, 90_000)
 		o.Same = []string{"somethingelse"}
 		theseOffers(t, o)
-		files := map[string]string{"engine-settings.json": `{"made-up-35b":{"context":8192}}`}
+		files := map[string]string{"engine-settings.json": `{"made-up-35b":{"context":8192,"limit":40960,"lend":true}}`}
 		if own {
 			files["engines.json"] = `[{"id":"made-up-35b","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/mine.gguf"],"context":32768}]`
 		}
@@ -1045,8 +1127,14 @@ func TestABigModelBeginsWithItsOwnSettings(t *testing.T) {
 		if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); r.Engine == own {
 			t.Errorf("their own has that id (%t): %+v", own, r)
 		}
-		if v := engineView(t, a, "made-up-35b"); (v.Context == 8192) != own {
-			t.Errorf("their own has that id (%t), and its window is %d", own, v.Context)
+		if v := engineView(t, a, "made-up-35b"); (v.Context == 8192) != own || v.Lend != own || v.Limit == 40960 {
+			t.Errorf("their own has that id (%t), and it's set to %d and %d, shared: %t", own, v.Context, v.Limit, v.Lend)
+		}
+		if _, err := a.bigs.Remove("made-up-35b"); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "engine-settings.json")); strings.Contains(string(b), "8192") != own {
+			t.Errorf("their own has that id (%t); set, once Chimera's is removed: %s", own, b)
 		}
 	}
 }

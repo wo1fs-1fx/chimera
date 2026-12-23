@@ -413,6 +413,17 @@ func TestHowTheLineIsHeld(t *testing.T) {
 	if _, why, _ := l.state(); why != "" {
 		t.Errorf("another file is asked for: %q", why)
 	}
+	// A page's no counts once it has said so for a good while and nothing else.
+	l.bad(l.turnN, errBigSignIn)
+	l.no = l.no.Add(-bigNoFor)
+	l.good(10)
+	if l.bad(l.turnN, errBigSignIn) {
+		t.Error("a page that gave something meanwhile counts as gone")
+	}
+	l.no = l.no.Add(-bigNoFor)
+	if !l.bad(l.turnN, errBigSignIn) {
+		t.Error("a page that says no all the time doesn't count as gone")
+	}
 }
 
 // What a server's answers mean: a page's no counts, the store's it sends on to is asked again, and another file than the
@@ -624,6 +635,50 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	if h.sent.Load() != 100_001+500_000 {
 		t.Errorf("%d bytes sent", h.sent.Load())
 	}
+	// A crash while its note was written: that one is torn, and the next has everything but its name. Or that's an older one.
+	note := bigPartName(dst) + ".json"
+	left(spans{{100_000, 200_000}}, f.Size)
+	if err := errors.Join(os.Rename(note, note+".tmp"), os.WriteFile(note, []byte(`{"size":30`), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if n := bigPartHas(dst, f.Size, f.SHA256); n != f.Size-100_000 {
+		t.Errorf("beside a torn note %d bytes count", n)
+	}
+	older, _ := json.Marshal(bigPartFile{Size: f.Size, SHA256: f.SHA256, Missing: spans{{100_000, 900_000}}})
+	left(spans{{100_000, 200_000}}, f.Size)
+	if err := os.WriteFile(note+".tmp", older, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
+	if h.sent.Load() != 100_000 {
+		t.Errorf("beside an older note %d bytes were sent", h.sent.Load())
+	}
+	// From a server that gives no pieces, what's here isn't written again.
+	left(spans{{100_000, f.Size}}, f.Size)
+	mine := bytes.Clone(h.bytesOf(f))
+	mine[5] ^= 1
+	if err := os.WriteFile(part, mine, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.whole.Store(true)
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.whole.Store(false)
+	if got, err := os.ReadFile(part); err != nil || !bytes.Equal(got, mine) {
+		t.Errorf("what was here was written again (%v)", err)
+	}
+	// What nobody knows anything about, and is longer besides, is begun anew.
+	if err := errors.Join(os.Remove(note), os.WriteFile(part, make([]byte, f.Size+100_000), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchIn(t, newBigGet(f, dir), 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	arrived(t, h, f, dir)
 	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
 	bigSaveEvery = time.Minute
 	h.stall.Store(1 << 20)
@@ -632,7 +687,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	another.SaveAs = "Another.gguf"
 	ended := make(chan error, 1)
 	go func() { ended <- newBigGet(another, dir).fetch(ctx) }()
-	note := bigPartName(filepath.Join(dir, another.SaveAs)) + ".json"
+	note = bigPartName(filepath.Join(dir, another.SaveAs)) + ".json"
 	for end := time.Now().Add(10 * time.Second); !fileExists(note); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Error("nothing was written down as it began")
