@@ -59,7 +59,7 @@ type runStamp struct {
 func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, bool) {
 	given := false // code in the call (tool set 13), kept as a file and run as one
 	if ts.set >= toolSetDesk && strings.TrimSpace(a.Code) != "" {
-		rel, why := ts.codeFile(a.Code, a.Path)
+		rel, why := ts.codeFile(mendCode(a.Code), a.Path)
 		if why != "" {
 			return why, "Couldn't run the code it gave", true
 		}
@@ -157,7 +157,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	} else {
 		boot := runPythonBoot
 		if given { // it imports what's in the folder, as a script at its top would
-			boot = strings.Replace(boot, "runpy.run_path", "sys.path.insert(1, os.getcwd())\nrunpy.run_path", 1)
+			boot = codeBoot(ts.folder)
 		}
 		args = []string{"-I", "-c", boot, script}
 	}
@@ -250,6 +250,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		short = fmt.Sprintf("exit code %d", exit)
 	}
 	b.WriteString(verdict + "\n")
+	if hint := codeHint(e, stamps); ts.set >= toolSetDesk && !blender && exit != 0 && haveErr && hint != "" {
+		b.WriteString(hint + "\n")
+	}
 	if blender && len(names.Names) > 0 {
 		b.WriteString("Blender's real names there: " + names.line() + "\n")
 	}
@@ -265,6 +268,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		b.WriteString("What it printed (the end of it):\n```\n" + strings.TrimRight(capTail(out, runOutputMax), "\n") + "\n```")
 	} else {
 		b.WriteString("It printed nothing.")
+		if ts.set >= toolSetDesk && exit == 0 && len(made) == 0 {
+			b.WriteString(" To see a result, print it.")
+		}
 	}
 	bad := timedOut || exit != 0
 	return capResult(b.String()), fmt.Sprintf("Ran %s in %s: %s", shown, what, short), bad

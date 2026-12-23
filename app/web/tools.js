@@ -81,8 +81,9 @@ document.addEventListener("change", (e) => { if (e.target.closest("[data-tools-o
 
 // ---------- offering it ----------
 // A message that plainly asks for something on this computer (their downloads, a file by its name, a document made)
-// has the chip under the message box, beside the one that suggests a skill. The server says which (POST
-// /api/tools/suggest, ollama_tools_offer.go). Nothing is switched on unless it's clicked.
+// has the chip under the message box, beside the one that suggests a skill, and so do files the model can't take
+// without its tools. The server says which messages (POST /api/tools/suggest, ollama_tools_offer.go). Nothing is
+// switched on unless it's clicked.
 const toolsHint = { offer: false, for: "", no: new Set(), timer: 0, seq: 0 };
 const toolsCanOffer = () => { const t = toolsModel(); return !!t && !t.why && !chatTools(); };
 function suggestToolsSoon() {
@@ -107,9 +108,12 @@ function suggestToolsSoon() {
   }, 600);
 }
 function toolsHintHTML() {
-  if (!toolsHint.offer || !$("#prompt").value.trim() || !toolsCanOffer()) return "";
-  const t = toolsModel(), name = shortModel(t.name);
-  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-tools-hint title="${esc(`This seems to need your files or something else on this computer, which ${name} can't reach from here. Click to let it, in this chat: it works in the chat's folder, and asks you before anything outside it.`)}">${chi("wrench")}<span>Let it use this computer?</span><span class="x" data-tools-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
+  if (!toolsCanOffer() || toolsHint.no.has(chat.current || "new")) return "";
+  const files = chat.files.length > 0 && !attachFits(); // attached, and it can't take them as it is
+  if (!files && !(toolsHint.offer && $("#prompt").value.trim())) return "";
+  const name = shortModel(toolsModel().name);
+  const why = files ? `${name} can take these files once it may use this computer.` : `This seems to need your files or something else on this computer, which ${name} can't reach from here.`;
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-tools-hint title="${esc(`${why} Click to let it, in this chat: it works in the chat's folder, and asks you before anything outside it.`)}">${chi("wrench")}<span>Let it use this computer?</span><span class="x" data-tools-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
 }
 $("#prompt").addEventListener("input", suggestToolsSoon);
 $("#sel-model").addEventListener("change", suggestToolsSoon);

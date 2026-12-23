@@ -38,6 +38,12 @@ type ollamaLoop struct {
 	last    bool   // it was asked for its last word: no more tools
 	why     string // for the person: why it was
 	cutAt   int    // how many rounds there were when what's sent was last cut
+	asked   string // the person's newest message
+	made    int    // calls that went well and changed something, a script's runs aside
+	ran     int    // scripts that ran to their end: they work on a copy
+	saw     int    // calls that went well and showed it something
+	file    string // the file it read last
+	claimed bool   // it was asked to do what it said it did
 }
 
 type pastCall struct {
@@ -47,11 +53,11 @@ type pastCall struct {
 	said   string // what was wrong with it
 }
 
-func newOllamaLoop(spec EngineSpec) *ollamaLoop {
+func newOllamaLoop(spec EngineSpec, asked string) *ollamaLoop {
 	if spec.Ollama == nil {
 		return nil
 	}
-	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1}
+	return &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked}
 }
 
 // ---------- the same call again ----------
@@ -111,6 +117,16 @@ func (l *ollamaLoop) did(c ToolCall) {
 		l.good = true
 		if changesThings(c.Name) {
 			l.changes++ // what it read before may read otherwise now
+			if c.Name == "run_script" {
+				l.ran++
+			} else {
+				l.made++
+			}
+		} else if l.saw++; c.Name == "read_file" {
+			var a struct{ Path string }
+			if json.Unmarshal(c.Args, &a) == nil && len(a.Path) < 200 && !strings.ContainsAny(a.Path, "`\n") {
+				l.file = a.Path
+			}
 		}
 	}
 	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result}
@@ -198,6 +214,9 @@ func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 			out = append(out, cutNote(!words, most, written))
 		}
 	}
+	if l.claimsMore(part.content) != "" {
+		out = append(out, "Nothing on this computer was changed in this reply, whatever "+l.name+" says of it.")
+	}
 	return out
 }
 
@@ -214,6 +233,158 @@ const (
 // with it.
 func emptyLine(names []string) string {
 	return emptyMark + ": if you called something, it isn't one of your tools. They are " + andList(names) + ". Call one of those, or answer the person in words.]"
+}
+
+// ---------- a reply that says it can't look ----------
+
+// cantMark begins the line that tells a model it can look, after it said it can't without trying. The page knows it
+// by its start.
+const cantMark = "[Chimera: you can look"
+
+// cantSay is how local models say they can't see the person's things: "I don't have access to your files", "I'm
+// unable to check your calendar". English only.
+var cantSay = regexp.MustCompile(`(?i)\bI(?:['’]m| am)?\s+(?:(?:currently|also|really|actually|personally|directly)\s+)?(?:do not|don['’]?t|can['’]?t|cannot|can not|unable to|not able to|have no)\s+(?:[\w-]+\s+){0,3}?(?:access|ability|see|view|check|look|open|read|browse|retrieve|search|information|real-time|know (?:your|where|what|which|when))\b`)
+
+// saidItCant says whether a reply begins by saying so, before anything was tried in it. In the trials of Dec 22 2026
+// Qwen3 4B answered "What's the wifi password?" that way with the password in the chat's own folder.
+func (l *ollamaLoop) saidItCant(words string) bool {
+	if l == nil || len(l.past) > 0 {
+		return false
+	}
+	words, _, _ = strings.Cut(strings.TrimSpace(words), "```")
+	return cantSay.MatchString(words[:min(len(words), 400)])
+}
+
+// cantLine has it look. It names the call to make: told only what its tools could reach, Qwen3 4B still didn't look in
+// 17 of 18 tries, and told this it did in all 18.
+func cantLine(names []string) string {
+	web := ""
+	if slices.Contains(names, "web_search") {
+		web = " (or web_search, for something on the web)"
+	}
+	return cantMark + ": it's the person's own computer, and they want you to. Look before you answer: call search_files with one word of what they asked" + web +
+		". If nothing turns up, say that you looked.]"
+}
+
+// ---------- a reply that says more than was done ----------
+
+// claimSays is a reply saying that something was changed; claimOf is what it says it of, a file or a folder. What
+// follows a word of claimStops isn't what was changed ("I've written a summary of the file"), nor is there a change
+// where claimNot follows ("was created on 3 May", "I added up the amounts").
+var (
+	claimSays  = regexp.MustCompile(`(?i)\b(?:(I(?:['’]ve| have)?(?: just| now| also)?)|(?:has|have) been|was|were|is now|are now)\s+(?:now\s+)?(?:successfully\s+)?(renamed|moved|deleted|removed|saved|created|updated|written|wrote|copied|edited|changed|added|replaced|corrected|made)\b`)
+	claimOf    = regexp.MustCompile("(?i)\\b(?:files?|folders?|documents?)\\b|[\\w-]\\.(?:txt|md|csv|json|html?|py|js|docx?|xlsx?|pptx?|pdf|png|jpe?g)\\b")
+	claimStops = regexp.MustCompile(`(?i)\b(?:of|from|about|for|with|showing|listing|based|using|that|which|where)\b`)
+	claimNot   = regexp.MustCompile(`(?i)^\s+(?:up\b|by\b|since\b|before\b|last\b|earlier\b|yesterday\b|(?:on|in|at)\s+(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun))|(?:all\s+)?(?:(?:the|these|those|your)\s+)?(?:numbers|amounts|values|rows|figures|prices|costs|totals|entries)\b)`)
+	claimLines = regexp.MustCompile(`[.!:]\s+|\n+`)
+
+	// Asked to change something, and having looked at the person's files, a reply is held to looser words: "I found
+	// your list and ticked off milk". claimMay is a sentence that tells of no such thing.
+	claimAsked = regexp.MustCompile(`(?i)\b(?:tick|(?:check|cross) off|add|append|insert|fix|correct|rename|change|update|delete|remove|move|copy|edit|replace|save|sort|mark|tidy|clean|rewrite)\b`)
+	claimLoose = regexp.MustCompile(`(?i)\b(?:I(?:['’]ve| have)?\b.*?|(?:is|are|was|were|(?:has|have) been)\s+(?:now\s+)?(?:successfully\s+)?)\b(ticked|(?:checked|crossed) off|marked|renamed|moved|deleted|removed|saved|created|updated|edited|changed|added|replaced|corrected|fixed|rewrote|rewritten|copied)\b`)
+	claimCode  = regexp.MustCompile("(?s)```.*?(?:```|$)")
+	claimMay   = regexp.MustCompile(`(?i)\b(?:not|never|nothing|unable|would|could|should|can|cannot|will|if|once|before|unless)\b|n['’]t\b|['’]ll\b`)
+)
+
+// claimsMore is what a reply's words say was done ("renamed", "updated") when no tool changed anything in it: small
+// models say "The file has been renamed" when they have no way to rename it, or tell of an edit they never made. ""
+// when they say no such thing, or there's code in a reply to something else than a change to the person's files: it
+// tells of that then. A script's run counts for a change, but it works on a copy of the folder: it can't have moved or
+// taken anything away.
+func (l *ollamaLoop) claimsMore(words string) string {
+	if l == nil || l.made > 0 {
+		return ""
+	}
+	asked := l.saw > 0 && claimAsked.MatchString(l.asked)
+	if strings.Contains(words, "```") {
+		if !asked {
+			return ""
+		}
+		words = claimCode.ReplaceAllString(words, "\n") // the list as it would be: small models write it out and stop
+	}
+	done := func(verb string) string {
+		if verb = strings.ToLower(verb); l.ran > 0 && !movesAway(verb) {
+			return ""
+		}
+		return verb
+	}
+	for _, s := range claimLines.Split(words, -1) {
+		s = s[strings.LastIndex(s, "?")+1:] // what it asks isn't what it says
+		for _, m := range claimSays.FindAllStringSubmatchIndex(s, -1) {
+			verb, after := done(s[m[4]:m[5]]), s[m[1]:]
+			if verb == "" || claimNot.MatchString(after) {
+				continue
+			}
+			if at := claimStops.FindStringIndex(after); at != nil {
+				after = after[:at[0]]
+			}
+			if claimOf.MatchString(after) || m[2] < 0 && claimOf.MatchString(s[:m[0]]) {
+				return verb
+			}
+		}
+		if asked && !claimMay.MatchString(s) {
+			if m := claimLoose.FindStringSubmatch(s); m != nil && done(m[1]) != "" {
+				return done(m[1])
+			}
+		}
+	}
+	return ""
+}
+
+func movesAway(verb string) bool {
+	return verb == "renamed" || verb == "moved" || verb == "deleted" || verb == "removed"
+}
+
+// claimMark begins the line that has a model do what it said it did. The page knows it by its start.
+const claimMark = "[Chimera: nothing was changed"
+
+// claimLine asks it to, once a reply: names are the chat's tools. As with cantLine it's the call to make that does it:
+// of nine tries each on Qwen3 4B, "if the person asked for a change, make it now" had none made and this all nine.
+func (l *ollamaLoop) claimLine(verb string, names []string) string {
+	if movesAway(verb) && !slices.Contains(names, "organize_files") {
+		return claimMark + ": none of your tools can move, rename or delete a file. Tell the person that it isn't done.]"
+	}
+	if !claimAsked.MatchString(l.asked) { // they may not have wanted one
+		return claimMark + ": none of your calls changed a file. If the person asked for a change, make it now with a call. If they didn't, answer them again, without saying that something was changed.]"
+	}
+	if movesAway(verb) {
+		return claimMark + ". Call organize_files now, and answer once its result says it's done.]"
+	}
+	on := ""
+	if l.file != "" {
+		on = " on `" + l.file + "`"
+	}
+	return claimMark + ". Don't write it out in your reply: call edit_file" + on + " now (or write_file for all of it), and answer once its result says it's done.]"
+}
+
+// ---------- what's written ----------
+
+// onItsOwnLine is content as it's added to a file: after a last line that has no end, it starts a new one, as the
+// file's lines end. Models leave the end off the last line they write.
+func onItsOwnLine(old []byte, content string) string {
+	if len(old) == 0 || content == "" || old[len(old)-1] == '\n' || content[0] == '\n' || content[0] == '\r' {
+		return content
+	}
+	if bytes.Contains(old, []byte("\r\n")) {
+		return "\r\n" + content
+	}
+	return "\n" + content
+}
+
+// givesAllOfIt says whether what's to be added to a file is all of the file already, with more after it: small models
+// ask to append and give the whole list again. It's written over then, rather than having its lines twice.
+func givesAllOfIt(old []byte, content string) bool {
+	was, now := strings.TrimSpace(strings.ReplaceAll(string(old), "\r\n", "\n")), strings.TrimSpace(strings.ReplaceAll(content, "\r\n", "\n"))
+	return strings.Contains(was, "\n") && strings.HasPrefix(now, was+"\n")
+}
+
+// countWithScript is a line after a table in the chat's folder that has a script open it for sums and counts: a small
+// model types the numbers it read into its script instead, and leaves some out.
+func (ts *toolSet) countWithScript(pl place, rel, format string) string {
+	if !ts.inOllama || pl.outside || format != "CSV" && format != "TSV" || !ts.has("run_script") {
+		return ""
+	}
+	return fmt.Sprintf("[Chimera: for a sum, a count or a table of these, have run_script open %q itself. Don't copy the numbers.]", rel)
 }
 
 // ---------- a chat too long for its window ----------

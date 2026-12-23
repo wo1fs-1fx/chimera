@@ -1966,6 +1966,7 @@ function renderAttachments() {
   setHTML(box, chips.join("") + hint);
   $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : fs.length === 1 ? "Ask about the picture, or what to make with it…" : "Ask about the pictures, or what to make with them…";
   railSoon(); // the window line counts the pictures an engine that sees will be shown
+  renderCalls(); // and files the model can't take yet have the chip that lets it (tools.js)
 }
 // The switches for what an engine's files get first: GLBs for web pages and turntables
 // of the 3D models, and a line on what each picture shows, or, for an engine that sees
@@ -3640,6 +3641,8 @@ function roundHTML(r, sid) {
       ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
+      : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
+      : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
     h += `<details class="tool-call pick-up"><summary>${CHI_COMPACT}<span class="tool-line">${said}</span></summary>`
       + `<pre class="tool-result">${esc(r.pick_up)}</pre></details>`;
@@ -5318,7 +5321,7 @@ function railConnectors(eng, task) {
     };
     // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
     const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
-    if (deskSet) WHAT.list_files = ["lists folders, and finds files by name", true];
+    if (deskSet) { WHAT.list_files = ["lists folders, and finds files by name", true]; WHAT.read_skill = ["starts from a tested skill", true]; }
     const rows = names.map((n) => { const [how, on] = WHAT[n] || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);

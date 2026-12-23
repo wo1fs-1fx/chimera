@@ -721,7 +721,7 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 		case w.dir && isDir && whole && w.names:
 			need.Kind, pl.names = "names", true
 		case w.dir && isDir && whole:
-			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Name one folder in it, like ~/Documents.", name), "that's the whole home folder"}
+			return pl, &noReach{fmt.Sprintf("`%s` is too much at once: it's a whole home folder. Call it again with one folder in it, like \"~/Documents\".", name), "that's the whole home folder"}
 		case w.dir && isDir && change && diskTop(folder):
 			return pl, &noReach{fmt.Sprintf("`%s` is a whole disk, which is too much at once. Name one folder on it.", name), "that's a whole disk"}
 		case whole, change && diskTop(folder):

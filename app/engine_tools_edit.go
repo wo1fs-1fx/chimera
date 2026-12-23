@@ -50,6 +50,10 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 		return bad, "Couldn't read the changes to " + shownP, true
 	}
 	if len(many) == 0 && a.OldString == "" {
+		if ts.set >= toolSetDesk && a.NewString != "" {
+			return "Nothing was changed: old_string is empty. To add this at the end of the file, call write_file with mode append and only what's new as its content. To change something, give as old_string the text that's there now.",
+				"Couldn't change " + shownP + ": nothing to find", true
+		}
 		return "Say what to change: old_string is the text to find in the file, exactly as it is there. To write a whole file, use write_file.",
 			"Couldn't change " + shownP + ": nothing to find", true
 	}

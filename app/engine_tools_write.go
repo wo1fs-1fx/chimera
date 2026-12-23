@@ -138,7 +138,14 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	data := []byte(content)
 	if mode == "append" && exists {
-		data = append(append([]byte(nil), old...), data...)
+		if ts.set >= toolSetDesk {
+			data = []byte(onItsOwnLine(old, content))
+		}
+		if ts.set >= toolSetDesk && givesAllOfIt(old, content) { // the whole file again, with something more: not twice
+			mode, data = "replace", []byte(content)
+		} else {
+			data = append(append([]byte(nil), old...), data...)
+		}
 	}
 	if exists && string(old) == string(data) {
 		ts.left(to.file, data)

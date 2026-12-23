@@ -3216,6 +3216,8 @@ type engineRun struct {
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
+	// Newest is their newest message alone, for what a model in Ollama says it did (ollama_slips.go).
+	Newest string
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -3824,7 +3826,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		carried  bool // it stopped after its thinking with nothing done, and was asked to carry on (carryOnLine)
 		carry    = carryOnNote
 	)
-	loop := newOllamaLoop(spec) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
+	loop := newOllamaLoop(spec, run.Newest) // what a model in Ollama needs watching for (ollama_slips.go); nil for an engine
 	finish := func(part enginePart) genEvent {
 		final.LeftOut, final.Compacted = roomSaved, summed
 		if len(moves) > 0 {
@@ -3836,7 +3838,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if pickUps > 0 {
 			addNote(pickUpNote(pickUps))
 		}
-		if carried {
+		if carried && carry != "" {
 			addNote(carry)
 		}
 		for _, s := range loop.notes(part, run.MaxTokens, written) {
@@ -3969,23 +3971,41 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			// It stopped after its thinking with no call and no answer (Dec 21 2026: Qwen3.8 Flash Next
 			// planned for 4 minutes and stopped there): asked once to carry on from it (pickup.go).
 			thought := strings.TrimSpace(part.thinking) != ""
-			if tools && !run.Lent && !carried && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
-				strings.TrimSpace(part.content) == "" && (thought || loop != nil) {
+			// Or, in Ollama, it said it can't look, without trying, or that it changed what it didn't (ollama_slips.go).
+			cant, claim := loop.saidItCant(part.content), ""
+			if loop != nil && !loop.claimed {
+				claim = loop.claimsMore(part.content)
+			}
+			if tools && !run.Lent && (!carried || claim != "") && !loop.over() && rctx.Err() == nil && part.finish != "length" &&
+				(cant || claim != "" || strings.TrimSpace(part.content) == "" && (thought || loop != nil)) {
 				line, now := carryOnLine(part.thinking), part.prompt
-				if !thought { // a small model's reply can come back with nothing in it at all
+				switch {
+				case claim != "":
+					line, loop.claimed = loop.claimLine(claim, kit.list()), true
+				case cant:
+					line, carry = cantLine(kit.list()), ""
+				case !thought: // a small model's reply can come back with nothing in it at all
 					line, carry = emptyLine(kit.list()), emptyNote
 				}
 				if now <= 0 {
 					now = sentEst
 				}
 				if left := min(budget-written, window-now-512-estimateTokens(line)); left >= 1024 {
-					rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: line}
-					carried = true
+					rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: line}
+					carried = carried || claim == ""
 					emit(genEvent{Type: "round", Round: &rec})
 					extra = append(extra, roundMessagesWith(rec, pics)...)
 					rounds = append(rounds, rec)
 					sentEst = now + roundTokensWith(rec, pics)
 					maxTok = left
+					if claim != "" {
+						status("It says something was changed, and nothing was: having it do it…")
+						continue
+					}
+					if cant {
+						status("It said it can't look: telling it that it can…")
+						continue
+					}
 					if !thought {
 						status("Its reply came back empty: asking it once more…")
 						continue
