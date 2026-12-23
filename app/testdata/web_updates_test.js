@@ -109,6 +109,15 @@ check(![places["#rack"], places["#updates"], ...slots].some((e) => /<img|<b>\W*"
 show({ ...given.ready, rows: { a: { state: "old", words: "x", press: '"><script>' } } }, three);
 check(!slots.some((s) => s.innerHTML.includes("<button")), "a button that isn't one of ours isn't drawn");
 
+// What an update would lose with the window: only what the next one wouldn't have again.
+const held = (page, at = null) => new Function(...Object.keys(env), "liveInTheWay", "chimeraUnsaved", `${small}\n${web("updates.js")}\nreturn updateHeld();`)(
+  ...Object.values({ ...env, document: { ...env.document, activeElement: at } }), page.live, page.unsaved);
+const now = (what) => ({ live: () => what, unsaved: () => "the message you're writing" });
+check(held(now("")) === "" && held(now(""), { dataset: {}, value: "half a message" }) === "", "what's typed in the message box isn't lost");
+check(held(now("files")) === "files that aren't sent yet" && held(now("a dialog")) === "an open dialog" && held(now("words being typed")) === "words being typed", "what can't be left for the next one is said");
+check(held(now(""), { dataset: { styleNote: "graphite" }, value: "too green" }) === "words being typed" && held(now(""), { dataset: { styleNote: "graphite" }, value: "" }) === "", "a note on a style that's being written");
+check(held({ unsaved: () => "code you changed by hand" }) === "code you changed by hand" && held({}) === "", "a page that leaves nothing says what it holds");
+
 // The switch in Settings.
 const setting = (u) => { S.updates = u; return lib.updatesSetting(); };
 check(/id="upd-take" checked/.test(setting(given.ready)) && text(setting(given.ready)).startsWith("Take updates from my network"), "on by default");

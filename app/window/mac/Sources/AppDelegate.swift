@@ -103,8 +103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             pickFolder(said)
         case "updating":
             sayWhetherItMayClose()
-        case "quitting":
-            if said.why == "update" { keepWhatsTyped() }
         case "stuck":
             program.leaveStopped()
             let alert = NSAlert()
@@ -148,9 +146,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// A newer Chimera is about to take this one's place, window and all: its program is told what would be
     /// lost with the window, and whether someone is at it. Nothing is asked of the person.
     private func sayWhetherItMayClose() {
-        keepWhatsTyped()
-        main.unsaved(hangs: "a page that doesn't answer") { lost in
+        main.unsaved(update: true) { lost in
             var lost = lost
+            if PageWindow.any { lost = "a second window that's open" }
             if self.asking || self.main.window?.attachedSheet != nil || NSApp.modalWindow != nil { lost = "an open dialog" }
             if Downloads.busy { lost = "a download that isn't done" }
             let front = NSApp.isActive && NSApp.keyWindow != nil
@@ -160,9 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.program.tell("updating " + json)
         }
     }
-
-    /// The page keeps what's typed in it for the window that opens after an update.
-    private func keepWhatsTyped() { main.run("if (typeof chimeraLeaving === 'function') chimeraLeaving()") }
 
     /// Shows a dialog of the app's own and hands over the button that was pressed. Never straight from one of
     /// the main queue's blocks, where most of this runs: a dialog's loop inside one holds up everything else
