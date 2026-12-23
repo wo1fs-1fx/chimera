@@ -323,6 +323,52 @@ const rev = (more = {}) => ({ boot: "b1", built: "one", all: true, n: Object.fro
     same(p.log.filter((x) => x[0] === "goes to"), [["goes to", "/pair"]], "one that isn't paired any more goes to the pairing page");
   }
 
+  // ---------- several windows of one browser ----------
+  {
+    const held = [], took = (name) => held.filter((l) => l.name === name).length;
+    const locks = { // the browser's own, which its windows share
+      query: async () => ({ held: held.map((l) => ({ name: l.name })) }),
+      request: (name, how, f) => new Promise((ok, no) => {
+        const had = held.filter((l) => l.name === name && how.mode !== "shared");
+        if (had.length && how.ifAvailable) { ok(f(null)); return; }
+        for (const l of had) { held.splice(held.indexOf(l), 1); l.no(new Error("stolen")); }
+        const l = { name, no };
+        held.push(l);
+        Promise.resolve(f(l)).then((v) => { if (held.includes(l)) held.splice(held.indexOf(l), 1); ok(v); });
+      }),
+    };
+    const open = async (front) => {
+      const p = page({ box: { navigator: { locks }, setBusy() {}, detachStream() { const c = p.box.chat; if (c.stream) c.stream.abort(); c.stream = c.busy = null; } } });
+      p.box.document.hasFocus = () => front;
+      p.run("connectStream()"); p.last().say("state", { built: "one", network: {} }); await p.pass(1);
+      return p;
+    };
+    const follow = async (p) => {
+      const ctl = Object.assign(new AbortController(), { reply: { on: (ev) => p.log.push(["says", ev.reason]) } });
+      Object.assign(p.box.chat, { stream: ctl, busy: { kind: "gen", id: "g1" } });
+      const may = await p.box.liveMayFollow(ctl);
+      await p.pass(1);
+      return may;
+    };
+    const a = await open(true), b = await open(false);
+    same([await follow(a), await follow(b), took("chimera-reply")], [true, true, 0], "two windows side by side both follow a reply");
+    a.box.detachStream(); b.box.detachStream();
+    const c = await open(false);
+    same([await follow(b), await follow(a), await follow(c), b.box.chat.stream], [true, true, false, null], "of three, only the one at the front");
+    a.box.document.hasFocus = () => false; c.box.document.hasFocus = () => true;
+    same([await follow(c), a.box.chat.stream, a.box.chat.busy, a.log.filter((x) => x[0] === "says").map((x) => x[1])], [true, null, { kind: "gen", id: "g1" }, ["Being written… Click into this window to follow it."]], "till you're at another one: it lets go, and goes on saying that it's being written");
+    c.box.chat.stream.abort(); await c.pass(1);
+    same([await follow(b), took("chimera-reply")], [true, 1], "once that one has ended, or its chat was left, the place is free");
+    a.box.chat.busy = { kind: "gen", id: "starting" }; a.box.chat.stream = new AbortController(); a.box.chat.stream.reply = { on() {} };
+    a.box.liveLetGo(a.box.chat.stream); await a.pass(250);
+    check(!!a.box.chat.stream, "a message that's still on its way isn't cut off");
+    for (const p of [a, b, c]) { p.box.document.hidden = true; p.fire("visibilitychange"); await p.pass(11000); }
+    same([a, b, c].map((p) => p.streams.filter((s) => !s.closed).map((s) => s.url)), [["/api/stream?rest=1"], ["/api/stream?rest=1"], []], "of the hidden ones two keep a connection");
+    check(!b.box.chat.stream && took("chimera-reply") === 0, "and none a reply's");
+    a.box.document.hidden = false; a.fire("visibilitychange"); await a.pass(1);
+    same([a.last().url, took("chimera-rest-1"), took("chimera-rest-2")], ["/api/stream?live=1", 0, 1], "one that's seen again listens, and leaves its place to another");
+  }
+
   // ---------- a newer Chimera ----------
   {
     const p = page();

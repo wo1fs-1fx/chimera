@@ -19,7 +19,8 @@ const LIVE_LEFT = "chimera-live-left", LIVE_FOR = "chimera-live-for"; // session
 const live = {
   // The stream: resting for a window nobody can see; ok once it has said something; heard, when it last did;
   // lost, since when there's none, and tries to get one; bye, why Chimera said it quits; hidden, since when.
-  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0,
+  // place: what lets go of the connection it may keep while it rests.
+  es: null, resting: false, ok: false, heard: 0, lost: 0, tries: 0, bye: "", hidden: 0, place: null,
   retry: 0, watch: 0, gone: 0, sleep: 0, drawn: 0, drawing: false, day: "",
   // The counts as heard last, and which run of Chimera they're from.
   boot: "", n: {},
@@ -60,12 +61,14 @@ function connectStream() {
   for (const list of ["#chat-tree", "#view-library"]) if ($(list)) $(list).addEventListener("pointermove", () => { live.over = performance.now(); }, { passive: true });
   addEventListener("focus", () => { if (liveStranded()) liveMark("open"); }); // a reply this window only said was being written
   live.day = new Date().toDateString();
+  if (navigator.locks) liveHold("chimera-window", { mode: "shared" }); // counted as long as it's open
   liveConnect();
   if (document.hidden) liveSight();
 }
 
 function liveConnect(rest = false) {
   clearTimeout(live.retry);
+  if (!rest && live.place) { live.place.abort(); live.place = null; }
   if (live.es) live.es.close();
   const es = new EventSource(`/api/stream?${rest ? "rest" : "live"}=1`);
   Object.assign(live, { es, resting: rest, ok: false, heard: Date.now() });
@@ -149,14 +152,57 @@ function liveSight() {
   } else { liveSoon(0); liveLoadsSeen(); }
   liveToday();
 }
-function liveRest() {
+async function liveRest() {
   if (!document.hidden) return;
   clearTimeout(live.watch);
   clearTimeout(live.gone);
-  if (!liveRemote()) { live.tries = 0; liveConnect(true); return; }
+  if (chat.stream && chat.stream.placed) liveLetGo(chat.stream);
+  if (!liveRemote() && await liveRestPlace()) { live.tries = 0; liveConnect(true); return; }
+  if (!document.hidden) return; // seen again meanwhile
   clearTimeout(live.retry);
   if (live.es) live.es.close();
   Object.assign(live, { es: null, ok: false, resting: true });
+}
+
+// ---------- several windows of one browser ----------
+// A browser has six connections to one address, for all its windows together. Each window takes one for the stream
+// above and another while it follows a reply, so with three of them on a chat nothing else got through until the reply
+// had ended, Stop neither. The browser's own locks count its windows and give out the places: with three windows or
+// more only one follows a reply, the one you're at, and the others have it once it's done; and of the hidden ones two
+// keep a connection. (A phone's page has no such locks: it's alone in its browser.)
+const liveCrowd = async () => {
+  try { return (await navigator.locks.query()).held.filter((l) => l.name === "chimera-window").length; } catch { return 1; }
+};
+// liveHold takes a lock, till the signal is aborted: false when another window has it. gone: another window took it.
+function liveHold(name, how, signal = new AbortController().signal, gone = () => {}) {
+  return new Promise((ok) => {
+    navigator.locks.request(name, how, (lock) => {
+      ok(!!lock);
+      return lock && !signal.aborted ? new Promise((done) => signal.addEventListener("abort", done)) : null;
+    }).catch(() => { ok(false); gone(); });
+  });
+}
+// liveMayFollow: whether a window follows a reply now.
+async function liveMayFollow(ctl) {
+  if (await liveCrowd() < 3) return true;
+  const how = document.hasFocus() ? { steal: true } : { ifAvailable: true };
+  return (ctl.placed = await liveHold("chimera-reply", how, ctl.signal, () => liveLetGo(ctl)));
+}
+// This window leaves the reply it follows to another one. It goes on saying that it's being written.
+function liveLetGo(ctl, says = "Being written… Click into this window to follow it.") {
+  const busy = chat.busy;
+  if (chat.stream !== ctl || !busy) return; // it has ended, or its chat was left
+  if (busy.id === "starting") { setTimeout(() => liveLetGo(ctl, says), 300); return; } // its message isn't there yet
+  detachStream();
+  chat.busy = busy; // Stop is there for it all the same
+  setBusy(true);
+  ctl.reply.on({ type: "status", reason: says });
+}
+async function liveRestPlace() {
+  if (!navigator.locks) return true;
+  const place = live.place = new AbortController();
+  for (const n of [1, 2]) if (await liveHold(`chimera-rest-${n}`, { ifAvailable: true }, place.signal)) return live.place === place;
+  return false;
 }
 
 // A button that's drawn again between press and release loses its click, so what comes by itself waits for the
@@ -414,7 +460,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
   }
   if (!sess || liveSending() || streamSeq !== seq) { liveLater("open", lost ? 1500 : 500); return; }
   if (live.shown !== sid) { openSession(sid); return; } // it couldn't be opened a moment ago: the page still shows the one before
-  if (chat.stream && live.again) detachStream();
+  if (chat.stream ? live.again : chat.busy) detachStream(); // busy without one: another window follows the reply (liveLetGo)
   live.again = false;
 
   const box = $("#messages"), msgs = sess.messages || [], following = chat.stream && chat.busy ? chat.busy.id : "";

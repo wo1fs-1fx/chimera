@@ -722,6 +722,49 @@ def part_unsent(c, a, b, phone):
         w.sees("one reply, written again", "!chat.busy && %s.length === 2 && /A short answer/.test(%s)" % (MSGS, SAYS), 6, MSGS + ".map((x) => x.textContent.slice(0, 40))")
 
 
+def part_crowd(c, a, b, phone):
+    """Four windows of one browser on a chat. It has six connections for all of them, one to each window: with a reply
+    followed in each as well, nothing else would get through until it had ended."""
+    ws = [a, b] + [Window(a.browser, n, "http://127.0.0.1:%d/" % c.port) for n in ("C", "D")]
+
+    def front(w):  # hidden, each of them would say that it has the focus
+        for x in ws:
+            x.eval("window.__front = %s; document.hasFocus = () => window.__front; dispatchEvent(new Event(window.__front ? 'focus' : 'blur'))" % json.dumps(x is w))
+    following = lambda: [w.name for w in ws if w.eval("!!chat.stream")]
+    try:
+        for w in ws[2:]:
+            w.until("!!S && !!chat.current", 15)
+        for w in ws:
+            w.chat("older00012")
+        front(a)
+        a.say("Say it slowly 90")
+        for w in ws:
+            w.sees("that a reply is being written", "%s.length === 4 && chat.busy && $('#btn-send').title === 'Stop'" % MSGS, more="[%s.length, chat.busy]" % MSGS)
+        a.soon("/word5/.test(%s)" % SAYS)
+        check("the window at the front follows it, and no other", following() == ["A"], following())
+        front(b)
+        b.sees("it too once it's at the front", "/word9/.test(%s)" % SAYS)
+        check("and then no other does", following() == ["B"], following())
+        got = [w.eval("Promise.race([fetch('/api/ping').then((r) => r.status), new Promise((ok) => setTimeout(ok, 3000, 'nothing in 3 s'))])", True) for w in ws]
+        check("everything else gets through meanwhile", got == [200] * 4, got)
+        t = time.time()
+        ws[3].eval("$('#btn-send').click()")
+        ws[3].sees("the reply it stopped", "!chat.busy && !/and done/.test(%s) && /Stopped/.test(%s.at(-1).textContent)" % (SAYS, MSGS))
+        check("Stop works in each of them, at once", time.time() - t < 2, time.time() - t)
+        for w in ws[:3]:
+            w.sees("that it was stopped", "!chat.busy && /Stopped/.test(%s.at(-1).textContent) && !/Being written/.test(%s.at(-1).textContent)" % (MSGS, MSGS), more="%s.at(-1).textContent.slice(-200)" % MSGS)
+        b.say("Once more, slowly 9")
+        for w in ws:
+            w.sees("one written to its end", "%s.length === 6 && !chat.busy && /and done/.test(%s)" % (MSGS, SAYS), 5, SAYS)
+        for w in ws[2:]:
+            check("%s had no page errors" % w.name, not w.errors, w.errors[:3])
+    finally:
+        for w in ws[2:]:
+            a.browser.call("Target.closeTarget", {"targetId": w.target})
+        for w in (a, b):
+            w.eval("delete document.hasFocus; 0")
+
+
 def part_deleted(c, a, b, phone):
     b.open("chat")
     c.chat("gone000001", "Soon gone", [("user", "Hello"), ("assistant", "Hi.")], "2026-12-20T10:00:00Z")
@@ -1156,7 +1199,7 @@ def main():
             return p
         for w in windows:
             w.until("!!S && !!S.network.joined", 15)
-        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+        parts = [("list", part_list), ("chat", part_chat), ("page", part_page), ("code", part_code), ("unsent", part_unsent), ("crowd", part_crowd), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
                  ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
         for name, run in parts:
             if wanted and not any(name.startswith(w) for w in wanted):

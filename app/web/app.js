@@ -5636,10 +5636,11 @@ function detachStream() {
 }
 
 async function attachStream(url, reply, busy) {
-  const ctl = new AbortController(), my = ++streamSeq;
+  const ctl = Object.assign(new AbortController(), { reply }), my = ++streamSeq;
   chat.stream = ctl; chat.busy = busy;
   setBusy(true);
   let ended = false, lost = false;
+  if (!(await liveMayFollow(ctl))) { liveLetGo(ctl); return; } // several windows of one browser (live.js)
   try {
     const res = await fetch(url, { signal: ctl.signal });
     if (res.ok) {
@@ -5647,6 +5648,7 @@ async function attachStream(url, reply, busy) {
       lost = !ended && !ctl.signal.aborted;
     } else liveMark("open"); // it ended a while ago: the chat has it
   } catch { lost = !ctl.signal.aborted; /* else: left for another chat */ }
+  ctl.abort(); // its place in the browser goes to another window
   if (my === streamSeq) { chat.stream = null; setBusy(false); }
   liveList();
   if (lost && my === streamSeq && chat.current) pickUpAgain(chat.current);
@@ -5688,11 +5690,12 @@ function chatBody(extra) {
 
 // Posts a chat request and streams its reply into el.
 async function postReply(url, body, reply, base) {
-  const ctl = new AbortController(), my = ++streamSeq;
+  const ctl = Object.assign(new AbortController(), { reply }), my = ++streamSeq;
   if (body.session_id && body.session_id === chat.current) keepChatModel(); // the model it goes with stands for the chat
   chat.stream = ctl;
   chat.busy = { kind: url === "/api/task" ? "task" : "gen", id: "starting" };
   setBusy(true);
+  liveMayFollow(ctl);
   let ended = false, lost = false;
   try {
     const res = await fetch(url, { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
@@ -5707,6 +5710,7 @@ async function postReply(url, body, reply, base) {
   } catch {
     lost = !ctl.signal.aborted;
   }
+  ctl.abort();
   // Once the reply had started it goes on in Chimera: pick it up again rather than call it lost.
   const started = my === streamSeq && chat.busy && chat.busy.id && chat.busy.id !== "starting";
   if (lost && !started) { reply.fail("Lost the connection to Chimera."); lost = false; }
@@ -7125,6 +7129,7 @@ async function stopGen() {
   if (b && b.id === "starting" && b.kind === "gen") { vmcStopWaiting(chat.current); return; } // still being readied (vmc_chat_brief.go)
   if (!b || b.id === "starting") return;
   const path = b.kind === "task" ? `/api/task/${b.id}/cancel` : `/api/chat/${b.id}/cancel`;
+  if (chat.stream && await liveCrowd() > 2) liveLetGo(chat.stream, "Stopping…"); // the browser may have no other connection left for this
   try { await api("POST", path); } catch (e) { toast(e.message, true); }
 }
 
