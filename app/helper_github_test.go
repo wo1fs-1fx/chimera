@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -355,6 +356,11 @@ func TestWhyHydraDidntCome(t *testing.T) {
 		err := fetchHydraPartOnce(t)
 		if w := hydraWords(err); w != "GitHub can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has." {
 			t.Errorf("%v is said as %q", err, w)
+		}
+	})
+	t.Run("a folder that can't be written", func(t *testing.T) {
+		if w := hydraWords(&os.PathError{Op: "open", Path: "part", Err: syscall.EACCES}); strings.Contains(w, "internet") { // (it's a net.Error too)
+			t.Errorf("said as %q", w)
 		}
 	})
 	t.Run("Ollama can't take it", func(t *testing.T) {

@@ -244,6 +244,7 @@ type hubStep struct {
 	LastProgress time.Time
 	Finished     time.Time
 	unrunnable   time.Time
+	gaveUp       string // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
 	Stats        ChatStats
@@ -1309,7 +1310,7 @@ func (h *Hub) assignLocked(st *hubStep, d *hubDevice, model string) {
 	st.Assigned = d.ID
 	st.RunModel = model
 	if st.Kind == "run_plugin" {
-		model = st.Plugin + " plugin"
+		model = st.Plugin + " Head"
 		if pi, ok := d.plugin(st.Plugin); ok && pi.Name != "" {
 			model = pi.Name
 		}
@@ -1749,7 +1750,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 			return
 		}
 		if len(req.Input) > pluginInputMax {
-			writeErr(w, 413, "That's too large for a plugin.")
+			writeErr(w, 413, "That's too large for a Head.")
 			return
 		}
 		req.Model, req.Messages, req.NeedCtx, req.Format = "", nil, 0, nil
@@ -1836,15 +1837,15 @@ func (h *Hub) runnableLocked(st *hubStep) string {
 				return "That device isn't lending right now."
 			}
 			if _, _, ok := h.fits(t, st); !ok {
-				return t.Name + " can't run the " + st.Plugin + " plugin."
+				return t.Name + " can't run the " + st.Plugin + " Head."
 			}
 			return ""
 		}
 		if !h.possibleLocked(st) {
 			if st.Private {
-				return "None of your own devices with the " + st.Plugin + " plugin is lending right now."
+				return "None of your own devices with the " + st.Plugin + " Head is lending right now."
 			}
-			return "No device with the " + st.Plugin + " plugin is lending right now."
+			return "No device with the " + st.Plugin + " Head is lending right now."
 		}
 		return ""
 	}
@@ -2053,7 +2054,10 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 		h.finishLocked(st, nil, "failed", "Gave up after "+fmt.Sprint(st.Attempts)+" tries. Last problem: "+reason)
 		return
 	}
-	st.Status = "queued"
+	st.Status, st.gaveUp = "queued", ""
+	if exclude {
+		st.gaveUp = h.saidByLocked(st.Assigned, reason)
+	}
 	st.Assigned = ""
 	st.Text.Reset()
 	st.Thinking.Reset()
@@ -2128,7 +2132,7 @@ func (h *Hub) finishLocked(st *hubStep, worker *hubDevice, status, errMsg string
 	}
 	if st.Kind == "run_plugin" {
 		if sum.Model == "" {
-			sum.Model = st.Plugin + " plugin"
+			sum.Model = st.Plugin + " Head"
 		}
 		h.pluginStepDoneLocked(st, worker, status)
 	} else if sum.Model == "" && st.Kind != "" && st.Kind != "chat" {
@@ -2169,7 +2173,7 @@ func (h *Hub) chargeLocked(st *hubStep, worker *hubDevice) (float64, bool) {
 			secs = wall
 		}
 		credits = round2(secs / 30)
-		note = fmt.Sprintf("%s plugin on %s", st.Plugin, worker.Name)
+		note = fmt.Sprintf("%s Head on %s", st.Plugin, worker.Name)
 	}
 	if sameOwner(worker.Owner, st.RequesterOwner) {
 		return 0, true // your own devices are free
@@ -2239,7 +2243,11 @@ func (h *Hub) monitor() {
 				} else if st.unrunnable.IsZero() {
 					st.unrunnable = now
 				} else if now.Sub(st.unrunnable) > 30*time.Second {
-					h.finishLocked(st, nil, "failed", "No device that can run this is lending right now.")
+					why := "No device that can run this is lending right now."
+					if st.gaveUp != "" { // it had one: which, and what became of it
+						why = st.gaveUp + " No other device that can run this is lending right now."
+					}
+					h.finishLocked(st, nil, "failed", why)
 				}
 				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout {
 					h.finishLocked(st, nil, "failed", "Waited too long for a free device.")

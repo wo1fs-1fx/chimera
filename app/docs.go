@@ -158,8 +158,8 @@ func (d *DocStore) Get(id string) (DocCollection, bool) {
 }
 
 // cleanDocSources checks the folders and files a collection reads: there, in full, and not
-// the whole disk or the whole home folder.
-func cleanDocSources(in []string) ([]string, error) {
+// the whole disk or the whole home folder. had: what the collection read before, there now or not.
+func cleanDocSources(in []string, had ...string) ([]string, error) {
 	home, _ := os.UserHomeDir()
 	var out []string
 	for _, s := range in {
@@ -177,7 +177,7 @@ func cleanDocSources(in []string) ([]string, error) {
 		if s == "/" || s == home || s == "/Users" || s == "/Volumes" {
 			return nil, fmt.Errorf("%s is too much to read: pick the folders with your documents", s)
 		}
-		if _, err := os.Stat(s); err != nil {
+		if _, err := os.Stat(s); err != nil && !contains(had, s) {
 			return nil, fmt.Errorf("%s isn't there", s)
 		}
 		if !contains(out, s) {
@@ -219,7 +219,8 @@ func (d *DocStore) Edit(id string, name *string, sources []string) (DocCollectio
 	var src []string
 	if sources != nil {
 		var err error
-		if src, err = cleanDocSources(sources); err != nil {
+		was, _ := d.Get(id) // what it reads already may be gone, or on a drive that isn't plugged in: that's for the index to say
+		if src, err = cleanDocSources(sources, was.Sources...); err != nil {
 			return DocCollection{}, err
 		}
 	}
@@ -382,8 +383,15 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		_ = json.Unmarshal(b, &oldFiles)
 	}
 	oldPass, oldVecs, oldDims, _ := loadDocIndexFiles(dir)
+	var off error // why no Ollama answers: then what it has isn't known
 	if d.app.ollama != nil {
-		_ = d.app.ollama.wake(ctx) // without it the passages would lose their numbers
+		off = d.app.ollama.wake(ctx)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if off != nil && c.Model != "" { // the passages would lose their numbers
+		return errors.New(offWords(off, "Ollama isn't running.") + " What was indexed before is kept: index it again once Ollama is there")
 	}
 	model := d.embedModel()
 	sameModel := c.Model == "" || model == c.Model // vectors from another model can't be mixed
@@ -392,6 +400,12 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 	var files []found
 	var skipped []docSkip
 	skip := func(p, why string) { skipped = append(skipped, docSkip{Path: p, Why: why}) }
+	have := map[string]bool{} // a folder and one inside it may both be picked: each file is read once
+	add := func(src, p string) {
+		if rel, err := filepath.Rel(filepath.Dir(src), p); err == nil && !have[p] {
+			have[p], files = true, append(files, found{p, rel})
+		}
+	}
 	// What was indexed from a folder that can't be read just now is kept (docs_away.go).
 	kept := map[string]bool{}
 	var keptNotes []string
@@ -402,8 +416,8 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 			return
 		}
 		for _, f := range was {
-			rel, _ := filepath.Rel(src, f)
-			files, kept[f] = append(files, found{f, filepath.Join(filepath.Base(src), rel)}), true
+			kept[f] = true
+			add(src, f)
 		}
 		keptNotes = appendNew(keptNotes, why+", so what was indexed from it before is kept."+macDoor(p, err))
 	}
@@ -414,7 +428,7 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 			continue
 		}
 		if !st.IsDir() {
-			files = append(files, found{src, filepath.Base(src)})
+			add(src, src)
 			continue
 		}
 		_ = filepath.WalkDir(src, func(p string, e fs.DirEntry, err error) error {
@@ -430,14 +444,13 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 				}
 				return nil
 			}
-			if e.IsDir() || e.Type()&fs.ModeSymlink != 0 || !e.Type().IsRegular() || kept[p] {
+			if e.IsDir() || e.Type()&fs.ModeSymlink != 0 || !e.Type().IsRegular() {
 				return nil
 			}
 			if len(files) >= docFilesMax {
 				return filepath.SkipAll
 			}
-			rel, _ := filepath.Rel(src, p)
-			files = append(files, found{p, filepath.Join(filepath.Base(src), rel)})
+			add(src, p)
 			return nil
 		})
 	}
@@ -558,6 +571,9 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 	} else if model == "" {
 		vecs, dims = nil, 0
 		note = "Searched by words only: there's no embedding model in Ollama here. Get qwen3-embedding:0.6b on the Models page to search by meaning too, then index it again."
+		if off != nil {
+			note = offWords(off, "Ollama isn't running.") + " So it's searched by words only: index it again once Ollama is there, to search by meaning too."
+		}
 	}
 	d.setJob(func(j *DocJob) { j.Phase, j.File = "saving", "" })
 	if err := saveDocIndexFiles(dir, pass, vecs); err != nil {

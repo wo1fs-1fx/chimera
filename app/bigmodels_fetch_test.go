@@ -261,6 +261,9 @@ func arrived(t *testing.T, h *bigHub, f bigFileSpec, dir string) {
 	}
 }
 
+// countEveryByte is for tests of how much was sent: nothing is asked for again just because the computer is busy.
+func countEveryByte() { dlStall, bigCrawlAfter = bigTestMost, bigTestMost }
+
 // bigTestMost is how long a test waits for something at most. All of it takes a second or two, unless the computer is
 // busy with everybody else's tests.
 const bigTestMost = 90 * time.Second
@@ -278,6 +281,7 @@ func bigFetched(t *testing.T, g *bigGet) error {
 
 func TestABigFileComesInPieces(t *testing.T) {
 	smallBigDownloads(t)
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	h.slow.Store(int64(time.Millisecond))
 	f := h.add("acme/Big-GGUF", "Q4/Big one-00001-of-00002.gguf", 3_000_017, 1)
@@ -596,7 +600,7 @@ func TestABigDownloadGoesOnAfterSleep(t *testing.T) {
 // drive doesn't hold isn't there, whatever is written down.
 func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	smallBigDownloads(t)
-	dlStall, bigCrawlAfter = bigTestMost, bigTestMost // every byte is counted: nothing is asked for again because the computer is busy
+	countEveryByte()
 	h, dir := newBigHub(t), t.TempDir()
 	h.hold.Store(2_000_000)
 	f := h.add("acme/Big-GGUF", "Big.gguf", 3_000_000, 5)
@@ -700,7 +704,7 @@ func TestABigFileGoesOnFromWhereItWas(t *testing.T) {
 	}
 	arrived(t, h, f, dir)
 	// Before anything comes it's written down that this file is on its way: the drive takes that, or it's said at once.
-	bigSaveEvery = time.Minute
+	bigSaveEvery = time.Hour
 	h.stall.Store(1 << 20)
 	ctx, stop = context.WithCancelCause(context.Background())
 	another := f
@@ -784,6 +788,7 @@ func TestWhatEndsABigDownload(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		_ = os.RemoveAll(gone)
+		h.hold.Store(0) // it hears of that with the next bytes there are to write down
 	}()
 	if err := bigFetched(t, g); !errors.Is(err, errBigGone) {
 		t.Errorf("its folder is gone: %v", err)

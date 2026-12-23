@@ -280,7 +280,7 @@ func (h *Hub) handleLibList(w http.ResponseWriter, r *http.Request, d *hubDevice
 	h.mu.Unlock()
 	for i := range res {
 		if q.Get("full") != "1" && len(res[i].Content) > 400 {
-			res[i].Content = res[i].Content[:400] + "…"
+			res[i].Content = strings.ToValidUTF8(res[i].Content[:400], "") + "…" // not in the middle of a letter
 		}
 		if !admin {
 			res[i].Checks = publicChecks(res[i].Checks)

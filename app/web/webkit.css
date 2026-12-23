@@ -11,8 +11,9 @@
 }
 
 /* Settings: WebKit starts a column with the gap the panel before it left over, and with that sometimes breaks
-   somewhere else. As a line each, a panel keeps its gap to itself (the last ones too, hence the margin). */
-html.webkit .settings { margin-bottom: -18px; }
+   somewhere else. As a line each, a panel keeps its gap to itself (the last ones too, hence the margin; Chrome keeps
+   it there as well while there's one column). */
+@media screen and (min-width: 901px) { html.webkit .settings { margin-bottom: -18px; } }
 html.webkit .settings > .panel { display: inline-block; width: 100%; vertical-align: top; }
 
 /* What Chrome takes without WebKit's own prefix. */
@@ -38,7 +39,7 @@ html.webkit input[type="range"]::-webkit-slider-runnable-track { height: 8px; ma
   background: linear-gradient(90deg, var(--on) calc(6px + var(--at, 0) * (100% - 12px)), #3b3b3b 0) padding-box; }
 html.webkit input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -3px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 1.5px var(--knob); }
 html.webkit input[type="range"]:not(:active)::-webkit-slider-thumb:hover { --knob: #c3e7f6; }
-:where(html.webkit input[type="radio"]) { width: 13px; height: 13px; margin: 3px 3px 0 5px; } /* unless the page gives it a size of its own */
+:where(html.webkit input[type="radio"]) { flex: none; width: 13px; height: 13px; margin: 3px 3px 0 5px; } /* unless the page gives it a size of its own */
 html.webkit input[type="radio"] { -webkit-appearance: none; appearance: none; border: 1px solid var(--rim); border-radius: 50%; background: #3b3b3b; --on: #93d4ee; --rim: #858585; }
 html.webkit input[type="radio"]:hover { --on: #c3e7f6; --rim: #acacac; }
 html.webkit input[type="radio"]:active { --on: #63c1e6; --rim: #6e6e6e; }
@@ -53,3 +54,13 @@ html.webkit input[type="search"]:is(:focus, :hover)::-webkit-search-cancel-butto
 /* A list's numbers stand as near their words as in Chrome: WebKit puts the space after the dot in as well as its own. */
 @counter-style near-decimal { system: extends decimal; suffix: "."; }
 :where(html.webkit) ol { list-style-type: near-decimal; }
+
+/* On paper light words are darkened, and WebKit makes some of them paler instead: those get what Chrome makes of them.
+   Session, which Chrome's page puts away as it gets that narrow, would lie over the chat; a sound's player lays itself
+   out again as the page is drawn, and now and then all of the paper stayed empty. */
+@media print {
+  html.webkit { --pewter: #424649; --amber: #8e6e3e; --brick: #88483d; }
+  html.webkit .reading.warm, html.webkit .reading.warm .chi { color: #9c6831; }
+  html.webkit .reading.hot, html.webkit .reading.hot .chi { color: #9e3f34; }
+  html.webkit .chat .rail, html.webkit audio { display: none; }
+}

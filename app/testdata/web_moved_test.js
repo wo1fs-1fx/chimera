@@ -1,0 +1,34 @@
+// Run by hub_handback_test.go with Node. A reply whose computer went away (liveMessage in app.js): what the page says
+// while another is looked for, once one has it, and when there's none.
+"use strict";
+const fs = require("fs"), path = require("path");
+const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const fn = (from) => { const i = app.indexOf(from), j = app.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${from}`); return app.slice(i, j + 3); };
+let fails = 0, checks = 0;
+const same = (got, want, what) => { checks++; if (got !== want) { fails++; console.log(`FAIL: ${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); } };
+const liveMessage = new Function("painter", "fillAssistant", "deviceLabel", "chat", "live", "railSoon", "requestAnimationFrame", "syncRegen", "vmcReplyEnded",
+  `"use strict"; ${fn("function liveMessage(")} return liveMessage;`)(() => () => {}, null, (d, o) => `${o}'s ${d}`, { current: "c1" }, {}, () => {}, () => {}, null, () => {});
+
+const reply = () => { const el = {}, on = liveMessage(el).on; return { m: el._m, on }; };
+const laptop = { type: "assigned", device_name: "Laptop", owner: "Alex", model: "mid:14b" }, mini = { ...laptop, device_name: "Mini" };
+
+const moved = reply();
+moved.on({ type: "note", reason: "Changing the picture above." }); moved.on(laptop); moved.on({ type: "delta", content: "Half of" });
+moved.on({ type: "requeued", reason: "Laptop went offline" });
+same(moved.m.note, "Changing the picture above.", "the note while another is looked for");
+same(moved.m._runner, "Laptop went offline. Finding another device…", "its line meanwhile");
+same(moved.m.content, "", "what the first wrote of it");
+moved.on(mini);
+same(moved.m.note, "Moved to another device: Laptop went offline", "the note once Mini has it");
+moved.m.note = "Options from your request: colour green."; moved.on(mini);
+same(moved.m.note, "Options from your request: colour green.", "it's said once");
+
+const none = reply();
+none.on(laptop); none.on({ type: "requeued", reason: "The demo Head timed out after 60s." });
+same(none.m._runner, "The demo Head timed out after 60s. Finding another device…", "a reason that is a sentence");
+none.on({ type: "error", error: "Laptop: The demo Head timed out after 60s. No other device that can run this is lending right now." });
+same(none.m.note, undefined, "nothing says it moved when nobody took it");
+same(none.m.status, "error", "how that ended");
+
+if (fails) { console.log(`${fails} of ${checks} failed`); process.exit(1); }
+console.log(`${checks} checks passed`);
