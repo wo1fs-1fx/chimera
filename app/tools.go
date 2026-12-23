@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -244,13 +245,20 @@ func (t *ToolScanner) List() []ToolInfo {
 		ollamaModel("coding", "Coding models", "Coding", isCoder, ""),
 		ollamaModel("embeddings", "Embeddings (search)", "Embeddings", func(m ModelInfo) bool { return m.HasCap("embedding") }, ""),
 	}
+	heads, lend := t.PluginInfos(), t.app.config().LendPlugins
+	byHead := func(ti *ToolInfo, makes func(PluginInfo) bool) { // a Head of this computer may make them (asset_tools.go)
+		if i := slices.IndexFunc(heads, func(p PluginInfo) bool { return p.Have && makes(p) }); i >= 0 && !ti.Have {
+			ti.Have, ti.Via, ti.Note, ti.GetURL, ti.Lendable = true, heads[i].Name, "", "", lend && !heads[i].NotLent
+		}
+	}
 	img := ollamaModel("image_gen", "Image generation", "Images", func(m ModelInfo) bool { return m.HasCap("image") }, "")
 	if !img.Have && comfy.Have && strings.Contains(comfy.Note, "images") {
 		img.Have, img.Via = true, "ComfyUI"
 	}
+	byHead(&img, func(p PluginInfo) bool { return slices.Contains(p.TaskKinds, "image-generation") })
 	if !img.Have {
 		if isMac {
-			img.Note = "Download x/z-image-turbo (13 GB) in Models, or run ComfyUI."
+			img.Note = "Get Z-Image Turbo in Models → Browse, or run ComfyUI with an image model."
 		} else {
 			img.Note = "Get Z-Image Turbo in Models → Browse (for NVIDIA cards), or run ComfyUI with an image model."
 		}
@@ -265,6 +273,7 @@ func (t *ToolScanner) List() []ToolInfo {
 			ti.GetURL = "https://www.comfy.org/download"
 			if id == "mesh_gen" { // it has a row of its own (asset_tools.go)
 				ti.Note, ti.GetURL = "Get Hunyuan3D in Models → Browse, or run ComfyUI with 3D nodes.", ""
+				byHead(&ti, func(p PluginInfo) bool { return meshHead(p) || texturedHead(p) })
 			}
 		}
 		return ti
@@ -299,8 +308,7 @@ func (t *ToolScanner) List() []ToolInfo {
 			out = append(out, ti)
 		}
 	}
-	lend := t.app.config().LendPlugins
-	for _, p := range t.PluginInfos() {
+	for _, p := range heads {
 		ti := ToolInfo{ID: "plugin:" + p.ID, Name: p.Name, Label: "Head", Have: p.Have, Lendable: lend && !p.NotLent, Note: p.Summary}
 		if p.Version != "" {
 			ti.Via = "Head " + p.Version
