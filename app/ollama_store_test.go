@@ -382,6 +382,28 @@ func inBackground[T any](f func() T) chan T {
 	return c
 }
 
+// What launchctl says of Homebrew's Ollama on a Mac, which is given its place as the service on Linux is.
+func TestHomebrewsServiceIsRead(t *testing.T) {
+	const runs = `{
+	"LimitLoadToSessionType" = "Aqua";
+	"Label" = "homebrew.mxcl.ollama";
+	"OnDemand" = false;
+	"LastExitStatus" = 256;
+	"PID" = 539;
+	"Program" = "/opt/homebrew/opt/ollama/bin/ollama";
+};`
+	for list, want := range map[string]string{
+		runs: "active",
+		strings.Replace(runs, "\t\"PID\" = 539;\n", "", 1): "activating",
+		"": "",
+		"Could not find service \"homebrew.mxcl.ollama\" in domain for port": "",
+	} {
+		if got := brewServiceAt(list); got != want {
+			t.Errorf("%q, want %q, of\n%s", got, want, list)
+		}
+	}
+}
+
 // An Ollama in Docker is seen only while it answers: when it's away for a moment, Chimera doesn't download one of its
 // own in its place, which would have the port at the next start of the computer.
 func TestAnOllamaInDockerIsntReplaced(t *testing.T) {

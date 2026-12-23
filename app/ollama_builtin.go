@@ -494,7 +494,7 @@ func (b *builtinOllama) begin(byHand bool) *ollamaTurn {
 		case fetching:
 			b.next = time.Now().Add(fetchWaits[min(b.fetched, len(fetchWaits)-1)])
 			b.fetched++
-			b.why = "Chimera couldn't download Ollama: " + err.Error()
+			b.why = "Chimera couldn't download Ollama: " + strings.TrimSuffix(err.Error(), " (install again to fetch it again)")
 			if w := fetchWords(err); w != "" {
 				b.why = "Chimera couldn't download Ollama. " + strings.TrimSuffix(w, ".")
 			}
@@ -1263,7 +1263,8 @@ func ollamaAppFolder() string {
 // port is taken; or once, when it's set to be reachable from the network, since its address is then
 // another than Chimera's.
 //
-// On Linux the system's own service, refused its port, is started again every 3 seconds: "activating" meanwhile.
+// On Linux the system's own service, refused its port, is started again every 3 seconds: "activating" meanwhile. So is
+// Homebrew's on a Mac.
 func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 	b.mu.Lock()
 	ignore := b.ignore
@@ -1295,10 +1296,16 @@ func (b *builtinOllama) appAtTheDoor(since time.Time) bool {
 }
 
 // ollamaUnit asks Linux what the service that Ollama's installer makes is at (active, inactive, activating…), and
-// whether it starts with the computer. "" where there's no such service: nothing is started to ask then (tests stand in
-// their own answer).
+// whether it starts with the computer; or a Mac the same of Homebrew's. "" where there's no such service: nothing is
+// started to ask then (tests stand in their own answer).
 var ollamaUnit = func() (at string, starts bool) {
-	if runtime.GOOS != "linux" || ollamaPort() != "11434" || !slices.ContainsFunc(ollamaUnitFiles, fileExists) {
+	if ollamaPort() != "11434" {
+		return "", false
+	}
+	if runtime.GOOS == "darwin" && fileExists(filepath.Join(homeDir(), "Library", "LaunchAgents", brewOllama+".plist")) {
+		return brewServiceAt(runOut(2*time.Second, "/bin/launchctl", "list", brewOllama)), false
+	}
+	if runtime.GOOS != "linux" || !slices.ContainsFunc(ollamaUnitFiles, fileExists) {
 		return "", false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1308,17 +1315,33 @@ var ollamaUnit = func() (at string, starts bool) {
 	return strings.TrimSpace(string(out)), len(wanted) > 0
 }
 
+// brewOllama is the service that "brew services start ollama" makes on a Mac, which starts with the computer too. Refused
+// its port, it's started again every 10 seconds.
+const brewOllama = "homebrew.mxcl.ollama"
+
+// brewServiceAt reads what launchctl lists of it, in the words for Linux's: it has a number while it runs.
+func brewServiceAt(list string) string {
+	switch {
+	case !strings.Contains(list, `"Label" = "`+brewOllama+`";`):
+		return "" // stopped, it isn't there at all
+	case strings.Contains(list, `"PID" = `):
+		return "active"
+	}
+	return "activating"
+}
+
 var ollamaUnitFiles = []string{"/etc/systemd/system/ollama.service", "/usr/lib/systemd/system/ollama.service", "/lib/systemd/system/ollama.service"}
 
-// ollamaAppRuns says whether Ollama's own app is running, or on Linux the service its installer makes,
-// also while that's still starting (tests stand in their own answer). It never comes to a test's port.
+// ollamaAppRuns says whether Ollama's own app is running, or the service that its installer makes on Linux, or Homebrew
+// on a Mac, also while that's still starting (tests stand in their own answer). It never comes to a test's port.
 var ollamaAppRuns = func() bool {
 	if ollamaPort() != "11434" {
 		return false
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
+		at, _ := ollamaUnit()
+		return at != "" || runOut(2*time.Second, "/usr/bin/pgrep", "-f", "/Ollama.app/Contents/MacOS/Ollama") != ""
 	case "linux":
 		at, _ := ollamaUnit()
 		return slices.Contains([]string{"active", "activating", "reloading", "refreshing", "deactivating"}, at) // the last: it may be started again

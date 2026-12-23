@@ -1560,7 +1560,7 @@ func TestADownloadThatGoesWrongIsTriedAgainLater(t *testing.T) {
 	gh.wrong = true
 	go o.ollama.loop()
 	longWait(t, "the page to say why", func() bool {
-		return strings.HasPrefix(o.ollama.State().Error, "Chimera couldn't download Ollama: it came out different")
+		return o.ollama.State().Error == "Chimera couldn't download Ollama: it came out different from the published file, so it was thrown away"
 	})
 	if left, _ := os.ReadDir(filepath.Join(o.dataDir, "ollama")); len(left) != 0 {
 		t.Errorf("the wrong file is kept: %v", left)
