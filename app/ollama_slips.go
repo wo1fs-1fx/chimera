@@ -295,10 +295,10 @@ func toolNamed(name string, names []string) string {
 // when the model gets one of them wrong, or when Ollama has a plain template for it.
 var callOpeners = []struct {
 	re   *regexp.Regexp
-	read func(rest string, m []string) (name string, args json.RawMessage, n int)
+	read func(rest string, m []string) ([]engineCall, int) // the calls there, and how many bytes they take
 }{
-	// <tool_call>{"name": "read_file", "arguments": {…}}</tool_call>, and the same with other marks round it
-	{regexp.MustCompile(`(?:<\|?/?tool_calls?(?:_begin|_start)?\|?>|\[/?TOOL_CALLS?\]|<\|python_tag\|>)\s*\[?\s*(\{)`), readJSONCall},
+	// <tool_call>{"name": "read_file", "arguments": {…}}</tool_call>, one or a list of them, and with other marks
+	{regexp.MustCompile(`(?:<\|?/?tool_calls?(?:_begin|_start)?\|?>|\[/?TOOL_CALLS?\]|<\|python_tag\|>)\s*([\[{])`), readJSONCalls},
 	// <function=read_file><parameter=path>notes.txt</parameter></function>, or with JSON inside
 	{regexp.MustCompile(`<function=["']?([\w.:/-]+)["']?>\s*`), readTagCall},
 	// <invoke name="read_file"><parameter name="path">notes.txt</parameter></invoke>
@@ -318,14 +318,14 @@ var callClosers = regexp.MustCompile(`</?tool_calls?>|<\|?/?tool_calls?\|?>|<\|t
 // in a reply with no other code block (writtenLast); not when quoted says the chat already holds that text, since a
 // model may show what it read in a file or on a page.
 func writtenCalls(words string, names []string, quoted func(string) bool) ([]engineCall, string) {
-	if !strings.ContainsAny(words, "{<(") {
+	if !strings.ContainsAny(words, "{<(") && !strings.Contains(words, "Action Input:") {
 		return nil, words
 	}
 	var calls []engineCall
 	rest := words
 	for range 20 {
 		at, end := -1, 0
-		var call engineCall
+		var found []engineCall
 		for _, o := range callOpeners {
 			for _, m := range o.re.FindAllStringSubmatchIndex(rest, -1) {
 				if at >= 0 && m[0] >= at {
@@ -338,28 +338,32 @@ func writtenCalls(words string, names []string, quoted func(string) bool) ([]eng
 					}
 				}
 				from := m[1]
-				if sub[len(sub)-1] == "{" { // the arguments, or the whole call, begin with the last thing matched
+				if l := sub[len(sub)-1]; l == "{" || l == "[" { // the arguments, or the whole call, begin with the last thing matched
 					from--
 				}
-				name, args, n := o.read(rest[from:], sub)
-				if name == "" {
+				made, n := o.read(rest[from:], sub)
+				if len(made) == 0 {
 					continue
 				}
-				name = toolNamed(name, names)
-				if !slices.Contains(names, name) && (insideFence(rest, m[0]) || strings.TrimSpace(callClosers.ReplaceAllString(rest[from+n:], "")) != "") {
+				known := true
+				for i := range made {
+					made[i].name = toolNamed(made[i].name, names)
+					known = known && slices.Contains(names, made[i].name)
+				}
+				if !known && (insideFence(rest, m[0]) || strings.TrimSpace(callClosers.ReplaceAllString(rest[from+n:], "")) != "") {
 					continue // a tool there isn't, in an example or in the middle of the words
 				}
 				if quoted != nil && quoted(rest[m[0]:from+n]) {
 					continue
 				}
-				at, end, call = m[0], from+n, engineCall{name: name, args: args}
+				at, end, found = m[0], from+n, made
 				break
 			}
 		}
 		if at < 0 {
 			break
 		}
-		calls = append(calls, call)
+		calls = append(calls, found...)
 		rest = rest[:at] + rest[end:]
 	}
 	if len(calls) == 0 {
@@ -380,18 +384,26 @@ func insideFence(s string, at int) bool {
 	return strings.Count(s[:at], "```")%2 == 1
 }
 
-// readJSONCall reads {"name": …, "arguments": {…}}.
-func readJSONCall(rest string, _ []string) (string, json.RawMessage, int) {
+// readJSONCalls reads {"name": …, "arguments": {…}}, or a list of those.
+func readJSONCalls(rest string, _ []string) ([]engineCall, int) {
 	dec := json.NewDecoder(strings.NewReader(rest))
 	var raw json.RawMessage
 	if dec.Decode(&raw) != nil {
-		return "", nil, 0
+		return nil, 0
 	}
-	name, args, ok := namedCall(raw)
-	if !ok {
-		return "", nil, 0
+	list := []json.RawMessage{raw}
+	if strings.HasPrefix(rest, "[") && json.Unmarshal(raw, &list) != nil {
+		return nil, 0
 	}
-	return name, args, int(dec.InputOffset())
+	var out []engineCall
+	for _, one := range list {
+		name, args, ok := namedCall(one)
+		if !ok {
+			return nil, 0
+		}
+		out = append(out, engineCall{name: name, args: args})
+	}
+	return out, int(dec.InputOffset())
 }
 
 // namedCall reads a call written as one JSON object, in the shapes models give it.
@@ -430,15 +442,9 @@ func namedCall(raw json.RawMessage) (string, json.RawMessage, bool) {
 var paramRe = regexp.MustCompile(`(?s)^\s*<parameter(?:=| name=)["']?([\w-]+)["']?(?: string="(?:true|false)")?>(.*?)</parameter>`)
 
 // readTagCall reads what follows <function=name>: its parameters, each in tags of its own, or JSON.
-func readTagCall(rest string, m []string) (string, json.RawMessage, int) {
-	if strings.HasPrefix(rest, "{") {
-		dec := json.NewDecoder(strings.NewReader(rest))
-		var o map[string]json.RawMessage
-		if dec.Decode(&o) != nil {
-			return "", nil, 0
-		}
-		b, _ := json.Marshal(o)
-		return m[1], b, int(dec.InputOffset())
+func readTagCall(rest string, m []string) ([]engineCall, int) {
+	if args, n := jsonArgs(rest); n > 0 {
+		return []engineCall{{name: m[1], args: args}}, n
 	}
 	args := map[string]json.RawMessage{}
 	n := 0
@@ -451,10 +457,24 @@ func readTagCall(rest string, m []string) (string, json.RawMessage, int) {
 		n += len(p[0])
 	}
 	if !strings.Contains(rest[n:], "</function>") && !strings.Contains(rest[n:], "</invoke>") {
-		return "", nil, 0 // it was cut off
+		return nil, 0 // it was cut off
 	}
 	b, _ := json.Marshal(args)
-	return m[1], b, n + strings.Index(rest[n:], ">") + 1
+	return []engineCall{{name: m[1], args: b}}, n + strings.Index(rest[n:], ">") + 1
+}
+
+// jsonArgs reads arguments written as a JSON object, and how many bytes it takes (0: there's none).
+func jsonArgs(rest string) (json.RawMessage, int) {
+	if !strings.HasPrefix(rest, "{") {
+		return nil, 0
+	}
+	dec := json.NewDecoder(strings.NewReader(rest))
+	var o map[string]json.RawMessage
+	if dec.Decode(&o) != nil {
+		return nil, 0
+	}
+	b, _ := json.Marshal(o)
+	return b, int(dec.InputOffset())
 }
 
 // paramValue is a parameter's words as JSON: a list or an object when that's what they are, else a string, without
@@ -471,17 +491,14 @@ func paramValue(s string) json.RawMessage {
 
 // readNamedCall reads a call whose name went before its arguments: JSON, or Gemma's own form of it, whose quotes are
 // marks (<|"|>) and whose keys have none.
-func readNamedCall(rest string, m []string) (string, json.RawMessage, int) {
-	dec := json.NewDecoder(strings.NewReader(rest))
-	var o map[string]json.RawMessage
-	if dec.Decode(&o) == nil {
-		b, _ := json.Marshal(o)
-		return m[1], b, int(dec.InputOffset())
+func readNamedCall(rest string, m []string) ([]engineCall, int) {
+	if args, n := jsonArgs(rest); n > 0 {
+		return []engineCall{{name: m[1], args: args}}, n
 	}
 	const quote = `<|"|>`
 	end := strings.Index(rest, "}<tool_call|>")
 	if end < 0 || !strings.Contains(rest, quote) {
-		return "", nil, 0
+		return nil, 0
 	}
 	var b strings.Builder
 	for i, part := range strings.Split(rest[:end+1], quote) {
@@ -491,27 +508,24 @@ func readNamedCall(rest string, m []string) (string, json.RawMessage, int) {
 		}
 		b.WriteString(bareKeys.ReplaceAllString(part, `$1"$2":`))
 	}
-	if json.Unmarshal([]byte(b.String()), &o) != nil {
-		return "", nil, 0
+	if _, n := jsonArgs(b.String()); n == 0 {
+		return nil, 0
 	}
-	return m[1], callArgs(b.String()), end + 1
+	return []engineCall{{name: m[1], args: callArgs(b.String())}}, end + 1
 }
 
 var bareKeys = regexp.MustCompile(`([{,]\s*)([A-Za-z_]\w*)\s*:`)
 
 // readActionCall reads what follows "Action Input:": JSON, or a line of words.
-func readActionCall(rest string, m []string) (string, json.RawMessage, int) {
-	if strings.HasPrefix(rest, "{") {
-		dec := json.NewDecoder(strings.NewReader(rest))
-		var o map[string]json.RawMessage
-		if dec.Decode(&o) != nil {
-			return "", nil, 0
-		}
-		b, _ := json.Marshal(o)
-		return m[1], b, int(dec.InputOffset())
+func readActionCall(rest string, m []string) ([]engineCall, int) {
+	if args, n := jsonArgs(rest); n > 0 {
+		return []engineCall{{name: m[1], args: args}}, n
 	}
 	line, _, _ := strings.Cut(rest, "\n")
-	return m[1], jsonString(strings.TrimSpace(line)), len(line) // readArgs reads bare words as the one thing it needs
+	if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "{") {
+		return nil, 0
+	}
+	return []engineCall{{name: m[1], args: jsonString(strings.TrimSpace(line))}}, len(line) // readArgs reads bare words as the one thing it needs
 }
 
 var (
@@ -545,17 +559,13 @@ func writtenLast(words string, names []string) (call engineCall, before, body st
 		return call, "", "", false
 	}
 	before = strings.TrimSpace(before)
-	if strings.HasPrefix(body, "[") { // a list of one
-		var list []json.RawMessage
-		if json.Unmarshal([]byte(body), &list) != nil || len(list) != 1 {
+	if strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[") {
+		made, n := readJSONCalls(body, nil)
+		if len(made) != 1 || strings.TrimSpace(body[n:]) != "" {
 			return call, "", "", false
 		}
-		body = string(list[0])
-	}
-	if strings.HasPrefix(body, "{") {
-		name, args, n := readJSONCall(body, nil)
-		call = engineCall{name: toolNamed(name, names), args: args}
-		return call, before, body, slices.Contains(names, call.name) && strings.TrimSpace(body[n:]) == ""
+		call = engineCall{name: toolNamed(made[0].name, names), args: made[0].args}
+		return call, before, body, slices.Contains(names, call.name)
 	}
 	if m := pyCallRe.FindStringSubmatch(body); m != nil && (lang == "tool_code" || lang == "tool_call") {
 		call.name = toolNamed(m[1], names)
