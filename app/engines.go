@@ -580,6 +580,7 @@ func (m *EngineManager) reloadLocked() {
 				err = pe.Err // without the file's whole path
 			}
 			m.loadErr = fmt.Sprintf("Chimera can't read engines.json: %v.", err) // the engines before stay
+			modTime = time.Time{}                                                // and it's tried again the next time
 		} else {
 			var specs []EngineSpec
 			if err := json.Unmarshal(b, &specs); err != nil {
