@@ -89,7 +89,7 @@ enum TestLine {
         case "windows":
             answer(["windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { ["title": $0.title, "main": $0 === main.window, "sheet": $0.isSheet, "number": $0.windowNumber, "frame": corners($0.frame)] as [String: Any] },
                     "screens": NSScreen.screens.map { corners($0.frame) }, "typing": NSScreen.main.map { corners($0.frame) } ?? [],
-                    "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "policy": NSApp.activationPolicy().rawValue])
+                    "shown": main.window?.isVisible ?? false, "full": main.window?.styleMask.contains(.fullScreen) ?? false, "key": NSApp.keyWindow?.className ?? "", "policy": NSApp.activationPolicy().rawValue])
         case "dialog":
             var b: [NSButton] = [], w: [String] = []
             read(dialog(main)?.contentView, &b, &w)

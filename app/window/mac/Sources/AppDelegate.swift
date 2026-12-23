@@ -78,13 +78,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return false
     }
 
-    /// A click in the Dock, or on a message of Chimera's.
+    /// A click in the Dock or on a message of Chimera's, or Chimera opened again.
     private func comeBack() {
         if quitting { return }
         // A question of the app's own ("Chimera couldn't start") comes forward by itself, not an empty window with it.
         if let question = NSApp.modalWindow {
             MainWindow.comeForward()
             question.makeKeyAndOrderFront(nil)
+        } else if let game = main.game {  // it fills the screen, on a desktop of its own
+            MainWindow.comeForward()
+            if !game.isKeyWindow { game.makeKeyAndOrderFront(nil) }
         } else {
             main.present()
         }
@@ -128,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             closeWaiting()
             showOther(said)
         case "show":
-            main.present()
+            comeBack()
         case "pick":
             pickFolder(said)
         case "desk":  // something a model's computer tool needs a Mac app for
@@ -463,12 +466,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func goTo(_ item: NSMenuItem) { go(Menus.pages[item.tag].1) }
 
     private func go(_ view: String) {
-        main.present()
+        main.presentPage()
         main.run("if (typeof setView === 'function') setView('\(view)')")
     }
 
     @objc func newChat() {
-        main.present()
+        main.presentPage()
         main.run("if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }")
     }
 
@@ -493,11 +496,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func find(_ item: NSMenuItem) {
         let what = NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface
         if let one = PageWindow.front { return one.find(what) }
-        main.present()
+        main.presentPage()
         main.find(what)
     }
     @objc func printPage() { if let one = PageWindow.front { one.printPage() } else { main.printPage() } }
-    @objc func showMain() { main.present() }
+    @objc func showMain() { main.presentPage() }
     @objc func guide() { Local.openOutside(URL(string: "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md")!) }
     @objc func showLog() { NSWorkspace.shared.open(AppInfo.log) }
 }

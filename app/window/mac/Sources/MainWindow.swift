@@ -317,6 +317,16 @@ final class MainWindow: NSWindowController, NSWindowDelegate {
         isShown(true)
     }
 
+    /// The window of WebKit's own with a game in it that fills the screen, while there's one. The page is in there too, and
+    /// Chimera's window has only a picture of it.
+    var game: NSWindow? { page.window === window ? nil : page.window }
+
+    /// Shows the window with the page in it, for a menu that goes somewhere there: a game that fills the screen leaves it.
+    func presentPage() {
+        if game != nil { page.closeAllMediaPresentations(completionHandler: nil) }
+        present()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         guard fillsLater else { return }
         fillsLater = false
