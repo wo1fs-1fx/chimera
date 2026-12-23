@@ -30,6 +30,7 @@ type oleFile struct {
 	miniFat []uint32
 	small   []byte // the stream that holds the small sectors
 	streams map[string]oleStream
+	links   [][3]uint32 // for each name in its folder list, the ones beside it and the one in it
 }
 
 type oleStream struct {
@@ -103,6 +104,7 @@ func (o *oleFile) read() error {
 	var root oleStream
 	for i := 0; i+128 <= len(dir); i += 128 {
 		e := dir[i : i+128]
+		o.links = append(o.links, [3]uint32(words32(e[68:80])))
 		n := int(binary.LittleEndian.Uint16(e[64:]))
 		if n < 2 || n > 64 {
 			continue
@@ -185,6 +187,42 @@ func (o *oleFile) stream(name string) ([]byte, error) {
 		at = o.miniFat[at]
 	}
 	return out[:min(int64(len(out)), s.size)], nil
+}
+
+// oldFileFits looks at an old Office file before another program gets it (fitForPrograms).
+func oldFileFits(full string) error {
+	o, err := openOLE(full)
+	if err != nil {
+		return err
+	}
+	defer o.f.Close()
+	// A list of names that leads back to itself is followed without end.
+	seen := make([]bool, len(o.links))
+	for todo := []uint32{0}; len(todo) > 0; {
+		k := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if int64(k) >= int64(len(seen)) { // there's none
+			continue
+		}
+		if seen[k] {
+			return errDocBroken
+		}
+		if seen[k] = true; k > 0 {
+			todo = append(todo, o.links[k][:2]...)
+		}
+		todo = append(todo, o.links[k][2])
+	}
+	if _, ok := o.streams["worddocument"]; !ok {
+		return nil
+	}
+	doc, plc, n, err := o.pieces()
+	if err != nil {
+		return err
+	}
+	if letters := int64(binary.LittleEndian.Uint32(plc[n*4:])) - int64(binary.LittleEndian.Uint32(plc)); letters > 2*int64(len(doc)) {
+		return errDocBig
+	}
+	return nil
 }
 
 // oldWords reads what an old Office file, or a locked new one, says.

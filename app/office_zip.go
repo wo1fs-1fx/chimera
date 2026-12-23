@@ -176,6 +176,116 @@ func unzipPart(f *zip.File, most int64) ([]byte, error) {
 	return b, nil // one whose last bytes don't add up still gives what it has
 }
 
+// fitForPrograms looks at a document before another program gets it. Those unpack all that's in one, however much it is,
+// and hold some forty times its words in memory; a few kilobytes made for it would fill the computer's.
+func fitForPrograms(ctx context.Context, full string) error {
+	head := readHead(full, 8)
+	var err error
+	if bytes.HasPrefix(head, []byte(oleMagic)) {
+		err = oldFileFits(full)
+	} else {
+		err = zipFits(ctx, full, bytes.HasPrefix(head, []byte("PK")))
+	}
+	if err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("it's %w", err)
+}
+
+// zipFits goes through all that's in a zip, without keeping it. sure: the file is one, by its first bytes.
+func zipFits(ctx context.Context, full string, sure bool) error {
+	z, err := openZipFile(full)
+	if err != nil {
+		if sure {
+			return err
+		}
+		return nil // no zip: it's as big as it is
+	}
+	defer z.Close()
+	st, err := z.f.Stat()
+	if err != nil {
+		return err
+	}
+	words, all := int64(docPartMax), docUnpackMax+st.Size() // what of each may still come
+	for _, f := range z.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if f.Flags&1 != 0 {
+			return errDocLocked
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return errDocBroken
+		}
+		left := all
+		name := strings.ToLower(f.Name)
+		isWords := strings.HasSuffix(name, ".xml") || strings.HasSuffix(name, ".rels") || strings.HasSuffix(name, ".vml")
+		if isWords {
+			left = min(left, words)
+		}
+		n, _ := io.Copy(io.Discard, io.LimitReader(ctxReader{ctx, rc}, left+1))
+		rc.Close()
+		if n > left {
+			return errDocBig
+		}
+		if all -= n; isWords {
+			words -= n
+		}
+	}
+	return wordsShown(ctx, full)
+}
+
+// wordsShown looks at what a document says once and a converter writes each time it shows: the address of its links, what
+// its lists put before a point, spaces it gives as a number.
+func wordsShown(ctx context.Context, full string) error {
+	z, err := openDocZip(full)
+	if err != nil {
+		return err
+	}
+	defer z.close()
+	z.ctx = ctx
+	n, points, mark := 0, 0, 0 // letters, paragraphs, and the longest there is before one
+	for name := range z.parts {
+		if !strings.HasSuffix(name, ".xml") {
+			continue
+		}
+		rels := z.rels(name)
+		d, err := z.xml(name)
+		if errors.Is(err, errDocBig) {
+			return err
+		}
+		for d != nil && n+points*mark < docWordsMax {
+			t, err := d.RawToken()
+			if err != nil {
+				break
+			}
+			e, ok := t.(xml.StartElement)
+			if !ok {
+				continue
+			}
+			switch e.Name.Local {
+			case "s":
+				c, _ := strconv.Atoi(attr(e, "c"))
+				n += min(max(c, 1), docWordsMax)
+			case "p":
+				points++
+			case "lvlText":
+				mark = max(mark, len(attr(e, "val")))
+			}
+			for _, a := range e.Attr {
+				if l := rels[a.Value]; l.Out && a.Name.Space != "" {
+					n += len(l.To)
+				}
+			}
+		}
+		if n+points*mark >= docWordsMax {
+			return errDocBig
+		}
+	}
+	return ctx.Err()
+}
+
 // xml is a part to go through, piece by piece. nil: there's none of that name.
 func (z *docZip) xml(name string) (*docXML, error) {
 	b, err := z.part(name)

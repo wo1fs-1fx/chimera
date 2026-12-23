@@ -916,6 +916,9 @@ var olderKinds = map[string]string{".rtf": "an RTF document", ".odt": "an OpenDo
 
 // textutil has the Mac's own converter write a document. It writes on its output: its files it makes elsewhere.
 func (c *converting) textutil(from, out string) error {
+	if err := fitForPrograms(c.ctx, from); err != nil {
+		return err
+	}
 	b, err := c.program(quickTime, nil, "textutil", "-noload", "-convert", strings.TrimPrefix(filepath.Ext(out), "."), "-stdout", from)
 	if err != nil {
 		return err
@@ -936,6 +939,9 @@ func (c *converting) byOffice(i int, ext string) (string, error) {
 }
 
 func (c *converting) officeOf(in, ext string) (string, error) {
+	if err := fitForPrograms(c.ctx, in); err != nil {
+		return "", err
+	}
 	dir := filepath.Join(c.dir, "office")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -1157,6 +1163,9 @@ func (c *converting) quickLook(i int) (string, error) {
 	}
 	dir := filepath.Join(c.dir, fmt.Sprintf("look%d", i))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := fitForPrograms(c.ctx, in); err != nil {
 		return "", err
 	}
 	if _, err := c.program(quickTime, nil, "qlmanage", "-p", "-o", dir, in); err != nil {
