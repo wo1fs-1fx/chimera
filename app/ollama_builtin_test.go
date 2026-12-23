@@ -924,7 +924,8 @@ func TestOllamasOwnAppGetsThePort(t *testing.T) {
 	o.ollama.Kick()
 	longWait(t, "Chimera's own again", func() bool { return o.ours() && o.starts() == 2 })
 
-	// An app at the door that never comes in isn't given way to twice.
+	// An app at the door that is open but never comes in is waited for a while, and not given way to twice.
+	appOpen.Store(true) // it has come once (came), and doesn't again
 	ollamaIdle()
 	future := time.Now().Add(time.Second)
 	_ = os.Chtimes(pid, future, future)
@@ -1023,6 +1024,26 @@ func TestAReplyThatBeginsAsOllamaStopsIsntCutOff(t *testing.T) {
 			t.Fatalf("%+v, %d starts", ev, o.starts())
 		}
 	})
+}
+
+// macOS marks all of a downloaded app's files as downloaded, and may stop a program that is marked. The
+// packed Ollama's own programs are checked by Chimera instead, and don't get the mark. Nothing is run here.
+func TestWhatIsUnpackedIsntMarkedAsDownloaded(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	pack := o.packed(t, "99.0.1", nil)
+	if out, err := exec.Command("/usr/bin/xattr", "-w", "com.apple.quarantine", "0083;69000000;Safari;11111111-2222-3333-4444-555555555555", pack).CombinedOutput(); err != nil {
+		t.Skipf("%v: %s", err, out)
+	}
+	if err := o.b.unpackMac(context.Background(), pack); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(o.b.ownDir(), ollamaExeName)
+	for path, want := range map[string]bool{pack: true, program: false} {
+		out, err := exec.Command("/usr/bin/xattr", path).CombinedOutput()
+		if got := bytes.Contains(out, []byte("com.apple.quarantine")); err != nil || got != want {
+			t.Errorf("%s: marked %v (%s, %v)", filepath.Base(path), got, bytes.TrimSpace(out), err)
+		}
+	}
 }
 
 func TestAPackedCopyThatIsntRightIsRefused(t *testing.T) {
@@ -1210,6 +1231,13 @@ func TestOllamaEndsWithChimeraHoweverThatEnds(t *testing.T) {
 		t.Fatal(s)
 	}
 	server, child := o.lastPID(t)
+	t.Cleanup(func() { // a watchdog that doesn't do its work leaves them, and this test shouldn't
+		for _, pid := range []int{server, child} {
+			if alive(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
 	if !alive(server) || !alive(child) {
 		t.Fatal("the stand-in isn't up")
 	}
