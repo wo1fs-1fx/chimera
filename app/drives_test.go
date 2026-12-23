@@ -38,8 +38,9 @@ func (f *fakeDisks) install(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the drives are set up on macOS only")
 	}
-	oldJ, oldD := driveJSON, driveDo
-	t.Cleanup(func() { driveJSON, driveDo = oldJ, oldD })
+	oldJ, oldD, oldM := driveJSON, driveDo, bigMounted
+	t.Cleanup(func() { driveJSON, driveDo, bigMounted = oldJ, oldD, oldM })
+	bigMounted = func(mount string) bool { return !strings.HasPrefix(mount, "/Volumes/") && oldM(mount) } // no real drive's place
 	driveJSON = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -847,7 +848,11 @@ func TestEjectingMountingAndTakingApartAStripe(t *testing.T) {
 		}
 		return nil
 	}
+	f.disk("disk7").APFSVolumes[0].VolumeName = "Nowhere At All" // its volume isn't mounted now
 	f.mu.Unlock()
+	if err := m.AddCopy("big", "/Volumes/Nowhere At All/big.gguf"); err != nil {
+		t.Fatal(err)
+	}
 	v = d.List(ctx, true)
 	j, err = d.Split(ctx, es.UUID, v.Stripes[0].Key, true)
 	if err != nil {
@@ -863,6 +868,20 @@ func TestEjectingMountingAndTakingApartAStripe(t *testing.T) {
 	}
 	if want := []string{"appleRAID delete ACCA63FF-8276-4620-96A1-4E07D0A1CB71", "eraseDisk APFS EnvoyStripe 1 GPT disk5", "eraseDisk APFS EnvoyStripe 2 GPT disk4"}; !slices.Equal(got, want) {
 		t.Fatalf("commands %q, want %q", got, want)
+	}
+	if left := m.Models()[0].Copies; len(left) != 0 {
+		t.Fatalf("the engine's copy on it is still known: %v", left)
+	}
+}
+
+// What was on a volume that isn't mounted is known by where it is when it is: not when another drive of its name is there now.
+func TestWhereAnErasedDrivesVolumesWere(t *testing.T) {
+	was := bigMounted
+	t.Cleanup(func() { bigMounted = was })
+	bigMounted = func(mount string) bool { return mount == "/Volumes/T7" }
+	got := volumeMounts([]DriveView{{Volumes: []VolumeView{{Name: "T7"}, {Name: "Old"}, {}}}, {Volumes: []VolumeView{{Name: "T7", Mount: "/Volumes/T7 1"}}}})
+	if want := []string{"/Volumes/Old", "/Volumes/T7 1"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 

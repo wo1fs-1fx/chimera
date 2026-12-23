@@ -867,9 +867,10 @@ func (b *BigModels) erased(mounts []string) {
 			r.end(errBigGone)
 		}
 		var left string
-		mine := m.State == bigReady && b.app.engines.isBig(m.ID)
-		if mine {
-			b.app.engines.Stop(m.ID)
+		if m.State == bigReady {
+			if b.app.engines.isBig(m.ID) {
+				b.app.engines.Stop(m.ID)
+			}
 			left = b.app.engines.takeCopy(m.ID)
 		}
 		b.mu.Lock()
@@ -885,7 +886,7 @@ func (b *BigModels) erased(mounts []string) {
 		b.ver++
 		b.saveLocked()
 		b.mu.Unlock()
-		if left == "" && mine {
+		if left == "" && m.State == bigReady {
 			b.app.engines.forgetEngine(m.ID)
 			if b.app.ssd != nil {
 				b.app.ssd.Forget(m.first())

@@ -29,7 +29,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1166,8 +1165,10 @@ func (d *DriveManager) MakeStripe(ctx context.Context, name string, picks []driv
 		log.Printf("drives: diskutil %s", strings.Join(args, " "))
 		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
 		err := driveDo(dctx, func(l string) { c.say(l) }, args...)
-		mounts = slices.DeleteFunc(slices.Clone(mounts), bigMounted) // what's still mounted wasn't erased: macOS couldn't, or it's another drive of that name
-		d.app.engines.DropCopiesUnder(mounts)                        // whatever was on those drives is gone
+		if err != nil { // it may have erased some of them, or none
+			mounts = volumeMounts(d.changed(picked))
+		}
+		d.app.engines.DropCopiesUnder(mounts) // whatever was on those drives is gone
 		d.app.bigsOf().erased(mounts)
 		if err != nil {
 			return "", fmt.Errorf("macOS couldn't make the stripe: %v", err)
@@ -1222,18 +1223,38 @@ func findDrive(list []DriveView, id string) (DriveView, bool) {
 	return DriveView{}, false
 }
 
+// volumeMounts are where the drives' volumes are mounted, or, for one that isn't now, where it is
+// when it is: not if another drive of its name is there.
 func volumeMounts(list []DriveView) []string {
 	var out []string
 	for _, dv := range list {
 		for _, vv := range dv.Volumes {
 			if vv.Mount != "" {
 				out = append(out, vv.Mount)
-			} else if vv.Name != "" {
-				out = append(out, "/Volumes/"+vv.Name)
+			} else if at := "/Volumes/" + vv.Name; vv.Name != "" && !bigMounted(at) {
+				out = append(out, at)
 			}
 		}
 	}
 	return out
+}
+
+// changed are those of the drives that aren't as they were (their keys): what diskutil erased before
+// it gave up. One that can't be looked at now counts as it was, so nothing on it is forgotten.
+func (d *DriveManager) changed(list []DriveView) (out []DriveView) {
+	v, err := d.listNow()
+	for _, dv := range list {
+		if now, ok := findAnyDrive(v, dv.ID); err == nil && ok && stillThere(now, dv) && now.Key != dv.Key {
+			out = append(out, dv)
+		}
+	}
+	return out
+}
+
+// stillThere says whether what has a drive's disk number now is still that drive, whatever is on
+// it: its size, name and place in the device tree.
+func stillThere(now, was DriveView) bool {
+	return now.Size == was.Size && now.Name == was.Name && now.Link.Bus == was.Link.Bus
 }
 
 // humanSize is a drive's size as macOS writes it (decimal: "4.0 TB").
@@ -1766,33 +1787,28 @@ func (d *DriveManager) Split(ctx context.Context, stripe, key string, stop bool)
 	}
 	members := append([]DriveView(nil), s.Members...)
 	uuid, name := s.UUID, s.Name
-	mounts := []string{}
-	for _, vv := range s.Volumes {
-		if vv.Mount != "" {
-			mounts = append(mounts, vv.Mount)
-		}
-	}
+	mounts := volumeMounts([]DriveView{{Volumes: s.Volumes}})
 	return d.begin("split", "Taking "+name+" apart", false, func(_ context.Context, c *jobCtl) (string, error) {
 		dctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		c.say("Deleting the stripe…")
 		defer d.app.bigsOf().hold(mounts)() // a big model on its way there has a file open, and macOS won't unmount it then
 		err := driveDo(dctx, func(l string) { c.say(l) }, "appleRAID", "delete", uuid)
-		mounts = slices.DeleteFunc(slices.Clone(mounts), bigMounted) // what's still mounted wasn't erased: macOS couldn't, or it's another drive of that name
-		d.app.engines.DropCopiesUnder(mounts)
-		d.app.bigsOf().erased(mounts)
+		if err == nil || len(d.changed(members)) > 0 { // or it's as it was, with everything on it
+			d.app.engines.DropCopiesUnder(mounts)
+			d.app.bigsOf().erased(mounts)
+		}
 		if err != nil {
 			return "", fmt.Errorf("macOS couldn't take %s apart: %v", name, err)
 		}
 		var made []string
 		for i, m := range members {
-			// The same drive as before: its disk, size, name and place in the device tree.
 			nv, err := d.listNow()
 			if err != nil {
 				return "", fmt.Errorf("%s was taken apart, but %v", name, err)
 			}
 			dv, ok := findDrive(nv.Drives, m.ID)
-			if !ok || dv.Size != m.Size || dv.Name != m.Name || dv.Link.Bus != m.Link.Bus {
+			if !ok || !stillThere(dv, m) {
 				return "", fmt.Errorf("%s was taken apart, but %s isn't where it was: erase it in Disk Utility", name, m.ID)
 			}
 			label := fmt.Sprintf("%s %d", name, i+1)

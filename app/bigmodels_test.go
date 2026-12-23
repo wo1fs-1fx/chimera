@@ -2148,6 +2148,235 @@ func TestDrivesTellTheBigModels(t *testing.T) {
 	}
 }
 
+// When macOS can't take a stripe apart, or make one, the models on its drives stay, with what was set for them, and so do
+// the copies of the person's own engines: but for those on a drive that it had erased by then. A download onto one of them
+// has let go of its files before macOS tries, and goes on afterwards.
+func TestDrivesThatWerentErasedKeepTheirModels(t *testing.T) {
+	quickBig(t)
+	root, h := t.TempDir(), newBigHub(t)
+	first, second, third := h.offerOf("first-1b", "First 1B", 230, 2_500_000, 90_000), h.offerOf("second-2b", "Second 2B", 240, 300_000, 90_000), h.offerOf("third-3b", "Third 3B", 250, 300_000, 90_000)
+	theseOffers(t, first, second, third)
+	dir := filepath.Join(root, "Volumes", "Work", "Chimera")
+	f := studioDisks(root, dir)
+	f.install(t)
+	stripe, t7, camera := filepath.Join(root, "Volumes", "EnvoyStripe"), filepath.Join(root, "Volumes", "T7"), filepath.Join(root, "Volumes", "CAMERA")
+	for _, mount := range []string{stripe, t7, camera} {
+		asDrive(t, mount)
+	}
+	theirs := map[string]string{} // copies of an engine of their own, by drive
+	for _, mount := range []string{stripe, t7, camera} {
+		theirs[mount] = filepath.Join(mount, "mine.gguf")
+		if err := os.WriteFile(theirs[mount], []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "engines.json"), []byte(`[{"id":"mine","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/mine.gguf"]}]`), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	a := bigApp(t, dir, newFakeSSD(t, t.TempDir()))
+	get := func(id, to string) {
+		t.Helper()
+		if err := a.bigs.Download(id, to); err != nil {
+			t.Fatal(err)
+		}
+		bigUntil(t, a, id, "ready", isState("ready"))
+	}
+	get("second-2b", stripe)
+	get("third-3b", t7)
+	yes := true
+	for _, id := range []string{"second-2b", "third-3b"} {
+		if _, err := a.engines.SetLend(id, &yes, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range theirs {
+		if err := a.engines.AddCopy("mine", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onIt := func(mount string) {
+		t.Helper()
+		h.anew()
+		h.hold.Store(1_000_000)
+		if err := a.bigs.Download("first-1b", mount); err != nil {
+			t.Fatal(err)
+		}
+		bigUntil(t, a, "first-1b", "on its way", func(r BigRow) bool { return r.State == "getting" && r.Done > 300_000 })
+	}
+	// fails has diskutil do no more than that, and then give up; whatever it does, nothing is being written there.
+	fails := func(done func()) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.do = func(args []string) error {
+			a.bigs.mu.Lock()
+			if a.bigs.run != nil {
+				t.Errorf("%s is still written to as diskutil %s", a.bigs.run.id, args[1])
+			}
+			a.bigs.mu.Unlock()
+			if done != nil {
+				done()
+			}
+			h.hold.Store(0)
+			return errors.New("The disk could not be unmounted")
+		}
+	}
+	failed := func(j *DriveJob, err error, want string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done := waitJob(t, a.drives, j.ID); done.State != "failed" || done.Error != want+": The disk could not be unmounted" {
+			t.Fatalf("%+v", done)
+		}
+	}
+	are := func(when string, copies []string, ids ...string) {
+		t.Helper()
+		var got []string
+		for _, r := range a.bigs.Rows() {
+			got = append(got, r.ID)
+			if s, ok := a.engines.Spec(r.ID); r.ID != "first-1b" && (!ok || !s.Lend) {
+				t.Errorf("%s: %s is an engine (%t), shared (%t)", when, r.ID, ok, s.Lend)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, ids) {
+			t.Errorf("%s, Chimera has %q, want %q", when, got, ids)
+		}
+		s, _ := a.engines.Spec("mine")
+		slices.Sort(s.Copies)
+		slices.Sort(copies)
+		if !slices.Equal(s.Copies, copies) {
+			t.Errorf("%s, copies of theirs: %q, want %q", when, s.Copies, copies)
+		}
+	}
+	split := func() (*DriveJob, error) {
+		es := a.drives.List(context.Background(), true).Stripes[0]
+		return a.drives.Split(context.Background(), es.UUID, es.Key, true)
+	}
+
+	onIt(stripe)
+	fails(nil)
+	j, err := split()
+	failed(j, err, "macOS couldn't take EnvoyStripe apart")
+	bigUntil(t, a, "first-1b", "ready after all", isState("ready"))
+	are("with the stripe as it was", []string{theirs[stripe], theirs[t7], theirs[camera]}, "first-1b", "second-2b", "third-3b")
+	if _, err := a.bigs.Remove("first-1b"); err != nil {
+		t.Fatal(err)
+	}
+
+	onIt(camera)
+	fails(func() { // T7 is erased, and the camera's drive isn't
+		d := f.disk("disk8")
+		d.Partitions = []duPart{{DeviceIdentifier: "disk8s1", Content: "Apple_RAID", DiskUUID: "N1", Size: d.Size}}
+		f.drop("disk9")
+	})
+	v := a.drives.List(context.Background(), true)
+	var picks []drivePick
+	for _, id := range []string{"disk8", "disk11"} {
+		dv, _ := findAnyDrive(v, id)
+		picks = append(picks, drivePick{id, dv.Key})
+	}
+	j, err = a.drives.MakeStripe(context.Background(), "Fast", picks)
+	failed(j, err, "macOS couldn't make the stripe")
+	bigUntil(t, a, "first-1b", "ready after all", isState("ready"))
+	are("with T7 erased", []string{theirs[stripe], theirs[camera]}, "first-1b", "second-2b")
+
+	// The stripe is gone when it gives up, and another drive has the number one of its drives had: that one isn't erased.
+	fails(func() {
+		f.raid.Sets = f.raid.Sets[1:]
+		f.drop("disk4", "disk5", "disk6", "disk7")
+		f.disk("disk13").DeviceIdentifier = "disk4"
+		f.ext = []string{"disk4", "disk8", "disk11", "disk12"}
+		f.infos["disk4"] = duInfo{DeviceIdentifier: "disk4", MediaName: "Another", BusProtocol: "USB", VirtualOrPhysical: "Physical"}
+	})
+	j, err = split()
+	failed(j, err, "macOS couldn't take EnvoyStripe apart")
+	are("with the stripe's drives unplugged", []string{theirs[stripe], theirs[camera]}, "first-1b", "second-2b")
+}
+
+// The drive with a model's other copy isn't plugged in as the one it was on is erased: it waits for that drive then, with
+// what was set for it, also when the person has given an engine of their own its id meanwhile.
+func TestAStripeIsTakenApartWhileTheCopyIsAway(t *testing.T) {
+	for _, theirs := range []bool{false, true} {
+		quickBig(t)
+		root, h := t.TempDir(), newBigHub(t)
+		o := h.offerOf("second-2b", "Second 2B", 260, 300_000, 90_000)
+		theseOffers(t, o)
+		dir := filepath.Join(root, "Volumes", "Work", "Chimera")
+		f := studioDisks(root, dir)
+		f.install(t)
+		stripe, t7 := filepath.Join(root, "Volumes", "EnvoyStripe"), filepath.Join(root, "Volumes", "T7")
+		asDrive(t, stripe)
+		pull := asDrive(t, t7)
+		ssd := newFakeSSD(t, t.TempDir())
+		a := bigApp(t, dir, ssd)
+		if err := a.bigs.Download("second-2b", stripe); err != nil {
+			t.Fatal(err)
+		}
+		bigUntil(t, a, "second-2b", "ready", isState("ready"))
+		j, err := a.drives.CopyModel(context.Background(), "second-2b", t7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done := waitJob(t, a.drives, j.ID); done.State != "done" {
+			t.Fatalf("%+v", done)
+		}
+		yes := true
+		if _, err := a.engines.SetLend("second-2b", &yes, nil); err != nil {
+			t.Fatal(err)
+		}
+		engines := filepath.Join(dir, "engines.json")
+		taken := func() { // its id
+			if theirs {
+				if err := os.WriteFile(engines, []byte(`[{"id":"second-2b","name":"Mine","command":["/nowhere/run"],"port":8080,"model_paths":["/nowhere/mine.gguf"]}]`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		taken()
+		plug := pull()
+		f.mu.Lock()
+		f.do = func(args []string) error {
+			if strings.Join(args[:2], " ") == "appleRAID delete" {
+				f.raid.Sets = f.raid.Sets[1:]
+				f.drop("disk6", "disk7")
+				return os.RemoveAll(stripe)
+			}
+			return nil
+		}
+		f.mu.Unlock()
+		es := a.drives.List(context.Background(), true).Stripes[0]
+		if j, err = a.drives.Split(context.Background(), es.UUID, es.Key, true); err != nil {
+			t.Fatal(err)
+		}
+		if done := waitJob(t, a.drives, j.ID); done.State != "done" {
+			t.Fatalf("%+v", done)
+		}
+		if r := bigRow(a, "second-2b"); r.State != "ready" || r.Drive != "T7" || !r.Away || r.Engine == theirs || r.Copies != nil {
+			t.Errorf("theirs has its id (%t); with its copy away: %+v", theirs, r)
+		}
+		plug()
+		if theirs {
+			if err := os.Remove(engines); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hasAll(t, h, o, filepath.Join(t7, "Second 2B"))
+		s, _ := a.engines.Spec("second-2b")
+		if loads, _ := s.modelPath(); filepath.Dir(loads) != filepath.Join(t7, "Second 2B") || !s.Lend || len(s.Copies) != 0 {
+			t.Errorf("once that's back: %s, shared: %t, copies %q", loads, s.Lend, s.Copies)
+		}
+		// And T7 erased too: there's nothing left of it, nor of what was set.
+		taken()
+		a.bigs.erased([]string{t7})
+		set := map[string]engineSetting{}
+		readKept(filepath.Join(dir, "engine-settings.json"), &set)
+		if len(set) != 0 || len(a.bigs.Rows()) != 0 || !slices.Equal(ssd.forgot, []string{filepath.Join(t7, "Second 2B", "second-2b-00001-of-00001.gguf")}) {
+			t.Errorf("theirs has its id (%t); erased for good: %+v, %+v, forgot %q", theirs, set, a.bigs.Rows(), ssd.forgot)
+		}
+	}
+}
+
 // A model's file that the person has is used where it is, with what lies beside it, once it's sure that it can work;
 // one that can't is refused in words that say what to do. Taking it off Chimera leaves it alone.
 func TestAModelFileTheyHave(t *testing.T) {
