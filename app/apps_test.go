@@ -209,10 +209,14 @@ if odd == "scribble":
 if odd == "call":
     answer(True, "; ".join("%s %s" % (p, tried(lambda: socket.create_connection(("127.0.0.1", int(p)), 2).close())) for p in open(os.path.join(ask["app"], "ports.txt")).read().split()))
 if odd == "slow":
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd="/")
     with open(os.path.join(keep, "child.txt"), "w") as f: f.write(str(child.pid))
     print(json.dumps({"event": "progress", "fraction": 0.4, "message": "mixing"}), file=sys.stderr, flush=True)
     time.sleep(60)
+if odd == "leaves":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/")
+    with open(os.path.join(keep, "child.txt"), "w") as f: f.write(str(child.pid))
+    answer(True, "Left something running.")
 if odd == "crash":
     print("Traceback: no brushes left", file=sys.stderr); sys.exit(3)
 if odd == "oragne": answer(False, "There's no colour \"oragne\". Did you mean orange?")
@@ -818,6 +822,11 @@ func TestAnAppGetsOnlyFilesTheModelMayRead(t *testing.T) {
 			t.Errorf("%s: %q, asked %d", call, res, len(asked))
 		}
 	}
+	// For something that's sent, the file is in the one question. That one isn't there is told only once the person
+	// lets it look.
+	if res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": ["~/Documents/project/nothere.png"]}`); !bad || len(asked) != 1 || !strings.Contains(res, "The person said no") {
+		t.Errorf("a file that isn't there: %q, asked %d", res, len(asked))
+	}
 	if fileExists(filepath.Join(b.keep, "got.json")) {
 		t.Error("the program was started")
 	}
@@ -1031,6 +1040,24 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 	if got := fmt.Sprint(c.names(b.folder, []string{"song.wav", "warm.png", "looks/a.png"})); got != "[new/song.wav new/warm-2.png looks/a.png]" {
 		t.Error(got)
 	}
+	// A file that comes there in the meantime stays as it is, and a link isn't moved in.
+	made := filepath.Join(b.a.dataDir, "made.wav")
+	for i, want := range []string{"song-3.wav", ""} {
+		b.put("Documents/Chimera/My chat/song-2.wav", "x")
+		_ = os.Remove(made)
+		if i == 0 {
+			_ = os.WriteFile(made, []byte("new"), 0o600)
+		} else {
+			_ = os.Symlink("/etc/hosts", made)
+		}
+		got, err := putNew(b.folder, "song.wav", made)
+		if got != want || (err == nil) != (want != "") || b.read("Documents/Chimera/My chat/song.wav") != "x" {
+			t.Errorf("put at %q: %v", got, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(b.folder, "song*.wav")); len(left) != 3 {
+		t.Errorf("left there: %v", left)
+	}
 	// Links and hidden files aren't taken, and what it wrote elsewhere stays there.
 	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: more/a.png") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
 		t.Errorf("links: %q", res)
@@ -1052,21 +1079,21 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 		t.Errorf("to look at: %q %s", res, shown)
 	}
 	// A chat with no folder gets one, once there's something to put in it.
-	made := 0
+	folders := 0
 	b.ts.folder = ""
 	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch"}`); !bad || !strings.Contains(res, "This chat has no folder for what Paint Box would make") {
 		t.Errorf("no folder: %q", res)
 	}
 	b.ts.makeFolder = func() (string, error) {
-		made++
+		folders++
 		dir := filepath.Join(b.home, "Documents", "Chimera", "New")
 		return dir, os.MkdirAll(dir, 0o755)
 	}
-	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch", "colour": "nothing"}`); !bad || made != 0 {
-		t.Errorf("a folder for nothing: %q, %d", res, made)
+	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch", "colour": "nothing"}`); !bad || folders != 0 {
+		t.Errorf("a folder for nothing: %q, %d", res, folders)
 	}
-	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch"}`); bad || made != 1 || b.read("Documents/Chimera/New/looks/sketch.png") != "PNG" {
-		t.Errorf("a new folder: %q, %d", res, made)
+	if res, _, bad, _ := b.call("paint_box", `{"action": "sketch"}`); bad || folders != 1 || b.read("Documents/Chimera/New/looks/sketch.png") != "PNG" {
+		t.Errorf("a new folder: %q, %d", res, folders)
 	}
 }
 
@@ -1124,11 +1151,13 @@ func TestAnAppsCallStops(t *testing.T) {
 	}
 	slow := json.RawMessage(`{"action": "tint", "picture": "beach.png", "colour": "slow"}`)
 	ctx, stop := context.WithCancel(context.Background())
+	ran := false
 	go func() {
 		for range 100 {
 			time.Sleep(50 * time.Millisecond)
 			if fileExists(filepath.Join(b.keep, "child.txt")) {
 				time.Sleep(200 * time.Millisecond)
+				ran = alive()
 				break
 			}
 		}
@@ -1140,8 +1169,8 @@ func TestAnAppsCallStops(t *testing.T) {
 		t.Errorf("stopped after %v: %q %s", d, res, shown)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if alive() {
-		t.Error("what it started goes on")
+	if !ran || alive() {
+		t.Errorf("what it started ran %v, and goes on %v", ran, alive())
 	}
 	if s := strings.Join(b.said, "\n"); !strings.Contains(s, "Working in Paint Box (tint)…") || !strings.Contains(s, "Working in Paint Box (tint): mixing 40%…") {
 		t.Errorf("the status line: %s", s)
@@ -1157,6 +1186,60 @@ func TestAnAppsCallStops(t *testing.T) {
 	if alive() {
 		t.Error("what it started goes on after its time")
 	}
+	// Nor does it go on when the program is done.
+	if res, _, bad := toolCall(t, b.ts, "paint_box", `{"action": "colours", "colour": "leaves"}`); bad || res != "Left something running." {
+		t.Errorf("%q", res)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if alive() {
+		t.Error("what it left running goes on")
+	}
+}
+
+// A program ends with Chimera, however Chimera ends: here Chimera is a test of its own that's killed in the middle.
+func TestAnAppsProgramEndsWithChimera(t *testing.T) {
+	const env = "CHIMERA_TEST_APP_RUNS"
+	if file := os.Getenv(env); file != "" {
+		b := newPaintBench(t, paintCard)
+		if err := os.WriteFile(file, []byte(b.keep), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "slow"}`)
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("there's no watch there")
+	}
+	needsFence(t)
+	file := filepath.Join(t.TempDir(), "keep.txt")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAnAppsProgramEndsWithChimera$")
+	cmd.Env = append(os.Environ(), env+"="+file, "TMPDIR="+t.TempDir())
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	pid := ""
+	for range 200 {
+		time.Sleep(50 * time.Millisecond)
+		if keep, err := os.ReadFile(file); err == nil {
+			if b, err := os.ReadFile(filepath.Join(string(keep), "child.txt")); err == nil && len(b) > 0 {
+				pid = string(b)
+				break
+			}
+		}
+	}
+	if pid == "" {
+		t.Fatal("the program never started")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	for range 60 {
+		if exec.Command("ps", "-p", pid).Run() != nil {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Error("what the app started goes on without Chimera")
 }
 
 func TestTheStatusLineKeepsUpWithAProgram(t *testing.T) {
