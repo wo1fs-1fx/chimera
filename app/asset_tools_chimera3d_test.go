@@ -404,12 +404,18 @@ func TestAnOlderChimera3DIsBroughtUpToDate(t *testing.T) {
 		edit3dReply
 		err error
 	}
-	next := make(chan opened, 1)
+	next, asked := make(chan opened, 1), len(readStandInLog(t, os.Getenv("STANDIN_LOG")))
 	go func() {
 		o, err := r.app.edit3d.Open(t.Context(), edit3dOpenReq{Chat: sess.ID, Path: "crate.glb", Force: true}, windowOrigins("127.0.0.1:7470"))
 		next <- opened{o, err}
 	}()
-	for end := time.Now().Add(20 * time.Second); r.app.edit3d.View().Open < 2 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); len(readStandInLog(t, os.Getenv("STANDIN_LOG"))) == asked; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the Studio was never asked to open it")
+		}
+	}
+	if n := r.app.edit3d.View().Open; n != 2 {
+		t.Errorf("one open and one that's being opened count as %d", n)
 	}
 	r.app.edit3d.Close(open.ID)
 	second := <-next
