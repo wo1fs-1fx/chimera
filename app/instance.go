@@ -404,18 +404,34 @@ func (c runningCopy) work() []string {
 	// A reply being written: a chat whose last message is pending and that has changed lately (one a
 	// restart cut off long ago says pending too, until it's opened).
 	var chats []struct {
+		ID      string    `json:"id"`
 		Title   string    `json:"title"`
 		Pending bool      `json:"pending"`
 		Updated time.Time `json:"updated"`
 	}
 	if localCall(ctx, c.Port, http.MethodGet, "/api/sessions", nil, &chats) == nil {
 		for _, s := range chats {
-			if s.Pending && time.Since(s.Updated) < 2*time.Hour {
+			if s.Pending && time.Since(s.Updated) < 2*time.Hour && c.writes(ctx, s.ID) {
 				out = append(out, "a reply is being written in “"+s.Title+"”")
 			}
 		}
 	}
 	return out
+}
+
+// writes says whether an older copy is writing a chat's reply. A reply that was cut off when that copy crashed or was
+// killed says pending in the list for as long as nobody opens the chat; asked for the chat itself, it knows better.
+func (c runningCopy) writes(ctx context.Context, chat string) bool {
+	var got struct {
+		Messages []struct {
+			Status string `json:"status"`
+		} `json:"messages"`
+	}
+	n := 0
+	if localCall(ctx, c.Port, http.MethodGet, "/api/sessions/"+chat, nil, &got) == nil {
+		n = len(got.Messages)
+	}
+	return n == 0 || got.Messages[n-1].Status == "pending"
 }
 
 // takeOver has an older copy quit, so this build can start in its place, and returns once it has.

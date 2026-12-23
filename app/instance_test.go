@@ -52,7 +52,8 @@ type oldCopy struct {
 	ping   string
 	state  string
 	chats  string
-	work   string // "" has no such route, as before 1.3.0
+	work   string            // "" has no such route, as before 1.3.0
+	more   map[string]string // other answers, by their path
 	quits  []string
 	slow   time.Duration // to quit
 	killed chan struct{}
@@ -92,6 +93,10 @@ func startOldCopy(t *testing.T, port int, c *oldCopy) *oldCopy {
 				close(c.killed)
 			}()
 		default:
+			if b := c.more[r.URL.Path]; b != "" {
+				io.WriteString(w, b)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	})}
@@ -231,6 +236,23 @@ func TestABusyCopyIsAskedAbout(t *testing.T) {
 		if r := takeResume(dir); r == nil || r.Lending {
 			t.Errorf("it wasn't lending, and the note says %+v", r)
 		}
+	})
+	t.Run("a reply that was cut off", func(t *testing.T) { // as that copy was killed: its chat still says pending
+		dir, base := t.TempDir(), freePorts(t, uiPortTries)
+		now := time.Now().Format(time.RFC3339)
+		c := startOldCopy(t, base, &oldCopy{ping: `{"app":"chimera","version":"1.2.0"}`, state: fmt.Sprintf(`{"data_dir":%q,"lending":{"state":"disconnected","running":[]}}`, dir),
+			chats: fmt.Sprintf(`[{"id":"aa","title":"Cut off","pending":true,"updated":%q},{"id":"bb","title":"A game","pending":true,"updated":%q}]`, now, now),
+			more:  map[string]string{"/api/sessions/aa": `{"messages":[{"role":"user"},{"status":"error"}]}`, "/api/sessions/bb": `{"messages":[{"role":"user"},{"status":"pending"}]}`}})
+		var said [][]string
+		place, _, err := claimFolder(dir, base, func(r runningCopy, work []string) string {
+			said = append(said, work)
+			return "replace"
+		})
+		if err != nil || place == nil || len(c.asked()) != 1 || len(said) != 1 || !slices.Equal(said[0], []string{"a reply is being written in “A game”"}) {
+			t.Fatalf("claimed %v (%v), and said it was in the middle of %q", place, err, said)
+		}
+		place.unlock()
+		place.ln.Close()
 	})
 	t.Run("left", func(t *testing.T) {
 		dir, base := t.TempDir(), freePorts(t, uiPortTries)
