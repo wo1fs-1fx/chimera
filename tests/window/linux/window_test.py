@@ -496,8 +496,10 @@ def closing_asks_only_when_something_would_be_lost(s):
         yield lambda: dialogs
         dialogs[0].press("Reload")
         yield lambda: v.loads == 2 and s.main.drawn
+        v.answers["chimeraUnsaved"] = "The message you're writing would be lost."
         s.gi.press(s.main.win, "<Control>q")
         yield lambda: dialogs
+        assert dialogs[0].says()[1] == "The message you're writing would be lost.", "a sentence stays as it is"
         dialogs[0].press("Close")
     s.open(steps())
     assert s.code == 0 and any("closeEdit3D" in r for v in s.gi.of_class("WebView") for r in v.ran)
@@ -715,9 +717,11 @@ def opening_chimera_again_brings_the_window_forward(s):
     def steps():
         yield s.there
         came = s.main.win.came
-        s.chimera.says(type="show", token="gnome-shell/Chimera/1234-5-alex_TIME678")
+        s.chimera.says(type="show", id=3, token="gnome-shell/Chimera/1234-5-alex_TIME678")
         yield lambda: s.main.win.came > came
         assert s.main.win.token == "gnome-shell/Chimera/1234-5-alex_TIME678" and len(s.app.windows) == 1
+        yield lambda: s.chimera.asked
+        assert s.chimera.asked == [("/api/window/answer", {"id": 3, "path": ""}, "1")], "Chimera hears that it came forward"
         s.main.win.close()
     s.open(steps())
 
@@ -732,7 +736,7 @@ def the_page_gets_a_folder_from_the_desktop(s):
         assert d.title == "A folder for this chat's pages" and d.parent is s.main.win
         s.chimera.says(type="pick", id=8, text="Another")
         yield lambda: s.chimera.asked
-        assert s.chimera.asked == [("/api/window/picked", {"id": 8, "path": ""}, "1")], "one at a time"
+        assert s.chimera.asked == [("/api/window/answer", {"id": 8, "path": ""}, "1")], "one at a time"
         d.choose("/home/alex/site")
         yield lambda: len(s.chimera.asked) == 2
         assert s.chimera.asked[1][1] == {"id": 7, "path": "/home/alex/site"}
@@ -743,6 +747,44 @@ def the_page_gets_a_folder_from_the_desktop(s):
         assert s.chimera.asked[2][1] == {"id": 9, "path": ""}
         s.main.win.close()
     s.open(steps())
+
+
+@test
+def folders_open_on_the_windows_desktop(s):
+    ran = []
+    s.cw.subprocess = types.SimpleNamespace(DEVNULL=-3, Popen=lambda what, **how: ran.append(what))
+
+    def steps():
+        yield s.there
+        s.chimera.says(type="open", id=4, path="/home/alex/Documents/Chimera/a site")
+        yield lambda: s.chimera.asked
+        assert ran == [["xdg-open", "/home/alex/Documents/Chimera/a site"]] and s.chimera.asked[0][1] == {"id": 4, "path": ""}
+        s.main.win.close()
+    s.open(steps())
+
+
+@test
+def a_window_ends_with_the_program_that_opened_it(s):
+    """Someone starts Chimera in a terminal, and presses Ctrl-C there."""
+    s.chimera.pid = os.getppid()
+
+    def steps():
+        yield s.there
+        yield lambda: s.app.started_by_it
+        s.chimera.says(type="quitting", why="signal")
+        yield lambda: s.app.over
+    s.open(steps())
+    s.chimera.pid = 4711
+
+    def service():
+        yield s.there
+        s.chimera.says(type="quitting", why="signal")
+        yield lambda: not s.chimera.lines[-1]["queue"]
+        time.sleep(0.05)
+        yield lambda: True
+        assert not s.app.over and not s.main.win.gone, "a service that's started again comes back"
+        s.main.win.close()
+    s.open(service())
 
 
 @test

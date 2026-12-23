@@ -60,6 +60,7 @@ type App struct {
 	phones        *PhoneManager  // phones paired to use Chimera over Wi-Fi (phone.go)
 	cable         *CableManager  // computers joined by a Thunderbolt cable, running one model as one (cable.go)
 	edit3d        *Edit3D        // a chat's 3D models edited by hand, in Chimera3D Studio (edit3d.go)
+	own           ownWindow      // its own window on Linux (linux_window.go)
 	load          loadMeter      // how hard this computer is working (load.go)
 
 	muxOnce sync.Once

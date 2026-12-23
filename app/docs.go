@@ -1077,7 +1077,7 @@ func (a *App) docRoutes(mux *http.ServeMux) {
 			return
 		}
 		if runtime.GOOS != "darwin" {
-			openFolder(filepath.Dir(in.Path))
+			a.openFolder(filepath.Dir(in.Path))
 		} else if in.Reveal {
 			_ = exec.Command("open", "-R", in.Path).Start()
 		} else {

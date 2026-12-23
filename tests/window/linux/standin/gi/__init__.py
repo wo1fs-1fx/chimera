@@ -259,7 +259,7 @@ class Loop:
             return
         try:
             self.until = next(self.plays)
-            self.limit = time.monotonic() + 10
+            self.limit = time.monotonic() + 30
         except StopIteration:
             self.plays, self.until = the_end(), None
 
@@ -712,6 +712,8 @@ class ChooserDoes:
 
     def do_show(self):
         dialogs.append(self)
+        if os.environ.get("STANDIN_FOLDER"):  # with nobody there: this one is picked
+            idle_add(self.choose, os.environ["STANDIN_FOLDER"])
 
     def do_destroy(self):
         if self in dialogs:

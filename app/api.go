@@ -50,9 +50,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, a.ping())
 	})
 	mux.HandleFunc("GET /api/work", a.handleWork) // what Chimera is in the middle of (work.go)
-	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]bool{"shown": a.showWindow()})
-	})
+	mux.HandleFunc("POST /api/show", a.handleShow)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.buildState())
 	})
@@ -231,6 +229,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.shelfRoutes(mux)
 	a.assetToolRoutes(mux)
 	a.edit3dRoutes(mux)
+	a.windowRoutes(mux)
 	a.vmcRoutes(mux) // a chat's visual memory (vmc_chat.go)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +274,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 				return
 			}
 		}
-		openFolder(dir)
+		a.openFolder(dir)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	a.fileRoutes(mux)

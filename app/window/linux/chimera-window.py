@@ -803,7 +803,8 @@ class PageWindow:
                     go()
 
             self.present()
-            self.kit.ask(self.win, question, "You'd lose %s." % lost, [yes, "Cancel"], answered)
+            whole = lost[:1].isupper() and lost.endswith(".")  # a sentence already
+            self.kit.ask(self.win, question, lost if whole else "You'd lose %s." % lost, [yes, "Cancel"], answered)
 
         self.unsaved(answer)
 
@@ -1193,7 +1194,7 @@ class MainWindow(PageWindow):
 class Line(threading.Thread):
     """Listens to the running Chimera (GET /api/window/line, a JSON object a line): that this window should
     come forward, that the page wants a folder, that Chimera quits. When the line breaks it's taken up again
-    as soon as a Chimera runs on the same data folder, on whatever port."""
+    as soon as a Chimera runs on the same data folder, on whatever port. (linux_window.go is the other end.)"""
 
     def __init__(self, app):
         super().__init__(daemon=True)
@@ -1260,6 +1261,7 @@ class App:
         self.downloads = {}
         self.crashes = []
         self.said_up = self.over = False
+        self.started_by_it = False  # the running Chimera opened this window itself: it isn't a service
         self.broken = ""
         self.kit = Kit(chosen)
         # Once it had to be careful, it is from the start, until there's another WebKitGTK.
@@ -1408,24 +1410,31 @@ class App:
                 if self.main is not None:
                     self.main.dress_page()  # an update: the page loads itself again
             self.port = said["port"]
+            self.started_by_it = said.get("pid") == os.getppid()
             if self.main is not None:
                 self.main.load(self.port)
         elif kind == "show":
             self.show(str(said.get("token") or ""))
+            self.answer(said)
+        elif kind == "open":  # a folder of Chimera's, or a chat's page: as a service it has no desktop to open it on
+            self.xdg_open(str(said.get("path") or "/"))
+            self.answer(said)
         elif kind == "pick":
-            self.pick(said.get("id"), str(said.get("text") or "Choose a folder"))
-        elif kind == "quitting" and said.get("why") == "asked":
+            self.pick(said)
+        elif kind == "quitting" and (said.get("why") == "asked" or said.get("why") == "signal" and self.started_by_it):
             self.end("Chimera was quit")  # one that's updated or started again comes back, and the window waits for it
         return False
 
-    def pick(self, number, words):
+    def answer(self, said, path=""):
+        """Tells Chimera that something it asked for is done, or what the person picked."""
+        in_background(ask_chimera, self.port, "/api/window/answer", {"id": said.get("id"), "path": path})
+
+    def pick(self, said):
         """The page's "Pick a folder…", asked through Chimera: the desktop's own dialog, on the window."""
-        def answer(path):
-            in_background(ask_chimera, self.port, "/api/window/picked", {"id": number, "path": path})
         if self.kit.native is not None:
-            return answer("")
+            return self.answer(said)
         self.show("")
-        self.kit.folder(self.main.win, words, answer)
+        self.kit.folder(self.main.win, str(said.get("text") or "Choose a folder"), lambda path: self.answer(said, path))
 
     # Outside Chimera.
 
