@@ -539,6 +539,7 @@ func (a *App) handleHelperInstall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
 	last := time.Time{}
+	defer a.underWay("the helper model is being copied here")()
 	err := a.installHelper(r.Context(), func(status string, done, total int64) {
 		if time.Since(last) < 200*time.Millisecond && done < total {
 			return

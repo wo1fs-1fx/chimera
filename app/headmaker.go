@@ -742,6 +742,7 @@ func (a *App) handleHeadTry(w http.ResponseWriter, r *http.Request) {
 	if note != "" {
 		send(map[string]any{"type": "note", "message": note})
 	}
+	defer a.underWay(p.Manifest.Name + " is being tried")()
 	res := a.runPlugin(ctx, "try-"+id, id, input, status)
 	if res.Cancelled {
 		return

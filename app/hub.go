@@ -65,6 +65,8 @@ type hubDevice struct {
 	ollamaVer   string
 	models      []ModelInfo
 	appVer      string
+	appBuilt    string // when its build was made
+	platform    string // darwin/arm64, linux/amd64, windows/amd64
 	profile     DeviceProfile
 	runTests    bool
 	lendPlugins bool     // its owner lets the network run its plugins
@@ -689,7 +691,9 @@ type heartbeatReq struct {
 	RunTests      bool          `json:"run_tests"`
 	LendPlugins   bool          `json:"lend_plugins"`
 	AppVersion    string        `json:"app_version"`
-	Can           []string      `json:"can,omitempty"` // chimeraCan: what its build does that older ones don't
+	Built         string        `json:"built,omitempty"`    // when its build was made; an older one doesn't say
+	Platform      string        `json:"platform,omitempty"` // what it runs on, as Go names it: darwin/arm64
+	Can           []string      `json:"can,omitempty"`      // chimeraCan: what its build does that older ones don't
 	// Its Thunderbolt cables and the pairs it's part of (cable.go): the Network page draws two
 	// computers joined by a cable, running one model as one, together.
 	Cable []CableLink `json:"cable,omitempty"`
@@ -718,7 +722,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.ollamaOK = hb.OllamaOK
 	d.ollamaVer = hb.OllamaVersion
 	d.models = hb.Models
-	d.appVer = hb.AppVersion
+	d.appVer, d.appBuilt, d.platform = hb.AppVersion, hb.Built, hb.Platform
 	if len(hb.Profile.Plugins) > maxPluginsPerDevice {
 		hb.Profile.Plugins = hb.Profile.Plugins[:maxPluginsPerDevice]
 	}
@@ -793,10 +797,12 @@ type DeviceView struct {
 	RunTests      bool          `json:"run_tests"`
 	LastSeenSec   int           `json:"last_seen_sec"`
 	AppVersion    string        `json:"app_version"`
-	Can           []string      `json:"can,omitempty"`   // what its build does that older ones don't (chimeraCan)
-	Cable         []CableLink   `json:"cable,omitempty"` // its Thunderbolt cables (cable.go)
-	Pairs         []PairView    `json:"pairs,omitempty"` // the cable pairs it's part of
-	Load          *Load         `json:"load,omitempty"`  // how hard it's working (load.go); an older build says nothing
+	Built         string        `json:"built,omitempty"`    // when its build was made
+	Platform      string        `json:"platform,omitempty"` // darwin/arm64, linux/amd64, windows/amd64
+	Can           []string      `json:"can,omitempty"`      // what its build does that older ones don't (chimeraCan)
+	Cable         []CableLink   `json:"cable,omitempty"`    // its Thunderbolt cables (cable.go)
+	Pairs         []PairView    `json:"pairs,omitempty"`    // the cable pairs it's part of
+	Load          *Load         `json:"load,omitempty"`     // how hard it's working (load.go); an older build says nothing
 	// Elsewhere is how much of it something other than the network's work uses, 0 when it's free
 	// or nobody knows (elsewhereLocked): steps go to free computers first.
 	Elsewhere int `json:"elsewhere,omitempty"`
@@ -869,7 +875,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 			ID: d.ID, Name: d.Name, Owner: d.Owner, Joined: d.Joined, Info: d.Info,
 			Online: online, Lending: online && d.lending, Draining: online && d.draining,
 			OllamaOK: online && d.ollamaOK, OllamaVersion: d.ollamaVer,
-			Slots: d.slots, Busy: h.activeLocked(d.ID), AppVersion: d.appVer,
+			Slots: d.slots, Busy: h.activeLocked(d.ID), AppVersion: d.appVer, Built: d.appBuilt, Platform: d.platform,
 			LastSeenSec: int(now.Sub(d.lastSeen).Seconds()), RunTests: d.runTests,
 		}
 		if online {

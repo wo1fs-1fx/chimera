@@ -8,25 +8,24 @@ package main
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 const (
 	defaultUIPort  = 7470
@@ -75,6 +74,8 @@ func main() {
 	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
 	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays the page in a chat's reply, print what broke, and exit")
 	walkSiteFlag := flags.String("walk-site", "", "walk through a folder's pages (or one page) the way a model's check_site does, print what's wrong with them, and exit")
+	shellKind := flags.String("shell", "", "for Chimera's own window program: it starts this one with its standard input and output held, and is told where the interface is (shell.go)")
+	again := flags.Bool("again", false, "with --shell: this start takes the place of one that stopped by itself, and goes on as it was")
 	_ = flags.Parse(args)
 
 	if *showVersion {
@@ -140,63 +141,107 @@ func main() {
 	if *drivesList {
 		os.Exit(runDrivesCLI(dir))
 	}
-	setupLogging(dir)
+	line := stdShellLine(*shellKind)
+	setupLogging(dir, line == nil)
 	log.Printf("Chimera %s starting (data folder: %s)", Version, dir)
 
 	if *hubOnly {
 		runHubOnly(dir, *hubPort)
 		return
 	}
-	// On a Mac, the process Launch Services started hands over to a detached copy
-	// of itself and exits, so that opening Chimera again brings its window back
-	// (see handOverOnMac). Terminal use with --no-open stays in the foreground.
-	if !*noOpen && handOverOnMac(args) {
-		return
+	if line == nil && !*noOpen {
+		// In the Mac app, its window program is what opens; it starts this one again, with the line.
+		if openMacApp(args) {
+			return
+		}
+		// A program on its own, on a Mac: the process Launch Services started hands over to a detached
+		// copy of itself and exits, so that opening Chimera again brings its window back (see
+		// handOverOnMac). Terminal use with --no-open stays in the foreground.
+		if handOverOnMac(args) {
+			return
+		}
 	}
 
-	// Only one Chimera per computer. If an older build is already running, ask
-	// it to quit and take its place — Chimera lives in the background and only
-	// quits from Settings, so otherwise an update never takes effect: opening the
-	// new app would just bring up the old one's window. Same or newer: show it.
-	ln, port, existing := claimUIPort(*uiPort)
-	if existing != 0 && takeOverOlder(existing) {
-		ln, port, existing = claimUIPort(*uiPort)
+	// Only one Chimera per data folder (instance.go). If an older build is running on it, ask it to
+	// quit and take its place: Chimera lives in the background, so otherwise an update never takes
+	// effect and opening the new app would just bring up the old one's window. Same or newer: show it.
+	var ask func(runningCopy, []string) string
+	if line != nil {
+		ask = line.askReplace
 	}
-	if existing != 0 {
-		log.Printf("Chimera is already running on port %d, opening it", existing)
-		cfg := loadConfig(dir)
-		openURL(fmt.Sprintf("http://127.0.0.1:%d/", existing), cfg.AppWindow)
+	place, other, err := claimFolder(dir, *uiPort, ask)
+	if other != nil {
+		if err != nil {
+			log.Printf("%v; opening it instead", err)
+		} else {
+			log.Printf("%s is already running on port %d, opening it", other.name(), other.Port)
+		}
+		if line != nil {
+			m := shellSays{Type: "other", Port: other.Port, PID: other.PID, Version: other.Version, Built: other.Built, Name: other.name(), Shell: other.Shell}
+			if err != nil {
+				m.Text = sentence(err.Error())
+			}
+			line.say(m)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		var shown struct {
+			Shown bool `json:"shown"`
+		}
+		if localCall(ctx, other.Port, http.MethodPost, "/api/show", nil, &shown) != nil || !shown.Shown {
+			openURL(fmt.Sprintf("http://127.0.0.1:%d/", other.Port), loadConfig(dir).AppWindow)
+		}
 		return
 	}
-	if ln == nil {
-		log.Fatalf("couldn't open a local port for the interface (tried %d-%d)", *uiPort, *uiPort+4)
+	if err != nil {
+		line.say(shellSays{Type: "stuck", Text: sentence(err.Error())})
+		log.Fatal(err)
+	}
+	defer place.unlock()
+	resume := takeResume(dir)
+	if *again {
+		if r := resumeAfterCrash(dir); r != nil {
+			resume = r
+			log.Printf("The last Chimera stopped by itself; going on as it was (lending: %v)", r.Lending)
+		}
 	}
 
+	port := place.port
 	app := NewApp(dir, port, *hubPort, *ollamaURL)
+	app.shell, app.resume, app.holdsFolder = line, resume, true
 	app.Start()
 
 	srv := &http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(place.ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("interface server: %v", err)
 		}
 	}()
 	url := fmt.Sprintf("http://127.0.0.1:%d/", port)
 	log.Printf("Interface ready at %s", url)
-	if !*noOpen {
+	app.noteRunning()
+	go app.followShell()
+	switch {
+	case line != nil:
+		line.say(shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords(), Hidden: resume != nil && resume.Hidden})
+	case !*noOpen:
 		go func() {
 			time.Sleep(300 * time.Millisecond)
 			openURL(url, app.config().AppWindow)
 		}()
 	}
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	select {
 	case <-sig:
+		app.QuitFor("signal")
 	case <-app.quit:
 	}
 	log.Printf("Shutting down")
+	app.noteEnded(app.quitWhy)
+	line.say(shellSays{Type: "quitting", Why: app.quitWhy})
 	app.Shutdown()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -212,7 +257,9 @@ func defaultDataDir() string {
 	return filepath.Join(base, "Chimera")
 }
 
-func setupLogging(dir string) {
+// setupLogging writes the log to chimera.log, and to standard output too unless that's the line to
+// the window program (shell.go).
+func setupLogging(dir string, stdout bool) {
 	path := filepath.Join(dir, "chimera.log")
 	if fi, err := os.Stat(path); err == nil && fi.Size() > 5<<20 {
 		_ = os.Rename(path, path+".1")
@@ -221,39 +268,57 @@ func setupLogging(dir string) {
 	if err != nil {
 		return
 	}
+	log.SetFlags(log.LstdFlags)
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{}) // a crash leaves its reason in the log, wherever stderr goes
+	if !stdout {
+		log.SetOutput(f)
+		return
+	}
 	// File first: on Windows GUI builds stdout is invalid and MultiWriter
 	// stops at the first writer that fails.
 	log.SetOutput(io.MultiWriter(f, os.Stdout))
-	log.SetFlags(log.LstdFlags)
 }
 
-// claimUIPort returns a listener on the first free port, or the port of an
-// already-running Chimera.
-func claimUIPort(start int) (net.Listener, int, int) {
-	for p := start; p <= start+4; p++ {
-		if isChimera(p) {
-			return nil, 0, p
-		}
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
-		if err == nil {
-			return ln, p, 0
-		}
+// openMacApp opens the Mac app this program is part of, for someone who started the program itself
+// (`Chimera.app/Contents/MacOS/chimera` in a terminal, say): its window program then starts it again.
+// False when it isn't in such an app.
+func openMacApp(args []string) bool {
+	if runtime.GOOS != "darwin" || os.Getenv("CHIMERA_NO_DAEMON") != "" {
+		return false
 	}
-	return nil, 0, 0
-}
-
-func isChimera(port int) bool {
-	c := http.Client{Timeout: 700 * time.Millisecond}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/ping", port))
+	exe, err := os.Executable()
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return strings.Contains(string(b), `"app":"chimera"`)
+	bundle, ok := macAppOf(realDir(exe))
+	if !ok {
+		return false
+	}
+	open := []string{bundle}
+	if len(args) > 0 {
+		open = append([]string{"-n", bundle, "--args"}, args...)
+	}
+	if err := exec.Command("/usr/bin/open", open...).Run(); err != nil {
+		log.Printf("couldn't open %s (%v)", bundle, err)
+		return false
+	}
+	return true
 }
 
-// handOverOnMac makes "open Chimera again" work on a Mac.
+// macShellName is the window program's name in the Mac app, beside this one's.
+const macShellName = "ChimeraApp"
+
+// macAppOf is the .app a program belongs to, when that app opens with Chimera's window program.
+func macAppOf(exe string) (string, bool) {
+	dir := filepath.Dir(exe)
+	bundle := filepath.Dir(filepath.Dir(dir))
+	if filepath.Base(dir) != "MacOS" || filepath.Ext(bundle) != ".app" || !fileExists(filepath.Join(dir, macShellName)) {
+		return "", false
+	}
+	return bundle, true
+}
+
+// handOverOnMac makes "open Chimera again" work on a Mac, for a program that isn't in the Mac app.
 //
 // Launch Services treats an app as running for as long as the process it
 // launched is alive, and a second double-click only sends that process a
@@ -283,58 +348,6 @@ func handOverOnMac(args []string) bool {
 	}
 	log.Printf("Handed over to the background Chimera (pid %d)", cmd.Process.Pid)
 	return true
-}
-
-// runningVersion asks the Chimera on port which version it is ("" if it's too
-// old to say, which itself means it predates this build).
-func runningVersion(port int) string {
-	c := http.Client{Timeout: 700 * time.Millisecond}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/ping", port))
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	var v struct {
-		Version string `json:"version"`
-	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 512)).Decode(&v)
-	return v.Version
-}
-
-// takeOverOlder asks an older Chimera holding the interface port to quit so this
-// build can start in its place. Returns true once the port is free. A running
-// copy that is the same version or newer is left alone.
-func takeOverOlder(port int) bool {
-	theirs := runningVersion(port)
-	if theirs != "" && !versionLess(theirs, Version) {
-		return false
-	}
-	shown := theirs
-	if shown == "" {
-		shown = "an older version"
-	}
-	log.Printf("Chimera %s is running on port %d; asking it to quit so %s can take over", shown, port, Version)
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/quit", port), nil)
-	if err != nil {
-		return false
-	}
-	req.Header.Set("X-Chimera", "1")
-	c := http.Client{Timeout: 2 * time.Second}
-	resp, err := c.Do(req)
-	if err != nil {
-		log.Printf("couldn't ask the old Chimera to quit: %v", err)
-		return false
-	}
-	resp.Body.Close()
-	for i := 0; i < 50; i++ { // give it up to ~10 s to shut down and free the port
-		time.Sleep(200 * time.Millisecond)
-		if !isChimera(port) {
-			log.Printf("Old Chimera quit; taking over")
-			return true
-		}
-	}
-	log.Printf("Old Chimera didn't quit in time; opening it instead")
-	return false
 }
 
 // versionLess reports whether dotted version a is older than b ("0.3.0" < "0.4.0").

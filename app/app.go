@@ -74,8 +74,23 @@ type App struct {
 	subMu sync.Mutex
 	subs  map[chan struct{}]struct{}
 
+	// This process as the one that runs here (instance.go, shell.go, resume.go, work.go).
+	holdsFolder  bool         // it holds the data folder's lock and writes running.json (main does; tests don't)
+	shell        *shellLine   // the window program that started it, if one did
+	resume       *resumeState // what the copy it took the place of was doing
+	runMu        sync.Mutex
+	runNote      runFile      // running.json as last written
+	alone        atomic.Bool  // its window program has gone: it's finishing up
+	aloneLending atomic.Bool  // and it was lending then
+	lendSoon     atomic.Bool  // it's about to start lending (lendAtStart)
+	windows      atomic.Int32 // windows on this computer that show it (a phone's isn't counted)
+	wayMu        sync.Mutex
+	way          map[int]string // long requests under way (underWay)
+	wayNext      int
+
 	quit     chan struct{}
 	quitOnce sync.Once
+	quitWhy  string // set before quit closes
 }
 
 func NewApp(dataDir string, uiPort, hubPort int, ollamaURL string) *App {
@@ -173,13 +188,15 @@ func (a *App) Start() {
 			log.Printf("couldn't start hosting: %v", err)
 		}
 	}
-	if cfg.ConnectOnLaunch && cfg.Joined() {
-		go func() {
-			time.Sleep(3 * time.Second)
-			if err := a.node.Connect(); err != nil {
-				log.Printf("connect on launch: %v", err)
-			}
-		}()
+	// Lending: as "connect on launch" says, unless this copy takes another's place: then as that
+	// one was (resume.go).
+	lend := cfg.ConnectOnLaunch
+	if a.resume != nil {
+		lend = a.resume.Lending
+	}
+	if lend && cfg.Joined() {
+		a.lendSoon.Store(true)
+		go a.lendAtStart(a.resume != nil)
 	}
 	// Not in a network and not hosting: get into the pool on our own — a baked
 	// or configured pool address first (works across networks), then the local
@@ -387,16 +404,28 @@ func (a *App) staleHubWatch() {
 	}
 }
 
+// Shutdown stops everything, as Chimera quits. What's being written is kept first; then the parts
+// that take their time to stop (an engine has 20 seconds) stop side by side. The hub goes last: the
+// other parts still tell it what they give back.
 func (a *App) Shutdown() {
-	a.phones.stop()
+	a.tasks.CancelAll()               // a long task keeps its best result so far
+	a.gens.StopAll(shutdownKeepsWait) // and a reply what it has written
+	a.tasks.waitKept(shutdownKeepsWait)
 	a.callOffSteps()
-	a.engines.StopAll()    // they hold a lot of memory: never leave one running
-	a.cable.Stop()         // a layer server held for a computer at the other end of a cable, and the listeners
+	a.node.Disconnect("now")
 	a.drives.StopAll()     // a model being copied: its part files go
 	a.assetTools.StopAll() // an install: what it downloaded stays for the next one
-	a.edit3d.Stop()        // Chimera3D Studio's server, if a model was edited
-	a.tasks.CancelAll()
-	a.node.Disconnect("now")
+	var wg sync.WaitGroup
+	for _, stop := range []func(){
+		a.phones.stop,
+		a.engines.StopAll, // they hold a lot of memory: never leave one running
+		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
+		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+	} {
+		wg.Add(1)
+		go func() { defer wg.Done(); stop() }()
+	}
+	wg.Wait()
 	time.Sleep(300 * time.Millisecond)
 	a.hubMu.Lock()
 	if a.hub != nil {
@@ -405,8 +434,17 @@ func (a *App) Shutdown() {
 	a.hubMu.Unlock()
 }
 
-func (a *App) Quit() {
-	a.quitOnce.Do(func() { close(a.quit) })
+// How long quitting waits for the replies and tasks it stopped to be in their chats.
+const shutdownKeepsWait = 3 * time.Second
+
+func (a *App) Quit() { a.QuitFor("asked") }
+
+// QuitFor quits Chimera and says why: asked, newer, update, signal or alone (running.json's Ended).
+func (a *App) QuitFor(why string) {
+	a.quitOnce.Do(func() {
+		a.quitWhy = why
+		close(a.quit)
+	})
 }
 
 func (a *App) config() Config {

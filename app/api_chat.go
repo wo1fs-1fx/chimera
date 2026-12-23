@@ -114,6 +114,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		if req.Keep != nil {
 			keep = max(*req.Keep, 0)
 		}
+		defer a.underWay("a chat is being made shorter")()
 		if _, err := a.gens.compactNow(r.Context(), r.PathValue("id"), keep); err != nil {
 			writeErr(w, 409, err.Error())
 			return

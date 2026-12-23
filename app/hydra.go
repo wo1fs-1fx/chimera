@@ -127,6 +127,7 @@ type taskRun struct {
 	kinds         map[string]bool // see allKinds
 	saved         string          // the best result so far, for the chat file: final may be a worse one
 	finished      bool
+	kept          bool // finished, and in its chat
 	cancel        context.CancelFunc
 	lastPush      time.Time
 	vmc           *hydraVMC // the rounds kept in a visual memory (hydra_vmc.go); nil, as for every task before it, is none
@@ -290,6 +291,12 @@ func (t *TaskManager) CancelAll() {
 	t.mu.Unlock()
 	for _, r := range runs {
 		r.cancel()
+	}
+}
+
+// waitKept waits, a moment at most, for the tasks CancelAll stopped to be in their chats.
+func (t *TaskManager) waitKept(wait time.Duration) {
+	for end := time.Now().Add(wait); len(t.going()) > 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 }
 
@@ -1248,6 +1255,9 @@ func (t *TaskManager) finish(run *taskRun) {
 	run.subs = map[chan taskEvent]struct{}{}
 	run.mu.Unlock()
 	t.save(run, true)
+	run.mu.Lock()
+	run.kept = true
+	run.mu.Unlock()
 	t.app.notify()
 	time.AfterFunc(2*time.Minute, func() {
 		t.mu.Lock()

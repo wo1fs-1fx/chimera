@@ -120,6 +120,7 @@ type generation struct {
 	edit       *pageEditJob // its message asked for edits to the page (page_edit.go)
 	editAnyway *pageEditJob // or it didn't, in a chat that shows the model edits: edits it sends all the same go in
 	pageAfter  int          // tokens of the page sent after its message, which it may write again
+	kept       bool         // finished, and in its chat (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 }
 
@@ -1636,7 +1637,43 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	if err != nil {
 		log.Printf("saving chat %s: %v", gen.sessionID, err)
 	}
+	gen.mu.Lock()
+	gen.kept = true
+	gen.mu.Unlock()
 	g.app.notify()
+}
+
+// StopAll stops every reply being written, as Chimera quits, and waits a moment for each to be in
+// its chat with what it has so far. (Until 1.3.0 a reply from Ollama or the network lost its words
+// when Chimera quit: only an engine's were kept as it went.)
+func (g *GenManager) StopAll(wait time.Duration) {
+	g.mu.Lock()
+	var going []*generation
+	for _, gen := range g.gens {
+		gen.mu.Lock()
+		if gen.status == "running" || !gen.kept {
+			going = append(going, gen)
+		}
+		gen.mu.Unlock()
+	}
+	g.mu.Unlock()
+	for _, gen := range going {
+		g.savePartial(gen, -1) // first: whatever comes next, the chat has this much
+		gen.mu.Lock()
+		gen.cancelled = true
+		stop := gen.cancelFn
+		gen.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
+	}
+	for end := time.Now().Add(wait); len(going) > 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		going = slices.DeleteFunc(going, func(gen *generation) bool {
+			gen.mu.Lock()
+			defer gen.mu.Unlock()
+			return gen.status != "running" && gen.kept
+		})
+	}
 }
 
 // runWordsOrHead answers a message made of words: with a Head when one is the

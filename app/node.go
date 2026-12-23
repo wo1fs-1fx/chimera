@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ type Node struct {
 	usedModels   map[string]bool
 	loopActive   bool
 	pollCancel   context.CancelFunc
+	handled      int // how often lending was switched by hand (byHand)
 
 	wake    chan struct{}
 	beatNow chan struct{}
@@ -353,6 +355,8 @@ func (n *Node) heartbeat() {
 		OllamaOK:      ost.Status == "running" && ost.Error == "", // answering and able to run models
 		OllamaVersion: ost.Version,
 		AppVersion:    Version,
+		Built:         builtWords(),
+		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
 		Can:           chimeraCan,
 		RunTests:      cfg.RunTests && canSandbox(),
 		LendPlugins:   cfg.LendPlugins,
@@ -500,6 +504,20 @@ func (n *Node) Lending() (lending, draining bool) {
 	return n.lending, n.draining
 }
 
+// byHand notes that the person switched lending on or off: Chimera's own tries to start it
+// (lendAtStart) stop there.
+func (n *Node) byHand() {
+	n.mu.Lock()
+	n.handled++
+	n.mu.Unlock()
+}
+
+func (n *Node) handLent() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.handled
+}
+
 // Connect starts lending this computer's models. Ollama is required, unless
 // engines.json lends an engine: if it isn't running we try to open it first.
 func (n *Node) Connect() error {
@@ -516,6 +534,7 @@ func (n *Node) Connect() error {
 		// Changed their mind while finishing up: keep lending.
 		n.draining = false
 		n.mu.Unlock()
+		n.app.noteRunning()
 		n.app.notify()
 		signal1(n.beatNow)
 		n.ensureLoop()
@@ -573,6 +592,7 @@ func (n *Node) Connect() error {
 	n.pausedReason = ""
 	n.mu.Unlock()
 	log.Printf("Connected: lending %d model(s)", len(n.lentModels()))
+	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)
 	n.ensureLoop()
@@ -596,6 +616,7 @@ func (n *Node) Disconnect(mode string) {
 		count := len(n.running)
 		n.mu.Unlock()
 		log.Printf("Disconnecting after %d running step(s) finish", count)
+		n.app.noteRunning()
 		n.app.notify()
 		signal1(n.beatNow)
 		signal1(n.wake)
@@ -610,6 +631,7 @@ func (n *Node) Disconnect(mode string) {
 	n.pausedReason = ""
 	n.mu.Unlock()
 	log.Printf("Disconnected (%s)", mode)
+	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)
 	signal1(n.wake)
@@ -626,6 +648,7 @@ func (n *Node) finishDrain() {
 	n.draining = false
 	n.mu.Unlock()
 	log.Printf("Finished the last step; disconnected")
+	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)
 	go n.freeMemory()

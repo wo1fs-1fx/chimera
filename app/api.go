@@ -47,7 +47,11 @@ func (a *App) buildRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /model-viewer", serveViewer3D)
 
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]string{"app": "chimera", "version": Version})
+		writeJSON(w, 200, a.ping())
+	})
+	mux.HandleFunc("GET /api/work", a.handleWork) // what Chimera is in the middle of (work.go)
+	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]bool{"shown": a.showWindow()})
 	})
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.buildState())
@@ -55,6 +59,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/stream", a.handleStream)
 
 	mux.HandleFunc("POST /api/connect", func(w http.ResponseWriter, r *http.Request) {
+		a.node.byHand()
 		if err := a.node.Connect(); err != nil {
 			writeErr(w, 409, err.Error())
 			return
@@ -69,6 +74,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		if req.Mode != "now" {
 			req.Mode = "finish"
 		}
+		a.node.byHand()
 		a.node.Disconnect(req.Mode)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
@@ -275,10 +281,17 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.fileRoutes(mux)
 	a.headRoutes(mux)
 	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Why string `json:"why"` // "newer" from a build taking this one's place, "update" from an updater
+		}
+		_ = readJSON(r, &req, 4096)
+		if req.Why != "newer" && req.Why != "update" {
+			req.Why = "asked"
+		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		go func() {
 			time.Sleep(200 * time.Millisecond)
-			a.Quit()
+			a.QuitFor(req.Why)
 		}()
 	})
 	a.phoneRoutes(mux)
@@ -312,6 +325,10 @@ func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
+	if !onPhonePreview(r) { // a window on this computer (leftAlone stays for one)
+		a.windows.Add(1)
+		defer a.windows.Add(-1)
+	}
 	ch := a.subscribe()
 	defer a.unsubscribe(ch)
 	var last []byte
@@ -509,6 +526,7 @@ func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
 	last := time.Time{}
+	defer a.underWay(strings.TrimSpace(req.Model) + " is being downloaded")()
 	err := a.ollama.Client().Pull(r.Context(), strings.TrimSpace(req.Model), func(p PullProgress) {
 		if time.Since(last) < 200*time.Millisecond && p.Status != "success" {
 			return

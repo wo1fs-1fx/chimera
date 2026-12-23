@@ -186,6 +186,7 @@ func TestPairingAPhone(t *testing.T) {
 		{"POST", "/api/pick-folder", "folder dialog"},
 		{"POST", "/api/open-folder", "opens a window on the Mac"},
 		{"POST", "/api/docs/open", "opens a window on the Mac"},
+		{"POST", "/api/show", "opens a window on the Mac"},
 		{"POST", "/api/sessions/abc/open-page", "opens a window on the Mac"},
 		{"POST", "/api/drives/eject", "Drives"},
 		{"GET", "/api/phone", "paired from the Mac"}, // it holds the code
