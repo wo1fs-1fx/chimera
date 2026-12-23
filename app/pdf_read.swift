@@ -11,6 +11,7 @@ import Vision
 // SDK has macOS 26's document reader, whose tables come back as rows of cells.
 //
 //   pdfread read <file> <from> <to>          one JSON line a page, as each is read
+//   pdfread text <file>                      the same with each page's own text alone, none drawn: for a search
 //   pdfread render <file> <page> <px> <out>  the page as a PNG at most px pixels across
 //
 // Exits 2 when the PDF is locked with a password, 3 when there's no such page (the error says
@@ -167,8 +168,8 @@ func readPage(_ page: PDFPage, _ n: Int, _ pages: Int) async -> pageOut {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, ["read", "render"].contains(args[1]) else {
-    fail(1, "usage: pdfread read <file> <from> <to> | render <file> <page> <px> <out.png>")
+guard args.count >= 3, ["read", "text", "render"].contains(args[1]) else {
+    fail(1, "usage: pdfread read <file> <from> <to> | text <file> | render <file> <page> <px> <out.png>")
 }
 guard let doc = PDFDocument(url: URL(fileURLWithPath: args[2])) else { fail(1, "it can't be opened as a PDF") }
 if doc.isLocked {
@@ -195,6 +196,18 @@ case "read":
         line.append(0x0A)
         FileHandle.standardOutput.write(line)
     }
+case "text":
+    let enc = JSONEncoder()
+    for n in 1...max(pages, 1) {
+        guard n <= pages, let page = doc.page(at: n - 1) else { continue }
+        let own = page.string ?? ""
+        let lw = words(own)
+        let good = lw > 0 && !garbled(own)
+        let out = pageOut(page: n, pages: pages, text: good ? own : "", from: good ? "text" : "", layer: lw, quick: -1, seen: -1, tables: 0, ms: 0)
+        var line = (try? enc.encode(out)) ?? Data()
+        line.append(0x0A)
+        FileHandle.standardOutput.write(line)
+    }
 case "render":
     guard args.count == 6, let n = Int(args[3]), let px = Int(args[4]), px >= 16, px <= 8000 else {
         fail(1, "render takes <page> <px> <out.png>")
@@ -207,5 +220,5 @@ case "render":
     guard CGImageDestinationFinalize(dest) else { fail(1, "couldn't write the picture") }
     print("{\"page\":\(n),\"pages\":\(pages),\"w\":\(img.width),\"h\":\(img.height)}")
 default:
-    fail(1, "usage: pdfread read <file> <from> <to> | render <file> <page> <px> <out.png>")
+    fail(1, "usage: pdfread read <file> <from> <to> | text <file> | render <file> <page> <px> <out.png>")
 }

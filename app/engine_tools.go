@@ -1297,7 +1297,7 @@ func quickFacts(full, rel string, size int64) fileFacts {
 	if x.Words != "" { // a Word file: its words aren't in a listing, read_file gives them
 		x.Detail, x.Words = "read_file gives its words", ""
 	}
-	return pdfToolFacts(x) // a PDF: read_file gives its words too (pdf_read.go)
+	return documentToolFacts(pdfToolFacts(x), rel) // a PDF's and a document's too (pdf_read.go, office_read.go)
 }
 
 func model3DByName(rel string) (fileFacts, bool) {
@@ -1391,16 +1391,22 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	format := x.Format
 	var src io.Reader
+	var doc *docText // a document's words, or what's in a zip (office_read.go)
+	head := readHead(full, 8<<10)
 	switch {
 	case x.Format == "PDF": // its words, page by page (pdf_read.go)
 		return ts.readPDF(ctx, full, rel, start, want)
-	case x.Format == "Word":
-		words := docxWords(full)
-		if words == "" {
-			return fmt.Sprintf("`%s` is a Word file whose words couldn't be read here.", rel), "Couldn't read `" + rel + "`", true
+	case isDocument(head) && x.Kind != "3d":
+		dctx, cancel := context.WithTimeout(ctx, docReadTime)
+		defer cancel()
+		if doc, err = documentWords(dctx, full, st, head, true); ctx.Err() != nil {
+			return "Stopped.", "Stopped reading `" + rel + "`", true
+		} else if err != nil {
+			tell, shown := documentCant(rel, err)
+			return tell, shown, true
 		}
-		src = strings.NewReader(words)
-		format = "a Word file's words"
+		src = strings.NewReader(strings.Join(doc.lines, "\n"))
+		format = doc.what
 	case !looksText(readHead(full, 64<<10)) || x.Kind == "picture" && x.Format != "SVG" || x.Kind == "video" || x.Kind == "audio" || x.Kind == "font" || x.Kind == "archive":
 		what := factsWords(x, st.Size(), 1)
 		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
@@ -1461,22 +1467,26 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		return fmt.Sprintf("`%s` has %s, so there's nothing from line %s on.", rel, countOf(n, "line", "lines"), fmtNum(start)),
 			fmt.Sprintf("Read `%s`: nothing from line %s on", rel, fmtNum(start)), true
 	}
-	head := fmt.Sprintf("`%s` (%s, %s), lines %s to %s:", rel, format, countOf(n, "line", "lines"), fmtNum(start), fmtNum(last))
+	says := fmt.Sprintf("`%s` (%s, %s), lines %s to %s:", rel, format, countOf(n, "line", "lines"), fmtNum(start), fmtNum(last))
 	if start == 1 && last == n {
-		head = fmt.Sprintf("`%s` (%s, %s, all of it):", rel, format, countOf(n, "line", "lines"))
+		says = fmt.Sprintf("`%s` (%s, %s, all of it):", rel, format, countOf(n, "line", "lines"))
 	}
-	out := head + "\n" + body.String()
+	out := says + "\n" + body.String()
 	if last < n {
 		why := ""
 		if stoppedAt > 0 {
 			why = " (stopped there to keep it short)"
 		}
 		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.]", countOf(n-last, "line", "lines"), why, last+1)
+	} else if doc != nil && doc.cut {
+		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
 	}
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
 	if start == 1 && last == n {
 		shown = fmt.Sprintf("Read `%s` (%s)", rel, countOf(n, "line", "lines"))
-		ts.sawWhole(pl)
+		if doc == nil { // a document is more than its words: writing over one is asked for by name
+			ts.sawWhole(pl)
+		}
 	}
 	return out, shown, false
 }
@@ -1572,6 +1582,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		stopped     string
 		perFile     = map[string]int{}
 		searchedOne = false
+		desk        = ts.set >= toolSetDesk // documents too, and names (engine_tools_desk_find.go)
+		docs        docsFound
+		names       []string
+		moreNames   int
 	)
 	root, err := filepath.EvalSymlinks(ts.folder) // the paths walked are under the real folder (insideFolder)
 	if err != nil {
@@ -1579,6 +1593,20 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	if pl.outside {
 		root = full
+	}
+	hit := func(r string, n int, where, l string) bool { // false: that's enough of them
+		i := match(l)
+		if i < 0 {
+			return true
+		}
+		if len(hits) >= searchMax {
+			stopped = fmt.Sprintf("stopped at %d matches", searchMax)
+			return false
+		}
+		perFile[r]++
+		inFiles[r] = true
+		hits = append(hits, fmt.Sprintf("%s:%d%s: %s", r, n, where, around(l, i, 240)))
+		return true
 	}
 	visit := func(p string) {
 		r, err := filepath.Rel(root, p)
@@ -1602,11 +1630,28 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if pl.outside && holdsKey(p) {
 			return
 		}
+		head := readHead(p, 8<<10)
+		if desk && info.Size() <= searchDocMax && searchedDocument(p, head) {
+			d, err := ts.documentSearched(sctx, p, info, head)
+			if sctx.Err() != nil {
+				return
+			}
+			docs.add(r, d, err)
+			for n := 0; d != nil && n < len(d.lines); n++ {
+				where := d.at(n)
+				if where != "" {
+					where = " (" + where + ")"
+				}
+				if read += int64(len(d.lines[n])) + 1; !hit(r, n+1, where, d.lines[n]) {
+					return
+				}
+			}
+			return
+		}
 		if info.Size() > textMax {
 			big++
 			return
 		}
-		head := readHead(p, 8<<10)
 		if bytes.HasPrefix(head, []byte("%PDF-")) { // its syntax isn't its words, even when it reads as text
 			pdfs++
 			return
@@ -1627,14 +1672,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			n++
 			l := sc.Text()
 			read += int64(len(l)) + 1
-			if i := match(l); i >= 0 {
-				if len(hits) >= searchMax {
-					stopped = fmt.Sprintf("stopped at %d matches", searchMax)
-					return
-				}
-				perFile[r]++
-				inFiles[r] = true
-				hits = append(hits, fmt.Sprintf("%s:%d: %s", r, n, around(l, i, 240)))
+			if !hit(r, n, "", l) {
+				return
 			}
 			if n%4096 == 0 && sctx.Err() != nil {
 				return
@@ -1650,6 +1689,12 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		visit(full)
 	} else {
 		var paths []string
+		var named func(string) bool // whether a file's name has it too
+		if desk && bool(a.Regex) {
+			named = func(n string) bool { return match(n) >= 0 }
+		} else if desk {
+			named = nameSearch(text)
+		}
 		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -1663,15 +1708,38 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			if pl.outside && d.IsDir() && p != full && (ts.closed(p, false) != "" || isPackage(d.Name()) || d.Name() == "node_modules") {
 				return filepath.SkipDir
 			}
+			if named != nil && p != full && named(d.Name()) {
+				if len(names) < searchNamesMax {
+					name := relIn(root, p)
+					if pl.outside {
+						name = tellPath(p)
+					}
+					names = append(names, folderName(name, d.IsDir()))
+				} else {
+					moreNames++
+				}
+			}
 			if d.Type().IsRegular() {
 				paths = append(paths, p)
 			}
-			if len(paths) >= listWalkMax {
+			if len(paths) >= listWalkMax || desk && sctx.Err() != nil {
+				if desk {
+					stopped = fmt.Sprintf("looked at the first %s files", fmtNum(len(paths)))
+				}
 				return filepath.SkipAll
 			}
 			return nil
 		})
 		sort.Slice(paths, func(i, j int) bool { return natLess(paths[i], paths[j]) })
+		walked := stopped
+		stopped = ""
+		if desk {
+			done := ts.searchAhead(sctx, paths, func(p string, info os.FileInfo) bool {
+				return pl.outside && (ts.closed(p, false) != "" || inCloudOnly(info) || holdsKey(p))
+			})
+			defer done()
+			defer cancel() // what's still being read ahead ends first
+		}
 		for _, p := range paths {
 			if stopped != "" {
 				break
@@ -1686,6 +1754,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			}
 			visit(p)
 		}
+		if stopped == "" {
+			stopped = walked
+		}
 	}
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped searching", true
@@ -1696,18 +1767,40 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	q := fmt.Sprintf("%q", text)
 	if len(hits) == 0 {
-		msg := fmt.Sprintf("No line in %s has %s (%s searched).", where, q, countOf(texts, "text file", "text files"))
+		looked := countOf(texts, "text file", "text files")
+		if docs.looked > 0 {
+			looked += " and " + countOf(docs.looked, "document", "documents")
+		}
+		msg := fmt.Sprintf("No line in %s has %s (%s searched).", where, q, looked)
+		if len(names) > 0 {
+			msg += " But it's in names: " + namesToo(names, moreNames) + "."
+		}
 		if big > 0 {
 			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
 		}
-		msg += pdfsNotSearched(pdfs, "") + awayNotSearched(away)
+		msg += pdfsNotSearched(pdfs, "") + docs.words() + awayNotSearched(away)
 		if stopped != "" {
 			msg += " The search " + stopped + "."
 		}
-		return msg, fmt.Sprintf("Searched for %s: no matches", shortLine(q, 70)), false
+		none := "no matches"
+		if len(names) > 0 {
+			none = countOf(len(names)+moreNames, "name has it", "names have it")
+		}
+		return msg, fmt.Sprintf("Searched for %s: %s", shortLine(q, 70), none), false
 	}
 	head := fmt.Sprintf("%s for %s in %s:", countOf(len(hits), "match", "matches"), q, countOf(len(inFiles), "file", "files"))
-	out := head + "\n" + strings.Join(hits, "\n")
+	given := hits
+	if desk { // as many as there's room for, with what's to be said after them
+		size := 0
+		for i, h := range hits {
+			if size += len(h) + 1; size > ts.resultMax()-1500 && i > 0 {
+				given = hits[:i]
+				head = fmt.Sprintf("%s for %s in %s, the first %d of them:", countOf(len(hits), "match", "matches"), q, countOf(len(inFiles), "file", "files"), i)
+				break
+			}
+		}
+	}
+	out := head + "\n" + strings.Join(given, "\n")
 	if stopped != "" {
 		out += "\n[Chimera: the search " + stopped + ". Search a folder or a file inside, or for more words, to narrow it.]"
 	}
@@ -1717,7 +1810,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
 		out += n
 	}
-	if n := awayNotSearched(away); n != "" {
+	if len(names) > 0 {
+		out += "\nIt's in names too: " + namesToo(names, moreNames) + "."
+	}
+	if n := docs.words() + awayNotSearched(away); n != "" {
 		out += "\n[Chimera:" + n + "]"
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
