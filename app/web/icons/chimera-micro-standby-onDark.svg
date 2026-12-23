@@ -1,15 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="chi-micro-standby-d" viewBox="0 -1 16 16" width="64" height="64" role="img" aria-label="Loading" shape-rendering="crispEdges">
+<svg xmlns="http://www.w3.org/2000/svg" class="chi-micro-standby-d" viewBox="0 -1 16 16" width="64" height="64" shape-rendering="crispEdges">
 <style>
 .chi-micro-standby-d .t{fill:#DADDE0}
-.chi-micro-standby-d .a{fill:#93D4EE}
-.chi-micro-standby-d .er{fill:#F49A9A}
-.chi-micro-standby-d .wn{fill:#F4C77B}
 .chi-micro-standby-d .dm{opacity:.3}
-.chi-micro-standby-d .sb{opacity:.7;animation:chi-micro-standby-d-sb 3.2s ease-in-out infinite}
-@keyframes chi-micro-standby-d-sb{0%,100%{opacity:.1}50%{opacity:.9}}
-@media (prefers-reduced-motion:reduce){.chi-micro-standby-d *{animation:none!important}
-.chi-micro-standby-d .rm0{opacity:0!important}
-.chi-micro-standby-d .rm1{opacity:1!important}}
 </style>
 <rect class="t dm" x="5" y="0" width="1" height="1"/>
 <rect class="t dm" x="6" y="0" width="1" height="1"/>
@@ -131,5 +123,4 @@
 <rect class="t dm" x="9" y="8" width="1" height="1"/>
 <rect class="t dm" x="6" y="9" width="1" height="1"/>
 <rect class="t dm" x="9" y="9" width="1" height="1"/>
-<g class="sb"><rect class="t" x="6" y="7" width="1" height="1"/><rect class="t" x="7" y="7" width="1" height="1"/><rect class="t" x="8" y="7" width="1" height="1"/><rect class="t" x="9" y="7" width="1" height="1"/><rect class="t" x="7" y="8" width="1" height="1"/><rect class="t" x="8" y="8" width="1" height="1"/><rect class="t" x="7" y="9" width="1" height="1"/><rect class="t" x="8" y="9" width="1" height="1"/></g>
 </svg>

@@ -130,6 +130,45 @@ final class PageHost: NSObject, WKNavigationDelegate, WKUIDelegate {
         if window?.contentView === webView.superview, !(window?.windowController is MainWindow) { window?.close() }
     }
 
+    // MARK: What a page may use
+
+    /// Nothing in Chimera uses the camera or the microphone, so a page in a chat that asks for them is told no.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+
+    /// A game that looks around with the mouse takes hold of it on a click, as it does in a browser, and Esc
+    /// gives it back. (WebKit asks its app for this under a name it keeps for itself; an app that doesn't
+    /// answer to it has no such games.)
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func mayHoldTheMouse(_ webView: WKWebView, completionHandler: @escaping (Bool) -> Void) {
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "the mouse"])  // it's someone's, who is working on this Mac
+        completionHandler(false)
+        #else
+        completionHandler(webView.window?.isKeyWindow ?? false)
+        #endif
+    }
+
+    /// A Print button in a page (a portfolio in a chat, say): the frame it's in, with the Mac's own dialog.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func prints(_ webView: WKWebView, frame: NSObject, firstPage: CGSize, completionHandler: @escaping () -> Void) {
+        #if CHIMERA_TESTS
+        TestLine.answer(["outside": "the printer"])
+        #else
+        let make = Selector(("_printOperationWithPrintInfo:forFrame:"))
+        let info = NSPrintInfo.shared
+        info.horizontalPagination = .fit
+        if let window = webView.window, window.attachedSheet == nil, webView.responds(to: make),
+           let op = webView.perform(make, with: info, with: frame)?.takeUnretainedValue() as? NSPrintOperation {
+            op.view?.frame = NSRect(origin: .zero, size: info.paperSize)
+            op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        }
+        #endif
+        completionHandler()
+    }
+
     // MARK: Files to pick
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -257,6 +296,8 @@ final class PageWindow: NSObject, NSWindowDelegate {
         return w.view
     }
 
+    static var any: Bool { !open.isEmpty }
+
     /// Closes them all, before Chimera goes.
     static func closeAll() { open.forEach { $0.window.close() } }
 
@@ -274,6 +315,9 @@ final class PageWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
+        #if CHIMERA_TESTS
+        TestLine.outOfSight(window)
+        #endif
         window.contentMinSize = NSSize(width: 320, height: 240)
         window.title = "Chimera"
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760))

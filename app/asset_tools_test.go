@@ -603,8 +603,11 @@ func TestInstallingThePictureAnd3DTools(t *testing.T) {
 	// Chimera starting again: the Heads are there but not looked at yet
 	b := NewApp(r.app.dataDir, 0, 0, "http://127.0.0.1:1")
 	for _, v := range b.assetTools.Views() {
-		want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready", "rig": "missing", "blender": "missing"}[v.ID]
-		if v.State != want || v.Needs != "" && v.ID != "rig" && v.ID != "blender" {
+		want := map[string]string{"zimage": "checking", "hunyuan3d": "checking", "rembg": "ready"}[v.ID]
+		if want == "" {
+			want = "missing"
+		}
+		if v.State != want || (v.Needs != "") != (want == "missing") {
 			t.Errorf("just started, %s: %s (%q), want %s", v.ID, v.State, v.Needs, want)
 		}
 	}
@@ -770,7 +773,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	for _, v := range list {
 		ids = append(ids, v.ID)
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d rig blender rembg" {
+	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender rembg" {
 		t.Fatalf("list: %v", ids)
 	}
 	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
@@ -785,7 +788,7 @@ func TestAssetToolRoutes(t *testing.T) {
 	var st struct {
 		AssetTools []AssetToolView `json:"asset_tools"`
 	}
-	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 5 {
+	if w := do("GET", "/api/state", false); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || len(st.AssetTools) != 7 {
 		t.Errorf("the state lacks them: %d", w.Code)
 	}
 }
@@ -1025,5 +1028,45 @@ func TestChimerasOwnHeadsAreKeptUpToDate(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".DS_Store"), []byte("x"), 0o644)
 	if dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
 		t.Error("a cache or a hidden file counted as a change")
+	}
+}
+
+// A disk in use has a little more or less room at every look. The page isn't told of that: its whole
+// state would go to it again each time, for a figure that shows the same.
+func TestTheRoomOnADiskIsToldAsItsShown(t *testing.T) {
+	for _, c := range []struct{ last, free, want int64 }{
+		{0, 268_253_495_296, 268_000_000_000},
+		{268_000_000_000, 268_757_599_488, 268_000_000_000},
+		{268_000_000_000, 267_300_000_000, 268_000_000_000},
+		{268_000_000_000, 269_100_000_000, 269_000_000_000},
+		{36_000_000_000, 36_070_000_000, 36_000_000_000},
+		{36_000_000_000, 35_840_000_000, 35_800_000_000},
+		{100_000_000_000, 99_960_000_000, 100_000_000_000},
+		{900_000_000, 899_400_000, 900_000_000},
+		{900_000_000, 850_700_000, 851_000_000},
+		{0, 0, 0},
+	} {
+		if got := freeAsShown(c.last, c.free); got != c.want {
+			t.Errorf("%d after %d: told %d, want %d", c.free, c.last, got, c.want)
+		}
+	}
+	t.Setenv("HOME", t.TempDir()) // where nothing is installed, so every tool says how much room there is
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	was := freeSpace(homeDir()) - 5e5 // as it was a moment ago
+	if was < 1e9 {
+		t.Skip("no room here to tell of")
+	}
+	a.assetTools.freeShown = was
+	told := 0
+	for _, v := range a.assetTools.Views() {
+		if v.FreeGB == 0 {
+			continue // it can't be installed here
+		}
+		if told++; v.FreeGB != freeShown(float64(was)/1e9, v.NeedGB) {
+			t.Errorf("half a megabyte more is told: %s has %v GB, a moment ago %v", v.ID, v.FreeGB, freeShown(float64(was)/1e9, v.NeedGB))
+		}
+	}
+	if told == 0 {
+		t.Skip("no tool can be installed here")
 	}
 }

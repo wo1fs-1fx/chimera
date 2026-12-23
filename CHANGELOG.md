@@ -4,6 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
+| **1.3.0** | not yet | A window of its own, Ollama inside, updates over your network, pages that refresh themselves, light on power |
 | **1.2.0** | Dec 20, 2026 | Two Macs run one model, 3D models edited by hand, a visual memory, PDFs, networks that travel |
 | **1.1.0** | Dec 5, 2026 | Web search, pictures, phones, edits to pages, room for long replies, Linux and new Heads |
 | **0.10.0** | Nov 30, 2026 | Skills for games, apps and websites, 3D models for games, your documents, a simpler chat |
@@ -18,7 +19,20 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-### Not released yet
+### 1.3.0: an app of its own (not released yet)
+
+Chimera stops being a page in Chrome. It opens in **its own window**, brings Ollama with it, updates your other computers over your network, and uses far less power when nothing is going on. Everything looks and works the way it did.
+
+- **An app, not a browser window.** On a Mac, Chimera has a window of its own, a Dock icon and menus. **⌘Q** quits, and asks first when something would be cut off, such as a reply being written. Closing the window leaves Chimera running, so it keeps lending. The Dock icon shows a number when a chat waits for your answer. On Linux it has its own window too, where Ubuntu's web view is installed. On Windows it still opens as an app window of Edge or Chrome. Your picks and settings come along.
+- **Nothing else to install.** Ollama, which runs the models, is inside the Mac app. On Windows and Linux Chimera downloads it when there's none. It starts and stops with Chimera, and uses the models you already have. An Ollama you run yourself is used as it is, never stopped or changed ([how](docs/guide.md#ollama-inside-chimera)).
+- **One computer updates the others.** Put a new version on the computer that hosts your network, and its **Network** page says **A newer Chimera is ready**, with **Update all**. Each computer fetches it over the network, waits until nothing there would be cut off, starts again by itself and goes back to the version it had if the new one won't run. Only updates signed with your own key are taken. The first 1.3.0 goes on each computer by hand; from then on nobody carries files around ([how](docs/guide.md#updating)).
+- **Nothing to reload.** Every page shows what's new by itself: a chat written in another window or on your phone, a reply coming in, a test chat a script added, a computer that joins, a finished download, a changed setting. What you're typing, your place in a chat and a page that's playing in it stay as they are. When Chimera is updated, an open page opens itself again at a quiet moment, with everything where it was.
+- **Light on power.** With nothing going on, Chimera and its window took about 18% of one processor core. Now it's 1 to 4%, and under 1% when the window is covered or put away. Pages are drawn only while you can see them, small animations stop when nobody looks, computers in a network send each other only what changed, and programs like Blender aren't looked for again and again.
+- **3D models with textures, in one click.** **Models → Browse** has two new rows. **3D models with textures** turns a picture of an object into a 3D model with its colours, metal and bumps, in about 4 minutes on a Mac Studio. **3D scenes from a picture** rebuilds a whole room, street or landscape. They work through ComfyUI, which Chimera sets up for itself, starts for a job and stops after, so there's nothing else to install or open ([how](docs/guide.md#textured-3d-models-and-scenes-from-a-picture)). On a Mac without a Python of its own, the picture and 3D tools now work too.
+- **Heads that use a server on this computer stay on this computer.** On a Mac, a Head that says `"network": "localhost"` could reach the internet and your network as well. Now it reaches this computer's own servers and nothing else. On Linux it still gets the normal network.
+- **Quitting keeps what was written.** A reply that's still being written when Chimera quits keeps what it had so far, where it used to lose up to the last half minute.
+
+What came before that, since 1.2.0:
 
 - **Websites get walked through.** An engine's new tool, `check_site`, goes through every page of a site the way a careful visitor would. It scrolls each one through, looks at it in ten windows from a small phone to a wide screen, presses its buttons, sends its forms and follows its links, then lists what's wrong with the measurements: a page wider than a phone, a form that breaks, a dead button, a menu that hides its own button or falls apart once the page is scrolled, small words lost over a picture. A page one of your other computers writes is walked through before the engine gets it, and the model that wrote it fixes what was found ([how](docs/guide.md#using-chimera)).
 - **Pictures for your pages.** An engine building a website can have its own pictures made: characters, places, details and backgrounds in the page's look, drawn by the picture tools on your other computers while the engine is still designing, and shown to it on one sheet so it can throw out a bad one. **Detail** says how many: 6 at low, 12 at medium, 20 at high, 30 at max ([how](docs/guide.md#using-chimera)). A child in any picture Chimera has drawn is dressed, always, and one it can't check isn't used.

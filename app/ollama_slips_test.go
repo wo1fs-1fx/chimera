@@ -102,7 +102,7 @@ func TestAWrittenCallIsRun(t *testing.T) {
 	o := newToolsOllama(t)
 	_, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.txt": "under the blue pot"})
-	o.next(says("Let me look.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"notes.txt\"}}\n</tool_call>"), says("Under the blue pot."))
+	o.next(toolsSay("Let me look.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"notes.txt\"}}\n</tool_call>"), toolsSay("Under the blue pot."))
 	_, reply := send(chatReq{Message: "Where is the key?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	reqs, _, _ := o.got()
 	if len(reqs) != 2 || len(reply.Rounds) != 1 || reply.Rounds[0].Text != "Let me look." || len(reply.Rounds[0].Calls) != 1 || reply.Rounds[0].Calls[0].Error || reply.Content != "Under the blue pot." {
@@ -120,7 +120,7 @@ func TestAReplyGoingInCirclesIsAskedForItsLastWord(t *testing.T) {
 	_, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"list.txt": "- [ ] milk\n- [ ] eggs\n"})
 	wrong := callsTool("edit_file", `{"path":"list.txt","old_string":"- [x] milk","new_string":"- [ ] milk"}`)
-	o.next(wrong, wrong, wrong, wrong, says("I couldn't tick milk: the line wasn't as I thought."), says("not asked for"))
+	o.next(wrong, wrong, wrong, wrong, toolsSay("I couldn't tick milk: the line wasn't as I thought."), toolsSay("not asked for"))
 	_, reply := send(chatReq{Message: "Tick milk off", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	reqs, _, left := o.got()
 	if len(reqs) != 5 || left != 1 {
@@ -151,7 +151,7 @@ func TestAReplyGoingInCirclesIsAskedForItsLastWord(t *testing.T) {
 
 	// Reading a file, changing it and reading it again is no circle.
 	read := callsTool("read_file", `{"path":"list.txt"}`)
-	o.next(read, read, callsTool("edit_file", `{"path":"list.txt","old_string":"- [ ] milk","new_string":"- [x] milk"}`), read, says("Done."))
+	o.next(read, read, callsTool("edit_file", `{"path":"list.txt","old_string":"- [ ] milk","new_string":"- [x] milk"}`), read, toolsSay("Done."))
 	_, reply = send(chatReq{Message: "Tick milk off", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	var got []string
 	for _, r := range reply.Rounds {
@@ -181,7 +181,7 @@ func TestAReplyGoingInCirclesIsAskedForItsLastWord(t *testing.T) {
 func TestAnEmptyReplyIsAskedForOnceMore(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
-	o.next(says(""), says("Hello!"))
+	o.next(toolsSay(""), toolsSay("Hello!"))
 	sess, reply := send(chatReq{Message: "Hi", Model: "tiny:4b", Here: true, ToolsOn: true})
 	reqs, _, _ := o.got()
 	if len(reqs) != 2 || reply.Content != "Hello!" || reply.Note != emptyNote || len(reply.Rounds) != 1 {
@@ -192,19 +192,19 @@ func TestAnEmptyReplyIsAskedForOnceMore(t *testing.T) {
 		t.Errorf("how it was asked: %q", w)
 	}
 	// It goes with the chat's later turns as it went.
-	o.next(says("Fine."))
+	o.next(toolsSay("Fine."))
 	send(chatReq{SessionID: sess.ID, Message: "How are you?", Model: "tiny:4b", Here: true})
 	reqs, _, _ = o.got()
 	if n := msgsOf(reqs[0]); len(n) != 5 || mustJSON(n[:3]) != mustJSON(m) {
 		t.Errorf("the next turn: %s", mustJSON(n))
 	}
-	o.next(says(""), says(""), says("not asked for"))
+	o.next(toolsSay(""), toolsSay(""), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "Hi", Model: "tiny:4b", Here: true, ToolsOn: true})
 	if _, _, left := o.got(); left != 1 || reply.Status != "" || !strings.HasSuffix(reply.Note, "tiny:4b stopped without an answer. What it did with its tools is above.") {
 		t.Errorf("empty twice: %d left, note %q", left, reply.Note)
 	}
 	// A chat without its tools isn't asked again: as it always was.
-	o.next(says(""), says("not asked for"))
+	o.next(toolsSay(""), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "Hi", Model: "tiny:4b", Here: true})
 	if _, _, left := o.got(); left != 1 || reply.Content != "" || reply.Note != "" {
 		t.Errorf("without tools: %d left, note %q", left, reply.Note)
@@ -223,7 +223,7 @@ func TestAChatTooLongForItsWindowGoesOnceMoreShorter(t *testing.T) {
 	}
 	folder := chatFolderWith(t, map[string]string{"a.csv": rows.String(), "b.csv": rows.String()})
 	long := toolsReply{status: 400, err: "the request exceeds the available context size, try increasing it"}
-	o.next(callsTool("read_file", `{"path":"a.csv","max_lines":900}`), callsTool("read_file", `{"path":"b.csv","max_lines":900}`), long, says("They're the same."))
+	o.next(callsTool("read_file", `{"path":"a.csv","max_lines":900}`), callsTool("read_file", `{"path":"b.csv","max_lines":900}`), long, toolsSay("They're the same."))
 	_, reply := send(chatReq{Message: "Compare a.csv and b.csv", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	reqs, _, left := o.got()
 	if len(reqs) != 4 || left != 0 || reply.Content != "They're the same." || reply.Status != "" {
@@ -238,7 +238,7 @@ func TestAChatTooLongForItsWindowGoesOnceMoreShorter(t *testing.T) {
 	if len(reply.Rounds[1].Calls[0].Result) != len(was[5]["content"].(string)) || reply.LeftOut == 0 {
 		t.Error("the chat doesn't keep all of it")
 	}
-	o.next(long, says("not asked for"))
+	o.next(long, toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "Hi", Model: "tiny:4b", Here: true, ToolsOn: true})
 	if _, _, left := o.got(); left != 1 || reply.Status != "error" || !strings.HasPrefix(reply.Error, "This chat is too long for tiny:4b's 128K-token window. Compact it") {
 		t.Errorf("nothing to take out: %d left, %q", left, reply.Error)
@@ -256,7 +256,7 @@ func TestAToolReplyCutOffSaysWhy(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	cut := toolsReply{lines: []map[string]any{endLineOf("length", 100, 4000)}}
-	o.next(cut, says("not asked for"))
+	o.next(cut, toolsSay("not asked for"))
 	_, reply := send(chatReq{Message: "Write a long file", Model: "tiny:4b", Here: true, ToolsOn: true})
 	if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != "tiny:4b ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps." {
 		t.Errorf("a call cut off: %d left, cut %v, note %q", left, reply.Cut, reply.Note)
@@ -279,7 +279,7 @@ func TestTheLineSaysWhenItsQuiet(t *testing.T) {
 	defer func() { quietAfter = 6 * time.Second }()
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
-	slow := says("One.")
+	slow := toolsSay("One.")
 	slow.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": "Zero. "}, "done": false}}, slow.lines...)
 	slow.wait = 400 * time.Millisecond
 	o.next(slow)
@@ -322,7 +322,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		"```js\n// I don't have access to your files\n```":                                                                 false,
 		strings.Repeat("Bees are lovely, and so are wasps. ", 12) + "I don't have access to your hive, so do have a look.": false,
 	} {
-		l := newOllamaLoop(EngineSpec{Ollama: &ollamaRun{}}, "")
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "")
 		if got := l.saidItCant(words); got != want {
 			t.Errorf("%v for %q", got, words)
 		}
@@ -338,7 +338,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.md": "Wifi password: harbor-lamp-42\n"})
-	o.next(says("I don't have access to your wifi password."), callsTool("search_files", `{"text": "wifi"}`), says("It's harbor-lamp-42."))
+	o.next(toolsSay("I don't have access to your wifi password."), callsTool("search_files", `{"text": "wifi"}`), toolsSay("It's harbor-lamp-42."))
 	_, reply := send(chatReq{Message: "What's the wifi password?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
 	reqs, _, _ := o.got()
 	if len(reqs) != 3 || reply.Content != "It's harbor-lamp-42." || reply.Note != "" || len(reply.Rounds) != 2 ||
@@ -351,7 +351,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		t.Errorf("how it was told: %s", mustJSON(m[len(m)-2:]))
 	}
 	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
-	o.next(says("I can't look up the weather."), says("I can't look up the weather, since this chat is off the web."), says("not asked for"))
+	o.next(toolsSay("I can't look up the weather."), toolsSay("I can't look up the weather, since this chat is off the web."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
 	reqs, _, left := o.got()
 	m = msgsOf(reqs[1])
@@ -359,7 +359,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 		t.Errorf("off the web: %d left, %q, %s", left, last, mustJSON(reply))
 	}
 	// A chat without its tools has its answer as it is.
-	o.next(says("I don't have access to your files."), says("not asked for"))
+	o.next(toolsSay("I don't have access to your files."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's in my files?", Model: "tiny:4b", Here: true})
 	if _, _, left = o.got(); left != 1 || reply.Content != "I don't have access to your files." || len(reply.Rounds) != 0 {
 		t.Errorf("without tools: %d left, %s", left, mustJSON(reply))
@@ -370,7 +370,7 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 // A reply that says a file was changed when nothing was is asked to do it, once, and has a line under it when it says
 // so still.
 func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
-	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaRun{}}
+	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}
 	read, wrote := ToolCall{Name: "read_file", Args: json.RawMessage(`{"path": "letter.txt"}`)}, ToolCall{Name: "write_file", Args: json.RawMessage(`{"path": "a.txt"}`)}
 	for words, want := range map[string]string{
 		"I will now rename `letter.txt` to `letter-final.txt`.\n\nThe file has been renamed successfully.\nIt is now located at `letter-final.txt`.": "renamed",
@@ -454,8 +454,8 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"list.md": "- [ ] milk\n", "letter.txt": "Dear Mr Lane,\n"})
 	ask := chatReq{Message: "Tick off milk on my list.", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
-	o.next(callsTool("read_file", `{"path": "list.md"}`), says("I found your list and ticked off milk."),
-		callsTool("edit_file", `{"path": "list.md", "old_string": "- [ ] milk", "new_string": "- [x] milk"}`), says("Milk is ticked off now."))
+	o.next(callsTool("read_file", `{"path": "list.md"}`), toolsSay("I found your list and ticked off milk."),
+		callsTool("edit_file", `{"path": "list.md", "old_string": "- [ ] milk", "new_string": "- [x] milk"}`), toolsSay("Milk is ticked off now."))
 	sess, reply := send(ask)
 	reqs, _, left := o.got()
 	if left != 0 || reply.Content != "Milk is ticked off now." || reply.Note != "" || len(reply.Rounds) != 3 || reply.Rounds[1].Text != "I found your list and ticked off milk." {
@@ -470,7 +470,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 	}
 	// It says so again: the person is told, and it isn't asked a third time.
 	ask.Message = "Rename letter.txt to letter-final.txt"
-	o.next(callsTool("read_file", `{"path": "letter.txt"}`), says("The file has been renamed to letter-final.txt."), says("The file has been renamed."), says("not asked for"))
+	o.next(callsTool("read_file", `{"path": "letter.txt"}`), toolsSay("The file has been renamed to letter-final.txt."), toolsSay("The file has been renamed."), toolsSay("not asked for"))
 	_, reply = send(ask)
 	reqs, _, left = o.got()
 	m = msgsOf(reqs[2])
@@ -480,7 +480,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		t.Errorf("%d left, the note %q, asked %q", left, reply.Note, last)
 	}
 	ask.Message = "Make todo.txt"
-	o.next(callsTool("write_file", `{"path": "todo.txt", "content": "call mum"}`), says("I created a file called todo.txt."))
+	o.next(callsTool("write_file", `{"path": "todo.txt", "content": "call mum"}`), toolsSay("I created a file called todo.txt."))
 	if _, reply = send(ask); reply.Note != "" || len(reply.Rounds) != 1 {
 		t.Errorf("one that did: %s", mustJSON(reply))
 	}
@@ -599,7 +599,7 @@ func TestACallOllamaCantReadIsAskedForAgain(t *testing.T) {
 	_, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.md": "Insurance renews on 14 February.\n"})
 	ask := chatReq{Message: "When does my insurance renew?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
-	o.next(unread, halfway, callsTool("search_files", `{"text": "insurance"}`), says("On 14 February."))
+	o.next(unread, halfway, callsTool("search_files", `{"text": "insurance"}`), toolsSay("On 14 February."))
 	_, reply := send(ask)
 	reqs, _, left := o.got()
 	if left != 0 || reply.Content != "On 14 February." || reply.Status != "" || reply.Error != "" || len(reply.Rounds) != 3 || !strings.HasPrefix(reply.Rounds[0].PickUp, badCallMark) || reply.Rounds[1].Text != "Let me look." {
@@ -609,7 +609,7 @@ func TestACallOllamaCantReadIsAskedForAgain(t *testing.T) {
 	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != badCallLine() {
 		t.Errorf("how it was asked for: %s", mustJSON(m[len(m)-1]))
 	}
-	o.next(unread, unread, unread, says("not asked for"))
+	o.next(unread, unread, unread, toolsSay("not asked for"))
 	_, reply = send(ask)
 	if _, _, left = o.got(); left != 1 || reply.Error != "tiny:4b wrote a call to one of its tools that couldn't be read. Write again, or pick another model." {
 		t.Errorf("%d left: %s", left, mustJSON(reply))

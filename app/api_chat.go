@@ -276,14 +276,10 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
-		openFolder(target) // `open` shows a folder in the Finder and opens a page in the browser
+		a.openFolder(target) // `open` shows a folder in the Finder and opens a page in the browser
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/pick-folder", func(w http.ResponseWriter, r *http.Request) {
-		if runtime.GOOS != "darwin" {
-			writeErr(w, 501, "Type the folder's path instead.")
-			return
-		}
 		var req struct {
 			For string `json:"for"`
 		}
@@ -303,8 +299,12 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		if path, ok := a.shell.pickFolder(ctx, prompt); ok { // on Chimera's own window
+		if path, ok := a.pickInWindow(ctx, prompt); ok { // on Chimera's own window
 			writeJSON(w, 200, map[string]string{"path": strings.TrimRight(path, "/")})
+			return
+		}
+		if runtime.GOOS != "darwin" {
+			writeErr(w, 501, "Type the folder's path instead.")
 			return
 		}
 		out, err := exec.CommandContext(ctx, "osascript", "-e",
@@ -433,7 +433,8 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
-	go a.gens.forgetJobs(id) // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.gens.forgetJobs(id)  // the jobs its replies left going on other computers (engine_tools_jobs.go)
+	go a.stopChatCommands(id) // and the commands they left running here (command_left.go)
 	return a.sessions.Delete(id)
 }
 

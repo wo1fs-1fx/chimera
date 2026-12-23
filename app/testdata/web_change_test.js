@@ -9,6 +9,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n");
 const cases = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 
 // A declaration in app.js, whole: from its first line to the first end that compiles.
@@ -31,7 +32,7 @@ const chat = { busy: null, current: "s1" };
 const $ = (sel, root) => (root ? root.q(sel) : sel === "#messages" ? box : null);
 const $$ = (sel, root) => (root || box).all(sel);
 const { holdsPage, syncChange, fixAsk } = new Function("$", "$$", "chat", "pickedModel", "engineFor",
-  [take("isCodePart"), take("messageParts"), take("pagesWritten"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange, fixAsk };")(
+  [writes, take("isCodePart"), take("messageParts"), take("pagesWritten"), app.slice(from, to)].join("\n") + "\nreturn { holdsPage, syncChange, fixAsk };")(
   $, $$, chat, () => ({ model: "qwen3:14b", here: true }), () => undefined);
 
 function reply(m, i, compacted, typed) {

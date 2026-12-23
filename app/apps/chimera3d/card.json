@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "chimera3d",
+  "name": "Chimera3D",
+  "what": "looks at, changes and builds 3D models",
+  "find": {
+    "mac": {"paths": ["$CHIMERA3D_HOME", "{clones}/Chimera3D"]},
+    "linux": {"paths": ["$CHIMERA3D_HOME", "{clones}/Chimera3D"]},
+    "windows": {"paths": ["$CHIMERA3D_HOME", "{clones}/Chimera3D"]}
+  },
+  "version": "{app}/chimera3d/__init__.py",
+  "program": "{venv}",
+  "needs": [
+    {"path": "{app}/chimera3d/__main__.py", "why": "The folder isn't Chimera3D's."},
+    {"path": "{app}/.venv", "why": "Its own Python isn't there yet: run its install.sh first."}
+  ],
+  "env": {"PYTHONPATH": "{app}"},
+  "fence": {},
+  "run": ["-B", "{card}/chimera3d.py"],
+  "seconds": 300,
+  "params": [
+    {"name": "file", "type": "file", "ends": ["glb", "obj", "ply", "stl"], "what": "The model. For edit leave it out to build a new one.", "also": ["model"]},
+    {"name": "commands", "type": "words", "join": "\n", "what": "edit: one a line, as help lists them. help: a command's name.", "also": ["command", "steps", "script", "lines", "edits"]},
+    {"name": "save_as", "type": "new_file", "ends": ["glb"]}
+  ],
+  "actions": [
+    {"name": "look", "what": "a model's size, parts and a picture from four sides", "effect": "tells", "needs": ["file"], "also": ["view", "info", "open"], "shows": true, "new": "{file}-look.png"},
+    {"name": "edit", "what": "run commands on a model, saved as a new .glb", "effect": "makes", "needs": ["commands"], "may": ["file", "save_as"], "also": ["build", "make", "change", "run"], "new": "{file}-edited.glb"},
+    {"name": "help", "what": "the commands there are", "effect": "tells", "may": ["commands"], "also": ["list"]}
+  ]
+}

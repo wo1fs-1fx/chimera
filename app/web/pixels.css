@@ -36,37 +36,45 @@
 
 /* ---------- lights ----------
    11 px, and 8 px in the small places: a block is a whole number of pixels at both. --l and --s are a
-   state's drawing at each size, --lc its colour. */
+   state's drawing at each size, --m the one that shows, --lc its colour. One that moves is a window its frames slide past, a whole one at
+   a time, in a strip of their own (::before): sliding is all the graphics card's work, where a mask or a
+   background that moves is drawn again, and Chrome looks at it 60 times a second. */
 .led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
-  --n: 11px; display: inline-block; flex: none; width: var(--n); height: var(--n); background: var(--lc, var(--pewter));
-  -webkit-mask: var(--l, var(--l-off)) 0 0 / auto 100% no-repeat; mask: var(--l, var(--l-off)) 0 0 / auto 100% no-repeat;
+  --n: 11px; --m: var(--l, var(--l-off)); display: inline-block; flex: none; width: var(--n); height: var(--n); background: var(--lc, var(--pewter));
+  -webkit-mask: var(--m) 0 0 / auto 100% no-repeat; mask: var(--m) 0 0 / auto 100% no-repeat;
 }
 .led.ice, .chi-led[data-state="connected"], .chi-led[data-state="ok"] { --l: var(--l-on); --s: var(--s-on); --lc: var(--ice); }
 .led.amber, .chi-led[data-state="warning"] { --l: var(--l-warn); --s: var(--s-warn); --lc: var(--amber); }
 .led.brick, .chi-led[data-state="error"] { --l: var(--l-err); --s: var(--s-err); --lc: var(--brick); }
 .chi-led[data-state="idle"] { --l: var(--l-idle); --s: var(--s-idle); --lc: var(--ice); }
 .chi-led[data-state="paused"] { --l: var(--l-pause); --s: var(--s-pause); }
-.led.ice.pulse, .chi-led[data-state="busy"] { --l: var(--l-busy); --s: var(--s-busy); --lc: var(--ice); animation: light-4 1s steps(4) infinite; } /* at work */
-.led.amber.pulse, .chi-led[data-state="loading"] { --l: var(--l-load); --s: var(--s-load); animation: light-8 .8s steps(8) infinite; } /* on its way */
+.led.ice.pulse, .chi-led[data-state="busy"] { --l: var(--l-busy); --s: var(--s-busy); --lc: var(--ice); --beat: 1s steps(4); } /* at work */
+.led.amber.pulse, .chi-led[data-state="loading"] { --l: var(--l-load); --s: var(--s-load); --frames: 8; --beat: .8s steps(8); } /* on its way */
 .chi-led[data-state="loading"] { --lc: var(--ice); }
-.chi-led[data-state="waiting"] { --l: var(--l-wait); --s: var(--s-wait); animation: light-4 1.2s steps(4) infinite; }
-@keyframes light-4 { to { -webkit-mask-position: calc(var(--n) * -4) 0; mask-position: calc(var(--n) * -4) 0; } }
-@keyframes light-8 { to { -webkit-mask-position: calc(var(--n) * -8) 0; mask-position: calc(var(--n) * -8) 0; } }
+.chi-led[data-state="waiting"] { --l: var(--l-wait); --s: var(--s-wait); --beat: 1.2s steps(4); }
 .chat-row .led, .msg .meta .led, .engine-line .led, .rail .led, .checks li .led, .steps li .led, .plan-checks li .led, .vmc-back .led,
 .vmc-dlg .vd-back .led, .chi-led, .hl-dot, .helpers-dot, .chip .dot, .task-badge:not(.cmd-chip)::before {
-  --n: 8px; -webkit-mask-image: var(--s, var(--s-off)); mask-image: var(--s, var(--s-off));
+  --n: 8px; --m: var(--s, var(--s-off));
 }
-.cab-head .chi-led, .drv-head .chi-led { --n: 11px; -webkit-mask-image: var(--l, var(--l-off)); mask-image: var(--l, var(--l-off)); }
+.cab-head .chi-led, .drv-head .chi-led { --n: 11px; --m: var(--l, var(--l-off)); }
 .chip .dot { --s: var(--s-on); --lc: var(--ice); } /* a model in memory */
 .task-badge:not(.cmd-chip)::before { content: ""; --s: var(--s-on); --lc: currentColor; }
 .mode-badge::before { --lc: var(--pewter); }
 /* A helper's, in its own colour (app.js's helperHue) */
 .hl-dot, .helpers-dot { --s: var(--s-on); --lc: rgb(var(--h)); }
-.hl-dot { --l: var(--l-on); --n: 11px; -webkit-mask-image: var(--l); mask-image: var(--l); } /* as big as a screen's (screens.js) */
-.helper.st-running .hl-dot { --l: var(--l-busy); animation: light-4 1s steps(4) infinite; }
-.helper.st-waiting .hl-dot { --l: var(--l-wait); animation: light-4 1.2s steps(4) infinite; }
+.hl-dot { --l: var(--l-on); --n: 11px; --m: var(--l); } /* as big as a screen's (screens.js) */
+.helper.st-running .hl-dot { --l: var(--l-busy); --beat: 1s steps(4); }
+.helper.st-waiting .hl-dot { --l: var(--l-wait); --beat: 1.2s steps(4); }
 .helper.st-failed .hl-dot { --l: var(--l-err); --lc: var(--brick); }
 .helper.st-ended .hl-dot { --l: var(--l-off); }
+.led.pulse, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"]), .helper:is(.st-running, .st-waiting) .hl-dot {
+  position: relative; overflow: hidden; background: none; -webkit-mask: none; mask: none;
+}
+.led.pulse::before, .chi-led:is([data-state="busy"], [data-state="loading"], [data-state="waiting"])::before, .helper:is(.st-running, .st-waiting) .hl-dot::before {
+  content: ""; position: absolute; left: 0; top: 0; width: calc(var(--n) * var(--frames, 4)); height: 100%; background: var(--lc, var(--pewter));
+  -webkit-mask: var(--m) 0 0 / auto 100% no-repeat; mask: var(--m) 0 0 / auto 100% no-repeat; animation: slide var(--beat, 1s steps(4)) infinite;
+}
+@keyframes slide { to { transform: translateX(-100%); } }
 
 /* ---------- fold arrows ---------- */
 .fold, details.think > summary::before, details.tool-call > summary::after, .rail-sec > summary::after,
@@ -80,26 +88,30 @@
 .att-told > summary::-webkit-details-marker, .cn-part > summary::-webkit-details-marker, .check-out > summary::-webkit-details-marker, .docs-skipped > summary::-webkit-details-marker { display: none; }
 .att-told > summary::before, .cn-part > summary::before, .check-out > summary::before, .docs-skipped > summary::before { margin-right: 8px; opacity: .8; }
 
-/* ---------- flipbooks (icons/px-*.png): a row of frames, a block a pixel ---------- */
+/* ---------- flipbooks (icons/px-*.png): a row of frames, a block a pixel, sliding past as a light's do ---------- */
 .px { flex: none; display: block; background-repeat: no-repeat; image-rendering: pixelated; }
-.px.defrag { width: 92px; height: 40px; background: url("icons/px-defrag.png") 0 0 / auto 40px no-repeat; animation: px-defrag 3.08s steps(14) infinite; } /* a chat's blocks, read one after another; .grow puts them back */
-.room-anim.grow .px.defrag { animation-direction: reverse; }
-@keyframes px-defrag { to { background-position-x: -1288px; } }
+.px.defrag, .px.picture, .px.tether.on { position: relative; overflow: hidden; }
+.px.defrag::before, .px.picture::before, .px.tether.on::before { content: ""; position: absolute; left: 0; top: 0; height: 100%; background: 0 0 / auto 100% no-repeat; image-rendering: pixelated; }
+.px.defrag { width: 92px; height: 40px; } /* a chat's blocks, read one after another; .grow puts them back */
+.px.defrag::before { width: 1288px; background-image: url("icons/px-defrag.png"); animation: slide 3.08s steps(14) infinite; }
+.room-anim.grow .px.defrag::before { animation-direction: reverse; }
 /* A cable pair (cable.js): two computers and a cable still apart, and each of the pair's own computers, drawn as
    every other computer's icon is, the other's work filling its screen while they work as one. */
 .px.cable { width: 88px; height: 26px; background-image: url("icons/px-cable-out.png"); background-size: auto 26px; }
 .px.tether { width: 32px; height: 32px; align-self: start; background-image: url("icons/px-tether-laptop.png"); background-size: auto 32px; }
 .px.tether.computer { background-image: url("icons/px-tether-computer.png"); }
-.px.tether.on { background-position-x: -32px; animation: px-tether .96s steps(12) infinite; }
-.px.tether.on.joining { animation-duration: 1.92s; }
-.pair-units .unit + .unit .px.tether.on { animation-delay: -.48s; }
-@keyframes px-tether { to { background-position-x: -416px; } }
-.pic.finding .pic-box::before { content: ""; width: 42px; height: 30px; background: url("icons/px-picture.png") no-repeat; image-rendering: pixelated; animation: px-picture 1.8s steps(12) infinite; } /* a picture on its way */
-@keyframes px-picture { to { background-position-x: -504px; } }
+.px.tether.on { background-image: none; }
+.px.tether.on::before { width: 416px; background-image: url("icons/px-tether-laptop.png"); animation: px-tether .96s steps(12) infinite; } /* the still icon first in the row, never shown */
+.px.tether.computer.on::before { background-image: url("icons/px-tether-computer.png"); }
+.px.tether.on.joining::before { animation-duration: 1.92s; }
+.pair-units .unit + .unit .px.tether.on::before { animation-delay: -.48s; }
+@keyframes px-tether { from { transform: translateX(-32px); } to { transform: translateX(-416px); } }
+.px.picture { flex: 0 1 auto; width: 42px; height: 30px; } /* a picture on its way, narrower in a narrow box */
+.px.picture::before { width: 504px; background-image: url("icons/px-picture.png"); animation: slide 1.8s steps(12) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .px.defrag { background-position-x: -552px; }
-  .px.tether.on { background-position-x: -256px; }
-  .pic.finding .pic-box::before { background-position-x: -420px; }
+  .px.defrag::before { transform: translateX(-552px); }
+  .px.tether.on::before { transform: translateX(-256px); }
+  .px.picture::before { transform: translateX(-420px); }
 }
 
 /* ---------- bars: a download, a job: rows of blocks ---------- */

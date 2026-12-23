@@ -38,8 +38,8 @@ const ollamaEngine = "ollama:"
 // of it as Chimera counts, and what a tool gives back has to fit beside them.
 const toolsLeast = 16384
 
-// ollamaRun is what makes an EngineSpec a model in Ollama (nil for an engine).
-type ollamaRun struct {
+// ollamaChatRun is what makes an EngineSpec a model in Ollama (nil for an engine).
+type ollamaChatRun struct {
 	Model  string   // its name in Ollama
 	Levels []string // how its thinking can be set, as Ollama says (ModelInfo.ThinkLevels)
 	Thinks bool     // it can think
@@ -90,7 +90,7 @@ func noTools(m ModelInfo) string {
 
 // ollamaSpec is a model in Ollama as the engine it is in a chat with tools.
 func ollamaSpec(m ModelInfo) EngineSpec {
-	r := &ollamaRun{Model: m.Name, Levels: m.ThinkLevels, Thinks: m.HasCap("thinking"), Sees: m.HasCap("vision")}
+	r := &ollamaChatRun{Model: m.Name, Levels: m.ThinkLevels, Thinks: m.HasCap("thinking"), Sees: m.HasCap("vision")}
 	s := EngineSpec{ID: ollamaEngine + m.Name, Name: m.Name, Context: toolsWindow(m), FillAnswer: true, ParamsB: m.ParamsB, Ollama: r}
 	if r.Thinks { // the levels growRoom weighs a reply's room by, and whether "off" turns it off
 		s.Thinking, s.DefaultThinking = m.ThinkLevels, m.ThinkDefault
@@ -109,7 +109,7 @@ func ollamaSpec(m ModelInfo) EngineSpec {
 }
 
 // think puts a reply's thinking level in its request, as Ollama takes it.
-func (r *ollamaRun) think(level string, body map[string]any) {
+func (r *ollamaChatRun) think(level string, body map[string]any) {
 	if !r.Thinks {
 		return
 	}

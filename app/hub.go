@@ -55,6 +55,8 @@ type hubDevice struct {
 	// Local is the hosting computer itself (it joined over loopback). Only it
 	// reviews the library and only it may test-run library scripts.
 	Local bool `json:"local"`
+	// Upd is its build, and how an update to a newer one goes (update_hub.go).
+	Upd *deviceUpdate `json:"update,omitempty"`
 
 	lastSeen    time.Time
 	online      bool
@@ -78,6 +80,7 @@ type hubDevice struct {
 	lastHead    time.Time // when a Head last finished there for the network
 	ownCPU      float64   // how busy its processor was with its own work, at ownAt (load.go's ownWorkLocked)
 	ownAt       time.Time
+	beat        *hubBeat // the last exchange with it (beat.go); nil for an older build
 }
 
 func (d *hubDevice) hasTool(id string) bool {
@@ -282,11 +285,13 @@ type Hub struct {
 	dirty   bool
 	stop    chan struct{}
 	running bool
+	rest    hubRest // when its own loops look next (pace.go)
 
 	disco net.PacketConn // UDP discovery listener
 
 	helperSource  func() *HelperOffer // the helper model this host hands out (helper_share.go)
 	helperSending int                 // computers it's being sent to now
+	upd           hubUpdates          // a newer Chimera this host hands out (update_hub.go)
 
 	// The ways its computers can reach this hub, which it tells them with every heartbeat
 	// (NetInfo.Addrs, hub_reach.go): this computer's Tailscale and home-network addresses,
@@ -438,6 +443,7 @@ func (h *Hub) SetAutoJoin(on bool) {
 		h.st.AutoJoin = on
 		h.dirty = true
 		h.saveLocked()
+		h.rest.lookOut.give()
 	}
 }
 
@@ -505,6 +511,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("POST /v1/join", h.handleJoin)
 	mux.HandleFunc("POST /v1/leave", h.auth(h.handleLeave))
 	mux.HandleFunc("POST /v1/heartbeat", h.auth(h.handleHeartbeat))
+	mux.HandleFunc("POST /v1/beat", h.auth(h.handleHeartbeat)) // only what changed (beat.go)
 	mux.HandleFunc("GET /v1/network", h.auth(h.handleNetwork))
 	mux.HandleFunc("GET /v1/work", h.auth(h.handleWork))
 	mux.HandleFunc("POST /v1/steps", h.auth(h.handleSubmit))
@@ -517,6 +524,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /v1/plugins", h.auth(h.handlePlugins))
 	mux.HandleFunc("GET /v1/helper", h.auth(h.handleHelper))
 	mux.HandleFunc("GET /v1/helper/model", h.auth(h.handleHelperModel))
+	h.updateRoutes(mux)
 	h.libraryRoutes(mux)
 	return mux
 }
@@ -699,12 +707,13 @@ type heartbeatReq struct {
 	Cable []CableLink `json:"cable,omitempty"`
 	Pairs []PairView  `json:"pairs,omitempty"`
 	Load  *Load       `json:"load,omitempty"` // how hard it's working now (load.go)
+
+	updateBeat // how an update of its Chimera goes (update_hub.go)
 }
 
 func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevice) {
-	var hb heartbeatReq
-	if err := readJSON(r, &hb, 4<<20); err != nil {
-		writeErr(w, 400, "bad heartbeat")
+	hb, was, ok := h.readBeat(w, r, d)
+	if !ok {
 		return
 	}
 	h.mu.Lock()
@@ -733,6 +742,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	d.cable, d.pairs = trimCable(hb.Cable, hb.Pairs)
 	d.load = hb.Load
 	h.ownWorkLocked(d)
+	h.heardUpdateLocked(d, &hb)
 	h.syncPluginEntriesLocked(d)
 	if hb.Info != nil && hb.Info.OS != "" {
 		d.Info = *hb.Info
@@ -746,15 +756,15 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 	}
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
-	snap.Network.Helper = h.helperSummary()
-	writeJSON(w, 200, snap)
+	snap.Network.Helper, snap.Network.Update = h.helperSummary(), h.netUpdate()
+	h.answerBeat(w, r, d, hb, was, snap)
 }
 
 func (h *Hub) handleNetwork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	h.mu.Lock()
 	snap := h.snapshotLocked(d)
 	h.mu.Unlock()
-	snap.Network.Helper = h.helperSummary()
+	snap.Network.Helper, snap.Network.Update = h.helperSummary(), h.netUpdate()
 	writeJSON(w, 200, snap)
 }
 
@@ -768,6 +778,7 @@ type NetInfo struct {
 	VerifyIdleMin int    `json:"verify_idle_min"`
 
 	Helper *HelperSummary `json:"helper,omitempty"` // the helper model the host hands out
+	Update *NetUpdate     `json:"update,omitempty"` // the Chimera the host has for its computers (update_hub.go)
 
 	// Can is what the hub's own build carries that older ones don't (chimeraCan): an asker
 	// sends pictures through it only when it says "images" (an older hub drops them).
@@ -806,6 +817,7 @@ type DeviceView struct {
 	// Elsewhere is how much of it something other than the network's work uses, 0 when it's free
 	// or nobody knows (elsewhereLocked): steps go to free computers first.
 	Elsewhere int `json:"elsewhere,omitempty"`
+	updateDeviceView
 }
 
 // runsModels says whether the computer can take chats now: its Ollama is ready,
@@ -842,6 +854,8 @@ type NetSnapshot struct {
 	Library   LibraryStats       `json:"library"`
 	Admin     bool               `json:"admin"`
 	OwnerBusy bool               `json:"owner_busy"` // the viewer's owner has a long task running
+
+	Update *UpdateOrder `json:"update,omitempty"` // the Chimera the viewer is asked to update to (update_hub.go)
 }
 
 // ownerTaskActiveLocked reports whether this owner has Hydra task work queued
@@ -868,6 +882,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 	}
 	if viewer != nil {
 		snap.OwnerBusy = h.ownerTaskActiveLocked(viewer.Owner)
+		snap.Update = viewer.orderLocked()
 	}
 	for _, d := range h.st.Devices {
 		online := now.Sub(d.lastSeen) < offlineAfter
@@ -888,6 +903,7 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		if d.lastSeen.IsZero() {
 			v.LastSeenSec = -1
 		}
+		d.updateViewLocked(&v, now)
 		snap.Devices = append(snap.Devices, v)
 	}
 	sort.Slice(snap.Devices, func(i, j int) bool {
@@ -895,7 +911,10 @@ func (h *Hub) snapshotLocked(viewer *hubDevice) NetSnapshot {
 		if a.Online != b.Online {
 			return a.Online
 		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		if x, y := strings.ToLower(a.Name), strings.ToLower(b.Name); x != y {
+			return x < y
+		}
+		return a.ID < b.ID // two of one name keep their places
 	})
 	for k, v := range h.st.Balances {
 		name := h.st.Owners[k]
@@ -1451,6 +1470,7 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 		return
 	case <-timer.C:
 	case <-r.Context().Done():
+	case <-h.stop: // the hub stops: it doesn't wait for this
 	}
 	h.mu.Lock()
 	if h.waiters[d.ID] == wt {
@@ -1638,8 +1658,9 @@ type submitReq struct {
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
 // when an older one will run a step differently than asked (DeviceView.Can). "images": it
 // passes a message's pictures on to Ollama (ChatMessage.Images, Dec 2), so only such a
-// computer is given a step that has them.
-var chimeraCan = []string{"think", "no_shift", "images"}
+// computer is given a step that has them. "update": it takes a newer Chimera from its network's
+// host, and hands one out as a host (update_hub.go).
+var chimeraCan = []string{"think", "no_shift", "images", canUpdate}
 
 // keepAliveOK is a step's keep_alive if it's a duration of an hour or less, else "".
 func keepAliveOK(s string) string {
@@ -1745,6 +1766,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 	}
 	demand(demandEvent{Model: model, Caps: req.NeedCaps, Wait: -1})
 	h.steps[st.ID] = st
+	h.rest.stepIn.give()
 	h.queue = append(h.queue, st)
 	h.dispatchLocked()
 	if (st.PreferModel != "" || st.Prefer == "worker") && st.Status == "queued" { // if the computer it's waiting for doesn't ask in time, hand it on then
@@ -1770,6 +1792,7 @@ func (h *Hub) submitInternalLocked(st *hubStep) bool {
 		return false
 	}
 	h.steps[st.ID] = st
+	h.rest.stepIn.give()
 	h.queue = append(h.queue, st)
 	h.dispatchLocked()
 	return true
@@ -1914,6 +1937,8 @@ func (h *Hub) handleEvents(w http.ResponseWriter, r *http.Request, d *hubDevice)
 			fmt.Fprint(w, ": ping\n\n")
 			fl.Flush()
 		case <-r.Context().Done():
+			return
+		case <-h.stop:
 			return
 		}
 	}
@@ -2150,14 +2175,8 @@ func (h *Hub) addTxLocked(tx LedgerTx) {
 }
 
 func (h *Hub) monitor() {
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-h.stop:
-			return
-		case <-t.C:
-		}
+	next := time.Now().Add(monitorEvery)
+	for h.waitMonitor(next) { // pace.go
 		h.mu.Lock()
 		now := time.Now()
 		for _, d := range h.st.Devices {
@@ -2206,6 +2225,7 @@ func (h *Hub) monitor() {
 		if h.dirty {
 			h.saveLocked()
 		}
+		next = now.Add(h.monitorPaceLocked())
 		h.mu.Unlock()
 	}
 }

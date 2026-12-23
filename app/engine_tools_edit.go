@@ -90,6 +90,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if !st.Mode().IsRegular() {
 		return fmt.Sprintf("`%s` can't be changed: it's a folder or a link.", rel), "Couldn't change " + shownP, true
 	}
+	if why := documentEdit(rel); why != "" && extOf(rel) != ".rtf" {
+		return why, "Couldn't change " + shownP + ": a document, which is written again whole", true
+	}
 	if st.Size() > writeMax {
 		return fmt.Sprintf("`%s` is %s, over the %s edit_file changes.", rel, humanBytes(st.Size()), humanBytes(writeMax)), "Couldn't change " + shownP + ": too big", true
 	}
@@ -198,7 +201,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + askName(filepath.Base(outside))})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + thisFile})
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
 		}

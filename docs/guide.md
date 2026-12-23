@@ -4,7 +4,7 @@ Everything Chimera does. New here? Start with [Get started](../README.md#get-sta
 
 [How it works](#how-it-works) · [Setting up](#setting-up) · [Using Chimera](#using-chimera) · [Long tasks](#long-tasks) · [Heads](#heads) · [Your own big model and files](#your-own-big-model-and-files) · [Credits](#credits) · [Skills](#skills) · [Games with their own 3D models](#games-with-their-own-3d-models) · [Visual memory](#visual-memory) · [Your documents](#your-documents) · [Web search](#web-search) · [The library](#the-library) · [Connecting over the internet](#connecting-over-the-internet) · [Troubleshooting](#troubleshooting) · [Safety, privacy and limits](#safety-privacy-and-limits) · [Updating](#updating) · [For developers](#for-developers)
 
-Chimera is an app for macOS, Windows and Linux that links computers running [Ollama](https://ollama.com) into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera runs in the background and shows its window in Chrome, Edge or your browser.
+Chimera is an app for macOS, Windows and Linux that runs AI models on your own computer and links computers into one shared **pool**, like a render farm for AI. If you know [SheepIt](https://www.sheepit-renderfarm.com), the community render farm for Blender, it's the same deal: lend your idle GPU, earn credits, spend them on other people's. Friends, or just your own machines, share their GPUs and the tools installed on them. Chimera works in the background, whether its window is open or not.
 
 ## How it works
 
@@ -19,7 +19,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
                            └────────────────────┘
 ```
 
-- Every computer runs Chimera next to Ollama. Ollama stays private on that computer; only Chimera talks to the network.
+- On every computer Chimera has [Ollama](https://ollama.com) run the models: its own, which comes with it, or yours if you have it. Ollama stays private on that computer; only Chimera talks to the network.
 - One computer hosts the pool's **hub**. It matches each step to a computer and keeps the credits and the library. Any computer can host, and if nobody does, one volunteers itself, so the pool always exists.
 - Other computers only ever dial out. Nobody but the host opens a port.
 - Chimera works out what each computer can run (its memory, the biggest model that fits, how long a prompt it can take, which tools such as Blender are installed) and only sends a step where it fits. A step that stalls, or whose computer goes away, is retried on another one.
@@ -49,7 +49,7 @@ Chimera is an app for macOS, Windows and Linux that links computers running [Oll
 ### What you need
 
 - **A computer.** A Mac with Apple silicon (macOS 13 or newer), a 64-bit Windows PC, or a 64-bit Linux PC. There is no Intel Mac build yet.
-- **[Ollama](https://ollama.com/download)**, installed and open. Chimera needs it running before a computer can connect.
+- **Nothing else to install.** Ollama, which runs the models, is inside the Mac app (it needs macOS 14 or newer), and Chimera downloads it by itself on Windows and Linux when there's none. If you have Ollama already, Chimera uses it as it is, with the models you have: see [Ollama, inside Chimera](#ollama-inside-chimera).
 - **A GPU**, or an Apple-silicon Mac, for decent speed. Chimera suggests models that fit each computer's memory with room to spare.
 - **Optional:** [Blender](https://www.blender.org) for the script checks and the 3D features, and a vision model: `qwen3.8` for the picture check, `qwen3.8` or a Qwen 4 that sees pictures for picture descriptions. You don't need either to chat.
 
@@ -73,9 +73,10 @@ Download the file for your system from the [latest release](https://github.com/w
 </details>
 
 <details>
-<summary><b>Linux: Ollama, and keeping Chimera running</b></summary>
+<summary><b>Linux: the window, Ollama, and keeping Chimera running</b></summary>
 
-- **Ollama.** Install it with `curl -fsSL https://ollama.com/install.sh | sh`, then check it can really run a model, not just answer: `ollama run qwen3.5:9b hi` should reply. An error such as `llama-server binary not found` means the install stopped half-way (it downloads over 1.5 GB), so run the installer again.
+- **Ollama.** There's nothing to install: Chimera downloads its own when there's none. If you have it from Ollama's own installer, running as a system service, Chimera uses that one. (Check that it can really run a model, not just answer: `ollama run qwen3.5:9b hi` should reply. An error such as `llama-server binary not found` means its install stopped half-way.)
+- **A window of its own.** Chimera draws it with the system's web view, which Ubuntu's desktop comes with (the package `gir1.2-webkit2-4.1`, or the newer `gir1.2-webkit-6.0`). Without either, the window opens in Chrome, Edge or your browser, and **Settings** there names the package to install. The first time the window opens, Chimera is put among your apps. To play MP4 videos in it, run `sudo apt install gstreamer1.0-libav`. If the window ever stays blank (a graphics driver can do that), its menu has **Open in the Browser**, and **Settings → App → Open in its own window** switches to your browser for good.
 - **Start with the computer.** For a computer that lends all the time, run Chimera as a user service. It then starts at boot, before anyone logs in, and restarts if it stops:
 
   ```bash
@@ -90,7 +91,24 @@ Download the file for your system from the [latest release](https://github.com/w
 
 </details>
 
-Chimera runs in the background. Its window opens as an app window in Chrome or Edge if you have one, otherwise in your browser. **Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**. (On a Mac it has no Dock icon; **Settings → App → Add to Dock** adds one in Chrome or Edge.)
+**Closing the window doesn't quit Chimera**, so it keeps lending. Open Chimera again to bring the window back. To really stop it, use **Settings → Quit Chimera**, or **⌘Q** on a Mac. When something would be cut off, such as a reply being written, it says what and asks first.
+
+- **On a Mac** Chimera has a window of its own, with a Dock icon and menus. The Dock icon shows a number when a chat waits for your answer.
+- **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
+- **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
+
+Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload.
+
+#### Ollama, inside Chimera
+
+Models run in [Ollama](https://ollama.com), and Chimera looks after that by itself:
+
+- **An Ollama that's already running is used as it is.** Chimera never stops it or changes it.
+- **When none is running, Chimera starts its own,** and stops it again when you quit Chimera. On a Mac it's inside the app (about 50 MB, unpacked to about 480 MB the first time). On Windows and Linux, a computer without any Ollama gets it as a download of about 1.7 GB; **Stop** ends that, and it goes on from where it was when you start it again.
+- **Your models stay where they are.** Chimera's Ollama uses the same folder as yours (or the one you set in Ollama's app), so a model you got with one is there in the other.
+- **Open Ollama's own app later** and Chimera's gives way to it, as soon as nothing is using it.
+
+**Settings → Advanced → Ollama** has the switch for it (**Use Chimera's own Ollama**), and says which one is running. An Ollama on another address, set there too, is only used, never started.
 
 ### 2. Set up this computer
 
@@ -161,7 +179,7 @@ Six tabs run along the top.
 | **Chat** | Talk to the pool, or to your own engine. Your saved chats are on the left, with search. |
 | **Library** | **Styles**: rounds of page styles to grade, and to use by name. **Docs**: your document collections. **Skills**: the tested templates your models build from, each with how its test went and a live preview. **Shelf**: the 3D models and pictures made for games. Below them, code, Blender scripts and lessons saved from well-rated replies. |
 | **Activity** | Every step the network ran (credits under **Advanced**). |
-| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves; with no limit set, a reply still stops once it has filled the model's window, so a model that repeats itself can't run on for minutes), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama's address. |
+| **Settings** | This computer's name, your memory, **Chats** (how long a reply may get, and whether skills are picked by themselves; with no limit set, a reply still stops once it has filled the model's window, so a model that repeats itself can't run on for minutes), the app's window and Quit. **Advanced** holds your name, lending limits, the network, the library and Heads, and Ollama. |
 
 **The message box in Chat:**
 
@@ -207,7 +225,7 @@ Drag the edge of your chat list or of Session to make it wider or narrower (doub
 
 **How busy each computer is.** On **Network**, a graphics card and a chip beside a computer's name show how hard its graphics and its processor are working. Each fills up as its number grows, and turns orange past 65% and red past 75%. Point at one for the rest: how much of the graphics is another program's work (a game or a Blender render, say), how full its memory is, and how hot its card runs when the card says. A computer where something other than the pool's work takes half of the graphics or more says **Busy with other work** (or **own work**: a chat there), and so does one whose processor is kept more than half busy by its own programs while no work of the pool's runs there. New work goes to a free computer first: chats with **Best available**, long tasks, and the jobs an engine hands out. The busy one still gets work when no other computer can do it, or when its model is much the bigger, so press **Disconnect** there to keep it to yourself. Computers send each other only these numbers, never which programs are open. On Windows and with AMD cards Chimera can't tell whose work the graphics are doing. A computer on an older Chimera shows no numbers.
 
-**Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether Chimera opens Ollama when you connect, and whether it connects when it starts.
+**Lending limits** are in **Settings → Lending**: how many steps to run at once, the largest model you'll lend, whether models leave memory when you disconnect, and whether Chimera connects when it starts.
 
 ## On your phone
 
@@ -304,7 +322,7 @@ Results come back into your chat with a **Save** link. Meshes download as GLB; o
 1. Open **Settings → Heads → Open heads folder** (`~/Library/Application Support/Chimera/plugins/` on a Mac, `%AppData%\Chimera\plugins\` on Windows, `~/.config/Chimera/plugins/` on Linux).
 2. Copy the Head's folder in. (Internally a Head is a *plugin*: its folder holds a `plugin.json`.)
 3. Within a minute it appears under **Settings → Heads**. If it says *Can't run here*, the note says what's missing, usually a server to start or a program to install.
-4. Leave **Let the pool use my Heads** on and press **Connect**. Ollama must be running with at least one model you lend, because a model on the Head's computer reads each job's settings out of the request. A small fast one is plenty.
+4. Leave **Let the pool use my Heads** on and press **Connect**. The computer also needs at least one model it lends, because a model there reads each job's settings out of the request. A small fast one is plenty.
 
 ### Make a Head without code
 
@@ -320,11 +338,12 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 - **`zimage-mac/`** makes pictures from words, or a new version of an attached picture that keeps its layout, with Z-Image Turbo on a Mac's GPU (through mflux, no server). It needs mflux and the model, about 33 GB.
 - **`zimage-win/`** and **`hunyuan3d-win/`** are those two for a Windows or Linux PC with an NVIDIA card: each runs a Python of its own per job, with no server.
 - **`rig-transfer/`** turns a front picture of a character, standing like its template's mannequin, into a rigged, animated, painted GLB for three.js games, in about 2 minutes. It comes with its template, built from Quaternius's public-domain (CC0) packs, and needs Blender 5.0 or newer and this computer's Hunyuan3D (see its README).
-- **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. Its `install.sh` sets it up; on a Mac it also adds a ComfyUI fix it needs there (see its README).
+- **`trellis-3d/`** makes a textured 3D model (GLB: colours, metal, roughness and bumps) from one picture with TRELLIS.2, in the ComfyUI Chimera sets up for itself: about 4 minutes on an M3 Ultra ([more](#textured-3d-models-and-scenes-from-a-picture)).
+- **`room-3d/`** turns a photo of a room, or of any scene, into one 3D scene (GLB) with each object its own piece, through ComfyUI (MoGe-2, FLUX.2 klein, Pixal3D and TRELLIS.2), a vision model in Ollama and Blender. It uses Chimera's own ComfyUI, or one of yours at port 8188, which its `install.sh` prepares (see its README).
 - **Mixxer** isn't in `heads/`: Chimera installs it by itself on a Mac with [chimeraMX](https://github.com/wo1fs-1fx/chimeraMX) (called Mixxer before its version 57), its toolkit and the app built from it. It makes music visualizers, covers and stems from a song you name, and tells you its tempo and key. The public chimeraMX doesn't come with that toolkit yet, so for now a fresh copy of it isn't enough (see [its README](../app/heads/mixxer/README.md)).
 - **`TEMPLATE/`** is a skeleton to copy for a Head written by hand.
 
-`hunyuan3d-mac`, `zimage-mac` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win` and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
+`hunyuan3d-mac`, `zimage-mac`, `trellis-3d` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win`, `trellis-3d` on a PC and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
 
 ## Your own big model and files
 
@@ -609,6 +628,19 @@ Ask for a third-person shooter (`third-person-shooter`), a sword duel (`third-pe
 - **Installing them.** **Models → Browse → Picture and 3D tools** installs each with one click: **Z-Image Turbo pictures** (about 34 GB), **Hunyuan3D 3D shapes** (about 11 GB), **Rigged characters** and **Blender**. Rigged characters' Head and its template come with Chimera, and it installs Blender and Hunyuan3D first when they aren't here. Blender is 5.2.5 from blender.org (about 1.3 GB); a Blender 5.0 or newer you have already is used instead: the one on your PATH when it's 5.0 or newer, else the newest you have. On a Mac with Apple silicon they run on its GPU; on a Windows or Linux PC the picture and 3D tools need an NVIDIA card (Blender doesn't). **Stop** keeps what was downloaded, and **Install** goes on from there. A rig Head of your own, one you built or changed, is left as it is.
 - **On a PC.** On Windows, and on Linux without `bubblewrap`, Chimera can't sandbox Heads, so they run only once you allow it: **Settings → Advanced → Heads → Run Heads without a sandbox**. On Linux, install `bubblewrap` instead (`sudo apt install bubblewrap`): Heads then run sandboxed, with the NVIDIA card passed in. If Blender can't start on Linux for a missing library, the install names it and its Ubuntu package; install that, then **Try again** checks it without downloading again.
 
+### Textured 3D models and scenes from a picture
+
+Two more rows in **Models → Browse → Picture and 3D tools** turn a picture into 3D with its materials:
+
+- **3D models with textures** (about 10 GB). Attach a picture of one object and write *"turn this into a 3D model with TRELLIS"*. TRELLIS.2 makes a GLB with its colours, metal, roughness and bumps, 20,000 triangles, standing on the ground. That takes about 4 minutes on a Mac Studio and wants about 16 GB of memory free meanwhile; on a PC, an NVIDIA card with 16 GB.
+- **3D scenes from a picture** (about 29 GB more). It rebuilds what a picture shows (a room, a street, a landscape) with each thing in it a model of its own, placed where the picture has it. It's a long job, 20 minutes to over an hour, and it also needs Blender and a model in Ollama that reads pictures (`qwen3.5:9b`, or any Qwen that does).
+
+Both work through [ComfyUI](https://github.com/Comfy-Org/ComfyUI), and you never see it: Chimera sets up a copy of its own, starts it for a job, and stops it three minutes after the last one, or sooner when something else needs the memory. A ComfyUI you use yourself is left alone. Model files it has already are shared instead of downloaded again.
+
+- **Which 3D tool gets the job.** With Hunyuan3D here too, *"a 3D model of this"* goes to the one with the better ratings, so a thumbs up on what you like settles it. Say *"with TRELLIS"* to pick this one. Hunyuan3D is quicker for bare shapes, and game models keep using it.
+- **Licences.** Each row says what installing it accepts. The one to know: MoGe-2, which measures the picture for a scene, is for non-commercial use only.
+- **Needs** macOS 14 or newer on a Mac.
+
 ### Editing a model by hand
 
 A 3D model in a chat has **Edit** beside **Full screen**: it opens in Chimera3D Studio over the chat, where you can turn it, resize it, cut away a stray floor, recolour it, thin it out and so on. Each time you **Save** there (⌘S), Chimera puts your version everywhere the model is used: the file in the chat's folder that its game loads (the game in the chat shows it at once), the 3D preview on the reply, and, when you tick it, the shelf's copy that later games get. **Put back the original** brings back the model as it was made, everywhere. The same **Edit** is on the shelf's models (Library → Shelf) and on models attached to a chat with a folder (Session → Files it's seen).
@@ -746,7 +778,7 @@ To use everything the host has (its engines, its Heads and the other computers' 
 
 In order, most common first:
 
-1. **Same version?** The version is beside the logo at the top left. If a computer shows an older one than you installed, open the new app once more; it replaces the old one.
+1. **Same version?** The version is beside the logo at the top left. If a computer shows an older one than you installed, open the new app once more; it replaces the old one (after asking, when the old one is in the middle of something).
 2. **macOS Local Network permission.** System Settings → Privacy & Security → **Local Network** → Chimera must be on, on every Mac. If Chimera isn't listed, quit it from Settings, open it again and say **Allow** to the prompt.
 3. **Same Wi-Fi, really?** Some routers put 2.4 GHz and 5 GHz on separate networks, or have a guest or isolated mode that stops devices talking to each other. From the other computer, open `http://<host's address>:7480/v1/ping` in a browser. The host's address is under **Settings → Network → Addresses** on the host. You should see `{"app":"chimera-hub"…}`. If that page doesn't load, it's the network, not Chimera. Try a different Wi-Fi, or join by typing the address and invite code (**Settings → Network → Join a network**).
 4. **Firewall.** See the warnings under [Setting up](#setting-up).
@@ -757,7 +789,7 @@ In order, most common first:
 <details>
 <summary><b>Chimera says Ollama isn't running</b></summary>
 
-Chimera needs Ollama open before a computer can connect. The **Network** tab shows Ollama's status and can open it for you. **Settings → Lending → Open Ollama when I connect** does it automatically.
+Chimera starts an Ollama of its own when none is running, so you should see this only when that's switched off (**Settings → Advanced → Ollama**), when it's told to use another address, or when Ollama won't start. **Network** then says why, and has a button to try again. Two usual causes: another program is using port 11434, or the models are on an external drive that macOS is asking you about (click **Allow**). Ollama's own log is `ollama/ollama.log` in Chimera's data folder.
 
 </details>
 
@@ -773,7 +805,7 @@ Only some models see pictures: in **Models**, a model that does says *sees pictu
 
 Ollama answers but can't start a model, so this computer would only fail the steps it was sent. Chimera checks by loading your smallest model for a moment whenever Ollama starts, and again when a step fails here. The message quotes Ollama's own error. The usual causes:
 
-- **An Ollama install that stopped half-way**, such as `llama-server binary not found`: install Ollama again.
+- **An Ollama install that stopped half-way**, such as `llama-server binary not found`: install that Ollama again, or remove it and Chimera uses its own.
 - **An NVIDIA driver update waiting for a restart**: restart the computer.
 
 Lending resumes by itself within a couple of minutes of Ollama working again.
@@ -818,7 +850,7 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 **Heads and the sandbox.**
 
 - A Head runs in a sandbox where Chimera can make one: macOS's `sandbox-exec`, or `bubblewrap` on Linux. It gets no network, your home folder hidden except its own folders, and writes only to a throwaway folder and its cache.
-- A Head that declares `"network": "localhost"` may talk to servers on your own computer, such as ComfyUI. **Known issue on macOS:** the sandbox rule for this doesn't yet stop such a Head from also reaching the internet and your local network. A fix has been tested but isn't in the app. On Linux a localhost Head gets the normal network. Only install localhost Heads you trust.
+- A Head that declares `"network": "localhost"` may talk to servers on your own computer, such as ComfyUI. On a Mac that's all it reaches: no internet and nothing else on your network. On Linux a localhost Head gets the normal network, so only install ones you trust there.
 - **Windows** has no sandbox Chimera trusts, so Heads are off there by default. **Settings → Heads → Run Heads without a sandbox on this computer** turns them on; then a Head runs with your normal permissions, so only install Heads you trust.
 
 **Phones.** With **Use Chimera from my phone** on, Chimera listens on port 7477 on every address of the computer, and only phones you paired with a code get past the pairing page. A paired phone can do what you can in Chimera's window, except what only works at the computer (quitting, the Finder, drives, making pairing codes). The traffic is plain http, so keep it to your own Wi-Fi. It's off by default, and off closes the port.
@@ -827,27 +859,52 @@ A chat's attached files go in a folder of its own, `~/Documents/Chimera/<chat ti
 
 **Limits today.**
 
-- Macs: Apple silicon only, macOS 13 or newer. Chimera's window is a local web page (in a Chrome or Edge app window, or your browser), not a native window.
+- Macs: Apple silicon only, macOS 13 or newer. The Ollama inside the app needs macOS 14; on 13, install Ollama's own app.
+- On Windows Chimera's window is still an app window of Edge or Chrome (or your browser), not one of its own.
 - The script checks and the picture check have mostly run on Macs. They haven't run on Linux, and no long task has been started from Windows. On scenes it hadn't been tuned on, the picture check caught 15 of 27 bad results and flagged 0 of 13 good ones, a small sample, so expect it to miss things.
 - Engines have been used on a few Macs and one Linux laptop, with InferSSD and llama.cpp's server, and lent between them. Attached files have only been used on one Mac. Turntables and GLBs have never been made on Linux. The picture, 3D, rig and Blender installs have been tried on a Mac; on a PC, only the 3D and rig ones have, on one Linux laptop with an NVIDIA card, and none on Windows. The chat page has only been checked in Chrome, and on a phone in Chrome made to act like one (an iPhone's sizes, touch and Safari's name) and on one real iPhone Duo, in Safari and from its home screen. The thumb controls, the sliding full-screen bar and the Duo games' sound have only been checked in Chrome.
 - Heads: one picture per message; long tasks don't call Heads yet.
-- Chimera downloads Ollama models, Blender and its own picture and 3D tools when you ask for them (**Models → Browse**). It finds and links other tools, such as ComfyUI, but doesn't install them.
+- Chimera downloads models, Blender and its picture and 3D tools, a ComfyUI of its own among them, when you ask for them (**Models → Browse**). It finds and links other tools you have, but doesn't install them.
 - Pages built from some skills load their library from jsDelivr when they open (three.js for the 3D ones, Matter.js for the physics sandbox, ECharts for charts), so those need the internet.
 - The library stores text (code, scripts, lessons), not generated meshes or images.
 
 ## Updating
 
-**Put the same version on all your computers** (1.2.0 now), the host first. **Every computer in a pool must run 0.6.1 or newer.** Above that, versions can mix, and each release's notes say which computers need it. As a rule, update the host first, because that's where routing lives, then the computers you chat from or start long tasks from; the others can wait. A device card shows a warning next to anyone on an older version.
+Put the same version on all your computers (1.3.0 now). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
-Opening a newer Chimera replaces the older one that's still running. To check it worked, look beside the logo at the top left: it shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
+### From one computer to all the others
+
+From 1.3.0 on, the computer that hosts your network can put a newer Chimera on the others. Nobody has to carry files around:
+
+1. **Give the host the update.** That's the `Chimera-update.zip` that comes with a build (or the `update` folder beside it), for every system at once. On a Mac, in Terminal:
+
+   ```bash
+   /Applications/Chimera.app/Contents/MacOS/chimera --add-update ~/Downloads/Chimera-update.zip
+   ```
+
+2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
+3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
+4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so.
+
+A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
+
+### By hand
+
+Opening a newer Chimera replaces the older one that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3.0, since it can't take updates yet: its row says to update it by hand once. Start with the host, because that's where work is matched to computers.
+
+To check that it worked, look beside the logo at the top left. It shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 
 ## For developers
 
-`build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_icons.py chimera_icon.png` (needs Pillow). The interface's pixel icons, lights and small animations (`app/web/icons.js`, part of `app/web/pixels.css` and `app/web/icons/px-*.png`) come from `app/packaging/make_pixels.py`.
+`app/build.sh` writes `Chimera.app`, `Chimera-mac.zip`, `Chimera-windows.zip` and `Chimera-linux.tar.gz` to `dist/`. It needs Go 1.24 or newer and, for the Mac app's window, Apple's command line tools. The first time, it downloads Ollama (191 MB) to put into the Mac app; `OLLAMA=no` leaves it out.
+
+**Updates of your own builds.** `chimera --update-key make <file>` makes a key, once. Keep that file safe and private: whoever has it can put programs on your computers. Then `UPDATE_KEY=<file> app/build.sh` puts its public half into the builds and also writes `dist/update/` and `Chimera-update.zip`, signed with it. The first build with a key goes on every computer by hand; after that they take each other's [updates](#updating).
+
+To rebuild the icons from `chimera_icon.png`, run `python3 app/packaging/make_icons.py chimera_icon.png` (needs Pillow). The interface's pixel icons, lights and small animations (`app/web/icons.js`, part of `app/web/pixels.css` and `app/web/icons/px-*.png`) come from `app/packaging/make_pixels.py`.
 
 | Folder | What's in it |
 |---|---|
-| [`app/`](../app/) | The app: one Go program, with its interface embedded. Start with [app/README.md](../app/README.md). |
+| [`app/`](../app/) | The app: one Go program with its interface embedded, and the small programs that draw its window on a Mac and on Linux (`app/window/`). Start with [app/README.md](../app/README.md). |
 | [`heads/`](../heads/) | Reference Heads and the [guide to making your own](../heads/MAKE-A-HEAD.md). |
 | [`hydra1/`](../hydra1/) | How long tasks and the helper model work. |
 | [`helper-model/`](../helper-model/) | Training, evaluation and results for Hydra 1.0. |

@@ -469,6 +469,7 @@ func (a *App) describePictures(ctx context.Context, engine, folder, words string
 	if len(pics) == 0 {
 		return nil
 	}
+	a.ollama.soon(ctx, func(string) {})
 	m, ok := a.describeModel()
 	if !ok {
 		return nil // no vision model here: the note says only facts come

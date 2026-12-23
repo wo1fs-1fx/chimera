@@ -88,6 +88,18 @@ func TestJobsGoAsSoonAsTheyreWritten(t *testing.T) {
 		t.Errorf("broken off: %s %v %+v", m.Status, got, m.Rounds)
 	}
 
+	// It asks for its brief's folder as it writes on, and its server dies: the question is over with it.
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "Downloads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	_, m = start(`use handover [{"name":"BREAK","task":"the lore","brief":"~/Downloads/brief.md"}]`)
+	if _, err := os.Stat(filepath.Join(home, "Downloads", "brief.md")); err == nil || m.Status != "error" || time.Since(t0) > 30*time.Second || len(a.gens.asking()) != 0 {
+		t.Errorf("broken off while it asked: %s after %s, the file: %v, questions: %v", m.Status, time.Since(t0), err, a.gens.asking())
+	}
+
 	// Stopped as it writes on: the same, and the jobs stop with it.
 	b.mu.Lock()
 	b.gate["a"], b.gate["b"] = make(chan struct{}), make(chan struct{})

@@ -29,7 +29,7 @@ func (a *App) routes() http.Handler {
 // guard, and paired phones get them through the phone listener's guard (phone.go).
 func (a *App) handler() http.Handler {
 	a.muxOnce.Do(func() { a.mux = a.buildRoutes() })
-	return a.mux
+	return a.live.pokes(a.updates.doorway(a.mux))
 }
 
 func (a *App) buildRoutes() *http.ServeMux {
@@ -50,9 +50,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, a.ping())
 	})
 	mux.HandleFunc("GET /api/work", a.handleWork) // what Chimera is in the middle of (work.go)
-	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]bool{"shown": a.showWindow()})
-	})
+	mux.HandleFunc("POST /api/show", a.handleShow)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.buildState())
 	})
@@ -79,13 +77,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
-	mux.HandleFunc("POST /api/ollama/start", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.ollama.Start(30 * time.Second); err != nil {
-			writeErr(w, 409, err.Error())
-			return
-		}
-		writeJSON(w, 200, map[string]bool{"ok": true})
-	})
+	a.ollamaRoutes(mux) // Ollama started, or downloaded first (ollama_builtin.go)
 	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
@@ -225,6 +217,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.driveRoutes(mux)
 	a.cableRoutes(mux)
 	a.memoryRoutes(mux)
+	a.pageSettingsRoutes(mux) // what the page remembers (page_settings.go)
 	a.skillRoutes(mux)
 	a.ollamaToolRoutes(mux) // tools offered to a model in Ollama (ollama_tools_offer.go)
 	a.styleRoutes(mux)
@@ -232,8 +225,14 @@ func (a *App) buildRoutes() *http.ServeMux {
 	a.shelfRoutes(mux)
 	a.assetToolRoutes(mux)
 	a.edit3dRoutes(mux)
+	a.windowRoutes(mux)
 	a.vmcRoutes(mux) // a chat's visual memory (vmc_chat.go)
 	a.permitRoutes(mux)
+	a.commandRoutes(mux)
+	a.appsRoutes(mux)
+	a.filesRoutes(mux)
+	a.reminderRoutes(mux)
+	a.askPictureRoutes(mux)
 
 	mux.HandleFunc("POST /api/open-folder", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -277,7 +276,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 				return
 			}
 		}
-		openFolder(dir)
+		a.openFolder(dir)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	a.fileRoutes(mux)
@@ -297,6 +296,8 @@ func (a *App) buildRoutes() *http.ServeMux {
 		}()
 	})
 	a.phoneRoutes(mux)
+	a.liveRoutes(mux)
+	a.updateAppRoutes(mux) // newer Chimeras for this computer and its network (update_api.go)
 	return mux
 }
 
@@ -310,6 +311,9 @@ func (a *App) guard(next http.Handler) http.Handler {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if !strings.HasPrefix(r.URL.Path, "/preview/") { // no other page may lay this one unseen under a person's click (a question's Allow)
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Header.Get("X-Chimera") != "1" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -318,7 +322,13 @@ func (a *App) guard(next http.Handler) http.Handler {
 	})
 }
 
+// handleStream sends the whole state with every change: to a page of an older build. Today's asks for
+// what changed (live.go).
 func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.Query(); q.Has("live") || q.Has("rest") {
+		a.handleLive(w, r)
+		return
+	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unsupported")
@@ -327,7 +337,7 @@ func (a *App) handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(200)
-	if !onPhonePreview(r) { // a window on this computer (leftAlone stays for one)
+	if phoneOf(r) == nil { // a window on this computer (leftAlone stays for one)
 		a.windows.Add(1)
 		defer a.windows.Add(-1)
 	}
@@ -519,8 +529,8 @@ func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "which model?")
 		return
 	}
-	if !a.ollama.Running() {
-		writeErr(w, 409, "Ollama isn't running")
+	if err := a.ollama.wake(r.Context()); err != nil {
+		writeErr(w, 409, offWords(err, "Ollama isn't running"))
 		return
 	}
 	fl, _ := w.(http.Flusher)
@@ -561,8 +571,8 @@ func (a *App) handleRemoveModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "which model?")
 		return
 	}
-	if !a.ollama.Running() {
-		writeErr(w, 409, "Ollama isn't running, so nothing can be removed now.")
+	if err := a.ollama.wake(r.Context()); err != nil {
+		writeErr(w, 409, offWords(err, "Ollama isn't running, so nothing can be removed now."))
 		return
 	}
 	var have ModelInfo

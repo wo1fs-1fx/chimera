@@ -187,9 +187,18 @@ func TestPairingAPhone(t *testing.T) {
 		{"POST", "/api/open-folder", "opens a window on the Mac"},
 		{"POST", "/api/docs/open", "opens a window on the Mac"},
 		{"POST", "/api/show", "opens a window on the Mac"},
+		{"POST", "/api/updates/send", "updated from the computer itself"},
+		{"POST", "/api/updates/install", "updated from the computer itself"},
+		{"GET", "/api/window", "on the computer itself"},
+		{"GET", "/api/window/line", "on the computer itself"},
+		{"POST", "/api/window/answer", "on the computer itself"},
 		{"POST", "/api/sessions/abc/open-page", "opens a window on the Mac"},
 		{"POST", "/api/drives/eject", "Drives"},
+		{"POST", "/api/live/take", "own window on the Mac"},
+		{"POST", "/api/apps/chimeranode", "set on the Mac itself"},
 		{"GET", "/api/phone", "paired from the Mac"}, // it holds the code
+		{"GET", "/api/page-settings", "keeps its own"},
+		{"PUT", "/api/page-settings", "keeps its own"},
 		{"POST", "/api/phone/code", "paired from the Mac"},
 		{"DELETE", "/api/phone/devices/x", "paired from the Mac"},
 	} {

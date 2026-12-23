@@ -21,3 +21,6 @@ func memInUse() int {
 	}
 	return parseMeminfo(string(b))
 }
+
+// procs is what asks about running programs, for one look.
+func procs() func(pid int) (ppid int, name string, ok bool) { return procOf }

@@ -218,7 +218,16 @@ print("average:", averge(numbers))
 print("average:", average(numbers))
 >>>>>>> END"""
 MISS_EDIT = "<<<<<<< FIND\nthis line is in no script\n=======\nfill = 1\n>>>>>>> END"
-mends, plans, combines = {}, {}, {}  # calls so far of each job, per goal marker
+mends, combines = {}, {}  # calls so far of each job, per goal marker
+
+
+def later_plans(mark):
+    """How many later plans this goal has been asked for, this one too. Either computer may plan any round, so the
+    stand-ins count together, in a file beside their logs."""
+    path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "later-plans-" + mark)
+    with open(path, "a") as f:
+        f.write(".")
+    return os.path.getsize(path)
 
 
 def marker(user):
@@ -335,11 +344,8 @@ def reply(model, job, body):
         mark = marker(user)
         if mark == "BLENDERGONE" and later_plan(mark, user):
             return "I would rather not plan this one."
-        if mark == "BLENDERGONE3" and later_plan(mark, user):
-            with lock:
-                plans[mark] = plans.get(mark, 0) + 1
-                if plans[mark] > 1:
-                    return "I would rather not plan this one."
+        if mark == "BLENDERGONE3" and later_plan(mark, user) and later_plans(mark) > 1:
+            return "I would rather not plan this one."
         if mark:
             return json.dumps(studio_plan(mark, user))
         return json.dumps(PLAN)

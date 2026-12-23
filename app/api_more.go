@@ -347,6 +347,7 @@ func (a *App) handleLibraryAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apiStatus(err, 502), friendlyNetErr(err, "the hub"))
 		return
 	}
+	a.changed(revLibrary)
 	writeJSON(w, 200, e)
 }
 
@@ -371,6 +372,7 @@ func (a *App) handleLibraryReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signal1(a.node.beatNow) // refresh the library counts
+	a.changed(revLibrary)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
 }
@@ -448,8 +450,8 @@ func (a *App) handleBenchmark(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "which model?")
 		return
 	}
-	if !a.ollama.Running() {
-		writeErr(w, 409, "Ollama isn't running")
+	if err := a.ollama.wake(r.Context()); err != nil {
+		writeErr(w, 409, offWords(err, "Ollama isn't running"))
 		return
 	}
 	// Typing starts no engine while the model is timed here, and one typing started gives way.

@@ -113,6 +113,8 @@ type pluginProbe struct {
 	Sandbox struct {
 		Read []string `json:"read"`
 	} `json:"sandbox"`
+	// ComfyUI: it can run on Chimera's own ComfyUI, which is started for its runs (comfy.go).
+	ComfyUI bool `json:"comfyui"`
 }
 
 type installedPlugin struct {
@@ -126,6 +128,7 @@ type installedPlugin struct {
 	// wasn't answering, or not yet checked, or it stopped or started answering meanwhile;
 	// probeNow), so a probe that failed may have failed only for want of it.
 	noOllama bool
+	fails    int // how many probes in a row said it can't run here
 }
 
 // failedWithoutOllama says whether the Head's last probe said it can't run here while
@@ -293,7 +296,9 @@ func (t *ToolScanner) interpreter(m PluginManifest) (string, []string) {
 	return "", nil
 }
 
-func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
+// scanPlugins finds the plugins here and asks those whose turn it is whether they can run; with came,
+// something one may have waited for is here now, so those that couldn't are asked too.
+func (t *ToolScanner) scanPlugins(came bool) map[string]*installedPlugin {
 	found := map[string]*installedPlugin{}
 	sandbox := canSandbox()
 	for _, dir := range pluginDirs(t.app.dataDir) {
@@ -314,11 +319,17 @@ func (t *ToolScanner) scanPlugins() map[string]*installedPlugin {
 		// itself, the first probes run before it answers, and a Head that needs it
 		// (room-3d asks it for a vision model) would wait up to 10 minutes for the next.
 		awaited := old != nil && old.failedWithoutOllama() && t.ollamaAnswering()
-		if old != nil && old.Dir == dir && old.modTime.Equal(mod) && time.Since(old.probedAt) < pluginProbeEvery && !awaited {
-			p.Probe, p.Err, p.probedAt, p.noOllama = old.Probe, old.Err, old.probedAt, old.noOllama
+		same := old != nil && old.Dir == dir && old.modTime.Equal(mod)
+		if same && time.Since(old.probedAt) < t.probeKept(old) && !awaited && (old.Probe.Have || !came) {
+			p.Probe, p.Err, p.probedAt, p.noOllama, p.fails = old.Probe, old.Err, old.probedAt, old.noOllama, old.fails
 		} else {
 			t.probeNow(p)
+			if same && !p.Probe.Have {
+				p.fails += old.fails
+			}
 			switch {
+			case same && p.Err == old.Err && p.Probe.Have == old.Probe.Have && slices.Equal(p.Probe.Missing, old.Probe.Missing):
+				// said already
 			case p.Err != "":
 				log.Printf("plugins: %s: %s", m.ID, p.Err)
 			case !p.Probe.Have:
@@ -343,6 +354,9 @@ func (t *ToolScanner) probeNow(p *installedPlugin) {
 	p.probedAt = time.Now()
 	after := t.ollamaUpSince()
 	p.noOllama = before.IsZero() || !after.Equal(before)
+	if !p.Probe.Have {
+		p.fails = 1
+	}
 }
 
 func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {
@@ -356,7 +370,7 @@ func (t *ToolScanner) probePlugin(p *installedPlugin) (pluginProbe, string) {
 	args := append(append([]string{}, lead...), filepath.Join(p.Dir, p.Manifest.Entry), "--probe")
 	cmd := exec.CommandContext(ctx, interp, args...)
 	cmd.Dir = p.Dir
-	cmd.Env = pluginEnv(p.Manifest, "", "", t.Path("blender"), "")
+	cmd.Env = append(append(pluginEnv(p.Manifest, "", "", t.Path("blender"), ""), t.app.ollamaFor(p.Manifest)...), comfyProbeEnv()...)
 	hideWindow(cmd)
 	out, _ := cmd.Output() // a probe exits 3 when the plugin can't run here; its JSON says why
 	if err := json.Unmarshal(lastJSONLine(out), &pr); err != nil {
@@ -529,7 +543,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		return pluginRunResult{Error: why}
 	}
 	if p.needsRoom() {
-		a.engines.GiveWay(ctx, headRoom, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
+		a.engines.GiveWay(keepComfy(ctx, p), headRoom, func(s string) { // an engine another computer's step left idle stops first (engine_giveway.go)
 			if progress != nil {
 				progress(s, -1)
 			}
@@ -549,6 +563,11 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 			})
 		}
 	}
+	comfy, why := a.comfyFor(ctx, p, progress) // Chimera's own ComfyUI, for a Head that works through it (comfy.go)
+	if why != "" {
+		return pluginRunResult{Error: why, Retryable: true, Cancelled: ctx.Err() != nil}
+	}
+	defer comfy.done()
 	interp, lead := a.tools.interpreter(p.Manifest)
 	if interp == "" {
 		return pluginRunResult{Error: name + " has no Python 3 to run the " + id + " plugin.", Retryable: true}
@@ -591,6 +610,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		if p.Manifest.Network == "local-ports" {
 			nw.Only = append([]int{port}, p.Manifest.LocalPorts...)
 		}
+		a.comfyPorts(p, comfy, &nw)
 	}
 	// Chimera's own data folder (its network token, chats, the hub's ledger) is hidden from the
 	// plugin wherever it lives, apart from the step's run folder and the plugin's cache inside it.
@@ -613,6 +633,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if port > 0 {
 		cmd.Env = append(cmd.Env, "CHIMERA_PORT="+strconv.Itoa(port))
 	}
+	cmd.Env = append(append(cmd.Env, a.ollamaFor(p.Manifest)...), comfy.env()...)
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout limitedBuffer
 	stdout.max = pluginOutMax
@@ -629,6 +650,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	if err := cmd.Start(); err != nil {
 		return pluginRunResult{Error: "Couldn't start the plugin: " + err.Error(), Retryable: true}
 	}
+	watch := startWatchdog(cmd, "") // it can't outlive Chimera
 	var errTail bytes.Buffer
 	sc := bufio.NewScanner(stderr)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -657,6 +679,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	}
 	werr := cmd.Wait()
 	killGroup(cmd) // nothing the plugin started keeps running (or changes its output) after this
+	watch.stop()
 	res := pluginRunResult{Seconds: round1(time.Since(start).Seconds())}
 	switch {
 	case ctx.Err() != nil:
@@ -684,6 +707,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		}
 		res.Error = msg
 		res.Retryable = po.Retryable || code == 3 || (jerr != nil && code != 2)
+		comfy.explain(&res)
 		return res
 	}
 	res.Summary = strings.TrimSpace(po.Summary)
@@ -988,24 +1012,32 @@ func (nw pluginNet) netRules() string {
 	}
 	var b strings.Builder
 	b.WriteString("\n(deny network*)")
+	// What it may call is told apart from what it may listen on: a rule for the near end of a
+	// connection ("local ip") also holds for one going out, wherever that one goes, so given for
+	// everything it let a Head on the internet.
 	if len(nw.Only) == 0 { // servers on this computer only; the internet stays off
-		b.WriteString("\n(allow network* (remote ip \"localhost:*\"))\n(allow network* (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))")
+		b.WriteString("\n(allow network-outbound (remote ip \"localhost:*\"))\n(allow network-bind network-inbound (local ip \"localhost:*\"))\n(allow network* (remote unix-socket))")
 	} else {
 		// The run's own port: its servers listen there and it talks to them. The others:
 		// servers it talks to, never listens on.
-		fmt.Fprintf(&b, "\n(allow network* (local ip \"localhost:%d\") (remote ip \"localhost:%d\"))", nw.Only[0], nw.Only[0])
+		fmt.Fprintf(&b, "\n(allow network-bind network-inbound (local ip \"localhost:%d\"))\n(allow network-outbound (remote ip \"localhost:%d\"))", nw.Only[0], nw.Only[0])
 		seen := map[int]bool{nw.Only[0]: true}
 		for _, p := range nw.Only[1:] {
 			if !seen[p] {
 				seen[p] = true
-				fmt.Fprintf(&b, "\n(allow network* (remote ip \"localhost:%d\"))", p)
+				fmt.Fprintf(&b, "\n(allow network-outbound (remote ip \"localhost:%d\"))", p)
 			}
 		}
 	}
 	if len(nw.Deny) > 0 {
-		b.WriteString("\n(deny network*")
+		// (By the same operations as above: a rule for network* gives way to one for a kind of it.)
+		b.WriteString("\n(deny network-outbound")
 		for _, p := range nw.Deny {
-			fmt.Fprintf(&b, " (remote ip \"localhost:%d\") (local ip \"localhost:%d\")", p, p)
+			fmt.Fprintf(&b, " (remote ip \"localhost:%d\")", p)
+		}
+		b.WriteString(")\n(deny network-bind network-inbound")
+		for _, p := range nw.Deny {
+			fmt.Fprintf(&b, " (local ip \"localhost:%d\")", p)
 		}
 		b.WriteString(")")
 	}

@@ -224,6 +224,9 @@ func (c *CableManager) Start() {
 
 // Kick has the next look come now.
 func (c *CableManager) Kick() {
+	if c == nil {
+		return
+	}
 	select {
 	case c.kick <- struct{}{}:
 	default:
@@ -231,8 +234,6 @@ func (c *CableManager) Kick() {
 }
 
 func (c *CableManager) loop() {
-	t := time.NewTicker(5 * time.Second)
-	defer t.Stop()
 	for {
 		c.mu.Lock()
 		stop := c.stopping
@@ -242,7 +243,7 @@ func (c *CableManager) loop() {
 		}
 		c.tick()
 		select {
-		case <-t.C:
+		case <-time.After(c.rest()): // pace.go
 		case <-c.kick:
 		}
 	}
@@ -654,8 +655,7 @@ type layerServer struct {
 	port                  int
 	holdsGB               float64
 	cmd                   *exec.Cmd
-	watch                 *exec.Cmd
-	pipe                  *os.File
+	watch                 *childWatch
 	exited                chan struct{}
 	ping                  time.Time
 	started               time.Time
@@ -702,6 +702,7 @@ func (c *CableManager) startLayers(ctx context.Context, ip, host, hostName, mode
 	if c.app.ollama != nil {
 		c.app.unloadIdleOllama(ctx) // the layers need its memory: Ollama's idle models go
 	}
+	c.app.comfy.LetGo(nil) // and Chimera's own ComfyUI, if it's idle
 	port := pairLayersPort
 	if ln, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(port))); err == nil {
 		ln.Close()
@@ -730,14 +731,14 @@ func (c *CableManager) startLayers(ctx context.Context, ip, host, hostName, mode
 		return 0, fmt.Errorf("couldn't start the layer server: %v", err)
 	}
 	exited := make(chan struct{})
-	watch, pipe := startWatchdog(cmd.Process.Pid)
+	watch := startWatchdog(cmd, "")
 	go func() {
 		_ = cmd.Wait()
 		logf.Close()
 		close(exited)
 	}()
 	ls = &layerServer{host: host, hostName: hostName, model: model, ip: ip, port: port, holdsGB: holdsGB, cmd: cmd,
-		watch: watch, pipe: pipe, exited: exited, ping: time.Now(), started: started}
+		watch: watch, exited: exited, ping: time.Now(), started: started}
 	// Ready once it takes a connection on the cable.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
@@ -773,13 +774,7 @@ func stopLayerProc(ls *layerServer) {
 	if ls == nil || ls.cmd == nil {
 		return
 	}
-	if ls.watch != nil && ls.watch.Process != nil {
-		_ = ls.watch.Process.Kill()
-		_ = ls.watch.Wait()
-	}
-	if ls.pipe != nil {
-		ls.pipe.Close()
-	}
+	ls.watch.stop()
 	_ = interruptGroup(ls.cmd)
 	select {
 	case <-ls.exited:
@@ -857,6 +852,7 @@ func (c *CableManager) Holding() string {
 
 // Stop ends the listeners, the layer server and the pairs' links (Chimera is quitting).
 func (c *CableManager) Stop() {
+	defer c.Kick() // its loop ends too
 	c.mu.Lock()
 	c.stopping = true
 	ls := c.layers

@@ -250,7 +250,11 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}))
 				case f[1] == "handover" && len(since) < 4: // "use handover <JSON>": in one turn a brief, the jobs, and a long file of its own; then wait
 					if len(since) == 0 {
-						calls = append(calls, one("write_file", map[string]any{"path": "brief.md", "content": "Two towers.\n"}),
+						brief := "brief.md"
+						if _, past, ok := strings.Cut(arg, `"brief":"`); ok { // it goes elsewhere: "use handover [{…,"brief":"~/Downloads/brief.md"}]"
+							brief, _, _ = strings.Cut(past, `"`)
+						}
+						calls = append(calls, one("write_file", map[string]any{"path": brief, "content": "Two towers.\n"}),
 							one("start_jobs", map[string]any{"jobs": json.RawMessage(arg)}), one("write_file", map[string]any{"path": "site.css", "content": "a{}\n"}))
 						pause = 1500 * time.Millisecond
 					} else {

@@ -51,13 +51,22 @@ func main() {
 	if len(args) > 0 && args[0] == "vmc" {
 		os.Exit(runVMCCLI(args[1:], os.Stdout, os.Stderr))
 	}
+	// chimera --add-update, --update-key, --finish-update ...: updates of Chimera itself (update_cli.go)
+	if code, ok := runUpdateCLI(args, os.Stdout, os.Stderr); ok {
+		os.Exit(code)
+	}
+	// chimera --in-fence ...: the inner side of a command's fence on Linux (command_net.go)
+	if len(args) > 0 && args[0] == "--in-fence" {
+		os.Exit(runInFence(args[1:]))
+	}
 	flags := flag.NewFlagSet("chimera", flag.ExitOnError)
+	updateFlags(flags)
 	uiPort := flags.Int("ui-port", defaultUIPort, "port for the local interface (127.0.0.1 only)")
 	dataDir := flags.String("data-dir", "", "folder for settings, chats and logs")
 	noOpen := flags.Bool("no-open", false, "don't open the interface on start")
 	hubOnly := flags.Bool("hub-only", false, "run only a network hub, with no interface")
 	hubPort := flags.Int("hub-port", 0, fmt.Sprintf("port for hosting a hub (default %d)", defaultHubPort))
-	ollamaURL := flags.String("ollama", "", "Ollama address (default $OLLAMA_HOST or http://127.0.0.1:11434)")
+	ollamaURL := flags.String("ollama", "", "Ollama address (default $OLLAMA_HOST or http://127.0.0.1:11434); with it, Chimera never starts an Ollama of its own")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	pluginTest := flags.String("plugin-test", "", "run the plugin in this folder once, the way the network does (input JSON on stdin), and exit")
 	pluginOut := flags.String("plugin-out", "", "with --plugin-test: where to save the files it makes (default ./plugin-test-out)")
@@ -74,6 +83,7 @@ func main() {
 	checkSkill := flags.String("check-skill", "", "test a skill's folder the way Chimera does before offering it (its pages in a hidden Chrome, with their tests), print what happened, and exit")
 	playPageFlag := flags.String("play-page", "", "play a page (an .html file, or a reply saved as Markdown) the way Chimera plays the page in a chat's reply, print what broke, and exit")
 	walkSiteFlag := flags.String("walk-site", "", "walk through a folder's pages (or one page) the way a model's check_site does, print what's wrong with them, and exit")
+	tryApp := flags.String("try-app", "", "call an app's tool once as a model does, with its questions in the terminal, and exit: an app's id or a folder with a card.json, then the call's JSON; new files go in the folder you're in")
 	shellKind := flags.String("shell", "", "for Chimera's own window program: it starts this one with its standard input and output held, and is told where the interface is (shell.go)")
 	again := flags.Bool("again", false, "with --shell: this start takes the place of one that stopped by itself, and goes on as it was")
 	_ = flags.Parse(args)
@@ -138,6 +148,9 @@ func main() {
 	if *turntable != "" {
 		os.Exit(runTurntableCLI(dir, *turntable))
 	}
+	if *tryApp != "" {
+		os.Exit(runTryAppCLI(dir, *tryApp, flags.Args()))
+	}
 	if *drivesList {
 		os.Exit(runDrivesCLI(dir))
 	}
@@ -189,8 +202,9 @@ func main() {
 		var shown struct {
 			Shown bool `json:"shown"`
 		}
-		if localCall(ctx, other.Port, http.MethodPost, "/api/show", nil, &shown) != nil || !shown.Shown {
-			openURL(fmt.Sprintf("http://127.0.0.1:%d/", other.Port), loadConfig(dir).AppWindow)
+		click := map[string]string{"token": clickToken()}
+		if localCall(ctx, other.Port, http.MethodPost, "/api/show", click, &shown) != nil || !shown.Shown {
+			openChimera(dir, other.Port, loadConfig(dir).AppWindow)
 		}
 		return
 	}
@@ -222,13 +236,18 @@ func main() {
 	log.Printf("Interface ready at %s", url)
 	app.noteRunning()
 	go app.followShell()
+	go app.putDesktopEntry(false) // on Linux: its entry among the apps (linux_desktop.go)
 	switch {
 	case line != nil:
-		line.say(shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords(), Hidden: resume != nil && resume.Hidden})
-	case !*noOpen:
+		ready := shellSays{Type: "ready", Port: port, PID: os.Getpid(), Version: Version, Built: builtWords()}
+		if resume != nil {
+			ready.Hidden, ready.Behind, ready.Full = resume.Hidden, resume.Behind, resume.Full
+		}
+		line.say(ready)
+	case !*noOpen && (resume == nil || resume.Why != "update"): // after an update the window it had is still there
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			openURL(url, app.config().AppWindow)
+			openChimera(dir, port, app.config().AppWindow)
 		}()
 	}
 

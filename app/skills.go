@@ -125,9 +125,13 @@ type SkillStore struct {
 	st       skillState
 	cache    []*Skill
 	cacheAt  time.Time
+	reads    map[string]*skillRead // each folder as it was last read (skills_cache.go)
 	checking map[string]bool
 	queued   map[string]bool
 	queue    chan string
+	tried    string                  // of those that couldn't be tested, the one tried again first, and
+	waiting  []string                // the others (skills_due.go)
+	test     func(string) SkillCheck // stands in for checkSkillDir in tests
 }
 
 func NewSkillStore(app *App, dataDir string) *SkillStore {
@@ -146,6 +150,7 @@ func (s *SkillStore) saveLocked() {
 	}
 	_ = os.MkdirAll(filepath.Dir(s.path), 0o755)
 	_ = writeSaved(s.path, b, 0o644)
+	s.app.changed(revSkills)
 }
 
 // ---------- SKILL.md ----------
@@ -293,7 +298,11 @@ func unquoteYAML(v string) string {
 
 // readSkillDir reads a skill's folder: its SKILL.md and the list of its files (hidden
 // files and links left out), with a hash of all of it.
-func readSkillDir(dir string) (*Skill, error) {
+func readSkillDir(dir string) (*Skill, error) { return readSkillDirMarked(dir, nil) }
+
+// readSkillDirMarked is readSkillDir, telling mark (when given) each file and folder it reads as
+// it is just before (skills_cache.go).
+func readSkillDirMarked(dir string, mark func(p string, fi fs.FileInfo)) (*Skill, error) {
 	md, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		return nil, errors.New("it has no SKILL.md")
@@ -325,7 +334,7 @@ func readSkillDir(dir string) (*Skill, error) {
 	} else if name != filepath.Base(dir) {
 		sk.Problem = fmt.Sprintf("its SKILL.md names it %q, but its folder is %q", name, filepath.Base(dir))
 	}
-	files, hash, ferr := skillFiles(os.DirFS(dir))
+	files, hash, ferr := skillFilesMarked(os.DirFS(dir), mark)
 	sk.Files, sk.Hash = files, hash
 	if ferr != nil && sk.Problem == "" {
 		sk.Problem = ferr.Error()
@@ -337,7 +346,9 @@ func readSkillDir(dir string) (*Skill, error) {
 }
 
 // skillFiles lists a skill's files (regular, not hidden) and hashes their paths and bytes.
-func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
+func skillFiles(fsys fs.FS) ([]SkillFile, string, error) { return skillFilesMarked(fsys, nil) }
+
+func skillFilesMarked(fsys fs.FS, mark func(p string, fi fs.FileInfo)) ([]SkillFile, string, error) {
 	var files []SkillFile
 	var problem error
 	h := sha256.New()
@@ -350,6 +361,11 @@ func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if mark != nil && d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				mark(p, info)
+			}
 		}
 		if d.IsDir() || !d.Type().IsRegular() {
 			return nil
@@ -366,6 +382,9 @@ func skillFiles(fsys fs.FS) ([]SkillFile, string, error) {
 		}
 		if info.Size() > skillFileMax && p != "SKILL.md" && problem == nil {
 			problem = fmt.Errorf("%s is %s, over the %s a skill's file may be", p, humanBytes(info.Size()), humanBytes(skillFileMax))
+		}
+		if mark != nil {
+			mark(p, info)
 		}
 		files = append(files, SkillFile{Path: p, Bytes: info.Size()})
 		f, err := fsys.Open(p)
@@ -529,16 +548,20 @@ func (s *SkillStore) listLocked() []Skill {
 	if s.cache == nil || time.Since(s.cacheAt) > skillListFresh {
 		s.cache = nil
 		entries, _ := os.ReadDir(s.dir)
+		reads := map[string]*skillRead{}
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
-			sk, err := readSkillDir(filepath.Join(s.dir, e.Name()))
+			dir := filepath.Join(s.dir, e.Name())
+			r, err := s.readSkill(dir)
 			if err != nil {
 				continue // a folder without SKILL.md isn't a skill
 			}
-			s.cache = append(s.cache, sk)
+			reads[dir] = r
+			s.cache = append(s.cache, r.sk)
 		}
+		s.reads = reads
 		sort.Slice(s.cache, func(i, j int) bool { return s.cache[i].Name < s.cache[j].Name })
 		s.cacheAt = time.Now()
 	}
@@ -914,6 +937,7 @@ func (s *SkillStore) queueLocked(name string) {
 	case s.queue <- name:
 		s.queued[name] = true
 		s.cache = nil
+		s.app.changed(revSkills)
 	default:
 	}
 }
@@ -922,24 +946,22 @@ func (s *SkillStore) queueLocked(name string) {
 func (s *SkillStore) checkLoop(startDelay time.Duration) {
 	go func() {
 		time.Sleep(startDelay)
-		for _, sk := range s.List() {
-			if sk.Problem == "" && (sk.Check == nil || sk.Check.Hash != sk.Hash || sk.Check.Status == "untested") {
-				s.QueueCheck(sk.Name)
-			}
-		}
+		s.queueDue() // skills_due.go
 	}()
 	for name := range s.queue {
 		s.mu.Lock()
 		delete(s.queued, name)
 		s.checking[name] = true
 		s.mu.Unlock()
+		s.app.changed(revSkills)
 		if s.app != nil {
 			s.app.notify()
 		}
-		s.runCheck(name)
+		s.wentThrough(name, s.runCheck(name))
 		s.mu.Lock()
 		delete(s.checking, name)
 		s.mu.Unlock()
+		s.app.changed(revSkills)
 		if s.app != nil {
 			s.app.notify()
 		}
@@ -952,11 +974,10 @@ func (s *SkillStore) runCheck(name string) *SkillCheck {
 	if !ok || sk.Problem != "" {
 		return nil
 	}
-	var previews *previewStore
-	if s.app != nil {
-		previews = &s.app.previews
+	c := s.testDir(sk.Dir)
+	if s.app != nil && s.app.vmcChatQuitting() {
+		return nil // its Chrome was stopped with Chimera: it's tested at the next start
 	}
-	c := checkSkillDir(previews, sk.Dir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Keep it only if the skill didn't change while it was tested.

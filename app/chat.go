@@ -141,6 +141,7 @@ type GenManager struct {
 	// between its replies.
 	jobsMu   sync.Mutex
 	chatJobs map[string]*engineJobs
+	starts   sync.Map // the chats a message is being started in (one_start.go)
 }
 
 func NewGenManager(app *App) *GenManager {
@@ -275,11 +276,16 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	store := g.app.sessions
+	started, mine := g.oneStart(req.SessionID)
+	defer started()
 	var sess *Session
 	if req.SessionID != "" {
 		if s, err := store.Get(req.SessionID); err == nil {
 			sess = s
 		}
+	}
+	if !mine {
+		return nil, startedMeanwhile(sess)
 	}
 	// A chat with its visual memory on starts one message at a time, which waits for the snap of its last
 	// reply first, so this message's brief has that round, and is read again after it, as the snap saved its
@@ -473,6 +479,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
 			run.Wrote = modelWrote(sess.Messages)
 			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
+			run.ReadPast = readPast(sess.Messages)        // and here too
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
 			run.Permits = &permits{app: g.app, gen: gen, chat: sess.ID}
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
@@ -653,9 +660,6 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
-	if err := g.briefSave(sess, keptN, folderRead); err != nil {
-		return nil, err
-	}
 	gen.skills, gen.skillNames = skills, user.Skills
 	if len(gen.skillNames) == 0 && !toEngine {
 		gen.skillNames = chatSkills(sess) // a page written again later in the chat: its room, its characters
@@ -663,9 +667,17 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if user.By == byChimera {
 		gen.minRoom = skillRoom(sess.Messages) // writing again after Chimera's message
 	}
+	// Known as being written before the chat is saved: another window reads the chat the moment it's
+	// saved (revs.go), and a reply nobody is writing reads as one Chimera was closed on.
 	g.mu.Lock()
 	g.gens[gen.id] = gen
 	g.mu.Unlock()
+	if err := g.briefSave(sess, keptN, folderRead); err != nil {
+		g.mu.Lock()
+		delete(g.gens, gen.id)
+		g.mu.Unlock()
+		return nil, err
+	}
 	// The pictures themselves go to an engine that sees, in a chat that started seeing (its
 	// note says so), in place of a vision model's lines: the same switch (describe).
 	var prep *attachPrep
@@ -690,7 +702,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			gen.cancelFn = cancel
 		}
 		gen.mu.Unlock()
-		g.app.engines.StopAllTyped(ctx, func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }, here)
+		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
+		g.app.engines.StopAllTyped(ctx, say, here)
+		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
+			g.app.ollama.soon(ctx, say)
+		}
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
@@ -1022,7 +1038,7 @@ func (g *GenManager) savePartial(gen *generation, saved int) int {
 	if n == saved {
 		return saved
 	}
-	_, err := g.app.sessions.Update(gen.sessionID, func(s *Session) {
+	_, err := g.app.sessions.UpdateQuietly(gen.sessionID, func(s *Session) {
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.GenID == gen.id && m.Status == "pending" {
 				m.Content, m.Thinking, m.Rounds = content, thinking, rounds
@@ -1550,13 +1566,16 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if final.Type == "done" && !asked && ctx.Err() == nil {
 		content, _, _ := gen.Snapshot()
 		if page, ok := pageInReply(content); ok && (runsCode(page) || fenceInPage(content, page)) {
-			folder, held := "", false
+			folder, read := "", []SessionMessage{{Rounds: gen.Rounds()}} // what this reply read with its tools, and the chat before it
 			if s, err := g.app.sessions.Get(gen.sessionID); err == nil {
-				folder, held = s.Folder, readTheWeb(s.Messages) // a chat that read the web: played off the internet (web_guard.go)
+				folder, read = s.Folder, append(read, s.Messages...)
 			}
-			held = held || readTheWeb([]SessionMessage{{Rounds: gen.Rounds()}}) // or this reply did, with its tools
+			web, past := readTheWeb(read), readPast(read) // played off the internet then (web_guard.go)
 			gen.emit(genEvent{Type: "status", Reason: "Playing the page it wrote in a hidden Chrome…"})
-			pc := playPage(ctx, page, folder, held)
+			pc := playPage(ctx, page, folder, web || past)
+			if past && !web {
+				pc.HeldFor = "files"
+			}
 			if fenceInPage(content, page) && pc.Why == "" {
 				pc.OK, pc.Problems = false, append([]string{fenceInPageProblem(page)}, pc.Problems...)
 			}

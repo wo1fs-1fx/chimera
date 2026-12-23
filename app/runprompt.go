@@ -235,11 +235,19 @@ func genFromHub(ev hubEvent) genEvent {
 }
 
 func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, emit func(genEvent)) genEvent {
-	if !a.ollama.Running() {
-		if note != "" {
-			return genEvent{Type: "error", Error: strings.TrimSuffix(note, ", so this ran on your computer.") + ", and Ollama isn't running on this computer either."}
+	if err := a.ollama.wakeFor(ctx, func(s string) { emit(genEvent{Type: "status", Reason: s}) }); err != nil {
+		if ctx.Err() != nil {
+			return genEvent{Type: "cancelled", Local: true}
 		}
-		return genEvent{Type: "error", Error: "Ollama isn't running on this computer, and you're not in a network yet."}
+		off, before := "Ollama isn't running on this computer, and you're not in a network yet.", ""
+		if note != "" {
+			before = strings.TrimSuffix(note, ", so this ran on your computer.")
+			off, before = before+", and Ollama isn't running on this computer either.", before+". "
+		}
+		if errors.Is(err, errOllamaOff) {
+			return genEvent{Type: "error", Error: off}
+		}
+		return genEvent{Type: "error", Error: before + sentence(err.Error())}
 	}
 	m, ok := a.bestLocalModel(req.Model, req.NeedCaps, req.Prefer, req.PreferModel)
 	if !ok {
@@ -268,6 +276,9 @@ func (a *App) runLocalPrompt(ctx context.Context, req submitReq, note string, em
 		NoShift: req.NoShift && req.NeedCtx <= numCtx} // as the hub does (assignmentFor)
 	if !m.HasCap("thinking") {
 		turn.Think = ""
+	}
+	if !m.Loaded {
+		a.comfy.GiveWay(ctx, roomFor(m.SizeBytes), nil) // Chimera's own ComfyUI, idle since its last model, may hold the memory (comfy.go)
 	}
 	stats, err := a.ollama.Client().ChatStreamTurn(ctx, m.Name, req.Messages, turn, func(c, t string) {
 		emit(genEvent{Type: "delta", Content: c, Thinking: t})

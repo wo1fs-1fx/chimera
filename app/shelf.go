@@ -47,6 +47,7 @@ type Shelf struct {
 	mu    sync.Mutex
 	items []shelfItem
 	read  bool
+	revs  *revs // tells the open windows (revs.go)
 }
 
 func newShelf(dataDir string) *Shelf { return &Shelf{dir: filepath.Join(dataDir, "shelf")} }
@@ -83,6 +84,7 @@ func (s *Shelf) saveLocked() error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
+	s.revs.bump(revShelf)
 	return os.Rename(tmp, filepath.Join(s.dir, "shelf.json"))
 }
 

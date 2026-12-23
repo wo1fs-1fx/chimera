@@ -82,6 +82,10 @@ type ToolCall struct {
 	// Files jobs on other computers had written by then (start_jobs), each with its sum: the
 	// model's own for a later write, as File and Sum are.
 	Saved map[string]string `json:"saved,omitempty"`
+	// Past: it reached a place past the chat's folder, so pages written from then on wait for a click (web_guard.go).
+	Past bool `json:"past,omitempty"`
+	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
+	Undo string `json:"undo,omitempty"`
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -445,6 +449,8 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
+	lastUndo  string   // how the call just run is undone (ToolCall.Undo)
+	made      []string // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	// outside: the engine was started outside Chimera (a server already on its port, which
 	// Chimera adopted and can't stop), so look_at doesn't tell the person to press Stop on it.
 	outside bool
@@ -467,26 +473,36 @@ type toolSet struct {
 	// this reply's web_search or read_url gave something. Either way check_page keeps pages
 	// to their own folder and code libraries (web_guard.go).
 	webBefore, webSeen bool
+	// The same for files past the chat's folder: a file somebody sent can hold words meant for a model as a page
+	// can, and what's in the person's own must not leave through a page either. pastNow: the call that runs did.
+	pastBefore, pastSeen, pastNow bool
 	// asked is what the person's own messages in this chat say, for the notes files a model
 	// writes only when the person asks for one by name (notesFileAsked, web_guard.go).
 	asked string
 	// permits asks the person before a tool reaches past the chat's folder (permit.go; nil: nobody's there).
 	permits *permits
+	// What the person last said, for a question with ticks (allow), what they're asked about now where a yes could
+	// cover more (allowOne), and how many files download_file saved, messages were shown and reminders set in this reply.
+	answered                      AskAnswer
+	asking                        string
+	downloads, messages, reminded int
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go).
 	noWeb, inOllama bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), which a
 	// result takes a quarter of at most; the call that runs, and the places past the folder it reached; what
 	// the person said no to in this reply; and the files it has read whole, by keyOf, to the SHA-256 they had.
-	short    bool
-	names    []string
-	cards    []ToolCard
-	room     int
-	now      string
-	reached  []place
-	refused  []Grant
-	shutNow  *shutPlaces
-	readFull map[string]string
+	short      bool
+	names      []string
+	cards      []ToolCard
+	room       int
+	now        string
+	reached    []place
+	refused    []Grant
+	shutNow    *shutPlaces
+	opened     bool  // the chat's folder was opened in this reply (openFolder)
+	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
+	readFull   map[string]string
 	// The picture the call just run showed (RunWith keeps it on the call, ToolCall.Picture),
 	// and the ones this reply showed, by sum, with what each was (a path, or a screenshot).
 	lastPic *SentPicture
@@ -675,7 +691,10 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached = name, nil
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	if err := ts.openFolder(ctx); err != nil {
+		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
+	}
 	result, shown, bad := ts.runOne(ctx, name, args)
 	for _, p := range ts.reached { // what it did past the chat's folder
 		ts.did(p.name, p.said, bad)
@@ -952,6 +971,14 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 		}
 	}
 	if err == nil {
+		if ts.set >= toolSetDesk {
+			if why := ts.closedHere(full); why != "" {
+				return "", rel, ts.staysClosed(rel, why, false)
+			}
+		}
+		if st, err := os.Stat(full); err == nil && !st.IsDir() && !st.Mode().IsRegular() { // opening a pipe waits for whoever writes it
+			return "", rel, fmt.Errorf("`%s` isn't an ordinary file.", rel)
+		}
 		return full, rel, nil
 	}
 	switch {
@@ -1122,7 +1149,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				}
 				return nil
 			}
-			if pl.outside && d.IsDir() && p != dirFull && (isPackage(d.Name()) || ts.closed(p, false) != "") {
+			if d.IsDir() && p != dirFull && (pl.outside && isPackage(d.Name()) || ts.keepOut(p, pl.outside)) {
 				return filepath.SkipDir
 			}
 			if d.Type().IsRegular() {
@@ -1151,7 +1178,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 				}
 				return nil
 			}
-			if pl.outside && d.IsDir() && (ts.closed(p, false) != "" || isPackage(d.Name()) || pl.names) {
+			if d.IsDir() && (pl.outside && (isPackage(d.Name()) || pl.names) || ts.keepOut(p, pl.outside)) {
 				folders = append(folders, folderInfo{rel: join(relIn(full, p))})
 				return filepath.SkipDir
 			}
@@ -1197,7 +1224,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 			if err != nil {
 				continue
 			}
-			if info.IsDir() && pl.outside && (pl.names || isPackage(e.Name()) || !inDir(full, target) || ts.closed(target, false) != "") {
+			if info.IsDir() && (pl.outside && (pl.names || isPackage(e.Name()) || !inDir(full, target)) || ts.keepOut(target, pl.outside)) {
 				folders = append(folders, folderInfo{rel: r, files: -1}) // not looked in
 				continue
 			}
@@ -1218,7 +1245,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	facts := make([]fileFacts, len(files))
 	deadline := time.Now().Add(4 * time.Second)
 	for _, i := range order {
-		if time.Now().Before(deadline) && !pl.names && !at[i].away && !(pl.outside && inCloudOnly(at[i].info)) { // reading one that's in the cloud fetches it
+		if time.Now().Before(deadline) && !pl.names && !at[i].leave() {
 			facts[i] = quickFacts(at[i].full, files[i].Path, files[i].Bytes)
 		} else {
 			facts[i] = factsByName(files[i].Path)
@@ -1257,7 +1284,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	for _, l := range attachLines(files, facts, order) {
 		text := l.text
-		if x := facts[l.idx]; !l.seq && x.Kind == "text" && x.Detail == "" && files[l.idx].Bytes <= 2<<20 && time.Now().Before(deadline) && !pl.names {
+		if x := facts[l.idx]; !l.seq && x.Kind == "text" && x.Detail == "" && files[l.idx].Bytes <= 2<<20 && time.Now().Before(deadline) && !pl.names && !at[l.idx].leave() {
 			text += ", " + countOf(countLines(at[l.idx].full), "line", "lines")
 		}
 		if pl.outside && !l.seq { // the person's own files are known by when they came, too
@@ -1293,6 +1320,10 @@ type listedAt struct {
 	away bool // it's past the folder listed, which holds a link to it: nothing in it is read
 }
 
+// leave says whether a listing leaves a file unopened: a link's that leads elsewhere, and one that's only in the
+// cloud, which reading would fetch.
+func (at listedAt) leave() bool { return at.away || inCloudOnly(at.info) }
+
 // quickFacts is what a file is, for a listing: read from its first bytes, without
 // reading a 3D model through (that takes a while for a big one).
 func quickFacts(full, rel string, size int64) fileFacts {
@@ -1303,7 +1334,7 @@ func quickFacts(full, rel string, size int64) fileFacts {
 	if x.Words != "" { // a Word file: its words aren't in a listing, read_file gives them
 		x.Detail, x.Words = "read_file gives its words", ""
 	}
-	return pdfToolFacts(x) // a PDF: read_file gives its words too (pdf_read.go)
+	return documentToolFacts(pdfToolFacts(x), rel) // a PDF's and a document's too (pdf_read.go, office_read.go)
 }
 
 func model3DByName(rel string) (fileFacts, bool) {
@@ -1372,7 +1403,7 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which file: read_file needs its path in the chat's folder.", "Asked to read a file without saying which", true
 	}
-	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "read " + askName(path.Base(tidyPath(a.Path)))})
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "read " + thisFile})
 	full, rel := pl.full, pl.name
 	if err != nil {
 		return err.Error(), "Couldn't read " + shownPath(rel, false) + whyShown(err), true
@@ -1397,16 +1428,22 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	format := x.Format
 	var src io.Reader
+	var doc *docText // a document's words, or what's in a zip (office_read.go)
+	head := readHead(full, 8<<10)
 	switch {
 	case x.Format == "PDF": // its words, page by page (pdf_read.go)
 		return ts.readPDF(ctx, full, rel, start, want)
-	case x.Format == "Word":
-		words := docxWords(full)
-		if words == "" {
-			return fmt.Sprintf("`%s` is a Word file whose words couldn't be read here.", rel), "Couldn't read `" + rel + "`", true
+	case isDocument(head) && x.Kind != "3d":
+		dctx, cancel := context.WithTimeout(ctx, docReadTime)
+		defer cancel()
+		if doc, err = documentWords(dctx, full, st, head, true); ctx.Err() != nil {
+			return "Stopped.", "Stopped reading `" + rel + "`", true
+		} else if err != nil {
+			tell, shown := documentCant(rel, err)
+			return tell, shown, true
 		}
-		src = strings.NewReader(words)
-		format = "a Word file's words"
+		src = strings.NewReader(strings.Join(doc.lines, "\n"))
+		format = doc.what
 	case !looksText(readHead(full, 64<<10)) || x.Kind == "picture" && x.Format != "SVG" || x.Kind == "video" || x.Kind == "audio" || x.Kind == "font" || x.Kind == "archive":
 		what := factsWords(x, st.Size(), 1)
 		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
@@ -1469,23 +1506,27 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		return fmt.Sprintf("`%s` has %s, so there's nothing from line %s on.", rel, countOf(n, "line", "lines"), fmtNum(start)),
 			fmt.Sprintf("Read `%s`: nothing from line %s on", rel, fmtNum(start)), true
 	}
-	head := fmt.Sprintf("`%s` (%s, %s), lines %s to %s:", rel, format, countOf(n, "line", "lines"), fmtNum(start), fmtNum(last))
+	says := fmt.Sprintf("`%s` (%s, %s), lines %s to %s:", rel, format, countOf(n, "line", "lines"), fmtNum(start), fmtNum(last))
 	if start == 1 && last == n {
-		head = fmt.Sprintf("`%s` (%s, %s, all of it):", rel, format, countOf(n, "line", "lines"))
+		says = fmt.Sprintf("`%s` (%s, %s, all of it):", rel, format, countOf(n, "line", "lines"))
 	}
-	out := head + "\n" + body.String()
+	out := says + "\n" + body.String()
 	if last < n {
 		why := ""
 		if stoppedAt > 0 {
 			why = " (stopped there to keep it short)"
 		}
 		out += fmt.Sprintf("[Chimera: %s more after these%s; read on with start_line %d.]", countOf(n-last, "line", "lines"), why, last+1)
+	} else if doc != nil && doc.cut {
+		out += fmt.Sprintf("[Chimera: there's more in it, past the %s of words Chimera reads of one document.]", humanBytes(docWordsMax))
 	}
 	out += ts.countWithScript(pl, rel, format)
 	shown := fmt.Sprintf("Read `%s`, lines %s to %s of %s", rel, fmtNum(start), fmtNum(last), fmtNum(n))
 	if start == 1 && last == n {
 		shown = fmt.Sprintf("Read `%s` (%s)", rel, countOf(n, "line", "lines"))
-		ts.sawWhole(pl)
+		if doc == nil { // a document is more than its words: writing over one is asked for by name
+			ts.sawWhole(pl)
+		}
 	}
 	return out, shown, false
 }
@@ -1569,7 +1610,7 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		low := strings.ToLower(text)
 		match = func(l string) int { return strings.Index(strings.ToLower(l), low) }
 	}
-	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "search it for “" + shortLine(text, 60) + "”", dir: true})
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "search it for " + inQuotes(text, 60), dir: true})
 	full, rel := pl.full, pl.name
 	if err != nil {
 		return err.Error(), fmt.Sprintf("Couldn't search for %q", shortLine(text, 60)) + whyShown(err), true
@@ -1586,6 +1627,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		stopped     string
 		perFile     = map[string]int{}
 		searchedOne = false
+		desk        = ts.set >= toolSetDesk // documents too, and names (engine_tools_desk_find.go)
+		docs        docsFound
+		names       []string
+		moreNames   int
 		paths, seen []string // every file met, and those whose text was looked through
 	)
 	root, err := filepath.EvalSymlinks(ts.folder) // the paths walked are under the real folder (insideFolder)
@@ -1594,6 +1639,20 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	if pl.outside {
 		root = full
+	}
+	hit := func(r string, n int, where, l string) bool { // false: that's enough of them
+		i := match(l)
+		if i < 0 {
+			return true
+		}
+		if len(hits) >= searchMax {
+			stopped = fmt.Sprintf("stopped at %d matches", searchMax)
+			return false
+		}
+		perFile[r]++
+		inFiles[r] = true
+		hits = append(hits, fmt.Sprintf("%s:%d%s: %s", r, n, where, around(l, i, 240)))
+		return true
 	}
 	visit := func(p string) {
 		r, err := filepath.Rel(root, p)
@@ -1617,11 +1676,28 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		if pl.outside && holdsKey(p) {
 			return
 		}
+		head := readHead(p, 8<<10)
+		if desk && info.Size() <= searchDocMax && searchedDocument(p, head) {
+			d, err := ts.documentSearched(sctx, p, info, head)
+			if sctx.Err() != nil {
+				return
+			}
+			docs.add(r, d, err)
+			for n := 0; d != nil && n < len(d.lines); n++ {
+				where := d.at(n)
+				if where != "" {
+					where = " (" + where + ")"
+				}
+				if read += int64(len(d.lines[n])) + 1; !hit(r, n+1, where, d.lines[n]) {
+					return
+				}
+			}
+			return
+		}
 		if info.Size() > textMax {
 			big++
 			return
 		}
-		head := readHead(p, 8<<10)
 		if bytes.HasPrefix(head, []byte("%PDF-")) { // its syntax isn't its words, even when it reads as text
 			pdfs++
 			return
@@ -1643,14 +1719,8 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			n++
 			l := sc.Text()
 			read += int64(len(l)) + 1
-			if i := match(l); i >= 0 {
-				if len(hits) >= searchMax {
-					stopped = fmt.Sprintf("stopped at %d matches", searchMax)
-					return
-				}
-				perFile[r]++
-				inFiles[r] = true
-				hits = append(hits, fmt.Sprintf("%s:%d: %s", r, n, around(l, i, 240)))
+			if !hit(r, n, "", l) {
+				return
 			}
 			if n%4096 == 0 && sctx.Err() != nil {
 				return
@@ -1665,6 +1735,12 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 		searchedOne = true
 		visit(full)
 	} else {
+		var named func(string) bool // whether a file's name has it too
+		if desk && bool(a.Regex) {
+			named = func(n string) bool { return match(n) >= 0 }
+		} else if desk {
+			named = nameSearch(text)
+		}
 		_ = filepath.WalkDir(full, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -1675,18 +1751,41 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 				}
 				return nil
 			}
-			if pl.outside && d.IsDir() && p != full && (ts.closed(p, false) != "" || isPackage(d.Name()) || d.Name() == "node_modules") {
+			if d.IsDir() && p != full && (pl.outside && (isPackage(d.Name()) || d.Name() == "node_modules") || ts.keepOut(p, pl.outside)) {
 				return filepath.SkipDir
+			}
+			if named != nil && p != full && named(d.Name()) {
+				if len(names) < searchNamesMax {
+					name := relIn(root, p)
+					if pl.outside {
+						name = tellPath(p)
+					}
+					names = append(names, folderName(name, d.IsDir()))
+				} else {
+					moreNames++
+				}
 			}
 			if d.Type().IsRegular() {
 				paths = append(paths, p)
 			}
-			if len(paths) >= listWalkMax {
+			if len(paths) >= listWalkMax || desk && sctx.Err() != nil {
+				if desk {
+					stopped = fmt.Sprintf("looked at the first %s files", fmtNum(len(paths)))
+				}
 				return filepath.SkipAll
 			}
 			return nil
 		})
 		sort.Slice(paths, func(i, j int) bool { return natLess(paths[i], paths[j]) })
+		walked := stopped
+		stopped = ""
+		if desk {
+			done := ts.searchAhead(sctx, paths, func(p string, info os.FileInfo) bool {
+				return pl.outside && (ts.closed(p, false) != "" || inCloudOnly(info) || holdsKey(p))
+			})
+			defer done()
+			defer cancel() // what's still being read ahead ends first
+		}
 		for _, p := range paths {
 			if stopped != "" {
 				break
@@ -1701,6 +1800,9 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 			}
 			visit(p)
 		}
+		if stopped == "" {
+			stopped = walked
+		}
 	}
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped searching", true
@@ -1711,15 +1813,27 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	}
 	q := fmt.Sprintf("%q", text)
 	if len(hits) == 0 {
-		msg := fmt.Sprintf("No line in %s has %s (%s searched).", where, q, countOf(texts, "text file", "text files"))
+		looked := countOf(texts, "text file", "text files")
+		if docs.looked > 0 {
+			looked += " and " + countOf(docs.looked, "document", "documents")
+		}
+		msg := fmt.Sprintf("No line in %s has %s (%s searched).", where, q, looked)
+		closest := ts.inOllama && !bool(a.Regex) && !searchedOne // a small model is given more to go on (ollama_finds.go)
+		if len(names) > 0 && !closest {
+			msg += " But it's in names: " + namesToo(names, moreNames) + "."
+		}
 		if big > 0 {
 			msg += fmt.Sprintf(" %s over %s weren't searched.", countOf(big, "file", "files"), humanBytes(textMax))
 		}
-		msg += pdfsNotSearched(pdfs, "") + awayNotSearched(away)
+		msg += pdfsNotSearched(pdfs, "") + docs.words() + awayNotSearched(away)
 		if stopped != "" {
 			msg += " The search " + stopped + "."
 		}
-		if ts.inOllama && !bool(a.Regex) && !searchedOne {
+		none := "no matches"
+		if len(names) > 0 {
+			none = countOf(len(names)+moreNames, "name has it", "names have it")
+		}
+		if closest {
 			msg = capResult(msg + ts.nearest(sctx, text, seen, paths, func(p string) string {
 				if pl.outside {
 					return tellPath(p)
@@ -1727,10 +1841,21 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 				return relIn(root, p)
 			}, pl.outside))
 		}
-		return msg, fmt.Sprintf("Searched for %s: no matches", shortLine(q, 70)), false
+		return msg, fmt.Sprintf("Searched for %s: %s", shortLine(q, 70), none), false
 	}
 	head := fmt.Sprintf("%s for %s in %s:", countOf(len(hits), "match", "matches"), q, countOf(len(inFiles), "file", "files"))
-	out := head + "\n" + strings.Join(hits, "\n")
+	given := hits
+	if desk { // as many as there's room for, with what's to be said after them
+		size := 0
+		for i, h := range hits {
+			if size += len(h) + 1; size > ts.resultMax()-1500 && i > 0 {
+				given = hits[:i]
+				head = fmt.Sprintf("%s for %s in %s, the first %d of them:", countOf(len(hits), "match", "matches"), q, countOf(len(inFiles), "file", "files"), i)
+				break
+			}
+		}
+	}
+	out := head + "\n" + strings.Join(given, "\n")
 	if stopped != "" {
 		out += "\n[Chimera: the search " + stopped + ". Search a folder or a file inside, or for more words, to narrow it.]"
 	}
@@ -1740,7 +1865,10 @@ func (ts *toolSet) search(ctx context.Context, a toolArgs) (string, string, bool
 	if n := pdfsNotSearched(pdfs, "\n"); n != "" {
 		out += n
 	}
-	if n := awayNotSearched(away); n != "" {
+	if len(names) > 0 {
+		out += "\nIt's in names too: " + namesToo(names, moreNames) + "."
+	}
+	if n := docs.words() + awayNotSearched(away); n != "" {
 		out += "\n[Chimera:" + n + "]"
 	}
 	return capResult(out), fmt.Sprintf("Searched for %s: %s in %s", shortLine(q, 70), countOf(len(hits), "match", "matches"), countOf(len(inFiles), "file", "files")), false
@@ -1778,7 +1906,7 @@ func (ts *toolSet) look(ctx context.Context, a toolArgs) (string, string, bool) 
 	if strings.TrimSpace(a.Path) == "" {
 		return "Say which picture: look_at needs its path in the chat's folder.", "Asked to look at a picture without saying which", true
 	}
-	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "look at " + askName(path.Base(tidyPath(a.Path)))})
+	pl, err := ts.reach(ctx, a.Path, wants{kind: "read", does: "look at " + thisFile})
 	full, rel := pl.full, pl.name
 	if err != nil {
 		return err.Error(), "Couldn't look at " + shownPath(rel, false) + whyShown(err), true
@@ -1996,6 +2124,7 @@ func (ts *toolSet) noRoomToLook(t lookTarget, model, why string) string {
 
 // finish lets go of a vision model the reply loaded, unless something else uses it now.
 func (ts *toolSet) finish() {
+	ts.showMade()
 	if ts == nil || ts.looker == "" || ts.app.ollama == nil || ts.app.ollamaBusy(ts.looker) {
 		return
 	}

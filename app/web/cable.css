@@ -31,6 +31,10 @@
 .cab-opts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--pewter); }
 .cab-opts label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .cab-micro { width: 16px; height: 16px; flex: none; image-rendering: pixelated; }
+.cab-micro.rest { position: relative; display: inline-block; }
+.cab-micro.rest img { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+.cab-micro.rest img + img { opacity: .7; animation: rest 3.2s ease-in-out infinite; }
+@keyframes rest { 0%, 100% { opacity: .1; } 50% { opacity: .9; } }
 .cab .fine { margin: 0; }
 
 /* How a model's layers are split between two computers: this one's share, then the other's. */
@@ -80,20 +84,23 @@
 .pair-units .unit { margin: 0; position: relative; }
 .pair-units .px.tether { position: relative; z-index: 2; }
 /* The cable down from one computer to the other, two blocks wide, in the icons' own blocks (2 px): it leaves under
-   the first's foot and ends behind the top of the second's screen, and runs on across the gap between their cards. */
-.pair-units .unit::after { content: ""; position: absolute; z-index: 1; left: 32px; width: 4px; pointer-events: none;
-  --run: linear-gradient(var(--head, var(--wire)) 0 2px, var(--near, var(--wire)) 2px 4px, var(--wire) 4px 14px, var(--near, var(--wire)) 14px 16px);
-  background: var(--run) 0 0 / 2px 16px repeat-y, var(--run) 2px 0 / 2px 16px repeat-y; }
-.pair-units .unit:first-child::after { top: 40px; bottom: -5px; background-position: 0 100%, 2px 100%; }
-.pair-units .unit:last-child::after { top: -5px; height: 25px; }
+   the first's foot and ends behind the top of the second's screen, and runs on across the gap between their cards.
+   Its two halves (cable.js's .wire) run in opposite directions, each a strip that slides, as pixels.css's do. */
+.pair-units .wire { position: absolute; z-index: 1; left: 32px; width: 4px; overflow: hidden; pointer-events: none; }
+.pair-units .unit:first-child .wire { top: 40px; bottom: -5px; }
+.pair-units .unit:last-child .wire { top: -5px; height: 25px; }
+.wire i { position: absolute; left: 0; top: -16px; bottom: 0; width: 2px;
+  background: linear-gradient(var(--head, var(--wire)) 0 2px, var(--near, var(--wire)) 2px 4px, var(--wire) 4px 14px, var(--near, var(--wire)) 14px 16px) 0 0 / 2px 16px repeat-y; }
+.wire i + i { left: 2px; top: 0; bottom: -16px; }
+.unit:first-child .wire i { background-position: 0 100%; }
 .pairing .unit { --wire: #4a5157; }
 .pairing.s-ready .unit, .pairing.s-starting .unit { --wire: #6f609c; --near: #b39ddb; }
 .pairing.s-ready .unit { --head: #fff; }
-.pairing.s-ready .unit:first-child::after, .pairing.s-starting .unit:first-child::after { animation: wire-out .96s steps(8) infinite; }
-.pairing.s-ready .unit:last-child::after, .pairing.s-starting .unit:last-child::after { animation: wire-in .96s steps(8) infinite; }
-.pairing.s-starting .pair-units .unit::after { animation-duration: 1.92s; }
-@keyframes wire-out { to { background-position: 0 calc(100% + 16px), 2px calc(100% - 16px); } }
-@keyframes wire-in { to { background-position: 0 16px, 2px -16px; } }
+.pairing:is(.s-ready, .s-starting) .wire i { animation: wire-down .96s steps(8) infinite; }
+.pairing:is(.s-ready, .s-starting) .wire i + i { animation-name: wire-up; }
+.pairing.s-starting .wire i { animation-duration: 1.92s; }
+@keyframes wire-down { to { transform: translateY(16px); } }
+@keyframes wire-up { to { transform: translateY(-16px); } }
 .cable-tag { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; color: var(--ice); font-size: 11.5px; }
 @media (max-width: 900px) {
   .pair-band { grid-template-columns: auto minmax(0, 1fr); }

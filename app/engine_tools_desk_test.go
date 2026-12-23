@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -176,8 +177,15 @@ func TestANewChatStartsWithTheToolsThatWork(t *testing.T) {
 		t.Fatalf("a new chat has %v, its start keeps %v", names, s.Start.ToolNames)
 	}
 	// Not in a network, no skills, and nothing that isn't built: none of those is offered or told of.
+	built := map[string]bool{"organize_files": organizeFilesReady, "convert_file": convertFileReady, "run_command": runCommandReady, "computer": computerReady, "download_file": downloadFileReady}
 	for _, n := range []string{"ask_computer", "start_jobs", "job_results", "read_skill", "organize_files", "convert_file", "run_command", "computer", "download_file"} {
-		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || strings.Contains(s.Start.Note, "computer opens files") {
+		if built[n] {
+			if !slices.Contains(names, n) || !strings.Contains(s.Start.Note, n) {
+				t.Errorf("%s is built, and the chat hasn't got it (or its note says nothing of it)", n)
+			}
+			continue
+		}
+		if slices.Contains(names, n) || strings.Contains(s.Start.Note, n+" ") && n != "computer" || n == "computer" && strings.Contains(s.Start.Note, "computer opens files") {
 			t.Errorf("%s can't work here, and the chat has it (or its note says so)", n)
 		}
 	}
@@ -227,7 +235,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files and the web.") {
+	if !s.Start.Short || s.Start.Tools != toolSetDesk || slices.Contains(toolNamesIn(req), "check_page") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)
@@ -276,6 +284,9 @@ type deskBench struct {
 	folder string
 	asks   []Ask
 	answer string // "once", "chat", "always" or "no"
+	ticks  map[string]bool
+	during func(Ask)  // what happens while a question is open
+	hold   sync.Mutex // held while a test does something under an open question (whenAsked)
 }
 
 func newDeskBench(t *testing.T) *deskBench {
@@ -313,8 +324,13 @@ func newDeskBench(t *testing.T) *deskBench {
 				if ev.Type != "ask" || ev.Ask == nil {
 					continue
 				}
+				b.hold.Lock()
+				b.hold.Unlock()
 				b.asks = append(b.asks, *ev.Ask)
-				ans := AskAnswer{Yes: b.answer != "no"}
+				if b.during != nil {
+					b.during(*ev.Ask)
+				}
+				ans := AskAnswer{Yes: b.answer != "no", Ticks: b.ticks}
 				if b.answer == "chat" || b.answer == "always" {
 					ans.For = b.answer
 				}
@@ -939,7 +955,7 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	if n := estimateTokens(res); bad || n > 2100 || n < 1500 || !strings.Contains(res, "(stopped there to keep it short); read on with start_line ") || strings.Contains(res, "2,000 of") {
 		t.Fatalf("%d tokens of 8,000 left: (%s) …%s", n, shown, res[len(res)-200:])
 	}
-	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.Contains(res, "your window is filling up. Ask for less at a time.") {
+	if res, _, _ = toolCall(t, ts, "search_files", `{"text": "hello"}`); len(res) > 6200 || !strings.HasPrefix(res, "200 matches for \"hello\" in 1 file, the first ") || !strings.HasSuffix(res, "to narrow it.]") {
 		t.Fatalf("a search gave %d characters: …%s", len(res), res[len(res)-150:])
 	}
 	ts.room = 100_000
@@ -959,17 +975,21 @@ func TestAResultTakesAQuarterOfTheRoom(t *testing.T) {
 	}
 }
 
-// Text under a document's name is no document: write_file says so and what to write instead.
+// Text under the name of a document Chimera makes none of is no document: write_file says so and what to write
+// instead.
 func TestPlainTextIsntWrittenAsADocument(t *testing.T) {
 	b := newDeskBench(t)
-	for _, name := range []string{"letter.docx", "Sheet.XLSX", "deck.pptx", "offer.pdf", "old.doc", "old.xls", "a.odt", "a.pages", "a.numbers", "a.key"} {
+	for name, to := range map[string]string{"old.doc": ".docx", "old.xls": ".xlsx", "a.odt": ".docx", "a.pages": ".docx", "a.numbers": ".xlsx", "a.key": ".pptx", "Macros.XLSM": ".xlsx", "note.rtf": ".docx"} {
 		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`)
-		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, so nothing could open it. Write it with a name ending in .") {
+		if _, err := os.Stat(filepath.Join(b.folder, name)); !bad || err == nil || len(asked) != 0 || !strings.Contains(res, "isn't plain text, and Chimera makes none. Write it with a name ending in "+to) {
 			t.Errorf("%s: %s", name, res)
 		}
 	}
+	if _, _, bad, _ := b.call("write_file", `{"path": "real.rtf", "content": "{\\rtf1 Dear Alex}"}`); bad {
+		t.Error("real RTF")
+	}
 	old := &toolSet{app: b.a, folder: b.folder, set: toolSetSite}
-	for _, name := range []string{"letter.docx", "`letter.docx`", "'letter.docx'"} { // its quotes come off before it's written
+	for _, name := range []string{"letter.doc", "`letter.doc`", "'letter.doc'"} { // its quotes come off before it's written
 		if _, _, bad := toolCall(t, old, "write_file", `{"path": "`+name+`", "content": "Dear Alex,"}`); !bad {
 			t.Errorf("an older chat made a false Word file from %s", name)
 		}
@@ -991,7 +1011,7 @@ func TestWritingOverAFileItHasRead(t *testing.T) {
 	}
 	b.call("read_file", `{"path": "list.md"}`)
 	res, _, bad, _ := b.call("write_file", `{"path": "list.md", "content": "- [ ] milk\n- [x] eggs\n- [ ] bread\n"}`)
-	if bad || !strings.Contains(res, " What changed is line 2.") || !strings.Contains(res, " Its old version is kept at ") {
+	if bad || !strings.Contains(res, " What changed (- was, + is now):\n```\n@@ line 2 @@\n- - [ ] eggs\n+ - [x] eggs\n``` Its old version is kept at ") {
 		t.Fatalf("one it has read: %s", res)
 	}
 	// Changed by someone since it was read: it isn't written over.
@@ -999,11 +1019,6 @@ func TestWritingOverAFileItHasRead(t *testing.T) {
 	b.put("Documents/Chimera/My chat/list.md", "- [ ] tea\n")
 	if _, _, bad, _ = b.call("write_file", `{"path": "list.md", "content": "gone\n"}`); !bad || b.read("Documents/Chimera/My chat/list.md") != "- [ ] tea\n" {
 		t.Fatalf("someone's change is gone: %q", b.read("Documents/Chimera/My chat/list.md"))
-	}
-	for _, c := range [][3]string{{"a\nb\nc\n", "a\nx\ny\nc\n", " What changed is in lines 2 to 3."}, {"a\nb\nc\n", "a\nc\n", " Taken out after line 1: 1 line."}, {"a", "b", " All of it changed."}, {"a\n", "a\nb\n", " What changed is line 2."}} {
-		if got := changedLines([]byte(c[0]), []byte(c[1])); got != c[2] {
-			t.Errorf("%q to %q: %q", c[0], c[1], got)
-		}
 	}
 	// What to change isn't there: the lines most like it are given, as they are.
 	b.put("Documents/Chimera/My chat/page.html", "<main>\n  <h1>Welcome  home</h1>\n  <p>one</p>\n</main>\n")

@@ -6,6 +6,7 @@ import AppKit
 @MainActor
 final class Downloads: NSObject, WKDownloadDelegate {
     private static var going: [ObjectIdentifier: Downloads] = [:]
+    static var busy: Bool { !going.isEmpty }
     /// Told what to say in the title bar, and the file it's about.
     static var said: ((String, URL?) -> Void)?
 

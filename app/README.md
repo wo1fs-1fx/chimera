@@ -1,6 +1,6 @@
 # Chimera source
 
-One Go program (standard library only) plus a plain HTML/CSS/JS interface embedded in it.
+One Go program (standard library only) with a plain HTML/CSS/JS interface embedded in it, and two small programs that show that interface in a window of its own: one in Swift for the Mac app, one in Python for Linux.
 
 ## Files
 
@@ -36,8 +36,25 @@ One Go program (standard library only) plus a plain HTML/CSS/JS interface embedd
 | `api.go`, `api_more.go`, `state.go` | The local API the interface uses (127.0.0.1 only) |
 | `load.go`, `load_other.go`, `load_windows.go` | How hard this computer is working, read every few seconds while it's in a network (ioreg, ps and vm_stat on a Mac; nvidia-smi or the AMD driver, /proc or Windows' own calls on a PC), and how the hub passes over a computer that's busy with something else (`elsewhereLocked`) |
 | `sysinfo.go` | Chip, memory and GPU (NVIDIA through nvidia-smi, AMD through the registry on Windows and amdgpu on Linux) |
+| `window/mac/` | The Mac app's window (Swift: AppKit and WebKit, built by `build.sh` with `swiftc`). It's the program that opens (`Contents/MacOS/ChimeraApp`); it starts `chimera --shell mac` and shows its page. What's in it is what a page can't be: the window, menus, Dock icon, dialogs, downloads, and what quitting asks. `tests/window/window_test.py` drives a build of it made with `SWIFT_FLAGS=-DCHIMERA_TESTS` |
+| `window/linux/`, `linux_window.go`, `linux_desktop.go` | The same for Linux, the other way round: Chimera runs by itself (often as a service) and starts the window, a GTK and WebKitGTK program in Python that's embedded here. Without those packages it opens a browser. `linux_desktop.go` puts Chimera among the desktop's apps |
+| `shell.go` | The line between Chimera and its Mac window: JSON lines one way, single words the other, over standard input and output. It also ties their lives together |
+| `instance.go`, `resume.go` | One Chimera per data folder (`running.lock`, `running.json`), and the note a copy leaves for the one that takes its place: whether it was lending, whether its window was open |
+| `work.go`, `quitting.go` | Everything that would be cut off if Chimera stopped now (`GET /api/work`): quitting asks about it, an update waits for it. Quitting waits a moment for what this computer owes others |
+| `live.go`, `revs.go`, `live_left.go`, `web/live.js` | Pages that refresh themselves: one stream says what changed in the state, how busy the computers are, and which of the things a page asks for by itself (chats, skills, Docs, the shelf…) have changed; the page asks again only for what it's showing. `live_left.go` keeps what a window had typed and open while an update restarts it. `tests/live/live_test.py` |
+| `page_settings.go`, `web/page-settings.js` | What the page remembers (your picks, widths, the section you were in), kept by Chimera too, so it's the same in its own window, on another port and after an update |
+| `web/awake.js` | The page does nothing while nobody can see it: `awake()`, and setters that skip a write that changes nothing |
+| `pace.go`, `tools_pace.go`, `skills_cache.go`, `skills_due.go`, `load_darwin.go` | What keeps Chimera light at rest: how often each thing is looked at (more often while somebody looks at the page, here or on another computer), tools asked once and then only when they change, skills read once, and a Mac's load asked of macOS itself instead of three programs |
+| `beat.go` | Heartbeats that carry only what changed, both ways (`POST /v1/beat`), between computers on 1.3.0 or newer; older ones get whole ones as before |
+| `ollama_builtin.go`, `ollama_runtime.go`, `ollama_runtime.txt`, `ollama_known.go` | Chimera's own Ollama: started when none answers at the usual address, stopped with Chimera, given up when Ollama's own app opens. Its files come inside the Mac app (`packaging/ollama.sh` makes the pack) or are downloaded on Linux and Windows; versions, sizes and hashes are pinned in the `.txt`. `ollama_known.go` remembers the models until it's up |
+| `zstd/` | Reads Ollama's Linux downloads (`.tar.zst`); taken from Go's own source (see its `ORIGIN.txt`) |
+| `update.go`, `update_store.go`, `update_hub.go`, `update_run.go`, `update_wait.go`, `update_window.go`, `update_swap.go`, `update_place.go`, `update_api.go`, `update_cli.go`, `update_make.go`, `update_keys.go` | Updates of Chimera itself: a manifest of files by SHA-256, signed (Ed25519), kept in `updates/`, offered by the network's host, taken by the others when nothing would be cut off, and put in place by a copy of the new build that goes back to the old one when the new one doesn't come up. `tests/updates/` |
+| `permit.go`, `web/ask.js`, `web/allowed.js` | Asking the person before a model's tool leaves its chat's folder: the box on the reply, the answer (once, this chat, always), what's kept, and the list in Settings |
+| `engine_tools_desk*.go` | Tool set 13, tools for working on the person's own computer. `reach()` in `engine_tools_desk_where.go` is the one way for every path: what's closed whatever anyone says, what has to be asked, for which folder. `engine_tools_desk_log.go` keeps `actions.jsonl` |
+| `comfy.go`, `comfy_start.py`, `asset_tools_comfyui*.go` | Chimera's own ComfyUI, for the Heads that make textured 3D models and scenes: installed from Models → Browse at a pinned version, started when one of them runs, stopped when nothing uses it |
+| `chromes.go` | The hidden Chromes that run now; none outlives Chimera or leaves its profile behind |
 | `web/` | The interface (Archivo font, OFL licence in `web/fonts`) |
-| `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
+| `packaging/` | Icons, Info.plist, icon generators (`make_icons.py` for the app's icon, `make_pixels.py` for the interface's pixel ones), `ollama.sh` (the Ollama the Mac app carries), `sign_macos.py` (ad-hoc bundle signing when `codesign` isn't available) |
 
 ## Fit and context
 
@@ -48,7 +65,7 @@ Usable memory: Macs get 67% of RAM (75% at 48 GB and up), GPUs their VRAM minus 
 Devices only make outgoing requests, so nobody but the host opens a port.
 
 - `POST /v1/join` with the invite code returns a device token. A device that joins over loopback is the hosting computer: only it gets admin rights.
-- `POST /v1/heartbeat` every 3 s: lending state, shared models (with fit and context limits), hardware profile and tools. Returns the network snapshot, including demand and library counts.
+- `POST /v1/heartbeat` every 3 s (every 5 while nobody looks at any Chimera in the network and nothing runs, with anything new told at once: `pace.go`): lending state, shared models (with fit and context limits), hardware profile and tools. Returns the network snapshot, including demand and library counts. Between computers on 1.3.0 or newer, `POST /v1/beat` carries only the fields that changed since the last one, both ways (`beat.go`).
 - `GET /v1/work?wait=25` long-polls for a step to run (only while Connected).
 - `POST /v1/steps/{id}/progress`, `/complete`, `/fail` stream a reply back. `fail` with `retryable` hands the step to another device.
 - `POST /v1/steps` submits a prompt (`model`, `prefer` largest/fastest, `prefer_model`, `need_caps`, `need_ctx`, `format`, `purpose`); `GET /v1/steps/{id}/events` streams it back (server-sent events). `prefer_model` (0.7.0, the helper's three jobs): a device that has that model gets the step ahead of all others, the one that answers soonest first (a free one that hasn't polled yet gets up to 3 s; a busy one isn't waited for); with none, `prefer` decides. Older hubs ignore it. Outside those jobs the hub never picks the helper.
@@ -98,4 +115,6 @@ Set `CHIMERA_SYSINFO` to a JSON file with a `SysInfo` to pretend to be other har
 
 ## Building
 
-`./build.sh` cross-compiles the Mac app (signed ad-hoc with `codesign`, or `packaging/sign_macos.py` elsewhere), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and Linux into `../dist`.
+`./build.sh` makes the Mac app (its Swift window needs Apple's command line tools; signed ad hoc, or with `SIGN=<identity>`), the Windows exe (with `rsrc_windows_amd64.syso` for the icon) and the Linux program into `../dist`. Its head lists the settings: `OUT`, `ONLY`, `SIGN`, `OLLAMA=no`, and `UPDATE_KEY`, which also makes a signed update of the three. Built somewhere without `swiftc`, the Mac app opens in a browser window as it did before 1.3.0.
+
+Test copies: `CHIMERA_TEST_QUIET=1` keeps a test window out of sight, `CHIMERA_NO_BUILTIN_OLLAMA=1` has a copy start no Ollama of its own, and `CHIMERA_NO_AUTOPOOL=1` keeps it from looking for a network.

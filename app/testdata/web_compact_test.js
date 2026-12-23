@@ -21,7 +21,7 @@ const railSess = () => chat.sess;
 const localStorage = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); } };
 const listeners = {};
 const page = new Function("$", "$$", "chat", "railSess", "S", "localStorage", "document", "setHTML", "api", "toast", "confirm", "openSession", "chatSees", "drawCompacted", "renderRail", "showCompactSummary",
-  ['"use strict";', icons, line("const esc = "), line("const fmtNum = "), line("const ctxNum = "), line("const CHI_COMPACT = "), line("const PICS_LINE_TOKENS = "), line("const roomAnim = "),
+  ['"use strict";', icons, line("const esc = "), line("const fmtNum = "), line("const ctxNum = "), line("const CHI_COMPACT = "), line("const PICS_LINE_TOKENS = "), line("const argsLen = "), line("const roomAnim = "),
     "const vmcBriefSent = () => false, vmcNewestBriefPics = () => null;",
     part("const COMPACT_LEAST = ", "function showCompactSummary("), part("async function compactAction(", "async function setContext("),
     "return { compactPick, renderCompact, sinceCompacted, setCompactEvery, compactAction, compacting, newChatEvery };"].join("\n"))(

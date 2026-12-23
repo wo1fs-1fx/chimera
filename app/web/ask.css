@@ -2,6 +2,8 @@
 .ask { margin: 10px 0 12px; padding: 12px 14px; border: 1px solid rgba(226, 176, 98, .55); border-radius: var(--r-unit); background: #26241f; }
 .ask-title { font-weight: 520; overflow-wrap: anywhere; }
 .ask-code { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; border-radius: var(--r-ctl); background: var(--well); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-pic { display: block; margin: 8px 0 0; padding: 6px; border-radius: var(--r-ctl); background: var(--well); }
+.ask-pic img { display: block; max-width: 100%; max-height: 420px; margin: 0 auto; border-radius: 4px; }
 .ask-lines { margin: 8px 0 0; padding-left: 18px; color: var(--pewter); font-size: 13px; max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
 .ask-why { margin-top: 8px; color: var(--pewter); font-size: 13px; overflow-wrap: anywhere; }
 .ask .check { margin-top: 10px; }

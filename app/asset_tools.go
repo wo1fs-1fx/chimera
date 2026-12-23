@@ -51,7 +51,7 @@ import (
 	"time"
 )
 
-//go:embed builtin-heads
+//go:embed builtin-heads builtin-heads/room-3d/comfyui/chimera_mps_fixes/__init__.py
 var builtinHeads embed.FS
 
 //go:embed asset_tools_hunyuan3d.txt
@@ -133,7 +133,9 @@ var assetToolSpecs = []assetToolSpec{
 	{ID: "hunyuan3d", Name: "Hunyuan3D 3D shapes", Head: "hunyuan3d-mac", SizeGB: 11, From: "Hugging Face, GitHub and the Python package index",
 		What:    "Turns a picture of one object into a 3D model: game props, weapons and vehicles. Its shape model with a Python of its own; texturing isn't installed, since game assets don't use it.",
 		License: "Tencent's Hunyuan3D 2.1 licence doesn't cover the EU, the UK or South Korea, what it makes included."},
+	trellisSpec,
 	rigSpec,
+	scenesSpec,
 	blenderSpec,
 	rembgSpec,
 }
@@ -222,7 +224,10 @@ func (a *App) assetToolWhyNot(s assetToolSpec) string {
 	if s.Anywhere {
 		return blenderUnsupported()
 	}
-	return a.assetToolsWhyNot()
+	if why := a.assetToolsWhyNot(); why != "" {
+		return why
+	}
+	return a.comfyWhyNot(s.ID)
 }
 
 // assetToolPaths is where each part goes, as the Heads look for them (their environment
@@ -231,6 +236,7 @@ type assetToolPaths struct {
 	home, mflux, hub, port, u2net, uv string
 	zimageWin, hunyuanWin             string // a PC's tools (asset_tools_win.go)
 	blenderDir                        string // where Blender's install keeps its download, and on a PC Blender
+	comfy                             string // Chimera's own ComfyUI (asset_tools_comfyui.go)
 }
 
 func (a *App) assetToolPaths() assetToolPaths {
@@ -252,6 +258,7 @@ func (a *App) assetToolPaths() assetToolPaths {
 		zimageWin:  env("ZIMAGE_WIN_DIR", filepath.Join(home, "chimera-tools", "zimage-win")),
 		hunyuanWin: env("HUNYUAN3D_WIN_DIR", filepath.Join(home, "chimera-tools", "hunyuan3d-win")),
 		blenderDir: filepath.Join(home, "chimera-tools", "blender"),
+		comfy:      comfyHome(),
 	}
 }
 
@@ -303,6 +310,8 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	switch id {
 	case "blender":
 		return a.blenderNeed(p)
+	case "trellis", "scenes":
+		return a.comfyNeed(id, p)
 	case "zimage":
 		if !fileExists(p.mflux) {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
@@ -396,6 +405,7 @@ type AssetTools struct {
 	run    string
 	cancel context.CancelFunc
 
+	freeShown  int64  // the room on the disk as the page was last told it (freeAsShown)
 	uvOverride string // tests: a stand-in uv
 }
 
@@ -417,12 +427,32 @@ func (t *AssetTools) Views() []AssetToolView {
 	}
 	p := t.app.assetToolPaths()
 	free := freeSpace(p.home)
+	t.mu.Lock()
+	t.freeShown = freeAsShown(t.freeShown, free)
+	free = t.freeShown
+	t.mu.Unlock()
 	specs := toolSpecs()
 	out := make([]AssetToolView, 0, len(specs))
 	for _, s := range specs {
 		out = append(out, t.view(s, p, free))
 	}
 	return out
+}
+
+// freeAsShown is a disk's free room as finely as the page shows it. It changes a little all the time,
+// which is no news: the last figure stands until the room is a whole step away from it.
+func freeAsShown(last, free int64) int64 {
+	step := int64(1e6)
+	switch {
+	case free >= 100e9:
+		step = 1e9
+	case free >= 1e9:
+		step = 1e8
+	}
+	if last > 0 && free > last-step && free < last+step {
+		return last
+	}
+	return (free + step/2) / step * step
 }
 
 // view is one tool as the Models page shows it.
@@ -481,7 +511,7 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 			}
 		}
 		v.NeedGB = float64(need.bytes+need.room) / 1e9 // what it takes; an install also leaves assetToolsMargin free
-		v.FreeGB = float64(free) / 1e9
+		v.FreeGB = freeShown(float64(free)/1e9, v.NeedGB)
 	}
 	return v
 }
@@ -704,6 +734,12 @@ func (t *AssetTools) install(ctx context.Context, id string, r *assetJobRun) err
 		err = t.installBlender(ctx, p, r)
 	case id == "rig" && !t.app.ownHead(spec.Head):
 		err = t.depsReady(spec)
+	case id == "trellis":
+		err = t.installComfy(ctx, id, p, r)
+	case id == "scenes" && !t.app.ownHead(spec.Head):
+		if err = t.depsReady(spec); err == nil {
+			err = t.installComfy(ctx, id, p, r)
+		}
 	case id == "rembg":
 		t.setPhase(r, "Downloading the background remover's model, u2net ("+gbWords(u2netSize)+")")
 		r.prog.reset(u2netSize)
@@ -956,7 +992,12 @@ func (t *AssetTools) uvRun(ctx context.Context, uv string, args ...string) error
 	newProcessGroup(cmd)
 	cmd.Cancel = func() error { return terminateGroup(cmd) }
 	cmd.WaitDelay = 10 * time.Second
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		watch := startWatchdog(cmd, "") // it can't outlive Chimera
+		err = cmd.Wait()
+		watch.stop()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -979,6 +1020,11 @@ func lastLines(s string, n int) string {
 // folder: first beside dst, then moved in, so a stop halfway leaves nothing half there,
 // and folders dst holds already (a Python, weights) stay.
 func fetchTarball(ctx context.Context, rawURL, dst string) error {
+	return fetchTree(ctx, rawURL, dst, nil)
+}
+
+// fetchTree is fetchTarball that shows what it unpacked to check (when given) before it's moved in.
+func fetchTree(ctx context.Context, rawURL, dst string, check func(dir string) error) error {
 	tmp := dst + ".partial"
 	_ = os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -1000,6 +1046,11 @@ func fetchTarball(ctx context.Context, rawURL, dst string) error {
 	}
 	if err := untarStrip(res.Body, tmp, nil); err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(tmp); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
@@ -1121,11 +1172,11 @@ func (a *App) ownHead(id string) bool {
 		return false
 	}
 	have := cachedHeadSum(dir)
-	if have == embeddedHeadSum(id) {
+	if have == embeddedHeadSum(id) || slices.Contains(handedOut[id], have) && a.headOnDisk(id) {
 		return false
 	}
 	rec := a.builtinHeadsRecord()
-	return rec[id] == "" || have != rec[id] || filepath.Dir(dir) != filepath.Join(a.dataDir, "plugins")
+	return rec[id] == "" || have != rec[id] || resolved(filepath.Dir(dir)) != resolved(filepath.Join(a.dataDir, "plugins"))
 }
 
 // installBuiltinHead puts one of Chimera's own Heads (builtin-heads/) into the heads
@@ -1149,7 +1200,7 @@ func (a *App) installBuiltinHead(id string) (string, error) {
 		have := dirHeadSum(dst)
 		switch {
 		case have == want:
-		case rec[id] != "" && have == rec[id] && filepath.Dir(dst) == plugins:
+		case (rec[id] != "" && have == rec[id] || slices.Contains(handedOut[id], have)) && resolved(filepath.Dir(dst)) == resolved(plugins):
 			if err := writeBuiltinHead(id, dst); err != nil {
 				return "", err
 			}

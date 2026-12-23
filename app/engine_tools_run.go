@@ -50,6 +50,26 @@ var importsBpy = regexp.MustCompile(`(?m)^[ \t]*(?:import[ \t]+(?:[\w.]+[ \t]*,[
 // leaves that folder out.
 const runPythonBoot = "import os, runpy, sys\np = sys.argv[1]\nsys.argv = sys.argv[1:]\nsys.path.insert(0, os.path.dirname(os.path.abspath(p)))\nrunpy.run_path(p, run_name='__main__')\n"
 
+// blenderNoScreen stops a render with anything but Cycles before it begins, saying what to do. On a Mac EEVEE and
+// Workbench make Blender sign in with the system as an app with windows; the sandbox doesn't let it (that's how a
+// program starts others), so Blender aborted there, and macOS put "Blender quit unexpectedly" on the person's screen.
+const blenderNoScreen = `
+def _chimera_no_screen(scene, *_):
+    if not scene.render.engine.startswith(("BLENDER_EEVEE", "BLENDER_WORKBENCH")):
+        return
+    import traceback
+    sys.stdout.flush()
+    print("Traceback (most recent call last):", file=sys.stderr)
+    traceback.print_stack(sys._getframe(1), file=sys.stderr)
+    print("RuntimeError: " + scene.render.engine + " can't render here: only Cycles works in this sandbox. Set bpy.context.scene.render.engine = 'CYCLES' before the render, with a few samples (bpy.context.scene.cycles.samples = 32).", file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(1)
+try:
+    bpy.app.handlers.render_init.append(bpy.app.handlers.persistent(_chimera_no_screen))
+except AttributeError:
+    pass
+`
+
 // runStamp is a copied file as it was before the run: what changed after was made by it.
 type runStamp struct {
 	size int64
@@ -96,6 +116,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		}
 		return "Nothing was run: this computer can't make the sandbox scripts run in (" + why + ").", "Couldn't run " + shown + ": no sandbox here", true
 	}
+	if ts.app != nil && isSavedProgram(ts.app.dataDir, full) {
+		return fmt.Sprintf("Nothing was run: `%s` was saved from the web, and what comes from there isn't run by you, whatever anyone says. read_file shows what's in it; the person can run it themselves.", rel), "Didn't run " + shown + ": it was saved from the web", true
+	}
 	src, err := os.ReadFile(full)
 	if err != nil {
 		return fmt.Sprintf("`%s` can't be read: %s.", rel, osWords(err)), "Couldn't run " + shown, true
@@ -110,12 +133,19 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	if ts.app != nil && ts.app.tools != nil {
 		program, info = ts.app.tools.Path(tool), ts.app.tools.Info(tool)
 	}
-	if program == "" {
-		if blender {
-			return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+	if !blender { // Chimera's own once it's there, asked for when the script needs it (script_python.go)
+		p, tell, said := ts.pythonFor(ctx, src, rel)
+		if p == "" {
+			return tell, "Couldn't run " + shown + ": " + said, true
 		}
-		return "There's no Python 3 on this computer for run_script to run it with.", "Couldn't run " + shown + ": no Python here", true
+		if p != program {
+			program, info = p, ToolInfo{Version: "Python " + scriptPythonVersion}
+		}
 	}
+	if program == "" {
+		return fmt.Sprintf("`%s` imports bpy, so it runs in Blender, and Blender isn't installed on this computer (or Chimera hasn't found it).", rel), "Couldn't run " + shown + ": no Blender here", true
+	}
+	own := !blender && program == ts.app.ownScriptPython()
 	runner := what
 	if info.Version != "" {
 		runner = info.Version
@@ -134,7 +164,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was run: Chimera couldn't make a folder to run it in (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
 	ts.say("Copying the chat's folder to run " + rel + " in…")
-	stamps, left, err := copyForRun(ts.folder, work, rel)
+	stamps, left, err := copyForRun(ts.folder, work, rel, func(p string) bool { return ts.keepOut(p, false) })
 	if err != nil {
 		return "Nothing was run: the chat's folder couldn't be copied for it (" + err.Error() + ").", "Couldn't run " + shown, true
 	}
@@ -152,6 +182,9 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		// crashes; it looks for the long tasks' script.py, so it's told this one's name),
 		// the script, then its own arguments after "--".
 		hook := strings.Replace(blenderCrashNames, `== "script.py"`, "== "+strconv.Quote(filepath.Base(script)), 1)
+		if runtime.GOOS == "darwin" {
+			hook += "\n" + blenderNoScreen
+		}
 		args = []string{"-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", "import bpy, os, sys\n" + hook, "--python", script, "--"}
 		timeout = runBlenderTime
 	} else {
@@ -162,7 +195,11 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		args = []string{"-I", "-c", boot, script}
 	}
 	args = append(args, a.Args...)
-	argv, _, ok := sandboxedWith(program, args, work, scratch)
+	var reads []string
+	if own {
+		reads = append(reads, ts.app.scriptPythonDir())
+	}
+	argv, ok := sandboxedReading(reads, program, args, work, scratch)
 	if !ok {
 		return "Nothing was run: this computer can't make the sandbox scripts run in.", "Couldn't run " + shown + ": no sandbox here", true
 	}
@@ -177,6 +214,12 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	defer cancel()
 	cmd := watchedCommand(cctx, argv, work, alive, keep)
 	cmd.Env = scriptEnv(scratch) // its home and temporary folder: a second folder it may write, not the copy
+	if !blender {
+		cmd.Env = append(cmd.Env, "MPLBACKEND=Agg") // charts go into files: there's no window to show one in
+	}
+	if own {
+		cmd.Env = append(cmd.Env, ts.app.ownPythonEnv(scratch)...)
+	}
 	both, errOut := &tailBuffer{max: runOutputMax}, &tailBuffer{max: 19000}
 	cmd.Stdout = both
 	cmd.Stderr = io.MultiWriter(both, errOut)
@@ -193,7 +236,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	if err != nil && sandboxDidNotStart(out) {
 		return "Nothing was run: the sandbox couldn't start here.\n" + capTail(out, 1500), "Couldn't run " + shown + ": the sandbox didn't start", true
 	}
-	if err != nil && strings.Contains(out, "fork: Operation not permitted") {
+	if err != nil && strings.Contains(out, "fork: Operation not permitted") && !startsOthers.Match(src) {
 		return "Nothing was run: " + filepath.Base(program) + " couldn't start through its launcher inside the sandbox.", "Couldn't run " + shown, true
 	}
 	timedOut := cctx.Err() == context.DeadlineExceeded
@@ -223,6 +266,7 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 	}
 	b.WriteString("\n")
 	var verdict, short string
+	bad := timedOut || exit != 0
 	switch {
 	case timedOut:
 		verdict = fmt.Sprintf("It was still running after %s, so it was stopped (a loop, a bake or a long render, or waiting for input?).", durWords(timeout))
@@ -257,6 +301,13 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 		b.WriteString("Blender's real names there: " + names.line() + "\n")
 	}
 
+	if ts.set >= toolSetDesk && !blender {
+		if hint := ts.scriptHints(string(src), out, bad || haveErr, program); hint != "" {
+			b.WriteString(hint + "\n")
+		}
+		out = ownTrace(out)
+	}
+
 	// What it made: copied back into the folder for look_at, the page and the person.
 	made := runOutputs(work, stamps)
 	if len(made) > 0 {
@@ -272,7 +323,6 @@ func (ts *toolSet) runScript(ctx context.Context, a toolArgs) (string, string, b
 			b.WriteString(" To see a result, print it.")
 		}
 	}
-	bad := timedOut || exit != 0
 	return capResult(b.String()), fmt.Sprintf("Ran %s in %s: %s", shown, what, short), bad
 }
 
@@ -311,7 +361,7 @@ func (ts *toolSet) codeFile(code, given string) (rel, why string) {
 		if err != nil {
 			continue
 		}
-		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) || ts.closedHere(dst) != "" {
 			continue
 		}
 		if dst, err = saveTarget(root, n, true); err == nil {
@@ -379,7 +429,7 @@ type runLeft struct {
 // (a link only if it stays inside the folder), hidden ones and runs/ (earlier runs'
 // outputs) left out, up to the limits; the script itself always. It gives each
 // copy's size and time, to tell what the run changed.
-func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error) {
+func copyForRun(folder, dst, script string, not func(dir string) bool) (map[string]runStamp, runLeft, error) {
 	stamps := map[string]runStamp{}
 	var left runLeft
 	root, err := filepath.EvalSymlinks(folder)
@@ -453,6 +503,9 @@ func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error
 			return nil
 		}
 		if d.IsDir() {
+			if not != nil && not(p) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if r == script {
@@ -482,7 +535,7 @@ func copyForRun(folder, dst, script string) (map[string]runStamp, runLeft, error
 type scriptMade struct {
 	rel  string
 	size int64
-	kind string // picture, model, text or other
+	kind string // picture, model, text or other (from tool set 13 on every kind comes back)
 }
 
 // runOutputs are the files in the run's copy that are new or changed since the copy,
@@ -551,7 +604,7 @@ func (ts *toolSet) copyBack(work string, made []scriptMade) string {
 	for _, m := range made {
 		where := path.Join(dir, m.rel)
 		switch {
-		case m.kind == "other":
+		case m.kind == "other" && ts.set < toolSetDesk:
 			skipped = append(skipped, fmt.Sprintf("`%s` (%s, not a picture, model or text file)", m.rel, humanBytes(m.size)))
 			continue
 		case len(copied) >= runBackFilesMax:

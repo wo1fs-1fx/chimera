@@ -811,9 +811,13 @@ func macSandbox(name string, args []string, dir string, rw ...string) ([]string,
 	return append([]string{p, "-p", macScriptProfile(name, dir, rw...), name}, args...), "sandboxed: no network or home folder", true
 }
 
+// macHidden are the places a script can't read: home folders, other volumes, and where programs keep
+// their temporary files and caches (what somebody was looking at a moment ago lies there).
+var macHidden = []string{"/Users", "/Volumes", "/private/var/root", "/private/tmp", "/private/var/tmp", "/private/var/folders"}
+
 // macScriptProfile is the macOS sandbox for a script run with the program name
-// in the throwaway folder dir: no network; the home folder and other volumes
-// unreadable; writes only to dir (and the rw folders); no other programs, no new processes, no
+// in the throwaway folder dir: no network; the home folder, other volumes and other programs'
+// temporary files (macHidden) unreadable; writes only to dir (and the rw folders); no other programs, no new processes, no
 // signals to other processes, and no Apple Events, Finder or clipboard. Blender and Python read their own
 // files, which may live in a home folder (~/Applications, pyenv), so the
 // program's whole app bundle or install prefix is readable.
@@ -849,10 +853,15 @@ func macScriptProfile(name, dir string, rw ...string) string {
 			rule(&execs, "subpath", app)
 		}
 	}
+	var hidden strings.Builder
+	for _, d := range macHidden {
+		fmt.Fprintf(&hidden, " (subpath %s)", sbplQuote(d))
+	}
 	return fmt.Sprintf(`(version 1)
 (allow default)
 (deny network*)
-(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root"))
+(deny file-read*%s)
+(allow file-read-metadata (subpath "/private/tmp") (subpath "/private/var/folders"))
 (allow file-read*%s)
 (deny file-write*)
 (allow file-write* (subpath %s)%s (literal "/dev/null") (regex #"^/dev/tty") (regex #"^/dev/fd/"))
@@ -863,7 +872,7 @@ func macScriptProfile(name, dir string, rw ...string) string {
 (deny process-fork)
 (deny process-exec*)
 (allow process-exec*%s)`,
-		reads.String(), sbplQuote(realDir), writes.String(), execs.String())
+		hidden.String(), reads.String(), sbplQuote(realDir), writes.String(), execs.String())
 }
 
 // hiddenRoot is d when the profile hides it (a program kept in a home folder
@@ -872,8 +881,12 @@ func macScriptProfile(name, dir string, rw ...string) string {
 // folder: a shallow one such as "/" (the home of /bin/sh) or ~/.local would
 // undo the hiding.
 func hiddenRoot(d string) string {
-	for _, p := range []string{"/Users/", "/Volumes/"} {
-		if strings.HasPrefix(d, p) && (strings.HasSuffix(d, ".app") && strings.Count(d, "/") >= 3 || strings.Count(d, "/") >= 4) {
+	for _, p := range macHidden {
+		deep := 4 // /Users/alex/tools/python
+		if p == "/private/var/folders" {
+			deep = 7 // /private/var/folders/ab/cdef/T/python
+		}
+		if strings.HasPrefix(d, p+"/") && (strings.HasSuffix(d, ".app") && strings.Count(d, "/") >= deep-1 || strings.Count(d, "/") >= deep) {
 			return d
 		}
 	}
@@ -991,6 +1004,11 @@ func bwrapScriptArgs(bwrap, name string, args []string, dir string, rw ...string
 	argv := []string{bwrap, "--unshare-all", "--die-with-parent", "--new-session",
 		"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
 		"--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/tmp", "--tmpfs", "/run"}
+	for _, d := range []string{"/var/tmp", "/mnt", "/media"} { // other disks are the person's too
+		if isDir(d) {
+			argv = append(argv, "--tmpfs", d)
+		}
+	}
 	if home := realHome(); home != "" && home != "/home" && home != "/root" {
 		argv = append(argv, "--tmpfs", home)
 	}
@@ -1013,7 +1031,7 @@ func bwrapScriptArgs(bwrap, name string, args []string, dir string, rw ...string
 // one (~/.local holds more than one program's files).
 func linuxToolBind(name string) string {
 	d := toolHome(name)
-	for _, h := range []string{realHome(), "/home", "/root", "/tmp", "/run"} {
+	for _, h := range []string{realHome(), "/home", "/root", "/tmp", "/run", "/var/tmp", "/mnt", "/media"} {
 		rel, err := filepath.Rel(h, d)
 		if h == "" || err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 			continue

@@ -176,11 +176,16 @@ func pdfCommand(ctx context.Context, tool, mode, file string, args ...string) (c
 // readPDFPages reads a PDF's pages from from to to (0: to its end), handing each to each as it's
 // read; each returns false to stop the reading there. Their words are cleaned (cleanPDFText).
 func readPDFPages(ctx context.Context, dataDir, file string, from, to int, each func(pdfPage) bool) error {
+	return pdfPages(ctx, dataDir, file, each, "read", strconv.Itoa(from), strconv.Itoa(to))
+}
+
+// pdfPages runs the helper for a PDF's pages: "read" with from and to, or "text" for each page's own text alone.
+func pdfPages(ctx context.Context, dataDir, file string, each func(pdfPage) bool, mode string, args ...string) error {
 	tool, err := pdfReaderFor(ctx, dataDir)
 	if err != nil {
 		return err
 	}
-	cmd, _, done, err := pdfCommand(ctx, tool, "read", file, strconv.Itoa(from), strconv.Itoa(to))
+	cmd, _, done, err := pdfCommand(ctx, tool, mode, file, args...)
 	if err != nil {
 		return err
 	}
@@ -576,7 +581,7 @@ func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want in
 			cut := strings.ToValidUTF8(s[:readLineMax], "")
 			s = cut + fmt.Sprintf(" … [%s more characters on this line]", fmtNum(len(l.text)-len(cut)))
 		}
-		if body.Len()+len(s) > toolResultMax-600 && last > 0 {
+		if body.Len()+len(s) > ts.resultMax()-600 && last > 0 {
 			stoppedAt = i + 1
 			break
 		}

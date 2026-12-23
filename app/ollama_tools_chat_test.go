@@ -56,7 +56,7 @@ func TestAModelInOllamaThatSeesAndThinks(t *testing.T) {
 	if !sess.Start.Sees || !slices.Contains(sess.Start.ToolNames, "look_at") || reply.Thinking != "It's a fox." || reply.Rounds[0].Thinking != "I should look." || reply.ThinkLevel != "high" {
 		t.Errorf("the reply: %s", shortened1500(mustJSON(reply)))
 	}
-	o.next(says("Red."))
+	o.next(toolsSay("Red."))
 	send(chatReq{SessionID: sess.ID, Message: "What colour?", Model: "eyes:12b", Here: true, Thinking: "off"})
 	reqs, _, _ = o.got()
 	m = msgsOf(reqs[0])
@@ -64,7 +64,7 @@ func TestAModelInOllamaThatSeesAndThinks(t *testing.T) {
 		t.Errorf("the next turn: think %v, %s", reqs[0]["think"], shortened1500(mustJSON(m[1:])))
 	}
 	// A model that can't be told about its thinking is asked again without that.
-	o.next(toolsReply{status: 400, err: `"eyes:12b" does not support thinking`}, says("Red, I said."))
+	o.next(toolsReply{status: 400, err: `"eyes:12b" does not support thinking`}, toolsSay("Red, I said."))
 	if _, reply = send(chatReq{SessionID: sess.ID, Message: "Sure?", Model: "eyes:12b", Here: true, Thinking: "low"}); reply.Content != "Red, I said." {
 		t.Errorf("refused thinking: %s", shortened1500(mustJSON(reply)))
 	}
@@ -110,7 +110,7 @@ func TestStoppingAReplyWithTools(t *testing.T) {
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.txt": "bees"})
-	slow := says("One, two, three")
+	slow := toolsSay("One, two, three")
 	slow.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": "Zero. "}, "done": false}}, slow.lines...)
 	slow.wait = 20 * time.Second
 	o.next(callsTool("read_file", `{"path":"notes.txt"}`), slow)
@@ -159,7 +159,7 @@ func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {
 	refused(chatReq{Message: "Add it up", Model: "tiny:4b", Here: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "small:8k", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
 	refused(chatReq{Message: "Add it up", Model: "plain:30b", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}}, only)
-	o.next(callsTool("read_file", `{"path":"parts.csv"}`), says("40 bolts."))
+	o.next(callsTool("read_file", `{"path":"parts.csv"}`), toolsSay("40 bolts."))
 	sess, reply := send(chatReq{Message: "Add it up", Model: "tiny:4b", Here: true, ToolsOn: true, Attachments: []chatAttachment{up("parts.csv", csv)}})
 	if reply.Content != "40 bolts." || !strings.Contains(reply.Rounds[0].Calls[0].Result, "bolts,40") || sess.Folder == "" {
 		t.Errorf("the reply: %s", mustJSON(reply))
@@ -180,7 +180,7 @@ func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {
 		pics = append(pics, up(fmt.Sprintf("p%c.png", 'a'+i), circlePNG(t, 64+i*9, 64)))
 	}
 	refused(chatReq{Message: "Sort these", Model: "tiny:4b", Here: true, Attachments: pics}, "send up to 6 pictures with one message")
-	o.next(says("Which way?"))
+	o.next(toolsSay("Which way?"))
 	if _, reply = send(chatReq{SessionID: sess.ID, Message: "Sort these", Model: "tiny:4b", Here: true, Attachments: pics}); reply.Content != "Which way?" {
 		t.Errorf("seven pictures: %s", mustJSON(reply))
 	}
@@ -206,7 +206,7 @@ func TestAChatOffTheWebHasNoToolForIt(t *testing.T) {
 	}
 	o.next()
 	sess, _ := send(chatReq{Message: "Hello", Model: "tiny:4b", Here: true, ToolsOn: true})
-	const both = "with your tools: its files and the web."
+	const both = " and the web." // "with your tools: its files, commands and the web."
 	if has(sess) != 2 || !strings.Contains(sess.Start.Note, both) || !strings.Contains(sess.Start.Note, "![its name](picture)") {
 		t.Errorf("on the web: %v", sess.Start.ToolNames)
 	}
@@ -220,7 +220,7 @@ func TestAChatOffTheWebHasNoToolForIt(t *testing.T) {
 	if _, err := a.sessions.Update(sess.ID, func(s *Session) { s.NoWeb = true }); err != nil {
 		t.Fatal(err)
 	}
-	o.next(callsTool("web_search", `{"query":"omaha weather"}`), says("I can't look."))
+	o.next(callsTool("web_search", `{"query":"omaha weather"}`), toolsSay("I can't look."))
 	_, reply := send(chatReq{SessionID: sess.ID, Message: "Weather in Omaha?", Model: "tiny:4b", Here: true})
 	if c := reply.Rounds[0].Calls[0]; !c.Error || !strings.HasPrefix(c.Result, "Not run. The person keeps this chat off the web") {
 		t.Errorf("a search in it: %s", mustJSON(c))
@@ -231,7 +231,7 @@ func TestAChatOffTheWebHasNoToolForIt(t *testing.T) {
 	if n != searched {
 		t.Errorf("%d searches made", n-searched)
 	}
-	o.next(callsTool("web_search", `{"query":"omaha weather"}`), says("I can't look."))
+	o.next(callsTool("web_search", `{"query":"omaha weather"}`), toolsSay("I can't look."))
 	if _, reply = send(chatReq{SessionID: off.ID, Message: "Weather in Omaha?", Model: "tiny:4b", Here: true, Offline: true}); !reply.Rounds[0].Calls[0].Error {
 		t.Errorf("a search Offline: %s", mustJSON(reply.Rounds[0].Calls[0]))
 	}
@@ -283,13 +283,13 @@ func TestWhichMessagesGoWithTools(t *testing.T) {
 		}
 	}
 	// Best available, through a chat: the Head question first, as ever, then the tools.
-	o.next(callsTool("list_files", `{}`), says("Nothing there."))
+	o.next(callsTool("list_files", `{}`), toolsSay("Nothing there."))
 	sess, reply := send(chatReq{Message: "What's in the folder?", ToolsOn: true, Folder: chatFolderWith(t, nil)})
 	if reply.Model != "eyes:12b" || len(reply.Rounds) != 1 || reply.Content != "Nothing there." {
 		t.Errorf("Best available: %s", mustJSON(reply))
 	}
 	// The same chat with a model that can't: today's way, without a word about tools.
-	o.next(says("I can't look."))
+	o.next(toolsSay("I can't look."))
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "Look again", Model: "plain:30b", Here: true})
 	reqs, _, _ := o.got()
 	if _, tools := reqs[0]["tools"]; tools || reply.Content != "I can't look." || reply.Note != "" || strings.Contains(mustJSON(reqs[0]), "list_files") {
@@ -305,7 +305,7 @@ func TestAnOlderChatIsGivenItsToolsAndGoesAgain(t *testing.T) {
 	a.memory.Add("They keep bees.", "", true)
 	id := oldChat(t, a, "tiny:4b")
 	a.sessions.Update(id, func(s *Session) { s.ToolsOn = true })
-	o.next(callsTool("list_files", `{}`), says("Two files."))
+	o.next(callsTool("list_files", `{}`), toolsSay("Two files."))
 	sess, _ := send(chatReq{SessionID: id, Message: "What's there?", Model: "tiny:4b", Here: true})
 	reqs, _, _ := o.got()
 	m := msgsOf(reqs[0])
@@ -313,30 +313,30 @@ func TestAnOlderChatIsGivenItsToolsAndGoesAgain(t *testing.T) {
 		t.Fatalf("an older chat: %s", shortened1500(mustJSON(m)))
 	}
 	was := mustJSON(m)
-	o.next(says("Two, still."))
+	o.next(toolsSay("Two, still."))
 	sess, reply := send(chatReq{SessionID: id, Regenerate: true, Model: "tiny:4b", Here: true})
 	reqs, _, _ = o.got()
 	if got := mustJSON(msgsOf(reqs[0])); got != was || reply.Content != "Two, still." || len(sess.Messages) != 4 {
 		t.Errorf("written again:\n%s\nwant\n%s", got, was)
 	}
 	at := 2
-	o.next(says("Three."))
+	o.next(toolsSay("Three."))
 	sess, _ = send(chatReq{SessionID: id, EditAt: &at, Message: "What's in it?", Model: "tiny:4b", Here: true})
 	reqs, _, _ = o.got()
 	if m = msgsOf(reqs[0]); len(m) != 4 || !strings.HasPrefix(m[3]["content"].(string), "What's in it?") || len(sess.Messages) != 4 {
 		t.Errorf("changed: %s", shortened1500(mustJSON(m)))
 	}
-	o.next(says("Hello."))
+	o.next(toolsSay("Hello."))
 	first, _ := send(chatReq{Message: "Hi", Model: "tiny:4b", Here: true, ToolsOn: true})
 	_, one, _ := o.got()
-	o.next(says("Hello again."))
+	o.next(toolsSay("Hello again."))
 	send(chatReq{SessionID: first.ID, Regenerate: true, Model: "tiny:4b", Here: true})
 	_, two, _ := o.got()
 	if noTimeLine(one[0]) != noTimeLine(two[0]) {
 		t.Errorf("the first reply written again:\n%s\nwant\n%s", two[0], one[0])
 	}
 	// Another model gets a start of its own, and the first one's work goes as its words.
-	o.next(says("Bonjour."))
+	o.next(toolsSay("Bonjour."))
 	sess, _ = send(chatReq{SessionID: id, Message: "In French?", Model: "eyes:12b", Here: true})
 	if sess.Start.Engine != "ollama:eyes:12b" || !sess.Start.Sees || !strings.Contains(sess.Start.Note, "You are eyes:12b") {
 		t.Errorf("another model: %s", mustJSON(sess.Start))
@@ -349,13 +349,13 @@ func TestAChatWithToolsIsSummedUp(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	const long = "Bees make honey in summer. "
-	o.next(says(strings.Repeat(long, 900)), says("Two."), says("Three."))
+	o.next(toolsSay(strings.Repeat(long, 900)), toolsSay("Two."), toolsSay("Three."))
 	sess, _ := send(chatReq{Message: "One", Model: "tiny:4b", Here: true, ToolsOn: true})
 	for _, w := range []string{"Two", "Three"} {
 		send(chatReq{SessionID: sess.ID, Message: w, Model: "tiny:4b", Here: true})
 	}
 	summary := "## Goal\nWrite about bees.\n\n## Completed actions\n" + strings.Repeat("- Said that bees make honey in summer, when it's warm.\n", 6) + "\n## Active state\nThree answers were given."
-	o.next(says(summary), says("Four."))
+	o.next(toolsSay(summary), toolsSay("Four."))
 	_, reply := send(chatReq{SessionID: sess.ID, Message: "Four", Model: "tiny:4b", Here: true, Compact: true, CompactKeep: 1})
 	sess, _ = a.sessions.Get(sess.ID)
 	reqs, _, left := o.got()
@@ -389,7 +389,7 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	a.skills.installBuiltins()
 	folder := chatFolderWith(t, map[string]string{"fox.png": string(circlePNG(t, 200, 120)), "sub/a.txt": "x"})
 	pic := callsTool("read_file", `{"path":"fox.png"}`, "list_files", `{"path":"fox.png"}`, "read_skill", `{"name":"third-person-shooter"}`, "read_skill", `{"name":"platformer","file":"templates/platformer.html"}`)
-	o.next(pic, says("I couldn't see it."))
+	o.next(pic, toolsSay("I couldn't see it."))
 	sess, reply := send(chatReq{Message: "What's in fox.png?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	if n := sess.Start.ToolNames; slices.Contains(n, "look_at") || !slices.Contains(n, "read_skill") || !strings.Contains(sess.Start.Note, "platformer") || strings.Contains(sess.Start.Note, "third-person-shooter") {
 		t.Fatalf("its tools and skills: %v\n%s", n, sess.Start.Note)

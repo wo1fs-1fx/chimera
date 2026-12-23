@@ -17,13 +17,18 @@ function renderAssetTools() {
   const tools = (typeof S !== "undefined" && S && S.asset_tools) || [];
   const wrap = document.getElementById("asset-tools-wrap"), box = document.getElementById("asset-tools");
   if (wrap && box) {
-    wrap.hidden = !tools.length;
+    if (wrap.hidden !== !tools.length) wrap.hidden = !tools.length;
     const why = tools.length && tools.every((t) => t.state === "unsupported") ? tools[0].note : "";
     setHTML(box, why ? `<p class="fine">${esc(why)}</p>` : tools.map((t) => atoolRow(t, false)).join(""));
   }
   const mine = document.getElementById("asset-tools-mine");
   if (mine) setHTML(mine, tools.filter((t) => ["ready", "running", "waiting", "allow"].includes(t.state)).map((t) => atoolRow(t, true)).join(""));
-  for (const t of tools) {
+  assetToolsEnded();
+}
+
+// assetToolsEnded says when an install has ended, whichever view shows (render in app.js calls it for the others).
+function assetToolsEnded() {
+  for (const t of (typeof S !== "undefined" && S && S.asset_tools) || []) {
     if (atoolSeen[t.id] === "running" && t.state === "ready") toast(`${t.name} is installed and ready`);
     if (atoolSeen[t.id] === "running" && t.state === "allow") toast(`${t.name} is installed: it runs once you allow Heads in Settings`);
     atoolSeen[t.id] = t.state;

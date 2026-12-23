@@ -115,7 +115,7 @@ type EngineSpec struct {
 	pairEnd func()
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
-	Ollama *ollamaRun `json:"-"`
+	Ollama *ollamaChatRun `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -396,8 +396,7 @@ type engine struct {
 	external  bool
 	modelPath string
 	cmd       *exec.Cmd
-	watch     *exec.Cmd // kills the server if Chimera dies first
-	watchPipe *os.File  // its end of the watchdog's pipe
+	watch     *childWatch // stops the server if Chimera dies first
 	exited    chan struct{}
 	settled   chan struct{} // closed once the server's exit has been recorded (after exited)
 	readyIn   time.Duration
@@ -450,6 +449,7 @@ type EngineManager struct {
 	logs string
 	sets string // engine-settings.json: what the chat's Context slider set
 
+	turned    nudge // one has started or stopped (idleLoop)
 	mu        sync.Mutex
 	specs     []EngineSpec
 	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
@@ -2164,6 +2164,7 @@ func (m *EngineManager) finishStart(e *engine, c startClaim, status func(string)
 // network hears at once what this computer lends now, since an engine that runs
 // has the GPU (node.go).
 func (m *EngineManager) changed() {
+	m.turned.give() // idleLoop has another one to watch
 	m.app.notify()
 	if m.app.node != nil {
 		m.app.node.interruptPoll()
@@ -2315,6 +2316,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		}
 		m.app.comfyLetGo(ctx, say) // ComfyUI may hold the card since its last picture (gpu_letgo.go)
 	}
+	m.app.comfy.LetGo(say) // Chimera's own, up and idle: an engine takes what memory there is (comfy.go)
 	if spec.FreeOllama {
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)
@@ -2581,11 +2583,11 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		return false, fmt.Errorf("couldn't start %s: %v", spec.Name, err)
 	}
 	exited, settled := make(chan struct{}), make(chan struct{})
-	watch, pipe := startWatchdog(cmd.Process.Pid)
+	watch := startWatchdog(cmd, "")
 	// Recorded before anything waits for it, so a server that exits at once (another engine
 	// holding InferSSD's device lock, say) is still seen to have ended.
 	m.mu.Lock()
-	e.cmd, e.exited, e.settled, e.watch, e.watchPipe, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, pipe, false, model, spec.context()
+	e.cmd, e.exited, e.settled, e.watch, e.external, e.modelPath, e.ctx = cmd, exited, settled, watch, false, model, spec.context()
 	e.proj, e.sees, e.seesWhy, e.asked = proj, false, projWhy, "" // it sees once it says so (GET /props, below)
 	m.mu.Unlock()
 	go func() {
@@ -2631,10 +2633,8 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 			if !starting { // a start that ends says how it went itself (finishStart, or launch's start again without its projector)
 				e.typed = false // a server that ended isn't a start from typing any more
 			}
-			if e.watch != nil && e.watch.Process != nil {
-				_ = e.watch.Process.Kill()
-			}
-			e.watch, e.watchPipe = nil, nil
+			e.watch.stop()
+			e.watch = nil
 		}
 		m.mu.Unlock()
 		if key != "" {
@@ -2659,9 +2659,7 @@ func (m *EngineManager) serve(ctx context.Context, e *engine, spec EngineSpec, a
 		m.mu.Unlock()
 		if own {
 			m.app.notify()
-			if w != nil && w.Process != nil {
-				_ = w.Process.Kill() // so it can't later signal a group whose number was reused
-			}
+			w.stop() // so it can't later signal a group whose number was reused
 			_ = interruptGroup(cmd)
 			select {
 			case <-exited:
@@ -3066,9 +3064,7 @@ func (m *EngineManager) stopExcept(id string, keep int) {
 	m.mu.Unlock()
 	m.changed()
 	if !already { // another stop under way has signalled it: a second Ctrl-C cuts InferSSD's stop short
-		if watch != nil && watch.Process != nil {
-			_ = watch.Process.Kill() // so it can't later signal a group whose number was reused
-		}
+		watch.stop()            // so it can't later signal a group whose number was reused
 		_ = interruptGroup(cmd) // a server shuts down cleanly on Ctrl-C
 		select {
 		case <-exited:
@@ -3119,13 +3115,12 @@ var stopAllWait = 25 * time.Second
 
 // idleLoop stops servers nobody has used for a while: they hold a lot of memory.
 func (m *EngineManager) idleLoop() {
-	t := time.NewTicker(30 * time.Second)
-	defer t.Stop()
 	for {
 		select {
 		case <-m.app.quit:
 			return
-		case <-t.C:
+		case <-m.turned.C():
+		case <-time.After(m.untilIdle()): // pace.go
 		}
 		m.mu.Lock()
 		var stop []string
@@ -3213,6 +3208,8 @@ type engineRun struct {
 	// ReadWeb: the chat had something from the web before this reply (readTheWeb), so
 	// check_page keeps pages to their own folder and code libraries (web_guard.go).
 	ReadWeb bool
+	// ReadPast: it had something from past its folder (readPast): the same for pages.
+	ReadPast bool
 	// Asked is the person's own words in this chat (their messages, not Chimera's lines), for
 	// the notes files a model writes only when the person asks for one by name.
 	Asked string
@@ -3738,7 +3735,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -3877,9 +3874,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		return grew, nil
 	}
 	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
-	runCall := func(c engineCall, told bool) (ToolCall, bool) {
+	runCall := func(ctx context.Context, c engineCall, told bool) (ToolCall, bool) {
 		if call, same := loop.again(c); same { // made before, with nothing changed since
-			return call, rctx.Err() == nil
+			return call, ctx.Err() == nil
 		}
 		vision := ""
 		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
@@ -3892,7 +3889,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		t0 := time.Now()
 		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
-		result, shown, bad := ts.run(rctx, c.name, c.args)
+		result, shown, bad := ts.run(ctx, c.name, c.args)
 		ts.room = max(ts.room-estimateTokens(result), 1)
 		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
 			if ts.lastSaved == nil {
@@ -3901,9 +3898,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow, Undo: ts.lastUndo}
 		loop.did(call)
-		return call, rctx.Err() == nil
+		return call, ctx.Err() == nil
 	}
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {
@@ -3919,9 +3916,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			body[k] = v
 		}
 		spec.thinkingFields(run.Thinking, body)
-		early := &earlyCalls{run: func(c engineCall) (ToolCall, bool) { return runCall(c, false) }}
+		early := &earlyCalls{}
+		ectx, callOff := context.WithCancel(rctx)
+		early.run = func(c engineCall) (ToolCall, bool) { return runCall(ectx, c, false) }
 		part, failed := m.ask(rctx, e, spec, body, tools, adopted, status, emit, early.complete)
+		if failed != nil { // a question still open is over with it: a yes would come too late
+			callOff()
+		}
 		ran := early.wait() // calls that handed work over, run while it wrote the rest (engine_early.go)
+		callOff()
 		if len(ran) > 0 && (failed != nil || rctx.Err() != nil) {
 			emit(genEvent{Type: "round", Round: &ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, Calls: ran}}) // done all the same
 			if failed == nil {
@@ -4081,7 +4084,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.room = max(ts.room-estimateTokens(c.Result), 1)
 		}
 		for _, c := range part.calls[min(len(ran), len(part.calls)):] {
-			call, ok := runCall(c, true)
+			call, ok := runCall(rctx, c, true)
 			if !ok {
 				break // Stop: the calls that finished are kept with the round
 			}

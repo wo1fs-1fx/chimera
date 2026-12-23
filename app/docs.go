@@ -110,6 +110,7 @@ type DocStore struct {
 	mu     sync.Mutex
 	cols   []DocCollection
 	job    *DocJob
+	told   time.Time // when the open windows last heard how it goes (revs.go)
 	loaded map[string]*docIndex
 	// rerankOn: a small chat model sorts a search's best candidates (docs_rerank.go); the
 	// tests of the merged order turn it off.
@@ -128,6 +129,7 @@ func NewDocStore(a *App, dataDir string) *DocStore {
 
 func (d *DocStore) saveLocked() error {
 	b, _ := json.MarshalIndent(d.cols, "", " ")
+	d.app.changed(revDocs)
 	return writeFileAtomic(filepath.Join(d.dir, "collections.json"), b)
 }
 
@@ -317,9 +319,17 @@ func (d *DocStore) setJob(f func(j *DocJob)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.job != nil {
+		was := d.job.Phase
 		f(d.job)
+		if d.job.Phase != was || time.Since(d.told) > docTellEvery {
+			d.told = time.Now()
+			d.app.changed(revDocs)
+		}
 	}
 }
+
+// docTellEvery is how often the open windows hear how far an indexing is.
+const docTellEvery = 700 * time.Millisecond
 
 // Index reads a collection's files again (those that changed), numbers their passages and
 // saves the index, in the background.
@@ -337,6 +347,7 @@ func (d *DocStore) Index(id string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.job = &DocJob{ID: id, Name: c.Name, Phase: "reading", Started: time.Now().UTC(), cancel: cancel}
 	d.mu.Unlock()
+	d.app.changed(revDocs)
 	go func() {
 		defer cancel()
 		err := d.index(ctx, c)
@@ -346,6 +357,7 @@ func (d *DocStore) Index(id string) error {
 			return
 		}
 		d.job.Ended = time.Now().UTC()
+		defer d.app.changed(revDocs)
 		switch {
 		case ctx.Err() != nil:
 			d.job.Phase = "stopped"
@@ -370,6 +382,9 @@ func (d *DocStore) index(ctx context.Context, c DocCollection) error {
 		_ = json.Unmarshal(b, &oldFiles)
 	}
 	oldPass, oldVecs, oldDims, _ := loadDocIndexFiles(dir)
+	if d.app.ollama != nil {
+		_ = d.app.ollama.wake(ctx) // without it the passages would lose their numbers
+	}
 	model := d.embedModel()
 	if c.Model != "" && model != c.Model { // vectors from another model can't be mixed
 		oldFiles = map[string]docFileRec{}
@@ -1077,7 +1092,7 @@ func (a *App) docRoutes(mux *http.ServeMux) {
 			return
 		}
 		if runtime.GOOS != "darwin" {
-			openFolder(filepath.Dir(in.Path))
+			a.openFolder(filepath.Dir(in.Path))
 		} else if in.Reveal {
 			_ = exec.Command("open", "-R", in.Path).Start()
 		} else {

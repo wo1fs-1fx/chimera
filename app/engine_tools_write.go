@@ -30,9 +30,10 @@ import (
 )
 
 const (
-	writeMax        = 2 << 20 // bytes one write may hold
-	writesMax       = 200     // writes in one reply
-	writeHistoryMax = 400     // versions kept for one folder; the oldest go first
+	writeMax        = 2 << 20   // bytes one write may hold
+	writeOldMax     = 256 << 20 // and the biggest file one may replace or add to
+	writesMax       = 200       // writes in one reply
+	writeHistoryMax = 400       // versions kept for one folder; the oldest go first
 )
 
 func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool) {
@@ -77,7 +78,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		return fmt.Sprintf("That's %s, over the %s one write can hold: write the file in parts (create, then append).", humanBytes(int64(len(a.Content))), humanBytes(writeMax)),
 			"Couldn't write " + shownP + ": too big", true
 	}
-	if why := falseDocument(p); why != "" {
+	if why := falseDocument(p, a.Content); why != "" {
 		return why, "Didn't write " + shownP + ": plain text under that name would be a broken document", true
 	}
 	made := ""
@@ -109,12 +110,23 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		if !st.Mode().IsRegular() {
 			return fmt.Sprintf("`%s` can't be written: there's a folder or a link by that name.", rel), "Couldn't write " + shownP, true
 		}
+		if st.Size() > writeOldMax { // its old version is kept first, and read for it
+			return fmt.Sprintf("`%s` is there and holds %s, too much for Chimera to keep its old version, so it wasn't changed. Use another name.", rel, humanBytes(st.Size())), "Didn't write " + shownP + ": too big a file is there", true
+		}
 		if old, err = os.ReadFile(dst); err != nil {
 			return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP, true
 		}
 		exists, perm = true, st.Mode().Perm()
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Sprintf("`%s` can't be looked at: %s.", rel, osWords(err)), "Couldn't write " + shownP, true
+	}
+	mine := exists && ts.wrote[strings.ToLower(to.file)] == bytesSum(old)
+	if exists && !mine && mode == "create" && madeKinds[extOf(rel)] != "" {
+		return documentThere(rel, int64(len(old))), "Didn't write " + shownP + ": it's already there", true
+	}
+	doc, tell, shown, bad := ts.documentFrom(ctx, to, a.Content, mode == "append" && exists) // a Word file, a PDF (engine_tools_documents.go)
+	if bad {
+		return tell, shown, true
 	}
 	own := false // the model's own file, as it left it: written over without mode replace
 	if exists && mode == "create" {
@@ -137,6 +149,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		content = strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\n", "\r\n") // Windows' own line ends
 	}
 	data := []byte(content)
+	if doc != nil {
+		data = doc.data
+	}
 	if mode == "append" && exists {
 		if ts.set >= toolSetDesk {
 			data = []byte(onItsOwnLine(old, content))
@@ -149,7 +164,11 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	if exists && string(old) == string(data) {
 		ts.left(to.file, data)
-		return fmt.Sprintf("`%s` already holds exactly that (%s), so nothing changed.", rel, countOf(lineCount(old), "line", "lines")),
+		size := countOf(lineCount(old), "line", "lines")
+		if doc != nil {
+			size = humanBytes(int64(len(old)))
+		}
+		return fmt.Sprintf("`%s` already holds exactly that (%s), so nothing changed.", rel, size),
 			"Wrote " + shownP + ": unchanged", false
 	}
 	kept := ""
@@ -182,6 +201,8 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	var out string
 	switch {
+	case doc != nil:
+		out, shown = documentWrote(doc, rel, in, exists, mine)
 	case !exists && mode != "create":
 		out = fmt.Sprintf("Wrote `%s`"+in+": it wasn't there, so it's a new file, %s (%s).", rel, countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Wrote %s (new, %s)", shownP, countOf(lines, "line", "lines"))
@@ -200,7 +221,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		out = fmt.Sprintf("Replaced `%s`: it was %s, it's %s now (%s).", rel, countOf(lineCount(old), "line", "lines"), countOf(lines, "line", "lines"), size)
 		shown = fmt.Sprintf("Replaced %s (%s)", shownP, countOf(lines, "line", "lines"))
 	}
-	if ts.set >= toolSetDesk && exists && mode == "replace" {
+	if ts.set >= toolSetDesk && exists && mode == "replace" && doc == nil {
 		out += changedLines(old, data)
 	}
 	if kept != "" {
@@ -271,7 +292,7 @@ func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
 func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + askName(filepath.Base(outside)), make: true})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + thisFile, make: true})
 		if err != nil {
 			return to, err.Error(), "Couldn't write `" + pl.name + "`" + whyShown(err), true
 		}
@@ -353,29 +374,6 @@ func (ts *toolSet) keptWords(kept string) string {
 		return " Its old version is kept at " + tellPath(kept) + ", for the person."
 	}
 	return " Its old version is kept at " + kept + ", outside the chat's folder, for the person."
-}
-
-// changedLines says which lines of a file written over differ, so a model that wrote one it was to change a line
-// of sees what else it changed.
-func changedLines(old, now []byte) string {
-	a, b := strings.Split(string(old), "\n"), strings.Split(string(now), "\n")
-	from := 0
-	for from < len(a) && from < len(b) && a[from] == b[from] {
-		from++
-	}
-	enda, endb := len(a), len(b)
-	for enda > from && endb > from && a[enda-1] == b[endb-1] {
-		enda, endb = enda-1, endb-1
-	}
-	switch {
-	case from == 0 && endb == len(b) && enda == len(a):
-		return " All of it changed."
-	case endb == from:
-		return fmt.Sprintf(" Taken out after line %d: %s.", from, countOf(enda-from, "line", "lines"))
-	case endb-from == 1:
-		return fmt.Sprintf(" What changed is line %d.", from+1)
-	}
-	return fmt.Sprintf(" What changed is in lines %d to %d.", from+1, endb)
 }
 
 // orEdit points to edit_file, for a chat whose tools have it.

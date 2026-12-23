@@ -37,12 +37,12 @@ type toolsReply struct {
 	then   func(req map[string]any) // run as it's asked
 }
 
-func says(words string) toolsReply {
+func toolsSay(words string) toolsReply {
 	return toolsReply{lines: []map[string]any{{"message": map[string]any{"role": "assistant", "content": words}, "done": false}, endLineOf("stop", 100, 20)}}
 }
 
 func thinksThenSays(thought, words string) toolsReply {
-	r := says(words)
+	r := toolsSay(words)
 	r.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": "", "thinking": thought}, "done": false}}, r.lines...)
 	if words == "" {
 		r.lines = slices.Delete(r.lines, 1, 2)
@@ -111,7 +111,7 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			}
 			o.mu.Lock()
 			o.bodies, o.asked = append(o.bodies, string(raw)), append(o.asked, req)
-			next := says("ok")
+			next := toolsSay("ok")
 			if len(o.replies) > 0 {
 				next, o.replies = o.replies[0], o.replies[1:]
 			}
@@ -215,7 +215,7 @@ func TestAModelInOllamaUsesItsTools(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	folder := chatFolderWith(t, map[string]string{"notes.txt": "Call the plumber on Friday.\nThe key is under the blue pot.\n"})
-	o.next(callsTool("read_file", `{"path":"notes.txt"}`), says("It's under the blue pot."))
+	o.next(callsTool("read_file", `{"path":"notes.txt"}`), toolsSay("It's under the blue pot."))
 	sess, reply := send(chatReq{Message: "Where is the key?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
 	reqs, bodies, left := o.got()
 	if len(reqs) != 2 || left != 0 {
@@ -264,7 +264,7 @@ func TestAModelInOllamaUsesItsTools(t *testing.T) {
 		t.Errorf("the chat: %s, %q", mustJSON(sess.Start), sess.Messages[0].RoomLine)
 	}
 	// The next message begins with all of it, so Ollama reads only what's new.
-	o.next(says("Friday."))
+	o.next(toolsSay("Friday."))
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "And when is the plumber due?", Model: "tiny:4b", Here: true})
 	reqs, _, _ = o.got()
 	if m3 := msgsOf(reqs[0]); len(m3) != 6 || mustJSON(m3[:4]) != mustJSON(m2) || m3[4]["content"] != "It's under the blue pot." || reply.Content != "Friday." {
@@ -299,7 +299,7 @@ func TestAChatWithItsToolsOffSendsWhatItAlwaysSent(t *testing.T) {
 			if during != nil {
 				during(id, turn)
 			}
-			o.next(says("Reply " + fmt.Sprint(turn)))
+			o.next(toolsSay("Reply " + fmt.Sprint(turn)))
 			sess, _ := send(chatReq{SessionID: id, Message: words, Model: "tiny:4b", Here: true, Folder: folder})
 			id = sess.ID
 			_, bodies, _ := o.got()
@@ -332,11 +332,11 @@ func TestAChatWithItsToolsOffSendsWhatItAlwaysSent(t *testing.T) {
 		t.Errorf("switched on and off without a message:\n%s\nwant\n%s", toggled, never)
 	}
 	// Used with its tools, and off again: its start is as it was, and what it did with them isn't sent.
-	o.next(says("Reply 0"))
+	o.next(toolsSay("Reply 0"))
 	sess, _ := send(chatReq{Message: "Hello there", Model: "tiny:4b", Here: true, Folder: folder})
 	before := mustJSON(sess.Start)
 	set(sess.ID, true)
-	o.next(callsTool("list_files", `{}`), says("Reply 1"))
+	o.next(callsTool("list_files", `{}`), toolsSay("Reply 1"))
 	sess, reply := send(chatReq{SessionID: sess.ID, Message: "Tell me about hives", Model: "tiny:4b", Here: true})
 	if len(reply.Rounds) != 1 || !sess.Start.inOllama() {
 		t.Fatalf("the tools weren't used: %s", mustJSON(reply))
@@ -350,7 +350,7 @@ func TestAChatWithItsToolsOffSendsWhatItAlwaysSent(t *testing.T) {
 	if mustJSON(&after) != before {
 		t.Errorf("its start: %s\nwant %s", mustJSON(&after), before)
 	}
-	o.next(says("Reply 2"))
+	o.next(toolsSay("Reply 2"))
 	send(chatReq{SessionID: sess.ID, Message: "And about honey", Model: "tiny:4b", Here: true})
 	_, bodies, _ := o.got()
 	want := strings.Split(never, "\n")

@@ -32,6 +32,7 @@ type Ask struct {
 	ID     string    `json:"id"`
 	Title  string    `json:"title"`            // "Let Qwen look in Downloads?"
 	Lines  []string  `json:"lines,omitempty"`  // what exactly would happen, a line each
+	List   []string  `json:"list,omitempty"`   // all of it, one by one, to open: every change of a long list
 	Code   string    `json:"code,omitempty"`   // a command or an address, as it is
 	Why    string    `json:"why,omitempty"`    // what the model says it's for
 	Yes    string    `json:"yes"`              // the button for this one time: "Allow once", "Run it", "Send it"
@@ -39,6 +40,8 @@ type Ask struct {
 	Always string    `json:"always,omitempty"` // and what one for every chat does
 	Ticks  []AskTick `json:"ticks,omitempty"`
 	Until  time.Time `json:"until"` // when no answer becomes a no
+	// Picture is one the model would get, shown under the title (ask_picture.go).
+	Picture string `json:"picture,omitempty"`
 	// Fresh: this chat has read the web, so a yes for every chat isn't enough here and isn't offered: only
 	// one given in this chat counts.
 	Fresh bool `json:"-"`
@@ -349,6 +352,11 @@ func cleanAsk(a Ask) Ask {
 		}
 	}
 	a.Lines = lines
+	list := make([]string, 0, len(a.List))
+	for _, l := range a.List[:min(len(a.List), 1000)] {
+		list = append(list, one(l, 600))
+	}
+	a.List = list
 	for i := range a.Ticks {
 		a.Ticks[i].Label = one(a.Ticks[i].Label, 200)
 	}

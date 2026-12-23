@@ -7,7 +7,7 @@ package main
 // anywhere, so taking a laptop away from home changes nothing. When the address a computer
 // uses stops answering, it looks for the same host (by its hub id) at the host's other
 // addresses, at the pool address and on the Wi-Fi it's on, and keeps looking every
-// half-minute; meanwhile chats run on its own models without waiting on the host (hubAway).
+// half-minute, after ten minutes every two; meanwhile chats run on its own models without waiting on the host (hubAway).
 //
 // Before, a minute without its host made a computer leave the network and, finding no open
 // host on the Wi-Fi it was on, host a network of its own there, open to anyone on that
@@ -42,7 +42,7 @@ var (
 	hubLookAfter   = 20 * time.Second // ...and the computer starts looking for it at its other addresses
 	hubLookEvery   = 30 * time.Second // ...and goes on looking this often
 	tailscaleEvery = 2 * time.Minute  // a computer on the hub's home address tries its Tailscale one this often
-	watchTick      = 5 * time.Second  // how often staleHubWatch looks
+	watchTick      = 5 * time.Second  // staleHubWatch's looks come at least this far apart (watchRest, pace.go)
 	beatEvery      = 3 * time.Second  // the heartbeat (membershipLoop)
 )
 
@@ -327,5 +327,5 @@ func (a *App) sayKeeping(cfg Config, said *bool) {
 	if name == "" {
 		name = "its network"
 	}
-	log.Printf("Can't reach %s at %s or anywhere else it's been; staying in it and looking again every half-minute (chats run on this computer meanwhile)", name, cfg.HubAddress)
+	log.Printf("Can't reach %s at %s or anywhere else it's been; staying in it and looking again every half-minute, later every two (chats run on this computer meanwhile)", name, cfg.HubAddress)
 }

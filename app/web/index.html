@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="chimera-build" content="">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chimera</title>
 <meta name="theme-color" content="#1b1e21">
@@ -19,6 +20,10 @@
 <link rel="stylesheet" href="cable.css">
 <link rel="stylesheet" href="pixels.css">
 <link rel="stylesheet" href="ask.css">
+<link rel="stylesheet" href="going.css">
+<link rel="stylesheet" href="updates.css">
+<link rel="stylesheet" href="webkit.css">
+<script src="webkit.js"></script>
 </head>
 <body>
 
@@ -108,6 +113,7 @@
           <button type="button" class="btn quiet more-btn" data-adv="network" aria-pressed="false" title="Advanced: the address and invite code for joining"><span data-chi="sliders"></span><span>Advanced</span></button>
         </div>
         <div id="invite" class="invite adv" hidden></div>
+        <div class="updates" id="updates" hidden></div>
         <div class="rack" id="rack"></div>
       </section>
 
@@ -456,6 +462,7 @@
       </section>
 
       <section class="panel" id="settings-allowed" hidden></section>
+      <section class="panel" id="settings-apps" hidden></section>
 
       <section class="panel adv">
         <h2 class="section-title">Lending</h2>
@@ -463,7 +470,6 @@
           <select class="field" data-setting="max_slots" data-type="int"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
         <label class="row"><span>Largest model to lend</span><span class="unit-field"><input class="field" data-setting="max_model_gb" data-type="float" type="number" min="0" step="1"><em>GB</em></span></label>
         <p class="fine">Bigger models leave less memory for you while you're connected. 0 means no limit.</p>
-        <label class="row toggle"><span>Open Ollama when I connect</span><input type="checkbox" data-setting="auto_start_ollama"></label>
         <label class="row toggle"><span>Free model memory when I disconnect</span><input type="checkbox" data-setting="free_memory_on_disconnect"></label>
         <label class="row toggle"><span>Connect when Chimera opens</span><input type="checkbox" data-setting="connect_on_launch"></label>
         <label class="row toggle"><span>Let my devices help my long tasks</span><input type="checkbox" data-setting="auto_help"></label>
@@ -479,6 +485,8 @@
 
       <section class="panel adv">
         <h2 class="section-title">Ollama</h2>
+        <label class="row toggle"><span>Use Chimera's own Ollama</span><input type="checkbox" data-setting="auto_start_ollama"></label>
+        <p class="fine">When no Ollama is running, Chimera starts its own, with the same models, and stops it when you quit Chimera. One you open yourself is used as it is. <span id="ollama-which"></span></p>
         <label class="row"><span>Address</span><input class="field mono" data-setting="ollama_url" spellcheck="false"></label>
         <p class="fine">Leave this alone unless you run Ollama somewhere unusual.</p>
       </section>
@@ -492,6 +500,7 @@
         <div class="row"><span>Data folder</span><button class="btn" id="btn-open-folder">Open folder</button></div>
         <p class="fine mono" id="data-dir"></p>
         <div class="row"><span id="version"></span><button class="btn danger" id="btn-quit">Quit Chimera</button></div>
+        <p class="fine" id="upd-app" hidden></p>
       </section>
     </div>
   </section>
@@ -659,12 +668,20 @@
 <script src="highlight.js"></script>
 <script src="icons.js"></script>
 <script src="screens.js"></script>
+<script src="page-settings.js"></script>
+<script src="awake.js"></script>
 <script src="ask.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
+<script src="unsaved.js"></script>
 <script src="tools.js"></script>
 <script src="asset-tools.js"></script>
+<script src="window.js"></script>
 <script src="cable.js"></script>
+<script src="updates.js"></script>
 <script src="phone.js"></script>
 <script src="allowed.js"></script>
+<script src="going.js"></script>
+<script src="apps.js"></script>
 </body>
 </html>
