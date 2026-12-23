@@ -479,7 +479,7 @@ function renderRack() {
   // A cable pair's two computers are drawn together, working as one (cable.js).
   let html = typeof rackWithPairs === "function" ? rackWithPairs(ordered) : ordered.map((d) => unitHTML(d)).join("");
   if (n.devices.length <= 1) {
-    html += `<p class="fine">${S.hosting.enabled ? "Only you so far. Send a friend the address and invite code above." : "Only you so far."}</p>`;
+    html += `<p class="fine">${S.hosting.enabled ? "Only you so far. Send a friend the address and invite code: <b>Advanced</b> shows them." : "Only you so far."}</p>`;
   }
   setHTML(rack, html);
   fillLoads();
@@ -1867,8 +1867,9 @@ function picturesHint(n) {
 
 // list: [{file, path}], path being where it is in what was attached ("logo.png", "site/img/logo.png").
 function addFiles(list) {
+  const some = list.length;
   list = list.filter((x) => x.file && !x.path.split("/").some((seg) => seg.startsWith(".")));
-  if (!list.length) return;
+  if (!list.length) { toast(some ? "Hidden files are left out." : "That folder has no files in it.", true); return; }
   if (chat.files.length + list.length > ATTACH_MAX) { toast(`Attach up to ${fmtNum(ATTACH_MAX)} files with one message.`, true); return; }
   const big = list.find((x) => x.file.size > ATTACH_FILE_MAX);
   if (big) { toast(`${big.path} is over 4 GB: that's too big to attach.`, true); return; }
