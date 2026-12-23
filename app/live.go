@@ -21,6 +21,7 @@ import (
 //	part   the parts of it that changed since: {"set": {…}, "network": {…}, "gone": […]}
 //	load   how hard the network's computers work, and when they were last seen: {"<id>": {…}}
 //	rev    what changed of all that a window asks for by itself (revs.go)
+//	ping   nothing new, every 15 s: a window that hears nothing for longer knows its connection is dead
 //	bye    Chimera is quitting, and why (App.quitWhy)
 //
 // The state is about 135 KB on a network of five and used to go out whole every second and a half,
@@ -90,15 +91,14 @@ type liveFeed struct {
 
 // livePace is how often the state is looked at for what changes without a word (engines.json edited by
 // hand, a drive pulled out): every tick while things are going on, and only every calm once nothing
-// has changed for as long as settled.
-type livePace struct{ tick, calm, settled time.Duration }
+// has changed for as long as settled. ping is how often a window is told that there's nothing new.
+type livePace struct{ tick, calm, settled, ping time.Duration }
 
-var usualPace = livePace{tick: 1500 * time.Millisecond, calm: 5 * time.Second, settled: 15 * time.Second}
+var usualPace = livePace{tick: 1500 * time.Millisecond, calm: 5 * time.Second, settled: 15 * time.Second, ping: 15 * time.Second}
 
 const (
 	liveGather = 60 * time.Millisecond // how long changes are gathered before they're sent
 	revGather  = 100 * time.Millisecond
-	livePing   = 15 * time.Second
 )
 
 // freeShown is a disk's free room (GB) as the page shows it: whole from 10 up, and finer near what an
@@ -139,8 +139,9 @@ func (f *liveFeed) pokes(next http.Handler) http.Handler {
 	})
 }
 
-// listen starts the feed for one more window; the channel says that something changed.
-func (f *liveFeed) listen(a *App) (ch chan struct{}, done func()) {
+// listen starts the feed for one more window; the channel says that something changed, ping how often it
+// hears that nothing did.
+func (f *liveFeed) listen(a *App) (ch chan struct{}, ping time.Duration, done func()) {
 	ch = make(chan struct{}, 1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -156,7 +157,7 @@ func (f *liveFeed) listen(a *App) (ch chan struct{}, done func()) {
 		f.stop, f.poked, f.moved = make(chan struct{}), make(chan struct{}, 1), time.Now()
 		go f.run(a, f.pace, a.subscribe(), f.poked, f.stop)
 	}
-	return ch, func() {
+	return ch, f.pace.ping, func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if _, ok := f.subs[ch]; !ok {
@@ -399,7 +400,7 @@ func (a *App) handleLive(w http.ResponseWriter, r *http.Request) {
 	// Listening before anything is read, so nothing that changes meanwhile is missed.
 	revd := a.revs.subscribe()
 	defer a.revs.unsubscribe(revd)
-	told, done := a.live.listen(a)
+	told, every, done := a.live.listen(a)
 	defer done()
 	all, seq, err := a.live.build(a, true)
 	if err != nil {
@@ -410,7 +411,7 @@ func (a *App) handleLive(w http.ResponseWriter, r *http.Request) {
 	defer a.watchFolders()()
 	says, revSeq := a.revs.since(-1)
 	rev(says)
-	ping := time.NewTicker(livePing)
+	ping := time.NewTicker(every)
 	defer ping.Stop()
 	for {
 		select {
@@ -437,8 +438,7 @@ func (a *App) handleLive(w http.ResponseWriter, r *http.Request) {
 				return // unpaired meanwhile: the page finds out as it asks again
 			}
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
-			fl.Flush()
+			send("ping", []byte("1"))
 		case <-r.Context().Done():
 			return
 		case <-a.quit:
@@ -456,7 +456,8 @@ func (pm *PhoneManager) has(id string) bool {
 }
 
 // liveRoutes: the page itself, which carries the build it came with. A window sees another build in
-// the stream after Chimera was brought up to date, and opens itself again (web/live.js).
+// the stream after Chimera was brought up to date, and opens itself again (web/live.js); one that
+// closes with Chimera leaves what was typed for the next (live_left.go).
 func (a *App) liveRoutes(mux *http.ServeMux) {
 	page := sync.OnceValue(func() []byte {
 		b, err := fs.ReadFile(webFS, "web/index.html")
@@ -466,6 +467,8 @@ func (a *App) liveRoutes(mux *http.ServeMux) {
 		return bytes.Replace(b, []byte(`<meta name="chimera-build" content="">`),
 			[]byte(`<meta name="chimera-build" content="`+builtWords()+`">`), 1)
 	})
+	mux.HandleFunc("POST /api/live/leave", a.handleWindowLeaves)
+	mux.HandleFunc("POST /api/live/take", a.handleWindowTakes)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")

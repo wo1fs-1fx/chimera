@@ -360,7 +360,7 @@ func TestTheComputersLoadsGoByThemselves(t *testing.T) {
 // with none listening there is none.
 func TestTheStateIsLookedAtAsOftenAsItNeedsTo(t *testing.T) {
 	a, _ := appInANetwork(t)
-	pace := livePace{tick: 100 * time.Millisecond, calm: time.Hour, settled: 700 * time.Millisecond}
+	pace := livePace{tick: 100 * time.Millisecond, calm: time.Hour, settled: 700 * time.Millisecond, ping: time.Hour}
 	a.live.pace = pace
 	srv := serveFor(t, a.routes())
 	quietly := func(name string) { // as a drive pulled out, or engines.json changed by hand: nobody says so
@@ -482,6 +482,22 @@ func TestAWindowAtRestIsStillAnOpenOne(t *testing.T) {
 		t.Errorf("came %s %s", ev.name, ev.data)
 	}
 	waitFor(t, "the window to be gone", func() bool { return a.windows.Load() == 0 })
+}
+
+// A window hears something now and then though nothing changes: a connection that has died without a word
+// (a phone's, when Wi-Fi drops) shows by its silence.
+func TestAWindowHearsThatNothingIsNew(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.live.pace = livePace{tick: time.Hour, calm: time.Hour, settled: time.Hour, ping: 50 * time.Millisecond}
+	srv := serveFor(t, a.routes())
+	w := openLive(t, http.DefaultClient, srv.URL+"/api/stream?live=1")
+	w.next("the state")
+	w.next("the counts")
+	for range 3 {
+		if ev := w.next("a word"); ev.name != "ping" || !json.Valid([]byte(ev.data)) {
+			t.Fatalf("came %s %s", ev.name, ev.data)
+		}
+	}
 }
 
 // The windows hear why Chimera quits, so they know whether it's coming back; one that asks again
