@@ -19,8 +19,14 @@ func TestWhatSmallModelsMean(t *testing.T) {
 	b.put("Downloads/tax.pdf", "x")
 	b.put("Documents/taxes/2026.txt", "sea")
 
-	// One name put in place of the other: how to rename it.
-	res, _, bad, asked := b.call("edit_file", `{"path": "letter.txt", "old_string": "letter.txt", "new_string": "letter-final.txt"}`)
+	// One name put in place of the other: how to rename it, when that's what they asked for.
+	const rename = `{"path": "letter.txt", "old_string": "letter.txt", "new_string": "letter-final.txt"}`
+	b.ts.newest = "Change the link in letter.txt to letter-final.txt"
+	if res, _, bad, _ := b.call("edit_file", rename); !bad || strings.Contains(res, "organize_files") || !strings.HasPrefix(res, "old_string isn't in `letter.txt`") {
+		t.Errorf("a name to change in the words: %s", res)
+	}
+	b.ts.newest = "Rename letter.txt to letter-final.txt"
+	res, _, bad, asked := b.call("edit_file", rename)
 	if want := "Nothing was changed: `letter.txt` is the file's name, not words in it. To rename it, call organize_files with changes [{\"do\": \"rename\", \"path\": \"letter.txt\", \"to\": \"letter-final.txt\"}]."; !bad || res != want || len(asked) > 0 {
 		t.Errorf("a rename: %s", res)
 	}
@@ -39,11 +45,31 @@ func TestWhatSmallModelsMean(t *testing.T) {
 	if res, _, bad, _ = b.call("edit_file", `{"path": "readme.md", "old_string": "readme.md", "new_string": "README.md"}`); bad || b.read(chat+"readme.md") != "README.md is this file.\n" {
 		t.Errorf("a name in the words: %s", res)
 	}
-	// All its words taken out, or an edit of nothing: how to delete it.
+	// All its words taken out, or an edit of nothing: how to delete it, but only when it's this file that's to go.
 	const del = "call organize_files with changes [{\"do\": \"trash\", \"path\": \"readme.md\"}]."
-	for _, c := range [][2]string{{"write_file", `{"path": "readme.md", "content": "", "mode": "replace"}`}, {"edit_file", `{"path": "readme.md", "old_string": "", "new_string": ""}`}} {
-		if res, _, bad, _ = b.call(c[0], c[1]); !bad || !strings.Contains(res, del) || b.read(chat+"readme.md") == "" {
-			t.Errorf("%s: %s", c[1], res)
+	empties := [][2]string{{"write_file", `{"path": "readme.md", "content": "", "mode": "replace"}`}, {"edit_file", `{"path": "readme.md", "old_string": "", "new_string": ""}`}, {"edit_file", `{"path": "readme.md"}`}}
+	for _, said := range []string{"Delete readme.md", "please get rid of the readme", "Could you throw readme.md away?", "Remove notes.txt and readme.md"} {
+		b.ts.newest = said
+		for _, c := range empties {
+			if res, _, bad, _ = b.call(c[0], c[1]); !bad || !strings.Contains(res, del) || b.read(chat+"readme.md") == "" {
+				t.Errorf("%s, %s: %s", said, c[1], res)
+			}
+		}
+	}
+	for _, said := range []string{"", "Tick off milk in readme.md", "Empty readme.md, I want to start afresh", "Delete the first line of readme.md", "Remove milk from readme.md", "Don't delete readme.md, only its title",
+		"Should I delete readme.md?", "What happens if I delete readme.md?", "Delete letter.txt", "Delete everything in readme.md", "She said \"delete readme.md at once\"", "Can you make readme.md shorter?"} {
+		b.ts.newest = said
+		for _, c := range empties {
+			if res, _, bad, _ = b.call(c[0], c[1]); !bad || strings.Contains(res, "trash") || strings.Contains(res, "delete") || b.read(chat+"readme.md") == "" {
+				t.Errorf("%q, %s: %s", said, c[1], res)
+			}
+		}
+	}
+	// The file's words under another name: it has something to write, whatever was asked.
+	b.ts.newest = "Delete readme.md"
+	for _, args := range []string{`{"path": "readme.md", "content": "- [x] milk\n- [ ] eggs\n"}`, `{"path": "readme.md", "text": "- [x] milk"}`} {
+		if res, _, bad, _ = b.call("edit_file", args); !bad || strings.Contains(res, "trash") || !strings.Contains(res, "To write a whole file, use write_file") {
+			t.Errorf("%s: %s", args, res)
 		}
 	}
 	if res, _, bad, _ = b.call("write_file", `{"path": "readme.md", "content": "\n", "mode": "replace"}`); bad || b.read(chat+"readme.md") != "\n" {
@@ -149,6 +175,10 @@ func TestThisFolderIsTheChats(t *testing.T) {
 	if res, _, _, _ := b.call("search_files", `{"text": "sea"}`); strings.Contains(res, "only this chat's folder") {
 		t.Errorf("this folder is all there is to search: %s", res)
 	}
+	b.ts.newest = "What does it say about the sea in the folder with my drafts?" // another one
+	if res, _, _, _ := b.call("search_files", `{"path": "~/", "text": "sea"}`); !strings.Contains(res, "other.txt") {
+		t.Errorf("a search of another folder: %s", res)
+	}
 	b.ts.newest = "What do I have about the sea?"
 	if res, _, _, asked := b.call("search_files", `{"text": "sea"}`); len(asked) > 0 || !strings.HasSuffix(res, "[Chimera: only this chat's folder was searched. If the answer isn't in these, call search_files next with path \"~/Documents\" and text \"sea\".]") {
 		t.Errorf("where else to look: %s", res)
@@ -214,9 +244,11 @@ func TestTheChatsOwnFilesComeFirst(t *testing.T) {
 	if res, _, bad, _ := b.call("read_file", `{"path": "~/sea.png"}`); !bad || !strings.Contains(res, "It needn't be read to be moved, renamed or copied: call organize_files now") {
 		t.Errorf("a picture to move: %s", res)
 	}
-	b.ts.newest = "What's in the picture?"
-	if res, _, _, _ := b.call("read_file", `{"path": "sea.png"}`); strings.Contains(res, "organize_files") {
-		t.Errorf("a picture to look at: %s", res)
+	for said, sorts := range map[string]bool{"What's in the picture?": false, "Delete the blurry pictures in this folder": false, "Delete sea.png": true} {
+		b.ts.newest = said
+		if res, _, _, _ := b.call("read_file", `{"path": "sea.png"}`); strings.Contains(res, "call organize_files now") != sorts {
+			t.Errorf("%s: %s", said, res)
+		}
 	}
 	for _, text := range []string{"plan.txt", ".gif", "lentils", "hill"} { // not here, or words to look for everywhere
 		args, _ := json.Marshal(map[string]string{"path": "~", "text": text})
