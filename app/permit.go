@@ -26,7 +26,10 @@ import (
 // askWait is how long a question waits for its answer (tests set their own).
 var askWait = 10 * time.Minute
 
-const askListMax = 1000 // lines of a question's list
+const (
+	askLineMax = 400  // characters of a question's line
+	askListMax = 1000 // lines of its list
+)
 
 // Ask is one question, as the page shows it.
 type Ask struct {
@@ -358,7 +361,7 @@ func cleanAsk(a Ask) Ask {
 	a.Code = visibleCode(a.Code)
 	lines := make([]string, 0, len(a.Lines))
 	for _, l := range a.Lines {
-		if l = one(l, 400); l != "" {
+		if l = one(l, askLineMax); l != "" {
 			lines = append(lines, l)
 		}
 	}

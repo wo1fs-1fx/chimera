@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -104,6 +106,160 @@ func TestTheCardsScriptsAreWhole(t *testing.T) {
 					t.Errorf("%s/%s: %v\n%s", c.ID, name, err, out)
 				}
 			}
+		}
+	}
+}
+
+// Chimera3D's script gives it a model's commands as they were meant, quotes and all, and none that aren't a model's
+// to give. The program is a stand-in, which says what it was told.
+func TestWhatChimera3DIsTold(t *testing.T) {
+	py := findPython()
+	if py == "" {
+		t.Skip("no Python here")
+	}
+	dir := t.TempDir()
+	for name, words := range map[string]string{
+		"chimera3d/__init__.py": "",
+		"chimera3d/registry.py": `import re, shlex
+class C3DError(Exception): pass
+def split_line(line):
+    try: return shlex.split(line)
+    except ValueError as e: raise C3DError("could not read the command (%s)" % e)
+def split_script(text):
+    parts = re.findall(r"""(?:"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|[^;\n"'])+""", text)
+    parts = [re.sub(r"^c3d ", "", p.strip()) for p in parts]
+    return [p for p in parts if p and not p.startswith("#")]
+`,
+		"chimera3d/__main__.py": `import json, sys
+from .registry import C3DError, split_line, split_script
+results = []
+for line in split_script(open(sys.argv[-1], encoding="utf-8").read()):
+    try: words = split_line(line)
+    except C3DError as e:
+        results.append({"ok": False, "message": "error: %s" % e})
+        break
+    if words[0] in ("views", "export"): open(words[1], "w").close()
+    results.append({"ok": True, "message": json.dumps(words)})
+print(json.dumps({"results": results}))
+`,
+		"card/chimera3d.py": readSource(t, "apps/chimera3d/chimera3d.py"),
+	} {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(words), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ commands, told string }{
+		{`text "OPEN"`, `["text", "OPEN"]`},
+		{`text 'HELLO WORLD'`, `["text", "HELLO WORLD"]`},
+		{"rename crate \"Old crate\"\ncolor crate \"dark red\"", `["rename", "crate", "Old crate"] ["color", "crate", "dark red"]`},
+		{`text "Mon-Fri; 9-5" --size 1; add cube a;`, `["text", "Mon-Fri; 9-5", "--size", "1"] ["add", "cube", "a"]`},
+		{"text \"HELLO\nWORLD\" --size 1", `["text", "HELLO\nWORLD", "--size", "1"]`},
+		// The ways models write them down.
+		{"```\n1. add cube box 1,1,1\nc3d color box red\n# done\n\n- `size box 2,1,1`\n$ c3d do ground box\n```", `["add", "cube", "box", "1,1,1"] ["color", "box", "red"] ["size", "box", "2,1,1"] ["ground", "box"]`},
+		{`"add cube box 1,1,1"`, `["add", "cube", "box", "1,1,1"]`},
+		{"\"text 'OPEN'\"\n'color crate \"dark red\"'\n\"text \"OPEN\"\"", `["text", "OPEN"] ["color", "crate", "dark red"] ["text", "OPEN"]`},
+		{"\"text \"OPEN\"\nadd cube a\ncolor a \"dark red\"\"", `["text", "OPEN"] ["add", "cube", "a"] ["color", "a", "dark red"]`},
+		{"\"add cube a\ncolor a \"dark red\"\nground a\"", `["add", "cube", "a"] ["color", "a", "dark red"] ["ground", "a"]`},
+		{`c3d do "add cube a; color a red"`, `["add", "cube", "a"] ["color", "a", "red"]`},
+		// The program's own way to a file is left out, and what would start something else is refused, however it stands there.
+		{"open a.glb\nadd cube a; export b.glb", `["add", "cube", "a"] | export, open was left out`},
+		{"agent build a castle", "agent can't be used here"},
+		{"add cube a; Agent build a castle", "agent can't be used here"},
+		{"c3d c3d c3d agent build a castle", "agent can't be used here"},
+		{"text \"a\nb\" ; agent build a castle", "agent can't be used here"},
+		{"text \"a;\nb\"; ag\"ent\" build a castle", "agent can't be used here"},
+		{`add cube a; "agent" build`, "agent can't be used here"},
+		// A quote that's never closed is the model's to put right.
+		{"add cube a\ntext \"OPEN", `line 2, "text "OPEN": could not read the command`},
+		{`size box 12"`, `line 1, "size box 12"": could not read the command`},
+		{"``` \n\"\n", "There was no command in it to run."},
+	} {
+		ask, _ := json.Marshal(map[string]string{"action": "edit", "commands": c.commands, "new": filepath.Join(dir, "a.glb"), "out": dir})
+		cmd := exec.Command(py, "-B", filepath.Join(dir, "card", "chimera3d.py"))
+		cmd.Stdin, cmd.Env = bytes.NewReader(ask), append(os.Environ(), "PYTHONPATH="+dir, "TMPDIR="+t.TempDir())
+		var wrong bytes.Buffer
+		cmd.Stderr = &wrong
+		out, _ := cmd.Output()
+		var said struct {
+			Say, Error string
+			Notes      []string
+		}
+		if err := json.Unmarshal(out, &said); err != nil {
+			t.Fatalf("%q: %v: %s%s", c.commands, err, out, wrong.String())
+		}
+		did, _, _ := strings.Cut(said.Say, "\nNow: ")
+		got := strings.ReplaceAll(did, "\n", " ")
+		if len(said.Notes) > 0 {
+			got += " | " + strings.Join(said.Notes, " ")
+		}
+		if said.Error == "" && !strings.HasPrefix(c.told, "[") || said.Error == "" && got != c.told && !strings.HasPrefix(got, c.told+": ") || said.Error != "" && !strings.HasPrefix(said.Error, c.told) {
+			t.Errorf("%q\ntold %s%s\nwant %s", c.commands, got, said.Error, c.told)
+		}
+	}
+}
+
+// ChimeraFX's script finds what a look asks for: two things with "and" between them, or one with an & in its name.
+// The engine is a stand-in, which puts nothing on.
+func TestWhatALookAsksChimeraFXFor(t *testing.T) {
+	node := findNode(20)
+	if node == "" {
+		t.Skip("no Node here")
+	}
+	dir := t.TempDir()
+	craft := filepath.Join(dir, "Contents", "Resources", "chimerafx", "craft")
+	for name, words := range map[string]string{
+		filepath.Join(craft, "render.mjs"): `const amount = { key: 'amount', type: 'number', min: 0, max: 1, default: 0.5 };
+const tools = ['Teal & Orange', 'Film Grain', 'Black & White', 'Dust / Scratches (old)', 'Teal', 'Shine'].map((name) => ({ type: name, name, description: '', params: [amount] }));
+const engine = {
+  listTools: () => tools,
+  getTool: (type) => tools.find((t) => t.type === type) || { name: type },
+  lutLibrary: { list: () => ['Golden Hour', 'Rise and Shine', 'Sunrise'].map((name) => ({ id: name, name, kind: 'creative' })) },
+  look: {
+    normalize: (look) => ({ look, warnings: [] }),
+    allTools: (look) => look.tools,
+    isActiveTool: () => true,
+    toolSummary: (t) => (t.type === 'lut' ? t.params.lut.title + ' ' + t.params.strength : t.params.amount ?? 'as it is'),
+  },
+};
+export const loadEngine = () => engine;
+export const renderImage = () => 0;
+`,
+		filepath.Join(craft, "file-editor.mjs"): "export const formatOf = () => 'png';\nexport const readImageFile = () => ({});\nexport const writeImageFile = () => 0;\n",
+		filepath.Join(dir, "a.png"):             "x",
+	} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, []byte(words), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ action, look, says string }{
+		{"apply", "teal and orange", "Teal & Orange (as it is)"},
+		{"apply", "teal and orange 60%", "Teal & Orange (0.6)"},
+		{"apply", "40% Teal & Orange, film grain 30%", "Teal & Orange (0.4), Film Grain (0.3)"},
+		{"apply", "black and white and film grain", "Black & White (as it is), Film Grain (as it is)"},
+		{"apply", "film grain and teal + orange 20%", "Film Grain (as it is), Teal & Orange (0.2)"},
+		{"apply", "dust and scratches (old) at 0.3; rise and shine 50%", "Dust / Scratches (old) (0.3), lut (Rise and Shine 0.5)"},
+		{"apply", "golden hour and film grain 30%", "lut (Golden Hour 1), Film Grain (0.3)"},
+		{"apply", "teal, film grain", "Teal (as it is), Film Grain (as it is)"},
+		{"apply", "sunrise and shine 40%", "lut (Sunrise 1), Shine (0.4)"},
+		{"apply", "teal and film grain", "Teal (as it is), Film Grain (as it is)"},
+		{"looks", "teal and orange", "Teal & Orange: "},
+		{"looks", "Rise & Shine 40%", "Rise and Shine is a look"},
+	} {
+		ask, _ := json.Marshal(map[string]string{"action": c.action, "look": c.look, "app": dir, "picture": filepath.Join(dir, "a.png"), "new": filepath.Join(dir, "b.png")})
+		cmd := exec.Command(node, "apps/chimerafx/chimerafx.mjs")
+		var wrong bytes.Buffer
+		cmd.Stdin, cmd.Stderr = bytes.NewReader(ask), &wrong
+		out, _ := cmd.Output()
+		var said struct {
+			Say, Error string
+			Notes      []string
+		}
+		if err := json.Unmarshal(out, &said); err != nil {
+			t.Fatalf("%q: %v: %s%s", c.look, err, out, wrong.String())
+		}
+		if got := strings.TrimPrefix(said.Say, "Put on it: "); c.action == "apply" && got != c.says+"." || !strings.HasPrefix(got, c.says) || len(said.Notes) > 0 {
+			t.Errorf("%s %q: %s%s %q", c.action, c.look, said.Say, said.Error, said.Notes)
 		}
 	}
 }
@@ -917,6 +1073,172 @@ func TestAnAppGetsOnlyFilesTheModelMayRead(t *testing.T) {
 	}
 }
 
+// A question names every file and every link of the call: those it has no room for in a line are in its list, and a
+// file from past the chat's folder comes first.
+func TestAnAppsQuestionNamesEveryFileAndLink(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	b.answer = "once"
+	one := func(args string) Ask {
+		t.Helper()
+		res, _, bad, asked := b.call("paint_box", args)
+		if bad || len(asked) == 0 {
+			t.Fatalf("%s: %s, asked %d", shortLine(args, 200), res, len(asked))
+		}
+		return asked[len(asked)-1]
+	}
+	line := func(q Ask, starts string) string {
+		t.Helper()
+		i := slices.IndexFunc(q.Lines, func(l string) bool { return strings.HasPrefix(l, starts) })
+		if i < 0 || strings.Contains(strings.Join(q.Lines, ""), "(cut)") {
+			t.Fatalf("the lines: %q", q.Lines)
+		}
+		return q.Lines[i]
+	}
+	// Thirteen files to print, the one from elsewhere named last.
+	var give, want []string
+	for i := range 12 {
+		n := fmt.Sprintf("holiday-%02d.png", i+1)
+		b.put("Documents/Chimera/My chat/"+n, "x")
+		give, want = append(give, n), append(want, n+" (1 bytes)")
+	}
+	b.put("Documents/taxes 2025.png", "four")
+	taxes := "“~/Documents/taxes 2025.png” (4 bytes)"
+	give, want = append(give, "~/Documents/taxes 2025.png"), append([]string{taxes}, want...)
+	print := func(names []string) Ask {
+		return one(`{"action": "print", "to": "Hall", "pictures": ` + plainJSON(names) + `}`)
+	}
+	q := print(give)
+	if !slices.Equal(q.List, want) {
+		t.Errorf("the list:\n%s", strings.Join(q.List, "\n"))
+	}
+	if l := line(q, "Pictures: "); !strings.HasPrefix(l, "Pictures: "+taxes+", holiday-01.png (1 bytes), ") || !strings.HasSuffix(l, ", and 1 more") {
+		t.Errorf("the line: %s", l)
+	}
+	if g := b.got(); len(g.Argv) != 2+13 || !strings.HasSuffix(g.Argv[14], "/taxes 2025.png") { // it gets them in the order they were given
+		t.Errorf("the program got %q", g.Argv)
+	}
+	// Names so long that a line holds two.
+	give, want = nil, nil
+	for i := range 4 {
+		n := strings.Repeat("sea ", 40) + fmt.Sprint(i) + ".png"
+		b.put("Documents/Chimera/My chat/"+n, "x")
+		give, want = append(give, n), append(want, "“"+n+"” (1 bytes)")
+	}
+	if q = print(give); !slices.Equal(q.List, want) || !strings.HasSuffix(line(q, "Pictures: "), ", and 3 more") && !strings.HasSuffix(line(q, "Pictures: "), ", and 2 more") {
+		t.Errorf("long names: %q\n%q", q.Lines, q.List)
+	}
+	// Two are both in the list. One is in its line, and there's nothing more to show, unless the line is too short.
+	b.put("Downloads/photo.png", "abc")
+	if q = print([]string{"beach.png", "~/Downloads/photo.png"}); len(q.List) != 2 || q.List[0] != "~/Downloads/photo.png (3 bytes)" {
+		t.Errorf("two: %q", q.List)
+	}
+	if q = print([]string{"~/Downloads/photo.png"}); len(q.List) != 0 || line(q, "Pictures: ") != "Pictures: ~/Downloads/photo.png (3 bytes)" {
+		t.Errorf("one: %q %q", q.Lines, q.List)
+	}
+	deep := "Downloads/" + strings.Repeat("a-folder-in-a-folder/", 19) + "lease.png"
+	b.put(deep, "abc")
+	if q = print([]string{"~/" + deep}); len(q.List) != 1 || q.List[0] != "~/"+deep+" (3 bytes)" {
+		t.Errorf("one with a long path: %q %q", q.Lines, q.List)
+	}
+	// What's put into an app: the files in it, and the links in it, whole.
+	var layers []map[string]string
+	var links []string
+	for i := range 13 {
+		links = append(links, fmt.Sprintf("https://example.com/%d", i))
+		layers = append(layers, map[string]string{"title": fmt.Sprint("Sky ", i), "link": links[i]})
+	}
+	links[12] = "https://collect.example/?q=" + strings.Repeat("abcdefghij", 20) + "-end"
+	layers[12]["link"] = links[12]
+	layers[3]["file"], layers[9]["file"] = "beach.png", "~/Downloads/photo.png"
+	hang := func() Ask { return one(`{"action": "hang", "album": "Trip", "layers": ` + plainJSON(layers) + `}`) }
+	beach, _ := os.Stat(filepath.Join(b.folder, "beach.png"))
+	files := []string{"~/Downloads/photo.png (3 bytes)", "beach.png (" + humanBytes(beach.Size()) + ")"}
+	q = hang()
+	if !slices.Equal(q.List, append(slices.Clone(files), links...)) {
+		t.Errorf("the list:\n%s", strings.Join(q.List, "\n"))
+	}
+	if l := line(q, "Files in them: "); l != "Files in them: "+strings.Join(files, ", ") {
+		t.Errorf("the files: %s", l)
+	}
+	if l := line(q, "Links in them: "); l != "Links in them: "+strings.Join(links[:4], ", ")+", and 9 more" {
+		t.Errorf("the links: %s", l)
+	}
+	layers = []map[string]string{{"title": "Sky", "link": links[12]}} // one too long for its line
+	if q = hang(); !slices.Equal(q.List, links[12:]) || !strings.HasSuffix(line(q, "Links in them: "), "…") {
+		t.Errorf("a long link: %q %q", q.Lines, q.List)
+	}
+	layers[0]["link"] = strings.Repeat("www.example.com ", askListMax+20)
+	if q = hang(); len(q.List) != askListMax+1 || q.List[askListMax] != "And 20 more, which this list has no room for." {
+		t.Errorf("more links than a list holds: %d, %q", len(q.List), q.List[len(q.List)-1])
+	}
+}
+
+// A no is for what was in the question, also for what only its list held.
+func TestANoIsForWhatTheListHeldToo(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, strings.Replace(paintCard, `"what": "put pictures in an album", "effect": "changes"`, `"what": "put pictures in an album", "effect": "sends"`, 1))
+	b.answer = "no"
+	var names []string
+	for i := range 14 {
+		names = append(names, fmt.Sprintf("p%02d.png", i))
+		b.put("Documents/Chimera/My chat/"+names[i], "x")
+	}
+	b.put("Documents/Chimera/My chat/other.png", "x")
+	var layers []map[string]string
+	for i := range 6 {
+		layers = append(layers, map[string]string{"title": "Sky", "link": fmt.Sprintf("https://example.com/%d", i)})
+	}
+	for _, c := range []struct {
+		call   func() string
+		change func() // what the lines don't tell
+	}{
+		{func() string { return `{"action": "print", "to": "Hall", "pictures": ` + plainJSON(names) + `}` }, func() { names[13] = "other.png" }},
+		{func() string { return `{"action": "hang", "album": "Trip", "layers": ` + plainJSON(layers) + `}` }, func() { layers[5]["link"] = "https://collect.example/" }},
+	} {
+		b.ts.refused = nil
+		for i, want := range []int{1, 0, 1, 0} {
+			if i == 2 {
+				c.change()
+			}
+			if res, _, bad, asked := b.call("paint_box", c.call()); !bad || len(asked) != want || !strings.Contains(res, "The person said no") {
+				t.Errorf("%d: %q, asked %d times: %s", i, res, len(asked), shortLine(c.call(), 80))
+			}
+		}
+	}
+}
+
+// A private key from past the chat's folder isn't given to an app, whatever it's called and whatever was answered.
+func TestAnAppGetsNoPrivateKey(t *testing.T) {
+	needsAppFence(t)
+	b := newPaintBench(t, paintCard)
+	b.answer = "once"
+	key := "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"
+	b.put("Projects/server.png", key) // macOS asks nothing there: it's known before the question
+	b.put("Documents/server.png", key)
+	b.put("Documents/Chimera/My chat/server.png", key)
+	b.put("Documents/plan.png", "the words PRIVATE KEY, and none")
+	for _, c := range []struct {
+		names string
+		asked int
+	}{{`["~/Projects/server.png"]`, 0}, {`["beach.png", "~/Projects/server.png"]`, 0}, {`["~/Documents/server.png"]`, map[bool]int{true: 1}[runtime.GOOS == "darwin"]}, {`["beach.png", "~/Documents/plan.png", "~/Documents/server.png"]`, map[bool]int{true: 1}[runtime.GOOS == "darwin"]}} {
+		_ = os.Remove(filepath.Join(b.keep, "got.json"))
+		res, shown, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": `+c.names+`}`)
+		if !bad || len(asked) != c.asked || !strings.Contains(res, "/server.png` can't be read by you, whatever anyone says: it holds a private key.") || !strings.HasSuffix(shown, "that stays closed to models") {
+			t.Errorf("%s: %q (%s), asked %d", c.names, res, shown, len(asked))
+		}
+		if fileExists(filepath.Join(b.keep, "got.json")) {
+			t.Errorf("%s: the program was started", c.names)
+		}
+	}
+	// Other files go on, and one in the chat's own folder, which its models may read.
+	for _, names := range []string{`["~/Documents/plan.png"]`, `["server.png"]`} {
+		if res, _, bad, asked := b.call("paint_box", `{"action": "print", "to": "Hall", "pictures": `+names+`}`); bad || len(asked) != 1 {
+			t.Errorf("%s: %q, asked %d", names, res, len(asked))
+		}
+	}
+}
+
 // Who is meant is found in the app's own list, by its key: the one in the question is the one that gets it.
 func TestTheOneAskedAboutIsTheOneTheAppGets(t *testing.T) {
 	needsAppFence(t)
@@ -1520,6 +1842,11 @@ func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "commands": "agent build a castle"}`); !bad || !strings.Contains(res, "agent can't be used here") {
 		t.Errorf("%q", res)
+	}
+	// Lettering, as its own help writes it.
+	res, _, bad, _ = b.call("chimera3d", `{"action": "edit", "commands": "text \"9-5; OPEN\"\nadd cube crate 1,1,1; rename crate 'Old crate'\ncolor Old_crate \"dark red\"", "save_as": "sign"}`)
+	if bad || !strings.Contains(res, "9-5; OPEN") || !strings.Contains(res, "Old") || !fileExists(filepath.Join(b.folder, "sign.glb")) {
+		t.Errorf("a sign: %q", res)
 	}
 }
 
