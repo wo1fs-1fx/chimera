@@ -75,7 +75,8 @@ type SessionMessage struct {
 	RoomLine string      `json:"room_line,omitempty"`
 
 	// On a reply written in place of others (Write again, a message changed): what they had changed in files, which
-	// can still be put back (leftToUndo, engine_tools_files.go). Its Undo shows under this one.
+	// can still be put back (leftToUndo, engine_tools_files.go). Its Undo shows under this one. On a reply that Chimera's
+	// own end cut off: what the call at it then had changed (untold, files_undo.go).
 	Undos []fileChange `json:"undos,omitempty"`
 
 	// On your message, when your notes changed since the model was last told them

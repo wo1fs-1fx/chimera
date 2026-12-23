@@ -575,6 +575,7 @@ func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		return (m.GenID != "" && a.gens.Get(m.GenID) != nil) || (m.TaskID != "" && a.tasks.Get(m.TaskID) != nil)
 	}
 	stale := false
+	var changed []fileChange // in files, by the call that was at it: its Undo shows under the reply
 	for i := range sess.Messages {
 		m := &sess.Messages[i]
 		if m.Status != "pending" {
@@ -598,6 +599,10 @@ func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {
 				m.Task.Phase = "error"
 			}
 			interruptChecks(m.Task)
+			if !stale {
+				changed = a.undos().untold(sess)
+				m.Undos = append(m.Undos, changed...)
+			}
 			stale = true
 		}
 	}
@@ -611,6 +616,7 @@ func (a *App) handleGetSession(w http.ResponseWriter, r *http.Request) {
 						m.Task.Phase = "error"
 					}
 					interruptChecks(m.Task)
+					m.Undos, changed = append(m.Undos, changed...), nil
 				}
 			}
 		})
