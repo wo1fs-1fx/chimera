@@ -237,6 +237,7 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 		link  []string    // the address of the link being read
 		at    []int       // and where its words start
 		first bool        // the next row is a table's first, which whole Markdown marks
+		spans []int       // how many columns the cell being read is wide, in each of cells
 	)
 	for n := 0; ; n++ {
 		if n%4096 == 0 && r.ctx.Err() != nil {
@@ -256,7 +257,7 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
-			case "del", "moveFrom", "Fallback", "sectPr", "tblPr", "tblGrid", "trPr", "tcPr", "pPrChange", "rPrChange":
+			case "del", "moveFrom", "Fallback", "sectPr", "tblPr", "tblGrid", "trPr", "pPrChange", "rPrChange":
 				if err := skipElement(d); err != nil {
 					return xmlEnd(err)
 				}
@@ -292,9 +293,13 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 				if p != nil {
 					r.drawn(p, relAttr(e, "embed"))
 				}
+			case "gridSpan":
+				if k := len(spans) - 1; k >= 0 {
+					spans[k], _ = strconv.Atoi(attr(e, "val"))
+				}
 			case "tr":
 				if len(cells) < 40 {
-					cells = append(cells, []string{})
+					cells, spans = append(cells, []string{}), append(spans, 0)
 				} else if err := skipElement(d); err != nil {
 					return xmlEnd(err)
 				}
@@ -375,10 +380,15 @@ func (r *wordReader) body(d *xml.Decoder, until string) error {
 					cell = &cells[k][len(cells[k])-1]
 				}
 				r.para(p, cell)
+			case "tc": // a merged cell takes the place of several
+				if k := len(cells) - 1; k >= 0 {
+					cells[k] = append(cells[k], make([]string, max(min(spans[k], 63)-1, 0))...)
+					spans[k] = 0
+				}
 			case "tr":
 				if k := len(cells) - 1; k >= 0 {
 					row := cells[k]
-					cells = cells[:k]
+					cells, spans = cells[:k], spans[:k]
 					if len(row) == 0 {
 						continue
 					}

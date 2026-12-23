@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -190,8 +191,11 @@ type htmlList struct {
 
 type htmlTable struct {
 	rows [][]string
-	cell bool
-	head bool // its first row is marked as headings
+	// how far the open cell reaches to the right and down, and the columns that cells above still reach into
+	across, down int
+	covered      map[int]int
+	cell         bool
+	head         bool // its first row is marked as headings
 }
 
 func (h *htmlReader) read() {
@@ -370,12 +374,14 @@ func (h *htmlReader) tag(t htmlTok) {
 		h.flush()
 		h.tables = h.tables[:n-1]
 		if in != nil {
+			in.reached()
 			h.tableOut(in)
 		}
 	case "tr":
 		if in == nil {
 			h.flush()
 		} else if h.cellEnds(); !t.end {
+			in.reached()
 			in.rows = append(in.rows, nil)
 		}
 	case "td", "th":
@@ -389,6 +395,8 @@ func (h *htmlReader) tag(t htmlTok) {
 				in.rows = append(in.rows, nil)
 			}
 			in.cell = true
+			in.reached()
+			in.across, in.down = cellSpan(t.attrs, "colspan"), cellSpan(t.attrs, "rowspan")
 			if t.name == "th" && len(in.rows) == 1 {
 				in.head = true
 			}
@@ -426,7 +434,34 @@ func (h *htmlReader) cellEnds() {
 	}
 	k := len(t.rows) - 1
 	t.rows[k] = append(t.rows[k], strings.ReplaceAll(strings.Join(strings.Fields(runsMarkdown(h.runs)), " "), "|", `\|`))
+	at := len(t.rows[k]) - 1
+	t.rows[k] = append(t.rows[k], make([]string, max(t.across-1, 0))...)
+	if t.down > 1 {
+		if t.covered == nil {
+			t.covered = map[int]int{}
+		}
+		for c := at; c < len(t.rows[k]); c++ {
+			t.covered[c] = t.down - 1
+		}
+	}
 	t.cell, h.runs = false, nil
+}
+
+// reached leaves the cells empty that one of a row above reaches down into.
+func (t *htmlTable) reached() {
+	k := len(t.rows) - 1
+	if k < 0 {
+		return
+	}
+	for t.covered[len(t.rows[k])] > 0 {
+		t.covered[len(t.rows[k])]--
+		t.rows[k] = append(t.rows[k], "")
+	}
+}
+
+func cellSpan(attrs, name string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(htmlAttr(attrs, name)))
+	return min(max(n, 1), 60)
 }
 
 func (h *htmlReader) tableOut(t *htmlTable) {

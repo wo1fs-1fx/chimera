@@ -131,7 +131,7 @@ func (r *odfReader) words() error {
 				}
 			}
 			switch e.Name.Local {
-			case "automatic-styles", "font-face-decls", "scripts", "tracked-changes", "forms", "sequence-decls", "variable-decls":
+			case "automatic-styles", "font-face-decls", "scripts", "tracked-changes", "forms", "sequence-decls", "variable-decls", "creator", "date", "date-string", "creator-initials":
 				if err := skipElement(r.d); err != nil {
 					return xmlEnd(err)
 				}
@@ -298,7 +298,10 @@ func (r *odfReader) sheets(z *docZip) (*docText, error) {
 					s.formula(row+1, col, formula, false)
 				}
 				if text != "" {
-					n := min(wide, 256) // the same thing many times over is seldom meant
+					n := min(wide, 256)  // the same thing many times over is seldom meant
+					if r.out.as != nil { // its limits hold
+						n = min(wide, 16_384)
+					}
 					if len(text) > 1000 {
 						n = min(n, 1)
 					}
@@ -312,7 +315,11 @@ func (r *odfReader) sheets(z *docZip) (*docText, error) {
 					continue
 				}
 				if len(cells) > 0 {
-					for k := range min(again, 1000) {
+					same := min(again, 1000)
+					if r.out.as != nil {
+						same = min(again, sheetRowsMax)
+					}
+					for k := 0; k < same && !r.out.full; k++ {
 						s.row(row+1+k, append([]sheetCell(nil), cells...))
 					}
 				}

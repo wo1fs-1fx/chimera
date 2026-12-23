@@ -347,6 +347,7 @@ type excelReader struct {
 	z        *docZip
 	out      *docLines
 	words    []string // the words its cells share
+	short    bool     // and there are more
 	formats  []cellFormat
 	from1904 bool
 }
@@ -424,7 +425,9 @@ func (z *docZip) excelWords(ctx context.Context, main string) (*docText, error) 
 	if broke != nil && len(r.out.lines) <= len(sheets) {
 		return nil, broke
 	}
-	return r.out.text("an Excel file " + ofParts(len(sheets), "sheet", "sheets") + ", each row a line of CSV"), nil
+	t := r.out.text("an Excel file " + ofParts(len(sheets), "sheet", "sheets") + ", each row a line of CSV")
+	t.cut = t.cut || r.short
+	return t, nil
 }
 
 // readShared reads the words the cells share: a cell only has their number.
@@ -466,6 +469,7 @@ func (r *excelReader) readShared(d *xml.Decoder) {
 			}
 		}
 	}
+	r.short = size >= docWordsMax
 }
 
 // excelText is a cell's words with the marks it writes characters with that XML can't hold (_x000D_).
