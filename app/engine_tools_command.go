@@ -86,8 +86,11 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if l := ts.sameCommand(c); l != nil { // it's running already, or it ended since
 		return ts.tellAgain(l)
 	}
-	if n := ts.app.commands.going(ts.permits.chat); n >= commandsAChat || ts.app.commands.going("") >= commandsAll {
-		return fmt.Sprintf("Nothing was run: %s left running already. Stop one first: run_command with stop and its number.", countOf(n, "command is", "commands are")), "Didn't run " + tick + ": too many are left running", true
+	switch mine, all := ts.app.commands.going(ts.permits.chat), ts.app.commands.going(""); {
+	case mine >= commandsAChat:
+		return fmt.Sprintf("Nothing was run: this chat has left %d servers running, the most it can. Stop one first: run_command with stop and its number.", mine), "Didn't run " + tick + ": too many servers are left running", true
+	case all >= commandsAll:
+		return fmt.Sprintf("Nothing was run: %d servers are left running in the person's chats, the most there can be. Tell them: each has a Stop under its chat.", all), "Didn't run " + tick + ": too many servers are left running in your chats", true
 	}
 	how, online, wide, err := ts.askCommand(ctx, c)
 	if err != nil {

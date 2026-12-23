@@ -22,17 +22,6 @@ import (
 	"time"
 )
 
-// runIt calls run_command with a command line, and with more arguments when given (as JSON pairs).
-func (b *deskBench) runIt(line string, more ...string) (res, shown string, bad bool, asked []Ask) {
-	b.t.Helper()
-	j, _ := json.Marshal(line)
-	args := `{"command":` + string(j)
-	for _, m := range more {
-		args += "," + m
-	}
-	return b.call("run_command", args+"}")
-}
-
 // needsFence skips a test of the real fence where this computer has none.
 func needsFence(t *testing.T) {
 	t.Helper()
@@ -273,8 +262,8 @@ func TestAYesToACommandIsForThatCommand(t *testing.T) {
 	}
 	// With the internet it is: what it would send depends on it.
 	b.ticks = map[string]bool{"internet": true}
-	if res, _, _, asked := b.runIt("perl ./app.pl"); len(asked) != 1 || !strings.Contains(res, commandOnline) {
-		t.Fatalf("with the internet: %s", res)
+	if res, _, _, asked := b.runIt("perl ./app.pl"); len(asked) != 1 || !strings.Contains(res, commandOnline) || !b.ts.webRead() {
+		t.Fatalf("with the internet, and the chat has read the web: %v, %s", b.ts.webRead(), res)
 	}
 	b.ts.webSeen = false
 	if res, _, _, asked := b.runIt("perl ./app.pl"); len(asked) != 0 || !strings.Contains(res, commandOnline) {
@@ -704,6 +693,32 @@ func TestAServerIsLeftRunning(t *testing.T) {
 	if answersHere(p) {
 		t.Fatal("it's off the page, and goes on")
 	}
+}
+
+// So many are left running and no more.
+func TestTooManyServersAreNotLeft(t *testing.T) {
+	needsFence(t)
+	b := newDeskBench(t)
+	leave := func(chat string, n int) {
+		for i := range n {
+			b.a.commands.list = append(b.a.commands.list, &leftCommand{id: randomID(4), n: i + 1, chat: chat, line: "server", run: &cmdRun{out: &cmdOutput{}, exited: make(chan struct{})}})
+		}
+	}
+	leave(b.ts.permits.chat, commandsAChat-1)
+	leave("another", commandsAll-commandsAChat)
+	if _, _, bad, asked := b.runIt("echo hi"); bad || len(asked) != 1 {
+		t.Fatal("there was room for one more")
+	}
+	leave("a third", 1)
+	if res, _, bad, asked := b.runIt("echo again"); !bad || len(asked) != 0 || !strings.Contains(res, "Nothing was run: 12 servers are left running in the person's chats, the most there can be.") {
+		t.Fatalf("as many as there may be, in all chats: %s", res)
+	}
+	b.a.commands.list = nil
+	leave(b.ts.permits.chat, commandsAChat)
+	if res, _, bad, asked := b.runIt("echo again"); !bad || len(asked) != 0 || !strings.Contains(res, "Nothing was run: this chat has left 4 servers running, the most it can. Stop one first: run_command with stop and its number.") {
+		t.Fatalf("as many as a chat may have: %s", res)
+	}
+	b.a.commands.list = nil // they were never started
 }
 
 func TestAServerThatEndsSaysSo(t *testing.T) {
