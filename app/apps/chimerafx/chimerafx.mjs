@@ -15,7 +15,7 @@ const { loadEngine, renderImage } = await load('render.mjs');
 const engine = loadEngine();
 const tools = engine.listTools();
 const looks = engine.lutLibrary.list();
-const plain = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+const plain = (s) => String(s).toLowerCase().replace(/\band\b/g, '').replace(/[^a-z0-9]/g, ''); // teal and orange is Teal & Orange
 const colour = looks.filter((l) => l.kind === 'creative');
 
 const lookNamed = (name) => looks.find((l) => plain(l.name) === plain(name) || plain(l.id) === plain(name));
@@ -64,10 +64,21 @@ function setting(p, { part, n, percent, more }) {
   return way < 0 ? way * -p.min : way * p.max;
 }
 
+// The things asked for, one by one. An "and" is between two of them, or in the name of one.
+function eachOf(words) {
+  for (const { name } of [...looks, ...tools]) {
+    const parts = name.split(/\s*(?:[&/]|\band\b)\s*/i);
+    if (parts.length < 2) continue;
+    const whole = parts.map((p) => p.replace(/[^\w\s]/g, '\\$&')).join('\\s*(?:[&/+]|\\band\\b)\\s*');
+    words = words.replace(new RegExp(`(?<!\\w)${whole}(?!\\w)`, 'gi'), () => parts.join(' & '));
+  }
+  return words.split(/[,;\n]|\s\+\s|\band\b/).filter((s) => s.trim()).map(named);
+}
+
 const { formatOf, readImageFile, writeImageFile } = await load('file-editor.mjs');
 if (!existsSync(ask.picture) || !formatOf(ask.picture)) answer({ ok: false, error: 'It opens PNG, JPEG and TIFF pictures.' });
 const notes = [], stack = [], asked = [];
-for (const x of String(ask.look).split(/[,;\n]|\s\+\s|\band\b/).filter((s) => s.trim()).map(named)) {
+for (const x of eachOf(String(ask.look))) {
   if (!x.name && asked.length) Object.assign(asked[asked.length - 1], { ...x, name: asked[asked.length - 1].name }); // "golden hour, strength 60%"
   else asked.push(x);
 }

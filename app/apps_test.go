@@ -199,6 +199,71 @@ print(json.dumps({"results": results}))
 	}
 }
 
+// ChimeraFX's script finds what a look asks for: two things with "and" between them, or one with an & in its name.
+// The engine is a stand-in, which puts nothing on.
+func TestWhatALookAsksChimeraFXFor(t *testing.T) {
+	node := findNode(20)
+	if node == "" {
+		t.Skip("no Node here")
+	}
+	dir := t.TempDir()
+	craft := filepath.Join(dir, "Contents", "Resources", "chimerafx", "craft")
+	for name, words := range map[string]string{
+		filepath.Join(craft, "render.mjs"): `const amount = { key: 'amount', type: 'number', min: 0, max: 1, default: 0.5 };
+const tools = ['Teal & Orange', 'Film Grain', 'Black & White', 'Dust / Scratches (old)', 'Teal', 'Shine'].map((name) => ({ type: name, name, description: '', params: [amount] }));
+const engine = {
+  listTools: () => tools,
+  getTool: (type) => tools.find((t) => t.type === type) || { name: type },
+  lutLibrary: { list: () => ['Golden Hour', 'Rise and Shine', 'Sunrise'].map((name) => ({ id: name, name, kind: 'creative' })) },
+  look: {
+    normalize: (look) => ({ look, warnings: [] }),
+    allTools: (look) => look.tools,
+    isActiveTool: () => true,
+    toolSummary: (t) => (t.type === 'lut' ? t.params.lut.title + ' ' + t.params.strength : t.params.amount ?? 'as it is'),
+  },
+};
+export const loadEngine = () => engine;
+export const renderImage = () => 0;
+`,
+		filepath.Join(craft, "file-editor.mjs"): "export const formatOf = () => 'png';\nexport const readImageFile = () => ({});\nexport const writeImageFile = () => 0;\n",
+		filepath.Join(dir, "a.png"):             "x",
+	} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(name), 0o700), os.WriteFile(name, []byte(words), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ action, look, says string }{
+		{"apply", "teal and orange", "Teal & Orange (as it is)"},
+		{"apply", "teal and orange 60%", "Teal & Orange (0.6)"},
+		{"apply", "40% Teal & Orange, film grain 30%", "Teal & Orange (0.4), Film Grain (0.3)"},
+		{"apply", "black and white and film grain", "Black & White (as it is), Film Grain (as it is)"},
+		{"apply", "film grain and teal + orange 20%", "Film Grain (as it is), Teal & Orange (0.2)"},
+		{"apply", "dust and scratches (old) at 0.3; rise and shine 50%", "Dust / Scratches (old) (0.3), lut (Rise and Shine 0.5)"},
+		{"apply", "golden hour and film grain 30%", "lut (Golden Hour 1), Film Grain (0.3)"},
+		{"apply", "teal, film grain", "Teal (as it is), Film Grain (as it is)"},
+		{"apply", "sunrise and shine 40%", "lut (Sunrise 1), Shine (0.4)"},
+		{"apply", "teal and film grain", "Teal (as it is), Film Grain (as it is)"},
+		{"looks", "teal and orange", "Teal & Orange: "},
+		{"looks", "Rise & Shine 40%", "Rise and Shine is a look"},
+	} {
+		ask, _ := json.Marshal(map[string]string{"action": c.action, "look": c.look, "app": dir, "picture": filepath.Join(dir, "a.png"), "new": filepath.Join(dir, "b.png")})
+		cmd := exec.Command(node, "apps/chimerafx/chimerafx.mjs")
+		var wrong bytes.Buffer
+		cmd.Stdin, cmd.Stderr = bytes.NewReader(ask), &wrong
+		out, _ := cmd.Output()
+		var said struct {
+			Say, Error string
+			Notes      []string
+		}
+		if err := json.Unmarshal(out, &said); err != nil {
+			t.Fatalf("%q: %v: %s%s", c.look, err, out, wrong.String())
+		}
+		if got := strings.TrimPrefix(said.Say, "Put on it: "); c.action == "apply" && got != c.says+"." || !strings.HasPrefix(got, c.says) || len(said.Notes) > 0 {
+			t.Errorf("%s %q: %s%s %q", c.action, c.look, said.Say, said.Error, said.Notes)
+		}
+	}
+}
+
 // What apps/README.md shows is a card Chimera takes.
 func TestTheGuidesCardWorks(t *testing.T) {
 	b, err := os.ReadFile("apps/README.md")
