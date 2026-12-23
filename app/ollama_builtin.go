@@ -852,7 +852,7 @@ func (b *builtinOllama) runs() bool {
 
 // describe adds to the state what Chimera is doing about Ollama itself.
 func (b *builtinOllama) describe(st *OllamaState) {
-	g, declined := b.gettingNow(), b.declined()
+	g := b.gettingNow()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if st.Status == "running" {
@@ -873,7 +873,7 @@ func (b *builtinOllama) describe(st *OllamaState) {
 	case b.plan == ollamaFetch:
 		size := b.pins.Releases[b.system].Size
 		st.Status, st.GetBytes, st.Error = "missing", size, b.why
-		if b.why == "" && !declined {
+		if b.why == "" && !b.declined() {
 			st.Status, st.Getting = "installing", &ollamaGetting{What: "download", Total: size}
 		}
 	}

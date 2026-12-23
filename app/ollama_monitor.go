@@ -637,8 +637,8 @@ func (m *OllamaMonitor) check() {
 	m.startingTill = time.Time{}
 	changed := prev.Status != "running" || prev.Version != ver || prev.Error != m.state.Error || !sameModels(prev.Models, models)
 	m.mu.Unlock()
-	m.remember(models)
 	if changed {
+		m.remember(models)
 		m.app.notify()
 	}
 	if cameBack && m.app.node != nil {
