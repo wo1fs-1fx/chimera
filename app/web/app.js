@@ -6363,7 +6363,7 @@ function fillVMC(el, m) {
   if (vmcIsOn(sid) && m.status !== "pending") {
     const st = vmcState(sid), n = vmcInt(m.vmc_round || (m._vmc && m._vmc.round));
     if (n && !st && !vmc.loading && !(vmc.sid === sid && vmc.err)) loadVMC(sid); // drawn once it's read: never another ledger's picture meanwhile
-    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) : m._vmc)) {
+    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) && (vmcRoundIn(st, n) || m._vmc) : m._vmc)) { // a round it doesn't have (a new one is being begun) says nothing
       if (vmcShownBefore(el, n, st)) html = vmcSameHTML(n);
       else {
         const r = vmcRoundFor(st, n, m._vmc);
@@ -6392,7 +6392,7 @@ function vmcReplyEnded(el, m, type) {
   if (sid && chat.vmcPendingFor === sid) { chat.vmcPendingFor = ""; vmcSwitch(sid, true); return; }
   if (!vmcEnds(type) || !sid || !vmcIsOn(sid) || vmcInt(m.vmc_round)) return;
   const st = vmcState(sid);
-  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
+  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, gen: m.gen_id, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
   fillVMC(el, m);
   vmcPoll(sid);
 }
@@ -6410,14 +6410,18 @@ function vmcEvent(el, m, ev) {
 function vmcStream(sid) {
   if (vmc.stream && vmc.stream.sid === sid) return vmc.stream;
   vmcStreamStop();
-  const s = { sid, ctl: new AbortController(), ok: true, wake: null };
+  const s = { sid, ctl: new AbortController(), ok: true, wake: null, missed: false };
   vmc.stream = s;
-  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); };
+  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); else s.missed = true; }; // one that comes while the page reads isn't lost
   (async () => {
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/vmc/events`, { signal: s.ctl.signal });
       if (!res.ok) throw new Error(String(res.status));
-      await readSSE(res, (ev) => { if (ev && (ev.type === "vmc" || ev.type === "snapping")) wake(); });
+      await readSSE(res, (ev) => {
+        if (!ev || (ev.type !== "vmc" && ev.type !== "snapping")) return;
+        if (ev.type === "vmc") for (const f of vmc.follow.values()) if (f.gen && f.gen === ev.gen_id) f.saw = true; // that reply's snap is over, whatever came of it: nothing changed, say
+        wake();
+      });
     } catch { /* stopped, or Chimera can't be reached: asked every few seconds instead */ }
     s.ok = false;
     wake();
@@ -6434,6 +6438,7 @@ function vmcStreamStop() {
 function vmcNext(sid, ms) {
   const s = vmc.stream && vmc.stream.sid === sid && vmc.stream.ok ? vmc.stream : null;
   if (!s) return vmcSleep(ms);
+  if (s.missed) { s.missed = false; return Promise.resolve(); }
   return new Promise((resolve) => {
     let t = 0;
     const done = () => { clearTimeout(t); if (s.wake === done) s.wake = null; resolve(); };
@@ -6512,7 +6517,7 @@ async function vmcSet(sid, body, said) {
     vmcTake(sid, await api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc`, body));
     if (said) toast(said);
     if (body.on) vmcRefreshSess(sid);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); $("#rail-vmc")._html = ""; } // drawn again as it stands: a switch that was refused goes back
   vmc.busy = false; railSoon();
 }
 function vmcSwitch(sid, on) {
