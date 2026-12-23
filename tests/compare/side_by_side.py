@@ -210,6 +210,8 @@ class Side:
             gen = ev.get('gen_id') or (gen if n or 'gen' in locals() else '')
             if ev['type'] in ('done', 'error', 'cancelled'): break
         c.close()
+        for i in range(len(kinds) - 1):  # a note and who got it come from two places, in either order
+            if kinds[i:i + 2] == ['note', 'assigned']: kinds[i:i + 2] = ['assigned', 'note']
         time.sleep(.25)  # the reply is saved just after its last event
         return kinds, chat
 
@@ -449,6 +451,9 @@ def shapes(a, b, bad):
         gained |= {re.sub(r'/[0-9a-f]{12}$', '/<chat>', path) + k for k in y if k not in x}
     for path in list(lost):  # the builds to set up by hand gave way to the big models' own cards (big_models)
         lost[path] = {k for k in lost[path] if not (path == '/api/state' and k.startswith('.catalog.builds'))}
+        if not lost[path]: del lost[path]
+    for path in list(lost):  # left out of a reply that waited less than half a second, whichever build wrote it
+        lost[path] -= {'.messages[].wait_s'}
         if not lost[path]: del lost[path]
     for path, keys in lost.items():
         print(f'  DIFFERS {path} no longer has {sorted(keys)[:12]}'); bad.append(path)

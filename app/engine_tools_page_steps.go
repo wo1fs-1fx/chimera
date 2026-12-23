@@ -978,8 +978,11 @@ func (h *pageHands) run(ctx context.Context, steps []pageStep, page string) (tol
 			return told, done
 		}
 		if errors.Is(err, errPageStuck) { // let go of, so the rest of the check can look at it
-			_, _ = h.cc.call(ctx, "Runtime.terminateExecution", nil)
-			told = append(told, s.words()+": "+err.Error()+" (Chimera stopped that script)")
+			at := "that script"
+			if where := h.log.stopScript(ctx, h.cc); where != "" {
+				at += " in " + where
+			}
+			told = append(told, s.words()+": "+err.Error()+" (Chimera stopped "+at+")")
 			return told, done
 		}
 		if err != nil {
@@ -1821,6 +1824,9 @@ func dialogAnswer(m cdpMsg) (answer map[string]any, kind, said string) {
 // heed answers what would hold a page being checked, or take it away while its steps are done: its
 // dialogs, and the pages it asks to go to. It says whether an event was one of those.
 func (l *pageLog) heed(cc *cdpConn, m cdpMsg) bool {
+	if l.debugEvent(cc, m) {
+		return true
+	}
 	answer := func(method string, params any) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
