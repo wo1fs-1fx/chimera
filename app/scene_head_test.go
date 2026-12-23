@@ -211,3 +211,28 @@ func TestASceneIsntSpoiltByWhatAnOlderJobLeft(t *testing.T) {
 		t.Errorf("the photo was looked at %d times, not 3", n)
 	}
 }
+
+// A file the Head keeps is there whole or not at all, also when the disk is full in the middle of it: what was there stays.
+func TestASceneKeepsNoHalfFile(t *testing.T) {
+	r := newSceneRig(t)
+	p := filepath.Join(t.TempDir(), "mesh.glb")
+	cmd := exec.Command(r.py, "-c", `
+import resource, sys
+sys.path.insert(0, sys.argv[1])
+import pipeline
+pipeline.put(sys.argv[2], b"whole")
+resource.setrlimit(resource.RLIMIT_FSIZE, (1000, 1000))
+try:
+    pipeline.put(sys.argv[2], b"x" * 5000)
+except OSError:
+    sys.exit(0)
+sys.exit("there was room for it")
+`, filepath.Join("builtin-heads", "room-3d"), p)
+	cmd.Env = append(os.Environ(), "ROOM3D_BLENDER_FOUND="+r.blender, "PYTHONDONTWRITEBYTECODE=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "whole" {
+		t.Errorf("%d bytes are there instead", len(b))
+	}
+}

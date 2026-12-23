@@ -1226,6 +1226,10 @@ func TestAHeadCutOffAsItWasReplacedIsBack(t *testing.T) {
 	if len(left) != 2 || left[0].Name() != ".chimera-heads.json" || left[1].Name() != "zimage-win" || dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
 		t.Errorf("the heads folder: %v", left)
 	}
+	// A new one that can't go there leaves the one that's there.
+	if err := putFolder(filepath.Join(plugins, "nothing"), dir); err == nil || dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
+		t.Errorf("after one that couldn't be put there (%v) the Head isn't whole", err)
+	}
 
 	// Mixxer's is one the person deleted when it's gone, so it has to be back before that's looked at.
 	was := builtinHeadsWanted["mixxer"]

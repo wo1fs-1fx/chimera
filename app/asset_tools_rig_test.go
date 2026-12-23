@@ -179,6 +179,23 @@ func TestTheRigHeadsLogTakesAnyLetters(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "last-rig.log")); string(b) != "Saved Łukasz 日本/\ufffd.glb" {
 		t.Errorf("its log is %q", b)
 	}
+
+	// Nor what the program that cuts the character out says beside its answer.
+	cutter := filepath.Join(dir, "python")
+	os.WriteFile(cutter, []byte("#!/bin/sh\necho 'No model in C:\\Łukasz' >&2\necho '{\"error\": \"nothing is left\"}'\n"), 0o755)
+	cmd = exec.Command(py, "-B", "-c", `
+import os, sys, types
+sys.path.insert(0, sys.argv[1])
+import run
+run.shape3d = lambda: (types.SimpleNamespace(job_env=lambda cache: dict(os.environ, NUMBA_CACHE_DIR=cache)), "")
+run.shape_python = lambda module: sys.argv[2]
+run.probe = lambda: {"have": True}
+print(run.run({"image": {"name": "x.png", "data_base64": "eA=="}}, sys.argv[3])[0]["error"])
+`, filepath.Join("builtin-heads", "rig-transfer"), cutter, dir)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "LC_ALL=C", "PYTHONUTF8=0", "PYTHONCOERCECLOCALE=0"}
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.HasSuffix(string(out), "\nCouldn't use that picture: nothing is left.\n") {
+		t.Errorf("%v\n%s", err, out)
+	}
 }
 
 // TestInstallingRiggedCharacters: on a Mac with nothing installed, the rig row's Install
