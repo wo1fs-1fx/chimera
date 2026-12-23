@@ -58,6 +58,10 @@ func insteadOfHome(p string) string {
 	return "~/Documents"
 }
 
+func looksPicture(p string) bool {
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".avif", ".tif", ".tiff", ".bmp"}, strings.ToLower(filepath.Ext(p)))
+}
+
 // nearest is what comes closest to a search for text that found no line: searched are the text files it read, and
 // paths every file it met, with name the way each is named to the model.
 func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []string, name func(string) string, outside bool) string {
@@ -139,7 +143,17 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 	}
 	switch { // the next call to make, spelled out: told only what it could do, a small model asks the person whether it may
 	case len(names) > 0 && len(lines) == 0:
-		fmt.Fprintf(&b, "\n[Chimera: next, call read_file with path %q.]", strings.Trim(names[0], "`"))
+		p, call := strings.Trim(names[0], "`"), "read_file"
+		if ts.toSort() {
+			b.WriteString("\n[Chimera: next, call organize_files with a change for each file that's meant, by its name.]")
+			break
+		}
+		if looksPicture(p) {
+			if call = "look_at"; !ts.has(call) {
+				break
+			}
+		}
+		fmt.Fprintf(&b, "\n[Chimera: next, call %s with path %q.]", call, p)
 	case word == "":
 	case !outside:
 		fmt.Fprintf(&b, "\n[Chimera: if it isn't in one of these, look in their other folders next: call search_files with path \"~/Documents\" and text %q. Don't ask the person first: Chimera does.]", word)

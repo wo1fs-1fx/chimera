@@ -78,7 +78,7 @@ func TestUndoIsUndo(t *testing.T) {
 	// A call about other files: it's told which call to make.
 	b.organize(`[{"do": "move", "path": "a.txt", "to": "old/"}]`)
 	b.says("Put it back where it was")
-	if res, _, bad, _ := b.organize(`[{"do": "trash", "path": "notes.md"}]`); !bad || !strings.Contains(res, `the person asks to undo the last change (moved 1). Call this with changes [{"do": "undo"}]`) {
+	if res, _, bad, _ := b.organize(`[{"do": "trash", "path": "notes.md"}]`); !bad || !strings.Contains(res, `They asked you to undo what was changed last (moved 1): call organize_files now with changes [{"do": "undo"}].`) {
 		t.Fatalf("%s", res)
 	}
 	b.have(chatHome, "notes.md", "old/a.txt")
@@ -97,6 +97,24 @@ func TestUndoIsUndo(t *testing.T) {
 	b.says("Put the picture back into words, will you") // not that kind of back
 	if res, _, bad, _ := b.organize(`[{"do": "new_folder", "path": "x"}]`); bad {
 		t.Fatalf("%s", res)
+	}
+	// Only a part of it: told once, and then its own call is made.
+	b.organize(`[{"do": "move", "path": "b.txt", "to": "both/"}, {"do": "move", "path": "x", "to": "both/"}]`)
+	b.says("Undo the move of b.txt, but leave x there")
+	if res, _, bad, _ := b.organize(`[{"do": "move", "path": "both/b.txt", "to": "b.txt"}]`); !bad || !strings.HasSuffix(res, "If they mean only a part of it, make your own call again.") {
+		t.Fatalf("%s", res)
+	}
+	if res, _, bad, _ := b.organize(`[{"do": "move", "path": "both/b.txt", "to": "b.txt"}]`); bad || b.read(chatHome+"/b.txt") == "" {
+		t.Fatalf("%s", res)
+	}
+	for said, want := range map[string][2]bool{
+		"Oh no, please undo that.": {true, true}, "That's wrong. Put them back where they were!": {true, true}, "undo": {true, true}, "Can you undo what you just did?": {true, true}, "no, take it back": {true, true},
+		"Undo the move of a.txt, but leave x there": {true, false}, "Move them back to Downloads": {true, false}, "Undo it and make a folder called Pics": {true, false},
+		"Add an undo button to the page": {}, "Move undo.txt to old": {}, "Put the pictures back to back": {}, "How do I undo in Word?": {},
+	} {
+		if got := [2]bool{undoAsk.MatchString(said), undoAll.MatchString(said)}; got != want {
+			t.Errorf("%q: %v", said, got)
+		}
 	}
 }
 

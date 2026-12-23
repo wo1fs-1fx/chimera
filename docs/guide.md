@@ -345,6 +345,34 @@ The Heads below are in the [`heads/`](../heads/) folder of this repository. Chim
 
 `hunyuan3d-mac`, `zimage-mac`, `trellis-3d` and `rig-transfer` have been run end to end on a real Mac. `zimage-win`, `hunyuan3d-win`, `trellis-3d` on a PC and the rig Head's PC route have only run on a Mac standing in for a PC. `comfyui-image` and `hunyuan3d-mesh` have only been tested against mock servers that imitate the real API, so if one trips on your setup, run it alone as described in [heads/README.md](../heads/README.md) and [open an issue](https://github.com/wo1fs-1fx/chimera/issues).
 
+## What models can do on your computer
+
+A model on this computer can do more than answer. It can find the lease among your papers, turn a PDF's table into a spreadsheet, sort your downloads, shrink a folder of photos, run a command, remind you at five, or hand a picture to one of your other Chimera apps. It works in its chat's folder, and **asks you before it touches anything else**.
+
+**Who can.** Any [engine](#your-own-big-model-and-files) can, in a new chat. A model in this computer's Ollama can once **Session → Connectors → Let it use this computer** is on. The switch is kept with the chat, and new chats start the way you last left it. When a message plainly needs it (*"what's in my Downloads?"*), a small **Let it use this computer?** under the message box offers it for that chat. Pick a model that's good with tools and not too small: a small one often gets such work wrong, and **Connectors** says so. Models on your other computers never get these tools, and long tasks don't either. A chat that began in an older Chimera gets them with **Update this chat**, in the same place.
+
+**It asks first.** The question stands on the reply, in Chimera's own words: what would happen, where, and with which files. Allow it once, for the rest of the chat or, for a folder, always. **Don't allow** is fine too: the model goes on without it. After three noes in one reply it stops asking, and a question nobody answers in ten minutes counts as a no. You can answer on your phone as well, all but *always*. While a chat waits for you it's marked in your list, and on a Mac the Dock icon shows a number. macOS may ask a question of its own the first time: whether Chimera may open your Desktop, Documents or Downloads.
+
+| It can | How that goes |
+|---|---|
+| **Find and read** | Look through your folders, find a file by its name or by words in it, and read text, PDF, Word, Excel, PowerPoint, RTF and OpenDocument files, and what's in a zip. |
+| **Write** | Make and change files. A name that ends in `.docx`, `.xlsx`, `.pptx` or `.pdf` makes a real document. The version a change replaces is kept in Chimera's data folder, under `write-history`. |
+| **Sort files** | Move, copy, rename, zip, unzip, and put things in the Trash, however many, with one question that shows the whole list. Nothing is written over or deleted for good, and **Undo** under the reply puts back everything you haven't changed since (Chimera keeps the last 20). |
+| **Convert** | Turn pictures, sound, video and documents into other formats or smaller sizes, cut a part out, join several into one. The file it starts from stays as it is. What's possible depends on the programs on the computer. |
+| **Run a script** | Small Python programs for sums, charts and data, sealed off from your files and the internet. The first one that needs it asks whether Chimera may fetch a Python for them (about 90 MB, once). |
+| **Run a command** | A line in the shell, such as `npm test` or `git status`, in the chat's folder or one you allow. It can change files only there, and reaches the internet only when you tick that. A server it starts goes on running, with its address and a **Stop** under the reply, until its chat is deleted, nobody has used it for 4 hours or Chimera quits. |
+| **Use the computer** | Open an app, a file or a link; copy something for you, or read what you copied; see the screen or one app's window (you see that picture first); show a message, or remind you at a time you name. |
+| **Download** | Save what's at a link you gave it, or one it found. A program is saved, and never run. |
+| **Use your other Chimera apps** | See below. |
+
+**What stays closed**, whatever you answer: passwords and keys, browsers, mail and messages, password managers, and Chimera's own data. Your whole home folder is never handed over at once: a model may see the names in it, and opens one folder at a time. In a chat that has read the web an earlier *always* doesn't count, since the idea may have come from a page, so it asks again. And once a model has seen something from outside its folder, a page it writes shows only when you click it, and can't send anything anywhere.
+
+**What you've allowed** for always is listed in **Settings → Allowed without asking**, with a way to take each back. What models did outside their chats' folders is written down in `actions.jsonl` in the data folder.
+
+**Your other Chimera apps.** Chimera finds the ones on this computer, and a model can use them: change a 3D model in Chimera3D, put a film look on a picture in chimeraFX, make a song in chimeraDAW or the pictures for one in ChimeraMX, fill a board in chimeraNODE, cut a video in chimeraVFX, or send a file to another computer with ChimeraLink. It asks before it looks at or changes your boards and projects there, and every time before anything is sent. What an app makes lands in the chat's folder. **Settings → Apps your models may use** has a switch for each. Any other app can be taught to Chimera with one small file: [app/apps/README.md](../app/apps/README.md) says how.
+
+On Windows, and on Linux without `bubblewrap`, there's no fence around commands. The question says so, and every command is asked about.
+
 ## Your own big model and files
 
 This part is for people who run a large model with their own server program. An **engine** is a model that runs outside Ollama, from that server: for example DeepSeek V4.1 Flash, streamed from an SSD by a program called InferSSD. An engine is for your own chats on this computer, unless you [lend it to the pool](#lending-an-engine). Heads never use it.

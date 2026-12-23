@@ -39,6 +39,9 @@ func (ts *toolSet) chatNow() *Session {
 
 // newestAsk is what the person's newest message says.
 func (ts *toolSet) newestAsk() string {
+	if ts.newest != "" {
+		return ts.newest
+	}
 	if s := ts.chatNow(); s != nil {
 		for i := len(s.Messages) - 1; i >= 0; i-- {
 			if m := s.Messages[i]; m.Role == "user" {
@@ -153,13 +156,23 @@ func (ts *toolSet) notRead(to writeTo) string {
 
 // ---------- undo ----------
 
-var undoRe = regexp.MustCompile(`(?i)\b(?:undo|undone|revert|(?:put|take|move|bring|change) (?:it|that|this|them|those|these|everything|all(?: of (?:it|them))?) back)\b`)
+// undoAsk: the person asks for something to be undone. undoAll: for all of it, and nothing else.
+const (
+	undoStart = `(?i)(?:^|[.!?\n])\W*(?:(?:no|oh|oops|hmm|wait|please|sorry|actually|ok|okay|can you|could you|would you)\W+)*(?:undo\b|revert\b|(?:put|take|move|change|bring) (?:it|them|that|those|these|this|everything|all(?: of (?:it|them))?) back\b)`
+	undoWords = `it|them|that|those|these|this|all|of|everything|the|last|change|changes|move|moves|thing|things|files|again|please|now|you|did|just|made|what|for|me|to|where|how|as|was|were|they`
+)
 
-// undoMeant is for a model that changes files when the person has asked to undo its last change. When its call is
-// about the same files, that change is undone instead of making it: told of undo, a 4B said it had done it and
-// hadn't. ok: the call is answered.
+var (
+	undoAsk = regexp.MustCompile(undoStart)
+	undoAll = regexp.MustCompile(undoStart + `(?:\W+(?:` + undoWords + `)\b)*\W*$`)
+)
+
+// undoMeant is for a model that changes files when the person has asked for its last change to be undone. When that's
+// all they asked and its call is about the same files, that change is undone instead of making it: told to, a 4B said
+// it had undone it and hadn't. Otherwise it's told once how it's done. ok: the call is answered.
 func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown string, bad, ok bool) {
-	if ts.app == nil || ts.permits == nil || !undoRe.MatchString(ts.newestAsk()) {
+	asked := ts.newestAsk()
+	if ts.app == nil || ts.permits == nil || !undoAsk.MatchString(asked) {
 		return
 	}
 	u := ts.app.undos().newest(ts.permits.chat)
@@ -169,7 +182,7 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}
 	for _, a := range asks {
 		full, _, _, err := p.at(ctx, a.path, false)
-		if err != nil {
+		if err != nil || !undoAll.MatchString(asked) {
 			continue
 		}
 		for _, d := range u.Steps {
@@ -184,8 +197,8 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 			}
 		}
 	}
-	return fmt.Sprintf(`Nothing was changed yet: the person asks to undo the last change (%s). Call this with changes [{"do": "undo"}], which puts everything back.`, lowerFirst(u.Words)),
-		"Didn't change anything yet: you asked to undo", true, true
+	return fmt.Sprintf(`Nothing was changed yet. They asked you to undo what was changed last (%s): call organize_files now with changes [{"do": "undo"}]. If they mean only a part of it, make your own call again.`, lowerFirst(u.Words)),
+		"Didn't change anything yet: you asked for an undo", true, true
 }
 
 // ---------- the first so many seconds ----------

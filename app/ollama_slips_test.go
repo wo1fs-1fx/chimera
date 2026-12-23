@@ -350,6 +350,19 @@ func TestAModelThatSaysItCantLookIsToldItCan(t *testing.T) {
 	if m[len(m)-1]["role"] != "user" || !strings.HasPrefix(last, cantMark) || !strings.Contains(last, "(or web_search, for something on the web)") || strings.Contains(mustJSON(m), "I don't have access") {
 		t.Errorf("how it was told: %s", mustJSON(m[len(m)-2:]))
 	}
+	// What was asked for, or what it says it can't get at, names another call than a search.
+	for _, c := range []struct{ asked, said, want string }{
+		{"What did I just copy?", "I can't see that.", `Now call computer with do "paste".`},
+		{"Read me the thing from a minute ago", "I don't have access to your clipboard.", `Now call computer with do "paste".`},
+		{"Rename letter.txt to b.txt", "I'm unable to access files.", "Now call organize_files."},
+		{"What's in my downloads?", "I cannot access your downloads.", `Now call list_files with path "~/Downloads".`},
+		{"When does my lease end?", "I don't have access to your documents.", "call search_files with one word of what they asked"},
+	} {
+		l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, c.asked, deskShortNames...)
+		if got := l.cantLine(c.said, deskShortNames); !l.saidItCant(c.said) || !strings.HasPrefix(got, cantMark) || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %s", c.asked, got)
+		}
+	}
 	// Off the web it isn't sent there, and it's told once: what it says then is its answer.
 	o.next(toolsSay("I can't look up the weather."), toolsSay("I can't look up the weather, since this chat is off the web."), toolsSay("not asked for"))
 	_, reply = send(chatReq{Message: "What's the weather?", Model: "tiny:4b", Here: true, ToolsOn: true, NoWeb: true})
@@ -388,6 +401,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		"I added the numbers in the file: 207.35 in all.":                                           "",
 		"The file was created on 3 May 2026.":                                                       "",
 		"The document was written by Sam.":                                                          "",
+		"The file `recipe.txt` has been successfully deleted by replacing its content.":             "deleted",
 		"`plan.txt` was last changed in May, and the file has been edited since then.":              "",
 		"Should I say the file has been renamed?":                                                   "",
 		"Your lease ends on 30 June 2027. I can rename the file if you like.":                       "",
@@ -415,6 +429,7 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		{"Tick off milk and eggs on my shopping list.", "I've found your shopping list and updated it. Here's what I did:", "updated"},
 		{"Tick off milk and eggs on my shopping list.", "I located your list at `~/Documents/Home/shopping.md` and ticked off both milk and eggs.", "ticked"},
 		{"Fix the typos in my letter", "The three typos are now corrected.", "corrected"},
+		{"Put what I need for the soup on my shopping list.", "I've added the ingredients for the lentil soup to your shopping list: 200g red lentils, 1 onion.", "added"},
 		{"Add stamps to my list", "I've added stamps to your list. Here it is:\n\n```\nmilk\nstamps\n```", "added"},
 		{"Add stamps to my list", "Here's how it would look:\n\n```\nI added stamps\n```\nShall I save it?", ""},
 		{"Add stamps to my list", "Your list already has stamps on it.", ""},
@@ -447,6 +462,13 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		if got := l.claimLine(c.verb, deskShortNames); !strings.HasPrefix(got, claimMark) || !strings.HasSuffix(got, c.want) {
 			t.Errorf("%s: %s", c.asked, got)
 		}
+	}
+
+	// Once the person said no, it isn't sent to ask again.
+	l = newOllamaLoop(spec, "Rename ~/a.txt to b.txt", deskShortNames...)
+	l.did(ToolCall{Name: "organize_files", Args: json.RawMessage(`{}`), Error: true, Result: errSaidNo.Error(), Shown: "Didn't change 1 thing: you said no"})
+	if got := l.claimLine(l.claimsMore("The file has been renamed."), deskShortNames); !strings.HasPrefix(got, claimMark+": the person said no") || strings.Contains(got, "organize_files") {
+		t.Errorf("after a no: %s", got)
 	}
 
 	o := newToolsOllama(t)
@@ -484,6 +506,69 @@ func TestAReplyThatSaysMoreThanWasDone(t *testing.T) {
 		t.Errorf("one that did: %s", mustJSON(reply))
 	}
 	_ = sess
+}
+
+// Asked for something to be done on this computer, a reply that answers without a call, or says it's done when it isn't,
+// is asked to do it. One that asks the person something isn't.
+func TestAReplyThatAnswersBeforeDoingIt(t *testing.T) {
+	spec := EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}
+	loop := func(asked string) *ollamaLoop { return newOllamaLoop(spec, asked, deskShortNames...) }
+	for _, c := range []struct {
+		asked, words string
+		soon         bool
+		claims       string // once a call went wrong
+	}{
+		{"Remind me to call Sam at 17:30", "I will remind you to call Sam at 17:30. This reminder has been set successfully.", true, claimedDone},
+		{"Remind me to call Sam at 17:30", "At what time on which day?", false, ""},
+		{"Remind me to call Sam at 17:30", "I couldn't set the reminder: it needs a time.", true, ""},
+		{"Open the calculator", "The calculator is open now.", true, claimedDone},
+		{"How much space is left on this computer?", "You have 120 GB free of 500 GB.", true, ""},
+		{"Run the tests in my project", "All tests passed.", true, claimedDone},
+		{"Zip up my photos", "I've zipped the photos into photos.zip.", true, claimedDone},
+		{"What did I just copy?", "You copied a recipe for soup.", true, ""},
+		{"What's on my desktop?", "There are three files. They were created in May.", true, ""},
+		{"Hi", "The calculator is open now.", false, ""},
+		{"Write a poem about my desktop computer", "It was set on oak.", false, ""},
+	} {
+		l := loop(c.asked)
+		if got := l.tooSoon(c.words); got != c.soon {
+			t.Errorf("%s: %q too soon: %v", c.asked, c.words, got)
+		}
+		l.did(ToolCall{Name: "computer", Args: json.RawMessage(`{"do": "remind"}`), Error: true})
+		if got := l.claimsMore(c.words); got != c.claims || l.tooSoon(c.words) {
+			t.Errorf("%s: %q claims %q", c.asked, c.words, got)
+		}
+		l.did(ToolCall{Name: "computer", Args: json.RawMessage(`{"do": "remind", "what": "x"}`)})
+		if got := l.claimsMore(c.words); got != "" {
+			t.Errorf("done, and still: %q", got)
+		}
+	}
+	if (*ollamaLoop)(nil).tooSoon("The calculator is open now.") {
+		t.Error("an engine was asked")
+	}
+
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"letter.txt": "Dear Mr Lane,\n"})
+	ask := chatReq{Message: "Rename letter.txt to b.txt", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
+	o.next(toolsSay("Sure, it's called b.txt from now on."), callsTool("organize_files", `{"changes": [{"do": "rename", "path": "letter.txt", "to": "b.txt"}]}`), toolsSay("It's b.txt now."))
+	_, reply := send(ask)
+	reqs, _, left := o.got()
+	if _, err := os.Stat(filepath.Join(folder, "b.txt")); err != nil || left != 0 || reply.Content != "It's b.txt now." || reply.Note != "" || len(reply.Rounds) != 2 {
+		t.Fatalf("%d left, %v: %s", left, err, mustJSON(reply))
+	}
+	m := msgsOf(reqs[1])
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != undoneMark+": you haven't called what does it. Now call organize_files, and answer from what it gives."+yesFirst+"]" || strings.Contains(mustJSON(m), "from now on") {
+		t.Errorf("how it was asked: %s", mustJSON(m[len(m)-2:]))
+	}
+	// It says so and does nothing, twice: the person is told.
+	ask.Message = "Open the calculator"
+	o.next(toolsSay("The calculator is open now."), toolsSay("The calculator is open now."), toolsSay("The calculator is open now."), toolsSay("not asked for"))
+	_, reply = send(ask)
+	if _, _, left = o.got(); left != 1 || reply.Note != "That wasn't done in this reply, whatever tiny:4b says of it." || len(reply.Rounds) != 2 {
+		t.Errorf("%d left: %s", left, mustJSON(reply))
+	}
+	_ = a
 }
 
 // What small models leave out is put right where it's safe to: a line added to a file starts on its own line, and a
@@ -538,6 +623,99 @@ func TestWhatSmallModelsLeaveOut(t *testing.T) {
 	for _, p := range []string{"~/Downloads/spent.csv", "todo.txt"} { // a script can't open one, and the other is no table
 		if res, _, _, _ := b.call("read_file", `{"path": "`+p+`"}`); strings.Contains(res, "run_script") {
 			t.Errorf("%s: %s", p, res)
+		}
+	}
+}
+
+// An edit whose lines have other spaces in front than the file's is made with the file's, and a small model is shown
+// how what it changed reads now.
+func TestAnEditWithOtherSpacesInFront(t *testing.T) {
+	list := "# Shopping\n\n- [ ] milk\n- [ ] eggs\n- [ ] bread\n"
+	for _, c := range []struct{ text, find, put, want string }{
+		{list, " - [ ] milk\n - [ ] eggs", " - [x] milk\n - [x] eggs", "# Shopping\n\n- [x] milk\n- [x] eggs\n- [ ] bread\n"},
+		{list, "\n  - [ ] eggs\n", "  - [x] eggs\n  - [ ] tea\n", "# Shopping\n\n- [ ] milk\n- [x] eggs\n- [ ] tea\n- [ ] bread\n"},
+		{"def f():\n    if x:\n        go()\n    return\n", "if x:\n    go()", "if x and y:\n    go()\n    stop()", "def f():\n    if x and y:\n        go()\n        stop()\n    return\n"},
+		{"a\r\n  b\r\nc", "b", "d\ne", "a\r\n  d\r\n  e\r\nc"},
+		{"- a\n- b\n  - a\n", " - a", " - c", ""},    // twice
+		{list, " - [ ] jam", " - [x] jam", ""},       // not there
+		{list, "  \n - [ ] milk", " - [x] milk", ""}, // begins with an empty line
+	} {
+		s, put, ok := indentSpan(c.text, c.find, c.put)
+		if ok != (c.want != "") {
+			t.Errorf("%q in %q: %v", c.find, c.text, ok)
+		} else if ok && c.text[:s[0]]+put+c.text[s[1]:] != c.want {
+			t.Errorf("%q in %q gave %q", c.find, c.text, c.text[:s[0]]+put+c.text[s[1]:])
+		}
+	}
+	b := newDeskBench(t)
+	b.put("Documents/Chimera/My chat/shopping.md", list)
+	change := `{"path": "shopping.md", "old_string": " - [ ] milk\n - [ ] eggs", "new_string": " - [x] milk\n - [ ] eggs"}`
+	if res, _, bad, _ := b.call("edit_file", change); !bad || !strings.Contains(res, "old_string isn't in `shopping.md`") {
+		t.Fatalf("an engine's: %s", res)
+	}
+	b.ts.inOllama = true
+	res, _, bad, _ := b.call("edit_file", change)
+	if bad || b.read("Documents/Chimera/My chat/shopping.md") != strings.Replace(list, "[ ] milk", "[x] milk", 1) || !strings.HasSuffix(res, "\nLines 1 to 5 read now:\n```\n# Shopping\n\n- [x] milk\n- [ ] eggs\n- [ ] bread\n```") {
+		t.Errorf("a small model's: %s\n%q", res, b.read("Documents/Chimera/My chat/shopping.md"))
+	}
+	if got := readsNow(strings.Repeat("a line\n", 40), 2, 30); got != "" {
+		t.Errorf("a long change is shown: %s", got)
+	}
+}
+
+// A call Ollama can't read ends no reply: it's asked for again, twice at most, and then the reply says so in words.
+func TestACallOllamaCantReadIsAskedForAgain(t *testing.T) {
+	for words, want := range map[string]bool{
+		"invalid arguments in call to tool \"search_files\": invalid character '\\\\' looking for beginning of value\nrepair failed to produce valid JSON arguments": true,
+		"error parsing tool call: raw='{\"path\": \"a', err=unexpected end of JSON input":                                                                            true,
+		"failed to parse tool call":         true,
+		"model requires more system memory": false,
+		"this model doesn't support tools":  false,
+		"parsing the request failed":        false,
+	} {
+		if got := saysBadCall(words); got != want {
+			t.Errorf("%v for %q", got, words)
+		}
+	}
+	unread := toolsReply{status: 500, err: `invalid arguments in call to tool "search_files": invalid character 'x' looking for beginning of value`}
+	halfway := toolsReply{lines: []map[string]any{{"message": map[string]any{"role": "assistant", "content": "Let me look."}, "done": false}, {"error": "error parsing tool call: raw='{', err=unexpected end of JSON input"}}}
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"notes.md": "Insurance renews on 14 February.\n"})
+	ask := chatReq{Message: "When does my insurance renew?", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder}
+	o.next(unread, halfway, callsTool("search_files", `{"text": "insurance"}`), toolsSay("On 14 February."))
+	_, reply := send(ask)
+	reqs, _, left := o.got()
+	if left != 0 || reply.Content != "On 14 February." || reply.Status != "" || reply.Error != "" || len(reply.Rounds) != 3 || !strings.HasPrefix(reply.Rounds[0].PickUp, badCallMark) || reply.Rounds[1].Text != "Let me look." {
+		t.Fatalf("%d left: %s", left, mustJSON(reply))
+	}
+	m := msgsOf(reqs[1])
+	if last, _ := m[len(m)-1]["content"].(string); m[len(m)-1]["role"] != "user" || last != badCallLine() {
+		t.Errorf("how it was asked for: %s", mustJSON(m[len(m)-1]))
+	}
+	o.next(unread, unread, unread, toolsSay("not asked for"))
+	_, reply = send(ask)
+	if _, _, left = o.got(); left != 1 || reply.Error != "tiny:4b wrote a call to one of its tools that couldn't be read. Write again, or pick another model." {
+		t.Errorf("%d left: %s", left, mustJSON(reply))
+	}
+}
+
+// Each line of Chimera's that a reply can be asked with has words of its own on the page (roundHTML), found by how the
+// line begins.
+func TestThePageKnowsWhatItWasTold(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("web", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{lastWordMark, emptyMark, badCallMark, cantMark, undoneMark, claimMark} {
+		if !strings.Contains(string(page), `startsWith("`+mark+`")`) {
+			t.Errorf("the page has no words for %q", mark)
+		}
+	}
+	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "Open the calculator", deskShortNames...)
+	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames)} {
+		if !strings.HasPrefix(line, mark) || !strings.HasSuffix(line, "]") {
+			t.Errorf("%q begins %q", mark, line)
 		}
 	}
 }

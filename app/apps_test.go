@@ -663,7 +663,7 @@ func TestWhatACallLeftBehindGoes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	runs := filepath.Join(a.dataDir, "app-runs")
-	for name, age := range map[string]time.Duration{"chimeradaw-1": 30 * time.Hour, "chimeradaw-2": time.Hour} {
+	for name, age := range map[string]time.Duration{"chimeradaw-1": time.Hour, "chimeradaw-2": 30 * time.Hour} { // the old one is come to last
 		dir := filepath.Join(runs, name)
 		if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
 			t.Fatal(err)
@@ -674,10 +674,10 @@ func TestWhatACallLeftBehindGoes(t *testing.T) {
 	}
 	a.apps.Start()
 	a.apps.lookSoon(5 * time.Second)
-	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-1")); i++ {
+	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-2")); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if fileExists(filepath.Join(runs, "chimeradaw-1")) || !fileExists(filepath.Join(runs, "chimeradaw-2")) {
+	if fileExists(filepath.Join(runs, "chimeradaw-2")) || !fileExists(filepath.Join(runs, "chimeradaw-1")) {
 		left, _ := os.ReadDir(runs)
 		t.Errorf("left there: %v", left)
 	}

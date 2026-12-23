@@ -511,8 +511,8 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 	ldir := vmcLedgerDir(proj, dir)
 	for try := 1; ; try++ {
 		made, err := vmcMakeFolder(ldir)
-		if errors.Is(err, errVMCGone) && try < 3 {
-			time.Sleep(20 * time.Millisecond)
+		if errors.Is(err, errVMCGone) && try < vmcInitTries {
+			time.Sleep(time.Duration(try) * 20 * time.Millisecond)
 			continue
 		} else if err != nil {
 			return nil, err
@@ -522,10 +522,14 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 			return l, nil
 		}
 		// The folder can be taken away at any step, not only while this one waits for the lock: a step that
-		// found no file there, with the folder gone, is the same.
-		if errors.Is(err, fs.ErrNotExist) {
-			if _, e := os.Lstat(ldir); errors.Is(e, fs.ErrNotExist) {
-				err = errVMCGone
+		// found no file there, with the folder gone, is the same (macOS says "invalid argument" for it as well).
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) {
+			for i := 0; i < 10 && !errors.Is(err, errVMCGone); i++ { // what's in it goes first, so it may be going right now
+				if _, e := os.Lstat(ldir); errors.Is(e, fs.ErrNotExist) {
+					err = errVMCGone
+				} else {
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 		}
 		// A failed init leaves things as they were: the folders it made go (when nothing else got into
@@ -535,9 +539,10 @@ func InitVMC(ctx context.Context, project, dir string, rig VMCRig) (*VMCLedger, 
 			os.Remove(d) // only an empty folder goes
 		}
 		// Another init that failed while this one waited took back the folder they both made: start again.
-		if !errors.Is(err, errVMCGone) || try == 3 {
+		if !errors.Is(err, errVMCGone) || try == vmcInitTries {
 			return nil, err
 		}
+		time.Sleep(time.Duration(try) * 10 * time.Millisecond)
 	}
 }
 
@@ -656,6 +661,7 @@ func vmcCanStart(ldir string) error {
 }
 
 const (
+	vmcInitTries = 8 // how often an init starts again when another that failed took its folder away
 	// vmcInitMarker is the file an init writes first and takes away once the ledger is whole: a folder that
 	// has it (with vmcInitMarkerWords in it) holds an init's leftovers, and nothing else does.
 	vmcInitMarker      = ".vmc-init"

@@ -142,7 +142,7 @@ class Copy:
         moons = [("user", "What are the moons of Mars?"), ("assistant", long), ("user", "Write me two scripts"), ("assistant", code),
                  ("user", "And a page with a clock"), ("assistant", answer("clock")[0][0])]
         self.chat("moons00001", "Moons of Mars", moons, day(1))
-        self.chat("tides00001", "Tides", moons[:4], day(1.5))
+        self.chat("tides00001", "Tides", moons[2:4] + moons[:2] + [("user", "And their months?"), ("assistant", long)], day(1.5))
         cited = self.chat("cited00001", "Rivers", [("user", "How long is the Nile?"), ("assistant", "It is long [1].")], day(1.8), docs=["d1"], no_web=True)
         with open(cited) as f:
             chat = json.load(f)
@@ -188,14 +188,16 @@ class Copy:
             json.dump(dict({"id": cid, "title": title, "created": at, "updated": at, "messages": ms}, **more), f)
         return path
 
-    def change(self, cid, i, told=True, **what):
+    def change(self, cid, i, told=True, more=(), **what):
         """Changes a message in a chat's file from outside, as a script would: the file is replaced whole. told: Chimera
-        hears of it at once (the chat is given its own name again) rather than at its next look at the folder."""
+        hears of it at once (the chat is given its own name again) rather than at its next look at the folder. more:
+        messages that come after its last one."""
         path, new = os.path.join(self.data, "sessions", cid + ".json"), os.path.join(self.work, cid + ".json")
         with open(path) as f:
             chat = json.load(f)
         was = dict(chat["messages"][i])
         chat["messages"][i].update(**what)
+        chat["messages"] += more
         with open(new, "w") as f:
             json.dump(chat, f)
         os.replace(new, path)
@@ -388,7 +390,7 @@ class Window(cdp.Chrome):
         self.click(ROW_SEL % cid)
         ok, _ = self.soon("chat.current === %s && live.shown === chat.current && !live.opening" % json.dumps(cid))
         if not ok:
-            raise AssertionError("%s didn't open %s" % (self.name, cid))
+            raise AssertionError("%s didn't open %s: %s" % (self.name, cid, self.eval("[view, chat.current, live.shown, live.opening, live.ok, !!$('#menu'), chat.sessions.length, $('#toast').textContent]")))
 
     def say(self, words):
         """Sends a message, as a person does."""
@@ -464,6 +466,21 @@ def part_list(c, a, b, phone):
             c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye rolls"})
         time.sleep(0.1)
     b.keeps("its rows where they are while the mouse moves", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # Nor when the list was already asked for as the mouse set off: here its answer takes half a second.
+    b.sees("the new name once it rests", ROW % "bread00001" + ".textContent.includes('Rye rolls')")
+    b.eval("window.__fetch = window.fetch; window.fetch = async (u, o) => { const r = await window.__fetch(u, o); if (u === '/api/sessions') await new Promise((d) => setTimeout(d, 500)); return r; }; 0")
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye loaf"})
+    b.soon("live.asking.has('list')")
+    for i in range(10):
+        b.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + i % 2})
+        time.sleep(0.1)
+    b.keeps("its rows still though their answer has come", ROW % "bread00001" + ".textContent.includes('Rye rolls')")
+    b.eval("window.fetch = window.__fetch; 0")
+    b.sees("that name too, once it rests", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    x, y = b.at(ROW_SEL % "knots00001")  # at midnight "Yesterday" comes in above it
+    for i in range(3):
+        b.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + i % 2})
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye rolls"})
     b.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
     time.sleep(0.8)
     b.keeps("them while one is pressed", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
@@ -681,6 +698,11 @@ def part_outside(c, a, b, phone):
     c.change("rocks00001", 1, content=was["content"])
     a.sees("the first one again", "%s[1].textContent.includes('Paragraph 8')" % MSGS, 7)
     a.keeps("its place then too", "Math.abs(%s[2].getBoundingClientRect().top - %f) < 2" % (MSGS, y), "[%s[2].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
+    # Two messages that come in whole, with no reply being written: there's a way down to them.
+    n = a.eval("$('#to-bottom').hidden = true; %s.length" % MSGS)
+    c.change("rocks00001", 1, more=[{"role": "user", "content": "And at night?"}, {"role": "assistant", "content": "The same, in the dark."}])
+    a.sees("two messages more, and a way down to them", "%s.length === %d && !$('#to-bottom').hidden" % (MSGS, n + 2), 7, "[%s.length, $('#to-bottom').hidden]" % MSGS)
+    a.keeps("its place above them", "Math.abs(%s[2].getBoundingClientRect().top - %f) < 2" % (MSGS, y), "[%s[2].getBoundingClientRect().top, %f]" % (MSGS, y))
 
 
 def part_library(c, a, b, phone):
@@ -849,14 +871,15 @@ def part_newer(c, a, b, phone, one, two):
         w.eval("sessionStorage.removeItem('test-gone'); LIVE.calm = 700")
     a.chat("tides00001")
     n = a.eval(MSGS + ".length")
-    a.eval("$('#messages').scrollTop = 120")
-    a.eval("%s[3].querySelector('[data-code-act=edit]').click()" % MSGS)
+    a.eval("%s[1].querySelector('[data-code-act=edit]').click()" % MSGS)
     a.soon("!!$('.code.editing .ce-input')")
     a.eval("(() => { const t = $('.ce-input'); t.focus(); t.setSelectionRange(0, 0); })()")
-    a.type("# not saved yet\n")
+    a.type("# not saved yet\n" + "# nor this\n" * 6)
     a.write("#prompt", "half a message, with /can")
-    a.eval("$('#prompt').setSelectionRange(5, 9); $('#messages').scrollTop = 120")
-    y = a.eval("%s[1].getBoundingClientRect().top" % MSGS)
+    # It reads on below that code, and there's something new further down.
+    a.eval("(() => { const m = $('#messages'); m.scrollTop += %s[3].getBoundingClientRect().top - m.getBoundingClientRect().top - 20; $('#prompt').setSelectionRange(5, 9); $('#to-bottom').hidden = false; })()" % MSGS)
+    y, below = a.eval("[%s[3].getBoundingClientRect().top, $('#messages').scrollHeight - $('#messages').scrollTop - $('#messages').clientHeight]" % MSGS)
+    check("there's more of that chat below", below > 150, below)
     a.eval("window.__old = 1")
     # The other one is in the middle of something a new page would lose: it waits.
     b.chat("knots00001")
@@ -870,28 +893,42 @@ def part_newer(c, a, b, phone, one, two):
     lib = Window(b.browser, "The library's window", home)
     lib.open("library")
     lib.soon("$$('.skill-card').length > 20", 8)
-    lib.eval("LIVE.calm = 700; $('#docs-q').value = 'long rivers'; document.scrollingElement.scrollTop = 700; window.__old = 1")
+    lib.write("#lib-q", "long rivers")
+    lib.eval("LIVE.calm = LIVE.played = 700; $('#prompt').value = 'said later'; $('#prompt').setSelectionRange(2, 4); document.scrollingElement.scrollTop = 700; window.__old = 1")
     top = lib.eval("document.scrollingElement.scrollTop")
     app = 'window.chimeraApp = { kind: "mac", version: "1.3.0" };'
     mac = Window(b.browser, "The Mac window", home, b.browser.call("Target.createBrowserContext")["browserContextId"], before=app)
     mac.until("!!S")
     mac.chat("older00003")
     mac.write("#prompt", "words for the next window")
+    mac.eval("$('#prompt').setSelectionRange(6, 9)")
     c.quit("update")
     b.browser.call("Target.closeTarget", {"targetId": mac.target})
     time.sleep(1.2)
     c.start(two)
     mac = Window(b.browser, "The Mac's new window", home, b.browser.call("Target.createBrowserContext")["browserContextId"], before=app)
     mac.sees("what the one before left", "chat.current === 'older00003' && $('#prompt').value === 'words for the next window' && view === 'chat'", 5, "[view, chat.current, $('#prompt').value]")
+    caret = "$('#prompt').selectionStart === %d && $('#prompt').selectionEnd === %d && document.activeElement.id === 'prompt'"
+    mac.sees("the caret where it was", caret % (6, 9), more="[$('#prompt').selectionStart, $('#prompt').selectionEnd]")
+    mac.eval("window.dispatchEvent(new Event('blur')); $('#prompt').setSelectionRange(0, 0)")  # as WebKit does once the window has taken its page up, also behind another program's
+    mac.sees("it there again", caret % (6, 9), 1, "[$('#prompt').selectionStart, $('#prompt').selectionEnd]")
+    mac.key("Shift")
+    mac.eval("$('#prompt').setSelectionRange(0, 0)")
+    time.sleep(0.2)
+    mac.keeps("it where it's moved to once a key was pressed", caret % (0, 0), "[$('#prompt').selectionStart, $('#prompt').selectionEnd]")
     lib.sees("the newer page", "!window.__old && !!S", 8, "[window.__old, live.newer, liveInTheWay(), liveCalm(), live.ok]")
-    lib.sees("the page it was on, where it was", "view === 'library' && Math.abs(document.scrollingElement.scrollTop - %d) < 3 && $('#docs-q').value === 'long rivers'" % top, 4,
-             "[view, document.scrollingElement.scrollTop, $('#docs-q').value]")
+    lib.sees("the page it was on, where it was", "view === 'library' && Math.abs(document.scrollingElement.scrollTop - %d) < 3 && $('#lib-q').value === 'long rivers' && lib.q === 'long rivers'" % top, 4,
+             "[view, document.scrollingElement.scrollTop, $('#lib-q').value, lib.q]")
+    lib.sees("the focus in the box it typed in", "document.activeElement.id === 'lib-q'", more="document.activeElement.outerHTML.slice(0, 80)")
+    lib.open("chat")
+    lib.sees("the words it had in Chat, and the caret in them", "$('#prompt').value === 'said later' && " + caret % (2, 4), more="[$('#prompt').value, $('#prompt').selectionStart, $('#prompt').selectionEnd, document.activeElement.id]")
     a.sees("the newer page", "!window.__old && $('meta[name=chimera-build]').content === '2026-12-02T10:00:00Z' && !!S", 8, "[window.__old, live.newer, liveInTheWay(), liveCalm(), live.ok]")
     a.sees("the chat it had open", "chat.current === 'tides00001' && %s.length === %d" % (MSGS, n), 4, "[chat.current, %s.length]" % MSGS)
     a.sees("the code it hadn't saved", "$('.code.editing') && $('.ce-input').value.startsWith('# not saved yet')", 4)
     a.sees("the message half typed, and the caret in it", "$('#prompt').value === 'half a message, with /can' && $('#prompt').selectionStart === 5 && $('#prompt').selectionEnd === 9 && document.activeElement.id === 'prompt'", 3,
            "[$('#prompt').value, $('#prompt').selectionStart, document.activeElement.id]")
-    a.sees("the place it was at", "Math.abs(%s[1].getBoundingClientRect().top - %f) < 3" % (MSGS, y), 3, "[%s[1].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
+    a.sees("the place it was at", "Math.abs(%s[3].getBoundingClientRect().top - %f) < 3" % (MSGS, y), 3, "[%s[3].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
+    a.keeps("the way down it had", "!$('#to-bottom').hidden")
     a.keeps("quiet about it", "!sessionStorage.getItem('test-gone')")
     check("nothing asked whether to leave the page", "beforeunload" not in a.asked)
     b.sees("that there's a newer one", "live.newer === '2026-12-02T10:00:00Z'", 6)

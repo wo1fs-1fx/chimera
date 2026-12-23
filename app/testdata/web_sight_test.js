@@ -31,10 +31,10 @@ const md = (s) => `<p>${s}</p>`;
 const railSess = () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null);
 // Session's parts (railConnectors, railModel, railFiles), for one engine on this computer and no
 // network; and what attaching files draws (counted).
-let railList = [], drawn = 0, isOffline = false;
+let railList = [], drawn = 0, isOffline = false, local = null; // local: the model in Ollama with its tools on (tools.js)
 const rail = { setHTML: (el, h) => { el._html = h; }, offline: () => isOffline, lendingDevices: () => [], makesWhat: () => ["has models made for games", true],
   deviceLabel: (d) => d, forChat: () => true, railMsgs: () => railList, RAIL_ROWS: 10, fileURL: () => "", isImage: () => false,
-  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; } };
+  toast: (m) => { throw new Error(`a toast: ${m}`); }, renderAttachments: () => { drawn++; }, toolsEngine: () => local, toolsSwitchHTML: () => "<b>the switch</b>" };
 const writes = fs.readFileSync(path.join(__dirname, "..", "web", "awake.js"), "utf8").match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n"); // awake.js's, that write only what's new
 const code = ['"use strict";', writes, icons, "let S = null;",
   line("const esc = "), line("const fmtNum = "), line("const plural = "), line("const fmtBytes = "), line("const folderName = "),
@@ -272,6 +272,18 @@ check(doms["#rail-model"]._html.includes("This chat's pictures go to it as a lin
 chat.sess = begun({ note_for: "ds" });
 page.railModel(blindQw, false);
 check(!doms["#rail-model"]._html.includes("go to it as a line"), "Model: not for a chat begun elsewhere");
+// A model in Ollama with its tools on: they're the ones its next message goes with, whatever another engine or an
+// older chat began with, and there's nothing to update. Its own start counts, as an engine's does.
+local = { id: "ollama:tiny:4b", ollama: true, name: "tiny:4b", tools: true, tool_set: 13, tool_names: ["list_files", "read_file", "run_script"] };
+const here = (sess) => { page.setS({ attach_tools: {}, device: { id: "me", name: "Mac" }, ollama: { status: "running", models: [] }, network: {} }); chat.sess = sess; page.railConnectors(null, false); return doms["#rail-connectors"]._html; };
+for (const [sess, what] of [[null, "a new chat"], [{ id: "c1", loaded: true, legacy: true }, "a chat from before notes"], [begun({ note_for: "ds", tool_set: 6 }), "a chat begun on another engine"]]) {
+  h = here(sess);
+  has(h, ["<b>the switch</b>", "Its tools · 3", "<code>run_script</code>", "Anywhere else on this computer it asks you first."], what);
+  check(!h.includes("data-rail-act") && !h.includes("from before tools") && !h.includes("Before it gets your files"), `${what}: nothing to update: ${h}`);
+}
+has(here({ id: "c1", loaded: true, note_for: "ollama:tiny:4b", tools: true, tool_set: 13, tool_names: ["list_files", "read_file"] }), ["Its tools · 2", "It started with 2 tools: updating it adds run_script. tiny:4b then reads the whole chat again once.", 'data-rail-act="update"'], "its own start, from before a tool was there");
+local = null;
+check(!here(null).includes("Its tools"), "with its tools off, none are listed");
 // Tool set 7 (Dec 9) has set 6's names, with a check_page that scrolls: a chat on an older set is
 // offered the update by the set's number, as one missing tools is by their names.
 const fourteen = ["list_files", "read_file", "search_files", "look_at", "write_file", "run_script", "check_page", "ask_computer", "read_skill", "edit_file", "make_assets", "asset_status", "web_search", "read_url"];

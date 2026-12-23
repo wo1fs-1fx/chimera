@@ -86,8 +86,11 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if l := ts.sameCommand(c); l != nil { // it's running already, or it ended since
 		return ts.tellAgain(l)
 	}
-	if n := ts.app.commands.going(ts.permits.chat); n >= commandsAChat || ts.app.commands.going("") >= commandsAll {
-		return fmt.Sprintf("Nothing was run: %s left running already. Stop one first: run_command with stop and its number.", countOf(n, "command is", "commands are")), "Didn't run " + tick + ": too many are left running", true
+	switch mine, all := ts.app.commands.going(ts.permits.chat), ts.app.commands.going(""); {
+	case mine >= commandsAChat:
+		return fmt.Sprintf("Nothing was run: this chat has left %d servers running, the most it can. Stop one first: run_command with stop and its number.", mine), "Didn't run " + tick + ": too many servers are left running", true
+	case all >= commandsAll:
+		return fmt.Sprintf("Nothing was run: %d servers are left running in the person's chats, the most there can be. Tell them: each has a Stop under its chat.", all), "Didn't run " + tick + ": too many servers are left running in your chats", true
 	}
 	how, online, wide, err := ts.askCommand(ctx, c)
 	if err != nil {
@@ -236,6 +239,9 @@ var gitSettles = regexp.MustCompile(`(?:^|[\s;&|(])git\s+(?:-\S+\s+)*(?:config|r
 func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, online, wide bool, err error) {
 	fenced, fresh := canFence(), ts.webRead()
 	want := ts.app.commands.wanted(ts.permits.chat, c.line, nil)
+	if ts.offline && want == "internet" {
+		want = "" // it won't get it here
+	}
 	g, changed, ok := ts.commandAllowed(c, want)
 	if ok && fenced && !fresh {
 		return "allowed before", g.Internet, g.Wide, nil
@@ -289,13 +295,17 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 		line("macOS may ask you as well, whether Chimera may open that folder.")
 	}
 	if fenced {
-		if want == "internet" {
-			line("Without the internet it failed: tick the box if it may use it.")
+		if ts.offline { // this computer only, commands too
+			line("This chat is Offline, so it gets no internet.")
+		} else {
+			if want == "internet" {
+				line("Without the internet it failed: tick the box if it may use it.")
+			}
+			if keys := keysIn(c.at.full); keys != "" {
+				line("The folder has %s, which may hold keys: with the internet, a program there could send them.", keys)
+			}
+			ask.Ticks = append(ask.Ticks, AskTick{ID: "internet", Label: "Let it use the internet"})
 		}
-		if keys := keysIn(c.at.full); keys != "" {
-			line("The folder has %s, which may hold keys: with the internet, a program there could send them.", keys)
-		}
-		ask.Ticks = append(ask.Ticks, AskTick{ID: "internet", Label: "Let it use the internet"})
 		if want == "wide" || everyAddress.MatchString(c.line) {
 			ask.Ticks = append(ask.Ticks, AskTick{ID: "wide", Label: "Let other devices on your network reach what it serves"})
 		}
@@ -307,7 +317,7 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	if how, err = ts.allow(ctx, need, ask); err != nil {
 		return "", false, false, err
 	}
-	online, wide = ts.answered.Ticks["internet"], ts.answered.Ticks["wide"]
+	online, wide = ts.answered.Ticks["internet"] && !ts.offline, ts.answered.Ticks["wide"]
 	if online || wide {
 		none := ""
 		ts.app.commands.wanted(ts.permits.chat, c.line, &none)
@@ -360,8 +370,8 @@ func (ts *toolSet) commandAllowed(c commandAsk, want string) (got runGrant, chan
 		}
 		now := ts.commandGrant(c, have.Internet, have.Wide)
 		if have.what() == now.what() {
-			if want == "internet" && !have.Internet || want == "wide" && !have.Wide {
-				continue // it failed for want of it: asked again
+			if want == "internet" && !have.Internet || want == "wide" && !have.Wide || ts.offline && have.Internet {
+				continue // it failed for want of it, or this chat has none now: asked again
 			}
 			if !ok || have.Internet && !got.Internet {
 				got, ok = have, true
@@ -583,9 +593,13 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	}
 	var hints []string
 	if !online && (saidOffline.MatchString(out) || webFetcher.MatchString(c.line) && slices.Contains([]int{4, 5, 6, 7, 28, 35, 56}, run.exit)) {
-		want := "internet"
-		ts.app.commands.wanted(ts.permits.chat, c.line, &want)
-		hints = append(hints, "It had no internet. If it needs it, run the same command again: the person is asked, and can allow it with a tick.")
+		if ts.offline {
+			hints = append(hints, "It had no internet: this chat is Offline (Session, Model), so nothing in it gets any. Go on without it.")
+		} else {
+			want := "internet"
+			ts.app.commands.wanted(ts.permits.chat, c.line, &want)
+			hints = append(hints, "It had no internet. If it needs it, run the same command again: the person is asked, and can allow it with a tick.")
+		}
 	}
 	for _, p := range run.fence.fakes {
 		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:])` + regexp.QuoteMeta(n) + `: Operation not permitted`).MatchString(out) {
@@ -633,6 +647,9 @@ func (ts *toolSet) tellAgain(l *leftCommand) (string, string, bool) {
 	if l.run.over() && !groupThere(l.run.cmd) {
 		ts.app.commands.forget(l)
 		ts.app.notify()
+		if ts.app.commands.wasUnused(l) {
+			return fmt.Sprintf("It isn't running any more: number %d was stopped after some hours in which nobody used it. The same command again starts it afresh.", l.n), tick + " had been stopped: nobody used it", false
+		}
 		return fmt.Sprintf("It isn't running any more: number %d ended by itself, with exit status %d. The same command again starts it afresh. %s", l.n, l.run.exit, printed), tick + " had ended by itself", l.run.exit != 0
 	}
 	return fmt.Sprintf("It's running already: number %d, at %s. %s", l.n, l.url(), printed), "Looked at " + tick + ", which is running at " + l.url(), false
@@ -757,15 +774,17 @@ func (c folderChanges) words() string {
 		if len(names) == 0 {
 			return ""
 		}
-		show := names[:min(len(names), max(left, 1))]
-		left -= len(show)
 		var out []string
-		for _, n := range show {
-			out = append(out, "`"+n+"`")
+		rest := len(names)
+		for _, e := range inFew(names) {
+			if len(out) > 0 && left <= 0 {
+				break
+			}
+			out, rest, left = append(out, e.says), rest-e.n, left-1
 		}
 		s := what + " " + strings.Join(out, ", ")
-		if n := len(names) - len(show); n > 0 {
-			s += fmt.Sprintf(" and %s more", fmtNum(n))
+		if rest > 0 {
+			s += fmt.Sprintf(" and %s more", fmtNum(rest))
 		}
 		return s
 	}
@@ -780,6 +799,38 @@ func (c folderChanges) words() string {
 		s += " (The folder holds too much to be sure of all.)"
 	}
 	return s
+}
+
+// fewNames is a file, or a folder that holds many of the files.
+type fewNames struct {
+	says string
+	n    int
+}
+
+// inFew says many files in few words: those a build puts into one folder are the folder and how many.
+func inFew(names []string) (out []fewNames) {
+	top := func(n string) string {
+		if len(names) <= 12 {
+			return ""
+		}
+		if d, _, in := strings.Cut(n, "/"); in {
+			return d + "/"
+		}
+		return ""
+	}
+	count := map[string]int{}
+	for _, n := range names {
+		count[top(n)]++
+	}
+	for _, n := range names {
+		switch t := top(n); {
+		case t == "" || count[t] < 5:
+			out = append(out, fewNames{"`" + n + "`", 1})
+		case !slices.ContainsFunc(out, func(e fewNames) bool { return strings.HasPrefix(e.says, "`"+t+"` (") }):
+			out = append(out, fewNames{fmt.Sprintf("`%s` (%s files)", t, fmtNum(count[t])), count[t]})
+		}
+	}
+	return out
 }
 
 // short is the same for the page's line.
