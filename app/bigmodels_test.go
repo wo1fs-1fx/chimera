@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1179,6 +1180,45 @@ func TestWhatABigModelsFilesMeetOnTheirWay(t *testing.T) {
 	hasAll(t, h, o, folder)
 }
 
+// Where one can't go, said before anything is set up; and the quick drives stand first, those with the most room before
+// the others.
+func TestWhereABigModelCantGo(t *testing.T) {
+	quickBig(t)
+	theseOffers(t, newBigHub(t).offerOf("made-up-35b", "Made Up 35B", 485, 300_000, 90_000))
+	mount, _ := aDrive(t, "Fast One")
+	a := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	for to, want := range map[string]string{filepath.Join(filepath.Dir(mount), "Away"): "Away isn't plugged in any more.", mount: "Fast One can't be written to."} {
+		if to == mount {
+			if runtime.GOOS != "darwin" {
+				continue
+			}
+			if err := os.Chmod(mount, 0o555); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := a.bigs.Download("made-up-35b", to); err == nil || err.Error() != want {
+			t.Errorf("onto %s: %v", to, err)
+		}
+	}
+	if err := os.Chmod(mount, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bigDrives = func(context.Context, *DriveManager) []bigPlace {
+		return []bigPlace{{To: mount + "1", Name: "Slow", Free: 9e12, Read: 1e9}, {To: mount + "2", Name: "Small", Free: 1e12}, {To: mount + "3", Name: "Big", Free: 3e12}, {To: mount, Name: "Quick", Free: 2e12, Read: 6e9}}
+	}
+	a.bigs.drive = mount
+	_, places, err := a.bigs.places(context.Background(), "made-up-35b")
+	var names []string
+	for _, p := range places {
+		if names = append(names, p.Name); p.Last != (p.To == mount) {
+			t.Errorf("the last one went to Quick: %+v", p)
+		}
+	}
+	if want := []string{"This computer's drive", "Quick", "Slow", "Big", "Small"}; err != nil || !slices.Equal(names, want) {
+		t.Errorf("%q, want %q (%v)", names, want, err)
+	}
+}
+
 // A drive that has trouble is looked at again a moment later: it may be over, or the drive was on its way out.
 func TestADrivesTroubleIsLookedAtAgain(t *testing.T) {
 	quickBig(t)
@@ -1506,7 +1546,8 @@ func TestAModelFileTheyHave(t *testing.T) {
 	gguf("solid.gguf", "llama", plain)
 	gguf("giant.gguf", "qwen4exp", slow)
 	gguf("mmproj-x.gguf", "clip", good)
-	if err := errors.Join(os.Mkdir(filepath.Join(home, "Empty"), 0o755), os.WriteFile(filepath.Join(home, "notes.txt"), []byte("x"), 0o644),
+	gguf("mtp-x.gguf", "qwen4exp", good)
+	if err := errors.Join(os.WriteFile(filepath.Join(home, "apart.gguf"), ggufBytes(t, "qwen4exp", 0, 0, map[string]any{"qwen4exp.ple.layers": 2}, testTensor{"blk.0.ffn_up_exps.weight", 64}), 0o644), os.Mkdir(filepath.Join(home, "Empty"), 0o755), os.WriteFile(filepath.Join(home, "notes.txt"), []byte("x"), 0o644),
 		os.WriteFile(filepath.Join(home, "torn.gguf"), []byte("GGUF\x03\x00"), 0o644), os.WriteFile(filepath.Join(home, "other.gguf"), []byte("PK\x03\x04 something else altogether"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
@@ -1523,7 +1564,9 @@ func TestAModelFileTheyHave(t *testing.T) {
 		"~/Two":                          "There are several models in that folder. Pick the file of the one you want.",
 		"~/Empty":                        "There's no model file in that folder. It needs one that ends in .gguf.",
 		"~/mmproj-x.gguf":                "This is only a helper file of a model. Pick the model's own file.",
+		"~/mtp-x.gguf":                   "This is only a helper file of a model. Pick the model's own file.",
 		"~/eyes.gguf":                    "This is only a helper file of a model. Pick the model's own file.",
+		"~/apart.gguf":                   errBigTable.Error(),
 		"~/odd.gguf":                     "InferSSD doesn't know this kind of model yet (made-up).",
 		"~/solid.gguf":                   "This model needs all of itself for every word, so the SSD can't help. It needs 2.5 GB of memory: try it in Ollama.",
 		"~/used.gguf":                    "Mine uses that file already.",
@@ -1606,6 +1649,79 @@ func TestAModelFileTheyHave(t *testing.T) {
 	}
 }
 
+// A file of theirs that is one of the list says so on its card, and no two have one name.
+func TestAFileOfTheirsThatsInTheList(t *testing.T) {
+	quickBig(t)
+	o := newBigHub(t).offerOf("made-up-35b", "Made Up 35B", 495, 300_000, 90_000)
+	theseOffers(t, o)
+	ssd := newFakeSSD(t, t.TempDir())
+	a := bigApp(t, t.TempDir(), ssd)
+	for i, want := range []string{"My own", "made-up-35B-Q4_0", "made-up-35B-Q4_0 2"} { // as it calls itself, else as it's called, else with a number
+		at := filepath.Join(t.TempDir(), "made-up-35B-Q4_0.gguf")
+		testGGUF(t, at, "qwen4exp", "", "", 4096, 0, 0, []testTensor{{"blk.0.ffn_up_exps.weight", 64 + i}})
+		ssd.facts[filepath.Base(at)] = ssdFacts{Kind: "qwen4exp", Name: "My own", Context: 131072, Always: 2e9, Experts: 24e9, PerToken: 5e8}
+		if got, err := a.bigs.AddFile(context.Background(), at, false); err != nil || got.Name != want {
+			t.Errorf("%+v, %v; want %s", got, err, want)
+		}
+	}
+	if c := a.bigs.View().Cards[0]; c.Here != "yours" || c.HereAs != "made-up-35B-Q4_0 2" {
+		t.Errorf("its card: %+v", c)
+	}
+	// How fast this computer's own drive was when it was tested counts until InferSSD has measured it, for that drive only.
+	a.drives.mu.Lock()
+	a.drives.speeds = map[string]SpeedResult{"internal": {Read: 4.5e9}}
+	a.drives.mu.Unlock()
+	if v, w := a.bigs.driveSpeed("", a.sys), a.bigs.driveSpeed("/Volumes/Fast One/x.gguf", a.sys); v != 4.5 || w != 6 {
+		t.Errorf("its own drive reads %v GB a second, another %v", v, w)
+	}
+	ssd.speed = 7
+	if v := a.bigs.driveSpeed("", a.sys); v != 7 {
+		t.Errorf("measured: %v GB a second", v)
+	}
+}
+
+// What the row of a download says while it waits, and for whom.
+func TestWhatADownloadWaitsFor(t *testing.T) {
+	row := func(r *bigRun) BigRow {
+		v := BigRow{Drive: "Fast One", Bytes: 1000}
+		r.row(&v)
+		return v
+	}
+	r := &bigRun{phase: "place", since: time.Now(), line: newBigLine()}
+	if v := row(r); v.State != "getting" || v.Say != "" {
+		t.Errorf("just begun: %+v", v)
+	}
+	r.since = time.Now().Add(-4 * time.Second)
+	if v := row(r); v.Say != "Waiting for Fast One. If macOS asks whether Chimera may use it, click Allow." {
+		t.Errorf("%q", v.Say)
+	}
+	r.phase, r.there, r.get = "get", 100, &bigGet{}
+	r.get.have.Store(300)
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("cut off"), `^Waiting for the internet…$`},
+		{errBigLater{msg: "503"}, `^Waiting for Hugging Face…$`},
+		{errBigLater{msg: "429", after: 2 * time.Second, slow: true}, `^Waiting for Hugging Face…$`},
+		{errBigLater{msg: "429", after: 10 * time.Minute, slow: true}, `^Hugging Face asked for a pause\. It goes on at \d{1,2}:\d\d [AP]M\.$`},
+	} {
+		r.line = newBigLine()
+		r.line.bad(0, c.err)
+		if v := row(r); !regexp.MustCompile(c.want).MatchString(v.Say) || v.Done != 400 || v.Rate != 0 {
+			t.Errorf("%v: %+v", c.err, v)
+		}
+	}
+	r.line = newBigLine()
+	at := time.Now()
+	r.line.look(at.Add(-10 * time.Second))
+	r.line.came.Store(200)
+	r.line.look(at)
+	if v := row(r); v.Rate != 20 || v.Left != 30 || v.Say != "" { // 600 to go at 20 a second
+		t.Errorf("under way: %+v", v)
+	}
+}
+
 // What a person sets for one of these is kept as for their own engines: in engine-settings.json, never in engines.json.
 func TestABigModelsSettings(t *testing.T) {
 	quickBig(t)
@@ -1641,6 +1757,19 @@ func TestABigModelsSettings(t *testing.T) {
 	if fileExists(filepath.Join(dir, "engines.json")) {
 		t.Error("engines.json was written")
 	}
+	// Where its chats can't grow either, it says so in the same words, not with a file the person never wrote.
+	o := h.offerOf("small-9b", "Small 9B", 505, 300_000, 90_000)
+	o.Builds[0].KVKB = 64
+	theseOffers(t, o)
+	c := bigApp(t, t.TempDir(), newFakeSSD(t, t.TempDir()))
+	c.sys.RAMGB = 16
+	if err := c.bigs.Download("small-9b", ""); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, c, "small-9b", "ready", isState("ready"))
+	if _, err := c.engines.SetContext("small-9b", 65536); err == nil || err.Error() != "Small 9B holds at most 32K tokens on this computer." {
+		t.Errorf("a window it can't have on a small Mac: %v", err)
+	}
 }
 
 // Skip this: everything is here, so it's ready at once, and its first start measures instead.
@@ -1672,6 +1801,44 @@ func TestSkippingTheMeasuring(t *testing.T) {
 	if r := bigUntil(t, a, "made-up-35b", "ready", isState("ready")); !r.Engine || ssd.tried != 1 {
 		t.Errorf("tried %d times: %+v", ssd.tried, r)
 	}
+}
+
+// For real, on a disk image in the format old USB sticks have (CHIMERA_TEST_DISK=1): it's said before a model with a
+// file over 4 GB is sent there, and one with small files may go.
+func TestABigModelOntoAnOldStick(t *testing.T) {
+	if os.Getenv("CHIMERA_TEST_DISK") != "1" {
+		t.Skip("set CHIMERA_TEST_DISK=1 to try it on a disk image")
+	}
+	quickBig(t)
+	dir := t.TempDir()
+	mount, image := filepath.Join(dir, "Old Stick"), filepath.Join(dir, "old.dmg")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
+			t.Fatalf("hdiutil %q: %v\n%s", args, err, out)
+		}
+	}
+	run("create", "-size", "200m", "-fs", "MS-DOS FAT32", "-volname", "OLDSTICK", image)
+	run("attach", image, "-nobrowse", "-noautoopen", "-mountpoint", mount)
+	t.Cleanup(func() { run("detach", mount, "-force") })
+	h := newBigHub(t)
+	small, big := h.offerOf("first-1b", "First 1B", 630, 1_000_000, 90_000), h.offerOf("second-2b", "Second 2B", 640, 1000, 1000)
+	big.Builds[0].Files[0].Size = 5e9
+	theseOffers(t, small, big)
+	a := bigApp(t, filepath.Join(dir, "data"), newFakeSSD(t, t.TempDir()))
+	if err := a.bigs.Download("second-2b", mount); err == nil || err.Error() != "Old Stick's format can't hold files over 4 GB. Pick another drive." {
+		t.Errorf("a file over 4 GB: %v", err)
+	}
+	if err := a.bigs.Download("first-1b", mount); err != nil {
+		t.Fatal(err)
+	}
+	bigUntil(t, a, "first-1b", "ready", isState("ready"))
+	for _, f := range small.Builds[0].Files {
+		if b, err := os.ReadFile(filepath.Join(mount, "First 1B", f.SaveAs)); err != nil || !bytes.Equal(b, h.bytesOf(f)) {
+			t.Errorf("%s: %d bytes, %v", f.SaveAs, len(b), err)
+		}
+	}
+	a.bigs.StopAll()
 }
 
 // For real, on a small disk image that runs full in the middle (CHIMERA_TEST_DISK=1).
