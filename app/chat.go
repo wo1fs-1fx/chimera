@@ -398,7 +398,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		g.app.startOlder(sess, now)
 	}
 	user := SessionMessage{Role: "user", Content: text, At: userAt,
-		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote}
+		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, NoPics: kept.NoPics}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
 	}
@@ -406,6 +406,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if err := g.attach(sess, &user, req.Attachments, filesFor); err != nil {
 			return nil, err
 		}
+		user.NoPics = filesFor != "" && req.Describe != nil && !*req.Describe // the switch by the files (an engine's, or a model's with tools)
 	}
 	// Your notes (chat_notes.go). A chat that starts here begins with them as they are
 	// now, kept with it; otherwise a change since the model was last told them goes as
@@ -694,6 +695,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		webGLB: req.WebGLB == nil || *req.WebGLB, notesLine: sentNotes(user), skillLine: user.SkillLine, editLine: user.EditLine, was: user.FilesNote}); len(req.Attachments) > 0 && wantsPrep(user.Attached, p) {
 		p.loads = wantsPrep(user.Attached, attachPrep{turntables: p.turntables, describe: p.describe, webGLB: p.webGLB})
 		prep = &p
+	} else if toEngine && len(req.Attachments) == 0 { // written again, or changed: the pictures no model was shown
+		prep = picturesAgain(user, run.Sees && predicted)
 	}
 	// An engine that started as someone typed to it, and that nothing has used, gives way to a
 	// message for another model (the page stops it when another is picked, but not when the
@@ -726,6 +729,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	if gen.pics != nil {
 		gen.pics.was = user.FilesNote
+	} else if !isEngine && len(req.Attachments) == 0 {
+		gen.pics = picturesAgain(user, true)
 	}
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
@@ -1441,6 +1446,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	gen.mu.Unlock()
 	if pics != nil || hasChatPictures(history) {
 		route = g.app.picturesRoute(req)
+	}
+	if pics != nil && pics.told && !route.sees {
+		pics = nil // a model that doesn't see was told of them already
 	}
 	if pics != nil {
 		pics.show, pics.describe, pics.to = route.sees, !route.sees, route.model

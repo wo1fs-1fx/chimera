@@ -45,6 +45,9 @@ type attachPrep struct {
 	free     func()
 	editLine string // and the line asking for the whole page, for a change to it (page_edit.go)
 	was      string // what the model is told of the files until they're readied, as it stands in the message sent
+	// again: pictures of a message written again, or changed, that no model was shown (pictures_again.go);
+	// told says that one which doesn't see was told of them.
+	again, told bool
 }
 
 // with is the newest message as it's sent, once its files are readied: the new note on them in the place of the one from
@@ -111,6 +114,15 @@ func (g *GenManager) prepAttachments(ctx context.Context, gen *generation, engin
 		notes = append(notes, a.describePictures(ctx, engine, folder, p.text, files, &ex, p.free, status)...)
 	}
 	ex.Tools = g.readsFiles(sess, engine)
+	if p.again && !picturesGained(files, user.Attached) { // what was said of them stands
+		if p.show && len(notes) == 0 {
+			notes = []string{"This message's pictures couldn't be shown to the model: Chimera couldn't read them in " + folder + "."}
+		}
+		if len(notes) > 0 && ctx.Err() == nil {
+			gen.addNote(strings.Join(notes, " "))
+		}
+		return "", nil
+	}
 	files, note := describeAttachmentsWith(folder, files, a.engines.TextBudget(engine), ex)
 	if note == user.FilesNote && len(files) == len(user.Attached) {
 		changed := false
