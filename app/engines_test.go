@@ -472,6 +472,35 @@ func TestAnEngineStartsWhenAChatNeedsItAndStopsWhenAsked(t *testing.T) {
 	}
 }
 
+// An engine taken out of engines.json while its server runs has no row and no Stop button any more, so the idle
+// stop ends it, as it ends any other (it tried every second, and its memory was gone until Chimera quit).
+func TestAnEngineTakenOutOfTheFileStillStops(t *testing.T) {
+	a, _ := engineApp(t, nil)
+	if final := a.engines.Run(context.Background(), "fake", []ChatMessage{{Role: "user", Content: "hi"}}, "off", func(genEvent) {}); final.Type != "done" {
+		t.Fatalf("final: %+v", final)
+	}
+	a.engines.mu.Lock()
+	p := a.engines.specs[0].Port
+	a.engines.engines["fake"].lastUsed = time.Now().Add(-24 * time.Hour)
+	a.engines.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(a.dataDir, "engines.json"), []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := a.engines.Views(); len(v) != 0 || !portBusy(p) {
+		t.Fatalf("it should be off the list with its server still up: %+v", v)
+	}
+	go a.engines.idleLoop()
+	defer a.Quit()
+	for end := time.Now().Add(10 * time.Second); portBusy(p); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("its server runs on")
+		}
+	}
+	if st, _ := a.engines.StatusOf("fake"); st != "stopped" {
+		t.Errorf("status %q", st)
+	}
+}
+
 func TestThinkingLevelsBecomeTheRightFields(t *testing.T) {
 	s := EngineSpec{Thinking: []string{"off", "low", "high"}, DefaultThinking: "low"}
 	for level, want := range map[string]string{"off": `{"chat_template_kwargs":{"enable_thinking":false}}`,
