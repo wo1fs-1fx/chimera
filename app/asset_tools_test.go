@@ -105,6 +105,7 @@ type fakeHost struct {
 	ranges atomic.Int32      // requests that asked for part of a file
 	gets   atomic.Int32
 	slow   chan struct{} // when set, a file stops after its first half until this closes
+	slowAt string        // only one whose address has this in it
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -113,6 +114,9 @@ func newFakeHost(t *testing.T) *fakeHost {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		h.mu.Lock()
 		slow := h.slow
+		if !strings.Contains(p, h.slowAt) {
+			slow = nil
+		}
 		var b []byte
 		var ok bool
 		if key, cdn := strings.CutPrefix(p, "cdn/"); cdn {

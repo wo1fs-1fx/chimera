@@ -11,7 +11,7 @@ const atoolGB = (n) => {
   return gb >= 100 ? `${Math.round(gb)} GB` : gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(gb * 1000))} MB`; // a tenth of a GB shows a download moving
 };
 const atoolSize = (gb) => (gb >= 10 ? `${Math.round(gb)} GB` : gb >= 1 ? `${Math.round(gb * 10) / 10} GB` : `${Math.round(gb * 1000)} MB`); // an install's rough size
-const atoolRate = (bps) => (bps >= 1e9 ? `${(bps / 1e9).toFixed(1)} GB/s` : `${Math.round(bps / 1e6)} MB/s`);
+const atoolRate = (bps) => (bps >= 1e9 ? `${(bps / 1e9).toFixed(1)} GB/s` : bps >= 1e7 ? `${Math.round(bps / 1e6)} MB/s` : bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} MB/s` : `${Math.max(1, Math.round(bps / 1e3))} KB/s`);
 
 function renderAssetTools() {
   const tools = (typeof S !== "undefined" && S && S.asset_tools) || [];
@@ -170,6 +170,7 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   try {
     await api("POST", `/api/asset-tools/${encodeURIComponent(id)}/${install ? "install" : "stop"}`);
+    setTimeout(() => { b.disabled = false; }, 1500); // a try that ended as the one before leaves the row as it is, this button too
   } catch (err) {
     toast(err.message, true);
     b.disabled = false;

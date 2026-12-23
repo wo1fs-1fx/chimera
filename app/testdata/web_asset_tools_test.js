@@ -26,9 +26,10 @@ const toast = (m) => toasts.push(m);
 const api = async (method, path) => { sent.push(`${method} ${path}`); return {}; };
 const setView = (v) => went.push(v), setModelsTab = (t) => went.push(t);
 const confirm = (words) => { asked.push(words); return answer; };
-const page = new Function("document", "setHTML", "toast", "api", "setView", "setModelsTab", "confirm",
+const later = [];
+const page = new Function("document", "setHTML", "toast", "api", "setView", "setModelsTab", "confirm", "setTimeout",
   "let S = null;\n" + escLine + "\n" + editLines.join("\n") + "\n" + app.slice(durFrom, durTo + 2) + "\n" + web("asset-tools.js") +
-  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow, edit3dShown, getEdit, toolPlace, noBrowser };")(document, setHTML, toast, api, setView, setModelsTab, confirm);
+  "\nreturn { setS: (v) => { S = v; }, renderAssetTools, atoolRow, edit3dShown, getEdit, toolPlace, noBrowser };")(document, setHTML, toast, api, setView, setModelsTab, confirm, (fn) => later.push(fn));
 
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; console.log("FAIL:", what); } };
@@ -64,6 +65,9 @@ has(h, ["Not ready", "the model download lacks vae/", ">Check again<"], "nothing
 h = row({ state: "running", job: { state: "running", phase: "Downloading Z-Image Turbo's model from Hugging Face", done: 12.3e9, total: 32.9e9, rate: 48e6, secs: 300 } });
 has(h, ["Installing", "Downloading Z-Image Turbo&#39;s model from Hugging Face: 12.3 GB of 32.9 GB at 48 MB/s, about", "to go", 'style="width:37%"', 'data-atool-stop="zimage">Stop<'], "downloading");
 check(!h.includes("data-atool-install") && !h.includes("Takes about"), "no Install or room line while it runs");
+for (const [rate, words] of [[4.2e5, "at 420 KB/s, about"], [2.44e6, "at 2.4 MB/s, about"], [1.3e9, "at 1.3 GB/s, about"]]) {
+  has(row({ state: "running", job: { state: "running", phase: "Downloading", done: 1e9, total: 9e9, rate } }), [words], "a slow line's speed isn't 0 MB/s");
+}
 h = row({ state: "running", job: { state: "running", phase: "Installing its Python packages", phase_secs: 75 } });
 has(h, ["Installing its Python packages…", "so far."], "a step without bytes, after a while");
 check(!h.includes("pull-bar"), "no bar without bytes");
@@ -136,6 +140,11 @@ const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttr
   answer = true;
   await press("chimera3d");
   check(sent[0] === "POST /api/asset-tools/chimera3d/install", `pressed: ${sent}`);
+  page.setS({ asset_tools: [{ ...c3d, state: "failed", note: "GitHub can't be reached from this computer now." }] });
+  const again = await press("chimera3d");
+  check(again.disabled === true, "Try again rests as it's pressed");
+  later.forEach((fn) => fn());
+  check(again.disabled === false, "and can be pressed again, though the row says what it said");
   page.setS({ asset_tools: [older] });
   await press("chimera3d");
   check(asked[2].startsWith("Update Chimera3D Studio? It gets its newer version, about 115 MB of space"), `the question before an update: ${asked[2]}`);
