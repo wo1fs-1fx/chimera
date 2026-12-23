@@ -3255,7 +3255,7 @@ function messageEl(m, idx) {
     const lines = (m.content || "").split("\n").length;
     if ((m.content || "").length > 1400 || lines > 18) {
       b.classList.add("folded");
-      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">Show all ${fmtNum(lines)} lines</button>`);
+      $(".msg-tools", el).insertAdjacentHTML("afterbegin", `<button type="button" class="tool-btn" data-msg-act="unfold">${allLines(lines)}</button>`);
     }
     return el;
   }
@@ -3269,6 +3269,7 @@ function messageEl(m, idx) {
   return el;
 }
 
+const allLines = (n) => (n > 1 ? `Show all ${fmtNum(n)} lines` : "Show all"); // a long message's button; one paragraph is one line
 function setNote(el, text) {
   const n = $(".note", el);
   n.hidden = !text;
@@ -5829,6 +5830,7 @@ function editMessage(el) {
   ta.addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
     if (!text || needsModel()) return;
     let n = el.nextSibling;
@@ -7069,16 +7071,17 @@ async function msgAction(t) {
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
-      const pc = el._m.page_check || {}, p = $("#prompt");
+      const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
       p.value = `The page you wrote breaks when it runs. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
+      if (typed) p.value = typed.startsWith(p.value) ? typed : `${p.value}\n\n${typed}`; // what you had typed goes with it
       p.dispatchEvent(new Event("input", { bubbles: true }));
       p.focus();
       break;
     }
     case "unfold": {
       const b = $(".bubble", el), open = b.classList.toggle("folded") === false;
-      t.textContent = open ? "Show less" : `Show all ${fmtNum((el._m.content || "").split("\n").length)} lines`;
+      t.textContent = open ? "Show less" : allLines((el._m.content || "").split("\n").length);
       break;
     }
   }
@@ -8202,7 +8205,7 @@ function refreshPickers() {
   renderContext(eng);
   syncAttachButton();
   if (chat.files.length) renderAttachments();
-  railSoon(true);
+  if (rail.chat) railSoon(true); else renderRail(false); // the first time at once: Session's bare headings would jump as they fill
 }
 
 // Detail: how much a model may ask Chimera to make for a game or a page (assets.go). Kept in this browser.

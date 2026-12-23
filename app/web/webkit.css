@@ -18,7 +18,7 @@ html.webkit .settings > .panel { display: inline-block; width: 100%; vertical-al
 /* What Chrome takes without WebKit's own prefix. */
 html.webkit .overlay { -webkit-backdrop-filter: blur(3px); }
 html.webkit .chat.resizing, html.webkit .chat.resizing * { -webkit-user-select: none !important; }
-html.webkit :is(.ce-nums, .att-spin img, .spin-stage img, .vd-pic img) { -webkit-user-select: none; }
+html.webkit :is(.ce-nums, .code-head, .code-more, .preview-bar, .att-spin img, .spin-stage img, .vd-pic img) { -webkit-user-select: none; }
 
 /* The words in an empty box, where the page gives them no colour of its own. */
 :where(html.webkit) ::placeholder { color: #757575; }
