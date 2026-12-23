@@ -462,7 +462,6 @@
           <select class="field" data-setting="max_slots" data-type="int"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
         <label class="row"><span>Largest model to lend</span><span class="unit-field"><input class="field" data-setting="max_model_gb" data-type="float" type="number" min="0" step="1"><em>GB</em></span></label>
         <p class="fine">Bigger models leave less memory for you while you're connected. 0 means no limit.</p>
-        <label class="row toggle"><span>Open Ollama when I connect</span><input type="checkbox" data-setting="auto_start_ollama"></label>
         <label class="row toggle"><span>Free model memory when I disconnect</span><input type="checkbox" data-setting="free_memory_on_disconnect"></label>
         <label class="row toggle"><span>Connect when Chimera opens</span><input type="checkbox" data-setting="connect_on_launch"></label>
         <label class="row toggle"><span>Let my devices help my long tasks</span><input type="checkbox" data-setting="auto_help"></label>
@@ -478,6 +477,8 @@
 
       <section class="panel adv">
         <h2 class="section-title">Ollama</h2>
+        <label class="row toggle"><span>Use Chimera's own Ollama</span><input type="checkbox" data-setting="auto_start_ollama"></label>
+        <p class="fine">When no Ollama is running, Chimera starts its own, with the same models, and stops it when you quit Chimera. One you open yourself is used as it is. <span id="ollama-which"></span></p>
         <label class="row"><span>Address</span><input class="field mono" data-setting="ollama_url" spellcheck="false"></label>
         <p class="fine">Leave this alone unless you run Ollama somewhere unusual.</p>
       </section>

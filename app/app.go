@@ -428,6 +428,8 @@ func (a *App) Shutdown() {
 		a.engines.StopAll, // they hold a lot of memory: never leave one running
 		a.cable.Stop,      // a layer server held for a computer at the other end of a cable, and the listeners
 		a.edit3d.Stop,     // Chimera3D Studio's server, if a model was edited
+		// Chimera's own Ollama, now that nothing here asks it for anything (ollama_builtin.go).
+		a.ollama.builtin.stop,
 	} {
 		wg.Add(1)
 		go func() { defer wg.Done(); stop() }()
@@ -508,6 +510,7 @@ func (a *App) subscribe() chan struct{} {
 	a.subs[ch] = struct{}{}
 	a.subMu.Unlock()
 	a.looked() // pace.go
+	a.ollama.Kick() // it may not have been looked at for a while (nextLook)
 	return ch
 }
 

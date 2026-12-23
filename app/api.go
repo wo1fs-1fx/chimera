@@ -79,13 +79,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
-	mux.HandleFunc("POST /api/ollama/start", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.ollama.Start(30 * time.Second); err != nil {
-			writeErr(w, 409, err.Error())
-			return
-		}
-		writeJSON(w, 200, map[string]bool{"ok": true})
-	})
+	a.ollamaRoutes(mux) // Ollama started, or downloaded first (ollama_builtin.go)
 	mux.HandleFunc("POST /api/ollama/pull", a.handlePull)
 	mux.HandleFunc("POST /api/ollama/remove", a.handleRemoveModel)    // Models → Installed → Remove
 	mux.HandleFunc("POST /api/helper/install", a.handleHelperInstall) // get Hydra 1.0 from the network's host
@@ -525,8 +519,8 @@ func (a *App) handlePull(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "which model?")
 		return
 	}
-	if !a.ollama.Running() {
-		writeErr(w, 409, "Ollama isn't running")
+	if err := a.ollama.wake(r.Context()); err != nil {
+		writeErr(w, 409, offWords(err, "Ollama isn't running"))
 		return
 	}
 	fl, _ := w.(http.Flusher)
@@ -567,8 +561,8 @@ func (a *App) handleRemoveModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "which model?")
 		return
 	}
-	if !a.ollama.Running() {
-		writeErr(w, 409, "Ollama isn't running, so nothing can be removed now.")
+	if err := a.ollama.wake(r.Context()); err != nil {
+		writeErr(w, 409, offWords(err, "Ollama isn't running, so nothing can be removed now."))
 		return
 	}
 	var have ModelInfo

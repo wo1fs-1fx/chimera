@@ -91,12 +91,19 @@ func (m ModelInfo) ForChat() bool { return m.CanChat() && !isHelperModel(m.Name)
 func (m ModelInfo) SizeGB() float64 { return float64(m.SizeBytes) / 1e9 }
 
 type OllamaState struct {
-	Status    string      `json:"status"` // checking, running, stopped, missing, starting
+	Status    string      `json:"status"` // checking, running, stopped, missing, starting, installing
 	Version   string      `json:"version"`
 	URL       string      `json:"url"`
 	Installed bool        `json:"installed"`
 	Models    []ModelInfo `json:"models"`
 	Error     string      `json:"error,omitempty"`
+
+	// Chimera's own part (ollama_builtin.go): whether it started the one that runs, whether it would
+	// start one itself, how far getting it ready is, and how much it would have to download.
+	Ours     bool           `json:"ours,omitempty"`
+	CanStart bool           `json:"can_start,omitempty"`
+	Getting  *ollamaGetting `json:"getting,omitempty"`
+	GetBytes int64          `json:"get_bytes,omitempty"`
 }
 
 type showInfo struct {
@@ -206,6 +213,10 @@ type OllamaMonitor struct {
 	upAt         time.Time // when it was last seen to start answering; zero while it doesn't
 	kick         chan struct{}
 
+	builtin *builtinOllama // Chimera's own Ollama, started when none answers (ollama_builtin.go)
+	looking sync.Mutex     // one look at a time, so an older one never has the last word
+	opening sync.Mutex     // one installed Ollama opened at a time
+
 	// The run check (maybeCheckRun): answering isn't enough, Ollama also has to
 	// be able to start a model before this computer takes work for the network.
 	runKey  string    // the Ollama (address and version) the run check is about
@@ -227,13 +238,15 @@ var (
 
 func NewOllamaMonitor(app *App, url string) *OllamaMonitor {
 	c := NewOllamaClient(url)
-	return &OllamaMonitor{
+	m := &OllamaMonitor{
 		app:    app,
 		client: c,
 		state:  OllamaState{Status: "checking", URL: c.Base},
 		cache:  map[string]showInfo{},
 		kick:   make(chan struct{}, 1),
 	}
+	m.builtin = newBuiltinOllama(app, m)
+	return m
 }
 
 func (m *OllamaMonitor) Client() *OllamaClient {
@@ -244,9 +257,10 @@ func (m *OllamaMonitor) Client() *OllamaClient {
 
 func (m *OllamaMonitor) State() OllamaState {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	s := m.state
 	s.Models = append([]ModelInfo(nil), m.state.Models...)
+	m.mu.Unlock()
+	m.builtin.describe(&s)
 	return s
 }
 
@@ -342,8 +356,12 @@ func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models [
 				m.setRunErrLocked("")
 			case errors.As(err, &refused):
 				m.runDone, m.runAt, m.runNext = true, time.Now(), time.Now().Add(retry)
+				fix := "Reinstalling Ollama usually fixes this"
+				if m.builtin.runs() { // its files are checked: it's the graphics card's driver, say
+					fix = "Restarting this computer usually fixes this"
+				}
 				m.setRunErrLocked("Ollama is running but can't run models (" + model + " wouldn't start: " +
-					errorLine(refused.msg, 240) + "). Reinstalling Ollama usually fixes this")
+					errorLine(refused.msg, 240) + "). " + fix)
 			default: // no answer, the model just went, or Ollama is busy: try again later
 				m.runNext = time.Now().Add(retry)
 			}
@@ -418,6 +436,9 @@ func (m *OllamaMonitor) SetURL(u string) {
 }
 
 func (m *OllamaMonitor) Kick() {
+	if m == nil {
+		return
+	}
 	select {
 	case m.kick <- struct{}{}:
 	default:
@@ -435,16 +456,38 @@ func (m *OllamaMonitor) Refresh() {
 func (m *OllamaMonitor) loop() {
 	for {
 		m.check()
+		m.builtin.tend() // none answers: Chimera starts its own
 		select {
 		case <-m.app.quit:
 			return
-		case <-time.After(2500 * time.Millisecond):
+		case <-time.After(m.nextLook()):
 		case <-m.kick:
 		}
 	}
 }
 
+// How often Ollama is looked at: often while something is going on or it doesn't answer, less often
+// when it's idle, and least when no page of Chimera's shows it either. Anything that needs to know
+// sooner says so (Kick): an action, a page that opens, a server of Chimera's own that ends.
+const (
+	lookWhenDown   = 2500 * time.Millisecond
+	lookWhenIdle   = 5 * time.Second
+	lookWhenUnseen = 10 * time.Second
+)
+
+func (m *OllamaMonitor) nextLook() time.Duration {
+	switch {
+	case !m.Running() || ollamaIdleFor() < 30*time.Second:
+		return lookWhenDown
+	case m.app.watching():
+		return lookWhenIdle
+	}
+	return lookWhenUnseen
+}
+
 func (m *OllamaMonitor) check() {
+	m.looking.Lock()
+	defer m.looking.Unlock()
 	m.mu.Lock()
 	client := m.client
 	needTags := time.Since(m.lastTags) > 8*time.Second
@@ -457,7 +500,7 @@ func (m *OllamaMonitor) check() {
 	if err != nil {
 		m.mu.Lock()
 		if time.Since(m.installedAt) > 15*time.Second {
-			m.installed = ollamaInstalled()
+			m.installed = m.builtin.anyInstalled()
 			m.installedAt = time.Now()
 		}
 		next := m.state
@@ -605,12 +648,73 @@ func sameModels(a, b []ModelInfo) bool {
 
 var errOllamaMissing = errors.New("Ollama isn't installed on this computer. Get it from ollama.com/download")
 
-// Start opens Ollama if it's installed and waits for it to answer.
-func (m *OllamaMonitor) Start(wait time.Duration) error {
+// Start has an Ollama running, and waits for it to answer: Chimera's own (ollama_builtin.go), or
+// where Chimera has none to start, the installed one, opened as its person would. byHand: they asked
+// for just that, so a download they had stopped goes on.
+func (m *OllamaMonitor) Start(wait time.Duration, byHand bool) error {
 	if m.Running() {
 		return nil
 	}
-	if !ollamaInstalled() {
+	ctx, cancel := context.WithTimeout(context.Background(), max(wait, ownWarmWait+ownStartWait+30*time.Second))
+	defer cancel()
+	err := m.builtin.want(ctx, byHand)
+	switch {
+	case errors.Is(err, errOllamaOff):
+		return m.open(wait)
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("Ollama is still starting. Try again in a moment")
+	}
+	return err
+}
+
+// wake has an Ollama answer for something that needs one now: a chat, a download, a model removed.
+// Its error is errOllamaOff where Chimera isn't to start one, and the caller says that in its own
+// words; else it's a sentence that says why there's none.
+func (m *OllamaMonitor) wake(ctx context.Context) error {
+	if m.Running() {
+		return nil
+	}
+	err := m.builtin.want(ctx, false)
+	if errors.Is(err, errOllamaOff) && m.builtin.allowed() && m.builtin.anyInstalled() {
+		return m.open(30 * time.Second)
+	}
+	return err
+}
+
+// wakeFor is wake for a reply, whose page says meanwhile what it waits for.
+func (m *OllamaMonitor) wakeFor(ctx context.Context, say func(string)) error {
+	if m.Running() {
+		return nil
+	}
+	if m.builtin.allowed() {
+		say("Starting Ollama…")
+	}
+	return m.wake(ctx)
+}
+
+// offWords is an error of wake's in words: none's running, as the caller puts it, or why.
+func offWords(err error, off string) string {
+	if errors.Is(err, errOllamaOff) {
+		return off
+	}
+	return sentence(err.Error())
+}
+
+// openInstalledOllama is startOllama (launch.go); tests stand in their own.
+var openInstalledOllama = startOllama
+
+// open opens the installed Ollama and waits for it to answer.
+func (m *OllamaMonitor) open(wait time.Duration) error {
+	m.opening.Lock()
+	defer m.opening.Unlock()
+	if m.Running() {
+		return nil
+	}
+	// Opened, it answers at its usual address: that's no use where Chimera looks for it at another.
+	if base := m.Client().Base; m.app.ollamaOverride != "" || !usualOllama(base) {
+		return fmt.Errorf("Nothing answers at %s. Start Ollama there, or change its address in Settings", base)
+	}
+	if !m.builtin.anyInstalled() {
 		return errOllamaMissing
 	}
 	m.mu.Lock()
@@ -618,7 +722,7 @@ func (m *OllamaMonitor) Start(wait time.Duration) error {
 	m.state.Status = "starting"
 	m.mu.Unlock()
 	m.app.notify()
-	if err := startOllama(); err != nil {
+	if err := openInstalledOllama(); err != nil {
 		m.mu.Lock()
 		m.startingTill = time.Time{}
 		m.mu.Unlock()

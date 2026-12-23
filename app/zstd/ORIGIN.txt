@@ -1,0 +1,4 @@
+bits.go, block.go, fse.go, huff.go, literals.go, window.go, xxhash.go and zstd.go are Go 1.27.3's
+src/internal/zstd, unchanged: Go keeps its zstd decoder to itself, and Chimera needs one to unpack
+Ollama's Linux release (../ollama_runtime.go). LICENSE is Go's. It only decodes, with a window of
+8 MB at most, which is what Ollama's archives use.

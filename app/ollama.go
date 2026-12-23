@@ -31,7 +31,7 @@ var sharedTransport = &http.Transport{
 }
 
 func NewOllamaClient(base string) *OllamaClient {
-	return &OllamaClient{Base: normalizeOllamaURL(base), hc: &http.Client{Transport: sharedTransport}}
+	return &OllamaClient{Base: normalizeOllamaURL(base), hc: &http.Client{Transport: countedTransport{sharedTransport}}}
 }
 
 func normalizeOllamaURL(s string) string {
@@ -40,21 +40,21 @@ func normalizeOllamaURL(s string) string {
 		s = os.Getenv("OLLAMA_HOST")
 	}
 	if s == "" {
-		return "http://127.0.0.1:11434"
+		return "http://127.0.0.1:" + ollamaPort()
 	}
 	if !strings.Contains(s, "://") {
 		s = "http://" + s
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "http://127.0.0.1:11434"
+		return "http://127.0.0.1:" + ollamaPort()
 	}
 	host, port := u.Hostname(), u.Port()
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
 	if port == "" {
-		port = "11434"
+		port = ollamaPort()
 	}
 	return u.Scheme + "://" + net.JoinHostPort(host, port)
 }
