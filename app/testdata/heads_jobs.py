@@ -137,6 +137,12 @@ def songs():
         x, notes = sound.read(got(r, out))
         return x, sound.recipe_of(notes)
 
+    tone = np.stack([0.1 * np.sin(2 * np.pi * 997 * np.arange(45 * 48000) / 48000)] * 2).astype(np.float32)
+    ok("loudness as BS.1770 has it: 997 Hz at -20 dBFS in both is -20 LUFS, however long", all(abs(sound.loudness(tone[:, :int(n * 48000)]) + 20) < 0.02 for n in (1, 19.95, 45)), sound.loudness(tone))
+    peaks = 0.02 * np.sign(tone)
+    peaks[:, ::30011] = 0.99
+    ok("sharp moments are held back, and nothing else", float(np.abs(sound.held(peaks * 1.5)).max()) <= sound.PEAK and np.array_equal(sound.held(peaks * 1.5)[:, 15000:15400], (peaks * 1.5)[:, 15000:15400]))
+
     # words to a song
     r, out, said, asked = ask("a song like Joni Example about paper boats, seed 42")
     is_("its file", r["files"], [{"path": "Paper_Boats.mp3"}])

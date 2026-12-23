@@ -90,24 +90,29 @@ def seconds(x):
 
 def _heard(x):
     """The sound as an ear weighs it (the K-weighting of ITU-R BS.1770), by its two filters' response."""
-    n = x.shape[1]
-    f = np.fft.rfftfreq(n, 1 / RATE)
+    n, more = x.shape[1], RATE // 2  # (half a second of nothing after it, for what the filters still ring with)
+    f = np.fft.rfftfreq(n + more, 1 / RATE)
     z = np.exp(-2j * np.pi * f / 48000)
 
     def h(b, a):
         return (b[0] + b[1] * z + b[2] * z * z) / (1 + a[0] * z + a[1] * z * z)
     w = h((1.53512485958697, -2.69169618940638, 1.19839281085285), (-1.69065929318241, 0.73248077421585)) * h((1.0, -2.0, 1.0), (-1.99004745483398, 0.99007225036621))
-    return np.fft.irfft(np.fft.rfft(x, axis=1) * w, n, axis=1)
+    return np.fft.irfft(np.fft.rfft(x, n + more, axis=1) * w, n + more, axis=1)[:, :n]
 
 
 def loudness(x):
-    """Its loudness from start to end in LUFS (BS.1770: blocks of 0.4 s, the quiet ones left out)."""
-    block, hop = int(0.4 * RATE), int(0.1 * RATE)
-    if x.shape[1] < block:
-        x = np.pad(x, ((0, 0), (0, block - x.shape[1])))
-    e = np.concatenate([np.zeros((2, 1)), np.cumsum(_heard(x).astype(np.float64) ** 2, axis=1)], axis=1)
-    at = np.arange(0, x.shape[1] - block + 1, hop)
-    p = ((e[:, at + block] - e[:, at]) / block).sum(axis=0)
+    """Its loudness from start to end in LUFS (BS.1770: blocks of 0.4 s, one each 0.1 s, the quiet ones left out). It's
+    worked out 20 seconds at a time, each with the second before it: five minutes at once would take 2 GB."""
+    hop, piece = RATE // 10, 20 * RATE
+    if x.shape[1] < 4 * hop:
+        x = np.pad(x, ((0, 0), (0, 4 * hop - x.shape[1])))
+    end, e = x.shape[1] // hop * hop, []
+    for a in range(0, end, piece):
+        before = min(a, RATE)
+        h = _heard(x[:, a - before:min(a + piece, end)])[:, before:]
+        e.append((h * h).reshape(2, -1, hop).sum(axis=(0, 2)))
+    e = np.concatenate(e)
+    p = (e[:-3] + e[1:-2] + e[2:-1] + e[3:]) / (4 * hop)
     keep = p[p > 10 ** ((-70 + 0.691) / 10)]
     if not len(keep):
         return -99.0
@@ -127,8 +132,11 @@ def held(x, top=PEAK):
     low = np.lib.stride_tricks.sliding_window_view(wide, 2 * reach + 1).min(axis=1)
     bell = np.hanning(2 * reach + 3)[1:-1]
     smooth = np.convolve(np.pad(low, reach, mode="edge"), bell / bell.sum(), mode="valid")
-    g = np.interp(np.arange(x.shape[1]), np.arange(size) * n + n / 2, np.minimum(smooth, 1))
-    return np.clip(x * g.astype(np.float32), -top, top)
+    g, at, out = np.minimum(smooth, 1), np.arange(size) * n + n / 2, np.empty_like(x)
+    for a in range(0, x.shape[1], 20 * RATE):  # a piece at a time, as loudness does it
+        b = min(a + 20 * RATE, x.shape[1])
+        out[:, a:b] = np.clip(x[:, a:b] * np.interp(np.arange(a, b), at, g).astype(np.float32), -top, top)
+    return out
 
 
 def level(x, to=LOUD):
