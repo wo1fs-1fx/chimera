@@ -838,6 +838,7 @@ func (n *Node) lendLoop() {
 				n.setPaused(ae.Msg)
 			}
 			n.waitWake(backoff)
+			signal1(n.beatNow) // it may be there again, started anew, and has to hear first what's lent here
 			if backoff < 15*time.Second {
 				backoff *= 2
 			}

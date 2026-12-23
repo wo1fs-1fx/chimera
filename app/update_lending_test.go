@@ -264,6 +264,76 @@ func TestLendingSwitchedInTheLastMoment(t *testing.T) {
 	}
 }
 
+// A new step for a computer that restarts just then waits for it too, instead of being refused; and so does one for
+// a computer that the host, which has just restarted itself, hasn't heard from yet.
+func TestANewStepWaitsForAComputerThatRestarts(t *testing.T) {
+	r := newWaitRig(t)
+	r.join(t, r.a, "FX2")
+	r.lends(t, r.a)
+	n, fx2 := r.a.node, r.a.config().DeviceID
+	n.heartbeat()
+	ask := func(target, model string) (id, refused string) {
+		t.Helper()
+		c, err := r.host.node.client()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err = c.Submit(t.Context(), submitReq{Model: model, Target: target, Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+		if err != nil {
+			return "", err.Error()
+		}
+		return id, ""
+	}
+	taken := func(when string) (id string) {
+		t.Helper()
+		id, no := ask(fx2, "qwen3:14b")
+		if no != "" {
+			t.Errorf("%s it's refused: %s", when, no)
+		}
+		return id
+	}
+	refused := func(when, target, model, says string) {
+		t.Helper()
+		if _, no := ask(target, model); !strings.Contains(no, says) || no == "" {
+			t.Errorf("%s %s for %q gets %q, want %q", when, model, target, no, says)
+		}
+	}
+
+	// FX2 has stopped lending and is about to restart.
+	r.u.windDown()
+	eventually(t, "it stops lending", func() bool { lending, _ := n.Lending(); return !lending })
+	n.heartbeat()
+	taken("while FX2 restarts")
+	refused("while FX2 restarts", fx2, "other:1b", "FX2 isn't lending right now.")
+	refused("while FX2 restarts", "", "qwen3:14b", "No device is lending qwen3:14b right now.") // the asker's own computer can do it
+	r.hub.mu.Lock()
+	r.hub.steps["s2"] = &hubStep{ID: "s2", Status: "running", Assigned: fx2, LastProgress: time.Now()}
+	r.hub.mu.Unlock()
+	refused("while FX2 finishes a step first", fx2, "qwen3:14b", "FX2 isn't lending right now.")
+
+	// The host has restarted, and its hub is a new one that knows its computers from hub.json.
+	r.hub.mu.Lock()
+	r.hub.st.Devices["fx4"] = &hubDevice{ID: "fx4", Name: "FX4", Owner: "Alex"} // (that one is off)
+	r.hub.saveLocked()
+	r.hub.mu.Unlock()
+	h := NewHub(r.hub.path, 0)
+	r.serveUpdates(h)
+	r.hubNow.Store(h)
+	id := taken("before the host has heard from FX2")
+	refused("before the host has heard from FX2", "", "qwen3:14b", "No device is lending qwen3:14b right now.")
+	r.u.takeUp() // (FX2 lends, as it did all the time)
+	n.heartbeat()
+	eventually(t, "FX2 does it", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.steps[id] != nil && h.steps[id].Assigned == fx2
+	})
+	h.mu.Lock()
+	h.upd.since = time.Now().Add(-offlineAfter)
+	h.mu.Unlock()
+	refused("a while later", "fx4", "qwen3:14b", "FX4 is offline.")
+}
+
 // Chimera has only just started and is about to lend, as the one before it did, when an update comes: that waits for
 // what comes of the update, and then goes on as it was, a try at a time.
 func TestStartingToLendWaitsForAnUpdate(t *testing.T) {

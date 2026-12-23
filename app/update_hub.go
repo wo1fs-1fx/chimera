@@ -362,18 +362,27 @@ func (h *Hub) updatesGoing() int {
 
 // backSoonLocked says whether a computer that st could run on lends again in a moment (heartbeatReq.LendsSoon):
 // st waits for it then, while it restarts for its update too. Not for one that's gone: once its row would say
-// that it didn't come back, st is like any other that nobody can run.
+// that it didn't come back, st is like any other that nobody can run. When it's the host that has just started,
+// it hasn't heard from any of them yet.
 func (h *Hub) backSoonLocked(st *hubStep) bool {
+	fresh := time.Since(h.upd.since) < offlineAfter
 	for _, d := range h.st.Devices {
-		if !d.lendsSoon || time.Since(d.lastSeen) > updateGoneAfter {
+		if (!d.lendsSoon || time.Since(d.lastSeen) > updateGoneAfter) && !(fresh && d.lastSeen.IsZero()) {
 			continue
 		}
-		// (What it lends isn't known again yet when it has only just started.)
-		if _, _, ok := h.fits(d, st); ok || st.Target == d.ID {
+		// (What it lends isn't known again yet when it has only just started, or the host has.)
+		if _, _, ok := h.fits(d, st); ok || st.Target == d.ID && len(d.models) == 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// awayLocked says whether the computer that a new step is for restarts just now, or this one did: st waits for it
+// then, as one that came before does. While that computer finishes another step first, which can take long, a new
+// one is refused as ever.
+func (h *Hub) awayLocked(st *hubStep) bool {
+	return st.Target != "" && h.activeLocked(st.Target) == 0 && h.backSoonLocked(st)
 }
 
 // ---------- the files ----------

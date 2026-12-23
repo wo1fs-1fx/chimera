@@ -1793,7 +1793,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		writeErr(w, 402, "You're out of credits. Lend your GPU to earn more, or switch on \"Only my devices\" to use your own for free.")
 		return
 	}
-	if msg := h.runnableLocked(st); msg != "" {
+	if msg := h.runnableLocked(st); msg != "" && !h.awayLocked(st) {
 		demand(demandEvent{Model: model, Caps: req.NeedCaps, Unmet: true, Wait: -1})
 		writeErr(w, 409, msg)
 		return
