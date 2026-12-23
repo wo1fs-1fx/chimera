@@ -8,6 +8,7 @@ the standard input and one goes out (apps/README.md):
 The commands run one after another in a scene of this call's own. When one doesn't work nothing is kept, so a model
 sends all of them again: a scene half changed is one more thing it would have to remember.
 """
+import itertools
 import json
 import os
 import re
@@ -83,10 +84,25 @@ def scene_name(path):
 
 
 def brought():
-    """The model's copy in the scene's own folder, and the command that opens it."""
+    """The model's copy in the scene's own folder, with the materials and pictures an .obj names, and the command
+    that opens it."""
     name = scene_name(ASK["file"])
     shutil.copyfile(ASK["file"], os.path.join(WORK, name))
+    for rel in ASK.get("beside") or []:
+        there = os.path.join(WORK, rel)
+        if not os.path.exists(there):
+            os.makedirs(os.path.dirname(there), exist_ok=True)
+            shutil.copyfile(os.path.join(os.path.dirname(ASK["file"]), rel), there)
     return "open ./" + name
+
+
+def lacks():
+    """What there is to say of an .obj whose colours are in a file that isn't there."""
+    if not ASK.get("file", "").lower().endswith(".obj") or ASK.get("beside"):
+        return []
+    with open(ASK["file"], encoding="utf-8", errors="replace") as f:
+        named = any(line.startswith("mtllib") for line in itertools.islice(f, 5000))
+    return ["The file with its materials isn't beside it, so its colours are missing."] if named else []
 
 
 action = ASK.get("action")
@@ -112,7 +128,7 @@ if action == "look":
     if bad is not None:
         answer(False, words(results[bad]))
     os.replace(os.path.join(WORK, "look.png"), ASK["new"])
-    answer(True, words(results[1]))
+    answer(True, words(results[1]), notes=lacks())
 
 lines, left = cleaned(ASK["commands"])
 if not lines:
@@ -130,4 +146,4 @@ os.makedirs(looks, exist_ok=True)
 os.replace(os.path.join(WORK, "look.png"), os.path.join(looks, os.path.splitext(os.path.basename(ASK["new"]))[0] + ".png"))
 did = [words(r).splitlines()[0] for r in results[len(start):len(start) + len(lines)]]
 notes = ["%s was left out: the model is opened and saved without it." % ", ".join(sorted(set(left)))] if left else []
-answer(True, "\n".join(did[-12:]) + "\nNow: " + words(results[len(start) + len(lines)]), notes=notes)
+answer(True, "\n".join(did[-12:]) + "\nNow: " + words(results[len(start) + len(lines)]), notes=notes + lacks())

@@ -6,7 +6,7 @@ package main
 // (an app that's open and takes calls), or to every network for one whose work that is. On a Mac it also can't
 // start another app, use the clipboard or script another program, but for an action that opens a window.
 //
-// Files the model named are readable one by one. Chimera's own data folder stays hidden whatever a card says.
+// Files the model named are readable one by one, and with a 3D model those it names itself. Chimera's own data folder stays hidden whatever a card says.
 
 import (
 	"fmt"
@@ -36,6 +36,9 @@ func (r *appRun) fenced(prog string, args []string) (argv []string, drop func(),
 	for _, v := range r.c.vals {
 		for _, file := range v.files {
 			reads = append(reads, file.full)
+			for _, b := range file.beside {
+				reads = append(reads, filepath.Join(filepath.Dir(file.full), filepath.FromSlash(b)))
+			}
 		}
 	}
 	hide := []string{app.dataDir}

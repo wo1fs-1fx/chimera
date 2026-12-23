@@ -217,6 +217,10 @@ if odd == "leaves":
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/")
     with open(os.path.join(keep, "child.txt"), "w") as f: f.write(str(child.pid))
     answer(True, "Left something running.")
+if odd == "beside":
+    d = os.path.dirname(ask["picture"])
+    answer(True, "; ".join("%s %s" % (x, tried(lambda: open(os.path.join(d, x), "rb").read())) for x in ask["beside"]) + ";")
+if odd == "long": answer(True, "words of it " * 40000, notes=["a note " * 1000], next="go on " * 1000)
 if odd == "crash":
     print("Traceback: no brushes left", file=sys.stderr); sys.exit(3)
 if odd == "oragne": answer(False, "There's no colour \"oragne\". Did you mean orange?")
@@ -509,6 +513,9 @@ func TestAnAppsOwnCardCounts(t *testing.T) {
 	if add := h.card.action("add"); off || h.path != node || h.card.What != "boards, newer" || add.Effect != appChanges || add.Ask != "put on the board" || h.card.action("count") == nil {
 		t.Errorf("its own card: off %v, %+v, add %+v", off, h.card, h.card.action("add"))
 	}
+	if h.card.Fence == nil || h.card.Fence.Net != "this computer" {
+		t.Errorf("its own card left out the fence, and it has none: %+v", h.card.Fence)
+	}
 	if _, off, ok := a.apps.get("paint_box"); !ok || !off {
 		t.Errorf("an app Chimera doesn't know is on by itself (there %v, off %v)", ok, off)
 	}
@@ -613,6 +620,32 @@ func TestLookingForAppsHoldsNobodyUp(t *testing.T) {
 	defer a.apps.mu.Unlock()
 	if a.apps.looked.IsZero() || n != 1 {
 		t.Errorf("looked %d times, last at %v", n, a.apps.looked)
+	}
+}
+
+// A call Chimera was ended in the middle of left its folder behind: it goes the day after. A newer one may be of a
+// call that goes on.
+func TestWhatACallLeftBehindGoes(t *testing.T) {
+	quietApps(t)
+	t.Setenv("HOME", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	runs := filepath.Join(a.dataDir, "app-runs")
+	for name, age := range map[string]time.Duration{"chimeradaw-1": 30 * time.Hour, "chimeradaw-2": time.Hour} {
+		dir := filepath.Join(runs, name)
+		if err := os.MkdirAll(filepath.Join(dir, "out"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(dir, time.Now().Add(-age), time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.apps.Start()
+	for i := 0; i < 100 && fileExists(filepath.Join(runs, "chimeradaw-1")); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if fileExists(filepath.Join(runs, "chimeradaw-1")) || !fileExists(filepath.Join(runs, "chimeradaw-2")) {
+		left, _ := os.ReadDir(runs)
+		t.Errorf("left there: %v", left)
 	}
 }
 
@@ -1058,6 +1091,18 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(b.folder, "song*.wav")); len(left) != 3 {
 		t.Errorf("left there: %v", left)
 	}
+	// It's a copy: a program may have given the file it got another name, and that file stays the person's own.
+	theirs := filepath.Join(b.a.dataDir, "theirs.wav")
+	_, _ = os.WriteFile(theirs, []byte("mine"), 0o600), os.Remove(made)
+	if err := os.Link(theirs, made); err != nil {
+		t.Fatal(err)
+	}
+	got, err := putNew(b.folder, "linked.wav", made)
+	was, _ := os.Stat(theirs)
+	is, _ := os.Stat(filepath.Join(b.folder, "linked.wav"))
+	if err != nil || got != "linked.wav" || os.SameFile(was, is) || was.Mode().Perm() != 0o600 || b.read("Documents/Chimera/My chat/linked.wav") != "mine" {
+		t.Errorf("a file by another name: %q, %v, %v", got, err, was.Mode())
+	}
 	// Links and hidden files aren't taken, and what it wrote elsewhere stays there.
 	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: more/a.png") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
 		t.Errorf("links: %q", res)
@@ -1104,6 +1149,18 @@ func TestWhatAnAppSaysIsReadWithCare(t *testing.T) {
 	if !strings.HasPrefix(res, "It's in x.png, from beach.png") || strings.ContainsAny(res, "\x1b\x07\u202e") || strings.Contains(res, b.home) || strings.Contains(res, "app-runs") || !strings.Contains(res, "Note: Kept its folder") || !strings.HasSuffix(res, "Look at it.") {
 		t.Errorf("%q", res)
 	}
+	if strings.Contains(res, "<|im_end|>") || !strings.Contains(res, "im_end") {
+		t.Errorf("a chat's own code: %q", res)
+	}
+	// However much it says, there's room for the rest: what it made, and the model's own words.
+	for _, room := range []int{0, 4000} {
+		b.ts.room = room
+		res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "long"}`)
+		if most := b.ts.resultMax(); bad || len(res) > most || strings.Count(res, "[Chimera: cut here") != 1 || !strings.Contains(res, "Now in this chat's folder: beach-tinted") || !strings.Contains(res, "\nNote: a note") || !strings.Contains(res, "\ngo on") {
+			t.Errorf("with room for %d tokens: %d characters, the most is %d: %q", room, len(res), most, res[max(0, len(res)-300):])
+		}
+	}
+	b.ts.room = 0
 	if res, shown, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "oragne"}`); !bad || res != "Paint Box didn't do it: There's no colour \"oragne\". Did you mean orange?" || !strings.HasSuffix(shown, ": it didn't work") {
 		t.Errorf("its own words: %q %q", res, shown)
 	}
@@ -1291,6 +1348,61 @@ func TestOneCallAtATime(t *testing.T) {
 	}
 }
 
+// Finding out who's meant is a call to the app like any other: it waits for the one that goes on.
+func TestLookingUpANameWaitsItsTurn(t *testing.T) {
+	needsFence(t)
+	b := newPaintBench(t, paintCard)
+	leave, _ := b.a.apps.turn(nil, "paint_box", func() {})
+	ctx, stop := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer stop()
+	call := json.RawMessage(`{"action": "print", "to": "Hall", "note": "Hello"}`)
+	if res, shown, bad := b.ts.run(ctx, "paint_box", call); !bad || res != "Stopped." || !strings.HasSuffix(shown, ": stopped") || !slices.Contains(b.said, "Waiting for Paint Box: another call is using it…") {
+		t.Errorf("%q %q, said %q", res, shown, b.said)
+	}
+	if len(b.asks) != 0 {
+		t.Errorf("the person was asked before the app was: %+v", b.asks)
+	}
+	leave()
+	b.answer = "once"
+	if res, _, bad, _ := b.call("paint_box", string(call)); bad || res != "Printed." {
+		t.Errorf("after it: %q", res)
+	}
+}
+
+// With a 3D model comes what it names itself, an .obj's materials and pictures: they're a part of it.
+func TestAModelComesWithWhatItNames(t *testing.T) {
+	needsFence(t)
+	b := newPaintBench(t, strings.Replace(paintCard, `"ends": ["png"], "what": "A PNG."`, `"ends": ["png", "obj"]`, 1))
+	for _, in := range []string{"Documents/Chimera/My chat/", "Downloads/"} {
+		b.put(in+"car/car.obj", "mtllib car.mtl\no Car\n")
+		b.put(in+"car/car.mtl", "newmtl red\nmap_Kd tex/car.png\n")
+		b.put(in+"car/tex/car.png", "x")
+		b.put(in+"car/other.mtl", "x")
+	}
+	res, _, bad, asked := b.call("paint_box", `{"action": "tint", "picture": "car/car.obj", "colour": "beside"}`)
+	if bad || len(asked) != 0 || !strings.HasPrefix(res, "car.mtl could; tex/car.png could;") {
+		t.Errorf("%q, asked %d", res, len(asked))
+	}
+	res, _, bad, asked = b.call("paint_box", `{"action": "tint", "picture": "~/Downloads/car/car.obj", "colour": "beside"}`)
+	if bad || len(asked) != 1 || !strings.Contains(asked[0].Title+fmt.Sprint(asked[0].Lines), "use car.obj, with the pictures it names, in Paint Box") || !strings.HasPrefix(res, "car.mtl could; tex/car.png could;") {
+		t.Errorf("%q, asked %+v", res, asked)
+	}
+	// Those are what the fence opens, and nothing else beside it.
+	h, _, _ := b.a.apps.get("paint_box")
+	c := &appCall{ts: b.ts, h: h, card: h.card, act: h.card.action("tint"), vals: map[string]appVal{}}
+	f, err := c.file(context.Background(), "car/car.obj", nil)
+	c.vals["picture"] = appVal{files: []appFile{f}}
+	argv, drop, ok := (&appRun{c: c, a: c.act, dir: b.keep, keep: b.keep}).fenced("/bin/true", nil)
+	defer drop()
+	if in := strings.Join(argv, " "); err != nil || !ok || !strings.Contains(in, "car/car.obj") || !strings.Contains(in, "car/car.mtl") || !strings.Contains(in, "car/tex/car.png") || strings.Contains(in, "other.mtl") {
+		t.Errorf("the fence (%v, %v): %s", err, ok, in)
+	}
+	// Any other file comes alone.
+	if _, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png"}`); bad || strings.Contains(string(b.got().Send), "beside") {
+		t.Errorf("a picture: %s", b.got().Send)
+	}
+}
+
 // Chimera3D's card, with the Chimera3D that's here.
 func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	needsFence(t)
@@ -1315,6 +1427,15 @@ func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	}
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "file": "box.glb", "commands": ["size box 2,1,1", "make it shiny"]}`); !bad || !strings.Contains(res, `line 2, "make it shiny": unknown command`) || !strings.Contains(res, "Put that line right and send all of them again.") || fileExists(filepath.Join(b.folder, "box-edited.glb")) {
 		t.Errorf("%q", res)
+	}
+	// An .obj comes with its materials, and says so when they aren't there.
+	b.put("Documents/Chimera/My chat/car.obj", "mtllib car.mtl\no Car\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl paint\nf 1 2 3\n")
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "car.obj"}`); bad || !strings.Contains(res, "so its colours are missing") {
+		t.Errorf("without its materials: %q", res)
+	}
+	b.put("Documents/Chimera/My chat/car.mtl", "newmtl paint\nKd 1 0 0\n")
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "car.obj"}`); bad || !strings.Contains(res, "#ff0000") || strings.Contains(res, "missing") {
+		t.Errorf("with its materials: %q", res)
 	}
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "commands": "agent build a castle"}`); !bad || !strings.Contains(res, "agent can't be used here") {
 		t.Errorf("%q", res)
