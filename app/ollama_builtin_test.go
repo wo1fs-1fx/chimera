@@ -497,7 +497,7 @@ func comesFirst(t *testing.T, system string) {
 	var coming atomic.Bool
 	coming.Store(true)
 	ollamaAppRuns = coming.Load
-	ownAppWait = 600 * time.Millisecond
+	ownAppWait = 2 * time.Second
 	look := func() bool {
 		o.ollama.check()
 		o.b.tend()
@@ -879,7 +879,7 @@ func TestOllamasOwnAppGetsThePort(t *testing.T) {
 	}
 	o := newOwnOllamaApp(t)
 	o.packed(t, "99.0.1", nil)
-	ownDoorFresh, ownAppWait = time.Second, 700*time.Millisecond
+	ownDoorFresh, ownAppWait = time.Second, 3*time.Second // the app below needs about half a second
 	go o.ollama.loop()
 	longWait(t, "Chimera's own Ollama", o.ours)
 
