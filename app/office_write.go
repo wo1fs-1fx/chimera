@@ -166,7 +166,7 @@ func docPicture(ctx context.Context, full string) *docPic {
 	}
 	ext := map[string]string{"PNG": "png", "JPEG": "jpg", "GIF": "gif"}[x.Format]
 	if ext != "" && turned < 2 && st.Size() <= docPicBytes && max(x.Width, x.Height) <= docPicPx && x.Width > 0 && x.Height > 0 {
-		if b, err := os.ReadFile(full); err == nil {
+		if b, err := readFile(full); err == nil {
 			if c, _, err := image.DecodeConfig(bytes.NewReader(b)); err == nil && c.Width == x.Width && c.Height == x.Height {
 				return &docPic{data: b, ext: ext, w: c.Width, h: c.Height}
 			}
@@ -227,6 +227,9 @@ func drawnBySips(ctx context.Context, full string, x fileFacts) (image.Image, er
 	out := filepath.Join(dir, "copy.png")
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if full, err = forProgram(cctx, full, dir); err != nil {
+		return nil, errors.New("it can't be read here")
+	}
 	args := []string{"-s", "format", "png"}
 	if w, h := sipsSize(cctx, full); max(w, h) > docPicPx || w == 0 {
 		args = append(args, "-Z", fmt.Sprint(docPicPx))

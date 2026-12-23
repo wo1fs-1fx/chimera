@@ -137,9 +137,7 @@ type SkillStore struct {
 func NewSkillStore(app *App, dataDir string) *SkillStore {
 	s := &SkillStore{app: app, dir: filepath.Join(dataDir, "skills"), path: filepath.Join(dataDir, "skills.json"),
 		checking: map[string]bool{}, queued: map[string]bool{}, queue: make(chan string, 256)}
-	if b, err := os.ReadFile(s.path); err == nil {
-		_ = json.Unmarshal(b, &s.st)
-	}
+	readKept(s.path, &s.st)
 	return s
 }
 

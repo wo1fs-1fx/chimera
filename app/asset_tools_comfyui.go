@@ -121,7 +121,8 @@ var trellisSpecPC = assetToolSpec{ID: "trellis", Name: trellisSpec.Name, Head: t
 	What: trellisWhat + " A few minutes a model on a card with 16 GB.", License: comfyLicense}
 
 // comfyWhyNot says why a row can't be installed on this Mac ("" when it can): PyTorch's builds, MLX's (mflux) and
-// onnxruntime's (Hunyuan3D, which the rig Head builds on) want macOS 14. One that works here already does.
+// onnxruntime's (Hunyuan3D, which the rig Head builds on) want macOS 14, and songs a newer one still (songsLeastMac). One
+// that works here already does.
 func (a *App) comfyWhyNot(s assetToolSpec) string {
 	if s.Head == "" || !strings.HasPrefix(assetPlatform, "darwin/") {
 		return ""
@@ -129,9 +130,13 @@ func (a *App) comfyWhyNot(s assetToolSpec) string {
 	if p := a.tools.Plugin(s.Head); p != nil && p.Probe.Have {
 		return ""
 	}
+	least := "14"
+	if s.ID == songsSpec.ID {
+		least = songsLeastMac
+	}
 	major, _, _ := strings.Cut(a.sysInfo().OSVersion, ".")
-	if v, err := strconv.Atoi(major); err == nil && v < 14 {
-		return "This needs macOS 14 or newer, and this Mac has macOS " + a.sysInfo().OSVersion + "."
+	if _, err := strconv.Atoi(major); err == nil && versionLess(a.sysInfo().OSVersion, least) {
+		return "This needs macOS " + least + " or newer, and this Mac has macOS " + a.sysInfo().OSVersion + "."
 	}
 	return ""
 }
@@ -191,13 +196,13 @@ func comfyTried(dir string) bool {
 	return err == nil && strings.TrimSpace(string(b)) == comfyTree+" "+comfyLockSum()
 }
 
-// comfyNeed is what one of the two rows would still add.
+// comfyNeed is what one of the rows would still add.
 func (a *App) comfyNeed(id string, p assetToolPaths) toolNeed {
 	var n toolNeed
 	if id == "scenes" && a.ownHead("room-3d") {
 		return n // the person's own, on a ComfyUI of theirs: nothing here is for it
 	}
-	if id == "trellis" {
+	if id != "scenes" { // that one builds on the first row
 		if !comfyCodeThere(p.comfy) {
 			n.parts, n.room = append(n.parts, "ComfyUI"), n.room+60_000_000
 		}
@@ -306,13 +311,13 @@ func macPythons() []string {
 	return out
 }
 
-// installComfy is the install of either row.
+// installComfy is the install of any of the rows on ComfyUI.
 func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPaths, r *assetJobRun) error {
 	c, fresh := t.app.comfy, false
 	if c == nil {
 		return errors.New("this Chimera can't start its own ComfyUI")
 	}
-	if id == "trellis" {
+	if id != "scenes" {
 		var err error
 		if fresh, err = t.installComfyItself(ctx, p, r); err != nil {
 			return err
@@ -321,7 +326,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	if err := t.comfyModelFiles(ctx, comfyModels[id], p, r); err != nil {
 		return err
 	}
-	if id != "trellis" || !fresh && comfyTried(p.comfy) || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
+	if id == "scenes" || !fresh && comfyTried(p.comfy) || (runtime.GOOS == "windows" && !t.app.config().UnsandboxedHeads) { // there it starts once Heads may run
 		return nil
 	}
 	_ = os.Remove(comfyTriedMark(p.comfy))
@@ -331,7 +336,7 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	}
 	defer resume()
 	t.setPhase(r, "Starting ComfyUI once to check it (the first start can take a few minutes)")
-	nodes := comfyClasses("trellis-3d", "room-3d")
+	nodes := comfyClasses(comfyHeads()...)
 	if !assetOnPC() {
 		nodes = append(nodes, "ChimeraMPSConv3dFix")
 	}

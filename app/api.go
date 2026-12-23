@@ -177,7 +177,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		list := a.sessions.List()
+		list := a.beingWritten(a.sessions.List())
 		if list == nil {
 			list = []SessionSummary{}
 		}

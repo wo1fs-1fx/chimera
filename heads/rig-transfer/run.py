@@ -193,7 +193,7 @@ def run_blender(job_path, cache, span):
             log.append(line)
     proc.wait()
     try:
-        with open(os.path.join(cache, "last-rig.log"), "w") as f:
+        with open(os.path.join(cache, "last-rig.log"), "w", encoding="utf-8") as f:  # a PC's own code page lacks letters
             f.write("\n".join(log))
     except OSError:
         pass
@@ -234,7 +234,7 @@ def run(req, out_dir):
     os.makedirs(env["NUMBA_CACHE_DIR"], exist_ok=True)
     cut = os.path.join(work, "cutout.png")
     done = subprocess.run([shape_python(module), os.path.join(HERE, "cutout.py"), picture, cut, os.path.join(template, "template-alpha.png")],
-                          capture_output=True, text=True, env=env, timeout=600, creationflags=QUIET)
+                          capture_output=True, text=True, errors="replace", env=env, timeout=600, creationflags=QUIET)
     lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
     if done.returncode != 0 or not lines:
         return {"ok": False, "error": "Couldn't cut the character out: " + (done.stderr.strip().splitlines() or ["?"])[-1], "retryable": False}, 1

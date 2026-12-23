@@ -77,6 +77,8 @@ type genEvent struct {
 	// A question for the person ("ask"; none: it's answered, or over) from a tool that reaches past the
 	// chat's folder (permit.go).
 	Ask *Ask `json:"ask,omitempty"`
+	// Undos are what the reply it's written in place of had changed in files ("started"; SessionMessage.Undos).
+	Undos []fileChange `json:"undos,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
 }
@@ -107,6 +109,7 @@ type generation struct {
 	thinkAt    time.Time      // its first thinking
 	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
 	roomLine   string         // the line on the room left its message went with (engines with tools)
+	webNone    bool           // a small model said its message needs nothing from the web (web_chat.go)
 	skills     *skillJob      // skills its message's words point at, to pick from first (skills_pick.go)
 	skillNames []string       // the skills its message went with, else its chat's (chatSkills, page_play.go)
 	pageCheck  *PageCheck     // how the play of its page went (page_play.go)
@@ -127,6 +130,7 @@ type generation struct {
 	kept       bool         // finished, and in its chat (saveResult)
 	unsaved    error        // finished, but why its chat couldn't be written: tried again until it can (saveResult)
 	jobs       bool         // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
+	undos      []fileChange // SessionMessage.Undos
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -207,8 +211,6 @@ type chatReq struct {
 	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
 	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
-
-	unanswered bool // with Regenerate: the reply was stopped before it had a word, maybe before its message was looked up
 }
 
 type chatImage struct {
@@ -240,6 +242,11 @@ func decodeChatImage(img chatImage) ([]byte, string, error) {
 func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if req.Offline {
 		req.Here, req.Target, req.Private = true, "", false
+		for _, m := range g.app.ollama.Offered() {
+			if m.Remote != "" && normModel(m.Name) == normModel(req.Model) {
+				return nil, errors.New(notOffline(m))
+			}
+		}
 	}
 	text := strings.TrimSpace(req.Message)
 	engine, isEngine := engineID(req.Model)
@@ -338,10 +345,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	switch {
 	case req.Regenerate:
 		// Write the last reply again: drop it, then answer the message before it once more.
-		req.unanswered = true
 		if i := len(sess.Messages) - 1; i >= 0 && sess.Messages[i].Role == "assistant" {
 			last := sess.Messages[i]
-			req.unanswered = last.Content == "" && last.Thinking == "" && len(last.Rounds) == 0
 			if last.Task != nil || last.TaskID != "" {
 				return nil, errors.New("a long task's result can't be written again from here: start the task again")
 			}
@@ -369,8 +374,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
+	var undos []fileChange // what they changed in files, while it can still be put back
 	if cut < len(sess.Messages) {
 		g.dropJobs(sess.ID, replyIDs(sess.Messages[cut:])) // engine_tools_jobs.go
+		undos = g.app.leftToUndo(sess.Messages[cut:])
 		sess.Messages = sess.Messages[:cut]
 	}
 	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
@@ -385,7 +392,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		return nil, fmt.Errorf("/%s is for a model's reply, and a picture goes to a Head: send it without the /name, or without the picture", called[0].Name)
 	}
 	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{},
-		elsewhere: req.Target != "" && !req.Here && !req.Offline}
+		elsewhere: req.Target != "" && !req.Here && !req.Offline, undos: undos}
 	if !sess.Named && (len(sess.Messages) == 0 || sess.Title == "New chat") {
 		sess.Title = titleFrom(text)
 		if rest := withoutCalls(text, called); len(called) > 0 && rest != "" {
@@ -491,7 +498,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		run.AddNote = gen.addNote
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
-			run.Wrote = modelWrote(sess.Messages)
+			run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), undos...)
 			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
 			run.ReadPast = readPast(sess.Messages)        // and here too
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
@@ -563,7 +570,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
-			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries
+			user.keepFound(kept)
 		}
 		if len(called) > 0 && user.SkillLine == "" {
 			skills = g.app.calledJob(sess, text, req, called)
@@ -615,7 +622,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// tried again, perhaps with a bigger model.
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
-			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries // and the passages it went with
+			user.keepFound(kept) // and what was found for it in the docs and on the web
 		}
 		// Skills go only when called by /name, unless Settings lets them be picked by the
 		// message's words (the user's choice, Dec 2: a website picked dark-ui by itself and
@@ -653,7 +660,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		user.Files = []SessionFile{f}
 		img = &f
 	}
-	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model, Offline: req.Offline}
+	reply := SessionMessage{Role: "assistant", At: now, Status: "pending", GenID: gen.id, Model: req.Model, Offline: req.Offline, Undos: undos}
 	if toEngine {
 		reply.Model, reply.ThinkLevel = g.app.engines.Name(engine), req.Thinking
 	} else if imgData == nil { // a picture goes to a Head, which doesn't think
@@ -730,10 +737,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
 	// take it first (runPicturesOrHead). A message written again, or changed, whose picture went to a
-	// Head the last time has it readied now: no model was shown it, or told what it shows.
+	// Head the last time has it readied now (picturesAgain): no model was shown it, or told what it shows.
 	onePicture := len(user.Attached) == 1 && pictureFile(user.Attached[0].Path)
-	fromHead := (req.Regenerate || req.EditAt != nil) && onePicture && user.Attached[0].Seen.Sum == "" && user.Attached[0].Shows == ""
-	if !isEngine && (len(req.Attachments) > 0 || fromHead) {
+	if !isEngine && len(req.Attachments) > 0 {
 		gen.pics = &attachPrep{text: text, notesLine: sentNotes(user), skillLine: user.SkillLine}
 		if gen.tools != nil { // its files are readied as an engine's are, by the same switches
 			gen.pics.turntables, gen.pics.webGLB, gen.tools.noPics = req.Turntables == nil || *req.Turntables, req.WebGLB == nil || *req.WebGLB, !describe
@@ -1350,7 +1356,7 @@ func (gen *generation) emit(ev genEvent) {
 func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	gen.mu.Lock()
 	defer gen.mu.Unlock()
-	replay := []genEvent{{Type: "started", GenID: gen.id, SessionID: gen.sessionID}}
+	replay := []genEvent{{Type: "started", GenID: gen.id, SessionID: gen.sessionID, Undos: gen.undos}}
 	if gen.plugin != "" {
 		replay = append(replay, genEvent{Type: "plugin", GenID: gen.id, Plugin: gen.plugin, Model: gen.pluginName})
 	}
@@ -1538,7 +1544,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	}
 	need := historyTokens(history) + 2048 + room + picTokens
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true}
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline}
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}
@@ -1714,6 +1720,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			}
 			if roomLine != "" && i > 0 && s.Messages[i-1].Role == "user" {
 				s.Messages[i-1].RoomLine = roomLine // later turns send it as it went (engineHistory)
+			}
+			if gen.webNone && i > 0 && s.Messages[i-1].Role == "user" {
+				s.Messages[i-1].WebNone = true
 			}
 			// Edits that went into the page are what later turns send of it; a message answered
 			// with the whole page is sent asking for one, so the model isn't shown answering a

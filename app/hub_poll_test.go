@@ -212,6 +212,11 @@ func TestAHubThatDoesntAnswerIsAskedLessAndLess(t *testing.T) {
 	if got := asked.Load(); got < 2 || got > 4 {
 		t.Errorf("asked %d times in 3.5 seconds", got)
 	}
+	select {
+	case <-n.beatNow: // the hub may have been started again, and then has to hear first what's lent here
+	default:
+		t.Error("no heartbeat goes with it")
+	}
 	down.Store(false)
 	was := asked.Load()
 	n.heartbeat()

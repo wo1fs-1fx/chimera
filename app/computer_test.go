@@ -169,6 +169,22 @@ func TestTheComputerToolOpensAppsAndFiles(t *testing.T) {
 	if got := calls(); !slices.Equal(got, want) {
 		t.Fatalf("started\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// A name that reads as a web address is the app when that's here, and the page when it isn't.
+	os.MkdirAll(filepath.Join(apps, "draw.io.app"), 0o755)
+	for what, want := range map[string]string{"Safari.app": "Safari.app", "photoshop.app": "Adobe Photoshop 2026/Adobe Photoshop 2026.app", "draw.io": "draw.io.app", apps + "/draw.io.app": "draw.io.app"} {
+		if res, _, bad, asked = b.comp("open", what); bad || len(asked) != 0 {
+			t.Fatalf("%s: asked %+v, %s", what, asked, res)
+		}
+		if got := calls(); !slices.Equal(got, []string{"open [-a] [" + apps + "/" + want + "]"}) {
+			t.Fatalf("%s started %q", what, got)
+		}
+	}
+	b.answer = "no"
+	if _, _, _, asked = b.comp("open", "maple-hill.app"); len(asked) != 1 || asked[0].Title != "Let Fake Flash open a page on maple-hill.app?" {
+		t.Fatalf("a page whose address ends in .app: %+v", asked)
+	}
+	b.answer, b.ts.refused = "once", nil
+	b.ts.openings -= 4 // as before these
 	if _, _, _, asked = b.comp("open", "Uninstall Acme"); len(asked) != 1 || asked[0].Chat != "" {
 		t.Fatalf("one that uninstalls: %+v", asked)
 	}
@@ -210,7 +226,7 @@ func TestNothingThatRunsIsOpened(t *testing.T) {
 	macApps(t, "Safari.app")
 	in := func(name string) string { return "Documents/Chimera/My chat/" + name }
 	runs := map[string]string{
-		"go.command": "echo hi\n", "setup.pkg": "xar!", "app.dmg": "koly", "page.webloc": "<plist/>", "x.terminal": "<plist/>", "tool.jar": "PK\x03\x04", "job.py": "print(1)\n", "x.scpt": "FasdUAS 1",
+		"go.command": "echo hi\n", "setup.pkg": "xar!", "app.dmg": "koly", "page.webloc": "<plist/>", "x.terminal": "<plist/>", "x.term": "<plist/>", "far.vncloc": "<plist/>", "tool.jar": "PK\x03\x04", "job.py": "print(1)\n", "x.scpt": "FasdUAS 1",
 		"notes.txt": "#!/bin/sh\nrm -rf x\n", "picture.png": "\xcf\xfa\xed\xfe\x07\x00\x00\x01", "plain": "\x7fELF\x02", "win.exe": "MZ", "a.shortcut": "AEA1", "alias": "book\x00\x00\x00\x00mark\x00\x00",
 	}
 	for n, words := range runs {
@@ -321,6 +337,16 @@ func TestWhichLinksTheComputerToolOpens(t *testing.T) {
 		if _, _, bad, asked = b.comp("open", "https://example.net/?q=the+rent+is+900"); bad || len(asked) != 1 || asked[0].Chat != "" || asked[0].Code != "https://example.net/?q=the+rent+is+900" || !strings.HasPrefix(asked[0].Lines[0], "The model wrote this link itself") {
 			t.Fatalf("its own link: %+v", asked)
 		}
+	}
+	// One whose letters only look plain is asked about by itself, and said: this is apple in Cyrillic.
+	b.ts.webLinks[webKeyOf("https://аррӏе.example/login")] = true
+	b.answer = "no"
+	if _, _, bad, asked = b.comp("open", "https://аррӏе.example/login"); !bad || len(asked) != 1 || asked[0].Chat != "" || !strings.HasPrefix(asked[0].Lines[0], "Look at аррӏе.example closely: it isn't written in plain letters") {
+		t.Fatalf("a look-alike: %+v", asked)
+	}
+	b.answer = "once"
+	if got := lookAlike("example.com", "xn--80ak6aa92e.com", "münchen.example"); len(got) != 1 || !strings.Contains(got[0], "münchen") {
+		t.Errorf("which sites are said to look like others: %q", got)
 	}
 	// A bare address is a page.
 	if _, _, bad, asked = b.comp("open", "example.net"); bad || len(asked) != 1 || asked[0].Code != "https://example.net" {

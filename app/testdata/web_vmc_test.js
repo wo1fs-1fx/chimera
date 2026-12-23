@@ -10,17 +10,18 @@
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
 const icons = fs.readFileSync(path.join(__dirname, "..", "web", "icons.js"), "utf8"); // chi, the pixel icons
+const live = fs.readFileSync(path.join(__dirname, "..", "web", "live.js"), "utf8"); // livePlace, which keeps your place in a chat
 const line = (p) => { const l = app.split("\n").find((x) => x.startsWith(p)); if (!l) throw new Error(`app.js has moved: no line starting ${JSON.stringify(p)}`); return l; };
 const part = (from, to) => {
   const i = app.indexOf(from), j = app.indexOf(to, i);
   if (i < 0 || j < i) throw new Error(`app.js has moved: ${JSON.stringify(from)} to ${JSON.stringify(to)} isn't where this check looks`);
   return app.slice(i, j);
 };
-const fn = (from) => { const i = app.indexOf(from), j = app.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`app.js has moved: no ${from}`); return app.slice(i, j + 3); };
+const fn = (from, of = app) => { const i = of.indexOf(from), j = of.indexOf("\n}\n", i); if (i < 0 || j < i) throw new Error(`the page has moved: no ${from}`); return of.slice(i, j + 3); };
 
 // The page around the visual memory's parts, stubbed: the open chat, its elements, what's been drawn.
 const els = {}; // "#rail-vmc" and the like
-const $ = (s, el) => (el ? el.q(s) : els[s] || { value: "", textContent: "" });
+const $ = (s, el) => (el ? el.q(s) : els[s] || { value: "", textContent: "", scrollHeight: 0, scrollTop: 0, clientHeight: 0, getBoundingClientRect: () => ({ top: 0, bottom: 0 }) });
 let msgEls = [];
 const $$ = (s) => (s === "#messages .msg.assistant" ? msgEls.filter((e) => e._m && e._m.role === "assistant") : s === "#messages .msg" ? msgEls : []);
 const chat = { current: "c1", sess: null, files: [], vmcWanted: false, vmcPendingFor: "" };
@@ -28,16 +29,19 @@ const listeners = {}; // the page's own document listeners, to drive its glue
 const document = { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }, removeEventListener() {}, activeElement: null, hidden: false, body: { appendChild() {} } };
 const confirm = () => true;
 let asked = []; // what the page asked Chimera for
+let answer = () => null, tell = null; // what Chimera answers, and the chat's own events
 const stubs = {
   setHTML: (el, h) => { if (el._html !== h) { el.innerHTML = h; el._html = h; } },
-  api: async (method, url, body) => { asked.push({ method, url, body }); return null; },
+  api: async (method, url, body) => { asked.push({ method, url, body }); return answer(method, url, body); },
+  fetch: async () => ({ ok: true }), readSSE: (res, on) => new Promise(() => { tell = on; }), // the chat's events: tell(ev)
+  setTimeout: (f, ms) => setTimeout(f, ms / 100), // the page's waits, a hundred times as fast
   toast: () => {}, railSoon: () => {}, renderChatHead: () => {}, loadSessions: () => {}, setNote: () => {},
   sessFields: (s) => s, railSess: () => (chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null),
   fmtBytes: (n) => `${n} bytes`, ago: () => "2h ago", S: { ok: true }, location: { replace() {} },
 };
-const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("),
+const code = ['"use strict";', icons, line("const CHI_CLOSE = "), line("const esc = "), line("const plural = "), line("const fmtNum = "), fn("function listWords("), fn("function livePlace(", live),
   part("// ---------- the visual memory (vmc_chat.go)", "// ---------- a message's files (Save files) ----------"),
-  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody };",
+  "return { vmcTaskLines, vmcPicturing, vmcTargets, vmcPasses, vmcOfLedger, vmcStripHTML, vmcPendingHTML, vmcSameHTML, vmcChangesLine, vmcPutBackWords, vmcDidIt, vmcSettledHTML, vmcCandidatesHTML, vmcFilmHTML, vmcRailHTML, vmcStatusWords, vmcSentHTML, vmcStep, vmcDialogHTML, vmcFigureHTML, vmcRoundFor, vmcBase, vmcViewURL, vmcTargetURL, vmcFileURL, vmcRounds, fillVMC, railVMC, vmc, vmcReplyEnded, vmcStopWaiting, vmcUndoneWords, vmcBackHTML, vmcBackWords, vmcOrdinal, vmcKeepEmptyHTML, vmcKeepEmptyBody, vmcPartOptions, vmcRefill };",
 ].join("\n");
 const page = new Function("$", "$$", "chat", "document", "confirm", ...Object.keys(stubs), code)($, $$, chat, document, confirm, ...Object.values(stubs));
 
@@ -356,6 +360,16 @@ check(vmcBox(7).hidden && !vmcBox(7).innerHTML, "a reply still being written: no
 page.railVMC();
 has(els["#rail-vmc"].innerHTML, ['id="rail-vmc-on" checked', "Round 4 · 3 settled · 1 broken", "vmc-film"], "Session, on");
 check(els["#rail-vmc-count"].textContent === " · round 4", "Session's title says the round");
+// A chat opened at its end stays there as its rounds come in under its replies, each of them taller by its strip.
+for (const [up, want] of [[0, 0], [2, 2], [400, 700]]) {
+  put([{ role: "user", content: "a" }, reply(2), { role: "user", content: "b" }, reply(4)]);
+  const list = els["#messages"] = { clientHeight: 900, get scrollHeight() { return 2000 + 150 * msgEls.filter((e) => e.box && e.box.innerHTML).length; }, getBoundingClientRect: () => ({ top: 0, bottom: 900 }) };
+  list.scrollTop = 2000 - 900 - up;
+  page.vmcRefill();
+  check(!vmcBox(1).hidden && !vmcBox(3).hidden && list.scrollHeight === 2300, "both rounds came in");
+  check(list.scrollHeight - list.scrollTop - 900 === want, `${up} px from its end, the rounds came in: ${list.scrollHeight - list.scrollTop - 900} px, not ${want}`);
+}
+delete els["#messages"];
 // A reply written before this ledger began (another subject was picked since): its round was the old
 // ledger's, so it shows nothing; one written after it shows its round.
 check(!page.vmcOfLedger(st, { at: "2026-12-14T19:59:00Z" }) && page.vmcOfLedger(st, { at: "2026-12-14T20:31:00Z" }) && page.vmcOfLedger(st, {}) && page.vmcOfLedger({ rounds: [] }, { at: "2026-12-14T19:00:00Z" }), "which replies' rounds are this ledger's");
@@ -369,6 +383,13 @@ put([{ role: "user", content: "a" }, reply(2, { at: "2026-12-14T19:00:00Z" }), {
 fill();
 check(vmcBox(1).hidden && !vmcBox(1).innerHTML, "a reply from before this ledger: nothing");
 has(vmcBox(3).innerHTML, ["<b>Round 2</b>"], "a reply of this ledger: its round, not \"nothing changed\" for the older reply's number");
+// Another subject was just picked and its round 0 is still being made: an older reply's round isn't there, so
+// nothing is said of it (it read "Round 2: nothing changed since round 1").
+page.vmc.st = { ...st, rounds: [], settled: [] };
+put([{ role: "user", content: "a" }, reply(2, { at: "2026-12-14T20:31:00Z" })]);
+fill();
+check(vmcBox(1).hidden && !vmcBox(1).innerHTML, `a round the ledger doesn't have: ${vmcBox(1).innerHTML}`);
+page.vmc.st = st;
 // Before the ledger is read, a saved reply shows nothing (never another ledger's picture meanwhile); a vmc event's round shows.
 page.vmc.sid = sid; page.vmc.st = null; page.vmc.err = "no route"; // read and failed: nothing asked again
 put([{ role: "user", content: "a" }, reply(3), { role: "user", content: "b" }, reply(4, { _vmc: { round: 4, changes: [{ part: "Cab", words: "moved", asked: true }], views: {} } })]);
@@ -606,6 +627,14 @@ check(!ctx.ctxBreakHTML({ mine: 3000, replies: 5000 }, 32768).includes("Visual m
   hasNot(h, ["Keep a space empty"], "no grid, no button");
   h = page.vmcRailHTML({ ...st, settled: [], rig: { ...st.rig, grid: { origin: [0, 0, 0], cube: 0.25, block: 8, samples: 3 } } }, { sid, on: true });
   has(h, ['data-vmc-act="keep-empty"', "Keep a space empty…"], "a grid: the button");
+  // Settle a part…: the list is written again with what matches (WebKit goes on showing hidden choices).
+  const picks = (find, was) => page.vmcPartOptions(["a#order", "footer#foot", "h1#headline", '<i>"bad"</i>'], find, was);
+  h = picks();
+  safe(h, "settle's parts");
+  check((h.match(/<option/g) || []).length === 4 && h.startsWith('<option value="a#order" selected>') && (h.match(/ selected/g) || []).length === 1, `settle's parts, the first picked: ${h}`);
+  check(picks(" FOOT ", "a#order") === '<option value="footer#foot" selected>footer#foot</option>', `settle's parts for "foot": ${picks(" FOOT ", "a#order")}`);
+  check((picks("e", "h1#headline").match(/<option/g) || []).length === 3 && picks("e", "h1#headline").includes('value="h1#headline" selected'), `the part picked stays picked while it matches: ${picks("e", "h1#headline")}`);
+  check(picks("nothing like it", "a#order") === "", "no part matches: nothing to settle by mistake");
   // Its dialog, and what it asks Chimera for.
   h = page.vmcKeepEmptyHTML(["Fork_L", "Fork_R", '<i>"bad"</i>']);
   safe(h, "the dialog");
@@ -618,5 +647,45 @@ check(!ctx.ctxBreakHTML({ mine: 3000, replies: 5000 }, 32768).includes("Visual m
   check(body({ how: "between", name: "x", a: "Fork_L", b: "Fork_L" }).error === "Pick two different parts.", "one part twice");
 }
 
-console.log(`${checks - fails} of ${checks} checks passed`);
-process.exit(fails ? 1 : 0);
+// What the page does over a while: the rest wait for it.
+(async () => {
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  // A reply that changed nothing: "Picturing…" goes when its snap is over, not when the page has waited long
+  // enough (15 seconds). An earlier answer's snap at the same place in the chat doesn't end it.
+  const box = { q: () => null }, el = { isConnected: true, dataset: { index: "9" }, _m: { role: "assistant", status: "", _session: "c7" }, q: () => box };
+  let snapping = false;
+  const over = () => tell({ type: "vmc", message: 9, gen_id: el._m.gen_id, unchanged: true });
+  answer = (method, url) => {
+    if (!url.endsWith("/vmc")) return { messages: [] };
+    const now = { on: true, subject: "index.html", kind: "page", snapping, rounds: [{ round: 0 }], settled: [] };
+    if (snapping) { snapping = false; over(); } // it ends while the page reads that it's going on
+    return now;
+  };
+  chat.current = "c7"; chat.sess = { id: "c7", loaded: true, vmc: { on: true, subject: "index.html" } }; msgEls = [el];
+  for (const how of ["over before the page listens", "over while the page reads"]) {
+    Object.assign(page.vmc, { sid: "c7", st: answer("GET", "/vmc"), poll: "", stream: null, loading: null }); page.vmc.follow.clear();
+    el._m.gen_id = how;
+    page.vmcReplyEnded(el, el._m, "done");
+    await sleep(5);
+    tell({ type: "state", snapping: false }); tell({ type: "vmc", message: 9, gen_id: "an earlier answer's", unchanged: true });
+    await sleep(60);
+    check(page.vmc.follow.has(el) && /Picturing index\.html/.test(box.innerHTML), `a reply just done: an earlier answer's snap doesn't end it: ${box.innerHTML}`);
+    if (how === "over before the page listens") over(); else { snapping = true; tell({ type: "snapping", message: 9, gen_id: how }); }
+    await sleep(60);
+    check(!page.vmc.follow.has(el) && box.hidden === true && box.innerHTML === "", `${how}, nothing changed: nothing under it: ${box.innerHTML}`);
+  }
+  // A switch that's refused (the folder's visual memory is another chat's) is drawn again as it stands.
+  const rail = els["#rail-vmc"];
+  chat.sess = { id: "c7", loaded: true, vmc: null }; page.vmc.st = null; page.vmc.sid = "";
+  answer = (method) => { if (method === "POST") throw new Error("The visual memory in this chat's folder is another chat's."); return null; };
+  page.railVMC();
+  rail.innerHTML = "as the person left it, ticked";
+  for (const f of listeners.change) f({ target: { id: "rail-vmc-on", checked: true } });
+  await sleep(5);
+  page.railVMC();
+  has(rail.innerHTML, ['id="rail-vmc-on"'], "a switch that was refused");
+  hasNot(rail.innerHTML, ["checked"], "a switch that was refused is off again");
+
+  console.log(`${checks - fails} of ${checks} checks passed`);
+  process.exit(fails ? 1 : 0);
+})();

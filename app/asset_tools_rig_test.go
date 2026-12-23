@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestTheRigHeadComesWithItsTemplate(t *testing.T) {
 		Pose    string `json:"pose_picture"`
 		GPU     bool   `json:"gpu"`
 	}
-	if json.Unmarshal(files["plugin.json"], &m) != nil || m.Version != "0.2.3" || !m.GPU || len(files[m.Pose]) == 0 {
+	if json.Unmarshal(files["plugin.json"], &m) != nil || m.Version != "0.2.4" || !m.GPU || len(files[m.Pose]) == 0 {
 		t.Errorf("plugin.json: %+v", m)
 	}
 	mac, _ := builtinHeads.ReadFile("builtin-heads/hunyuan3d-mac/run.py")
@@ -157,6 +158,43 @@ func TestTheRigHeadComesWithItsTemplate(t *testing.T) {
 	os.WriteFile(filepath.Join(own, "run.py"), []byte("# theirs\n"), 0o644)
 	if cachedHeadSum(own) == before || cachedHeadSum(own) != dirHeadSum(own) {
 		t.Error("the cached sum didn't follow a new file")
+	}
+}
+
+// On a PC Python writes a text file in the PC's own code page, which lacks most letters: a folder of that name in what
+// Blender says mustn't cost the character it has just rigged. (The code page here has none but ASCII's.)
+func TestTheRigHeadsLogTakesAnyLetters(t *testing.T) {
+	py := findPython()
+	if py == "" || runtime.GOOS == "windows" {
+		t.Skip("runs a stand-in Blender with this computer's Python")
+	}
+	dir := t.TempDir()
+	blender := filepath.Join(dir, "blender")
+	os.WriteFile(blender, []byte("#!/bin/sh\nprintf 'PROGRESS 0.500 Rigging\\nSaved Łukasz 日本/\\377.glb\\n'\n"), 0o755)
+	cmd := exec.Command(py, "-B", "-c", "import sys\nsys.path.insert(0, sys.argv[1])\nimport run\nrun.run_blender('job.json', sys.argv[2], (0, 1))", filepath.Join("builtin-heads", "rig-transfer"), dir)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "CHIMERA_BLENDER=" + blender, "LC_ALL=C", "PYTHONUTF8=0", "PYTHONCOERCECLOCALE=0"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "last-rig.log")); string(b) != "Saved Łukasz 日本/\ufffd.glb" {
+		t.Errorf("its log is %q", b)
+	}
+
+	// Nor what the program that cuts the character out says beside its answer.
+	cutter := filepath.Join(dir, "python")
+	os.WriteFile(cutter, []byte("#!/bin/sh\necho 'No model in C:\\Łukasz' >&2\necho '{\"error\": \"nothing is left\"}'\n"), 0o755)
+	cmd = exec.Command(py, "-B", "-c", `
+import os, sys, types
+sys.path.insert(0, sys.argv[1])
+import run
+run.shape3d = lambda: (types.SimpleNamespace(job_env=lambda cache: dict(os.environ, NUMBA_CACHE_DIR=cache)), "")
+run.shape_python = lambda module: sys.argv[2]
+run.probe = lambda: {"have": True}
+print(run.run({"image": {"name": "x.png", "data_base64": "eA=="}}, sys.argv[3])[0]["error"])
+`, filepath.Join("builtin-heads", "rig-transfer"), cutter, dir)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "LC_ALL=C", "PYTHONUTF8=0", "PYTHONCOERCECLOCALE=0"}
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.HasSuffix(string(out), "\nCouldn't use that picture: nothing is left.\n") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -459,8 +497,8 @@ func TestInstallingOnALinuxPC(t *testing.T) {
 	}
 	var ids []string
 	for _, v := range r.app.assetTools.Views() {
-		if v.ID == dustSpec.ID {
-			continue // on Macs only, and there only once it's tried (asset_tools_dust_test.go)
+		if v.ID == dustSpec.ID || v.ID == "edit" || v.ID == "songs" {
+			continue // Dust 3D: on Macs only, once it's tried (asset_tools_dust_test.go), as for changed pictures and songs (asset_tools_songs_test.go)
 		}
 		ids = append(ids, v.ID)
 		if v.Where != "this PC" || v.State == "unsupported" {

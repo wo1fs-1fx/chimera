@@ -144,6 +144,9 @@ type ollamaTag struct {
 		ParameterSize     string `json:"parameter_size"`
 		QuantizationLevel string `json:"quantization_level"`
 	} `json:"details"`
+	// Given for a model that runs on a server elsewhere, a cloud model say: what it's called there, and the server.
+	RemoteModel string `json:"remote_model"`
+	RemoteHost  string `json:"remote_host"`
 }
 
 type ollamaShow struct {

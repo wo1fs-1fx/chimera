@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +17,20 @@ func downloaded(c CatalogItem) ModelInfo {
 		caps = append(caps, "completion")
 	}
 	return ModelInfo{Name: c.Tag, SizeBytes: int64(c.SizeGB * 1e9), ParamsB: c.ParamsB, KV: int(c.KVKB * 1024), Caps: caps, Context: c.CtxK * 1024}
+}
+
+// onlyItsVersion is an Ollama that runs and tells nothing else, for tests that say themselves what it has.
+func onlyItsVersion(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/version" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"version":"0.40.21"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // Somebody who downloads exactly what the Models page recommends, on any computer, has a model for each of the
@@ -43,7 +59,7 @@ func TestTheRecommendedModelsAnswerChimerasSmallQuestions(t *testing.T) {
 		a := &App{dataDir: t.TempDir(), sys: c.sys}
 		a.perf = NewPerfStore(a.dataDir)
 		a.gens = NewGenManager(a)
-		a.ollama = NewOllamaMonitor(a, "http://127.0.0.1:1") // nothing answers there: which model is loaded isn't known
+		a.ollama = NewOllamaMonitor(a, onlyItsVersion(t)) // which model is loaded isn't known there
 		a.docs = &DocStore{app: a}
 		a.engines = NewEngineManager(a, a.dataDir)
 		var names, chats []string

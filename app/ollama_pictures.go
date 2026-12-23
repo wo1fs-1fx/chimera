@@ -114,7 +114,7 @@ func (a *App) picturesRoute(req chatReq) pictureRoute {
 				continue
 			}
 			for _, m := range d.Models {
-				if m.ForChat() && m.HasCap("vision") && m.Fits != "too_big" {
+				if m.ForChat() && autoPick(m) && m.HasCap("vision") && m.Fits != "too_big" {
 					return pictureRoute{sees: true}
 				}
 			}

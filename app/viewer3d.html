@@ -76,12 +76,25 @@ function start() {
 
 const spaced = (name) => name.replace(/([a-z])([A-Z])/g, "$1 $2");
 
+// How far off a box of that size, seen from that side, shows whole: every corner of it inside the frame.
+function whole(size, from) {
+  const side = new THREE.Vector3(0, 1, 0).cross(from).normalize(), up = from.clone().cross(side);
+  const high = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), wide = high * (camera.aspect || 1);
+  let away = 0;
+  for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+    const c = new THREE.Vector3(size.x * x, size.y * y, size.z * z);
+    away = Math.max(away, c.dot(from) + Math.max(Math.abs(c.dot(side)) / wide, Math.abs(c.dot(up)) / high));
+  }
+  return away;
+}
+
 function frame(model, animated) {
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
   const tall = Math.max(size.y, size.x * 0.75, size.z * 0.75) || 1;
-  const away = tall / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (animated ? 1.45 : 1.25);
-  camera.position.copy(centre).add(new THREE.Vector3(0.32, 0.16, 1).normalize().multiplyScalar(away));
+  const from = new THREE.Vector3(0.32, 0.16, 1).normalize();
+  const away = Math.max(tall / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (animated ? 1.45 : 1.25), whole(size, from) * 1.05);
+  camera.position.copy(centre).add(from.multiplyScalar(away));
   camera.near = away / 100;
   camera.far = away * 50;
   camera.updateProjectionMatrix();

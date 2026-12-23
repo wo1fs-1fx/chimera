@@ -57,14 +57,8 @@ func (s *Shelf) loadLocked() {
 		return
 	}
 	s.read = true
-	b, err := os.ReadFile(filepath.Join(s.dir, "shelf.json"))
-	if err != nil {
-		return
-	}
 	var items []shelfItem
-	if err := json.Unmarshal(b, &items); err != nil {
-		return
-	}
+	readKept(filepath.Join(s.dir, "shelf.json"), &items)
 	for _, it := range items {
 		if it.ID != "" && filepath.Base(it.File) == it.File && it.File != "" {
 			s.items = append(s.items, it)

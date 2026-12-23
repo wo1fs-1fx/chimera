@@ -177,6 +177,7 @@ type HelperGet struct {
 	Total  int64   `json:"total"`
 	Rate   float64 `json:"rate,omitempty"` // bytes a second, lately
 	NeedGB float64 `json:"need_gb"`        // the room it takes while it's set up
+	Try    int     `json:"try,omitempty"`  // which one since Chimera started: one that ends at once as the one before did is news too
 }
 
 func (a *App) helperGetView() *HelperGet {
@@ -185,7 +186,7 @@ func (a *App) helperGetView() *HelperGet {
 	g := s.get
 	v := HelperGet{Total: hydraRelease.size()}
 	if g != nil {
-		v.State, v.Error = g.state, g.why
+		v.State, v.Error, v.Try = g.state, g.why, s.tries
 	}
 	if v.State == "running" {
 		v.Doing = g.doing
@@ -219,6 +220,7 @@ func (a *App) getHydra() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.get = &hydraGet{state: "running", doing: "ollama", cancel: cancel}
+	s.tries++
 	go a.runHydraGet(ctx, s.get)
 	return nil
 }

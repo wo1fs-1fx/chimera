@@ -25,7 +25,7 @@ import (
 // Tests have a Trash of their own.
 var putInTrash = systemTrash
 
-const macTrash = "/usr/bin/trash"
+var macTrash = "/usr/bin/trash" // a test has one of its own
 
 var errNoTrash = errors.New("that disk has no Trash, and Chimera deletes nothing for good")
 
@@ -45,18 +45,25 @@ func systemTrash(ctx context.Context, full string) (string, error) {
 func trashOnMac(ctx context.Context, full string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	in, err := holdFolder(filepath.Dir(full)) // Apple's program goes by the path: it has to be right just before
+	if err != nil {
+		return "", err
+	}
+	defer in.close()
 	var out []byte
-	var err error
 	if fileExists(macTrash) {
 		out, err = exec.CommandContext(ctx, macTrash, "-v", "-s", full).Output()
 	} else {
 		out, err = exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", `ObjC.import("Foundation");
 function run(argv) { return String($.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[0]), Ref(), Ref())); }`, full).Output()
 	}
-	if _, e := os.Lstat(full); errors.Is(e, fs.ErrNotExist) {
+	if !in.there(filepath.Base(full)) {
 		return macTrashed(string(out), full), nil
 	}
+	to := macTrashed(string(out), full)
 	switch {
+	case to != "": // something went, and not this: its folder was a link at that moment
+		return "", fmt.Errorf("%w, and what had its name there went into the Trash instead (%s): the person can put it back from there", errElsewhere, tellPath(to))
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case err != nil:
@@ -97,6 +104,11 @@ func trashByRules(full, home, dataHome string, now time.Time) (string, error) {
 	if home == "" {
 		return "", errNoTrash
 	}
+	in, err := holdFolder(filepath.Dir(full))
+	if err != nil {
+		return "", err
+	}
+	defer in.close()
 	came := full
 	put := func(bin, came string) (string, error) {
 		if err := errors.Join(os.MkdirAll(filepath.Join(bin, "files"), 0o700), os.MkdirAll(filepath.Join(bin, "info"), 0o700)); err != nil {
@@ -122,7 +134,7 @@ func trashByRules(full, home, dataHome string, now time.Time) (string, error) {
 			}
 			to := filepath.Join(bin, "files", name)
 			if err == nil {
-				err = putAt(full, to)
+				err = in.put(filepath.Base(full), byPath(filepath.Join(bin, "files")), name)
 			}
 			if errors.Is(err, fs.ErrExist) { // something there that no note tells of
 				os.Remove(info)
@@ -196,7 +208,12 @@ func fromTrash(from, to string) error {
 		}
 		return errors.New("it isn't in the Trash any more")
 	}
-	if err := putAt(from, to); err != nil {
+	out, err := holdFolder(filepath.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer out.close()
+	if err := byPath(filepath.Dir(from)).put(filepath.Base(from), out, filepath.Base(to)); err != nil {
 		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EPERM) {
 			return errTrashShut
 		}

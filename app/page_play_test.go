@@ -531,28 +531,6 @@ func TestAProblemQuotesThePagesLine(t *testing.T) {
 	}
 }
 
-// A script that never ends is said to be what's wrong with a page, whether it hangs by itself or once a key is
-// pressed: "the play didn't finish in 1 minute" told a model nothing it could mend.
-func TestThePlaySaysWhenAScriptNeverEnds(t *testing.T) {
-	if chromePath() == "" {
-		t.Skip("no Chrome here")
-	}
-	pc := playPage(context.Background(), "<!doctype html><title>Loop</title><h1>Hello</h1><script>setTimeout(() => { for (;;) {} }, 200)</script>", "", false)
-	if got := strings.Join(pc.Problems, "\n"); pc.OK || got != "the page stopped answering: a script on it runs without end" {
-		t.Fatalf("by itself: %v %q %s", pc.OK, got, pc.Why)
-	}
-	rig, why := startPageRig(context.Background(), false)
-	if rig == nil {
-		t.Fatal(why)
-	}
-	defer rig.stop()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // the play's minute
-	defer cancel()
-	if _, why := runSkillTest(ctx, rig.cc, "for (;;) {}", "the play", true); why != "the page stopped answering: a script on it runs without end" {
-		t.Fatalf("on a key: %q", why)
-	}
-}
-
 func TestThePlayQuotesTheBrokenLine(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")

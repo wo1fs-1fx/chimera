@@ -7,6 +7,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,8 +53,9 @@ func (a *App) lendingWish() bool {
 	if a.aloneLending.Load() || a.lendSoon.Load() {
 		return true
 	}
-	lending, draining := a.node.Lending()
-	return lending && !draining
+	a.node.mu.Lock()
+	defer a.node.mu.Unlock()
+	return a.node.connecting || a.node.lending && !a.node.draining
 }
 
 // inTheWay is everything that would be cut off if Chimera stopped now. Empty: nothing would. An
@@ -111,7 +113,7 @@ func (a *App) inTheWay() []workItem {
 		add(j.underWay())
 	}
 	if a.comfy.working() > 0 {
-		add("a 3D model is being made")
+		add("a " + a.comfyMaking() + " is being made")
 	}
 	for _, name := range a.assetTools.installing() {
 		add(name + " is being installed")
@@ -197,6 +199,16 @@ func (g *GenManager) writing() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// beingWritten leaves the chat list's light to the chats whose reply is being written now. One that was cut off, as
+// Chimera was killed or the computer lost its power, says so in its file until the chat is opened.
+func (a *App) beingWritten(list []SessionSummary) []SessionSummary {
+	now := append(a.gens.writing(), a.tasks.going()...)
+	for i := range list {
+		list[i].Pending = list[i].Pending && slices.Contains(now, list[i].ID)
+	}
+	return list
 }
 
 // jobsGoing is how many jobs each chat still has on other computers.

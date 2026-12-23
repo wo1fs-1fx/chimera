@@ -33,7 +33,7 @@ func TestWhenAReminderIsDue(t *testing.T) {
 		"": "Say when with at", "5": "Say when with at", "soon": "Say when with at", "25:00": "Say when with at", "17:75": "Say when with at", "13 pm": "Say when with at", "every day at 9:00": "Say when with at", "17:30 and 18:30": "Say when with at", "in 20": "Say when with at", "after lunch": "Say when with at", "when the build is done": "Say when with at",
 		"today at 9:00": "That's past already: it's 2:30 PM now", "2026-12-23 14:00": "That's past already", "2024-01-01": "That's past already", "Feb 30": "There's no such day", "2026-13-40": "There's no such day", "in 500 days": "a year ahead at most", "in 0 minutes": "Say when with at",
 	} {
-		if got, err := parseWhen(s, now); err == nil || !strings.Contains(err.Error(), says) {
+		if got, err := parseWhen(s, now); err == nil || !strings.Contains(err.Error(), says) || strings.HasSuffix(err.Error(), ".") { // (its full stop comes with the rest)
 			t.Errorf("%q: %s, %v; want %s", s, got, err, says)
 		}
 	}

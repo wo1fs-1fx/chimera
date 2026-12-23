@@ -808,6 +808,19 @@ func (a *App) readTop(ctx context.Context, picked []webResult, terms map[string]
 	return out
 }
 
+// webNothingHead starts the line a message goes with when its search gave nothing.
+const webNothingHead = "[Chimera: this message was to be searched for on the web ("
+
+// keepFound is what a message written again keeps of what was found for it, in the docs and on the web: neither is looked
+// in twice. A search that gave nothing is tried again: DuckDuckGo may have turned Chimera away then.
+func (m *SessionMessage) keepFound(kept SessionMessage) {
+	m.DocsLine, m.DocHits, m.WebQueries, m.WebNone = kept.DocsLine, kept.DocHits, kept.WebQueries, kept.WebNone
+	if len(m.WebQueries) > 0 && !slices.ContainsFunc(m.DocHits, func(h DocHit) bool { return h.Collection == "web" }) {
+		before, _, _ := strings.Cut(m.DocsLine, webNothingHead)
+		m.DocsLine, m.WebQueries = strings.TrimSpace(before), nil
+	}
+}
+
 // applyWeb looks at a message in a chat whose Web switch isn't off and, when a small model says it
 // needs the web, searches for it, reads the first results' pages and puts what they say on the
 // history's newest message, kept on the message for later turns. It gives the history and how many
@@ -816,7 +829,7 @@ func (a *App) readTop(ctx context.Context, picked []webResult, terms map[string]
 // kept to this computer stays off the internet too) and web search switched off in Settings go as
 // they are, without a note.
 func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []ChatMessage, req chatReq) ([]ChatMessage, int) {
-	if len(history) == 0 || req.Regenerate && !req.unanswered || req.Offline || !g.app.webOn() {
+	if len(history) == 0 || req.Offline || !g.app.webOn() {
 		return history, 0
 	}
 	sess, err := g.app.sessions.Get(gen.sessionID)
@@ -833,15 +846,16 @@ func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []Ch
 		return history, 0
 	}
 	user := sess.Messages[ui]
-	// Chimera's own message (characters.go), one searched for before, one that called a skill (it
-	// asks for something to be made) and one asking to fix a page Chimera played have nothing to
-	// look up.
-	if user.By != "" || len(user.WebQueries) > 0 || len(user.Skills) > 0 || asksForFix(user.Content) || strings.TrimSpace(user.Content) == "" {
+	// Chimera's own message (characters.go), one searched for before (or looked at, and in need of
+	// nothing), one that called a skill (it asks for something to be made) and one asking to fix a
+	// page Chimera played have nothing to look up.
+	if user.By != "" || len(user.WebQueries) > 0 || user.WebNone || len(user.Skills) > 0 || asksForFix(user.Content) || strings.TrimSpace(user.Content) == "" {
 		return history, 0
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Seeing whether this needs the web…"})
-	queries, _ := g.app.webQueries(ctx, sess.Messages[:ui], user.Content)
+	queries, by := g.app.webQueries(ctx, sess.Messages[:ui], user.Content)
 	if ctx.Err() != nil || len(queries) == 0 {
+		gen.webNone = ctx.Err() == nil && by != "" // kept with the message (saveResult)
 		return history, 0
 	}
 	// Each search's results, first of each, then second of each, and so on, once each.
@@ -892,7 +906,7 @@ func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []Ch
 		}
 		// The model hears that the message needed the web and why nothing came of it, so it
 		// neither answers as if it had looked nor says it has no way to.
-		line := fmt.Sprintf("[Chimera: this message was to be searched for on the web (%s), but %s, so no web results came with it. If the answer depends on current facts, say you couldn't look them up just now.]", quoteList(queries), why)
+		line := fmt.Sprintf(webNothingHead+"%s), but %s, so no web results came with it. If the answer depends on current facts, say you couldn't look them up just now.]", quoteList(queries), why)
 		if keep(line, nil) == nil {
 			history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
 			gen.emit(genEvent{Type: "attached"})

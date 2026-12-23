@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -178,7 +177,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 			if r.play.Load() && r.keep(m) {
 				continue
 			}
-			if l := r.cur.Load(); l != nil {
+			if l := r.cur.Load(); l != nil && !l.debugEvent(r.cc, m) {
 				l.take(m)
 			}
 		}
@@ -195,6 +194,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 			return fail("Chrome didn't do what was asked (" + err.Error() + ")")
 		}
 	}
+	watchScripts(ctx, r.cc)
 	// No downloads: a page's download link, which a test or the play's tap may click, put its
 	// file in the person's Downloads folder (Dec 9). Older Chromes know only Page's.
 	deny := map[string]any{"behavior": "deny"}
@@ -242,11 +242,23 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, tok)
 	log := &pageLog{base: base, folder: logFolder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
 	r.cur.Store(log)
+	stuck := false
 	defer func() {
 		r.cur.Store(nil)
 		_, _ = r.cc.call(ctx, "Page.navigate", map[string]any{"url": "about:blank"})
+		if stuck { // its scripts are off (stopScript): the next page's run again
+			_, _ = r.cc.call(ctx, "Emulation.setScriptExecutionDisabled", map[string]any{"value": false})
+		}
 	}()
 	var problems []string
+	froze := func(where string) {
+		stuck = true
+		s := "script error: a script on it runs without end, so the page froze and nobody can use it"
+		if where != "" {
+			s += ": it was stopped in " + where
+		}
+		problems = append(problems, s)
+	}
 	if r.play.Load() { // the page's documents are asked about from here on (keep)
 		pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
 		if _, err := r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}}); err == nil {
@@ -269,20 +281,40 @@ func (r *pageRig) run(ctx context.Context, html, folder, logFolder, script, scri
 	select {
 	case <-log.loaded:
 	case <-time.After(pageLoadWait):
-		problems = append(problems, fmt.Sprintf("it hadn't finished loading after %s", durWords(pageLoadWait)))
+		if where, is := log.unstick(ctx, r.cc); is {
+			froze(where)
+		} else {
+			problems = append(problems, fmt.Sprintf("it hadn't finished loading after %s", durWords(pageLoadWait)))
+		}
 	case <-ctx.Done():
 		out.Problems = []string{"it ran out of time"}
 		return out
 	}
 	time.Sleep(skillSettle)
-	if stuck(ctx, r.cc) { // its script is let go of, so what's there can be looked at, and not run, which would wait for it in vain
-		_, _ = r.cc.call(ctx, "Runtime.terminateExecution", nil)
-		problems, script = append(problems, errPageStuck.Error()), ""
-	}
-	if script != "" {
-		said, why := runSkillTest(ctx, r.cc, script, scriptName, r.play.Load())
-		out.Said = said
-		if why != "" {
+	if script != "" && !stuck {
+		// One that freezes while it's used never lets the test end: it's asked for a sign of life meanwhile.
+		tctx, cancel := context.WithCancel(ctx)
+		at := make(chan string, 1)
+		go func() {
+			defer close(at)
+			for {
+				select {
+				case <-tctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				if where, is := log.unstick(tctx, r.cc); is {
+					at <- where
+					cancel()
+					return
+				}
+			}
+		}()
+		said, why := runSkillTest(tctx, r.cc, script, scriptName, r.play.Load())
+		cancel()
+		if where, is := <-at; is {
+			froze(where)
+		} else if out.Said = said; why != "" {
 			problems = append(problems, why)
 		}
 		time.Sleep(300 * time.Millisecond)
@@ -459,9 +491,6 @@ func runSkillTest(ctx context.Context, cc *cdpConn, code, name string, gesture b
 	res, err := cc.call(tctx, "Runtime.evaluate", map[string]any{"expression": expr, "awaitPromise": true, "returnByValue": true, "userGesture": gesture})
 	if err != nil {
 		if tctx.Err() != nil {
-			if !errors.Is(ctx.Err(), context.Canceled) && stuck(context.WithoutCancel(ctx), cc) { // since a key or a tap of the test's
-				return "", errPageStuck.Error()
-			}
 			return "", fmt.Sprintf("its test (%s) didn't finish in %s", name, durWords(skillTestTime))
 		}
 		return "", "its test couldn't run (" + err.Error() + ")"

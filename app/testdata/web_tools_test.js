@@ -18,7 +18,7 @@ const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   engineFor: (v) => (v === "engine:big" ? { id: "big" } : undefined), shortModel: (s) => s.replace(/^hf\.co\/[^/]+\//, ""),
   pickedModel: (v = els["#sel-model"].value) => { const d = /^dev:([^:]+):(.+)$/.exec(v); if (d) return { model: d[2], device: d[1], target: d[1] }; const h = /^here:(.+)$/.exec(v); return h ? { model: h[1], here: true } : { model: v }; },
   ollamaThinkLevels: (m) => (m.caps.includes("thinking") ? ["off", "low"] : []), sessFields: (s) => s, loadSessFields: async (id) => { sent.push(["LOAD", id]); },
-  renderCalls: () => { drawn++; }, refreshPickers: () => {},
+  renderCalls: () => { drawn++; }, refreshPickers: () => {}, ollamaModels: () => (ctx.S.ollama.status === "starting" ? ctx.S.ollama.known : ctx.S.ollama.models) || [],
   S: { settings: { web_search: { on: true } }, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "hf.co/x/eyes:12b", caps: ["tools", "vision", "thinking"], think_default: "low" }, { name: "plain<b>:30b", caps: [] }] },
     ollama_tools: { set: 13, names: ["list_files", "read_file", "run_script", "web_search"], tokens: 900, note_tokens: 1500, see_names: ["list_files", "look_at", "run_script", "web_search"], see_tokens: 1000, see_note_tokens: 1700, best: "hf.co/x/eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "hf.co/x/eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
@@ -70,6 +70,10 @@ const box = () => ctx.toolsSwitchHTML();
   pick("here:hf.co/x/eyes:12b");
   const s = ctx.toolsEngine();
   check("one that sees has its own numbers", s.sees && s.name === "eyes:12b" && s.tool_names.includes("look_at") && s.note_tokens === 1700 && s.context === 32768 && s.thinking.join() === "off,low" && s.default_thinking === "low");
+  const o = ctx.S.ollama;
+  ctx.S.ollama = { status: "starting", models: [], known: o.models };
+  check("kept while Chimera's own Ollama is still coming up", box().includes(" checked") && box().includes("eyes:12b can use the tools below.") && ctx.toolsEngine().id === "ollama:hf.co/x/eyes:12b", box());
+  ctx.S.ollama = o;
   ctx.chat.toolsHere = undefined;
   check("a new chat starts as it was last left", ctx.chatTools() === true);
 

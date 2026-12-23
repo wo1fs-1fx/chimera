@@ -1,0 +1,5 @@
+{
+  "reader": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"}},
+  "words": {"class_type": "CLIPTextEncode", "inputs": {"text": "{{words}}", "clip": ["reader", 0]}},
+  "kept": {"class_type": "SaveConditioning", "inputs": {"conditioning": ["words", 0], "filename_prefix": "words/{{prefix}}"}}
+}

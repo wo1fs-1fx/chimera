@@ -226,7 +226,7 @@ func TestAChatWithNothingInOllamaIsToldOfTheEngineHere(t *testing.T) {
 		t.Errorf("with an engine: %q", got)
 	}
 	a.ollama.mu.Lock()
-	a.ollama.state.Status = "running"
+	a.ollama.client, a.ollama.state.Status = NewOllamaClient(onlyItsVersion(t)), "running"
 	a.ollama.mu.Unlock()
 	if got := said(chat); got != "This computer has no chat model that fits. Pick My Big One under the message box: it doesn't need Ollama." {
 		t.Errorf("with an Ollama that has no model: %q", got)

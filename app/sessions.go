@@ -73,6 +73,10 @@ type SessionMessage struct {
 	Rounds   []ToolRound `json:"rounds,omitempty"`
 	RoomLine string      `json:"room_line,omitempty"`
 
+	// On a reply written in place of others (Write again, a message changed): what they had changed in files, which
+	// can still be put back (leftToUndo, engine_tools_files.go). Its Undo shows under this one.
+	Undos []fileChange `json:"undos,omitempty"`
+
 	// On your message, when your notes changed since the model was last told them
 	// (chat_notes.go): the line it went with, sent the same on later turns, and the
 	// notes as the model knew them after it.
@@ -97,6 +101,8 @@ type SessionMessage struct {
 	// WebQueries are the searches made for it (web_chat.go): their results are among DocHits,
 	// collection "web", and their line is in DocsLine.
 	WebQueries []string `json:"web_queries,omitempty"`
+	// WebNone: a small model said it needs nothing from the web, and isn't asked again when it's written again.
+	WebNone bool `json:"web_none,omitempty"`
 	// TimeLine is the date and time it was sent, on this computer (timeLine), sent after its words
 	// in chats that have a start, kept so later turns send it the same.
 	TimeLine string `json:"time_line,omitempty"`
@@ -593,9 +599,7 @@ func (s *SessionStore) groupsPath() string { return filepath.Join(s.dir, "groups
 
 func (s *SessionStore) groupsLocked() []ChatGroup {
 	var gs []ChatGroup
-	if b, err := os.ReadFile(s.groupsPath()); err == nil {
-		_ = json.Unmarshal(b, &gs)
-	}
+	readKept(s.groupsPath(), &gs)
 	if gs == nil {
 		gs = []ChatGroup{}
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,4 +157,17 @@ func TestStyleRoutes(t *testing.T) {
 	if code, b := notesCall(t, srv, "GET", "/api/styles", nil); code != 200 || strings.Contains(string(b), `"rounds":null`) {
 		t.Fatalf("again: %d %s", code, b)
 	}
+}
+
+// Closing a style open large as its note is being typed (testdata/web_styles_test.js, with Node).
+func TestClosingAStyleSavesTheNoteBeingTyped(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node to run the page's code with")
+	}
+	out, err := exec.Command(node, "testdata/web_styles_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	t.Log(strings.TrimSpace(string(out)))
 }

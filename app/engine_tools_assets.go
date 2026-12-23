@@ -661,7 +661,7 @@ func freeAssetPath(root, rel string, taken map[string]bool) string {
 func saveAssetAt(root, rel string, data []byte) (string, error) {
 	if dst, err := saveTarget(root, rel, true); err == nil {
 		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-			return rel, writeSaved(dst, data, 0o644)
+			return rel, writeReal(dst, data, 0o644)
 		}
 	}
 	return saveAsset(root, rel, data)
@@ -670,8 +670,8 @@ func saveAssetAt(root, rel string, data []byte) (string, error) {
 // saveInPlace writes a picture made again over the one before it, unless that has changed since; then it's numbered.
 func saveInPlace(root, rel string, data []byte, was [sha256.Size]byte) (string, error) {
 	if dst, err := saveTarget(root, rel, true); err == nil {
-		if b, err := os.ReadFile(dst); err == nil && sha256.Sum256(b) == was {
-			return rel, writeSaved(dst, data, 0o644)
+		if b, err := readReal(dst); err == nil && sha256.Sum256(b) == was {
+			return rel, writeReal(dst, data, 0o644)
 		}
 	}
 	return saveAssetAt(root, rel, data)

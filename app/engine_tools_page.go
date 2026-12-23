@@ -117,6 +117,9 @@ type pageLog struct {
 	at         string
 	leavingFor bool
 	pressed    bool
+	// A script that runs without end (page_stuck.go): the scripts' addresses, and who waits to hear where it stopped.
+	scripts map[string]string
+	pause   chan json.RawMessage
 }
 
 // heldBack takes the pictures a held page was kept from out of broken (they're kept, not
@@ -485,7 +488,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	}
 	var html []byte
 	if served == nil {
-		if html, err = os.ReadFile(full); err != nil {
+		if html, err = readFile(full); err != nil {
 			return fmt.Sprintf("`%s` can't be read: %v", rel, err), "Couldn't check " + shown, true
 		}
 	}
@@ -572,6 +575,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
 		}
 	}
+	watchScripts(cctx, cc)
 	if err := scr.set(cctx, cc); err != nil {
 		return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true
 	}
@@ -601,6 +605,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return fmt.Sprintf("Chrome couldn't open `%s`: %s.", page, nav.ErrorText), "Couldn't check " + shown, true
 	}
 	loadedIn := ""
+	stuckAt, stuck := "", false // a script of its own runs without end, and where
 	select {
 	case <-log.loaded:
 		if d := time.Since(t0); d < time.Second {
@@ -609,7 +614,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			loadedIn = fmt.Sprintf("it loaded in %.1f s", d.Seconds())
 		}
 	case <-time.After(pageLoadWait):
-		loadedIn = fmt.Sprintf("it still hadn't finished loading after %s (something it loads hangs)", durWords(pageLoadWait))
+		why := "something it loads hangs"
+		if stuckAt, stuck = log.unstick(cctx, cc); stuck {
+			why = "a script of its own never let it"
+		}
+		loadedIn = fmt.Sprintf("it still hadn't finished loading after %s (%s)", durWords(pageLoadWait), why)
 	case <-cctx.Done():
 		if ctx.Err() != nil {
 			return "Stopped.", "Stopped checking " + shown, true
@@ -624,21 +633,12 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 			return "Stopped.", "Stopped checking " + shown, true
 		}
 	}
-	// A script that never ends keeps Chrome from saying anything more of the page. It's stopped, so the rest of the
-	// check can look at it, and said to be what's wrong.
-	if stuck(cctx, cc) {
-		_, _ = cc.call(cctx, "Runtime.terminateExecution", nil)
-		loadedIn = strings.TrimSuffix(loadedIn, " (something it loads hangs)")
-		log.mu.Lock()
-		log.exceptions = append([]string{errPageStuck.Error() + " (Chimera stopped that script)"}, log.exceptions...)
-		log.mu.Unlock()
-	}
-	if ctx.Err() != nil {
-		return "Stopped.", "Stopped checking " + shown, true
+	if !stuck {
+		stuckAt, stuck = log.unstick(cctx, cc)
 	}
 	var told []string
 	done, now := 0, rel // the page it's on: the steps may have taken it to another of the folder's
-	if len(steps) > 0 {
+	if len(steps) > 0 && !stuck {
 		told, done = ts.doSteps(cctx, cc, log, scr, steps, page, rel, nav.FrameID)
 		if ctx.Err() != nil {
 			return "Stopped.", "Stopped checking " + shown, true
@@ -721,7 +721,17 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		ran = fmt.Sprintf("%.1f seconds", wait.Seconds())
 	}
 	fmt.Fprintf(&b, "Opened `%s` in a hidden Chrome on this computer (%s), as the chat shows pages: %s, then it ran for %s.\n", page, scr.words(), loadedIn, ran)
-	if len(steps) > 0 {
+	if stuck {
+		b.WriteString("The page stopped answering: a script on it runs without end, so nobody can use it")
+		if stuckAt != "" {
+			b.WriteString(". Chimera stopped that script in " + stuckAt)
+		}
+		b.WriteString(". Put that right first: the rest of this is the page as it was then, with its scripts off")
+		if len(steps) > 0 {
+			b.WriteString(", and none of the steps was done")
+		}
+		b.WriteString(".\n")
+	} else if len(steps) > 0 {
 		b.WriteString(stepsTold(told, done, len(steps)))
 		if now != rel {
 			fmt.Fprintf(&b, "It's on `%s` now, and that's the page the rest of this is about.\n", now)
@@ -809,7 +819,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		}
 		b.WriteString("Kept from loading: " + why + ". That's Chimera's doing, not the page's; it works as before in the person's own window once they show it.\n")
 	}
-	if len(exceptions)+len(errs)+len(failed) == 0 {
+	if len(exceptions)+len(errs)+len(failed) == 0 && !stuck {
 		b.WriteString("No script errors, console errors or failed loads.\n")
 	}
 	if logs > 0 {
@@ -883,7 +893,10 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 	if unseen > 0 {
 		short += map[bool]string{true: ", but ", false: ", and "}[short == "no errors"] + countOf(unseen, "thing", "things") + " wrong in its 3D scene"
 	}
-	if done < len(steps) {
+	if stuck {
+		problems++
+		short = "a script on it runs without end"
+	} else if done < len(steps) {
 		short += map[bool]string{true: ", and", false: ", but"}[problems > 0] + fmt.Sprintf(" step %d of %d couldn't be done", done+1, len(steps))
 	}
 	if pl != nil {

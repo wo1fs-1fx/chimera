@@ -8,8 +8,11 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -142,7 +145,7 @@ func (p *modelPulls) run() {
 		case stopped:
 			log.Printf("the download of %s was stopped", m.Model)
 		case err != nil:
-			end.Error = sentence(err.Error())
+			end.Error = sentence(pullWords(err))
 			log.Printf("couldn't download %s: %v", m.Model, err)
 		default:
 			log.Printf("Pulled %s", m.Model)
@@ -176,6 +179,28 @@ func (p *modelPulls) pull(m *modelPull) error {
 		}
 	})
 }
+
+// pullWords is why a model's download failed, for the page. Ollama hands on what its own requests ran into, with links
+// several lines long in it: the log has that.
+func pullWords(err error) string {
+	switch s := strings.ToLower(err.Error()); {
+	case errors.As(err, new(*url.Error)), errors.Is(err, io.ErrUnexpectedEOF): // Chimera's request to Ollama
+		return "Ollama stopped in the middle of it. Try again: it goes on from what it has."
+	case strings.Contains(s, "no space left on device"), strings.Contains(s, "not enough space on the disk"):
+		return "The disk is full. Make some room and try again: it goes on from what it has."
+	case strings.HasSuffix(s, "manifest: file does not exist"):
+		return "There's no model of that name to download. Look it up on ollama.com."
+	case pullNoWay.MatchString(s):
+		from := "Ollama's library"
+		if strings.Contains(s, "://huggingface.co") || strings.Contains(s, "://hf.co") {
+			from = "Hugging Face"
+		}
+		return from + " can't be reached from this computer now. Try again once it's on the internet: it goes on from what it has."
+	}
+	return err.Error()
+}
+
+var pullNoWay = regexp.MustCompile(`(dial|read) tcp|tls handshake timeout|timeout exceeded while|: (unexpected )?eof$`)
 
 // follow tells who asked for a download how it goes, to its end: a page from before 1.3.0, left open since, or a
 // script made for one. Today's page has the list.

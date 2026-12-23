@@ -231,6 +231,12 @@ func main() {
 	app.shell, app.resume, app.holdsFolder = line, resume, true
 	app.Start()
 
+	// From before anybody can see that it's there: whoever does may ask it to end.
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	if !signal.Ignored(syscall.SIGHUP) { // else it was started with nohup, to go on when its terminal closes
+		signal.Notify(sig, syscall.SIGHUP)
+	}
 	srv := &http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.Serve(place.ln); err != nil && err != http.ErrServerClosed {
@@ -256,11 +262,6 @@ func main() {
 		}()
 	}
 
-	sig := make(chan os.Signal, 2)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	if !signal.Ignored(syscall.SIGHUP) { // else it was started with nohup, to go on when its terminal closes
-		signal.Notify(sig, syscall.SIGHUP)
-	}
 	select {
 	case <-sig:
 		app.QuitFor("signal")

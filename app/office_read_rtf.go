@@ -59,7 +59,7 @@ func rtfWords(ctx context.Context, full string) (*docText, error) {
 	if st.Size() > docPartMax {
 		return nil, errDocBig
 	}
-	b, err := os.ReadFile(full)
+	b, err := readFile(full)
 	if err != nil {
 		return nil, err
 	}

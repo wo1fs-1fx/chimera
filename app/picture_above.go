@@ -212,6 +212,8 @@ func (g *GenManager) pictureAbove(ctx context.Context, gen *generation, choice *
 		gen.mu.Unlock()
 		choice.why += " " + choice.Name + " can't change a picture, only draw one, so it drew a new one from the picture's words with your change: “" + words + "”."
 		return words + pictureShape(data), nil, nil
+	case choice.use == "edit" && choice.ID == editSpec.Head && earlier != "":
+		return pictureChange(gen, text, earlier), pic, data // picture_change.go
 	}
 	return text, pic, data
 }

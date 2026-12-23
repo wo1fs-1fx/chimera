@@ -188,13 +188,19 @@ func (r *appRun) run(ctx context.Context) appSaid {
 	watch.stop()
 	killGroup(cmd) // what it started ends with it
 	tooBig := mem.stop()
+	halfway := func(why string) appSaid { // it was ended before it could say what it had done
+		if r.a.lasts() {
+			why += " It may have done it, or part of it, before that: look, or ask the person, before you try again."
+		}
+		return appSaid{say: why}
+	}
 	switch {
 	case ctx.Err() != nil:
-		return appSaid{say: "it was stopped."}
+		return halfway("the person stopped it.")
 	case tooBig:
-		return appSaid{say: "it took more memory than this computer has, so Chimera stopped it."}
+		return halfway("it took more memory than this computer has, so Chimera stopped it.")
 	case cctx.Err() != nil:
-		return appSaid{say: fmt.Sprintf("it took longer than %s, so Chimera stopped it.", fmtSecs(limit.Seconds()))}
+		return halfway(fmt.Sprintf("it took longer than %s, so Chimera stopped it.", fmtSecs(limit.Seconds())))
 	case err != nil && sandboxDidNotStart(errs.tail()):
 		return appSaid{say: "its fence couldn't be started on this computer."}
 	}
@@ -883,7 +889,12 @@ func putNew(root, rel, from string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		place, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // never over another file
+		in, err := holdFolder(filepath.Dir(dst))
+		if err != nil {
+			return "", errors.New(osWords(err))
+		}
+		defer in.close()
+		place, err := in.create(filepath.Base(dst), 0o644) // never over another file
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -895,7 +906,7 @@ func putNew(root, rel, from string) (string, error) {
 			err = e
 		}
 		if err != nil {
-			_ = os.Remove(dst)
+			_ = in.remove(filepath.Base(dst))
 			return "", errors.New(osWords(err))
 		}
 		return name, nil

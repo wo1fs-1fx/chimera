@@ -1127,7 +1127,7 @@ func (a *App) serveAttached(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no such file")
 		return
 	}
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		writeErr(w, 404, "that file isn't in the chat's folder any more")
 		return

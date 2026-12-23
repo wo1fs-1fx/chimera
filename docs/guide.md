@@ -101,7 +101,7 @@ Download the file for your system from the [latest release](https://github.com/w
 - **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
-Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload.
+Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload. With three or more Chimera windows in one browser, a reply is written out in the one you're at; the others show it once it's done.
 
 #### Ollama, inside Chimera
 
@@ -385,7 +385,7 @@ There are two ways to get one: with a click, or with a server program you run yo
 
 **A model that isn't in the list.** Below the cards, paste the address of its page on Hugging Face. Chimera reads the first few megabytes and shows a card that says how it would do on this computer, with a choice of its builds, before anything big is downloaded. A page that wants you to sign in doesn't work: download its files yourself and add them. A model file you have already (`.gguf`) works too: it's used where it is, never copied or changed, and **Remove** only takes it off Chimera's list.
 
-**What it takes.** A big model gets up to half of the computer's memory, so everything else goes on as before; on a PC the graphics card's memory comes on top. It needs a Mac with Apple silicon and macOS 15 or newer, or a PC with Windows or Linux. A model that would be too slow here says so on its card.
+**What it takes.** A big model gets up to half of the computer's memory, so everything else goes on as before; on a PC the graphics card's memory comes on top. One nobody is using stops by itself after a while, and at once when a model in Ollama that you pick has no room beside it. It needs a Mac with Apple silicon and macOS 15 or newer, or a PC with Windows or Linux. A model that would be too slow here says so on its card.
 
 ### With a server of your own
 
@@ -647,7 +647,7 @@ Their touch, fold and sound code is `duo.js`, which Chimera puts in the chat's f
 |---|---|
 | `dark-ui` | A dark style kit: colours, buttons, menus, a dialog, a game HUD |
 
-- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built, and each is tested again on your computer shortly after Chimera starts. Testing needs Google Chrome, Chromium or Edge; a Mac without one gets a browser for it on **Models → Browse**, under **Picture and 3D tools**.
+- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built. On your computer, a skill is tested once when it's new and again whenever it has changed. Testing needs Google Chrome, Chromium or Edge; a Mac without one gets a browser for it on **Models → Browse**, under **Picture and 3D tools**.
 - **Only when you ask.** A skill goes with a message only when you call it by name, so a template never changes what you asked for behind your back. When your words fit one ("make a platformer", "a landing page for my bakery"), Chimera suggests it under the message box: **Start from /platformer?** adds it, and **×** leaves it out for that message. Engines like DeepSeek get the list of skills when a chat starts, and read one when you ask for it.
 - **Or picked for you.** **Settings → Chats → Pick skills by themselves** brings back the way it was before 1.1.0: when a message to one of your Ollama models (or another computer's) points at a skill, that model decides whether the skill fits, and if it does, the skill's notes and template go with your message; new engine chats are told to use a skill whenever one fits. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one.
 - **What went with it.** A line under your message says which skill went with it, and **Session → Files it's seen** lists it. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why.
@@ -947,8 +947,8 @@ From 1.3.0 on, the computer that hosts your network can put a newer Chimera on t
    On Linux it's `~/chimera/chimera --add-update` and the file. You can give it on any computer of the network: the host fetches it from there.
 
 2. **Press Update all.** The host's **Network** page now says **A newer Chimera is ready.** You can also press the small **Update** beside a single computer. On any other computer, its own page offers it for that one.
-3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
-4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
+3. **Each computer does the rest by itself.** It fetches the build for its own system from the host, checks it, and waits until nothing there would be cut off: a reply being written, a step it's running for the pool, a download, words you're typing in an open box. Meanwhile it goes on lending; it stops only just before it restarts, and what waits for it is answered once it's back. Its row says how far it is and what it's waiting for, and **Cancel** calls it off. A computer that's off or asleep gets it when it's back. The host goes last.
+4. **It starts again on its own**, with the window, the chat you had open and what you had typed as they were, and lending if it was lending. Open Chimera yourself in that moment, and it shows the new one as soon as that's up. If the new Chimera doesn't start properly, that computer goes back to the one it had, and its row says so, also when it was switched off in the middle. After three times back, only that computer itself can try again.
 
 A Chimera only takes updates signed with the update key it was built with, wherever they come from: a file that was changed on the way, or one from somebody else, is refused. **Settings → Advanced → Take updates from my network** switches updates off for one computer.
 
@@ -956,7 +956,9 @@ On a Mac, macOS asks again after an update whether Chimera may read an external 
 
 ### By hand
 
-Opening a newer Chimera replaces the older one that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3.0, since it can't take updates yet: its row says to update it by hand once. Start with the host, because that's where work is matched to computers.
+Opening a newer Chimera replaces the older one that's still running. That's how a computer that runs 1.2.0 or older gets its first 1.3.0, since it can't take updates yet: its row says to update it by hand once. Start with the host, because that's where work is matched to computers. If the older one is in the middle of something, the new one asks: it waits, or you pick **Switch Now** or **Keep the Old One**.
+
+To go back to 1.2.0, quit Chimera first, then open the older one. Your chats and settings are all there. Going on in 1.3.0 after that, you're asked again for what you had allowed a chat to do.
 
 To check that it worked, look beside the logo at the top left. It shows the version, and resting the pointer on it (or the bottom of **Settings**) shows when that build was made, so two builds of one version can be told apart.
 

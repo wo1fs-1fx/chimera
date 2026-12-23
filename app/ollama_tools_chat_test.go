@@ -141,6 +141,74 @@ func TestStoppingAReplyWithTools(t *testing.T) {
 	}
 }
 
+// Stopped while a tool changes things, that call is kept too: what it had done stays, with its Undo, and the model reads
+// it on the next turn. One that had done nothing yet isn't.
+func TestStoppingAReplyInTheMiddleOfAChange(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"a.txt": "a", "b.txt": "b"})
+	if err := os.WriteFile(filepath.Join(folder, "big.bin"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(folder, "big.bin"), 6<<30); err != nil { // takes no room, and seconds to zip
+		t.Fatal(err)
+	}
+	there := func(name string) bool { _, err := os.Lstat(filepath.Join(folder, name)); return err == nil }
+	stopped := func(tool, args string, when func() bool) (*Session, SessionMessage) {
+		t.Helper()
+		o.next(callsTool(tool, args), toolsSay("Done."))
+		gen, err := a.gens.Start(chatReq{Message: "Go on", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the middle of "+tool, func() bool {
+			gen.mu.Lock()
+			q := gen.ask
+			gen.mu.Unlock()
+			if q != nil {
+				_ = gen.answer(q.ask.ID, AskAnswer{Yes: true})
+			}
+			return when()
+		})
+		if err := a.gens.Cancel(gen.id); err != nil {
+			t.Fatal(err)
+		}
+		waitSaved(t, a, gen)
+		s, _ := a.sessions.Get(gen.sessionID)
+		return s, s.Messages[1]
+	}
+	sess, r := stopped("organize_files", `{"changes":[{"do":"move","path":"*.txt","to":"words/"},{"do":"zip","path":"big.bin","to":"big.zip"}]}`,
+		func() bool { return there("words/a.txt") && there("words/b.txt") })
+	if r.Status != "cancelled" || len(r.Rounds) != 1 || len(r.Rounds[0].Calls) != 1 || there("big.zip") {
+		t.Fatalf("files: %s", mustJSON(r))
+	}
+	if c := r.Rounds[0].Calls[0]; c.Undo == "" || c.Shown != "Moved 2, then you stopped it" || !strings.HasPrefix(c.Result, "The person stopped it. Done before that: moved 2.") {
+		t.Errorf("files: %s", mustJSON(c))
+	}
+	o.next(toolsSay("You stopped it."))
+	gen, err := a.gens.Start(chatReq{SessionID: sess.ID, Message: "What happened?", Model: "tiny:4b", Here: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if reqs, _, _ := o.got(); len(reqs) != 1 || !strings.Contains(mustJSON(reqs[0]), "The person stopped it. Done before that: moved 2.") {
+		t.Errorf("the next turn wasn't told: %s", shortened1500(mustJSON(reqs)))
+	}
+	if canFence() {
+		_, r = stopped("run_command", `{"command":"touch made.txt; echo half; sleep 60"}`, func() bool { return there("made.txt") })
+		if len(r.Rounds) != 1 || len(r.Rounds[0].Calls) != 1 {
+			t.Fatalf("a command: %s", mustJSON(r))
+		}
+		if c := r.Rounds[0].Calls[0]; !c.Error || !strings.HasSuffix(c.Shown, "`: you stopped it; added `made.txt`") || !strings.HasPrefix(c.Result, "The person stopped it after ") || !strings.Contains(c.Result, "half") {
+			t.Errorf("a command: %s", mustJSON(c))
+		}
+	}
+	part := func() bool { m, _ := filepath.Glob(filepath.Join(folder, ".big.zip.*")); return len(m) > 0 }
+	if _, r = stopped("organize_files", `{"changes":[{"do":"zip","path":"big.bin","to":"big.zip"}]}`, part); len(r.Rounds) != 0 || part() || there("big.zip") {
+		t.Errorf("one that had done nothing: %s", mustJSON(r.Rounds))
+	}
+}
+
 // With tools on, files of every kind can go with a message: they're copied into the chat's folder, and the model is
 // told what they are and that read_file opens them. Without, only pictures can, as before.
 func TestFilesGoWithAMessageToAModelWithTools(t *testing.T) {

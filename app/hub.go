@@ -15,7 +15,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -62,6 +61,7 @@ type hubDevice struct {
 	online      bool
 	lending     bool
 	draining    bool
+	lendsSoon   bool // it lends again in a moment (heartbeatReq.LendsSoon)
 	slots       int
 	ollamaOK    bool
 	ollamaVer   string
@@ -321,9 +321,7 @@ func NewHub(path string, port int) *Hub {
 		waiters: map[string]*waiter{},
 	}
 	h.addrsHere = func() []HubAddr { return hubAddrsHere(h.port) }
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &h.st)
-	}
+	readOrLast(path, &h.st)
 	if h.st.HubID == "" {
 		h.st.HubID = randomID(6)
 		h.st.Invite = randomInvite()
@@ -736,6 +734,9 @@ type heartbeatReq struct {
 	Cable []CableLink `json:"cable,omitempty"`
 	Pairs []PairView  `json:"pairs,omitempty"`
 	Load  *Load       `json:"load,omitempty"` // how hard it's working now (load.go)
+	// It doesn't lend just now, for an update of its Chimera or because it has only started, and does again
+	// by itself: steps wait for it (backSoonLocked).
+	LendsSoon bool `json:"lends_soon,omitempty"`
 
 	updateBeat // how an update of its Chimera goes (update_hub.go)
 }
@@ -755,7 +756,7 @@ func (h *Hub) handleHeartbeat(w http.ResponseWriter, r *http.Request, d *hubDevi
 		d.lastWork = time.Now()
 	}
 	d.lending = hb.Lending
-	d.draining = hb.Draining
+	d.draining, d.lendsSoon = hb.Draining, hb.LendsSoon
 	d.slots = clampInt(hb.Slots, 1, 8)
 	d.ollamaOK = hb.OllamaOK
 	d.ollamaVer = hb.OllamaVersion
@@ -1092,8 +1093,9 @@ func modelOK(m ModelInfo, st *hubStep) bool {
 
 // autoPick says whether the hub may choose model m itself, for a step that doesn't
 // name a model (Best available, Largest, Fastest, a long task's step): not an engine
-// its computer lends by name only (engines.json "by_name_only"). A step that names
-// it still runs on it.
+// its computer lends by name only (engines.json "by_name_only"), nor a model that
+// Ollama has run somewhere else (ModelInfo.Remote). A step that names it still runs
+// on it. What Chimera picks on this computer goes by it as well.
 func autoPick(m ModelInfo) bool { return !m.ByNameOnly }
 
 // engineTakes says whether model m can take step st as far as being an engine
@@ -1179,7 +1181,7 @@ func (h *Hub) fits(d *hubDevice, st *hubStep) (model string, score float64, ok b
 	// choice, the one that answers soonest first. Without it, Prefer decides.
 	if st.PreferModel != "" {
 		for _, m := range d.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && d.usable(m) && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && d.usable(m) && modelOK(m, st) {
 				return m.Name, preferredScore - slowedBy(eta(m), away), true
 			}
 		}
@@ -1243,7 +1245,7 @@ func (h *Hub) helperFreeLocked(st *hubStep, except *hubDevice) bool {
 			continue
 		}
 		for _, m := range o.models {
-			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && o.usable(m) && modelOK(m, st) {
+			if normModel(m.Name) == normModel(st.PreferModel) && m.CanChat() && autoPick(m) && o.usable(m) && modelOK(m, st) {
 				return true
 			}
 		}
@@ -1704,7 +1706,8 @@ type submitReq struct {
 	// memory beside its next 3D job (assets_check.go). Older workers keep their 15 minutes.
 	KeepAlive string `json:"keep_alive,omitempty"`
 
-	again bool // a long task's that was lost with its host once already (runPrompt)
+	again   bool // a long task's that was lost with its host once already (runPrompt)
+	offline bool // a chat's sent Offline (runLocalPrompt)
 }
 
 // chimeraCan is what this build's workers do that older ones don't, so the hub can say
@@ -1811,7 +1814,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		writeErr(w, 402, "You're out of credits. Lend your GPU to earn more, or switch on \"Only my devices\" to use your own for free.")
 		return
 	}
-	if msg := h.runnableLocked(st); msg != "" {
+	if msg := h.runnableLocked(st); msg != "" && !h.awayLocked(st) {
 		demand(demandEvent{Model: model, Caps: req.NeedCaps, Unmet: true, Wait: -1})
 		writeErr(w, 409, msg)
 		return
@@ -2259,7 +2262,7 @@ func (h *Hub) monitor() {
 					h.requeueLocked(st, d.Name+" stopped responding", true)
 				}
 			case "queued":
-				if h.possibleLocked(st) {
+				if h.possibleLocked(st) || h.backSoonLocked(st) {
 					st.unrunnable = time.Time{}
 				} else if st.unrunnable.IsZero() {
 					st.unrunnable = now

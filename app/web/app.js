@@ -284,6 +284,8 @@ function ollamaWords() {
 const dlSize = (n) => n >= 999.5e6 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 // Whether something that needs Ollama can go ahead: it's up, or Chimera starts it for that.
 const ollamaReady = () => !!S && (S.ollama.status === "running" || !!S.ollama.can_start && S.ollama.status !== "installing");
+// The folder the models are in, set in Ollama's own app, isn't there: its drive isn't plugged in.
+const ollamaAway = (o) => o.away ? `The folder your models are in isn't there now (${o.away}). They're back once its drive is plugged in.` : "";
 // Its download's Stop, and the button that has it downloaded after all.
 const OLLAMA_STOP = `<button class="btn small" data-act="stop-ollama-download">Stop</button>`;
 const OLLAMA_GET = `<button class="btn primary small" data-act="open-ollama">Get Ollama</button>`;
@@ -294,7 +296,7 @@ function renderOllama() {
   switch (o.status) {
     case "running":
       status = `<span class="led ice"></span><span>Running, version ${esc(o.version || "?")}</span>`;
-      sub = o.models.length ? `${plural(o.models.length, "model")} downloaded` : "No models downloaded yet";
+      sub = ollamaAway(o) || (o.models.length ? `${plural(o.models.length, "model")} downloaded` : "No models downloaded yet");
       break;
     case "starting":
       status = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>`;
@@ -316,8 +318,8 @@ function renderOllama() {
         break;
       }
       status = `<span class="led brick"></span><span>Not installed</span>`;
-      sub = S.settings.auto_start_ollama ? "Install Ollama, open it once, then come back." : "Install Ollama, or switch on Chimera's own in Settings (Advanced).";
-      buttons = `<a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
+      sub = o.error ? `${o.error}.` : S.settings.auto_start_ollama ? "Install Ollama, open it once, then come back." : "Install Ollama, or switch on Chimera's own in Settings (Advanced).";
+      buttons = o.error ? "" : `<a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
       break;
     default:
       status = `<span class="led off"></span><span>Checking…</span>`;
@@ -703,12 +705,12 @@ function renderOwned() {
     for (const m of ms) {
       const caps = m.caps || [];
       const kind = isHelper(m) ? "Hydra 1.0: plans and reviews long tasks"
-        : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat"].filter(Boolean).join(", ")
+        : canChat(m) ? [m.param_size, caps.includes("vision") ? "chat, sees pictures" : "chat", m.remote ? `runs on ${m.remote}` : ""].filter(Boolean).join(", ")
           : caps.includes("embedding") ? "for search (embeddings)" : "not a chat model";
       const busy = removing.has(m.name);
       rows.push(`<div class="own"><span class="led ${m.loaded ? "ice" : "off"}" title="${m.loaded ? "In memory now" : "On disk"}"></span><div class="own-main"><b>${esc(m.name)}</b><span class="sub">${esc(kind)}${m.loaded ? " · in memory" : ""}</span></div><span class="own-size">${fmtGB(m.size)}</span><span class="own-act"><button type="button" class="btn small quiet remove" data-remove="${esc(m.name)}" ${busy ? "disabled" : ""}>${busy ? "Removing…" : "Remove"}</button></span></div>`);
     }
-    if (!ms.length) rows.push(`<p class="blank">No Ollama models yet. Find one in Browse.</p>`);
+    if (o.away || !ms.length) rows.push(`<p class="blank">${esc(ollamaAway(o)) || "No Ollama models yet. Find one in Browse."}</p>`);
     note = `${plural(ms.length, "Ollama model")}, ${fmtGB(ms.reduce((n, m) => n + (m.size || 0), 0))} on disk`;
   }
   setText($("#owned-note"), engs.length ? `${plural(engs.length, "engine")}${note ? `, ${note}` : ""}` : note);
@@ -982,8 +984,9 @@ function renderInstalled() {
     const bits = [];
     if (chatty) {
       if (isHelper(m)) bits.push("the network's helper: plans long tasks, reviews them, picks Heads");
-      bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
-      if (m.ctx_max) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
+      if (m.remote) bits.push(`runs on <b>${esc(m.remote)}</b>, not on this computer`);
+      else bits.push(`needs about <b>${gb(m.need_gb)}</b>`);
+      if (m.ctx_max && !m.remote) bits.push(`up to <b>${ctxWord(m.ctx_max)}</b> context here`);
       if (m.tok_s) bits.push(`<b>${Math.round(m.tok_s)}</b> tokens/s measured`);
       else if (m.est_tok_s) bits.push(`about ${Math.round(m.est_tok_s)} tokens/s (estimate)`);
     } else bits.push(esc(fmtGB(m.size)), "not a chat model");
@@ -1364,12 +1367,15 @@ async function saveSetting(el) {
   if (el.dataset.type === "int0") v = parseInt(v, 10) || 0;
   if (el.dataset.type === "float") v = Math.max(0, parseFloat(v) || 0);
   try {
-    await api("POST", "/api/settings", { [key]: v });
+    const now = await api("POST", "/api/settings", { [key]: v }); // as it's kept: a name without its spaces, a limit that can't be under 0
     toast("Saved");
+    if (S && now) S.settings = now;
   } catch (e) {
     toast(e.message, true);
-    if (S) renderSettings();
   }
+  if (!S) return;
+  renderSettings();
+  if (document.activeElement === el) el.addEventListener("blur", () => S && renderSettings(), { once: true }); // the box you're still in is left alone until then
 }
 
 // ---------- setup and joining ----------
@@ -1383,6 +1389,7 @@ function renderSetupGate() {
   else if (o.status === "running") line = `<span class="led ice"></span><span>Ollama is running with ${plural(o.models.length, "model")}.</span>`;
   else if (ollamaWords()) line = `<span class="led amber pulse"></span><span>${ollamaWords()}</span>${o.getting && o.getting.what === "download" ? OLLAMA_STOP : ""}`;
   else if (o.status === "missing" && o.get_bytes) line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : `Chimera runs your models with Ollama, and can get it for you: ${dlSize(o.get_bytes)}, once.`}</span>${OLLAMA_GET}`;
+  else if (o.status === "missing" && o.error) line = `<span class="led brick"></span><span>${esc(o.error)}.</span>`; // this Mac is too old for it
   else if (o.status === "missing") line = `<span class="led brick"></span><span>Ollama isn't installed. You'll need it to lend your GPU.</span><a class="btn small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama</a>`;
   else line = `<span class="led brick"></span><span>${o.error ? `${esc(o.error)}.` : "Ollama isn't running. You'll need it to lend your GPU."}</span><button class="btn small" data-act="open-ollama">${o.can_start ? "Start" : "Open"} Ollama</button>`;
   setHTML($("#su-ollama"), line);
@@ -1640,7 +1647,7 @@ let edit3d = null; // the model open in the editor: { id, box, studio, name, cha
 const edit3dOK = () => !!(S && S.edit3d && S.edit3d.ok) && !document.documentElement.classList.contains("remote");
 const edit3dShown = () => edit3dOK() || (typeof canGetEdit === "function" && canGetEdit()); // with no Chimera3D yet, Edit leads to its Install (asset-tools.js)
 async function openEdit3D(what) { // what: { chat, file } a reply's model, { chat, path } one in its folder, { shelf }
-  if (edit3d && !closeEdit3D()) return;
+  if (edit3d && !closeEdit3D(true)) return;
   if (!edit3dOK()) { getEdit(); return; }
   const box = document.createElement("div");
   box.className = "overlay edit3d-view";
@@ -1657,13 +1664,19 @@ async function openEdit3D(what) { // what: { chat, file } a reply's model, { cha
   const me = edit3d;
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-e3]");
-    if (b && b.dataset.e3 === "close") closeEdit3D();
+    if (b && b.dataset.e3 === "close") closeEdit3D(true);
     else if (b && b.dataset.e3 === "putback") putBackEdit3D();
     else if (b && b.dataset.e3 === "force") edit3dSaved(b.dataset.path || "", true);
   });
   let r;
-  try { r = await api("POST", "/api/edit3d/open", what); }
-  catch (e) {
+  try {
+    r = await api("POST", "/api/edit3d/open", what);
+    if (r.unsaved) { // in another window: the Studio shows one model at a time
+      if (edit3d !== me) return;
+      if (!confirm(`${r.unsaved} is being edited in another window, with changes that aren't saved. Open this one instead? The changes to ${r.unsaved} are lost.`)) { closeEdit3D(); return; }
+      r = await api("POST", "/api/edit3d/open", { ...what, force: true });
+    }
+  } catch (e) {
     if (edit3d !== me) return;
     $(".dialog-title", box).textContent = "Couldn't open it";
     $(".e3-frame", box).innerHTML = `<p class="err">${esc(e.message)}</p>`;
@@ -1774,11 +1787,12 @@ async function putBackEdit3D() {
   } catch (e) { edit3dStatus(e.message, true); }
   finally { me.busy = false; }
 }
-// Closing asks first when the editor holds changes not saved there.
-function closeEdit3D() {
+// Closing it from the page asks first when the editor holds changes not saved there. As Chimera quits, its window
+// closes it with a bare closeEdit3D(): the person was asked about those changes then, and nobody waits for more.
+function closeEdit3D(ask) {
   const me = edit3d;
   if (!me) return true;
-  if (me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
+  if (ask && me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
   if (me.id) api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/close`).catch(() => {});
   me.box.remove();
   edit3d = null;
@@ -1791,11 +1805,14 @@ window.addEventListener("message", (e) => {
   if (!f || e.source !== f.contentWindow) return;
   if (d.type === "ready" || d.type === "changed") {
     edit3d.dirty = !!(d.doc && d.doc.dirty);
-    if (d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    const file = d.doc && (d.doc.source || d.doc.scene), other = !!file && !file.includes(edit3d.id); // (this edit's copies are in a folder of that name)
+    if (other) edit3dStatus(`The editor shows ${d.doc.name} now: another window opened it, or its own Open. To go on with ${edit3d.name}, press Done and open it again.`, true);
+    else if (edit3d.other || d.type === "ready" && !$(".e3-status", edit3d.box).textContent) edit3dStatus("Ready.");
+    edit3d.other = other;
   } else if (d.type === "saved") edit3dSaved(typeof d.path === "string" ? d.path : "");
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(); }
+  if (e.key === "Escape" && edit3d && !document.fullscreenElement && !$("#menu")) { e.preventDefault(); closeEdit3D(true); }
 });
 window.addEventListener("beforeunload", (e) => { if (edit3d && edit3d.dirty) { e.preventDefault(); e.returnValue = ""; } });
 // The window going (closed, reloaded) closes its edit, so the Studio stops once no edit is open.
@@ -1995,7 +2012,11 @@ async function droppedFiles(dt) {
       for (const c of batch) await walk(c, `${prefix}${en.name}/`);
     }
   };
-  for (const en of entries) await walk(en, "");
+  // One that isn't in a folder is taken as it came: WebKit has no file behind the entry of a picture dragged out of a page.
+  for (const [i, en] of entries.entries()) {
+    if (en.isFile && plain.length === entries.length) out.push(plain[i]);
+    else await walk(en, "");
+  }
   if (out.length > ATTACH_MAX) throw new Error(`That's over ${fmtNum(ATTACH_MAX)} files: attach a smaller folder.`);
   return out;
 }
@@ -2476,7 +2497,9 @@ function mdInline(t) {
   const link = (url, words) => `\u0002${links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${words}`) - 1}\u0002`;
   t = t.replace(/\[([^\]\n]+)\]\(((?:https?:|mailto:)(?:[^\s()]|\([^\s()]*\))+|(?:https?:|mailto:)[^)\s]+)\)|(^|[\s(*])(https?:\/\/[^\s<]+)/g, (all, words, to, b, rest) => {
     if (words) return `${link(to, "")}${words}</a>`;
-    const said = unesc(rest), url = (MD_URL.exec(said) || [""])[0];
+    const said = unesc(rest);
+    let url = (MD_URL.exec(said) || [""])[0];
+    while (url && said[url.length] === "]" && url.split("[").length > url.split("]").length) url += "]"; // one it opened itself: docs/[id]
     return url ? `${b}${link(esc(url), esc(url))}</a>${esc(said.slice(url.length))}` : all;
   });
   t = t.replace(/\*\*(?!\*)([^*\n]+|[^\s*](?:[^*\n]|\*(?!\*))*?[^\s*])\*\*/g, "<strong>$1</strong>").replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, "$1<strong>$2</strong>");
@@ -3374,7 +3397,7 @@ function fillThinking(el, m) {
   } else {
     if (live && answering && !m._answerAt) m._answerAt = Date.now();
     const secs = m.think_s || (m._thinkStart && m._answerAt ? (m._answerAt - m._thinkStart) / 1000 : 0);
-    $(".think-title", det).textContent = secs >= 1 ? `Thought for ${fmtDur(secs)}` : secs ? "Thought for a moment" : "Thinking";
+    $(".think-title", det).textContent = secs >= 1 ? `Thought for ${fmtDur(secs)}` : secs ? "Thought for a moment" : "Thought";
     $(".think-time", det).textContent = whole && m.tokens ? `${fmtNum(m.tokens)} tokens in total` : `about ${fmtNum(Math.round(m.thinking.length / 4))} tokens`;
     if (det._mine === undefined) det.open = false;
   }
@@ -3882,8 +3905,8 @@ function fillAssistant(el, m) {
   holdCode(body, kept);
   citeChips(el, body, m.content || "");
   fillDocsCited(el, m);
-  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(m._runner || "Sending…") + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
-  else meta.textContent = live ? (m._runner || "Sending…") : metaText(m);
+  if (live && (m._assets || m._jobs)) meta.innerHTML = esc(runnerLine(m)) + [m._assets && esc(m._assets), m._jobs && jobsLineHTML(m)].filter(Boolean).map((s) => `<span class="assets-line">${s}</span>`).join("");
+  else meta.textContent = live ? runnerLine(m) : metaText(m);
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
@@ -3955,6 +3978,7 @@ const changedSince = (m) => (m.as_written ? " · you've changed its code since" 
 // planPhase is what a task's card says beside its title: how it's going, and once it's over what it took.
 function planPhase(m) {
   const t = m.task || {}, over = m.status !== "pending", tokens = t.tokens || m.tokens;
+  if (!over && m._says) return m._says;
   const took = over ? (Date.parse(t.finished) - Date.parse(t.started)) / 1000 : 0;
   return phaseText(t, !over) + changedSince(m) + (took >= 1 ? ` · ${fmtDur(took)}` : "") + (over && tokens ? ` · ${fmtNum(tokens)} tokens in total` : "");
 }
@@ -4467,7 +4491,7 @@ function fillPageCheck(el, m) {
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
   }
   if (m.as_written) {
-    const told = box.lastElementChild, btn = $(".btn", told), was = `<span class="pt-what">That was before you changed its code.</span>`;
+    const told = box.lastElementChild, btn = $('[data-msg-act="fixpage"]', told), was = `<span class="pt-what">That was before you changed its code.</span>`;
     if (btn) btn.insertAdjacentHTML("beforebegin", was); else told.insertAdjacentHTML("beforeend", was);
   }
 }
@@ -4489,6 +4513,7 @@ function liveMessage(el) {
             if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
           }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
+          if (ev.undos) m.undos = ev.undos; // what the reply it's written in place of did to your files (files.js)
           break;
         case "note": m.note = ev.reason; break;
         case "queued": m._runner = m.plugin ? "Waiting for a computer with that Head…" : "Waiting for a free device…"; break;
@@ -4592,7 +4617,8 @@ function liveTask(el) {
     on(ev) {
       switch (ev.type) {
         case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = live.shown = ev.session_id; m.content = ""; break;
-        case "task": m.task = ev.task; break;
+        case "task": m.task = ev.task; m._says = ""; break;
+        case "status": if (!ev.ask) m._says = ev.reason || ""; break; // what it waits for, or that another window follows it
         case "delta": m.content += ev.content || ""; break;
         case "replay": m.content = ev.content || ""; break;
         case "done": m.task = ev.task || m.task; m.status = ""; break;
@@ -6477,7 +6503,9 @@ function vmcShow(sid) {
   if (st && (st.snapping || [...vmc.follow.values()].some((f) => f.sid === sid))) vmcPoll(sid);
 }
 function vmcRefill() {
+  const place = livePlace($("#messages")); // a chat opened at its end stays there as its rounds come in
   for (const el of $$("#messages .msg.assistant")) if (el._m) fillVMC(el, el._m);
+  place();
 }
 // Under a reply: the round it became, or "Picturing…" while it's pictured. Nothing in a chat with it off.
 function fillVMC(el, m) {
@@ -6488,7 +6516,7 @@ function fillVMC(el, m) {
   if (vmcIsOn(sid) && m.status !== "pending") {
     const st = vmcState(sid), n = vmcInt(m.vmc_round || (m._vmc && m._vmc.round));
     if (n && !st && !vmc.loading && !(vmc.sid === sid && vmc.err)) loadVMC(sid); // drawn once it's read: never another ledger's picture meanwhile
-    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) : m._vmc)) {
+    if (n && (st ? vmcOfLedger(st, m, Number(el.dataset && el.dataset.index)) && (vmcRoundIn(st, n) || m._vmc) : m._vmc)) { // a round it doesn't have (a new one is being begun) says nothing
       if (vmcShownBefore(el, n, st)) html = vmcSameHTML(n);
       else {
         const r = vmcRoundFor(st, n, m._vmc);
@@ -6517,7 +6545,7 @@ function vmcReplyEnded(el, m, type) {
   if (sid && chat.vmcPendingFor === sid) { chat.vmcPendingFor = ""; vmcSwitch(sid, true); return; }
   if (!vmcEnds(type) || !sid || !vmcIsOn(sid) || vmcInt(m.vmc_round)) return;
   const st = vmcState(sid);
-  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
+  vmc.follow.set(el, { sid, idx: Number(el.dataset.index), at: Date.now(), saw: false, gen: m.gen_id, before: st ? vmcNewest(st) : vmcInt((vmcCfg(sid) || {}).round) });
   fillVMC(el, m);
   vmcPoll(sid);
 }
@@ -6535,14 +6563,18 @@ function vmcEvent(el, m, ev) {
 function vmcStream(sid) {
   if (vmc.stream && vmc.stream.sid === sid) return vmc.stream;
   vmcStreamStop();
-  const s = { sid, ctl: new AbortController(), ok: true, wake: null };
+  const s = { sid, ctl: new AbortController(), ok: true, wake: null, missed: false };
   vmc.stream = s;
-  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); };
+  const wake = () => { const w = s.wake; s.wake = null; if (w) w(); else s.missed = true; }; // one that comes while the page reads isn't lost
   (async () => {
     try {
       const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/vmc/events`, { signal: s.ctl.signal });
       if (!res.ok) throw new Error(String(res.status));
-      await readSSE(res, (ev) => { if (ev && (ev.type === "vmc" || ev.type === "snapping")) wake(); });
+      await readSSE(res, (ev) => {
+        if (!ev || (ev.type !== "vmc" && ev.type !== "snapping")) return;
+        if (ev.type === "vmc") for (const f of vmc.follow.values()) if (f.gen && f.gen === ev.gen_id) f.saw = true; // that reply's snap is over, whatever came of it: nothing changed, say
+        wake();
+      });
     } catch { /* stopped, or Chimera can't be reached: asked every few seconds instead */ }
     s.ok = false;
     wake();
@@ -6559,6 +6591,7 @@ function vmcStreamStop() {
 function vmcNext(sid, ms) {
   const s = vmc.stream && vmc.stream.sid === sid && vmc.stream.ok ? vmc.stream : null;
   if (!s) return vmcSleep(ms);
+  if (s.missed) { s.missed = false; return Promise.resolve(); }
   return new Promise((resolve) => {
     let t = 0;
     const done = () => { clearTimeout(t); if (s.wake === done) s.wake = null; resolve(); };
@@ -6637,7 +6670,7 @@ async function vmcSet(sid, body, said) {
     vmcTake(sid, await api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc`, body));
     if (said) toast(said);
     if (body.on) vmcRefreshSess(sid);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); $("#rail-vmc")._html = ""; } // drawn again as it stands: a switch that was refused goes back
   vmc.busy = false; railSoon();
 }
 function vmcSwitch(sid, on) {
@@ -6686,7 +6719,13 @@ function vmcPickTarget(sid, view) {
   document.body.appendChild(input);
   input.click();
 }
-// Settle a part by hand: a picker of the newest round's parts.
+// Settle a part by hand: a picker of the newest round's parts, the list written again with those that match
+// what's typed (WebKit, which draws Chimera's own window, goes on showing a list's hidden choices).
+function vmcPartOptions(parts, find, was) {
+  const q = String(find || "").trim().toLowerCase(), hits = parts.filter((p) => p.toLowerCase().includes(q));
+  const sel = Math.max(0, hits.indexOf(was));
+  return hits.map((p, i) => `<option value="${esc(p)}"${i === sel ? " selected" : ""}>${esc(p)}</option>`).join("");
+}
 function openVMCSettle(sid) {
   const st = vmcState(sid);
   if (!st) return;
@@ -6698,7 +6737,7 @@ function openVMCSettle(sid) {
     <h2 class="dialog-title" id="vs-title">Settle a part</h2>
     <p>A settled part stays as it is now: a later round that changes it without being asked is caught, and the model is asked to put it back. Unsettle it to free it again.</p>
     <input class="field vs-find" type="search" placeholder="Find a part" aria-label="Find a part" autocomplete="off" spellcheck="false">
-    <select class="field vs-list" size="8" aria-label="Parts">${parts.map((p, i) => `<option value="${esc(p)}"${i ? "" : " selected"}>${esc(p)}</option>`).join("")}</select>
+    <select class="field vs-list" size="8" aria-label="Parts">${vmcPartOptions(parts)}</select>
     <input class="field vs-why" maxlength="300" placeholder="Why (optional)" aria-label="Why">
     <div class="sf-buttons"><button type="button" class="btn quiet" data-vs="cancel">Cancel</button><button type="button" class="btn primary" data-vs="go">Settle it</button></div></div>`;
   document.body.appendChild(box);
@@ -6706,12 +6745,7 @@ function openVMCSettle(sid) {
   const close = () => { box.remove(); document.removeEventListener("keydown", key, true); };
   const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener("keydown", key, true);
-  find.addEventListener("input", () => {
-    const q = find.value.trim().toLowerCase();
-    let first = null;
-    for (const o of list.options) { o.hidden = !!q && !o.value.toLowerCase().includes(q); if (!o.hidden && !first) first = o; }
-    if (list.selectedOptions[0] && list.selectedOptions[0].hidden && first) first.selected = true;
-  });
+  find.addEventListener("input", () => { list.innerHTML = vmcPartOptions(parts, find.value, list.value); });
   const go = () => {
     const part = list.value;
     if (!part) return;
@@ -8201,7 +8235,7 @@ function refreshPickers() {
   const bySize = (a, b) => (b.params_b || 0) - (a.params_b || 0);
   const opt = (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`;
   const groups = [];
-  const local = ollamaModels().filter(forChat).sort(bySize);
+  const local = ollamaModels().filter(forChat).filter((m) => !offline() || !m.remote).sort(bySize); // Offline: none that Ollama has run elsewhere
   const engines = (S.engines || []).filter(ladderLead).map((e) => ({ value: e.model, label: ladderLabel(e) })); // a model's versions as one (engine_ladder.go)
   const ollama = local.map((m) => ({ value: `here:${m.name}`, label: shortModel(m.name) }));
   if (offline()) { // you choose: an engine can be better but much slower than Ollama's models
@@ -8330,8 +8364,9 @@ function renderShelf() {
   }
   setHTML(grid, shelf.items.map((it) => {
     const img = `/api/shelf/${encodeURIComponent(it.id)}/file${it.thumb ? "?thumb=1" : ""}`;
+    const drawn = it.thumb || !/\.glb$/i.test(it.file || ""); // a model without a picture of it has nothing to show here
     const size = it.size && !["character", "ground", "sky"].includes(it.kind) ? ` · ${it.size} m` : "";
-    return `<figure class="shelf-card"><img src="${img}" alt="" loading="lazy">
+    return `<figure class="shelf-card">${drawn ? `<img src="${img}" alt="" loading="lazy">` : `<div class="no-pic">No picture of it</div>`}
       <figcaption><b>${esc(it.name)}</b><span>${esc(it.kind)}${size}${it.uses ? ` · used ${plural(it.uses, "time")}` : ""}</span>
       <span class="sc-desc" title="${esc(it.look)}">${esc(it.look)}</span>
       <span class="sc-acts">${/\.glb$/i.test(it.file || "") && edit3dShown() ? `<button type="button" class="btn quiet small" data-shelf-edit="${esc(it.id)}" title="Edit it by hand in Chimera3D Studio: later games get your version">Edit</button>` : ""}<button type="button" class="btn quiet small" data-shelf-remove="${esc(it.id)}" data-shelf-name="${esc(it.name)}">Remove</button></span></figcaption></figure>`;
@@ -8546,6 +8581,8 @@ function styleKey(e) {
 }
 function closeStyleDlg() {
   if (!styleDlg) return;
+  const at = document.activeElement;
+  if (at && styleDlg.box.contains(at)) at.blur(); // a note being typed is saved: WebKit says nothing of a change in a box that's taken away
   styleDlg.box.remove();
   styleDlg = null;
   document.removeEventListener("keydown", styleKey, true);
@@ -8999,11 +9036,9 @@ async function refreshSkillDialog() {
     const r = await api("GET", `/api/skills/${encodeURIComponent(d.name)}`);
     if (skillDlg !== d) return;
     d.skill = r.skill;
-    const was = (skillFile(d.cur) || {}).text;
+    const text = () => (skillFile(d.cur) || {}).text, was = text();
     if (!Object.keys(d.edits).length) d.files = r.files || [];
-    const f = skillFile(d.cur), ta = $(".sk-edit", d.box);
-    if (ta && f && f.text !== was) ta.value = f.text; // changed in another window: typing goes on from what it is now
-    drawSkillDialog(true);
+    drawSkillDialog(text() === was); // (changed in another window: shown as it is now, or saving from here would undo that)
   } catch { /* removed meanwhile */ }
 }
 function skillFile(p) { return (skillDlg.files || []).find((f) => f.path === p); }
@@ -9087,6 +9122,7 @@ async function skillAction(act, el) {
     case "save":
       try {
         await api("PUT", `/api/skills/${name}`, { files: d.edits });
+        for (const f of d.files) if (d.edits[f.path] !== undefined) f.text = d.edits[f.path];
         d.edits = {};
         toast(`Saved. Chimera tests ${d.name} again now.`);
         await refreshSkillDialog();
@@ -10298,7 +10334,10 @@ $("#settings-memory").addEventListener("change", async (e) => {
 $("#btn-quit").addEventListener("click", async () => {
   if (S && S.lending.running.length && !confirm("A step is still running. Quit anyway? It moves to another device.")) return;
   const lost = inApp ? chimeraUnsaved() : ""; // a browser's window stays when Chimera goes, its own goes with it
-  if (lost && !confirm(`Quit Chimera? You'd lose ${lost}.`)) return;
+  const { items = [] } = await api("GET", "/api/work").catch(() => ({})), never = items.find((x) => x.never), mine = items.filter((x) => !x.others).map((x) => x.what);
+  if (never) { toast(`Chimera can't quit right now: ${never.what}.`, true); return; }
+  const why = [...(lost ? [`You'd lose ${lost}.`] : []), ...(mine.length ? [`It's in the middle of something: ${mine.join("; ")}.`] : [])].join(" ");
+  if (why && !confirm(`Quit Chimera? ${why}`)) return;
   try { await api("POST", "/api/quit"); } catch { /* already gone */ }
 });
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -454,9 +455,12 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 	r.comfyHead(t, "models")
 	installHead(t, r.a, "paints", "Paints", true)
 	up := func() bool { return r.a.comfy.port() != 0 }
-	fresh := func() {
+	fresh := func() { // with plenty of memory: it stays up after a run
 		t.Helper()
+		was := freeMemoryNow
+		freeMemoryNow = func() (int64, bool) { return 64 << 30, true }
 		r.mustAsk(t, "models", `{"seconds": 0}`)
+		freeMemoryNow = was
 		if !up() {
 			t.Fatal("it isn't up")
 		}
@@ -553,7 +557,29 @@ func TestAnIdleComfyUIGivesWay(t *testing.T) {
 	if !r.a.comfy.LetGo(nil) || up() {
 		t.Error("done with it, it didn't let go")
 	}
+
+	// Where memory is short it ends with the last run, whatever it would keep: not where there's plenty once it has let go
+	// of its models, nor on a graphics card of its own.
+	freeMemoryNow = func() (int64, bool) { return 10 << 30, true }
+	holds := groupHolds
+	defer func() { groupHolds = holds }()
+	for _, c := range []struct {
+		where string
+		sys   SysInfo
+		holds int64
+		stays bool
+	}{{"a small Mac", mac24, 16 << 30, false}, {"a big one", mac24, 30 << 30, true}, {"a PC with a card", roomySys, 0, true}} {
+		setSys(c.sys)
+		groupHolds = func(int) int64 { return c.holds }
+		r.mustAsk(t, "models", `{"seconds": 0}`)
+		if up() != c.stays {
+			t.Errorf("on %s it's still up: %v", c.where, up())
+		}
+	}
 }
+
+// mac24 is a Mac whose GPU shares its memory.
+var mac24 = SysInfo{OS: "macOS", RAMGB: 24, GPUs: []GPUInfo{{Name: "Apple M4 Pro"}}}
 
 // It ends with Chimera, quit or killed: what holds it up is a pipe whose other end is Chimera's.
 func TestComfyUIEndsWithChimera(t *testing.T) {
@@ -602,6 +628,50 @@ func TestComfyUIEndsWithChimera(t *testing.T) {
 	NewComfyUI(r.a).clearLeft()
 	if fileExists(c.workDir()) {
 		t.Error("what a killed copy left is still there")
+	}
+}
+
+// On Windows nothing waits on its standard input: numpy asks about that pipe as it's loaded, and there it would wait for
+// good behind the read. (The job it's in ends it with Chimera there.) Anywhere else it ends once Chimera's end closes.
+func TestNothingWaitsOnComfyUIsInputOnWindows(t *testing.T) {
+	py := findPython()
+	if py == "" || runtime.GOOS == "windows" {
+		t.Skip("starts it as on Windows and as here, with this computer's Python")
+	}
+	dir := t.TempDir()
+	start, main := filepath.Join(dir, "start.py"), filepath.Join(dir, "main.py")
+	os.WriteFile(start, []byte(comfyStartPy), 0o600)
+	os.WriteFile(main, []byte("import sys, threading, time\nprint(threading.active_count(), *sys.argv[1:], flush=True)\ntime.sleep(60)\n"), 0o600)
+	for system, threads := range map[string]string{"nt": "1", "posix": "2"} {
+		cmd := exec.Command(py, "-c", "import os, runpy, sys\nos.name = sys.argv[1]\nsys.argv = sys.argv[2:]\nrunpy.run_path(sys.argv[0], run_name='__main__')", system, start, main, "--port", "7")
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		said, _ := bufio.NewReader(out).ReadString('\n')
+		if want := threads + " --port 7\n"; said != want {
+			t.Errorf("where the system is %q ComfyUI started with %q, want %q", system, said, want)
+		}
+		if system == "nt" {
+			cmd.Process.Kill()
+		}
+		in.Close()
+		ended := make(chan error, 1)
+		go func() { ended <- cmd.Wait() }()
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			t.Error("it's still there with nobody at the other end")
+			cmd.Process.Kill()
+			<-ended
+		}
 	}
 }
 

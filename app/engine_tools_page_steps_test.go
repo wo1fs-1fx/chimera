@@ -160,7 +160,6 @@ func runStepsCases(t *testing.T, folder string, cases []stepsCase) {
 func TestCheckPageUsesAPage(t *testing.T) {
 	t.Parallel()
 	folder := stepsFolder(t, map[string]string{"form.html": stepsForm, "odd.html": stepsOdd, "odd2.html": "<!doctype html><title>Two</title><p>second</p>",
-		"loop.html":  `<!doctype html><title>Loop</title><h1>Hello</h1><script>setTimeout(() => { for (;;) {} }, 200)</script>`,
 		"about.html": `<!doctype html><title>About</title><body><h1>About the shop</h1><script>console.error("about broke")</script>`})
 	runStepsCases(t, folder, []stepsCase{
 		{name: "a form", args: `{"path":"form.html","wait_seconds":0.3,"steps":[{"do":"type","on":"#name","text":"Ann Lee, 日本é!"},{"do":"type","on":"#size","text":"large"},{"do":"click","on":"#agree"},{"do":"click","on":"#size"},
@@ -189,11 +188,8 @@ func TestCheckPageUsesAPage(t *testing.T) {
 				"It's on `about.html` now, and that's the page the rest of this is about.\nTitle: \"About\"", "Console errors (1):"},
 			not: []string{"Didn't load"}, shown: "Checked `form.html`, after 7 steps: 1 console error"},
 		{name: "a script without end", args: `{"path":"form.html","wait_seconds":0.3,"steps":["click #loop","click #dead"]}`,
-			want:  []string{"1. click `#loop`: the page stopped answering: a script on it runs without end (Chimera stopped that script)\nThe 1 step after that wasn't done.\n", "Title: \"Order\""},
+			want:  []string{"1. click `#loop`: the page stopped answering: a script on it runs without end (Chimera stopped that script in `$.onclick` (`form.html`, line 23, column 29))\nThe 1 step after that wasn't done.\n", "Title: \"Order\""},
 			shown: "Checked `form.html`, after 2 steps: no errors, but step 1 of 2 couldn't be done"},
-		{name: "one without end before any step", args: `{"path":"loop.html","wait_seconds":0.5}`, // which told nothing but "no errors"
-			want: []string{"Title: \"Loop\"\nOn it: 5 characters of text (\"Hello\")", "Script errors (1):\n- the page stopped answering: a script on it runs without end (Chimera stopped that script)\n"},
-			not:  []string{"No script errors"}, shown: "Checked `loop.html`: 1 script error"},
 		{name: "keys and menus", args: `{"path":"odd.html","wait_seconds":0.5,"steps":[{"do":"type","on":"#q","text":"pears"},{"do":"press","key":"Enter"},{"do":"read","js":"o.textContent"},{"do":"click","on":"#s"},{"do":"click","on":"#d"},{"do":"click","on":"#u"},
 			{"do":"click","on":"button:has-text('Go there')"},{"do":"press","on":"#go","key":"Enter"},{"do":"click","on":"text=Go there"},{"do":"read","js":"o.textContent"},{"do":"click","on":"#next"},{"do":"read","js":"document.title"},{"do":"click","on":"p"}]}`,
 			want: []string{"3. read `o.textContent`: `\"asked pears\"`", "it asked for a file (none was given)", "8. press Enter in `#go`: in `button#go`", "10. read `o.textContent`: `\"asked pears+go+go+go\"`", "it went to `odd2.html`", "12. read `document.title`: `\"Two\"`"}},

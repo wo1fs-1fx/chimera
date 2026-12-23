@@ -193,22 +193,9 @@ func (c *converting) in(i int) (string, error) {
 		return s.copy, nil
 	}
 	to := filepath.Join(c.dir, fmt.Sprintf("in%d%s", i, s.ext))
-	if runtime.GOOS == "darwin" && exec.CommandContext(c.ctx, "/bin/cp", "-c", s.full, to).Run() == nil {
-		s.copy = to
-		return to, nil
-	}
-	os.Remove(to)
-	st, err := os.Stat(s.full)
-	if err != nil {
+	if err := ownCopy(c.ctx, s.full, to); err != nil {
 		return "", err
 	}
-	if free := diskFreeBytes(c.dir); free > 0 && st.Size() > free-diskKeep {
-		return "", fmt.Errorf("there isn't room on this computer's disk to work on it (%s free)", humanBytes(free))
-	}
-	if err := copyWhole(c.ctx, s.full, to, st); err != nil {
-		return "", err
-	}
-	_ = os.Chmod(to, 0o600)
 	s.copy = to
 	return to, nil
 }

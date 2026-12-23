@@ -150,7 +150,7 @@ func keepForOlder(store string) (n int) {
 		if err != nil || len(data) > 4<<20 {
 			continue
 		}
-		copied, ok := olderManifest(data)
+		copied, ok := olderManifest(store, data)
 		if !ok {
 			continue
 		}
@@ -166,25 +166,68 @@ func keepForOlder(store string) (n int) {
 	return n
 }
 
-// olderManifest is a manifest as an older Ollama reads it, which keeps the manifest's own file as well.
-func olderManifest(data []byte) ([]byte, bool) {
-	const mediaType = "application/vnd.docker.distribution.manifest.v2+json"
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // sizes stay as they are
-	var m map[string]any
-	if dec.Decode(&m) != nil {
+const (
+	manifestType     = "application/vnd.docker.distribution.manifest.v2+json"
+	manifestListType = "application/vnd.ollama.manifest.list.v2+json" // one model for several programs
+)
+
+// olderManifest is a manifest as an older Ollama reads it, which keeps the manifest's own file as well. A list of them,
+// which Ollama writes down in both places itself but for one that was copied (ollama cp), goes as the first of its
+// models that's here, with the files of the others among those it keeps.
+func olderManifest(store string, data []byte) ([]byte, bool) {
+	kept := func(data []byte) map[string]any {
+		return map[string]any{"mediaType": manifestType, "digest": "sha256:" + sumOf(data), "size": len(data)}
+	}
+	m, layers := manifestLayers(data)
+	also := []any{kept(data)}
+	switch t, _ := m["mediaType"].(string); t {
+	case "", manifestType:
+	case manifestListType:
+		list, _ := m["manifests"].([]any)
+		m = nil
+		for _, c := range list {
+			c, _ := c.(map[string]any)
+			digest, _ := c["digest"].(string)
+			if !blobNameRe.MatchString(digest) {
+				continue
+			}
+			child, _ := os.ReadFile(filepath.Join(store, "blobs", strings.Replace(digest, ":", "-", 1)))
+			cm, files := manifestLayers(child)
+			if len(files) == 0 {
+				continue // it wasn't downloaded
+			}
+			also = append(also, kept(child))
+			if m == nil {
+				m, layers = cm, files
+				continue
+			}
+			for _, f := range append(slices.Clone(files), cm["config"]) {
+				if f, ok := f.(map[string]any); ok {
+					f["mediaType"] = manifestType // nothing an older one would load
+					also = append(also, f)
+				}
+			}
+		}
+	default:
 		return nil, false
 	}
-	if t, _ := m["mediaType"].(string); t != "" && t != mediaType {
-		return nil, false // a list of manifests: Ollama writes those down in both places itself
-	}
-	layers, ok := m["layers"].([]any)
-	if !ok || len(layers) == 0 {
+	if len(layers) == 0 {
 		return nil, false
 	}
-	m["layers"] = append(slices.Clone(layers), map[string]any{"mediaType": mediaType, "digest": "sha256:" + sumOf(data), "size": len(data)})
+	m["layers"] = append(slices.Clone(layers), also...)
 	out, err := json.Marshal(m)
 	return out, err == nil
+}
+
+// manifestLayers reads a manifest and the files it lists, their sizes as they are.
+func manifestLayers(data []byte) (m map[string]any, layers []any) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&m) != nil {
+		return nil, nil
+	}
+	layers, _ = m["layers"].([]any)
+	return m, layers
 }
 
 // inTime runs f for at most d. ok is false when it took longer: it goes on by itself then, and nobody waits for it.

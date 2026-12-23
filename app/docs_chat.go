@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -142,7 +144,7 @@ func (g *GenManager) applyDocs(ctx context.Context, gen *generation, history []C
 	}
 	if user := sess.Messages[ui]; user.By != "" {
 		return history, 0 // Chimera's own message (characters.go): nothing to look up
-	} else if user.DocsLine != "" || req.Regenerate && !req.unanswered {
+	} else if user.DocsLine != "" {
 		return history, len(user.DocHits) // what it went with before, already in the history
 	}
 	ids := g.app.docs.validIDs(sess.Docs)
@@ -192,9 +194,14 @@ var docCiteRe = regexp.MustCompile(`\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]`)
 // and those among them it wasn't given (n passages). Only its words count (replyProse): its
 // code blocks, a page written out without a fence and inline code are left out, so a script's
 // a[1] or a dither matrix's [0, 8, 2, 10] cites nothing (app.js citesIn reads them the same).
+// Of a number it wasn't given, one that stands right after a word (a[12]) or is 0 is an index.
 func docCites(content string, n int) (cited, unknown []int) {
 	seen := map[int]bool{}
+	index := false
 	add := func(k int) {
+		if (index || k == 0) && (k < 1 || k > n) {
+			return
+		}
 		if seen[k] {
 			return
 		}
@@ -210,6 +217,8 @@ func docCites(content string, n int) (cited, unknown []int) {
 			if m[1] < len(prose) && prose[m[1]] == '(' { // a Markdown link
 				continue
 			}
+			before, _ := utf8.DecodeLastRuneInString(prose[:m[0]])
+			index = before == '_' || unicode.IsLetter(before) || unicode.IsDigit(before)
 			for _, part := range strings.Split(prose[m[2]:m[3]], ",") {
 				part = strings.TrimSpace(part)
 				if a, b, ok := strings.Cut(strings.ReplaceAll(part, "–", "-"), "-"); ok {

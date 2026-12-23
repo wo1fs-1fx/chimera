@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -130,9 +132,31 @@ func readJSON(r *http.Request, v any, limit int64) error {
 	return nil
 }
 
+// readKept reads one of Chimera's own lists into v. Of one that's there but can't be read, say cut short as the computer
+// went down, a copy is kept beside it as <name>.unreadable: the next save writes over the list.
+func readKept(path string, v any) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		if was, e := os.ReadFile(path + ".unreadable"); e == nil && bytes.Equal(was, b) {
+			return // kept already: some lists are read again and again
+		}
+		log.Printf("%s can't be read, so a copy is kept as %s.unreadable: %v", path, filepath.Base(path), err)
+		_ = os.WriteFile(path+".unreadable", b, 0o600)
+	}
+}
+
 // writeFileAtomic writes a file whole: beside its place first, then into it in one step. The one beside it is always a
 // new file, never one that's there: in a chat's folder that could be a link a command left, to be written through.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileFirst(path, data, vmcSyncSoon)
+}
+
+// writeFileFirst hands the words to the drive before they get the file's name. When the power goes or the system
+// crashes, that name may be on the drive before the words are, and a chat was then an empty file.
+func writeFileFirst(path string, data []byte, toDrive func(*os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -145,6 +169,9 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
+	if err == nil {
+		_ = toDrive(f)
+	}
 	if e := f.Close(); err == nil {
 		err = e
 	}

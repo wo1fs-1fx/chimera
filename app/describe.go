@@ -245,7 +245,7 @@ func (c *seenCache) save() {
 
 // fileSum is a file's SHA-256 ("" if it can't be read).
 func fileSum(full string) string {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return ""
 	}
@@ -431,7 +431,7 @@ func visionCopy(ctx context.Context, full string, x fileFacts) (data []byte, fil
 	small, filled, tone, err = visionPicture(ctx, full, x)
 	if errors.Is(err, errOnlyWebP) {
 		// Ollama reads WebP itself; only its see-through parts come out black.
-		b, rerr := os.ReadFile(full)
+		b, rerr := readFile(full)
 		if rerr != nil || len(b) > 32<<20 {
 			return nil, "", "", errors.New("it can't be read here")
 		}
@@ -540,7 +540,7 @@ func pictureTokens(w, h, limit int) int {
 }
 
 func decodeFile(full string) (image.Image, error) {
-	f, err := os.Open(full)
+	f, err := openFile(full)
 	if err != nil {
 		return nil, err
 	}
@@ -613,6 +613,9 @@ func sipsCopy(ctx context.Context, full string, x fileFacts) (image.Image, error
 	out := filepath.Join(dir, "copy.png")
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if full, err = forProgram(cctx, full, dir); err != nil {
+		return nil, errors.New("it can't be read here")
+	}
 	// sips also enlarges, so it's told the most only when the picture is bigger: a size the facts
 	// don't know (a TIFF's) is asked of sips first, and only one it can't say is taken as big.
 	w, h := x.Width, x.Height

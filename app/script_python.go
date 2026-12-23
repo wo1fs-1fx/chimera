@@ -530,7 +530,11 @@ func (ts *toolSet) scriptHints(src, out string, failed bool, program string) str
 		if program == ts.app.ownScriptPython() {
 			hints = append(hints, "Beside Python's own modules this Python has "+scriptHas()+", and nothing more can be installed for run_script: do it with those."+ts.documentHint(g[1]))
 		} else {
-			hints = append(hints, "That isn't installed for this Python, and run_script can't install it: do it with what comes with Python."+ts.documentHint(g[1]))
+			with := "what comes with Python"
+			if strings.HasPrefix(g[1], "pandas") || strings.HasPrefix(g[1], "numpy") {
+				with += ", like csv for a table"
+			}
+			hints = append(hints, "That isn't installed for this Python, and run_script can't install it: do it with "+with+"."+ts.documentHint(g[1]))
 		}
 	}
 	return strings.Join(hints, " ")

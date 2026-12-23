@@ -205,6 +205,7 @@ func (ts *toolSet) askDownload(ctx context.Context, f linkFile, rel string) (str
 	if last != site {
 		ask.Lines = append(ask.Lines, "The link leads on to "+last+".")
 	}
+	ask.Lines = append(ask.Lines, lookAlike(slices.Compact([]string{site, last})...)...)
 	need := Grant{Kind: "download", What: site + " > " + last, Words: upperFirst(ask.Chat)}
 	if f.runs {
 		ask.Lines = append(ask.Lines, "Such a file can run. Chimera saves it without that right, marks it as from the internet, and never opens it.")
@@ -314,7 +315,7 @@ func nameGiven(res *http.Response) string {
 }
 
 // runEnds are endings of files a double-click runs, opens as a disk, or lets change the computer.
-var runEnds = regexp.MustCompile(`(?i)\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr|pif|cpl|ps1|psm1|vbs|vbe|wsf|wsh|hta|jse|reg|lnk|url|scf|inf|application|gadget|dmg|iso|img|cdr|toast|sparsebundle|sparseimage|pkg|mpkg|app|command|tool|sh|bash|zsh|csh|fish|ksh|scpt|scptd|applescript|workflow|action|terminal|fileloc|inetloc|webloc|mobileconfig|configprofile|prefpane|kext|saver|qlgenerator|dylib|so|dll|sys|deb|rpm|appimage|flatpak|flatpakref|snap|run|bin|out|elf|desktop|service|shortcut|jar|jnlp|apk|ipa|xpi|crx|vsix|gem|whl)$`)
+var runEnds = regexp.MustCompile(`(?i)\.(exe|msi|msix|msixbundle|appx|bat|cmd|com|scr|pif|cpl|ps1|psm1|vbs|vbe|wsf|wsh|hta|jse|reg|lnk|url|scf|inf|application|gadget|dmg|iso|img|cdr|toast|sparsebundle|sparseimage|asif|udif|dvdr|dmgpart|pkg|mpkg|app|command|tool|sh|bash|zsh|csh|fish|ksh|scpt|scptd|applescript|osax|workflow|wflow|action|caction|terminal|term|fileloc|inetloc|webloc|vncloc|afploc|ftploc|atloc|nslloc|networkconnect|internetconnect|mobileconfig|configprofile|provisionprofile|prefpane|kext|saver|qlgenerator|dylib|so|dll|sys|deb|rpm|appimage|flatpak|flatpakref|snap|run|bin|out|elf|desktop|service|shortcut|jar|jnlp|class|apk|ipa|xpi|crx|vsix|gem|whl)$`)
 
 // scriptName is a script by its ending. JavaScript isn't among them: it's what pages are made of.
 var scriptName = regexp.MustCompile(`(?i)\.(pyw?|rb|pl|php|lua|tcl|groovy|awk)$`)
@@ -354,7 +355,8 @@ func whatItIs(name, said string, head []byte) (kind, mimeType string, runs bool)
 	}
 	if runEnds.MatchString(name) {
 		return named(map[string]string{"dmg": "a disk image", "iso": "a disk image", "img": "a disk image", "sparseimage": "a disk image", "pkg": "an installer for the Mac", "mpkg": "an installer for the Mac", "msi": "an installer for Windows",
-			"exe": "a program for Windows", "apk": "an Android app", "ipa": "an iPhone app", "jar": "a Java program", "whl": "a Python package", "gem": "a Ruby package", "mobileconfig": "settings for a Mac or an iPhone", "webloc": "a link that opens by itself", "url": "a link that opens by itself"}, "a file that can run"), firstOf(said, "application/octet-stream"), true
+			"exe": "a program for Windows", "apk": "an Android app", "ipa": "an iPhone app", "jar": "a Java program", "whl": "a Python package", "gem": "a Ruby package", "mobileconfig": "settings for a Mac or an iPhone", "webloc": "a link that opens by itself", "url": "a link that opens by itself",
+			"inetloc": "a link that opens by itself", "fileloc": "a link that opens by itself", "vncloc": "a link to another computer", "afploc": "a link to another computer", "ftploc": "a link to another computer", "asif": "a disk image"}, "a file that can run"), firstOf(said, "application/octet-stream"), true
 	}
 	t := sniffMIME(name, head)
 	base, _, _ := strings.Cut(t, ";")
@@ -611,17 +613,29 @@ func moveInto(from, dst string) error {
 	if err := os.Chmod(from, 0o644); err != nil {
 		return err
 	}
-	if err := os.Link(from, dst); err == nil { // a link fails where the name is taken, which a rename would write over
-		return os.Remove(from)
-	} else if fileOrDir(dst) {
-		return errors.New("a file of that name came there meanwhile")
+	to, err := holdFolder(filepath.Dir(dst))
+	if err != nil {
+		return err
 	}
-	in, err := os.Open(from) // another disk
+	defer to.close()
+	at, err := heldAsItIs(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer at.close()
+	name := filepath.Base(dst)
+	err = at.put(filepath.Base(from), to, name)
+	if errors.Is(err, fs.ErrExist) {
+		return errors.New("a file of that name came there meanwhile")
+	} else if !otherDisk(err) {
+		return err
+	}
+	in, err := at.open(filepath.Base(from))
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	out, err := to.create(name, 0o644)
 	if err != nil {
 		return err
 	}
@@ -630,7 +644,7 @@ func moveInto(from, dst string) error {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(dst)
+		_ = to.remove(name)
 	}
 	return err
 }

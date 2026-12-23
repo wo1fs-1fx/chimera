@@ -235,6 +235,27 @@ func tarGz(t *testing.T, top string, files map[string]string, links map[string]s
 	return buf.Bytes()
 }
 
+// On Windows a backslash parts folders as a slash does, so it counts as one in what a downloaded archive names: none of it
+// lands outside the folder it's unpacked into.
+func TestAnArchivesNamesStayInsideOnWindows(t *testing.T) {
+	around := t.TempDir()
+	b := tarGz(t, "top", map[string]string{`..\..\evil.txt`: "x", `a/..\..\..\..\evil.txt`: "x", `a\b.txt`: "x", "a/c.txt": "x"}, nil)
+	if err := untarStrip(bytes.NewReader(b), filepath.Join(around, "in"), nil); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	filepath.WalkDir(around, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(around, p)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		return err
+	})
+	if want := []string{"in/a/b.txt", "in/a/c.txt"}; !slices.Equal(got, want) {
+		t.Errorf("unpacked as %q, want %q", got, want)
+	}
+}
+
 // pointAt sends every download to the stand-in, for this test.
 func pointAt(t *testing.T, h *fakeHost) {
 	oldHF, oldGH, oldCL, oldStall := hfBase, githubBase, codeloadBase, dlStall
@@ -804,7 +825,7 @@ func TestAssetToolRoutes(t *testing.T) {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
 	for _, v := range list {
-		if v.ID != dustSpec.ID { // there only once it's tried (asset_tools_dust_test.go)
+		if v.ID != dustSpec.ID && v.ID != "edit" && v.ID != "songs" { // there only once they've been tried (asset_tools_dust_test.go, asset_tools_songs_test.go)
 			ids = append(ids, v.ID)
 		}
 	}
@@ -1063,6 +1084,164 @@ func TestChimerasOwnHeadsAreKeptUpToDate(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".DS_Store"), []byte("x"), 0o644)
 	if dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
 		t.Error("a cache or a hidden file counted as a change")
+	}
+}
+
+// A Head's folder isn't replaced under a run of it: the run finds the files it began with to its end, and a newer copy
+// goes in after it. An install waits for that, and says so.
+func TestAHeadAtWorkIsBroughtUpToDateAfterIt(t *testing.T) {
+	r := newInstallRig(t)
+	if !canSandbox() {
+		t.Skip("runs a Head")
+	}
+	defer func(d time.Duration) { headAgain = d }(headAgain)
+	headAgain = 100 * time.Millisecond
+	a := r.app
+	dir := filepath.Join(a.dataDir, "plugins", "zimage-mac")
+	older := func() { // a copy as an older Chimera put it there, whose run takes until it's told to go on
+		t.Helper()
+		os.RemoveAll(dir)
+		os.MkdirAll(dir, 0o755)
+		for name, body := range map[string]string{
+			"plugin.json": `{"chimera_plugin": 1, "id": "zimage-mac", "name": "Pictures", "version": "0.0.1", "summary": "draws", "accepts": ["image/png"],
+				"optional_input": true, "produces": ["image/png"], "entry": "run.py", "interpreter": "python3", "timeout_s": 60}`,
+			"words.txt": "the older one's words",
+			"run.py": `
+import json, os, sys, time
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True}))
+    sys.exit(0)
+sys.stderr.write(json.dumps({"event": "progress", "message": "at work"}) + "\n")
+sys.stderr.flush()
+while not os.path.exists(os.path.join(os.environ["CHIMERA_CACHE"], "go on")):
+    time.sleep(0.02)
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "words.txt")) as f:
+    print(json.dumps({"ok": True, "summary": f.read()}))
+`} {
+			os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)
+		}
+		a.saveBuiltinHeadsRecord(map[string]string{"zimage-mac": dirHeadSum(dir)})
+		a.tools.scan()
+	}
+	goOn := filepath.Join(a.dataDir, "plugin-cache", "zimage-mac", "go on")
+	begin := func() chan pluginRunResult {
+		os.Remove(goOn)
+		at, done := make(chan bool, 1), make(chan pluginRunResult, 1)
+		go func() {
+			done <- a.runPlugin(context.Background(), "s1", "zimage-mac", []byte(`{"request": "a fox"}`), func(s string, _ float64) { at <- true })
+		}()
+		select {
+		case <-at:
+		case res := <-done:
+			t.Fatalf("the run ended at once: %+v", res)
+		}
+		return done
+	}
+	finish := func(done chan pluginRunResult) {
+		t.Helper()
+		os.WriteFile(goOn, nil, 0o644)
+		if res := <-done; !res.OK || res.Summary != "the older one's words" {
+			t.Errorf("the run lost its own files: %+v", res)
+		}
+	}
+	older()
+	done := begin()
+	a.assetTools.UpdateHeads()
+	time.Sleep(3 * headAgain)
+	if !fileExists(filepath.Join(dir, "words.txt")) {
+		t.Error("its folder was replaced in the middle of its run")
+	}
+	finish(done)
+	for end := time.Now().Add(20 * time.Second); a.tools.Plugin("zimage-mac").Manifest.Version == "0.0.1"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it was never brought up to date")
+		}
+	}
+	if dirHeadSum(dir) != embeddedHeadSum("zimage-mac") {
+		t.Error("brought up to date it isn't the one Chimera carries")
+	}
+
+	// Installed again, its row says what it waits for, and Stop ends the wait.
+	older()
+	done = begin()
+	installs := func() string { // what the row says once the install is that far
+		t.Helper()
+		if err := a.assetTools.Install("zimage"); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			v := r.view("zimage")
+			if v.Job == nil || v.Job.State != "running" || strings.HasPrefix(v.Job.Phase, "Waiting for the job") || time.Now().After(end) {
+				return fmt.Sprintf("%s, %+v", v.State, v.Job)
+			}
+		}
+	}
+	if said := installs(); !strings.Contains(said, "Waiting for the job its Head is at now") {
+		t.Errorf("the row says %s", said)
+	}
+	a.assetTools.Stop("zimage")
+	r.waitFor(t, "zimage", "stopped", "ready")
+	installs()
+	if !fileExists(filepath.Join(dir, "words.txt")) {
+		t.Error("an install replaced its folder in the middle of its run")
+	}
+	finish(done)
+	if v := r.waitFor(t, "zimage", "ready", "failed"); v.State != "ready" || dirHeadSum(dir) != embeddedHeadSum("zimage-mac") {
+		t.Errorf("after the run: %+v", v)
+	}
+}
+
+// A Chimera that ended in the middle of replacing one of its own Heads, between one move and the other, finds the copy that
+// was there when it starts again, and brings it up to date. What such an end leaves is no Head, and goes.
+func TestAHeadCutOffAsItWasReplacedIsBack(t *testing.T) {
+	a := &App{dataDir: t.TempDir(), subs: map[chan struct{}]struct{}{}}
+	dir, err := a.installBuiltinHead("zimage-win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugins := filepath.Dir(dir)
+	os.WriteFile(filepath.Join(dir, "run.py"), []byte("# the old one\n"), 0o644)
+	a.saveBuiltinHeadsRecord(map[string]string{"zimage-win": dirHeadSum(dir)})
+	leave := func(name string) { // what's being put there, or was
+		os.MkdirAll(filepath.Join(plugins, name), 0o755)
+		os.WriteFile(filepath.Join(plugins, name, "plugin.json"), []byte(`{"id": "zimage-win"}`), 0o644)
+	}
+	os.Rename(dir, filepath.Join(plugins, ".zimage-win.old"))
+	leave(".zimage-win.new")
+	if got := pluginDirs(a.dataDir); len(got) > 0 {
+		t.Errorf("half a Head is taken for one: %v", got)
+	}
+	installBuiltinHeads(a.dataDir) // Chimera starts
+	if b, _ := os.ReadFile(filepath.Join(dir, "run.py")); string(b) != "# the old one\n" {
+		t.Fatalf("the copy that was there isn't back: %q", b)
+	}
+	NewAssetTools(a).UpdateHeads()
+	if dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
+		t.Error("it wasn't brought up to date")
+	}
+	// The new one was in its place already; and what an older Chimera left, whose names weren't hidden.
+	for _, left := range []string{".zimage-win.old", ".zimage-win.new", "zimage-win.partial", "hunyuan3d-win.partial"} {
+		leave(left)
+	}
+	installBuiltinHeads(a.dataDir)
+	left, _ := os.ReadDir(plugins)
+	if len(left) != 2 || left[0].Name() != ".chimera-heads.json" || left[1].Name() != "zimage-win" || dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
+		t.Errorf("the heads folder: %v", left)
+	}
+	// A new one that can't go there leaves the one that's there.
+	if err := putFolder(filepath.Join(plugins, "nothing"), dir); err == nil || dirHeadSum(dir) != embeddedHeadSum("zimage-win") {
+		t.Errorf("after one that couldn't be put there (%v) the Head isn't whole", err)
+	}
+
+	// Mixxer's is one the person deleted when it's gone, so it has to be back before that's looked at.
+	was := builtinHeadsWanted["mixxer"]
+	builtinHeadsWanted["mixxer"] = func() (bool, string) { return true, "" }
+	defer func() { builtinHeadsWanted["mixxer"] = was }()
+	installBuiltinHeads(a.dataDir)
+	mixxer := filepath.Join(plugins, "mixxer")
+	os.Rename(mixxer, filepath.Join(plugins, ".mixxer.old"))
+	if installBuiltinHeads(a.dataDir); !fileExists(filepath.Join(mixxer, "run.py")) || len(loadHeadsState(a.dataDir).Removed) > 0 {
+		t.Error("Mixxer's Head, cut off as it was replaced, counts as deleted")
 	}
 }
 

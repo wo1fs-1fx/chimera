@@ -27,6 +27,7 @@ import (
 	"image"
 	"image/png"
 	"io/fs"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -459,7 +460,13 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	knownErrs := map[string]bool{} // as it opens: said once, and not again when it's opened anew
 	open := func(width, height int) error {
 		size(width, height)
-		log = &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held}
+		scripts := map[string]string{} // the page there now may be the one that doesn't answer
+		if log != nil {
+			log.mu.Lock()
+			maps.Copy(scripts, log.scripts)
+			log.mu.Unlock()
+		}
+		log = &pageLog{base: base, folder: folder, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: r.held, scripts: scripts}
 		r.cur.Store(log)
 		if _, err := h.call(ctx, "Page.navigate", map[string]any{"url": base + escapePath(rel)}, pageLoadWait); err != nil {
 			return err
@@ -481,6 +488,7 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		r.cur.Store(nil)
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Fetch.disable", nil)
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Page.navigate", map[string]any{"url": "about:blank"})
+		_, _ = r.cc.call(context.WithoutCancel(ctx), "Emulation.setScriptExecutionDisabled", map[string]any{"value": false}) // off after one that ran without end
 	}()
 	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
 	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})                               // it stays where it is (keep)
@@ -494,7 +502,11 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 			w.Why = "it wasn't walked through to its end (" + what + ")"
 			if err == errPageStuck {
 				w.Why = err.Error()
-				add("stuck", 1, "", "stops answering as it's %s: a script on it runs without end", what)
+				in := ""
+				if where := log.stopScript(ctx, r.cc); where != "" {
+					in = " (it was stopped in " + where + ")"
+				}
+				add("stuck", 1, "", "stops answering as it's %s: a script on it runs without end%s", what, in)
 			}
 		}
 		return true
@@ -1443,11 +1455,7 @@ func (w *pageWalk) classFaults(folder string) []walkFault {
 			return "", "", false
 		}
 		rel := path.Join(path.Dir(from), u.Path)
-		full, err := insideFolder(folder, rel)
-		if err != nil {
-			return "", rel, true
-		}
-		b, _ := os.ReadFile(full)
+		b, _ := readInside(folder, rel)
 		return string(b), rel, true
 	}
 	html, _, _ := read(w.Rel, path.Base(w.Rel))

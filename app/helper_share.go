@@ -69,7 +69,8 @@ type helperShare struct {
 
 	installing bool // this computer is getting the helper from its host
 
-	get *hydraGet // or from its release on GitHub, now or lately (helper_github.go)
+	get   *hydraGet // or from its release on GitHub, now or lately (helper_github.go)
+	tries int
 }
 
 // sharedHelper is the helper model this computer can hand out as a host, or

@@ -65,9 +65,7 @@ func (s *MemoryStore) loadLocked() memoryFile {
 	}
 	if s.cur == nil || !fi.ModTime().Equal(s.mod) || fi.Size() != s.size {
 		var f memoryFile
-		if b, err := os.ReadFile(s.path); err == nil {
-			_ = json.Unmarshal(b, &f)
-		}
+		readKept(s.path, &f)
 		s.cur, s.mod, s.size = &f, fi.ModTime(), fi.Size()
 	}
 	f := *s.cur

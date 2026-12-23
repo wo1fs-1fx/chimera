@@ -44,8 +44,7 @@ func TestAScriptsErrorSaysHowToPutItRight(t *testing.T) {
 		{"FileNotFoundError", "[Errno 2] No such file or directory: 'tmp/Documents/Home/expenses.csv'", `A script runs in this chat's folder, so open it as "expenses.csv" or "old/expenses.csv".`},
 		{"FileNotFoundError", "[Errno 2] No such file or directory: '~/Documents/Notes.md'", `so open it as "notes.md".`},
 		{"FileNotFoundError", "[Errno 2] No such file or directory: '/Users/you/Downloads/tax.csv'", "no file there has that name. Read a file from elsewhere with read_file"},
-		{"ModuleNotFoundError", "No module named 'pandas'", "pandas isn't installed here and can't be added: use Python's own modules, like csv for a table."},
-		{"ModuleNotFoundError", "No module named 'requests'", "requests isn't installed here and can't be added: use Python's own modules."},
+		{"ModuleNotFoundError", "No module named 'pandas'", ""}, // scriptHints says what there is instead
 		{"NameError", "name 'x' is not defined", ""},
 		{"FileNotFoundError", "", ""},
 	} {
@@ -89,7 +88,7 @@ func TestCodeRunsAsAModelWritesIt(t *testing.T) {
 		"def f(:":                "SyntaxError: invalid syntax, at `runs/script-",
 		"a = 1\nb = a / 0\nb":    "ZeroDivisionError: division by zero, at `runs/script-",
 		"open('nope/spent.csv')": `A script runs in this chat's folder, so open it as "spent.csv".`,
-		"import nosuchmodule":    "nosuchmodule isn't installed here and can't be added",
+		"import nosuchmodule":    "`import nosuchmodule`.\nThat isn't installed for this Python, and run_script can't install it",
 	} {
 		if res, _ := run(code); !strings.Contains(res, want) {
 			t.Errorf("%q gave: %s", code, res)

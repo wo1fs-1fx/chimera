@@ -207,9 +207,20 @@ func TestAnOlderOllamaKeepsTheModelsMadeHere(t *testing.T) {
 		t.Errorf("Chimera's own can't read them now: %s", why)
 	}
 	for _, bad := range []string{"", "x", "{}", `{"mediaType":"application/vnd.ollama.manifest.list.v2+json","manifests":[]}`, strings.Replace(pulled, `"layers":[`, `"layers":[],"was":[`, 1)} {
-		if out, ok := olderManifest([]byte(bad)); ok {
+		if out, ok := olderManifest(s.dir, []byte(bad)); ok {
 			t.Errorf("%q is written down as %s", bad, out)
 		}
+	}
+
+	// One that comes for several programs, copied (ollama cp) and then removed under its own name: two of its three are here.
+	one, two := s.blob(manifestOf(s.blob("config 6"), s.blob("weights 6"))), s.blob(manifestOf(s.blob("config 7"), s.blob("weights 7")))
+	s.link("ollama.com/library/copied/4b", `{"schemaVersion":2,"mediaType":"application/vnd.ollama.manifest.list.v2+json","manifests":[{"digest":"sha256:`+strings.Repeat("0", 64)+`"},{"digest":"`+one+`","runner":"ggml"},{"digest":"`+two+`","runner":"mlx"}]}`)
+	if n, gone := keepForOlder(s.dir), s.olderTidies(); n != 1 || len(gone) != 0 {
+		t.Errorf("a copied one: %d written down, an older one deletes %v", n, gone)
+	}
+	b, _ = os.ReadFile(filepath.Join(s.dir, "manifests/registry.ollama.ai/library/copied/4b"))
+	if !strings.Contains(string(b), `"config":{"digest":"`+s.blob("config 6")) || strings.Count(string(b), "ollama.image.model") != 2 {
+		t.Errorf("an older one is told of another model than the first, or more than that one's config and weights: %s", b)
 	}
 
 	// Chimera sees to it while its own runs, and once more before that goes.
@@ -380,6 +391,28 @@ func inBackground[T any](f func() T) chan T {
 	c := make(chan T, 1)
 	go func() { c <- f() }()
 	return c
+}
+
+// What launchctl says of Homebrew's Ollama on a Mac, which is given its place as the service on Linux is.
+func TestHomebrewsServiceIsRead(t *testing.T) {
+	const runs = `{
+	"LimitLoadToSessionType" = "Aqua";
+	"Label" = "homebrew.mxcl.ollama";
+	"OnDemand" = false;
+	"LastExitStatus" = 256;
+	"PID" = 539;
+	"Program" = "/opt/homebrew/opt/ollama/bin/ollama";
+};`
+	for list, want := range map[string]string{
+		runs: "active",
+		strings.Replace(runs, "\t\"PID\" = 539;\n", "", 1): "activating",
+		"": "",
+		"Could not find service \"homebrew.mxcl.ollama\" in domain for port": "",
+	} {
+		if got := brewServiceAt(list); got != want {
+			t.Errorf("%q, want %q, of\n%s", got, want, list)
+		}
+	}
 }
 
 // An Ollama in Docker is seen only while it answers: when it's away for a moment, Chimera doesn't download one of its
@@ -660,6 +693,166 @@ func TestAnOllamaThatHangsIsStartedAgain(t *testing.T) {
 	longWait(t, "it to be missed", func() bool { return !o.running() })
 	longWait(t, "another", func() bool { return o.ours() && o.starts() == 2 })
 	gone(t, "the one that hung", p)
+}
+
+// A reply is asked of one that hangs, before anybody has missed it: another is started for it. And one that hangs in
+// the middle of a reply doesn't have that wait for ever.
+func TestAReplyDoesntWaitForAnOllamaThatHangs(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ownStartWait = 6 * time.Second
+	o.ollama.check()
+	if err := o.ollama.wake(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(what string, emit func(genEvent)) genEvent {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return o.runLocalPrompt(ctx, submitReq{Messages: []ChatMessage{{Role: "user", Content: what}}, NeedCtx: 100, Model: "tiny:1b"}, "", emit)
+	}
+	p, _ := o.lastPID(t)
+	_ = syscall.Kill(p, syscall.SIGSTOP)
+	defer syscall.Kill(p, syscall.SIGKILL)
+	if ev := ask("hello", func(genEvent) {}); ev.Type != "done" || o.starts() != 2 {
+		t.Fatalf("asked while it hangs: %+v, %d starts", ev, o.starts())
+	}
+
+	go o.ollama.loop()
+	q, _ := o.lastPID(t)
+	defer syscall.Kill(q, syscall.SIGKILL)
+	ev := ask("slowly please", func(ev genEvent) {
+		if ev.Type == "delta" {
+			_ = syscall.Kill(q, syscall.SIGSTOP)
+		}
+	})
+	if ev.Type != "error" || ev.Error != "Ollama ended the reply early" {
+		t.Fatalf("it hung in the middle: %+v", ev)
+	}
+	longWait(t, "another", func() bool { return o.ours() && o.starts() == 3 })
+
+	// One that's only too busy to say its version is known by the words that go on coming.
+	ollamaUse.last.Store(0)
+	ollamaUse.word.Store(0)
+	_, _ = countedBody{io.NopCloser(strings.NewReader("word")), func() {}}.Read(make([]byte, 4))
+	if s := ollamaSilentFor(); s > time.Minute {
+		t.Errorf("a word came, and it's said to be silent for %s", s)
+	}
+}
+
+// Somebody closes their Ollama and writes a message at once, before Chimera has looked again.
+func TestAnOllamaThatWasJustClosedIsMissedAtOnce(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+o.port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := &http.Server{Handler: fakeOllamaAnswers("0.41.0", "tiny:1b")}
+	go theirs.Serve(ln)
+	o.ollama.check()
+	if !o.running() || o.ours() {
+		t.Fatalf("theirs: %+v", o.ollama.State())
+	}
+	theirs.Close()
+	ev := o.runLocalPrompt(context.Background(), submitReq{Messages: []ChatMessage{{Role: "user", Content: "hello"}}, NeedCtx: 100, Model: "tiny:1b"}, "", func(genEvent) {})
+	if ev.Type != "done" || !o.ours() {
+		t.Fatalf("%+v, %+v", ev, o.ollama.State())
+	}
+}
+
+// Another address is set that nothing answers at, while other programs still use Chimera's own: it's left to them for
+// a while and then stopped, not taken for one that hangs.
+func TestOneWhoseAddressWasLeftIsntStartedAgain(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	old := portClients
+	t.Cleanup(func() { portClients = old })
+	var theirs atomic.Int32
+	theirs.Store(1)
+	portClients = func(string, int) int { return int(theirs.Load()) }
+	ownStartWait = 3 * time.Second // a third of this without an answer is taken for a hang
+	go o.ollama.loop()
+	longWait(t, "Chimera's own", o.ours)
+	p, _ := o.lastPID(t)
+	o.updateConfig(func(c *Config) { c.OllamaURL = "http://127.0.0.1:1" })
+	o.ollama.SetURL("http://127.0.0.1:1")
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		o.ollama.Kick()
+		if !alive(p) || o.starts() != 1 {
+			t.Fatalf("taken from who used it: running %v, %d starts", alive(p), o.starts())
+		}
+	}
+	theirs.Store(0)
+	o.ollama.Kick()
+	gone(t, "Chimera's own", p)
+	time.Sleep(300 * time.Millisecond)
+	if o.starts() != 1 {
+		t.Errorf("%d starts", o.starts())
+	}
+}
+
+// A server that can't be ended (a drive that's gone holds it) doesn't keep Chimera from quitting, and a folder of models
+// on such a drive is still the one that was chosen.
+func TestADriveThatsGoneHoldsNobody(t *testing.T) {
+	o := newOwnOllamaApp(t)
+	ownStopWait = 200 * time.Millisecond
+	cmd := exec.Command("/bin/sleep", "60")
+	newProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	o.b.mu.Lock()
+	o.b.proc = &ownServer{cmd: cmd, up: true, exited: make(chan struct{})} // its end never comes
+	o.b.mu.Unlock()
+	quit := make(chan struct{})
+	go func() { o.b.stop(); close(quit) }()
+	select {
+	case <-quit:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Chimera can't quit")
+	}
+
+	wait, there, answer := ownStoreWait, storeThere, make(chan struct{})
+	defer func() { ownStoreWait, storeThere = wait, there; close(answer) }()
+	storeThere = func(string) bool { <-answer; return false }
+	ownStoreWait = 100 * time.Millisecond
+	if got := ownStore(ollamaAppSettings{Models: "/Volumes/Away/models"}); got != "/Volumes/Away/models" {
+		t.Errorf("the folder on it: %q", got)
+	}
+}
+
+// The models are on a drive that isn't plugged in as Chimera starts: that's said, and once it is, they're back.
+func TestModelsOnADriveThatComesLater(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Ollama's own app is asked on a Mac")
+	}
+	o := newOwnOllamaApp(t)
+	o.packed(t, "99.0.1", nil)
+	far := filepath.Join(t.TempDir(), "Far", "models")
+	db := filepath.Join(os.Getenv("HOME"), "Library", "Application Support", "Ollama", "db.sqlite")
+	_ = os.MkdirAll(filepath.Dir(db), 0o755)
+	runOut(10*time.Second, "/usr/bin/sqlite3", db, "CREATE TABLE settings (models TEXT, context_length INTEGER); INSERT INTO settings VALUES ('"+far+"', 0);")
+	go o.ollama.loop()
+	longWait(t, "Chimera's own", o.ours)
+	if st := o.ollama.State(); st.Away != far || o.env(t)["OLLAMA_MODELS"] != "" {
+		t.Fatalf("away: %q, started with %q", st.Away, o.env(t)["OLLAMA_MODELS"])
+	}
+	for i := 0; i < 3; i++ {
+		o.ollama.Kick()
+		time.Sleep(60 * time.Millisecond)
+	}
+	if o.starts() != 1 {
+		t.Fatalf("%d starts without it", o.starts())
+	}
+	if err := os.MkdirAll(far, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	longWait(t, "one with that folder", func() bool { o.ollama.Kick(); return o.starts() == 2 && o.ours() })
+	if st := o.ollama.State(); st.Away != "" || o.env(t)["OLLAMA_MODELS"] != far {
+		t.Errorf("away: %q, started with %q", st.Away, o.env(t)["OLLAMA_MODELS"])
+	}
 }
 
 // The settings of Ollama's own app, with the files beside them that it leaves open, and without.

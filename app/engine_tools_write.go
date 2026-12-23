@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -91,7 +92,11 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		}
 		ts.folder, made = folder, folder
 	}
-	to, tell, shown, bad := ts.writeTarget(ctx, p, outside)
+	does := map[string]string{"replace": "write over", "append": "add to"}[mode] // with one that's there (question)
+	if at := strings.ToLower(firmPath(outside)); mode == "create" && firstOf(ts.wrote[at], ts.readFull[at]) != "" {
+		does = "write over" // one it has read or written: it may without saying so
+	}
+	to, tell, shown, bad := ts.writeTarget(ctx, p, outside, firstOf(does, "write")+" "+thisFile)
 	if bad {
 		return tell, shown, true
 	}
@@ -113,7 +118,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 		if st.Size() > writeOldMax { // its old version is kept first, and read for it
 			return fmt.Sprintf("`%s` is there and holds %s, too much for Chimera to keep its old version, so it wasn't changed. Use another name.", rel, humanBytes(st.Size())), "Didn't write " + shownP + ": too big a file is there", true
 		}
-		if old, err = os.ReadFile(dst); err != nil {
+		if old, err = readFile(dst); err != nil {
 			return fmt.Sprintf("`%s` is there but can't be read, so it wasn't changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't write " + shownP, true
 		}
 		exists, perm = true, st.Mode().Perm()
@@ -182,7 +187,7 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	}
 	if !exists {
 		if outside != "" {
-			err = os.MkdirAll(root, 0o755)
+			err = makeFolder(root)
 		} else {
 			dst, err = saveTarget(root, to.rel, true)
 		}
@@ -250,25 +255,30 @@ func (ts *toolSet) asRead(p string) string {
 // does: its tags, its dates and who may open it stay with it. When it can't be written whole, what it held is
 // put back (its old version is kept besides).
 func writeOver(dst string, data []byte) error {
-	old, err := os.ReadFile(dst)
+	in, err := holdFolder(filepath.Dir(dst))
 	if err != nil {
 		return err
 	}
-	put := func(b []byte) error {
-		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0)
-		if err != nil {
-			return err
-		}
-		if _, err = f.Write(b); err == nil {
-			err = f.Sync()
-		}
-		if e := f.Close(); err == nil {
-			err = e
-		}
+	defer in.close()
+	f, err := in.openAs(filepath.Base(dst), os.O_RDWR) // nothing in it changes until it's known to be that file
+	if err != nil {
 		return err
 	}
-	if err = put(data); err != nil {
-		_ = put(old)
+	old, err := io.ReadAll(f)
+	if err == nil {
+		put := func(b []byte) error {
+			err := f.Truncate(0)
+			if err == nil {
+				_, err = f.WriteAt(b, 0)
+			}
+			return errors.Join(err, f.Sync())
+		}
+		if err = put(data); err != nil {
+			_ = put(old)
+		}
+	}
+	if e := f.Close(); err == nil {
+		err = e
 	}
 	return err
 }
@@ -288,15 +298,15 @@ func (to writeTo) save(data []byte, mode os.FileMode, there bool) error {
 	if to.past && there {
 		return writeOver(to.dst, data)
 	}
-	return writeSaved(to.dst, data, mode)
+	return writeReal(to.dst, data, mode)
 }
 
 // writeTarget is where write_file writes: in the chat's folder by Save files' rules, or past it (outside, its
-// full path) once the person allows it. bad: it can't, and tell and shown say why.
-func (ts *toolSet) writeTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
+// full path) once the person allows it: does is what the question says of it. bad: it can't, and tell and shown say why.
+func (ts *toolSet) writeTarget(ctx context.Context, p, outside, does string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
-		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "write " + thisFile, make: true})
+		pl, err := ts.past(ctx, outside, wants{kind: "change", does: does, make: true})
 		if err != nil {
 			return to, err.Error(), "Couldn't write `" + pl.name + "`" + whyShown(err), true
 		}
@@ -398,7 +408,7 @@ func bytesSum(data []byte) string {
 // capitals ("" when there's none). Most Mac disks don't tell those apart, so writing
 // one would write over the other (and rename it).
 func caseTwin(dst string) string {
-	entries, err := os.ReadDir(filepath.Dir(dst))
+	entries, err := readDir(filepath.Dir(dst))
 	if err != nil {
 		return ""
 	}

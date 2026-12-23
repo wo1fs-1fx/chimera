@@ -6,7 +6,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, ProgramDelegate {
     private let program = Program()
     private lazy var main = MainWindow()
-    private lazy var desk = Desk(tell: { [weak self] in self?.program.tell($0) }, show: { [weak self] in self?.main.present() })
+    private lazy var desk = Desk(tell: { [weak self] in self?.program.tell($0) }, show: { [weak self] in self?.comeBack() })
     private var awake: NSObjectProtocol?
     private var signals: [DispatchSourceSignal] = []
 
@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var waiting: NSAlert?       // "an older Chimera is still at work"
     private var asking = false          // "Quit Chimera?" is on the screen, or about to be
     private var asked = 0               // chats that wait for the person's answer
+    private var away = false            // Chimera's program stopped while the window was put away, where it stays
     private var quitting = false        // the person said yes, or it's an update
     private var over = false            // nothing is left to stop: the app may go
     private var replyToSystem = false   // the Mac is logging out or shutting down and waits for an answer
@@ -55,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             source.resume()
             signals.append(source)
         }
+        #if CHIMERA_TESTS
+        TestMessages.quiet()
+        #endif
+        desk.listen()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -70,15 +75,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if quitting { return false }
+        comeBack()
+        return false
+    }
+
+    /// A click in the Dock or on a message of Chimera's, or Chimera opened again.
+    private func comeBack() {
+        if quitting { return }
         // A question of the app's own ("Chimera couldn't start") comes forward by itself, not an empty window with it.
         if let question = NSApp.modalWindow {
             MainWindow.comeForward()
             question.makeKeyAndOrderFront(nil)
+        } else if let game = main.game {  // it fills the screen, on a desktop of its own
+            MainWindow.comeForward()
+            if !game.isKeyWindow { game.makeKeyAndOrderFront(nil) }
         } else {
             main.present()
         }
-        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -104,13 +117,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             NSApp.dockTile.badgeLabel = nil
             port = said.port ?? 7470
             main.load(port: port)
-            if said.hidden == true {
-                main.isShown(false)
-            } else if main.window?.isVisible != true {
-                main.present(behind: said.behind == true, full: said.full == true)
-            } else {
+            if main.window?.isVisible == true {
                 program.tell("shown")
+            } else if said.hidden == true || away {
+                main.isShown(false)
+            } else {
+                main.present(behind: said.behind == true, full: said.full == true)
             }
+            away = false
         case "busy":
             askToReplace(said)
         case "waiting":  // a few seconds already, and it may be a minute: better an empty window than none
@@ -119,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             closeWaiting()
             showOther(said)
         case "show":
-            main.present()
+            comeBack()
         case "pick":
             pickFolder(said)
         case "desk":  // something a model's computer tool needs a Mac app for
@@ -166,7 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return
         }
         if asked == "stuck" { return }  // it said why it couldn't start, and that's on the screen
-        if again { return }  // it's being started again: the page waits for it
+        if again {  // it's being started again: the page waits for it
+            away = port != 0 && main.window?.isVisible != true
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = "Chimera stopped working"
@@ -190,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if Downloads.busy { lost = "a download that isn't done" }
             let front = NSApp.isActive && NSApp.keyWindow != nil
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.window?.styleMask.contains(.fullScreen) ?? false, "idle": idle]
+            let says: [String: Any] = ["lost": lost, "front": front, "full": self.main.fills, "idle": idle]
             let json = (try? JSONSerialization.data(withJSONObject: says)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             self.program.tell("updating " + json)
         }
@@ -287,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             self.stopWatching()
             // One its person quit stays quit, and this window goes with it.
             if Ask.lastEnded() == "asked" { return self.finish() }
+            self.away = self.main.window?.isVisible != true
             self.program.start()
         }
     }
@@ -454,12 +472,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func goTo(_ item: NSMenuItem) { go(Menus.pages[item.tag].1) }
 
     private func go(_ view: String) {
-        main.present()
+        main.presentPage()
         main.run("if (typeof setView === 'function') setView('\(view)')")
     }
 
     @objc func newChat() {
-        main.present()
+        main.presentPage()
         main.run("if (typeof setView === 'function' && typeof newChat === 'function') { setView('chat'); newChat(); }")
     }
 
@@ -479,10 +497,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    @objc func zoom(_ item: NSMenuItem) { main.zoom(item.tag) }
-    @objc func find(_ item: NSMenuItem) { main.present(); main.find(NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface) }
-    @objc func printPage() { main.printPage() }
-    @objc func showMain() { main.present() }
+    // (For a second window when that's the one in front, as in a browser.)
+    @objc func zoom(_ item: NSMenuItem) { if let one = PageWindow.front { one.zoom(item.tag) } else { main.zoom(item.tag) } }
+    @objc func find(_ item: NSMenuItem) {
+        let what = NSTextFinder.Action(rawValue: item.tag) ?? .showFindInterface
+        if let one = PageWindow.front { return one.find(what) }
+        main.presentPage()
+        main.find(what)
+    }
+    @objc func printPage() { if let one = PageWindow.front { one.printPage() } else { main.printPage() } }
+    @objc func showMain() { main.presentPage() }
     @objc func guide() { Local.openOutside(URL(string: "https://github.com/wo1fs-1fx/chimera/blob/main/docs/guide.md")!) }
     @objc func showLog() { NSWorkspace.shared.open(AppInfo.log) }
 }

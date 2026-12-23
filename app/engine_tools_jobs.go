@@ -619,7 +619,7 @@ func rosterWords(ds []DeviceView, pace *JobPaceStore) string {
 		pick, auto := jobModelOn(d, pace)
 		var ms []string
 		for _, m := range d.Models {
-			if !m.ForChat() || m.Fits == "too_big" || !d.OllamaOK && !m.Engine {
+			if !m.ForChat() || m.Remote != "" || m.Fits == "too_big" || !d.OllamaOK && !m.Engine {
 				continue
 			}
 			w := m.Name
@@ -843,7 +843,7 @@ func (ts *toolSet) startJobs(ctx context.Context, a toolArgs) (string, string, b
 	var named []string // what it won't get without asking for it
 	for _, d := range ds {
 		for _, m := range d.Models {
-			if m.ByNameOnly && m.ForChat() && m.Fits != "too_big" && !slices.ContainsFunc(jobs, func(j *remoteJob) bool { return normModel(j.Model) == normModel(m.Name) }) {
+			if m.ByNameOnly && m.Remote == "" && m.ForChat() && m.Fits != "too_big" && !slices.ContainsFunc(jobs, func(j *remoteJob) bool { return normModel(j.Model) == normModel(m.Name) }) {
 				named = append(named, fmt.Sprintf("%s on %s", m.Name, d.Name))
 			}
 		}
@@ -976,7 +976,7 @@ func (ts *toolSet) jobFiles(list []string) (string, error) {
 		if st.Size() > jobFilesMax {
 			return "", fmt.Errorf("`%s` is %s, too big to go with a job", rel, humanBytes(st.Size()))
 		}
-		data, err := os.ReadFile(full)
+		data, err := readFile(full)
 		if err != nil {
 			return "", fmt.Errorf("`%s` can't be read: %v", rel, err)
 		}
@@ -1041,7 +1041,7 @@ func (ts *toolSet) jobTarget(j *remoteJob, p string) error {
 		if !st.Mode().IsRegular() {
 			return errors.New("there's a folder or a link by that name")
 		}
-		old, err := os.ReadFile(dst)
+		old, err := readFile(dst)
 		if err != nil {
 			return errors.New("what's there can't be read")
 		}
@@ -1597,7 +1597,7 @@ func (j *remoteJob) save(app *App) {
 	rel := j.SaveAs
 	dst, err := saveTarget(j.root, rel, true)
 	if err == nil {
-		now, rerr := os.ReadFile(dst)
+		now, rerr := readReal(dst)
 		if rerr == nil && bytesSum(now) == j.base { // this chat's own, done again: the version before is kept, as write_file does
 			_, err = (&toolSet{app: app}).keepVersion(j.root, rel, now)
 		} else if !errors.Is(rerr, os.ErrNotExist) {
@@ -1617,7 +1617,7 @@ func (j *remoteJob) save(app *App) {
 		}
 	}
 	if err == nil {
-		err = writeSaved(dst, data, 0o644)
+		err = writeReal(dst, data, 0o644)
 	}
 	if err != nil {
 		j.note = fmt.Sprintf("`%s` couldn't be saved: %v", j.SaveAs, err)

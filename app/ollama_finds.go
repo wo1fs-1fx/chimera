@@ -66,7 +66,7 @@ func looksPicture(p string) bool {
 // paths every file it met, with name the way each is named to the model.
 func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []string, name func(string) string, outside bool) string {
 	for _, p := range paths { // a file's name isn't among its words
-		if strings.EqualFold(filepath.Base(p), strings.TrimSpace(text)) && ts.closed(p, false) == "" {
+		if strings.EqualFold(filepath.Base(p), strings.TrimSpace(text)) && ts.shutsTo(p) == "" {
 			return fmt.Sprintf(" It's the name of a file there: call read_file with path %q.", name(p))
 		}
 	}
@@ -82,7 +82,7 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 	}
 	var names, lines []string
 	for _, p := range paths {
-		if holds(filepath.Base(p)) > 0 && len(names) < 8 && ts.closed(p, false) == "" {
+		if holds(filepath.Base(p)) > 0 && len(names) < 8 && ts.shutsTo(p) == "" {
 			names = append(names, "`"+name(p)+"`")
 		}
 	}
@@ -91,7 +91,7 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 		if len(words) == 0 || read > nearRead || ctx.Err() != nil {
 			break
 		}
-		f, err := os.Open(p)
+		f, err := openFile(p)
 		if err != nil {
 			continue
 		}
@@ -126,7 +126,7 @@ func (ts *toolSet) nearest(ctx context.Context, text string, searched, paths []s
 		// The word it looked for is the model's own: the files' names may tell it where the answer is.
 		var all []string
 		for _, p := range paths {
-			if ts.closed(p, false) == "" {
+			if ts.shutsTo(p) == "" {
 				all = append(all, "`"+name(p)+"`")
 			}
 		}

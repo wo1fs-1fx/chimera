@@ -378,6 +378,7 @@ func (n *Node) says(cfg Config) heartbeatReq {
 	hb.Cable, hb.Pairs = n.app.cable.Report()
 	hb.Load = n.app.load.Now()
 	hb.updateBeat = n.app.updates.beat()
+	hb.LendsSoon = n.app.lendSoon.Load() || n.app.updates.lendsAfter()
 	if sys.OS != "" {
 		hb.Info = &sys
 	}
@@ -441,7 +442,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 		signal1(n.wake) // the lending loop, which waits longer and longer for a hub that doesn't answer
 	}
 	n.mu.Unlock()
-	if err == nil {
+	if err == nil && n.app.config().Token == cfg.Token { // (else it has left that network meanwhile)
 		n.app.updates.heard(snap)
 		n.autoHelp(cfg, snap.OwnerBusy)
 	}
@@ -565,6 +566,8 @@ func (n *Node) byHand() {
 	n.autoHelped = false
 	n.handsOff = time.Since(n.taskAt) < taskOver
 	n.mu.Unlock()
+	n.app.lendSoon.Store(false) // and how it was before counts no more (lendingWish)
+	n.app.aloneLending.Store(false)
 }
 
 func (n *Node) handLent() int {
@@ -757,11 +760,6 @@ func (n *Node) waitWake(d time.Duration) {
 }
 
 func (n *Node) lendLoop() {
-	defer func() {
-		n.mu.Lock()
-		n.loopActive = false
-		n.mu.Unlock()
-	}()
 	backoff := time.Second
 	for {
 		select {
@@ -774,6 +772,7 @@ func (n *Node) lendLoop() {
 		lending, draining := n.lending, n.draining
 		free := cfg.MaxSlots - len(n.running)
 		running := len(n.running)
+		n.loopActive = lending // under the same lock: whoever switches lending on from here on starts another loop
 		n.mu.Unlock()
 
 		if !lending {
@@ -782,7 +781,7 @@ func (n *Node) lendLoop() {
 		if draining {
 			if running == 0 {
 				n.finishDrain()
-				return
+				continue // it may have been switched on again meanwhile
 			}
 			n.waitWake(time.Second)
 			continue
@@ -840,6 +839,7 @@ func (n *Node) lendLoop() {
 				n.setPaused(ae.Msg)
 			}
 			n.waitWake(backoff)
+			signal1(n.beatNow) // it may be there again, started anew, and has to hear first what's lent here
 			if backoff < 15*time.Second {
 				backoff *= 2
 			}

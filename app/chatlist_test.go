@@ -32,6 +32,38 @@ func saveChat(t *testing.T, st *SessionStore, title string, msgs ...string) *Ses
 	return s
 }
 
+// The list's light stands for a reply that's being written now, not for one that was cut off as Chimera was killed.
+func TestTheListKnowsAReplyThatWasCutOff(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	for title, reply := range map[string]SessionMessage{"tea, cut off": {GenID: "g1"}, "tea": {GenID: "g2"}, "a tea guide": {TaskID: "t1"}, "a tea guide, cut off": {TaskID: "t2"}} {
+		c := saveChat(t, a.sessions, title, "hi", "half of")
+		if _, err := a.sessions.Edit(c.ID, func(s *Session) {
+			s.Messages[1].Status, s.Messages[1].GenID, s.Messages[1].TaskID = "pending", reply.GenID, reply.TaskID
+		}); err != nil {
+			t.Fatal(err)
+		}
+		switch title {
+		case "tea":
+			a.gens.gens["g2"] = &generation{id: "g2", sessionID: c.ID, status: "running"}
+		case "a tea guide":
+			a.tasks.runs["t1"] = &taskRun{id: "t1", sessionID: c.ID}
+		}
+	}
+	for _, path := range []string{"/api/sessions", "/api/sessions/search?q=tea"} {
+		w := httptest.NewRecorder()
+		a.handler().ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1"+path, nil))
+		var list []SessionSummary
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 4 {
+			t.Fatalf("%s: %v %s", path, err, w.Body)
+		}
+		for _, c := range list {
+			if c.Pending == strings.Contains(c.Title, "cut off") {
+				t.Errorf("%s: %q being written: %v", path, c.Title, c.Pending)
+			}
+		}
+	}
+}
+
 func TestGroupsHoldChatsAndDeletingOneKeepsThem(t *testing.T) {
 	st := NewSessionStore(t.TempDir())
 	a, _ := st.AddGroup("  Acme   website ")

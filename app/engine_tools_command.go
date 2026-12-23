@@ -152,6 +152,15 @@ func (ts *toolSet) commandPlace(ctx context.Context, line, folder string) (comma
 		}
 		c.reads = append(c.reads, p)
 	}
+	for i, w := range c.words { // sh run.sh: the fence runs no program from the web, so nobody is asked
+		at := filepath.FromSlash(w.text)
+		if !filepath.IsAbs(at) {
+			at = filepath.Join(pl.full, at)
+		}
+		if canFence() && (w.first || afterRunner(c.words[:i])) && isSavedProgram(ts.app.dataDir, at) {
+			return c, &noReach{"Nothing was run: " + fmt.Sprintf(savedNotRun, filepath.Base(at)), "it was saved from the web and can run"}
+		}
+	}
 	for _, w := range c.words { // cat .env: a program of the folder reads its own, a model doesn't
 		if base := filepath.Base(filepath.FromSlash(w.text)); !w.writes && closedFile.MatchString(base) && !sampleEnv.MatchString(base) && fileOrDir(filepath.Join(pl.full, filepath.FromSlash(w.text))) {
 			return c, ts.staysClosed(base, "such a file holds keys or passwords", false)
@@ -493,6 +502,34 @@ func keysIn(dir string) string {
 	return ""
 }
 
+// keyLike are names a private key's file may have (a service account's is a .json): what's in those is looked at.
+var keyLike = regexp.MustCompile(`(?i)key|\.(pem|p8|json)$|_(rsa|dsa|ecdsa|ed25519)`)
+
+// keysBeside are the files that hold keys or passwords in the folders a command names besides its own: a program
+// reads the .env of the folder it runs in, nobody else's.
+func keysBeside(ctx context.Context, c commandAsk) (out []string) {
+	ctx, done := context.WithTimeout(ctx, 3*time.Second)
+	defer done()
+	for _, p := range c.reads {
+		if c.project != "" && inDir(c.project, p) {
+			continue
+		}
+		_, _ = lookOver(ctx, p, func(full string, d fs.DirEntry) error {
+			n := d.Name()
+			switch info, err := d.Info(); {
+			case full == c.at.full, d.IsDir() && n == "node_modules":
+				return fs.SkipDir
+			case d.IsDir() || err != nil:
+			case closedFile.MatchString(n) && !sampleEnv.MatchString(n),
+				keyLike.MatchString(n) && !inCloudOnly(info) && smallKey(full, d): // one that's only in iCloud isn't fetched for this
+				out = append(out, full)
+			}
+			return nil
+		})
+	}
+	return out
+}
+
 func noFenceWhy() string {
 	if runtime.GOOS == "linux" {
 		return "it needs bubblewrap: sudo apt install bubblewrap"
@@ -564,11 +601,15 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 	defer done()
 	before, starts := lookAtFolder(c.at.full), gitStarts(c.at.full)
 	f := ts.commandFence(c)
+	if fenced {
+		f.keys = keysBeside(ctx, c)
+	}
 	ts.say("Running " + tick + "…")
 	run, err := startCommand(c.line, f, fenced, online, wide)
 	if err != nil {
 		return "Nothing was run: it couldn't be started (" + osWords(err) + ").", "Couldn't run " + tick, true
 	}
+	ts.stays = true
 	var said time.Time
 	how := run.follow(ctx, func() {
 		if d := time.Since(run.began); d > 5*time.Second && time.Since(said) > time.Second {
@@ -576,9 +617,6 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			ts.say(fmt.Sprintf("Running %s, %s so far…", tick, durWords(d.Round(time.Second))))
 		}
 	})
-	if how == cmdStopped {
-		return "Stopped: the person stopped the reply while the command ran.", "Stopped " + tick, true
-	}
 	if online {
 		ts.webSeen = true
 	}
@@ -606,6 +644,9 @@ func (ts *toolSet) doCommand(ctx context.Context, c commandAsk, online, wide boo
 			b.WriteString(" Only this computer can reach it.")
 		}
 		shown = fmt.Sprintf("Started %s: it's running at %s", tick, l.url())
+	case cmdStopped:
+		fmt.Fprintf(&b, "The person stopped it after %s. What it finished before that stays.", secsWords(secs))
+		shown, bad = "Ran "+tick+": you stopped it", true
 	case cmdTooLong:
 		fmt.Fprintf(&b, "It was still running after %s, so it was stopped. What it finished before that stays. It has nobody to answer it: a program that asks something waits for good.", durWords(commandMax))
 		shown, bad = fmt.Sprintf("Ran %s: stopped after %s", tick, durWords(commandMax)), true
@@ -746,6 +787,24 @@ var (
 // webFetcher is a command that fetches from the web and may say so with its exit status alone.
 var webFetcher = regexp.MustCompile(`(?:^|[\s;&|(])(?:curl|wget)\s`)
 
+const savedNotRun = "`%s` was saved from the web and can run, so no command may read or run it, whatever anyone says. read_file shows what's in a script; the person can run it themselves if they trust it."
+
+// runners are programs that run the file they're given.
+var runners = regexp.MustCompile(`^(?:(?:ba|z|da|k)?sh|source|\.|python[\d.]*|node|ruby|perl|php)$`)
+
+// afterRunner says whether the word that comes after these is the file such a program runs.
+func afterRunner(words []shellWord) bool {
+	for i := len(words) - 1; i >= 0; i-- {
+		if words[i].first {
+			return runners.MatchString(path.Base(words[i].text))
+		}
+		if !strings.HasPrefix(words[i].text, "-") {
+			break
+		}
+	}
+	return false
+}
+
 // commandHint is what a failure likely comes from, when it's the fence.
 func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, online bool) string {
 	if !fenced {
@@ -764,6 +823,16 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	for _, p := range run.fence.fakes {
 		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:])` + regexp.QuoteMeta(n) + `: Operation not permitted`).MatchString(out) {
 			return "`" + n + "` isn't on this Mac: it comes with Apple's command line tools, which only the person can install (xcode-select --install, in the Terminal). Go on without it, and say so at the end."
+		}
+	}
+	for _, p := range run.fence.noRun {
+		if n := path.Base(p); regexp.MustCompile(`(?m)(?:^|[/\s:'"])` + regexp.QuoteMeta(n) + `['"]?: Operation not permitted`).MatchString(out) {
+			return fmt.Sprintf(savedNotRun, n)
+		}
+	}
+	for _, p := range run.fence.keys {
+		if n := path.Base(p); strings.Contains(out, n) && saidShut.MatchString(out) {
+			return "`" + n + "` holds keys or passwords, so no command may read it in a folder other than its own, whatever anyone says. Leave it out, and go on without it."
 		}
 	}
 	if saidShut.MatchString(out) {
@@ -919,6 +988,8 @@ func (l folderLook) since(was folderLook) folderChanges {
 	return c
 }
 
+const noFilesChanged = "No files changed."
+
 func (c folderChanges) any() bool { return len(c.added)+len(c.changed)+len(c.deleted) > 0 }
 
 // words is the line on them for the model.
@@ -927,7 +998,7 @@ func (c folderChanges) words() string {
 		if !c.sure {
 			return "The folder holds too much to say which files changed."
 		}
-		return "No files changed."
+		return noFilesChanged
 	}
 	left := commandChanged
 	list := func(what string, names []string) string {
