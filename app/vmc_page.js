@@ -160,6 +160,13 @@
   const holdStyle = "*,*::before,*::after{transition:none!important;caret-color:transparent!important;scrollbar-width:none!important}" +
     "*::-webkit-scrollbar{display:none!important}html,body{scroll-behavior:auto!important;scroll-snap-type:none!important}";
   let styled = false;
+  // A video that plays by itself stays at its start: once one has run for a moment, Chrome's picture of it may be a frame
+  // further on even after it's set back.
+  for (const what of ["loadstart", "ratechange"]) {
+    document.addEventListener(what, (e) => {
+      if (e.target instanceof HTMLVideoElement && e.target.playbackRate !== 0) e.target.playbackRate = 0;
+    }, true);
+  }
   // settle finishes the animations that end and holds the ones that never end at their start. A
   // scroll-driven animation follows the scroll, which Chimera sets, so it's left as it is.
   const settle = () => {
