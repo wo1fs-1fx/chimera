@@ -463,7 +463,7 @@ func TestWhatsInAZip(t *testing.T) {
 	for _, f := range []struct {
 		name string
 		dos  bool
-	}{{"photos/", false}, {"photos/a.jpg", false}, {"photos/new/b.jpg", false}, {"__MACOSX/photos/._a.jpg", false}, {"photos/.DS_Store", false}, {"M\x81nchen.txt", true}} {
+	}{{"photos/", false}, {"photos/a.jpg", false}, {"photos/new/b.jpg", false}, {"__MACOSX/photos/._a.jpg", false}, {"photos/.DS_Store", false}, {"photos/._.DS_Store", false}, {"M\x81nchen.txt", true}} {
 		h := &zip.FileHeader{Name: f.name, NonUTF8: f.dos, Method: zip.Deflate, Modified: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}
 		w, err := z.CreateHeader(h)
 		if err != nil {

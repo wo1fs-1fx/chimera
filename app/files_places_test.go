@@ -245,7 +245,7 @@ func TestMovingAFolderBetweenDisks(t *testing.T) {
 		b := newDeskBench(t)
 		at, _ := b.disk("STICK", format, "40m", func(at string) {
 			os.MkdirAll(filepath.Join(at, "Trip", ue), 0o755)
-			for _, n := range []string{"1.jpg", ue + ".jpg", ue + "/" + ue + " empty.txt", ue + "/2.jpg"} {
+			for _, n := range []string{"1.jpg", "(1).jpg", ue + ".jpg", ue + "/" + ue + " empty.txt", ue + "/2.jpg"} {
 				os.WriteFile(filepath.Join(at, "Trip", n), []byte(strings.Repeat("photo", strings.Count(n, "jpg"))), 0o644)
 			}
 			os.Symlink("1.jpg", filepath.Join(at, "Trip", ue+" link"))
@@ -262,11 +262,11 @@ func TestMovingAFolderBetweenDisks(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(at, "Trip")); err == nil || !fileExists(filepath.Join(at, "plan.txt")) {
 			t.Errorf("%s: the stick holds %q", format, treeNow(at))
 		}
-		for _, p := range []string{"1.jpg", ue + ".jpg", ue + " link", ue + "/2.jpg", ue + "/" + ue + " empty.txt"} {
-			if !fileExists(filepath.Join(b.home, "Pictures", "Trip", p)) {
-				t.Errorf("%s: %s didn't come along", format, p)
-			}
+		came := ue
+		if format != "APFS" {
+			came = "Zu\u0308rich"
 		}
+		b.have("Pictures/Trip", "1.jpg", "(1).jpg", came+".jpg", came+" link", came+"/2.jpg", came+"/"+came+" empty.txt")
 	}
 
 	b := newDeskBench(t)
@@ -356,6 +356,88 @@ func TestPhotosOnACameraCardKeepTheirDates(t *testing.T) {
 		if st, err := os.Stat(c); err != nil || !st.ModTime().Equal(fall) || b.read("Pictures/c.jpg") != "" {
 			t.Errorf("%s: what had to stay: %v %v", format, st, err)
 		}
+	}
+}
+
+// On a stick macOS keeps a file's marks in another one beside it. That's a part of the file: it isn't copied, zipped or
+// counted by itself, and an Undo goes on when it has changed, as it does with a look in the Finder.
+func TestWhatAStickKeepsBesideAFile(t *testing.T) {
+	const from = "com.apple.metadata:kMDItemWhereFroms"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, format := range []string{"ExFAT", "MS-DOS FAT32", "APFS"} {
+		b := newDeskBench(t)
+		at, _ := b.disk("STICK", format, "40m", func(at string) {
+			os.Mkdir(filepath.Join(at, "Web"), 0o755)
+			for _, n := range []string{"._note", "note", "(1).jpg", "2.jpg"} { // the first is somebody's own
+				os.WriteFile(filepath.Join(at, "Web", n), []byte("photo "+n), 0o644)
+			}
+			for _, n := range []string{"(1).jpg", "2.jpg"} {
+				run("/usr/bin/xattr", "-w", from, "example.com", filepath.Join(at, "Web", n))
+			}
+		})
+		look := func(dir string) { // in the Finder
+			p := b.put(dir+"/.DS_Store", "Finder's")
+			run("/usr/bin/chflags", "hidden", p)
+		}
+		stick := func(p string) string { return filepath.Join(at, filepath.FromSlash(p)) }
+		do := func(change, want string) string {
+			t.Helper()
+			res, _, bad, _ := b.organize("[" + change + "]")
+			if bad || !strings.Contains(res, want) {
+				t.Errorf("%s: %s: %s", format, change, res)
+			}
+			return b.ts.lastUndo
+		}
+		undone := func(id, want string) {
+			t.Helper()
+			if u := b.undoNow(id); u.words() != want {
+				t.Errorf("%s: %s", format, u.words())
+			}
+		}
+		// Copied on the stick and off it, each file has its marks and nothing else came along.
+		do(`{"do": "copy", "path": "~/Volumes/STICK/Web", "to": "~/Pictures/Web"}`, "Copied ")
+		b.have("Pictures/Web", "._note", "note", "(1).jpg", "2.jpg")
+		do(`{"do": "copy", "path": "~/Volumes/STICK/Web", "to": "~/Volumes/STICK/Again"}`, "Copied ")
+		for _, p := range []string{filepath.Join(b.home, "Pictures", "Web", "(1).jpg"), stick("Again/(1).jpg"), stick("Again/2.jpg")} {
+			if got := run("/usr/bin/xattr", "-p", from, p); got != "example.com" {
+				t.Errorf("%s: the marks of %s: %q", format, p, got)
+			}
+		}
+		if got := b.read("Volumes/STICK/Again/._note"); got != "photo ._note" {
+			t.Errorf("%s: somebody's own: %q", format, got)
+		}
+		do(`{"do": "zip", "path": "~/Volumes/STICK/Web"}`, "`~/Volumes/STICK/Web.zip` holds 4 files (")
+		if got := zipWords(t, stick("Web.zip")); len(got) != 4 || got["Web/._note"] != "photo ._note" {
+			t.Errorf("%s: the zip holds %q", format, got)
+		}
+		// On the Mac's own disk it's a file like any other, and it gets to a stick too.
+		b.put("Pictures/Old/(1).jpg", "photo")
+		b.put("Pictures/Old/._(1).jpg", "\x00\x05\x16\x07\x00\x02\x00\x00left from a stick")
+		do(`{"do": "copy", "path": "~/Pictures/Old", "to": "~/Pictures/New"}`, "Copied ")
+		b.have("Pictures/New", "(1).jpg", "._(1).jpg")
+		do(`{"do": "copy", "path": "~/Pictures/Old", "to": "~/Volumes/STICK/Old"}`, "Copied ")
+
+		b.put("Music/a.mp3", "a song")
+		song := do(`{"do": "move", "path": "~/Music/a.mp3", "to": "~/Volumes/STICK/Songs/"}`, "Moved ")
+		trip := do(`{"do": "copy", "path": "~/Pictures/Web", "to": "~/Volumes/STICK/Trip"}`, "Copied ")
+		look("Volumes/STICK/Songs")
+		look("Volumes/STICK/Trip")
+		run("/usr/bin/xattr", "-w", "com.apple.lastuseddate#PS", "just now", stick("Trip/2.jpg")) // it was opened
+		undone(trip, "Put back 1 thing.")
+		undone(song, "Put back 1 thing.")
+		if b.read("Music/a.mp3") != "a song" || fileOrDir(stick("Songs")) || fileOrDir(stick("Trip")) {
+			t.Errorf("%s: undone, the stick holds %q", format, treeNow(at))
+		}
+		os.Mkdir(stick("Out"), 0o755)
+		look("Volumes/STICK/Out")
+		do(`{"do": "unzip", "path": "~/Volumes/STICK/Web.zip", "to": "~/Volumes/STICK/Out"}`, "Unzipped `~/Volumes/STICK/Web.zip` to `~/Volumes/STICK/Out`")
 	}
 }
 

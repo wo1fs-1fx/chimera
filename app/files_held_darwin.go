@@ -247,19 +247,27 @@ func setFileAttr(f *os.File, name string, b []byte) error {
 
 func keepsNumbers(string) bool { return true }
 
-// datesNames says whether a file on the disk a folder is on gets the day's date with a new name.
-func datesNames(dir string) bool {
+// diskKind is what kind of disk a folder is on: apfs, hfs, exfat, msdos (FAT) and the like.
+func diskKind(dir string) string {
 	var st syscall.Statfs_t
 	if syscall.Statfs(dir, &st) != nil {
-		return false
+		return ""
 	}
-	for i, c := range []byte("msdos\x00") {
-		if byte(st.Fstypename[i]) != c {
-			return false
+	var b strings.Builder
+	for _, c := range st.Fstypename {
+		if c == 0 {
+			break
 		}
+		b.WriteByte(byte(c))
 	}
-	return true
+	return b.String()
 }
+
+// datesNames says whether a file on the disk a folder is on gets the day's date with a new name.
+func datesNames(dir string) bool { return diskKind(dir) == "msdos" }
+
+// marksBeside says whether the disk a folder is on keeps a file's marks in another one beside it (besideAnother).
+func marksBeside(dir string) bool { k := diskKind(dir); return k == "msdos" || k == "exfat" }
 
 func bornAt(st fs.FileInfo) time.Time {
 	if s, ok := st.Sys().(*syscall.Stat_t); ok {

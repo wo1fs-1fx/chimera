@@ -752,7 +752,7 @@ func TestUndoAfterALookInTheFolder(t *testing.T) {
 		t.Fatal("it isn't unzipped")
 	}
 	late := time.Now().Add(time.Minute)
-	for _, f := range []string{"site copy/.DS_Store", "site copy/in/.DS_Store", "Out/.DS_Store", "Out/site/.DS_Store"} {
+	for _, f := range []string{"site copy/.DS_Store", "site copy/in/.DS_Store", "site copy/in/._.DS_Store", "Out/.DS_Store", "Out/._.DS_Store", "Out/site/.DS_Store"} { // (a stick keeps one beside it)
 		p := b.put(chat+f, "Finder's")
 		for _, d := range []string{p, filepath.Dir(p)} {
 			if err := os.Chtimes(d, late, late); err != nil {

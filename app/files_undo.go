@@ -314,16 +314,11 @@ func undoStep(ctx context.Context, dataDir string, d doneStep, look bool) (back 
 		if err != nil {
 			return false, plainly(err)
 		}
-		names, err := own.names()
-		if err == nil && len(names) == 1 && names[0] == ".DS_Store" {
-			if names = nil; !look {
-				err = own.remove(".DS_Store")
-			}
-		}
+		empty, err := own.empty(!look)
 		if own.close(); err != nil {
 			return false, plainly(err)
 		}
-		if len(names) > 0 {
+		if !empty {
 			return false, forGoodUnless(d.Way, errors.New("there's something in the folder now"))
 		}
 		if look {

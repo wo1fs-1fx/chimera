@@ -22,6 +22,8 @@ func setAccess(*os.File, []byte) {}
 
 func datesNames(string) bool { return false }
 
+func marksBeside(string) bool { return false }
+
 func isLocked(fs.FileInfo) bool { return false }
 
 func unlock(*heldFolder, string) {}

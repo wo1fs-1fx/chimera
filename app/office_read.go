@@ -172,7 +172,7 @@ func zipNames(files []*zip.File) *docText {
 
 // macFork says whether a name in a zip is one of the files macOS adds for itself.
 func macFork(name string) bool {
-	return strings.HasPrefix(name, "__MACOSX/") || path.Base(name) == ".DS_Store"
+	return strings.HasPrefix(name, "__MACOSX/") || findersOwn(path.Base(name))
 }
 
 // zipName is a file's name in a zip: as it says, or, from an old program that didn't write Unicode, by DOS's

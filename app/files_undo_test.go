@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -390,6 +391,9 @@ func TestAnUndoGoesOnToTheChangeBefore(t *testing.T) {
 		{`{"do": "move", "path": "a.txt", "to": "sorted/"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
 		{`{"do": "trash", "path": "a.txt"}`, func(at func(string) string) error { return os.WriteFile(at("a.txt"), []byte("mine"), 0o644) }, func(at func(string) string) error { return os.Remove(at("a.txt")) }},
 		{`{"do": "copy", "path": "a.txt", "to": "c.txt"}`, func(at func(string) string) error { return os.Rename(at("c.txt"), at("d.txt")) }, func(at func(string) string) error { return os.Rename(at("d.txt"), at("c.txt")) }},
+		{`{"do": "new_folder", "path": "Out"}, {"do": "move", "path": "a.txt", "to": "Out/"}`, func(at func(string) string) error { return os.Rename(at("Out"), at("Away")) }, func(at func(string) string) error { // back again, with nothing in it but what a look in the Finder leaves
+			return errors.Join(os.Rename(at("Away/a.txt"), at("a.txt")), os.Rename(at("Away"), at("Out")), os.WriteFile(at("Out/.DS_Store"), []byte("Finder's"), 0o644))
+		}},
 	} {
 		b = bench()
 		b.organize(undo)

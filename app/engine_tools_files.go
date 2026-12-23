@@ -1175,7 +1175,7 @@ func sameThing(a, b string) bool {
 
 func emptyFolder(full string) bool {
 	es, err := readDir(full)
-	return err == nil && (len(es) == 0 || len(es) == 1 && es[0].Name() == ".DS_Store")
+	return err == nil && !slices.ContainsFunc(es, func(e fs.DirEntry) bool { return !findersOwn(e.Name()) })
 }
 
 // otherDevice says whether two places are on different disks. to may not be there yet.
@@ -1830,7 +1830,7 @@ func (p *filePlan) unzip(ctx context.Context, s *fileStep) error {
 	}
 	if s.into { // what's there has nothing in it
 		if was, err := in.folder(name); err == nil {
-			_ = was.remove(".DS_Store")
+			_, _ = was.empty(true)
 			was.close()
 		}
 		if err := in.remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
