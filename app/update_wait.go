@@ -477,7 +477,10 @@ func (u *Updater) settle() {
 	case plan.To == u.stamp:
 		log.Printf("updates: this Chimera took the place of the one built %s", plan.From)
 		u.mu.Lock()
-		u.note.Over, u.note.Status = plan.Order, nil
+		u.note.Status = nil
+		if !strings.HasPrefix(plan.Order, pressedHere) {
+			u.note.Over = plan.Order
+		}
 		delete(u.note.Tries, plan.Order)
 		u.st = UpdateStatus{}
 		u.keepNoteLocked()

@@ -68,8 +68,9 @@ type UpdateStatus struct {
 
 // updateBeat is what a heartbeat says of updates.
 type updateBeat struct {
-	Update   *UpdateStatus `json:"update,omitempty"`
-	UpdateNo string        `json:"update_no,omitempty"` // why this computer can't take one
+	Update     *UpdateStatus `json:"update,omitempty"`
+	UpdateNo   string        `json:"update_no,omitempty"`   // why this computer can't take one
+	UpdateOver string        `json:"update_over,omitempty"` // the last order it's through with, however that went
 }
 
 // UpdateOrder is the host's word to one computer to take an update.
@@ -99,6 +100,7 @@ type deviceUpdate struct {
 	Can      bool          `json:"can,omitempty"` // its build takes updates over the network
 	No       string        `json:"no,omitempty"`  // why it can't just now
 	Order    *UpdateOrder  `json:"order,omitempty"`
+	Last     string        `json:"last,omitempty"` // the order before, which is over: what went wrong with it is still shown
 	Status   *UpdateStatus `json:"status,omitempty"`
 	Since    time.Time     `json:"since,omitzero"` // when it got into Status's state
 	Done     time.Time     `json:"done,omitzero"`  // when it came back with a newer build
@@ -197,6 +199,9 @@ func (h *Hub) heardUpdateLocked(d *hubDevice, hb *heartbeatReq) {
 	if u.Order != nil && (!mine.Before(stampTime(u.Order.Built)) || now.Sub(u.Order.At) > updateOrderLife) {
 		u.Order = nil // it runs that build, or a later one; or nobody waits for it any more
 	}
+	if o := u.Order; o != nil && (hb.UpdateOver == o.ID || st != nil && st.Order == o.ID && (st.State == updFailed || st.State == updDeclined)) {
+		u.Last, u.Order = o.ID, nil // the computer is through with it, and won't take it up again
+	}
 	if fresh || u.Built != was.Built || u.Platform != was.Platform || u.Can != was.Can || u.No != was.No || u.Order != was.Order {
 		h.dirty = true
 	}
@@ -210,7 +215,14 @@ func (d *hubDevice) updateViewLocked(v *DeviceView, now time.Time) {
 	}
 	v.Built, v.Platform = firstOf(v.Built, u.Built), firstOf(v.Platform, u.Platform)
 	v.UpdateCan, v.UpdateNo = u.Can, u.No
-	about := u.Status != nil && (strings.HasPrefix(u.Status.Order, pressedHere) || u.Order != nil && u.Status.Order == u.Order.ID)
+	about := false
+	if u.Status != nil {
+		order := u.Last
+		if u.Order != nil {
+			order = u.Order.ID
+		}
+		about = strings.HasPrefix(u.Status.Order, pressedHere) || order != "" && u.Status.Order == order
+	}
 	switch {
 	case u.Order != nil && !about:
 		v.Update = &UpdateStatus{Order: u.Order.ID, Built: u.Order.Built, State: updAsked}
@@ -258,7 +270,7 @@ func (h *Hub) OrderUpdate(m updateManifest, ids []string) (asked int, err error)
 			}
 			continue
 		}
-		if o := d.Upd.Order; o != nil && o.Built == m.Built && !d.updateOver() {
+		if o := d.Upd.Order; o != nil && o.Built == m.Built && !d.updateLost() {
 			asked++ // it's at it already
 			continue
 		}
@@ -270,11 +282,10 @@ func (h *Hub) OrderUpdate(m updateManifest, ids []string) (asked int, err error)
 	return asked, err
 }
 
-// updateOver says whether a computer is through with its order, one way or the other, though it runs
-// its old build.
-func (d *hubDevice) updateOver() bool {
+// updateLost says whether a computer went to restart for its order and didn't come back.
+func (d *hubDevice) updateLost() bool {
 	st := d.Upd.Status
-	return st != nil && st.Order == d.Upd.Order.ID && (st.State == updFailed || st.State == updDeclined || st.State == updRestarting && time.Since(d.Upd.Since) > updateGoneAfter)
+	return st != nil && st.Order == d.Upd.Order.ID && st.State == updRestarting && time.Since(d.Upd.Since) > updateGoneAfter
 }
 
 // cantUpdateTo is why a computer can't be asked to take an update, "" when it can.

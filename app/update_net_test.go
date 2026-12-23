@@ -514,7 +514,7 @@ func TestWhatAComputerSaysOfWhyItCant(t *testing.T) {
 	}
 	say("nokey", func(a *App) { a.updates.store.keys = func() []ed25519.PublicKey { return nil } }, "Can't update itself: it was built without an update key", "without an update key.")
 	say("nostamp", func(a *App) { a.updates.stamp = "" }, "Can't update itself: it doesn't say when it was built", "when it was built.")
-	say("off", func(a *App) { a.updateConfig(func(c *Config) { c.UpdatesOff = true }) }, "Can't update itself: updates from the network are switched off there", "switched off")
+	say("off", func(a *App) { a.updateConfig(func(c *Config) { c.UpdatesOff = true }) }, "Takes no updates from the network", "switched off there")
 	say("locked", func(a *App) {
 		a.updates.runs = func() ownPlace { return ownPlace{Place: "/x", Why: "/usr/local/bin can't be written to"} }
 	}, "Can't update itself: /usr/local/bin can't be written to", "/usr/local/bin")
@@ -557,6 +557,18 @@ func TestSwitchingUpdatesOffDeclinesTheHostsOrder(t *testing.T) {
 	eventually(t, "it's called off", func() bool { return r.status(fx2).State == "" })
 	if w := call("/api/updates/take", `{"on":true}`); w.Code != 200 || fx2.config().UpdatesOff {
 		t.Error("the switch, on again")
+	}
+
+	// Asked while it was off, and switched off before it heard of that: the order is declined as it comes.
+	r.beat(fx2)
+	if n, err := r.host.updates.Send([]string{fx2.config().DeviceID}, false); n != 1 {
+		t.Fatalf("it can't be asked again: %v", err)
+	}
+	call("/api/updates/take", `{"on":false}`)
+	got := r.seen.count("GET /v1/update/")
+	r.beat(fx2)
+	if st := r.status(fx2); st.State != updDeclined || r.seen.count("GET /v1/update/") != got {
+		t.Errorf("an order that came after the switch: %+v", st)
 	}
 }
 
@@ -712,6 +724,11 @@ func TestTheHostSendsOnlyAnUpdatesFiles(t *testing.T) {
 		return resp
 	}
 	file := "/v1/update/files/" + sumOf(prog)
+	// (One that lies there and that no update names, as big as one that is.)
+	stray := bytes.Repeat([]byte("s"), len(prog))
+	if err := os.WriteFile(r.host.updates.store.madeAt(stampB).blob(sumOf(stray)), stray, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	resp := get(others[0], file, "bytes=100-")
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 206 || !bytes.Equal(b, prog[100:]) || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes 100-%d/%d", len(prog)-1, len(prog)) {
@@ -719,6 +736,7 @@ func TestTheHostSendsOnlyAnUpdatesFiles(t *testing.T) {
 	}
 	for path, code := range map[string]int{
 		file[:len(file)-1]:                        404,
+		"/v1/update/files/" + sumOf(stray):        404,
 		"/v1/update/files/" + sumOf([]byte("")):   404,
 		"/v1/update/files/manifest.json":          404,
 		"/v1/update/files/%2e%2e%2fmanifest.json": 404,

@@ -91,7 +91,10 @@ func updateRowOf(st *UpdateStatus, version, built, no string, can, online, mine,
 		}
 		row.Words = "Update this one by hand once"
 		row.Tip = "Its Chimera" + map[bool]string{true: " " + version}[version != ""] + " doesn't take updates over the network yet. Put the new one on it by hand; from then on it can."
-	case no != "" && !(mine && no == updatesOffThere):
+	case no == updatesOffThere && !mine:
+		row.Words = updateWords(&UpdateStatus{State: updDeclined}, online)
+		row.Tip = "Updates from the network are switched off there, in its Settings."
+	case no != "" && no != updatesOffThere:
 		row.Words = "Can't update itself: " + no
 		row.Tip = "Chimera can't update itself " + map[bool]string{true: "here: ", false: "there: "}[mine] + sentence(no)
 	default:
