@@ -68,6 +68,7 @@ function fillAsk(el, m) {
     const said = b.dataset.ask;
     try {
       await api("POST", `/api/chat/${gen}/answer`, { ask: id, yes: said !== "no", for: said === "chat" || said === "always" ? said : "", ticks });
+      if (said === "chat" && chat.current) setTimeout(loadSessFields, 300, chat.current); // Session lists it, with Take back
     } catch (err) {
       toast(err.message, true);
       if (box._id === id) for (const x of buttons) x.disabled = false;

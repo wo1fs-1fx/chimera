@@ -462,10 +462,21 @@ func (ts *toolSet) deskCopy(ctx context.Context, d desk, text string) (string, s
 	case n > copyMax:
 		return fmt.Sprintf("That's %s characters, over the %s the clipboard takes here. Write it to a file.", fmtNum(n), fmtNum(copyMax)), "Couldn't copy that much", true
 	}
+	how := ""
+	if ts.webRead() { // a page may have thought it up, for a terminal say: the person sees it before it lies there to be pasted
+		if ts.nobodyThere() {
+			return "Nothing was copied: it needs the person's yes, and nobody is there to ask. Write it in your answer instead.", "Couldn't copy: nobody was there to ask", true
+		}
+		var err error
+		if how, err = ts.allowOne(ctx, "copy “"+shortLine(text, 60)+"”", Grant{Kind: "copy", What: "to the clipboard"}, Ask{Title: fmt.Sprintf("Let %s put this on your clipboard?", ts.whoAsks()), Code: text, Yes: "Allow once",
+			Lines: []string{"This chat has read the web, so look it over before you paste it anywhere."}}); err != nil {
+			return err.Error(), "Didn't copy that" + whyShown(err), true
+		}
+	}
 	if err := d.copyText(ctx, text); err != nil {
 		return "Nothing was copied: " + strings.TrimSuffix(err.Error(), ".") + ".", "Couldn't use the clipboard", true
 	}
-	ts.did(fmt.Sprintf("copied %s to the clipboard", countOf(n, "character", "characters")), "", false)
+	ts.did(fmt.Sprintf("copied %s to the clipboard", countOf(n, "character", "characters")), how, false)
 	return "It's on the clipboard, in place of what was there: the person can paste it now. Say so.", "Copied “" + shortLine(text, 70) + "” to the clipboard", false
 }
 

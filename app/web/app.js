@@ -5575,6 +5575,7 @@ function railConnectors(eng, task) {
       ${rows.length ? `<ul class="rail-list tools">${rows.join("")}</ul><p class="rail-note">${deskSet ? `In ${where}. Anywhere else on this computer it asks you first.` : `Only inside ${where}.`}${names.includes("write_file") ? ` What it writes ${deskSet ? "" : "there "}replaces the file; Chimera keeps the old version.` : ""}</p>`
         : `<p class="rail-note">${esc(why || `Off: ${eng.name}'s engines.json entry says "tools": false.`)}</p>`}
       ${s && (s.legacy || (names.length && missing.length) || sight || scrolls || pdfs || thinks || uses || past) ? `<p class="rail-note">${upd}${esc(eng.name)} then reads the whole chat again once.</p><div class="rail-btns"><button type="button" class="btn small" data-rail-act="update">Update this chat…</button></div>` : ""}</div>`;
+    if (typeof allowedHere === "function") h += allowedHere(s);
     if (!eng.ollama) h += `<div class="rail-group"><div class="rail-sub">Before it gets your files</div><ul class="rail-list">
       ${row(!!t.turntables, "Blender", t.turntables ? "turntables, web GLBs" : "not here")}
       ${sees ? row(true, esc(eng.name), `sees your pictures itself, up to ${eng.see_max || 6} a message`)
@@ -5609,6 +5610,7 @@ function sessFields(sess) {
     vmc: sess.vmc || null, // its visual memory's switch and newest round (vmc_chat.go); none for a chat that never had it on
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
+    allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
     loaded: true };
 }
 // A chat made by its first message: Session gets its start, folder and tools once it has them.

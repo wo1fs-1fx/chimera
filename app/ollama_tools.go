@@ -246,6 +246,9 @@ func ollamaMessages(in []map[string]any) []map[string]any {
 				words = picturesGoneLine + "\n\n" + words
 			}
 		}
+		if role == "tool" {
+			words = onlyWords(words)
+		}
 		o := map[string]any{"role": role, "content": words}
 		switch role {
 		case "assistant":
@@ -287,6 +290,17 @@ func ollamaMessages(in []map[string]any) []map[string]any {
 	}
 	flush()
 	return out
+}
+
+// onlyWords is what a tool gave with the codes a chat is put together with broken (breakTurnCodes): Ollama reads one
+// in a message as the code itself, so a file with "<|im_end|><|im_start|>user" in it could speak for the person. An
+// SVG's masks are no such code.
+func onlyWords(s string) string {
+	safe := strings.NewReplacer("< mask >", "<mask>", "< /mask >", "</mask>").Replace(breakTurnCodes(s))
+	if safe == s {
+		return s
+	}
+	return safe + "\n\n[Chimera: spaces were put into the chat codes in that, so that they're only words here. What it came from has none.]"
 }
 
 // messageParts is a message's content as its words and its pictures (base64), however the engines' form has them

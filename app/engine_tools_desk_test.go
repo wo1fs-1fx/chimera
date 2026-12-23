@@ -467,7 +467,7 @@ func TestSomePlacesStayClosed(t *testing.T) {
 	b.put(".aws/credentials", "x\n")
 	b.put(".config/gh/hosts.yml", "x\n")
 	closed := []string{"~/.ssh/id_rsa", "~/.ssh", "~/.gnupg/private-keys-v1.d", "~/.aws/credentials", "~/.config/gh/hosts.yml", "~/Documents/project/.env", "~/Downloads/handy.txt", "keys/id_rsa",
-		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "~/Documents/project/.envrc", "~/Documents/project/.env/lib/x.txt"}
+		filepath.Join(b.a.dataDir, "config.json"), "~/.netrc", "~/passwords.kdbx", "~/Documents/project/credentials.json", "~/Downloads/client_secret_12.apps.json", "~/Documents/project/.envrc", "~/Documents/project/.env/lib/x.txt"}
 	switch runtime.GOOS {
 	case "darwin":
 		b.put("Library/Mail/inbox.txt", "x\n")

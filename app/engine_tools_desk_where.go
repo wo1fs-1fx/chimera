@@ -288,7 +288,7 @@ const appsOwn = "the apps' own files and sign-ins"
 var openLibrary = []string{"Mobile Documents", "CloudStorage", "Fonts", "Logs"}
 
 // closedFile are names of files that hold keys or passwords, wherever they are.
-var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|\.envrc|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
+var closedFile = regexp.MustCompile(`(?i)^(\.env(\..+)?|\.envrc|.+\.env|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|wallet\.dat|credentials\.json|client_secret.*\.json|.+\.(p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|opvault|1pux|keychain|keychain-db))$`)
 
 // sampleEnv are .env files made to be shown.
 var sampleEnv = regexp.MustCompile(`(?i)\.env\.(example|sample|template|dist|defaults?)$`)
