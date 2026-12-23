@@ -472,6 +472,18 @@ func listening() []int {
 			}
 		}
 	}
+	switch commandOS {
+	case "linux":
+		return procPorts("self")
+	case "windows":
+		// TCP  127.0.0.1:7470  0.0.0.0:0  LISTENING. (That last word is in the person's own language.)
+		for _, l := range strings.Split(runOut(5*time.Second, "netstat", "-an"), "\n") {
+			if f := strings.Fields(l); len(f) >= 3 && f[0] == "TCP" && (f[2] == "0.0.0.0:0" || f[2] == "[::]:0") {
+				add(f[1])
+			}
+		}
+		return out
+	}
 	for _, l := range strings.Split(runOut(3*time.Second, "/usr/sbin/netstat", "-an", "-p", "tcp"), "\n") {
 		if f := strings.Fields(l); len(f) >= 6 && f[5] == "LISTEN" {
 			add(f[3])

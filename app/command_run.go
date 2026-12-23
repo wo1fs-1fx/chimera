@@ -276,10 +276,10 @@ func (r *cmdRun) follow(ctx context.Context, tick func()) string {
 }
 
 // serves is the first of these ports that answers and is this command's own: not one in use before it began, nor
-// one of Chimera's.
+// one of Chimera's. (In a network of its own, behind a door, none of those are.)
 func (r *cmdRun) serves(ports []int) int {
 	for _, p := range ports {
-		if slices.Contains(r.fence.closed, p) || slices.Contains(r.fence.open, p) || p == r.fence.proxy {
+		if r.fence.door == "" && slices.Contains(r.fence.closed, p) || slices.Contains(r.fence.open, p) || p == r.fence.proxy {
 			continue
 		}
 		if r.fence.door == "" {
