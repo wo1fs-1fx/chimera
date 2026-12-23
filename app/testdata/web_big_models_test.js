@@ -181,6 +181,13 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   eq((await remove({ state: "ready", engine: true, own: true }, [], { name: "Qwen 4 35B", own: true })).slice(0, 2), ["Take Qwen 4 35B off Chimera? Its file stays where it is.", "Qwen 4 35B is off Chimera. Its file is where it was."], "a file of theirs");
   eq((await remove({ state: "ready", engine: true, away: true, drive: "Old" }, [], { name: "Qwen 4 35B", left: "Old" })).slice(0, 2), ["Remove Qwen 4 35B from this computer? Old isn't plugged in, so its 38.2 GB there stays until you delete it. You can download it again from Browse.", "Qwen 4 35B is removed. Its files are still on Old."], "its drive is away");
   eq((await remove({ state: "stopped", done: 5000000000 }, [], { name: "Qwen 4 35B", freed: 5000000000 }))[0], "Remove Qwen 4 35B? The 5.0 GB that came is deleted.", "half a download");
+  eq((await remove({ state: "stopped", done: 5000000000, drive: "Old", away: true }, [], { name: "Qwen 4 35B", left: "Old" })).slice(0, 2), ["Remove Qwen 4 35B? Old isn't plugged in, so the 5.0 GB that came stays there until you delete it.", "Qwen 4 35B is removed. Its files are still on Old."], "half a download on a drive that's away");
+  eq((await remove({ state: "ready", engine: true, copies: ["Fast One", "T7"], copies_away: ["T7"] }, [], { name: "Qwen 4 35B", freed: 76400000000, left: "T7" })).slice(0, 2),
+    ["Remove Qwen 4 35B from this computer? Its 38.2 GB on disk is freed for good. You can download it again from Browse.\n\nIts copy on Fast One goes too. T7 isn't plugged in, so its copy there stays until you delete it.", "Qwen 4 35B is removed: 76.4 GB is free again. Some of its files are still on T7."], "a copy on a drive that's away stays, and that's said before and after");
+  eq((await remove({ state: "ready", own: true, copies: ["Old", "T7"], copies_away: ["Old", "T7"] }, [], { name: "Qwen 4 35B", own: true, left: "Old and T7" })).slice(0, 2),
+    ["Take Qwen 4 35B off Chimera? Its file stays where it is.\n\nOld and T7 aren't plugged in, so its copies there stay until you delete them.", "Qwen 4 35B is off Chimera. Its file is where it was, and what was copied to Old and T7 is still there."], "copies of a file of theirs");
+  eq([await remove({ state: "ready", runs: ["Mine <1>"] }, [], {}), await remove({ state: "ready", own: true, copies: ["T7"], runs: ["A", "B"] }, [], {})].map((x) => x[0].split("\n\n")[1]),
+    ["Your engine Mine <1> runs from its files too, and won't find its model any more.", "Its copy on T7 goes too. Your engines A and B run from its files too, and won't find their model any more."], "engines of theirs that run from what goes");
   answer = false;
   eq((await remove({ state: "stopped" }, [], {})).slice(1), [undefined, undefined], "no: nothing happens");
 
@@ -256,6 +263,13 @@ eq(toasts, [["Qwen 4 35B: The drive is full.", true]], "it can't go on: said onc
   reply = () => { throw new Error("That drive isn't plugged in any more."); };
   await Promise.all([page.bigClick("stop", "qwen4-35b"), page.bigClick("stop", "qwen4-35b")]);
   eq([calls.length, toasts], [1, [["That drive isn't plugged in any more.", true]]], "a second click does nothing, and an error is said");
+
+  // What's wrong with engines.json is said once, above the engines.
+  const drawOwned = new Function("S", "$", "setHTML", "setText", "ollamaWords", `${helpers}\n${line("const plural = ")}\n${fn("renderOwned")}\nrenderOwned();`);
+  const owned = (engines_say) => { const b = {}; drawOwned({ ollama: { status: "stopped" }, engines: [{ id: "fake", name: "Fake", status: "stopped" }], engines_say }, () => b, (e, x) => { e.html = x; }, () => {}, () => ""); return b.html; };
+  h = owned("“<b>” in engines.json is left out: it has no command.");
+  ok(h.startsWith('<p class="own-say">“&lt;b&gt;” in engines.json is left out: it has no command.</p><div class="own">') && count(h, "engines.json") === 1, h);
+  ok(owned().startsWith('<div class="own">') && !owned().includes("undefined"), owned());
 
   // Where the rest of the page takes it in.
   for (const [f, needle] of [["renderModels", 'if (typeof renderBigModels === "function") renderBigModels();'], ["renderOwned", 'typeof bigOwned === "function" && bigOwned(e)'], ["renderOwned", "rows.push(...bigOwnedRest())"], ["renderOwned", "bigPaint(box)"], ["render", "bigModelsEnded()"], ["modelWords", "bigCopyBtn(D, m, v)"]]) ok(fn(f).includes(needle), `app.js: ${f} has no ${needle}`);

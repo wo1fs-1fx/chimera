@@ -204,9 +204,7 @@ func (b *BigModels) settle(r *bigRun, err error) {
 	m := b.find(r.id)
 	port := 0
 	if m != nil && err == nil {
-		if !b.app.engines.hasOwn(m.ID) {
-			b.app.engines.forgetEngine(m.ID) // what was set for one that was here before
-		}
+		b.app.engines.forgetEngine(m.ID) // what was set for one that was here before
 		port = b.freePort(m.ID)
 	}
 	why, have := "", int64(-1)
@@ -443,7 +441,7 @@ func (b *BigModels) fetchAll(ctx context.Context, r *bigRun) error {
 			if st.Mode().IsRegular() && st.Size() == f.Size {
 				continue
 			}
-			return errBigPage{fmt.Sprintf("Another file called %s is in %s. Move it away, then press Go on.", f.SaveAs, m.Dir)}
+			return m.taken(f)
 		}
 		r.at("get", "")
 		r.mu.Lock()
@@ -462,6 +460,11 @@ func (b *BigModels) fetchAll(ctx context.Context, r *bigRun) error {
 			return err
 		}
 	}
+}
+
+// taken is why a download can't go on when another file has the name of one of its own: that one stays as it is.
+func (m *bigModel) taken(f bigFile) error {
+	return errBigPage{fmt.Sprintf("Another file called %s is in %s. Move it away, then press Go on.", f.SaveAs, m.Dir)}
 }
 
 // fetchOne gets one file. A drive's trouble may be that it's being pulled out, so it's looked at again a moment
@@ -485,7 +488,7 @@ func (b *BigModels) fetchOne(ctx context.Context, m *bigModel, g *bigGet) error 
 }
 
 // checkAll reads back every file that wasn't checked yet, and gives the right ones their names. It says whether one
-// was wrong: that one is thrown away, to be fetched once more. Wrong twice, it ends the download.
+// that came was wrong: that one is thrown away, to be fetched once more. Wrong twice, it ends the download.
 func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err error) {
 	m := b.find(r.id)
 	if m == nil {
@@ -517,6 +520,8 @@ func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err er
 		}
 		err := checkBigFile(ctx, path, f.Size, f.SHA256, func(n int64) { r.checked.Add(n) }, easy)
 		switch {
+		case errors.Is(err, errBigWrong) && path == dst: // it was there before, so it may be anybody's
+			return false, m.taken(f)
 		case errors.Is(err, errBigWrong):
 			wrong = true
 			log.Printf("big models: %s came out wrong; it's fetched again", path)
@@ -536,6 +541,9 @@ func (b *BigModels) checkAll(ctx context.Context, r *bigRun) (wrong bool, err er
 			return false, placeErr(err)
 		}
 		if path != dst {
+			if _, err := os.Lstat(dst); err == nil { // somebody has put one there meanwhile
+				return false, m.taken(f)
+			}
 			if err := stubborn(func() error { return os.Rename(path, dst) }); err != nil {
 				if !m.there() {
 					return false, errBigGone

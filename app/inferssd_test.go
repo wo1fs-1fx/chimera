@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"image/color"
@@ -251,11 +252,12 @@ func ssdApp(t *testing.T) (*App, *InferSSD) {
 	p := a.ssd.(*InferSSD)
 	p.exe, p.system = filepath.Join(dir, "app", "chimera"), "darwin-arm64"
 	p.pins = fakePack(t, filepath.Dir(p.exe), "100101.1", "the first")
-	backups := outOfBackups
+	backups, beside := outOfBackups, freeBesideEngineNow
 	outOfBackups = func(string) {}
+	freeBesideEngineNow = func() (int64, bool) { return 64 << 30, true } // room for another, whatever this computer is doing
 	t.Cleanup(func() {
 		a.engines.StopAll()
-		outOfBackups = backups
+		outOfBackups, freeBesideEngineNow = backups, beside
 		if left := leftOver(p); len(left) > 0 {
 			t.Errorf("left running: %q", left)
 		}
@@ -1109,12 +1111,15 @@ func TestAStartWaitsForWhatIsLeftOfTheLastRun(t *testing.T) {
 	a, p := ssdApp(t)
 	quickEnds(t, 4*time.Second, 300*time.Millisecond)
 	first := writeFakeModel(t, filepath.Join(t.TempDir(), "m.gguf"), fakeModel{})
-	addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
+	spec := addSSD(a, ssdModel{ID: "m", Name: "M", First: first, Port: freePort(t), Context: 32768})
 	server := []string{filepath.Join(p.dir(), "bin", ssdServerName), "-m", "x", "--ssd-settings", filepath.Join(p.runHome("m"), "state", "runs", "0a1b", "settings.ssd")}
 	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
 
 	const waiting = "Waiting for what's left of its last run to end…"
 	left := leaveBehind(t, lock, server...)
+	if n := engineHolds(spec, 0); runtime.GOOS == "darwin" && (n < 1e6 || n > 1e9) || p.holds("x") != 0 {
+		t.Errorf("its program holds %d bytes", n)
+	}
 	s, gone := newTalk(), left.Process
 	go func() { // it ends by itself once it's waited for
 		for range 400 {
@@ -1253,10 +1258,152 @@ func TestBigModelsRunSideBySideWhenTheMemoryAllowsIt(t *testing.T) {
 	if final := talk(context.Background(), a, "two", "hello", "", newTalk()); final.Type != "done" {
 		t.Fatalf("%+v", final)
 	}
-	for _, id := range []string{"one", "two"} {
-		if st, why := a.engines.StatusOf(id); st != "ready" {
-			t.Errorf("%s: %s %s", id, st, why)
+	both := func() {
+		t.Helper()
+		for _, id := range []string{"one", "two"} {
+			if st, why := a.engines.StatusOf(id); st != "ready" {
+				t.Errorf("%s: %s %s", id, st, why)
+			}
 		}
+	}
+	both()
+	a.engines.Stop("two") // and with its button
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.engines.StartByHand(ctx, "two"); err != nil {
+		t.Error(err)
+	}
+	both()
+}
+
+// InferSSD's cache fills as a model writes, up to half of the memory: what one that's up has yet to take isn't free.
+func TestWhatABigModelHasYetToTakeIsntFree(t *testing.T) {
+	a, _ := ssdApp(t)
+	a.sys.RAMGB = 64
+	dir := t.TempDir()
+	for _, id := range []string{"one", "two"} {
+		first := writeFakeModel(t, filepath.Join(dir, id+".gguf"), fakeModel{})
+		if err := os.Truncate(first, 100<<30); err != nil { // it takes no room on the disk
+			t.Fatal(err)
+		}
+		addSSD(a, ssdModel{ID: id, Name: id, First: first, Port: freePort(t), Context: 32768})
+	}
+	setStatus(a, "one", "ready")
+	defer setStatus(a, "one", "stopped")
+	was, holds := engineHolds, int64(0)
+	defer func() { engineHolds = was }()
+	engineHolds = func(s EngineSpec, _ int) int64 {
+		if s.ID != "one" {
+			t.Errorf("%s isn't up", s.ID)
+		}
+		return holds << 30
+	}
+	for _, c := range []struct { // two may take 32 GB, and wants 44 free for that
+		free, holds int64
+		idle        []string
+	}{{50, 32, nil}, {50, 2, []string{"one"}}, {80, 2, nil}, {40, 40, []string{"one"}}} {
+		holds = c.holds
+		freeBesideEngineNow = func() (int64, bool) { return c.free << 30, true }
+		if idle, busy := a.engines.inItsWay("two"); !slices.Equal(idle, c.idle) || busy != nil {
+			t.Errorf("%d GB free beside one that holds %d: idle %q, at work %q", c.free, c.holds, idle, busy)
+		}
+	}
+	defer func(f func(int) int64) { groupHolds = f }(groupHolds) // an engine of theirs: what its server's group holds
+	groupHolds = func(group int) int64 { return int64(group) }
+	if was(EngineSpec{}, 7) != 7 || was(EngineSpec{}, 0) != 0 {
+		t.Error("its server's group isn't asked")
+	}
+}
+
+// Each may take half of the memory. With no room for both, one that's picked as another is starting waits until that has
+// answered, also when the other one began right after it had looked; one started with its button does so too. A step of
+// another computer's goes back with the reason, unless the one that's up was only used by other computers and is idle.
+func TestTwoBigModelsNeedRoomForBoth(t *testing.T) {
+	a, p := ssdApp(t)
+	freeBesideEngineNow = func() (int64, bool) { return 3 << 30, true } // ssdApp puts it back
+	if err := p.Ready(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, dir := context.Background(), t.TempDir()
+	for _, id := range []string{"one", "two", "three"} {
+		addSSD(a, ssdModel{ID: id, Name: id, First: writeFakeModel(t, filepath.Join(dir, id+".gguf"), fakeModel{Measure: 1500}), Port: freePort(t), Context: 32768})
+	}
+	first := make(chan genEvent, 1)
+	begin := func() { // a message to one, in another chat
+		t.Helper()
+		go func() { first <- talk(ctx, a, "one", "hello", "", newTalk()) }()
+		soon(t, "one to begin", func() bool { return engineStatus(a, "one") != "stopped" })
+	}
+	const waits, stops = "Waiting for one, which is starting, so two can start…", "Stopping one, which is idle, so two can start…"
+	inTurn := func(when string, final genEvent, said []string) {
+		t.Helper()
+		other := <-first
+		if final.Type != "done" || other.Type != "done" || engineStatus(a, "one") != "stopped" || engineStatus(a, "two") != "ready" {
+			t.Fatalf("%s: %+v, and one's %+v; one is %s, two %s", when, final, other, engineStatus(a, "one"), engineStatus(a, "two"))
+		}
+		if said != nil && !slices.Contains(said, stops) {
+			t.Errorf("%s: %q", when, said)
+		}
+		a.engines.Stop("two")
+	}
+
+	begin()
+	s := newTalk()
+	final := talk(ctx, a, "two", "hello", "", s)
+	inTurn("while one was starting", final, s.lines())
+	if !slices.Contains(s.lines(), waits) {
+		t.Errorf("%q", s.lines())
+	}
+
+	setStatus(a, "three", "stopping") // two waits for that, so it has looked at the others by then
+	var said []string
+	final = a.engines.Run(ctx, "two", []ChatMessage{{Role: "user", Content: "hello"}}, "", func(ev genEvent) {
+		if ev.Type == "status" {
+			said = append(said, ev.Reason)
+			if engineStatus(a, "three") == "stopping" {
+				setStatus(a, "three", "stopped")
+				begin()
+			}
+		}
+	})
+	inTurn("one began right after it had looked", final, said)
+
+	begin()
+	if err := a.engines.StartByHand(ctx, "two"); err != nil {
+		t.Fatal(err)
+	}
+	inTurn("its button", genEvent{Type: "done"}, nil)
+
+	// Another computer's steps.
+	a.engines.mu.Lock()
+	for i := range a.engines.specs {
+		a.engines.specs[i].Lend = true
+	}
+	a.engines.mu.Unlock()
+	hub := newHandedBack(t)
+	step := func(id string) failReq {
+		return hub.run(t, a, &Assignment{StepID: id, Kind: "chat", Model: "two", Messages: []ChatMessage{{Role: "user", Content: "hello"}}})
+	}
+	back := failReq{Error: a.config().DeviceName + ": there's no room for two beside one", Retryable: true}
+	wctx, stop := context.WithCancel(ctx)
+	s = newTalk()
+	go func() { first <- talk(wctx, a, "one", "slow", "", s) }()
+	<-s.first
+	if f := step("beside one at work"); f != back || engineStatus(a, "two") != "stopped" {
+		t.Errorf("beside one at work here: %+v; two is %s", f, engineStatus(a, "two"))
+	}
+	stop()
+	<-first
+	if f := step("beside an idle one"); f != back || engineStatus(a, "one") != "ready" {
+		t.Errorf("beside one that was used here: %+v; one is %s", f, engineStatus(a, "one"))
+	}
+	defer func(d time.Duration) { engineKeep = d }(engineKeep)
+	engineKeep = 0
+	if ev, _ := asLent(a, "one", "hello"); ev.Type != "done" {
+		t.Fatalf("%+v", ev)
+	}
+	if f := step("after another computer's"); f != (failReq{}) || engineStatus(a, "one") != "stopped" || engineStatus(a, "two") != "ready" {
+		t.Errorf("beside one that another computer left: %+v; one is %s, two %s", f, engineStatus(a, "one"), engineStatus(a, "two"))
 	}
 }
 
@@ -1488,6 +1635,18 @@ func TestForgettingAModel(t *testing.T) {
 	p.Forget(same)
 	if fileExists(kept("prompts", "Big")) || fileExists(kept("prefix-cache", "Big")) || !fileExists(kept("prompts", "other")) || !fileExists(p.runHome("other")) {
 		t.Error("what went isn't what belonged to it")
+	}
+	moved := "" // from one drive to another: its chats were in the same place all along
+	for _, drive := range []string{"b", "c"} {
+		moved = filepath.Join(dir, drive, "Moved.gguf")
+		p.Spec(ssdModel{ID: "moved", Name: "Moved", First: moved})
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Dir(kept("prompts", "Moved")), 0o755), os.WriteFile(kept("prompts", "Moved"), []byte("x"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	p.Forget(moved)
+	if fileExists(kept("prompts", "Moved")) || len(p.ids) != 1 {
+		t.Errorf("one that was moved keeps its chats: %v", p.ids)
 	}
 	for _, first := range []string{"", "/", "..", "/x/...gguf", "-00001-of-00002.gguf"} { // nothing that isn't a model's name reaches a folder above
 		p.Forget(first)

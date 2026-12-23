@@ -136,6 +136,17 @@ type engineSetting struct {
 	ByNameOnly *bool    `json:"by_name_only,omitempty"` // and over its "by_name_only"
 }
 
+// settingKey is what an engine's settings are kept under. One of Chimera's own big models has a key of its own, so that an
+// engine the person gives the same id in engines.json gets none of them.
+func (s EngineSpec) settingKey() string {
+	if s.Installed {
+		return bigKey(s.ID)
+	}
+	return s.ID
+}
+
+func bigKey(id string) string { return "big:" + id }
+
 func (s engineSetting) empty() bool {
 	return s.Context == 0 && s.Limit == 0 && len(s.Copies) == 0 && s.Lend == nil && s.ByNameOnly == nil
 }
@@ -491,6 +502,7 @@ type EngineManager struct {
 	pairsVer  int // the cable pairs' version the list was made with
 	bigsVer   int // and the big models' (bigmodels.go)
 	loadErr   string
+	leftOut   string // in words, as loadErr is (FileSays): the entries that can't be engines
 	modTime   time.Time
 	setsTime  time.Time
 	settings  map[string]engineSetting
@@ -563,12 +575,16 @@ func (m *EngineManager) reloadLocked() {
 		if statErr != nil {
 			m.fileSpecs, m.loadErr = nil, ""
 		} else if b, err := os.ReadFile(m.path); err != nil {
-			m.loadErr = err.Error() // the engines before stay
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // without the file's whole path
+			}
+			m.loadErr = fmt.Sprintf("Chimera can't read engines.json: %v.", err) // the engines before stay
 		} else {
 			var specs []EngineSpec
 			if err := json.Unmarshal(b, &specs); err != nil {
-				m.loadErr = "engines.json: " + err.Error()
-				log.Printf("engines: %s", m.loadErr)
+				m.loadErr = jsonMistake("engines.json", b, err)
+				log.Printf("engines: engines.json: %v", err)
 			} else {
 				m.fileSpecs, m.loadErr = specs, ""
 			}
@@ -589,7 +605,7 @@ func (m *EngineManager) reloadLocked() {
 			specs = append(specs, s)
 		}
 	}
-	m.specs = nil
+	m.specs, m.leftOut = nil, ""
 	seen := map[string]bool{}
 	versions := map[string]int{} // engines per model (familyKey): two or more grow (engine_ladder.go)
 	for _, s := range specs {
@@ -597,9 +613,16 @@ func (m *EngineManager) reloadLocked() {
 			versions[k]++
 		}
 	}
-	for _, s := range specs {
-		if !validEngineID(s.ID) || seen[s.ID] || len(s.Command) == 0 || s.Port <= 0 || s.Port > 65535 {
-			log.Printf("engines: skipping an entry with a bad id, no command or no port (%q)", s.ID)
+	for i, s := range specs {
+		if why := s.wrong(seen); why != "" {
+			log.Printf("engines: skipping %q: %s", s.ID, why)
+			if i < len(m.fileSpecs) {
+				who := "An engine"
+				if name := firstOf(s.Name, s.ID); name != "" {
+					who = "“" + name + "”"
+				}
+				m.leftOut = strings.TrimSpace(fmt.Sprintf("%s %s in engines.json is left out: %s.", m.leftOut, who, why))
+			}
 			continue
 		}
 		if s.Name == "" {
@@ -613,7 +636,7 @@ func (m *EngineManager) reloadLocked() {
 		// fastest), and the slider is how far the chat may grow before it's compacted; a window the
 		// slider set before is let go. Another has the slider's window, as before.
 		s.Grows = s.MaxContext > s.context() || versions[familyKey(s)] > 1
-		if set := m.settings[s.ID]; s.Grows && set.Limit >= contextMin {
+		if set := m.settings[s.settingKey()]; s.Grows && set.Limit >= contextMin {
 			s.Limit = set.Limit
 		} else if !s.Grows && set.Context >= contextMin {
 			s.Context, s.FillAnswer = set.Context, true
@@ -623,11 +646,11 @@ func (m *EngineManager) reloadLocked() {
 		if s.MaxContext > 0 {
 			s.BaseContext, s.Context = min(s.BaseContext, s.MaxContext), min(s.context(), s.MaxContext)
 		}
-		s.Copies = m.settings[s.ID].Copies
+		s.Copies = m.settings[s.settingKey()].Copies
 		if s.Pair == nil { // a cable pair's are in pairs.json
 			s.BaseLend, s.BaseByName = s.Lend, s.ByNameOnly || !s.Lend
 			s.ByNameOnly = s.BaseByName
-			set := m.settings[s.ID]
+			set := m.settings[s.settingKey()]
 			if set.Lend != nil {
 				s.Lend = *set.Lend
 			}
@@ -641,6 +664,60 @@ func (m *EngineManager) reloadLocked() {
 			e.spec = s // a running server keeps going; new settings apply from its next start
 		}
 	}
+}
+
+// wrong says why an entry can't be an engine, beside those seen before it ("" when it can).
+func (s EngineSpec) wrong(seen map[string]bool) string {
+	switch {
+	case s.ID == "":
+		return "it has no id"
+	case !validEngineID(s.ID):
+		return "its id can only have small letters, digits, dots and dashes, up to 48 of them"
+	case seen[s.ID]:
+		return "another one before it has its id"
+	case len(s.Command) == 0:
+		return "it has no command"
+	case s.Port <= 0 || s.Port > 65535:
+		return "it needs a port, from 1 to 65535"
+	}
+	return ""
+}
+
+// FileSays is what's wrong with engines.json, for the page ("" when nothing is).
+func (m *EngineManager) FileSays() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	switch {
+	case m.loadErr != "" && len(m.fileSpecs) > 0:
+		return m.loadErr + " Until that's put right, its engines stay as they were."
+	case m.loadErr != "":
+		return m.loadErr + " Until that's put right, none of its engines are here."
+	}
+	return m.leftOut
+}
+
+// jsonMistake says where a file of the person's isn't JSON, or holds something else than it should.
+func jsonMistake(file string, b []byte, err error) string {
+	at, in := int64(-1), ""
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	if errors.As(err, &syntax) {
+		at = syntax.Offset
+	} else if errors.As(err, &kind) {
+		at = kind.Offset
+		for _, name := range strings.Split(kind.Field, ".") { // 1.port: the second one's
+			if _, err := strconv.Atoi(name); err != nil && name != "" {
+				in = fmt.Sprintf(", at %q", name)
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return fmt.Sprintf("There's a mistake in %s.", file)
+	}
+	line := 1 + bytes.Count(b[:min(max(int(at)-1, 0), len(b))], []byte("\n"))
+	return fmt.Sprintf("There's a mistake in %s, near line %d%s.", file, line, in)
 }
 
 // StatusOf is an engine's status and, when it's in error, why.
@@ -697,7 +774,10 @@ func (m *EngineManager) Views() []EngineView {
 	m.reloadLocked()
 	out := []EngineView{}
 	for _, s := range m.specs {
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		v := EngineView{ID: s.ID, Model: enginePrefix + s.ID, Name: s.Name, Note: s.Note, Status: e.status, Error: e.err,
 			Busy: e.busy > 0, External: e.external, HandStop: e.handStop, Typed: e.typed && e.busy == 0, ModelPath: e.modelPath, Context: s.context(), MaxTokens: s.maxTokens(),
 			Thinking: s.Thinking, DefaultThinking: s.DefaultThinking, IdleMinutes: int(s.idle() / time.Minute),
@@ -792,7 +872,7 @@ func (m *EngineManager) SetContext(id string, tokens int) (EngineView, error) {
 		}
 		return EngineView{}, fmt.Errorf("%s holds at most %s tokens on this computer (its max_context in engines.json)", e.spec.Name, fmtK(e.spec.MaxContext))
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(e.spec.settingKey(), func(set *engineSetting) {
 		set.Context = tokens
 		if tokens == e.spec.BaseContext {
 			set.Context = 0 // as engines.json says: no setting
@@ -835,7 +915,7 @@ func (m *EngineManager) SetLend(id string, lend, byName *bool) (EngineView, erro
 		}
 		return v
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(spec.settingKey(), func(set *engineSetting) {
 		if lend != nil {
 			set.Lend = over(lend, spec.BaseLend)
 		}
@@ -880,7 +960,7 @@ func (m *EngineManager) setLimitLocked(e *engine, tokens int) (EngineView, error
 	var err error
 	for _, v := range vers {
 		vid := v.ID
-		if err = m.changeSettingLocked(vid, func(set *engineSetting) {
+		if err = m.changeSettingLocked(v.settingKey(), func(set *engineSetting) {
 			set.Context, set.Limit = 0, 0
 			if vid == id && tokens < top {
 				set.Limit = tokens
@@ -930,12 +1010,19 @@ func (m *EngineManager) changeSettingLocked(id string, fn func(*engineSetting)) 
 // AddCopy has an engine load its model from path first (a copy made on a
 // faster drive: drives.go). The copies it had stay, tried after it.
 func (m *EngineManager) AddCopy(id, path string) error {
+	spec, _ := m.Spec(id)
+	return m.addCopy(id, spec.settingKey(), path)
+}
+
+// addCopy is AddCopy with the key its settings had as the copy began: an engine that the
+// person has written since, with the id of one of Chimera's own, isn't the one it's for.
+func (m *EngineManager) addCopy(id, key, path string) error {
 	m.mu.Lock()
 	if _, ok := m.getLocked(id); !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("there's no engine called %s here", id)
 	}
-	err := m.changeSettingLocked(id, func(set *engineSetting) {
+	err := m.changeSettingLocked(key, func(set *engineSetting) {
 		keep := []string{path}
 		for _, p := range set.Copies {
 			if p != path {
@@ -1000,7 +1087,10 @@ func (m *EngineManager) Models() []EngineModel {
 		if s.Pair != nil {
 			continue // a cable pair's model is read from Ollama's store or a folder of the person's, not a drive of its own
 		}
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		em := EngineModel{ID: s.ID, Name: s.Name, Paths: s.paths(), Copies: map[string]bool{}}
 		for _, p := range s.Copies {
 			em.Copies[p] = true
@@ -1281,7 +1371,10 @@ func (m *EngineManager) Lent() []ModelInfo {
 				continue // its helper isn't at the other end of the cable, or doesn't lend its memory now
 			}
 		}
-		e, _ := m.getLocked(s.ID)
+		e, ok := m.getLocked(s.ID)
+		if !ok {
+			continue // it has gone from the list this moment
+		}
 		mi := ModelInfo{Name: s.ID, Caps: []string{"completion"}, Context: s.context(), CtxMax: s.context(),
 			Fits: "comfortable", Loaded: e.status == "ready", Engine: true, ParamsB: s.ParamsB, ByNameOnly: s.ByNameOnly}
 		// The most a chat sent to it can grow to: the top of its ladder of lent versions
@@ -1841,7 +1934,8 @@ func (m *EngineManager) StopAllTyped(ctx context.Context, say func(string), wait
 // idle engine that doesn't keep the card gives way to it (engine_giveway.go). Else id was picked
 // here, and what it can't start beside stops, once it has written what it's writing (inItsWay); a
 // model in Ollama has what's idle stop when there's no room beside it (roomForOllama). It ends
-// early, with ctx's error, if ctx does.
+// early, with ctx's error, if ctx does; for another computer's step also when there's no room for
+// a big model beside what's used here, with that as the error, which the step goes back with.
 func (m *EngineManager) makeWay(ctx context.Context, id string, status func(string), lent bool) error {
 	if model, ok := ollamaEngineModel(id); ok {
 		if !lent {
@@ -1862,6 +1956,11 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 		}
 		m.StopTyped(oid)
 	}
+	if spec, _ := m.Spec(id); lent && spec.SSD != nil { // it takes up to half the memory for its model
+		if idle, busy := m.inItsWay(id); len(idle)+len(busy) > 0 {
+			return fmt.Errorf("there's no room for %s beside %s", name, m.Name(append(busy, idle...)[0]))
+		}
+	}
 	for !lent {
 		idle, busy := m.inItsWay(id)
 		for _, oid := range idle {
@@ -1874,7 +1973,11 @@ func (m *EngineManager) makeWay(ctx context.Context, id string, status func(stri
 			break
 		}
 		if status != nil {
-			status(fmt.Sprintf("Waiting for %s to finish what it's writing, so %s can start…", m.Name(busy[0]), name))
+			words := "Waiting for %s to finish what it's writing, so %s can start…"
+			if st, _ := m.StatusOf(busy[0]); st == "starting" {
+				words = "Waiting for %s, which is starting, so %s can start…"
+			}
+			status(fmt.Sprintf(words, m.Name(busy[0]), name))
 		}
 		select {
 		case <-ctx.Done():
@@ -2043,7 +2146,7 @@ func (m *EngineManager) Starting() string {
 // Start makes sure the engine's server is up, starting it if it isn't.
 // status is told what's happening while it waits.
 func (m *EngineManager) Start(ctx context.Context, id string, status func(string)) error {
-	return m.startWith(ctx, id, 0, status, false, false)
+	return m.startWith(ctx, id, 0, status, false, false, time.Now())
 }
 
 // StartByHand is Start for its button. An engine stopped by hand before this gets to start it (it waited for
@@ -2051,7 +2154,7 @@ func (m *EngineManager) Start(ctx context.Context, id string, status func(string
 // later word.
 func (m *EngineManager) StartByHand(ctx context.Context, id string) error {
 	m.Wanted(id)
-	return m.startWith(ctx, id, 0, nil, false, true)
+	return m.startWith(ctx, id, 0, nil, false, true, time.Time{})
 }
 
 var errStoppedByHand = errors.New("stopped by hand before it started")
@@ -2064,8 +2167,10 @@ var errGaveUpWaiting = errors.New("stopped while waiting for the GPU")
 // a reply asks for the one its ladder gives, engine_ladder.go). An engine that's running, or
 // starting, is left with its own: the reply checks that and starts it again when it must.
 // lent says it's for another computer's step, whose asker is told what happens without this
-// computer's folders. byHand says it's its Start button's (StartByHand).
-func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent, byHand bool) error {
+// computer's folders. byHand says it's its Start button's (StartByHand). looked is when it was
+// last seen to what's in its way (makeWay): another engine may have begun to start since, for a
+// message sent in the same second, so that one is seen to before this one is claimed.
+func (m *EngineManager) startWith(ctx context.Context, id string, window int, status func(string), lent, byHand bool, looked time.Time) error {
 	for {
 		m.mu.Lock()
 		e, ok := m.getLocked(id)
@@ -2150,11 +2255,30 @@ func (m *EngineManager) startWith(ctx context.Context, id string, window int, st
 			m.mu.Unlock()
 			return errStoppedByHand
 		}
+		if m.begunSinceLocked(id, looked) {
+			m.mu.Unlock()
+			looked = time.Now()
+			if err := m.makeWay(ctx, id, status, lent); err != nil {
+				return err
+			}
+			continue
+		}
 		c := m.claimLocked(ctx, e, window)
 		m.mu.Unlock()
 		m.changed()
 		return m.finishStart(e, c, status, lent)
 	}
+}
+
+// begunSinceLocked says whether an engine other than id has begun to start since then, and is up or
+// about to be (with m.mu held).
+func (m *EngineManager) begunSinceLocked(id string, then time.Time) bool {
+	for oid, o := range m.engines {
+		if oid != id && !o.claimedAt.Before(then) && (o.status == "ready" || o.starting != nil && !o.callingOff) {
+			return true
+		}
+	}
+	return false
 }
 
 // dropOutsideLocked lets go of a server started outside Chimera that has stopped (with m.mu held),
@@ -3548,6 +3672,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// that sees, a server Chimera started without the projector engines.json gives now (named
 	// since it started, or its drive back since) is started again with it, when that projector
 	// should work (configSight).
+	var looked time.Time // when it was last seen to what's in this engine's way
+	makeWay := func() error {
+		looked = time.Now()
+		return m.makeWay(rctx, id, status, run.Lent)
+	}
 	started := func(want int) error {
 		for range 2 {
 			m.mu.Lock()
@@ -3580,7 +3709,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				status(fmt.Sprintf("Restarting %s with its vision projector…", spec.Name))
 				m.stopExcept(id, n)
 			}
-			if err := m.startWith(rctx, id, want, status, run.Lent, false); err != nil {
+			if err := m.startWith(rctx, id, want, status, run.Lent, false, looked); err != nil {
 				return err
 			}
 			if was != 0 || again {
@@ -3638,10 +3767,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			win = r.Window
 			m.stopOthers(id, status)
 		}
-		if m.makeWay(rctx, id, status, run.Lent) != nil {
-			return genEvent{Type: "cancelled", Local: true}
+		err := makeWay()
+		if err == nil {
+			err = started(win)
 		}
-		err := started(win)
 		if err == nil {
 			m.mu.Lock()
 			if e.ctx > 0 {
@@ -3727,10 +3856,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// Another engine that started as someone typed to it, and that nothing used, gives way:
 	// the engines share InferSSD's device lock, so this one couldn't start beside it. One that
 	// is still stopping (given way just before, or stopped by hand) is waited for.
-	if m.makeWay(rctx, id, status, run.Lent) != nil {
-		return genEvent{Type: "cancelled", Local: true}
+	err := makeWay()
+	if err == nil {
+		err = started(want)
 	}
-	if err := started(want); err != nil {
+	if err != nil {
 		if rctx.Err() != nil {
 			m.dropTyped(id) // a start typing began, which this reply waited for, ends with it
 			return genEvent{Type: "cancelled", Local: true}
@@ -3875,7 +4005,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return false, err
 			}
 		}
-		if err := m.makeWay(rctx, id, status, run.Lent); err != nil {
+		if err := makeWay(); err != nil {
 			return false, err
 		}
 		if err := started(r.Window); err != nil {

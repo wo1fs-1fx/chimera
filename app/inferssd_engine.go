@@ -266,6 +266,15 @@ func (p *InferSSD) leftOf(id string) (pids []int, guards int) {
 	return pids, guards
 }
 
+// holds is how much of the memory a model's programs have taken by now (0 where that can't be told).
+func (p *InferSSD) holds(id string) (n int64) {
+	pids, _ := p.leftOf(id)
+	for _, pid := range pids {
+		n += programHolds(pid)
+	}
+	return n
+}
+
 // programLines is every running program's number and command line, a line each (none on Windows, where a job
 // ends all of a model's programs with its first one).
 func programLines() string {
@@ -411,12 +420,17 @@ func (p *InferSSD) Forget(first string) {
 	stem := ssdStem(first)
 	p.mu.Lock()
 	id := p.ids[first]
-	delete(p.ids, first)
 	delete(p.ports, id)
 	delete(p.facts, first)
 	shared := false // another model whose first file has the same name keeps its chats in the same place
-	for other := range p.ids {
-		shared = shared || ssdStem(other) == stem
+	for at, by := range p.ids {
+		switch {
+		case at == first || id != "" && by == id: // where it was before it was moved, too
+			delete(p.ids, at)
+			delete(p.facts, at)
+		case ssdStem(at) == stem:
+			shared = true
+		}
 	}
 	p.mu.Unlock()
 	if stem != "" && !shared {

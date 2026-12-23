@@ -110,6 +110,8 @@ type UIState struct {
 	MadeHeads []string `json:"made_heads"`
 	// Engines are this computer's own models outside Ollama (engines.go): only its own chats use them.
 	Engines []EngineView `json:"engines"`
+	// EnginesSay is what's wrong with engines.json, when something is.
+	EnginesSay string `json:"engines_say,omitempty"`
 	// What a message's files for an engine can get here first (attach_prep.go).
 	AttachTools AttachToolsView `json:"attach_tools"`
 	// What the drives are doing: making a stripe, copying a model (drives.go).
@@ -193,6 +195,7 @@ func (a *App) buildState() UIState {
 		Help:       []HelpItem{},
 		MadeHeads:  a.tools.MadeHeads(),
 		Engines:    a.engines.Views(),
+		EnginesSay: a.engines.FileSays(),
 		DriveJob:   a.drives.Job(),
 		CableJob:   a.cable.Job(),
 		AssetTools: a.assetTools.Views(),

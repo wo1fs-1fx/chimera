@@ -23,20 +23,27 @@ func sysctlNumber(name string, at int) int64 {
 	return int64(binary.LittleEndian.Uint64(append([]byte(s), make([]byte, at+8)...)[at:]))
 }
 
-// programsHold is what a process group's programs hold: compressed, written out and the graphics chip's too, which ps
-// doesn't count. (proc_listpids and proc_pid_rusage of libproc.)
+// programsHold is what a process group's programs hold (proc_listpids of libproc).
 func programsHold(group int) (n int64) {
-	const listPIDs, pidUsage, inGroup, usageV2 = 1, 9, 2, 2
+	const listPIDs, inGroup = 1, 2
 	pids := make([]int32, 1024)
 	got, _, e := syscall.Syscall6(syscall.SYS_PROC_INFO, listPIDs, inGroup, uintptr(group), 0, uintptr(unsafe.Pointer(&pids[0])), uintptr(len(pids)*4))
 	if e != 0 {
 		return 0
 	}
 	for _, pid := range pids[:min(int(got)/4, len(pids))] {
-		var usage [512]byte
-		if _, _, e := syscall.Syscall6(syscall.SYS_PROC_INFO, pidUsage, uintptr(pid), usageV2, 0, uintptr(unsafe.Pointer(&usage[0])), 0); pid > 0 && e == 0 {
-			n += int64(binary.LittleEndian.Uint64(usage[16+7*8:])) // ri_phys_footprint
-		}
+		n += programHolds(int(pid))
 	}
 	return n
+}
+
+// programHolds is what one program holds: compressed, written out and the graphics chip's too, which ps doesn't count
+// (proc_pid_rusage of libproc).
+func programHolds(pid int) int64 {
+	const pidUsage, usageV2 = 9, 2
+	var usage [512]byte
+	if _, _, e := syscall.Syscall6(syscall.SYS_PROC_INFO, pidUsage, uintptr(pid), usageV2, 0, uintptr(unsafe.Pointer(&usage[0])), 0); pid <= 0 || e != 0 {
+		return 0
+	}
+	return int64(binary.LittleEndian.Uint64(usage[16+7*8:])) // ri_phys_footprint
 }

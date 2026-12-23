@@ -1341,6 +1341,7 @@ label.sf-main, .sf-run { cursor: pointer; }
 .mtab .fine { max-width: 80ch; }
 /* Models → On this computer: one row each, with Remove */
 .owned { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 6px; }
+.owned .own-say { grid-column: 1 / -1; margin: 0; padding: 4px 2px 8px; color: var(--amber); } /* what's wrong with engines.json */
 .own { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px; padding: 11px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--edge-soft); }
 .own-main { display: grid; gap: 1px; min-width: 0; }
 .own-main b { font-weight: 560; overflow-wrap: anywhere; }

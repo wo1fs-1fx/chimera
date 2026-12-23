@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -329,14 +330,6 @@ func (m *EngineManager) isBig(id string) bool {
 	return ok && e.spec.Installed
 }
 
-// hasOwn says whether engines.json has an engine of that id.
-func (m *EngineManager) hasOwn(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.reloadLocked()
-	return slices.ContainsFunc(m.fileSpecs, func(s EngineSpec) bool { return s.ID == id })
-}
-
 // setUpAs is the engine in engines.json that is an offer's model already, by its name, id or files' names ("" when
 // none is). Only names are held against each other: no drive is asked.
 func (m *EngineManager) setUpAs(same []string) string {
@@ -370,12 +363,25 @@ func (m *EngineManager) runsFrom(name string) string {
 	return ""
 }
 
+// theirsOn are the engines in engines.json that load one of these files now.
+func (m *EngineManager) theirsOn(files []string) (out []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	for _, s := range m.specs {
+		if p, _ := s.modelPath(); !s.Installed && slices.Contains(files, p) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
 // copiesOf are the copies of an engine's model that Chimera made (drives.go), the newest first.
 func (m *EngineManager) copiesOf(id string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	return slices.Clone(m.settings[id].Copies)
+	return slices.Clone(m.settings[bigKey(id)].Copies)
 }
 
 // dropCopy forgets one of them.
@@ -383,21 +389,26 @@ func (m *EngineManager) dropCopy(id, path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	if err := m.changeSettingLocked(id, func(s *engineSetting) {
+	if err := m.changeSettingLocked(bigKey(id), func(s *engineSetting) {
 		s.Copies = slices.DeleteFunc(s.Copies, func(p string) bool { return p == path })
 	}); err != nil {
 		log.Printf("engines: %s's settings couldn't be changed: %v", id, err)
 	}
 }
 
-// copiesOn are the names of the drives with one.
-func (m *EngineManager) copiesOn(id string) (out []string) {
+// copiesOn are the names of the drives with one, and which of them aren't plugged in.
+func (m *EngineManager) copiesOn(id string) (on, away []string) {
 	for _, p := range m.copiesOf(id) {
-		if name := bigDriveName(bigMountOf(p)); !slices.Contains(out, name) {
-			out = append(out, name)
+		mount := bigMountOf(p)
+		name := bigDriveName(mount)
+		if slices.Contains(on, name) {
+			continue
+		}
+		if on = append(on, name); mount != "" && !bigMounted(mount) {
+			away = append(away, name)
 		}
 	}
-	return out
+	return on, away
 }
 
 func sameModel(name string, same []string) bool {
@@ -560,8 +571,17 @@ func (b *BigModels) StopGetting(id string) {
 type bigGone struct {
 	Name  string `json:"name"`
 	Freed int64  `json:"freed"`          // bytes there's room for again
-	Left  string `json:"left,omitempty"` // the drive its files are still on, since that isn't plugged in
+	Left  string `json:"left,omitempty"` // the drives files of it are still on: not plugged in, or Chimera may not delete them
 	Own   bool   `json:"own,omitempty"`  // the person's own file: it stays
+}
+
+// goes are the files of it that Remove deletes, as an engine loads them: the copies Chimera made, and the model itself
+// unless the person picked it.
+func (m *bigModel) goes(copies []string) []string {
+	if m.Own {
+		return copies
+	}
+	return append(slices.Clone(copies), m.first())
 }
 
 var errBigBusy = errors.New("The drives have something to do just now. Wait until that's done.")
@@ -586,25 +606,36 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	}
 	m = b.find(id)
 	gone := bigGone{Name: m.Name, Own: m.Own}
-	var copies []string
-	mine := m.State == bigReady && b.app.engines.isBig(id) // not when the person gave an engine of their own that id since
-	if mine {
+	copies := b.app.engines.copiesOf(id)
+	// The person may have given an engine of their own that id since: theirs goes on, unless it's still Chimera's server.
+	if m.State == bigReady && (b.app.engines.isBig(id) || slices.Contains(m.goes(copies), b.app.engines.RunningFrom()[id])) {
 		b.stopForGood(id)
-		copies = b.app.engines.forgetEngine(id)
+	}
+	b.app.engines.forgetEngine(id)
+	var left []string
+	from := func(dir, drive string) {
+		away := func() bool { return drive != "" && !bigMounted(drive) }
+		stays := away()
+		if !stays {
+			var n int64
+			n, stays = m.deleteFiles(dir)
+			gone.Freed += n
+			stays = stays || away() // pulled out meanwhile
+		}
+		if name := bigDriveName(drive); stays && !slices.Contains(left, name) {
+			left = append(left, name)
+		}
 	}
 	if !m.Own && m.Made { // (one that never began has no folder yet: what's in one of its name is somebody else's)
-		if m.Drive != "" && !bigMounted(m.Drive) {
-			gone.Left = bigDriveName(m.Drive)
-		} else {
-			gone.Freed += m.deleteFiles(m.Dir)
-		}
+		from(m.Dir, m.Drive)
 	}
 	for _, c := range copies {
 		if dir := filepath.Dir(c); dir != m.Dir {
-			gone.Freed += m.deleteFiles(dir)
+			from(dir, bigMountOf(c))
 		}
 	}
-	if b.app.ssd != nil && mine {
+	gone.Left = strings.Join(left, " and ")
+	if b.app.ssd != nil && m.State == bigReady {
 		b.app.ssd.Forget(m.first())
 	}
 	b.mu.Lock()
@@ -612,7 +643,7 @@ func (b *BigModels) Remove(id string) (bigGone, error) {
 	b.ver++
 	b.saveLocked()
 	b.mu.Unlock()
-	log.Printf("big models: %s is removed (%s free again)", m.Name, gbWords(gone.Freed))
+	log.Printf("big models: %s is removed (%d MB free again, files of it left on %q)", m.Name, gone.Freed/1e6, gone.Left)
 	b.app.engines.changed()
 	b.kick()
 	return gone, nil
@@ -667,17 +698,30 @@ func (b *BigModels) RemoveCopy(id, path string) (freed int64, err error) {
 	case other == "":
 		return 0, fmt.Errorf("%s is nowhere else that Chimera can reach now, so this one stays.", m.Name)
 	}
+	dir, drive := filepath.Dir(path), bigMountOf(path)
+	if drive != "" && !bigMounted(drive) {
+		return 0, fmt.Errorf("%s isn't plugged in any more.", bigDriveName(drive))
+	}
 	b.stopForGood(id)
-	if home {
+	freed, left := m.deleteFiles(dir)
+	whole := left && m.wholeIn(dir)
+	switch {
+	case whole: // it stays one of its places
+	case home:
 		b.app.engines.dropCopy(id, other) // that's where it's at from now on
 		b.change(id, func(m *bigModel) { m.Dir, m.Drive = filepath.Dir(other), bigMountOf(other) })
-	} else {
+	default:
 		b.app.engines.dropCopy(id, path)
 	}
-	freed = m.deleteFiles(filepath.Dir(path))
 	b.offList(id, false)
-	log.Printf("big models: %s's files in %s are removed (%s free again); it's loaded from %s", m.Name, filepath.Dir(path), gbWords(freed), other)
 	b.app.engines.changed()
+	switch {
+	case whole:
+		return 0, fmt.Errorf("Chimera couldn't delete %s on %s, so it stays there.", m.Name, bigDriveName(drive))
+	case left:
+		return 0, fmt.Errorf("Chimera couldn't delete all of %s on %s. What's left of it is in %s.", m.Name, bigDriveName(drive), dir)
+	}
+	log.Printf("big models: %s's files in %s are removed (%s free again); it's loaded from %s", m.Name, dir, gbWords(freed), other)
 	return freed, nil
 }
 
@@ -696,15 +740,22 @@ func (m *EngineManager) up(id string) bool {
 }
 
 // deleteFiles deletes the model's files in a folder, whole or not, and the folder when nothing else is in it. It
-// says how many bytes that gave back.
-func (m *bigModel) deleteFiles(dir string) (freed int64) {
+// says how many bytes that gave back, and whether something with one of their names is there still: what can't be
+// deleted, and what isn't of this model. That's a whole file of another size, and one that was never checked, as it was
+// there before the model's download came to it.
+func (m *bigModel) deleteFiles(dir string) (freed int64, left bool) {
+	there := func(p string) bool { _, err := os.Lstat(p); return !errors.Is(err, fs.ErrNotExist) }
 	for _, f := range m.Files {
 		if !bigFileName(f.SaveAs) {
 			continue
 		}
 		path := filepath.Join(dir, f.SaveAs)
 		part := bigPartName(path)
-		for _, p := range append(bigNotes(part), path, part, filepath.Join(dir, "._"+f.SaveAs), filepath.Join(dir, "._"+filepath.Base(part))) {
+		all := append(bigNotes(part), part, filepath.Join(dir, "._"+filepath.Base(part)))
+		if !there(path) || sizeIs(path, f.Size) && (f.OK || m.State == bigReady) {
+			all = append(all, path, filepath.Join(dir, "._"+f.SaveAs))
+		}
+		for _, p := range all {
 			st, err := os.Lstat(p)
 			if err != nil || !st.Mode().IsRegular() {
 				continue
@@ -716,37 +767,39 @@ func (m *bigModel) deleteFiles(dir string) (freed int64) {
 			}
 			freed += n
 		}
+		left = left || there(path) || there(part)
 	}
-	if left, err := os.ReadDir(dir); err == nil {
-		for _, e := range left {
+	if rest, err := os.ReadDir(dir); err == nil {
+		for _, e := range rest {
 			if e.Name() != ".DS_Store" && e.Name() != "._.DS_Store" {
-				return freed
+				return freed, left
 			}
 		}
-		for _, e := range left {
+		for _, e := range rest {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 		_ = os.Remove(dir)
 	}
-	return freed
+	return freed, left
 }
 
-// forgetEngine clears what a person had set for an engine (its window, who may use it, the copies of its model on
-// other drives, which it gives back) and how fast it was here: the next one of that name is another.
-func (m *EngineManager) forgetEngine(id string) (copies []string) {
+// forgetEngine clears what a person had set for a big model (its window, who may use it, the copies of it on other
+// drives) and how fast it was here: the next one of that name is another. Nothing of an engine of theirs with that id
+// goes.
+func (m *EngineManager) forgetEngine(id string) {
 	m.mu.Lock()
 	m.reloadLocked()
-	if set, ok := m.settings[id]; ok {
-		copies = slices.Clone(set.Copies)
-		if err := m.changeSettingLocked(id, func(s *engineSetting) { *s = engineSetting{} }); err != nil {
+	if _, ok := m.settings[bigKey(id)]; ok {
+		if err := m.changeSettingLocked(bigKey(id), func(s *engineSetting) { *s = engineSetting{} }); err != nil {
 			log.Printf("engines: %s's settings couldn't be cleared: %v", id, err)
 		}
 	}
+	e, ok := m.getLocked(id)
+	theirs := ok && !e.spec.Installed
 	m.mu.Unlock()
-	if m.app.perf != nil {
+	if m.app.perf != nil && !theirs {
 		m.app.perf.forget(enginePrefix + id)
 	}
-	return copies
 }
 
 // forget drops what's known of a model's speed.
@@ -764,25 +817,49 @@ func (p *PerfStore) forget(model string) {
 
 // ---------- what else happens to drives (drives.go) ----------
 
-// besides are the files a model needs beside its parts, for whoever copies it: its projector and its draft head.
-func (b *BigModels) besides(first string) (out []string) {
-	if b == nil {
-		return nil
+// besides are the files a model needs beside its parts, for whoever copies it from where first is: its projector and its
+// draft head.
+func (m *bigModel) besides(first string) (out []string) {
+	for _, f := range m.Files {
+		if p := filepath.Join(filepath.Dir(first), f.SaveAs); (f.Role == "projector" || f.Role == "draft") && fileExists(p) {
+			out = append(out, p)
+		}
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for _, m := range b.models {
-		if m.State != bigReady || filepath.Base(first) != m.Files[0].SaveAs {
+	return out
+}
+
+// copyFolder is the folder a copy of a model gets on the drive mounted at root: a new one, or the one an earlier copy of
+// it was made in. Whatever else has that name there stays as it is, this very model too, since Remove deletes a copy.
+func (b *BigModels) copyFolder(m *bigModel, root string) (string, error) {
+	all, copies := b.all(), b.app.engines.copiesOf(m.ID)
+	for n := 1; ; n++ {
+		dir := filepath.Join(root, bigFolderName(m.Name))
+		if n > 1 {
+			dir = fmt.Sprintf("%s %d", dir, n)
+		}
+		if slices.ContainsFunc(copies, func(p string) bool { return filepath.Dir(p) == dir }) {
+			return dir, nil
+		}
+		if slices.ContainsFunc(all, func(o *bigModel) bool { return o.Dir == dir }) {
 			continue
 		}
-		for _, f := range m.Files {
-			if p := filepath.Join(filepath.Dir(first), f.SaveAs); (f.Role == "projector" || f.Role == "draft") && fileExists(p) {
-				out = append(out, p)
-			}
+		if free, err := unusedFolder(dir); err != nil || free {
+			return dir, err
 		}
-		return out
 	}
-	return nil
+}
+
+// unusedFolder says whether there's no folder at a place, or one with nothing in it but hidden files.
+func unusedFolder(dir string) (bool, error) {
+	st, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !st.IsDir() {
+		return false, err
+	}
+	list, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(list, func(e os.DirEntry) bool { return !strings.HasPrefix(e.Name(), ".") }), err
 }
 
 // erased is told that everything on the drives mounted there is gone: a model that was on one of them is loaded
@@ -808,9 +885,10 @@ func (b *BigModels) erased(mounts []string) {
 			r.end(errBigGone)
 		}
 		var left string
-		mine := m.State == bigReady && b.app.engines.isBig(m.ID)
-		if mine {
-			b.app.engines.Stop(m.ID)
+		if m.State == bigReady {
+			if b.app.engines.isBig(m.ID) {
+				b.app.engines.Stop(m.ID)
+			}
 			left = b.app.engines.takeCopy(m.ID)
 		}
 		b.mu.Lock()
@@ -826,7 +904,7 @@ func (b *BigModels) erased(mounts []string) {
 		b.ver++
 		b.saveLocked()
 		b.mu.Unlock()
-		if left == "" && mine {
+		if left == "" && m.State == bigReady {
 			b.app.engines.forgetEngine(m.ID)
 			if b.app.ssd != nil {
 				b.app.ssd.Forget(m.first())
@@ -842,22 +920,30 @@ func (m *EngineManager) takeCopy(id string) (copy string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reloadLocked()
-	for _, p := range m.settings[id].Copies {
+	for _, p := range m.settings[bigKey(id)].Copies {
 		if fileExists(p) {
 			copy = p
 			break
 		}
 	}
+	if copy == "" { // else one on a drive that isn't plugged in now: the model waits for that
+		for _, p := range m.settings[bigKey(id)].Copies {
+			if mt := bigMountOf(p); mt != "" && !bigMounted(mt) {
+				copy = p
+				break
+			}
+		}
+	}
 	if copy != "" {
-		_ = m.changeSettingLocked(id, func(s *engineSetting) {
+		_ = m.changeSettingLocked(bigKey(id), func(s *engineSetting) {
 			s.Copies = slices.DeleteFunc(s.Copies, func(p string) bool { return p == copy })
 		})
 	}
 	return copy
 }
 
-// hold keeps downloads off the drives mounted there, while they're ejected: the one under way ends first, so that
-// no file of it is open. It goes on by itself when they're back, or when release is called and they still are there.
+// hold keeps downloads off the drives mounted there, while they're ejected or erased: the one under way ends first, so
+// that no file of it is open. It goes on by itself when they're back, or when release is called and they still are there.
 func (b *BigModels) hold(mounts []string) (release func()) {
 	if b == nil || len(mounts) == 0 {
 		return func() {}
@@ -874,7 +960,7 @@ func (b *BigModels) hold(mounts []string) (release func()) {
 	onIt := m != nil && slices.Contains(mounts, m.Drive)
 	b.mu.Unlock()
 	if onIt {
-		log.Printf("big models: %s's download waits while its drive is ejected", r.id)
+		log.Printf("big models: %s's download waits while its drive is ejected or erased", r.id)
 		r.end(errBigGone)
 	}
 	return sync.OnceFunc(func() {

@@ -23,6 +23,11 @@ package main
 // kept its memory for its idle minutes, so the next one picked failed on InferSSD's device lock, or,
 // being llama.cpp's, loaded beside it until the Mac swapped. A model in Ollama that's picked next does so
 // too (roomForOllama, Dec 23 2026): Ollama loads it whatever else is up.
+//
+// One that's still starting counts as at work, and what it has yet to take of the memory isn't free; nor is
+// what InferSSD's cache takes as it writes, up to half of the memory. One that began in the same moment is
+// looked at once more before the next begins (startWith). Another computer's step for one of Chimera's own
+// big models goes back when there's no room for it beside what's used here (makeWay).
 
 import (
 	"context"
@@ -114,7 +119,7 @@ func (m *EngineManager) stopLeft(id string) {
 }
 
 // inItsWay are the engines up here that engine id, picked for a chat of this computer's own, can't start
-// beside: those that are idle, to be stopped, and those at work, to be waited for. A graphics card of its
+// beside: those that are idle, to be stopped, and those at work or starting, to be waited for. A graphics card of its
 // own holds one engine; InferSSD's share a device lock; else it's a matter of memory. None while id is up
 // already, nor for what was started outside Chimera, which isn't Chimera's to stop.
 func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
@@ -124,10 +129,20 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 		m.mu.Unlock()
 		return nil, nil
 	}
-	spec, atWork, others := e.spec, map[string]bool{}, []EngineSpec{}
+	spec, atWork, coming, groups, others := e.spec, map[string]bool{}, map[string]bool{}, map[string]int{}, []EngineSpec{}
 	for oid, o := range m.engines {
-		if oid != id && o.status == "ready" && o.starting == nil && !o.external {
-			others, atWork[oid] = append(others, o.spec), o.busy > 0
+		switch {
+		case oid == id || o.external:
+			continue
+		case o.status == "ready" && o.starting == nil:
+			atWork[oid] = o.busy > 0
+		case o.starting != nil && !o.callingOff:
+			atWork[oid], coming[oid] = true, true
+		default:
+			continue
+		}
+		if others = append(others, o.spec); o.cmd != nil && o.cmd.Process != nil {
+			groups[oid] = o.cmd.Process.Pid
 		}
 	}
 	m.mu.Unlock()
@@ -137,6 +152,11 @@ func (m *EngineManager) inItsWay(id string) (idle, busy []string) {
 	room := !m.app.separateGPU()
 	if need := m.app.engineWants(spec); room && need > 0 {
 		free, known := freeBesideEngineNow()
+		for _, o := range others { // what one that's starting has yet to take isn't free, nor what InferSSD's cache takes as it writes
+			if coming[o.ID] || isInferSSD(o) {
+				free -= max(0, m.app.engineWants(o)-engineHolds(o, groups[o.ID]))
+			}
+		}
 		room, _ = roomBeside(need, free, known)
 	}
 	for _, o := range others {
@@ -183,6 +203,19 @@ func (a *App) engineWants(s EngineSpec) int64 {
 		size = min(size, half)
 	}
 	return size
+}
+
+// engineHolds is how much of the memory an engine has taken by now, as far as that can be told (on a Mac): what the
+// programs in its server's process group hold, or, for one of Chimera's own big models, all of its run's. A variable,
+// for tests.
+var engineHolds = func(s EngineSpec, group int) (n int64) {
+	if group > 0 {
+		n = groupHolds(group)
+	}
+	if s.SSD != nil {
+		n = max(n, s.SSD.p.holds(s.SSD.id))
+	}
+	return n
 }
 
 // stopIdle stops engine id if it's still idle, for the one someone here picked.

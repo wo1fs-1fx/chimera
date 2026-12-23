@@ -38,8 +38,9 @@ func (f *fakeDisks) install(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the drives are set up on macOS only")
 	}
-	oldJ, oldD := driveJSON, driveDo
-	t.Cleanup(func() { driveJSON, driveDo = oldJ, oldD })
+	oldJ, oldD, oldM := driveJSON, driveDo, bigMounted
+	t.Cleanup(func() { driveJSON, driveDo, bigMounted = oldJ, oldD, oldM })
+	bigMounted = func(mount string) bool { return !strings.HasPrefix(mount, "/Volumes/") && oldM(mount) } // no real drive's place
 	driveJSON = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -608,12 +609,40 @@ func TestACopyIsReadBackAndFixed(t *testing.T) {
 		t.Fatalf("phases %v", phases)
 	}
 
-	// There already, but different: copied anew.
-	flip(filepath.Join(dst, filepath.Base(pieces[0])), 5)
-	if _, err := copyChecked(context.Background(), items(), progress); err != nil {
+	// Another file of one of their names is never replaced, nor are the others put beside it: one that differs in a
+	// byte, one of another size, and one that comes while the model is copied.
+	theirs := filepath.Join(dst, filepath.Base(pieces[1]))
+	refused := func(holds []byte) {
+		t.Helper()
+		if _, err := copyChecked(context.Background(), items(), progress); err == nil || err.Error() != "Another file called m-00002-of-00003.gguf is in "+dst+". Move it away, then copy again." {
+			t.Fatalf("beside another file: %v", err)
+		}
+		if b, _ := os.ReadFile(theirs); !bytes.Equal(b, holds) {
+			t.Fatal("the other file was changed")
+		}
+		if got := inFolder(t, dst); !slices.Equal(got, []string{"m-00002-of-00003.gguf"}) {
+			t.Fatalf("there now: %q", got)
+		}
+	}
+	flip(theirs, 5)
+	if err := errors.Join(os.Remove(filepath.Join(dst, filepath.Base(pieces[0]))), os.Remove(filepath.Join(dst, filepath.Base(pieces[2])))); err != nil {
 		t.Fatal(err)
 	}
-	mustSameBytes(t, pieces[0], filepath.Join(dst, filepath.Base(pieces[0])))
+	b, _ := os.ReadFile(theirs)
+	refused(b)
+	if err := os.WriteFile(theirs, []byte("theirs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	phases = nil
+	refused([]byte("theirs"))
+	if phases != nil {
+		t.Fatalf("a file's size says it before anything is copied: %v", phases)
+	}
+	if err := os.Remove(theirs); err != nil {
+		t.Fatal(err)
+	}
+	copyHook = func(phase string, it *copyItem) { _ = os.WriteFile(theirs, []byte("theirs too"), 0o644) }
+	refused([]byte("theirs too"))
 
 	// A drive that keeps giving back the wrong bytes: the copy fails, and leaves nothing.
 	os.RemoveAll(dst)
@@ -723,6 +752,32 @@ func TestCopyingAModelMakesTheEngineLoadIt(t *testing.T) {
 	}
 }
 
+// A copy meets another file of the name: that one is left alone and named, and the engine loads its model from where it did.
+func TestACopyLeavesAnotherFileAlone(t *testing.T) {
+	root := t.TempDir()
+	a, pieces := testDriveApp(t, root)
+	studioDisks(root, a.dataDir).install(t)
+	t7 := filepath.Join(root, "Volumes", "T7")
+	folder := filepath.Join(t7, "Big-Model", "Q8_0")
+	theirs := filepath.Join(folder, filepath.Base(pieces[2]))
+	if err := errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(theirs, []byte("another build"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	j, err := a.drives.CopyModel(context.Background(), "big", t7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitJob(t, a.drives, j.ID); done.State != "failed" || done.Error != "Another file called big-00003-of-00003.gguf is in "+folder+". Move it away, then copy again." {
+		t.Errorf("%+v", done)
+	}
+	if b, _ := os.ReadFile(theirs); string(b) != "another build" || !slices.Equal(inFolder(t, folder), []string{filepath.Base(theirs)}) {
+		t.Errorf("it holds %q now, beside %q", b, inFolder(t, folder))
+	}
+	if m := a.engines.Models()[0]; m.Loads != pieces[0] || len(m.Copies) != 0 {
+		t.Errorf("its engine: %+v", m)
+	}
+}
+
 func TestEjectingMountingAndTakingApartAStripe(t *testing.T) {
 	root := t.TempDir()
 	a, _ := testDriveApp(t, root)
@@ -793,7 +848,11 @@ func TestEjectingMountingAndTakingApartAStripe(t *testing.T) {
 		}
 		return nil
 	}
+	f.disk("disk7").APFSVolumes[0].VolumeName = "Nowhere At All" // its volume isn't mounted now
 	f.mu.Unlock()
+	if err := m.AddCopy("big", "/Volumes/Nowhere At All/big.gguf"); err != nil {
+		t.Fatal(err)
+	}
 	v = d.List(ctx, true)
 	j, err = d.Split(ctx, es.UUID, v.Stripes[0].Key, true)
 	if err != nil {
@@ -809,6 +868,20 @@ func TestEjectingMountingAndTakingApartAStripe(t *testing.T) {
 	}
 	if want := []string{"appleRAID delete ACCA63FF-8276-4620-96A1-4E07D0A1CB71", "eraseDisk APFS EnvoyStripe 1 GPT disk5", "eraseDisk APFS EnvoyStripe 2 GPT disk4"}; !slices.Equal(got, want) {
 		t.Fatalf("commands %q, want %q", got, want)
+	}
+	if left := m.Models()[0].Copies; len(left) != 0 {
+		t.Fatalf("the engine's copy on it is still known: %v", left)
+	}
+}
+
+// What was on a volume that isn't mounted is known by where it is when it is: not when another drive of its name is there now.
+func TestWhereAnErasedDrivesVolumesWere(t *testing.T) {
+	was := bigMounted
+	t.Cleanup(func() { bigMounted = was })
+	bigMounted = func(mount string) bool { return mount == "/Volumes/T7" }
+	got := volumeMounts([]DriveView{{Volumes: []VolumeView{{Name: "T7"}, {Name: "Old"}, {}}}, {Volumes: []VolumeView{{Name: "T7", Mount: "/Volumes/T7 1"}}}})
+	if want := []string{"/Volumes/Old", "/Volumes/T7 1"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 
