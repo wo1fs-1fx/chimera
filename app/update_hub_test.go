@@ -168,6 +168,40 @@ func TestTheHostKeepsTrackOfAnUpdate(t *testing.T) {
 	}
 }
 
+// A new build that came up, and then stopped by itself again and again: the computer goes back to the one before,
+// and the host's row says so and why, not that it's updated, or just an older build.
+func TestTheHostHearsWhenANewBuildGoesBackLater(t *testing.T) {
+	h := helperTestHub(t)
+	d := lender("dev1", "FX2", "Alex")
+	d.Upd, d.lastSeen = nil, time.Now()
+	h.st.Devices["dev1"] = d
+	h.heardUpdateLocked(d, says(stampA, nil))
+	if n, err := h.OrderUpdate(updateOf(stampB), nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	order := d.orderLocked().ID
+	shows := func(state, why string) {
+		t.Helper()
+		var v DeviceView
+		d.updateViewLocked(&v, time.Now())
+		if v.Update == nil || v.Update.State != state || v.Update.Error != why {
+			t.Errorf("its row says %+v, want %s %q", v.Update, state, why)
+		}
+	}
+	h.heardUpdateLocked(d, says(stampA, &UpdateStatus{Order: order, Built: stampB, State: updRestarting}))
+	over := says(stampB, nil)
+	over.UpdateOver = order
+	h.heardUpdateLocked(d, over)
+	shows(updUpdated, "")
+	const why = "The new build stopped by itself again and again."
+	h.heardUpdateLocked(d, says(stampA, &UpdateStatus{Order: order, Built: stampB, State: updFailed, Error: why}))
+	shows(updFailed, why)
+	if n, _ := h.OrderUpdate(updateOf(stampB), []string{"dev1"}); n != 1 || d.orderLocked().ID == order {
+		t.Error("it can't be tried again")
+	}
+	shows(updAsked, "")
+}
+
 func TestWhatAnUpdateIsWaitingForOutlivesTheHost(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "hub.json")
 	h := NewHub(file, 0)

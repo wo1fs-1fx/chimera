@@ -204,8 +204,10 @@ func (h *Hub) heardUpdateLocked(d *hubDevice, hb *heartbeatReq) {
 		u.Done = now
 		log.Printf("hub: %s runs a newer Chimera now (built %s)", d.Name, u.Built)
 	}
-	if u.Order != nil && (!mine.Before(stampTime(u.Order.Built)) || !u.Can || now.Sub(u.Order.At) > updateOrderLife) {
-		u.Order = nil // it runs that build, or a later one, or one from before updates; or nobody waits for it any more
+	if o := u.Order; o != nil && !mine.Before(stampTime(o.Built)) {
+		u.Last, u.Order = o.ID, nil // it runs that build, or a later one (and may yet go back, and say why)
+	} else if o != nil && (!u.Can || now.Sub(o.At) > updateOrderLife) {
+		u.Order = nil // it runs one from before updates; or nobody waits for it any more
 	}
 	if o := u.Order; o != nil && (hb.UpdateOver == o.ID || st != nil && st.Order == o.ID && (st.State == updFailed || st.State == updDeclined)) {
 		u.Last, u.Order = o.ID, nil // the computer is through with it, and won't take it up again
