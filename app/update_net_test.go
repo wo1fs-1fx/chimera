@@ -200,6 +200,7 @@ func TestAComputerGetsItsUpdateFromTheNetworksHost(t *testing.T) {
 		t.Errorf("just asked: %+v", row)
 	}
 	eventually(t, "FX2 has it and waits", func() bool { r.beat(fx2); return r.status(fx2).State == updWaiting })
+	r.beat(fx2) // (the last one may have gone a moment before it began to wait)
 	if p := fx2.updates.store.madeAt(stampB); p == nil || !p.have[updateHere] || fileSum(p.blob(sumOf(prog))) != sumOf(prog) {
 		t.Fatalf("what it got: %+v", p)
 	} else if p.from == "" {
