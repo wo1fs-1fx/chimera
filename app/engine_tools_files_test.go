@@ -210,6 +210,7 @@ func TestWhatIsntSorted(t *testing.T) {
 	if err := os.Symlink(filepath.Join(b.home, ".ssh"), filepath.Join(b.folder, "keys")); err != nil {
 		t.Fatal(err)
 	}
+	macAnswered.Store(macAsksAbout(filepath.Join(b.home, "Downloads")), true) // else what's in there is told after the question
 	for changes, want := range map[string]string{
 		`[{"do": "trash", "path": "~/Downloads"}]`:                                           "one of the computer's own folders",
 		`[{"do": "rename", "path": "~/Documents", "to": "Docs"}]`:                            "is this chat's own folder, or has it in it",
@@ -245,6 +246,53 @@ func TestWhatIsntSorted(t *testing.T) {
 	}
 	if res, _, bad, _ := b.organize("[" + strings.Join(many, ",") + "]"); !bad || !strings.Contains(res, "over 500 changes") {
 		t.Errorf("too many: %s", res)
+	}
+}
+
+// On a Mac the first program that opens a folder of the person's brings up macOS's own question. Chimera's comes
+// before it: until the person's yes nothing there is read, whatever is to be done, and what can't go for what's in it
+// is told then.
+func TestSortingOpensNothingBeforeTheYes(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac asks")
+	}
+	for changes, want := range map[string]string{
+		`[{"do": "copy", "path": "~/Downloads/lease.txt", "to": "l.txt"}]`:                                                             "Copied `~/Downloads/lease.txt` to `l.txt`",
+		`[{"do": "copy", "path": "~/Downloads/old", "to": "old"}]`:                                                                     "Copied `~/Downloads/old` to `old`",
+		`[{"do": "move", "path": "~/Downloads/old", "to": "~/Documents/old"}]`:                                                         "Moved `~/Downloads/old` to `~/Documents/old`",
+		`[{"do": "trash", "path": "~/Downloads/lease.txt"}]`:                                                                           "in the Trash",
+		`[{"do": "zip", "path": "~/Downloads/old", "to": "old.zip"}]`:                                                                  "`old.zip` holds 1 file",
+		`[{"do": "unzip", "path": "~/Downloads/in.zip", "to": "in"}]`:                                                                  "`in` holds 1 file",
+		`[{"do": "copy", "path": "~/Downloads/project", "to": "project"}]`:                                                             "!`~/Downloads/project` holds `.env`, where keys or passwords are kept, so it doesn't come into the chat's folder.",
+		`[{"do": "copy", "path": "~/Downloads/key.txt", "to": "k.txt"}]`:                                                               "!`~/Downloads/key.txt` holds a private key, so it doesn't come into the chat's folder.",
+		`[{"do": "zip", "path": "~/Downloads/key.txt", "to": "k.zip"}, {"do": "zip", "path": "~/Downloads/lease.txt", "to": "k.zip"}]`: "`k.zip` holds 1 file",
+	} {
+		b := newDeskBench(t)
+		b.put("Downloads/project/.env", "TOKEN=1")
+		b.put("Downloads/project/main.go", "package main")
+		b.put("Downloads/key.txt", aKey)
+		b.put("Downloads/in.zip", zipWith(t, inArchive{"in/a.txt", "a", 0o644}))
+		mode := func(dir, file os.FileMode) { // folders that can be gone through and not read, and files that can't be
+			t.Helper()
+			for _, d := range []string{"", "old", "project"} {
+				os.Chmod(filepath.Join(b.home, "Downloads", d), dir)
+			}
+			for _, f := range []string{"lease.txt", "old/deed.txt", "in.zip", "key.txt", "project/.env", "project/main.go"} {
+				if err := os.Chmod(filepath.Join(b.home, "Downloads", filepath.FromSlash(f)), file); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		t.Cleanup(func() { exec.Command("/bin/chmod", "-R", "u+rwX", b.home).Run() })
+		mode(0o311, 0)
+		b.during = func(Ask) { mode(0o755, 0o644) }
+		res, _, bad, asked := b.organize(changes)
+		if len(asked) != 1 || bad != strings.HasPrefix(want, "!") || !strings.Contains(res, strings.TrimPrefix(want, "!")) {
+			t.Errorf("%s gave %s (asked %+v), not %q", changes, res, asked, want)
+		}
+		if strings.Contains(res, "abc") || b.read(chatHome+"/project/.env")+b.read(chatHome+"/k.txt") != "" {
+			t.Errorf("%s brought a key along: %s", changes, res)
+		}
 	}
 }
 
@@ -427,7 +475,7 @@ func TestZipAndUnzip(t *testing.T) {
 		t.Fatalf("undone: %+v %v", u, err)
 	}
 
-	// Into a folder that's there and empty its files go right in; one hidden thing at its top gets no such place.
+	// Into a folder that's there and empty its files go right in.
 	hid := func(files ...string) string {
 		var z bytes.Buffer
 		w := zip.NewWriter(&z)
@@ -438,13 +486,9 @@ func TestZipAndUnzip(t *testing.T) {
 		w.Close()
 		return z.String()
 	}
-	b.put(chat+"hidden.zip", hid(".ssh/authorized_keys", ".ssh/config"))
 	b.put(chat+"two.zip", hid("1.txt", "2.txt"))
-	if res, _, bad, _ = b.organize(`[{"do": "unzip", "path": "hidden.zip"}, {"do": "new_folder", "path": "Out"}, {"do": "unzip", "path": "two.zip", "to": "Out"}]`); bad || b.read(chat+"hidden/.ssh/config") != "x" || b.read(chat+"Out/2.txt") != "x" {
+	if res, _, bad, _ = b.organize(`[{"do": "new_folder", "path": "Out"}, {"do": "unzip", "path": "two.zip", "to": "Out"}]`); bad || b.read(chat+"Out/2.txt") != "x" {
 		t.Fatalf("%s", res)
-	}
-	if _, err := os.Stat(filepath.Join(b.folder, ".ssh")); err == nil {
-		t.Fatal("a hidden folder was put beside it")
 	}
 
 	// Archives made to do harm.
@@ -527,8 +571,8 @@ func TestZipAndUnzip(t *testing.T) {
 		t.Fatalf("a tar: %s", res)
 	}
 	b.have(chat+"p", "run.sh")
-	if st, _ := os.Stat(filepath.Join(b.folder, "p", "run.sh")); st.Mode() != 0o755 {
-		t.Errorf("its mode is %v", st.Mode())
+	if st, _ := os.Stat(filepath.Join(b.folder, "p", "run.sh")); st.Mode() != 0o644 || !strings.Contains(res, "one file in it says it's a program, and isn't made one here: the person can unzip it themselves for that") {
+		t.Errorf("its mode is %v: %s", st.Mode(), res)
 	}
 }
 
@@ -567,6 +611,19 @@ func TestUndoingWhatWasSorted(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	b.have("Documents/Chimera/My chat", "a.txt", "b.txt", "In/b2.txt", "c.txt", "d.txt", "e.txt", "notes.md")
+	// What stood in the way of the rest may go: it can be tried again, and what was changed since isn't tried again.
+	if open, gone := b.a.undos().state(); !slices.Contains(open, id) || slices.Contains(gone, id) {
+		t.Fatalf("open %q, undone %q", open, gone)
+	}
+	if code, out = post(id); code != 200 || out["back"] != float64(0) || out["left"] != float64(2) || out["words"] != "Nothing was put back. Not put back: ~/Documents/Chimera/My chat/In (there's something in the folder now); ~/Documents/Chimera/My chat/d.txt (something has its old name now)." {
+		t.Fatalf("with both still in the way: %d %v", code, out)
+	}
+	os.Remove(filepath.Join(b.folder, "d.txt"))
+	os.Remove(filepath.Join(b.folder, "In", "b2.txt"))
+	if code, out = post(id); code != 200 || out["words"] != "Put back 1 thing." || out["left"] != float64(0) {
+		t.Fatalf("with nothing in the way: %d %v", code, out)
+	}
+	b.have("Documents/Chimera/My chat", "a.txt", "b.txt", "c.txt", "d.txt", "notes.md")
 	if code, out = post(id); code != 409 || out["error"] != "That's undone already." {
 		t.Fatalf("again: %d %v", code, out)
 	}

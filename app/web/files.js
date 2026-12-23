@@ -9,11 +9,11 @@ const undosIn = (m) => (m.status === "pending" ? [] : (m.rounds || []).flatMap((
 
 function undosHTML(calls) {
   return calls.map((c) => {
-    const undone = undoState.undone.has(c.undo);
+    const undone = undoState.undone.has(c.undo), words = undoState.words[c.undo] || (undone ? "undone" : ""); // some of it may be left to put back
     if (!undone && !undoState.open.has(c.undo)) return ""; // it can't be undone any more
     return `<div class="file-card${undone ? " done" : ""}">${chi("folder")}<span class="file-name">${toolLineHTML(c.shown || "Changed files")}`
-      + (undone ? `<span class="file-size"> · ${esc(undoState.words[c.undo] || "undone")}</span></span></div>`
-        : `</span><button type="button" class="btn small quiet" data-undo="${esc(c.undo)}" title="Puts back what hasn't been changed since">Undo</button></div>`);
+      + (words ? `<span class="file-size"> · ${esc(words)}</span>` : "")
+      + (undone ? "</span></div>" : `</span><button type="button" class="btn small quiet" data-undo="${esc(c.undo)}" title="Puts back what hasn't been changed since">Undo</button></div>`);
   }).join("");
 }
 

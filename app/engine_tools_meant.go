@@ -124,7 +124,7 @@ func (ts *toolSet) notRead(to writeTo) string {
 			from = called
 		}
 	}
-	es, _ := os.ReadDir(filepath.Dir(to.dst))
+	es, _ := readDir(filepath.Dir(to.dst))
 	es = es[:min(len(es), 2000)]
 	for _, e := range es { // the same name with another ending beside it
 		if n := e.Name(); e.Type().IsRegular() && strings.ToLower(strings.TrimSuffix(n, filepath.Ext(n))) == stem {
@@ -190,7 +190,7 @@ func (ts *toolSet) undoMeant(ctx context.Context, asks []fileAsk) (res, shown st
 		return
 	}
 	u := ts.app.undos().newest(ts.permits.chat)
-	if u.ID == "" || !ts.tellOnce("undo") {
+	if u.ID == "" || ts.changedSince(u.ID) != "" || !ts.tellOnce("undo") { // they may mean what was changed after it
 		return
 	}
 	p := &filePlan{oneAsk: oneAsk{ts: ts}, seen: map[string]bool{}, names: map[string][]string{}}

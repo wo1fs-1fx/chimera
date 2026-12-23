@@ -450,6 +450,7 @@ type toolSet struct {
 	jobs      *engineJobs
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
+	changes   []fileChange   // what the chat's calls changed in files, this reply's among them (changedSince)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
@@ -706,7 +707,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow, ts.lastUndo = name, nil, false, ""
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
 	defer ts.atWork()()
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
@@ -714,6 +715,9 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 	result, shown, bad := ts.runMeant(ctx, name, args)
 	for _, p := range ts.reached { // what it did past the chat's folder
 		ts.did(p.name, p.said, bad)
+	}
+	if n, ok := changeOf(ToolCall{Name: name, Result: result, Error: bad, Shown: shown, File: ts.lastFile, Saved: ts.lastSaved, Undo: ts.lastUndo}); ok {
+		ts.changes = append(ts.changes, n)
 	}
 	if ts.set >= toolSetDesk {
 		result = ts.cap(result)

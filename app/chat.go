@@ -490,7 +490,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		run.AddNote = gen.addNote
 		if tools {
 			run.MakeFolder = g.folderMaker(gen, sess.ID, sess.Title)
-			run.Wrote = modelWrote(sess.Messages)
+			run.Wrote, run.Changes = modelWrote(sess.Messages), changesIn(sess.Messages)
 			run.ReadWeb = readTheWeb(sess.Messages)       // check_page keeps pages off the internet (web_guard.go)
 			run.ReadPast = readPast(sess.Messages)        // and here too
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)

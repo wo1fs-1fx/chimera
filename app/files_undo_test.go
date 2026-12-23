@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// undoNow presses Undo for the bench's newest change.
+func (b *deskBench) undoNow(id string) undone {
+	b.t.Helper()
+	u, err := b.a.undos().undo(context.Background(), id)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return u
+}
+
+// open says whether a change can still be put back.
+func (b *deskBench) undoOpen(id string) bool {
+	open, _ := b.a.undos().state()
+	return slices.Contains(open, id)
+}
+
+// Undo puts back the file it was about, not another that has its name by now. One the person has worked on since is
+// still the same file.
+func TestUndoIsForTheFileItself(t *testing.T) {
+	const chat = chatHome + "/"
+	for what, c := range map[string]struct {
+		since func(at, away string)
+		back  int
+		words string
+	}{
+		"another file has its name": {func(at, away string) { os.Rename(at, away); os.WriteFile(at, []byte("my new report"), 0o644) }, 0, "report.docx (something else has its name now)"},
+		"one of the same size":      {func(at, away string) { os.Rename(at, away); os.WriteFile(at, []byte("REPORT"), 0o644) }, 0, "report.docx (something else has its name now)"},
+		"written on": {func(at, _ string) {
+			f, _ := os.OpenFile(at, os.O_APPEND|os.O_WRONLY, 0)
+			f.WriteString(", and more")
+			f.Close()
+		}, 1, ""},
+		"gone": {func(at, _ string) { os.Remove(at) }, 0, "report.docx (it isn't there any more)"},
+	} {
+		b := newDeskBench(t)
+		b.put(chat+"report.docx", "report")
+		b.organize(`[{"do": "move", "path": "report.docx", "to": "Work/"}]`)
+		at := filepath.Join(b.folder, "Work", "report.docx")
+		c.since(at, at+".old")
+		now, _ := os.ReadFile(at)
+		u := b.undoNow(b.ts.lastUndo)
+		if u.Back != c.back || !strings.Contains(u.words(), c.words) || (c.back > 0) != (b.read(chat+"report.docx") == string(now) && len(now) > 0) {
+			t.Errorf("%s: %s; report.docx is %q", what, u.words(), b.read(chat+"report.docx"))
+		}
+		if left, _ := os.ReadFile(at); c.back == 0 && string(left) != string(now) {
+			t.Errorf("%s: %q was moved away", what, now)
+		}
+	}
+
+	// Another invoice.pdf went into the Trash since, and the first one is gone from it.
+	b := newDeskBench(t)
+	b.put(chat+"invoice.pdf", "from the shop")
+	b.organize(`[{"do": "trash", "path": "invoice.pdf"}]`)
+	id := b.ts.lastUndo
+	at := b.a.undos().newest(b.ts.permits.chat).Steps[0].To
+	os.Remove(at)
+	if err := os.WriteFile(at, []byte("a lawyer's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if u := b.undoNow(id); u.Back != 0 || !strings.Contains(u.words(), "invoice.pdf (it isn't in the Trash any more)") || b.read(chat+"invoice.pdf") != "" {
+		t.Errorf("another one out of the Trash: %s", u.words())
+	}
+
+	// The person has put it back themselves.
+	b.put(chat+"letter.txt", "dear")
+	b.organize(`[{"do": "rename", "path": "letter.txt", "to": "l.txt"}]`)
+	os.Rename(filepath.Join(b.folder, "l.txt"), filepath.Join(b.folder, "letter.txt"))
+	if u := b.undoNow(b.ts.lastUndo); u.words() != "Nothing had to be put back." || b.undoOpen(b.ts.lastUndo) || b.read(chat+"letter.txt") != "dear" {
+		t.Errorf("back already: %s", u.words())
+	}
+}
+
+// A program that saves a file as a new one gives it the day the one before was made: it's still that file.
+func TestUndoKnowsAFileSavedAsANewOne(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a Mac says when a file was made")
+	}
+	b := newDeskBench(t)
+	at := b.put(chatHome+"/letter.txt", "dear")
+	b.organize(`[{"do": "move", "path": "letter.txt", "to": "Out/"}]`)
+	at = filepath.Join(b.folder, "Out", "letter.txt")
+	st, err := os.Lstat(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := bornAt(st)
+	for _, err := range []error{os.WriteFile(at+".new", []byte("dear"), 0o644), os.Chtimes(at+".new", made, made)} { // a date before it was made is when it was made
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, _ := os.OpenFile(at+".new", os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(" Alex,")
+	f.Close()
+	if err := os.Rename(at+".new", at); err != nil {
+		t.Fatal(err)
+	}
+	if u := b.undoNow(b.ts.lastUndo); u.Back != 1 || b.read(chatHome+"/letter.txt") != "dear Alex," {
+		t.Errorf("%s; it was made %v, and this one %v", u.words(), made, bornAt(st))
+	}
+}
+
+// As long as something can still be put back, Undo stays: what stood in the way may go.
+func TestUndoStaysWhileSomethingIsLeft(t *testing.T) {
+	const chat = chatHome + "/"
+	b := newDeskBench(t)
+	for _, n := range []string{"a.jpg", "b.jpg", "c.jpg"} {
+		b.put(chat+n, n)
+	}
+	// The older of two changes first: its photos are in a folder that has another name by now.
+	b.organize(`[{"do": "move", "path": "*.jpg", "to": "Trip/"}]`)
+	older := b.ts.lastUndo
+	b.ts.lastUndo = ""
+	b.organize(`[{"do": "rename", "path": "Trip", "to": "Rome"}]`)
+	newer := b.ts.lastUndo
+	if u := b.undoNow(older); u.Back != 0 || !strings.Contains(u.words(), "Nothing was put back. Not put back: ") || !b.undoOpen(older) {
+		t.Fatalf("the older one first: %s, open %v", u.words(), b.undoOpen(older))
+	}
+	b.undoNow(newer)
+	if u := b.undoNow(older); u.words() != "Put back 3 things." || b.undoOpen(older) {
+		t.Fatalf("then: %s, open %v", u.words(), b.undoOpen(older))
+	}
+	b.have(chatHome, "a.jpg", "b.jpg", "c.jpg", "notes.md")
+
+	// Stopped in the middle, it goes on from there.
+	b.organize(`[{"do": "copy", "path": "a.jpg", "to": "1.jpg"}, {"do": "copy", "path": "a.jpg", "to": "2.jpg"}, {"do": "copy", "path": "a.jpg", "to": "3.jpg"}]`)
+	id := b.ts.lastUndo
+	ctx, stop := context.WithCancel(context.Background())
+	u, err := b.a.undos().undo(meanwhile{ctx, func() {
+		if !fileExists(filepath.Join(b.folder, "3.jpg")) {
+			stop()
+		}
+	}}, id)
+	if err != nil || u.words() != "Put back 1 thing, then it was stopped: the rest can still be put back." || !b.undoOpen(id) {
+		t.Fatalf("stopped: %s %v", u.words(), err)
+	}
+	if u := b.undoNow(id); u.words() != "Put back 2 things." || b.undoOpen(id) {
+		t.Fatalf("and again: %s", u.words())
+	}
+	b.have(chatHome, "a.jpg", "b.jpg", "c.jpg", "notes.md")
+
+	// Its disk isn't there for a moment.
+	disks := macDisks
+	macDisks = filepath.Join(b.home, "Volumes")
+	t.Cleanup(func() { macDisks = disks })
+	b.put("Volumes/STICK/old/x.txt", "x")
+	b.put("Downloads/film.mov", "film")
+	if res, _, bad, _ := b.organize(`[{"do": "move", "path": "~/Downloads/film.mov", "to": "~/Volumes/STICK/old/"}]`); bad {
+		t.Fatal(res)
+	}
+	id = b.ts.lastUndo
+	stick := filepath.Join(b.home, "Volumes", "STICK")
+	os.Rename(stick, stick+" out")
+	if runtime.GOOS == "darwin" {
+		if u := b.undoNow(id); !strings.HasSuffix(u.words(), "film.mov (the disk `STICK` isn't there now).") || !b.undoOpen(id) {
+			t.Fatalf("with the disk away: %s", u.words())
+		}
+	}
+	os.Rename(stick+" out", stick)
+	if u := b.undoNow(id); u.Back != 1 || b.read("Downloads/film.mov") != "film" || b.undoOpen(id) {
+		t.Fatalf("with the disk there again: %s", u.words())
+	}
+
+	// What was changed since is never put back, so it doesn't keep the button.
+	b.organize(`[{"do": "copy", "path": "a.jpg", "to": "1.jpg"}]`)
+	b.put(chat+"1.jpg", "something of its own")
+	if u := b.undoNow(b.ts.lastUndo); !strings.Contains(u.words(), "it's been changed since") || b.undoOpen(b.ts.lastUndo) {
+		t.Fatalf("changed since: %s", u.words())
+	}
+}
+
+// Asked to undo "that" when something else was changed last, a model would put back what was sorted long before: the
+// person is asked, and told which change it is.
+func TestUndoSaysWhichChangeItIs(t *testing.T) {
+	b := newDeskBench(t)
+	b.ts.permits.chat = "abc"
+	for _, n := range []string{"a.png", "b.png"} {
+		b.put(chatHome+"/"+n, n)
+	}
+	b.organize(`[{"do": "move", "path": "*.png", "to": "Pictures/"}]`)
+	b.call("read_file", `{"path": "notes.md"}`)
+	b.call("edit_file", `{"path": "notes.md", "old_string": "# Notes", "new_string": "# My notes"}`)
+	b.answer = "no"
+	res, shown, bad, asked := b.organize(`[{"do": "undo"}]`)
+	if !bad || len(asked) != 1 || asked[0].Title != "Undo an earlier change to your files?" || !strings.HasPrefix(asked[0].Lines[0], "Moved 2, today at ") || asked[0].Lines[1] != "Changed after that: changed notes.md (1 place). That stays as it is." ||
+		!strings.Contains(res, "What was changed last is something else (changed notes.md (1 place)): this doesn't undo it.") || shown != "Didn't undo an earlier change: you said no" {
+		t.Fatalf("%s | %s | %+v", res, shown, asked)
+	}
+	b.have(chatHome, "Pictures/a.png", "Pictures/b.png", "notes.md")
+	b.answer, b.ts.refused = "once", nil
+	if res, shown, bad, _ = b.organize(`[{"do": "undo"}]`); bad || shown != "Undid an earlier change: put back 2 things." {
+		t.Fatalf("%s | %s", res, shown)
+	}
+	b.have(chatHome, "a.png", "b.png", "notes.md")
+	// With nothing changed after it, nobody is asked in the chat's own folder.
+	b.organize(`[{"do": "rename", "path": "a.png", "to": "c.png"}]`)
+	if res, shown, bad, asked = b.organize(`[{"do": "undo"}]`); bad || len(asked) > 0 || shown != "Undid the last change: put back 1 thing." {
+		t.Fatalf("%s | %s | %+v", res, shown, asked)
+	}
+	// Which calls count: one that wrote a file, not one that failed or only looked.
+	for _, c := range []struct {
+		call ToolCall
+		want string
+	}{
+		{ToolCall{Name: "write_file", File: "a.txt", Shown: "Wrote `a.txt` (new, 1 line)"}, "wrote a.txt (new, 1 line)"},
+		{ToolCall{Name: "write_file", File: "a.txt", Shown: "Couldn't write `a.txt`", Error: true}, ""},
+		{ToolCall{Name: "read_file", Shown: "Read `a.txt`"}, ""},
+		{ToolCall{Name: "run_command", Shown: "Ran `make`", Result: "It ended with exit status 0. Files: added `x`."}, "ran make"},
+		{ToolCall{Name: "run_command", Shown: "Ran `ls`", Result: "It ended with exit status 0. " + noFilesChanged}, ""},
+		{ToolCall{Name: "job_results", Shown: "Took in 1 job", Saved: map[string]string{"b.txt": "x", "a.txt": "y"}}, "saved a.txt and b.txt"},
+		{ToolCall{Name: "organize_files", Shown: "Moved 2, then you stopped it", Undo: "u1", Error: true}, "moved 2, then you stopped it"},
+	} {
+		got, ok := changeOf(c.call)
+		if ok != (c.want != "") || ok && got.words() != c.want {
+			t.Errorf("%s: %q %v", c.call.Shown, got.words(), ok)
+		}
+	}
+}

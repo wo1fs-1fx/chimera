@@ -62,6 +62,15 @@ const call = (undo, shown) => ({ name: "organize_files", args: {}, shown, undo }
   await ctx.undoClick({ target: { closest: () => null } });
   check("a click beside it does nothing", sent.filter((s) => s[0] === "POST").length === 2);
 
+  // Part of it put back, and the rest can still be: what was is said, and the button stays.
+  const part = reply({ status: "done", rounds: [{ calls: [call("u3", "Moved 5")] }] });
+  answers.GET = { open: ["u3"], undone: ["u1"] };
+  ctx.fillUndos(part, part._m);
+  await run();
+  answers.POST = { words: "Put back 3 things. Not put back: ~/x (something has its old name now).", back: 3, left: 1 };
+  await ctx.undoClick({ target: { closest: () => ({ dataset: { undo: "u3" }, isConnected: false }) } });
+  check("part of it put back leaves the button, and says what was", part.box.innerHTML.includes(" · Put back 3 things. Not put back: ~/x (something has its old name now).") && part.box.innerHTML.includes('data-undo="u3"'), part.box.innerHTML);
+
   console.log(`${n - bad}/${n} checks passed`);
   process.exit(bad ? 1 : 0);
 })();
