@@ -177,7 +177,7 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
-	if err := to.save(data, st.Mode().Perm(), true); err != nil {
+	if err := ts.save(to, data, st.Mode().Perm(), true); err != nil {
 		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
 	ts.left(to.file, data)
@@ -531,7 +531,7 @@ func (ts *toolSet) editMany(to writeTo, mode os.FileMode, old []byte, list []one
 	if err != nil {
 		return fmt.Sprintf("`%s` wasn't changed: Chimera couldn't keep its old version first (%s).", rel, osWords(err)), "Couldn't change " + shownP, true
 	}
-	if err := to.save(data, mode, true); err != nil {
+	if err := ts.save(to, data, mode, true); err != nil {
 		return fmt.Sprintf("`%s` couldn't be changed: %s.%s", rel, osWords(err), macDoor(dst, err)), "Couldn't change " + shownP, true
 	}
 	ts.left(to.file, data)

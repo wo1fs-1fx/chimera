@@ -79,6 +79,49 @@ func (s *undoStore) keep(u fileUndo) error {
 	return writeFileAtomic(s.path, b)
 }
 
+// savedOver has save put new words in a file. Where nothing tells afterwards that it's the file it was (a system that
+// doesn't say when one was made), what's kept for Undo is brought up to date.
+func (a *App) savedOver(full string, save func() error) error {
+	was, _ := os.Lstat(full)
+	if err := save(); err != nil || was == nil || a == nil {
+		return err
+	}
+	in, err := holdFolder(filepath.Dir(full))
+	if err != nil {
+		return nil // it's saved
+	}
+	defer in.close()
+	if st, err := in.lstat(filepath.Base(full)); err == nil && !in.noteOf(was).isIt(st) {
+		a.undos().savedAnew(full, was, in.noteOf(st))
+	}
+	return nil
+}
+
+// savedAnew gives a file its new note in the changes that put it somewhere: the last one, and any before that. (Another
+// disk may have a file of the same number.)
+func (s *undoStore) savedAnew(full string, was fs.FileInfo, now fileNote) {
+	undoMu.Lock()
+	defer undoMu.Unlock()
+	list, disk, known := s.loadLocked(), diskOf(full), false
+	for i := range list {
+		for k := range list[i].Steps {
+			if d := &list[i].Steps[k]; d.Is != nil && d.Is.isIt(was) && diskOf(d.To) == disk {
+				d.Is, known = &now, true
+			}
+		}
+	}
+	if !known {
+		return
+	}
+	b, err := json.Marshal(list)
+	if err == nil {
+		err = writeFileAtomic(s.path, b)
+	}
+	if err != nil {
+		log.Printf("file-undo.json: %v", err)
+	}
+}
+
 // newest is a chat's newest one that isn't undone yet.
 func (s *undoStore) newest(chat string) fileUndo {
 	undoMu.Lock()

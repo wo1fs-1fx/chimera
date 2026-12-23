@@ -359,6 +359,31 @@ func TestPhotosOnACameraCardKeepTheirDates(t *testing.T) {
 	}
 }
 
+// In a chat whose folder is on a stick a file that's saved anew is one file, whatever its name, and Undo of where it was
+// put still knows it.
+func TestFilesSavedAnewOnAStick(t *testing.T) {
+	const ue = "Z\u00fcrich.txt" // as a PC writes it
+	for _, format := range []string{"ExFAT", "MS-DOS FAT32"} {
+		b := newDeskBench(t)
+		at, _ := b.disk("STICK", format, "40m", func(at string) { os.Mkdir(filepath.Join(at, "Site"), 0o755) })
+		b.folder = filepath.Join(at, "Site")
+		b.ts.folder = b.folder
+		for how, save := range b.savedAnew() {
+			b.put("Volumes/STICK/Site/"+ue, "some words\n")
+			b.organize(`[{"do": "move", "path": "*.txt", "to": "sorted/"}]`)
+			id := b.ts.lastUndo
+			save("sorted/" + ue)
+			now := b.read("Volumes/STICK/Site/sorted/" + ue)
+			if got, _ := os.ReadDir(filepath.Join(b.folder, "sorted")); now == "some words\n" || len(slices.DeleteFunc(got, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "._") })) != 1 {
+				t.Errorf("%s, %s: it holds %q; %v", format, how, now, got)
+			}
+			if u := b.undoNow(id); u.words() != "Put back 1 thing." || b.read("Volumes/STICK/Site/"+ue) != now {
+				t.Errorf("%s, %s: %s", format, how, u.words())
+			}
+		}
+	}
+}
+
 // A name macOS wrote with a space or an apostrophe of its own is tried as it writes them, with no look at a folder.
 func TestNamesAsMacOSWritesThem(t *testing.T) {
 	b := newDeskBench(t)

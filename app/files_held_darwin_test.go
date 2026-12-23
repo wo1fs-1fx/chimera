@@ -2,14 +2,97 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
 )
+
+// A file Chimera saves anew keeps what its person put on it: tags and a comment, that it's hidden, who else may read it,
+// and the day it was made. What goes with its old words doesn't stay, and one that may not be taken away stays as it is.
+func TestAFileSavedAnewKeepsWhatItsPersonPutOnIt(t *testing.T) {
+	summer := time.Date(2026, 7, 14, 18, 30, 0, 0, time.Local)
+	const tags, comment, letters = "com.apple.metadata:_kMDItemUserTags", "com.apple.metadata:kMDItemFinderComment", "com.apple.TextEncoding"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	about := func(p string) string { // its flags and who may do what
+		_, list, _ := strings.Cut(run("/bin/ls", "-leO", p), "\n")
+		return fmt.Sprint(strings.Fields(run("/bin/ls", "-lO", p))[4], list)
+	}
+	for how := range newDeskBench(t).savedAnew() {
+		b := newDeskBench(t)
+		p := b.put(chatHome+"/a.txt", "some words\n")
+		if err := os.Chtimes(p, summer, summer); err != nil { // a date before it was made is when it was made
+			t.Fatal(err)
+		}
+		f, _ := os.OpenFile(p, os.O_RDWR, 0)
+		for _, n := range []string{tags, comment, letters} {
+			if err := setFileAttr(f, n, []byte("its "+n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.Close()
+		run("/usr/bin/chflags", "hidden", p)
+		run("/bin/chmod", "+a", "nobody allow read", p)
+		was := about(p)
+
+		// A copy byte by byte, to another disk say, has its marks and dates as they are.
+		from, _ := os.Open(p)
+		to, _ := os.Create(filepath.Join(b.home, "copy.txt"))
+		st, err := from.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		likeIt(from, to, st, 0o640)
+		if got, _ := fileAttr(to, letters); string(got) != "its "+letters {
+			t.Errorf("a copy's marks: %q", got)
+		}
+		if like, err := to.Stat(); err != nil || !bornAt(like).Equal(summer) || !like.ModTime().Equal(summer) || like.Mode() != 0o640 || !strings.HasPrefix(about(to.Name()), "hidden") {
+			t.Errorf("a copy: %v made %v (%v)", like, bornAt(like), err)
+		}
+		from.Close()
+		to.Close()
+
+		b.savedAnew()[how]("a.txt")
+		if b.read(chatHome+"/a.txt") == "some words\n" {
+			t.Fatalf("%s: it wasn't saved", how)
+		}
+		st, err = os.Lstat(p)
+		if err != nil || !bornAt(st).Equal(summer) || time.Since(st.ModTime()) > time.Hour {
+			t.Errorf("%s: made %v, changed %v (%v)", how, bornAt(st), st.ModTime(), err)
+		}
+		if now := about(p); now != was || !strings.Contains(now, "hidden") || !strings.Contains(now, "allow read") {
+			t.Errorf("%s: it was %q, and is %q", how, was, now)
+		}
+		f, _ = os.Open(p)
+		for n, stays := range map[string]bool{tags: true, comment: true, letters: false} {
+			if got, ok := fileAttr(f, n); ok != stays || stays && string(got) != "its "+n {
+				t.Errorf("%s: %s: %q %v", how, n, got, ok)
+			}
+		}
+		f.Close()
+
+		held := b.read(chatHome + "/a.txt")
+		run("/bin/chmod", "+a", "everyone deny delete", p)
+		t.Cleanup(func() { exec.Command("/bin/chmod", "-N", p).Run() })
+		b.savedAnew()[how]("a.txt")
+		if got, _ := filepath.Glob(filepath.Join(b.folder, ".chimera-save-*")); b.read(chatHome+"/a.txt") != held || len(got) > 0 {
+			t.Errorf("%s, one that may not be taken away: it holds %q, and %q is left", how, b.read(chatHome+"/a.txt"), got)
+		}
+	}
+}
 
 // Two names can change places at one stroke, a file's and a link's: what a held folder opens is what was looked at,
 // never what a link by that name leads to, in the same folder too.

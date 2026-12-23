@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io/fs"
 	"os"
 	"runtime"
@@ -104,27 +105,71 @@ func linkIn(a *heldFolder, name string, b *heldFolder, as string) error {
 // likeIt gives a copy what else the Mac keeps with a file or a folder: its tags and the like, whether it's hidden, who
 // may open it, and its dates. A lock isn't: that's put on one file, not on its copies.
 func likeIt(from, to *os.File, st fs.FileInfo, perm fs.FileMode) {
-	for _, n := range fileAttrs(from) {
-		if b, ok := fileAttr(from, n); ok {
-			_ = setFileAttr(to, n, b)
-		}
-	}
+	marksLike(from, to, st, func(string) bool { return true })
 	_ = to.Chmod(perm)
 	if s, ok := st.Sys().(*syscall.Stat_t); ok {
-		if s.Flags&flagHidden != 0 {
-			setFlags(to, flagHidden)
-		}
-		// struct attrlist (sys/attr.h): which facts are given, here when it was made and when it was changed last.
-		want := struct {
-			groups, _                          uint16
-			common, volume, folder, file, fork uint32
-		}{groups: 5, common: 0x200 | 0x400} // ATTR_BIT_MAP_COUNT, ATTR_CMN_CRTIME, ATTR_CMN_MODTIME
 		times := [2]syscall.Timespec{s.Birthtimespec, s.Mtimespec}
-		_, _, e := syscall.Syscall6(syscall.SYS_FSETATTRLIST, to.Fd(), uintptr(unsafe.Pointer(&want)), uintptr(unsafe.Pointer(&times[0])), unsafe.Sizeof(times), 0, 0)
-		if runtime.KeepAlive(to); e != 0 { // a disk that keeps only the last change
+		if !setFacts(to, factMade|factChanged, unsafe.Pointer(&times[0]), unsafe.Sizeof(times)) { // a disk that keeps only the last change
 			setTime(to, st.ModTime())
 		}
 	}
+}
+
+// marksLike gives a file or a folder those of another's marks that keep says, and hides it when that one is hidden.
+func marksLike(from, to *os.File, st fs.FileInfo, keep func(mark string) bool) {
+	for _, n := range fileAttrs(from) {
+		if b, ok := fileAttr(from, n); ok && keep(n) {
+			_ = setFileAttr(to, n, b)
+		}
+	}
+	if s, ok := st.Sys().(*syscall.Stat_t); ok && s.Flags&flagHidden != 0 {
+		setFlags(to, flagHidden)
+	}
+}
+
+// inItsPlace gives a file that's about to have another's name what stays with one that's saved anew: the Finder's tags,
+// comments and icon, whether it's hidden, and the day it was made. Not what goes with the words it held. What it gives
+// back is who else may do what with it, for setAccess once it has the name: that can forbid to take it away.
+func inItsPlace(was, now *os.File) (access []byte) {
+	st, err := was.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	marksLike(was, now, st, func(n string) bool {
+		return strings.HasPrefix(n, "com.apple.metadata:") || n == "com.apple.FinderInfo" || n == "com.apple.ResourceFork"
+	})
+	made := st.Sys().(*syscall.Stat_t).Birthtimespec
+	setFacts(now, factMade, unsafe.Pointer(&made), unsafe.Sizeof(made))
+	want, b := factList{groups: 5, common: factAccess}, make([]byte, 4<<10)
+	_, _, e := syscall.Syscall6(syscall.SYS_FGETATTRLIST, was.Fd(), uintptr(unsafe.Pointer(&want)), uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)), 0, 0)
+	runtime.KeepAlive(was)
+	if n := int(binary.NativeEndian.Uint32(b)); e == 0 && n > 12 && n <= len(b) { // how long it all is, where the list begins from there and how long that is
+		return b[4:n]
+	}
+	return nil
+}
+
+func setAccess(f *os.File, access []byte) {
+	setFacts(f, factAccess, unsafe.Pointer(&access[0]), uintptr(len(access)))
+}
+
+// factList is which facts of a file are asked for or given (struct attrlist, sys/attr.h).
+type factList struct {
+	groups, _                          uint16 // ATTR_BIT_MAP_COUNT
+	common, volume, folder, file, fork uint32
+}
+
+const (
+	factMade    = 0x200    // ATTR_CMN_CRTIME
+	factChanged = 0x400    // ATTR_CMN_MODTIME
+	factAccess  = 0x400000 // ATTR_CMN_EXTENDED_SECURITY
+)
+
+func setFacts(f *os.File, which uint32, facts unsafe.Pointer, size uintptr) bool {
+	want := factList{groups: 5, common: which}
+	_, _, e := syscall.Syscall6(syscall.SYS_FSETATTRLIST, f.Fd(), uintptr(unsafe.Pointer(&want)), uintptr(facts), size, 0, 0)
+	runtime.KeepAlive(f)
+	return e == 0
 }
 
 // The marks on a file (sys/stat.h).

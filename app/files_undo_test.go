@@ -115,6 +115,97 @@ func TestUndoKnowsAFileSavedAsANewOne(t *testing.T) {
 	}
 }
 
+// savedAnew are the ways Chimera saves new words in a file that's there ("some words" at first).
+func (b *deskBench) savedAnew() map[string]func(rel string) {
+	tool := func(name string, args map[string]any) func(string) {
+		return func(rel string) {
+			args["path"] = rel
+			j, _ := json.Marshal(args)
+			b.call(name, string(j))
+		}
+	}
+	return map[string]func(string){
+		"write_file, replace": tool("write_file", map[string]any{"content": "all new\n", "mode": "replace"}),
+		"write_file, append":  tool("write_file", map[string]any{"content": "more\n", "mode": "append"}),
+		"edit_file":           tool("edit_file", map[string]any{"old_string": "some", "new_string": "SOME"}),
+		"edit_file, several":  tool("edit_file", map[string]any{"edits": []map[string]string{{"old_string": "some", "new_string": "SOME"}, {"old_string": "words", "new_string": "WORDS"}}}),
+		"Save files": func(rel string) {
+			b.a.saveChatFiles(b.folder, []saveFile{{Path: rel, Content: "from a reply\n", Replace: true}}, false)
+		},
+	}
+}
+
+// A file Chimera saved anew after it was sorted is still that file, and goes back with its new words; on a system that
+// doesn't say when a file was made too.
+func TestUndoKnowsAFileChimeraSavedAnew(t *testing.T) {
+	defer func(was func(was, now *os.File) []byte) { staysWithIt = was }(staysWithIt)
+	for _, says := range []bool{true, false} {
+		if !says {
+			staysWithIt = func(_, _ *os.File) []byte { return nil }
+		}
+		for how := range newDeskBench(t).savedAnew() {
+			b := newDeskBench(t)
+			b.put(chatHome+"/a.txt", "some words\n")
+			b.put(chatHome+"/b.txt", "other words\n")
+			b.organize(`[{"do": "move", "path": "*.txt", "to": "sorted/"}]`)
+			id := b.ts.lastUndo
+			b.savedAnew()[how]("sorted/a.txt")
+			now := b.read(chatHome + "/sorted/a.txt")
+			if u := b.undoNow(id); now == "some words\n" || u.words() != "Put back 2 things." || b.read(chatHome+"/a.txt") != now {
+				t.Errorf("%s (the system says when a file was made: %v): it held %q; %s", how, says, now, u.words())
+			}
+			b.have(chatHome, "a.txt", "b.txt", "notes.md")
+		}
+	}
+
+	// Sorted twice, and written on by its person too: each change goes back.
+	b := newDeskBench(t)
+	at := func(p string) string { return filepath.Join(b.folder, filepath.FromSlash(p)) }
+	b.put(chatHome+"/a.txt", "some words\n")
+	b.organize(`[{"do": "move", "path": "a.txt", "to": "one/"}]`)
+	first := b.ts.lastUndo
+	b.organize(`[{"do": "move", "path": "one/a.txt", "to": "two/"}]`)
+	second := b.ts.lastUndo
+	b.savedAnew()["edit_file"]("two/a.txt")
+	f, _ := os.OpenFile(at("two/a.txt"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("mine\n")
+	f.Close()
+	b.savedAnew()["write_file, append"]("two/a.txt")
+	for _, id := range []string{second, first} {
+		if u := b.undoNow(id); u.Back != 1 || len(u.Not) > 0 {
+			t.Errorf("sorted twice: %s", u.words())
+		}
+	}
+	if got := b.read(chatHome + "/a.txt"); got != "SOME words\nmine\nmore\n" {
+		t.Errorf("sorted twice: %q", got)
+	}
+
+	// Another file that has its name by then isn't it, nor one on another disk that has its number there.
+	b = newDeskBench(t)
+	b.put(chatHome+"/a.txt", "some words\n")
+	b.organize(`[{"do": "move", "path": "a.txt", "to": "sorted/"}]`)
+	id := b.ts.lastUndo
+	os.Rename(at("sorted/a.txt"), at("sorted/mine.txt"))
+	b.put(chatHome+"/sorted/a.txt", "some words of another\n")
+	st, err := os.Lstat(at("sorted/a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := fileNote{Size: 5, Time: time.Now(), No: numberOnDisk(st)}
+	if err := b.a.undos().keep(fileUndo{ID: "stick", Steps: []doneStep{{Do: "move", From: at("x.jpg"), To: "/Volumes/STICK/x.jpg", Is: &away}}}); err != nil {
+		t.Fatal(err)
+	}
+	b.savedAnew()["edit_file"]("sorted/a.txt")
+	if u := b.undoNow(id); u.Back != 0 || !strings.Contains(u.words(), "a.txt (something else has its name now)") || b.read(chatHome+"/sorted/a.txt") != "SOME words of another\n" {
+		t.Errorf("another one that's edited: %s", u.words())
+	}
+	var list []fileUndo
+	readKept(b.a.undos().path, &list)
+	if is := list[len(list)-1].Steps[0].Is; is.Size != 5 || is.No != away.No {
+		t.Errorf("one on another disk: %+v", is)
+	}
+}
+
 // As long as something can still be put back, Undo stays: what stood in the way may go.
 func TestUndoStaysWhileSomethingIsLeft(t *testing.T) {
 	const chat = chatHome + "/"
