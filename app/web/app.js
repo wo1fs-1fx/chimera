@@ -3971,6 +3971,7 @@ const changedSince = (m) => (m.as_written ? " · you've changed its code since" 
 // planPhase is what a task's card says beside its title: how it's going, and once it's over what it took.
 function planPhase(m) {
   const t = m.task || {}, over = m.status !== "pending", tokens = t.tokens || m.tokens;
+  if (!over && m._says) return m._says;
   const took = over ? (Date.parse(t.finished) - Date.parse(t.started)) / 1000 : 0;
   return phaseText(t, !over) + changedSince(m) + (took >= 1 ? ` · ${fmtDur(took)}` : "") + (over && tokens ? ` · ${fmtNum(tokens)} tokens in total` : "");
 }
@@ -4608,7 +4609,8 @@ function liveTask(el) {
     on(ev) {
       switch (ev.type) {
         case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = live.shown = ev.session_id; m.content = ""; break;
-        case "task": m.task = ev.task; break;
+        case "task": m.task = ev.task; m._says = ""; break;
+        case "status": if (!ev.ask) m._says = ev.reason || ""; break; // what it waits for, or that another window follows it
         case "delta": m.content += ev.content || ""; break;
         case "replay": m.content = ev.content || ""; break;
         case "done": m.task = ev.task || m.task; m.status = ""; break;

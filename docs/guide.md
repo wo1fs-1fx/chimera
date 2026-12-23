@@ -101,7 +101,7 @@ Download the file for your system from the [latest release](https://github.com/w
 - **On Linux** it has one too, where Ubuntu's own web view is installed (its desktop comes with it); otherwise its window opens in Chrome, Edge or your browser.
 - **On Windows** its window opens as an app window in Edge or Chrome, otherwise in your browser.
 
-Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload.
+Everything a window shows keeps itself up to date: a chat written in another window or on your phone, a reply that comes in, a computer that joins. There's nothing to reload. With three or more Chimera windows in one browser, a reply is written out in the one you're at; the others show it once it's done.
 
 #### Ollama, inside Chimera
 

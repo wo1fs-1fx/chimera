@@ -83,6 +83,8 @@ same([[...plain.run.on], plain.run.top.hidden], [[], true], "a reply that only t
 const task = { started: "2026-12-14T20:00:00Z", finished: "2026-12-14T20:07:08Z", phase: "done", tokens: 23202, steps: [{ status: "done", device: "FX3" }, { status: "done", device: "FX4" }, { status: "library" }] };
 same(page.planPhase({ task }), "Done: 3 steps on 2 computers · 7 min 8 s · 23,202 tokens in total", "a finished task's head");
 same(page.planPhase({ task: { ...task, phase: "working", finished: "0001-01-01T00:00:00Z" }, status: "pending" }), "Working: 3 of 3 steps done", "one under way");
+same(page.planPhase({ task: { ...task, phase: "working" }, status: "pending", _says: "Being written… Click into this window to follow it." }), "Being written… Click into this window to follow it.", "one another window follows");
+same(page.planPhase({ task, _says: "Being written…" }), "Done: 3 steps on 2 computers · 7 min 8 s · 23,202 tokens in total", "that once it's done");
 same(page.planPhase({ task: { ...task, phase: "cancelled", tokens: 0, finished: "0001-01-01T00:00:00Z" }, status: "cancelled" }), "Stopped", "one that was stopped before it had anything to say");
 same(page.planPhase({ task, as_written: "x" }), "Done: 3 steps on 2 computers · you've changed its code since · 7 min 8 s · 23,202 tokens in total", "one whose code you changed");
 
