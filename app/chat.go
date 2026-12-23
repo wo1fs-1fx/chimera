@@ -476,7 +476,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			run.Asked = personsWords(sess.Messages, user) // the notes files they name (web_guard.go)
 			run.Permits = &permits{app: g.app, gen: gen, chat: sess.ID}
 			run.Sees, run.Pictures = sees, g.app.picturesOf(sess.ID) // the chat's own sight, from its start
-			if set := run.ToolSet; set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets {
+			if set := run.ToolSet; !run.Short && (set >= toolSetAssets || set == 0 && toolSetOfNote(note) >= toolSetAssets) {
 				run.Assets = g.newEngineAssets(gen, sess.ID, req) // make_assets (engine_tools_assets.go)
 				if set >= toolSetJobs || set == 0 && toolSetOfNote(note) >= toolSetJobs {
 					run.Jobs = g.newEngineJobs(gen, g.app.engines.Name(engine)) // start_jobs (engine_tools_jobs.go)
@@ -493,7 +493,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 					user.NotesLine = kept.NotesLine
 				}
 			}
-			now := g.app.skillIndexFor(st.Tools)
+			now := g.app.kitSkills(kitOf(st))
 			if line := skillsChangedLine(told, now); line != "" && kept.SkillsAfter == nil {
 				user.NotesLine = withNotesLine(user.NotesLine, line)
 				user.SkillsAfter = &now
@@ -522,7 +522,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			// A skill that asks for models says to write a block and stop, which only a model
 			// with no tools does: an engine is told to call make_assets, as read_skill tells it.
 			if user.SkillLine != "" && slices.ContainsFunc(j.called, func(sk Skill) bool { return sk.Assets || sk.Characters }) {
-				user.SkillLine += "\n\n" + engineAssetsWords(g.app, run.Assets, sess.Folder)
+				words := noModelsLine
+				if !run.Short {
+					words = engineAssetsWords(g.app, run.Assets, sess.Folder)
+				}
+				user.SkillLine += "\n\n" + words
 			}
 			for _, n := range j.notes {
 				gen.addNote(n)

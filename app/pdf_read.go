@@ -630,7 +630,7 @@ func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want in
 		}
 		note := fmt.Sprintf("\n[Chimera: %s %s, not as text, so macOS's text recognition read them from %s: a word may be misread, a table comes as rows of cells (| a | b |), and a chart's labels and numbers can come apart.",
 			upperFirst(pagesWords(picPages)), had, drawn)
-		if ts.set >= toolSetPDF && ts.cantLook() == "" {
+		if ts.set >= toolSetPDF && ts.has("look_at") && ts.cantLook() == "" {
 			note += " To see a page as it looks, call look_at with this path and its page."
 		}
 		out += note + "]"

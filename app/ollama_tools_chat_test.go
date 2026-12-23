@@ -377,3 +377,40 @@ func TestAChatWithToolsIsSummedUp(t *testing.T) {
 		t.Errorf("it would keep %d exchanges whole (%v)", keep, why)
 	}
 }
+
+// A chat on the short wording is never pointed to a tool it doesn't have, in its results or with a skill: every place
+// that goes by the set's number is asked what a chat has.
+func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	a.skills.installBuiltins()
+	folder := chatFolderWith(t, map[string]string{"fox.png": string(circlePNG(t, 200, 120)), "sub/a.txt": "x"})
+	pic := callsTool("read_file", `{"path":"fox.png"}`, "list_files", `{"path":"fox.png"}`, "read_skill", `{"name":"third-person-shooter"}`, "read_skill", `{"name":"platformer","file":"templates/platformer.html"}`)
+	o.next(pic, says("I couldn't see it."))
+	sess, reply := send(chatReq{Message: "What's in fox.png?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	if n := sess.Start.ToolNames; slices.Contains(n, "look_at") || !slices.Contains(n, "read_skill") || !strings.Contains(sess.Start.Note, "platformer") || strings.Contains(sess.Start.Note, "third-person-shooter") {
+		t.Fatalf("its tools and skills: %v\n%s", n, sess.Start.Note)
+	}
+	c := reply.Rounds[0].Calls
+	if !strings.HasSuffix(c[0].Result, "Nothing in this chat can look at pictures, so say that you couldn't see it.") || !strings.HasSuffix(c[1].Result, "read it with read_file.") {
+		t.Errorf("a picture: %q, %q", c[0].Result, c[1].Result)
+	}
+	if !strings.Contains(c[2].Result, noModelsLine) || !strings.Contains(c[3].Result, "write the whole page once, in your reply, in one ```html block.") {
+		t.Errorf("the skills: %s\n%s", c[2].Result[max(len(c[2].Result)-700, 0):], c[3].Result[:400])
+	}
+	for _, x := range c {
+		for _, n := range toolSetNames[toolSetDesk] {
+			if !slices.Contains(sess.Start.ToolNames, n) && strings.Contains(strings.ReplaceAll(x.Result, "```chimera", ""), n) && x.Name != "read_skill" {
+				t.Errorf("%s points it to %s, which it doesn't have: %s", x.Name, n, x.Result)
+			}
+		}
+	}
+	// An engine on the short wording has none of the engines' own making either.
+	st := &ChatStart{Tools: toolSetDesk, Short: true, ToolNames: []string{"read_file"}}
+	if n := strings.Join(a.kitSkills(kitOf(st)), "\n"); strings.Contains(n, "third-person-shooter") || !strings.Contains(n, "platformer") {
+		t.Errorf("its skills: %s", n)
+	}
+	if n := strings.Join(a.kitSkills(toolKit{set: toolSetDesk}), "\n"); !strings.Contains(n, "third-person-shooter") {
+		t.Error("the long wording lost its skills with models")
+	}
+}

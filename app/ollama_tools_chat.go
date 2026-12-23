@@ -178,15 +178,32 @@ func (a *App) ollamaStart(sess *Session, spec EngineSpec, req chatReq, now time.
 	kit := a.ollamaKit(a.deskCan(req.Offline), spec.Ollama.Sees, !sess.NoWeb)
 	st.Engine, st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards, st.Skills = spec.ID, kit.set, kit.sees, kit.short, kit.names, kit.cards, nil
 	if kit.has("read_skill") {
-		st.Skills = a.ollamaSkills()
+		st.Skills = a.kitSkills(kit)
 	}
 	st.Note = spec.noteFor(kit, true, a.deskFacts(), st.Skills, ollamaNotes(a.chatPicturesOn(sess, req), notesBlock(st.Notes)))
 	return st
 }
 
-// ollamaSkills are the skills such a chat's note names: not those that need models made (make_assets isn't among its
-// tools).
-func (a *App) ollamaSkills() []string { return a.skillIndexFor(toolSetSkills) }
+// kitSkills are the skills a chat's note names. The short wording has no make_assets, so those that need models made
+// aren't among them there.
+func (a *App) kitSkills(k toolKit) []string {
+	if k.short {
+		return a.skillIndexFor(toolSetSkills)
+	}
+	return a.skillIndexFor(k.set)
+}
+
+// noModelsLine goes with a skill that needs models made, in a chat on the short wording.
+const noModelsLine = "[Chimera: the models this skill asks for can't be made in this chat, so build them in code, in the page itself.]"
+
+// planLine is what a skill is read with about writing it: with the short wording a page goes in the reply, as the
+// chat's note says (check_page isn't there to check one in the folder).
+func (ts *toolSet) planLine() string {
+	if ts.short {
+		return "Plan in a few lines; don't write the code out while you think. Then write the whole page once, in your reply, in one ```html block."
+	}
+	return skillPlanLine
+}
 
 // ollamaSend readies a message for a model in Ollama with tools, as Start does for an engine: it sets gen.tools, and
 // gives the chat as the loop sends it, the message itself still to come.
@@ -296,7 +313,7 @@ func (a *App) ollamaToolsView(models []ModelInfo) *OllamaToolsView {
 	if !slices.ContainsFunc(models, func(m ModelInfo) bool { return m.ForChat() && m.HasCap("tools") }) {
 		return nil
 	}
-	can, facts, skills := a.deskCanView(), a.deskFacts(), a.ollamaSkills()
+	can, facts, skills := a.deskCanView(), a.deskFacts(), a.kitSkills(toolKit{short: true})
 	v := &OllamaToolsView{Least: toolsLeast, SmallParams: smallForTools}
 	of := func(sees bool) ([]string, int, int) {
 		kit := a.ollamaKit(can, sees, a.webOn())

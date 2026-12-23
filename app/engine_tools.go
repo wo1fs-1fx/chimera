@@ -1083,7 +1083,7 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	if !st.IsDir() {
 		hint := " (or, for a picture, look at it with look_at)"
-		if ts.cantLook() != "" {
+		if !ts.has("look_at") || ts.cantLook() != "" {
 			hint = "" // look_at can't look in this reply
 		}
 		return fmt.Sprintf("`%s` is a file, not a folder: read it with read_file%s.", rel, hint),
@@ -1411,6 +1411,8 @@ func (ts *toolSet) read(ctx context.Context, a toolArgs) (string, string, bool) 
 		msg := fmt.Sprintf("`%s` isn't text (it's a %s), so there are no words in it to read.", rel, what)
 		switch {
 		case x.Kind != "picture":
+		case !ts.has("look_at"): // nothing here could look when the chat began (tool set 13)
+			msg += " Nothing in this chat can look at pictures, so say that you couldn't see it."
 		case ts.cantLook() != "":
 			msg += " look_at can't look at it in this reply either: " + ts.cantLook() + "."
 		default:
