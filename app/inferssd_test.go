@@ -1110,7 +1110,8 @@ func TestAStartWaitsForWhatIsLeftOfTheLastRun(t *testing.T) {
 	lock := filepath.Join(p.runHome("m"), "state", "runtime.lock")
 
 	left := leaveBehind(t, lock, server...)
-	time.AfterFunc(2*time.Second, func() { _ = left.Process.Kill() })
+	gone := left.Process
+	time.AfterFunc(2*time.Second, func() { _ = gone.Kill() })
 	s := newTalk()
 	if final := talk(context.Background(), a, "m", "hello", "", s); final.Type != "done" {
 		t.Fatalf("%+v", final)
@@ -1312,7 +1313,10 @@ func TestMeasuringAheadOfTime(t *testing.T) {
 	if l := profiles()[3]; l != "profile --show --json --model "+p.program() {
 		t.Errorf("asked with %q", l)
 	}
-	soon(t, "its answer", func() bool { return p.DriveSpeed(first) == 13.5 })
+	soon(t, "its answer", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.asking) == 0 })
+	if n := p.DriveSpeed(first); n != 13.5 {
+		t.Errorf("then %.1f GB a second", n)
+	}
 
 	// The page asks for folders too, and for ones that aren't there yet. The program would go through all of a
 	// folder it's given, a whole drive if that's what it is, so it's given a file there instead.
