@@ -287,6 +287,9 @@ func TestABigDownloadGoesOnAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	bigUntil(t, a, "made-up-35b", "a third here", func(r BigRow) bool { return r.Done > r.Bytes/3 })
+	if w := a.workNow().words(); !slices.Equal(w, []string{"Made Up 35B is being downloaded (what has come is kept for next time)"}) || len(a.inTheWay()) != 0 {
+		t.Errorf("the quit question names it, and no update waits for it: %q, %+v", w, a.inTheWay())
+	}
 	// Its folder as a crash would leave it, with the download still going.
 	crashed := t.TempDir()
 	time.Sleep(2 * bigSaveEvery)

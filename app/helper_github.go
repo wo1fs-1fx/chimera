@@ -445,13 +445,20 @@ func hydraWords(err error) string {
 
 // goesOnLater is what stops with Chimera and goes on from there another time. The quit question names it like
 // the rest; an update doesn't wait for it, since nothing is lost.
-func (a *App) goesOnLater() []workItem {
-	a.helper.mu.Lock()
-	defer a.helper.mu.Unlock()
-	if a.helper.get == nil || a.helper.get.state != "running" {
-		return nil
+func (a *App) goesOnLater() (out []workItem) {
+	coming := func(name string) {
+		out = append(out, workItem{What: name + " is being downloaded (what has come is kept for next time)"})
 	}
-	return []workItem{{What: "Hydra 1.0 is being downloaded (what has come is kept for next time)"}}
+	a.helper.mu.Lock()
+	hydra := a.helper.get != nil && a.helper.get.state == "running"
+	a.helper.mu.Unlock()
+	if hydra {
+		coming("Hydra 1.0")
+	}
+	if name := a.bigs.coming(); name != "" {
+		coming(name)
+	}
+	return out
 }
 
 func (a *App) hydraRoutes(mux *http.ServeMux) {
