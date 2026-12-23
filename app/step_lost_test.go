@@ -41,3 +41,35 @@ func TestAReplyLostWithItsHostSaysSoAtOnce(t *testing.T) {
 		t.Errorf("a long task's step got %q, %q after %s", ev.Type, ev.Error, took)
 	}
 }
+
+// A chat whose Ollama goes while it writes, or isn't there any more, says so in words: it showed "unexpected
+// EOF", and Post "http://127.0.0.1:11434/api/chat": dial tcp and so on.
+func TestAnOllamaThatGoesIsToldInWords(t *testing.T) {
+	written := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if written {
+			_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"Hel"},"done":false}` + "\n"))
+			w.(http.Flusher).Flush()
+		}
+		panic(http.ErrAbortHandler) // the connection breaks off
+	}))
+	defer srv.Close()
+	ask := func() string {
+		_, err := NewOllamaClient(srv.URL).ChatStreamTurn(context.Background(), "small:8b", []ChatMessage{{Role: "user", Content: "hello"}}, chatTurn{}, func(string, string) {})
+		if err == nil {
+			t.Fatal("a reply that broke off counts as done")
+		}
+		return err.Error()
+	}
+	if got := ask(); got != "Ollama ended the reply early" {
+		t.Errorf("gone while it wrote: %q", got)
+	}
+	written = false
+	if got := ask(); got != "Ollama ended the reply early" {
+		t.Errorf("gone before its first word: %q", got)
+	}
+	srv.Close()
+	if got := ask(); got != "Ollama isn't running" {
+		t.Errorf("not there: %q", got)
+	}
+}

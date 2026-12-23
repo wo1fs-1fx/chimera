@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -425,7 +426,7 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return ChatStats{}, err
+		return ChatStats{}, ollamaGone(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -455,10 +456,7 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 			if ctx.Err() != nil {
 				return ChatStats{}, ctx.Err()
 			}
-			if err == io.EOF {
-				return ChatStats{}, errors.New("Ollama ended the reply early")
-			}
-			return ChatStats{}, err
+			return ChatStats{}, ollamaGone(err)
 		}
 		if chunk.Error != "" {
 			return ChatStats{}, errors.New(chunk.Error)
@@ -470,6 +468,17 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 			return chunk.ChatStats, nil
 		}
 	}
+}
+
+// ollamaGone puts it in words when an Ollama that's asked for a reply isn't there, or goes in the middle.
+func ollamaGone(err error) error {
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("Ollama isn't running")
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
+		return errors.New("Ollama ended the reply early")
+	}
+	return err
 }
 
 // Embed turns texts into vectors with an embedding model (Docs, docs.go), each as long as
