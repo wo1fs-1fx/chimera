@@ -99,7 +99,7 @@ v = at({ state: "drive", done: 7000000000, drive: "Fast One", away: true, say: "
 ok(v.line === "Waiting for Fast One: plug it in and this goes on." && v.own.includes("waiting for its drive · on Fast One"), `its drive is away: ${v.own}`);
 v = at({ state: "checking", done: 20000000000, of: 38200000000 });
 ok(v.line === "Checking what came: 20.0 GB of 38.2 GB" && page.bigPct(v.row) === 52, "being checked");
-v = at({ state: "readying", say: "Getting it ready: measuring this computer and the drive (a minute or two)…" });
+v = at({ state: "readying", say: "Getting it ready: measuring this computer and the drive (a few minutes)…" });
 ok(v.card.includes("Skip this") && v.own.includes("Skip this") && page.bigPct(v.row) === 100, "being measured for");
 v = at({ state: "stopped", done: 31400000000 });
 eq(v.line, "Stopped at 31.4 GB of 38.2 GB. Go on picks it up from there.", "stopped");
