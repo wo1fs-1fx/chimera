@@ -214,7 +214,7 @@ if (PHONE.remote) {
 // ---------- a reply being written while the phone slept ----------
 // iOS stops a page's connections while it's in the background (the screen off, another app),
 // and Safari may keep a dead one open. Back on the page, a chat whose reply was still being
-// written is opened again, which follows the reply where it is now or shows it done.
+// written is brought up to date (live.js), which follows the reply where it is now or shows it done.
 let phoneHiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
   if (!PHONE.remote && !phoneTouch()) return;
@@ -223,7 +223,7 @@ document.addEventListener("visibilitychange", () => {
   phoneHiddenAt = 0;
   if (away < 3000 || view !== "chat" || !chat.current) return;
   const last = $$(".msg.assistant", $("#messages")).pop();
-  if (chat.busy || (last && last._m && last._m.status === "pending")) openSession(chat.current);
+  if (chat.busy || (last && last._m && last._m.status === "pending")) syncOpenChat(chat.current, true);
 });
 
 // ---------- full screen on a phone: the page gets the whole screen ----------
@@ -481,13 +481,13 @@ function pfWirePad(p, pad) {
 }
 
 // ---------- Settings → Your phone ----------
-const phoneUI = { data: null, at: 0, busy: false, err: "", left: 0, leftAt: 0, addr: 0, me: null, drawn: "", timer: 0, pace: 0 };
+const phoneUI = { data: null, at: 0, busy: false, err: "", left: 0, leftAt: 0, addr: 0, me: null, drawn: "", timer: 0 };
 
 function renderPhoneSettings() {
   const box = $("#settings-phone");
   if (!box) return;
   if (PHONE.remote) { renderThisPhone(box); return; }
-  if (!phoneUI.busy && Date.now() - phoneUI.at > 3000) loadPhone();
+  if (!phoneUI.busy && Date.now() - phoneUI.at > (phoneUI.data && !phoneUI.err ? 60000 : 3000)) loadPhone(); // a phone that paired comes by itself (live.js); its addresses change without a word
   drawPhone(box);
 }
 async function loadPhone() {
@@ -565,15 +565,13 @@ function phoneScreensLine(list) {
   const one = (s) => `${s.w} × ${s.h}${s.segs ? ` (${s.segs.includes("+") ? "halves side by side" : "halves stacked"}: ${s.segs.replace(/x/g, " × ").replace(/[+/]/g, ", ")})` : ""}${s.posture === "folded" ? ", folded" : ""}${s.app ? ", Home Screen app" : ""}${s.edges ? edges(s.edges) : ""}`;
   return `<span class="fine phone-sizes" title="The page's size in CSS pixels as the phone showed it (screen ${esc(String(list[0].sw))} × ${esc(String(list[0].sh))} at ${esc(String(list[0].dpr))}×)">Seen at ${list.slice(0, 6).map((s) => esc(one(s))).join(" · ")}</span>`;
 }
-// The countdown, and what's new (a phone that paired), while Settings can be seen: every second while a code counts
-// down, every 4 seconds while phones may use Chimera, and now and then while they may not.
+// The countdown, every second while a code counts down and Settings can be seen. (What's new, a phone that paired,
+// comes by itself: live.js.)
 function phoneWatch() {
-  const seen = !PHONE.remote && view === "settings" && awake(), d = phoneUI.data;
-  const pace = !seen ? 0 : d && d.on && d.code && phoneLeft().left > 0 ? 1000 : d && !d.on ? 15000 : 4000;
-  if (pace === phoneUI.pace) return;
-  phoneUI.pace = pace;
+  const d = phoneUI.data, counts = !PHONE.remote && view === "settings" && awake() && !!(d && d.on && d.code) && phoneLeft().left > 0;
+  if (counts === !!phoneUI.timer) return;
   clearInterval(phoneUI.timer);
-  phoneUI.timer = pace ? setInterval(phoneTick, pace) : 0;
+  phoneUI.timer = counts ? setInterval(phoneTick, 1000) : 0;
 }
 function phoneTick() {
   const el = $("#phone-left");
@@ -582,13 +580,12 @@ function phoneTick() {
     el.textContent = l.text;
     if (l.left <= 0) drawPhone($("#settings-phone"));
   }
-  if (!phoneUI.busy && Date.now() - phoneUI.at > 3900) loadPhone();
 }
 {
   const before = setView;
   setView = function (v) { before(v); phoneWatch(); };
 }
-onAwake((on) => { phoneWatch(); if (on && view === "settings" && !PHONE.remote && !phoneUI.busy) loadPhone(); });
+onAwake(phoneWatch);
 
 async function renderThisPhone(box) {
   if (!phoneUI.me && !phoneUI.busy) {

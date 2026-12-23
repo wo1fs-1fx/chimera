@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+"""Two windows and a phone on one test copy of Chimera: what changes in one shows in the others by itself, and
+nothing you're in the middle of is lost to it.
+
+    python3 tests/live/live_test.py                            builds the program from app/ first
+    python3 tests/live/live_test.py <chimera> <a newer one>    two builds with different build stamps
+
+The copy has a data folder, a home folder and ports of its own (LIVE_PORT=21300 says where they start), a closed
+network with only itself in it, and a stand-in Ollama that answers at the speed a check needs. The windows are a
+hidden Chrome's: nothing shows on the screen, and nothing goes out to the internet. It takes a little over a
+minute. LIVE_PARTS=chat,newer runs only the parts whose names begin so, LIVE_SLOW=1 says how long each took, and
+LIVE_KEEP=1 leaves its folder there."""
+import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tests", "screenshots"))
+import cdp  # noqa: E402
+
+checks = failed = 0
+times = []
+
+
+def check(what, ok, more=""):
+    global checks, failed
+    checks += 1
+    failed += not ok
+    if not ok or os.environ.get("LIVE_SLOW"):
+        print(("  ok   " if ok else "  FAIL ") + what + ("" if ok or not more else "\n         " + str(more)), flush=True)
+    return ok
+
+
+def free_ports(n):
+    base = int(os.environ.get("LIVE_PORT") or 0)
+    if base:
+        return base
+    while True:
+        base, socks = 21000 + int.from_bytes(os.urandom(2), "big") % 20000, []
+        try:
+            for p in range(base, base + n):
+                s = socket.socket()
+                s.bind(("127.0.0.1", p))
+                socks.append(s)
+            return base
+        except OSError:
+            continue
+        finally:
+            for s in socks:
+                s.close()
+
+
+# ---------- a stand-in Ollama ----------
+PAGE = """<!doctype html><html><head><title>A clock</title></head><body><h1>Clock</h1><canvas id="c" width="300" height="150"></canvas>
+<script>
+const born = String(Math.random()); // another one each time it's loaded
+setInterval(() => parent.postMessage({ playing: born }, "*"), 100);
+</script></body></html>"""
+
+
+def answer(asked):
+    """What the model says: "slowly" streams for a few seconds, the others come at once."""
+    m = re.search(r"slowly(?: (\d+))?", asked)
+    if m:
+        n = int(m.group(1) or 24)
+        return ["word%d " % i for i in range(1, n + 1)] + ["and done."], 0.1
+    if "clock" in asked:
+        return ["Here is a page:\n\n```html\n" + PAGE + "\n```\n\nIt counts."], 0
+    return ["A short answer to: " + asked[:60]], 0
+
+
+class Ollama(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *a):
+        pass
+
+    def give(self, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        one = {"name": "standin:3b", "model": "standin:3b", "size": 2000000000, "digest": "a" * 64, "modified_at": "2026-11-02T10:00:00Z",
+               "details": {"family": "llama", "parameter_size": "3.2B", "quantization_level": "Q4_K_M"}}
+        self.give({"/api/version": {"version": "0.40.21"}, "/api/tags": {"models": [one]}, "/api/ps": {"models": []}}.get(self.path, {}))
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path == "/api/show":
+            return self.give({"details": {"family": "llama", "parameter_size": "3.2B", "quantization_level": "Q4_K_M"}, "capabilities": ["completion"],
+                              "model_info": {"general.architecture": "llama", "llama.context_length": 32768, "llama.block_count": 28,
+                                             "llama.attention.head_count": 24, "llama.attention.head_count_kv": 8, "llama.embedding_length": 3072}})
+        if self.path != "/api/chat":
+            return self.give({})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+        asked = next((m["content"] for m in reversed(body.get("messages") or []) if m["role"] == "user"), "")
+        words, pause = (["{}"], 0) if "format" in body else answer(asked.split("\n\n[Chimera:")[0])
+        try:
+            for w in words if body.get("messages") else []:
+                self.wfile.write((json.dumps({"message": {"role": "assistant", "content": w}, "done": False}) + "\n").encode())
+                self.wfile.flush()
+                time.sleep(pause)
+            self.wfile.write((json.dumps({"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": len(words),
+                                          "eval_duration": 10 ** 9, "prompt_eval_count": 9, "prompt_eval_duration": 10 ** 8}) + "\n").encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+# ---------- the test copy ----------
+class Copy:
+    """A Chimera of its own, that can be stopped, killed and started again as another build."""
+
+    def __init__(self, work, port):
+        self.work, self.port, self.proc = work, port, None
+        self.data, self.home = os.path.join(work, "data"), os.path.join(work, "home")
+        os.makedirs(self.home)
+        self.ollama = ThreadingHTTPServer(("127.0.0.1", port + 3), Ollama)
+        self.ollama.daemon_threads = True
+        threading.Thread(target=self.ollama.serve_forever, daemon=True).start()
+        self.seed()
+
+    def seed(self):
+        chats, styles, shelf = (os.path.join(self.data, d) for d in ("sessions", "styles/round-1", "shelf"))
+        for d in (chats, styles, shelf):
+            os.makedirs(d)
+        self.write("config.json", {"owner": "Alex", "device_name": "Test Mac", "setup_done": True, "auto_start_ollama": False, "web_off": True,
+                                   "phone_port": self.port + 2, "app_window": False})
+        day = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - n * 86400))
+        long = "\n\n".join("Paragraph %d of a long answer, with enough words in it to take up a line or two of the window it's shown in." % i for i in range(1, 9))
+        code = "A script:\n\n`one.py`\n```python\nprint(\"one\")\nprint(\"two\")\n```\n\nAnd another:\n\n`two.py`\n```python\nprint(\"three\")\nprint(\"four\")\n```"
+        moons = [("user", "What are the moons of Mars?"), ("assistant", long), ("user", "Write me two scripts"), ("assistant", code),
+                 ("user", "And a page with a clock"), ("assistant", answer("clock")[0][0])]
+        self.chat("moons00001", "Moons of Mars", moons, day(1))
+        self.chat("tides00001", "Tides", moons[:4], day(1.5))
+        self.chat("bread00001", "Sourdough", [("user", "How long does a sourdough rise?"), ("assistant", "About a day in the fridge.")], day(2))
+        self.chat("knots00001", "Knots", [("user", "Which knot holds best?"), ("assistant", "A bowline.")], day(3))
+        for i in range(30):  # a list long enough to scroll
+            self.chat("older%05d" % i, "An older chat %d" % (i + 1), [("user", "Question %d" % i), ("assistant", "Answer %d." % i)], day(40 + i))
+        self.write("styles/round-1/round.json", {"name": "Round 1", "parts": [{"id": "type", "name": "Type"}, {"id": "colour", "name": "Colour"}],
+                                                  "styles": [{"id": s, "name": s.title(), "file": s + ".html", "description": "A look."} for s in ("plain", "bold")]})
+        for s in ("plain", "bold"):
+            with open(os.path.join(styles, s + ".html"), "w") as f:
+                f.write("<!doctype html><title>%s</title><h1>%s</h1>" % (s, s))
+        items = [{"id": "crate-0a1b2c", "name": "crate", "kind": "object", "look": "a wooden crate", "size": 1, "facts": {}, "file": "crate-0a1b2c.png", "bytes": 4,
+                  "made": day(1), "used": day(1), "uses": 1},
+                 {"id": "sword-0a1b2c", "name": "sword", "kind": "weapon", "look": "an old sword", "size": 1, "facts": {}, "file": "sword-0a1b2c.png", "bytes": 4,
+                  "made": day(1), "used": day(1), "uses": 0}]
+        self.write("shelf/shelf.json", items)
+        for it in items:
+            with open(os.path.join(shelf, it["file"]), "wb") as f:
+                f.write(b"\x89PNG")
+        os.makedirs(os.path.join(self.work, "papers"))
+        for n, words in (("rivers.md", "# Rivers\n\nThe Nile is long."), ("hills.md", "# Hills\n\nHills are low mountains.")):
+            with open(os.path.join(self.work, "papers", n), "w") as f:
+                f.write(words)
+        os.makedirs(os.path.join(self.work, "folder"))
+
+    def write(self, name, what):
+        with open(os.path.join(self.data, name), "w") as f:
+            json.dump(what, f)
+
+    def chat(self, cid, title, messages, at, where=None, **more):
+        """A chat's file, as Chimera keeps it, in its folder or in where."""
+        ms = [dict(role=r, content=c, at=at, **({"model": "standin:3b", "device": "Test Mac", "local": True} if r == "assistant" else {})) for r, c in messages]
+        path = os.path.join(where or os.path.join(self.data, "sessions"), cid + ".json")
+        with open(path, "w") as f:
+            json.dump(dict({"id": cid, "title": title, "created": at, "updated": at, "messages": ms}, **more), f)
+        return path
+
+    def start(self, program):
+        env = dict(os.environ, HOME=self.home, CHIMERA_NO_AUTOPOOL="1", CHIMERA_NO_DAEMON="1", CHIMERA_CHROME="/no/chrome/here", CHIMERA_WEB_SEARCH_URL="http://127.0.0.1:1/",
+                   CHIMERA_SYSINFO=os.path.join(self.work, "sysinfo.json"))
+        with open(os.path.join(self.work, "sysinfo.json"), "w") as f:
+            json.dump({"os": "macOS", "os_version": "15.6", "arch": "arm64", "chip": "Apple M4 Max", "ram_gb": 64, "cores": 16,
+                       "gpus": [{"name": "40-core GPU", "vram_gb": 64}], "load": {"gpu": 21, "cpu": 12, "mem": 58, "others": 6}}, f)
+        log = open(os.path.join(self.work, "chimera.out"), "a")
+        self.proc = subprocess.Popen([program, "--data-dir", self.data, "--ui-port", str(self.port), "--hub-port", str(self.port + 1), "--no-open",
+                                      "--ollama", "http://127.0.0.1:%d" % (self.port + 3)], stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, cwd=self.work, start_new_session=True)
+        end = time.time() + 20
+        while time.time() < end:
+            try:
+                return self.api("GET", "/api/ping")
+            except OSError:
+                time.sleep(0.05)
+        raise RuntimeError("the test copy didn't start: see " + log.name)
+
+    def api(self, method, path, body=None):
+        r = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), method=method, data=None if body is None else json.dumps(body).encode(),
+                                   headers={"X-Chimera": "1", "Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=10) as f:
+            return json.loads(f.read() or b"null")
+
+    def quit(self, why="asked"):
+        self.api("POST", "/api/quit", {"why": why})
+        self.proc.wait(20)
+
+    def kill(self):
+        os.kill(self.proc.pid, signal.SIGKILL)
+        self.proc.wait(10)
+
+    def close(self):
+        if self.proc and self.proc.poll() is None:
+            os.kill(self.proc.pid, signal.SIGTERM)
+            try:
+                self.proc.wait(15)
+            except subprocess.TimeoutExpired:
+                self.kill()
+        self.ollama.shutdown()
+        self.ollama.server_close()
+
+
+# ---------- the windows ----------
+class Browser(cdp.Chrome):
+    """A hidden Chrome, that opens windows."""
+
+    def __init__(self, work, port):
+        self.port, self.id = port, 0
+        self.proc = subprocess.Popen([cdp.CHROME, "--headless=new", "--remote-debugging-port=%d" % port, "--user-data-dir=" + os.path.join(work, "chrome"),
+                                      "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--mute-audio",
+                                      "--disable-background-networking", "--disable-component-update", "--disable-features=Translate,CalculateNativeWinOcclusion",
+                                      "--disable-backgrounding-occluded-windows", "--host-resolver-rules=MAP phone.test 127.0.0.1", "about:blank"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        end = time.time() + 30
+        while True:
+            try:
+                at = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/version" % port, timeout=2))["webSocketDebuggerUrl"]
+                break
+            except Exception:
+                if time.time() > end:
+                    self.close()
+                    raise RuntimeError("Chrome didn't start")
+                time.sleep(0.1)
+        self.ws = cdp.WS(at)
+
+
+class Window(cdp.Chrome):
+    """One page in a window of its own, so two can be seen at once. Its errors are kept, its questions answered."""
+
+    def __init__(self, browser, name, url, context=None, size=(1340, 860), before="", mobile=False):
+        self.name, self.id, self.errors, self.answers, self.asked = name, 0, [], [], []
+        self.browser, self.where = browser, {"browserContextId": context} if context else {}
+        self.target = browser.call("Target.createTarget", dict(url="about:blank", newWindow=True, width=size[0], height=size[1], **self.where))["targetId"]
+        self.ws = cdp.WS("ws://127.0.0.1:%d/devtools/page/%s" % (browser.port, self.target))
+        self.call("Page.enable")
+        self.call("Runtime.enable")
+        self.call("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": mobile})
+        if mobile:
+            self.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        # Whether "Chimera isn't running" was ever shown, over the page's own reloads too.
+        self.call("Page.addScriptToEvaluateOnNewDocument", {"source": before + """
+          if (top === self) addEventListener("DOMContentLoaded", () => {
+            const g = document.querySelector("#gone");
+            if (g) new MutationObserver(() => { if (!g.hidden) sessionStorage.setItem("test-gone", Date.now()); }).observe(g, { attributes: true });
+          });"""})
+        self.goto(url)
+
+    def call(self, method, params=None):
+        self.id += 1
+        mine = self.id
+        self.ws.send(json.dumps({"id": mine, "method": method, "params": params or {}}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get("id") == mine:
+                if "error" in m:
+                    raise RuntimeError("%s: %s" % (method, m["error"]))
+                return m.get("result", {})
+            if m.get("method") == "Runtime.exceptionThrown":
+                d = m["params"]["exceptionDetails"]
+                self.errors.append("%s %s" % (d.get("text", ""), (d.get("exception") or {}).get("description", ""))[:400])
+            elif m.get("method") == "Page.javascriptDialogOpening":
+                p = m["params"]
+                self.asked.append(p["message"] or p["type"])
+                self.id += 1
+                self.ws.send(json.dumps({"id": self.id, "method": "Page.handleJavaScriptDialog", "params": {"accept": True, "promptText": self.answers.pop(0) if self.answers else ""}}))
+
+    def at(self, sel):
+        self.soon("document.querySelector(%s)" % json.dumps(sel), 2)
+        p = self.eval("""(() => { const e = document.querySelector(%s); if (!e) return null; e.scrollIntoView({ block: "nearest" });
+          const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % json.dumps(sel))
+        if not p:
+            raise AssertionError("%s has no %s" % (self.name, sel))
+        return p
+
+    def click(self, sel):
+        x, y = self.at(sel)
+        self.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for t in ("mousePressed", "mouseReleased"):
+            self.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+
+    def type(self, text):
+        self.call("Input.insertText", {"text": text})
+
+    def key(self, key, code=0, **more):
+        code = code or {"Enter": 13, "Escape": 27}.get(key, 0)
+        p = dict({"key": key, "code": key, "windowsVirtualKeyCode": code}, **more)
+        if key == "Enter":
+            p["text"] = "\r"
+        self.call("Input.dispatchKeyEvent", dict(p, type="keyDown"))
+        self.call("Input.dispatchKeyEvent", dict(p, type="keyUp"))
+
+    def soon(self, expr, within=3.0):
+        """Whether the page comes to say so within that many seconds, and how long that took."""
+        t0 = time.time()
+        while True:
+            try:
+                if self.eval("!!(%s)" % expr):
+                    return True, time.time() - t0
+            except RuntimeError:
+                pass  # its page is being opened again
+            if time.time() - t0 > within:
+                return False, within
+            time.sleep(0.03)
+
+    def sees(self, what, expr, within=3.0, more=""):
+        ok, took = self.soon(expr, within)
+        if ok:
+            if within == 3.0:  # the others wait for something that takes its time
+                times.append((took, "%s: %s" % (self.name, what)))
+        elif more:
+            try:
+                more = self.eval(more)
+            except RuntimeError as e:
+                more = e
+        return check("%s sees %s%s" % (self.name, what, " (%.2f s)" % took if ok else ""), ok, more)
+
+    def keeps(self, what, expr, more=""):
+        return check("%s keeps %s" % (self.name, what), self.eval("!!(%s)" % expr), self.eval(more) if more else "")
+
+    def open(self, view):
+        self.eval("setView(%s)" % json.dumps(view))
+
+    def chat(self, cid):
+        """Opens a chat by its row in the list."""
+        self.open("chat")
+        self.click(ROW_SEL % cid)
+        ok, _ = self.soon("chat.current === %s && live.shown === chat.current && !live.opening" % json.dumps(cid))
+        if not ok:
+            raise AssertionError("%s didn't open %s" % (self.name, cid))
+
+    def say(self, words):
+        """Sends a message, as a person does."""
+        self.click("#prompt")
+        self.type(words)
+        self.key("Enter")
+
+    def hide(self):
+        """Another tab in front of it in its window: nobody can see it now."""
+        self.browser.call("Target.activateTarget", {"targetId": self.target})
+        self.cover = self.browser.call("Target.createTarget", dict(url="about:blank", **self.where))["targetId"]
+
+    def show(self):
+        self.browser.call("Target.activateTarget", {"targetId": self.target})
+        self.browser.call("Target.closeTarget", {"targetId": self.cover})
+
+
+ROWS = "$$('#chat-tree .chat-row')"
+ROW = "$('.chat-row[data-chat=\"%s\"]')"
+ROW_SEL = '.chat-open[data-session="%s"]'
+MSGS = "$$('#messages > .msg')"
+SAYS = "(%s.at(-1).querySelector('.body') || {}).textContent" % MSGS
+
+
+# ---------- the parts ----------
+def part_list(c, a, b, phone):
+    a.chat("bread00001")
+    b.chat("moons00001")
+    b.click("#prompt")
+    b.type("half a thought")
+    # A chat made in one window, and its light while its reply is written.
+    a.eval("newChat()")
+    a.say("Tell me slowly 12")
+    b.sees("a new chat in its list", ROWS + ".some((r) => r.textContent.includes('Tell me slowly'))", more=ROWS + ".slice(0, 5).map((r) => r.textContent.trim()).join(' | ')")
+    b.sees("that its reply is being written", ROWS + "[0].querySelector('.led.pulse')")
+    b.sees("that it's written", "!" + ROWS + "[0].querySelector('.led.pulse')", 6)
+    new = a.eval("chat.current")
+    # Renamed and moved into a new group.
+    a.click('[data-chat-menu="%s"]' % new)
+    a.eval("[...document.querySelectorAll('#menu button')].find((x) => x.textContent.trim() === 'Rename').click()")
+    a.type("A better name")
+    a.key("Enter")
+    b.sees("a chat's new name", ROW % new + ".textContent.includes('A better name')")
+    a.answers = ["Space"]
+    a.eval("newGroup(['%s'])" % new)
+    b.sees("a new group with the chat in it", "%s && %s.closest('.group') && %s.closest('.group').textContent.includes('Space')" % ((ROW % new,) * 3))
+    gid = a.eval("chat.groups[0].id")
+    a.click('[data-group-toggle="%s"]' % gid)
+    a.soon("%s.hidden || $('.group.folded')" % (ROW % new))
+    c.api("PATCH", "/api/chat-groups/" + gid, {"name": "Outer space"})
+    b.sees("the group's new name", "$('.group .group-name').textContent === 'Outer space'")
+    b.keeps("its own groups open when another window folds one", "!$('.group.folded')")
+    a.keeps("the group it folded folded", "!!$('.group.folded')")
+    b.keeps("what's typed in its message box, and the focus there", "$('#prompt').value === 'half a thought' && document.activeElement.id === 'prompt'")
+    # In the middle of things: a menu, a title half typed.
+    b.click('[data-chat-menu="knots00001"]')
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye bread"})
+    a.sees("another new name", ROW % "bread00001" + ".textContent.includes('Rye bread')")
+    time.sleep(0.5)
+    b.keeps("its menu open", "!!$('#menu') && !%s.textContent.includes('Rye')" % (ROW % "bread00001"))
+    b.eval("[...document.querySelectorAll('#menu button')].find((x) => x.textContent.trim() === 'Rename').click()")
+    b.type("The best kn")
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye loaf"})
+    time.sleep(0.9)
+    b.keeps("a title half typed", "$('.rename').value === 'The best kn' && document.activeElement === $('.rename')")
+    b.type("ot")
+    b.key("Enter")
+    a.sees("the title once it's typed", ROW % "knots00001" + ".textContent.includes('The best knot')")
+    b.sees("what changed meanwhile", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    # The rows stay put while the mouse is on its way to one, and a button that's pressed goes on being there.
+    x, y = b.at(ROW_SEL % "knots00001")
+    for i in range(12):
+        b.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + i % 2})
+        if i == 1:
+            c.api("PATCH", "/api/sessions/bread00001", {"title": "Rye rolls"})
+        time.sleep(0.1)
+    b.keeps("its rows where they are while the mouse moves", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    b.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+    time.sleep(0.8)
+    b.keeps("them while one is pressed", ROW % "bread00001" + ".textContent.includes('Rye loaf')")
+    b.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
+    b.sees("the chat it clicked", "chat.current === 'knots00001' && live.shown === 'knots00001'")
+    b.sees("the new name after that", ROW % "bread00001" + ".textContent.includes('Rye rolls')")
+    # The list keeps its place, and the row under the keys its focus.
+    b.eval("(() => { const t = $('#chat-tree'); t.scrollTop = 400; %s.querySelector('.chat-open').focus({ preventScroll: true }); })()" % (ROW % "older00010"))
+    y = b.eval("%s.getBoundingClientRect().top" % (ROW % "older00010"))
+    c.api("PATCH", "/api/sessions/older00020", {"title": "Seen again"})
+    b.sees("a name further down", ROW % "older00020" + ".textContent.includes('Seen again')")
+    b.keeps("its place in the list", "Math.abs(%s.getBoundingClientRect().top - %f) < 2" % (ROW % "older00010", y), "$('#chat-tree').scrollTop")
+    b.keeps("the row that has the focus", "document.activeElement === %s.querySelector('.chat-open')" % (ROW % "older00010"), "document.activeElement.outerHTML.slice(0, 120)")
+    c.api("DELETE", "/api/chat-groups/" + gid)
+    b.sees("that the group went and its chat stayed", "!$('.group') && !!" + ROW % new)
+    b.eval("$('#prompt').value = ''")
+
+
+def part_chat(c, a, b, phone):
+    a.chat("moons00001")
+    b.chat("moons00001")
+    b.sees("the page in the chat play", "(() => { addEventListener('message', (e) => { if (e.data && e.data.playing) window.__born = e.data.playing; }); return true; })()")
+    b.eval("$('#messages').scrollTop = 1e6")
+    ok, _ = b.soon("!!window.__born", 6)
+    check("the page in the chat plays", ok)
+    born = b.eval("window.__born")
+    b.click("#prompt")
+    b.type("words of my own")
+    b.eval("$('#prompt').setSelectionRange(6, 8)")
+    # A message sent in one window, its reply written in both. B looks at something further up.
+    b.eval("$('#messages').scrollTop = 40")
+    b.eval("window.__at = %s[1].getBoundingClientRect().top" % MSGS)
+    a.say("Say it slowly 40")
+    b.sees("the other window's message", MSGS + ".length === 8 && %s[6].textContent.includes('Say it slowly')" % MSGS, more=MSGS + ".length")
+    b.sees("the reply as it's written", "chat.busy && /word3/.test(%s)" % SAYS)
+    b.keeps("its place, with a way down", "Math.abs(%s[1].getBoundingClientRect().top - window.__at) < 2 && !$('#to-bottom').hidden" % MSGS, "$('#messages').scrollTop")
+    b.keeps("its words, the caret and the focus", "$('#prompt').value === 'words of my own' && $('#prompt').selectionStart === 6 && $('#prompt').selectionEnd === 8 && document.activeElement.id === 'prompt'")
+    b.keeps("the page playing", "window.__born === %s && $$('#messages iframe').length === 1" % json.dumps(born), "[window.__born, $$('#messages iframe').length]")
+    b.sees("the reply's end", "!chat.busy && /and done/.test(%s)" % SAYS, 8)
+    b.keeps("the page playing to the end", "window.__born === %s" % json.dumps(born))
+    # Ratings and code changed by hand.
+    last = MSGS + ".at(-1)"
+    a.click("#messages > .msg:last-of-type .thumb")
+    b.sees("the reply's thumb", last + ".querySelector('.thumb').classList.contains('on')", more=last + ".querySelector('.rate') ? '' : 'no thumbs'")
+    b.eval("%s[3].querySelectorAll('[data-code-act=edit]')[1].click()" % MSGS)
+    b.soon("!!$('.code.editing .ce-input')")
+    b.eval("(() => { const t = $('.ce-input'); t.focus(); t.setSelectionRange(0, 0); })()")
+    b.type("# mine\n")
+    a.eval("%s[3].querySelector('[data-code-act=edit]').click()" % MSGS)
+    a.soon("!!$('.code.editing .ce-input')")
+    a.eval("(() => { const t = $('.ce-input'); t.focus(); t.setSelectionRange(0, 0); })()")
+    a.type("# theirs\n")
+    a.click(".code.editing [data-code-act=save-edit]")
+    b.sees("code changed by hand in another window", "%s[3].querySelector('.code pre').textContent.startsWith('# theirs')" % MSGS)
+    b.keeps("the code it's changing itself", "$('.code.editing .ce-input').value.startsWith('# mine') && document.activeElement === $('.ce-input')")
+    b.click(".code.editing [data-code-act=save-edit]")
+    a.sees("that change too", "%s[3].querySelectorAll('.code pre')[1].textContent.startsWith('# mine')" % MSGS)
+    a.keeps("its own", "%s[3].querySelector('.code pre').textContent.startsWith('# theirs')" % MSGS)
+    # A message being changed in one window while another writes a reply again.
+    b.eval("%s[2].querySelector('[data-msg-act=edit]').click()" % MSGS)
+    b.soon("!!$('.edit-form textarea')")
+    b.type(" please")
+    a.eval("%s.querySelector('[data-msg-act=regen]').click()" % last)
+    b.sees("a reply written again", "chat.busy && %s.length === 8 && /word1/.test(%s) && !/and done/.test(%s)" % (MSGS, SAYS, SAYS))
+    b.keeps("the message it's changing", "/ please$/.test($('.edit-form textarea').value)", "($('.edit-form textarea') || {}).value")
+    b.sees("its end", "!chat.busy && /and done/.test(%s)" % SAYS, 8)
+    b.keeps("the message it's changing to the end", "/ please$/.test($('.edit-form textarea').value)")
+    b.key("Escape")
+    b.eval("$('.edit-form [data-msg-act=cancel-edit], .edit-form .quiet') && $('.edit-form .quiet').click()")
+    # A message changed: what came after it goes, in both.
+    a.eval("%s[2].querySelector('[data-msg-act=edit]').click()" % MSGS)
+    a.soon("!!$('.edit-form textarea')")
+    a.type(", short ones")
+    a.eval("$('.edit-form').requestSubmit ? $('.edit-form').requestSubmit() : 0")
+    b.sees("a message changed, and what came after it gone", "%s.length === 4 && %s[2].textContent.includes('short ones') && %s.includes('A short answer')" % (MSGS, MSGS, SAYS),
+           more="[%s.length, %s]" % (MSGS, SAYS))
+    b.keeps("its words through it all", "$('#prompt').value === 'words of my own'")
+    b.eval("$('#prompt').value = ''")
+    a.keeps("one of each message", MSGS + ".length === 4")
+
+
+def part_deleted(c, a, b, phone):
+    b.open("chat")
+    c.chat("gone000001", "Soon gone", [("user", "Hello"), ("assistant", "Hi.")], "2026-12-20T10:00:00Z")
+    b.sees("a chat put in the folder from outside", "!!" + ROW % "gone000001", 7)
+    b.chat("gone000001")
+    a.chat("bread00001")
+    b.click("#prompt")
+    b.type("still mine")
+    a.eval("deleteChats(['gone000001'])")
+    b.sees("that its chat was deleted", "!chat.current && $('#toast').textContent === 'This chat was deleted.' && !%s && !!$('.chat-empty')" % (ROW % "gone000001"),
+           more="[chat.current, $('#toast').textContent]")
+    b.keeps("what's typed", "$('#prompt').value === 'still mine'")
+    b.eval("$('#prompt').value = ''")
+    # Deleted while a message in it is being changed: its words stay, to copy them.
+    c.chat("gone000002", "Soon gone too", [("user", "Hello there"), ("assistant", "Hi.")], "2026-12-20T10:00:00Z")
+    c.api("PATCH", "/api/sessions/gone000002", {"title": "Going"})
+    b.sees("another", "!!" + ROW % "gone000002", 7)
+    b.chat("gone000002")
+    b.eval("%s[0].querySelector('[data-msg-act=edit]').click()" % MSGS)
+    b.soon("!!$('.edit-form textarea')")
+    b.type(", again")
+    c.api("POST", "/api/sessions/delete", {"ids": ["gone000002"]})
+    b.sees("that it's gone, and that it can't be saved", "/can.t be saved here any more/.test($('#toast').textContent)")
+    b.keeps("the words", "$('.edit-form textarea').value === 'Hello there, again'")
+
+
+def part_outside(c, a, b, phone):
+    """The open chat's own file replaced behind Chimera, as a script that copies chats in does."""
+    a.chat("knots00001")
+    tmp = c.chat("knots00001", "The best knot", [("user", "Which knot holds best?"), ("assistant", "A bowline."), ("user", "And for two ropes?"), ("assistant", "A sheet bend.")],
+                 time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), where=c.work)
+    os.replace(tmp, os.path.join(c.data, "sessions", "knots00001.json"))
+    a.sees("a chat replaced from outside", MSGS + ".length === 4 && /sheet bend/.test(%s)" % SAYS, 7)
+
+
+def part_library(c, a, b, phone):
+    b.open("library")
+    b.soon("$$('.style-card').length === 2 && $$('.shelf-card').length === 2 && $$('.skill-card').length > 20", 8)
+    frame = "$('.style-card[data-style=plain] iframe')"
+    b.eval("window.__frame = " + frame)
+    c.api("PUT", "/api/styles/round-1/plain", {"stars": 4, "parts": {}, "note": "calm"})
+    b.sees("a style's stars", "$$('.style-card[data-style=plain] .stc-star.on').length === 4")
+    b.keeps("the style's page as it is", "window.__frame === %s && window.__frame.isConnected" % frame)
+    c.api("DELETE", "/api/shelf/sword-0a1b2c")
+    b.sees("what left the shelf", "$$('.shelf-card').length === 1")
+    c.api("POST", "/api/skills/canvas-game/off", {"off": True})
+    b.sees("a skill switched off", "/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)", more="$('[data-skill-open=canvas-game]').textContent")
+    c.api("POST", "/api/skills/canvas-game/off", {"off": False})
+    b.sees("it on again", "!/off/i.test($('[data-skill-open=canvas-game] .estatus').textContent)")
+    col = c.api("POST", "/api/docs", {"name": "Papers", "sources": [os.path.join(c.work, "papers")]})
+    b.sees("a new collection of documents", "$('#docs-list').textContent.includes('Papers')")
+    c.api("POST", "/api/docs/%s/index" % col["id"])
+    b.sees("it indexed", "/2 files/.test($('#docs-list').textContent)", 5, "$('#docs-list').textContent")
+    c.api("POST", "/api/library", {"kind": "lesson", "title": "Knead less", "summary": "Bread needs time more than work.", "content": "Let it rest.", "language": "", "tags": ["bread"], "note": ""})
+    b.sees("a new library entry", "$('#lib-list').textContent.includes('Knead less')", more="$('#lib-list').textContent.slice(0, 200)")
+    os.makedirs(os.path.join(c.data, "styles", "round-2"))
+    with open(os.path.join(c.data, "styles", "round-2", "night.html"), "w") as f:
+        f.write("<!doctype html><title>night</title><h1>night</h1>")
+    c.write("styles/round-2/round.json", {"name": "Round 2", "parts": [], "styles": [{"id": "night", "name": "Night", "file": "night.html"}]})
+    b.sees("a round of styles copied in", "[...$('#style-round').options].some((o) => o.textContent === 'Round 2')", 7)
+    # In a chat, the names / calls and the chat's Docs follow too.
+    a.chat("bread00001")
+    a.click("#prompt")
+    a.type("/canvas")
+    a.sees("a skill by its name", "$('#slash-menu, .slash-menu') && /canvas-game/.test($('#slash-menu, .slash-menu').textContent)", more="[...document.querySelectorAll('[class*=slash]')].map((x) => x.className + ': ' + x.textContent.slice(0, 80)).join(' | ')")
+    a.eval("$('#prompt').value = ''")
+
+
+def part_settings(c, a, b, phone):
+    b.open("settings")
+    b.soon("!!$('#mem-new')")
+    b.click("#mem-new")
+    b.type("I like rye br")
+    b.eval("$('#mem-new').setSelectionRange(2, 6)")
+    c.api("POST", "/api/memory/entries", {"text": "Scenes are kept in metres."})
+    b.sees("a new line in the memory", "$('#settings-memory').textContent.includes('Scenes are kept in metres')", more="$('#settings-memory').textContent.slice(0, 200)")
+    b.keeps("the line half typed there", "$('#mem-new').value === 'I like rye br' && $('#mem-new').selectionStart === 2 && $('#mem-new').selectionEnd === 6 && document.activeElement.id === 'mem-new'",
+            "[$('#mem-new').value, $('#mem-new').selectionStart, document.activeElement.id]")
+    b.eval("$('#mem-new').value = ''")
+    c.api("POST", "/api/settings", {"max_model_gb": 12})
+    b.sees("a setting changed", "String($('[data-setting=max_model_gb]').value) === '12'")
+    c.api("PATCH", "/api/sessions/knots00001", {"folder": os.path.join(c.work, "folder")})
+    a.chat("knots00001")
+    a.eval("rail.open || toggleRail()") if a.eval("typeof toggleRail === 'function'") else None
+    c.api("PUT", "/api/sessions/knots00001/notes-file", {"text": "Ropes are kept in the shed."})
+    a.sees("the folder's notes file", "$('#rail-notes').textContent.includes('Ropes are kept in the shed') || JSON.stringify(notesFile.view || {}).includes('Ropes are kept in the shed')", more="JSON.stringify(notesFile)")
+
+
+def part_phone(c, a, b, phone):
+    b.open("settings")
+    c.api("POST", "/api/phone", {"on": True})
+    b.sees("that phones may come in", "/\\d{3} ?\\d{3}/.test($('#settings-phone').textContent)", 5, "$('#settings-phone').textContent.slice(0, 300)")
+    link = c.api("GET", "/api/phone")
+    key = next(x["pair"] for x in link["addresses"]).split("k=")[1]
+    p = phone("http://phone.test:%d/pair?k=%s" % (c.port + 2, key))
+    ok, _ = p.soon("typeof chat !== 'undefined' && document.documentElement.classList.contains('remote') && !!S", 8)
+    check("a phone comes in with the link", ok, p.eval("location.href + ' ' + document.body.textContent.slice(0, 200)"))
+    b.sees("the phone by itself", "$('#settings-phone').textContent.includes('iPhone')", more="$('#settings-phone').textContent.slice(0, 400)")
+    a.chat("bread00001")
+    p.open("chat")
+    p.soon("chat.sessions.length > 3")
+    p.eval("openSession('bread00001')")
+    p.soon("live.shown === 'bread00001'")
+    a.say("Say it slowly 60")
+    p.sees("the message sent on the computer", MSGS + ".length === 4 && chat.busy && /word2/.test(%s)" % SAYS)
+    # The phone sleeps while the reply is written: its connections die without a word.
+    p.eval("LIVE.rest = 200")
+    p.call("Network.enable")
+    p.hide()
+    p.soon("document.hidden && live.resting && !live.es", 4)
+    check("a sleeping phone holds no connection", p.eval("document.hidden && !live.es"), p.eval("[document.hidden, live.resting, !!live.es]"))
+    c.api("PATCH", "/api/sessions/bread00001", {"title": "Bread and butter"})
+    time.sleep(1)
+    p.show()
+    p.sees("the new name as it wakes", "$('#chat-title').textContent === 'Bread and butter'")
+    p.sees("the reply where it is now", "chat.busy && /word2\\d/.test(%s)" % SAYS)
+    p.sees("the reply's end", "!chat.busy && /and done/.test(%s)" % SAYS, 9)
+    check("a phone's page holds one connection of its own", p.eval("!!live.es && live.ok"))
+    return p
+
+
+def part_rest(c, a, b, phone):
+    """A window nobody can see lets go of all but one quiet connection, and is caught up as it's seen."""
+    a.open("chat")
+    b.chat("bread00001")
+    n = b.eval("%s.length" % MSGS)
+    b.eval("LIVE.rest = 300")
+    b.hide()
+    ok, _ = b.soon("document.hidden && live.resting && live.ok", 4)
+    check("a window nobody can see rests", ok, b.eval("[document.hidden, live.resting, live.ok]"))
+    b.eval("window.__asked = 0; { const f = window.fetch; window.fetch = (...x) => { window.__asked++; return f(...x); }; }")
+    c.api("PATCH", "/api/sessions/knots00001", {"title": "Knots and bends"})
+    a.chat("bread00001")
+    a.say("One more, please")
+    a.soon("!chat.busy && /One more/.test(%s)" % SAYS, 5)
+    c.api("POST", "/api/settings", {"max_model_gb": 14})
+    time.sleep(0.8)
+    check("a window at rest asks for nothing", b.eval("window.__asked === 0 && %s.length === %d" % (MSGS, n)), b.eval("window.__asked"))
+    b.show()
+    b.sees("the chat as it is now", "%s.length === %d && /One more/.test(%s)" % (MSGS, n + 2, SAYS), more="[%s.length, live.ok, live.resting]" % MSGS)
+    b.sees("the list as it is now", ROW % "knots00001" + ".textContent.includes('Knots and bends')")
+    b.sees("the settings as they are now", "S.settings.max_model_gb === 14")
+
+
+def part_again(c, a, b, phone, one):
+    """The program dies and is started again, as its window program does."""
+    for w in (a, b):
+        w.eval("sessionStorage.removeItem('test-gone')")
+    a.chat("bread00001")
+    b.chat("bread00001")
+    a.say("Say it slowly 80")
+    b.soon("chat.busy && /word4/.test(%s)" % SAYS)
+    c.kill()
+    time.sleep(1)
+    c.start(one)
+    for w in (a, b):
+        w.sees("that the reply was cut off by it", "!chat.busy && /interrupted/i.test(%s.at(-1).textContent)" % MSGS, 8, "[!!chat.busy, live.ok, %s.at(-1).textContent.slice(0, 200)]" % MSGS)
+    c.api("PATCH", "/api/sessions/older00001", {"title": "After the crash"})
+    b.sees("what changes after it", ROW % "older00001" + ".textContent.includes('After the crash')", 4)
+    for w in (a, b):
+        w.keeps("quiet about it", "!sessionStorage.getItem('test-gone') && $('#gone').hidden")
+
+
+def part_newer(c, a, b, phone, one, two):
+    """A newer Chimera takes the program's place while a message is half typed."""
+    for w in (a, b):
+        w.eval("sessionStorage.removeItem('test-gone'); LIVE.calm = 700")
+    a.chat("tides00001")
+    n = a.eval(MSGS + ".length")
+    a.eval("$('#messages').scrollTop = 120")
+    a.eval("%s[3].querySelector('[data-code-act=edit]').click()" % MSGS)
+    a.soon("!!$('.code.editing .ce-input')")
+    a.eval("(() => { const t = $('.ce-input'); t.focus(); t.setSelectionRange(0, 0); })()")
+    a.type("# not saved yet\n")
+    a.click("#prompt")
+    a.type("half a message, with /can")
+    a.eval("$('#prompt').setSelectionRange(5, 9); $('#messages').scrollTop = 120")
+    y = a.eval("%s[1].getBoundingClientRect().top" % MSGS)
+    a.eval("window.__old = 1")
+    # The other one is in the middle of something a new page would lose: it waits.
+    b.chat("knots00001")
+    b.eval("window.__old = 1")
+    b.click('[data-chat-menu="knots00001"]')
+    b.eval("[...document.querySelectorAll('#menu button')].find((x) => x.textContent.trim() === 'Rename').click()")
+    b.type("Half")
+    c.quit("update")
+    time.sleep(1.2)
+    c.start(two)
+    a.sees("the newer page", "!window.__old && $('meta[name=chimera-build]').content === '2026-12-02T10:00:00Z' && !!S", 8, "[window.__old, live.newer, liveInTheWay(), liveCalm(), live.ok]")
+    a.sees("the chat it had open", "chat.current === 'tides00001' && %s.length === %d" % (MSGS, n), 4, "[chat.current, %s.length]" % MSGS)
+    a.sees("the code it hadn't saved", "$('.code.editing') && $('.ce-input').value.startsWith('# not saved yet')", 4)
+    a.sees("the message half typed, and the caret in it", "$('#prompt').value === 'half a message, with /can' && $('#prompt').selectionStart === 5 && $('#prompt').selectionEnd === 9 && document.activeElement.id === 'prompt'", 3,
+           "[$('#prompt').value, $('#prompt').selectionStart, document.activeElement.id]")
+    a.sees("the place it was at", "Math.abs(%s[1].getBoundingClientRect().top - %f) < 3" % (MSGS, y), 3, "[%s[1].getBoundingClientRect().top, %f, $('#messages').scrollTop]" % (MSGS, y))
+    a.keeps("quiet about it", "!sessionStorage.getItem('test-gone')")
+    check("nothing asked whether to leave the page", "beforeunload" not in a.asked)
+    b.sees("that there's a newer one", "live.newer === '2026-12-02T10:00:00Z'", 6)
+    b.keeps("the title half typed", "window.__old === 1 && $('.rename').value === 'Half'")
+    b.type(" hitch")
+    b.key("Enter")
+    b.sees("the newer page once it's saved", "!window.__old && !!S && %s && %s.textContent.includes('Half hitch')" % ((ROW % "knots00001",) * 2), 8, "[window.__old, liveInTheWay(), liveCalm()]")
+    b.sees("the chat it had open", "chat.current === 'knots00001'")
+    check("once only", a.eval("sessionStorage.getItem('chimera-live-for') === '2026-12-02T10:00:00Z' && !live.newer"))
+
+
+def build(work):
+    out = []
+    env = dict(os.environ, PATH=os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/go/bin")
+    for name, at in (("one", "2026-12-01T10:00:00Z"), ("two", "2026-12-02T10:00:00Z")):
+        out.append(os.path.join(work, "chimera-" + name))
+        subprocess.run(["go", "build", "-ldflags", "-X main.buildStamp=" + at, "-o", out[-1], "."], cwd=os.path.join(ROOT, "app"), env=env, check=True)
+    return out
+
+
+def main():
+    t0 = time.time()
+    work = tempfile.mkdtemp(prefix="chimera-live-")
+    c = browser = None
+    wanted = [p for p in os.environ.get("LIVE_PARTS", "").split(",") if p]
+    try:
+        one, two = [os.path.abspath(p) for p in sys.argv[1:3]] if len(sys.argv) > 2 else build(work)
+        port = free_ports(6)
+        c = Copy(work, port)
+        c.start(one)
+        c.api("POST", "/api/settings", {"auto_join": False})
+        c.api("POST", "/api/network/host", {"enabled": True, "owner": "Alex", "device_name": "Test Mac", "name": "Friends"})
+        browser = Browser(work, port + 4)
+        home = "http://127.0.0.1:%d/" % port
+        windows = [Window(browser, n, home) for n in ("A", "B")]
+        phones = []
+
+        def phone(url):
+            ctx = browser.call("Target.createBrowserContext")["browserContextId"]
+            p = Window(browser, "The phone", "about:blank", ctx, (390, 844), mobile=True)
+            p.call("Network.setUserAgentOverride", {"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"})
+            p.goto(url)
+            phones.append(p)
+            return p
+        for w in windows:
+            w.until("!!S && !!S.network.joined", 15)
+        parts = [("list", part_list), ("chat", part_chat), ("deleted", part_deleted), ("outside", part_outside), ("library", part_library), ("settings", part_settings), ("phone", part_phone),
+                 ("rest", part_rest), ("again", part_again), ("newer", part_newer)]
+        for name, run in parts:
+            if wanted and not any(name.startswith(w) for w in wanted):
+                continue
+            t = time.time()
+            print(name, flush=True)
+            for w in windows:  # a part that broke off leaves nothing to the next
+                w.eval("$('#prompt').value = ''; closeMenu()")
+            try:
+                run(c, *windows, phone, *{"again": (one,), "newer": (one, two)}.get(name, ()))
+            except Exception as e:  # the parts after it run all the same
+                check("%s went to its end" % name, False, "".join(traceback.format_exception(e))[-1500:])
+            if os.environ.get("LIVE_SLOW"):
+                print("  %.1f s" % (time.time() - t), flush=True)
+        for w in windows + phones:
+            check("%s had no page errors" % w.name, not w.errors, "\n         ".join(w.errors[:5]))
+        with open(os.path.join(work, "chimera.out")) as f:
+            check("the program didn't crash", "panic:" not in f.read())
+    finally:
+        if browser:
+            browser.close()
+        if c:
+            c.close()
+        if os.environ.get("LIVE_KEEP"):
+            print("kept:", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+    slowest = sorted(times, reverse=True)[:3]
+    print("%d of %d checks passed in %.0f s; the slowest to show: %s" % (checks - failed, checks, time.time() - t0, "; ".join("%s, %.1f s" % (w, t) for t, w in slowest)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
