@@ -721,7 +721,7 @@ def part_unsent(c, a, b, phone):
         check("both are in the chat, each with its reply", len(got) == 6 and got[2].startswith("The first") and got[4] == "The second", got)
     # The connection breaks when the message has arrived and Chimera's answer hasn't come back.
     b.chat("older00008")
-    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { const p = window.__fetch(u, o); if (u !== '/api/chat') return p; p.catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
+    b.eval("window.__fetch = window.fetch; window.fetch = (u, o) => { if (u !== '/api/chat') return window.__fetch(u, o); window.__fetch(u, { ...o, signal: undefined }).catch(() => {}); return Promise.reject(new TypeError('gone')); }; 0")
     b.say("It got there")
     b.sees("the reply to it", "!chat.busy && /answer to: It got there/.test(%s)" % SAYS, 6, SAYS)
     b.eval("window.fetch = window.__fetch; 0")
