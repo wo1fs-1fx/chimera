@@ -677,15 +677,16 @@ func TestAHiddenChromeEndsWithChimera(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.stop()
-	if h.watch == nil || h.pipe == nil {
+	if h.watch == nil {
 		t.Fatal("no watchdog for Chrome")
 	}
-	h.pipe.Close() // as when Chimera is killed
+	h.watch.pipe.Close() // as when Chimera is killed
 	select {
 	case <-h.exited:
 	case <-time.After(15 * time.Second):
 		t.Fatal("Chrome kept running after Chimera ended")
 	}
+	waitFor(t, "its profile to go with it", func() bool { return !fileExists(h.profile) })
 	if err := syscall.Kill(-h.cmd.Process.Pid, 0); err == nil {
 		time.Sleep(time.Second) // its helpers go with the group
 		if err := syscall.Kill(-h.cmd.Process.Pid, 0); err == nil {

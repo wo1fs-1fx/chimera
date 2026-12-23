@@ -1470,6 +1470,7 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 		return
 	case <-timer.C:
 	case <-r.Context().Done():
+	case <-h.stop: // the hub stops: it doesn't wait for this
 	}
 	h.mu.Lock()
 	if h.waiters[d.ID] == wt {
@@ -1936,6 +1937,8 @@ func (h *Hub) handleEvents(w http.ResponseWriter, r *http.Request, d *hubDevice)
 			fmt.Fprint(w, ": ping\n\n")
 			fl.Flush()
 		case <-r.Context().Done():
+			return
+		case <-h.stop:
 			return
 		}
 	}

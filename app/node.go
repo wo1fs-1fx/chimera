@@ -60,6 +60,7 @@ type Node struct {
 	beatNow chan struct{}
 	stirred chan struct{} // something here changed: the hub may want to hear it (pace.go)
 	paused  nudge         // and so may the lending loop, while it's paused
+	freeing int           // models let go after lending, under way (quitting.go)
 	around  surroundings  // this computer's addresses, as its heartbeats last saw them
 	beats   beats         // what it told the hub last, and what it was told (beat.go)
 }
@@ -659,7 +660,7 @@ func (n *Node) Disconnect(mode string) {
 	n.app.notify()
 	signal1(n.beatNow)
 	signal1(n.wake)
-	go n.freeMemory()
+	n.freeSoon() // quitting.go
 }
 
 func (n *Node) finishDrain() {
@@ -675,7 +676,7 @@ func (n *Node) finishDrain() {
 	n.app.noteRunning()
 	n.app.notify()
 	signal1(n.beatNow)
-	go n.freeMemory()
+	n.freeSoon()
 }
 
 func (n *Node) freeMemory() {

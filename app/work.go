@@ -116,7 +116,11 @@ func (a *App) inTheWay() []workItem {
 	if n := a.edit3d.View().Open; n > 0 {
 		add("a 3D model is open for editing")
 	}
-	return append(out, a.underWayNow()...)
+	out = append(out, a.underWayNow()...)
+	if len(out) == 0 && chromesAtWork() > 0 { // what they're for is named above, all but a skill's test
+		add("a page is being checked")
+	}
+	return out
 }
 
 // inChat is `in "<the chat's title>"`, or nothing for a chat that can't be read.
