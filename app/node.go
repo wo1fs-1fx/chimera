@@ -433,6 +433,7 @@ func (n *Node) tell(cfg Config, c *HubClient, hb heartbeatReq) {
 	changed := n.hubOK != wasOK || n.hubErr != wasErr || n.snap != wasSnap
 	if n.hubOK != wasOK {
 		n.app.hubWatch.give()
+		signal1(n.wake) // the lending loop, which waits longer and longer for a hub that doesn't answer
 	}
 	n.mu.Unlock()
 	if err == nil {
@@ -763,6 +764,10 @@ func (n *Node) lendLoop() {
 			n.waitChange() // pace.go
 			continue
 		}
+		if !n.app.ollama.CanRun() && !n.lendsEngines() { // it answers but can't run models: the hub knows, and gives no work
+			n.waitChange()
+			continue
+		}
 		if len(n.lentModels()) == 0 {
 			n.setPaused(n.nothingToLend())
 			n.waitChange()
@@ -782,7 +787,9 @@ func (n *Node) lendLoop() {
 		n.mu.Lock()
 		n.pollCancel = cancel
 		n.mu.Unlock()
+		asked := time.Now()
 		a, err := c.Poll(ctx, 25)
+		calledOff := errors.Is(ctx.Err(), context.Canceled) // by a pause or Disconnect; after the next line it always says so
 		cancel()
 		n.mu.Lock()
 		n.pollCancel = nil
@@ -797,7 +804,7 @@ func (n *Node) lendLoop() {
 			continue
 		}
 		if err != nil {
-			if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
+			if calledOff {
 				continue
 			}
 			var ae *apiError
@@ -810,9 +817,14 @@ func (n *Node) lendLoop() {
 			}
 			continue
 		}
+		if backoff > time.Second { // it answers again: a hub that was started again hasn't heard what's lent here
+			signal1(n.beatNow)
+		}
 		backoff = time.Second
 		if a != nil {
 			n.runStep(c, a)
+		} else if time.Since(asked) < time.Second {
+			n.waitWake(time.Second) // an older hub that has no use for this computer yet says so at once
 		}
 	}
 }

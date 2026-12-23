@@ -1429,11 +1429,20 @@ func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 	wait := clampInt(atoiDefault(r.URL.Query().Get("wait"), 25), 0, 30)
 	h.mu.Lock()
-	d.lastSeen = time.Now()
-	d.online = true
-	d.lending = true
+	if !d.lastSeen.IsZero() { // else this hub was just started, and its heartbeat is yet to say what it lends
+		d.lastSeen = time.Now()
+		d.online = true
+		d.lending = true
+	}
 	if !h.readyLocked(d) {
 		h.mu.Unlock()
+		// There's nothing for it until its heartbeat comes, or a step the hub still counts there is given up.
+		// An older build that's told so at once asks again at once, thousands of times a second.
+		select {
+		case <-time.After(time.Duration(min(wait, 1)) * time.Second):
+		case <-r.Context().Done():
+		case <-h.stop:
+		}
 		w.WriteHeader(204)
 		return
 	}
