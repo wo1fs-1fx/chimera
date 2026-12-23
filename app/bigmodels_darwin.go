@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"log"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -29,6 +30,17 @@ func smallFilesOnly(path string) bool {
 		name = append(name, byte(c))
 	}
 	return string(name) == "msdos"
+}
+
+// canWrite says whether files can be put in a folder.
+func canWrite(dir string) bool { return syscall.Access(dir, 2) == nil }
+
+// onDrive is the room a file takes on its drive: one that's on its way has holes.
+func onDrive(st os.FileInfo) int64 {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return s.Blocks * 512
+	}
+	return st.Size()
 }
 
 // noBackup keeps a folder out of Time Machine: a model can be downloaded again, and each would be copied whole.

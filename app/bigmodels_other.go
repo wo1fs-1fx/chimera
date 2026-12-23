@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"runtime"
 	"syscall"
 )
@@ -16,8 +17,13 @@ func driveFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
-// smallFilesOnly: other drives than the computer's own are offered on a Mac only (bigmodels_get.go).
+// Other drives than the computer's own are offered on a Mac only (bigmodels_places.go), so nothing needs to know
+// this of one.
 func smallFilesOnly(string) bool { return false }
+func canWrite(string) bool       { return true }
+
+// onDrive is the room a file takes on its drive.
+func onDrive(st os.FileInfo) int64 { return st.Size() }
 
 // noBackup keeps a folder out of the backups: only a Mac's Time Machine takes everything by itself.
 var noBackup = func(string) {}

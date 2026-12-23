@@ -24,7 +24,6 @@ type bigOffer struct {
 	// Same are pieces of a name, small letters and figures only, by which an engine the person set up
 	// themselves is known as the same model.
 	Same        []string   `json:"same"`
-	ParamsB     float64    `json:"params_b"`
 	About       string     `json:"about"` // what it's good for
 	Licence     string     `json:"licence"`
 	LicenceNote string     `json:"licence_note"` // what one that isn't a plain open one asks
@@ -33,19 +32,27 @@ type bigOffer struct {
 
 // bigBuild is the model's files for some computers: a smaller build where there's less memory.
 type bigBuild struct {
-	Build     string        `json:"build"`
-	UnderGB   float64       `json:"under_gb"` // for computers with less memory than this
-	FromGB    float64       `json:"from_gb"`  // or with this much or more
-	Context   int           `json:"context"`  // the longest window it was made for
-	KVKB      float64       `json:"kv_kb"`    // what a token of a chat takes of the memory
-	Thinking  []string      `json:"thinking"`
-	Start     string        `json:"start"` // the level it starts with
-	Experts   int           `json:"experts"`
-	Uses      int           `json:"uses"`
-	AlwaysGB  float64       `json:"always_gb"`
-	ExpertsGB float64       `json:"experts_gb"`
-	TablesGB  float64       `json:"tables_gb"`
-	Files     []bigFileSpec `json:"files"`
+	Build   string  `json:"build"`
+	UnderGB float64 `json:"under_gb"` // for computers with less memory than this
+	FromGB  float64 `json:"from_gb"`  // or with this much or more
+	bigTraits
+	Files []bigFileSpec `json:"files"`
+}
+
+// bigTraits is what running a model goes by. A model that's here keeps its own (bigModel): the list may have
+// another build of it by then.
+type bigTraits struct {
+	ParamsB   float64  `json:"params_b,omitempty"`
+	Context   int      `json:"context,omitempty"` // the longest window it was made for
+	KVKB      float64  `json:"kv_kb,omitempty"`   // what a token of a chat takes of the memory (0: nobody measured it)
+	Thinking  []string `json:"thinking,omitempty"`
+	Start     string   `json:"start,omitempty"` // the level it starts with
+	Experts   int      `json:"experts,omitempty"`
+	Uses      int      `json:"uses,omitempty"`
+	AlwaysGB  float64  `json:"always_gb"`
+	ExpertsGB float64  `json:"experts_gb"`
+	TablesGB  float64  `json:"tables_gb,omitempty"`
+	TokenGB   float64  `json:"token_gb,omitempty"` // what a token uses of the experts, where their number isn't known
 }
 
 // bigFileSpec is one file of a build. Role is model (its parts, the first one first), table (a lookup table,
@@ -106,8 +113,12 @@ func (o bigOffer) build(name string) (bigBuild, bool) {
 	return bigBuild{}, false
 }
 
-func (b bigBuild) size() bigSize {
-	return bigSize{Always: b.AlwaysGB, Experts: b.ExpertsGB, Token: b.ExpertsGB * float64(b.Uses) / float64(b.Experts), Of: b.Experts, Use: b.Uses}
+func (t bigTraits) size() bigSize {
+	s := bigSize{Always: t.AlwaysGB, Experts: t.ExpertsGB, Token: t.TokenGB, Of: t.Experts, Use: t.Uses}
+	if t.Experts > 0 {
+		s.Token = t.ExpertsGB * float64(t.Uses) / float64(t.Experts)
+	}
+	return s
 }
 
 // bytes is what the build takes on a drive.
@@ -116,15 +127,6 @@ func (b bigBuild) bytes() (n int64) {
 		n += f.Size
 	}
 	return n
-}
-
-func (b bigBuild) sees() bool {
-	for _, f := range b.Files {
-		if f.Role == "projector" {
-			return true
-		}
-	}
-	return false
 }
 
 // lettersOf is a name in small letters and figures only, by which two of them are held against each other:

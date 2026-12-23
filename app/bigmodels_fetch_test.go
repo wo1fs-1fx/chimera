@@ -90,7 +90,7 @@ func newBigHub(t *testing.T) *bigHub {
 			<-r.Context().Done()
 			return
 		}
-		crawls, wrong := h.crawl.Add(-1) >= 0, h.wrong.Add(-1) >= 0
+		crawls, wrong := h.crawl.Add(-1) >= 0, to-from > 64 && h.wrong.Add(-1) >= 0 // not the look at whether it's there
 		body, sent := b[from:to], 0
 		if wrong {
 			body = bytes.Clone(body)

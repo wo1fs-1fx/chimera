@@ -50,8 +50,6 @@ type HelpItem struct {
 type CatalogView struct {
 	Items []CatalogItem       `json:"items"`
 	Roles []map[string]string `json:"roles"`
-	// Builds are models' files for an engine rather than Ollama, set up by hand (catalog.go's engineBuilds).
-	Builds []EngineBuild `json:"builds"`
 }
 
 type DeviceSelf struct {
@@ -118,6 +116,10 @@ type UIState struct {
 	CableJob *CableJob `json:"cable_job,omitempty"`
 	// The picture and 3D tools game assets are made with, and their installs (asset_tools.go).
 	AssetTools []AssetToolView `json:"asset_tools"`
+	// Models bigger than this computer's memory, run from its drive: the cards, and those that are here or on their
+	// way (bigmodels_view.go).
+	BigModels BigModelsView `json:"big_models"`
+	BigRows   []BigRow      `json:"big_rows"`
 	// Your memory: how many entries a new chat starts with, and what they add to it
 	// (tokens). The entries themselves come from GET /api/memory (memory.go).
 	MemoryEntries int    `json:"memory_entries"`
@@ -190,6 +192,8 @@ func (a *App) buildState() UIState {
 		DriveJob:   a.drives.Job(),
 		CableJob:   a.cable.Job(),
 		AssetTools: a.assetTools.Views(),
+		BigModels:  a.bigs.View(),
+		BigRows:    a.bigs.Rows(),
 		Edit3D:     a.edit3d.View(),
 	}
 	if f := a.memory.Get(); !f.Updated.IsZero() {
@@ -209,8 +213,7 @@ func (a *App) buildState() UIState {
 		s.AttachTools.Describe = m.Name
 	}
 	items, best := a.catalogFor()
-	usable, _ := usableMemory(a.sysInfo())
-	s.Catalog = CatalogView{Items: items, Roles: rolesSorted(best), Builds: engineBuildsFor(usable)}
+	s.Catalog = CatalogView{Items: items, Roles: rolesSorted(best)}
 	if s.Settings.Unshared == nil {
 		s.Settings.Unshared = []string{}
 	}

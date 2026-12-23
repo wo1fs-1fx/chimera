@@ -4,7 +4,6 @@
     "name": "Qwen 3.8 Flash Next",
     "released": "2026-08-26",
     "same": ["qwen38flashnext"],
-    "params_b": 125,
     "about": "Writes code, games and long answers, and sees your pictures.",
     "licence": "Qwen Community License 1.0",
     "licence_note": "Free to use, also at work. A business that sells access to models, or an AI coding or office assistant, needs Qwen's permission.",
@@ -12,6 +11,7 @@
       {
         "build": "small",
         "under_gb": 96,
+        "params_b": 125,
         "context": 262144,
         "kv_kb": 31,
         "thinking": ["off", "low", "medium", "high"],
@@ -31,6 +31,7 @@
       {
         "build": "big",
         "from_gb": 96,
+        "params_b": 125,
         "context": 262144,
         "kv_kb": 31,
         "thinking": ["off", "low", "medium", "xhigh"],
@@ -55,12 +56,12 @@
     "name": "Qwen 4 35B",
     "released": "2026-12-04",
     "same": ["qwen435b"],
-    "params_b": 35,
     "about": "Quick, sees your pictures, and runs even with 16 GB of memory; weaker than the others at hard work.",
     "licence": "Apache 2.0",
     "builds": [
       {
         "build": "one",
+        "params_b": 35,
         "context": 1048576,
         "kv_kb": 22,
         "thinking": ["off", "low", "high", "xhigh"],
@@ -113,13 +114,13 @@
     "name": "Mistral 5 Nano",
     "released": "2026-12-16",
     "same": ["mistral5nano", "nemochonknano"],
-    "params_b": 95,
     "about": "Reads pictures and long texts, and always thinks before it answers; an early version.",
     "licence": "Mistral 5 Ecosystem Open-Weight License",
     "licence_note": "Free to use. A company that sells access to models, or earns over 1 billion dollars a year, needs Mistral's permission.",
     "builds": [
       {
         "build": "one",
+        "params_b": 95,
         "context": 1048576,
         "kv_kb": 11,
         "thinking": ["low", "high", "max"],

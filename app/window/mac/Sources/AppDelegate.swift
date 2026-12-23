@@ -380,8 +380,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         guard let window = main.window, window.attachedSheet == nil else { return answer("") }
         let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
+        panel.canChooseFiles = said.file ?? false // a model's file: "Choose a file…"
+        panel.canChooseDirectories = !panel.canChooseFiles
         panel.canCreateDirectories = true
         panel.message = said.text ?? ""
         panel.prompt = "Choose"

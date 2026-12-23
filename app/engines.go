@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,6 +117,9 @@ type EngineSpec struct {
 
 	// Ollama: not an engine but a model in this computer's Ollama, in a chat with tools (ollama_tools.go).
 	Ollama *ollamaChatRun `json:"-"`
+
+	// Installed: one of the big models a person got with a click (bigmodels.go), never from engines.json.
+	Installed bool `json:"-"`
 }
 
 // engineSetting is what the person changed for an engine in Chimera, kept in
@@ -268,6 +272,7 @@ func (s EngineSpec) visionPath() (string, string) {
 	if !filepath.IsAbs(s.Vision) || !strings.EqualFold(filepath.Ext(s.Vision), ".gguf") {
 		return "", "its vision projector in engines.json has to be a full path to a .gguf file"
 	}
+	s.Vision = s.visionNow()
 	st, err := os.Stat(s.Vision)
 	switch {
 	case err != nil:
@@ -276,6 +281,25 @@ func (s EngineSpec) visionPath() (string, string) {
 		return "", "its vision projector, " + s.Vision + ", isn't a file"
 	}
 	return s.Vision, ""
+}
+
+// visionNow is the projector beside the model file it loads now, for one of Chimera's own that was copied to another
+// drive with all its files (bigmodels.go); else the one it was given.
+func (s EngineSpec) visionNow() string {
+	if p, _ := s.modelPath(); s.Installed && s.Vision != "" && p != "" {
+		if at := filepath.Join(filepath.Dir(p), filepath.Base(s.Vision)); fileExists(at) {
+			return at
+		}
+	}
+	return s.Vision
+}
+
+// notThere says that an engine's model isn't where it should be.
+func (s EngineSpec) notThere(want string) string {
+	if mt := bigMountOf(want); s.Installed && mt != "" && !bigMounted(mt) {
+		return s.Name + " is on " + bigDriveName(mt) + ", which isn't plugged in"
+	}
+	return "can't find the model at " + want + " (is the drive plugged in?)"
 }
 
 // visionEnv is what its server's environment gets for a projector: nothing without one.
@@ -455,6 +479,7 @@ type EngineManager struct {
 	fileSpecs []EngineSpec // engines.json's, as written (specs adds the cable pairs)
 	loaded    bool
 	pairsVer  int // the cable pairs' version the list was made with
+	bigsVer   int // and the big models' (bigmodels.go)
 	loadErr   string
 	modTime   time.Time
 	setsTime  time.Time
@@ -502,12 +527,14 @@ func NewEngineManager(app *App, dataDir string) *EngineManager {
 
 // reloadLocked rereads engines.json and engine-settings.json when either changed,
 // so edits apply without a restart, and makes the list again when the cable pairs set
-// up here changed (cable_pair.go: each pair is an engine too).
+// up here changed (cable_pair.go: each pair is an engine too), or the big models that
+// are here (bigmodels.go: so is each of those).
 func (m *EngineManager) reloadLocked() {
 	pv := 0
 	if m.app != nil && m.app.cable != nil {
 		pv = m.app.cable.version()
 	}
+	bv := m.app.bigsOf().version()
 	var modTime, setsTime time.Time
 	st, statErr := os.Stat(m.path)
 	if statErr == nil {
@@ -516,7 +543,7 @@ func (m *EngineManager) reloadLocked() {
 	if ss, err := os.Stat(m.sets); err == nil {
 		setsTime = ss.ModTime()
 	}
-	if m.loaded && modTime.Equal(m.modTime) && setsTime.Equal(m.setsTime) && pv == m.pairsVer {
+	if m.loaded && modTime.Equal(m.modTime) && setsTime.Equal(m.setsTime) && pv == m.pairsVer && bv == m.bigsVer {
 		return
 	}
 	if !modTime.Equal(m.modTime) || !m.loaded {
@@ -537,7 +564,7 @@ func (m *EngineManager) reloadLocked() {
 			}
 		}
 	}
-	m.loaded, m.modTime, m.setsTime, m.pairsVer = true, modTime, setsTime, pv
+	m.loaded, m.modTime, m.setsTime, m.pairsVer, m.bigsVer = true, modTime, setsTime, pv, bv
 	m.settings = map[string]engineSetting{}
 	if b, err := os.ReadFile(m.sets); err == nil {
 		_ = json.Unmarshal(b, &m.settings)
@@ -545,6 +572,11 @@ func (m *EngineManager) reloadLocked() {
 	specs := append([]EngineSpec(nil), m.fileSpecs...)
 	if m.app != nil && m.app.cable != nil {
 		specs = append(specs, m.app.cable.engineSpecs()...)
+	}
+	for _, s := range m.app.bigsOf().engineSpecs() { // engines.json's word counts where both have an id
+		if !slices.ContainsFunc(specs, func(o EngineSpec) bool { return o.ID == s.ID }) {
+			specs = append(specs, s)
+		}
 	}
 	m.specs = nil
 	seen := map[string]bool{}
@@ -700,7 +732,7 @@ func (m *EngineManager) Views() []EngineView {
 		v.Family = familyKey(s)
 		if e.status == "stopped" || e.status == "error" {
 			if p, want := s.modelPath(); p == "" && want != "" {
-				v.Status, v.Error = "missing", "Can't find the model at "+want+" (is the drive plugged in?)"
+				v.Status, v.Error = "missing", capFirst(s.notThere(want))
 			} else {
 				v.ModelPath = p
 			}
@@ -2229,6 +2261,18 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			status(s)
 		}
 	}
+	m.app.bigsOf().stepAside() // a measuring for a big model, if one is under way
+	if spec.Installed {
+		if portBusy(spec.Port) { // whatever that is, it isn't this one's server: only Chimera starts it
+			spec.Port = m.app.bigs.newPort(spec.ID)
+			m.mu.Lock()
+			e.spec.Port = spec.Port
+			m.mu.Unlock()
+		}
+		if err := m.app.bigs.programReady(ctx, say); err != nil {
+			return err
+		}
+	}
 	if portBusy(spec.Port) {
 		// Something already answers there: use it if it's a healthy server, but it isn't ours to stop.
 		if m.health(ctx, spec.Port) {
@@ -2261,7 +2305,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 	}
 	model, want := spec.modelPath()
 	if model == "" && want != "" {
-		return fmt.Errorf("can't find the model at %s (is the drive plugged in?)", want)
+		return errors.New(spec.notThere(want))
 	}
 	argv := spec.argv(model)
 	if _, err := exec.LookPath(argv[0]); err != nil {
@@ -2321,6 +2365,9 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		say("Making room: unloading Ollama's idle models…")
 		m.app.unloadIdleOllama(ctx)
 	}
+	if spec.Installed {
+		m.app.bigs.measureFirst(ctx, model, say)
+	}
 	if ctx.Err() != nil { // called off before its server started
 		return ctx.Err()
 	}
@@ -2344,6 +2391,8 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 		where = filepath.Dir(model)
 		if strings.HasPrefix(model, "/Volumes/") {
 			where = strings.SplitN(strings.TrimPrefix(model, "/Volumes/"), "/", 2)[0]
+		} else if spec.Installed {
+			where = "this computer's drive"
 		}
 	}
 	from := " from " + where
@@ -3453,7 +3502,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			if e.cmd != nil && !e.external && e.status == "ready" && e.ctx != 0 && e.ctx != want {
 				was = e.ctx
 			}
-			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.Vision
+			noProj := run.Sees && run.Pictures != nil && e.cmd != nil && !e.external && e.status == "ready" && spec.Vision != "" && e.proj != spec.visionNow()
 			m.mu.Unlock()
 			again := false
 			if was == 0 && noProj {
@@ -4208,6 +4257,11 @@ type engineCall struct {
 func (m *EngineManager) ask(ctx context.Context, e *engine, spec EngineSpec, body map[string]any, tools, adopted bool, status func(string), emit func(genEvent), complete func(engineCall)) (enginePart, *genEvent) {
 	if spec.Ollama != nil {
 		return m.askOllama(ctx, spec, body, status, emit)
+	}
+	if spec.Installed { // it may have got another port as it started (launch)
+		m.mu.Lock()
+		spec.Port = e.spec.Port
+		m.mu.Unlock()
 	}
 	var part enginePart
 	b, _ := json.Marshal(body)
