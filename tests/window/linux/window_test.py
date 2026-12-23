@@ -1385,7 +1385,7 @@ def it_ends_with_the_browser_when_nothing_helps(s):
         yield s.there
         assert s.view._values["settings"]._values["hardware-acceleration-policy"] == s.W().HardwareAccelerationPolicy.NEVER
         if s.gtk == "3":
-            assert s.view._values["web-context"].sandbox is False
+            assert s.view._values["web-context"].sandbox is True, "the graphics are given up, the pages' sandbox isn't"
         for button in ("Try Again", "Open in the Browser"):
             for _ in range(3):
                 s.view.crash()

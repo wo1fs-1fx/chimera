@@ -640,7 +640,7 @@ class Kit:
     def start_web(self, data, boxed, level, inspect, version, on_download):
         """What every page here shares: storage in the data folder, a sandbox, the settings."""
         WebKit = self.WebKit
-        self.boxed = self.four or boxed and level < NO_CARD
+        self.boxed = self.four or boxed  # (also when the page keeps stopping: a page in a chat may be why)
         keep, cache = os.path.join(data, "window", "web"), os.path.join(data, "window", "cache")
         self.session = None
         if self.four:
