@@ -75,7 +75,7 @@ SIZE_RES = [  # a size of the object, never any number with a unit ("a 35 mm cam
 SAYS = {
     "form": r"\b(cad|flat|feature[- ]tree|one solid|single solid|machined|machine part|solid part)\b",
     "joints": r"\b(joints?|hinge[sd]?|hinged|articulated|moving parts?|movable|moveable|moves?|opens?|opening|open and close|slides?|sliding|spins?|spinning|rotat\w*|swivel\w*|pivot\w*)\b",
-    "tries": r"\b(tries|try \d|attempts?|\d+ times)\b",
+    "tries": r"\b(tries|try \d|(?:\d+|one) (?:try|times?)|attempts?)\b",
     "seed": r"\bseed\b",
 }
 
@@ -369,6 +369,15 @@ class Server:
         first = [l for l in bad if re.search(r"error loading model|invalid argument|couldn't bind", l, re.I)]
         return (first or bad[-1:] or lines[-1:] or ["(no log)"])[0].strip()[:300]
 
+    def broke(self):
+        """What became of it when a program stops coming in the middle."""
+        try:
+            code = self.proc.wait(3)
+        except subprocess.TimeoutExpired:
+            return "its server stopped answering"
+        bad = [l for l in self.tail(12000).splitlines() if re.search(r"error|failed|abort|memory|assert", l, re.I)]
+        return "its server ended%s" % (": " + self.why() if bad else " (killed)" if code < 0 else " (exit %d)" % code)
+
     def marker(self):
         """The text this server reads as a picture's place (its /props say; newer servers choose one at start)."""
         try:
@@ -417,7 +426,10 @@ class Server:
             late = time.time() > until
             if late:
                 break
-            chunk = r.read1(65536)
+            try:
+                chunk = r.read1(65536)
+            except (OSError, http.client.HTTPException):
+                chunk = b""
             if not chunk:
                 break
             buf += chunk
@@ -446,7 +458,7 @@ class Server:
                 last = time.time()
         c.close()
         if not final and not late:
-            raise RuntimeError("Dust stopped in the middle of the program: %s" % self.why())
+            raise RuntimeError("Dust stopped in the middle of the program: %s" % self.broke())
         t = final.get("timings") or {}
         return "".join(text), {"tokens": final.get("tokens_predicted") or tokens, "prompt_tokens": final.get("tokens_evaluated"),
                                "seconds": round(time.time() - t0, 1), "tok_s": t.get("predicted_per_second"), "late": late,

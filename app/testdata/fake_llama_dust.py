@@ -94,7 +94,7 @@ HEADER = {"task": {"generate"}, "lang": {"sand3d"}, "version": {"1.x.x"}, "form"
 def said(line):
     if CONF.get("log"):
         with open(CONF["log"], "a", encoding="utf-8") as f:
-            f.write(json.dumps(line) + "\n")
+            f.write(json.dumps(dict(line, at=time.time())) + "\n")
 
 
 def fail(words):
