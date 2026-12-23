@@ -450,7 +450,7 @@ func (m *docMaker) makeDocument(ext, content string) (d *madeDoc, err error) {
 	}()
 	if !m.marked { // as a model writes it: in a fence, perhaps, or as a web page
 		content = unwrapped(content)
-		if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePartRe.MatchString(content) {
+		if whole := wholePageRe.MatchString(content); whole && ext != ".pdf" || !whole && pagePart(content) {
 			content = htmlMarkdown(content) // what it says, in the document that's wanted
 		}
 	}

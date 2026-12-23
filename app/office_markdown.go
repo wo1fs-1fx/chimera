@@ -144,6 +144,9 @@ func markdownOf(src string) []mdPiece {
 			}
 		}
 	}
+	if mdBlockTagRe.MatchString(src) {
+		lines = tagsAsMarkdown(lines)
+	}
 	p := &mdParser{refs: map[string]string{}}
 	kept := lines[:0:0]
 	fence := ""
@@ -163,6 +166,52 @@ func markdownOf(src string) []mdPiece {
 	}
 	p.blocks(kept, 0)
 	return p.out
+}
+
+var mdBlockTagRe = regexp.MustCompile(`(?im)^ {0,3}<(h[1-6]|table)\b[^<>]*>`)
+
+// tagsAsMarkdown is Markdown whose headings and tables are written as a web page has them, <h1 align="center"> and
+// <table>, as many a README's are, with those as Markdown too.
+func tagsAsMarkdown(lines []string) []string {
+	out := lines[:0:0]
+	fence, open := "", false // a table that isn't closed: then none after it is either
+	for i := 0; i < len(lines); i++ {
+		if m := mdFenceRe.FindStringSubmatch(lines[i]); m != nil {
+			if fence == "" {
+				fence = m[2]
+			} else if strings.HasPrefix(m[2], fence) {
+				fence = ""
+			}
+		}
+		m := mdBlockTagRe.FindStringSubmatch(lines[i])
+		if m == nil || fence != "" {
+			out = append(out, lines[i])
+			continue
+		}
+		tag, end, deep := strings.ToLower(m[1]), -1, 0
+		most := min(len(lines), i+10) // a heading's few lines
+		if tag == "table" {
+			if most = len(lines); open {
+				most = 0
+			}
+		}
+		for k := i; k < most && end < 0; k++ {
+			l := strings.ToLower(lines[k])
+			if deep += strings.Count(l, "<"+tag) - strings.Count(l, "</"+tag); deep <= 0 {
+				end = k
+			}
+		}
+		if end < 0 {
+			open = open || tag == "table"
+			out = append(out, lines[i])
+			continue
+		}
+		out = append(out, "")
+		out = append(out, strings.Split(strings.TrimSpace(htmlMarkdown(strings.Join(lines[i:end+1], "\n"))), "\n")...)
+		out = append(out, "")
+		i = end
+	}
+	return out
 }
 
 type mdParser struct {

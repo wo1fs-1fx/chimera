@@ -32,6 +32,16 @@ var (
 	pdfPageRe   = regexp.MustCompile(`/Type\s*/Page\b`)
 )
 
+var (
+	pageOnlyRe = regexp.MustCompile(`(?i)<(?:ul|ol|li|section|article|main|body)\b`)
+	pageRawRe  = regexp.MustCompile(`(?is)<(?:pre|code|script|style)\b.*?</(?:pre|code|script|style)\s*>`)
+)
+
+// pagePart says whether words are a piece of a web page, and not Markdown with a few tags in front as a README has.
+func pagePart(s string) bool {
+	return pagePartRe.MatchString(s) && (pageOnlyRe.MatchString(s) || !plainMarksRe.MatchString(pageRawRe.ReplaceAllString(s, "")))
+}
+
 func (m *docMaker) pdfDocument(content string) (*madeDoc, error) {
 	if wholePageRe.MatchString(content) { // a web page, with what's in the chat's folder behind it
 		folder := m.near
