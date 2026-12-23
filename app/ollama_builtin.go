@@ -128,8 +128,7 @@ type ownServer struct {
 	cmd     *exec.Cmd
 	log     *os.File
 	started time.Time
-	watch   *exec.Cmd
-	pipe    *os.File
+	watch   *childWatch
 	exited  chan struct{} // closed once its end is recorded
 	up      bool          // it has answered
 	asked   bool          // its end was asked for
@@ -518,7 +517,7 @@ func (b *builtinOllama) run(ctx context.Context, rt ollamaRuntime) error {
 		logf.Close()
 		return fmt.Errorf("its program couldn't be run (%v)", err)
 	}
-	p.watch, p.pipe = startWatchdog(cmd.Process.Pid)
+	p.watch = startWatchdog(cmd, "")
 	b.mu.Lock()
 	b.proc = p
 	b.mu.Unlock()
@@ -610,12 +609,7 @@ func (b *builtinOllama) follow(p *ownServer) {
 	killGroup(p.cmd) // one that was killed leaves the programs its models ran in, with all their memory
 	p.log.Close()
 	b.mu.Lock()
-	if p.watch != nil && p.watch.Process != nil {
-		_ = p.watch.Process.Kill() // so it can't later stop a group whose number was given to another
-	}
-	if p.pipe != nil {
-		p.pipe.Close()
-	}
+	p.watch.stop() // so it can't later stop a group whose number was given to another
 	byItself := p.up && !p.asked
 	if b.proc == p {
 		b.proc = nil
