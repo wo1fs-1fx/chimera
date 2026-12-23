@@ -331,6 +331,12 @@ def the_page(start, base, url, work, bundle, old):
     again = wait('it again', lambda: a.run().get('pid') not in (pid, None) and a.run(), 15)
     check('is started again', again and again['port'] == base, again)
     check('and the page finds it', wait('the page', lambda: a.js("return $('#gone') ? $('#gone').hidden : null") is True, 20) is True)
+    a.ask('close')
+    pid = a.run()['pid']
+    end_now(pid)
+    wait('it again', lambda: a.run().get('pid') not in (pid, None), 15); wait('its word', lambda: get(base, '/api/work').get('hidden'), 3)
+    check('a window that was put away stays there', a.ask('windows')['shown'] is False and get(base, '/api/work').get('hidden') is True, (a.ask('windows')['shown'], get(base, '/api/work')))
+    a.ask('reopen')
 
     print_('Quitting')
     b = subprocess.run([bundle + '/Contents/MacOS/ChimeraApp', '--data-dir', a.data, '--ui-port', str(base)], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, env=made_up(a.home))
