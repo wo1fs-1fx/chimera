@@ -451,6 +451,7 @@ type toolSet struct {
 	lastSaved map[string]string
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
 	stays     bool           // the call just run began something that stays, were it stopped now (leftSome)
+	given     []Grant        // yeses to the call just run: one to a folder holds for all of its files there (past)
 	undoneFor string         // what undoMeant undid for the model in this reply, until it asks for that itself
 	made      []string       // files it made for the person, shown on the reply once it's done (engine_tools_made.go)
 	converts  map[string]int // convert_file's files one by one, by their endings: ".heic.jpg"
@@ -704,7 +705,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
-	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.stays = name, nil, false, "", false
+	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.stays, ts.given = name, nil, false, "", false, nil
 	if err := ts.openFolder(ctx); err != nil {
 		return err.Error(), "Couldn't open this chat's folder" + whyShown(err), true
 	}

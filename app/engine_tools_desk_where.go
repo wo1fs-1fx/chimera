@@ -745,6 +745,9 @@ func homeWord(rel string) string {
 func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error) {
 	change := w.kind == "change"
 	var given []Grant // yeses of this call
+	if w.ask == nil { // (one that gathers its yeses has none yet)
+		given = slices.Clone(ts.given)
+	}
 	said := ""
 	for range 6 { // a name matched, or a link followed, is looked at again as what it is
 		full = firmPath(full)
@@ -823,6 +826,12 @@ func (ts *toolSet) past(ctx context.Context, full string, w wants) (place, error
 			}
 			given, said = append(given, need), how
 			pl.said = how
+			if w.ask == nil {
+				ts.given = append(ts.given, need)
+			}
+		} else if said == "" { // with another file of this call
+			said = "allowed before"
+			pl.said = said
 		}
 		// A folder on the way may have become a link while the question was open: then it's another place.
 		if again, _ := realPath(real); firmPath(again) != real {

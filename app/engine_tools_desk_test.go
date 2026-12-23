@@ -754,6 +754,29 @@ func TestTheHomeFolderShowsOnlyNames(t *testing.T) {
 	}
 }
 
+// A yes to a folder holds for every file a call takes from there: a document with three pictures of one folder asks
+// about it once. The next call asks again.
+func TestAYesHoldsForAllOfACallsFiles(t *testing.T) {
+	b := newDeskBench(t)
+	for _, n := range []string{"Pictures/one.png", "Pictures/two.png", "Pictures/more/three.png", "Downloads/four.png"} {
+		b.put(n, string(pngOf(t, cutout(40, 20))))
+	}
+	words, _ := json.Marshal("# Trip\n\n![](~/Pictures/one.png)\n\n![](~/Pictures/two.png)\n\n![](~/Pictures/more/three.png)\n\n![](~/Downloads/four.png)\n")
+	for _, name := range []string{"trip.docx", "again.docx"} {
+		res, _, bad, asked := b.call("write_file", `{"path": "`+name+`", "content": `+string(words)+`}`)
+		if bad || !strings.Contains(res, "4 pictures") || len(asked) != 2 || !strings.Contains(asked[0].Title, "Pictures") || !strings.Contains(asked[1].Title, "Downloads") {
+			t.Fatalf("%s: asked %d: %s %+v", name, len(asked), res, asked)
+		}
+	}
+	if kept := b.kept(); len(kept) != 8 || kept[0].Answer != "yes, once" || kept[1].Answer != "allowed before" {
+		t.Errorf("what's kept of it: %+v", kept)
+	}
+	b.answer = "no" // a no isn't asked about again either
+	if res, _, _, asked := b.call("write_file", `{"path": "no.docx", "content": `+string(words)+`}`); len(asked) != 2 || strings.Contains(res, "4 pictures") {
+		t.Errorf("after a no: asked %d: %s", len(asked), res)
+	}
+}
+
 // A tool that asks once for many paths gathers what each needs first, and nothing is asked or kept meanwhile;
 // nobody gives a whole disk to change.
 func TestAToolMayAskOnceForManyPaths(t *testing.T) {
