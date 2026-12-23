@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -459,5 +461,108 @@ func TestChimera3DsPackagesArePinned(t *testing.T) {
 	}
 	if len(c3dTree) != 64 || len(c3dCommit) != 40 || strings.Count(c3dPython, ".") != 2 {
 		t.Error("its code or its Python isn't pinned")
+	}
+}
+
+// While an Update of Chimera3D waits for the model that's open in Edit, a model of the network's can go on using it: that
+// wait may take hours. The update goes in once Edit is closed.
+func TestAnUpdateOfChimera3DWaitsWithoutItsTurn(t *testing.T) {
+	r := newC3DInstall(t)
+	if v := r.installed(t, "chimera3d"); v.State != "ready" {
+		t.Fatalf("%+v", v)
+	}
+	r.serveC3D(t, map[string]string{"chimera3d/studio/__main__.py": standInStudio, "chimera3d/newer.py": ""})
+	folder := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(folder, "crate.glb"), testCard(t, "crate", 1), 0o644))
+	sess := r.app.sessions.New()
+	sess.Folder = folder
+	must(t, r.app.sessions.Save(sess))
+	open, err := r.app.edit3d.Open(t.Context(), edit3dOpenReq{Chat: sess.ID, Path: "crate.glb"}, windowOrigins("127.0.0.1:7470"))
+	must(t, err)
+	must(t, r.app.assetTools.Install("chimera3d"))
+	waitFor(t, "the update to wait", func() bool {
+		v := r.view("chimera3d")
+		return v.Job != nil && v.Job.Phase == "Waiting until the 3D model that's open in Edit is closed"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	leave, ok := r.app.apps.turn(ctx.Done(), "chimera3d", func() {})
+	if !ok {
+		t.Fatal("a model's call waits for Edit too")
+	}
+	// Nor does it go in while that call runs.
+	r.app.edit3d.Close(open.ID)
+	time.Sleep(1200 * time.Millisecond)
+	if v := r.view("chimera3d"); v.State != "running" || v.Job.Phase != "Waiting for a model that's using Chimera3D now" {
+		t.Errorf("while a model uses it: %+v", v)
+	}
+	leave()
+	if v := r.waitFor(t, "chimera3d", "ready", "failed"); v.State != "ready" || !fileExists(filepath.Join(r.c3d(), "chimera3d", "newer.py")) {
+		t.Errorf("%+v", v)
+	}
+}
+
+// An edit ends with its window, also with one that says nothing as it goes: closed as the model was still opening, or its
+// page crashed. It would keep the Studio up, and every update waiting. One that's shown again meanwhile stays open.
+func TestAnEditEndsWithItsWindow(t *testing.T) {
+	was := edit3dGone
+	edit3dGone = 300 * time.Millisecond
+	t.Cleanup(func() { edit3dGone = was })
+	r := newC3DInstall(t)
+	if v := r.installed(t, "chimera3d"); v.State != "ready" {
+		t.Fatalf("%+v", v)
+	}
+	folder := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(folder, "hero.glb"), riggedGLB(65, 20), 0o644))
+	sess := r.app.sessions.New()
+	sess.Folder = folder
+	must(t, r.app.sessions.Save(sess))
+	e, what := r.app.edit3d, edit3dOpenReq{Chat: sess.ID, Path: "hero.glb"}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { // the window goes as the Studio has just come up
+		for done := false; !done; time.Sleep(100 * time.Microsecond) {
+			e.mu.Lock()
+			done = e.url != ""
+			e.mu.Unlock()
+		}
+		cancel()
+	}()
+	if o, err := e.Open(ctx, what, windowOrigins("127.0.0.1:7470")); err == nil || e.View().Open != 0 {
+		t.Errorf("with its window gone: %+v, %v, %d open", o, err, e.View().Open)
+	}
+	e.mu.Lock()
+	idle := e.idle != nil
+	e.mu.Unlock()
+	if !idle {
+		t.Error("the Studio stays up for nobody")
+	}
+
+	srv := serveFor(t, r.app.routes())
+	o, err := e.Open(t.Context(), what, windowOrigins("127.0.0.1:7470"))
+	must(t, err)
+	line := func() context.CancelFunc {
+		ctx, cancel := context.WithCancel(t.Context())
+		q, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/edit3d/"+o.ID+"/line", nil)
+		res, err := http.DefaultClient.Do(q)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("its line: %v %v", res, err)
+		}
+		t.Cleanup(func() { cancel(); res.Body.Close() })
+		return cancel
+	}
+	first := line()
+	first()
+	time.Sleep(100 * time.Millisecond)
+	second := line()
+	time.Sleep(600 * time.Millisecond)
+	if e.View().Open != 1 {
+		t.Error("an edit that's shown again was closed")
+	}
+	second()
+	waitFor(t, "the edit of a window that's gone to be closed", func() bool { return e.View().Open == 0 })
+	if res, err := http.Get(srv.URL + "/api/edit3d/" + o.ID + "/line"); err != nil || res.StatusCode != 404 {
+		t.Errorf("a closed one's line: %v %v", res, err)
+	} else {
+		res.Body.Close()
 	}
 }

@@ -206,15 +206,8 @@ func (t *AssetTools) pcPythonOf(ctx context.Context, p assetToolPaths, r *assetJ
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if !pythonRuns(ctx, py) {
-		t.setPhase(r, "Setting up a Python "+version+" of its own")
-		args := []string{"venv", "--seed", "--managed-python", "--python", version}
-		if fileExists(filepath.Join(dir, "venv")) {
-			args = append(args, "--clear")
-		}
-		if err := t.uvRun(ctx, uv, append(args, filepath.Join(dir, "venv"))...); err != nil {
-			return fmt.Errorf("its Python couldn't be set up: %w", err)
-		}
+	if err := t.ownPython(ctx, r, uv, dir, version); err != nil {
+		return err
 	}
 	torchSize := "about 2.5 GB"
 	if !assetOnWindows() {
@@ -231,6 +224,9 @@ func (t *AssetTools) pcPythonOf(ctx context.Context, p assetToolPaths, r *assetJ
 	}
 	if err := t.uvRun(ctx, uv, "pip", "install", "--python", py, "-r", req); err != nil {
 		return fmt.Errorf("its Python packages didn't install: %w", err)
+	}
+	if err := os.Remove(packagesHalf(dir)); err != nil {
+		return err
 	}
 	t.setPhase(r, "Checking that PyTorch sees the NVIDIA card")
 	g, err := cudaCheck(ctx, py)

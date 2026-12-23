@@ -49,6 +49,9 @@ const (
 	edit3dOrigMax   = 400              // originals kept
 )
 
+// edit3dGone is how long an edit is kept whose window has gone without a word. Tests have less patience.
+var edit3dGone = 2 * time.Minute
+
 // edit3dExts are the formats edited here: whole in one file, as Chimera3D writes them back.
 var edit3dExts = []string{".glb", ".ply", ".stl"}
 
@@ -80,6 +83,7 @@ type edit3dEdit struct {
 	KeepsRig       bool            // the Studio kept that skeleton (a Chimera3D with the Rig tools)
 	made           map[string]bool // reply files this edit made, removed when replaced again
 	Studio         string          // the Studio's address it was opened in
+	lines, gone    int             // the windows it's open in, and how often it had none (line)
 }
 
 type edit3dOriginal struct {
@@ -293,7 +297,11 @@ func (e *Edit3D) ensure(ctx context.Context, origins []string, file string) (sta
 	} else {
 		args = []string{py, "-m", "chimera3d.studio"}
 	}
-	args = append(args, file, "--no-browser", "--port", "0", "--parent-pipe")
+	args = append(args, file, "--no-browser", "--port", "0")
+	piped := runtime.GOOS != "windows"
+	if piped { // it ends when the pipe does. On Windows a program it starts, Blender say, would stand still at that pipe
+		args = append(args, "--parent-pipe")
+	}
 	for _, o := range all {
 		args = append(args, "--allow-origin", o)
 	}
@@ -319,9 +327,11 @@ func (e *Edit3D) ensure(ctx context.Context, origins []string, file string) (sta
 	logf, _ := os.OpenFile(filepath.Join(e.dir, "studio.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	tail := &studioLog{out: logf}
 	cmd.Stderr = tail
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return false, err
+	var stdin io.WriteCloser
+	if piped {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return false, err
+		}
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -332,6 +342,10 @@ func (e *Edit3D) ensure(ctx context.Context, origins []string, file string) (sta
 			logf.Close()
 		}
 		return false, fmt.Errorf("couldn't start Chimera3D Studio: %v", err)
+	}
+	var watch *childWatch
+	if !piped {
+		watch = startWatchdog(cmd, "") // it can't outlive Chimera
 	}
 	done := make(chan struct{})
 	ready := make(chan string, 1)
@@ -351,6 +365,7 @@ func (e *Edit3D) ensure(ctx context.Context, origins []string, file string) (sta
 	}()
 	go func() {
 		_ = cmd.Wait()
+		watch.stop()
 		if logf != nil {
 			logf.Close()
 		}
@@ -361,19 +376,7 @@ func (e *Edit3D) ensure(ctx context.Context, origins []string, file string) (sta
 		}
 		e.mu.Unlock()
 	}()
-	quit := func() {
-		_ = stdin.Close()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			_ = terminateGroup(cmd)
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				killGroup(cmd)
-			}
-		}
-	}
+	quit := func() { endStudio(cmd, stdin, done) }
 	var line string
 	select {
 	case line = <-ready:
@@ -417,15 +420,20 @@ func (e *Edit3D) stop() {
 	cmd, stdin, done := e.cmd, e.stdin, e.done
 	e.cmd, e.stdin, e.url, e.token, e.origins = nil, nil, "", "", nil
 	e.mu.Unlock()
-	if cmd == nil {
-		return
+	if cmd != nil {
+		endStudio(cmd, stdin, done)
 	}
+}
+
+func endStudio(cmd *exec.Cmd, stdin io.Closer, done chan struct{}) {
+	wait := time.Duration(0)
 	if stdin != nil {
+		wait = 3 * time.Second
 		_ = stdin.Close()
 	}
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(wait):
 		_ = terminateGroup(cmd)
 		select {
 		case <-done:
@@ -1035,6 +1043,7 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	defer func() {
 		e.mu.Lock()
 		e.opening--
+		e.idleSoonLocked()
 		e.mu.Unlock()
 	}()
 	e.swept.Do(func() { _ = os.RemoveAll(filepath.Join(e.dir, "work")) }) // a Chimera that ended in the middle of an edit
@@ -1047,6 +1056,10 @@ func (e *Edit3D) Open(ctx context.Context, req edit3dOpenReq, origins []string) 
 	}
 	if ed.Bones > 0 {
 		ed.KeepsRig = e.keptRig(ctx)
+	}
+	if err := ctx.Err(); err != nil { // the window that asked is gone: nobody would ever close it
+		_ = os.RemoveAll(filepath.Join(e.dir, "work", ed.ID))
+		return edit3dReply{}, err
 	}
 	e.mu.Lock()
 	ed.Studio = e.url
@@ -1333,20 +1346,7 @@ func (e *Edit3D) Close(id string) {
 	e.mu.Lock()
 	ed := e.edits[id]
 	delete(e.edits, id)
-	left := len(e.edits)
-	if left == 0 && e.cmd != nil {
-		if e.idle != nil {
-			e.idle.Stop()
-		}
-		e.idle = time.AfterFunc(edit3dIdle, func() {
-			e.mu.Lock()
-			still := len(e.edits) + e.opening
-			e.mu.Unlock()
-			if still == 0 {
-				e.stop()
-			}
-		})
-	}
+	e.idleSoonLocked()
 	e.mu.Unlock()
 	if ed != nil {
 		go func() { // (the Studio may still be writing it)
@@ -1354,6 +1354,55 @@ func (e *Edit3D) Close(id string) {
 			_ = os.RemoveAll(filepath.Join(e.dir, "work", ed.ID))
 		}()
 	}
+}
+
+// idleSoonLocked stops the Studio a while from now, unless a model is edited then. (e.mu is held.)
+func (e *Edit3D) idleSoonLocked() {
+	if len(e.edits) > 0 || e.cmd == nil {
+		return
+	}
+	if e.idle != nil {
+		e.idle.Stop()
+	}
+	e.idle = time.AfterFunc(edit3dIdle, func() {
+		e.mu.Lock()
+		still := len(e.edits) + e.opening
+		e.mu.Unlock()
+		if still == 0 {
+			e.stop()
+		}
+	})
+}
+
+// line is a window that shows an edit, until over is called: as its connection ends, which it does with the window,
+// however that ends. A window that closes says so. One whose page crashed doesn't, and the edit would keep the Studio
+// up and every update waiting: it's closed a while after, when no window has come back to it.
+func (e *Edit3D) line(id string) (over func(), ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ed := e.edits[id]
+	if ed == nil {
+		return nil, false
+	}
+	ed.lines++
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if ed.lines--; ed.lines > 0 || e.edits[id] != ed {
+			return
+		}
+		ed.gone++
+		n := ed.gone
+		time.AfterFunc(edit3dGone, func() {
+			e.mu.Lock()
+			gone := e.edits[id] == ed && ed.lines == 0 && ed.gone == n
+			e.mu.Unlock()
+			if gone {
+				log.Printf("edit3d: the window that had %s open is gone, so its edit is closed", ed.Name)
+				e.Close(id)
+			}
+		})
+	}, true
 }
 
 // ---------- routes ----------
@@ -1379,6 +1428,22 @@ func (a *App) edit3dRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, 200, out)
+	})
+	mux.HandleFunc("GET /api/edit3d/{id}/line", func(w http.ResponseWriter, r *http.Request) {
+		over, ok := a.edit3d.line(r.PathValue("id"))
+		if !ok {
+			writeErr(w, 404, "this edit is closed")
+			return
+		}
+		defer over()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(200)
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-a.quit:
+		}
 	})
 	mux.HandleFunc("POST /api/edit3d/{id}/saved", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

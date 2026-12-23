@@ -303,28 +303,31 @@ endsolid check
 // c3dWhileClosed does something while nobody uses the Chimera3D in its place: no call of a model's is running, no model
 // is open in Edit, and its Studio has stopped. It waits for that.
 func (a *App) c3dWhileClosed(ctx context.Context, say func(string), do func() error) error {
-	if a.apps != nil {
-		leave, ok := a.apps.turn(ctx.Done(), "chimera3d", func() { say("Waiting for a model that's using Chimera3D now") })
-		if !ok {
-			return ctx.Err()
-		}
-		defer leave()
-	}
 	e := a.edit3d
-	for said := false; ; said = true {
+	for {
+		for said := false; e.View().Open > 0; said = true { // that may take hours: a model can use it meanwhile
+			if !said {
+				say("Waiting until the 3D model that's open in Edit is closed")
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+		leave, ok := func() {}, true
+		if a.apps != nil {
+			if leave, ok = a.apps.turn(ctx.Done(), "chimera3d", func() { say("Waiting for a model that's using Chimera3D now") }); !ok {
+				return ctx.Err()
+			}
+		}
 		e.startMu.Lock() // no Edit can start the Studio while this is held
 		if e.View().Open == 0 {
+			defer leave()
 			break
 		}
 		e.startMu.Unlock()
-		if !said {
-			say("Waiting until the 3D model that's open in Edit is closed")
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
+		leave()
 	}
 	defer e.startMu.Unlock()
 	e.stop()

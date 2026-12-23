@@ -109,6 +109,11 @@ page.setS({ asset_tools: tools });
 page.renderAssetTools();
 check(toasts.length === 1 && toasts[0] === "Hunyuan3D 3D shapes is installed and ready", `the line when one is done: ${JSON.stringify(toasts)}`);
 check((boxes["asset-tools-mine"].html.match(/class="own atool"/g) || []).length === 1, "a missing one isn't on On this computer");
+for (const job of [{ state: "running", phase: "Downloading" }, { state: "stopped" }]) { // an update that's stopped: the one that was there still works
+  page.setS({ asset_tools: [{ ...tools[1], state: job.state === "running" ? "running" : "ready", needs: "its newer version", job }] });
+  page.renderAssetTools();
+}
+check(toasts.length === 1, `nothing was installed: ${JSON.stringify(toasts)}`);
 page.setS({ asset_tools: tools.map((t) => ({ ...t, state: "unsupported", note: "These installs are for Macs. On Windows, <ComfyUI>…" })) });
 page.renderAssetTools();
 check(boxes["asset-tools"].html.startsWith('<p class="fine">These installs are for Macs. On Windows, &lt;ComfyUI&gt;') && !boxes["asset-tools"].html.includes("atool"), "elsewhere: what's needed, no rows");

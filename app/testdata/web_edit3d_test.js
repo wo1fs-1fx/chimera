@@ -12,18 +12,19 @@ const same = (got, want, what) => { checks++; const a = JSON.stringify(got), b =
 
 // A page: the editor's code as it is, with next to nothing on the screen. asks: what the person answers.
 function page(answers, says) {
-  const log = [], heard = {}, parts = new Map();
+  const log = [], heard = {}, parts = new Map(), lines = [];
   const part = (sel) => { if (!parts.has(sel)) parts.set(sel, { sel, textContent: "", innerHTML: "", classList: { toggle(c, on) { this[c] = on; } }, contentWindow: "the Studio", querySelector: () => null, closest: () => null }); return parts.get(sel); };
   const box = {
     S: { edit3d: { ok: true } }, view: "chat", chat: { current: "" }, document: { documentElement: { classList: { contains: () => false } }, body: { appendChild() {} }, createElement: () => ({ addEventListener: (t, f) => { heard[`editor's ${t}`] = f; }, remove() { log.push("the editor went"); } }) },
     $: (sel) => part(sel), $$: () => [], chi: () => "", esc: String, plural: (n, w) => `${n} ${w}s`, listWords: (l) => l.join(", "), window: null, addEventListener: (t, f) => { (heard[t] = heard[t] || []).push(f); }, fetch: async () => {},
+    EventSource: class { constructor(url) { this.url = url; lines.push(url); } close() { lines.push("closed"); } },
     api: async (_, url, body) => { log.push([url, body]); return answers.shift(); }, confirm: (q) => { log.push(q); return says; },
   };
   box.window = box;
   const ctx = vm.createContext(box);
   vm.runInContext(app.slice(from, to), ctx);
   const press = (what) => { const b = { dataset: { e3: what } }; heard["editor's click"]({ target: { closest: (sel) => (sel.includes("data-e3") ? b : null) } }); };
-  return { log, part, press, run: (code) => vm.runInContext(code, ctx), say: (data) => heard.message.forEach((f) => f({ data: { source: "chimera3d-studio", ...data }, origin: "http://studio", source: "the Studio" })) };
+  return { log, lines, part, press, run: (code) => vm.runInContext(code, ctx), say: (data) => heard.message.forEach((f) => f({ data: { source: "chimera3d-studio", ...data }, origin: "http://studio", source: "the Studio" })) };
 }
 const OURS = { id: "aaaa1111", url: "http://studio/?embed=1", studio: "http://studio", name: "knight.glb", targets: [] };
 const doc = (id, name, dirty) => ({ kind: "model", source: `/data/edit3d/work/${id}/1/${name}`, name, dirty });
@@ -33,6 +34,7 @@ const doc = (id, name, dirty) => ({ kind: "model", source: `/data/edit3d/work/${
   await p.run(`openEdit3D({ shelf: "knight-1" })`);
   same(p.log, [["/api/edit3d/open", { shelf: "knight-1" }], "crate.glb is being edited in another window, with changes that aren't saved. Open this one instead? The changes to crate.glb are lost.", ["/api/edit3d/open", { shelf: "knight-1", force: true }]], "asked, then opened over it");
   same(p.part(".dialog-title").textContent, "Editing knight.glb", "and it's this one that's edited");
+  same(p.lines, ["/api/edit3d/aaaa1111/line"], "Chimera hears of a page that goes without a word");
   p.say({ type: "ready", doc: doc("aaaa1111", "knight.glb", false) });
   same(p.part(".e3-status").textContent, "Ready.", "the editor shows it");
   p.say({ type: "changed", doc: doc("aaaa1111", "knight.glb", true) });
@@ -61,6 +63,7 @@ const doc = (id, name, dirty) => ({ kind: "model", source: `/data/edit3d/work/${
   p.log.length = 0;
   p.run("closeEdit3D()"); // as the window does once the person has said to quit
   same([p.log, p.run("!!edit3d")], [[["/api/edit3d/aaaa1111/close", undefined], "the editor went"], false], "as Chimera quits nothing is asked a second time");
+  same(p.lines, ["/api/edit3d/aaaa1111/line", "closed"], "its line ends with it");
 
   console.log(`${checks - fails} of ${checks} checks passed`);
   if (fails) process.exit(1);

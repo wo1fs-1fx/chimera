@@ -1687,6 +1687,7 @@ async function openEdit3D(what) { // what: { chat, file } a reply's model, { cha
   }
   if (edit3d !== me) { api("POST", `/api/edit3d/${encodeURIComponent(r.id)}/close`).catch(() => {}); return; }
   fillEdit3D(r);
+  me.line = new EventSource(`/api/edit3d/${encodeURIComponent(r.id)}/line`); // it stands as long as this page: Chimera closes the edit of one that crashed
   $(".e3-frame", box).innerHTML = `<iframe src="${esc(r.url)}" title="Chimera3D Studio: ${esc(r.name)}" allow="clipboard-read; clipboard-write; fullscreen"></iframe>`;
 }
 // The head: what's being edited, where a Save goes, a rigged model's warning, and Put back.
@@ -1797,6 +1798,7 @@ function closeEdit3D(ask) {
   if (!me) return true;
   if (ask && me.dirty && !confirm(`Close the editor? The changes to ${me.name} you haven't saved there are lost.`)) return false;
   if (me.id) api("POST", `/api/edit3d/${encodeURIComponent(me.id)}/close`).catch(() => {});
+  if (me.line) me.line.close();
   me.box.remove();
   edit3d = null;
   return true;

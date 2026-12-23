@@ -248,8 +248,10 @@ func fetchChecked(ctx context.Context, rawURL, dst string, size int64, sum strin
 		return err
 	}
 	if err := checkSum(part, size, sum, gitBlob); err != nil {
-		_ = os.Remove(part)
-		prog.add(-counted)
+		if errors.As(err, new(errBadDownload)) { // what couldn't be read back just now may be fine
+			_ = os.Remove(part)
+			prog.add(-counted)
+		}
 		return err
 	}
 	return stubborn(func() error { return os.Rename(part, dst) })

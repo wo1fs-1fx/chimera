@@ -16,7 +16,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"log"
 	"os"
@@ -222,11 +221,12 @@ func hiddenBeside(dst, what string) string {
 func putFolder(ready, dst string) error {
 	old := hiddenBeside(dst, "old")
 	_ = os.RemoveAll(old)
-	err := os.Rename(dst, old)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	if _, err := os.Lstat(dst); err == nil {
+		if err := stubborn(func() error { return os.Rename(dst, old) }); err != nil {
+			return err
+		}
 	}
-	if err = os.Rename(ready, dst); err != nil {
+	if err := stubborn(func() error { return os.Rename(ready, dst) }); err != nil {
 		_ = os.Rename(old, dst)
 		return err
 	}

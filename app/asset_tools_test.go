@@ -335,6 +335,17 @@ func TestHFDownloadsGoOnAndAreChecked(t *testing.T) {
 		t.Errorf("a second run fetched again (%v)", err)
 	}
 
+	// what can't be read back just now isn't a wrong file
+	if os.Getuid() > 0 { // (-1 on Windows)
+		part := filepath.Join(t.TempDir(), "m.bin.incomplete")
+		if err := os.WriteFile(part, []byte("four"), 0o200); err != nil {
+			t.Fatal(err)
+		}
+		if err := fetchChecked(t.Context(), "http://127.0.0.1:1/", strings.TrimSuffix(part, ".incomplete"), 4, sha256Hex([]byte("four")), false, nil); !errors.Is(err, os.ErrPermission) || !fileExists(part) {
+			t.Errorf("a part that can't be read back: %v, still there: %v", err, fileExists(part))
+		}
+	}
+
 	// a file that doesn't match its published hash is thrown away
 	bad := m
 	bad.Files = []hfFile{{Path: "vae/diffusion_pytorch_model.safetensors", Size: int64(len(big)), SHA256: sha256Hex([]byte("something else"))}}
@@ -420,15 +431,19 @@ for last; do :; done
 case "$1" in
 --version) echo "uv 0.13.5 (fake)";;
 tool)
+  [ "$2" = uninstall ] && { rm -f "$HOME/.local/bin/mflux-generate-z-image-turbo"; exit 0; }
   mkdir -p "$HOME/.local/bin"
   printf '#!/usr/bin/env python3\n' > "$HOME/.local/bin/mflux-generate-z-image-turbo"
-  chmod 755 "$HOME/.local/bin/mflux-generate-z-image-turbo";;
+  chmod 755 "$HOME/.local/bin/mflux-generate-z-image-turbo"
+  [ -z "$FAKE_PIP_HANGS" ] || exec sleep 60;;
 venv)
   mkdir -p "$last/bin"
   rm -f "$last/bin/python"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$FAKE_PY" > "$last/bin/python" # (a link named python to Apple's own opens a window that offers its developer tools)
   chmod 755 "$last/bin/python";;
-pip) [ -n "$FAKE_PIP_FAILS" ] && { echo "error: no wheels for pymeshlab" >&2; exit 2; };;
+pip)
+  [ -n "$FAKE_PIP_FAILS" ] && { echo "error: no wheels for pymeshlab" >&2; exit 2; }
+  [ -z "$FAKE_PIP_HANGS" ] || exec sleep 60;;
 esac
 exit 0
 `
@@ -718,6 +733,56 @@ func TestAnInstallThatStopsOrFails(t *testing.T) {
 	err := r.app.assetTools.Install("hunyuan3d")
 	if err == nil || !strings.Contains(err.Error(), "needs about") || !strings.Contains(err.Error(), "it has 1.5 GB") {
 		t.Errorf("no room: %v", err)
+	}
+}
+
+// stopsAsPackagesGoIn installs a tool, stops it as its packages go into its Python, and installs it again; it gives what uv
+// was asked for that second time.
+func (r *installRig) stopsAsPackagesGoIn(t *testing.T, id, step string) string {
+	t.Helper()
+	t.Setenv("FAKE_PIP_HANGS", "1")
+	if err := r.app.assetTools.Install(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, step, func() bool {
+		b, _ := os.ReadFile(r.log)
+		return strings.Contains(string(b), step)
+	})
+	time.Sleep(50 * time.Millisecond) // its Python has been written
+	r.app.assetTools.Stop(id)
+	if v := r.waitFor(t, id, "stopped", "ready", "failed"); v.State != "stopped" || v.Needs == "" {
+		t.Fatalf("%s, stopped: %+v", id, v)
+	}
+	os.Remove(r.log)
+	t.Setenv("FAKE_PIP_HANGS", "")
+	if err := r.app.assetTools.Install(id); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.waitFor(t, id, "ready", "failed"); v.State != "ready" {
+		t.Fatalf("%s, once more: %+v", id, v)
+	}
+	b, _ := os.ReadFile(r.log)
+	return string(b)
+}
+
+// Packages go into a Python one by one, each with its name first. uv takes one that came by name only for installed, so
+// after a Stop in the middle of that its Python is made anew.
+func TestAStopAsPackagesGoInIsMended(t *testing.T) {
+	r := newInstallRig(t)
+	if got := r.stopsAsPackagesGoIn(t, "zimage", "tool install"); !strings.HasPrefix(got, "tool uninstall mflux\ntool install ") {
+		t.Errorf("mflux: uv was asked for\n%s", got)
+	}
+	// Here only the first of its code's files had come into place, too, when something ended the install before.
+	port := filepath.Join(r.home, "chimera-tools", "hunyuan3d-2.1-mac")
+	if err := errors.Join(os.MkdirAll(port, 0o755), os.WriteFile(filepath.Join(port, "paint.py"), nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	got := r.stopsAsPackagesGoIn(t, "hunyuan3d", "pip install")
+	if !strings.Contains(got, " --clear "+filepath.Join(port, "venv")+"\n") {
+		t.Errorf("Hunyuan3D: uv was asked for\n%s", got)
+	}
+	if fileExists(packagesHalf(port)) {
+		t.Error("a finished install counts as half of one")
 	}
 }
 

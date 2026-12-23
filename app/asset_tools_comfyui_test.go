@@ -614,3 +614,38 @@ func TestTheComfyRowsWantMacOS14(t *testing.T) {
 		t.Errorf("one that works, on macOS 13: %+v", v)
 	}
 }
+
+// ComfyUI's Python is made anew after a Stop as its packages went in. And a ComfyUI of the person's own that stands where
+// Chimera's goes, a folder further out than Chimera's code, is left as it is.
+func TestComfyUIsPythonAndSomebodyElses(t *testing.T) {
+	r := newComfyInstall(t)
+	dir := filepath.Join(r.home, "chimera-tools", "comfyui")
+	theirs := map[string]string{"main.py": "# mine\n", "venv/bin/python": "#!/bin/sh\nexit 1\n", "models/checkpoints/mine.safetensors": "my model"}
+	for rel, body := range theirs {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(body), 0o755)
+	}
+	if v := r.installed(t, "trellis"); v.State != "failed" || !strings.Contains(v.Note, "there's a ComfyUI in "+dir+" that Chimera didn't put there") {
+		t.Errorf("one of the person's own: %+v", v)
+	}
+	files := 0
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files++
+		}
+		return nil
+	})
+	for rel, body := range theirs {
+		if b, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))); string(b) != body {
+			t.Errorf("%s is %q now", rel, b)
+		}
+	}
+	if b, _ := os.ReadFile(r.log); files != len(theirs) || len(b) > 0 {
+		t.Errorf("%d files in it, and uv was asked for\n%s", files, b)
+	}
+	os.RemoveAll(dir)
+	if got := r.stopsAsPackagesGoIn(t, "trellis", "pip install"); !strings.Contains(got, " --clear "+filepath.Join(dir, "venv")+"\n") {
+		t.Errorf("after a Stop uv was asked for\n%s", got)
+	}
+}

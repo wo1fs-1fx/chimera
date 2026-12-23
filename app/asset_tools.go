@@ -315,6 +315,16 @@ func constraintsSum() string {
 	return hex.EncodeToString(h[:])
 }
 
+// packagesHalf is the file beside a tool's Python that says packages are going into it. They go in one by one, each with
+// its name first, so an install that's stopped then leaves some there by name only, and uv takes those for installed ever
+// after: a Python with this file beside it is made anew.
+func packagesHalf(dir string) string { return filepath.Join(dir, ".chimera-packages-half") }
+
+// mfluxHalf is the same for mflux, whose Python is uv's own.
+func (p assetToolPaths) mfluxHalf() string { return packagesHalf(filepath.Dir(filepath.Dir(p.uv))) }
+
+func (p assetToolPaths) mfluxThere() bool { return fileExists(p.mflux) && !fileExists(p.mfluxHalf()) }
+
 func (p assetToolPaths) packagesThere() bool {
 	b, err := os.ReadFile(p.packagesMark())
 	return err == nil && strings.TrimSpace(string(b)) == constraintsSum() && fileExists(p.venvPython())
@@ -344,7 +354,7 @@ func (a *App) assetToolNeed(id string, p assetToolPaths) toolNeed {
 	case "dust":
 		return a.dustNeed(p)
 	case "zimage":
-		if !fileExists(p.mflux) {
+		if !p.mfluxThere() {
 			n.parts, n.room = append(n.parts, "mflux"), n.room+1_300_000_000
 		}
 		if left := zimageModel.missingInCache(p.hub); left > 0 {
@@ -930,17 +940,25 @@ func (t *AssetTools) depsReady(s assetToolSpec) error {
 }
 
 func (t *AssetTools) installZImage(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
-	if !fileExists(p.mflux) {
+	if !p.mfluxThere() {
 		uv, err := t.uvPath(ctx, p, r)
 		if err != nil {
 			return err
 		}
 		t.setPhase(r, "Installing mflux "+mfluxVersion+", which runs Z-Image on this Mac's GPU (about 1 GB)")
-		err = t.uvRun(ctx, uv, "tool", "install", "--managed-python", "--python", "3.14", "mflux=="+mfluxVersion)
+		half := p.mfluxHalf()
+		if fileExists(half) {
+			_ = t.uvRun(ctx, uv, "tool", "uninstall", "mflux") // it may not have come so far
+		} else if err := errors.Join(os.MkdirAll(filepath.Dir(half), 0o755), os.WriteFile(half, nil, 0o644)); err != nil {
+			return err
+		}
+		if err = t.uvRun(ctx, uv, "tool", "install", "--managed-python", "--python", "3.14", "mflux=="+mfluxVersion); err == nil {
+			_ = os.Remove(half)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !fileExists(p.mflux) {
+		if !p.mfluxThere() {
 			if err == nil {
 				err = errors.New(p.mflux + " isn't there afterwards")
 			}
@@ -966,7 +984,7 @@ func (t *AssetTools) installZImage(ctx context.Context, p assetToolPaths, r *ass
 func (t *AssetTools) installHunyuan(ctx context.Context, p assetToolPaths, r *assetJobRun) error {
 	if !p.codeThere() {
 		t.setPhase(r, "Downloading the Hunyuan3D 2.1 Mac port and Tencent's code (110 MB)")
-		if !fileExists(filepath.Join(p.port, "paint.py")) {
+		if !fileExists(filepath.Join(p.port, "paint.py")) || !fileExists(filepath.Join(p.port, "requirements_mac.txt")) {
 			if err := fetchTarball(ctx, codeloadBase+"/"+hyPortRepo+"/tar.gz/"+hyPortSHA, p.port); err != nil {
 				return fmt.Errorf("the Mac port's code: %w", err)
 			}
@@ -986,15 +1004,8 @@ func (t *AssetTools) installHunyuan(ctx context.Context, p assetToolPaths, r *as
 		if err != nil {
 			return err
 		}
-		if !pythonRuns(ctx, p.venvPython()) {
-			t.setPhase(r, "Setting up a Python 3.11 of its own")
-			args := []string{"venv", "--seed", "--managed-python", "--python", "3.11"}
-			if fileExists(filepath.Join(p.port, "venv")) {
-				args = append(args, "--clear")
-			}
-			if err := t.uvRun(ctx, uv, append(args, filepath.Join(p.port, "venv"))...); err != nil {
-				return fmt.Errorf("its Python couldn't be set up: %w", err)
-			}
+		if err := t.ownPython(ctx, r, uv, p.port, "3.11"); err != nil {
+			return err
 		}
 		t.setPhase(r, "Installing its Python packages: PyTorch and about 150 more (about 2 GB)")
 		cons := filepath.Join(p.port, ".chimera-constraints.txt")
@@ -1005,7 +1016,7 @@ func (t *AssetTools) installHunyuan(ctx context.Context, p assetToolPaths, r *as
 			"-c", cons, "torch", "torchvision"); err != nil {
 			return fmt.Errorf("its Python packages didn't install: %w", err)
 		}
-		if err := os.WriteFile(p.packagesMark(), []byte(constraintsSum()+"\n"), 0o644); err != nil {
+		if err := packagesWhole(p.port, p.packagesMark(), constraintsSum()); err != nil {
 			return err
 		}
 	}
@@ -1042,6 +1053,31 @@ func fetchU2net(ctx context.Context, p assetToolPaths, prog *dlProgress) error {
 		return fmt.Errorf("the background remover's model: %w", err)
 	}
 	return nil
+}
+
+// ownPython has a tool's own Python in dir/venv, packages about to go into it: made where there's none that runs, and
+// anew where an install was stopped as they went in.
+func (t *AssetTools) ownPython(ctx context.Context, r *assetJobRun, uv, dir, version string) error {
+	venv, half := filepath.Join(dir, "venv"), packagesHalf(dir)
+	if fileExists(half) || !pythonRuns(ctx, pcVenvPython(dir)) {
+		t.setPhase(r, "Setting up a Python "+version+" of its own")
+		args := []string{"venv", "--seed", "--managed-python", "--python", version}
+		if fileExists(venv) {
+			args = append(args, "--clear")
+		}
+		if err := t.uvRun(ctx, uv, append(args, venv)...); err != nil {
+			return fmt.Errorf("its Python couldn't be set up: %w", err)
+		}
+	}
+	return os.WriteFile(half, nil, 0o644)
+}
+
+// packagesWhole notes that a Python has all of its packages.
+func packagesWhole(dir, mark, sum string) error {
+	if err := os.WriteFile(mark, []byte(sum+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Remove(packagesHalf(dir))
 }
 
 // pythonRuns says whether a Python starts.
@@ -1319,7 +1355,7 @@ func mergeInto(src, dst string) error {
 		if st, err := os.Lstat(to); err == nil && st.IsDir() != e.IsDir() {
 			return fmt.Errorf("%s is in the way", to)
 		}
-		if err := os.Rename(from, to); err != nil {
+		if err := stubborn(func() error { return os.Rename(from, to) }); err != nil {
 			return err
 		}
 	}

@@ -349,7 +349,8 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 	case strings.Contains(err.Error(), noSandbox): // the row says what it waits for (state "allow")
 		return nil
 	}
-	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try goes through its packages again
+	_ = os.Remove(pcPackagesMark(p.comfy)) // not installed after all: the next try makes its Python anew
+	_ = os.WriteFile(packagesHalf(p.comfy), nil, 0o644)
 	return fmt.Errorf("ComfyUI is installed, but it doesn't work here: %w", err)
 }
 
@@ -357,8 +358,14 @@ func (t *AssetTools) installComfy(ctx context.Context, id string, p assetToolPat
 // whether anything of it changed.
 func (t *AssetTools) installComfyItself(ctx context.Context, p assetToolPaths, r *assetJobRun) (fresh bool, err error) {
 	code := comfyCode(p.comfy)
+	theirs := func(dir string) (bool, error) {
+		return false, fmt.Errorf("there's a ComfyUI in %s that Chimera didn't put there. Move it somewhere else, and install this again", dir)
+	}
+	if fileExists(filepath.Join(p.comfy, "main.py")) { // Chimera's is a folder further in
+		return theirs(p.comfy)
+	}
 	if fileExists(filepath.Join(code, "main.py")) && !fileExists(comfyMark(p.comfy)) {
-		return false, fmt.Errorf("there's a ComfyUI in %s that Chimera didn't put there. Move it somewhere else, and install this again", code)
+		return theirs(code)
 	}
 	codeOK := comfyCodeThere(p.comfy) && treeSum(code, comfyNotCode) == comfyTree
 	var fix []byte
@@ -411,26 +418,18 @@ func (t *AssetTools) installComfyItself(ctx context.Context, p assetToolPaths, r
 	if err != nil {
 		return false, err
 	}
-	py, venv := pcVenvPython(p.comfy), filepath.Join(p.comfy, "venv")
-	if !pythonRuns(ctx, py) {
-		t.setPhase(r, "Setting up a Python "+comfyPython+" of its own")
-		args := []string{"venv", "--seed", "--managed-python", "--python", comfyPython}
-		if fileExists(venv) {
-			args = append(args, "--clear")
-		}
-		if err := t.uvRun(ctx, uv, append(args, venv)...); err != nil {
-			return false, fmt.Errorf("its Python couldn't be set up: %w", err)
-		}
+	if err := t.ownPython(ctx, r, uv, p.comfy, comfyPython); err != nil {
+		return false, err
 	}
 	t.setPhase(r, "Installing its Python packages: PyTorch and about 70 more (about 350 MB)")
 	req := filepath.Join(p.comfy, ".chimera-requirements.txt")
 	if err := os.WriteFile(req, []byte(comfyLockMac), 0o644); err != nil {
 		return false, err
 	}
-	if err := t.uvRun(ctx, uv, "pip", "install", "--python", py, "-r", req); err != nil {
+	if err := t.uvRun(ctx, uv, "pip", "install", "--python", pcVenvPython(p.comfy), "-r", req); err != nil {
 		return false, fmt.Errorf("its Python packages didn't install: %w", err)
 	}
-	return true, os.WriteFile(pcPackagesMark(p.comfy), []byte(comfyLockSum()+"\n"), 0o644)
+	return true, packagesWhole(p.comfy, pcPackagesMark(p.comfy), comfyLockSum())
 }
 
 // comfyModelFiles gets a row's model files: from the person's own ComfyUI where it has the same ones, the rest from

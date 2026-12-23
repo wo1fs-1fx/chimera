@@ -30,7 +30,7 @@ function renderAssetTools() {
 function assetToolsEnded() {
   toolPlaces();
   for (const t of (typeof S !== "undefined" && S && S.asset_tools) || []) {
-    if (atoolSeen[t.id] === "running" && t.state === "ready") toast(`${t.name} is installed and ready`);
+    if (atoolSeen[t.id] === "running" && t.state === "ready" && !(t.job && t.job.state === "stopped")) toast(`${t.name} is installed and ready`); // (an update that's stopped leaves the one there)
     if (atoolSeen[t.id] === "running" && t.state === "allow") toast(`${t.name} is installed: it runs once you allow Heads in Settings`);
     atoolSeen[t.id] = t.state;
   }
