@@ -924,7 +924,8 @@ func TestOllamasOwnAppGetsThePort(t *testing.T) {
 	o.ollama.Kick()
 	longWait(t, "Chimera's own again", func() bool { return o.ours() && o.starts() == 2 })
 
-	// An app at the door that never comes in isn't given way to twice.
+	// An app at the door that is open but never comes in is waited for a while, and not given way to twice.
+	appOpen.Store(true) // it has come once (came), and doesn't again
 	ollamaIdle()
 	future := time.Now().Add(time.Second)
 	_ = os.Chtimes(pid, future, future)
