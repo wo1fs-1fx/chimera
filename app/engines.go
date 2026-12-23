@@ -3878,6 +3878,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
 	runCall := func(c engineCall, told bool) (ToolCall, bool) {
+		if call, same := loop.again(c); same { // made before, with nothing changed since
+			return call, rctx.Err() == nil
+		}
 		vision := ""
 		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
 			if vm, ok := m.app.describeModel(); ok {
@@ -3897,10 +3900,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			ts.lastSaved[p] = sum
 		}
-		return ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}, rctx.Err() == nil
+		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved}
+		loop.did(call)
+		return call, rctx.Err() == nil
 	}
-	runCall = loop.watching(runCall) // a model in Ollama's calls are kept an eye on (ollama_slips.go)
 	maxTok := min(budget, room)
 	for round := 0; ; round++ {
 		body := map[string]any{"messages": append(append([]map[string]any(nil), base...), extra...), "stream": true, "max_tokens": maxTok,

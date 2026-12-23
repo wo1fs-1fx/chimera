@@ -5325,8 +5325,7 @@ function railConnectors(eng, task) {
     };
     // Tool set 13 (Dec 22, night) works past the chat's folder once you say yes (engine_tools_desk.go).
     const deskSet = (s && s.note_for ? s.tool_set || 0 : eng.tool_set || 0) >= 13;
-    if (deskSet) WHAT.read_skill = ["starts from a tested skill", true];
-    if (deskSet) WHAT.list_files = ["lists folders, and finds files by name", true];
+    if (deskSet) { WHAT.list_files = ["lists folders, and finds files by name", true]; WHAT.read_skill = ["starts from a tested skill", true]; }
     const rows = names.map((n) => { const [how, on] = WHAT[n] || [deskSet ? "one of your apps" : "", true]; return row(on, `<code>${esc(n)}</code>`, esc(how)); });
     // Updating gives a chat the newest tools, and sight when the engine sees now and the chat began without it.
     const sight = !!(s && !s.legacy && eng.sees && s.note_for === eng.id && !s.sees);
