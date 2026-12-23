@@ -142,7 +142,7 @@ func (g *GenManager) applyDocs(ctx context.Context, gen *generation, history []C
 	}
 	if user := sess.Messages[ui]; user.By != "" {
 		return history, 0 // Chimera's own message (characters.go): nothing to look up
-	} else if user.DocsLine != "" || req.Regenerate && !req.unanswered {
+	} else if user.DocsLine != "" {
 		return history, len(user.DocHits) // what it went with before, already in the history
 	}
 	ids := g.app.docs.validIDs(sess.Docs)

@@ -107,6 +107,7 @@ type generation struct {
 	thinkAt    time.Time      // its first thinking
 	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
 	roomLine   string         // the line on the room left its message went with (engines with tools)
+	webNone    bool           // a small model said its message needs nothing from the web (web_chat.go)
 	skills     *skillJob      // skills its message's words point at, to pick from first (skills_pick.go)
 	skillNames []string       // the skills its message went with, else its chat's (chatSkills, page_play.go)
 	pageCheck  *PageCheck     // how the play of its page went (page_play.go)
@@ -206,8 +207,6 @@ type chatReq struct {
 	// CompactKeep, with Compact: how many of the newest exchanges stay whole, the one being
 	// answered counted (1 keeps only it). 0 leaves it to Chimera: two, else one.
 	CompactKeep int `json:"compact_keep,omitempty"`
-
-	unanswered bool // with Regenerate: the reply was stopped before it had a word, maybe before its message was looked up
 }
 
 type chatImage struct {
@@ -329,10 +328,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	switch {
 	case req.Regenerate:
 		// Write the last reply again: drop it, then answer the message before it once more.
-		req.unanswered = true
 		if i := len(sess.Messages) - 1; i >= 0 && sess.Messages[i].Role == "assistant" {
 			last := sess.Messages[i]
-			req.unanswered = last.Content == "" && last.Thinking == "" && len(last.Rounds) == 0
 			if last.Task != nil || last.TaskID != "" {
 				return nil, errors.New("a long task's result can't be written again from here: start the task again")
 			}
@@ -554,7 +551,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
-			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries
+			user.keepFound(kept)
 		}
 		if len(called) > 0 && user.SkillLine == "" {
 			skills = g.app.calledJob(sess, text, req, called)
@@ -606,7 +603,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// tried again, perhaps with a bigger model.
 		if req.Regenerate {
 			user.SkillLine, user.Skills, user.Style = kept.SkillLine, kept.Skills, kept.Style
-			user.DocsLine, user.DocHits, user.WebQueries = kept.DocsLine, kept.DocHits, kept.WebQueries // and the passages it went with
+			user.keepFound(kept) // and what was found for it in the docs and on the web
 		}
 		// Skills go only when called by /name, unless Settings lets them be picked by the
 		// message's words (the user's choice, Dec 2: a website picked dark-ui by itself and
@@ -1679,6 +1676,9 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 			}
 			if roomLine != "" && i > 0 && s.Messages[i-1].Role == "user" {
 				s.Messages[i-1].RoomLine = roomLine // later turns send it as it went (engineHistory)
+			}
+			if gen.webNone && i > 0 && s.Messages[i-1].Role == "user" {
+				s.Messages[i-1].WebNone = true
 			}
 			// Edits that went into the page are what later turns send of it; a message answered
 			// with the whole page is sent asking for one, so the model isn't shown answering a

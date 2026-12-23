@@ -462,6 +462,15 @@ func TestDocsInAChat(t *testing.T) {
 	if len(s.Docs) != 0 || s.Messages[len(s.Messages)-2].DocsLine != "" || strings.Contains(lastSent(), "[Chimera: passages") {
 		t.Fatal("a chat with Docs off was sent passages")
 	}
+	// Ticked since: the message written again goes with what's found for it.
+	a.sessions.Edit(s.ID, func(x *Session) { x.Docs = []string{c.ID} })
+	if gen, err = a.gens.Start(chatReq{SessionID: s.ID, Regenerate: true, Model: "qwen3:14b", Here: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitSaved(t, a, gen)
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages[len(s.Messages)-2].DocHits) == 0 || !strings.Contains(lastSent(), "[Chimera: passages") {
+		t.Fatal("Docs switched on, then written again: sent without passages")
+	}
 	// Citations read from replies.
 	for _, cse := range docCiteCases {
 		c, u := docCites(cse.text, 4)
