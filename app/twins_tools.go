@@ -1,9 +1,9 @@
 package main
 
-// Romulus & Remus for a model that works with tools (twins.go): an engine, or one in Ollama that may use this
-// computer. Its work is mostly in files, and it can change them itself. So when it has answered, and before the person
-// gets that, Remus reads through what the reply made, and what he finds is one more round for it to go on from, as a
-// reply that ran out of room goes on from its summary (pickup.go). It then answers anew.
+// Romulus & Remus for an engine, and for a model in Ollama that may use this computer (twins.go). Such a model's work
+// is mostly in files, and it can change them itself. So when it has answered, and before the person gets that, Remus
+// reads through what the reply made, and what he finds is one more round for it to go on from, after the answer it's
+// about (goneOver). It then answers anew.
 //
 // Remus is another computer's model when one is up to it, else the same model on the same server, asked in a request
 // of its own while its reply waits.
@@ -23,6 +23,10 @@ var twinPlay = playPage
 
 // twinLineMark begins the line such a reply goes on from (the page tells it by this: roundHTML).
 const twinLineMark = "[Chimera: before the person gets this, "
+
+// goneOver says whether a round is an answer that was gone over before the person got it. It goes again with the line
+// it went on from, which is about it (roundMessagesWith), unlike the other rounds with such a line.
+func (r ToolRound) goneOver() bool { return r.Text != "" && strings.HasPrefix(r.PickUp, twinLineMark) }
 
 const twinOnlyNew = ": the person sees only the new one, so not a word about this line."
 
@@ -110,6 +114,10 @@ func twinFolderPiece(folder string, rels []string) twinPiece {
 	return p
 }
 
+func usedTools(rounds []ToolRound) bool {
+	return slices.ContainsFunc(rounds, func(r ToolRound) bool { return len(r.Calls) > 0 })
+}
+
 // checkedSince says whether the model opened a page itself (check_page, check_site) after it last wrote to the folder.
 func checkedSince(rounds []ToolRound, rel string) (ok bool) {
 	for _, r := range rounds {
@@ -182,7 +190,9 @@ func (g *GenManager) twinRounds(gen *generation, req chatReq) func(context.Conte
 				show: func(w TwinWork) { gen.emit(genEvent{Type: "twins", Twins: &w}) },
 				say:  func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }}
 			t.asked, t.near = twinAsked(sess, gen.id, p.text != "" && len(rels) == 0)
-			t.near = strings.TrimSpace(t.near + "\n\n(The one who wrote it had tools: what it read or looked up isn't shown to you, so something isn't wrong only because you can't see where it's from.)")
+			if usedTools(rounds) || slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool { return usedTools(m.Rounds) }) {
+				t.near = strings.TrimSpace(t.near + "\n\n(The one who wrote it had tools: what it read or looked up isn't shown to you, so something isn't wrong only because you can't see where it's from.)")
+			}
 		}
 		goOn := func(line string) string {
 			t.mends++

@@ -232,6 +232,12 @@ put(msgs.concat(Array.from({ length: 40 }, (_, i) => (i % 2 ? reply(`a${i}`) : u
 check(page.chatParts(true, true).pictures === 0, "past the newest 40 messages, they don't go");
 put([user("go"), reply("Done.", { rounds: [pickUpRound] })]);
 check(page.chatParts(true, true).thinking === Math.floor(pickUpRound.pick_up.length / 3) + 64, "a pick-up's line counts, not its cut thinking");
+// An answer that was gone over goes again with the line about it, till room is made of an earlier one's (twins_tools.go).
+const overRound = { thinking: "Hm. ".repeat(30), text: "The boat leaves at nine. ".repeat(20), pick_up: "[Chimera: before the person gets this, Remus has gone over it. He found one thing.]", calls: [] };
+const overTokens = Math.floor((overRound.thinking.length + overRound.text.length) / 3) + 64;
+put([user("go"), reply("Done.", { rounds: [overRound] })]);
+check(page.chatParts(true, true).thinking === overTokens + Math.floor(overRound.pick_up.length / 3) + 64, "an answer that was gone over counts with its line");
+check(page.chatLeftOut(undefined, true).thinking === overTokens, `and is left out where room is made: ${JSON.stringify(page.chatLeftOut(undefined, true))}`);
 put([user("go", { docs_line: "x".repeat(2998) })]);
 check(page.chatParts(false).mine === 1000 + 64, `the passages and pages a message went with count: ${page.chatParts(false).mine}`);
 put([]);

@@ -30,6 +30,11 @@ def answers(a, secs=1.5): return a.js("return typeof S !== 'undefined' && S && S
 def frames(a): return a.js("return document.querySelectorAll('#messages iframe').length")
 
 
+def press_show(a):
+    """Presses Preview on the chat's page, once the chat is drawn: Chimera's page may just have been loaded again."""
+    return wait('the chat', lambda: a.js("const b = document.querySelector('#messages [data-code-act=preview]'); if (b) b.click(); return !!b") is True)
+
+
 def shows(a, secs=20):
     """The chat's page, once it runs and stands still: where it is in Chimera's page."""
     wait('the page in the chat', lambda: a.js("const f = document.querySelector('#messages iframe'); if (f) f.closest('.code').scrollIntoView({ block: 'center' }); return !!f"), secs)
@@ -64,7 +69,7 @@ def one_that_never_ends(start, port, url, work, bundle, old):
     seed(data, 'An endless page', page('<h1>Round and round</h1><script>setTimeout(() => { while (true) {} }, 1200)</script>'))
     words = lambda: a.js("const h = document.querySelector('.code-held'); return [chimeraApp.held, document.querySelectorAll('#messages iframe').length, h ? h.textContent : '', h ? h.title : '', document.querySelector('#toast').textContent]")
     back = lambda: wait('Chimera again', lambda: answers(a), 12)
-    again = lambda: (a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1"), wait('it busy', lambda: not answers(a, 1), 15))
+    again = lambda: (press_show(a), wait('it busy', lambda: not answers(a, 1), 15))
     a = start('endless', port)
     a.ready(); a.ask('seen on'); a.ask('front')
     wait('it busy', lambda: not answers(a, 1), 20)
@@ -121,7 +126,7 @@ def on_the_whole_screen(start, port, url, work, bundle, old):
     a.ready(); a.ask('seen on'); a.ask('front')
 
     def fills():
-        if not frames(a): a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+        if not frames(a): press_show(a)
         a.js(LISTEN)
         r = shows(a)
         a.ask(f'click {r[0] + 60} {r[1] + 30}'); time.sleep(2.5)
@@ -201,7 +206,7 @@ def one_that_hangs_out_of_sight(start, port, url, work, bundle, old):
     a.ready(); a.ask('front')
 
     def busy(secs):
-        if not frames(a): a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+        if not frames(a): press_show(a)
         a.js(LISTEN); shows(a)
         a.js(f"const f = document.querySelector('#messages iframe').contentWindow; setTimeout(() => f.postMessage({secs}, '*'), 200); return 1"); time.sleep(.7)
         a.ask('click 700 850')
@@ -309,7 +314,7 @@ def windows_beside_it(start, port, url, work, bundle, old):
         a.ask('key 7 x'); time.sleep(.5)
         a.ask('command 13 w')
         return pid, pid == own
-    a.js("const p = document.querySelector('#messages .preview-bar a'); if (!p) document.querySelector('#messages [data-code-act=preview]').click(); return 1")
+    if not a.js("return !!document.querySelector('#messages .preview-bar a')"): press_show(a)
     wait('the page', lambda: frames(a) == 1); had = {x['number'] for x in a.ask('seconds')['windows']}
     a.js("document.querySelector('#messages .preview-bar a').click(); return 1")
     w = wait('one more', lambda: next((x for x in a.ask('seconds')['windows'] if x['pid'] and x['holds'] == 'Pears | Twelve pears' and x['number'] not in had), None)) or {}
@@ -344,16 +349,15 @@ def one_that_keeps_asking(start, port, url, work, bundle, old):
     a.ask('press Stop This Page')
     ok = wait('Chimera again', lambda: answers(a), 12); time.sleep(1)
     check('Stop This Page', ok and frames(a) == 0 and not a.ask('dialog')['open'] and a.js("return document.querySelector('#toast').textContent") == 'That page was stopped. Pages in chats wait for a click now.', a.js("return document.querySelector('#toast').textContent"))
-    show = "document.querySelector('#messages [data-code-act=preview]').click(); return 1"
-    a.js(show); a.dialog(10); a.ask('menu View > Reload')
+    press_show(a); a.dialog(10); a.ask('menu View > Reload')
     check('Reload with its question open', wait('Chimera again', lambda: answers(a), 12) is True and not a.ask('dialog')['open'] and frames(a) == 0)
-    a.js(show); a.dialog(10)
+    press_show(a); a.dialog(10)
     t = time.time()
     check('⌘Q with its question open', a.quit(20) == 0 and time.time() - t < 12, round(time.time() - t, 1))
     a = start('asking', port)
     a.ready(); a.ask('seen on'); time.sleep(1.5)
     check("the next start doesn't ask by itself", not a.ask('dialog')['open'] and frames(a) == 0, a.ask('dialog'))
-    a.js(show); a.dialog(10)
+    press_show(a); a.dialog(10)
     a.ask('logout')
     check('logging out with its question open', a.ended(20) == 0 and a.run().get('ended') == 'asked', (a.p.poll(), a.run()))
 
@@ -389,7 +393,7 @@ def one_with_a_page_in_it(start, port, url, work, bundle, old):
     check('it asks', 'Shall I?' in d['words'] and 'got true' in hear(a, 'got'), d)
     go(); d = a.dialog(); a.ask('press Stop This Page')
     ok = wait('Chimera again', lambda: answers(a) and frames(a) == 0, 15); time.sleep(1)
-    a.js("document.querySelector('#messages [data-code-act=preview]').click(); return 1"); a.js(LISTEN); shows(a)
+    press_show(a); a.js(LISTEN); shows(a)
     go(); d2 = a.dialog(); a.ask('press OK')
     check('stopped, and shown again by a click, it asks again', 'Stop This Page' in d['buttons'] and ok and 'Shall I?' in d2['words'] and 'got true' in hear(a, 'got'), (d, ok, d2))
 

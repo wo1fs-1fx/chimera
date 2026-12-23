@@ -327,8 +327,12 @@ class Window(cdp.Chrome):
 
     def at(self, sel):
         self.soon("document.querySelector(%s)" % json.dumps(sel), 2)
-        p = self.eval("""(() => { const e = document.querySelector(%s); if (!e) return null; e.scrollIntoView({ block: "nearest" });
-          const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % json.dumps(sel))
+        p = self.eval("""(() => { const e = document.querySelector(%s), mid = () => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+          if (!e) return null;
+          e.scrollIntoView({ block: "nearest" });
+          const over = document.elementFromPoint(...mid());
+          if (over && over.closest(".bar") && !e.closest(".bar")) e.scrollIntoView({ block: "center" });  // it was under Chimera's head
+          return mid(); })()""" % json.dumps(sel))
         if not p:
             raise AssertionError("%s has no %s" % (self.name, sel))
         return p
@@ -351,7 +355,9 @@ class Window(cdp.Chrome):
                 break
             time.sleep(0.1)
         else:
-            raise AssertionError("%s couldn't get into %s" % (self.name, sel))
+            raise AssertionError("%s couldn't get into %s: %s" % (self.name, sel, self.eval("""(() => { const e = document.querySelector(%s), r = e && e.getBoundingClientRect(),
+              at = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2), h = (x) => (x ? x.outerHTML.slice(0, 160) : "nothing");
+              return ["in the way: " + h(at), "the focus is on: " + h(document.activeElement), "box: " + (r ? [r.x, r.y, r.width, r.height].map(Math.round) : "none"), "window: " + [innerWidth, innerHeight], "page: " + view]; })()""" % json.dumps(sel))))
         self.type(text)
 
     def key(self, key, code=0, **more):

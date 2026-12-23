@@ -473,6 +473,9 @@ func TestRemusReadsWhatAModelWithToolsWrote(t *testing.T) {
 	if !strings.HasPrefix(line, twinLineMark+"Remus has gone over it.") || !strings.Contains(line, "line 7 of average.js, `return sum / list.length;`") || !strings.Contains(line, "with your tools") {
 		t.Errorf("what Romulus was told:\n%s", line)
 	}
+	if is := msgsOf(reqs[3]); is[len(is)-2]["role"] != "assistant" || is[len(is)-2]["content"] != "I've written `average.js`." {
+		t.Errorf("Romulus isn't shown the answer it's about: %s", mustJSON(is[len(is)-2]))
+	}
 	now, _ := os.ReadFile(filepath.Join(folder, "average.js"))
 	w := m.Twins
 	if !strings.Contains(string(now), "list.length ?") || m.Content != "`average.js` reports the average; an empty list gives 0." || len(m.Rounds) != 3 || m.Rounds[1].PickUp != line || m.Rounds[1].Text != "I've written `average.js`." ||
@@ -506,11 +509,17 @@ func TestRemusReadsWhatAModelWithToolsWrote(t *testing.T) {
 	}
 }
 
-// An engine's chat has them too, on the engine's own server.
+// An engine's chat has them too, on the engine's own server, with tools and without.
 func TestAnEngineReadsItsOwnReply(t *testing.T) {
-	a, logPath := engineApp(t, nil)
+	for _, tools := range []bool{true, false} {
+		anEngineReadsItsOwnReply(t, tools)
+	}
+}
+
+func anEngineReadsItsOwnReply(t *testing.T, tools bool) {
+	a, logPath := engineApp(t, func(s *EngineSpec) { s.Tools = &tools })
 	words := strings.Repeat("The boat leaves at nine and takes two hours, so you're there at ten. ", 16)
-	gen, err := a.gens.Start(chatReq{Message: "echo " + words, Model: "engine:fake", Thinking: "high", Folder: t.TempDir(), Twins: true})
+	gen, err := a.gens.Start(chatReq{Message: "echo aloud " + words, Model: "engine:fake", Thinking: "high", Folder: t.TempDir(), Twins: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,11 +530,35 @@ func TestAnEngineReadsItsOwnReply(t *testing.T) {
 	if len(reqs) != 4 || m.Twins == nil || m.Content != "You're there at eleven." || len(m.Rounds) != 1 || !strings.HasPrefix(m.Rounds[0].PickUp, twinLineMark) || m.Twins.Turns[0].Fixed != "He wrote his answer anew." || m.Twins.Over != "clean" {
 		t.Fatalf("%d requests: %s", len(reqs), mustJSON(m))
 	}
-	if r := reqs[1]; r["tools"] != nil || r["reasoning_effort"] != "low" || len(msgsOf(r)) != 1 || r["max_tokens"].(float64) > twinThinks+twinSays {
+	if r := reqs[1]; r["tools"] != nil || r["reasoning_effort"] != "low" || len(msgsOf(r)) != 1 || r["max_tokens"].(float64) > twinThinks+twinSays || strings.Contains(lastOf(r), "had tools") { // (it used none)
 		t.Errorf("what Remus was asked: %s", mustJSON(r))
 	}
 	if q := lastOf(reqs[2]); !strings.Contains(q, "give your whole answer again") || strings.Contains(q, "with your tools") {
 		t.Errorf("what Romulus was told: %s", q)
+	}
+	// His answer is there, before what was found in it.
+	is := msgsOf(reqs[2])
+	his := is[len(is)-2]
+	if thought, _ := his["reasoning_content"].(string); his["role"] != "assistant" || his["content"] != m.Rounds[0].Text || !strings.Contains(m.Rounds[0].Text, "you're there at ten") || m.Rounds[0].Thinking == "" || thought != map[bool]string{true: m.Rounds[0].Thinking}[tools] {
+		t.Errorf("tools %v: Romulus isn't shown the answer it's about: %s", tools, mustJSON(his))
+	}
+}
+
+// An answer that was gone over goes again with what was found in it, and counts; once room is short, not in a later
+// turn: the answer after it stands.
+func TestAnAnswerGoneOverGoesAgain(t *testing.T) {
+	r := ToolRound{Text: strings.Repeat("The first answer. ", 40), Thinking: strings.Repeat("Hm. ", 40), PickUp: twinLine([]twinFind{{Quote: "first", Wrong: "second"}}, false)}
+	if ms := roundMessages(r); len(ms) != 2 || ms[0]["content"] != r.Text || ms[0]["reasoning_content"] != r.Thinking || ms[1]["content"] != r.PickUp || roundTokens(r) != estimateTokens(r.Thinking+r.Text)+estimateTokens(r.PickUp) {
+		t.Errorf("as it goes: %d tokens, %s", roundTokens(r), mustJSON(roundMessages(r)))
+	}
+	if ms := roundMessages(compactRound(r, false)); len(ms) != 2 || ms[0]["content"] != r.Text || ms[0]["reasoning_content"] != nil {
+		t.Errorf("room made in the same reply: %s", mustJSON(ms))
+	}
+	if small := compactRound(r, true); len(roundMessages(small)) != 1 || roundMessages(small)[0]["content"] != r.PickUp || roundTokens(small) != estimateTokens(r.PickUp) {
+		t.Errorf("room made in a later one: %s", mustJSON(roundMessages(small)))
+	}
+	if other := (ToolRound{Text: "Half an answer", Thinking: "Hm.", PickUp: pickUpLine("so far")}); len(roundMessages(other)) != 1 || roundTokens(other) != estimateTokens(other.PickUp) {
+		t.Errorf("another line to go on from: %s", mustJSON(roundMessages(other)))
 	}
 }
 

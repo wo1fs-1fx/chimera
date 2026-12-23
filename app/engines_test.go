@@ -191,7 +191,12 @@ func TestFakeEngineServer(t *testing.T) {
 			stop("length", 4000)
 			return
 		case strings.HasPrefix(asTyped(last), "echo "): // "echo <words>": it answers with the words
-			delta("content", strings.TrimPrefix(asTyped(last), "echo "))
+			if words, aloud := strings.CutPrefix(asTyped(last), "echo aloud "); aloud { // and it thinks first
+				delta("reasoning_content", "I'll say that. ")
+				delta("content", words)
+			} else {
+				delta("content", strings.TrimPrefix(asTyped(last), "echo "))
+			}
 			stop("stop", 10)
 			return
 		}

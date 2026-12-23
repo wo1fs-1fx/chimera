@@ -57,6 +57,9 @@ func didSomething(name string) bool {
 // earlier: it's an earlier reply's, not the one being written.
 func compactRound(r ToolRound, earlier bool) ToolRound {
 	out := ToolRound{Text: r.Text, ThinkSecs: r.ThinkSecs, PickUp: r.PickUp} // a pick-up's line goes whole: it's where the model is
+	if earlier && r.goneOver() {
+		out.Text = "" // the answer that came after it stands
+	}
 	for _, c := range r.Calls {
 		c.Picture = nil
 		if len(c.Result) > compactKeep && !staysWhole(c, earlier) {

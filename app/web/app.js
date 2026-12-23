@@ -7358,6 +7358,8 @@ function ctxSteps(e) {
 const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message's pictures and a call's, as Chimera counts them
 // How long a tool call's arguments are as JSON, counted once a call: a long chat's are megabytes, and it's counted at every state.
 const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON.stringify(a || {}).length; if (!seen.has(a)) seen.set(a, JSON.stringify(a).length); return seen.get(a); })(new WeakMap());
+// An answer that was gone over before you got it goes again with the line on what was found in it (goneOver in twins_tools.go).
+const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
@@ -7404,7 +7406,7 @@ function chatParts(tools, sees, engine) {
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
     for (const r of m.rounds || []) {
-      if (r.pick_up) { p.thinking += est(r.pick_up); continue; } // only the line it went on from goes again (pickup.go)
+      if (r.pick_up) { p.thinking += (goneOver(r) ? est((r.thinking || "") + r.text) : 0) + est(r.pick_up); continue; } // the line it went on from goes again (pickup.go)
       p.thinking += est((r.thinking || "") + (r.text || ""));
       for (const c of r.calls || []) {
         p.calls += Math.floor((String(c.name).length + argsLen(c.args)) / 3) + 64 + est(c.result);
@@ -7575,7 +7577,7 @@ function chatLeftOut(sees) {
     if (m.role !== "assistant" || m.status === "pending" || m.status === "error") continue;
     if (m.thinking && !thinkOff) out.thinking += Math.max(0, est(m.thinking) - 64);
     for (const r of m.rounds || []) {
-      if (r.pick_up) continue;
+      if (r.pick_up) { if (goneOver(r)) out.thinking += est((r.thinking || "") + r.text) + 64; continue; }
       out.thinking += est(r.thinking);
       for (const c of r.calls || []) {
         if ((c.result || "").length > 400 && (c.error || !STAYS_WHOLE.includes(c.name))) out.calls += Math.max(0, est(splitBack(c.result)[0]) - 45);

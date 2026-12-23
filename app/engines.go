@@ -4304,23 +4304,31 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				}
 			}
 			// Remus goes over what it made before the person gets it, and it goes on from what he found.
-			if run.Twin != nil && ts != nil && !loop.over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
+			if run.Twin != nil && !loop.over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
+				folder := ""
+				if ts != nil {
+					folder = ts.folder
+				}
 				now := part.prompt
 				if now <= 0 {
 					now = sentEst
 				}
 				room := min(budget0, window-now-estimateTokens(part.thinking+part.content)-512)
-				line := run.Twin(rctx, ts.folder, rounds, part.content, room, m.askAside(e, spec, window, adopted))
+				line := run.Twin(rctx, folder, rounds, part.content, room, m.askAside(e, spec, window, adopted))
 				if rctx.Err() != nil { // stopped as Remus read: the answer is all there
 					ev := finish(part)
 					ev.Type, ev.Error = "done", ""
 					return ev
 				}
 				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: line}
-				next := now + roundTokensWith(rec, pics)
+				goes := rec
+				if ts == nil {
+					goes.Thinking = "" // without tools no thinking goes again
+				}
+				next := now + roundTokensWith(goes, pics)
 				if left := min(budget0, window-next-512); line != "" && left >= 1024 {
 					emit(genEvent{Type: "round", Round: &rec})
-					extra = append(extra, roundMessagesWith(rec, pics)...)
+					extra = append(extra, roundMessagesWith(goes, pics)...)
 					rounds = append(rounds, rec)
 					sentEst, maxTok = next, left
 					budget = written + budget0 // the room a reply has, again
@@ -4869,7 +4877,15 @@ func roundMessages(r ToolRound) []map[string]any { return roundMessagesWith(r, n
 // picture goes with it when pics gives it (toolContent).
 func roundMessagesWith(r ToolRound, pics *picLoader) []map[string]any {
 	if r.PickUp != "" { // a pick-up (pickup.go): the line it went on from, not its cut thinking
-		return []map[string]any{{"role": "user", "content": r.PickUp}}
+		line := map[string]any{"role": "user", "content": r.PickUp}
+		if !r.goneOver() {
+			return []map[string]any{line}
+		}
+		said := map[string]any{"role": "assistant", "content": r.Text} // what Remus's finds are about
+		if r.Thinking != "" {
+			said["reasoning_content"] = r.Thinking
+		}
+		return []map[string]any{said, line}
 	}
 	calls := make([]map[string]any, 0, len(r.Calls))
 	for _, c := range r.Calls {
@@ -4923,6 +4939,9 @@ func roundTokens(r ToolRound) int { return roundTokensWith(r, nil) }
 // roundTokensWith is roundTokens with the pictures its calls showed, as roundMessagesWith sends
 // them with pics (callPictureTokensWith).
 func roundTokensWith(r ToolRound, pics *picLoader) int {
+	if r.goneOver() {
+		return estimateTokens(r.Thinking+r.Text) + estimateTokens(r.PickUp)
+	}
 	if r.PickUp != "" {
 		return estimateTokens(r.PickUp)
 	}
