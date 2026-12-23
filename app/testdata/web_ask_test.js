@@ -21,6 +21,13 @@ check("a short question has no list to open", !once.includes("<details"));
 const many = ctx.askHTML({ id: "a3", title: "Change 32 things?", lines: ["Move 32."], list: ["Move a <b>.txt to x", "Move b.txt to x"], yes: "Do it" }, false);
 check("a long one's list is folded, whole and only words", many.includes("<details class=\"ask-list\"><summary>Show them all</summary>") && many.includes("<li>Move a &lt;b&gt;.txt to x</li><li>Move b.txt to x</li>"), many);
 check("the chat that waits is known", ctx.askedIn("s1") && !ctx.askedIn("s2"));
+// Its light in the chat list, drawn at once, but not under a title being typed there.
+const drew = [];
+Object.assign(ctx, { LIVE_ASK: { list: { held: () => ctx.typing } }, liveMark: (k) => drew.push("later: " + k), renderSessions: () => drew.push("now"), typing: true });
+vm.runInContext("asksChanged(); asksChanged()", ctx);
+ctx.typing = false; ctx.S = { asks: [] };
+vm.runInContext("asksChanged()", ctx);
+check("the list waits for a title being typed", drew.join() === "later: list,now", drew.join());
 
 // The box: up while the question is open, its buttons asleep at first, gone when it's over.
 const box = { _id: "", hidden: true, innerHTML: "" }, buttons = [{ dataset: { ask: "once" } }, { dataset: { ask: "no" } }];

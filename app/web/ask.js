@@ -11,7 +11,7 @@ function asksChanged() {
   const now = (S.asks || []).map((a) => a.session).join();
   if (now === asksDrawn) return;
   asksDrawn = now;
-  renderSessions();
+  if (LIVE_ASK.list.held()) liveMark("list"); else renderSessions(); // not under a title being typed, say
 }
 
 function askHTML(a, onPhone) {

@@ -20,10 +20,10 @@ function box(id, { classes = "", up = {}, note = "" } = {}) {
 }
 const type = (ta, text) => { ta.value = text; typing({ target: ta }); };
 const part = (title, ...classes) => ({ title, classList: { contains: (c) => classes.includes(c) } });
-const page = { edit3d: null, codeDrafts: new Map(), skillDlg: null };
-const unsaved = new Function("document", "$$", "$", "page", `${words}
+const page = { edit3d: null, codeDrafts: new Map(), skillDlg: null, sent: [] };
+const unsaved = new Function("document", "$$", "$", "page", "liveUnsaved", `${words}
 ${src.replace(/\bedit3d\b/g, "page.edit3d").replace(/\bcodeDrafts\b/g, "page.codeDrafts").replace(/\bskillDlg\b/g, "page.skillDlg")}
-return chimeraUnsaved;`)(document, () => areas, (sel, el) => (el.title ? { textContent: ` ${el.title} ` } : null), page);
+return chimeraUnsaved;`)(document, (q) => (q === "textarea" ? areas : page.sent), (sel, el) => (el.title ? { textContent: ` ${el.title} ` } : null), page, (el) => !el._m.at);
 
 same(unsaved(), "", "nothing at all");
 const prompt = box("prompt");
@@ -38,6 +38,11 @@ same(unsaved(), "", "words Chimera put there (Ask it to fix that)");
 type(prompt, LONG + LONG + " And make it blue.");
 same(unsaved(), "the message you're writing", "till you go on with them");
 type(prompt, "");
+page.sent = [{ _m: { content: LONG, at: "2026-12-01T10:00:00Z" } }, { _m: { content: "hello there" } }];
+same(unsaved(), "", "what's in the chat, and a few words that never got there");
+page.sent.push({ _m: { content: LONG } });
+same(unsaved(), "a message that wasn't sent", "a long message that couldn't be sent: only this page has it");
+page.sent = [];
 
 page.codeDrafts.set("chat:1:0", {});
 same(unsaved(), "code you changed by hand", "an open code edit");
