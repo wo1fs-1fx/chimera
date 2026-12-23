@@ -12,6 +12,7 @@ func TestRaisedWordsAndBoxesOnAPage(t *testing.T) {
 		`<p>the 1<sup>st</sup>, 6<sup>in</sup>, as said<sup><a href="#c1">[1]</a></sup>, 5<sup>1</sup>/<sub>2</sub>, x<sup><i>n</i></sup></p>`:                                  "the 1st, 6in, as said[1], 5¹/2, x*ⁿ*",
 		`<ul><li><input type="checkbox" checked disabled> Done</li><li><input disabled type=checkbox> Not yet</li><li><input type="radio" data-checked="no"> Or this</li></ul>`: "- ☑ Done\n- ☐ Not yet\n- ☐ Or this",
 		`<p>Name <input type="text" value="x"> <input></p>`: "Name",
+		`<input type="checkbox" role="button" aria-haspopup="true"><label>Main menu</label><input type="checkbox" hidden><p>Words</p><p><input type="checkbox" id="nav"> <input type="checkbox"></p><p><input type="checkbox" data-hidden="no"> Hidden no more</p>`: "Main menu\n\nWords\n\n☐ Hidden no more",
 	} {
 		if got := strings.TrimSpace(htmlMarkdown(in)); got != want {
 			t.Errorf("%s is\n%s\nnot\n%s", in, got, want)

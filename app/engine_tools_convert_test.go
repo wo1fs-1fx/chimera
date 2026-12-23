@@ -15,6 +15,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -701,6 +702,13 @@ func TestDocumentsAreConvertedByTheirWords(t *testing.T) {
 	if got := string(b.made(`{"path": "book.epub", "save_as": "book.md"}`, "book.md")); got != "# One\n\nWords.\n\n# Two\n\nWords.\n" {
 		t.Fatalf("a book: %q", got)
 	}
+	// One whose chapter goes on in the next file, under a smaller heading: it gets no heading the book doesn't have.
+	b.put(chatHome+"/novel.epub", string(zipOf(t, map[string]string{"mimetype": "application/epub+zip", "META-INF/container.xml": `<container><rootfiles><rootfile full-path="b.opf"/></rootfiles></container>`,
+		"b.opf":   `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+		"a.xhtml": `<html><body><h2>Chapter I</h2><p>It was cold.</p></body></html>`, "b.xhtml": `<html><body><p>It stayed cold.</p></body></html>`})))
+	if got := string(b.made(`{"path": "novel.epub", "save_as": "novel.md"}`, "novel.md")); got != "## Chapter I\n\nIt was cold.\n\nIt stayed cold.\n" {
+		t.Fatalf("a novel: %q", got)
+	}
 	b.put(chatHome+"/locked.docx", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"+strings.Repeat("\x00", 600))
 	if res, _, bad, _ := b.convert(`{"path": "locked.docx", "save_as": "x.txt"}`); !bad || !strings.Contains(res, "`locked.docx` can't be read: it's damaged") {
 		t.Fatalf("%s", res)
@@ -784,6 +792,65 @@ func TestAWebPagesWordsAsMarkdown(t *testing.T) {
 	}
 	if d := time.Since(at); d > 10*time.Second {
 		t.Fatalf("it took %v", d)
+	}
+}
+
+// withManifest is an OpenDocument file as the Mac's converter wants one: what it is comes first, its parts' sizes stand before
+// them, and there's a list of them.
+func withManifest(t *testing.T, file []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, f := range [][2]string{{"mimetype", "application/vnd.oasis.opendocument.text"}, {"content.xml", strings.Replace(zipPart(t, file, "content.xml"), ` xmlns:draw="draw"`, "", 1)},
+		{"META-INF/manifest.xml", `<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`}} {
+		n := uint64(len(f[1]))
+		w, err := z.CreateRaw(&zip.FileHeader{Name: f[0], CRC32: crc32.ChecksumIEEE([]byte(f[1])), CompressedSize64: n, UncompressedSize64: n})
+		if err == nil {
+			_, err = io.WriteString(w, f[1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The Mac's converter says nothing of merged cells, or of a text's notes.
+func TestMergedCellsOfOlderFiles(t *testing.T) {
+	row := func(cells ...string) string { return "<tr><td>" + strings.Join(cells, "</td><td>") + "</td></tr>" }
+	if even, not := "<table>"+row("a", "b")+row("c", "d")+"</table><table>"+row("e")+"</table>", "<table>"+row("a", "b")+row("c")+"</table>"; unevenRows(even) || !unevenRows(not) {
+		t.Errorf("uneven: %v, %v", unevenRows(even), unevenRows(not))
+	}
+	if !canUse("textutil") {
+		t.Skip("a Mac's")
+	}
+	b := newDeskBench(t)
+	odt := func(body string) string { // whole enough for the Mac's converter
+		z := openFileOf(t, "text", "", `<office:text>`+body+`</office:text>`)
+		return string(withManifest(t, z))
+	}
+	cell := func(words, how string) string {
+		return `<table:table-cell ` + how + `><text:p>` + words + `</text:p></table:table-cell>`
+	}
+	b.put(chatHome+"/bill.odt", odt(`<table:table><table:table-row>`+cell("Item", "")+cell("Qty", "")+cell("Price", "")+`</table:table-row><table:table-row>`+cell("Total", `table:number-columns-spanned="2"`)+`<table:covered-table-cell/>`+cell("1,44", "")+`</table:table-row></table:table>`))
+	if got := string(b.made(`{"path": "bill.odt", "save_as": "bill.csv"}`, "bill.csv")); got != "Item,Qty,Price\nTotal,,\"1,44\"\n" {
+		t.Errorf("the .odt: %q", got)
+	}
+	b.put(chatHome+"/note.odt", odt(`<text:p>The boom<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>See page 4.</text:p></text:note-body></text:note> lifts.</text:p>`))
+	b.put(chatHome+"/bold.odt", odt(`<text:p>All is well.</text:p>`))
+	if res, _, bad, _ := b.call("convert_file", `{"path": "bold.odt", "save_as": "bold.md"}`); bad || !strings.Contains(res, "It keeps the words, lists, tables and what's bold") {
+		t.Fatalf("the Mac's converter didn't read one: %s", res) // or the two above say nothing
+	}
+	if got := string(b.made(`{"path": "note.odt", "save_as": "note.md"}`, "note.md")); got != "The boom [note: See page 4.] lifts.\n" {
+		t.Errorf("the note: %q", got)
+	}
+	b.put(chatHome+"/bill.rtf", `{\rtf1\ansi\trowd\cellx1000\cellx2000\cellx3000\intbl Item\cell Qty\cell Price\cell\row\trowd\cellx2000\cellx3000\intbl Total\cell 1.44\cell\row\pard after\par}`)
+	res, _, bad, _ := b.call("convert_file", `{"path": "bill.rtf", "save_as": "bill-2.csv"}`)
+	if bad || !strings.Contains(res, "what stands after those may be in another column") {
+		t.Errorf("the .rtf: %s", res)
 	}
 }
 

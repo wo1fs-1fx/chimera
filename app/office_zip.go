@@ -629,7 +629,7 @@ func (as *readAs) leftOut() (notes []string) {
 		notes = append(notes, are(as.badPics, "picture", "pictures")+" in what's made: too big, or damaged")
 	}
 	if as.drawings > 0 {
-		notes = append(notes, are(as.drawings, "drawing", "drawings")+" in what's made: charts, and drawings in Windows' own format (.emf, .wmf), aren't read here")
+		notes = append(notes, are(as.drawings, "drawing", "drawings")+" in what's made, at most the words in them: charts, SmartArt and drawings in Windows' own format (.emf, .wmf) aren't drawn here")
 	}
 	if as.broke {
 		notes = append(notes, "The file is damaged: what comes after the break isn't in it")

@@ -20,6 +20,7 @@ type odfReader struct {
 	above map[string]int   // the looks that stand above the line (1) or below it (-1), by name
 	spans []int            // of the stretches open, where each stands
 	was   int              // where the words written last stand
+	lists *odfLists        // how its lists and headings count
 	n     int
 }
 
@@ -51,12 +52,23 @@ func (z *docZip) odfWords(ctx context.Context, kind string) (*docText, error) {
 	if d == nil {
 		return nil, errDocBroken
 	}
-	r := &odfReader{ctx: ctx, d: d, out: &docLines{as: readAsFrom(ctx)}, text: &strings.Builder{}, above: map[string]int{}}
+	r := &odfReader{ctx: ctx, d: d, out: &docLines{as: readAsFrom(ctx)}, text: &strings.Builder{}, above: map[string]int{}, lists: newOdfLists()}
 	switch kind {
 	case "ods":
 		return r.sheets(z)
 	case "odp":
 		return r.slides(z)
+	}
+	if d, _ := z.xml("styles.xml"); d != nil {
+		for {
+			t, err := d.RawToken()
+			if err != nil {
+				break
+			}
+			if e, ok := t.(xml.StartElement); ok {
+				r.lists.style(e)
+			}
+		}
 	}
 	if err := r.words(); err != nil {
 		if len(r.out.lines) == 0 {
@@ -95,6 +107,7 @@ func (r *odfReader) looks() error {
 		switch e := t.(type) {
 		case xml.StartElement:
 			deep++
+			r.lists.style(e)
 			switch e.Name.Local {
 			case "style":
 				name = attr(e, "name")
@@ -151,6 +164,7 @@ func (r *odfReader) words() error {
 	var (
 		lists   int // how deep in lists it is
 		first   []bool
+		number  string // what stands before the heading being read
 		rows    []*odfRow
 		head    int
 		depth   int       // paragraphs open
@@ -159,6 +173,17 @@ func (r *odfReader) words() error {
 		content int
 	)
 	put := func(s string) {
+		mark := "  "
+		if k := len(first) - 1; lists > 0 && k >= 0 && first[k] { // a point counts though nothing's written in it
+			first[k] = false
+			if n := r.lists.counted(); n != "" {
+				mark = n + " "
+			} else if mark = "- "; head > 0 {
+				mark = ""
+			}
+		} else if head > 0 {
+			mark = number + " "
+		}
 		if s == "" {
 			return
 		}
@@ -169,12 +194,8 @@ func (r *odfReader) words() error {
 		}
 		switch {
 		case head > 0:
-			s = strings.Repeat("#", min(head, 6)) + " " + strings.Join(strings.Fields(s), " ")
+			s = strings.Repeat("#", min(head, 6)) + " " + strings.Join(strings.Fields(mark+s), " ")
 		case lists > 0:
-			mark := "  "
-			if len(first) > 0 && first[len(first)-1] {
-				mark, first[len(first)-1] = "- ", false
-			}
 			s = strings.Repeat("  ", min(lists, 9)-1) + mark + strings.ReplaceAll(s, "\n", " ")
 		}
 		for _, l := range strings.Split(s, "\n") {
@@ -230,11 +251,17 @@ func (r *odfReader) words() error {
 				if head = 0; e.Name.Local == "h" {
 					head, _ = strconv.Atoi(attr(e, "outline-level"))
 					head = max(head, 1)
+					number = ""
+					if k := len(first) - 1; lists == 0 || k < 0 || !first[k] {
+						number = r.lists.heading(e, head)
+					}
 				}
 			case "list":
 				lists++
+				r.lists.begin(e)
 			case "list-item", "list-header":
 				first = append(first, true)
+				r.lists.point(e)
 			case "note-body", "annotation":
 				content++
 			case "table-row":
@@ -274,10 +301,12 @@ func (r *odfReader) words() error {
 				}
 			case "list":
 				lists = max(lists-1, 0)
+				r.lists.end()
 			case "list-item", "list-header":
 				if len(first) > 0 {
 					first = first[:len(first)-1]
 				}
+				r.lists.pointEnds()
 			case "note-body", "annotation":
 				content = max(content-1, 0)
 				if len(noted) > 0 {

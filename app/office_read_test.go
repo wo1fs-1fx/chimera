@@ -205,6 +205,39 @@ func TestAPowerPointsWords(t *testing.T) {
 	}
 }
 
+// What's written in SmartArt, and a chart's title, are in a part of their own.
+func TestDrawingsSayWhatsWrittenInThem(t *testing.T) {
+	onlyGo(t)
+	point := func(kind, words string) string {
+		return `<dgm:pt modelId="1"` + kind + `><dgm:t><a:p><a:r><a:t>` + words + `</a:t></a:r></a:p></dgm:t></dgm:pt>`
+	}
+	art := `<dgm:dataModel><dgm:ptLst>` + point(` type="doc"`, "no") + point("", "Survey the site") + point(` type="sibTrans"`, "no") + point(` type="node"`, "Dig </a:t></a:r><a:r><a:t>it") + point("", "") + `</dgm:ptLst></dgm:dataModel>`
+	chart := `<c:chartSpace><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Sales by month</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:valAx><c:title><a:p><a:t>$</a:t></a:p></c:title></c:valAx></c:plotArea></c:chart></c:chartSpace>`
+	frame := func(what string) string {
+		return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="x"/></p:nvGraphicFramePr><a:graphic><a:graphicData>` + what + `</a:graphicData></a:graphic></p:graphicFrame>`
+	}
+	linesAre(t, "slides", "deck.pptx", zipOf(t, map[string]string{
+		"_rels/.rels":                      `<Relationships><Relationship Id="rId1" Type="http://x/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+		"ppt/presentation.xml":             `<p:presentation ` + aNS + `><p:sldIdLst><p:sldId id="256" r:id="rId5"/></p:sldIdLst></p:presentation>`,
+		"ppt/_rels/presentation.xml.rels":  `<Relationships><Relationship Id="rId5" Type="http://x/slide" Target="slides/slide1.xml"/></Relationships>`,
+		"ppt/slides/_rels/slide1.xml.rels": `<Relationships><Relationship Id="rId2" Type="http://x/diagramData" Target="../diagrams/data1.xml"/><Relationship Id="rId3" Type="http://x/chart" Target="../charts/chart1.xml"/><Relationship Id="rId4" Type="http://x/chart" Target="../charts/chart2.xml"/></Relationships>`,
+		"ppt/slides/slide1.xml":            `<p:sld ` + aNS + `><p:cSld><p:spTree>` + frame(`<dgm:relIds r:dm="rId2" r:lo="rId9"/>`) + frame(`<c:chart r:id="rId3"/>`) + frame(`<c:chart r:id="rId4"/>`) + frame(`<c:chart r:id="gone"/>`) + `</p:spTree></p:cSld></p:sld>`,
+		"ppt/diagrams/data1.xml":           art, "ppt/charts/chart1.xml": chart, "ppt/charts/chart2.xml": `<c:chartSpace/>`}),
+		"--- slide 1 of 1 ---", "[drawing: Survey the site; Dig it]", "[chart: Sales by month]", "[a chart]")
+	inline := func(alt, what string) string {
+		return `<w:p><w:r><w:t>See </w:t><w:drawing><wp:inline><wp:docPr descr="` + alt + `"/>` + what + `</wp:inline></w:drawing></w:r></w:p>`
+	}
+	word := wordWith(t, inline("", `<dgm:relIds r:dm="s1"/>`)+inline("", `<c:chart r:id="c1"/>`)+inline("Up all year", `<c:chart r:id="c1"/>`), "", "",
+		`<Relationship Id="s1" Type="http://x/diagramData" Target="diagrams/data1.xml"/><Relationship Id="c1" Type="http://x/chart" Target="charts/chart1.xml"/>`,
+		map[string]string{"word/diagrams/data1.xml": art, "word/charts/chart1.xml": chart})
+	linesAre(t, "a Word file", "a.docx", word, "See [drawing: Survey the site; Dig it]", "See [chart: Sales by month]", "See [picture: Up all year]")
+	b := newDeskBench(t)
+	b.put(chatHome+"/a.docx", string(word))
+	if got := string(b.made(`{"path": "a.docx", "save_as": "a.txt"}`, "a.txt")); got != "See [drawing: Survey the site; Dig it]\n\nSee [chart: Sales by month]\n\nSee [picture: Up all year]\n" {
+		t.Errorf("made of it: %q", got)
+	}
+}
+
 const odNS = `xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"`
 
 func TestOpenDocumentFilesWords(t *testing.T) {

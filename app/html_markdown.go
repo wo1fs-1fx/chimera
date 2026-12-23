@@ -296,7 +296,7 @@ func (h *htmlReader) tag(t htmlTok) {
 	case "sub":
 		count(&h.below)
 	case "input": // a box to tick
-		if kind := strings.ToLower(htmlAttr(t.attrs, "type")); (kind == "checkbox" || kind == "radio") && h.pre == nil {
+		if kind := strings.ToLower(htmlAttr(t.attrs, "type")); (kind == "checkbox" || kind == "radio") && h.pre == nil && !htmlUnseenRe.MatchString(t.attrs) {
 			h.words(map[bool]string{true: "☑ ", false: "☐ "}[htmlCheckedRe.MatchString(t.attrs)])
 		}
 	case "a":
@@ -512,6 +512,9 @@ func (h *htmlReader) reached(t *htmlTable) {
 
 var htmlCheckedRe = regexp.MustCompile(`(?i)(?:^|\s)checked(?:[\s=/]|$)`)
 
+// htmlUnseenRe is a box nobody sees: pages open their menus with one.
+var htmlUnseenRe = regexp.MustCompile(`(?i)(?:^|\s)(?:hidden(?:[\s=/]|$)|aria-haspopup\s*=|aria-controls\s*=|role\s*=\s*["']?button\b)`)
+
 func cellSpan(attrs, name string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(htmlAttr(attrs, name)))
 	return min(max(n, 1), 60)
@@ -572,7 +575,7 @@ func (h *htmlReader) flush() {
 		return
 	}
 	s := runsMarkdown(runs)
-	if s == "" {
+	if strings.Trim(s, "☐☑ ") == "" { // a box to tick and nothing said of it: a page's own switch
 		return
 	}
 	if h.head > 0 {

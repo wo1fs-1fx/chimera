@@ -16,6 +16,36 @@ func openLook(name, at string) string {
 	return `<style:style style:name="` + name + `" style:family="text"><style:text-properties style:text-position="` + at + `"/></style:style>`
 }
 
+// A list's points and the headings have the numbers they show: a contract is cited by them.
+func TestOpenDocumentTextsCount(t *testing.T) {
+	onlyGo(t)
+	level := func(what, at, format, more string) string {
+		return `<text:` + what + ` text:level="` + at + `" style:num-format="` + format + `" ` + more + `/>`
+	}
+	const number = "list-level-style-number"
+	styles := `<text:list-style style:name="L1">` + level(number, "1", "1", `style:num-suffix="."`) + level(number, "2", "a", `style:num-prefix="(" style:num-suffix=")"`) + level(number, "3", "I", `text:display-levels="3" text:start-value="4"`) + `</text:list-style>` +
+		`<text:list-style style:name="L2"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style>`
+	list := func(how string, points ...string) string {
+		return `<text:list ` + how + `>` + strings.Join(points, "") + `</text:list>`
+	}
+	point := func(words, more string) string {
+		return `<text:list-item><text:p>` + words + `</text:p>` + more + `</text:list-item>`
+	}
+	head := func(level, how, words string) string {
+		return `<text:h text:outline-level="` + level + `" ` + how + `>` + words + `</text:h>`
+	}
+	body := `<office:text>` + head("1", "", "Scope") + head("2", "", "Terms") + head("2", "", "Words") + head("3", "", "Plain") + head("1", `text:is-list-header="true"`, "Aside") + head("1", "", "Rent") + head("2", "", "Due") + head("2", `text:restart-numbering="true" text:start-value="7"`, "Late") +
+		list(`xml:id="one" text:style-name="L1"`, point("Check the oil", list("", point("Pull it", ""), point("Wipe it", list("", point("with a rag", ""))))), point("", ""), point("Turn the key", list("", point("once", "")))) +
+		`<text:p>If it does not start, wait.</text:p>` + list(`text:continue-numbering="true" text:style-name="L1"`, point("Try again", "")) + list(`text:style-name="L2"`, point("Rope", "")) +
+		list(`text:style-name="L1"`, `<text:list-header><text:p>Anew:</text:p></text:list-header>`, point("First", ""), `<text:list-item text:start-value="9"><text:p>Ninth</text:p><text:p>and more of it</text:p></text:list-item>`) +
+		list(`text:continue-list="one" text:style-name="L1"`, point("Goes on", list("", point("x", ""))+list("", point("y", "")))) + list("", point("No style", "")) + `</office:text>`
+	file := zipOf(t, map[string]string{"mimetype": "application/vnd.oasis.opendocument.text",
+		"styles.xml":  `<office:document-styles ` + odNS + `><office:styles><text:outline-style style:name="Outline">` + level("outline-level-style", "1", "1", `style:num-suffix="."`) + level("outline-level-style", "2", "1", `text:display-levels="2"`) + level("outline-level-style", "3", "", "") + `</text:outline-style></office:styles></office:document-styles>`,
+		"content.xml": `<office:document-content ` + odNS + `><office:automatic-styles>` + styles + `</office:automatic-styles><office:body>` + body + `</office:body></office:document-content>`})
+	linesAre(t, "numbers", "lease.odt", file, "# 1. Scope", "## 1.1 Terms", "## 1.2 Words", "### Plain", "# Aside", "# 2. Rent", "## 2.1 Due", "## 2.7 Late",
+		"1. Check the oil", "  (a) Pull it", "  (b) Wipe it", "    1.b.IV with a rag", "3. Turn the key", "  (a) once", "If it does not start, wait.", "4. Try again", "- Rope", "- Anew:", "1. First", "9. Ninth", "  and more of it", "5. Goes on", "  (a) x", "  (a) y", "- No style")
+}
+
 // What a comment says stands beside the words it's on, and whose it is and when doesn't.
 func TestOpenDocumentTextsWords(t *testing.T) {
 	onlyGo(t)

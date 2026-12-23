@@ -203,7 +203,7 @@ func TestWhatIsLeftOutOfAWordFileIsTold(t *testing.T) {
 	b.put(chatHome+"/photos.docx", string(wordWith(t, body, "", "", rels, files)))
 	res, _, _, _ := b.call("convert_file", `{"path": "photos.docx", "save_as": "photos.html"}`)
 	for _, w := range []string{"Its first 200 pictures are in it, and 5 more aren't: that's the most a document made here holds", "1 picture in it isn't in what's made: too big, or damaged",
-		"2 drawings in it aren't in what's made: charts, and drawings in Windows' own format (.emf, .wmf), aren't read here"} {
+		"2 drawings in it aren't in what's made, at most the words in them: charts, SmartArt and drawings in Windows' own format (.emf, .wmf) aren't drawn here"} {
 		if !strings.Contains(res, w) {
 			t.Errorf("not told %q:\n%s", w, res)
 		}

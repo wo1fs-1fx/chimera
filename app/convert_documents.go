@@ -399,13 +399,14 @@ func linesMarkdown(t *docText) string {
 		heads[m.line] = m.name
 	}
 	var out []string
+	book := strings.HasPrefix(t.what, "a book") // whose parts are its files: a chapter may go on in the next
 	for i, l := range t.lines {
 		if name, ok := heads[i]; ok { // a slide, or notes at the end
 			next := ""
 			if i+1 < len(t.lines) {
 				next = t.lines[i+1]
 			}
-			if strings.HasPrefix(next, "# ") { // it has a title of its own: a slide, a book's chapter
+			if book || strings.HasPrefix(next, "# ") { // or it has a title of its own
 				out = append(out, "")
 				continue
 			}
@@ -828,6 +829,11 @@ var (
 // olderMarkdown is such a file's words with their lists, tables and what's bold, by way of the page textutil makes
 // of it. A paragraph in bigger letters than most is a heading.
 func (c *converting) olderMarkdown(i int) (string, error) {
+	if c.src[i].ext == ".odt" { // the Mac's converter leaves out notes, which Chimera's own reader has
+		if t, _, err := c.readWhole(i); err == nil && slices.ContainsFunc(t.lines, func(l string) bool { return strings.Contains(l, "[note: ") }) {
+			return "", nil
+		}
+	}
 	in, err := c.in(i)
 	if err != nil {
 		return "", err
@@ -839,6 +845,12 @@ func (c *converting) olderMarkdown(i int) (string, error) {
 	page, err := fileText(out)
 	if err != nil {
 		return "", err
+	}
+	if unevenRows(page) {
+		if s := &c.src[i]; s.ext == ".odt" { // Chimera's own reader knows which are merged
+			return "", nil
+		}
+		c.note("Some rows of a table in it have fewer cells than others, merged ones it seems: what stands after those may be in another column")
 	}
 	size := map[string]float64{}
 	for _, m := range olderSizeRe.FindAllStringSubmatch(page, -1) {
@@ -879,6 +891,22 @@ func (c *converting) olderMarkdown(i int) (string, error) {
 		}
 		return map[string]string{"◦": "    ", "▪": "        ", "▫": "        "}[m[1]] + "- "
 	}), nil
+}
+
+// unevenRows says whether rows of a table have fewer cells than others: the Mac's converter says nothing of merged ones.
+func unevenRows(page string) bool {
+	for _, t := range strings.Split(page, "<table")[1:] {
+		t, _, _ = strings.Cut(t, "</table>")
+		most, least := 0, math.MaxInt
+		for _, r := range strings.Split(t, "<tr")[1:] {
+			n := strings.Count(r, "<td")
+			most, least = max(most, n), min(least, n)
+		}
+		if least < most {
+			return true
+		}
+	}
+	return false
 }
 
 // toOlder writes .rtf, .odt and .doc, which Chimera makes none of itself.

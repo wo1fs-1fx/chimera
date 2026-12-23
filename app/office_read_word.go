@@ -345,10 +345,18 @@ func (r *wordReader) body(d *docXML, until string) error {
 					r.drawn(p, relAttr(e, "id"))
 				}
 			case "chart", "relIds": // the second is SmartArt's
-				if r.out.as != nil && p != nil && relAttr(e, "id")+relAttr(e, "dm") != "" {
-					r.out.as.drawings++
-					p.run(mdRun{}, pictureSays(r.alt))
-					r.alt = ""
+				if id := firstNonEmpty(relAttr(e, "dm"), relAttr(e, "id")); p != nil && id != "" {
+					says := pictureSays(r.alt)
+					if l := r.rels[id]; says == "" && !l.Out && l.To != "" {
+						says = r.z.drawingSays(l.To, e.Name.Local == "chart")
+					}
+					if r.out.as != nil {
+						r.out.as.drawings++
+						p.run(mdRun{}, says)
+						r.alt = ""
+					} else if r.alt == "" { // (what it shows is told already)
+						p.text.WriteString(says)
+					}
 				}
 			case "oMath":
 				s, err := equation(d, "oMath", 0)

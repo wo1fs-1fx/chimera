@@ -50,7 +50,7 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 		if d == nil {
 			continue
 		}
-		shapes, hidden, broken := slideShapes(ctx, d)
+		shapes, hidden, broken := z.slideShapes(ctx, d, z.rels(part))
 		head := fmt.Sprintf("slide %d of %d", i+1, len(slides))
 		if hidden {
 			head += " (hidden)"
@@ -82,7 +82,7 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 		}
 		if note := relOf(z.rels(part), "notesSlide"); note != "" {
 			if d, _ := z.xml(note); d != nil {
-				shapes, _, _ := slideShapes(ctx, d)
+				shapes, _, _ := z.slideShapes(ctx, d, nil)
 				for _, s := range shapes {
 					if s.kind == "body" && len(s.lines) > 0 {
 						for k, l := range s.lines {
@@ -107,8 +107,65 @@ func (z *docZip) slideWords(ctx context.Context, main string) (*docText, error) 
 	return out.text("a PowerPoint " + ofParts(len(slides), "slide", "slides")), nil
 }
 
-// slideShapes reads a slide's boxes, in the file's order.
-func slideShapes(ctx context.Context, d *docXML) (shapes []slideShape, hidden bool, err error) {
+// drawingSays is what's written in a drawing kept in a part of its own: SmartArt's points, or a chart's title.
+func (z *docZip) drawingSays(part string, chart bool) string {
+	d, _ := z.xml(part)
+	var says []string
+	point, title, n := false, false, 0
+	for d != nil && n < 8000 {
+		t, err := d.RawToken()
+		if err != nil {
+			break
+		}
+		switch e := t.(type) {
+		case xml.StartElement:
+			switch e.Name.Local {
+			case "pt": // what it's drawn with are points too, of other kinds
+				kind := attr(e, "type")
+				point = !chart && (kind == "" || kind == "node" || kind == "asst")
+				if says = append(says, ""); !point {
+					says = says[:len(says)-1]
+				}
+			case "title":
+				if title = chart && says == nil; title {
+					says = []string{""}
+				}
+			}
+		case xml.CharData:
+			if (point || title) && len(says) > 0 {
+				says[len(says)-1] += string(e)
+				n += len(e)
+			}
+		case xml.EndElement:
+			switch e.Name.Local {
+			case "p":
+				if (point || title) && len(says) > 0 {
+					says[len(says)-1] += " "
+				}
+			case "pt":
+				point = false
+			case "title":
+				title = false
+			}
+		}
+	}
+	for i, s := range says {
+		says[i] = strings.Join(strings.Fields(docWord(s)), " ")
+	}
+	words := strings.Join(nonEmpty(says), "; ")
+	switch {
+	case chart && words == "":
+		return "[a chart]"
+	case chart:
+		return "[chart: " + words + "]"
+	case words == "":
+		return ""
+	}
+	return "[drawing: " + words + "]"
+}
+
+// slideShapes reads a slide's boxes, in the file's order. rels: what it points at.
+func (z *docZip) slideShapes(ctx context.Context, d *docXML, rels map[string]docRel) (shapes []slideShape, hidden bool, err error) {
 	var (
 		at     []slideShape // the box being read, and the groups it's in
 		para   strings.Builder
@@ -156,6 +213,12 @@ func slideShapes(ctx context.Context, d *docXML) (shapes []slideShape, hidden bo
 			case "cNvPr":
 				if s := top(); s != nil && attr(e, "descr") != "" {
 					s.lines = append(s.lines, "[picture: "+shortLine(docWord(attr(e, "descr")), 200)+"]")
+				}
+			case "chart", "relIds": // the second is SmartArt's
+				if l := rels[firstNonEmpty(relAttr(e, "dm"), relAttr(e, "id"))]; top() != nil && !l.Out && l.To != "" {
+					if s := z.drawingSays(l.To, e.Name.Local == "chart"); s != "" {
+						top().lines = append(top().lines, s)
+					}
 				}
 			case "ph":
 				if s := top(); s != nil {
